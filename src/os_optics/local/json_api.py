@@ -2078,8 +2078,12 @@ def derive_assembly_plan(project: Any, mechanical: Any, options: Any = None, run
     """Derive a local assembly plan of a Project in memory (``os_optics.assembly_plan.derive_plan``): ``mechanical`` is the
     list of public mechanical catalog documents to use (one OPENSCI document, optional USER documents); ``options`` the
     derive options (``max_board_size_mm``, ``beam_height_mm``, ``customer_table``, ``customer_owned``, ``time_limit_s``);
-    ``run`` a run's Local Validation record (or a run's ``{file name: bytes}`` with ``local_validation.json``) to bind.
-    Returns ``{"ok", "plan" (revision 1), "project", "findings", "status", "layout_validation"}``."""
+    ``run`` a run's Local Validation record (or a run's ``{file name: bytes}`` with ``local_validation.json``) to bind; a
+    run of a Project's configurations (its files with ``manifest.json``) is refused with ``RUN_HAS_CONFIGURATIONS``
+    (``details.run_configurations``: bind one configuration's run, ``configurations/<id>``, to the plan of that
+    configuration's ``project.json``). A Project that declares configurations is planned on its base geometry
+    (finding ``CONFIGURATION_NOT_SELECTED``). Returns ``{"ok", "plan" (revision 1), "project", "findings", "status",
+    "layout_validation"}``."""
 
     from ..assembly_plan import AssemblyPlanError, MechanicalCatalogError
     from ..assembly_plan.workflow import derive_plan
@@ -2098,7 +2102,8 @@ def derive_assembly_plan(project: Any, mechanical: Any, options: Any = None, run
 @api_method("assembly")
 def check_assembly_plan(plan: Any, project: Any, mechanical: Any, options: Any = None, *, catalog: Any = None) -> dict[str, Any]:
     """Check a plan revision with this Engine: ``options``: ``{"run": record}`` (optional, the run to judge the optics
-    freshness against). Returns ``{"ok", "findings", "status", "layout_validation"}``."""
+    freshness against; a run of a Project's configurations is refused with ``RUN_HAS_CONFIGURATIONS``, as by
+    ``derive_assembly_plan``). Returns ``{"ok", "findings", "status", "layout_validation"}``."""
 
     from ..assembly_plan import AssemblyPlanError, MechanicalCatalogError
     from ..assembly_plan.check import check_content
