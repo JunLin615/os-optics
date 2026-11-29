@@ -22,8 +22,12 @@ The review file (``os-optics.bom_review`` 1.0) keeps what was sent, the service'
 confirmation (the OK lines unchanged, ``REMOVED`` for every changed line); a person or an Agent may edit its decisions
 and lines before ``order quote BOM.json --confirm REVIEW.json`` sends it. ``confirmation_body`` checks it first, by the
 service's own rule: every decision names a changed line, every changed line has exactly one decision, a quantity change
-alone does not resolve a line that cannot be supplied, every line states its id, and the decisions turn the reviewed
-lines into exactly the submitted lines (``CONFIRMATION_INCONSISTENT``; nothing is sent).
+alone does not resolve a line that cannot be supplied and a replacement quantity on an ``ABOVE_LIMIT`` line is at most
+its limit, every line states its id, and the decisions turn the reviewed lines into exactly the submitted lines
+(``CONFIRMATION_INCONSISTENT``; nothing is sent). Before that, the shape of ``confirmed_changes`` is checked
+(``PART_LIST_INVALID``, ``details.decision`` and ``details.fields``; nothing is sent): an object with ``resolution_id``
+and ``decisions``, a list of decisions, each an object with a non-empty text ``line_id``, a text ``decision``, and,
+when present, a whole ``quantity`` of at least 1 and a non-empty text ``opensci_sku``.
 
 A review file also names the purchase request it belongs to, so a confirmation is only ever sent for its own BOM:
 
@@ -85,6 +89,13 @@ OK = "OK"
 #: Line statuses a quantity change alone does not resolve (the part cannot be supplied at all right now).
 UNSUPPLIABLE = ("NOT_ORDERABLE", "TEMPORARILY_UNAVAILABLE")
 DECISIONS = ("REMOVED", "QUANTITY_CHANGED", "SUBSTITUTED")
+#: The line status whose replacement quantity must stay within the line's ``limit``.
+ABOVE_LIMIT = "ABOVE_LIMIT"
+#: The decisions that carry a replacement quantity.
+QUANTITY_DECISIONS = ("QUANTITY_CHANGED", "SUBSTITUTED")
+#: The fields of ``confirmed_changes`` and of one of its decisions.
+CONFIRMED_CHANGES_FIELDS = ("resolution_id", "decisions")
+DECISION_FIELDS = ("decision", "line_id", "quantity", "opensci_sku")
 #: Local refusal codes (nothing is sent).
 BOM_INVALID = "PART_LIST_INVALID"
 CONFIRMATION_INCONSISTENT = "CONFIRMATION_INCONSISTENT"
@@ -92,6 +103,9 @@ CONFIRMATION_NOT_POSSIBLE = "CONFIRMATION_NOT_POSSIBLE"
 CONFIRMATION_BOM_MISMATCH = "CONFIRMATION_BOM_MISMATCH"
 REVIEW_OUT_COLLISION = "REVIEW_OUT_COLLISION"
 REVIEW_OUT_UNWRITABLE = "REVIEW_OUT_UNWRITABLE"
+#: The ``reason`` of the service's ``BOM_CONFIRMATION_INVALID`` problem for a quote that already records the most
+#: confirmation rounds one quote can carry (``max_rounds``): the BOM is quoted again, without ``confirmed_changes``.
+TOO_MANY_ROUNDS = "TOO_MANY_ROUNDS"
 #: The ``details.reason`` of a ``CONFIRMATION_BOM_MISMATCH`` whose review's ``submitted`` body is not the BOM it names.
 REVIEW_INCONSISTENT = "REVIEW_INCONSISTENT"
 #: The ``reason`` of a ``REVIEW_OUT_COLLISION`` (``details.staged_path`` when it is the temporary name that collides).
@@ -142,10 +156,51 @@ def _lines(document: Mapping[str, Any]) -> list[dict[str, Any]]:
     return checked
 
 
+def _whole_quantity(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def _check_confirmed_changes(changes: Any) -> None:
+    """Refuse ``confirmed_changes`` whose shape cannot be a confirmation (``PART_LIST_INVALID``, the first failure:
+    ``details.fields``, and ``details.decision``, 1-based, for a decision), before any decision is looked up. Which
+    decision kinds and lines it names is for ``confirmation_problems`` to judge."""
+
+    if not isinstance(changes, Mapping):
+        raise _invalid("confirmed_changes is an object with resolution_id and decisions", fields=["confirmed_changes"])
+    unknown = sorted(str(name) for name in set(changes) - set(CONFIRMED_CHANGES_FIELDS))
+    if unknown:
+        raise _invalid(f"confirmed_changes has unknown fields: {', '.join(unknown)} (it has "
+                       f"{', '.join(CONFIRMED_CHANGES_FIELDS)})", fields=unknown)
+    decisions = changes.get("decisions")
+    if not isinstance(decisions, list):
+        raise _invalid("confirmed_changes: decisions is a list", fields=["decisions"])
+    for index, decision in enumerate(decisions, start=1):
+        where = f"confirmed_changes decision {index}"
+        if not isinstance(decision, Mapping):
+            raise _invalid(f"{where} is not an object", decision=index, fields=[])
+        unknown = sorted(str(name) for name in set(decision) - set(DECISION_FIELDS))
+        if unknown:
+            raise _invalid(f"{where} has unknown fields: {', '.join(unknown)} (a decision has "
+                           f"{', '.join(DECISION_FIELDS)})", decision=index, fields=unknown)
+        line_id = decision.get("line_id")
+        if not isinstance(line_id, str) or not line_id:
+            raise _invalid(f"{where}: line_id is a non-empty text", decision=index, fields=["line_id"])
+        if not isinstance(decision.get("decision"), str):
+            raise _invalid(f"{where}: decision is a text ({', '.join(DECISIONS)})", decision=index, fields=["decision"],
+                           line_id=line_id)
+        if "quantity" in decision and not _whole_quantity(decision["quantity"]):
+            raise _invalid(f"{where}: quantity is a whole number of at least 1", decision=index, fields=["quantity"],
+                           line_id=line_id)
+        if "opensci_sku" in decision and (not isinstance(decision["opensci_sku"], str) or not decision["opensci_sku"]):
+            raise _invalid(f"{where}: opensci_sku is a non-empty text", decision=index, fields=["opensci_sku"],
+                           line_id=line_id)
+
+
 def purchase_bom_body(document: Mapping[str, Any], *, schema_version: str = "2") -> dict[str, Any]:
     """The request body of ``POST /api/v1/part-list-submissions`` for a purchase BOM document, in version ``2`` (the
-    file as it is, after the local check) or ``1`` (module docstring). Raises ``LocalInputError`` ``PART_LIST_INVALID``
-    for a document that cannot be sent (nothing is sent)."""
+    file as it is, after the local check of its lines and of the shape of ``confirmed_changes``) or ``1`` (module
+    docstring). Raises ``LocalInputError`` ``PART_LIST_INVALID`` for a document that cannot be sent (nothing is
+    sent)."""
 
     if schema_version not in BOM_SCHEMA_VERSIONS:
         raise ValueError(f"schema_version must be one of {', '.join(BOM_SCHEMA_VERSIONS)}")
@@ -167,6 +222,7 @@ def purchase_bom_body(document: Mapping[str, Any], *, schema_version: str = "2")
     if schema_version == "2":
         body: dict[str, Any] = {"schema": PART_LIST_SCHEMA, "schema_version": "2", "lines": lines}
         if document.get("confirmed_changes") is not None:
+            _check_confirmed_changes(document["confirmed_changes"])
             body["confirmed_changes"] = document["confirmed_changes"]
         if "mechanical_supply" in document:
             body["mechanical_supply"] = MECHANICAL_SUPPLY_NONE
@@ -258,7 +314,7 @@ def review_document(submitted: Mapping[str, Any], review: Mapping[str, Any], res
 def _apply(review_lines: Sequence[Mapping[str, Any]], decisions: Mapping[str, Mapping[str, Any]]) -> list[tuple]:
     expected = []
     for line in review_lines:
-        decision = decisions.get(line.get("line_id"))
+        decision = decisions.get(line["line_id"]) if isinstance(line.get("line_id"), str) else None
         if line.get("status") == OK or decision is None:
             expected.append(_line_key(line))
         elif decision.get("decision") == "QUANTITY_CHANGED":
@@ -272,17 +328,27 @@ def _apply(review_lines: Sequence[Mapping[str, Any]], decisions: Mapping[str, Ma
 
 def confirmation_problems(review: Mapping[str, Any], body: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The reasons ``body`` (a version-2 BOM with ``confirmed_changes``) does not confirm ``review`` (the service's
-    rule, module docstring), sorted by line id and reason; empty when it does."""
+    rule, module docstring), sorted by line id and reason; empty when it does. A ``QUANTITY_CHANGED`` or
+    ``SUBSTITUTED`` quantity above the ``limit`` of an ``ABOVE_LIMIT`` line is ``DOES_NOT_RESOLVE`` with that ``limit``
+    (a line without a whole ``limit`` is left to the service). It never raises on JSON of another shape: a decision
+    that is not an object or whose ``line_id`` is not a text is ``UNKNOWN_LINE`` (``purchase_bom_body`` refuses those
+    first)."""
 
-    review_lines = [line for line in review.get("lines", ()) if isinstance(line, Mapping)]
-    by_id = {line.get("line_id"): line for line in review_lines}
+    review = review if isinstance(review, Mapping) else {}
+    body = body if isinstance(body, Mapping) else {}
+    raw_lines = review.get("lines") if isinstance(review.get("lines"), list) else []
+    review_lines = [line for line in raw_lines if isinstance(line, Mapping)]
+    by_id = {line["line_id"]: line for line in review_lines if isinstance(line.get("line_id"), str)}
     changes = body.get("confirmed_changes") if isinstance(body.get("confirmed_changes"), Mapping) else {}
     raw = changes.get("decisions") if isinstance(changes.get("decisions"), list) else []
     problems: list[dict[str, Any]] = []
     decisions: dict[str, Mapping[str, Any]] = {}
     for decision in raw:
         line_id = decision.get("line_id") if isinstance(decision, Mapping) else None
-        kind = decision.get("decision") if isinstance(decision, Mapping) else None
+        if not isinstance(line_id, str):
+            problems.append({"line_id": None, "reason": "UNKNOWN_LINE"})
+            continue
+        kind = decision.get("decision")
         if kind not in DECISIONS:
             problems.append({"line_id": line_id, "reason": "UNKNOWN_DECISION"})
             continue
@@ -297,10 +363,14 @@ def confirmation_problems(review: Mapping[str, Any], body: Mapping[str, Any]) ->
             problems.append({"line_id": line_id, "reason": "NOT_FLAGGED"})
         elif kind == "QUANTITY_CHANGED" and line.get("status") in UNSUPPLIABLE:
             problems.append({"line_id": line_id, "reason": "DOES_NOT_RESOLVE"})
+        elif kind in QUANTITY_DECISIONS and line.get("status") == ABOVE_LIMIT and _whole_quantity(line.get("limit")) \
+                and _whole_quantity(decision.get("quantity")) and decision["quantity"] > line["limit"]:
+            problems.append({"line_id": line_id, "reason": "DOES_NOT_RESOLVE", "limit": line["limit"]})
     for line in review_lines:
-        if line.get("status") != OK and line.get("line_id") not in decisions:
-            problems.append({"line_id": line.get("line_id"), "reason": "MISSING_DECISION"})
-    lines = [line for line in body.get("lines", ()) if isinstance(line, Mapping)]
+        line_id = line.get("line_id")
+        if line.get("status") != OK and not (isinstance(line_id, str) and line_id in decisions):
+            problems.append({"line_id": line_id if isinstance(line_id, str) else None, "reason": "MISSING_DECISION"})
+    lines = [line for line in body["lines"] if isinstance(line, Mapping)] if isinstance(body.get("lines"), list) else []
     if any("line_id" not in line for line in lines):
         problems.append({"line_id": None, "reason": "LINE_IDS_REQUIRED"})
     expected = _apply(review_lines, decisions)
@@ -560,6 +630,7 @@ __all__ = [
     "REVIEW_OUT_COLLISION",
     "REVIEW_OUT_UNWRITABLE",
     "REVIEW_SCHEMA",
+    "TOO_MANY_ROUNDS",
     "bom_normal_form",
     "bom_request_digest",
     "changed_lines",

@@ -2021,7 +2021,8 @@ breadboards (`OS-MECH-*`) -- with `line_id` and `purpose` `PLAN | SPARE` optiona
            {"opensci_sku": "OS-MECH-...", "quantity": 1, "purpose": "SPARE"}]}
 ```
 
-`order quote` exits 0 when every line can be supplied (`ORDERABLE`, with the next command), 1 when some lines cannot be
+`order quote` exits 0 when every line can be supplied (`ORDERABLE`, with the next command, `order create
+RESOLUTION_ID`), 1 when some lines cannot be
 supplied as listed (`CHANGES_REQUIRED`: a line `NOT_ORDERABLE`, `TEMPORARILY_UNAVAILABLE` or `ABOVE_LIMIT`; it writes
 `bom.review.json`, or `--review-out FILE`, whose proposed confirmation keeps the other lines and removes the changed ones
 -- edit its decisions to change a quantity or substitute a part number; `order create` on that quote is refused with
@@ -2045,8 +2046,16 @@ looked up or anything is sent:
   request order), and the confirmation that would be sent must be the BOM's lines with every recorded decision and
   its own applied -- the same refusal otherwise, so the body sent is always the named BOM changed only by recorded
   decisions;
-- the proposed confirmation is checked by the service's rule (`CONFIRMATION_INCONSISTENT`, exit 65). Editing its
-  decisions and lines is how a person changes a quantity or substitutes a part number;
+- the shape of the proposed confirmation's `confirmed_changes` is checked before anything else of it:
+  `confirmed_changes` is an object with `resolution_id` and `decisions`, `decisions` is a list, and each decision is
+  an object with only `decision`, `line_id`, `quantity` and `opensci_sku`, a non-empty text `line_id`, a text
+  `decision`, and, when present, a whole `quantity` of at least 1 and a non-empty text `opensci_sku`. Otherwise:
+  `PART_LIST_INVALID`, exit 65, with `details.decision` (the decision's position, from 1), `details.fields` and,
+  when it is a valid text, `details.line_id`. A hand-written BOM with `confirmed_changes` is checked the same way;
+- the proposed confirmation is checked by the service's rule (`CONFIRMATION_INCONSISTENT`, exit 65, `details.problems`).
+  Editing its decisions and lines is how a person changes a quantity or substitutes a part number. A quantity change
+  does not resolve a line that cannot be supplied, and a `QUANTITY_CHANGED` or `SUBSTITUTED` quantity on an
+  `ABOVE_LIMIT` line is at most the line's `limit` in the review (`DOES_NOT_RESOLVE` with that `limit` otherwise);
 - a `--review-out` that is the BOM or the `--confirm` file, under any spelling (relative or absolute, `./`, `..`, case,
   a symbolic or hard link), or a directory: `REVIEW_OUT_COLLISION`, exit 64. The review file is written to a
   temporary name beside it first (`.<name>.partial`); an input under that name is refused the same way
@@ -2075,7 +2084,16 @@ included; only an argument that holds a single quote (`'` or a typographic one) 
 a typographic double quote has none, and then `resume_command` is the PowerShell text and `resume_commands.posix` the
 sh text. `cmd.exe` is not supported. After sign-in it sends the
 same body with the same idempotency key. The `next_command` of a review is printed the same way (`next_argv`,
-`next_shells`, `next_commands`) and keeps `--json` when it was given.
+`next_shells`, `next_commands`) and keeps `--json` when it was given. So is the `next_command` of an `ORDERABLE` quote,
+`os-optics order create RESOLUTION_ID`. Both repeat `--api-url` when the quote was given one, so the confirmation and
+the Order go to the service that made the quote; without it they use `OPENSCI_API_URL`, as the quote did.
+`--token-file` is not repeated, and `--address` and `--additional-order` stay the person's choice.
+
+The service bounds how many confirmation rounds one quote chain can carry. A confirmation of a quote that already
+records the most is refused with `BOM_CONFIRMATION_INVALID` and the problem `TOO_MANY_ROUNDS` (`confirmed_rounds`,
+`max_rounds`); nothing is stored. Save the lines of the proposed confirmation as a new BOM, without
+`confirmed_changes`, and quote that BOM: the new quote starts with no confirmation rounds. Quoting the first BOM
+unchanged sends its first request again, which can replay its first quote.
 From Python: `client.quote_bom(document)` (`os_optics.client.purchase_bom_body`, `review_of`, `review_document`,
 `confirmation_body`).
 

@@ -26,8 +26,9 @@ a command-line value. Every command prints one JSON document on stdout; a refusa
 * ``order quote BOM.json [--confirm REVIEW.json] [--review-out FILE] [--schema-version 2|1] [--json]``: quote a
   purchase BOM (OpenSci part numbers and quantities, e.g. from ``assembly plan bom PLAN --purchase``) with OpenSci's line
   review; changed lines are confirmed with ``--confirm`` before ordering (``os_optics.client.bom_review``). Exit 0 =
-  every line orderable (next: ``order create RESOLUTION_ID``), 1 = changes to confirm (the review file is written), 64 =
-  an unreadable input file or a review output that is an input or cannot be created (nothing sent), 65 = a BOM or
+  every line orderable (next: ``order create RESOLUTION_ID``, with the same ``--api-url`` when one was given), 1 =
+  changes to confirm (the review file is written), 64 = an unreadable input file or a review output that is an input
+  or cannot be created (nothing sent), 65 = a BOM or
   confirmation refused locally, a review of another BOM included (nothing sent), 67 = refused by the service, 73 = sent
   and answered, but the review file could not be written (the output names the quote), 77 = no token (the BOM stays in
   its file; the output says how to register or sign in and the exact command to resume with, quoted for the shells it
@@ -298,7 +299,10 @@ QUOTE_DESCRIPTION = (
     "refused before anything is sent (CONFIRMATION_BOM_MISMATCH, INPUT_FILE_UNREADABLE, CONFIRMATION_NOT_POSSIBLE). If "
     "supply changed again, the confirmation is answered with a new review (the second one is BOM.review-2.json, and so on), "
     "confirmed the same way with the same BOM. No line suppliable: BOM_NOT_ORDERABLE, the review file is written, nothing "
-    "is stored. The confirmation is checked here first (CONFIRMATION_INCONSISTENT, nothing sent). The review file is "
+    "is stored. The confirmation is checked here first, nothing sent: decisions of the wrong shape (a line_id that is "
+    "not text, a quantity that is not a whole number of at least 1, an unknown field) are PART_LIST_INVALID "
+    "(details.decision, details.fields), and decisions that do not resolve the reviewed lines, a quantity above an "
+    "ABOVE_LIMIT line's limit included, are CONFIRMATION_INCONSISTENT (details.problems). The review file is "
     "never written over the BOM or the --confirm file, nor through a temporary name that is one of them "
     "(REVIEW_OUT_COLLISION), and a review output whose directory is missing or that cannot be created is refused "
     "(REVIEW_OUT_UNWRITABLE); both before anything is sent. Without a token nothing is "
@@ -307,7 +311,9 @@ QUOTE_DESCRIPTION = (
     "PowerShell, with paths written with / there; resume_commands has the text for each shell when one text cannot "
     "serve both -- and resume_argv, the same as an argument list): the same BOM, review and output files as absolute "
     "paths, the same --schema-version and --json, so it sends the same request; repeating it never creates a second "
-    "quote. The next_command of a review is printed the same way (next_shells, next_commands, next_argv). --schema-version 1 sends "
+    "quote. The next_command of a review, and the 'order create' next_command of an orderable quote, are printed the "
+    "same way (next_shells, next_commands, next_argv) and repeat --api-url when it was given, so the Order goes to the "
+    "service that quoted it. --schema-version 1 sends "
     "the earlier part-list body for a service before BOM-only ordering (line ids filled in, no purpose, no confirmation). "
     + CONNECTION_HELP
 )
@@ -940,11 +946,25 @@ def _quote_argv(bom: str, *, schema_version: str, confirm: str | None = None, re
         argv += ["--confirm", command_path(confirm)]
     if review_out:
         argv += ["--review-out", command_path(review_out)]
-    if api_url:
-        argv += ["--api-url", api_url]
+    argv += _service_argv(api_url)
     if as_json:
         argv.append("--json")
     return argv
+
+
+def _service_argv(api_url: str | None) -> list[str]:
+    """The service-selection arguments a printed next command repeats: ``--api-url`` when the command was given one
+    (else none: the next command uses ``OPENSCI_API_URL``, as the command did)."""
+
+    return ["--api-url", api_url] if api_url else []
+
+
+def _order_create_argv(resolution_id: str, *, api_url: str | None = None) -> list[str]:
+    """The argument list of the ``order create`` command that orders an ORDERABLE quote, against the service that
+    quoted it (``_service_argv``). ``--token-file`` is not repeated (``RESUME_EXCLUDED``), and ``--address`` /
+    ``--additional-order`` are the person's choice for the Order."""
+
+    return ["os-optics", "order", "create", resolution_id, *_service_argv(api_url)]
 
 
 def _review_path(bom: Path, round_number: int) -> Path:
@@ -961,7 +981,8 @@ def _order_quote(args: argparse.Namespace) -> int:
     from .client import LocalInputError, OpenSciApiError, OpenSciConfigurationError, Recovery
     from .client.bom_review import (CHANGES_REQUIRED, CONFIRMATION_BOM_MISMATCH, IS_DIRECTORY, ORDERABLE,
                                     PARENT_MISSING, PARENT_NOT_A_DIRECTORY, REVIEW_OUT_COLLISION, REVIEW_OUT_UNWRITABLE,
-                                    SAME_AS_BOM, SAME_AS_REVIEW, bom_request_digest, changed_lines, check_confirmation_binding,
+                                    SAME_AS_BOM, SAME_AS_REVIEW, TOO_MANY_ROUNDS, bom_request_digest, changed_lines,
+                                    check_confirmation_binding,
                                     check_review_binding, confirmation_body, next_earlier_decisions, purchase_bom_body, review_document,
                                     review_of, review_out_problem, review_out_unwritable, review_round)
     from .client.credentials import resume_with
@@ -973,7 +994,7 @@ def _order_quote(args: argparse.Namespace) -> int:
         print("error: --confirm sends a confirmed BOM in schema version 2; leave out --schema-version 1", file=sys.stderr)
         return USAGE_ERROR
     bom = Path(args.bom)
-    requote = printed_command(["os-optics", "order", "quote", command_path(bom)])[0]
+    requote = printed_command(["os-optics", "order", "quote", command_path(bom), *_service_argv(args.api_url)])[0]
     # phase A: local checks, nothing resolved or sent
     try:
         bom_document = _quote_input(args.bom, "BOM.json")
@@ -1044,7 +1065,17 @@ def _order_quote(args: argparse.Namespace) -> int:
                               "quote it again.")
             _out({"status": "ERROR", "error": exc.as_dict(), "review": str(written)})
             return exit_code_for(exc)
-        if exc.code == BOM_CONFIRMATION_INVALID:
+        problems = exc.details.get("problems") if isinstance(exc.details.get("problems"), list) else []
+        if exc.code == BOM_CONFIRMATION_INVALID and any(isinstance(problem, dict) and problem.get("reason") ==
+                                                        TOO_MANY_ROUNDS for problem in problems):
+            new_quote = printed_command(["os-optics", "order", "quote", "NEW_BOM.json", *_service_argv(args.api_url)])[0]
+            source = (f"the lines of the proposed_confirmation in {args.confirm}" if args.confirm
+                      else f"the lines of {args.bom}")
+            exc.local_hint = ("This quote already records the most confirmation rounds one quote can carry "
+                              f"(details.problems: max_rounds): save {source} as a new BOM, without confirmed_changes, "
+                              f"and quote it ({new_quote}); the new quote starts with no confirmation rounds."
+                              + (f" Quoting {args.bom} unchanged can replay its first quote." if args.confirm else ""))
+        elif exc.code == BOM_CONFIRMATION_INVALID:
             exc.local_hint = ("The confirmed changes do not match the reviewed lines (details.problems): run --confirm again "
                               f"with the review file as 'order quote' wrote it, or quote the BOM again ({requote}).")
         elif exc.code == RESOLUTION_NOT_FOUND and args.confirm:
@@ -1086,7 +1117,10 @@ def _order_quote(args: argparse.Namespace) -> int:
                            next_argv=next_argv)
             code = QUOTE_CHANGES_REQUIRED
     else:
-        summary["next_command"] = f"os-optics order create {resolution_id}"
+        next_argv = _order_create_argv(str(resolution_id), api_url=args.api_url)
+        next_command, next_shells, next_commands = printed_command(next_argv)
+        summary.update(next_command=next_command, next_shells=next_shells, next_commands=next_commands,
+                       next_argv=next_argv)
     if args.json:
         summary["response"] = response
     _out(summary)

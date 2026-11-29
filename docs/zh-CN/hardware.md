@@ -57,8 +57,8 @@ os-optics order quote bom.json
 
 报价会逐行审核，结果为以下之一：
 
-- **每一行都可以供应**（`ORDERABLE`，退出码 0）。输出给出价格和下一条命令 `os-optics order create RESOLUTION_ID`。
-- **部分行无法按清单供应**（`CHANGES_REQUIRED`，退出码 1）。某一行可能不是可订购的 OpenSci 产品、暂时无法供应，或数量超过单行上限。输出列出这些行，并写出 `bom.review.json`。该文件建议保留其他行、删除有变化的行。你可以修改其中的决定，例如为超过上限的行减少数量，或换成其他料号。然后用 `os-optics order quote bom.json --confirm bom.review.json` 发送。确认之前，该报价不能下单。
+- **每一行都可以供应**（`ORDERABLE`，退出码 0）。输出给出价格和下一条命令 `os-optics order create RESOLUTION_ID`。如果报价时用了 `--api-url`，下一条命令会带上同一个 `--api-url`，订单会发到同一个服务。
+- **部分行无法按清单供应**（`CHANGES_REQUIRED`，退出码 1）。某一行可能不是可订购的 OpenSci 产品、暂时无法供应，或数量超过单行上限。输出列出这些行，并写出 `bom.review.json`。该文件建议保留其他行、删除有变化的行。你可以修改其中的决定，例如为超过上限的行减少数量（不超过该上限），或换成其他料号。然后用 `os-optics order quote bom.json --confirm bom.review.json` 发送。确认之前，该报价不能下单。如果某个决定的字段类型不对，例如 `line_id` 不是文本，会在发送之前被拒绝（`PART_LIST_INVALID`，退出码 65）。
   - 审核文件记录了它所属的清单。`--confirm` 需要同一份清单：其他清单的审核文件，或不存在的清单文件，都会在发送任何内容之前被拒绝（`CONFIRMATION_BOM_MISMATCH`、`INPUT_FILE_UNREADABLE`）。
   - 如果确认之前供应又发生变化，回复是新的审核文件 `bom.review-2.json`。用同一份清单以同样方式确认：`os-optics order quote bom.json --confirm bom.review-2.json`。
   - 审核文件绝不会覆盖清单或被确认的文件（`REVIEW_OUT_COLLISION`；不发送任何内容）。`--review-out` 所在的文件夹不存在，或该文件无法创建时，同样会被拒绝（`REVIEW_OUT_UNWRITABLE`；不发送任何内容）。

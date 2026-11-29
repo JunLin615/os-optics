@@ -17,7 +17,9 @@ BOM-only ordering (DESIGN_P section 1, the facts the Engine relies on): a versio
 ``TEMPORARILY_UNAVAILABLE`` for ``bom_unavailable``); every line OK -> 201 ``ORDERABLE``; some OK -> 201
 ``CHANGES_REQUIRED`` (persisted, its own ``resolution_id``; ``POST /orders`` refuses it with 409
 ``BOM_CHANGES_UNCONFIRMED``); none OK -> 422 ``BOM_NOT_ORDERABLE`` with the review in ``details``; a confirmed
-resubmission is checked against the review it names (422 ``BOM_CONFIRMATION_INVALID`` / 404 ``RESOLUTION_NOT_FOUND``);
+resubmission is checked against the review it names (422 ``BOM_CONFIRMATION_INVALID`` / 404 ``RESOLUTION_NOT_FOUND``;
+a replacement quantity above an ``ABOVE_LIMIT`` line's limit is ``DOES_NOT_RESOLVE`` with the ``limit``, and with
+``max_confirmation_rounds`` a quote that already records that many rounds is ``TOO_MANY_ROUNDS``);
 a replay answers 201 ``replayed: true``. With ``retired`` the stub is the BOM-only service: the retired routes answer 410
 ``ROUTE_RETIRED`` / ``ORDERING_BASIS_RETIRED`` before authentication, a version-1 part list with derived mechanics or
 mounting 422 ``ORDER_OPTION_RETIRED``, and ``POST /orders`` of the design resolution 410 ``ORDERING_BASIS_RETIRED``.
@@ -187,6 +189,8 @@ class StubState:
     max_line_quantity: int = 100
     bom_unavailable: set[str] = field(default_factory=set)
     bom_reviews: dict[str, dict[str, Any]] = field(default_factory=dict)  # resolution_id -> its bom_review
+    bom_rounds: dict[str, int] = field(default_factory=dict)  # resolution_id -> the confirmation rounds it records
+    max_confirmation_rounds: int | None = None  # None: no bound on the rounds of one quote chain
     retired: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -456,6 +460,9 @@ def _confirmation_problems(review: dict[str, Any], request: dict[str, Any]) -> l
             problems.append({"line_id": line_id, "reason": "NOT_FLAGGED"})
         elif d["decision"] == "QUANTITY_CHANGED" and line["status"] in ("NOT_ORDERABLE", "TEMPORARILY_UNAVAILABLE"):
             problems.append({"line_id": line_id, "reason": "DOES_NOT_RESOLVE"})
+        elif d["decision"] in ("QUANTITY_CHANGED", "SUBSTITUTED") and line["status"] == "ABOVE_LIMIT" \
+                and d.get("quantity", 0) > line["limit"]:
+            problems.append({"line_id": line_id, "reason": "DOES_NOT_RESOLVE", "limit": line["limit"]})
     problems += [{"line_id": l["line_id"], "reason": "MISSING_DECISION"} for l in review["lines"]
                  if l["status"] != "OK" and l["line_id"] not in decisions]
     expected = []
@@ -490,6 +497,7 @@ def _part_list_v2(state: StubState, headers: dict[str, str], body: bytes, docume
         for index, line in enumerate(lines):
             line["line_id"] = f"L{index + 1}"
     changes = document.get("confirmed_changes")
+    rounds = 0
     if changes:
         reviewed = state.bom_reviews.get(changes.get("resolution_id"))
         if reviewed is None:
@@ -497,6 +505,12 @@ def _part_list_v2(state: StubState, headers: dict[str, str], body: bytes, docume
         if reviewed["status"] != "CHANGES_REQUIRED":
             raise Refusal(422, "BOM_CONFIRMATION_INVALID", "the confirmed changes do not match",
                           {"problems": [{"reason": "REVIEW_NEEDS_NO_CHANGES"}]})
+        rounds = state.bom_rounds.get(changes["resolution_id"], 0)
+        if state.max_confirmation_rounds is not None and rounds >= state.max_confirmation_rounds:
+            raise Refusal(422, "BOM_CONFIRMATION_INVALID", "this quote already records the most confirmation rounds one "
+                          "quote can carry", {"problems": [{"reason": "TOO_MANY_ROUNDS", "confirmed_rounds": rounds,
+                                                            "max_rounds": state.max_confirmation_rounds}]})
+        rounds += 1
         problems = _confirmation_problems(reviewed, {**document, "lines": lines})
         if problems:
             raise Refusal(422, "BOM_CONFIRMATION_INVALID", "the confirmed changes do not turn the reviewed lines into the "
@@ -515,6 +529,7 @@ def _part_list_v2(state: StubState, headers: dict[str, str], body: bytes, docume
         state.part_list_submissions += 1
         resolution_id = _bom_resolution_id(state.part_list_submissions)
         state.bom_reviews[resolution_id] = review
+        state.bom_rounds[resolution_id] = rounds
         return {"schema": "opensci.commercial_submission_response", "schema_version": "1.1",
                 "submission_id": f"00000000-0000-4000-8000-{0xc0c000 + state.part_list_submissions:012x}",
                 "resolution_id": resolution_id,

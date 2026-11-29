@@ -395,3 +395,60 @@ def test_next_command_executes_and_keeps_json(kind, env, tmp_path, capsys, monke
         assert answer["status"] == "ORDERABLE" and answer["confirmed"] is True and "response" in answer
         sent = [r for r in stub.state.requests if r["method"] == "POST"]
         assert len(sent) == 1 and json.loads(sent[0]["body"]) == review["proposed_confirmation"]
+
+
+def _printed_for(answer: dict, kind: str) -> str:
+    """The text of ``answer``'s next command for ``kind``: as printed when the device prints one for that shell (on
+    Windows both), else -- PowerShell on Linux -- quoted from ``next_argv`` the same way."""
+
+    assert answer["next_command"] == printed_command(answer["next_argv"])[0]
+    return answer["next_commands"].get(kind) or printed_command(answer["next_argv"], BOTH)[2][kind]
+
+
+@pytest.mark.parametrize("kind", ["posix", "powershell"])
+def test_the_order_command_executes_against_the_service_that_quoted(kind, env, tmp_path, monkeypatch):
+    """Executed in each shell, with files in a folder whose path has spaces: a quote sent to the service named with
+    --api-url prints an ``order create`` command that, run as printed, orders the quote -- the returned resolution id --
+    at that same service, directly and after a confirmation (whose printed command keeps --api-url too). The default
+    service (OPENSCI_API_URL of the shell) receives no request."""
+
+    _shell(kind)
+    folder = _hard_folder(tmp_path)
+    ready = folder / "the bom.json"
+    ready.write_text(json.dumps(BOM), encoding="utf-8")
+    changed = folder / "the changed bom.json"
+    changed.write_text(json.dumps({**BOM, "lines": [*BOM["lines"], {"opensci_sku": "OS-MECH-TR-40", "quantity": 1}]}),
+                       encoding="utf-8")
+    (env / ".opensci").mkdir()
+    token_file(env / ".opensci" / "token", AGENT)
+    with StubServer(new_state()) as default, StubServer(new_state()) as chosen:
+        url = f"{chosen.url}/api/v1/"
+        shell_env = _shell_env(env, default.url, plain=True)
+
+        def run(line: str) -> tuple[int, dict]:
+            done = _run(kind, line, shell_env)
+            assert done.stdout.strip(), done.stderr
+            return done.returncode, json.loads(done.stdout)
+
+        def ordered() -> list[str]:
+            return [json.loads(r["body"])["resolution_id"] for r in chosen.state.requests
+                    if r["method"] == "POST" and r["path"] == "/api/v1/orders"]
+
+        code, quote = run(printed_command(["os-optics", "order", "quote", command_path(ready), "--api-url", url],
+                                          BOTH)[2][kind])
+        assert code == 0 and quote["status"] == "ORDERABLE"
+        assert quote["next_argv"] == ["os-optics", "order", "create", quote["resolution_id"], "--api-url", url]
+        code, placed = run(_printed_for(quote, kind))
+        assert code == 0 and placed["order"]["integrity"]["commercial_resolution_id"] == quote["resolution_id"]
+        assert ordered() == [quote["resolution_id"]]
+        chosen.state.bom_unavailable = {"OS-MECH-TR-40"}
+        code, review = run(printed_command(["os-optics", "order", "quote", command_path(changed), "--api-url", url],
+                                           BOTH)[2][kind])
+        assert code == 1 and review["status"] == "CHANGES_REQUIRED" and review["next_argv"][-2:] == ["--api-url", url]
+        chosen.state.bom_unavailable = set()
+        code, confirmed = run(_printed_for(review, kind))
+        assert code == 0 and confirmed["status"] == "ORDERABLE" and confirmed["confirmed"] is True
+        code, placed = run(_printed_for(confirmed, kind))
+        assert code == 0 and placed["order"]["integrity"]["commercial_resolution_id"] == confirmed["resolution_id"]
+        assert ordered() == [quote["resolution_id"], confirmed["resolution_id"]]
+        assert default.state.requests == []

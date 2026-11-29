@@ -52,7 +52,13 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   must list exactly the submitted lines, and the confirmation sent must be the BOM with every recorded decision
   applied, in every round (`REVIEW_INCONSISTENT` otherwise, nothing sent). `--review-out` never replaces an input file, directly or through its temporary name
   (`REVIEW_OUT_COLLISION`), and one that cannot be created is refused (`REVIEW_OUT_UNWRITABLE`), both before sending; a
-  review that cannot be written after sending still prints the answer and its `resolution_id` (exit 73).
+  review that cannot be written after sending still prints the answer and its `resolution_id` (exit 73). The
+  `order create` next command of an `ORDERABLE` quote is printed like the confirmation command (`next_argv`,
+  `next_shells`, `next_commands`), and both repeat `--api-url`, so the Order goes to the service that quoted. A
+  `confirmed_changes` whose decisions have the wrong shape (for example an array `line_id`) is refused with
+  `PART_LIST_INVALID` (exit 65, `details.decision`, `details.fields`) before anything is sent, and a replacement
+  quantity above an `ABOVE_LIMIT` line's limit is refused locally (`DOES_NOT_RESOLVE` with the `limit`). The service's
+  `TOO_MANY_ROUNDS` refusal gets a hint: quote the confirmed lines as a new BOM.
 - **Account handoff without a token:** the registration and sign-in URLs (`OPENSCI_ACCOUNT_URL`), the token location
   and the resume command (`resume_argv`; `resume_command` with `resume_shells`, the shells it is quoted for -- sh, and
   on Windows PowerShell and sh with one text whenever one exists, paths written with `/`; `resume_commands` per
