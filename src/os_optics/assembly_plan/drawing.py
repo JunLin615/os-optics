@@ -10,8 +10,15 @@ Refusals, in this order:
 * ``PLAN_HAS_FINDINGS`` -- the plan has ERROR or UNKNOWN findings outside the layout check (``check`` other than
   LAYOUT_VALIDATION; the drawing's validation block cannot state them, so no sheet is drawn, in either mode);
 * the plan holds your own hardware (``PLAN_USER_HARDWARE_NOT_PROJECTABLE``, from the projection);
+* the package is not this revision's, or a setting basis disagrees (``PLAN_DIR_INCONSISTENT``, from the detail);
+* the drawing has nothing to dimension (``DRAWING_NOTHING_TO_DIMENSION``, from the detail): no optic stands on the
+  board in OpenSci hardware, so the scene holds only the board; ``details`` lists the anchor items and the optics a
+  re-derive would mount (``mountable``). There is no detail package to draw a diagnostic sheet from, so this refuses in
+  either mode;
 * the layout check did not pass and no diagnostic sheet was asked for: the generator's
   ``DRAWING_REFUSED_VALIDATION_FAILED`` / ``DRAWING_REFUSED_VALIDATION_INCONCLUSIVE`` (``AssemblyDrawingError``).
+
+``PLAN_HAS_FINDINGS`` always lists the blocking findings in ``details.findings``.
 
 With ``diagnostic`` a check that did not pass gives the diagnostic sheet (``DrawingOutcome.exit_code`` 2); a passing
 check gives the Detailed drawing (exit code 0). ``out_dir`` receives the four drawing files plus ``preview.zip`` (the

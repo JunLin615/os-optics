@@ -519,7 +519,9 @@ def plan_preview(plan_or_dir: Any, *, revision: int | None = None, out: str | Pa
 
 def plan_drawing(plan_or_dir: Any, out_dir: str | Path | None = None, *, locale: str = "en", diagnostic: bool = False,
                  revision: int | None = None, mechanical: Any = None) -> Any:
-    """The assembly drawing of a revision (``drawing.plan_drawing``), judged by the findings this Engine computes now."""
+    """The assembly drawing of a revision (``drawing.plan_drawing``), judged by the findings this Engine computes now.
+    Refusals (``AssemblyPlanError``): ``PLAN_HAS_FINDINGS``, ``PLAN_USER_HARDWARE_NOT_PROJECTABLE``,
+    ``DRAWING_NOTHING_TO_DIMENSION`` (see the ``drawing`` module docstring)."""
 
     from .drawing import plan_drawing as draw
 

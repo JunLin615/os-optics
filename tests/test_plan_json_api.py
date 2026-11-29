@@ -71,3 +71,19 @@ def test_call_method_returns_the_package_files_apart():
     json_api.install_catalog(json.dumps(cat.payload() if hasattr(cat, "payload") else cat.model_dump(mode="json", by_alias=True)).encode())
     reply, files = json_api.call_method("assembly_plan_preview", {"plan": plan, "project": project, "mechanical": mechanical})
     assert reply["ok"] and "files" not in reply and files and "manifest.json" in files
+
+
+def test_a_drawing_with_nothing_to_dimension_is_refused_with_its_own_code():
+    cat, project, mechanical = _inputs()
+    derived = json_api.derive_assembly_plan(project, mechanical, {"customer_owned": ["L1"]}, catalog=cat)
+    assert derived["ok"] and derived["status"]["state"] == "READY"
+    drawing = json_api.assembly_plan_drawing(derived["plan"], derived["project"], mechanical, catalog=cat)
+    assert drawing["ok"] is False and drawing["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION"
+    details = drawing["error"]["details"]
+    assert details["code"] == "DETAIL_NOTHING_TO_DIMENSION" and details["reason"] == "NO_MOUNTED_PART"
+    assert details["mountable"][0] == {"item_id": "opt-1", "ops": [{"op": "set_supply", "item_id": "opt-1", "supply": "OPENSCI"}]}
+    assert "next" not in drawing["error"] and "findings" not in details
+    # the ops are plan ops as they stand: apply_assembly_plan_ops takes them unchanged
+    edited = json_api.apply_assembly_plan_ops(derived["plan"], derived["project"], details["mountable"][0]["ops"], mechanical,
+                                              catalog=cat)
+    assert edited["ok"] and edited["plan"]["revision"] == 2

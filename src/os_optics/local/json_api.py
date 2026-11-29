@@ -2162,7 +2162,9 @@ def assembly_plan_preview(plan: Any, project: Any, mechanical: Any, *, catalog: 
 def assembly_plan_drawing(plan: Any, project: Any, mechanical: Any, options: Any = None, *, catalog: Any = None) -> dict[str, Any]:
     """The assembly drawing of your design (drawing 4.2) of a plan revision: ``options``: ``{"locale": "en" | "zh-CN",
     "diagnostic": bool}``. Returns ``{"ok", "status", "files"}`` (the four drawing files, ``preview.zip`` and
-    ``assembly-detail.json``)."""
+    ``assembly-detail.json``). A refused drawing is ``{"ok": false, "error"}``: ``PLAN_HAS_FINDINGS`` (``details.findings``),
+    ``DRAWING_NOTHING_TO_DIMENSION`` (``details.anchor_items`` and ``details.mountable``, the plan ops of each optic a
+    re-derive would mount), or the layout check's ``DRAWING_REFUSED_*`` without ``diagnostic``."""
 
     from ..assembly_drawing import AssemblyDrawingError
     from ..assembly_plan import AssemblyPlanError, MechanicalCatalogError
