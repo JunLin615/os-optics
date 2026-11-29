@@ -11,7 +11,8 @@ assembly detail after confirming receipt. The product site is <https://opensci-o
   Jones polarization), and at every observation plane each arriving beam's position, direction, size, waist, phase,
   polarization and power, the plane's power with its bounds, two-beam interference and coherent sums, irradiance maps;
   the exposure of every element surface against its power ratings; and, from a run's light, the point spread function
-  and MTF of an image plane (diffraction and geometric), ghost images, the vector focal field of an objective, the
+  and MTF of an image plane (diffraction and geometric), [full-pupil geometric image formation](GEOMETRIC_IMAGE.md),
+  ghost images, the vector focal field of an objective, the
   coherent field of a sampled source, paraxial spacing and optical cavities.
 * **How a number states its basis.** Every quantity carries its state (`KNOWN`, `KNOWN_ZERO`, `BOUNDED`, `UNKNOWN`,
   `OUT_OF_MODEL_SCOPE`, ...). A number that is not simply the model's value -- a lower or upper bound, or an estimate

@@ -14,11 +14,11 @@ USAGE_ERROR = 64
 NOT_EVALUATED = 2
 RUN_HELP = "a run directory written by 'os-optics project run --out-dir'"
 RESULTS_DESCRIPTION = (
-    "Read the scientific results of a run directory on this device; nothing is simulated again. Each command answers one "
+    "Read the scientific results of a run directory on this device. Each command answers one "
     "question, and its own --help says what it prints: 'describe', 'targets', 'freshness', 'monitors' / 'monitor', "
     "'paths', 'power-budget', 'rays', 'wavefront', 'irradiance', 'sampled-light', 'sample-emission', 'detection', "
     "'handoff', 'exposures', 'grating-orders', 'nonlinear' and 'configurations' read what the run computed; "
-    "'pupil-field', 'focal-field', 'imaging', 'field', 'ghosts', 'cavity' and 'detector' compute an analysis from the "
+    "'pupil-field', 'focal-field', 'imaging', 'geometric-psf', 'field', 'ghosts', 'cavity' and 'detector' compute an analysis from the "
     "run's light; 'metrics' and 'columns' describe the target metrics and the export columns. A run answers separately "
     "whether the calculation completed (outcome.execution), whether the targets are met (outcome.requirements and each "
     "target's assessment: MET, UNMET, INDETERMINATE or NOT_APPLICABLE) and whether each number is usable (the quantity's "
@@ -86,10 +86,13 @@ RESULT_COMMAND_DESCRIPTIONS = {
     "focal-field": "The vector focal field of an ideal aplanatic objective at any numerical aperture: |E|^2 and S_z maps, "
                    "peak, widths, encircled energy and the energy balance, with convergence evidence. The request states "
                    "the illumination, or RUN with --monitor gives the plane's beams (HANDOFF_BEAMS).",
-    "imaging": "The point spread function (diffraction and geometric), the diffraction and geometric MTF, the encircled "
+    "imaging": "The diffraction point spread function, the diffraction and geometric MTF, the encircled "
                "energy and the wavefront of every field at an image plane: the run's light traced again with a dense "
                "pupil grid. Each quantity states its model basis, validity and convergence; a quantity outside its model "
                "states why and the others are reported.",
+    "geometric-psf": "Retrace the direct geometric image of an infinity point object at one field and wavelength. "
+                     "Write float64 pupil crossings and detector pixels to an NPZ archive, and print the same energy ledger "
+                     "and complete support metadata stored in the archive.",
     "field": "The coherent field of a sampled-field or speckle source at a plane: angular-spectrum propagation in free "
              "space, or the Collins integral of the source axis's first-order transfer through elements; irradiance maps, "
              "power, centroid and speckle contrast over realizations, with the model's conditions and convergence. "
@@ -458,6 +461,33 @@ def _imaging(args: argparse.Namespace) -> int:
     except UNEXPECTED_STRUCTURE as exc:
         return _failed(exc, results, args.run_dir)
     return _analysis_exit(doc)
+
+
+def _geometric_psf(args: argparse.Namespace) -> int:
+    from .results import GeometricPSFError, ResultsError, export_geometric_psf
+    from .results.geometric_psf import DEFAULT_GEOMETRIC_LAUNCH_GRID
+
+    results = None
+    try:
+        results = _load(args.run_dir, args.verify)
+        metadata = export_geometric_psf(
+            args.out, results, args.monitor, source_id=args.source_id, field_x_deg=args.field_deg[0],
+            field_y_deg=args.field_deg[1], wavelength_nm=args.wavelength_nm, detector_shape=tuple(args.shape),
+            pixel_pitch_mm=args.pixel_pitch_mm, center_uv_mm=tuple(args.center_uv_mm),
+            launch_grid=DEFAULT_GEOMETRIC_LAUNCH_GRID if args.launch_grid is None else args.launch_grid,
+            launch_radius_beam_radii=args.launch_radius_beam_radii, weighting=args.weighting,
+        )
+    except GeometricPSFError as exc:
+        _json_out({"status": "ERROR", "error": {"code": exc.code, "message": exc.message}})
+        return ANALYSIS_REFUSED
+    except ResultsError as exc:
+        return _error(exc.code, exc.message)
+    except OSError as exc:
+        return _error("USAGE", f"cannot write the PSF archive: {exc}")
+    except UNEXPECTED_STRUCTURE as exc:
+        return _failed(exc, results, args.run_dir)
+    _json_out(metadata)
+    return 0
 
 
 def _detector(args: argparse.Namespace) -> int:
@@ -865,13 +895,33 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     focal.add_argument("--request", required=True, help="the request JSON file ('os-optics schema focal-field-request' prints its schema)")
     focal.add_argument("--monitor", help="the observation plane whose beams light the objective's pupil")
     focal.set_defaults(handler=_focal_field)
-    image = sub.add_parser("imaging", help="point spread function, diffraction and geometric MTF, encircled energy and wavefront of every field at an "
+    image = sub.add_parser("imaging", help="diffraction point spread function, diffraction and geometric MTF, encircled energy and wavefront of every field at an "
                                            "image plane: the run's light traced again with a dense pupil grid, with model basis, validity and convergence",
                            description=_described("imaging"), epilog=ANALYSIS_EPILOG)
     image.add_argument("run_dir", help=RUN_HELP)
     image.add_argument("--monitor", required=True, help="the image plane (an observation plane id)")
     image.add_argument("--request", help="the request JSON file ('os-optics schema imaging-request' prints its schema); omitted: every field with the defaults")
     image.set_defaults(handler=_imaging)
+    geometric_psf = sub.add_parser(
+        "geometric-psf", help="export a floating-point geometric PSF and energy ledger",
+        description=_described("geometric-psf"), epilog=ANALYSIS_EPILOG,
+    )
+    geometric_psf.add_argument("run_dir", help=RUN_HELP)
+    geometric_psf.add_argument("--monitor", required=True, help="observation plane id")
+    geometric_psf.add_argument("--source-id", required=True, help="source template id")
+    geometric_psf.add_argument("--field-deg", nargs=2, metavar=("X", "Y"), type=float, default=(0.0, 0.0),
+                               help="object field angles about the nominal source, degrees")
+    geometric_psf.add_argument("--wavelength-nm", required=True, type=float, help="one of the source's configured lines, nm")
+    geometric_psf.add_argument("--shape", nargs=2, metavar=("HEIGHT", "WIDTH"), type=int, required=True, help="raster shape in pixels")
+    geometric_psf.add_argument("--pixel-pitch-mm", type=float, required=True, help="detector pixel pitch")
+    geometric_psf.add_argument("--center-uv-mm", nargs=2, metavar=("U", "V"), type=float, default=(0.0, 0.0),
+                               help="detector raster center in the monitor's local coordinates, mm")
+    geometric_psf.add_argument("--launch-grid", type=int, help="launch samples per diameter")
+    geometric_psf.add_argument("--launch-radius-beam-radii", type=float, help="override the pupil radius inferred from the clear entrance")
+    geometric_psf.add_argument("--weighting", choices=("transmitted", "uniform"), default="transmitted",
+                               help="trace optical throughput or give equal weight to arriving pupil samples")
+    geometric_psf.add_argument("--out", required=True, help="output NPZ file")
+    geometric_psf.set_defaults(handler=_geometric_psf)
     fld = sub.add_parser("field", help="the coherent field of a sampled-field or speckle source at a plane: angular-spectrum propagation in free space or "
                                        "the Collins integral of the source axis's first-order transfer through elements, irradiance maps, power, centroid "
                                        "and speckle contrast over realizations, with model conditions and convergence",
