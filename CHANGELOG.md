@@ -72,6 +72,13 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   - JSON Schemas (`os-optics schema assembly-plan | assembly-plan-ops | design-bom | purchase-bom | bom-review |
     public-mechanical-catalog`).
 - `scripts/local_assembly_smoke.py` runs the plan journey on an installed wheel. CI runs it on the candidate wheel.
+- **Native sequential prescription import:** `os_optics.prescription.read_prescription_project(path, catalog=...)`
+  opens a centered sequential `.zmx`, `.len` or `.seq` file as a validated native Project with editable elements, field
+  probes and the prescribed image plane; the zoom positions of a multi-configuration file become native
+  configurations. See [Importing a lens prescription](docs/engine/PRESCRIPTION_IMPORT.md).
+- **System aperture:** the optional `system_aperture` of a Project or configuration (`ENTRANCE_PUPIL_DIAMETER`,
+  `OBJECT_NA`, `IMAGE_F_NUMBER`, `FLOAT_BY_STOP`), `system_aperture_analysis` and `trace_system_pupil`, and `os-optics
+  project pupil`. See [System aperture analysis](docs/engine/SYSTEM_APERTURE.md).
 
 ### Changed
 
