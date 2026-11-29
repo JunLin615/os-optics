@@ -45,6 +45,14 @@ PLAN_DESCRIPTION = (
 PLAN_EPILOG = ("exit codes: 0 = done, plan READY or READY_WITH_WARNINGS; 1 = plan HAS_ERRORS (written); 2 = plan INCOMPLETE "
                "(written; draw: diagnostic sheet); 64 = usage / unreadable or unwritable file; 65 = refused, nothing written; "
                "66 = plan directory inconsistent; 70 = internal error; 130 = interrupted")
+DRAW_EPILOG = ("exit codes: 0 = the Detailed drawing; 2 = a diagnostic sheet (--diagnostic, the layout check did not pass); "
+               "64 = usage / unreadable or unwritable file; 65 = refused, nothing written: error.code PLAN_HAS_FINDINGS "
+               "(the plan has ERROR or UNKNOWN findings, listed in error.details.findings), "
+               "PLAN_USER_HARDWARE_NOT_PROJECTABLE (the plan holds your own hardware), DRAWING_NOTHING_TO_DIMENSION (only "
+               "the board would be drawn: every optic and component is your own or stands without OpenSci hardware; "
+               "error.details.mountable names the optics a re-derive would mount, and next gives the commands), "
+               "DRAWING_REFUSED_VALIDATION_FAILED / DRAWING_REFUSED_VALIDATION_INCONCLUSIVE (the layout check, without "
+               "--diagnostic); 66 = plan directory inconsistent; 70 = internal error; 130 = interrupted")
 
 
 def _out(doc: Any) -> None:
@@ -347,9 +355,27 @@ def _preview(args: argparse.Namespace) -> int:
     return _state_exit(checked)
 
 
+def _nothing_to_dimension_next(plan_dir: str, revision: Any, details: dict[str, Any]) -> list[str]:
+    """The commands after a ``DRAWING_NOTHING_TO_DIMENSION`` refusal: for each optic a re-derive would mount, the edit
+    that lets OpenSci supply it, then one ``derive --from`` of the plan's bound Project and the draw; preview, view and
+    the design BOM always follow."""
+
+    from .assembly_plan.contract import PROJECTS_DIR
+
+    mountable = details.get("mountable") or []
+    commands = [f"os-optics assembly plan edit {plan_dir} --op '{json.dumps(op)}'" for entry in mountable for op in entry["ops"]]
+    if mountable:
+        project = f"{plan_dir}/{PROJECTS_DIR}/{revision.bindings.project.project_hash.digest}.json"
+        commands += [f"os-optics assembly plan derive {project} --from {plan_dir}",
+                     f"os-optics assembly plan draw {plan_dir} --out DRAWING_DIR"]
+    return commands + [f"os-optics assembly plan preview {plan_dir} --out preview.zip", f"os-optics view {plan_dir}",
+                       f"os-optics assembly plan bom {plan_dir} --design"]
+
+
 def _draw(args: argparse.Namespace) -> int:
     from .assembly_drawing import AssemblyDrawingError
     from .assembly_plan import plan_drawing
+    from .assembly_plan.contract import AssemblyPlanError, AssemblyPlanErrorCode
 
     plan = _open(args)
     try:
@@ -357,6 +383,12 @@ def _draw(args: argparse.Namespace) -> int:
                                mechanical=args.mechanical or None)
     except AssemblyDrawingError as exc:
         _out({"status": "ERROR", "error": exc.as_dict()})
+        return INPUT_REFUSED
+    except AssemblyPlanError as exc:
+        if exc.code is not AssemblyPlanErrorCode.DRAWING_NOTHING_TO_DIMENSION:
+            raise
+        _out({"status": "ERROR", "error": exc.as_dict(),
+              "next": _nothing_to_dimension_next(args.plan_dir, plan.revision(args.revision), exc.details)})
         return INPUT_REFUSED
     _out({**outcome.summary(), "out": args.out})
     return outcome.exit_code
@@ -440,8 +472,8 @@ def register(assembly: Any) -> None:
                                               "(no token, no network)", description=PLAN_DESCRIPTION, epilog=PLAN_EPILOG)
     sub = p_plan.add_subparsers(dest="plan_command", required=True)
 
-    def add(name: str, help_text: str, work) -> argparse.ArgumentParser:
-        parser = sub.add_parser(name, help=help_text, description=help_text, epilog=PLAN_EPILOG)
+    def add(name: str, help_text: str, work, epilog: str = PLAN_EPILOG) -> argparse.ArgumentParser:
+        parser = sub.add_parser(name, help=help_text, description=help_text, epilog=epilog)
         parser.set_defaults(handler=_guard(work))
         return parser
 
@@ -512,7 +544,8 @@ def register(assembly: Any) -> None:
     preview.add_argument("--dir", action="store_true", help="write the package files into a directory instead of a .zip")
     _common(preview)
 
-    draw = add("draw", "draw the assembly drawing of your design (SVG, PDF, result, manifest; never uploaded)", _draw)
+    draw = add("draw", "draw the assembly drawing of your design (SVG, PDF, result, manifest; never uploaded): it "
+                       "dimensions the OpenSci hardware that holds your optics on the board", _draw, DRAW_EPILOG)
     draw.add_argument("plan_dir")
     draw.add_argument("--out", required=True, help="the output directory (the four drawing files, preview.zip, assembly-detail.json)")
     draw.add_argument("--locale", choices=("en", "zh-CN"), default="en")

@@ -53,6 +53,7 @@ E4 (local outputs)::
     projection.project_plan_package(revision: AssemblyPlanRevisionV1, context) -> AssemblyPreviewPackageV1
         (part_ref = item_id; refuses USER_MECH plans with PLAN_USER_HARDWARE_NOT_PROJECTABLE)
     detail.project_plan_detail(package, revision, context) -> AssemblyDetailPackageV1
+        (refuses a scene with nothing to dimension with DRAWING_NOTHING_TO_DIMENSION)
     drawing.plan_drawing(plan_or_dir, out_dir, *, locale="en", diagnostic=False, revision=None) -> DrawingOutcome
     viewer.view_plan(...)
     viewer.assembly.assembly_view_scene(package, *, validation=None, findings=None, focus_items=None)
@@ -1613,6 +1614,7 @@ class AssemblyPlanErrorCode(StrEnum):
     PLAN_HAS_FINDINGS = "PLAN_HAS_FINDINGS"
     PLAN_USER_HARDWARE_NOT_PROJECTABLE = "PLAN_USER_HARDWARE_NOT_PROJECTABLE"
     PURCHASE_BOM_EMPTY = "PURCHASE_BOM_EMPTY"
+    DRAWING_NOTHING_TO_DIMENSION = "DRAWING_NOTHING_TO_DIMENSION"
     MECHANICAL_CATALOG_NOT_AVAILABLE = "MECHANICAL_CATALOG_NOT_AVAILABLE"
     MECHANICAL_CATALOG_INVALID = "MECHANICAL_CATALOG_INVALID"
     MECHANICAL_SCHEMA_UNSUPPORTED = "MECHANICAL_SCHEMA_UNSUPPORTED"

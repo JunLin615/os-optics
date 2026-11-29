@@ -15,7 +15,13 @@ package with the same fixed, closed rule table OpenSci applies to a delivered pa
 ``setting_bases`` is the provenance cross-check: the basis of every setting as the plan revision states it. A scene
 setting whose basis disagrees refuses the projection (``PLAN_DIR_INCONSISTENT``, ``details.code`` ``DETAIL_PROVENANCE_MISMATCH``). The catalog model of each
 customer-supplied catalog optic and the Simplified Chinese design BOM line names come from the plan's items and its
-design BOM. Pure: no file, network, clock or environment access.
+design BOM.
+
+A scene the rule table gives no dimension for refuses the projection with ``DRAWING_NOTHING_TO_DIMENSION``
+(``nothing_to_dimension``): the scene holds only the board, because every optic and component of the plan is placed as
+an anchor at its design position (your own parts, as in an imported prescription, or optics without OpenSci hardware).
+Its details name those anchor items and, in ``mountable``, the catalog optics a re-derive would mount, with the plan ops
+that let OpenSci supply them. Pure: no file, network, clock or environment access.
 """
 
 from __future__ import annotations
@@ -43,7 +49,8 @@ from .._vendor.shared_contracts.assembly_detail import (
 from .._vendor.shared_contracts.assembly_preview import AssemblyPreviewPackageV1
 from .._vendor.shared_contracts.assembly_preview.scene import (OPTICAL_CENTRE_DATUM, AssemblyPreviewSceneV1, PartCategoryV1,
                                                                 SettingKindV1, SupportRelationV1)
-from .contract import AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1, PlanFactBasisV1
+from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1, ItemIdentityKindV1, ItemRoleV1,
+                       MountingV1, PlanFactBasisV1, SupplyReasonV1, SupplyV1)
 from .projection import SETTING_BASIS
 
 DETAIL_PROJECTOR_ID = "os-optics.assembly_plan.detail"
@@ -52,6 +59,12 @@ DETAIL_PROJECTOR_VERSION = "1.0.0"  # the rule table of OpenSci's detail project
 _PLAN = (MeasureAxisV1.WORLD_X, MeasureAxisV1.WORLD_Y)
 _AXES = (MeasureAxisV1.WORLD_X, MeasureAxisV1.WORLD_Y, MeasureAxisV1.WORLD_Z)
 LOCAL_RELEASE = DetailReleaseRefV1(basis=ReleaseBasisV1.LOCAL_PLAN)
+#: ``details.anchor_items`` of a ``DRAWING_NOTHING_TO_DIMENSION`` refusal lists at most this many items
+#: (``anchor_items_total`` counts them all).
+ANCHOR_ITEMS_LIMIT = 64
+NOTHING_TO_DIMENSION_MESSAGE = (
+    "the drawing has nothing to dimension: no optic of this plan stands on the board in OpenSci hardware (each optic and "
+    "component is placed as an anchor at its design position); preview, view and the design BOM show the plan")
 
 
 def _board_top(scene: AssemblyPreviewSceneV1) -> PointRefV1:
@@ -187,9 +200,54 @@ def line_names_zh_cn(package: AssemblyPreviewPackageV1, design_bom: Mapping[str,
             if line.get("line_id") in used and line.get("display_name_zh_cn")}
 
 
+def _mountable(item: Any, context: Any) -> dict[str, Any] | None:
+    """``{"item_id", "ops"}`` when a re-derive (``derive --from``) would mount the ANCHOR catalog optic ``item`` after
+    ``ops``: an optic you own of a catalog product with known mechanics takes ``set_supply OPENSCI``; an
+    OpenSci-supplied one placed as an anchor takes no op. None for every other item."""
+
+    if (item.role is not ItemRoleV1.OPTIC or item.mounting is not MountingV1.ANCHOR
+            or item.identity.kind is not ItemIdentityKindV1.OS_OPT):
+        return None
+    optic_mechanics = getattr(context, "optic_mechanics", None)
+    if optic_mechanics is None or optic_mechanics(item) is None:
+        return None
+    if item.supply is SupplyV1.CUSTOMER_OWNED and item.supply_reason is SupplyReasonV1.CUSTOMER_OWNED:
+        return {"item_id": item.item_id, "ops": [{"op": "set_supply", "item_id": item.item_id, "supply": SupplyV1.OPENSCI.value}]}
+    if item.supply is SupplyV1.OPENSCI and item.supply_reason is None:
+        return {"item_id": item.item_id, "ops": []}
+    return None
+
+
+def nothing_to_dimension(package: AssemblyPreviewPackageV1, revision: AssemblyPlanRevisionV1, context: Any) -> AssemblyPlanError:
+    """The ``DRAWING_NOTHING_TO_DIMENSION`` refusal of a scene the rule table gives no dimension for.
+
+    ``details``: ``code`` ``DETAIL_NOTHING_TO_DIMENSION``; ``reason`` ``NO_MOUNTED_PART`` (the scene holds only the
+    board) or ``NO_DIMENSIONABLE_FEATURE``; ``board_item_id``; ``scene_parts`` (sorted); ``anchor_items`` (every plan
+    item that is not a scene part, sorted by item id, at most ``ANCHOR_ITEMS_LIMIT``: item id, role, design instance id,
+    supply and supply reason) with ``anchor_items_total``; ``mountable`` (``_mountable`` of each such item, possibly
+    empty)."""
+
+    scene = package.scene
+    parts = sorted(p.part_ref for p in scene.parts)
+    board = scene.breadboard.part_ref
+    in_scene = set(parts)
+    anchors = sorted((item for item in revision.items if item.item_id not in in_scene), key=lambda item: item.item_id)
+    rows = [{"item_id": item.item_id, "role": item.role.value, "design_instance_id": item.design_instance_id,
+             "supply": item.supply.value, "supply_reason": None if item.supply_reason is None else item.supply_reason.value}
+            for item in anchors]
+    mountable = [entry for entry in (_mountable(item, context) for item in anchors) if entry is not None]
+    details = {"code": "DETAIL_NOTHING_TO_DIMENSION",
+               "reason": "NO_MOUNTED_PART" if parts == [board] else "NO_DIMENSIONABLE_FEATURE",
+               "board_item_id": board, "scene_parts": parts, "anchor_items": rows[:ANCHOR_ITEMS_LIMIT],
+               "anchor_items_total": len(rows), "mountable": mountable}
+    return AssemblyPlanError(AssemblyPlanErrorCode.DRAWING_NOTHING_TO_DIMENSION, NOTHING_TO_DIMENSION_MESSAGE, details)
+
+
 def project_plan_detail(package: AssemblyPreviewPackageV1, revision: AssemblyPlanRevisionV1, context: Any) -> AssemblyDetailPackageV1:
     """The Assembly Detail Package (3.2) of a verified LOCAL_PLAN preview ``package`` of ``revision``. ``context`` gives
-    the revision's design BOM (``context.design_bom``)."""
+    the revision's design BOM (``context.design_bom``) and the optics' mechanics (``context.optic_mechanics``, read for
+    ``mountable``). Refuses a package of another revision or setting basis (``PLAN_DIR_INCONSISTENT``) and a scene with
+    nothing to dimension (``DRAWING_NOTHING_TO_DIMENSION``, ``nothing_to_dimension``)."""
 
     binding = package.manifest.binding
     if not binding.local or binding.local_plan.plan_digest.digest != revision.content_digest:  # type: ignore[union-attr]
@@ -205,8 +263,7 @@ def project_plan_detail(package: AssemblyPreviewPackageV1, revision: AssemblyPla
                 {"code": "DETAIL_PROVENANCE_MISMATCH", "part_ref": setting.part_ref, "kind": setting.kind.value})
     dimensions = assembly_detail_dimensions(package.scene)
     if not dimensions:
-        raise AssemblyPlanError(AssemblyPlanErrorCode.PLAN_HAS_FINDINGS, "the preview scene has no dimensionable feature",
-                                {"code": "DETAIL_NOTHING_TO_DIMENSION"})
+        raise nothing_to_dimension(package, revision, context)
     design_bom = getattr(context, "design_bom", None) or {}
     try:
         return build_assembly_detail(preview=package, release=LOCAL_RELEASE, dimensions=dimensions,

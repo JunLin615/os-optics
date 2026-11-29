@@ -77,7 +77,9 @@ def test_a_package_of_another_revision_or_basis_is_refused(reference):
     assert caught.value.details["code"] == "DETAIL_PROVENANCE_MISMATCH"
 
 
-def test_a_customer_owned_anchor_optic_names_its_catalog_model():
+def _anchor_only() -> tuple:
+    """The reference revision with its lens customer-owned and placed as an anchor: the scene holds only the board."""
+
     data = fx.content()
     lens = fx.item(data, "opt-1")
     lens.update({"mounting": "ANCHOR", "supply": "CUSTOMER_OWNED", "supply_reason": "CUSTOMER_OWNED",
@@ -88,14 +90,30 @@ def test_a_customer_owned_anchor_optic_names_its_catalog_model():
     data["items"] = [i for i in data["items"] if i["item_id"] not in ("mnt-1", "pst-1", "hld-1")]
     data["links"] = []
     rev = fx.revision(data)
-    ctx = fx.context(rev)
+    return rev, fx.context(rev)
+
+
+def test_a_customer_owned_anchor_optic_names_its_catalog_model():
+    rev, ctx = _anchor_only()
     package = project_plan(rev, ctx).package
     anchor = next(a for a in package.scene.beam_reference.design_anchors if a.instance_id == "L1")
     assert anchor.customer_supply.reason.value == "CUSTOMER_OWNED" and anchor.customer_supply.opensci_sku == fx.LENS_SKU
     assert anchor.customer_supply.reserved_envelope.basis == "CATALOG_DESIGN_GEOMETRY"
-    # a board alone has nothing to dimension
-    with pytest.raises(AssemblyPlanError):
+    # a board alone has nothing to dimension: a refusal of its own, not a findings refusal
+    with pytest.raises(AssemblyPlanError) as caught:
         project_plan_detail(package, rev, ctx)
+    error = caught.value
+    assert error.code is AssemblyPlanErrorCode.DRAWING_NOTHING_TO_DIMENSION
+    details = error.details
+    assert details["code"] == "DETAIL_NOTHING_TO_DIMENSION" and details["reason"] == "NO_MOUNTED_PART"
+    assert details["scene_parts"] == ["brd-1"] and details["board_item_id"] == "brd-1"
+    lens = next(a for a in details["anchor_items"] if a["item_id"] == "opt-1")
+    assert lens == {"item_id": "opt-1", "role": "OPTIC", "design_instance_id": "L1", "supply": "CUSTOMER_OWNED",
+                    "supply_reason": "CUSTOMER_OWNED"}
+    assert details["anchor_items_total"] == len(details["anchor_items"]) == len(rev.items) - 1
+    assert [a["item_id"] for a in details["anchor_items"]] == sorted(a["item_id"] for a in details["anchor_items"])
+    assert details["mountable"] == [{"item_id": "opt-1", "ops": [{"op": "set_supply", "item_id": "opt-1", "supply": "OPENSCI"}]}]
+    assert "findings" not in details and error.as_dict()["code"] == "DRAWING_NOTHING_TO_DIMENSION"
 
 
 # ------------------------------------------------------------------------------------------------ drawing
@@ -155,6 +173,29 @@ def test_plan_findings_outside_the_layout_check_refuse_both_modes(reference):
             plan_drawing(rev, None, context=ctx, diagnostic=diagnostic, findings=[error])
         assert caught.value.code is AssemblyPlanErrorCode.PLAN_HAS_FINDINGS
         assert caught.value.details["findings"][0]["code"] == "HEIGHT_NOT_REACHABLE"
+
+
+def test_nothing_to_dimension_is_refused_with_its_own_code_in_both_modes(tmp_path):
+    rev, ctx = _anchor_only()
+    for diagnostic in (False, True):
+        out = tmp_path / f"out-{diagnostic}"
+        with pytest.raises(AssemblyPlanError) as caught:
+            plan_drawing(rev, out, context=ctx, diagnostic=diagnostic)
+        assert caught.value.code is AssemblyPlanErrorCode.DRAWING_NOTHING_TO_DIMENSION
+        assert caught.value.code is not AssemblyPlanErrorCode.PLAN_HAS_FINDINGS
+        assert caught.value.details["reason"] == "NO_MOUNTED_PART" and not out.exists()  # nothing written
+
+
+def test_blocking_findings_come_before_nothing_to_dimension():
+    rev, ctx = _anchor_only()
+    error = f.make_finding(PlanFindingCodeV1.HEIGHT_NOT_REACHABLE, item_ids=("opt-1", "brd-1"), check=FindingCheckV1.PLAN_INTERFACES,
+                           basis=FindingBasisV1.FACT, source=FindingSourceV1.CHECK, details={"reachable_axis_height_mm": 100.0})
+    for diagnostic in (False, True):
+        with pytest.raises(AssemblyPlanError) as caught:
+            plan_drawing(rev, None, context=ctx, diagnostic=diagnostic, findings=[error])
+        assert caught.value.code is AssemblyPlanErrorCode.PLAN_HAS_FINDINGS
+        assert caught.value.details["findings"] == [{"finding_id": error.finding_id, "code": "HEIGHT_NOT_REACHABLE",
+                                                     "item_ids": ["brd-1", "opt-1"]}]
 
 
 def test_a_local_package_is_drawn_only_with_its_own_design_bom(reference):

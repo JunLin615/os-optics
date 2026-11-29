@@ -219,11 +219,15 @@ def input_vocabulary(detail: VerifiedAssemblyDetailV1, validation: AssemblyLocal
 
 def allowed_vocabulary(detail: VerifiedAssemblyDetailV1, validation: AssemblyLocalValidationV1,
                        generator_values: Iterable[str] = ()) -> frozenset[str]:
-    """Inputs + templates + the generator identity values of this run (engine version, build id)."""
+    """Inputs + templates + the generator identity values of this run (engine version, build id). A LOCAL_PLAN package
+    also admits its revision label ``r<revision>`` (the sheet's source label ``<plan_id> r<revision>``)."""
 
     extra: set[str] = set()
     for value in generator_values:
         extra |= tokens(value)
+    binding = detail.preview.manifest.binding
+    if getattr(binding, "local_plan", None) is not None:
+        extra |= tokens(f"r{binding.local_plan.revision}")
     return input_vocabulary(detail, validation) | template_vocabulary() | frozenset(extra)
 
 
