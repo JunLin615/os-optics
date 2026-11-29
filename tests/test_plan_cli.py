@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import shlex
 from contextlib import redirect_stderr, redirect_stdout
 
 import derive_helpers as h
@@ -139,3 +140,115 @@ def test_a_thread_the_designations_cannot_carry_is_a_usage_error_not_a_crash(tmp
     code, doc, _ = run("assembly", "plan", "edit", str(tmp_path / "plan"), "--op",
                        json.dumps({"op": "set_board", "customer_table": table}))
     assert code == 65 and doc["error"]["code"] == "PLAN_OP_INVALID" and doc["error"]["details"]["op_code"] == "OP_MALFORMED"
+
+
+# ------------------------------------------------------------------------------------------------ nothing to dimension
+
+BOARD_300X150 = "OS-MECH-TEST-BREADBOARD-300X150-M6G25"
+LEN_DIR = h.ROOT / "fixtures" / "len"
+
+
+def _command(text: str, plan, **places: str) -> list[str]:
+    """A printed ``next`` command as argv for ``main`` (without ``os-optics``); ``places``: placeholder -> value."""
+
+    argv = shlex.split(text)
+    assert argv[0] == "os-optics"
+    return [places.get(arg, arg) for arg in argv[1:]]
+
+
+def _board_rectangle(revision: dict, mechanical: str) -> tuple[float, float, float, float]:
+    board = next(i for i in revision["items"] if i["role"] == "BREADBOARD")
+    document = json.loads(open(mechanical, encoding="utf-8").read())
+    size = next(i for i in document["identities"] if i.get("opensci_sku") == board["identity"]["opensci_sku"])
+    x, y, _ = board["placement"]["pose_in_lab"]["position_mm"]
+    return x, y, x + size["size_x_mm"], y + size["size_y_mm"]
+
+
+def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimension(tmp_path):
+    project = tmp_path / "focus.json"
+    project.write_text(json.dumps(h.project("focus", catalog()).payload()))
+    plan = (tmp_path / "plan").as_posix()
+    code, doc, _ = run("assembly", "plan", "derive", str(project), "--out", plan, "--customer-owned", "L1")
+    assert code == 0, doc
+    # the in-bounds scene: both design origins on the board (this edit picks a board that holds the 200 mm design)
+    code, doc, _ = run("assembly", "plan", "edit", plan, "--op",
+                       json.dumps({"op": "set_board", "opensci_sku": BOARD_300X150, "recentre": True}))
+    assert code == 0 and doc["status"] == "READY", doc
+    code, revision, _ = run("assembly", "plan", "show", plan, "--json")
+    assert code == 0
+    x0, y0, x1, y1 = _board_rectangle(revision, MECHANICAL[0])
+    placed = [i for i in revision["items"] if i.get("design_instance_id") is not None]
+    assert {i["design_instance_id"] for i in placed} == {"SRC", "L1"}
+    for item in placed:
+        x, y, z = item["placement"]["pose_in_lab"]["position_mm"]
+        assert x0 <= x <= x1 and y0 <= y <= y1 and z > 0, item
+    code, doc, _ = run("assembly", "plan", "check", plan)
+    assert code == 0 and doc["status"] == "READY" and doc["findings"] == []  # no ERROR / UNKNOWN / WARNING
+    code, doc, _ = run("assembly", "plan", "preview", plan, "--out", str(tmp_path / "preview.zip"))
+    assert code == 0 and doc["parts"] == 1
+    for extra in ((), ("--diagnostic",)):
+        code, doc, _ = run("assembly", "plan", "draw", plan, "--out", str(tmp_path / "drawing"), *extra)
+        assert code == 65 and doc["status"] == "ERROR"
+        assert doc["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION" and doc["error"]["code"] != "PLAN_HAS_FINDINGS"
+        assert doc["error"]["details"]["mountable"] == [
+            {"item_id": "opt-1", "ops": [{"op": "set_supply", "item_id": "opt-1", "supply": "OPENSCI"}]}]
+        assert not (tmp_path / "drawing").exists()
+    head = revision["bindings"]["project"]["project_hash"]["digest"]
+    assert doc["next"] == [
+        f"os-optics assembly plan edit {plan} --op '{{\"op\": \"set_supply\", \"item_id\": \"opt-1\", \"supply\": \"OPENSCI\"}}'",
+        f"os-optics assembly plan derive {plan}/projects/{head}.json --from {plan}",
+        f"os-optics assembly plan draw {plan} --out DRAWING_DIR",
+        f"os-optics assembly plan preview {plan} --out preview.zip",
+        f"os-optics view {plan}",
+        f"os-optics assembly plan bom {plan} --design"]
+    places = {"DRAWING_DIR": str(tmp_path / "remedy-drawing"), "preview.zip": str(tmp_path / "remedy.zip")}
+    edit, derive, draw, preview, view, bom = (_command(text, plan, **places) for text in doc["next"])
+    code, doc, _ = run(*edit)
+    assert code == 0 and doc["status"] == "READY", doc
+    code, doc, _ = run(*derive)
+    assert code in (0, 1) and doc["revision"] == 4, doc
+    code, items, _ = run("assembly", "plan", "show", plan, "--items")
+    lens = next(i for i in items["items"] if i["item_id"] == "opt-1")
+    assert lens["mounting"] == "CHAIN" and lens["supply"] == "OPENSCI" and len(lens["chain"]) == 3
+    code, doc, _ = run(*draw)
+    assert code in (0, 2), doc  # the revision-4 drawing (the text gate admits its r4 source label)
+    assert (tmp_path / "remedy-drawing" / "assembly_drawing.svg").is_file()
+    code, doc, _ = run(*preview)
+    assert code == 0 and doc["parts"] > 1
+    code, doc, _ = run(*bom, mechanical=None)
+    assert code == 0 and doc["schema"] == "os-optics.design_bom"
+    # the viewer opens a browser: its command is checked by writing its page instead
+    code, _, err = run(*view, "--write-html", str(tmp_path / "view.html"))
+    assert code == 0, err
+
+
+def test_draw_of_an_imported_prescription_plan_says_there_is_nothing_to_dimension(tmp_path):
+    from os_optics.local import load_public_catalog
+    from os_optics.prescription import read_prescription_project
+
+    catalog_file = str(LEN_DIR / "catalog.json")
+    optical = load_public_catalog((LEN_DIR / "catalog.json").read_bytes())
+    imported = read_prescription_project(LEN_DIR / "kingslake.len", catalog=optical)
+    project = tmp_path / "kingslake.json"
+    project.write_text(json.dumps(imported.payload()), encoding="utf-8")
+    plan = (tmp_path / "plan").as_posix()
+    code, doc, _ = run("assembly", "plan", "derive", str(project), "--out", plan, "--catalog", catalog_file)
+    assert code == 0 and doc["status"] == "READY" and doc["findings"] == [], doc
+    code, doc, _ = run("assembly", "plan", "check", plan, "--catalog", catalog_file)
+    assert code == 0 and doc["status"] == "READY" and doc["findings"] == []
+    code, doc, _ = run("assembly", "plan", "draw", plan, "--out", str(tmp_path / "drawing"), "--catalog", catalog_file)
+    assert code == 65 and doc["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION", doc
+    details = doc["error"]["details"]
+    assert details["reason"] == "NO_MOUNTED_PART" and details["anchor_items_total"] == 7 and len(details["anchor_items"]) == 7
+    assert all(a["supply"] == "CUSTOMER_OWNED" and a["supply_reason"] in ("CUSTOMER_LIGHT_SOURCE", "NOT_IN_CATALOG")
+               for a in details["anchor_items"])
+    assert details["mountable"] == []
+    assert doc["next"] == [f"os-optics assembly plan preview {plan} --out preview.zip", f"os-optics view {plan}",
+                           f"os-optics assembly plan bom {plan} --design"]  # no edit or derive: nothing OpenSci can mount
+    places = {"preview.zip": str(tmp_path / "preview.zip")}
+    for text in doc["next"]:
+        argv = _command(text, plan, **places)
+        if argv[0] == "view":
+            argv += ["--write-html", str(tmp_path / "view.html")]
+        code, out, err = run(*argv, "--catalog", catalog_file) if argv[0] != "view" else run(*argv)
+        assert code == 0, (text, out, err)
