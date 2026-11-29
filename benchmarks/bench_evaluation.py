@@ -419,12 +419,15 @@ def comparison_markdown(report: dict) -> str:
             lines.append(f"- {side}: `{run['environment']['engine_build_id']}` (`{run['python_executable']}`)")
     lines += [f"- Pair order: {', '.join(' → '.join(p['order']) for p in report['pairs'])}",
               f"- Regression: strictly above {REGRESSION_RATIO:.2f} in two of three pairs for the same gated row.",
-              "", "| fixture | scope | gate | head/base by pair | above threshold |",
-              "|---|---|---|---|---|"]
+              "", "Each pair shows base → head time (percentage change).",
+              "", "| fixture | scope | gate | pair 1 | pair 2 | pair 3 | above threshold |",
+              "|---|---|---|---|---|---|---|"]
     for row in report["rows"]:
-        ratios = ", ".join(f"{p['number']}: {p['ratio']:.4f}×" for p in row["pairs"])
+        timings = {p["number"]: f"{p['base_s'] * 1000:.3f} → {p['head_s'] * 1000:.3f} ms "
+                                f"({p['ratio'] - 1:+.2%})" for p in row["pairs"]}
+        pairs = " | ".join(timings.get(number, "—") for number in range(1, len(PAIR_ORDERS) + 1))
         gate = "gated" if row["gated"] else "diagnostic"
-        lines.append(f"| {row['fixture']} | {row['scope']} | {gate} | {ratios} | {row['over_threshold']} |")
+        lines.append(f"| {row['fixture']} | {row['scope']} | {gate} | {pairs} | {row['over_threshold']} |")
     lines += ["", "### Inclusive phase times (seconds)", "",
               "| fixture | scope | pair | phase | base (n) | head (n) | head − base |", "|---|---|---|---|---|---|---|"]
     for row in report["rows"]:

@@ -31,7 +31,12 @@ pytest -m install                        # build the wheel, install into a clean
 
 ## Evaluation benchmark comparisons
 
-For a performance PR, run the harness from its checkout. Build the Engine at the PR commit and at its merge base with
+For every PR, CI compares GitHub's trial merge with its first parent. Open **Checks → candidate (build, check, clean
+install, quickstart) → Details → Summary** and find **Engine evaluation comparison**. The table shows the two commit
+SHAs, each pair's base and candidate elapsed times, percentage change and phase deltas. A regression or an invalid
+comparison fails the candidate check and blocks merging while the check is required by the branch rules.
+
+To reproduce a comparison locally, run the harness from the PR checkout. Build the Engine at the PR commit and at its merge base with
 `main`. Install both wheels into separate virtual environments using the same interpreter and the PR's locked
 dependencies. For example, with a CPython 3.14 executable on PATH:
 
@@ -84,8 +89,8 @@ all registered phases, including `return_analysis`, `write` and `reply`.
 The **Engine evaluation benchmark** workflow runs the full suite daily at 03:23 UTC, checking out `main` when its job
 starts. The run summary shows the measured SHA, artifact and run ID. Use the measured SHA to identify a report, since
 the schedule event SHA can precede the checkout. Successful runs upload `evaluation-benchmark-<SHA>.json` in the
-`evaluation-benchmark-<SHA>` artifact for up to 90 days, subject to repository retention. Performance PRs use the
-on-demand comparison above.
+`evaluation-benchmark-<SHA>` artifact for up to 90 days, subject to repository retention. The PR check uses the paired
+fixture comparison described above.
 
 For the first baseline, find the first successful scheduled run after the workflow lands. Download the report and
 keep its run URL, measured SHA and JSON together outside Actions before retention expires. For later reports, query the

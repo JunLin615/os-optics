@@ -16,3 +16,8 @@
 - [x] 3.1 添加独立 schedule workflow，以 job 启动时 checkout 的 main SHA 命名 JSON 与 artifact。验证 workflow 只有定时触发，且测试或静态检查覆盖读权限、锁定依赖和实际 checkout SHA 的传递。普通 CI 继续执行小样例 pytest。
 - [x] 3.2 在开发文档记录定时节奏、按 SHA 查找、下载与保留期。核对 workflow 会将同一 SHA 写入 JSON、文件名、artifact 和 job summary，且成功上传要求报告存在。
 - [ ] 3.3 合入 main 后核对首个成功的定时运行。下载 JSON，核对实测 SHA、各报告组和阶段覆盖，记录 run URL、SHA 与留档位置作为 #64 验收证据。
+
+## 4. PR 合并前对照
+
+- [x] 4.1 将轻量对照接入所有 PR 的必过 candidate job。验证它使用试合并提交及其父提交，复用候选 wheel，在同机运行并保留通过、回归和无效报告的 Markdown，同时沿用各自退出状态。
+- [x] 4.2 在开发文档说明从 PR Checks 查 Summary，以及基线、受检行与阻止合并的条件。用示例输出及文档检查验收。

@@ -154,6 +154,7 @@ def test_comparison_uses_interleaved_workers_and_writes_results_before_failing(t
             assert code == 1 and complete["regression"] and wrapper["over_threshold"] == 3
             assert complete["pairs"][0]["phases"]["targets"]["base"] is None
             assert "absent" in text and "diagnostic" in text
+            assert "10000.000 → 11200.000 ms (+12.00%)" in text
         else:
             assert code == 2 and "timed out" in text and "dependency versions differ" in text
             assert "head" in report["pairs"][1]
