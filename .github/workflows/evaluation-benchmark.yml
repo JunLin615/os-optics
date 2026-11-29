@@ -1,0 +1,63 @@
+name: Engine evaluation benchmark
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      UV_VERSION: "0.12.17"
+      OPENSCI_CATALOG_CHECK_INTERVAL: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      BLIS_NUM_THREADS: "1"
+      VECLIB_MAXIMUM_THREADS: "1"
+      NUMEXPR_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Identify measured main checkout
+        id: revision
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install locked benchmark environment
+        run: uv sync --locked --no-editable
+      - name: Measure Engine evaluation
+        env:
+          BENCHMARK_COMMIT_SHA: ${{ steps.revision.outputs.sha }}
+        run: |
+          uv run --no-sync python benchmarks/bench_evaluation.py --analyses --exercise-stops \
+            --json "evaluation-benchmark-${BENCHMARK_COMMIT_SHA}.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evaluation-benchmark-${{ steps.revision.outputs.sha }}
+          path: evaluation-benchmark-${{ steps.revision.outputs.sha }}.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Index report
+        env:
+          BENCHMARK_COMMIT_SHA: ${{ steps.revision.outputs.sha }}
+        run: |
+          {
+            echo "### Engine evaluation benchmark"
+            echo ""
+            echo "- Measured main SHA: ${BENCHMARK_COMMIT_SHA}"
+            echo "- Artifact: evaluation-benchmark-${BENCHMARK_COMMIT_SHA}"
+            echo "- Run ID: ${GITHUB_RUN_ID} (attempt ${GITHUB_RUN_ATTEMPT})"
+          } >> "$GITHUB_STEP_SUMMARY"

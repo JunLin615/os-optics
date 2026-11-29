@@ -24,11 +24,84 @@ uv run --no-sync pytest                  # native tests (golden physics, robustn
 python tests/generate_fixtures.py        # regenerate fixtures / snapshots
 python benchmarks/bench_validation.py    # standard local-validation benchmark
 python benchmarks/bench_scale.py core-625 --ray-data summary --out-dir run   # large-run time, memory and file sizes
-python benchmarks/bench_evaluation.py --repeats 5 --analyses   # selective vs complete evaluation, candidate loop, CLI, memory
 cd tests/pyodide && npm ci && cd ../..
 pytest -m pyodide                        # real Pyodide install + native/Pyodide parity (needs node + network on a cold cache)
 pytest -m install                        # build the wheel, install into a clean venv, run the local design workflow
 ```
+
+## Evaluation benchmark comparisons
+
+For a performance PR, run the harness from its checkout. Build the Engine at the PR commit and at its merge base with
+`main`. Install both wheels into separate virtual environments using the same interpreter and the PR's locked
+dependencies. For example, with a CPython 3.14 executable on PATH:
+
+```bash
+git fetch origin main
+head_sha=$(git rev-parse HEAD)
+base_sha=$(git merge-base "$head_sha" origin/main)
+bench_work=$(mktemp -d)
+bench_python=$(command -v python3.14)
+for side in base head; do
+    sha=$base_sha
+    if [ "$side" = head ]; then sha=$head_sha; fi
+    mkdir "$bench_work/$side-src"
+    git archive "$sha" | tar -xf - -C "$bench_work/$side-src"
+    uv build --wheel "$bench_work/$side-src" --out-dir "$bench_work/$side-wheel"
+    UV_PROJECT_ENVIRONMENT="$bench_work/$side" uv sync --locked --no-install-project --python "$bench_python"
+    uv pip install --python "$bench_work/$side/bin/python" --no-deps "$bench_work/$side-wheel/"*.whl
+    uv pip check --python "$bench_work/$side/bin/python"
+done
+"$bench_work/head/bin/python" benchmarks/bench_evaluation.py \
+    --compare "$bench_work/base/bin/python" --json "$bench_work/comparison.json"
+```
+
+Use `--fixtures branching --repeats 3` for a smaller check. Each of the three pairs starts two fresh processes, one at
+a time, in base/head, head/base, then base/head order. The workers time the same scripts and fixtures with fixed
+numerical-library thread settings. The command exits 1 when a fixture's `complete` or `readings` median ratio is
+strictly above 1.10 in at least two pairs. Exit 2 means the comparison is invalid, for example because an environment
+or an effective evaluation budget differs or a worker failed. `run_optical_project` and per-phase timings are
+diagnostic. Phase times include nested phases and the report identifies which phases were entered by each build.
+
+In comparison JSON, `pairs` contains the worker metadata, raw samples, phase samples and execution records.
+`rows` carries the gate status, per-pair medians, ratios and phase deltas. `fixture_sha256` identifies the common input
+and `errors` explains incomplete or incomparable runs. Issue #62 can reuse the complete and readings ratios and
+apply its own +2% acceptance criterion.
+
+### Stop latency
+
+`--exercise-stops` adds a `stops` section to the report. The benchmark uses complete local JSON API calls and
+serializes run files in memory. The stop probes use branching, emitter and the off-axis double Gauss fixture to cover
+all registered phases, including `return_analysis`, `write` and `reply`.
+
+- `phase_started` means the cancel request was issued after phase entry and waits for a real checkpoint or the next
+  phase entry. `phase_entry` means it was issued before the normal entry check of a phase with no work checkpoint.
+- `request` gives the requested phase, occurrence and nesting. `stop` identifies where the Engine received the request,
+  and `received_at` gives the kind of check. `latency_ms` measures through the API return of caller `RUN_STOPPED`.
+- Missing coverage or an unsuccessful stop is reported as an error and the benchmark exits 1. Latency is descriptive.
+
+### Scheduled main reports
+
+The **Engine evaluation benchmark** workflow runs the full suite daily at 03:23 UTC, checking out `main` when its job
+starts. The run summary shows the measured SHA, artifact and run ID. Use the measured SHA to identify a report, since
+the schedule event SHA can precede the checkout. Successful runs upload `evaluation-benchmark-<SHA>.json` in the
+`evaluation-benchmark-<SHA>` artifact for up to 90 days, subject to repository retention. Performance PRs use the
+on-demand comparison above.
+
+For the first baseline, find the first successful scheduled run after the workflow lands. Download the report and
+keep its run URL, measured SHA and JSON together outside Actions before retention expires. For later reports, query the
+artifact name to find the associated run IDs, then download the chosen result:
+
+```bash
+repo=JunLin615/os-optics
+sha=FULL_MEASURED_SHA
+artifact="evaluation-benchmark-$sha"
+gh api --method GET --paginate "repos/$repo/actions/artifacts" -f name="$artifact" \
+    --jq '.artifacts[] | select(.expired == false) | .workflow_run.id'
+gh run download RUN_ID --repo "$repo" --name "$artifact"
+```
+
+Verify that the downloaded report's `commit_sha` matches its filename, and use its environment and input hashes when
+reading historical timings.
 
 ## Value basis
 

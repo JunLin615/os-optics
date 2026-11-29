@@ -1,7 +1,12 @@
-"""Selective evaluation benchmark (non-gating).
+"""Engine evaluation benchmark.
 
     uv run --no-sync python benchmarks/bench_evaluation.py [--repeats N] [--fixtures a,b] [--candidates FILE]
-        [--cold-runs N] [--analyses | --analyses-only] [--analyses-fixtures a,b] [--json FILE] [--markdown FILE]
+        [--cold-runs N] [--analyses | --analyses-only] [--analyses-fixtures a,b] [--exercise-stops]
+        [--json FILE] [--markdown FILE]
+    python benchmarks/bench_evaluation.py --compare BASE_PYTHON [--fixtures a,b] [--repeats N] [--json FILE]
+
+Comparison runs three interleaved pairs of fresh processes. Each fixture's complete and readings latencies are gated.
+Stop exercises use complete local JSON API runs and time caller cancellation from the request to RUN_STOPPED.
 
 Fixtures (``benchmarks/evaluation/``, catalog-free Project documents):
 
@@ -68,8 +73,11 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
+import importlib.metadata
 import json
 import math
+import os
 import platform
 import statistics
 import subprocess
@@ -84,11 +92,18 @@ from os_optics.local import EvaluationSession, run_optical_project
 from os_optics.local.artifacts import run_artifact_files
 from os_optics.manifest import engine_build_id
 from os_optics.results import load_run
-from os_optics.run_control import monitored
+from os_optics.run_control import RUN_PHASES, STOP_CALLER, monitored
 from os_optics.run_monitor import RunMonitor
 
 HERE = Path(__file__).resolve().parent / "evaluation"
 FIXTURES = ("double_gauss", "double_gauss_field", "branching", "emitter")
+STOP_FIXTURES = ("branching", "emitter", "double_gauss_field")
+SCOPES = ("complete", "readings", "run_optical_project")
+PAIR_ORDERS = (("base", "head"), ("head", "base"), ("base", "head"))
+REGRESSION_RATIO = 1.10
+WORKER_TIMEOUT_S = 600
+THREAD_ENV = dict.fromkeys(("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "BLIS_NUM_THREADS",
+                           "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS"), "1")
 #: What ``check_retained`` compares per plane: the parts of ``RunResults.monitor(id)`` a ``readings`` evaluation computes.
 #: The rest (quantity state and issues, untraced power, power upper bound, polarization mixtures, interference, detection,
 #: targets) belongs to capabilities ``readings`` leaves out.
@@ -109,14 +124,14 @@ def spread(values: list[float]) -> dict:
 
 
 def timed(call) -> tuple[float, object, dict]:
-    """Seconds, value and the run monitor's summary (phases entered with their seconds, peak memory read) of one call."""
+    """Wall seconds, value and the monitor's unrounded, inclusive phase seconds."""
 
     monitor = RunMonitor(preflight=False)
     t0 = time.perf_counter()
     with monitored(monitor):
         value = call()
     seconds = time.perf_counter() - t0
-    return seconds, value, monitor.summary()
+    return seconds, value, monitor.phase_seconds
 
 
 def allocation_peak(call) -> int:
@@ -180,18 +195,24 @@ def execution_text(state: dict) -> str:
     return state["outcome"] + (f" ({', '.join(state['exhausted'])})" if state["exhausted"] else "")
 
 
+def fixture_samples(project: dict, scope: str, repeats: int):
+    for _ in range(repeats):
+        if scope == "run_optical_project":
+            yield (*timed(lambda: run_optical_project(project)), {})
+        else:
+            session = EvaluationSession()
+            yield (*timed(lambda: session.evaluate(project, outputs=(scope,))), session.statistics()["executions"])
+
+
 def bench_fixture(name: str, repeats: int) -> dict:
     project = document(name)
     out: dict = {"fixture": name}
     for outputs in ("complete", "readings"):
         seconds, phases, executions, last = [], {}, {}, None
-        for _ in range(repeats):
-            session = EvaluationSession()
-            s, last, summary = timed(lambda: session.evaluate(project, outputs=(outputs,)))
+        for s, last, phase_seconds, executions in fixture_samples(project, outputs, repeats):
             seconds.append(s)
-            for phase, value in summary["phase_seconds"].items():
-                phases.setdefault(phase, []).append(value)
-            executions = session.statistics()["executions"]
+            for phase, value in phase_seconds.items():
+                phases.setdefault(phase, []).append(round(value, 3))
         assert last is not None
         session = identified_session()
         out[outputs] = {"seconds": spread(seconds), "phases": {p: spread(v) for p, v in phases.items()},
@@ -199,8 +220,7 @@ def bench_fixture(name: str, repeats: int) -> dict:
                         "allocation_peak_bytes": allocation_peak(lambda: session.evaluate(project, outputs=(outputs,)))}
     run_seconds = []
     run = None
-    for _ in range(repeats):
-        s, run, _summary = timed(lambda: run_optical_project(project))
+    for s, run, _phases, _executions in fixture_samples(project, "run_optical_project", repeats):
         run_seconds.append(s)
     assert run is not None
     files = run_artifact_files(run)
@@ -233,6 +253,308 @@ def bench_fixture(name: str, repeats: int) -> dict:
                         "extension_equals_fresh": True, "run_files_equal": True,
                         "executions": session.statistics()["executions"]}
     return out
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def runtime_metadata() -> dict:
+    return {"engine_version": __version__, "engine_build_id": engine_build_id(), "python": platform.python_version(),
+            "implementation": platform.python_implementation(), "architecture": platform.machine(),
+            "platform": platform.platform(), "processor": platform.processor(),
+            "dependencies": {dist.metadata["Name"].lower().replace("_", "-"): dist.version
+                             for dist in importlib.metadata.distributions()
+                             if dist.metadata["Name"].lower().replace("_", "-") != "os-optics"}}
+
+
+def comparison_worker(workload: dict) -> dict:
+    import os_optics
+
+    # Resolving the executable itself can follow a venv symlink back to the system Python.
+    prefix = Path(sys.prefix).resolve()
+    package = Path(os_optics.__file__).resolve()
+    if sys.prefix == sys.base_prefix or not package.is_relative_to(prefix):
+        raise ValueError("install the Engine wheel into a dedicated venv (non-editable install)")
+    environment = runtime_metadata()  # prime the per-process Engine build hash before timing
+    report = {"environment": environment, "python_executable": sys.executable, "prefix": str(prefix),
+              "engine_package": str(package), "pid": os.getpid(),
+              "threads": {name: os.environ.get(name) for name in THREAD_ENV},
+              "fixture_sha256": {}, "fixtures": {}}
+    for name, source in workload["projects"].items():
+        report["fixture_sha256"][name] = digest(source.encode("utf-8"))
+        project = json.loads(source)
+        rows = report["fixtures"][name] = {}
+        for scope in workload["scopes"]:
+            samples = rows[scope] = {"seconds": [], "phase_seconds": {}, "execution": []}
+            for seconds, value, phases, _executions in fixture_samples(project, scope, workload["repeats"]):
+                samples["seconds"].append(seconds)
+                if scope != "run_optical_project":
+                    for phase, elapsed in phases.items():
+                        samples["phase_seconds"].setdefault(phase, []).append(elapsed)
+                    ex = value.result.outcome.execution
+                    budgets = ex.budgets
+                    samples["execution"].append({
+                        "outcome": ex.outcome.value, "termination": ex.termination.value,
+                        "limits": budgets.limits if budgets is not None else {},
+                        "exhausted_by_phase": {p: list(names) for p, names in budgets.exhausted_by_phase.items()}
+                        if budgets is not None else {},
+                        "configuration": value.request.configuration.model_dump(mode="json"),
+                    })
+    return report
+
+
+def worker_json(python: str, *args: str, directory: Path, env: dict | None = None) -> dict:
+    command = [python, "-I", str(Path(__file__).resolve()), *args]
+    try:
+        response = subprocess.run(command, cwd=directory, env=env, capture_output=True, encoding="utf-8",
+                                  timeout=WORKER_TIMEOUT_S)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"worker timed out after {WORKER_TIMEOUT_S}s") from exc
+    if response.returncode:
+        raise RuntimeError(f"worker exited {response.returncode}: {response.stderr.strip()[-2000:]}")
+    try:
+        return json.loads(response.stdout)
+    except ValueError as exc:
+        raise RuntimeError("worker did not return a JSON report") from exc
+
+
+def comparison_rows(report: dict) -> list[dict]:
+    rows = []
+    for name in report["fixture_sha256"]:
+        for scope in SCOPES:
+            gated = scope != "run_optical_project"
+            row = {"fixture": name, "scope": scope, "gated": gated, "pairs": []}
+            rows.append(row)
+            signature = None
+            for pair in report["pairs"]:
+                try:
+                    base, head = (pair[side]["fixtures"][name][scope] for side in ("base", "head"))
+                    for side in (base, head):
+                        values = side["seconds"]
+                        if len(values) != report["repeats"] or any(not math.isfinite(s) or s <= 0 for s in values):
+                            raise ValueError("invalid timing samples")
+                        if gated:
+                            executions = side["execution"]
+                            if len(executions) != len(values) or any(e["outcome"] not in ("COMPLETED", "PARTIAL")
+                                                                    for e in executions):
+                                raise ValueError("incomplete execution samples")
+                            if signature is None:
+                                signature = executions[0]
+                            if any(e != signature for e in executions):
+                                raise ValueError("execution outcome, termination, effective budgets or settings differ")
+                    base_s, head_s = (statistics.median(side["seconds"]) for side in (base, head))
+                    ratio = head_s / base_s
+                    if not math.isfinite(ratio):
+                        raise ValueError("invalid timing ratio")
+                except (KeyError, TypeError, ValueError) as exc:
+                    report["errors"].append(f"{name}/{scope}, pair {pair['number']}: {exc}")
+                    continue
+                deltas = {}
+                base_phases, head_phases = (side["phase_seconds"] for side in (base, head))
+                for phase in sorted(base_phases.keys() | head_phases.keys()):
+                    base_phase, head_phase = (spread(side[phase]) if phase in side else None
+                                              for side in (base_phases, head_phases))
+                    delta, phase_ratio = None, None
+                    if base_phase is not None and head_phase is not None:
+                        delta = head_phase["median"] - base_phase["median"]
+                        if base_phase["median"] > 0:
+                            phase_ratio = head_phase["median"] / base_phase["median"]
+                    deltas[phase] = {"base": base_phase, "head": head_phase, "delta_s": delta, "ratio": phase_ratio}
+                row["pairs"].append({"number": pair["number"], "base_s": base_s, "head_s": head_s, "ratio": ratio,
+                                     "phases": deltas})
+            row["over_threshold"] = sum(pair["ratio"] > REGRESSION_RATIO for pair in row["pairs"])
+            row["regression"] = gated and len(row["pairs"]) == len(PAIR_ORDERS) and row["over_threshold"] >= 2
+    return rows
+
+
+def compare(base_python: str, fixtures: list[str], repeats: int) -> dict:
+    sources = {name: (HERE / name / "project.json").read_bytes().decode("utf-8") for name in fixtures}
+    report = {"mode": "compare", "repeats": repeats, "threshold_ratio": REGRESSION_RATIO, "threads": THREAD_ENV,
+              "fixture_sha256": {name: digest(doc.encode("utf-8")) for name, doc in sources.items()},
+              "pairs": [], "errors": []}
+    interpreters = {"head": sys.executable, "base": str(Path(base_python).expanduser().absolute())}
+    with tempfile.TemporaryDirectory(prefix="bench_compare_") as temp:
+        directory = Path(temp)
+        env = {name: value for name, value in os.environ.items() if not name.startswith(("OPENSCI_", "OS_OPTICS_"))}
+        env.update(THREAD_ENV, OPENSCI_CATALOG_DIR=str(directory / "catalog"), OPENSCI_CATALOG_CHECK_INTERVAL="0")
+        workload = directory / "workload.json"
+        workload.write_text(json.dumps({"projects": sources, "scopes": SCOPES, "repeats": repeats}), encoding="utf-8")
+        baselines = {}
+        common_environment = None
+        for number, order in enumerate(PAIR_ORDERS, 1):
+            pair = {"number": number, "order": list(order)}
+            report["pairs"].append(pair)
+            for side in order:
+                try:
+                    reply = worker_json(interpreters[side], "--_compare-worker", str(workload), directory=directory, env=env)
+                except (OSError, RuntimeError) as exc:
+                    report["errors"].append(f"pair {number} {side}: {exc}")
+                    continue
+                pair[side] = reply
+                environment = reply["environment"]
+                common = {k: environment[k] for k in ("python", "implementation", "architecture", "dependencies")}
+                if common_environment is None:
+                    common_environment = common
+                if common != common_environment:
+                    report["errors"].append(f"pair {number} {side}: Python or dependency versions differ")
+                if reply["fixture_sha256"] != report["fixture_sha256"] or reply["threads"] != THREAD_ENV:
+                    report["errors"].append(f"pair {number} {side}: fixture or thread settings differ")
+                identity = (reply["prefix"], reply["engine_package"], environment["engine_build_id"])
+                if baselines.setdefault(side, identity) != identity:
+                    report["errors"].append(f"pair {number} {side}: Engine installation changed")
+        if len(baselines) == 2 and baselines["base"][0] == baselines["head"][0]:
+            report["errors"].append("head and base must use separate Python environments")
+    report["rows"] = comparison_rows(report)
+    report["status"] = ("invalid" if report["errors"] else
+                        "regression" if any(row["regression"] for row in report["rows"]) else "pass")
+    return report
+
+
+def comparison_markdown(report: dict) -> str:
+    lines = [f"# Engine comparison — {report['status']}", ""]
+    for side in ("base", "head"):
+        run = next((pair[side] for pair in report["pairs"] if side in pair), None)
+        if run is not None:
+            lines.append(f"- {side}: `{run['environment']['engine_build_id']}` (`{run['python_executable']}`)")
+    lines += [f"- Pair order: {', '.join(' → '.join(p['order']) for p in report['pairs'])}",
+              f"- Regression: strictly above {REGRESSION_RATIO:.2f} in two of three pairs for the same gated row.",
+              "", "| fixture | scope | gate | head/base by pair | above threshold |",
+              "|---|---|---|---|---|"]
+    for row in report["rows"]:
+        ratios = ", ".join(f"{p['number']}: {p['ratio']:.4f}×" for p in row["pairs"])
+        gate = "gated" if row["gated"] else "diagnostic"
+        lines.append(f"| {row['fixture']} | {row['scope']} | {gate} | {ratios} | {row['over_threshold']} |")
+    lines += ["", "### Inclusive phase times (seconds)", "",
+              "| fixture | scope | pair | phase | base (n) | head (n) | head − base |", "|---|---|---|---|---|---|---|"]
+    for row in report["rows"]:
+        for pair in row["pairs"]:
+            for name, phase in pair["phases"].items():
+                base, head = (f"{phase[s]['median']:.6f} ({phase[s]['n']})" if phase[s] is not None else "absent"
+                              for s in ("base", "head"))
+                delta = "—" if phase["delta_s"] is None else f"{phase['delta_s']:+.6f}"
+                lines.append(f"| {row['fixture']} | {row['scope']} | {pair['number']} | {name} | {base} | {head} | {delta} |")
+    if report["errors"]:
+        lines += ["", "### Invalid comparison", "", *(f"- {error}" for error in report["errors"])]
+    return "\n".join(lines) + "\n"
+
+
+class StopProbe(RunMonitor):
+    """Observe real phase boundaries and checkpoints without adding either to the Engine."""
+
+    def __init__(self, target: str, trigger: str):
+        super().__init__()
+        self.target = target
+        self.trigger = trigger
+        self.occurrences: dict[str, int] = {}
+        self.checkpoints: set[str] = set()
+        self.request: dict | None = None
+        self.requested_at_ns = 0
+        self.position = None
+
+    def request_stop(self, name: str) -> None:
+        phases = [frame[0] for frame in self.stack]
+        if self.trigger == "phase_entry":
+            phases.append(name)
+        self.request = {"phase": name, "phases": phases, "occurrence": self.occurrences[name], "trigger": self.trigger}
+        if name == "preflight" and self.estimate is not None:
+            self.request["estimate_stage"] = self.estimate["stage"]
+        self.requested_at_ns = time.perf_counter_ns()
+        self.cancel(f"benchmark stop requested in {name}")
+
+    def enter(self, name: str, total: int | None, unit: str) -> None:
+        self.occurrences[name] = self.occurrences.get(name, 0) + 1
+        target = self.target == name and self.occurrences[name] == 1
+        self.position = "phase_entry"
+        if target and self.trigger == "phase_entry":
+            self.request_stop(name)
+        super().enter(name, total, unit)
+        if target and self.trigger == "phase_started":
+            self.request_stop(name)
+
+    def step(self, count: int) -> None:
+        self.position = "checkpoint"
+        if self.stack:
+            name = self.stack[-1][0]
+            if self.occurrences[name] == 1:
+                self.checkpoints.add(name)
+        super().step(count)
+
+
+def stop_worker(fixture: str, phase: str, trigger: str) -> dict:
+    from os_optics.local.json_api import run_project
+
+    project = document(fixture)
+    monitor = StopProbe(phase, trigger)
+    with monitored(monitor):
+        reply = run_project(project)
+        returned_ns = time.perf_counter_ns()
+    error_code = (reply.get("error") or {}).get("code")
+    if not phase:
+        if not reply["ok"]:
+            raise RuntimeError(f"complete JSON API discovery run returned {error_code}")
+        return {"phases": {name: name in monitor.checkpoints for name in monitor.occurrences}}
+
+    record = reply.get("stopped") or {}
+    execution = record.get("outcome", {}).get("execution", {})
+    stop = record.get("stop", {})
+    row = {"request": monitor.request, "stop": stop or None, "received_at": monitor.position if stop else None,
+           "code": error_code, "outcome": execution.get("outcome"), "latency_ms": None}
+    if monitor.request is None:
+        row["error"] = "stop request was not triggered"
+    elif (reply["ok"] or error_code != "RUN_STOPPED" or stop.get("cause") != STOP_CALLER
+          or execution.get("outcome") != "CANCELLED" or "files" in reply):
+        row["error"] = "expected caller RUN_STOPPED with CANCELLED execution and no run files"
+    else:
+        row["latency_ms"] = (returned_ns - monitor.requested_at_ns) / 1_000_000
+    return row
+
+
+def exercise_stops(fixtures: tuple[str, ...] = STOP_FIXTURES) -> dict:
+    report = {"fixtures": {}, "phases": [], "errors": []}
+    choices = {}
+    with tempfile.TemporaryDirectory(prefix="bench_stops_") as temp:
+        directory = Path(temp)
+        for fixture in fixtures:
+            try:
+                discovery = worker_json(sys.executable, "--_stop-worker", fixture, "", "", directory=directory)
+            except (OSError, RuntimeError) as exc:
+                report["errors"].append(f"{fixture} discovery: {exc}")
+                continue
+            report["fixtures"][fixture] = {"phase_checkpoints": discovery["phases"],
+                                           "sha256": digest((HERE / fixture / "project.json").read_bytes())}
+            for phase, checkpoint in discovery["phases"].items():
+                if phase not in choices or (checkpoint and not choices[phase][1]):
+                    choices[phase] = fixture, checkpoint
+        for phase in RUN_PHASES:
+            row = {"phase": phase, "latency_ms": None}
+            report["phases"].append(row)
+            if phase not in choices:
+                row["error"] = "phase not reached by any stop fixture"
+                continue
+            fixture, checkpoint = choices[phase]
+            trigger = "phase_started" if checkpoint else "phase_entry"
+            row.update(fixture=fixture, trigger=trigger)
+            try:
+                row.update(worker_json(sys.executable, "--_stop-worker", fixture, phase, trigger, directory=directory))
+            except (OSError, RuntimeError) as exc:
+                row["error"] = str(exc)
+    report["errors"].extend(f"{row['phase']}: {row['error']}" for row in report["phases"] if "error" in row)
+    return report
+
+
+def stops_markdown(report: dict) -> str:
+    lines = ["## Stop latency (request to JSON API reply)", "",
+             "| phase | fixture | trigger | stopped in | received at | latency (ms) | status |",
+             "|---|---|---|---|---|---|---|"]
+    for row in report["phases"]:
+        latency = "—" if row["latency_ms"] is None else f"{row['latency_ms']:.3f}"
+        stopped_in = (row.get("stop") or {}).get("phase", "—")
+        lines.append(f"| {row['phase']} | {row.get('fixture', '—')} | {row.get('trigger', '—')} | {stopped_in} | "
+                     f"{row.get('received_at') or '—'} | {latency} | {row.get('error', row.get('code', '—'))} |")
+    if report["errors"]:
+        lines += ["", "Stop exercise errors:", *(f"- {error}" for error in report["errors"])]
+    return "\n".join(lines) + "\n"
 
 
 CANDIDATES = HERE / "candidates.json"
@@ -492,6 +814,29 @@ def markdown(report: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def write_report(args: argparse.Namespace, report: dict, text: str) -> None:
+    if args.json:
+        Path(args.json).write_text(json.dumps(report, indent=1, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
+    if args.markdown:
+        Path(args.markdown).write_text(text, encoding="utf-8")
+    print(text)
+
+
+def scheduled_metadata(args: argparse.Namespace, fixtures: list[str]) -> dict:
+    inputs = {name: digest((HERE / name / "project.json").read_bytes()) for name in fixtures}
+    if args.analyses and "coherent_field" in args.analyses_fixtures.split(","):
+        inputs["coherent_field"] = digest(json.dumps(coherent_field_project(), sort_keys=True).encode())
+    inputs["candidates"] = digest(Path(args.candidates).read_bytes())
+    inputs["configurations"] = digest(CONFIGURED.read_bytes())
+    inputs["harness"] = digest(Path(__file__).read_bytes())
+    return {"commit_sha": os.environ["BENCHMARK_COMMIT_SHA"], "event_sha": os.environ.get("GITHUB_SHA"),
+            "run_id": os.environ.get("GITHUB_RUN_ID"), "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+            "environment": {**runtime_metadata(), "runner_image_os": os.environ.get("ImageOS"),
+                            "runner_image_version": os.environ.get("ImageVersion"),
+                            "threads": {name: os.environ.get(name) for name in THREAD_ENV}},
+            "input_sha256": inputs}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--repeats", type=int, default=5)
@@ -504,8 +849,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--analyses-only", action="store_true", help="run the analyses section alone")
     parser.add_argument("--analyses-fixtures", default=",".join(ANALYSES), help="the fixtures of the analyses section")
     parser.add_argument("--before", help="earlier timings of the default analyses: {fixture: {analysis: [seconds, ...]}}")
+    parser.add_argument("--compare", metavar="BASE_PYTHON", help="compare with an Engine installed in a separate venv")
+    parser.add_argument("--exercise-stops", action="store_true", help="also time caller cancellation in each complete run phase")
+    parser.add_argument("--_compare-worker", metavar="WORKLOAD", help=argparse.SUPPRESS)
+    parser.add_argument("--_stop-worker", nargs=3, metavar=("FIXTURE", "PHASE", "TRIGGER"), help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args._compare_worker:
+        workload = json.loads(Path(args._compare_worker).read_bytes())
+        print(json.dumps(comparison_worker(workload), allow_nan=False))
+        return 0
+    if args._stop_worker:
+        print(json.dumps(stop_worker(*args._stop_worker), allow_nan=False))
+        return 0
     fixtures = args.fixtures.split(",")
+    if args.repeats < 1:
+        parser.error("--repeats must be positive")
+    if args.compare:
+        if args.analyses or args.analyses_only or args.before or args.exercise_stops:
+            parser.error("--compare benchmarks fixture evaluations only")
+        if len(fixtures) != len(set(fixtures)) or set(fixtures) - set(FIXTURES):
+            parser.error("--compare requires distinct named evaluation fixtures")
+        report = compare(args.compare, fixtures, args.repeats)
+        write_report(args, report, comparison_markdown(report))
+        return {"pass": 0, "regression": 1, "invalid": 2}[report["status"]]
     report = {"engine_version": __version__, "python": platform.python_version(), "platform": platform.platform(),
               "processor": platform.processor(), "repeats": args.repeats, "fixtures": [], "fresh_processes": []}
     before = json.loads(Path(args.before).read_text(encoding="utf-8")) if args.before else {}
@@ -534,12 +900,13 @@ def main(argv: list[str] | None = None) -> int:
         text = markdown(report) + configurations_markdown(report["configurations"])
     if "analyses" in report:
         text += "\n" + "\n".join(analyses_markdown(report["analyses"])) + "\n"
-    if args.json:
-        Path(args.json).write_text(json.dumps(report, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    if args.markdown:
-        Path(args.markdown).write_text(text, encoding="utf-8")
-    print(text)
-    return 0
+    if args.exercise_stops:
+        report["stops"] = exercise_stops()
+        text += "\n" + stops_markdown(report["stops"])
+    if "BENCHMARK_COMMIT_SHA" in os.environ:
+        report.update(scheduled_metadata(args, fixtures))
+    write_report(args, report, text)
+    return 1 if report.get("stops", {}).get("errors") else 0
 
 
 # ------------------------------------------------------------------------------------------------------ configurations

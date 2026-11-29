@@ -14,6 +14,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -100,6 +101,144 @@ def test_a_fresh_process_that_exits_otherwise_than_its_command_finishes_stops_th
     expected_partial = ("os-optics --version", ("--version",), (3,))
     with pytest.raises(RuntimeError, match="--version exited 0"):
         BENCH.fresh_processes("branching", 1, commands=(expected_partial,))
+
+
+def _comparison_samples(ratios):
+    execution = {"outcome": "COMPLETED", "termination": "COMPLETED", "limits": {"max_trace_steps": 2048},
+                 "exhausted_by_phase": {"untraced_light": ["max_trace_steps"]}}
+    return {scope: {"seconds": [seconds * 10], "execution": [copy.deepcopy(execution)], "phase_seconds": {"trace": [0.01]}}
+            for scope, seconds in zip(BENCH.SCOPES, ratios, strict=True)}
+
+
+def test_comparison_uses_interleaved_workers_and_writes_results_before_failing(tmp_path, monkeypatch):
+    calls = []
+    base_python = tmp_path / "base-python"
+    report_file = tmp_path / "compare.json"
+    report_md = tmp_path / "compare.md"
+    head_ratios = [(1.12, 1.00, 2.00), (1.00, 1.13, 2.00), (1.11, 1.00, 2.00)]
+    for expected in ("regression", "invalid"):
+        calls.clear()
+
+        def worker(python, mode, workload_path, *, directory, env):
+            assert mode == "--_compare-worker" and BENCH.THREAD_ENV.items() <= env.items()
+            assert env["OPENSCI_CATALOG_CHECK_INTERVAL"] == "0"
+            assert Path(env["OPENSCI_CATALOG_DIR"]).parent == directory
+            assert Path(workload_path).parent == directory
+            workload = json.loads(Path(workload_path).read_bytes())
+            assert workload["repeats"] == 1 and tuple(workload["scopes"]) == BENCH.SCOPES
+            is_head = python != str(base_python)
+            calls.append("head" if is_head else "base")
+            pair = (len(calls) - 1) // 2
+            if expected == "invalid" and len(calls) == 2:
+                raise RuntimeError("worker timed out")
+            dependencies = {"numpy": "2"} if expected == "invalid" and is_head else {"numpy": "1"}
+            samples = _comparison_samples(head_ratios[pair] if is_head else (1, 1, 1))
+            if is_head:
+                samples["complete"]["phase_seconds"]["targets"] = [0.0021]
+            return {"environment": {"engine_build_id": python, "python": "3.13", "implementation": "CPython",
+                                    "architecture": "arm64", "dependencies": dependencies},
+                    "prefix": python, "python_executable": python, "engine_package": python, "pid": len(calls),
+                    "fixture_sha256": {n: BENCH.digest(s.encode("utf-8")) for n, s in workload["projects"].items()},
+                    "threads": BENCH.THREAD_ENV, "fixtures": {"branching": samples}}
+
+        monkeypatch.setattr(BENCH, "worker_json", worker)
+        code = BENCH.main(["--compare", str(base_python), "--fixtures", "branching", "--repeats", "1",
+                           "--json", str(report_file), "--markdown", str(report_md)])
+        assert calls == ["base", "head", "head", "base", "base", "head"]
+        report = json.loads(report_file.read_bytes())
+        assert report["status"] == expected
+        complete, readings, wrapper = report["rows"]
+        assert not readings["regression"] and not wrapper["gated"] and not wrapper["regression"]
+        text = report_md.read_text()
+        if expected == "regression":
+            assert code == 1 and complete["regression"] and wrapper["over_threshold"] == 3
+            assert complete["pairs"][0]["phases"]["targets"]["base"] is None
+            assert "absent" in text and "diagnostic" in text
+        else:
+            assert code == 2 and "timed out" in text and "dependency versions differ" in text
+            assert "head" in report["pairs"][1]
+
+
+def test_comparison_gate_uses_each_row_and_strict_threshold():
+    report = {"repeats": 1, "fixture_sha256": {"branching": "digest"}, "pairs": [], "errors": []}
+    for number, ratios in enumerate([(1.18, 1.00, 1.6), (1.10, 1.19, 1.6), (1.02, 1.00, 1.6)], 1):
+        report["pairs"].append({"number": number, "base": {"fixtures": {"branching": _comparison_samples((1, 1, 1))}},
+                                "head": {"fixtures": {"branching": _comparison_samples(ratios)}}})
+    complete, readings, diagnostic = BENCH.comparison_rows(report)
+    assert [row["over_threshold"] for row in (complete, readings, diagnostic)] == [1, 1, 3]
+    assert all(not row["regression"] for row in (complete, readings, diagnostic))
+    assert report["errors"] == []
+    samples = report["pairs"][0]["head"]["fixtures"]["branching"]
+    samples["complete"]["execution"][0]["exhausted_by_phase"] = {"primary": ["max_trace_steps"]}
+    samples["readings"]["seconds"] = [float("nan")]
+    del samples["run_optical_project"]
+    BENCH.comparison_rows(report)
+    assert any("effective budgets or settings differ" in e for e in report["errors"])
+    assert any("invalid timing samples" in e for e in report["errors"])
+    assert any("run_optical_project" in e for e in report["errors"])
+
+
+def test_worker_reports_nonzero_exit_and_timeout(tmp_path, monkeypatch):
+    def failed(command, **kw):
+        assert command[:2] == [sys.executable, "-I"]
+        assert kw["cwd"] == tmp_path
+        return subprocess.CompletedProcess(command, 3, stdout="", stderr="worker error")
+
+    monkeypatch.setattr(BENCH.subprocess, "run", failed)
+    with pytest.raises(RuntimeError, match="worker exited 3: worker error"):
+        BENCH.worker_json(sys.executable, "--_compare-worker", "input", directory=tmp_path)
+
+    def timed_out(command, **kw):
+        raise subprocess.TimeoutExpired(command, kw["timeout"])
+
+    monkeypatch.setattr(BENCH.subprocess, "run", timed_out)
+    with pytest.raises(RuntimeError, match="timed out"):
+        BENCH.worker_json(sys.executable, "--_compare-worker", "input", directory=tmp_path)
+
+
+@pytest.mark.parametrize(("phase", "trigger", "stopped_in", "received_at"), [
+    ("trace", "phase_started", "trace", "checkpoint"),
+    ("reply", "phase_entry", "reply", "phase_entry"),
+    ("preflight", "phase_started", "trace", "phase_entry"),
+])
+def test_stop_measures_from_request_to_real_json_api_reply(phase, trigger, stopped_in, received_at):
+    row = BENCH.stop_worker("branching", phase, trigger)
+    assert "error" not in row
+    assert row["code"] == "RUN_STOPPED" and row["outcome"] == "CANCELLED" and row["latency_ms"] >= 0
+    assert row["request"]["phase"] == phase and row["request"]["occurrence"] == 1
+    assert row["request"]["trigger"] == trigger
+    assert row["stop"]["phase"] == stopped_in and row["stop"]["cause"] == "CALLER"
+    assert row["received_at"] == received_at
+    if phase == "preflight":
+        assert row["request"]["estimate_stage"] == "before_trace"
+
+
+def test_stop_rejects_other_causes(monkeypatch):
+    from os_optics.local import json_api
+
+    real_run = json_api.run_project
+
+    def resource_stop(project):
+        return real_run(project, resource_limits={"max_artifact_mib": 1})
+
+    monkeypatch.setattr(json_api, "run_project", resource_stop)
+    row = BENCH.stop_worker("double_gauss_field", "reply", "phase_entry")
+    assert row["stop"]["cause"] == "ARTIFACT_LIMIT"
+    assert row["latency_ms"] is None and "error" in row
+
+
+def test_exercise_stops_reports_missing_phases_and_worker_failures(monkeypatch):
+    def worker(_python, _mode, _fixture, phase, _trigger, **kw):
+        if not phase:
+            return {"phases": {"trace": True}}
+        raise RuntimeError("worker timed out")
+
+    monkeypatch.setattr(BENCH, "worker_json", worker)
+    report = BENCH.exercise_stops(("branching",))
+    assert [row["phase"] for row in report["phases"]] == list(BENCH.RUN_PHASES)
+    assert all(row["latency_ms"] is None for row in report["phases"])
+    assert "trace: worker timed out" in report["errors"]
+    assert "reply: phase not reached by any stop fixture" in report["errors"]
 
 
 def test_the_field_of_a_readings_evaluation_equals_the_complete_run_s():
