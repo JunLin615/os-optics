@@ -125,6 +125,7 @@ EXCEPTIONS: tuple[Raised, ...] = (
     Raised("os_optics.results.model:ResultsError", "results query", A),
     Raised("os_optics.results.model:RunProjectRefused", "results query", A, LOCAL_RUN),
     Raised("os_optics.results.imaging:ImagingError", "imaging analysis", A),
+    Raised("os_optics.results.geometric_psf:GeometricPSFError", "geometric PSF analysis", A),
     Raised("os_optics.results.ghosts:GhostError", "ghost analysis", A),
     Raised("os_optics.results.field:FieldError", "field analysis", A),
     Raised("os_optics.results.field:_OutOfModel", "field analysis", X),  # becomes a quantity out of model scope
