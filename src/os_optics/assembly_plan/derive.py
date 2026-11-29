@@ -13,7 +13,9 @@ DERIVE). Steps:
    supply, purchase and pins are kept; pinned hardware is kept by the search (``ChainPins``), a pinned board is the only
    board.
 4. The board candidates: a customer table (one board of its grid), else the catalog's boards within
-   ``max_board_size_mm``.
+   ``max_board_size_mm``. Without a CHAIN optic nothing is searched: the anchors keep their design poses (no yaw) on the
+   smallest candidate that holds the XY span of every component origin with the edge margin (none: the smallest
+   candidate), centred on that span, design z = 0 at the beam height.
 5. ``kernel.resolve_assembly`` under the work budget (``DeriveBudgetV1``; a time limit is polled through ``run_control``,
    so the kernel itself reads no clock). A realization becomes the plan; each requested DOF it does not deliver is a
    ``DOF_NOT_DELIVERED`` finding (the blocking component of a layout fallback named).
@@ -721,11 +723,17 @@ class _Builder:
                 self._anchor(c, self._component(instance).retained_dofs if c.item_role == "OPTIC" else ())
 
     def anchors_only(self, request: Any) -> None:
-        """No CHAIN optic: the anchors at their design poses on the smallest allowed board, centred."""
+        """No CHAIN optic: the anchors at their design poses (no yaw), centred on the smallest allowed board that holds the
+        XY span of every component origin with the edge margin on both sides; when none holds it, the smallest allowed
+        board (the plan's placement findings then name what lies off it)."""
 
-        board = self._smallest_board(None)[0]
         lift = self.options.beam_height_mm if self.options.beam_height_mm is not None else self.kcatalog.policy.preferred_beam_height_mm
         points = [tuple(c.nominal_pose.position_mm) for c in self.project.components]
+        footprint = None if not points else (round(max(p[0] for p in points) - min(p[0] for p in points), SETTING_DECIMALS),
+                                             round(max(p[1] for p in points) - min(p[1] for p in points), SETTING_DECIMALS))
+        board, fits = self._smallest_board(footprint)
+        if not fits:
+            board = self._smallest_board(None)[0]
         self.translation = self._centre(board, points, lift)
         self._board(board)
         self._allocate()

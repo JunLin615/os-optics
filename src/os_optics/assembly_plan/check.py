@@ -37,7 +37,7 @@ from .interfaces import plan_findings
 from .kernel.models import RESOLVER_KERNEL_VERSION
 
 #: The version of the plan-level checks (``CheckedWithV1.plan_checks_version``).
-PLAN_CHECKS_VERSION = "1.0.0"
+PLAN_CHECKS_VERSION = "1.1.0"
 CHECKED_WITH = CheckedWithV1(checker_version=ENGINE_VERSION, kernel_version=RESOLVER_KERNEL_VERSION,
                              plan_checks_version=PLAN_CHECKS_VERSION)
 _UNCHECKED_STATUS = PlanStatusV1.model_validate({

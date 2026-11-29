@@ -151,6 +151,23 @@ _PLAN_RULES: dict[PlanFindingCodeV1, FindingRule] = {
     _F.LAYOUT_NOT_EVALUATED: _rule(
         _S.UNKNOWN, (0, 1), None, (_C.PLAN_LAYOUT,),
         "The layout and collision check did not evaluate this item: it is not part of the preview package (details.reason)."),
+    _F.PLACEMENT_BELOW_BOARD: _rule(
+        _S.ERROR, (2,), None, (_C.PLAN_LAYOUT,),
+        "This design item lies below the top of the board: the plan puts the Project's design +Z axis along lab height "
+        "(details.below_by_mm). Turn or move the design in the Project (os-optics project update, op transform or "
+        "set_component_pose) and derive again with --from. When details.changes lists BEAM_HEIGHT, a higher --beam-height-mm "
+        "also lifts it."),
+    _F.PLACEMENT_OUTSIDE_BOARD: _rule(
+        _S.WARNING, (2,), None, (_C.PLAN_LAYOUT,),
+        "This design item lies outside the board (details.outside_by_mm); you stand it on your own support. To keep it on the "
+        "board, choose a board that holds it (os-optics assembly plan edit, op set_board with recentre), derive again with "
+        "--from and --customer-table X Y, or move it in the Project (os-optics project update) and derive again with --from."),
+    _F.PLACEMENT_ABOVE_HEIGHT_RANGE: _rule(
+        _S.WARNING, (2,), None, (_C.PLAN_LAYOUT,),
+        "This design item lies above the highest beam height the breadboard hardware reaches (details.limit_mm): the plan "
+        "puts the Project's design +Z axis along lab height. Turn the design in the Project (os-optics project update, op "
+        "transform) so its optical axis is horizontal. When details.changes lists BEAM_HEIGHT, a lower --beam-height-mm also "
+        "brings it down."),
 }
 
 _ISSUE_SEVERITY: dict[LocalValidationStatusV1, FindingSeverityV1] = {

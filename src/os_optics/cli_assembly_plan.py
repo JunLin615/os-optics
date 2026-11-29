@@ -390,8 +390,11 @@ def register(assembly: Any) -> None:
                              "(written into PLAN_DIR itself unless --out names a new directory)")
     derive.add_argument("--run", metavar="RUN_DIR", help="bind this optics run (a 'project run --out-dir' directory)")
     derive.add_argument("--customer-owned", action="append", metavar="INSTANCE_ID", help="a design instance you supply (repeatable)")
-    derive.add_argument("--max-board-size-mm", nargs=2, type=float, metavar=("X", "Y"), help="the largest board to use")
-    derive.add_argument("--beam-height-mm", type=float, help="the lab height of design z = 0 above the board")
+    derive.add_argument("--max-board-size-mm", nargs=2, type=float, metavar=("X", "Y"),
+                        help="the largest board the derive may choose")
+    derive.add_argument("--beam-height-mm", type=float,
+                        help="the lab height of design z = 0 above the board (the Project's design +Z is lab height); "
+                             "change it when a placement finding lists BEAM_HEIGHT in details.changes")
     derive.add_argument("--customer-table", nargs=2, type=float, metavar=("X", "Y"),
                         help="place the plan on your own optical table of this size instead of an OpenSci breadboard")
     derive.add_argument("--table-pitch-mm", type=float, default=DEFAULT_TABLE_PITCH_MM)
