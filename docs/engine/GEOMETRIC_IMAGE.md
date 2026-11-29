@@ -36,8 +36,12 @@ detector pixel value is integrated linear weight at that pixel.
 
 The renderer interpolates chief-ray position and blends neighboring PSFs on
 the **source** grid. For each contributing PSF, it uses the full geometric
-support in physical detector units. Cloud-in-cell deposition assigns subpixel
-weight to neighboring pixels. Linear convolution uses a zero boundary at the
+support in physical detector units. Sparse patches add the chief position and ray
+offset before depositing on the detector. Dense patches interpolate chief
+positions on a one-eighth-pixel phase grid and use a kernel deposited once for
+each phase. Phase-grid points retain their exact combined position. Between
+phase-grid points, the interpolation moves the chief by at most one-eighth
+pixel per axis. Linear convolution uses a zero boundary at the
 detector window. An offset can be skipped during convolution only when its
 entire raster footprint lies beyond the detector for that source patch. Its
 weight remains in the ledger. The detector and convolution working-size limit

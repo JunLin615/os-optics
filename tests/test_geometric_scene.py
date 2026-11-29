@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from os_optics.results import geometric_scene
 from os_optics.results.geometric_psf import GeometricPSFCell, GeometricPSFGrid
 from os_optics.results.geometric_scene import deposit_geometric_psf, render_geometric_image
 
@@ -36,6 +37,54 @@ def test_deposit_subpixel_with_wide_tail_and_window_spill():
     assert large.pixels[1, -1] == 0.125
     assert large.inside_weight == 0.875
     assert large.outside_weight == 1e-20
+
+
+@pytest.mark.parametrize("use_fft", [False, True])
+def test_half_pixel_chief_point_matches_direct_psf(monkeypatch, use_fft):
+    def cell(x, y):
+        return GeometricPSFCell(
+            x, y, 550.0, np.array([[x, y], [x + 1.0, y]]),
+            np.array([0.5, 0.5]), (x + 0.5, y), 1.0,
+        )
+
+    if use_fft:
+        monkeypatch.setattr(geometric_scene, "_DIRECT_PAIR_LIMIT", 0)
+    fields = (-0.5, 0.5)
+    grid = GeometricPSFGrid(fields, fields, (550.0,), tuple(cell(x, y) for y in fields for x in fields))
+    point = deposit_geometric_psf(cell(0, 0), detector_shape=(1, 7), pixel_pitch_mm=1.0)
+    scene = _render(grid, np.ones((1, 1, 1)), detector_shape=(1, 7), extent=(1.0, 1.0))
+    np.testing.assert_array_equal(point.pixels[0], [0, 0, 0, 0.5, 0.5, 0, 0])
+    np.testing.assert_allclose(scene.pixels[..., 0], point.pixels, atol=1e-12, rtol=0)
+
+
+@pytest.mark.parametrize("use_fft", [False, True])
+def test_combined_phase_in_two_axes_with_detector_spill(monkeypatch, use_fft):
+    offsets = np.array([[-0.375, 0.25], [0.875, 0.125], [40, 0]], dtype=np.float64)
+    weights = np.array([0.5, 0.75, 0.25])
+    if use_fft:
+        monkeypatch.setattr(geometric_scene, "_DIRECT_PAIR_LIMIT", 0)
+    grid = _grid([(550, offsets, weights)], mapping=lambda x, y: (x + 0.375, y - 0.25))
+    chief = (0.375, -0.25)
+    center = (-0.125, 0.125)
+    axial_cell = GeometricPSFCell(0, 0, 550, chief + offsets, weights, chief, 2.0)
+    point = deposit_geometric_psf(axial_cell, detector_shape=(2, 3), pixel_pitch_mm=1.0, center_uv_mm=center)
+    scene = _render(
+        grid, np.ones((1, 1, 1)), detector_shape=(2, 3), extent=(1.0, 1.0), center_uv_mm=center,
+    )
+    np.testing.assert_allclose(scene.pixels[..., 0], point.pixels / 2, atol=1e-12, rtol=0)
+    np.testing.assert_allclose(scene.outside_weight, [point.outside_weight / 2], atol=1e-12, rtol=0)
+
+
+def test_fft_combines_different_chief_phases_like_direct_deposition(monkeypatch):
+    offsets = np.array([[-0.325, 0.25], [1.425, -0.245], [6, 0]], dtype=np.float64)
+    line = (550, offsets, np.array([0.5, 0.75, 0.25]))
+    grid = _grid([line], mapping=lambda x, y: (x + 0.125, 0.5 * y - 0.125))
+    source = np.arange(16, dtype=np.float64).reshape(4, 4, 1)
+    exact = _render(grid, source, detector_shape=(3, 4), extent=(2.0, 2.0))
+    monkeypatch.setattr(geometric_scene, "_DIRECT_PAIR_LIMIT", 0)
+    phased = _render(grid, source, detector_shape=(3, 4), extent=(2.0, 2.0))
+    np.testing.assert_allclose(phased.pixels, exact.pixels, atol=1e-12, rtol=0)
+    np.testing.assert_allclose(phased.outside_weight, exact.outside_weight, atol=1e-12, rtol=0)
 
 
 def test_scene_step_has_physical_dark_side_halo_and_spectral_throughput():
