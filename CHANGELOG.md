@@ -28,13 +28,29 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
     depth, height closure;
   - DOF delivery, fixation holes and declared envelopes (`declare_envelope`, `RESERVED_SPACE_INTRUSION`);
   - supply and optics freshness (an optic move marks the bound run `STALE`; `run-optics` binds a new one);
-  - the unchanged local layout check of the plan's preview package.
+  - the unchanged local layout check of the plan's preview package;
+  - placement (`PLAN_CHECKS_VERSION` 1.1.0): `PLACEMENT_BELOW_BOARD` (error), `PLACEMENT_OUTSIDE_BOARD` and
+    `PLACEMENT_ABOVE_HEIGHT_RANGE` (warnings) name a design item whose origin lies below the board top, outside the
+    board (a light source excepted) or above the mechanical policy's highest beam height, with the distances, the
+    board, the beam height and the changes that clear them. A plan with no optic to mount gets the smallest allowed
+    board that holds the XY span of every design origin;
+  - configurations: a plan of a Project that declares configurations mounts its base geometry and reports it
+    (`CONFIGURATION_NOT_SELECTED`, a warning listing the configurations and those whose component poses the base
+    equals), and such a plan is never `CURRENT` for any run. `run-optics` refuses it (exit 65,
+    `CONFIGURATION_NOT_SELECTED`) with the commands that plan one configuration. A run of a Project's configurations
+    given as a plan's run is refused (`RUN_HAS_CONFIGURATIONS`, exit 65, with the per-configuration commands). A run
+    directory without `local_validation.json` is named in its `PROJECT_REJECTED` message. `run-optics --mechanical
+    FILE` passes the documents to the bind.
 - **Local outputs of a plan:**
   - the Assembly Preview Package with a `LOCAL_PLAN` binding (manifest 3.1, local usage terms);
   - Assembly Detail 3.2;
   - the Detailed drawing 4.2, titled "Assembly drawing of your design", with a parts legend from the design BOM (who
     supplies each row);
-  - `assembly draw PACKAGE --design-bom FILE`.
+  - `assembly draw PACKAGE --design-bom FILE`;
+  - `assembly plan draw` refuses a plan with nothing to dimension (every optic and component placed as an anchor, as
+    in an imported prescription) with `DRAWING_NOTHING_TO_DIMENSION` instead of `PLAN_HAS_FINDINGS`; its details name
+    the anchor items and the optics a re-derive would mount (`mountable`), and the CLI prints the `next` commands.
+    `PLAN_HAS_FINDINGS` always lists its blocking findings. `draw --help` lists draw's exit codes and refusals.
   Existing 3.0 / 3.1 / 4.1 packages still verify and draw byte-identically.
 - **The viewer opens a plan without a token** (`os-optics view PLAN_DIR` or a plan package; `--finding ID`): parts are
   coloured by their check status, and finding pairs are highlighted.

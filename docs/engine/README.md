@@ -1932,6 +1932,13 @@ edits the plan's Project, so a bound optics run reads `STALE` until `assembly pl
 again on this computer. `derive --from plan` derives again, keeping item ids, supply, purchase choices and pinned
 hardware.
 
+A plan puts the Project's design +Z axis along lab height. Design items the plan does not mount are checked against the
+board by their origins (`PLACEMENT_BELOW_BOARD`, an error; `PLACEMENT_OUTSIDE_BOARD` and `PLACEMENT_ABOVE_HEIGHT_RANGE`,
+warnings, whose `details.changes` name what can clear them), and a plan with no optic to mount gets the smallest allowed
+board that holds every design origin. The plan of a Project with configurations mounts its base geometry and says so
+(`CONFIGURATION_NOT_SELECTED`); `run-optics` refuses it, and the derive prints the commands that plan one configuration
+from its own run.
+
 Each finding names its part or pair of parts, the interface when it is about one, the check that found it and its
 basis (`CONSERVATIVE_PROFILE` when the hardware rests on a conservative profile of the mechanical catalog). The status and
 exit code of every `assembly plan` command: 0 `READY` or `READY_WITH_WARNINGS`, 1 `HAS_ERRORS` (written), 2 `INCOMPLETE`
@@ -1942,6 +1949,10 @@ Preview Package (manifest 3.1, bound to the revision and its design BOM), `draw`
 uploaded. `bom --design` lists every item of the plan; `bom --purchase` writes one `PLAN` line per part number you buy
 and one `SPARE` line per part number with spare units, and leaves out what you own or did not select (listed in its
 report). A plan with your own `USER-MECH` hardware is checked at plan level, but has no preview package or drawing yet.
+A plan with nothing to dimension, where every optic and component stands at its design position without OpenSci
+hardware (an imported prescription, or catalog optics you own), is refused by `draw` with
+`DRAWING_NOTHING_TO_DIMENSION`; its details list those items and, for a catalog optic you own, the `set_supply` op that
+lets a `derive --from` mount it. Preview, view and the design BOM work for such a plan.
 
 The mechanical catalog in effect is the active release `catalog sync` or `catalog import` stored, or the documents you
 name with `--mechanical FILE` (repeatable) or `OS_OPTICS_MECHANICAL_CATALOG`, including your own hardware (`USER-MECH-*`,

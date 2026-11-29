@@ -76,7 +76,7 @@ os-optics order create RESOLUTION_ID
 
 Follow the payment instructions in the order. After the transfer, report it with `os-optics order report-transfer ORDER_ID`. OpenSci confirms receipt and ships the parts.
 
-The assembly drawing comes from your local plan (`os-optics assembly plan draw`), in English or, with `--locale zh-CN`, in Chinese, as SVG and PDF. It is never uploaded.
+The assembly drawing comes from your local plan (`os-optics assembly plan draw`), in English or, with `--locale zh-CN`, in Chinese, as SVG and PDF. It is never uploaded. A plan whose parts are all your own has nothing to dimension: draw then exits 65 with `DRAWING_NOTHING_TO_DIMENSION` and names the optics OpenSci can mount, while a plan with blocking findings exits 65 with `PLAN_HAS_FINDINGS`.
 
 OpenSci no longer orders designs, selects mounts, or delivers hosted previews, drawings, layouts and mounting sheets. The commands `resolve`, `assembly preview` and `assembly drawing` remain for an earlier service. Against the current service they print the local command that replaces them.
 

@@ -76,7 +76,7 @@ os-optics order create RESOLUTION_ID
 
 按订单中的付款说明转账。转账后，用 `os-optics order report-transfer ORDER_ID` 报告。OpenSci 确认收款后发货。
 
-装配图由本地方案生成（`os-optics assembly plan draw`），默认英文，加 `--locale zh-CN` 为中文，格式为 SVG 和 PDF，不会上传。
+装配图由本地方案生成（`os-optics assembly plan draw`），默认英文，加 `--locale zh-CN` 为中文，格式为 SVG 和 PDF，不会上传。如果方案中的零件全部是你自己的，图纸就没有可标注的尺寸：此时 draw 以退出码 65 和 `DRAWING_NOTHING_TO_DIMENSION` 结束，并列出 OpenSci 可以安装的光学元件；而有阻断性发现项的方案以退出码 65 和 `PLAN_HAS_FINDINGS` 结束。
 
 OpenSci 不再按设计下单、选配镜架，也不再在线提供预览、图纸、布局图和安装单。`resolve`、`assembly preview` 和 `assembly drawing` 命令保留给旧版服务；对当前服务，它们会给出替代的本地命令。
 

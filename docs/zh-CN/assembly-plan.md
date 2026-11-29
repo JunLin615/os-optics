@@ -18,7 +18,27 @@ os-optics assembly plan derive project.json --out plan
 
 选项：`--max-board-size-mm X Y` 限制面包板尺寸，`--beam-height-mm H` 设定设计平面的高度，`--customer-table X Y` 把方案放到你自己的光学平台上，`--customer-owned INSTANCE_ID` 标记你已有的光学元件，`--run RUN_DIR` 绑定一次光学运行，`--from PLAN` 从已有方案重新推导，保留其条目 ID、供应方、采购选择和已固定的硬件。`--mechanical FILE`（可重复）或 `OS_OPTICS_MECHANICAL_CATALOG` 使用你指定的机械文档，包括你自己的 `USER-MECH-*` 硬件。
 
+方案把 Project 的设计 +Z 轴放在实验室高度方向：设计 z = 0 位于面包板顶面以上 `--beam-height-mm` 处。没有可由 OpenSci 安装的光学元件时，`derive` 让每个零件留在设计位置，并选择能容纳所有设计原点 XY 范围的最小允许面包板；`--max-board-size-mm` 限制这一选择。你自己放置的零件按其原点与面包板比对：低于面包板顶面是错误（`PLACEMENT_BELOW_BOARD`），超出面包板是警告（`PLACEMENT_OUTSIDE_BOARD`；光源可以放在面包板旁边），高于面包板硬件能达到的最高光束高度是警告（`PLACEMENT_ABOVE_HEIGHT_RANGE`）。`details.changes` 列出能消除各发现项的改动：
+
+- `PROJECT_POSE`：在 Project 中转动或移动设计，然后重新推导。对于沿 +Z 排列的导入透镜组：`os-optics project update project.json --ops turn.json -o project.json`，其中 `turn.json` 为 `[{"op": "transform", "selector": {"ids": ["SRC1", "L1", "L2"]}, "rotation": {"axis": [0, 1, 0], "angle_deg": 90}, "pivot": "selection_centroid"}]`（列出所有部件），然后运行 `os-optics assembly plan derive project.json --from plan`；
+- `BEAM_HEIGHT`（仅当单独改变光束高度就能消除该发现项时列出）：`os-optics assembly plan derive project.json --from plan --beam-height-mm H`；
+- `BOARD`：`os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`；
+- `CUSTOMER_TABLE`：`os-optics assembly plan derive project.json --from plan --customer-table X Y`。
+
+只检查原点：零件本体越过面包板边缘不会被报告，也不会替你转动任何零件。有错误的方案仍会写出，你可以修改后用 `--from` 重新推导。
+
 命令打印摘要：方案 ID、修订版号、其 `content_digest`、状态、需要处理的发现项以及接下来要运行的命令。
+
+### 包含配置的 Project
+
+声明了配置的 Project（例如变焦镜头）按其基础几何推导方案，即 Project 本身的元件位姿。方案以警告 `CONFIGURATION_NOT_SELECTED` 说明这一点，其 `details.geometry_matches` 列出元件位姿与基础几何相同的配置；`run-optics` 拒绝这样的方案（退出码 65，`CONFIGURATION_NOT_SELECTED`），因为每个配置的运行都是另一种几何的运行。要为某一配置推导方案，先把所有配置运行一次，再用每个配置自己的 Project 和运行各推导一个方案；`derive` 和该拒绝会打印这些命令（如果用过 `--mechanical` 和 `--catalog`，请再次传入）：
+
+```bash
+os-optics project run plan/projects/HASH.json --out-dir RUN_DIR
+os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --run RUN_DIR/configurations/config-1 --from plan --out NEW_PLAN_DIR_config-1
+```
+
+用 `--from` 推导的方案保留基础方案的 `plan_id` 和条目 ID，其 `content_digest` 不同。配置运行把每个配置的运行放在 `RUN_DIR/configurations/<id>`，旁边是它运行的 `project.json`：把该目录作为 `--run`。整个运行目录作为方案的运行会被拒绝（`RUN_HAS_CONFIGURATIONS`，退出码 65），其 `details.next` 给出每个配置的目录。
 
 ## 方案目录
 
@@ -41,9 +61,10 @@ os-optics assembly plan derive project.json --out plan
 
 - 每条链的接口：光学元件在镜架中（形状、尺寸、厚度范围、透射元件的通光孔径）、镜架螺纹与立杆、立杆直径与杆座、插入深度及其闭合的高度、杆座螺纹与面包板；
 - 布局：每个杆座位于其叉槽范围内的面包板孔上，孔不共用，声明的包络内没有任何零件；
+- 放置：你自己放置的每个零件按其原点比对：低于面包板顶面（错误）、超出面包板（警告；光源可以放在其旁边）、高于硬件能达到的最高光束高度（警告）；
 - 方案预览包的布局与碰撞检查：零件之间的干涉、零件超出面包板、光束轴被硬件遮挡；
 - 供应与目录：无人提供的零件、OpenSci 不带镜架提供的光学元件、当前目录中缺失的标识；
-- 光学：绑定到方案的光学运行对其 Project 是否仍然有效。
+- 光学：绑定到方案的光学运行对其 Project 是否仍然有效，以及方案是否安装的是包含配置的 Project 的基础几何。
 
 发现项指明它涉及的零件或零件对、涉及的接口、发现它的检查及其依据。严重程度决定状态：
 
@@ -94,7 +115,7 @@ os-optics view plan --finding f-1a2b3c4d5e6f                # 聚焦某个发现
 os-optics assembly plan draw plan --out drawing             # 你的设计的装配图（SVG 和 PDF）
 ```
 
-预览包（清单 `3.1`）绑定到方案修订版及其设计 BOM。包含你自己的 `USER-MECH` 硬件的方案暂时没有预览包，但方案检查仍然运行。布局检查通过时 `draw` 写出详细装配图（schema `4.2`）；方案有方案级错误或未知发现项时拒绝绘图；加 `--diagnostic` 时对未通过的布局检查写出诊断图（退出码 2）。图纸从不上传。`--locale zh-CN` 以简体中文绘图。
+预览包（清单 `3.1`）绑定到方案修订版及其设计 BOM。包含你自己的 `USER-MECH` 硬件的方案暂时没有预览包，但方案检查仍然运行。布局检查通过时 `draw` 写出详细装配图（schema `4.2`）。方案有方案级错误或未知发现项时拒绝绘图（`PLAN_HAS_FINDINGS`，并列出这些发现项）；加 `--diagnostic` 时对未通过的布局检查写出诊断图（退出码 2）。如果方案中没有任何光学元件由 OpenSci 硬件安装在面包板上，图纸就没有可标注的尺寸：每个光学元件和组件都是你自己的或未安装的，导入的处方就是这种情况。`draw` 以 `DRAWING_NOTHING_TO_DIMENSION` 拒绝这样的方案，并列出这些项目。对于你自己拥有的目录光学元件，它给出让 OpenSci 供货并安装它的编辑操作和 `derive --from` 命令。`preview`、`view` 和 `bom --design` 仍然可以展示这样的方案。图纸从不上传。`--locale zh-CN` 以简体中文绘图。
 
 ## 物料清单
 
@@ -111,10 +132,10 @@ os-optics order quote bom.json
 | 退出码 | 含义 |
 | --- | --- |
 | 0 | 完成；方案为 `READY` 或 `READY_WITH_WARNINGS`（`draw`：详细装配图） |
-| 1 | 完成；方案 `HAS_ERRORS`（修订版或输出已写入） |
+| 1 | 完成；方案 `HAS_ERRORS`（修订版或输出已写入；`derive` 仍会写出方案） |
 | 2 | 完成；方案 `INCOMPLETE`（`draw`：诊断图） |
 | 64 | 用法错误，或文件无法读取或写入 |
-| 65 | 被拒绝：无效的 Project 或操作、没有机械目录、绘图被拒绝；未写入任何内容 |
+| 65 | 被拒绝：无效的 Project 或操作、没有机械目录、把包含配置的 Project 的方案交给 `run-optics`（`CONFIGURATION_NOT_SELECTED`）、把配置运行作为 `--run`（`RUN_HAS_CONFIGURATIONS`）、绘图被拒绝（`draw`：`PLAN_HAS_FINDINGS`、`DRAWING_NOTHING_TO_DIMENSION`、`PLAN_USER_HARDWARE_NOT_PROJECTABLE`、未加 `--diagnostic` 时布局检查未通过）；未写入任何内容 |
 | 66 | 方案目录不一致 |
 | 70 | os-optics 内部错误 |
 

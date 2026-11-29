@@ -11,11 +11,16 @@ supply and agreement with its Project, recomputed on every write and every ``pla
   ones (``CATALOG_BINDING_CHANGED``).
 * PLAN_LAYOUT: every holder's fixing hole on the board grid, on its fork slot's centreline within the slot, and not
   shared (``FIXATION_HOLE_INVALID``; a resolved holder without one: ``NO_FIXING_HOLE``); every declared envelope kept
-  clear of every chain body (``RESERVED_SPACE_INTRUSION``, the envelope with the intruding hardware item).
+  clear of every chain body (``RESERVED_SPACE_INTRUSION``, the envelope with the intruding hardware item); every design
+  item the layout check does not hold (an anchor, a component, an optic without a complete chain) by its origin against
+  the board: below the board top (``PLACEMENT_BELOW_BOARD``), outside the board rectangle, a light source excepted
+  (``PLACEMENT_OUTSIDE_BOARD``), above the mechanical policy's highest beam height (``PLACEMENT_ABOVE_HEIGHT_RANGE``),
+  each with the changes that can clear it (``details.changes``).
 * PLAN_SUPPLY: an optic OpenSci supplies unmounted (``OPENSCI_SUPPLIED_UNMOUNTED``), an item nobody supplies
   (``UNRESOLVED_SUPPLY``).
 * PLAN_OPTICS: each optic and component placed where its Project puts it through the plan frame, and the same design
-  instances in both (``PLAN_PROJECT_MISMATCH``).
+  instances in both (``PLAN_PROJECT_MISMATCH``); a Project that declares configurations is planned on its base geometry
+  (``CONFIGURATION_NOT_SELECTED``, whole plan, with the configurations whose component poses the base equals).
 
 Pure: reads the revision and its ``PlanContext`` only.
 """

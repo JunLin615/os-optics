@@ -18,7 +18,27 @@ os-optics assembly plan derive project.json --out plan
 
 Options: `--max-board-size-mm X Y` limits the board, `--beam-height-mm H` sets the height of the design plane, `--customer-table X Y` places the plan on your own optical table, `--customer-owned INSTANCE_ID` marks an optic you already have, `--run RUN_DIR` binds an optics run, and `--from PLAN` derives again from an earlier plan, keeping its item ids, supply, purchase choices and pinned hardware. `--mechanical FILE` (repeatable) or `OS_OPTICS_MECHANICAL_CATALOG` uses mechanical documents you name, including your own `USER-MECH-*` hardware.
 
+The plan puts the Project's design +Z axis along lab height: design z = 0 lies `--beam-height-mm` above the board top. With no optic for OpenSci to mount, `derive` keeps every part at its design position and chooses the smallest allowed board that holds the XY span of every design origin; `--max-board-size-mm` caps that choice. Parts you place yourself are checked against the board by their origins: below the board top is an error (`PLACEMENT_BELOW_BOARD`), outside the board a warning (`PLACEMENT_OUTSIDE_BOARD`; a light source may stand beside it), and above the highest beam height the breadboard hardware reaches a warning (`PLACEMENT_ABOVE_HEIGHT_RANGE`). `details.changes` names what can clear each:
+
+- `PROJECT_POSE`: turn or move the design in the Project, then derive again. For an imported lens stack along +Z: `os-optics project update project.json --ops turn.json -o project.json` with `turn.json` `[{"op": "transform", "selector": {"ids": ["SRC1", "L1", "L2"]}, "rotation": {"axis": [0, 1, 0], "angle_deg": 90}, "pivot": "selection_centroid"}]` (list every component), then `os-optics assembly plan derive project.json --from plan`;
+- `BEAM_HEIGHT` (listed only when it alone can clear the finding): `os-optics assembly plan derive project.json --from plan --beam-height-mm H`;
+- `BOARD`: `os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`;
+- `CUSTOMER_TABLE`: `os-optics assembly plan derive project.json --from plan --customer-table X Y`.
+
+Only origins are checked: a part whose body crosses the board edge is not reported, and nothing is turned for you. A plan with an error is still written, so you can change it and derive again with `--from`.
+
 The command prints a summary: the plan id, the revision, its `content_digest`, the status and the findings that need attention, and the next commands to run.
+
+### A Project with configurations
+
+A Project that declares configurations (a zoom, for example) is planned on its base geometry: the component poses of the Project itself. The plan says so with the warning `CONFIGURATION_NOT_SELECTED`, whose `details.geometry_matches` lists the configurations whose component poses equal the base, and `run-optics` refuses such a plan (exit 65, `CONFIGURATION_NOT_SELECTED`), because the run of each configuration is the run of another geometry. To plan one configuration, run every configuration once and derive one plan per configuration from that configuration's Project and run; `derive` and the refusal print these commands (pass `--mechanical` and `--catalog` again when you used them):
+
+```bash
+os-optics project run plan/projects/HASH.json --out-dir RUN_DIR
+os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --run RUN_DIR/configurations/config-1 --from plan --out NEW_PLAN_DIR_config-1
+```
+
+A plan made with `--from` keeps the base plan's `plan_id` and item ids; its content digest differs. A run of a Project's configurations holds each configuration's run in `RUN_DIR/configurations/<id>`, beside the `project.json` it ran: give that directory as `--run`. The whole run directory is refused as a plan's run (`RUN_HAS_CONFIGURATIONS`, exit 65), and its `details.next` names each configuration's directory.
 
 ## The plan directory
 
@@ -41,9 +61,10 @@ Each revision records the check made when it was written. `os-optics assembly pl
 
 - the interfaces of each chain: the optic in its mount (shape, size, thickness range, clear aperture for a transmissive optic), the mount's thread on the post, the post diameter in the holder, the insertion depth and the height it closes, the holder's thread in the board;
 - the layout: every holder on a board hole within its fork slot, no hole shared, nothing inside a declared envelope;
+- placement: each part you place yourself, by its origin: below the board top (error), outside the board (warning; a light source may stand beside it), above the highest beam height the hardware reaches (warning);
 - the layout and collision check of the plan's preview package: interference between parts, parts outside the board, the beam axis blocked by hardware;
 - supply and catalogs: parts nobody supplies, optics OpenSci supplies without a mount, identities missing from the catalogs in use;
-- optics: whether the optics run bound to the plan is still current for its Project.
+- optics: whether the optics run bound to the plan is still current for its Project, and whether the plan mounts the base geometry of a Project with configurations.
 
 A finding names its part or the pair of parts it is about, the interface when it is about one, the check that found it, and its basis. Its severity sets the status:
 
@@ -94,7 +115,7 @@ os-optics view plan --finding f-1a2b3c4d5e6f                # frames the parts o
 os-optics assembly plan draw plan --out drawing             # the assembly drawing of your design (SVG and PDF)
 ```
 
-The preview package (manifest `3.1`) is bound to the plan revision and its design BOM. A plan that holds your own `USER-MECH` hardware has no preview package yet: the plan checks still run on it. `draw` writes the Detailed drawing (schema `4.2`) when the layout check passes, refuses a plan with plan-level errors or unknown findings, and with `--diagnostic` writes a diagnostic sheet for a layout check that did not pass (exit 2). Drawings are never uploaded. `--locale zh-CN` draws in Simplified Chinese.
+The preview package (manifest `3.1`) is bound to the plan revision and its design BOM. A plan that holds your own `USER-MECH` hardware has no preview package yet: the plan checks still run on it. `draw` writes the Detailed drawing (schema `4.2`) when the layout check passes. It refuses a plan with plan-level errors or unknown findings (`PLAN_HAS_FINDINGS`, which lists them), and with `--diagnostic` writes a diagnostic sheet for a layout check that did not pass (exit 2). A plan in which no optic stands on the board in OpenSci hardware has nothing to dimension: every optic and component is your own or unmounted, as in an imported prescription. `draw` refuses it with `DRAWING_NOTHING_TO_DIMENSION`, which lists those items. For a catalog optic you own, it gives the edit and `derive --from` that let OpenSci supply and mount it. `preview`, `view` and `bom --design` still show such a plan. Drawings are never uploaded. `--locale zh-CN` draws in Simplified Chinese.
 
 ## Bills of materials
 
@@ -111,10 +132,10 @@ The design BOM lists every item, in lines `D1`, `D2`, ...: OpenSci optics, then 
 | Code | Meaning |
 | --- | --- |
 | 0 | done; the plan is `READY` or `READY_WITH_WARNINGS` (`draw`: the Detailed drawing) |
-| 1 | done; the plan `HAS_ERRORS` (the revision or output is written) |
+| 1 | done; the plan `HAS_ERRORS` (the revision or output is written; `derive` still writes the plan) |
 | 2 | done; the plan is `INCOMPLETE` (`draw`: a diagnostic sheet) |
 | 64 | usage error, or a file that cannot be read or written |
-| 65 | refused: an invalid Project or operation, no mechanical catalog, a refused drawing; nothing was written |
+| 65 | refused: an invalid Project or operation, no mechanical catalog, a plan of a Project with configurations to `run-optics` (`CONFIGURATION_NOT_SELECTED`), a run of a Project's configurations as `--run` (`RUN_HAS_CONFIGURATIONS`), a refused drawing (`draw`: `PLAN_HAS_FINDINGS`, `DRAWING_NOTHING_TO_DIMENSION`, `PLAN_USER_HARDWARE_NOT_PROJECTABLE`, a failed layout check without `--diagnostic`); nothing was written |
 | 66 | the plan directory is inconsistent |
 | 70 | an internal error of os-optics |
 

@@ -63,8 +63,17 @@ for `CHANGES_REQUIRED`: show the changed lines to the person, then confirm with
 `--confirm bom.review.json`. Without a token it sends nothing and prints the sign-in
 pages and the same command to resume. OpenSci checks supply only, never fit; it does
 not assemble. `resolve` and hosted previews and drawings are retired (exit 67,
-recovery `USE_LOCAL_PLAN`). Details: [assembly plans](docs/en/assembly-plan.md),
-[hardware](docs/en/hardware.md).
+recovery `USE_LOCAL_PLAN`). Branch on these codes: `PLACEMENT_BELOW_BOARD` (error),
+`PLACEMENT_OUTSIDE_BOARD`, `PLACEMENT_ABOVE_HEIGHT_RANGE` (warnings): a design item's
+origin against the board; act on `details.changes` (`PROJECT_POSE`, `BEAM_HEIGHT`,
+`BOARD`, `CUSTOMER_TABLE`). `CONFIGURATION_NOT_SELECTED`: a Project with configurations
+is planned on its base geometry; plan one configuration from
+`RUN_DIR/configurations/ID/project.json` with `--run RUN_DIR/configurations/ID` (the
+derive's `next` lists the commands). `RUN_HAS_CONFIGURATIONS`: a whole configurations
+run given as `--run`; its `details.next` lists the per-configuration commands.
+`DRAWING_NOTHING_TO_DIMENSION`: no optic stands in OpenSci hardware; `details.mountable`
+names the optics a re-derive would mount (empty: nothing to draw). Details:
+[assembly plans](docs/en/assembly-plan.md), [hardware](docs/en/hardware.md).
 
 ## Tools, cases and skills
 

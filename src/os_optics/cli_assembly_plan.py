@@ -2,13 +2,17 @@
 connection (DESIGN 3.1). ``derive`` writes a plan directory, ``show`` / ``history`` read it, ``check`` re-checks a
 revision, ``edit`` applies plan ops as one new revision, ``preview`` writes the LOCAL_PLAN Assembly Preview Package,
 ``draw`` the assembly drawing of your design, ``bom`` the design BOM or the purchase BOM (the body ``os-optics order
-quote`` sends), ``run-optics`` runs the plan's Project and binds the run.
+quote`` sends), ``run-optics`` runs the plan's Project and binds the run. A plan puts the Project's design +Z axis
+along lab height. The plan of a Project with configurations mounts its base geometry (``CONFIGURATION_NOT_SELECTED``);
+``derive`` prints the commands that plan one configuration from its own run.
 
 Every command prints one JSON document. Exit codes: 0 = done, plan READY or READY_WITH_WARNINGS; 1 = done, plan
 HAS_ERRORS (the revision / output is written); 2 = done, plan INCOMPLETE (written; ``draw``: the diagnostic sheet);
 64 = usage error, an unreadable or unwritable file; 65 = input refused (an invalid Project or op, no mechanical
-catalog, a drawing refused), nothing written; 66 = the plan directory is inconsistent; 70 = internal error; 130 =
-interrupted.
+catalog; a plan of a Project with configurations to ``run-optics``; a run of a Project's configurations as ``--run``;
+``draw``: ``PLAN_HAS_FINDINGS``, ``PLAN_USER_HARDWARE_NOT_PROJECTABLE``, ``DRAWING_NOTHING_TO_DIMENSION``, a failed
+layout check without ``--diagnostic``), nothing written; 66 = the plan directory is inconsistent; 70 = internal error;
+130 = interrupted.
 """
 
 from __future__ import annotations
@@ -40,7 +44,10 @@ PLAN_DESCRIPTION = (
     "catalog ('os-optics catalog sync', or --mechanical FILE / OS_OPTICS_MECHANICAL_CATALOG for your own documents); no "
     "token, no network. A plan directory holds every revision (revisions/r0001.json ...), the Projects they bind, the "
     "journal (history.jsonl) and plan.json, a copy of the head. Typical flow: derive -> show -> edit (move an optic, swap "
-    "hardware, set supply and purchase) -> check -> preview / draw -> bom --purchase -> 'os-optics order quote BOM.json'."
+    "hardware, set supply and purchase) -> check -> preview / draw -> bom --purchase -> 'os-optics order quote BOM.json'. "
+    "The plan puts the Project's design +Z axis along lab height; parts you place yourself are checked against the board "
+    "(PLACEMENT_* findings). A Project with configurations: the plan mounts its base geometry (finding "
+    "CONFIGURATION_NOT_SELECTED) and run-optics refuses it; see run-optics --help. Why draw refuses a plan: see draw --help."
 )
 PLAN_EPILOG = ("exit codes: 0 = done, plan READY or READY_WITH_WARNINGS; 1 = plan HAS_ERRORS (written); 2 = plan INCOMPLETE "
                "(written; draw: diagnostic sheet); 64 = usage / unreadable or unwritable file; 65 = refused, nothing written; "

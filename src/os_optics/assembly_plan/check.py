@@ -11,7 +11,8 @@
    a projection that fails give ``LAYOUT_NOT_EVALUATED`` (UNKNOWN) instead, so an unevaluated layout never reads as a
    passed one;
 3. the freshness of the bound optics run for the revision's Project (``local.freshness.run_freshness`` over the run's
-   Local Validation record; a run that is not CURRENT gives ``OPTICS_RESULTS_STALE``);
+   Local Validation record; a run that is not CURRENT gives ``OPTICS_RESULTS_STALE``); the plan of a Project with
+   configurations mounts its base geometry and is never CURRENT (``optics_state``);
 4. the status (``PlanStatusV1``): state from the severities, optics results, the layout check's reference, the evidence
    summary (items resting on conservative profiles or preview assumptions) and the purchase summary.
 
