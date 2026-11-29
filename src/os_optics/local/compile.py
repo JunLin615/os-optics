@@ -295,6 +295,7 @@ from ..contracts.materials import (
     SecondHarmonicGeneration,
     SellmeierIndexLaw,
     SellmeierMaterial,
+    SourceTableIndexMaterial,
     TabulatedCoating,
     TabulatedIndexLaw,
     TabulatedIndexMaterial,
@@ -762,8 +763,10 @@ def _crystal_physics_problem(material: Any, what: str) -> None:
         reasons.append("thermo_optic data")
     reasons += [f"a {law.kind} law" for law in laws
                 if not isinstance(law, (ConstantIndexDispersionV1, SellmeierDispersionV1, TabulatedDispersionV1))]
-    if any(isinstance(law, TabulatedDispersionV1) and law.measured for law in laws):
-        reasons.append("a measured index table")
+    for law in laws:
+        if isinstance(law, TabulatedDispersionV1) and law.origin in {"MEASURED", "SOURCE_TABLE"}:
+            reasons.append("a measured index table" if law.measured else "a source index table")
+            break
     if reasons:
         raise _problem(LocalRunErrorCode.MATERIALS_UNSUPPORTED,
                        f"material {material.material_id}: a {what} is modelled with constant, Sellmeier or tabulated laws on "
@@ -908,7 +911,7 @@ def engine_material(material: PublicMaterialV1 | ProjectModelMaterialV1, namespa
     """The Engine model of a material (a published one, or one the Project declares when ``namespace`` is
     ``project:``), valid on exactly its band (never extrapolated), with its bulk absorption when it states one: a constant
     index, a Sellmeier law (1 to 10 terms), a power series, a Herzberger or a temperature Sellmeier law, or a PCHIP table
-    (``origin = measured`` for a measured one), with the material's ``index_reference`` (how its law is written: the Engine
+    (carrying its measured or source-table origin), with the material's ``index_reference`` (how its law is written: the Engine
     evaluates it at the law's wavelength of each vacuum wavelength), ``bulk_loss`` (spectral) and ``thermo_optic``.
     ``temperature_c`` (the environment's) becomes the Engine material's temperature where the index depends on it (thermo
     data or a temperature law); otherwise the material is evaluated as its source states it."""
@@ -948,9 +951,10 @@ def engine_material(material: PublicMaterialV1 | ProjectModelMaterialV1, namespa
             pole_coefficients_um=tuple(tuple(_number(v) for v in row) for row in dispersion.pole_coefficients_um),
             temperature_k_range=(_number(dispersion.temperature_k_range[0]), _number(dispersion.temperature_k_range[1])),
             reference_temperature_k=_number(dispersion.reference_temperature_k), **common)
-    if getattr(dispersion, "measured", False):
+    if dispersion.measured:
         common["origin"] = "measured"
-    return TabulatedIndexMaterial(
+    table_type = SourceTableIndexMaterial if dispersion.origin == "SOURCE_TABLE" else TabulatedIndexMaterial
+    return table_type(
         wavelength_nm=tuple(_number(v) for v in dispersion.wavelength_nm),
         refractive_index=tuple(_number(v) for v in dispersion.refractive_index), interpolation="pchip", **common,
     )
@@ -2771,13 +2775,7 @@ def paraxial_matrix(element: CompiledElement, wavelength_nm: float, *, axis: str
     if isinstance(element.model, CompoundModelV1):
         raise ValueError(f"{name} is a {element.model.model_kind} unit: paraxial_analysis composes its members from their poses")
     model = element.model
-    if any(s.is_axicon for s in model.surfaces):
-        raise ValueError(f"{name} has an axicon surface: a cone deflects every ray by the same angle, so it has no paraxial matrix")
-    if any(s.is_freeform and not s.has_section_powers for s in model.surfaces):
-        raise ParaxialSurfaceNotSupported(f"{PARAXIAL_SURFACE_NOT_SUPPORTED}: {name} has a Zernike or XY polynomial surface: its terms move, "
-                                          "tilt and bend the surface at the vertex, so it has no paraxial matrix; trace it instead")
-    if axis is None and any(s.is_cylindrical or s.has_section_powers for s in model.surfaces):
-        raise ValueError(f"{name} has cylindrical, biconic or toroidal surfaces: give the section axis ('X' or 'Y')")
+    _check_paraxial_profiles(name, model.surfaces, axis)
     reflector = reflecting_surface(element)
     if reflector is not None:
         if reflector is not model.surfaces[-1]:
@@ -2788,6 +2786,37 @@ def paraxial_matrix(element: CompiledElement, wavelength_nm: float, *, axis: str
         if reflector.radius_mm is None or (reflector.curved_axis is not None and reflector.curved_axis != axis):
             return IDENTITY
         return ((1.0, 0.0), (-2.0 / _number(reflector.radius_mm), 1.0))
+    return _sequence_matrix(element, wavelength_nm, axis, air, range(len(model.surfaces)))
+
+
+def _check_paraxial_profiles(name, surfaces, axis, *, centered_xy=False):
+    if any(s.is_axicon for s in surfaces):
+        raise ValueError(f"{name} has an axicon surface: a cone deflects every ray by the same angle, so it has no paraxial matrix")
+    if any(s.is_freeform and not s.has_section_powers and not (centered_xy and s.sag.kind == 'XY_POLYNOMIAL') for s in surfaces):
+        raise ParaxialSurfaceNotSupported(f"{PARAXIAL_SURFACE_NOT_SUPPORTED}: {name} has a Zernike or XY polynomial surface: its terms move, "
+                                          "tilt and bend the surface at the vertex, so it has no paraxial matrix; trace it instead")
+    if axis is None and any(s.is_cylindrical or s.has_section_powers for s in surfaces):
+        raise ValueError(f"{name} has cylindrical, biconic or toroidal surfaces: give the section axis ('X' or 'Y')")
+
+
+def _xy_vertex_curvature(surface, axis):
+    # The native XY contract excludes piston and tilt. The diagonal Hessian gives its separate section powers.
+    terms = {(t.x_power, t.y_power): _number(t.value_mm) for t in surface.sag.terms}
+    if terms.get((1, 1)):
+        raise ValueError(f'{surface.surface_id} has an XY cross term coupling the pupil sections')
+    quadratic = terms.get((2, 0) if axis == 'X' else (0, 2), 0.0)
+    base = 1.0 / _number(surface.radius_mm) if surface.radius_mm else 0.0
+    return base + 2 * quadratic / _number(surface.sag.normalization_radius_mm)**2
+
+
+def _sequence_matrix(element: CompiledElement, wavelength_nm: float, axis: str | None, air: MaterialOpticalModel | None,
+                     indices: range, *, stop_index: int | None = None) -> Matrix:
+    """Reduced matrix for a contiguous range of native vertices in local +Z order, retaining their original media.
+
+    For the entrance pupil, skip the interface at the stop. The incident height there already determines transmission.
+    In reverse incidence the caller reverses the matrix, so the stop is then the first vertex of the local +Z range.
+    """
+    model = element.model
     evaluators = {m.material_id: build_evaluator(m, DEFAULT_NUMERICAL_CONFIG) for m in element.materials}
     n_air = surrounding_index(air if air is not None else element.air, wavelength_nm)
 
@@ -2804,9 +2833,10 @@ def paraxial_matrix(element: CompiledElement, wavelength_nm: float, *, axis: str
     gradients = {m.material_id: m for m in element.materials if isinstance(m, GradientIndexMaterial)}
     axial = {m.material_id: m for m in element.materials if isinstance(m, AxialGradientIndexMaterial)}
     matrix = IDENTITY
-    for i, surface in enumerate(model.surfaces):
+    for i in indices:
+        surface = model.surfaces[i]
         before, after = _media(model, i)
-        if i > 0:
+        if i > indices.start:
             gap = _number(Decimal(surface.vertex_z_mm) - Decimal(model.surfaces[i - 1].vertex_z_mm))
             rod = gradients.get(element.engine_material_id(before)) if before not in RESERVED_MEDIA else None
             rod_z = axial.get(element.engine_material_id(before)) if before not in RESERVED_MEDIA else None
@@ -2817,12 +2847,17 @@ def paraxial_matrix(element: CompiledElement, wavelength_nm: float, *, axis: str
                 matrix = _multiply(axial_gap_matrix(index(before), terms, gap), matrix)
                 # (the face behind an axial rod: the index there, n(L))
                 n_back = index(before) + _axial_offset(terms, gap)
-                if surface.radius_mm is not None and (surface.curved_axis is None or surface.curved_axis == axis):
+                if i != stop_index and surface.radius_mm is not None and (surface.curved_axis is None or surface.curved_axis == axis):
                     matrix = _multiply(((1.0, 0.0), (-(index(after) - n_back) / _number(surface.radius_mm), 1.0)), matrix)
                 continue
             else:
                 matrix = _multiply(((1.0, gap / index(before)), (0.0, 1.0)), matrix)
-        if surface.has_section_powers:
+        if i == stop_index:
+            continue
+        if surface.sag is not None and surface.sag.kind == 'XY_POLYNOMIAL':
+            curvature = _xy_vertex_curvature(surface, axis)
+            matrix = _multiply(((1.0, 0.0), (-(index(after) - index(before)) * curvature, 1.0)), matrix)
+        elif surface.has_section_powers:
             curvature = _section_curvature(surface.sag, axis)  # type: ignore[arg-type]
             if curvature != 0.0:
                 matrix = _multiply(((1.0, 0.0), (-(index(after) - index(before)) * curvature, 1.0)), matrix)
