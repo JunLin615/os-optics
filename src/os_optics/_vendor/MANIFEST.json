@@ -151,7 +151,7 @@
       "sha256": "3c84676a83c067b9b5ebbe8701fad029c4d4fdfdd789a79511d213b1d22f1506"
     },
     "shared_contracts/optical_design/system_aperture.py": {
-      "sha256": "25634cc4efa095309ea9873f27470e072b6501feac2d2ab06e17367e266abe31"
+      "sha256": "9c3e310f81d1980c30190a369266d3d8d481b9b2606d17a973745e5f95772e25"
     },
     "shared_contracts/optical_design/workspace.py": {
       "sha256": "82574cc722b59cf683108da4c40df407f1dfdfe26e1137c60cc20a68ce1dcdab"

@@ -20,6 +20,7 @@ from .compile import environment_air, surrounding_index
 from .configurations import configured_project
 from .lowering import lower_project
 from .paraxial import paraxial_analysis
+from .stop_pupil import projected_stop
 
 
 _DEFAULT_PUPIL = ((0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0))
@@ -39,7 +40,7 @@ def _focal_length(project, wavelength_nm, catalog):
     return focal
 
 
-def _geometry(project, source_id, catalog):
+def _geometry(project, source_id, catalog, lowered=None):
     aperture = project.system_aperture
     if project.configurations:
         raise ValueError('select a configuration_id for the system aperture')
@@ -49,7 +50,12 @@ def _geometry(project, source_id, catalog):
     if field is None or getattr(field.source_model, 'model_kind', None) != 'GAUSSIAN_BEAM':
         raise ValueError(f'{source_id!r} must identify a field source with an origin and a beam axis')
     n = surrounding_index(environment_air(project.effective_environment), aperture.primary_wavelength_nm)
-    distance = abs(aperture.entrance_pupil_z_mm - float(field.nominal_pose.position_mm[2]))
+    pupil_z = aperture.entrance_pupil_z_mm
+    if aperture.kind == 'FLOAT_BY_STOP':
+        if lowered is None:
+            lowered = lower_project(project, catalog, check_solids=False)
+        pupil_z, radius = projected_stop(project, lowered)
+    distance = abs(pupil_z - float(field.nominal_pose.position_mm[2]))
     if distance == 0 and aperture.object_conjugate == 'FINITE':
         raise ValueError('the finite object coincides with the entrance pupil plane')
     focal = None
@@ -63,12 +69,10 @@ def _geometry(project, source_id, catalog):
     elif aperture.kind == 'IMAGE_F_NUMBER':
         focal = _focal_length(project, aperture.primary_wavelength_nm, catalog)
         radius = abs(focal) / (2 * aperture.value)
-    else:
-        radius = aperture.entrance_pupil_radius_mm
     if not math.isfinite(radius) or radius <= 0:
         raise ValueError('the declared system aperture has no finite positive entrance pupil radius')
     return {**aperture.model_dump(mode='json', exclude_none=True), 'source_id': source_id,
-            'entrance_pupil_radius_mm': radius, 'entrance_pupil_diameter_mm': 2 * radius,
+            'entrance_pupil_z_mm': pupil_z, 'entrance_pupil_radius_mm': radius, 'entrance_pupil_diameter_mm': 2 * radius,
             'object_space_index': n, 'object_na': n * (radius / math.hypot(distance, radius))
             if aperture.object_conjugate == 'FINITE' else None,
             'focal_length_mm': focal, 'image_f_number': aperture.value if focal is not None else None}
@@ -138,11 +142,12 @@ def trace_system_pupil(project: Any, *, source_id: str, pupil_coordinates: Seque
     or the primary reference at zero emitted power if it is absent from the source spectrum.
     """
     document = configured_project(project, configuration_id)
-    geometry = _geometry(document, source_id, catalog)
+    lowered = lower_project(document, catalog)
+    geometry = _geometry(document, source_id, catalog, lowered)
     coords = np.asarray(pupil_coordinates, dtype=float)
     if coords.ndim != 2 or coords.shape[1] != 2 or not len(coords) or not np.isfinite(coords).all():
         raise ValueError('pupil_coordinates must be a nonempty sequence of finite (x, y) normalized coordinates')
-    request = lower_project(document, catalog).request
+    request = lowered.request
     cfg = request.configuration.numerical
     library = MaterialLibrary(request.project.materials, cfg)
     scene, _ = lower_scene(request.project, cfg, library)

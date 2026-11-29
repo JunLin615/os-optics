@@ -111,6 +111,11 @@ def test_float_by_stop_and_located_invalid_combinations():
     doc = project(aperture("FLOAT_BY_STOP", None, entrance_pupil_radius_mm=2))
     result = system_aperture_analysis(doc, source_id=FIELD)
     assert result["entrance_pupil_diameter_mm"] == 4
+    # Projects saved before stop references existed can still resolve a single physical iris.
+    doc["optical_models"][0]["model"]["opening_radius_mm"] = "1"
+    doc["components"][1]["nominal_pose"]["position_mm"] = [0, 0, 3]
+    updated = system_aperture_analysis(doc, source_id=FIELD)
+    assert (updated["entrance_pupil_radius_mm"], updated["entrance_pupil_z_mm"]) == (1, 3)
     with pytest.raises(ValueError, match="finite object"):
         SystemApertureV1.model_validate(aperture("OBJECT_NA", .5))
     with pytest.raises(ValueError, match="projected stop radius"):

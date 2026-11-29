@@ -174,9 +174,13 @@ def _system_aperture(imported: PrescriptionImport, stop: IrSurface, transfer: li
         if not math.isclose(abs(ax), abs(ay)):
             raise refuse(E.UNSUPPORTED_FEATURE, "The entrance optics image the stop as an ellipse. "
                          "The Project sampler requires a circular pupil.", location)
-        definition["entrance_pupil_radius_mm"] = float(stop.clear_semi_diameter_mm) / abs(ax)
-    return {**definition, "entrance_pupil_z_mm": pupil_z, "object_conjugate": "FINITE" if finite else "INFINITE",
-            "primary_wavelength_nm": primary}
+        # A return-leg lens is stored in physical +Z order. The lowering report maps its source labels to native faces.
+        member = next(m for m in imported.report["members"] if stop.label in m["surfaces"])
+        local_id = "stop" if member["model_kind"] == "APERTURE_STOP" else f"S{member['surfaces'].index(stop.label) + 1}"
+        definition["stop_surface_id"] = f"{member['member_id']}/{local_id}"
+    else:
+        definition["entrance_pupil_z_mm"] = pupil_z
+    return {**definition, "object_conjugate": "FINITE" if finite else "INFINITE", "primary_wavelength_nm": primary}
 
 
 def illumination(imported: PrescriptionImport) -> tuple[list[dict], dict | None]:
