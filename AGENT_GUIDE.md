@@ -35,6 +35,7 @@ says whether a saved run matches an edited Project. `results describe` and `expo
 the scientific data without rerunning. Further analyses: `results imaging|ghosts|field RUN
 --monitor ID`, `results focal-field --request FILE [RUN --monitor ID]`, `project cavity
 PROJECT` and `results configurations RUN`.
+`results geometric-psf RUN --help` exports float64 geometric ray positions and pixel weights with an energy ledger.
 `project run` reports progress on stderr; Ctrl-C stops it (exit 130, `run_stopped.json`; other files are kept).
 Details: [results](docs/en/results.md).
 

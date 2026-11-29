@@ -166,6 +166,7 @@ class _Recording:
     # left of the launched field), read by the imaging analysis' pupil amplitudes; a run's ray data does not keep them
     keep_fields: bool = False
     fields: list[NDArray[np.complex128]] = field(default_factory=list)
+    physical_chief: list[bool] = field(default_factory=list)
     reached: list[NDArray[np.bool_]] = field(default_factory=list)
     survived: list[NDArray[np.bool_]] = field(default_factory=list)
     directions: list[NDArray[np.float64]] = field(default_factory=list)
@@ -181,6 +182,7 @@ class _Recording:
         self.opl_ok.append(not pk.opl_undefined)
         if self.keep_fields:
             self.fields.append(pk.jones.copy())
+            self.physical_chief.append(bool(pk.alive[0] and not pk.reference_promoted and not pk.chief_obstructed))
         self.reached.append(pk.alive.copy())
 
     def close_step(self, survived: NDArray[np.bool_], directions: NDArray[np.float64]) -> None:
