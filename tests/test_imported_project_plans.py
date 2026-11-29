@@ -1,0 +1,173 @@
+"""Plans of imported and customer-owned Projects across the three repairs: placement findings (#136), the base geometry
+of a Project with configurations (#135) and a drawing with nothing to dimension (#137). Each case runs through the CLI
+derive, then ``show`` (a reopen) and ``check``, which must agree (status, exit code, finding ids), and then ``draw``.
+
+Prescriptions are imported with ``read_prescription_project`` and saved as native Project files; the mechanical
+document is passed with ``--mechanical`` and each fixture's sibling optical catalog with ``--catalog``."""
+
+from __future__ import annotations
+
+import io
+import json
+import shlex
+from collections import Counter
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+import derive_helpers as h
+import pytest
+from plan_helpers import MECHANICAL, catalog
+
+from os_optics.cli import main
+from os_optics.local import load_public_catalog
+from os_optics.prescription import read_prescription_project
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+GLASSES = (FIXTURES / "zmx" / "microscope-glasses.json").as_posix()
+IMPORTS = {
+    "keck": (FIXTURES / "zmx" / "Keck_f13.zmx", GLASSES),
+    "kingslake": (FIXTURES / "len" / "kingslake.len", (FIXTURES / "len" / "catalog.json").as_posix()),
+    "zoom": (FIXTURES / "zmx" / "zoom" / "US20130335830_Example01P.zmx",
+             (FIXTURES / "zmx" / "zoom" / "catalog.json").as_posix()),
+    "5000548a": (FIXTURES / "zmx" / "5000548a.zmx", GLASSES),
+}
+BOARD_150 = "OS-MECH-TEST-BREADBOARD-150X150-M6G25"
+BOARD_300X150 = "OS-MECH-TEST-BREADBOARD-300X150-M6G25"
+BELOW, OUTSIDE, ABOVE = "PLACEMENT_BELOW_BOARD", "PLACEMENT_OUTSIDE_BOARD", "PLACEMENT_ABOVE_HEIGHT_RANGE"
+CONFIGURATION = "CONFIGURATION_NOT_SELECTED"
+NOTHING = "DRAWING_NOTHING_TO_DIMENSION"
+
+#: case -> (status, exit of derive and check, board, multiset of the WARNING / ERROR / UNKNOWN codes, draw error code).
+EXPECTED = {
+    "keck": ("HAS_ERRORS", 1, BOARD_150, {BELOW: 2, OUTSIDE: 2, ABOVE: 2}, "PLAN_HAS_FINDINGS"),
+    "kingslake": ("READY", 0, BOARD_150, {}, NOTHING),
+    "zoom": ("READY_WITH_WARNINGS", 0, BOARD_150, {CONFIGURATION: 1}, NOTHING),
+    "focus-customer-owned": ("READY", 0, BOARD_300X150, {}, NOTHING),
+    "5000548a": ("READY", 0, BOARD_150, {}, NOTHING),
+}
+
+
+def run(*argv: str, catalog: str | None = None, mechanical: bool = True) -> tuple[int, dict | None]:
+    extra = [arg for path in MECHANICAL for arg in ("--mechanical", path)] if mechanical else []
+    extra += ["--catalog", catalog] if catalog else []
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = main([*argv, *extra])
+    text = out.getvalue()
+    try:
+        return code, json.loads(text) if text.strip() else None
+    except ValueError:
+        return code, None
+
+
+def codes(summary: dict) -> Counter:
+    """The WARNING / ERROR / UNKNOWN codes of a derive, show or check summary (INFO is not listed there)."""
+
+    return Counter(f["code"] for f in summary["findings"])
+
+
+def argv_of(command: str, **placeholders: str) -> list[str]:
+    tokens = shlex.split(command.replace("\\", "/"))
+    assert tokens[0] == "os-optics"
+    out = []
+    for token in tokens[1:]:
+        for name, value in placeholders.items():
+            if token == name or token.startswith(name + "/"):
+                token = value + token[len(name):]
+        out.append(token)
+    return out
+
+
+@pytest.fixture(scope="module")
+def projects(tmp_path_factory) -> dict[str, tuple[Path, str | None, tuple[str, ...]]]:
+    """case -> (native Project file, optical catalog for ``--catalog`` or None, extra derive options)."""
+
+    root = tmp_path_factory.mktemp("imported-projects")
+    out: dict[str, tuple[Path, str | None, tuple[str, ...]]] = {}
+    for name, (source, catalog_file) in IMPORTS.items():
+        project = read_prescription_project(source, catalog=load_public_catalog(Path(catalog_file)))
+        path = root / f"{name}.project.json"
+        path.write_text(json.dumps(project.payload()), encoding="utf-8")
+        out[name] = (path, catalog_file, ())
+    focus = root / "focus.project.json"
+    focus.write_text(json.dumps(h.project("focus", catalog()).payload()), encoding="utf-8")
+    out["focus-customer-owned"] = (focus, None, ("--customer-owned", "L1"))
+    return out
+
+
+@pytest.mark.parametrize("case", sorted(EXPECTED))
+def test_imported_cases_statuses(case, projects, tmp_path):
+    status, exit_code, board, expected_codes, draw_code = EXPECTED[case]
+    project, catalog_file, options = projects[case]
+    plan = (tmp_path / "plan").as_posix()
+    code, derived = run("assembly", "plan", "derive", str(project), "--out", plan, *options, catalog=catalog_file)
+    assert code == exit_code and derived["status"] == status and derived["board"] == board, derived
+    assert codes(derived) == Counter(expected_codes), derived["findings"]
+    code, shown = run("assembly", "plan", "show", plan, catalog=catalog_file)
+    assert code == exit_code and shown["status"] == status and shown["content_digest"] == derived["content_digest"]
+    code, checked = run("assembly", "plan", "check", plan, catalog=catalog_file)
+    assert code == exit_code and checked["status"] == checked["recorded_status"] == status, checked
+    finding_ids = {f["finding_id"] for f in derived["findings"]}
+    assert {f["finding_id"] for f in shown["findings"]} == {f["finding_id"] for f in checked["findings"]} == finding_ids
+    assert derived["counts"] == shown["counts"] == checked["counts"]
+    code, drawn = run("assembly", "plan", "draw", plan, "--out", str(tmp_path / "drawing"), catalog=catalog_file)
+    assert code == 65 and drawn["error"]["code"] == draw_code, drawn
+    assert not (tmp_path / "drawing").exists()
+    if draw_code == "PLAN_HAS_FINDINGS":  # the blocking findings, not the nothing-to-dimension reason
+        below = {f["finding_id"] for f in derived["findings"] if f["code"] == BELOW}
+        assert {f["finding_id"] for f in drawn["error"]["details"]["findings"]} == below
+        assert all(f["changes"] == ["PROJECT_POSE"] for f in _details(plan, catalog_file, BELOW))
+    else:
+        assert drawn["error"]["details"]["reason"] == "NO_MOUNTED_PART"
+        mountable = [entry["item_id"] for entry in drawn["error"]["details"]["mountable"]]
+        assert mountable == (["opt-1"] if case == "focus-customer-owned" else [])
+
+
+def _details(plan: str, catalog_file: str | None, code: str) -> list[dict]:
+    """The details of a plan's findings of one code, from ``show --json``."""
+
+    code, revision = run("assembly", "plan", "show", plan, "--json", catalog=catalog_file)
+    assert code in (0, 1) and revision is not None
+    return [f["details"] for f in revision["findings"] if f["code"] == code]
+
+
+def test_a_placement_warning_does_not_mask_nothing_to_dimension(projects, tmp_path):
+    project, _, options = projects["focus-customer-owned"]
+    plan = (tmp_path / "plan").as_posix()
+    code, derived = run("assembly", "plan", "derive", str(project), "--out", plan, *options,
+                        "--max-board-size-mm", "150", "150")
+    assert code == 0 and derived["status"] == "READY_WITH_WARNINGS" and derived["board"] == BOARD_150, derived
+    assert codes(derived) == Counter({OUTSIDE: 1})
+    (outside,) = derived["findings"]
+    assert sorted(outside["item_ids"]) == ["brd-1", "opt-1"]
+    code, checked = run("assembly", "plan", "check", plan)
+    assert code == 0 and codes(checked) == Counter({OUTSIDE: 1})
+    for extra in ((), ("--diagnostic",)):
+        code, drawn = run("assembly", "plan", "draw", plan, "--out", str(tmp_path / "drawing"), *extra)
+        assert code == 65 and drawn["error"]["code"] == NOTHING, drawn
+        assert [entry["item_id"] for entry in drawn["error"]["details"]["mountable"]] == ["opt-1"]
+
+
+def test_zoom_plans_combine_the_configuration_warning_and_nothing_to_dimension(projects, tmp_path):
+    project, catalog_file, _ = projects["zoom"]
+    plan = (tmp_path / "plan").as_posix()
+    code, derived = run("assembly", "plan", "derive", str(project), "--out", plan, catalog=catalog_file)
+    assert code == 0 and derived["status"] == "READY_WITH_WARNINGS"
+    assert set(codes(derived)) == {CONFIGURATION}
+    code, drawn = run("assembly", "plan", "draw", plan, "--out", str(tmp_path / "drawing"), catalog=catalog_file)
+    assert code == 65 and drawn["error"]["code"] == NOTHING
+    # the printed recovery: one run of every configuration, then the plan of config-1 from its own Project and run
+    recovery = [c for c in derived["next"] if c.startswith("os-optics project run")
+                or "/configurations/" in c.replace("\\", "/")]
+    places = {"RUN_DIR": (tmp_path / "run").as_posix(), "NEW_PLAN_DIR_config-1": (tmp_path / "config-1").as_posix()}
+    project_run = next(c for c in recovery if c.startswith("os-optics project run"))
+    code, _ = run(*argv_of(project_run, **places), catalog=catalog_file, mechanical=False)
+    assert code == 0
+    config_1 = next(c for c in recovery if "NEW_PLAN_DIR_config-1" in c)
+    code, planned = run(*argv_of(config_1, **places), catalog=catalog_file)
+    assert code == 0 and planned["optics_results"] == "CURRENT", planned
+    assert planned["plan_id"] == derived["plan_id"] and planned["content_digest"] != derived["content_digest"]
+    assert CONFIGURATION not in codes(planned) and not any(c.startswith("PLACEMENT_") for c in codes(planned))
+    code, drawn = run("assembly", "plan", "draw", places["NEW_PLAN_DIR_config-1"], "--out", str(tmp_path / "d1"),
+                      catalog=catalog_file)
+    assert code == 65 and drawn["error"]["code"] == NOTHING

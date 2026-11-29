@@ -169,11 +169,9 @@ def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimen
     project.write_text(json.dumps(h.project("focus", catalog()).payload()))
     plan = (tmp_path / "plan").as_posix()
     code, doc, _ = run("assembly", "plan", "derive", str(project), "--out", plan, "--customer-owned", "L1")
-    assert code == 0, doc
-    # the in-bounds scene: both design origins on the board (this edit picks a board that holds the 200 mm design)
-    code, doc, _ = run("assembly", "plan", "edit", plan, "--op",
-                       json.dumps({"op": "set_board", "opensci_sku": BOARD_300X150, "recentre": True}))
-    assert code == 0 and doc["status"] == "READY", doc
+    # the in-bounds scene: the plain derive chooses a board that holds both design origins of the 200 mm design
+    assert code == 0 and doc["status"] == "READY" and doc["board"] == BOARD_300X150, doc
+    assert not any(f["code"].startswith("PLACEMENT_") for f in doc["findings"]), doc
     code, revision, _ = run("assembly", "plan", "show", plan, "--json")
     assert code == 0
     x0, y0, x1, y1 = _board_rectangle(revision, MECHANICAL[0])
@@ -206,12 +204,12 @@ def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimen
     code, doc, _ = run(*edit)
     assert code == 0 and doc["status"] == "READY", doc
     code, doc, _ = run(*derive)
-    assert code in (0, 1) and doc["revision"] == 4, doc
+    assert code in (0, 1) and doc["revision"] == 3, doc
     code, items, _ = run("assembly", "plan", "show", plan, "--items")
     lens = next(i for i in items["items"] if i["item_id"] == "opt-1")
     assert lens["mounting"] == "CHAIN" and lens["supply"] == "OPENSCI" and len(lens["chain"]) == 3
     code, doc, _ = run(*draw)
-    assert code in (0, 2), doc  # the revision-4 drawing (the text gate admits its r4 source label)
+    assert code in (0, 2), doc  # the revision-3 drawing (the text gate admits its r3 source label)
     assert (tmp_path / "remedy-drawing" / "assembly_drawing.svg").is_file()
     code, doc, _ = run(*preview)
     assert code == 0 and doc["parts"] > 1
