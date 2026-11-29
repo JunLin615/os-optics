@@ -134,7 +134,7 @@ def refuse_configurations_run(run: Any) -> Any:
     details.update(run_configurations=completed[:CONFIGURATION_LIST_MAX], run_configurations_total=len(completed),
                    layout=f"{CONFIGURATIONS_DIRECTORY}/<id>")
     raise AssemblyPlanError(AssemblyPlanErrorCode.RUN_HAS_CONFIGURATIONS,
-                            "This directory holds a run of a Project's configurations: each configuration's run is in "
+                            "This run holds the runs of a Project's configurations: each configuration's run is in "
                             f"{CONFIGURATIONS_DIRECTORY}/<id>, beside the project.json it ran. Plan one configuration from "
                             "that project.json, with that configuration's directory as the run.", details)
 

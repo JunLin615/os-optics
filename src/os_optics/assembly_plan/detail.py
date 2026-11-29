@@ -20,8 +20,8 @@ design BOM.
 A scene the rule table gives no dimension for refuses the projection with ``DRAWING_NOTHING_TO_DIMENSION``
 (``nothing_to_dimension``): the scene holds only the board, because every optic and component of the plan is placed as
 an anchor at its design position (your own parts, as in an imported prescription, or optics without OpenSci hardware).
-Its details name those anchor items and, in ``mountable``, the catalog optics a re-derive would mount, with the plan ops
-that let OpenSci supply them. Pure: no file, network, clock or environment access.
+Its details name those anchor items and, in ``mountable``, the catalog optics a re-derive with the same mechanical
+catalog would mount (a mount of the catalog holds each), with the plan ops that let OpenSci supply them. Pure: no file, network, clock or environment access.
 """
 
 from __future__ import annotations
@@ -200,22 +200,49 @@ def line_names_zh_cn(package: AssemblyPreviewPackageV1, design_bom: Mapping[str,
             if line.get("line_id") in used and line.get("display_name_zh_cn")}
 
 
-def _mountable(item: Any, context: Any) -> dict[str, Any] | None:
-    """``{"item_id", "ops"}`` when a re-derive (``derive --from``) would mount the ANCHOR catalog optic ``item`` after
-    ``ops``: an optic you own of a catalog product with known mechanics takes ``set_supply OPENSCI``; an
-    OpenSci-supplied one placed as an anchor takes no op. None for every other item."""
+#: The derivation's reasons for placing a catalog optic as an anchor that a re-derive with the same catalog repeats.
+DEMOTION_CODES = frozenset({"UNSUPPORTED_OPTIC_ORIENTATION", "MOUNT_NOT_FOUND"})
+
+
+def _mountable(item: Any, context: Any, revision: AssemblyPlanRevisionV1) -> dict[str, Any] | None:
+    """``{"item_id", "ops"}`` when a re-derive (``derive --from``) with the context's mechanical catalog would mount the
+    ANCHOR catalog optic ``item`` after ``ops``: an optic you own of a catalog product with known mechanics takes
+    ``set_supply OPENSCI``; an OpenSci-supplied one placed as an anchor takes no op. None for every other item, and for
+    an optic the derivation would place as an anchor again (``_demoted_again``)."""
 
     if (item.role is not ItemRoleV1.OPTIC or item.mounting is not MountingV1.ANCHOR
             or item.identity.kind is not ItemIdentityKindV1.OS_OPT):
         return None
     optic_mechanics = getattr(context, "optic_mechanics", None)
-    if optic_mechanics is None or optic_mechanics(item) is None:
+    mechanics = None if optic_mechanics is None else optic_mechanics(item)
+    if mechanics is None:
         return None
     if item.supply is SupplyV1.CUSTOMER_OWNED and item.supply_reason is SupplyReasonV1.CUSTOMER_OWNED:
-        return {"item_id": item.item_id, "ops": [{"op": "set_supply", "item_id": item.item_id, "supply": SupplyV1.OPENSCI.value}]}
-    if item.supply is SupplyV1.OPENSCI and item.supply_reason is None:
-        return {"item_id": item.item_id, "ops": []}
-    return None
+        ops = [{"op": "set_supply", "item_id": item.item_id, "supply": SupplyV1.OPENSCI.value}]
+    elif item.supply is SupplyV1.OPENSCI and item.supply_reason is None:
+        ops = []
+    else:
+        return None
+    if _demoted_again(item, mechanics, context, revision):
+        return None
+    return {"item_id": item.item_id, "ops": ops}
+
+
+def _demoted_again(item: Any, mechanics: Any, context: Any, revision: AssemblyPlanRevisionV1) -> bool:
+    """True when a re-derive would place ``item`` as an anchor again: ``derive.chain_demotion`` of its Project component
+    against the context's kernel catalog (its orientation is not supported, or no mount of the catalog holds it). A
+    context without a kernel catalog or the kernel's mechanics of the optic falls back to the revision's own
+    derivation: a ``MOUNT_NOT_FOUND`` or ``UNSUPPORTED_OPTIC_ORIENTATION`` finding on the item."""
+
+    from .derive import chain_demotion  # derive imports the whole kernel; keep this module light to import
+    from .kernel import OpticMechanicsV1
+
+    kcatalog = getattr(context, "kcatalog", None)
+    project = getattr(context, "project", None)
+    component = next((c for c in getattr(project, "components", ()) if c.instance_id == item.design_instance_id), None)
+    if kcatalog is not None and component is not None and isinstance(mechanics, OpticMechanicsV1):
+        return chain_demotion(component, item.identity.opensci_sku, mechanics, kcatalog) is not None
+    return any(f.code.value in DEMOTION_CODES and item.item_id in f.item_ids for f in revision.findings)
 
 
 def nothing_to_dimension(package: AssemblyPreviewPackageV1, revision: AssemblyPlanRevisionV1, context: Any) -> AssemblyPlanError:
@@ -235,7 +262,7 @@ def nothing_to_dimension(package: AssemblyPreviewPackageV1, revision: AssemblyPl
     rows = [{"item_id": item.item_id, "role": item.role.value, "design_instance_id": item.design_instance_id,
              "supply": item.supply.value, "supply_reason": None if item.supply_reason is None else item.supply_reason.value}
             for item in anchors]
-    mountable = [entry for entry in (_mountable(item, context) for item in anchors) if entry is not None]
+    mountable = [entry for entry in (_mountable(item, context, revision) for item in anchors) if entry is not None]
     details = {"code": "DETAIL_NOTHING_TO_DIMENSION",
                "reason": "NO_MOUNTED_PART" if parts == [board] else "NO_DIMENSIONABLE_FEATURE",
                "board_item_id": board, "scene_parts": parts, "anchor_items": rows[:ANCHOR_ITEMS_LIMIT],

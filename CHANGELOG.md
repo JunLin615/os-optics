@@ -49,7 +49,9 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   - `assembly draw PACKAGE --design-bom FILE`;
   - `assembly plan draw` refuses a plan with nothing to dimension (every optic and component placed as an anchor, as
     in an imported prescription) with `DRAWING_NOTHING_TO_DIMENSION` instead of `PLAN_HAS_FINDINGS`; its details name
-    the anchor items and the optics a re-derive would mount (`mountable`), and the CLI prints the `next` commands.
+    the anchor items and the optics a re-derive with the same mechanical catalog would mount (`mountable`; never an
+    optic no mount of the catalog holds), and the CLI prints the `next` commands (a derive and a draw only when one
+    would).
     `PLAN_HAS_FINDINGS` always lists its blocking findings. `draw --help` lists draw's exit codes and refusals.
   Existing 3.0 / 3.1 / 4.1 packages still verify and draw byte-identically.
 - **The viewer opens a plan without a token** (`os-optics view PLAN_DIR` or a plan package; `--finding ID`): parts are

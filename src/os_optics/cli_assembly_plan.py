@@ -57,7 +57,8 @@ DRAW_EPILOG = ("exit codes: 0 = the Detailed drawing; 2 = a diagnostic sheet (--
                "(the plan has ERROR or UNKNOWN findings, listed in error.details.findings), "
                "PLAN_USER_HARDWARE_NOT_PROJECTABLE (the plan holds your own hardware), DRAWING_NOTHING_TO_DIMENSION (only "
                "the board would be drawn: every optic and component is your own or stands without OpenSci hardware; "
-               "error.details.mountable names the optics a re-derive would mount, and next gives the commands), "
+               "error.details.mountable names the optics a re-derive with the same --mechanical catalog would mount, "
+               "and next gives the commands), "
                "DRAWING_REFUSED_VALIDATION_FAILED / DRAWING_REFUSED_VALIDATION_INCONCLUSIVE (the layout check, without "
                "--diagnostic); 66 = plan directory inconsistent; 70 = internal error; 130 = interrupted")
 
@@ -363,7 +364,7 @@ def _preview(args: argparse.Namespace) -> int:
 
 
 def _nothing_to_dimension_next(plan_dir: str, revision: Any, details: dict[str, Any]) -> list[str]:
-    """The commands after a ``DRAWING_NOTHING_TO_DIMENSION`` refusal: for each optic a re-derive would mount, the edit
+    """The commands after a ``DRAWING_NOTHING_TO_DIMENSION`` refusal: for each optic a re-derive would mount (``mountable``), the edit
     that lets OpenSci supply it, then one ``derive --from`` of the plan's bound Project and the draw; preview, view and
     the design BOM always follow."""
 

@@ -251,32 +251,39 @@ def _prechecks(project: Any, classified: list[ClassifiedComponent], kcatalog: Ke
                pins: Mapping[str, ChainPins]) -> list[ClassifiedComponent]:
     """Step 2 of the module docstring: CHAIN optics no post mount can hold become anchors."""
 
-    policy = kcatalog.policy
     by_instance = {c.instance_id: c for c in project.components}
     out = []
     for c in classified:
         if not c.chain:
             out.append(c)
             continue
-        component = by_instance[c.instance_id]
-        pose = component.nominal_pose
-        optic = OpticRequest(c.instance_id, c.opensci_sku, c.optical_role, tuple(pose.position_mm), tuple(pose.quaternion_wxyz), (),  # type: ignore[arg-type]
-                             c.mechanics, pins=pins.get(c.instance_id))  # type: ignore[arg-type]
-        try:
-            kernel._check_orientation(optic, policy)
-        except AssemblyResolutionRefusal as refusal:
-            out.append(c.as_anchor(PlanFindingCodeV1.UNSUPPORTED_OPTIC_ORIENTATION.value, _bounded(refusal.details)))
-            continue
-        pinned = optic.pins.mount if optic.pins is not None else None
-        mounts = [m for m in kcatalog.mounts if pinned is None or m.identity == pinned]
-        reasons = {m.identity: mount_incompatibility(optic, m, kcatalog.posts) for m in mounts}
-        if not any(r is None for r in reasons.values()):
-            near = [{"opensci_sku": sku, "reason": r} for sku, r in sorted(reasons.items())
-                    if r not in ("SHAPE_MISMATCH", "SIZE_MISMATCH")]
-            out.append(c.as_anchor(PlanFindingCodeV1.MOUNT_NOT_FOUND.value, _bounded({"near_misses": near}, ("near_misses",))))
-            continue
-        out.append(c)
+        demotion = chain_demotion(by_instance[c.instance_id], c.opensci_sku, c.mechanics, kcatalog,  # type: ignore[arg-type]
+                                  pins.get(c.instance_id))
+        out.append(c if demotion is None else c.as_anchor(*demotion))
     return out
+
+
+def chain_demotion(component: Any, opensci_sku: str, mechanics: Any, kcatalog: KernelCatalog,
+                   pins: ChainPins | None = None) -> tuple[str, dict[str, Any]] | None:
+    """Why step 2 of the module docstring would place the catalog optic ``component`` (a Project component with
+    ``mechanics``) as an anchor instead of mounting it from ``kcatalog``: ``(UNSUPPORTED_OPTIC_ORIENTATION, details)``,
+    ``(MOUNT_NOT_FOUND, details)``, or None when a mount of the catalog holds it."""
+
+    pose = component.nominal_pose
+    optic = OpticRequest(component.instance_id, opensci_sku, component.optical_role.value, tuple(pose.position_mm),  # type: ignore[arg-type]
+                         tuple(pose.quaternion_wxyz), (), mechanics, pins=pins)  # type: ignore[arg-type]
+    try:
+        kernel._check_orientation(optic, kcatalog.policy)
+    except AssemblyResolutionRefusal as refusal:
+        return PlanFindingCodeV1.UNSUPPORTED_OPTIC_ORIENTATION.value, _bounded(refusal.details)
+    pinned = optic.pins.mount if optic.pins is not None else None
+    mounts = [m for m in kcatalog.mounts if pinned is None or m.identity == pinned]
+    reasons = {m.identity: mount_incompatibility(optic, m, kcatalog.posts) for m in mounts}
+    if not any(r is None for r in reasons.values()):
+        near = [{"opensci_sku": sku, "reason": r} for sku, r in sorted(reasons.items())
+                if r not in ("SHAPE_MISMATCH", "SIZE_MISMATCH")]
+        return PlanFindingCodeV1.MOUNT_NOT_FOUND.value, _bounded({"near_misses": near}, ("near_misses",))
+    return None
 
 
 def derive_plan_content(project: Any, catalog: Any, sources: Any, options: DeriveOptionsV1, from_revision: Any = None,

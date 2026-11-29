@@ -13,7 +13,7 @@ Refusals, in this order:
 * the package is not this revision's, or a setting basis disagrees (``PLAN_DIR_INCONSISTENT``, from the detail);
 * the drawing has nothing to dimension (``DRAWING_NOTHING_TO_DIMENSION``, from the detail): no optic stands on the
   board in OpenSci hardware, so the scene holds only the board; ``details`` lists the anchor items and the optics a
-  re-derive would mount (``mountable``). There is no detail package to draw a diagnostic sheet from, so this refuses in
+  re-derive with the same mechanical catalog would mount (``mountable``). There is no detail package to draw a diagnostic sheet from, so this refuses in
   either mode;
 * the layout check did not pass and no diagnostic sheet was asked for: the generator's
   ``DRAWING_REFUSED_VALIDATION_FAILED`` / ``DRAWING_REFUSED_VALIDATION_INCONCLUSIVE`` (``AssemblyDrawingError``).

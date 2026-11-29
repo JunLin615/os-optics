@@ -72,7 +72,8 @@ is planned on its base geometry; plan one configuration from
 derive's `next` lists the commands). `RUN_HAS_CONFIGURATIONS`: a whole configurations
 run given as `--run`; its `details.next` lists the per-configuration commands.
 `DRAWING_NOTHING_TO_DIMENSION`: no optic stands in OpenSci hardware; `details.mountable`
-names the optics a re-derive would mount (empty: nothing to draw). Details:
+names the optics a re-derive with the same mechanical catalog would mount (empty: none
+would, as with a `MOUNT_NOT_FOUND` optic, so nothing to draw). Details:
 [assembly plans](docs/en/assembly-plan.md), [hardware](docs/en/hardware.md).
 
 ## Tools, cases and skills

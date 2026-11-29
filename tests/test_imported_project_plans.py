@@ -16,8 +16,10 @@ from pathlib import Path
 
 import derive_helpers as h
 import pytest
+from mechanical_fixture import fixture_document
 from plan_helpers import MECHANICAL, catalog
 
+from os_optics.assembly_plan.mechanical import canonical_mechanical_bytes, seal_mechanical_document
 from os_optics.cli import main
 from os_optics.local import load_public_catalog
 from os_optics.prescription import read_prescription_project
@@ -171,3 +173,42 @@ def test_zoom_plans_combine_the_configuration_warning_and_nothing_to_dimension(p
     code, drawn = run("assembly", "plan", "draw", places["NEW_PLAN_DIR_config-1"], "--out", str(tmp_path / "d1"),
                       catalog=catalog_file)
     assert code == 65 and drawn["error"]["code"] == NOTHING
+
+
+#: The mechanical fixture with no mount for a 25 mm lens (only the kinematic mirror mount stays).
+MIRROR_MOUNT_ONLY = "OS-MECH-TEST-MIRROR-MOUNT-KIN-D25"
+
+
+@pytest.fixture(scope="module")
+def mirror_mount_only(tmp_path_factory) -> str:
+    document = fixture_document()
+    document["identities"] = [i for i in document["identities"] if i["kind"] != "MOUNT" or i["opensci_sku"] == MIRROR_MOUNT_ONLY]
+    path = tmp_path_factory.mktemp("mechanical") / "mirror-mount-only.json"
+    path.write_bytes(canonical_mechanical_bytes(seal_mechanical_document(document)))
+    return path.as_posix()
+
+
+@pytest.mark.parametrize("options", [(), ("--customer-owned", "L1")], ids=["opensci", "customer-owned"])
+def test_an_optic_no_mount_holds_is_not_offered_for_mounting(projects, mirror_mount_only, tmp_path, options):
+    """A lens no mount of the mechanical catalog holds: the drawing has nothing to dimension, and neither ``mountable``
+    nor ``next`` offers an edit, a re-derive or a draw (each would place the lens as an anchor again)."""
+
+    project, _, _ = projects["focus-customer-owned"]
+    plan = (tmp_path / "plan").as_posix()
+    mechanical = ("--mechanical", mirror_mount_only)
+    code, derived = run("assembly", "plan", "derive", str(project), "--out", plan, *options, *mechanical, mechanical=False)
+    assert code == 0, derived
+    if options:
+        assert derived["status"] == "READY" and codes(derived) == Counter()
+    else:  # the derivation itself places the lens as an anchor
+        assert derived["status"] == "READY_WITH_WARNINGS" and codes(derived) == Counter({"MOUNT_NOT_FOUND": 1})
+    code, drawn = run("assembly", "plan", "draw", plan, "--out", str(tmp_path / "drawing"), *mechanical, mechanical=False)
+    assert code == 65 and drawn["error"]["code"] == NOTHING, drawn
+    assert drawn["error"]["details"]["mountable"] == []
+    assert drawn["next"] and not any(word in c.split()[:4] for c in drawn["next"] for word in ("edit", "derive", "draw"))
+    # with a catalog whose mount holds the lens, the same plan is offered for mounting (only you own the lens)
+    code, drawn = run("assembly", "plan", "draw", plan, "--out", str(tmp_path / "drawing"))
+    assert code == 65 and drawn["error"]["code"] == NOTHING, drawn
+    expected = [{"item_id": "opt-1", "ops": [{"op": "set_supply", "item_id": "opt-1", "supply": "OPENSCI"}] if options else []}]
+    assert drawn["error"]["details"]["mountable"] == expected
+    assert any(" derive " in c for c in drawn["next"]) and any(" draw " in c for c in drawn["next"])

@@ -116,6 +116,22 @@ def test_a_customer_owned_anchor_optic_names_its_catalog_model():
     assert "findings" not in details and error.as_dict()["code"] == "DRAWING_NOTHING_TO_DIMENSION"
 
 
+def test_an_anchor_optic_the_derivation_could_not_mount_is_not_mountable():
+    """A context without the kernel's catalog (the plain-values context) falls back to the revision's derivation: an
+    optic with a ``MOUNT_NOT_FOUND`` finding is not offered for mounting; another optic of the same plan still is."""
+
+    rev, ctx = _anchor_only()
+    package = project_plan(rev, ctx).package
+    for item_ids, expected in ((("opt-1",), []), (("cmp-1",), ["opt-1"])):
+        finding = f.make_finding(PlanFindingCodeV1.MOUNT_NOT_FOUND, item_ids=item_ids, check=FindingCheckV1.DERIVE,
+                                 source=FindingSourceV1.DERIVE, details={"near_misses": []})
+        demoted = rev.model_copy(update={"findings": (finding,)})
+        with pytest.raises(AssemblyPlanError) as caught:
+            project_plan_detail(package, demoted, ctx)
+        assert caught.value.code is AssemblyPlanErrorCode.DRAWING_NOTHING_TO_DIMENSION
+        assert [entry["item_id"] for entry in caught.value.details["mountable"]] == expected
+
+
 # ------------------------------------------------------------------------------------------------ drawing
 
 

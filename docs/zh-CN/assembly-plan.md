@@ -115,7 +115,7 @@ os-optics view plan --finding f-1a2b3c4d5e6f                # 聚焦某个发现
 os-optics assembly plan draw plan --out drawing             # 你的设计的装配图（SVG 和 PDF）
 ```
 
-预览包（清单 `3.1`）绑定到方案修订版及其设计 BOM。包含你自己的 `USER-MECH` 硬件的方案暂时没有预览包，但方案检查仍然运行。布局检查通过时 `draw` 写出详细装配图（schema `4.2`）。方案有方案级错误或未知发现项时拒绝绘图（`PLAN_HAS_FINDINGS`，并列出这些发现项）；加 `--diagnostic` 时对未通过的布局检查写出诊断图（退出码 2）。如果方案中没有任何光学元件由 OpenSci 硬件安装在面包板上，图纸就没有可标注的尺寸：每个光学元件和组件都是你自己的或未安装的，导入的处方就是这种情况。`draw` 以 `DRAWING_NOTHING_TO_DIMENSION` 拒绝这样的方案，并列出这些项目。对于你自己拥有的目录光学元件，它给出让 OpenSci 供货并安装它的编辑操作和 `derive --from` 命令。`preview`、`view` 和 `bom --design` 仍然可以展示这样的方案。图纸从不上传。`--locale zh-CN` 以简体中文绘图。
+预览包（清单 `3.1`）绑定到方案修订版及其设计 BOM。包含你自己的 `USER-MECH` 硬件的方案暂时没有预览包，但方案检查仍然运行。布局检查通过时 `draw` 写出详细装配图（schema `4.2`）。方案有方案级错误或未知发现项时拒绝绘图（`PLAN_HAS_FINDINGS`，并列出这些发现项）；加 `--diagnostic` 时对未通过的布局检查写出诊断图（退出码 2）。如果方案中没有任何光学元件由 OpenSci 硬件安装在面包板上，图纸就没有可标注的尺寸：每个光学元件和组件都是你自己的或未安装的，导入的处方就是这种情况。`draw` 以 `DRAWING_NOTHING_TO_DIMENSION` 拒绝这样的方案，并列出这些项目。对于你自己拥有、且机械目录中有安装座能够夹持的目录光学元件，它给出让 OpenSci 供货并安装它的编辑操作和 `derive --from` 命令；没有安装座能够夹持（`MOUNT_NOT_FOUND`）或朝向不受支持的光学元件不会给出这样的命令。`preview`、`view` 和 `bom --design` 仍然可以展示这样的方案。图纸从不上传。`--locale zh-CN` 以简体中文绘图。
 
 ## 物料清单
 
