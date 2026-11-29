@@ -34,7 +34,7 @@ from .findings import make_finding
 from .kernel import KBoard, KHolder, KMount, KPost, table_board
 from .chain import slot_offset
 from .kernel.assemble import ChainPoses, chain_bodies
-from .kernel.geometry import IDENTITY, Pose, YawBox, overlap_depth, q_mul
+from .kernel.geometry import IDENTITY, Pose, YawBox, overlap_depth, q_mul, rotate, snap_vec
 from .kernel.resolve import SIZE_TOL
 from .mechanical.model import OpticShapeV1
 
@@ -48,6 +48,9 @@ CLOSURE_TOLERANCE_MM = 2e-6
 CUSTOMER_TABLE_THICKNESS_MM = 12.7
 #: Declared-envelope clearance: a penetration deeper than this is an intrusion (mm).
 INTRUSION_TOLERANCE_MM = 1e-6
+#: A design item's origin this far (mm) below the board top, outside its rectangle or above the hardware's highest beam
+#: height is misplaced (the same bound as ``POSITION_TOLERANCE_MM``).
+PLACEMENT_TOLERANCE_MM = 1e-5
 
 _I = PlanFindingCodeV1
 
@@ -295,6 +298,53 @@ def _intrusion_findings(content: AssemblyPlanContentV1, chains: list[ResolvedCha
     return out
 
 
+def _placement_findings(content: AssemblyPlanContentV1, board: KBoard | None, chains: list[ResolvedChain],
+                        context: Any) -> list[FindingV1]:
+    """PLAN_LAYOUT placement of the design items the layout check does not hold: every item with a design instance and a
+    placement, except an optic on a complete chain. Origins only (no envelope, no rotation): below the board top (lab
+    z = 0), outside the board rectangle (lab x 0..size_x, y 0..size_y; not a customer light source, which may stand beside
+    the board) and above the policy's highest beam height. ``changes`` names what can clear each: BEAM_HEIGHT only when a
+    beam height within the policy range alone can."""
+
+    if board is None:
+        return []
+    policy = context.kcatalog.policy
+    tol = PLACEMENT_TOLERANCE_MM
+    board_id = content.board_item_id
+    complete = {chain.optic.item_id for chain in chains if chain.complete}
+    beam = float(content.frame.translation_mm[2])
+    out: list[FindingV1] = []
+    for item in content.items:
+        if item.design_instance_id is None or item.placement is None or item.item_id in complete:
+            continue
+        pose = pose_of(item)
+        assert pose is not None
+        x, y, z = pose.position
+        common = {"position_mm": list(pose.position), "optical_axis_lab": list(snap_vec(rotate(pose.rotation, (0.0, 0.0, 1.0)))),
+                  "board_item_id": board_id, "board_size_mm": [board.size_x_mm, board.size_y_mm], "board_top_z_mm": 0.0,
+                  "beam_height_mm": beam, "frame_yaw_deg": content.frame.yaw_deg}
+        items = (item.item_id, board_id)
+        if z < -tol:
+            below = -z
+            changes = ["PROJECT_POSE"] + (["BEAM_HEIGHT"] if beam + below <= policy.max_beam_height_mm + tol else [])
+            out.append(_finding(_I.PLACEMENT_BELOW_BOARD, items, FindingCheckV1.PLAN_LAYOUT,
+                                details={**common, "below_by_mm": below, "changes": sorted(changes)}))
+        dx = max(-x, x - board.size_x_mm, 0.0)
+        dy = max(-y, y - board.size_y_mm, 0.0)
+        axes = [axis for axis, d in (("x", dx), ("y", dy)) if d > tol]
+        if axes and item.supply_reason is not SupplyReasonV1.CUSTOMER_LIGHT_SOURCE:
+            out.append(_finding(_I.PLACEMENT_OUTSIDE_BOARD, items, FindingCheckV1.PLAN_LAYOUT,
+                                details={**common, "outside_by_mm": math.hypot(dx, dy), "outside_axes": axes,
+                                         "changes": ["BOARD", "CUSTOMER_TABLE", "PROJECT_POSE"]}))
+        if z > policy.max_beam_height_mm + tol:
+            above = z - policy.max_beam_height_mm
+            changes = ["PROJECT_POSE"] + (["BEAM_HEIGHT"] if beam - above >= policy.min_beam_height_mm - tol else [])
+            out.append(_finding(_I.PLACEMENT_ABOVE_HEIGHT_RANGE, items, FindingCheckV1.PLAN_LAYOUT,
+                                details={**common, "above_by_mm": above, "limit_mm": policy.max_beam_height_mm,
+                                         "changes": sorted(changes)}))
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ supply / catalogs / optics
 
 
@@ -394,6 +444,7 @@ def plan_findings(content: AssemblyPlanContentV1, context: Any) -> list[FindingV
         out += _dof_findings(chain.optic)
     out += _fixation_findings(chains, board, content.board_item_id)
     out += _intrusion_findings(content, chains)
+    out += _placement_findings(content, board, chains, context)
     unique: dict[str, FindingV1] = {}
     for finding in out:
         unique.setdefault(finding.finding_id, finding)
