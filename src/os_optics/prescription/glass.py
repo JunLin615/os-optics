@@ -411,6 +411,11 @@ def _resolve_glass(ref: MaterialRef, catalog: PublicOpticalCatalogV2, index: Mat
                      ref.location)
         return None
     if result.resolved is None:
+        if ref.source_index is not None:
+            # The surface states the index itself: a model glass, or a designation this catalog release no longer
+            # publishes. The caller builds a constant-index material from it and reports the missing dispersion.
+            return "SOURCE_INDEX", {"written": written, "material_id": ref.name.upper(), "how": "source index (constant)",
+                                     "source_index": True}
         if ref.manufacturer is not None and not any(n.made_by(ref.manufacturer) for n in index.materials.values()):
             makers = sorted({n.manufacturer for n in index.materials.values() if n.manufacturer})
             problems.add(E.GLASS_UNKNOWN, f"glass {written!r}: catalog {version} publishes no material of manufacturer or catalogue "
@@ -453,6 +458,29 @@ def _identity(published: object) -> dict[str, object]:
     if identity.manufacturer:
         out["manufacturer"] = identity.manufacturer
     return out
+
+
+def _constant_material(ref: MaterialRef, exact: str, prescription: Prescription, chosen: dict, material_ids: dict,
+                       glasses: list, warnings: list[ImportWarning], problems: ProblemList) -> bool:
+    """Build the constant-index material a surface states itself; ``False`` when the contract refuses it."""
+    low, high = prescription.band_nm or (Decimal("400"), Decimal("700"))
+    definition = MaterialDefinition(name=exact, dispersion=ConstantIndexDefinition(ref.source_index),  # type: ignore[arg-type]
+                                    min_nm=low, max_nm=high, location=ref.location,
+                                    display_name=f"{ref.key} (source index, dispersion not modelled)")
+    try:
+        chosen[exact] = _inline_material(definition)
+    except ValidationError as exc:
+        reasons = "; ".join(str(e["msg"]).removeprefix("Value error, ") for e in exc.errors(include_url=False))
+        problems.add(E.MATERIAL_INVALID, f"glass {ref.key!r} states index {ref.source_index} that the material "
+                     f"contract refuses: {reasons}", ref.location)
+        return False
+    material_ids[ref.key] = exact
+    glasses.append({"written": ref.key, "material_id": exact, "how": "source index (constant)", "source_index": True})
+    warnings.append(ImportWarning("MATERIAL_DISPERSION_NOT_MODELLED",
+                                  f"glass {ref.key!r} has no catalog record, so the index {ref.source_index} it states is "
+                                  "used at every wavelength; supply a catalog glass or an [materials] definition for "
+                                  "its dispersion", ref.location))
+    return True
 
 
 def resolve_materials(prescription: Prescription, *, catalog: PublicOpticalCatalogV2 | CatalogSource | _Catalog | None, glass_source: str,
@@ -502,6 +530,10 @@ def resolve_materials(prescription: Prescription, *, catalog: PublicOpticalCatal
             continue
         published_catalog = source.get()
         if published_catalog is None:
+            if ref.source_index is not None and _constant_material(ref, exact, prescription, chosen, material_ids,
+                                                                   glasses, warnings, problems):
+                first_use.setdefault(exact, ref.location)
+                continue
             problems.add(E.GLASS_UNKNOWN, f"glass {ref.key!r} is not defined in [materials], and {source.reason}. Define it in "
                          "[materials] (kind SELLMEIER with b1..b3, c1..c3, or CONSTANT_INDEX with index, and min_nm / max_nm)",
                          ref.location)
@@ -510,6 +542,12 @@ def resolve_materials(prescription: Prescription, *, catalog: PublicOpticalCatal
         if found is None:
             continue
         published, record = found
+        if isinstance(published, str):
+            # The source states the index and no catalog record answers to the name: the geometry is exact, the
+            # dispersion is not modelled, and the import says so.
+            if _constant_material(ref, exact, prescription, chosen, material_ids, glasses, warnings, problems):
+                first_use.setdefault(exact, ref.location)
+            continue
         if published.material_id in chosen and published.material_id not in from_catalog or published.material_id in refused:
             problems.add(E.MATERIAL_INVALID, f"glass {ref.key!r} names the published material {published.material_id}, and [materials] "
                          f"defines a material of that id too; rename the [materials] definition", ref.location)

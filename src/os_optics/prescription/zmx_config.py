@@ -61,6 +61,15 @@ def _cell(words: list[str], row: int, count: int) -> _Cell:
         raise refuse(E.VALUE_INVALID, f"Configuration {config} is outside 1 through {count}.", location)
     if operand not in (*_SURFACE_RECORD, *_FIELD_RECORD, "APER", "MOFF"):
         raise refuse(E.UNSUPPORTED_FEATURE, f"Configuration operand {operand!r} is unsupported.", location)
+    if operand != "MOFF" and 4 < len(words) < _FIXED_CELL_WORDS:
+        # Zemax 6 cells state the value and two ignore-everything flags; there are no solve or reference fields.
+        if any(token not in {"0", "0.0", "0.000000", "0.00000000"} for token in words[4:]):
+            raise refuse(E.UNSUPPORTED_FEATURE, f"{operand} has unsupported solve or parameter fields. "
+                         "Supply fixed values for each configuration.", location)
+        value = _number(words[3], location)
+        if operand in {"APER", "SDIA"} and value <= 0:
+            raise refuse(E.VALUE_INVALID, f"{operand} requires a positive aperture.", location)
+        return _Cell(operand, index, words[3], location)
     value_and_solve = words[3:_REFERENCE_CONFIG]
     references = words[_REFERENCE_CONFIG:_SOLVE_SCALE]
     modifiers = words[_SOLVE_SCALE:]
@@ -201,9 +210,11 @@ def configuration_states(text: str, *, aperture_locations: dict[int, SourceLocat
         return 1, [text]
 
     location = SourceLocation(row=line + 1, column="MNUM", section="configurations")
-    if len(words) != 3:
+    if len(words) not in (2, 3):
         raise refuse(E.ROW_INVALID, "MNUM requires the configuration count and active configuration.", location)
-    count, active = (_index(token, location) for token in words[1:])
+    count = _index(words[1], location)
+    # Zemax 6 wrote the count alone; the file opened the first configuration.
+    active = _index(words[2], location) if len(words) == 3 else 1
     if not 1 <= active <= count:
         raise refuse(E.VALUE_INVALID, "MNUM requires an active configuration between one and the count.", location)
     table_start = line
@@ -216,6 +227,9 @@ def configuration_states(text: str, *, aperture_locations: dict[int, SourceLocat
     for line in range(table_start + 1, len(lines)):
         words = lines[line].split()
         if not words:
+            continue
+        if words[0].upper() in {"CSUM", "BLNK"}:
+            # The file checksum and the record separator follow the table.
             continue
         cell = _cell(words, line + 1, count)
         config = cell.location.configuration

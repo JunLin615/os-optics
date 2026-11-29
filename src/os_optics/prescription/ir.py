@@ -216,6 +216,10 @@ class MaterialRef:
     location: SourceLocation
     manufacturer: str | None = None
     explicit_id: bool = False
+    #: The index the source states on the surface itself (a Zemax model glass, or a designation the catalog no longer
+    #: publishes). ``None`` when the source states no index; a resolver may use it only when no published material
+    #: answers to the name, and must then report that dispersion is not modelled.
+    source_index: Decimal | None = None
 
     @property
     def key(self) -> str:

@@ -35,6 +35,9 @@ def _text(path: Path) -> str:
 def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
     rx = imported.prescription
     for glass in imported.report["glasses"]:
+        # A constant-index material the source states itself needs no catalogue identity (the report says so).
+        if glass.get("source_index"):
+            continue
         if rx.glass_catalogs and glass.get("outside_catalogue_order") is not False:
             surface = next(s for s in rx.surfaces if s.material and s.material.key == glass["written"])
             raise refuse(E.GLASS_UNKNOWN, f"Cannot verify glass {glass['written']!r} in the specified catalogs "
