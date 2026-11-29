@@ -208,6 +208,7 @@ ALIASES: dict[str, tuple[str, ...]] = {
     "MECHANICAL_CATALOG_NOT_AVAILABLE": (MECHANICAL, PLAN),
     "MECHANICAL_IDENTITY_DUPLICATE": (MECHANICAL, PLAN),
     "MECHANICAL_SCHEMA_UNSUPPORTED": (MECHANICAL, PLAN),
+    "CONFIGURATION_NOT_SELECTED": (LOCAL_RUN, PLAN),
 }
 
 #: The codes of ``ErrorCode`` an ``EngineInputError`` is raised with for an input that violates the request contract

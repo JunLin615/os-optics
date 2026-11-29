@@ -111,19 +111,53 @@ def _require(sources: MechanicalSources) -> MechanicalSources:
     return sources
 
 
-def read_run_record(run: Any) -> LocalValidationRecordV1 | None:
-    """The Local Validation record of a run: a record model or document, a run directory or a record file."""
+def refuse_configurations_run(run: Any) -> Any:
+    """``run`` unchanged, unless it is a run of a Project's configurations (a ``project run`` directory with
+    ``manifest.json``, its files or a ``run_project`` reply): that run holds one run per configuration, none of them the
+    run of one plan, so it is refused (``RUN_HAS_CONFIGURATIONS``, with the configurations it completed)."""
+
+    from ..local.configurations import CONFIGURATIONS_DIRECTORY, MANIFEST_FILE, run_reader
+    from .interfaces import CONFIGURATION_LIST_MAX
 
     if run is None or isinstance(run, LocalValidationRecordV1):
         return run
+    read = run_reader(run)
+    if read is None:
+        return run
+    try:
+        entries = json.loads(read(MANIFEST_FILE)).get("configurations")
+    except (OSError, ValueError, TypeError, AttributeError):
+        entries = None
+    completed = [str(e.get("configuration_id")) for e in (entries if isinstance(entries, list) else ())
+                 if isinstance(e, dict) and e.get("manifest_sha256") is not None]
+    details: dict[str, Any] = {"run": str(run)} if isinstance(run, (str, Path)) else {}
+    details.update(run_configurations=completed[:CONFIGURATION_LIST_MAX], run_configurations_total=len(completed),
+                   layout=f"{CONFIGURATIONS_DIRECTORY}/<id>")
+    raise AssemblyPlanError(AssemblyPlanErrorCode.RUN_HAS_CONFIGURATIONS,
+                            "This directory holds a run of a Project's configurations: each configuration's run is in "
+                            f"{CONFIGURATIONS_DIRECTORY}/<id>, beside the project.json it ran. Plan one configuration from "
+                            "that project.json, with that configuration's directory as the run.", details)
+
+
+def read_run_record(run: Any) -> LocalValidationRecordV1 | None:
+    """The Local Validation record of a run: a record model or document, a run directory or a record file (a run of a
+    Project's configurations is refused, ``refuse_configurations_run``)."""
+
+    run = refuse_configurations_run(run)
+    if run is None or isinstance(run, LocalValidationRecordV1):
+        return run
+    directory = False
     try:
         if isinstance(run, Mapping):
             return LocalValidationRecordV1.model_validate(dict(run))
         path = Path(run)
-        path = path / RUN_RECORD_FILE if path.is_dir() else path
+        directory = path.is_dir()
+        path = path / RUN_RECORD_FILE if directory else path
         return LocalValidationRecordV1.model_validate(json.loads(path.read_bytes()))
     except (OSError, ValueError, ValidationError) as exc:
-        raise AssemblyPlanError(AssemblyPlanErrorCode.PROJECT_REJECTED, f"not a readable run or Local Validation record: {run}",
+        where = f" (the directory holds no readable {RUN_RECORD_FILE})" if directory else ""
+        raise AssemblyPlanError(AssemblyPlanErrorCode.PROJECT_REJECTED,
+                                f"not a readable run or Local Validation record: {run}{where}",
                                 {"run": str(run), "reason": type(exc).__name__}) from None
 
 
@@ -327,6 +361,7 @@ class OpenPlan:
     def check(self, revision: int | None = None, *, mechanical: Any = None, run: Any = None, tolerances: Any = None) -> CheckOutcome:
         """The check of a revision with this Engine and the documents supplied now (nothing written)."""
 
+        run = refuse_configurations_run(run)
         target = self.revision(revision)
         context = self.context(target, mechanical=mechanical)
         carried = [f for f in target.findings if f.source.value == "DERIVE"]
@@ -555,4 +590,5 @@ def purchase_bom(plan_or_dir: Any, *, revision: int | None = None, schema_versio
 MAX_TEXT = 400
 
 __all__ = ["OpenPlan", "PlanResult", "apply_plan_ops", "check_plan", "default_options", "derive_plan", "design_bom", "open_plan",
-           "open_plan_view", "plan_drawing", "plan_preview", "purchase_bom", "read_run_record", "resolve_mechanical"]
+           "open_plan_view", "plan_drawing", "plan_preview", "purchase_bom", "read_run_record", "refuse_configurations_run",
+           "resolve_mechanical"]
