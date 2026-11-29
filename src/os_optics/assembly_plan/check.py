@@ -50,6 +50,8 @@ NOT_EVALUATED_PROJECTION = "PROJECTION_FAILED"
 MESSAGE_EXCERPT = 240
 _FRESHNESS_STATE = {"CURRENT": OpticsResultsStateV1.CURRENT, "HISTORICAL": OpticsResultsStateV1.STALE,
                     "UNDETERMINED": OpticsResultsStateV1.UNDETERMINED}
+#: The freshness reason of a plan that mounts the base geometry of a Project with configurations.
+CONFIGURATION_NOT_SELECTED = PlanFindingCodeV1.CONFIGURATION_NOT_SELECTED.value
 
 
 @dataclass(frozen=True)
@@ -140,7 +142,11 @@ def layout_findings(revision: AssemblyPlanRevisionV1, context: Any,
 
 
 def optics_state(revision: AssemblyPlanContentV1, context: Any, run: Any = None) -> tuple[OpticsResultsStateV1, dict[str, Any] | None]:
-    """The freshness of the bound run (or of ``run``, a run directory / record a caller names) for the plan's Project."""
+    """The freshness of the bound run (or of ``run``, a run directory / record a caller names) for the plan's Project.
+
+    A plan of a Project that declares configurations mounts its base geometry, which is the geometry of none of the
+    runs of its configurations: its freshness reasons hold ``CONFIGURATION_NOT_SELECTED``, and a CURRENT state reads
+    UNDETERMINED (with freshness ``UNDETERMINED``), so no run makes such a plan CURRENT."""
 
     from ..local.freshness import RunNotReadable, run_freshness
 
@@ -152,13 +158,32 @@ def optics_state(revision: AssemblyPlanContentV1, context: Any, run: Any = None)
         current = bound.project_hash.digest == context.project.content_hash()  # type: ignore[union-attr]
         freshness = {"freshness": "CURRENT" if current else "HISTORICAL", "reasons": [] if current else ["PHYSICS_CHANGED"],
                      "basis": "PROJECT_HASH"}
-        return (OpticsResultsStateV1.CURRENT if current else OpticsResultsStateV1.STALE), freshness
+        return _base_geometry_guard((OpticsResultsStateV1.CURRENT if current else OpticsResultsStateV1.STALE), freshness, context)
     try:
         source = source.payload() if hasattr(source, "payload") else source
         freshness = run_freshness(context.project, source, catalog=context.catalog)
     except (RunNotReadable, ValueError) as exc:
-        return OpticsResultsStateV1.UNDETERMINED, {"freshness": "UNDETERMINED", "reasons": [type(exc).__name__]}
-    return _FRESHNESS_STATE.get(freshness["freshness"], OpticsResultsStateV1.UNDETERMINED), freshness
+        return _base_geometry_guard(OpticsResultsStateV1.UNDETERMINED, {"freshness": "UNDETERMINED", "reasons": [type(exc).__name__]},
+                                    context)
+    return _base_geometry_guard(_FRESHNESS_STATE.get(freshness["freshness"], OpticsResultsStateV1.UNDETERMINED), freshness, context)
+
+
+def _base_geometry_guard(state: OpticsResultsStateV1, freshness: dict[str, Any],
+                         context: Any) -> tuple[OpticsResultsStateV1, dict[str, Any]]:
+    """``(state, freshness)`` as ``optics_state`` reports them for the plan of a Project with configurations (its
+    docstring); unchanged for any other Project."""
+
+    if not context.project.configurations:
+        return state, freshness
+    guarded = dict(freshness)
+    reasons = list(guarded.get("reasons") or [])
+    if CONFIGURATION_NOT_SELECTED not in reasons:
+        reasons.append(CONFIGURATION_NOT_SELECTED)
+    guarded["reasons"] = reasons
+    if state is OpticsResultsStateV1.CURRENT:
+        state = OpticsResultsStateV1.UNDETERMINED
+        guarded["freshness"] = "UNDETERMINED"
+    return state, guarded
 
 
 def check_content(content: Any, context: Any, *, derive_findings: Iterable[FindingV1] = (), run: Any = None,

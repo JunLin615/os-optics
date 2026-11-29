@@ -355,8 +355,33 @@ def _same_pose(a: Pose, b: Pose) -> bool:
     return abs(abs(sum(x * y for x, y in zip(a.rotation, b.rotation, strict=True))) / norm - 1.0) <= ROTATION_DOT_TOLERANCE
 
 
+#: The configurations a CONFIGURATION_NOT_SELECTED finding or refusal lists (``configurations_total`` counts them all).
+CONFIGURATION_LIST_MAX = 32
+
+
+def configuration_details(project: Any) -> dict[str, Any]:
+    """The configurations a Project declares, as the ``CONFIGURATION_NOT_SELECTED`` finding and refusal state them:
+    ``configurations`` (Project order, the first ``CONFIGURATION_LIST_MAX``), ``configurations_total`` and
+    ``geometry_matches``, those of the listed configurations whose component poses (position and rotation) equal the
+    base Project's. Observation planes, targets and apertures are not compared: a plan mounts components only."""
+
+    declared = tuple(project.configurations or ())
+    base = {c.instance_id: _nominal(c.nominal_pose) for c in project.components}
+    listed = declared[:CONFIGURATION_LIST_MAX]
+    matches = [c.configuration_id for c in listed
+               if all(o.instance_id in base and _same_pose(_nominal(o.nominal_pose), base[o.instance_id]) for o in c.component_poses)]
+    return {"configurations": [c.configuration_id for c in listed], "configurations_total": len(declared),
+            "geometry_matches": matches}
+
+
+def _nominal(pose: Any) -> Pose:
+    return Pose(tuple(float(v) for v in pose.position_mm), tuple(float(v) for v in pose.quaternion_wxyz))  # type: ignore[arg-type]
+
+
 def project_findings(content: AssemblyPlanContentV1, project: Any) -> list[FindingV1]:
-    """PLAN_PROJECT_MISMATCH: pose or instance disagreement between the plan's design items and their Project."""
+    """PLAN_PROJECT_MISMATCH: pose or instance disagreement between the plan's design items and their Project.
+    CONFIGURATION_NOT_SELECTED (the whole plan): the Project declares configurations, and the plan mounts its base
+    geometry (``configuration_details``)."""
 
     out = []
     components = {c.instance_id: c for c in project.components}
@@ -379,6 +404,8 @@ def project_findings(content: AssemblyPlanContentV1, project: Any) -> list[Findi
     for instance in sorted(set(components) - seen):
         out.append(_finding(_I.PLAN_PROJECT_MISMATCH, (), FindingCheckV1.PLAN_OPTICS,
                             details={"instance_id": instance, "reason": "NOT_IN_PLAN"}))
+    if project.configurations:
+        out.append(_finding(_I.CONFIGURATION_NOT_SELECTED, (), FindingCheckV1.PLAN_OPTICS, details=configuration_details(project)))
     return out
 
 

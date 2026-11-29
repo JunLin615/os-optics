@@ -139,6 +139,11 @@ _PLAN_RULES: dict[PlanFindingCodeV1, FindingRule] = {
     _F.OPTICS_RESULTS_STALE: _rule(
         _S.WARNING, (0, 1, 2), None, (_C.PLAN_OPTICS,),
         "The optical results bound to this plan are not current for its Project; run the optics again."),
+    _F.CONFIGURATION_NOT_SELECTED: _rule(
+        _S.WARNING, (0,), None, (_C.PLAN_OPTICS,),
+        "The Project declares configurations and this plan mounts its base geometry (details.geometry_matches lists the "
+        "configurations it equals). To plan one configuration, run them all with os-optics project run --out-dir RUN_DIR "
+        "and derive the plan from RUN_DIR/configurations/ID/project.json with --run RUN_DIR/configurations/ID."),
     _F.OPENSCI_SUPPLIED_UNMOUNTED: _rule(
         _S.INFO, (1,), None, (_C.PLAN_SUPPLY,),
         "OpenSci supplies this optic without a mount; you mount it at its design position."),
