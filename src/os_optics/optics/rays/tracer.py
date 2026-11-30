@@ -2920,6 +2920,10 @@ class Tracer:
     def _trace(self, pk: _Packet) -> None:
         cfg, scene = self.cfg, self.scene
         surfaces = scene.surfaces
+        # Keep the unfiltered distances while observation-only steps leave the rays on the same leg.
+        plane_times: Array | None = None
+        sphere_times: Array | None = None
+        sag_times: dict[int, Array] = {}
         while True:
             if pk.pending_observers and self._pending_crossings(pk):
                 return
@@ -2934,11 +2938,21 @@ class Tracer:
             n_rays = pk.o.shape[0]
             times = np.full((len(surfaces), n_rays), np.inf)
             if self._planes is not None:
-                times[self._plane_ids] = self._planes.times(pk.o, pk.d, cfg)
+                if plane_times is None:
+                    plane_times = self._planes.times(pk.o, pk.d, cfg)
+                times[self._plane_ids] = plane_times
             if self._spheres is not None:
-                times[self._sphere_ids] = self._spheres.times(pk.o, pk.d, cfg)
+                if sphere_times is None:
+                    sphere_times = self._spheres.times(pk.o, pk.d, cfg)
+                times[self._sphere_ids] = sphere_times
             for si in self._other_ids:
-                times[si] = intersect(surfaces[si], pk.o, pk.d, cfg).t
+                distances = sag_times.get(si)
+                if distances is None:
+                    surface = surfaces[si]
+                    distances = intersect(surface, pk.o, pk.d, cfg).t
+                    if surface.freeform is None:  # freeform solves contribute to the recorded solver statistics
+                        sag_times[si] = distances
+                times[si] = distances
             times[:, ~pk.alive] = np.inf
             if pk.leg_crossed:  # (planes the chief ray crossed on this leg: no ray meets them again before the leg ends)
                 times[list(pk.leg_crossed)] = np.inf
@@ -2974,6 +2988,10 @@ class Tracer:
                 if self._observation_event(pk, crossing, times):
                     return
                 continue
+            # A physical surface closes the straight leg, including the path through a central obstruction.
+            plane_times = sphere_times = None
+            if sag_times:
+                sag_times.clear()
             coincident = len(crossing) > 1
             chief_s = crossing[0]
             surf = surfaces[chief_s]
