@@ -6,6 +6,8 @@ publish the package, including the read-only 3D viewer (`os-optics view`). Bug r
 proposals and pull requests are welcome. Tools, cases, agent skills and extra viewing commands
 live in [os-optics-kit](https://github.com/JunLin615/os-optics-kit).
 
+The [developer guide](AGENTS.md) maps common engine changes to implementation entry points and focused tests.
+
 ## Language
 
 Write issue titles, issue bodies, pull request titles and pull request descriptions in
@@ -44,6 +46,10 @@ A proposal is written around the work that remains to be done:
   module path under `os_optics/`.
 - **Acceptance:** how a reviewer checks that the work is done.
 
+If a change needs a design across modules, link it from the issue. An OpenSpec change can hold the design,
+any changes to public behavior, and implementation tasks. Keep the current contract in its owning engineering
+reference and link the PR's verification evidence from the issue.
+
 ## Writing the Acceptance section
 
 Every issue ends with an Acceptance section made of checkable items. Each item states one
@@ -74,11 +80,22 @@ For example:
 
 ## Run the checks locally
 
+From the repository root, run the same Ruff rules as the PR's `repository tooling` job:
+
+```bash
+uv run --locked --isolated --only-group lint diff-quality --violations=ruff.check --fail-under=100 --include-untracked
+```
+
+This checks added and modified Python lines against the merge base with `origin/main`, including local edits
+and new files. Use `--compare-branch <base-sha>` for a different base. CI checks the tested commit against
+the PR base or the previous main revision. To inspect all existing findings, run
+`uv run --locked --isolated --only-group lint ruff check .`.
+
 The engine tests need [uv](https://docs.astral.sh/uv/) and Python 3.11 or newer; `uv.lock`
 pins the dependencies they use:
 
 ```bash
-uv sync --extra test                                  # .venv with the package (editable) and the test tools
+uv sync --locked --extra test                         # .venv with the package (editable) and the test tools
 uv pip install --require-hashes -r scripts/build-requirements.txt   # build + hatchling: the wheel tests build the package
 uv run --no-sync pytest -m "not pyodide and not install"   # the native test suite
 uv run --no-sync pytest -m install                    # builds the wheel and runs the quickstart in a clean venv

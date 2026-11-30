@@ -15,11 +15,27 @@ Repository-only notes for working on the package source. The package's reference
 Every low-level example request is an executable fixture (`tests/fixtures/requests/*.json`, built by
 `tests/fixture_scenes.py`).
 
+## Tracing decisions and their tests
+
+Start from the observable result. The examples below use the environment in [Contributing](../../CONTRIBUTING.md#run-the-checks-locally).
+
+| Question | Follow in the implementation | Focused pytest target |
+| --- | --- | --- |
+| Why does a grating order have only an upper bound on its power? | In [the tracer](../../src/os_optics/optics/rays/tracer.py), `_do_diffraction_grating` obtains the response through `_grating_shares`. Follow `_GratingShares.of` to the order's fraction and bound, then `_record_orders` to the reported result. | [test_diffraction_grating.py](../../tests/test_diffraction_grating.py) · `test_missing_efficiency_books_the_parent_once_and_never_reads_zero_or_an_equal_split` |
+| Why does a refracting surface produce an extra path in a ghost trace? | [`GhostTracer._do_refract`](../../src/os_optics/results/ghost_trace.py) requests reflection for selected faces within its order budget, then calls the [base tracer](../../src/os_optics/optics/rays/tracer.py). Inspect the override as well as its caller when changing this boundary. | [test_ghosts.py](../../tests/test_ghosts.py) · `test_an_uncoated_plate_gives_the_fresnel_double_reflection` |
+| What fixes the order of observations at a crossing? | [`observation_crossing`](../../src/os_optics/optics/rays/decisions.py) orders the planes by kind and ID. [`Tracer._observation_event`](../../src/os_optics/optics/rays/tracer.py) samples the beam at those planes. | [test_tracer_decisions.py](../../tests/test_tracer_decisions.py) · `test_planes_of_one_crossing_are_ordered_by_kind_and_id_not_by_declaration` |
+
+For example, run `uv run --no-sync pytest tests/test_ghosts.py::test_an_uncoated_plate_gives_the_fresnel_double_reflection`.
+Changes to shared segment handling also reach [`SampleTracer`](../../src/os_optics/optics/rays/sampled.py) through
+overrides such as `_note_segment`. For broader verification, the [trace fixture checks](../../tests/test_trace_regression_fixtures.py)
+identify the decisions the stored scenes cover. The [snapshot tests](../../tests/test_fixtures_cli_freeze.py) compare a fresh
+run with the stored result. Use the [Pyodide parity checks](PYODIDE_COMPATIBILITY.md) for cross-runtime arithmetic.
+
 ## Working on the source
 
 ```bash
-uv sync --extra test                     # any supported Python (3.11+); 3.14 is the Pyodide line
-uv pip install build hatchling           # the install tests build the wheel with `python -m build --no-isolation`
+uv sync --locked --extra test            # any supported Python (3.11+); 3.14 is the Pyodide line
+uv pip install --require-hashes -r scripts/build-requirements.txt   # the install tests build the wheel
 uv run --no-sync pytest                  # native tests (golden physics, robustness, layout, control, determinism, hygiene)
 python tests/generate_fixtures.py        # regenerate fixtures / snapshots
 python benchmarks/bench_validation.py    # standard local-validation benchmark
