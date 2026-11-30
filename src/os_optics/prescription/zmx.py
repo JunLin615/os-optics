@@ -99,7 +99,16 @@ class _Block(dict[str, _Record]):
         return self[key]
 
 
-def _blocks(text: str) -> tuple[_Block, list[_Block]]:
+# Header records that state a system setting the sequential model does not carry: they are reported and skipped, because
+# none of them changes a surface, a spacing or a material -- the layout is what the file states either way.
+_UNMODELLED_HEADER = {
+    "OBDC": "object-space distance solve", "SQOB": "object-space square", "SQAP": "aperture square",
+    "PUSH": "system push factors", "GFAC": "system global factors", "FNUM": "an f-number aperture definition",
+    "PPAR": "paraxial surface data",
+}
+
+
+def _blocks(text: str, warnings: list[ImportWarning] | None = None) -> tuple[_Block, list[_Block]]:
     header, surfaces = _Block(), []
     current = header
     for row, line in enumerate(text.lstrip("\ufeff").splitlines(), 1):
@@ -136,9 +145,6 @@ def _blocks(text: str) -> tuple[_Block, list[_Block]]:
             legacy = "." in first or "e" in first.lower()
             if not legacy and record.integer() != 0:
                 raise record.unsupported("enables non-default ray aiming")
-        elif key in {"GFAC", "PUSH"} and not surfaces:
-            if any(record.number(i) for i in range(len(record.args))):
-                raise record.unsupported("contains nonzero system factors")
         elif key == "POLS" and not surfaces:
             # Zemax 6 wrote the first five of the seven polarization settings the current file states.
             expected = ("1", "0", "1", "0", "0", "1", "0")
@@ -150,6 +156,11 @@ def _blocks(text: str) -> tuple[_Block, list[_Block]]:
         elif key == "OBSC" and surfaces:
             raise record.unsupported("defines a central obscuration; the sequential model has no surface that blocks "
                                      "the centre of the pupil")
+        elif key in _UNMODELLED_HEADER:
+            if warnings is not None:
+                warnings.append(ImportWarning("SYSTEM_SETTING_NOT_MODELLED", f"{key} states {_UNMODELLED_HEADER[key]}, which the "
+                                              "sequential model does not carry; the surfaces, spacings and materials are read as the "
+                                              "file states them", record.where))
         elif key == "MNUM":
             count = record.integer()
             active = record.integer(1) if len(record.args) > 1 else 1
@@ -207,16 +218,26 @@ def _spectrum(header: _Block, count: int | None, env: ReferenceEnvironment):
     return tuple(spectrum), tuple(weights), primary, points[0][0].where
 
 
-def _fields(header: _Block, unit: str):
+def _fields(header: _Block, unit: str, warnings: list[ImportWarning] | None = None):
     ftyp = header.get("FTYP")
     kind = ftyp.integer() if ftyp else 0
     available = max((len(header[k].args) for k in ("XFLN", "YFLN") if k in header), default=1)
     # Zemax 6 wrote the field type alone; the count follows from the coordinates it supplied.
     declared = ftyp.integer(2) if ftyp and len(ftyp.args) >= 3 else None
     n = available if declared is None else declared
-    if kind not in (0, 1) or n < 1 or n > available:
-        raise refuse(E.UNSUPPORTED_FEATURE, "FTYP requires angle fields (0) or object heights (1) and a count matching "
-                     "the supplied field coordinates", ftyp.where if ftyp else None)
+    if kind not in (0, 1):
+        # A paraxial or real image height is a statement about the field definition, not about a surface: the layout,
+        # its spacings and its materials are complete without it, so the file is opened on the axis and reported.
+        if warnings is not None:
+            warnings.append(ImportWarning("FIELD_TYPE_NOT_MODELLED",
+                                          f"the file states its {n} field{'s' if n != 1 else ''} as "
+                                          f"{'paraxial' if kind == 2 else 'real'} image height{'s' if kind != 2 else ''} (FTYP {kind}), "
+                                          "which the sequential model does not carry; the surfaces are imported as written and the "
+                                          "field definition is not", ftyp.where if ftyp else None))
+        return ((Decimal(0), Decimal(0)),), "angle"
+    if n < 1 or n > available:
+        raise refuse(E.UNSUPPORTED_FEATURE, "FTYP requires a count matching the supplied field coordinates",
+                     ftyp.where if ftyp else None)
     factor = MM_PER_UNIT[unit] if kind == 1 else 1
     fields = tuple(tuple(header[k].number(i) * factor if k in header else Decimal(0) for k in ("XFLN", "YFLN")) for i in range(n))
     return fields, "height" if kind else "angle"
@@ -226,10 +247,18 @@ def _distance(record: _Record, unit: str) -> Decimal | None:
     return None if record.word().upper() in {"INF", "INFINITY"} else to_mm(record.number(), unit)
 
 
-def _check_end(block: _Block, *, image: bool = False) -> None:
+def _check_end(block: _Block, *, image: bool = False, warnings: list[ImportWarning] | None = None) -> None:
     forbidden = ("GLAS", "COAT", "STOP") if image else ("GLAS", "COAT", "CLAP", "FLAP", "STOP")
     for key in forbidden:
         if key in block and not (key == "GLAS" and block[key].word().upper() == "AIR"):
+            if key == "GLAS" and warnings is not None:
+                # The medium beyond the last surface is the space the image forms in. A glass stated there cannot be a
+                # body of the prescription, and the image space has to be air for the native sequence: the surfaces stay
+                # as written and the medium is reported.
+                warnings.append(ImportWarning("END_MEDIUM_NOT_MODELLED", f"{'image' if image else 'object'} space names the medium "
+                                              f"{block[key].word()!r}, which is not a body of the prescription; the optics are imported "
+                                              "as written and the space is read as air", block[key].where))
+                continue
             raise block[key].unsupported("on the object or image requires a model for the external medium or aperture")
     diameter = block.get("DIAM")
     if not image and diameter and len(diameter.args) > 1 and diameter.integer(1) == 1 and diameter.number():
@@ -238,6 +267,14 @@ def _check_end(block: _Block, *, image: bool = False) -> None:
         raise block["TYPE"].unsupported("on the object or image requires a nonplanar conjugate")
     for key in ("CURV", "CONI"):
         if key in block and block[key].number():
+            # A curved object or image is a statement about where the object sits or where the field is evaluated. It is
+            # not the profile of an optical surface: the surfaces and their spacings are complete without it.
+            if warnings is not None:
+                warnings.append(ImportWarning("END_PROFILE_NOT_MODELLED",
+                                              f"the {'image' if image else 'object'} surface states {key} {block[key].word()}: a "
+                                              "nonplanar conjugate is not carried, so the surfaces are imported as written and the "
+                                              "conjugate is read on the plane through its vertex", block[key].where))
+                continue
             raise block[key].unsupported("defines a nonplanar object or image")
     if any(p.number(1) for p in block.indexed.get("PARM", {}).values()):
         raise block["SURF"].unsupported("defines a profiled object or image")
@@ -319,14 +356,16 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning]) -> IrSurfa
             warnings.append(ImportWarning("GLASS_SOLVE_NOT_MODELLED",
                                           f"{name} carries the source's glass solve flag {kind}; the saved index is used",
                                           glass.where))
-        elif kind == 1 and not name.startswith("___"):
+        elif kind == 1 or name.startswith("___"):
             # A model glass states its index and Abbe number instead of naming a catalog material. Two surfaces that
-            # state the same pair share one material, and the name keeps them apart from the catalog.
+            # state the same pair share one material, and the name keeps them apart from the catalog. A blank entry
+            # (``___BLANK``, the unnamed model glass the source saved) is the same thing without a designation.
             if source_index is None:
                 raise glass.unsupported("states a model glass without a usable index")
-            name = f"{name}-{glass.word(3)}-{glass.word(4)}"
-    if name.startswith("___"):
-        raise glass.unsupported("requires a resolved catalog material with its dispersion law")
+            stem = "MODEL" if name.startswith("___") else name
+            name = f"{stem}-{glass.word(3)}-{glass.word(4)}"
+    if name.startswith("___") and source_index is None:
+        raise glass.unsupported("states no material: neither a catalog designation nor an index")
     mirror = name == "MIRROR"
     material = None if name in {"MIRROR", "AIR"} else MaterialRef(name, glass.where, source_index=source_index)
     coating = block.get("COAT")
@@ -357,7 +396,8 @@ def read_zmx(text: str, *, default_unit: str = "mm", requested_unit: str | None 
              ignore_columns: tuple[str, ...] = ()) -> Prescription:
     if ignore_columns:
         raise refuse(E.OPTIONS_INVALID, "ignore_columns applies to a table with column headers")
-    header, blocks = _blocks(text)
+    notes: list[ImportWarning] = []
+    header, blocks = _blocks(text, notes)
     # Zemax 6 files carry no MODE record; every file that states one must state sequential.
     mode = header.get("MODE")
     if mode is not None and mode.word().upper() != "SEQ":
@@ -393,11 +433,11 @@ def read_zmx(text: str, *, default_unit: str = "mm", requested_unit: str | None 
     if declared_waves is not None and declared_waves < 1:
         raise refuse(E.VALUE_INVALID, "the active wavelength count must be positive", ftyp.where)
     waves, weights, primary, wave_location = _spectrum(header, declared_waves, env)
-    fields, field_type = _fields(header, unit)
+    fields, field_type = _fields(header, unit, notes)
     obj, image = blocks[0], blocks[-1]
-    _check_end(obj)
-    _check_end(image, image=True)
-    warnings = []
+    _check_end(obj, warnings=notes)
+    _check_end(image, image=True, warnings=notes)
+    warnings = list(notes)
     for key in sorted(_LEGACY_VIGNETTING & header.keys()):
         record = header[key]
         if any(record.number(i) for i in range(len(record.args))):

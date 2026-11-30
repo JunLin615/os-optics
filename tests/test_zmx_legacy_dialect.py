@@ -218,19 +218,25 @@ def test_a_glass_substitution_that_repeats_the_saved_glass_is_settled():
     assert len(states) == 2
 
 
-def test_a_glass_substitution_that_changes_the_glass_is_refused():
+def test_a_glass_substitution_that_changes_the_glass_is_reported_not_applied():
+    """GLSS swaps a material: the element keeps the glass its row states and the reader learns which swap was dropped."""
+
     text = TABLES + surface(0, 0, 'INFINITY', '0 0 0') + surface(1, '0.02', 5, '10 1 0', 'BK7 0 0') \
         + surface(2, 0, 40, '5 1 0') + 'MNUM 2\nTHIC 1 1 5 0 0\nTHIC 1 2 6 0 0\n' \
         + 'GLSS   1   1     SF2\n'
-    with pytest.raises(PrescriptionImportError) as caught:
-        configuration_states(text)
-    assert 'substitutes' in str(caught.value)
+    notes = []
+    _, states = configuration_states(text, notes=notes)
+    assert len(states) == 2 and all('BK7' in state for state in states)
+    _, message, _ = next(n for n in notes if n[0] == 'GLASS_SUBSTITUTION_NOT_MODELLED')
+    assert "'SF2'" in message and 'surface 1' in message
 
 
-def test_a_field_type_that_differs_from_the_saved_one_is_refused():
+def test_a_field_type_that_differs_from_the_saved_one_is_reported():
     text = TABLES + surface(0, 0, 'INFINITY', '0 0 0') + surface(1, '0.02', 5, '10 1 0') \
         + surface(2, 0, 40, '5 1 0') + 'MNUM 2\nTHIC 1 1 5 0 0\nTHIC 1 2 6 0 0\n' \
         + 'FLTP   0   1 0 0 0\nFLTP   0   2 1 0 0\n'
-    with pytest.raises(PrescriptionImportError) as caught:
-        configuration_states(text)
-    assert 'field type' in str(caught.value)
+    notes = []
+    _, states = configuration_states(text, notes=notes)
+    assert len(states) == 2
+    _, message, _ = next(n for n in notes if n[0] == 'FIELD_TYPE_NOT_MODELLED')
+    assert 'field type' in message
