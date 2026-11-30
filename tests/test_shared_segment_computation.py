@@ -7,27 +7,24 @@ import pytest
 
 from os_optics.math.exact_trig import exp, exp_float, expm1
 from os_optics.optics.rays.computation import (
-    attenuate_field, bulk_loss, field_attenuation, path_lengths_after, point_along_ray, power_after, segment_arrival,
+    attenuate_field, bulk_loss, field_attenuation, path_lengths_after, point_along_ray, power_after,
 )
 
 
 @pytest.mark.parametrize("size", [1, 4])
-def test_arrival_masks_hits_and_preserves_shape_and_bits(size):
-    origin = np.arange(6 * size, dtype=np.float64).reshape(-1, 3)[::2]
-    target = origin + 2.0
+def test_lengths_with_masked_distances_preserve_shape_and_bits(size):
     live = np.arange(size) % 2 == 0
-    target[~live] = np.inf
-    path = -np.zeros(size)
+    path = np.full(2 * size, -0.0)[::2]
     length = -np.zeros(size)
     index = np.linspace(1.0, 1.7, size)
     hit_distance = np.arange(size, dtype=np.float64)
     hit_distance[0] = -0.0
     hit_distance[~live] = np.inf
     distance = np.where(live, hit_distance, 0.0)
-    for data in (origin, target, live, path, length, index, distance):
+    for data in (path, length, index, distance):
         data.setflags(write=False)
-    got = segment_arrival(origin, target, live, path, length, index, distance)
-    want = (np.where(live[:, None], target, origin), path + index * distance, length + distance)
+    got = path_lengths_after(path, length, index, distance)
+    want = (path + index * distance, length + distance)
     for actual, expected in zip(got, want, strict=True):
         assert actual.shape == expected.shape and actual.dtype == expected.dtype
         assert actual.tobytes() == expected.tobytes()
@@ -65,6 +62,7 @@ def test_position_and_length_accept_a_single_ray_or_relaunched_rows():
     assert point.tobytes() == (origin + -0.0 * direction).tobytes()
     old_path = np.float64(11.0)
     old_length = np.float64(10.0)
+    assert path_lengths_after(old_path, None, 1.5, 0.5) == 11.75
     np.testing.assert_equal(path_lengths_after(old_path, old_length, 1.5, 0.5), (11.75, 10.5))
     steps = np.array([0.0, 0.5, -0.5])
     optical, geometric = path_lengths_after(old_path, old_length, 1.5, steps)

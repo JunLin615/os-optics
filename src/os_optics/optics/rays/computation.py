@@ -21,22 +21,6 @@ def point_along_ray(origin: Array, direction: Array, distance: Distance) -> Arra
 
 
 @overload
-def optical_path_after(path: Distance, index: Distance, distance: Array) -> Array: ...
-
-
-@overload
-def optical_path_after(path: Scalar, index: Scalar, distance: Scalar) -> Scalar: ...
-
-
-@overload
-def optical_path_after(path: Distance, index: Distance, distance: Distance) -> Distance: ...
-
-
-def optical_path_after(path: Distance, index: Distance, distance: Distance) -> Distance:
-    return path + index * distance
-
-
-@overload
 def path_lengths_after(opl: Distance, length: Distance, index: Distance, distance: Array) -> tuple[Array, Array]: ...
 
 
@@ -44,18 +28,16 @@ def path_lengths_after(opl: Distance, length: Distance, index: Distance, distanc
 def path_lengths_after(opl: Scalar, length: Scalar, index: Scalar, distance: Scalar) -> tuple[Scalar, Scalar]: ...
 
 
-def path_lengths_after(opl: Distance, length: Distance, index: Distance, distance: Distance) -> tuple[Distance, Distance]:
-    """Optical and geometric path lengths, with the caller's phase index and distance."""
-    return optical_path_after(opl, index, distance), length + distance
+@overload
+def path_lengths_after(opl: Scalar, length: None, index: Scalar, distance: Scalar) -> Scalar: ...
 
 
-def segment_arrival(
-    origin: Array, point: Array, rows: NDArray[np.bool_], opl: Array, length: Array, index: Distance, distance: Array,
-) -> tuple[Array, Array, Array]:
-    """Positions and lengths at resolved hits. Inactive rows have zero input distance."""
-    reached = np.where(rows[:, None], point, origin)
-    optical, geometric = path_lengths_after(opl, length, index, distance)
-    return reached, optical, geometric
+def path_lengths_after(
+    opl: Distance, length: Distance | None, index: Distance, distance: Distance,
+) -> Distance | tuple[Distance, Distance]:
+    """Optical and geometric path lengths, or just the optical path when length is None."""
+    optical = opl + index * distance
+    return optical if length is None else (optical, length + distance)
 
 
 @overload

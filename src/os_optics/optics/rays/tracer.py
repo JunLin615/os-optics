@@ -127,11 +127,9 @@ from .computation import (
     attenuate_field,
     bulk_loss,
     field_attenuation,
-    optical_path_after,
     path_lengths_after,
     point_along_ray,
     power_after,
-    segment_arrival,
 )
 from .envelope import NO_SPREAD, PARALLEL_PLATE_TOL, Spread, add_spread, plate_spread
 from ..interference.coherence import delay_key, polarization_state
@@ -2436,7 +2434,8 @@ class Tracer:
         held = (pk.o, pk.opl, pk.length, pk.jones, pk.gstate, pk.gpl, pk.gdd, pk.dispersive, pk.segment_mm, pk.alive, pk.power_scope,
                 pk.met_first, pk.left_beyond, pk.taken_at, pk.taken_upper_W, pk.taken_lower_W)
         dt = np.where(rows, hit.t, 0.0)
-        pk.o, pk.opl, pk.length = segment_arrival(pk.o, hit.point, rows, pk.opl, pk.length, self._ray_index(pk), dt)
+        pk.o = np.where(rows[:, None], hit.point, pk.o)
+        pk.opl, pk.length = path_lengths_after(pk.opl, pk.length, self._ray_index(pk), dt)
         a = self._extinction(pk)
         if a > 0.0:
             pk.jones = attenuate_field(pk.jones, field_attenuation(a, dt))
@@ -3026,7 +3025,8 @@ class Tracer:
                 self._flow(pk, SINK_BULK_ABSORPTION, bulk_loss(power_leg, extinction, float(t[0])),
                            surfaces[chief_s], pk.medium)
             point = hits[-1].point
-            pk.o, pk.opl, pk.length = segment_arrival(pk.o, point, pk.alive, pk.opl, pk.length, self._ray_index(pk), t)
+            pk.o = np.where(pk.alive[:, None], point, pk.o)
+            pk.opl, pk.length = path_lengths_after(pk.opl, pk.length, self._ray_index(pk), t)
             self._advance_group(pk, float(t[0]))
             pk.gstate = propagate(pk.gstate, float(t[0]))
             self._segment(pk, start, point[0] if coincident else h.point[0], float(t[0]) - pk.leg_t, surf, power_start=power_start,
@@ -3052,7 +3052,8 @@ class Tracer:
                     # (the difference only where the ray is on the plane: a dead ray's times may both be inf, inf - inf)
                     dt = np.zeros(np.broadcast(hit.t, crossing_times).shape)
                     np.subtract(hit.t, crossing_times, out=dt, where=on_plane)
-                    pk.o, pk.opl, pk.length = segment_arrival(pk.o, hit.point, on_plane, pk.opl, pk.length, self._ray_index(pk), dt)
+                    pk.o = np.where(on_plane[:, None], hit.point, pk.o)
+                    pk.opl, pk.length = path_lengths_after(pk.opl, pk.length, self._ray_index(pk), dt)
                     self._advance_group(pk, float(dt[0]))
                 if self.recorder is not None:
                     self.recorder.packet_advanced(pk, observed.surface_id)
@@ -3190,7 +3191,7 @@ class Tracer:
                 position=point, direction=d.copy(), normal=np.array(normal, dtype=float), aoi_deg=float(incidence_deg(cos_aoi, d, normal)),
                 cos_aoi=cos_aoi, chief_obstructed=pk.chief_obstructed, lineage=tuple(pk.lineage), power_scope=pk.scope_behind(),
                 **self._hit_taken(pk), miss_distance_mm=distance, surface_flat=surf.geometry == "plane",
-                **self._hit_field(pk, optical_path_after(float(pk.opl[0]), pk.n, t), step=t)))
+                **self._hit_field(pk, path_lengths_after(float(pk.opl[0]), None, pk.n, t), step=t)))
 
     def _pupil_reach(self, pk: _Packet, surface_times: Array, normal: Array, origin: Array, point: Array, d: Array) -> float:
         """How far from the chief ray a beam without a valid Gaussian state may still carry light where it crosses a plane
@@ -3797,7 +3798,8 @@ class Tracer:
             self._flow(pk, SINK_BULK_ABSORPTION, bulk_loss(p_in, extinction, t0), surf, pk.medium)
             p_in = pk.chief_power()
         point = point_along_ray(pk.o, pk.d, t[:, None])
-        pk.o, pk.opl, pk.length = segment_arrival(pk.o, point, pk.alive, pk.opl, pk.length, self._ray_index(pk), t)
+        pk.o = np.where(pk.alive[:, None], point, pk.o)
+        pk.opl, pk.length = path_lengths_after(pk.opl, pk.length, self._ray_index(pk), t)
         self._advance_group(pk, t0)
         pk.gstate = propagate(pk.gstate, t0)
         self._segment(pk, start, p_hit, t0 - pk.leg_t, surf, power_start=power_start, w_start=w_start, w_end=_max_radius(pk))
