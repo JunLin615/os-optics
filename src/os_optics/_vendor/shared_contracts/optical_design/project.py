@@ -71,7 +71,7 @@ class MaterialBudgetSelectionV1(StrictContractModel):
     band_nm: tuple[OpticalDecimal, OpticalDecimal]
     option_id: str | None = Field(None, min_length=1)
     source_sha256: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
-    supplier_average: Literal[True] | None = None
+    manufacturer_average: Literal[True] | None = None
 
     @model_validator(mode="after")
     def _selection(self) -> MaterialBudgetSelectionV1:
@@ -82,8 +82,8 @@ class MaterialBudgetSelectionV1(StrictContractModel):
             raise ValueError("budget wavelengths must be positive and ordered")
         if (self.option_id is None) != (self.source_sha256 is None):
             raise ValueError("a selected option requires its source_sha256")
-        if self.option_id is None and self.supplier_average:
-            raise ValueError("supplier_average requires a selected option")
+        if self.option_id is None and self.manufacturer_average:
+            raise ValueError("manufacturer_average requires a selected option")
         return self
 
 
