@@ -13,14 +13,16 @@ from typing import Any
 
 import pytest
 
-from commerce_stub import StubServer
+from commerce_stub import AGENT_SCOPES, StubServer, StubState, credential_for
 from os_optics.assembly_plan.schemas import BomReviewV1
 from os_optics.cli import main
-from os_optics.client import OpenSciClient, canonical_json_bytes, idempotency_key_for
+from os_optics.cli_commerce import TOKEN_FILE_WITHHELD, _selection_argv
+from os_optics.client import RECOVERY_HINTS, OpenSciClient, Recovery, canonical_json_bytes, idempotency_key_for
 from os_optics.client.bom_review import bom_request_digest, confirmation_problems, purchase_bom_body
+from os_optics.client.errors import CONFIRM_BOM_HINT
 from os_optics.client.shell_words import command_path, printed_command
 from test_commerce_cli import token_file
-from test_commerce_client import AGENT, new_state
+from test_commerce_client import AGENT, RESOLUTION_ID, new_state
 
 OPTIC = "OS-OPT-TEST"
 MOUNT = "OS-MECH-KM-1"
@@ -1139,3 +1141,291 @@ def test_confirmation_problems_never_raises_on_json_of_another_shape():
     assert confirmation_problems(odd_review, {"lines": "x", "confirmed_changes": []}) == [
         {"line_id": None, "reason": "MISSING_DECISION"}]
     assert confirmation_problems([], None) == []
+
+
+# ---- the service and the token file stay together in the continuations (os-optics #132, #130) -------------------------
+
+DEFAULT_LABEL, CHOSEN_LABEL = "default-env", "chosen"
+#: The label each recording double logs per request instead of the token it carried.
+LABELS = {credential_for(DEFAULT_LABEL): DEFAULT_LABEL, credential_for(CHOSEN_LABEL): CHOSEN_LABEL}
+ADDRESS_2 = "00000000-0000-4000-8000-0000000add02"
+#: A value that has the form of an Account token (not a real one), given where a token file belongs.
+TOKEN_SHAPED_VALUE = "oat_" + "0123456789abcdef" * 2 + "_" + "fedcba9876543210" * 4
+#: Text that must never appear in any output: the two fake tokens and both halves of the token-shaped value.
+SECRETS = (*LABELS, "0123456789abcdef" * 2, "fedcba9876543210" * 4)
+
+
+class TwoServices:
+    """DEFAULT (``OPENSCI_API_URL``; accepts only the token labelled ``default-env``) and CHOSEN (named with --api-url;
+    accepts only ``chosen``), the ``chosen`` token file and the ``default-env`` one, in a folder whose path has a space
+    and an apostrophe."""
+
+    def __init__(self, default: StubServer, chosen: StubServer, folder: Path) -> None:
+        self.default, self.chosen, self.folder = default, chosen, folder
+        self.url = f"{chosen.url}/api/v1/"
+        self.chosen_file = token_file(folder / "chosen token.txt", credential_for(CHOSEN_LABEL))
+        self.default_file = token_file(folder / "default-env token.txt", credential_for(DEFAULT_LABEL))
+        #: the selectors as given, and as the next commands repeat them
+        self.chosen_argv = ["--api-url", self.url, "--token-file", str(self.chosen_file)]
+        self.selection = ["--api-url", self.url, "--token-file", command_path(self.chosen_file)]
+
+
+def labelled_state(*labels: str) -> StubState:
+    state = StubState(resolution_id=RESOLUTION_ID)
+    for label in labels:
+        state.add_token(label, AGENT_SCOPES)
+    return state
+
+
+@pytest.fixture()
+def two_services(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    for name in ("OPENSCI_TOKEN", "OPENSCI_TOKEN_FILE", "OPENSCI_ACCOUNT_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    folder = tmp_path / "it's a dir with spaces"
+    folder.mkdir()
+    with StubServer(labelled_state(DEFAULT_LABEL)) as default, StubServer(labelled_state(CHOSEN_LABEL)) as chosen:
+        monkeypatch.setenv("OPENSCI_API_URL", default.url)
+        yield TwoServices(default, chosen, folder)
+
+
+def use_default_source(services: TwoServices, source: str, monkeypatch) -> None:
+    """The environment's default credential (``default-env``): ``OPENSCI_TOKEN_FILE``, ``OPENSCI_TOKEN`` or
+    ``~/.opensci/token``."""
+
+    if source == "token_file_env":
+        monkeypatch.setenv("OPENSCI_TOKEN_FILE", str(services.default_file))
+    elif source == "token_env":
+        monkeypatch.setenv("OPENSCI_TOKEN", credential_for(DEFAULT_LABEL))
+    else:
+        home = Path(os.environ["HOME"])
+        (home / ".opensci").mkdir()
+        token_file(home / ".opensci" / "token", credential_for(DEFAULT_LABEL))
+
+
+def token_labels(server: StubServer) -> list[tuple[str, str, str]]:
+    """``(method, path, label)`` of every request ``server`` received: the label of the token it carried (``NONE``
+    without one, ``OTHER`` for a token neither double issued)."""
+
+    seen = []
+    for request in server.state.requests:
+        value = next((v for k, v in request["headers"].items() if k.lower() == "authorization"), "")
+        seen.append((request["method"], request["path"],
+                     LABELS.get(value.removeprefix("Bearer "), "NONE" if not value else "OTHER")))
+    return seen
+
+
+def run_cli(capsys, *argv: str) -> tuple[int, dict]:
+    """``os-optics ARGV`` in process; no token text appears in what it prints."""
+
+    code = main(list(argv))
+    captured = capsys.readouterr()
+    for secret in SECRETS:
+        assert secret not in captured.out and secret not in captured.err
+    return code, json.loads(captured.out) if captured.out.strip() else {}
+
+
+def order_body(server: StubServer) -> dict[str, Any]:
+    return json.loads(order_posts(server)[-1]["body"])
+
+
+@pytest.mark.parametrize("default_source", ["token_file_env", "token_env", "home_token"])
+def test_quote_continuations_keep_the_chosen_service_and_token_file(two_services, capsys, tmp_path, monkeypatch,
+                                                                    default_source):
+    """#132: a quote given --api-url and --token-file prints its order command, and its confirmation command, with both:
+    run as printed they go to the chosen service with the chosen token, whatever default credential the environment
+    names; the default service receives nothing."""
+
+    services = two_services
+    use_default_source(services, default_source, monkeypatch)
+    bom = write_bom(services.folder / "the bom.json", TWO_LINES)
+    code, quote = run_cli(capsys, "order", "quote", str(bom), *services.chosen_argv)
+    rid = quote["resolution_id"]
+    assert code == 0 and quote["status"] == "ORDERABLE"
+    assert quote["next_argv"] == ["os-optics", "order", "create", rid, *services.selection]
+    assert (quote["next_command"], quote["next_shells"], quote["next_commands"]) == tuple(printed_command(quote["next_argv"]))
+    code, placed = run_cli(capsys, *quote["next_argv"][1:])
+    assert code == 0 and placed["order"]["integrity"]["commercial_resolution_id"] == rid
+    assert token_labels(services.chosen) == [("POST", "/api/v1/part-list-submissions", CHOSEN_LABEL),
+                                             ("POST", "/api/v1/orders", CHOSEN_LABEL)]
+    # the confirmation branch: the review's command and the confirmed quote's order command keep both
+    services.chosen.state.bom_unavailable = {POST}
+    changed = write_bom(services.folder / "the changed bom.json", [*TWO_LINES, {"opensci_sku": POST, "quantity": 1}])
+    code, review = run_cli(capsys, "order", "quote", str(changed), *services.chosen_argv)
+    assert code == 1 and review["status"] == "CHANGES_REQUIRED"
+    assert review["next_argv"] == ["os-optics", "order", "quote", command_path(changed), "--schema-version", "2",
+                                   "--confirm", command_path(review["review"]), *services.selection]
+    services.chosen.state.bom_unavailable = set()
+    code, confirmed = run_cli(capsys, *review["next_argv"][1:])
+    assert code == 0 and confirmed["status"] == "ORDERABLE" and confirmed["confirmed"] is True
+    assert confirmed["next_argv"] == ["os-optics", "order", "create", confirmed["resolution_id"], *services.selection]
+    code, placed = run_cli(capsys, *confirmed["next_argv"][1:])
+    assert code == 0 and placed["order"]["integrity"]["commercial_resolution_id"] == confirmed["resolution_id"]
+    assert [json.loads(r["body"])["resolution_id"] for r in order_posts(services.chosen)] == [rid, confirmed["resolution_id"]]
+    assert {label for _, _, label in token_labels(services.chosen)} == {CHOSEN_LABEL}
+    assert services.default.state.requests == []
+
+
+def test_a_single_selector_is_repeated_alone(two_services, capsys, tmp_path, monkeypatch):
+    """Only --api-url: the order command names the service and no token file; it orders with the token the quote used
+    (the environment's). Only --token-file: it names the token file and no service; it orders at OPENSCI_API_URL with
+    that token. ``--token-file ~/FILE`` is printed as the absolute path it was read from."""
+
+    services = two_services
+    use_default_source(services, "token_file_env", monkeypatch)
+    services.chosen.state.add_token(DEFAULT_LABEL, AGENT_SCOPES)  # (one person's two Accounts: each double knows both)
+    services.default.state.add_token(CHOSEN_LABEL, AGENT_SCOPES)
+    bom = write_bom(tmp_path / "bom.json", TWO_LINES)
+    code, quote = run_cli(capsys, "order", "quote", str(bom), "--api-url", services.url)
+    assert code == 0 and quote["next_argv"] == ["os-optics", "order", "create", quote["resolution_id"], "--api-url",
+                                                services.url]
+    assert run_cli(capsys, *quote["next_argv"][1:])[0] == 0
+    assert token_labels(services.chosen) == [("POST", "/api/v1/part-list-submissions", DEFAULT_LABEL),
+                                             ("POST", "/api/v1/orders", DEFAULT_LABEL)]
+    assert services.default.state.requests == []
+    services.chosen.state.requests.clear()
+    code, quote = run_cli(capsys, "order", "quote", str(bom), "--token-file", str(services.chosen_file))
+    assert code == 0 and quote["next_argv"] == ["os-optics", "order", "create", quote["resolution_id"], "--token-file",
+                                                command_path(services.chosen_file)]
+    assert run_cli(capsys, *quote["next_argv"][1:])[0] == 0
+    assert token_labels(services.default) == [("POST", "/api/v1/part-list-submissions", CHOSEN_LABEL),
+                                              ("POST", "/api/v1/orders", CHOSEN_LABEL)]
+    assert services.chosen.state.requests == []
+    # ~ is expanded as the token file is read, so the printed path is the file that was read
+    home = Path("~").expanduser()
+    assert home == Path(os.environ["HOME" if os.name != "nt" else "USERPROFILE"])
+    token_file(home / "chosen", credential_for(CHOSEN_LABEL))
+    code, quote = run_cli(capsys, "order", "quote", str(bom), "--api-url", services.url, "--token-file", "~/chosen")
+    assert code == 0 and quote["next_argv"][-2:] == ["--token-file", command_path(home / "chosen")]
+    assert "~" not in quote["next_command"]
+    assert token_labels(services.chosen) == [("POST", "/api/v1/part-list-submissions", CHOSEN_LABEL)]
+
+
+def hint_texts(argv: list[str]) -> list[str]:
+    """The texts a hint names ``argv`` with: one per distinct shell text of this device."""
+
+    return sorted(set(printed_command(argv)[2].values()))
+
+
+@pytest.mark.parametrize("code_name", ["DESIGN_ALREADY_ORDERED", "BOM_CHANGES_UNCONFIRMED"])
+def test_order_refusal_hints_keep_the_chosen_service_and_token_file(two_services, capsys, tmp_path, monkeypatch, code_name):
+    """#130: the two refusals of an ``order create`` given --api-url and --token-file name the next command with both
+    (and the same --address); followed, it goes to the chosen service with the chosen token. An additional Order stays
+    the person's decision ("only if"); the confirmation names BOM.json and REVIEW.json, the files ``order create``
+    cannot know, and only those placeholders are replaced."""
+
+    services = two_services
+    use_default_source(services, "token_file_env", monkeypatch)
+    chosen = services.chosen
+    chosen.state.addresses.append({**chosen.state.addresses[0], "address_id": ADDRESS_2, "label": "Lab 2",
+                                   "is_default": False})
+    if code_name == "DESIGN_ALREADY_ORDERED":
+        bom = write_bom(services.folder / "the bom.json", TWO_LINES)
+        code, quote = run_cli(capsys, "order", "quote", str(bom), *services.chosen_argv)
+        rid = quote["resolution_id"]
+        assert code == 0 and run_cli(capsys, *quote["next_argv"][1:])[0] == 0
+        earlier = [order["order_id"] for order in chosen.state.orders.values()]
+        chosen.state.already_ordered.add(rid)
+        code, refused = run_cli(capsys, "order", "create", rid, "--address", ADDRESS_2, *services.chosen_argv)
+        error = refused["error"]
+        assert code == 67 and error["code"] == code_name and error["recovery"] == "CONFIRM_ADDITIONAL_ORDER"
+        assert [order["order_id"] for order in error["details"]["orders"]] == earlier
+        expected = ["os-optics", "order", "create", rid, "--address", ADDRESS_2, "--additional-order", *services.selection]
+        assert "only if they want to buy it again, run the same command with --additional-order: " in error["hint"]
+        assert all(text in error["hint"] for text in hint_texts(expected)), error["hint"]
+        code, placed = run_cli(capsys, *expected[1:])
+        assert code == 0 and placed["order"]["integrity"]["commercial_resolution_id"] == rid
+        assert placed["order"]["order_id"] not in earlier and len(chosen.state.orders) == len(earlier) + 1
+        assert order_body(chosen) == {"resolution_id": rid, "shipping_address_id": ADDRESS_2, "additional_order": True}
+    else:
+        chosen.state.bom_unavailable = {POST}
+        changed = write_bom(services.folder / "the changed bom.json", [*TWO_LINES, {"opensci_sku": POST, "quantity": 1}])
+        code, review = run_cli(capsys, "order", "quote", str(changed), *services.chosen_argv)
+        assert code == 1
+        code, refused = run_cli(capsys, "order", "create", review["resolution_id"], *services.chosen_argv)
+        error = refused["error"]
+        assert code == 67 and error["code"] == code_name and error["recovery"] == "CONFIRM_BOM_CHANGES"
+        expected = ["os-optics", "order", "quote", "BOM.json", "--confirm", "REVIEW.json", *services.selection]
+        assert "(BOM.json and REVIEW.json stand for those files)" in error["hint"]
+        assert all(text in error["hint"] for text in hint_texts(expected)), error["hint"]
+        chosen.state.bom_unavailable = set()
+        filled = [{"BOM.json": str(changed), "REVIEW.json": review["review"]}.get(word, word) for word in expected]
+        code, confirmed = run_cli(capsys, *filled[1:])
+        assert code == 0 and confirmed["status"] == "ORDERABLE" and confirmed["confirmed"] is True
+        assert confirmed["next_argv"] == ["os-optics", "order", "create", confirmed["resolution_id"], *services.selection]
+        code, placed = run_cli(capsys, *confirmed["next_argv"][1:])
+        assert code == 0 and placed["order"]["integrity"]["commercial_resolution_id"] == confirmed["resolution_id"]
+    assert not any(secret in error["hint"] for secret in SECRETS)
+    assert {label for _, _, label in token_labels(chosen)} == {CHOSEN_LABEL}
+    assert services.default.state.requests == []
+
+
+def test_without_selectors_refusal_hints_and_next_commands_are_unchanged(two_services, capsys, tmp_path, monkeypatch):
+    """Without --api-url and --token-file nothing changes: the plain next commands, the two usual hints, and every
+    request at the default service with the environment's token."""
+
+    services = two_services
+    use_default_source(services, "token_file_env", monkeypatch)
+    default = services.default
+    bom = write_bom(tmp_path / "bom.json", TWO_LINES)
+    code, quote = run_cli(capsys, "order", "quote", str(bom))
+    rid = quote["resolution_id"]
+    assert code == 0 and quote["next_argv"] == ["os-optics", "order", "create", rid]
+    assert quote["next_command"] == f"os-optics order create {rid}"
+    assert run_cli(capsys, *quote["next_argv"][1:])[0] == 0
+    default.state.already_ordered.add(rid)
+    code, refused = run_cli(capsys, "order", "create", rid)
+    assert code == 67 and refused["error"]["code"] == "DESIGN_ALREADY_ORDERED"
+    assert refused["error"]["hint"] == RECOVERY_HINTS[Recovery.CONFIRM_ADDITIONAL_ORDER]
+    default.state.bom_unavailable = {POST}
+    changed = write_bom(tmp_path / "changed.json", [*TWO_LINES, {"opensci_sku": POST, "quantity": 1}])
+    code, review = run_cli(capsys, "order", "quote", str(changed))
+    assert code == 1 and review["next_argv"] == ["os-optics", "order", "quote", command_path(changed), "--schema-version",
+                                                 "2", "--confirm", command_path(review["review"])]
+    code, refused = run_cli(capsys, "order", "create", review["resolution_id"])
+    assert code == 67 and refused["error"]["code"] == "BOM_CHANGES_UNCONFIRMED"
+    assert refused["error"]["hint"] == CONFIRM_BOM_HINT
+    assert {label for _, _, label in token_labels(default)} == {DEFAULT_LABEL}
+    assert services.chosen.state.requests == []
+
+
+@pytest.mark.parametrize("given", ["bare", "in_a_folder"])
+@pytest.mark.parametrize("case", ["mismatch", "phase_c", "unit"])
+def test_a_token_given_as_the_token_file_is_never_echoed(two_services, capsys, tmp_path, monkeypatch, case, given):
+    """A value that has the form of a token, given as --token-file, is never printed back: the re-quote hint of a review
+    of another BOM (refused before the token is read) names the command without it and says what is missing; a quote
+    refuses the value before anything is sent (TOKEN_FILE_UNREADABLE), so no next command is printed."""
+
+    services = two_services
+    value = TOKEN_SHAPED_VALUE if given == "bare" else f"sub/{TOKEN_SHAPED_VALUE}"
+    if case == "unit":
+        selection = _selection_argv(services.url, value)
+        assert selection.argv == ["--api-url", services.url] and selection.token_file_withheld is True
+        assert _selection_argv(None, value) == ([], True)
+        assert _selection_argv(services.url, str(services.chosen_file)) == (services.selection, False)
+        assert _selection_argv(None, "") == ([], False) and _selection_argv(None, None) == ([], False)
+        assert not any(secret in word for secret in SECRETS for word in selection.argv)
+        return
+    use_default_source(services, "token_file_env", monkeypatch)
+    bom = write_bom(tmp_path / "b.json", TWO_LINES)
+    if case == "mismatch":
+        services.chosen.state.bom_unavailable = {POST}
+        other = write_bom(tmp_path / "a.json", [*TWO_LINES, {"opensci_sku": POST, "quantity": 1}])
+        assert run_cli(capsys, "order", "quote", str(other), *services.chosen_argv)[0] == 1
+        services.chosen.state.requests.clear()
+        code, refused = run_cli(capsys, "order", "quote", str(bom), "--confirm", str(tmp_path / "a.review.json"),
+                                "--api-url", services.url, "--token-file", value)
+        error = refused["error"]
+        assert code == 65 and error["code"] == "CONFIRMATION_BOM_MISMATCH"
+        requote = printed_command(["os-optics", "order", "quote", command_path(bom), "--api-url", services.url])[0]
+        assert f"({requote})" in error["hint"] and error["hint"].endswith(" " + TOKEN_FILE_WITHHELD)
+    else:
+        code, refused = run_cli(capsys, "order", "quote", str(bom), "--api-url", services.url, "--token-file", value)
+        error = refused["error"]
+        assert code == 77 and error["code"] == "TOKEN_FILE_UNREADABLE"
+        assert not {"next_argv", "next_command", "next_commands", "resolution_id"} & set(refused)
+    assert not any(secret in json.dumps(refused) for secret in SECRETS)
+    assert services.chosen.state.requests == [] and services.default.state.requests == []
