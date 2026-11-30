@@ -82,9 +82,10 @@ from ..gaussian import (
     transmission_fraction,
 )
 from ..materials.coatings import CoatingCoefficients, CoatingEvaluator
+from ..polarization.interface import interface_amplitudes, interface_fresnel, reflected_candidate
 from ..polarization.phases import PhaseValues, coated_interface, mirror_reflection, mirror_transmission, splitter_amplitudes
 from ...math.exact_linalg import cmul, power2
-from ...math.exact_trig import atan2_deg, cis, cos_sin, expm1, incidence_deg
+from ...math.exact_trig import atan2_deg, cis, cos_sin, incidence_deg
 from ...math.exact_trig import exp as exact_exp
 from ...math.exact_trig import exp_float
 from ...math.exact_trig import atan2 as exact_atan2
@@ -122,6 +123,16 @@ from ..surfaces.tabulated_lens import (
     response_at,
 )
 from ..attenuation import ND_FOOTPRINT_OD_TOLERANCE, transmission_error_estimate
+from .computation import (
+    attenuate_field,
+    bulk_loss,
+    field_attenuation,
+    optical_path_after,
+    path_lengths_after,
+    point_along_ray,
+    power_after,
+    segment_arrival,
+)
 from .envelope import NO_SPREAD, PARALLEL_PLATE_TOL, Spread, add_spread, plate_spread
 from ..interference.coherence import delay_key, polarization_state
 from .hits import HeldData, SurfaceHit
@@ -2392,11 +2403,11 @@ class Tracer:
         t = pk.leg_t
         a = self._extinction(pk)
         power = pk.chief_power()
-        if a > 0.0 and t > 0.0:  # (libm-free: the same bits in every runtime)
-            power = power * exp_float(-a * t)
+        if a > 0.0 and t > 0.0:
+            power = power_after(power, a, t)
         g = propagate(pk.gstate, t)
         radius = max(g.radius("x"), g.radius("y")) if g.valid and not pk.chief_obstructed else None
-        return pk.o[0] + t * pk.d[0], power, radius
+        return point_along_ray(pk.o[0], pk.d[0], t), power, radius
 
     def _to_cursor(self, pk: _Packet) -> None:
         """Move the chief ray to its last event on this leg (a path that ends between surfaces: it left the scene, or the
@@ -2408,13 +2419,12 @@ class Tracer:
         a = self._extinction(pk)
         if a > 0.0:
             power = pk.chief_power()
-            self._flow(pk, SINK_BULK_ABSORPTION, power * -float(expm1(-a * t)), None, pk.medium)
+            self._flow(pk, SINK_BULK_ABSORPTION, bulk_loss(power, a, t), None, pk.medium)
             pk.jones = pk.jones.copy()
-            pk.jones[0] = pk.jones[0] * exp_float(-0.5 * a * t)
+            pk.jones[0] = attenuate_field(pk.jones[0], field_attenuation(a, t))
         pk.o, pk.opl, pk.length = pk.o.copy(), pk.opl.copy(), pk.length.copy()
-        pk.o[0] = pk.o[0] + t * pk.d[0]
-        pk.opl[0] = pk.opl[0] + pk.n * t
-        pk.length[0] = pk.length[0] + t
+        pk.o[0] = point_along_ray(pk.o[0], pk.d[0], t)
+        pk.opl[0], pk.length[0] = path_lengths_after(pk.opl[0], pk.length[0], pk.n, t)
         self._advance_group(pk, t)
         pk.gstate = propagate(pk.gstate, t)
         pk.leg_t = 0.0
@@ -2426,12 +2436,10 @@ class Tracer:
         held = (pk.o, pk.opl, pk.length, pk.jones, pk.gstate, pk.gpl, pk.gdd, pk.dispersive, pk.segment_mm, pk.alive, pk.power_scope,
                 pk.met_first, pk.left_beyond, pk.taken_at, pk.taken_upper_W, pk.taken_lower_W)
         dt = np.where(rows, hit.t, 0.0)
-        pk.o = np.where(rows[:, None], hit.point, pk.o)
-        pk.opl = pk.opl + self._ray_index(pk) * dt
-        pk.length = pk.length + dt
+        pk.o, pk.opl, pk.length = segment_arrival(pk.o, hit.point, rows, pk.opl, pk.length, self._ray_index(pk), dt)
         a = self._extinction(pk)
         if a > 0.0:
-            pk.jones = pk.jones * exact_exp(-0.5 * a * dt)[:, None]
+            pk.jones = attenuate_field(pk.jones, field_attenuation(a, dt))
         pk.gstate = propagate(pk.gstate, float(dt[0]))
         self._advance_group(pk, float(dt[0]))
         pk.alive = rows.copy()
@@ -2570,7 +2578,7 @@ class Tracer:
             if terminated is not None:
                 a = self._extinction(pk)
                 if a > 0.0:  # (the bulk absorption from where the leg began to this plane)
-                    self._flow(pk, SINK_BULK_ABSORPTION, power_leg * -float(expm1(-a * float(hit.t[0]))), observed, pk.medium)
+                    self._flow(pk, SINK_BULK_ABSORPTION, bulk_loss(power_leg, a, float(hit.t[0])), observed, pk.medium)
                 if self.recorder is not None:
                     self.recorder.packet_interacted(pk)
                 self._finish(pk, terminated, observed.surface_id)
@@ -3012,16 +3020,13 @@ class Tracer:
             extinction = self._extinction(pk)
             start, power_start, w_start = self._cursor(pk)
             power_leg = pk.chief_power()
-            # (libm-free: the same bits in every runtime); a medium without absorption: e^-0 is exactly 1 for every ray
-            atten = np.ones(t.shape) if extinction == 0.0 else exact_exp(-0.5 * extinction * t)
-            pk.jones = pk.jones * atten[:, None]
+            atten = np.ones(t.shape) if extinction == 0.0 else field_attenuation(extinction, t)
+            pk.jones = attenuate_field(pk.jones, atten)
             if extinction > 0.0:
-                self._flow(pk, SINK_BULK_ABSORPTION, power_leg * -float(expm1(-extinction * float(t[0]))),
+                self._flow(pk, SINK_BULK_ABSORPTION, bulk_loss(power_leg, extinction, float(t[0])),
                            surfaces[chief_s], pk.medium)
             point = hits[-1].point
-            pk.o = np.where(pk.alive[:, None], point, pk.o)
-            pk.opl = pk.opl + self._ray_index(pk) * t
-            pk.length = pk.length + t
+            pk.o, pk.opl, pk.length = segment_arrival(pk.o, point, pk.alive, pk.opl, pk.length, self._ray_index(pk), t)
             self._advance_group(pk, float(t[0]))
             pk.gstate = propagate(pk.gstate, float(t[0]))
             self._segment(pk, start, point[0] if coincident else h.point[0], float(t[0]) - pk.leg_t, surf, power_start=power_start,
@@ -3047,9 +3052,7 @@ class Tracer:
                     # (the difference only where the ray is on the plane: a dead ray's times may both be inf, inf - inf)
                     dt = np.zeros(np.broadcast(hit.t, crossing_times).shape)
                     np.subtract(hit.t, crossing_times, out=dt, where=on_plane)
-                    pk.o = np.where(on_plane[:, None], hit.point, pk.o)
-                    pk.opl = pk.opl + self._ray_index(pk) * dt
-                    pk.length = pk.length + dt
+                    pk.o, pk.opl, pk.length = segment_arrival(pk.o, hit.point, on_plane, pk.opl, pk.length, self._ray_index(pk), dt)
                     self._advance_group(pk, float(dt[0]))
                 if self.recorder is not None:
                     self.recorder.packet_advanced(pk, observed.surface_id)
@@ -3159,7 +3162,7 @@ class Tracer:
             if not (max(cfg.ray_min_advance_mm, pk.leg_t) < t <= t_next):
                 continue  # the chief ray does not cross the surface's plane after its last event, up to its next one (the
                 # steps' windows partition the leg: a plane crossed exactly at the next event is this step's)
-            point = o + t * d
+            point = point_along_ray(o, d, t)
             rel = point - origin
             u, v = float(dot(rel, u_axis)), float(dot(rel, v_axis))
             if support is None:
@@ -3187,7 +3190,7 @@ class Tracer:
                 position=point, direction=d.copy(), normal=np.array(normal, dtype=float), aoi_deg=float(incidence_deg(cos_aoi, d, normal)),
                 cos_aoi=cos_aoi, chief_obstructed=pk.chief_obstructed, lineage=tuple(pk.lineage), power_scope=pk.scope_behind(),
                 **self._hit_taken(pk), miss_distance_mm=distance, surface_flat=surf.geometry == "plane",
-                **self._hit_field(pk, float(pk.opl[0]) + pk.n * t, step=t)))
+                **self._hit_field(pk, optical_path_after(float(pk.opl[0]), pk.n, t), step=t)))
 
     def _pupil_reach(self, pk: _Packet, surface_times: Array, normal: Array, origin: Array, point: Array, d: Array) -> float:
         """How far from the chief ray a beam without a valid Gaussian state may still carry light where it crosses a plane
@@ -3790,12 +3793,11 @@ class Tracer:
         start, power_start, w_start = self._cursor(pk)
         extinction = self._extinction(pk)
         if extinction > 0.0:
-            pk.jones = pk.jones * exact_exp(-0.5 * extinction * t)[:, None]
-            self._flow(pk, SINK_BULK_ABSORPTION, p_in * -float(expm1(-extinction * t0)), surf, pk.medium)
+            pk.jones = attenuate_field(pk.jones, field_attenuation(extinction, t))
+            self._flow(pk, SINK_BULK_ABSORPTION, bulk_loss(p_in, extinction, t0), surf, pk.medium)
             p_in = pk.chief_power()
-        pk.o = np.where(pk.alive[:, None], pk.o + t[:, None] * pk.d, pk.o)
-        pk.opl = pk.opl + self._ray_index(pk) * t
-        pk.length = pk.length + t
+        point = point_along_ray(pk.o, pk.d, t[:, None])
+        pk.o, pk.opl, pk.length = segment_arrival(pk.o, point, pk.alive, pk.opl, pk.length, self._ray_index(pk), t)
         self._advance_group(pk, t0)
         pk.gstate = propagate(pk.gstate, t0)
         self._segment(pk, start, p_hit, t0 - pk.leg_t, surf, power_start=power_start, w_start=w_start, w_end=_max_radius(pk))
@@ -4214,8 +4216,7 @@ class Tracer:
         step = hd.t - RELAUNCH_BACKOFF_MM
         pk.o[rows], pk.d[rows], pk.e1[rows], pk.e2[rows] = hd.point, dirs, e1_rows, e2_rows
         pk.jones[rows] = pk.jones[0]
-        pk.opl[rows] = pk.opl[0] + pk.n * step
-        pk.length[rows] = pk.length[0] + step
+        pk.opl[rows], pk.length[rows] = path_lengths_after(pk.opl[0], pk.length[0], pk.n, step)
         pk.alive[rows] = True
         h.t[rows], h.point[rows], h.normal[rows], h.inside[rows], h.u[rows], h.v[rows] = hd.t, hd.point, hd.normal, hd.inside, hd.u, hd.v
 
@@ -5020,15 +5021,15 @@ class Tracer:
         if abs(float(res.critical_margin[0])) < cfg.tir_warn_margin * 1.0 and n1c > n2c:
             self._issue(make_issue(ErrorCode.TIR_BOUNDARY, Status.WARNING, "incidence is within the TIR warning margin of the critical angle",
                                    location=f"surface:{surf.surface_id}", critical_margin=float(res.critical_margin[0])))
-        fr = fresnel(n1, n2, np.maximum(res.cos_i, np.finfo(float).tiny))
-        tau_s, tau_p, r_s, r_p = fr.tau_s, fr.tau_p, fr.r_s, fr.r_p
+        fr = interface_fresnel(n1, n2, res)
+        cc = ph = None
         if inter.coating is not None and not chief_tir:
             cc = self._live_coating(pk, surf, inter.coating, aoi_deg)
             if cc is None:
                 return COATING_RANGE
             ph = self._stated_phases(pk, surf, inter)
-            # the coating's magnitudes; its stated phases (when given) instead of the bare Fresnel ones
-            tau_s, tau_p, r_s, r_p = coated_interface(cc.rs, cc.rp, cc.ts, cc.tp, tau_s, tau_p, r_s, r_p, ph)
+        tau_s, tau_p, r_s, r_p = interface_amplitudes(fr, None if cc is None else (cc.rs, cc.rp, cc.ts, cc.tp), ph)
+        if cc is not None:
             self._twins_polarized(pk, surf, max(abs(float(cc.rs[0]) - float(cc.rp[0])), abs(float(cc.ts[0]) - float(cc.tp[0]))),
                                   "a coated interface")
         elif not chief_tir:
@@ -5047,9 +5048,7 @@ class Tracer:
         # Fresnel reflection branch (optional)
         child_state: tuple[Array, CArray, Array, Array] | None = None
         if inter.trace_reflection and not chief_tir:
-            d_ref, n_or, cos_i = reflect_dir(d_in, h.normal, cfg.zero_vector_tol)
-            j_ref, e1_ref, e2_ref = apply_interface(pk.jones, pk.e1, pk.e2, d_in, s, r_s, r_p, d_ref)
-            child_state = (d_ref, j_ref, e1_ref, e2_ref)
+            child_state = reflected_candidate(d_in, h.normal, pk.jones, pk.e1, pk.e2, s, r_s, r_p, cfg.zero_vector_tol)
         if chief_tir:
             coef_s, coef_p = r_s, r_p
         else:
@@ -5057,8 +5056,9 @@ class Tracer:
         j_new, e1_new, e2_new = apply_interface(pk.jones, pk.e1, pk.e2, d_in, s, coef_s, coef_p, res.d_out)
         if not chief_tir:
             # the power the interface reflects (traced as a child path below, or recorded as not followed)
-            d_ref0, _, _ = reflect_dir(d_in[:1], h.normal[:1], cfg.zero_vector_tol)
-            j_ref0, e1_ref0, e2_ref0 = apply_interface(pk.jones[:1], pk.e1[:1], pk.e2[:1], d_in[:1], s[:1], r_s[:1], r_p[:1], d_ref0)
+            d_ref0, j_ref0, e1_ref0, e2_ref0 = reflected_candidate(
+                d_in[:1], h.normal[:1], pk.jones[:1], pk.e1[:1], pk.e2[:1], s[:1], r_s[:1], r_p[:1], cfg.zero_vector_tol,
+            )
             reflected_power = pk.power0_W * power2(j_ref0[0])
             if child_state is None:
                 self._split[SINK_UNTRACED_REFLECTION] = reflected_power
@@ -5071,8 +5071,9 @@ class Tracer:
 
                     def reflected_rays(d_in: Array = d_in, s: Array = s, r_s: CArray = r_s, r_p: CArray = r_p,
                                        jones: CArray = pk.jones, e1: Array = pk.e1, e2: Array = pk.e2) -> tuple[Array, Array, Array, CArray]:
-                        d_all, _, _ = reflect_dir(d_in, h.normal, cfg.zero_vector_tol)
-                        j_all, e1_all, e2_all = apply_interface(jones, e1, e2, d_in, s, r_s, r_p, d_all)
+                        d_all, j_all, e1_all, e2_all = reflected_candidate(
+                            d_in, h.normal, jones, e1, e2, s, r_s, r_p, cfg.zero_vector_tol,
+                        )
                         return d_all, e1_all, e2_all, j_all
 
                     self._branch(pk, SINK_UNTRACED_REFLECTION, surf, d_ref0[0], g_ref, reflected_power,
@@ -5279,10 +5280,10 @@ class Tracer:
         start, power_start, w_start = pk.o[0].copy(), pk.chief_power(), _max_radius(pk)
         extinction = self._extinction(pk)
         if extinction > 0.0:
-            atten = exact_exp(-0.5 * extinction * lengths)
-            self._flow(pk, SINK_BULK_ABSORPTION, power_start * -float(expm1(-extinction * float(lengths[0]))),
+            atten = field_attenuation(extinction, lengths)
+            self._flow(pk, SINK_BULK_ABSORPTION, bulk_loss(power_start, extinction, float(lengths[0])),
                        scene.surfaces[target], pk.medium)
-            pk.jones = pk.jones * atten[:, None]
+            pk.jones = attenuate_field(pk.jones, atten)
         pk.gstate = self._gradient_gaussian(pk, profile, grin, exit_point[0], exit_d[0], points[:, 0], tangents[:, 0])
         if pk.gpl is not None and profile is not None:
             group = leg.group(profile, pk.wavelength_nm, NM3_PER_NM2_TO_MM)
