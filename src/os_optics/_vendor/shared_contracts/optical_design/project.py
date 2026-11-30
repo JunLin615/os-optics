@@ -38,6 +38,7 @@ from typing import Any, ClassVar, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ..base import OmitAbsentFields, StrictContractModel
+from ..common.decimal_string import OpticalDecimal
 from ..common.geometry import PoseV1
 from ..common.hashes import HashProfile, HashRef, osc1_digest
 from ..design_catalog.optical_catalog import PublicCoatingV1
@@ -62,13 +63,39 @@ PROJECT_SCHEMA_VERSION_V2: Literal["2.0"] = "2.0"
 PROJECT_HASH_SUBJECT = "project_document"
 
 
+class MaterialBudgetSelectionV1(StrictContractModel):
+    """An independent, source-pinned component throughput scenario. An omitted option records an explicit skip."""
+
+    instance_id: str = Field(min_length=1)
+    material_id: str = Field(min_length=1)
+    band_nm: tuple[OpticalDecimal, OpticalDecimal]
+    option_id: str | None = Field(None, min_length=1)
+    source_sha256: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
+    supplier_average: Literal[True] | None = None
+
+    @model_validator(mode="after")
+    def _selection(self) -> MaterialBudgetSelectionV1:
+        from decimal import Decimal
+
+        low, high = map(Decimal, self.band_nm)
+        if not 0 < low <= high:
+            raise ValueError("budget wavelengths must be positive and ordered")
+        if (self.option_id is None) != (self.source_sha256 is None):
+            raise ValueError("a selected option requires its source_sha256")
+        if self.option_id is None and self.supplier_average:
+            raise ValueError("supplier_average requires a selected option")
+        return self
+
+
 class ProjectDocumentV2(OmitAbsentFields, StrictContractModel):
     """One immutable pure-optical Project revision: optical components with nominal poses and retained DOF intent,
     observation planes and targets."""
 
     # Omit unstated fields even in dumps without exclude_none to preserve existing documents.
-    _omit_when_none: ClassVar[tuple[str, ...]] = ("environment", "numerical_settings", "system_aperture")
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("environment", "numerical_settings", "system_aperture", "material_budget_selections")
 
+    material_budget_selections: tuple[MaterialBudgetSelectionV1, ...] | None = Field(
+        None, min_length=1, description="Independent per-component throughput scenarios compared with the traced design.")
     system_aperture: SystemApertureV1 | None = None
 
     schema_id: Literal["opensci.project"] = Field(alias="schema")
@@ -158,6 +185,9 @@ class ProjectDocumentV2(OmitAbsentFields, StrictContractModel):
         if (self.model_materials or self.model_coatings) and not models:
             raise ValueError("model_materials and model_coatings belong to declared optical_models")
         known_instances = set(instance_ids)
+        selections = [choice.instance_id for choice in self.material_budget_selections or ()]
+        if len(selections) != len(set(selections)) or set(selections) - known_instances:
+            raise ValueError("material budget selections must reference distinct, existing components")
         known_observations = set(observation_ids)
         for observation in self.observations:
             require_unit_quaternion(observation.pose, f"observation {observation.observation_id!r} pose")
