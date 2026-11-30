@@ -1927,7 +1927,8 @@ missing), `history` prints the journal, and every item keeps its id (`opt-1`, `m
 `edit` applies operations as one new revision or writes nothing: `move_optic`, `adjust` (within a declared range),
 `set_hardware` (another `OS-MECH-*` or your own `USER-MECH-*` identity), `set_fixation`, `set_board`, `set_supply`,
 `set_purchase`, `set_mounting`, `rederive_chain`, `pin`, `declare_envelope` / `remove_envelope` (space reserved for a
-part of yours known only by its size), `rebind_catalogs` and `revert_to`. `--op-id ID` makes an edit replay safely,
+part of yours known only by its size), `rebind_catalogs` and `revert_to`. A derivation finding stays with its item
+through `set_purchase` and `pin`, and `revert_to` restores the target revision's. `--op-id ID` makes an edit replay safely,
 `--expect-base DIGEST` refuses it when the head moved, `--require-check` refuses one that adds an error. Moving an optic
 edits the plan's Project, so a bound optics run reads `STALE` until `assembly plan run-optics plan --out RUN_DIR` runs it
 again on this computer. `derive --from plan` derives again, keeping item ids, supply, purchase choices and pinned
@@ -1938,7 +1939,9 @@ board by their origins (`PLACEMENT_BELOW_BOARD`, an error; `PLACEMENT_OUTSIDE_BO
 warnings, whose `details.changes` name what can clear them), and a plan with no optic to mount gets the smallest allowed
 board that holds every design origin. The plan of a Project with configurations mounts its base geometry and says so
 (`CONFIGURATION_NOT_SELECTED`); `run-optics` refuses it, and the derive prints the commands that plan one configuration
-from its own run.
+from its own run; every printed command comes as `next`, `next_argv` and `next_commands` (per shell), names the
+`--catalog` and `--mechanical` files given and repeats the plan's recorded settings. Plan outputs give `next_commands`
+as `{shell: [text, ...]}`, one text per command; `order quote` gives `{shell: text}` for its one command.
 
 Each finding names its part or pair of parts, the interface when it is about one, the check that found it and its
 basis (`CONSERVATIVE_PROFILE` when the hardware rests on a conservative profile of the mechanical catalog). The status and
@@ -1952,8 +1955,10 @@ and one `SPARE` line per part number with spare units, and leaves out what you o
 report). A plan with your own `USER-MECH` hardware is checked at plan level, but has no preview package or drawing yet.
 A plan with nothing to dimension, where every optic and component stands at its design position without OpenSci
 hardware (an imported prescription, or catalog optics you own), is refused by `draw` with
-`DRAWING_NOTHING_TO_DIMENSION`; its details list those items and, for a catalog optic you own, the `set_supply` op that
-lets a `derive --from` mount it. Preview, view and the design BOM work for such a plan.
+`DRAWING_NOTHING_TO_DIMENSION`; its details list those items and, for a catalog optic a mount holds, one printed edit
+of the drawn plan (`--expect-base`, `--require-check`, `set_supply` and `set_mounting CHAIN`) that mounts it on the
+plan's own board and keeps the board, the table, the recorded settings and the bound run; a historical revision gets
+read-only commands. Preview, view and the design BOM work for such a plan.
 
 The mechanical catalog in effect is the active release `catalog sync` or `catalog import` stored, or the documents you
 name with `--mechanical FILE` (repeatable) or `OS_OPTICS_MECHANICAL_CATALOG`, including your own hardware (`USER-MECH-*`,
@@ -2100,9 +2105,11 @@ a typographic double quote has none, and then `resume_command` is the PowerShell
 sh text. `cmd.exe` is not supported. After sign-in it sends the
 same body with the same idempotency key. The `next_command` of a review is printed the same way (`next_argv`,
 `next_shells`, `next_commands`) and keeps `--json` when it was given. So is the `next_command` of an `ORDERABLE` quote,
-`os-optics order create RESOLUTION_ID`. Both repeat `--api-url` when the quote was given one, so the confirmation and
-the Order go to the service that made the quote; without it they use `OPENSCI_API_URL`, as the quote did.
-`--token-file` is not repeated, and `--address` and `--additional-order` stay the person's choice.
+`os-optics order create RESOLUTION_ID`. Both repeat `--api-url` and `--token-file` when the quote was given them (the
+token file by its absolute path, never its contents), so the confirmation and the Order go to the service that made the
+quote, with the same token. A token found through `OPENSCI_TOKEN`, `OPENSCI_TOKEN_FILE` or `~/.opensci/token` is not
+named; the next command finds it the same way, and without `--api-url` it uses `OPENSCI_API_URL`, as the quote did.
+`--address` and `--additional-order` stay the person's choice.
 
 The service bounds how many confirmation rounds one quote chain can carry. A confirmation of a quote that already
 records the most is refused with `BOM_CONFIRMATION_INVALID` and the problem `TOO_MANY_ROUNDS` (`confirmed_rounds`,
@@ -2118,7 +2125,10 @@ to use. With no address at all, `order create` is refused with `SHIPPING_ADDRESS
 `ADD_SHIPPING_ADDRESS`): add one with `account address add` (editing and deleting addresses is done on the OpenSci
 Account website). The Order keeps a copy of the address. Present the Order Number, the total, the shipping address and
 the bank-transfer instructions to the person who pays. `order create --additional-order` orders a BOM your organization
-already ordered, again.
+already ordered, again. When `order create` was given `--api-url` or `--token-file`, the hints of its refusals
+`DESIGN_ALREADY_ORDERED` and `BOM_CHANGES_UNCONFIRMED` name the next command with the same service and token file (and
+the same `--address`): the same Order with `--additional-order`, only if the person wants to buy it again, or
+`order quote BOM.json --confirm REVIEW.json`, where BOM.json and REVIEW.json stand for the quote's files.
 
 To withdraw an Order -- only when the person asks, and only before a transfer is reported:
 

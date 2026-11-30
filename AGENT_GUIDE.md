@@ -69,12 +69,16 @@ recovery `USE_LOCAL_PLAN`). Branch on these codes: `PLACEMENT_BELOW_BOARD` (erro
 origin against the board; act on `details.changes` (`PROJECT_POSE`, `BEAM_HEIGHT`,
 `BOARD`, `CUSTOMER_TABLE`). `CONFIGURATION_NOT_SELECTED`: a Project with configurations
 is planned on its base geometry; plan one configuration from
-`RUN_DIR/configurations/ID/project.json` with `--run RUN_DIR/configurations/ID` (the
-derive's `next` lists the commands). `RUN_HAS_CONFIGURATIONS`: a whole configurations
-run given as `--run`; its `details.next` lists the per-configuration commands.
+`RUN_DIR/configurations/ID/project.json` with `--run RUN_DIR/configurations/ID` (run the
+derive's `next_argv` without a shell, or `next_commands[shell]`; replace only `RUN_DIR` /
+`NEW_PLAN_DIR_<id>`). `RUN_HAS_CONFIGURATIONS`: a whole configurations run given as
+`--run`; its `details.next_argv` lists the per-configuration commands.
 `DRAWING_NOTHING_TO_DIMENSION`: no optic stands in OpenSci hardware; `details.mountable`
 names the optics a re-derive with the same mechanical catalog would mount (empty: none
-would, as with a `MOUNT_NOT_FOUND` optic, so nothing to draw). Details:
+would, as with a `MOUNT_NOT_FOUND` optic, so nothing to draw); its `next_argv` is one
+guarded edit (`--expect-base`) of the drawn plan, then the draw; `BASE_CHANGED` means
+draw again. Plan outputs give `next_commands` as `{shell: [text, ...]}`, one text per
+command; `order quote` gives `{shell: text}` for its one command. Details:
 [assembly plans](docs/en/assembly-plan.md), [hardware](docs/en/hardware.md).
 
 ## Tools, cases and skills

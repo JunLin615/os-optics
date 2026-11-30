@@ -12,7 +12,9 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   and board hole hold each optic, who supplies each part and what is bought. It is derived, edited, checked, previewed
   and drawn on this computer, with no token and no network. A plan directory keeps every revision, the Projects they
   bind and a journal with op ids (`--op-id`, `--expect-base`, `--require-check`). Item ids stay stable across revisions.
-  A candidate with findings is still written.
+  A candidate with findings is still written. The derivation's findings about a part (e.g. `MOUNT_NOT_FOUND`) survive
+  edits that only change what is bought or pinned, and `revert_to` restores the target revision's findings with its
+  decisions (#112).
 - **Public mechanical catalog** (`opensci.public_mechanical_catalog` 1.0). It covers posts, post holders, mounts and
   breadboards (`OS-MECH-*`) with their engineering facts and the basis of each fact, as one conservative profile per
   identity. `catalog sync` also fetches it when the service offers it (verified by SHA-256; its absence is not an
@@ -37,8 +39,11 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   - configurations: a plan of a Project that declares configurations mounts its base geometry and reports it
     (`CONFIGURATION_NOT_SELECTED`, a warning listing the configurations and those whose component poses the base
     equals), and such a plan is never `CURRENT` for any run. `run-optics` refuses it (exit 65,
-    `CONFIGURATION_NOT_SELECTED`) with the commands that plan one configuration. A run of a Project's configurations
-    given as a plan's run is refused (`RUN_HAS_CONFIGURATIONS`, exit 65, with the per-configuration commands). A run
+    `CONFIGURATION_NOT_SELECTED`) with the commands that plan one configuration, which name the `--catalog` and
+    `--mechanical` files given and repeat the settings the plan records (customer table, beam height, board-size
+    limit, time limit and the optics still your own); a setting the command line cannot express is named in
+    `next_note`, not guessed (#146, #149). A run of a Project's configurations given as a plan's run is refused
+    (`RUN_HAS_CONFIGURATIONS`, exit 65, with the per-configuration commands). A run
     directory without `local_validation.json` is named in its `PROJECT_REJECTED` message. `run-optics --mechanical
     FILE` passes the documents to the bind.
 - **Local outputs of a plan:**
@@ -50,8 +55,12 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   - `assembly plan draw` refuses a plan with nothing to dimension (every optic and component placed as an anchor, as
     in an imported prescription) with `DRAWING_NOTHING_TO_DIMENSION` instead of `PLAN_HAS_FINDINGS`; its details name
     the anchor items and the optics a re-derive with the same mechanical catalog would mount (`mountable`; never an
-    optic no mount of the catalog holds), and the CLI prints the `next` commands (a derive and a draw only when one
-    would).
+    optic no mount of the catalog holds), and the CLI prints the commands as argument lists and per shell
+    (`next_argv`, `next_shells`, `next_commands`, `next_note`): one edit of the drawn plan, bound to it with
+    `--expect-base` and `--require-check` (`set_supply`, then `set_mounting CHAIN`), which keeps the board, the
+    customer table, the recorded settings, the optic's place and the bound run; a derive into a separate plan when
+    that edit cannot apply; read-only commands for a historical revision. The texts run as printed in Windows
+    PowerShell and Git Bash, a JSON `--op` included (#146, #149).
     `PLAN_HAS_FINDINGS` always lists its blocking findings. `draw --help` lists draw's exit codes and refusals.
   Existing 3.0 / 3.1 / 4.1 packages still verify and draw byte-identically.
 - **The viewer opens a plan without a token** (`os-optics view PLAN_DIR` or a plan package; `--finding ID`): parts are
@@ -72,7 +81,12 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   (`REVIEW_OUT_COLLISION`), and one that cannot be created is refused (`REVIEW_OUT_UNWRITABLE`), both before sending; a
   review that cannot be written after sending still prints the answer and its `resolution_id` (exit 73). The
   `order create` next command of an `ORDERABLE` quote is printed like the confirmation command (`next_argv`,
-  `next_shells`, `next_commands`), and both repeat `--api-url`, so the Order goes to the service that quoted. A
+  `next_shells`, `next_commands`), and both repeat `--api-url` and `--token-file` when they were given (the token
+  file by its absolute path, never the token; a value that has the form of a token is never repeated), as do the
+  re-quote hints, so the confirmation and the Order go to the service that quoted, with the same token. The
+  `order create` refusals `DESIGN_ALREADY_ORDERED` and `BOM_CHANGES_UNCONFIRMED` of a command given `--api-url` or
+  `--token-file` name the next command with them (and with the same `--address`); without them nothing changes
+  (#132, #130). A
   `confirmed_changes` whose decisions have the wrong shape (for example an array `line_id`) is refused with
   `PART_LIST_INVALID` (exit 65, `details.decision`, `details.fields`) before anything is sent, and a replacement
   quantity above an `ABOVE_LIMIT` line's limit is refused locally (`DOES_NOT_RESOLVE` with the `limit`). The service's

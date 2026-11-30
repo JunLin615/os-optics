@@ -31,7 +31,7 @@ os-optics assembly plan derive project.json --out plan
 
 ### 包含配置的 Project
 
-声明了配置的 Project（例如变焦镜头）按其基础几何推导方案，即 Project 本身的元件位姿。方案以警告 `CONFIGURATION_NOT_SELECTED` 说明这一点，其 `details.geometry_matches` 列出元件位姿与基础几何相同的配置；`run-optics` 拒绝这样的方案（退出码 65，`CONFIGURATION_NOT_SELECTED`），因为每个配置的运行都是另一种几何的运行。要为某一配置推导方案，先把所有配置运行一次，再用每个配置自己的 Project 和运行各推导一个方案；`derive` 和该拒绝会打印这些命令（如果用过 `--mechanical` 和 `--catalog`，请再次传入）：
+声明了配置的 Project（例如变焦镜头）按其基础几何推导方案，即 Project 本身的元件位姿。方案以警告 `CONFIGURATION_NOT_SELECTED` 说明这一点，其 `details.geometry_matches` 列出元件位姿与基础几何相同的配置；`run-optics` 拒绝这样的方案（退出码 65，`CONFIGURATION_NOT_SELECTED`），因为每个配置的运行都是另一种几何的运行。要为某一配置推导方案，先把所有配置运行一次，再用每个配置自己的 Project 和运行各推导一个方案；`derive` 和该拒绝会打印这些命令：
 
 ```bash
 os-optics project run plan/projects/HASH.json --out-dir RUN_DIR
@@ -39,6 +39,8 @@ os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --ru
 ```
 
 用 `--from` 推导的方案保留基础方案的 `plan_id` 和条目 ID，其 `content_digest` 不同。配置运行把每个配置的运行放在 `RUN_DIR/configurations/<id>`，旁边是它运行的 `project.json`：把该目录作为 `--run`。整个运行目录作为方案的运行会被拒绝（`RUN_HAS_CONFIGURATIONS`，退出码 65），其 `details.next` 给出每个配置的目录。
+
+打印的命令有三种形式：`next`（你的默认 shell 的文本）、`next_argv`（参数列表，供不经 shell 运行的 Agent 使用）和 `next_commands`（每个 shell 一组文本：`posix`，在 Windows 上还有 `powershell`；`next_shells` 说明 `next` 的文本适用于哪些 shell）。只需把 `RUN_DIR`、`NEW_PLAN_DIR_<id>`、`NEW_PLAN_DIR` 和 `DRAWING_DIR` 换成你自己的目录（不含空格的名称，或按你的 shell 加引号的路径）；`preview.zip` 和 `BOM.json` 写在当前目录。这些命令带上你给出的 `--catalog` 和 `--mechanical` 文件，并重复方案记录的设置：客户光学平台（尺寸、孔距、边距、螺纹）、光束高度、面包板尺寸上限、时间限制，以及仍归你所有的光学元件（`--customer-owned`；之后改为 OpenSci 供货的不会重复）。命令行无法表达的记录设置（含 `/` 的平台螺纹）不会被猜测：需要它的推导命令被省略，由 `next_note` 指出，并说明可用 Python API `os_optics.assembly_plan.derive_plan(..., options=...)` 重复它。`os-optics view` 没有 `--catalog`；给了 `--catalog` 时省略 `view`，`next_note` 说明先用 `os-optics catalog import FILE` 导入该文件（这也会把该版本设为本设备的当前版本）。含 `"` 的参数（JSON `--op`）的 Windows PowerShell 文本从停止解析符 `--%` 之后继续；没有 PowerShell 文本时（这样的参数之后出现 `%`、`|` 或换行），所有文本只适用于 `posix`，`next_note` 会说明。
 
 ## 方案目录
 
@@ -104,6 +106,8 @@ os-optics assembly plan edit plan --op '{"op": "move_optic", "item_id": "opt-2",
 
 `--require-check` 拒绝会新增错误或未知发现项的编辑。`--op-id ID` 为编辑命名：用同一 ID 再次发送相同操作时直接从日志返回，不写入任何内容；同一 ID 配不同操作则被拒绝。`--expect-base DIGEST` 在头版本已不是你读到的修订版时拒绝编辑。被拒绝的编辑不写入任何内容，以 65 退出。
 
+推导得到的发现项（例如 `MOUNT_NOT_FOUND`）会一直保留在其部件上，直到某个操作改变该部件的放置、夹持或供应方式：`set_purchase` 和 `pin` 会保留它们。`revert_to` 会连同目标修订版的决定一起恢复该修订版记录的发现项。要清除这类发现项，请安装能夹持该部件的硬件，或用 `--from` 重新推导方案。
+
 移动光学元件会改变 Project，因此绑定到方案的光学结果失效。编辑报告 `project_changed` 和 `run_freshness`，状态显示 `optics_results: STALE`。`os-optics assembly plan run-optics PLAN --out RUN_DIR` 在你的电脑上运行 Project 并绑定新的运行，结果重新变为 `CURRENT`。
 
 ## 预览、查看与绘图
@@ -115,7 +119,7 @@ os-optics view plan --finding f-1a2b3c4d5e6f                # 聚焦某个发现
 os-optics assembly plan draw plan --out drawing             # 你的设计的装配图（SVG 和 PDF）
 ```
 
-预览包（清单 `3.1`）绑定到方案修订版及其设计 BOM。包含你自己的 `USER-MECH` 硬件的方案暂时没有预览包，但方案检查仍然运行。布局检查通过时 `draw` 写出详细装配图（schema `4.2`）。方案有方案级错误或未知发现项时拒绝绘图（`PLAN_HAS_FINDINGS`，并列出这些发现项）；加 `--diagnostic` 时对未通过的布局检查写出诊断图（退出码 2）。如果方案中没有任何光学元件由 OpenSci 硬件安装在面包板上，图纸就没有可标注的尺寸：每个光学元件和组件都是你自己的或未安装的，导入的处方就是这种情况。`draw` 以 `DRAWING_NOTHING_TO_DIMENSION` 拒绝这样的方案，并列出这些项目。对于你自己拥有、且机械目录中有安装座能够夹持的目录光学元件，它给出让 OpenSci 供货并安装它的编辑操作和 `derive --from` 命令；没有安装座能够夹持（`MOUNT_NOT_FOUND`）或朝向不受支持的光学元件不会给出这样的命令。`preview`、`view` 和 `bom --design` 仍然可以展示这样的方案。图纸从不上传。`--locale zh-CN` 以简体中文绘图。
+预览包（清单 `3.1`）绑定到方案修订版及其设计 BOM。包含你自己的 `USER-MECH` 硬件的方案暂时没有预览包，但方案检查仍然运行。布局检查通过时 `draw` 写出详细装配图（schema `4.2`）。方案有方案级错误或未知发现项时拒绝绘图（`PLAN_HAS_FINDINGS`，并列出这些发现项）；加 `--diagnostic` 时对未通过的布局检查写出诊断图（退出码 2）。如果方案中没有任何光学元件由 OpenSci 硬件安装在面包板上，图纸就没有可标注的尺寸：每个光学元件和组件都是你自己的或未安装的，导入的处方就是这种情况。`draw` 以 `DRAWING_NOTHING_TO_DIMENSION` 拒绝这样的方案，并列出这些项目。对于机械目录中有安装座能够夹持的目录光学元件（`mountable`），它打印一条针对所绘修订版的编辑命令，让 OpenSci 供货并在方案自己的面包板上、在它们原来的位置安装它们，然后是绘图命令。面包板、你的客户光学平台、记录的推导设置和绑定的光学运行都保持不变。`--expect-base` 把编辑绑定到所绘的修订版：如果方案此后有变化，编辑会被拒绝（`BASE_CHANGED`），不写入任何内容；重新绘图即可得到当前的命令。该编辑无法应用时，命令改为用记录的设置把所绘的 Project 推导到单独的方案 `NEW_PLAN_DIR`，你绘制的方案不变。绘制较早的修订版（`--revision N`）时只打印针对修订版 N 的只读命令和绘制最新修订版的命令，不打印编辑；没有安装座能够夹持（`MOUNT_NOT_FOUND`）或朝向不受支持的光学元件不会给出这样的命令。`preview`、`view` 和 `bom --design` 仍然可以展示这样的方案。图纸从不上传。`--locale zh-CN` 以简体中文绘图。
 
 ## 物料清单
 
