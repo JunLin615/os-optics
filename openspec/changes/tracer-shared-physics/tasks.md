@@ -16,5 +16,5 @@
 
 ## 4. 跨运行验收
 
-- [ ] 4.1 运行完整 native、install 和真实 Pyodide 套件。比对 base/head 的科学字节、`trace_hash` 和 `result_hash`，逐项验证构建身份和已知派生摘要。保留已提交 fixtures 与契约冻结内容。
-- [ ] 4.2 按 design 的固定 harness 命令生成同机 base/head JSON 和 Markdown。逐行验证四个 fixture 的 `complete` 和 `readings` 均满足 #62 的 +2% 判据，保存三个提交 SHA、环境、原始测量及八行 gate 结果。
+- [x] 4.1 运行完整 native、install 和真实 Pyodide 套件。比对 base/head 的科学字节、`trace_hash` 和 `result_hash`，逐项验证构建身份和已知派生摘要。保留已提交 fixtures 与契约冻结内容。
+- [x] 4.2 按 design 的固定 harness 命令生成同机 base/head JSON 和 Markdown。逐行验证四个 fixture 的 `complete` 和 `readings` 均满足 #62 的 +2% 判据，保存三个提交 SHA、环境、原始测量及八行 gate 结果。
