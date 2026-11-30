@@ -4,7 +4,8 @@ revision, ``edit`` applies plan ops as one new revision, ``preview`` writes the 
 ``draw`` the assembly drawing of your design, ``bom`` the design BOM or the purchase BOM (the body ``os-optics order
 quote`` sends), ``run-optics`` runs the plan's Project and binds the run. A plan puts the Project's design +Z axis
 along lab height. The plan of a Project with configurations mounts its base geometry (``CONFIGURATION_NOT_SELECTED``);
-``derive`` prints the commands that plan one configuration from its own run.
+``derive`` prints the commands that plan one configuration from its own run. Every printed command (``next``,
+``next_argv``, ``next_commands``) comes from the recovery operation, ``cli_plan_recovery``.
 
 Every command prints one JSON document. Exit codes: 0 = done, plan READY or READY_WITH_WARNINGS; 1 = done, plan
 HAS_ERRORS (the revision / output is written); 2 = done, plan INCOMPLETE (written; ``draw``: the diagnostic sheet);
@@ -47,7 +48,10 @@ PLAN_DESCRIPTION = (
     "hardware, set supply and purchase) -> check -> preview / draw -> bom --purchase -> 'os-optics order quote BOM.json'. "
     "The plan puts the Project's design +Z axis along lab height; parts you place yourself are checked against the board "
     "(PLACEMENT_* findings). A Project with configurations: the plan mounts its base geometry (finding "
-    "CONFIGURATION_NOT_SELECTED) and run-optics refuses it; see run-optics --help. Why draw refuses a plan: see draw --help."
+    "CONFIGURATION_NOT_SELECTED) and run-optics refuses it; see run-optics --help. Why draw refuses a plan: see draw --help. "
+    "The commands an output prints to run next (next) come as argument lists too (next_argv) and as the text for each shell "
+    "(next_commands, next_shells); they name the --catalog and --mechanical files you gave and the settings the plan "
+    "records (customer table, beam height, board-size limit), and next_note says what they cannot do."
 )
 PLAN_EPILOG = ("exit codes: 0 = done, plan READY or READY_WITH_WARNINGS; 1 = plan HAS_ERRORS (written); 2 = plan INCOMPLETE "
                "(written; draw: diagnostic sheet); 64 = usage / unreadable or unwritable file; 65 = refused, nothing written; "
@@ -57,8 +61,11 @@ DRAW_EPILOG = ("exit codes: 0 = the Detailed drawing; 2 = a diagnostic sheet (--
                "(the plan has ERROR or UNKNOWN findings, listed in error.details.findings), "
                "PLAN_USER_HARDWARE_NOT_PROJECTABLE (the plan holds your own hardware), DRAWING_NOTHING_TO_DIMENSION (only "
                "the board would be drawn: every optic and component is your own or stands without OpenSci hardware; "
-               "error.details.mountable names the optics a re-derive with the same --mechanical catalog would mount, "
-               "and next gives the commands), "
+               "error.details.mountable names the optics a re-derive with the same --mechanical catalog would mount; "
+               "next / next_argv / next_commands give the commands: one edit of the drawn plan (--expect-base its "
+               "content_digest, --require-check) that lets OpenSci supply and mount them on the plan's own board, keeping "
+               "the board, the recorded derive settings, each optic's place and the bound optics run, then the draw; with "
+               "--revision N other than the head, read-only commands for revision N and the draw of the head), "
                "DRAWING_REFUSED_VALIDATION_FAILED / DRAWING_REFUSED_VALIDATION_INCONCLUSIVE (the layout check, without "
                "--diagnostic); 66 = plan directory inconsistent; 70 = internal error; 130 = interrupted")
 
@@ -106,54 +113,6 @@ def _summary(revision: Any, plan_dir: Any, *, extra: dict[str, Any] | None = Non
             "items": len(revision.items), "board": board.identity.opensci_sku if board is not None else None, **(extra or {})}
 
 
-def _next(plan_dir: Any, revision: Any = None, project: Any = None) -> list[str]:
-    """The commands a derive summary suggests; a plan of a Project with configurations first gets the commands that plan
-    one configuration (``_configuration_recovery``)."""
-
-    recovery = [] if revision is None or project is None else _configuration_recovery(plan_dir, revision, project)
-    return [*recovery, f"os-optics assembly plan show {plan_dir} --items", f"os-optics assembly plan check {plan_dir}",
-            f"os-optics view {plan_dir}", f"os-optics assembly plan draw {plan_dir} --out DRAWING_DIR",
-            f"os-optics assembly plan bom {plan_dir} --purchase --out BOM.json"]
-
-
-def _configuration_recovery(plan_dir: Any, revision: Any, project: Any) -> list[str]:
-    """For a plan whose Project declares configurations (it mounts the base geometry): one ``project run`` of every
-    configuration of the Project the plan stores, into RUN_DIR, then one derive per configuration from that
-    configuration's Project and run, keeping the plan's ids (``--from``), into NEW_PLAN_DIR_<id>. Empty otherwise."""
-
-    from .assembly_plan.interfaces import CONFIGURATION_LIST_MAX
-    from .local.configurations import configuration_directory
-
-    if not project.configurations:
-        return []
-    stored = Path(str(plan_dir)) / "projects" / f"{revision.bindings.project.project_hash.digest}.json"
-    commands = [f"os-optics project run {stored} --out-dir RUN_DIR"]
-    for configuration in project.configurations[:CONFIGURATION_LIST_MAX]:
-        cid = configuration.configuration_id
-        run = f"RUN_DIR/{configuration_directory(cid)}"
-        commands.append(f"os-optics assembly plan derive {run}/project.json --run {run} --from {plan_dir} --out NEW_PLAN_DIR_{cid}")
-    return commands
-
-
-def _configurations_run_next(exc: Any, run: Any, command: str, plan_dir: Any = None) -> None:
-    """``details.next`` of a ``RUN_HAS_CONFIGURATIONS`` refusal: per completed configuration, the derive of its Project
-    with its run (``command`` "derive") or the check of the plan against its run (``command`` "check")."""
-
-    from .assembly_plan.contract import AssemblyPlanErrorCode
-    from .local.configurations import configuration_directory
-
-    if exc.code is not AssemblyPlanErrorCode.RUN_HAS_CONFIGURATIONS:
-        return
-    commands = []
-    for cid in exc.details.get("run_configurations") or ():
-        directory = Path(str(run)) / configuration_directory(cid)
-        if command == "derive":
-            commands.append(f"os-optics assembly plan derive {directory / 'project.json'} --run {directory} --out NEW_PLAN_DIR_{cid}")
-        else:
-            commands.append(f"os-optics assembly plan check {plan_dir} --run {directory}")
-    exc.details["next"] = commands
-
-
 def _guard(work):
     def run(args: argparse.Namespace) -> int:
         from .assembly_plan.contract import AssemblyPlanError
@@ -195,6 +154,7 @@ def _open(args: argparse.Namespace) -> Any:
 
 def _derive(args: argparse.Namespace) -> int:
     from .assembly_plan import derive_plan
+    from .assembly_plan.contract import AssemblyPlanErrorCode
     from .cli import _read
 
     data = _read(args.project, "project")
@@ -220,16 +180,26 @@ def _derive(args: argparse.Namespace) -> int:
         _note("error: give --out PLAN_DIR (or --from PLAN_DIR to derive that plan again)")
         return USAGE_ERROR
     from .assembly_plan.contract import AssemblyPlanError
+    from .cli_plan_recovery import inputs_of, next_payload, recovery_argvs, run_directory_argvs, settings_argv, summary_tail
 
+    inputs = inputs_of(args)
     try:
         result = derive_plan(data, out_dir=out, run=args.run, from_plan=args.from_plan, mechanical=args.mechanical or None,
                              catalog=_catalog(args), options=options, plan_id=args.plan_id)
     except AssemblyPlanError as exc:
-        _configurations_run_next(exc, args.run, "derive")
+        if exc.code is AssemblyPlanErrorCode.RUN_HAS_CONFIGURATIONS:
+            own = list(dict.fromkeys(args.customer_owned or ()))
+            recovery = run_directory_argvs(exc, args.run, "derive", inputs=inputs, from_plan=args.from_plan,
+                                           settings=settings_argv(options, customer_owned=own))
+            exc.details.update(next_payload(recovery.argvs, recovery.note))
         raise
     revision = result.revision
-    _out(revision.payload() if args.json else _summary(revision, result.plan_dir,
-                                                       extra={"next": _next(result.plan_dir, revision, result.project)}))
+    if args.json:
+        _out(revision.payload())
+    else:
+        recovery = recovery_argvs(result.plan_dir, head=revision, project=result.project, inputs=inputs, configurations=True)
+        recovery.extend(summary_tail(result.plan_dir, inputs))
+        _out(_summary(revision, result.plan_dir, extra=next_payload(recovery.argvs, recovery.note)))
     return _state_exit(revision)
 
 
@@ -278,13 +248,18 @@ def _check(args: argparse.Namespace) -> int:
     except ValueError as exc:
         _note(f"error: --tolerance: {exc}")
         return USAGE_ERROR
-    from .assembly_plan.contract import AssemblyPlanError
+    from .assembly_plan.contract import AssemblyPlanError, AssemblyPlanErrorCode
 
     target = plan.revision(args.revision)
     try:
         outcome = plan.check(target.revision, mechanical=args.mechanical or None, run=args.run, tolerances=tolerances)
     except AssemblyPlanError as exc:
-        _configurations_run_next(exc, args.run, "check", plan.path)
+        if exc.code is AssemblyPlanErrorCode.RUN_HAS_CONFIGURATIONS:
+            from .cli_plan_recovery import inputs_of, next_payload, run_directory_argvs
+
+            recovery = run_directory_argvs(exc, args.run, "check", inputs=inputs_of(args), plan_dir=plan.path,
+                                           revision=args.revision)
+            exc.details.update(next_payload(recovery.argvs, recovery.note))
         raise
     revision = outcome.revision(target)
     document = {"plan": {"plan_dir": str(plan.path), "plan_id": revision.plan_id, "revision": revision.revision,
@@ -363,21 +338,27 @@ def _preview(args: argparse.Namespace) -> int:
     return _state_exit(checked)
 
 
-def _nothing_to_dimension_next(plan_dir: str, revision: Any, details: dict[str, Any]) -> list[str]:
-    """The commands after a ``DRAWING_NOTHING_TO_DIMENSION`` refusal: for each optic a re-derive would mount (``mountable``), the edit
-    that lets OpenSci supply it, then one ``derive --from`` of the plan's bound Project and the draw; preview, view and
-    the design BOM always follow."""
+def _drawing_next(plan: Any, args: argparse.Namespace, details: dict[str, Any]) -> dict[str, Any]:
+    """The printed commands after a ``DRAWING_NOTHING_TO_DIMENSION`` refusal (``cli_plan_recovery``): at the head, the
+    guarded edit that mounts the ``mountable`` optics, applied in memory first (``pre_apply``) with the draw's own
+    inputs; for a historical revision, read-only commands for it."""
 
-    from .assembly_plan.contract import PROJECTS_DIR
+    from .cli_plan_recovery import (bound_run_record, inputs_of, next_payload, policy_budget_of, pre_apply, recovery_argvs,
+                                    recovery_ops)
 
-    mountable = details.get("mountable") or []
-    commands = [f"os-optics assembly plan edit {plan_dir} --op '{json.dumps(op)}'" for entry in mountable for op in entry["ops"]]
-    if mountable:
-        project = f"{plan_dir}/{PROJECTS_DIR}/{revision.bindings.project.project_hash.digest}.json"
-        commands += [f"os-optics assembly plan derive {project} --from {plan_dir}",
-                     f"os-optics assembly plan draw {plan_dir} --out DRAWING_DIR"]
-    return commands + [f"os-optics assembly plan preview {plan_dir} --out preview.zip", f"os-optics view {plan_dir}",
-                       f"os-optics assembly plan bom {plan_dir} --design"]
+    head = plan.head
+    drawn = plan.revision(args.revision)
+    mountable = list(details.get("mountable") or ())
+    mechanical = args.mechanical or None
+    pre_applied = record = budget = None
+    if drawn.revision == head.revision and mountable:
+        pre_applied = pre_apply(plan, head, recovery_ops(mountable), mechanical)
+        if not pre_applied.applies:
+            record = bound_run_record(plan, head)
+            budget = policy_budget_of(plan.sources(head, mechanical))
+    recovery = recovery_argvs(plan.path, head=head, project=None, inputs=inputs_of(args), drawn=drawn, mountable=mountable,
+                              pre_applied=pre_applied, run_record=record, policy_budget=budget)
+    return next_payload(recovery.argvs, recovery.note)
 
 
 def _draw(args: argparse.Namespace) -> int:
@@ -395,8 +376,7 @@ def _draw(args: argparse.Namespace) -> int:
     except AssemblyPlanError as exc:
         if exc.code is not AssemblyPlanErrorCode.DRAWING_NOTHING_TO_DIMENSION:
             raise
-        _out({"status": "ERROR", "error": exc.as_dict(),
-              "next": _nothing_to_dimension_next(args.plan_dir, plan.revision(args.revision), exc.details)})
+        _out({"status": "ERROR", "error": exc.as_dict(), **_drawing_next(plan, args, exc.details)})
         return INPUT_REFUSED
     _out({**outcome.summary(), "out": args.out})
     return outcome.exit_code
@@ -438,11 +418,15 @@ def _run_optics(args: argparse.Namespace) -> int:
         return USAGE_ERROR
     project = plan.project(head)
     if project.configurations:
+        from .cli_plan_recovery import inputs_of, next_payload, policy_budget_of, recovery_argvs
+
+        recovery = recovery_argvs(plan.path, head=head, project=project, inputs=inputs_of(args), configurations=True,
+                                  policy_budget=policy_budget_of(plan.sources(head, args.mechanical or None)))
         raise AssemblyPlanError(AssemblyPlanErrorCode.CONFIGURATION_NOT_SELECTED,
                                 "The plan's Project declares configurations and the plan mounts its base geometry, which is "
                                 "the geometry of none of their runs; nothing was run. Plan one configuration (details.next): "
                                 "run every configuration once, then derive the plan of each from its own Project and run.",
-                                {**configuration_details(project), "next": _configuration_recovery(plan.path, head, project)})
+                                {**configuration_details(project), **next_payload(recovery.argvs, recovery.note)})
     context = plan.context(head, mechanical=args.mechanical or None)
     try:
         run = run_optical_project(project, catalog=context.catalog, output_dir=args.out)
@@ -574,7 +558,8 @@ def register(assembly: Any) -> None:
 
     run = add("run-optics", "run the plan's Project on this device and bind the run (a new revision); a plan of a Project "
                             "with configurations mounts its base geometry and is refused (65, CONFIGURATION_NOT_SELECTED, "
-                            "whose details.next plans one configuration)", _run_optics)
+                            "whose details.next / next_argv plan one configuration with the --catalog and --mechanical files "
+                            "given and the plan's recorded derive settings)", _run_optics)
     run.add_argument("plan_dir")
     run.add_argument("--out", required=True, metavar="RUN_DIR", help="the run directory to write")
     _common(run)

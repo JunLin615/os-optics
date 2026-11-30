@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import json
-import shlex
 from contextlib import redirect_stderr, redirect_stdout
 
 import derive_helpers as h
@@ -12,6 +11,7 @@ import pytest
 from plan_helpers import MECHANICAL, ROTATION_MOUNT, USER_MECHANICAL, catalog
 
 from os_optics.cli import main
+from os_optics.client.shell_words import command_path
 
 
 def run(*argv: str, mechanical=MECHANICAL) -> tuple[int, dict | None, str]:
@@ -148,12 +148,16 @@ BOARD_300X150 = "OS-MECH-TEST-BREADBOARD-300X150-M6G25"
 LEN_DIR = h.ROOT / "fixtures" / "len"
 
 
-def _command(text: str, plan, **places: str) -> list[str]:
-    """A printed ``next`` command as argv for ``main`` (without ``os-optics``); ``places``: placeholder -> value."""
+def _command(argv: list[str], **places: str) -> list[str]:
+    """A printed ``next_argv`` command as argv for ``main`` (without ``os-optics``); ``places``: placeholder -> value."""
 
-    argv = shlex.split(text)
     assert argv[0] == "os-optics"
     return [places.get(arg, arg) for arg in argv[1:]]
+
+
+def _inputs(mechanical=MECHANICAL, catalog_file: str | None = None) -> list[str]:
+    out = [word for path in mechanical for word in ("--mechanical", command_path(path))]
+    return out + (["--catalog", command_path(catalog_file)] if catalog_file else [])
 
 
 def _board_rectangle(revision: dict, mechanical: str) -> tuple[float, float, float, float]:
@@ -164,7 +168,8 @@ def _board_rectangle(revision: dict, mechanical: str) -> tuple[float, float, flo
     return x, y, x + size["size_x_mm"], y + size["size_y_mm"]
 
 
-def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimension(tmp_path):
+def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimension(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # preview.zip: an output name written in the current directory
     project = tmp_path / "focus.json"
     project.write_text(json.dumps(h.project("focus", catalog()).payload()))
     plan = (tmp_path / "plan").as_posix()
@@ -191,36 +196,38 @@ def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimen
         assert doc["error"]["details"]["mountable"] == [
             {"item_id": "opt-1", "ops": [{"op": "set_supply", "item_id": "opt-1", "supply": "OPENSCI"}]}]
         assert not (tmp_path / "drawing").exists()
-    head = revision["bindings"]["project"]["project_hash"]["digest"]
-    assert doc["next"] == [
-        f"os-optics assembly plan edit {plan} --op '{{\"op\": \"set_supply\", \"item_id\": \"opt-1\", \"supply\": \"OPENSCI\"}}'",
-        f"os-optics assembly plan derive {plan}/projects/{head}.json --from {plan}",
-        f"os-optics assembly plan draw {plan} --out DRAWING_DIR",
-        f"os-optics assembly plan preview {plan} --out preview.zip",
-        f"os-optics view {plan}",
-        f"os-optics assembly plan bom {plan} --design"]
-    places = {"DRAWING_DIR": str(tmp_path / "remedy-drawing"), "preview.zip": str(tmp_path / "remedy.zip")}
-    edit, derive, draw, preview, view, bom = (_command(text, plan, **places) for text in doc["next"])
-    code, doc, _ = run(*edit)
-    assert code == 0 and doc["status"] == "READY", doc
-    code, doc, _ = run(*derive)
-    assert code in (0, 1) and doc["revision"] == 3, doc
+    p, inputs = command_path(plan), _inputs()
+    ops = [{"op": "set_supply", "item_id": "opt-1", "supply": "OPENSCI"},
+           {"op": "set_mounting", "item_id": "opt-1", "mounting": "CHAIN"}]
+    assert doc["next_argv"] == [
+        ["os-optics", "assembly", "plan", "edit", p, *inputs, "--expect-base", revision["content_digest"], "--require-check",
+         *[word for op in ops for word in ("--op", json.dumps(op))]],
+        ["os-optics", "assembly", "plan", "draw", p, "--out", "DRAWING_DIR", *inputs],
+        ["os-optics", "assembly", "plan", "preview", p, "--out", "preview.zip", *inputs],
+        ["os-optics", "view", p, *inputs],
+        ["os-optics", "assembly", "plan", "bom", p, "--design", *inputs]]
+    assert len(doc["next"]) == 5 and "next_note" not in doc
+    places = {"DRAWING_DIR": str(tmp_path / "remedy-drawing")}
+    edit, draw, preview, view, bom = (_command(argv, **places) for argv in doc["next_argv"])
+    code, doc, _ = run(*edit, mechanical=None)
+    assert code == 0 and doc["revision"] == 2 and doc["status"] in ("READY", "READY_WITH_WARNINGS"), doc
     code, items, _ = run("assembly", "plan", "show", plan, "--items")
     lens = next(i for i in items["items"] if i["item_id"] == "opt-1")
     assert lens["mounting"] == "CHAIN" and lens["supply"] == "OPENSCI" and len(lens["chain"]) == 3
-    code, doc, _ = run(*draw)
-    assert code in (0, 2), doc  # the revision-3 drawing (the text gate admits its r3 source label)
+    assert items["board"] == BOARD_300X150  # the edit keeps the board the derive chose
+    code, doc, _ = run(*draw, mechanical=None)
+    assert code in (0, 2), doc  # the revision-2 drawing
     assert (tmp_path / "remedy-drawing" / "assembly_drawing.svg").is_file()
-    code, doc, _ = run(*preview)
-    assert code == 0 and doc["parts"] > 1
+    code, doc, _ = run(*preview, mechanical=None)
+    assert code == 0 and doc["parts"] > 1 and (tmp_path / "preview.zip").is_file()
     code, doc, _ = run(*bom, mechanical=None)
     assert code == 0 and doc["schema"] == "os-optics.design_bom"
     # the viewer opens a browser: its command is checked by writing its page instead
-    code, _, err = run(*view, "--write-html", str(tmp_path / "view.html"))
+    code, _, err = run(*view, "--write-html", str(tmp_path / "view.html"), mechanical=None)
     assert code == 0, err
 
 
-def test_draw_of_an_imported_prescription_plan_says_there_is_nothing_to_dimension(tmp_path):
+def test_draw_of_an_imported_prescription_plan_says_there_is_nothing_to_dimension(tmp_path, monkeypatch):
     from os_optics.local import load_public_catalog
     from os_optics.prescription import read_prescription_project
 
@@ -241,12 +248,13 @@ def test_draw_of_an_imported_prescription_plan_says_there_is_nothing_to_dimensio
     assert all(a["supply"] == "CUSTOMER_OWNED" and a["supply_reason"] in ("CUSTOMER_LIGHT_SOURCE", "NOT_IN_CATALOG")
                for a in details["anchor_items"])
     assert details["mountable"] == []
-    assert doc["next"] == [f"os-optics assembly plan preview {plan} --out preview.zip", f"os-optics view {plan}",
-                           f"os-optics assembly plan bom {plan} --design"]  # no edit or derive: nothing OpenSci can mount
-    places = {"preview.zip": str(tmp_path / "preview.zip")}
-    for text in doc["next"]:
-        argv = _command(text, plan, **places)
-        if argv[0] == "view":
-            argv += ["--write-html", str(tmp_path / "view.html")]
-        code, out, err = run(*argv, "--catalog", catalog_file) if argv[0] != "view" else run(*argv)
-        assert code == 0, (text, out, err)
+    p, inputs = command_path(plan), _inputs(catalog_file=catalog_file)
+    # no edit or derive: nothing OpenSci can mount; no view: it has no --catalog (next_note names the missing input)
+    assert doc["next_argv"] == [["os-optics", "assembly", "plan", "preview", p, "--out", "preview.zip", *inputs],
+                                ["os-optics", "assembly", "plan", "bom", p, "--design", *inputs]]
+    assert "catalog import" in doc["next_note"] and "active" in doc["next_note"]
+    monkeypatch.chdir(tmp_path)
+    for argv in doc["next_argv"]:
+        code, out, err = run(*_command(argv), mechanical=None)
+        assert code == 0, (argv, out, err)
+    assert (tmp_path / "preview.zip").is_file()

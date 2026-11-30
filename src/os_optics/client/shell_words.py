@@ -21,13 +21,27 @@ is then the text for the device's first shell (``powershell`` on Windows), and `
 * ``posix``: an argument made only of ``[A-Za-z0-9_@%+=:,./-]`` stays bare; any other one, the empty one included, is
   written in single quotes, each ``'`` as ``'"'"'``.
 * ``powershell``: an argument made only of ``[A-Za-z0-9_+=:./\\-]`` stays bare; any other one is written in single
-  quotes, with each of the quote characters PowerShell reads as a single quote doubled.
+  quotes, with each of the quote characters PowerShell reads as a single quote doubled. An argument that holds an ASCII
+  ``"`` (a JSON ``--op``) reaches a native program without its quotes when Windows PowerShell 5.1 passes it, so the
+  text stops parsing before it: the stop-parsing token ``--%`` follows the arguments before it, and that argument and
+  every later one are written with the Windows command-line rules (``subprocess.list2cmdline``), which the program reads
+  back unchanged. After ``--%`` PowerShell still expands ``%NAME%`` and ends the command at ``|`` or a line break, so an
+  argument there that holds ``%``, ``|``, CR or LF has no PowerShell text (``ValueError``). This text is for Windows
+  PowerShell, the only device where ``device_shells`` offers ``powershell``; the behaviour of ``--%`` under PowerShell
+  7.3 and later is not verified.
+
+An argument that holds an ASCII ``"`` therefore never has a portable text (``quote_portable`` is None).
+
+``printed_commands`` renders a list of commands (the plan commands' ``next``, ``next_argv``, ``next_shells`` and
+``next_commands``, ``{shell: [text, ...]}``, one text per command): a shell for which some command has no text is left
+out of all three results.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -86,6 +100,8 @@ def quote_portable(argument: str) -> str | None:
     """One argument as both POSIX ``sh`` and PowerShell read it back unchanged, or None when no text does (module
     docstring)."""
 
+    if '"' in argument:
+        return None
     if _PORTABLE_BARE.fullmatch(argument):
         return argument
     if argument and not _POWERSHELL_QUOTES.search(argument):
@@ -95,14 +111,31 @@ def quote_portable(argument: str) -> str | None:
     return None
 
 
+#: The characters PowerShell still reads after the stop-parsing token ``--%``.
+_AFTER_STOP_PARSING = re.compile("[%|\r\n]")
+STOP_PARSING = "--%"
+
+
 def command_line(argv: Sequence[str], shell: str | None = None) -> str:
-    """``argv`` as one command line of ``shell`` (default: ``device_shell()``)."""
+    """``argv`` as one command line of ``shell`` (default: ``device_shell()``). ``powershell``: from the first argument
+    that holds ``"`` on, the text continues after ``--%`` (module docstring); ``ValueError`` when an argument there holds
+    ``%``, ``|``, CR or LF."""
 
     shell = shell or device_shell()
     if shell not in SHELLS:
         raise ValueError(f"shell is one of {', '.join(SHELLS)}")
-    quote = quote_powershell if shell == POWERSHELL else quote_posix
-    return " ".join(quote(str(argument)) for argument in argv)
+    arguments = [str(argument) for argument in argv]
+    if shell == POSIX:
+        return " ".join(quote_posix(argument) for argument in arguments)
+    words = []
+    for index, argument in enumerate(arguments):
+        if '"' in argument:
+            rest = arguments[index:]
+            if any(_AFTER_STOP_PARSING.search(word) for word in rest):
+                raise ValueError("no PowerShell text: an argument after one that holds '\"' holds '%', '|' or a line break")
+            return " ".join([*words, STOP_PARSING, subprocess.list2cmdline(rest)])
+        words.append(quote_powershell(argument))
+    return " ".join(words)
 
 
 def printed_command(argv: Sequence[str], shells: Sequence[str] | None = None) -> tuple[str, list[str], dict[str, str]]:
@@ -123,6 +156,39 @@ def printed_command(argv: Sequence[str], shells: Sequence[str] | None = None) ->
     return texts[shells[0]], shells[:1], texts
 
 
+def printed_commands(argvs: Sequence[Sequence[str]], shells: Sequence[str] | None = None
+                     ) -> tuple[list[str], list[str], dict[str, list[str]]]:
+    """The commands ``argvs`` as printed for ``shells`` (default: ``device_shells()``, the default first): ``(texts, the
+    shells the texts are for, {shell: [text, ...]})``. Each command takes its portable text when one exists, else each
+    shell's own text; ``texts`` are the first kept shell's, and they are for every kept shell only when every command is
+    portable. A shell for which some command has no text (``command_line`` raises ``ValueError``) is left out of all
+    three; ``ValueError`` when no shell is left."""
+
+    shells = list(shells or device_shells())
+    if not shells or any(shell not in SHELLS for shell in shells):
+        raise ValueError(f"shells are some of {', '.join(SHELLS)}")
+    commands = [[str(argument) for argument in argv] for argv in argvs]
+    texts: dict[str, list[str]] = {}
+    for shell in shells:
+        try:
+            texts[shell] = [command_line(arguments, shell) for arguments in commands]
+        except ValueError:
+            continue
+    kept = [shell for shell in shells if shell in texts]
+    if not kept:
+        raise ValueError(f"no text of {', '.join(shells)} for every command")
+    portable = len(kept) > 1
+    for index, arguments in enumerate(commands):
+        quoted = [quote_portable(argument) for argument in arguments]
+        if len(kept) > 1 and all(word is not None for word in quoted):
+            text = " ".join(word for word in quoted if word is not None)
+            for shell in kept:
+                texts[shell][index] = text
+        else:
+            portable = False
+    return list(texts[kept[0]]), (kept if portable else kept[:1]), {shell: texts[shell] for shell in kept}
+
+
 def shells_text(shells: Sequence[str]) -> str:
     """The shells a printed command is for, as a person reads them (e.g. ``PowerShell and sh``)."""
 
@@ -130,4 +196,5 @@ def shells_text(shells: Sequence[str]) -> str:
 
 
 __all__ = ["POSIX", "POWERSHELL", "SHELLS", "SHELL_NAMES", "command_line", "command_path", "device_shell",
-           "device_shells", "printed_command", "quote_portable", "quote_posix", "quote_powershell", "shells_text"]
+           "device_shells", "printed_command", "printed_commands", "quote_portable", "quote_posix", "quote_powershell",
+           "shells_text"]

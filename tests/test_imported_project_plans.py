@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import io
 import json
-import shlex
 from collections import Counter
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -68,11 +67,12 @@ def codes(summary: dict) -> Counter:
     return Counter(f["code"] for f in summary["findings"])
 
 
-def argv_of(command: str, **placeholders: str) -> list[str]:
-    tokens = shlex.split(command.replace("\\", "/"))
-    assert tokens[0] == "os-optics"
+def argv_of(command: list[str], **placeholders: str) -> list[str]:
+    """A printed ``next_argv`` command as ``main`` argv; only its placeholders are replaced."""
+
+    assert command[0] == "os-optics"
     out = []
-    for token in tokens[1:]:
+    for token in command[1:]:
         for name, value in placeholders.items():
             if token == name or token.startswith(name + "/"):
                 token = value + token[len(name):]
@@ -159,14 +159,14 @@ def test_zoom_plans_combine_the_configuration_warning_and_nothing_to_dimension(p
     code, drawn = run("assembly", "plan", "draw", plan, "--out", str(tmp_path / "drawing"), catalog=catalog_file)
     assert code == 65 and drawn["error"]["code"] == NOTHING
     # the printed recovery: one run of every configuration, then the plan of config-1 from its own Project and run
-    recovery = [c for c in derived["next"] if c.startswith("os-optics project run")
-                or "/configurations/" in c.replace("\\", "/")]
+    recovery = [c for c in derived["next_argv"] if c[:3] == ["os-optics", "project", "run"]
+                or any("/configurations/" in word for word in c)]
     places = {"RUN_DIR": (tmp_path / "run").as_posix(), "NEW_PLAN_DIR_config-1": (tmp_path / "config-1").as_posix()}
-    project_run = next(c for c in recovery if c.startswith("os-optics project run"))
-    code, _ = run(*argv_of(project_run, **places), catalog=catalog_file, mechanical=False)
+    project_run = next(c for c in recovery if c[:3] == ["os-optics", "project", "run"])
+    code, _ = run(*argv_of(project_run, **places), mechanical=False)  # it carries --catalog itself
     assert code == 0
     config_1 = next(c for c in recovery if "NEW_PLAN_DIR_config-1" in c)
-    code, planned = run(*argv_of(config_1, **places), catalog=catalog_file)
+    code, planned = run(*argv_of(config_1, **places), mechanical=False)  # and --mechanical, --catalog
     assert code == 0 and planned["optics_results"] == "CURRENT", planned
     assert planned["plan_id"] == derived["plan_id"] and planned["content_digest"] != derived["content_digest"]
     assert CONFIGURATION not in codes(planned) and not any(c.startswith("PLACEMENT_") for c in codes(planned))
@@ -205,10 +205,16 @@ def test_an_optic_no_mount_holds_is_not_offered_for_mounting(projects, mirror_mo
     code, drawn = run("assembly", "plan", "draw", plan, "--out", str(tmp_path / "drawing"), *mechanical, mechanical=False)
     assert code == 65 and drawn["error"]["code"] == NOTHING, drawn
     assert drawn["error"]["details"]["mountable"] == []
-    assert drawn["next"] and not any(word in c.split()[:4] for c in drawn["next"] for word in ("edit", "derive", "draw"))
+    assert drawn["next_argv"] and not any(word in c[:4] for c in drawn["next_argv"] for word in ("edit", "derive", "draw"))
     # with a catalog whose mount holds the lens, the same plan is offered for mounting (only you own the lens)
     code, drawn = run("assembly", "plan", "draw", plan, "--out", str(tmp_path / "drawing"))
     assert code == 65 and drawn["error"]["code"] == NOTHING, drawn
     expected = [{"item_id": "opt-1", "ops": [{"op": "set_supply", "item_id": "opt-1", "supply": "OPENSCI"}] if options else []}]
     assert drawn["error"]["details"]["mountable"] == expected
-    assert any(" derive " in c for c in drawn["next"]) and any(" draw " in c for c in drawn["next"])
+    # the guarded edit of the drawn head (no derive), then the draw
+    (edit,) = [c for c in drawn["next_argv"] if c[:4] == ["os-optics", "assembly", "plan", "edit"]]
+    assert "--expect-base" in edit and "--require-check" in edit
+    ops = [json.loads(edit[i + 1]) for i, word in enumerate(edit) if word == "--op"]
+    assert ops == [*expected[0]["ops"], {"op": "set_mounting", "item_id": "opt-1", "mounting": "CHAIN"}]
+    assert any(c[:4] == ["os-optics", "assembly", "plan", "draw"] for c in drawn["next_argv"])
+    assert not any(c[:4] == ["os-optics", "assembly", "plan", "derive"] for c in drawn["next_argv"])
