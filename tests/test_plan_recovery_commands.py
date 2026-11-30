@@ -375,6 +375,16 @@ def test_configuration_recovery_keeps_the_customer_table(zoom_table, tmp_path):
     assert (code, skus) == (65, ["PURCHASE_BOM_EMPTY"])
 
 
+def test_run_optics_refuses_a_configuration_plan_without_mechanical_documents(zoom_table, tmp_path, monkeypatch):
+    """``CONFIGURATION_NOT_SELECTED`` does not wait for mechanical documents (they only word a note)."""
+
+    monkeypatch.delenv("OS_OPTICS_MECHANICAL_CATALOG", raising=False)
+    code, refused = run(*PLAN[1:], "run-optics", zoom_table.plan, "--out", str(tmp_path / "R"), "--catalog", ZOOM_CATALOG)
+    assert code == 65 and refused["error"]["code"] == "CONFIGURATION_NOT_SELECTED", refused
+    assert refused["error"]["details"]["next_argv"][1][:4] == [*PLAN, "derive"]
+    assert not (tmp_path / "R").exists()
+
+
 def test_a_run_directory_with_spaces_goes_into_the_argument_lists(zoom_table, tmp_path):
     """The documented route for a directory whose path has spaces: replace the placeholder inside the arguments of
     ``next_argv`` and run the lists without a shell (a printed text takes a name without spaces or quotes)."""

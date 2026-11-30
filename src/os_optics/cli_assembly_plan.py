@@ -418,10 +418,15 @@ def _run_optics(args: argparse.Namespace) -> int:
         return USAGE_ERROR
     project = plan.project(head)
     if project.configurations:
+        from .assembly_plan.mechanical.model import MechanicalCatalogError
         from .cli_plan_recovery import inputs_of, next_payload, policy_budget_of, recovery_argvs
 
+        try:  # the budget only words a note: the refusal does not wait for mechanical documents
+            budget = policy_budget_of(plan.sources(head, args.mechanical or None))
+        except (AssemblyPlanError, MechanicalCatalogError):
+            budget = None
         recovery = recovery_argvs(plan.path, head=head, project=project, inputs=inputs_of(args), configurations=True,
-                                  policy_budget=policy_budget_of(plan.sources(head, args.mechanical or None)))
+                                  policy_budget=budget)
         raise AssemblyPlanError(AssemblyPlanErrorCode.CONFIGURATION_NOT_SELECTED,
                                 "The plan's Project declares configurations and the plan mounts its base geometry, which is "
                                 "the geometry of none of their runs; nothing was run. Plan one configuration (details.next): "
