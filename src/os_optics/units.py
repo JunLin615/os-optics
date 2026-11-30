@@ -1,5 +1,7 @@
 """Named unit-conversion constants (kept out of physics code so no bare literals appear there)."""
 
+NM_PER_UM = 1000
+MM_PER_CM = 10
 NM_TO_MM = 1e-6
 NM_TO_UM = 1e-3  # Sellmeier coefficients are defined for wavelengths in micrometres
 MM_TO_NM = 1e6

@@ -321,8 +321,14 @@ def _manifest(run: LocalOpticalRun, files: Mapping[str, tuple[int, str]]) -> dic
         "ray_data": {"schema": RAY_DATA_SCHEMA, "schema_version": run.ray_paths.ray_paths_version, "status": run.ray_paths.status,
                      "trace_hash": run.ray_paths.trace_hash, "path_count": len(run.ray_paths.paths),
                      **({} if level == RAY_DATA_FULL else {"recording": level})},
+        **({"material_budgets": list(run.material_budgets),
+            "material_budgets_sha256": _sha256(canonical_json_bytes(list(run.material_budgets)))}
+           if getattr(run, "material_budgets", ()) else {}),
         "binding": {
             "one_engine_execution": True,
+            **({"material_budget_basis": "Physical artifacts share one baseline execution. Material budget comparisons "
+                                         "use separate unit-response evaluations of the selected instance."}
+               if getattr(run, "material_budgets", ()) else {}),
             "record_binding_problems": list(run.binding_problems()),
             "cross_artifact_problems": list(cross_artifact_problems(record, scene, result)),
         },
@@ -1240,6 +1246,24 @@ def _verify_run_checked(read: Callable[[str], bytes], problems: list[str],
     record = _parse(LocalValidationRecordV1, _load_json(read, LOCAL_VALIDATION_FILE, problems), LOCAL_VALIDATION_FILE, problems)
     scene = None if SCENE_FILE in absent else _parse(OpticalSimulationSceneV1, _load_json(read, SCENE_FILE, problems), SCENE_FILE,
                                                      problems)
+    if project is not None and (project.material_budget_selections or "material_budgets" in manifest):
+        budgets = manifest.get("material_budgets")
+        choices = project.material_budget_selections or ()
+        if not isinstance(budgets, list) or len(budgets) != len(choices):
+            problems.append(f"{MANIFEST_FILE}: material budget comparisons differ from Project selections")
+        elif _sha256(canonical_json_bytes(budgets)) != manifest.get("material_budgets_sha256"):
+            problems.append(f"{MANIFEST_FILE}: material budget comparison SHA-256 mismatch")
+        else:
+            from ..budget_options import option_content_sha256
+
+            for choice, row in zip(choices, budgets):
+                if not isinstance(row, dict) or row.get("instance_id") != choice.instance_id or (
+                    row.get("material_id"), row.get("option_id"), row.get("source_sha256"), row.get("band_nm")
+                ) != (choice.material_id, choice.option_id, choice.source_sha256, list(choice.band_nm)):
+                    problems.append(f"{MANIFEST_FILE}: material budget comparison does not match the Project")
+                elif choice.option_id is not None and (not isinstance(row.get("evidence"), dict)
+                        or option_content_sha256(row["evidence"]) != choice.source_sha256):
+                    problems.append(f"{MANIFEST_FILE}: material budget evidence differs from the selected source")
     if project is not None and record is not None:
         problems.extend(f"{LOCAL_VALIDATION_FILE}: {p}" for p in check_local_validation_binding(record, project))
     if record is not None:

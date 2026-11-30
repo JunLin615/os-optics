@@ -81,6 +81,7 @@ class LocalOpticalRun:
     #: What ``ray_data.json`` records (``validation/ray_paths.py`` ``RAY_DATA_LEVELS``): ``full`` every chief and pupil
     #: ray, ``summary`` the chief rays only. The trace is the same either way.
     ray_data: str = RAY_DATA_FULL
+    material_budgets: tuple[dict[str, Any], ...] = ()
 
     @property
     def status(self) -> LocalValidationStatusV1:
@@ -128,6 +129,7 @@ class LocalOpticalRun:
             "catalog_version": self.catalog_version,
             "simulated_parts": [part.model_dump(mode="json", exclude_none=True) for part in self.simulated_parts],
             "element_models": [dict(model) for model in self.element_models],
+            **({"material_budgets": list(self.material_budgets)} if self.material_budgets else {}),
             # (inputs of the Project the simulation did not read: present only when there are any)
             **({"inputs_not_simulated": [dict(row) for row in inputs_not_simulated(self.project)]}
                if inputs_not_simulated(self.project) else {}),
