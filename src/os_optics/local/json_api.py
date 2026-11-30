@@ -437,7 +437,7 @@ DRAWING_OPTIONS = frozenset({"diagnostic", "expected_preview_content_hash", "exp
 #: The languages a drawing (Detailed Assembly Drawing, Optical Layout Drawing) can be written in.
 DRAWING_LOCALES = ("en", "zh-CN")
 #: Project features beyond catalog products that this runtime simulates (``capabilities()["project_features"]``).
-PROJECT_FEATURES = ("design_intent", "compute_budget", "numerical_settings", "optical_models", "compound_units", "aperture_stops", "ideal_thin_lens", "tabulated_thin_lens",
+PROJECT_FEATURES = ("design_intent", "material_budget_selections", "compute_budget", "numerical_settings", "optical_models", "compound_units", "aperture_stops", "ideal_thin_lens", "tabulated_thin_lens",
                     "faraday_rotators", "diffraction_gratings", "axicon_surfaces", "acylinder_surfaces", "freeform_surfaces", "neutral_density_attenuators", "neutral_density_coated_annulus", "attenuator_positions",
                     "power_ratings", "pulsed_sources", "geometric_pair_metrics", "polarization_resolved_coatings", "angle_resolved_coatings",
                     "coating_phases", "polarization_transmittance_bands", "elliptical_sources", "source_total_pulses", "extended_emitters",
@@ -1503,6 +1503,7 @@ def _evaluation_reply(evaluation: Any) -> dict[str, Any]:
     return {
         "ok": True,
         "evaluation": evaluation.describe_scope(),
+        **({"material_budgets": list(evaluation.material_budgets)} if evaluation.material_budgets else {}),
         **lead,
         "status": evaluation.status,
         "outcome": None if summary.outcome is None else summary.outcome.model_dump(mode="json"),

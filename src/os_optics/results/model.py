@@ -571,6 +571,7 @@ class RunResults:
                 "in_model_scope": in_model_scope, "targets": rows, "counts": dict(sorted(counts.items())),
                 "assessments": dict(sorted(assessments.items())),
                 "model_scope_issues": scope, "out_of_model_issues": out_of_model,
+                **self._budget_comparisons(),
                 # (a selective evaluation: each declared target the caller did not select)
                 **({"not_evaluated": [t.model_dump(mode="json") for t in self.result.evaluation.targets_not_evaluated]}
                    if self.result.evaluation is not None else {})}
@@ -695,6 +696,10 @@ class RunResults:
         self._check_path(path)
         return segment_rows(self.result, path)
 
+    def _budget_comparisons(self) -> dict[str, Any]:
+        rows = self._facts().get("material_budgets")
+        return {"material_budgets": rows} if rows else {}
+
     def power_budget(self) -> dict[str, Any]:
         """The power ledger: per source spectral line the input power, every sink, the power observed at each monitor and the
         residual; per element the losses; every individual sink entry (``available`` False when the run has none)."""
@@ -702,8 +707,9 @@ class RunResults:
         self._need("power_budget")
         budget = self.result.power_budget
         if budget is None:
-            return {"available": False}
-        return {"available": True, **budget.model_dump(mode="json"), "rows": power_budget_rows(self.result)}
+            return {"available": False, **self._budget_comparisons()}
+        return {"available": True, **budget.model_dump(mode="json"), "rows": power_budget_rows(self.result),
+                **self._budget_comparisons()}
 
     def exposures(self, element: str | None = None) -> dict[str, Any]:
         """The per-surface beam exposure of the run and its comparison with the elements' power ratings

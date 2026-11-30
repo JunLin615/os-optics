@@ -527,7 +527,7 @@ def test_unresolved_and_misplaced_declarations_are_invalid_projects(mutate, frag
 
 def test_capabilities_name_the_project_features():
     features = json_api.capabilities()["project_features"]
-    assert features == ["design_intent", "compute_budget", "numerical_settings", "optical_models", "compound_units", "aperture_stops", "ideal_thin_lens", "tabulated_thin_lens",
+    assert features == ["design_intent", "material_budget_selections", "compute_budget", "numerical_settings", "optical_models", "compound_units", "aperture_stops", "ideal_thin_lens", "tabulated_thin_lens",
                         "faraday_rotators", "diffraction_gratings", "axicon_surfaces", "acylinder_surfaces", "freeform_surfaces", "neutral_density_attenuators", "neutral_density_coated_annulus", "attenuator_positions",
                         "power_ratings", "pulsed_sources", "geometric_pair_metrics", "polarization_resolved_coatings", "angle_resolved_coatings",
                         "coating_phases", "polarization_transmittance_bands", "elliptical_sources", "source_total_pulses", "extended_emitters",

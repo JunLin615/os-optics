@@ -54,3 +54,24 @@ The update report lists changed, withdrawn, and unverified products. `--include-
 Save the project and the complete run directory. Its manifest records the engine identity, catalog identity, numerical configuration, and artifact digests. Use `os-optics project verify RUN_DIRECTORY` to verify that the saved artifacts belong together.
 
 Catalog releases and engine releases are separate: updating product data does not require reinstalling the engine. If a catalog format requires a newer engine, upgrade the package using the [installation guide](installation.md).
+
+## Infrared material budgets
+
+For a Project containing a silicon window named `W`, list the source-qualified choices, select one, run the design and compare it with the original material budget. `catalog material ID:SILICON --band-nm 3000 5000` also shows these options. The evidence is included in the engine package for offline use.
+
+```bash
+os-optics catalog budget-options Si --band-nm 3000 5000
+os-optics project budget-option project.json --component W --material SILICON --band-nm 3000 5000 --select si-kaji-attenuation -o selected.json
+os-optics project run selected.json --out-dir selected-run --status-contract execution
+os-optics results power-budget selected-run
+os-optics results targets selected-run
+os-optics project budget-option selected.json --component W --material SILICON --band-nm 3000 5000 --skip -o skipped.json
+```
+
+The Project records the component, material, band, option ID and evidence digest. Omitting a selection uses the material's existing loss data. An explicit skip records that decision. With a native single-material component, `native build … --into project.json --budget-option OPTION_ID --budget-band-nm LO HI` selects the evidence while creating the component.
+
+Read `material_budgets` in the power budget and targets. Each component is compared independently with the same traced design. A specimen attenuation limit gives a conditional throughput bound. A design allowance gives an estimate. The difference in guaranteed throughput and the possible change in actual power can be different when the original trace had unknown loss. Physical absorption and heat retain their original ledger entries.
+
+Finished-window evidence includes both faces. Check the stated grade, part, thickness, coatings and incidence against the hardware. A manufacturer's average applies only to its original full band and weighting. Select that metric with `project budget-option … --manufacturer-average`. An individual measured line applies at its stated wavelength. The report gives the reason when a scenario cannot determine a monitor result.
+
+Inspect an existing component with the same `project budget-option` command without `--select` and `-o`. The `requires_change` rows show which dimensions or temperatures conflict with the modeled component.
