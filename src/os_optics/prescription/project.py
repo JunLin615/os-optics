@@ -15,6 +15,7 @@ from .aperture import validate_aperture
 from .errors import PrescriptionErrorCode as E, PrescriptionImportError, SourceLocation, refuse
 from .glass import CatalogSource, _Catalog
 from .illumination import illumination
+from .ir import ImportWarning
 from .len_reader import read_len
 from .seq import read_seq
 from .zmx import read_zmx
@@ -167,13 +168,18 @@ def read_prescription_project(path: str | Path, *, catalog: PublicOpticalCatalog
     materials = _Catalog(catalog, "catalog")
     text = _text(path)
     aperture_locations: dict[int, SourceLocation] = {}
-    active, texts = configuration_states(text, aperture_locations=aperture_locations) if extension == ".zmx" else (1, [text])
+    notes: list[tuple[str, str, SourceLocation]] = []
+    active, texts = (configuration_states(text, aperture_locations=aperture_locations, notes=notes)
+                     if extension == ".zmx" else (1, [text]))
+    dropped = tuple(ImportWarning(code, message, location) for code, message, location in notes)
     states = []
     for number, state_text in enumerate(texts, 1):
         try:
             rx = reader(state_text)
             if number in aperture_locations:
                 rx = replace(rx, aperture_location=aperture_locations[number])
+            if dropped:
+                rx = replace(rx, warnings=rx.warnings + dropped)
             imported = _import_models(rx, catalog=materials)
             states.append((_standalone(imported), imported))
         except PrescriptionImportError as exc:

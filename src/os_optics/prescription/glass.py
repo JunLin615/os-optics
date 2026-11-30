@@ -80,6 +80,9 @@ from .ir import LAW_AIR, CoatingDefinition, CoatingNode, ConstantIndexDefinition
 GLASS_SOURCES = ("catalog", "inline")
 #: How many published names an unknown glass's message suggests.
 SUGGESTIONS = 3
+#: A constant index is the same at every wavelength, so the band says only where the stated number may be used. A file
+#: that states a single wavelength leaves no interval to state: the material's band is widened by this factor around it.
+_CONSTANT_INDEX_BAND_SPREAD = Decimal("2")
 _LOOSE = re.compile(r"[\s._-]+")
 
 CatalogSource = Callable[[], PublicOpticalCatalogV2]
@@ -464,6 +467,8 @@ def _constant_material(ref: MaterialRef, exact: str, prescription: Prescription,
                        glasses: list, warnings: list[ImportWarning], problems: ProblemList) -> bool:
     """Build the constant-index material a surface states itself; ``False`` when the contract refuses it."""
     low, high = prescription.band_nm or (Decimal("400"), Decimal("700"))
+    if not low < high:  # a file that states one wavelength leaves no interval: the band is widened around it
+        low, high = low / _CONSTANT_INDEX_BAND_SPREAD, high * _CONSTANT_INDEX_BAND_SPREAD
     definition = MaterialDefinition(name=exact, dispersion=ConstantIndexDefinition(ref.source_index),  # type: ignore[arg-type]
                                     min_nm=low, max_nm=high, location=ref.location,
                                     display_name=f"{ref.key} (source index, dispersion not modelled)")

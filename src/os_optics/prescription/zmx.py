@@ -330,7 +330,11 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning]) -> IrSurfa
     mirror = name == "MIRROR"
     material = None if name in {"MIRROR", "AIR"} else MaterialRef(name, glass.where, source_index=source_index)
     coating = block.get("COAT")
-    clear = to_mm(block.require("DIAM").number(), unit)
+    diam = block.require("DIAM")
+    clear = to_mm(diam.number(), unit)
+    # DIAM <semi-diameter> <solve> <...>: solve 1 is automatic, and Zemax saves the last value it computed beside it. A
+    # file whose automatic semi-diameter was never computed saves 0, which is not a zero aperture but an unstated one.
+    automatic = clear <= 0 and len(diam.args) > 1 and diam.integer(1) == 1
     mechanical = to_mm(block["MEMA"].number(), unit) if "MEMA" in block else None
     hole = None
     aperture = _aperture(block, unit)
@@ -339,13 +343,13 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning]) -> IrSurfa
         if inner and not mirror:
             raise (block.get("CLAP") or block["FLAP"]).unsupported("specifies an annulus on a transmitting surface")
         hole, clear = inner or None, outer
-    if clear <= 0:
-        raise refuse(E.VALUE_INVALID, "the optical surface requires a positive clear semi-diameter", block["DIAM"].where)
+    if clear <= 0 and not automatic:
+        raise refuse(E.VALUE_INVALID, "the optical surface requires a positive clear semi-diameter", diam.where)
     return IrSurface(where.surface, where, clear, radius_mm=radius, conic=block["CONI"].number() if "CONI" in block else None,
                      aspheric_mm=tuple(asphere), sag=sag, thickness_mm=_distance(block.require("DISZ"), unit), material=material,
                      mechanical_semi_diameter_mm=mechanical or None, is_stop="STOP" in block, is_mirror=mirror,
                      coating=CoatingRef(coating.word().upper(), coating.where) if coating else None, hole_radius_mm=hole,
-                     has_clear_aperture=aperture is not None,
+                     has_clear_aperture=aperture is not None, automatic_clear_aperture=automatic,
                      automatic_mechanical_edge="MEMA" in block and len(block["MEMA"].args) > 1 and block["MEMA"].integer(1) == 0)
 
 
@@ -406,22 +410,44 @@ def read_zmx(text: str, *, default_unit: str = "mm", requested_unit: str | None 
             warnings.append(ImportWarning("FROZEN_SURFACE_SOLVE", f"{key} uses the saved numeric surface values. "
                                           "Edits in the Project use fixed geometry.", block[key].where))
     surfaces = tuple(_surface(block, unit, warnings) for block in blocks[1:-1])
+    epd_record = header.get("ENPD")
+    pupil_radius = to_mm(epd_record.positive(), unit) / 2 if epd_record is not None else None
+    if pupil_radius is None and pupd is not None:
+        # FNUM or OBNA states the system aperture, so PUPD's diameter did not become ENPD; it is still the entrance
+        # pupil's size, which is what sizes an automatic semi-diameter.
+        diameter = to_mm(pupd.number(1), unit)
+        pupil_radius = diameter / 2 if diameter > 0 else None
+    # An automatic semi-diameter the file never computed: the pupil is the only stated size for the beam there.
+    if any(surf.automatic_clear_aperture for surf in surfaces):
+        resolved = []
+        for surf in surfaces:
+            if not surf.automatic_clear_aperture:
+                resolved.append(surf)
+                continue
+            if pupil_radius is None:
+                raise refuse(E.VALUE_INVALID, "the surface's semi-diameter is automatic and the file states no entrance "
+                             "pupil to size it; supply a fixed semi-diameter", surf.location)
+            warnings.append(ImportWarning(
+                "CLEAR_APERTURE_AUTOMATIC",
+                f"surface {surf.label} states an automatic clear semi-diameter that the file saved as 0 (never computed); "
+                f"the entrance pupil radius {pupil_radius} mm is used", surf.location))
+            resolved.append(replace(surf, clear_semi_diameter_mm=pupil_radius))
+        surfaces = tuple(resolved)
     # A file that saves the marginal ray height as the clear semi-diameter can state it a rounding step inside the
     # entrance pupil radius; the pupil then cannot reach the rim of that surface. The deficit is absorbed only when it
     # is a rounding-sized fraction of the pupil, and the import states it.
-    epd_record = header.get("ENPD")
     if epd_record is not None:
-        pupil_radius = to_mm(epd_record.positive(), unit) / 2
+        fit_radius = to_mm(epd_record.positive(), unit) / 2
         fitted = []
         for surf in surfaces:
-            deficit = pupil_radius - surf.clear_semi_diameter_mm
-            if 0 < deficit <= pupil_radius * _APERTURE_FIT_TOLERANCE:
+            deficit = fit_radius - surf.clear_semi_diameter_mm
+            if 0 < deficit <= fit_radius * _APERTURE_FIT_TOLERANCE:
                 warnings.append(ImportWarning(
                     "APERTURE_FITTED",
                     f"surface {surf.label} states a clear semi-diameter {surf.clear_semi_diameter_mm} mm, {deficit} mm "
-                    f"inside the entrance pupil radius {pupil_radius} mm; the pupil radius is used so the marginal ray "
+                    f"inside the entrance pupil radius {fit_radius} mm; the pupil radius is used so the marginal ray "
                     "reaches every surface", surf.location))
-                surf = replace(surf, clear_semi_diameter_mm=pupil_radius)
+                surf = replace(surf, clear_semi_diameter_mm=fit_radius)
             fitted.append(surf)
         surfaces = tuple(fitted)
     for surf, block in zip(surfaces[:-1], blocks[1:-2]):

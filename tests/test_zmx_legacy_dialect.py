@@ -4,7 +4,8 @@ from decimal import Decimal
 
 import pytest
 
-from os_optics.prescription.errors import PrescriptionImportError
+from os_optics.prescription.errors import PrescriptionImportError, ProblemList
+from os_optics.prescription.glass import resolve_materials
 from os_optics.prescription.zmx import read_zmx
 from os_optics.prescription.zmx_config import configuration_states
 
@@ -156,3 +157,80 @@ def test_a_cell_that_states_only_a_value_is_still_refused():
         + surface(2, 0, 40, '5 1 0') + 'MNUM 2\nTHIC 1 1 5\nTHIC 1 2 6 0 0\n'
     with pytest.raises(PrescriptionImportError):
         configuration_states(text)
+
+
+def test_a_single_wavelength_file_states_a_constant_material_band():
+    # Zemax 6 files often design at one wavelength; the constant index a model glass states then has no interval to
+    # state, and the material contract needs one. The band is widened around the wavelength instead of refused.
+    text = (HEADER.replace('XFLD 0 0 0\nYFLD 0 4 9\nFWGT 1 1 1', 'XFLD 0\nYFLD 0\nFWGT 1')
+            .replace('WAVL 0.4861327 0.5875618 0.6562725\nWWGT 1 1 1\nPWAV 2', 'WAVL 0.5875618\nWWGT 1\nPWAV 1')
+            + BODY.replace('K5 0 0 1.522490 59.484240 0.000000 0 0 0 0.00000000 0.00000000',
+                           'MOD 1 0 1.458500 67.820000 0.000000 0 0 0 0.00000000 0.00000000'))
+    rx = read_zmx(text)
+    low, high = rx.band_nm
+    assert low == high  # one wavelength: there is no interval for the constant index's band
+    problems = ProblemList()
+    resolved = resolve_materials(rx, catalog=None, glass_source="inline", band_nm=rx.band_nm,
+                                band_stated_by="stated in the file", problems=problems)
+    assert problems.items == []
+    band = resolved.materials[0].valid_band_nm
+    assert Decimal(band.min_nm) < Decimal(band.max_nm)
+
+
+def test_an_automatic_semi_diameter_the_file_never_computed_takes_the_pupil_radius():
+    body = BODY.replace('DISZ 5\n  DIAM 10 1 0', 'DISZ 5\n  DIAM 0 1 0')
+    rx = read_zmx(HEADER + body)
+    assert rx.surfaces[0].clear_semi_diameter_mm == Decimal('10')
+    assert 'CLEAR_APERTURE_AUTOMATIC' in {warning.code for warning in rx.warnings}
+
+
+def test_an_automatic_semi_diameter_without_a_stated_pupil_is_refused():
+    body = BODY.replace('DISZ 5\n  DIAM 10 1 0', 'DISZ 5\n  DIAM 0 1 0')
+    text = (HEADER + body).replace('ENPD 20\n', '').replace('PUPD 92.2856 20\n', '')
+    with pytest.raises(PrescriptionImportError) as caught:
+        read_zmx(text)
+    assert 'automatic' in str(caught.value)
+
+
+def test_a_zero_semi_diameter_that_is_not_automatic_is_still_refused():
+    body = BODY.replace('DISZ 5\n  DIAM 10 1 0', 'DISZ 5\n  DIAM 0 0 0')
+    with pytest.raises(PrescriptionImportError) as caught:
+        read_zmx(HEADER + body)
+    assert 'positive clear semi-diameter' in str(caught.value)
+
+
+def test_field_vignetting_cells_are_dropped_and_reported():
+    text = TABLES + surface(0, 0, 'INFINITY', '0 0 0') + surface(1, '0.02', 5, '10 1 0') \
+        + surface(2, 0, 40, '5 1 0') + 'MNUM 2\nTHIC 1 1 5 0 0\nTHIC 1 2 6 0 0\n' \
+        + 'FVDX   1   1 0.0147914886 0 0\nFVDX   1   2 0 0 0\nFVCX   1   1 0.02 0 0\nFVCX   1   2 0 0 0\n'
+    notes = []
+    _, states = configuration_states(text, notes=notes)
+    assert len(states) == 2
+    assert [code for code, _, _ in notes] == ['VIGNETTING_NOT_MODELLED', 'VIGNETTING_NOT_MODELLED']
+    assert 'FVDX' in notes[0][1]
+
+
+def test_a_glass_substitution_that_repeats_the_saved_glass_is_settled():
+    text = TABLES + surface(0, 0, 'INFINITY', '0 0 0') + surface(1, '0.02', 5, '10 1 0', 'BK7 0 0') \
+        + surface(2, 0, 40, '5 1 0') + 'MNUM 2\nTHIC 1 1 5 0 0\nTHIC 1 2 6 0 0\n' \
+        + 'GLSS   1   1     BK7\n'
+    _, states = configuration_states(text)
+    assert len(states) == 2
+
+
+def test_a_glass_substitution_that_changes_the_glass_is_refused():
+    text = TABLES + surface(0, 0, 'INFINITY', '0 0 0') + surface(1, '0.02', 5, '10 1 0', 'BK7 0 0') \
+        + surface(2, 0, 40, '5 1 0') + 'MNUM 2\nTHIC 1 1 5 0 0\nTHIC 1 2 6 0 0\n' \
+        + 'GLSS   1   1     SF2\n'
+    with pytest.raises(PrescriptionImportError) as caught:
+        configuration_states(text)
+    assert 'substitutes' in str(caught.value)
+
+
+def test_a_field_type_that_differs_from_the_saved_one_is_refused():
+    text = TABLES + surface(0, 0, 'INFINITY', '0 0 0') + surface(1, '0.02', 5, '10 1 0') \
+        + surface(2, 0, 40, '5 1 0') + 'MNUM 2\nTHIC 1 1 5 0 0\nTHIC 1 2 6 0 0\n' \
+        + 'FLTP   0   1 0 0 0\nFLTP   0   2 1 0 0\n'
+    with pytest.raises(PrescriptionImportError) as caught:
+        configuration_states(text)
+    assert 'field type' in str(caught.value)

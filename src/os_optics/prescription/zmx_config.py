@@ -14,6 +14,9 @@ _SURFACE_RECORD = {"THIC": "DISZ", "SDIA": "DIAM", "CRVT": "CURV"}
 _FIELD_RECORD = {"XFIE": "XFLN", "YFIE": "YFLN"}
 _APERTURE_RECORDS = ("FNUM", "ENPD", "OBNA")
 _SURFACE_SOLVES = {"PZUP", "PKUP", "MAZH"}
+# Field vignetting factors per configuration (decenter and compression in X and Y): they set the pupil sampling of each
+# field, which the sequential model does not trace. They are dropped and reported, as the header's records are.
+_VIGNETTING_RECORD = {"FVDX", "FVDY", "FVCX", "FVCY"}
 # Includes the operand name, target, configuration, value and ten solve fields.
 _FIXED_CELL_WORDS = 14
 _REFERENCE_CONFIG = 7
@@ -180,8 +183,49 @@ def configuration_texts(text: str) -> list[str]:
     return configuration_states(text)[1]
 
 
-def configuration_states(text: str, *, aperture_locations: dict[int, SourceLocation] | None = None) -> tuple[int, list[str]]:
-    """Expand the saved states, optionally recording the original APER cell for each state."""
+def _settled_cell(words: list[str], row: int, count: int, lines: list[str], records: dict,
+                  notes: list[tuple[str, str, SourceLocation]] | None, noted: set[str]) -> int:
+    """The configuration a cell belongs to, for the cells that leave the saved prescription as it stands; a cell that
+    would change it is refused."""
+    operand = words[0].upper()
+    location = SourceLocation(row=row, column=operand, section="configurations")
+    if len(words) < 3:
+        raise refuse(E.ROW_INVALID, f"{operand} requires a target and a configuration number.", location)
+    index = _index(words[1], location)
+    config = _index(words[2], location)
+    location = SourceLocation(row=row, column=operand, section="configurations", configuration=config, surface=str(index))
+    if not 1 <= config <= count:
+        raise refuse(E.VALUE_INVALID, f"Configuration {config} is outside 1 through {count}.", location)
+    if operand in _VIGNETTING_RECORD:
+        if operand not in noted and notes is not None:
+            noted.add(operand)
+            notes.append(("VIGNETTING_NOT_MODELLED", f"{operand} samples each field through a vignetted pupil; the "
+                          "sequential model traces the full pupil, so each configuration is exact and the vignetting "
+                          "factors are not carried", location))
+        return config
+    value = words[3] if len(words) > 3 else ""
+    if operand == "FLTP":
+        stated = records.get((None, "FTYP"), [])
+        saved = lines[stated[-1]].split()[1:] if stated else []
+        if saved and value != saved[0]:
+            raise refuse(E.UNSUPPORTED_FEATURE, f"FLTP gives configuration {config} the field type {value!r} where the "
+                         f"file saved {saved[0]!r}; the fields are stated in one convention. Export each field type "
+                         "separately.", location)
+    else:  # GLSS: a per-configuration glass substitution
+        stated = records.get((index, "GLAS"), [])
+        saved = lines[stated[-1]].split()[1:] if stated else []
+        if value and (not saved or value.upper() != saved[0].upper()):
+            raise refuse(E.UNSUPPORTED_FEATURE, f"GLSS substitutes {value!r} for surface {index}'s saved glass in "
+                         f"configuration {config}; the reader applies no substitution. Export each one separately.", location)
+    return config
+
+
+def configuration_states(text: str, *, aperture_locations: dict[int, SourceLocation] | None = None,
+                         notes: list[tuple[str, str, SourceLocation]] | None = None) -> tuple[int, list[str]]:
+    """Expand the saved states, optionally recording the original APER cell for each state.
+
+    ``notes``: ``(code, message, location)`` for the cells a state drops because they do not change the geometry (the
+    field vignetting factors and the substitutions that repeat the saved value)."""
     lines = text.splitlines()
     records: dict[tuple[int | None, str], list[int]] = defaultdict(list)
     surfaces: list[int] = []
@@ -224,12 +268,16 @@ def configuration_states(text: str, *, aperture_locations: dict[int, SourceLocat
 
     groups: dict[tuple[str, int], dict[int, _Cell]] = defaultdict(dict)
     present: set[int] = set()
+    noted: set[str] = set()
     for line in range(table_start + 1, len(lines)):
         words = lines[line].split()
         if not words:
             continue
         if words[0].upper() in {"CSUM", "BLNK"}:
             # The file checksum and the record separator follow the table.
+            continue
+        if words[0].upper() in _VIGNETTING_RECORD or words[0].upper() in {"FLTP", "GLSS"}:
+            present.add(_settled_cell(words, line + 1, count, lines, records, notes, noted))
             continue
         cell = _cell(words, line + 1, count)
         config = cell.location.configuration

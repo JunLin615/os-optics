@@ -284,6 +284,7 @@ class IrSurface:
     is_mirror: bool = False
     hole_radius_mm: Decimal | None = None
     has_clear_aperture: bool = False  # explicit aperture also clips light on an otherwise inert air plane
+    automatic_clear_aperture: bool = False  # the file saved the semi-diameter as an unsolved automatic (0)
     automatic_mechanical_edge: bool = False  # a computed body outline can extend beyond the polished profile
 
     @property
