@@ -22,6 +22,7 @@ from os_optics.local import LocalRunError, json_api, load_public_catalog
 from os_optics._vendor.shared_contracts.design_catalog.material_physics import MaterialNameIndex
 from os_optics._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from os_optics.prescription import PrescriptionImportError, import_prescription, merge_into_project
+from os_optics.prescription.api import import_prescription_json
 
 CATALOG = M.catalog()
 
@@ -126,15 +127,51 @@ def test_a_manufacturer_qualified_designation_is_that_makers_record(glass, maker
 def test_manufacturer_syntax_problems():
     (conflict,) = problems(lens("SCHOTT:F5", maker_column="CDGM", second="N-BK7"))
     assert conflict["code"] == "VALUE_INVALID" and "state the maker once" in conflict["message"]
-    (unknown,) = problems(lens("HIKARI:F5", second="N-BK7"))
-    assert unknown["code"] == "GLASS_UNKNOWN" and "no material of manufacturer or catalogue 'HIKARI'" in unknown["message"]
-    assert "CDGM" in unknown["message"] and "SCHOTT" in unknown["message"]
-    (missing,) = problems(lens("OHARA:F5", second="N-BK7"))
-    assert missing["code"] == "GLASS_UNKNOWN" and "closest published" in missing["message"]
     (bad,) = problems(lens(":F5", second="N-BK7"))
     assert bad["code"] == "VALUE_INVALID"
     air_maker = "surface,radius,thickness,material,semi_diameter,glass_manufacturer\n1,60,6,N-BK7,10,\n2,-40,90,,10,SCHOTT\n"
     assert [p["code"] for p in problems(air_maker)] == ["VALUE_INVALID"]
+
+
+@pytest.mark.parametrize("written", ["HIKARI:F5", "OHARA:F5"])
+def test_a_glass_the_catalog_does_not_publish_is_opened_with_the_closest_one(written):
+    """A layout is opened to be re-run: a material name is reported, never a lost prescription."""
+
+    result = imported(lens(written, second="N-BK7"))
+    (warning,) = [w for w in result.report["warnings"] if w["code"] == "GLASS_SUBSTITUTED"]
+    assert written in warning["message"] and "replace it with a glass the catalogue publishes" in warning["message"]
+    substituted = glasses(result)[written]
+    assert substituted["how"] == "nearest published (substitution)" and substituted["substituted_for"] == written
+    assert substituted["similarity"]
+
+
+@pytest.mark.parametrize("written", ["HIKARI:F5", "OHARA:F5"])
+def test_a_caller_that_needs_the_specified_glass_can_ask_for_a_refusal(written):
+    (unknown,) = problems(lens(written, second="N-BK7"), unknown_glass="refuse")
+    assert unknown["code"] == "GLASS_UNKNOWN"
+
+
+def test_the_json_api_carries_the_same_choice_with_the_same_default():
+    """The CLI and ``local.json_api`` go through this function: neither may open a file the caller refused."""
+
+    text = lens("OHARA:F5", second="N-BK7")
+    default = import_prescription_json(text, {"format": "csv-surface-table/1"}, catalog=CATALOG)
+    assert default["ok"] and "GLASS_SUBSTITUTED" in [w["code"] for w in default["report"]["warnings"]]
+    refused = import_prescription_json(text, {"format": "csv-surface-table/1", "unknown_glass": "refuse"}, catalog=CATALOG)
+    assert not refused["ok"] and refused["error"]["problems"][0]["code"] == "GLASS_UNKNOWN"
+    bad = import_prescription_json(text, {"unknown_glass": "maybe"}, catalog=CATALOG)
+    assert not bad["ok"] and bad["error"]["problems"][0]["code"] == "OPTIONS_INVALID"
+
+
+def test_an_unknown_manufacturer_names_the_ones_the_catalog_has():
+    (unknown,) = problems(lens("HIKARI:F5", second="N-BK7"), unknown_glass="refuse")
+    assert "no material of manufacturer or catalogue 'HIKARI'" in unknown["message"]
+    assert "CDGM" in unknown["message"] and "SCHOTT" in unknown["message"]
+
+
+def test_a_designation_nothing_answers_to_names_its_closest_candidates():
+    (missing,) = problems(lens("OHARA:F5", second="N-BK7"), unknown_glass="refuse")
+    assert missing["code"] == "GLASS_UNKNOWN" and "closest published" in missing["message"]
 
 
 def test_an_explicit_stable_id_is_authoritative():

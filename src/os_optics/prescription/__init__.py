@@ -47,7 +47,7 @@ from .errors import (
     SourceLocation,
     refuse,
 )
-from .glass import GLASS_SOURCES, CatalogSource, _Catalog, resolve_materials
+from .glass import GLASS_SOURCES, UNKNOWN_GLASS, CatalogSource, _Catalog, resolve_materials
 from .ir import MM_PER_UNIT, UNIT_SPELLINGS, WAVELENGTHS_AIR, Prescription
 from .lowering import lower_prescription
 
@@ -169,7 +169,7 @@ def _assumptions(rx: Prescription, unit_assumptions: tuple[str, ...], band_basis
 def import_prescription(text: str | bytes, *, format: str = CSV_SURFACE_TABLE, model_id: str = DEFAULT_MODEL_ID,
                         wavelength_band_nm: tuple[Decimal, Decimal] | None = None, units: str | None = None, glass_source: str = "catalog",
                         catalog: PublicOpticalCatalogV2 | CatalogSource | None = None, ignore_columns: tuple[str, ...] = (),
-                        edge_review_ratio: float | None = None) -> PrescriptionImport:
+                        edge_review_ratio: float | None = None, unknown_glass: str = "substitute") -> PrescriptionImport:
     """Import a prescription (module docstring).
 
     ``format``: one of ``PRESCRIPTION_FORMATS``. ``model_id``: the id of the ``COMPOUND`` unit; its members are
@@ -183,6 +183,8 @@ def import_prescription(text: str | bytes, *, format: str = CSV_SURFACE_TABLE, m
     that is not named is refused (``COLUMN_UNKNOWN``), one blank in every row is skipped; ``report.ignored_columns`` lists
     both. ``edge_review_ratio``: an element's edge thickness over its clear diameter above which its
     ``report.members[].edge_thickness[]`` row says ``above_review_ratio`` (default 0.35; above 1.5 it is a warning).
+    ``unknown_glass``: what a material name catalog does not publish does -- ``"substitute"`` (default) opens the
+    element with the closest published glass and reports ``GLASS_SUBSTITUTED``, ``"refuse"`` states ``GLASS_UNKNOWN``.
     Raises ``PrescriptionImportError``.
     """
 
@@ -197,6 +199,8 @@ def import_prescription(text: str | bytes, *, format: str = CSV_SURFACE_TABLE, m
         problems.add(_E.UNITS_INVALID, f"unknown length unit {units!r}; use one of {', '.join(MM_PER_UNIT)}")
     if glass_source not in GLASS_SOURCES:
         problems.add(_E.OPTIONS_INVALID, f"glass_source must be one of {', '.join(GLASS_SOURCES)}, got {glass_source!r}")
+    if unknown_glass not in UNKNOWN_GLASS:
+        problems.add(_E.OPTIONS_INVALID, f"unknown_glass must be one of {', '.join(UNKNOWN_GLASS)}, got {unknown_glass!r}")
     if wavelength_band_nm is not None and not (0 < wavelength_band_nm[0] <= wavelength_band_nm[1]):
         problems.add(_E.OPTIONS_INVALID, "wavelength_band_nm must be positive with min_nm <= max_nm")
     if isinstance(ignore_columns, str) or not all(isinstance(c, str) and c.strip() for c in ignore_columns):
@@ -208,13 +212,14 @@ def import_prescription(text: str | bytes, *, format: str = CSV_SURFACE_TABLE, m
     rx = READERS[format](_text(text), default_unit=unit, requested_unit=None if units is None else unit,  # type: ignore[arg-type]
                          ignore_columns=tuple(ignore_columns))
     return _import_models(rx, model_id=model_id, catalog=catalog, glass_source=glass_source,
-                          wavelength_band_nm=wavelength_band_nm, edge_review_ratio=edge_review_ratio)
+                          wavelength_band_nm=wavelength_band_nm, edge_review_ratio=edge_review_ratio,
+                          unknown_glass=unknown_glass)
 
 
 def _import_models(rx: Prescription, *, model_id: str = DEFAULT_MODEL_ID,
                    catalog: PublicOpticalCatalogV2 | CatalogSource | _Catalog | None = None, glass_source: str = "catalog",
                    wavelength_band_nm: tuple[Decimal, Decimal] | None = None,
-                   edge_review_ratio: float | None = None) -> PrescriptionImport:
+                   edge_review_ratio: float | None = None, unknown_glass: str = "substitute") -> PrescriptionImport:
     problems = ProblemList()
     warnings: list[ImportWarning] = list(rx.warnings)
     band, stated_by = rx.band_nm, "stated in the file"
@@ -223,7 +228,8 @@ def _import_models(rx: Prescription, *, model_id: str = DEFAULT_MODEL_ID,
             warnings.append(ImportWarning("BAND_OVERRIDDEN", f"the band {band[0]}-{band[1]} nm stated in the file is replaced by the "
                                           f"requested {wavelength_band_nm[0]}-{wavelength_band_nm[1]} nm"))
         band, stated_by = wavelength_band_nm, "as requested"
-    resolved = resolve_materials(rx, catalog=catalog, glass_source=glass_source, band_nm=band, band_stated_by=stated_by, problems=problems)
+    resolved = resolve_materials(rx, catalog=catalog, glass_source=glass_source, band_nm=band, band_stated_by=stated_by, problems=problems,
+                                 unknown_glass=unknown_glass)
     problems.raise_if_any()
     lowered = lower_prescription(rx, resolved, model_id, problems,  # type: ignore[arg-type]
                                  *(() if edge_review_ratio is None else (float(edge_review_ratio),)))

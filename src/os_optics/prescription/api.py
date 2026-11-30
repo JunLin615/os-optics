@@ -13,7 +13,8 @@ file in; default: the unit the file states, else ``mm``; a file stating another 
 ``instance_id`` and ``pose`` (``{"position_mm": [x, y, z], "quaternion_wxyz": [w, x, y, z]}``; only with ``into``),
 ``ignore_columns`` (a list of extra column names the import does not read; listed in ``report.ignored_columns``),
 ``edge_review_ratio`` (edge thickness over clear diameter above which an element's fact row says ``above_review_ratio``;
-default 0.35).
+default 0.35), ``unknown_glass`` (``substitute`` default: a material the catalog does not publish is opened with the
+closest published glass and reported as ``GLASS_SUBSTITUTED``; ``refuse``: stated as ``GLASS_UNKNOWN`` and stopped).
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from .errors import PrescriptionErrorCode as E, refuse
 from .glass import CatalogSource
 
 OPTION_KEYS = ("format", "model_id", "wavelength_band_nm", "units", "glass_source", "into", "instance_id", "pose", "ignore_columns",
-               "edge_review_ratio")
+               "edge_review_ratio", "unknown_glass")
 
 
 def _decimal_option(value: Any, label: str) -> Decimal:
@@ -83,7 +84,7 @@ def import_prescription_json(text: Any, options: Any = None, catalog: CatalogSou
             text, format=options.get("format", FORMAT_ID), model_id=options.get("model_id", DEFAULT_MODEL_ID),
             wavelength_band_nm=_band(options.get("wavelength_band_nm")), units=options.get("units"),
             glass_source=options.get("glass_source", "catalog"), catalog=catalog, ignore_columns=tuple(ignore),
-            edge_review_ratio=options.get("edge_review_ratio"))
+            edge_review_ratio=options.get("edge_review_ratio"), unknown_glass=options.get("unknown_glass", "substitute"))
         result: dict[str, Any] = {"ok": True, **imported.as_dict()}
         if into is not None:
             project = merge_into_project(into, imported, instance_id=instance_id, pose=pose)

@@ -171,6 +171,7 @@ def test_only_declared_third_party_dependencies_are_imported():
     stdlib = {"__future__", "ast", "argparse", "collections", "heapq", "dataclasses", "enum", "functools", "hashlib", "importlib", "json", "math",
               "pathlib", "sys", "typing", "builtins", "copy", "itertools", "operator", "decimal",
               "re", "struct",  # re: id patterns; struct: the optical view's GLB byte layout (both pure, no I/O)
+              "difflib",  # the closest published designation of a glass the catalog does not publish (pure, no I/O)
               "base64", "zlib"}  # the viewer's in-memory page document (base64 arrays) and PNG encoder (zlib)
     allowed = {"numpy", "scipy", "pydantic", "shapely", "os_optics"} | stdlib
     for path in CORE_FILES:
