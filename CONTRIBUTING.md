@@ -6,7 +6,7 @@ publish the package, including the read-only 3D viewer (`os-optics view`). Bug r
 proposals and pull requests are welcome. Tools, cases, agent skills and extra viewing commands
 live in [os-optics-kit](https://github.com/JunLin615/os-optics-kit).
 
-The [developer guide](AGENTS.md) maps common engine changes to implementation entry points and focused tests.
+Start with the [repository guide](AGENTS.md) for the package layout, local setup and documentation map.
 
 ## Language
 
@@ -70,13 +70,25 @@ For example:
 
 ## Pull requests
 
-- Reference the issue the pull request closes in its description, for example
-  `Closes #123`.
+- Link the relevant issue. Use `Refs #123` for a partial delivery and `Closes #123` when the
+  PR completes the issue's acceptance criteria.
 - Keep one pull request focused on one issue.
-- List the files you changed and say how you checked them.
-- Customer-facing guides exist in English (`docs/en/`) and Simplified Chinese
-  (`docs/zh-CN/`); update both language versions with the same headings, commands and
-  links.
+- Describe what changes for which input, or which behavior a refactor preserves. Link the
+  affected files and record the commands you ran, their results and any checks still pending.
+
+## Where to record a change
+
+| What changed | Where to update it |
+| --- | --- |
+| A design is under discussion | Put the proposal and its acceptance criteria in the [issue](#propose-a-change). For work that continues after a PR, link the PR from the issue and name the remaining work. |
+| An interface, calculation or failure mode changed | Update its [engineering reference](docs/engine/DEVELOPMENT.md#engineering-documents-repository-only) in the same PR. Link the implementation and the test that exercises the changed behavior. |
+| A user command or workflow changed | Update the affected pages in [English](docs/en) and [Simplified Chinese](docs/zh-CN) with matching headings, commands and links. If the quickstart changed, update the examples in both [English](README.md#quick-start) and [Chinese](README.zh-CN.md#快速开始). |
+| A fix exposed a recurring mistake | Record the rule, why it matters and the regression test or fixing commit in the reference for that area. For example, the [containment register](docs/engine/audit/CONTAINMENT_REGISTER.md) records the physical reason for withholding a value, and its [audit test](tests/test_containment_register.py) checks each recorded site. |
+| A version was released | Summarize user-visible changes and compatibility in [GitHub Releases](https://github.com/JunLin615/os-optics/releases). The [release checks](docs/engine/DEVELOPMENT.md#release-check) cover the distribution built from the [package version](src/os_optics/_version.py). The [documentation baseline](engine-baseline.json) pins the published version used by the quickstart check. |
+
+Some reference tables come directly from code. After changing a tolerance, a viewer material finish or a
+metric's declared scope, regenerate the affected tables with `uv run --no-sync python docs/engine/generate_docs.py`.
+Run `uv run --no-sync pytest tests/test_docs_in_sync.py` to compare the references against their sources.
 
 ## Run the checks locally
 

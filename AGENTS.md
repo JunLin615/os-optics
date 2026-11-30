@@ -1,12 +1,56 @@
-# Working on the OS Optics engine
+# Developing OS Optics
 
-Engine code lives in [src/os_optics](src/os_optics). For running an optical design with the installed CLI, use the [Agent guide](AGENT_GUIDE.md). Tools, cases and reusable skills live in [os-optics-kit](https://github.com/JunLin615/os-optics-kit).
+OS Optics is a deterministic Python engine for optical design and simulation. It turns a native optical
+Project into a simulation request, traces light through the design and reports scientific results and model
+limits. This repository owns the Python package, its CLI and read-only 3D viewer, its tests and its releases.
+The numerical core runs on CPython and on Pyodide in a browser.
 
-| Task | Start here | First check |
-| --- | --- | --- |
-| Change tracing, diffraction or ghost paths | [Tracing decisions and their tests](docs/engine/DEVELOPMENT.md#tracing-decisions-and-their-tests) | Run the test for the affected physical decision. |
-| Change which computations run or can be reused | [`plan_evaluation`](src/os_optics/evaluation/plan.py) and [`EvaluationSession`](src/os_optics/local/evaluate.py) | [Plan tests](tests/test_evaluation_plan.py) and [session tests](tests/test_local_evaluation_session.py) |
-| Change a public input, result or numerical convention | [Engine architecture](docs/engine/ENGINE_ARCHITECTURE.md) and [numerical conventions](docs/engine/NUMERICAL_CONVENTIONS.md) | [Contract and manifest tests](tests/test_contracts_and_manifest.py) and the affected physics fixture |
-| Change installation or the documented quickstart | [Contributing](CONTRIBUTING.md#run-the-checks-locally) | `python scripts/check_docs.py` for links and version pins, then the documented clean-install check for an installation change |
+For a first optical design, start with the [quickstart](README.md#quick-start) or the
+[agent guide to the installed CLI](AGENT_GUIDE.md). Worked designs, tools and reusable agent skills live in
+[os-optics-kit](https://github.com/JunLin615/os-optics-kit). Searchable reference prescriptions live in
+[os-optics-lens](https://github.com/JunLin615/os-optics-lens).
 
-Use the [local setup and PR checks](CONTRIBUTING.md#run-the-checks-locally) to run a test by path with `uv run --no-sync pytest <path>`. When a change moves a boundary or alters a documented contract, update its owning engineering reference in the same PR and cite the test that exercises the change.
+## Find your way around
+
+The [architecture and package map](docs/engine/ENGINE_ARCHITECTURE.md#3-package-layout) describes the
+layers. A request crosses the public contract boundary, becomes a numerical scene, and comes back as
+a validation result. For a change to one part of that path, start here.
+
+| Area | Where to work |
+| --- | --- |
+| Public interfaces | The [Python API](src/os_optics/__init__.py) and [CLI](src/os_optics/cli.py) expose the engine. The [contract models](src/os_optics/contracts) define the request and result formats, with [contract and manifest tests](tests/test_contracts_and_manifest.py). |
+| Design inputs | The [catalog store](src/os_optics/catalog) supplies optical component data, [prescription readers](src/os_optics/prescription) import lens designs, and [composition](src/os_optics/composition) assembles reusable design modules. |
+| Running a Project | The [local workflow](src/os_optics/local) prepares a Project. The [evaluation plan](src/os_optics/evaluation/plan.py) selects computations and [`EvaluationSession`](src/os_optics/local/evaluate.py) can reuse their results. |
+| Simulation and assembly | [Optics](src/os_optics/optics), [layout](src/os_optics/layout) and [control](src/os_optics/control) implement the numerical models. [Assembly](src/os_optics/assembly) checks a physical layout. The [tracing guide](docs/engine/DEVELOPMENT.md#tracing-decisions-and-their-tests) connects individual physics decisions to focused tests. |
+| Reading a run | [Results](src/os_optics/results) provides scientific queries and exports. [Optical view](src/os_optics/optical_view) builds the 3D scene that the [viewer](src/os_optics/viewer) displays. |
+
+## Develop from a checkout
+
+With [uv](https://docs.astral.sh/uv/) and Python 3.11 or newer, run these commands from the repository root.
+The last command runs a focused suite. Substitute the test file for the area you are changing.
+
+```sh
+uv sync --locked --extra test
+uv run --no-sync os-optics --help
+uv run --no-sync pytest tests/test_evaluation_plan.py
+```
+
+Use the [local checks](CONTRIBUTING.md#run-the-checks-locally) for changed-line Ruff, the native suite,
+wheel installation and Pyodide parity. [Benchmarks](benchmarks) exercise performance.
+The [workflows](.github/workflows) show which checks run on PRs, on main and at release.
+
+Editor settings live in [.editorconfig](.editorconfig). Dependency constraints and Ruff rules live in
+[pyproject.toml](pyproject.toml). When you change a dependency, run `uv lock` and include the updated
+[lockfile](uv.lock) in the PR.
+
+## Update the project
+
+When a change affects a public interface, model assumption or result, update the
+[engineering reference for that area](docs/engine/DEVELOPMENT.md#engineering-documents-repository-only)
+in the same PR. For user-visible commands, update the affected English and Chinese guides.
+Run `uv run --no-sync python scripts/check_docs.py` to check links, language pairs and version pins.
+
+In the [pull request](CONTRIBUTING.md#pull-requests), link the issue and record the checks you ran and their
+results. See [where to record a change](CONTRIBUTING.md#where-to-record-a-change) for proposals, lessons
+from regressions and release notes. Update this guide when a repository responsibility, entry point or
+setup command changes.

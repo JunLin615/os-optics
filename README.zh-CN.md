@@ -244,7 +244,8 @@ os-optics-kit skills list
 | 文档 | 简体中文 | English |
 | --- | --- | --- |
 | 项目主页 | [opensci-optics.com](https://opensci-optics.com/) | [opensci-optics.com](https://opensci-optics.com/en/) |
-| Agent 快速入口指南 | — | [AGENT_GUIDE.md](AGENT_GUIDE.md) |
+| 用 Agent 运行光学设计 | — | [AGENT_GUIDE.md](AGENT_GUIDE.md) |
+| 参与引擎开发 | — | [仓库导览](AGENTS.md) |
 | 安装与升级 | [阅读](docs/zh-CN/installation.md) | [Read](docs/en/installation.md) |
 | 第一个光学设计 | [阅读](docs/zh-CN/getting-started.md) | [Read](docs/en/getting-started.md) |
 | 光学目录与可复现项目 | [阅读](docs/zh-CN/catalog.md) | [Read](docs/en/catalog.md) |

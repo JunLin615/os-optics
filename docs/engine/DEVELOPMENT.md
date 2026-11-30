@@ -6,14 +6,22 @@ Repository-only notes for working on the package source. The package's reference
 
 ## Engineering documents (repository only)
 
-* `docs/engine/ENGINE_ARCHITECTURE.md` — layers, contracts (frozen, engine-side input snapshots), dependency decisions, state
-* `docs/engine/PHYSICS_SCOPE.md` — equations, assumptions, applicability, failure modes, independent references per module; P9 lists the metrics a run does not evaluate (generated)
-* `docs/engine/NUMERICAL_CONVENTIONS.md` — units, frames, every tolerance and its reason, determinism, hashing
-* `docs/engine/PYODIDE_COMPATIBILITY.md` — Pyodide policy and the automated tests
-* `docs/engine/KNOWN_LIMITATIONS.md` — the model limits and their validity ranges
+* [Engine architecture](ENGINE_ARCHITECTURE.md) covers the layers, public contracts and dependency decisions.
+  Its [evaluation state section](ENGINE_ARCHITECTURE.md#7-statefulness) describes reuse across calls.
+  The [plan tests](../../tests/test_evaluation_plan.py) check which computations run and the
+  [session tests](../../tests/test_local_evaluation_session.py) check what carries over between Projects.
+* [Physics scope](PHYSICS_SCOPE.md) covers equations, assumptions, failure modes and independent references.
+  Section P9 lists the metrics a run does not evaluate, generated from the scope registry.
+  See [known limitations](KNOWN_LIMITATIONS.md) for model validity ranges and
+  [numerical conventions](NUMERICAL_CONVENTIONS.md) for units, frames, tolerances and their rationale, determinism and hashing.
+* [Project composition](COMPOSITION.md), [native components](NATIVE_COMPONENTS.md) and
+  [prescription import](PRESCRIPTION_IMPORT.md) describe how designs enter the engine.
+* [Results and export](RESULTS_AND_EXPORT.md) defines observable quantities. [Geometric imaging](GEOMETRIC_IMAGE.md),
+  [linear optical networks](LINEAR_OPTICAL_NETWORK.md) and [interoperability](INTEROP.md) cover specialized outputs.
+* [Pyodide compatibility](PYODIDE_COMPATIBILITY.md) covers the browser runtime and its parity tests.
 
-Every low-level example request is an executable fixture (`tests/fixtures/requests/*.json`, built by
-`tests/fixture_scenes.py`).
+Every low-level example request is an [executable fixture](../../tests/fixtures/requests), built by
+[the fixture scenes](../../tests/fixture_scenes.py).
 
 ## Tracing decisions and their tests
 
