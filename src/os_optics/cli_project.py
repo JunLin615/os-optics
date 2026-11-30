@@ -133,13 +133,15 @@ def _write_atomically(path: str, data: bytes) -> None:
     """Write ``data`` to a temporary file beside ``path``, then rename it over ``path`` (a reader never sees a part)."""
 
     target = Path(path)
-    temporary = target.with_name(f".{target.name}.update.tmp")
+    from tempfile import NamedTemporaryFile
+
+    with NamedTemporaryFile(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp", delete=False) as stream:
+        temporary = Path(stream.name)
     try:
         temporary.write_bytes(data)
         temporary.replace(target)
-    except BaseException:
+    finally:
         temporary.unlink(missing_ok=True)
-        raise
 
 
 def _ops(data: bytes) -> Any:

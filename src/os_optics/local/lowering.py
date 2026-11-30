@@ -1131,6 +1131,13 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
         request = complete_request(project, request, engine_state=engine_state)
     except ValidationError as exc:
         raise LocalRunError([LocalRunProblem(LocalRunErrorCode.ENGINE_INPUT_INVALID, _validation_message(exc))]) from None
+    if project.material_budget_selections:
+        from .material_budgets import validate_selections
+
+        try:
+            validate_selections(project, request)
+        except ValueError as exc:
+            raise fail(LocalRunErrorCode.PROJECT_INVALID, str(exc), "material_budget_selections") from None
     simulated_parts = tuple(
         SimulatedPartV1(
             instance_id=element.instance_id,

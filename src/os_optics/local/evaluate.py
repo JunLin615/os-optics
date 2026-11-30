@@ -58,6 +58,7 @@ same way, and so is ``record`` with a selection of targets that leaves a declare
 from __future__ import annotations
 
 from collections.abc import Iterable
+from functools import cached_property
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -453,6 +454,20 @@ class Evaluation:
         summary = scientific_projection(self.result, self.model_scope_issues or ())
         return requirements_coverage(outcome_lead(summary.outcome, self.status)["requirements"], self.result.evaluation)
 
+    @cached_property
+    def material_budgets(self) -> tuple[dict[str, Any], ...]:
+        """Retain each alternative comparison once per evaluation alongside its immutable physical result."""
+        selections = self.project.material_budget_selections
+        if not selections:
+            return ()
+        if PLANE_BOUNDS not in self.scope.executed or self.model_scope_issues is None:
+            return tuple({**selection.model_dump(mode="json", exclude_none=True), "status": "NOT_COMPUTED",
+                          "reason": "evaluate plane_bounds and model_scope, or use project run"}
+                         for selection in selections)
+        from .material_budgets import material_budget_reports
+
+        return material_budget_reports(self.project, self.request, self.result, self.model_scope_issues)
+
     def results(self) -> Any:
         """The scientific results of this evaluation (``os_optics.results.RunResults``), built from memory. A query of a
         part this evaluation did not compute raises ``ResultsError`` ``NOT_COMPUTED`` naming the capability to request."""
@@ -467,6 +482,7 @@ class Evaluation:
         elif self.model_scope_issues is not None:
             status["model_scope_issues"] = [issue.as_dict() for issue in self.model_scope_issues]
         recorded = {"status": status,
+                    **({"material_budgets": list(self.material_budgets)} if self.material_budgets else {}),
                     "project": validated_project_ref(document).model_dump(mode="json", by_alias=True, exclude_none=True),
                     "catalog_version": self.catalog_version, "element_models": [dict(m) for m in element_models(self.lowered)],
                     # (the record's order -- component id, then Tx..Rz -- so the list is the one the run directory's
@@ -584,7 +600,7 @@ class Evaluation:
             project=ev.project, catalog_version=ev.catalog_version, simulated_parts=ev.lowered.simulated_parts,
             request=ev.request, engine_input_hash=ev.engine_input_hash, result=ev.result, local_validation=ev.local_validation,
             ray_paths=ev.ray_paths, optical_view=ev.optical_view, model_scope_issues=ev.model_scope_issues,
-            element_models=element_models(ev.lowered), ray_data=ray_data)
+            element_models=element_models(ev.lowered), ray_data=ray_data, material_budgets=ev.material_budgets)
 
     def _again(self, names: tuple[str, ...], targets: tuple[str, ...] | None, monitor: Any, *, ray_data: str = RAY_DATA_FULL,
                writes: bool = False) -> Evaluation:

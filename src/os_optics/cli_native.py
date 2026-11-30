@@ -56,6 +56,8 @@ def register(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
     p_build.add_argument("--params-json", metavar="FILE", help="read the parameters from a JSON object file ('-' for stdin)")
     p_build.add_argument("--into", metavar="PROJECT", help="add the models / materials / coatings and the component to this Project "
                                                            "JSON file (rewritten in place when the result is a valid Project)")
+    p_build.add_argument("--budget-option", metavar="OPTION_ID", help="with --into, select named throughput evidence for a single-material component")
+    p_build.add_argument("--budget-band-nm", type=float, nargs=2, metavar=("LO", "HI"), help="vacuum wavelength band for --budget-option")
     p_build.add_argument("--instance-id", help="with --into: the component's instance id (default: the model id)")
     p_build.add_argument("--position", metavar="X,Y,Z", help="with --into: the component's position in mm (default 0,0,0)")
     p_build.add_argument("--quaternion", metavar="W,X,Y,Z", help="with --into: the component's orientation (default 1,0,0,0)")
@@ -141,6 +143,9 @@ def command(args: argparse.Namespace) -> int:
         if isinstance(problem, str):
             print(f"error: {problem}", file=sys.stderr)
             return USAGE_ERROR
+    if (args.budget_option is None) != (args.budget_band_nm is None) or (args.budget_option and not args.into):
+        print("error: --budget-option and --budget-band-nm are used together with --into", file=sys.stderr)
+        return USAGE_ERROR
     if not args.into and (args.instance_id or position or quaternion):
         print("error: --instance-id, --position and --quaternion need --into", file=sys.stderr)
         return USAGE_ERROR
@@ -149,6 +154,7 @@ def command(args: argparse.Namespace) -> int:
     except NativeComponentError as exc:
         return _refused([p.as_dict() for p in exc.problems])
     if args.into:
+        from .cli_project import _write_atomically
         from .local.catalog import load_project
         from .local.errors import LocalRunError
 
@@ -160,8 +166,20 @@ def command(args: argparse.Namespace) -> int:
             merged = add_to_project(project, build, instance_id=args.instance_id, position_mm=position, quaternion_wxyz=quaternion)  # type: ignore[arg-type]
         except NativeComponentError as exc:
             return _refused([p.as_dict() for p in exc.problems])
+        if args.budget_option:
+            from .local.material_budgets import set_budget_selection
+
+            if len(build.model_materials) != 1:
+                return _refused([{"code": "NATIVE_PARAMETER_INVALID", "parameter": "budget_option",
+                                  "message": "select a material explicitly using 'project budget-option' for this component"}])
+            try:
+                merged = set_budget_selection(merged, instance_id=merged["components"][-1]["instance_id"],
+                                              material_id=build.model_materials[0].material_id, band_nm=tuple(args.budget_band_nm),
+                                              option_id=args.budget_option)
+            except ValueError as exc:
+                return _refused([{"code": "NATIVE_PARAMETER_INVALID", "parameter": "budget_option", "message": str(exc)}])
         try:
-            Path(args.into).write_text(json.dumps(merged, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            _write_atomically(args.into, (json.dumps(merged, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
         except OSError as exc:
             print(f"error: cannot write {args.into}: {exc.strerror}", file=sys.stderr)
             return USAGE_ERROR
