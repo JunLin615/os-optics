@@ -20,7 +20,9 @@ BOM-only ordering (DESIGN_P section 1, the facts the Engine relies on): a versio
 resubmission is checked against the review it names (422 ``BOM_CONFIRMATION_INVALID`` / 404 ``RESOLUTION_NOT_FOUND``;
 a replacement quantity above an ``ABOVE_LIMIT`` line's limit is ``DOES_NOT_RESOLVE`` with the ``limit``, and with
 ``max_confirmation_rounds`` a quote that already records that many rounds is ``TOO_MANY_ROUNDS``);
-a replay answers 201 ``replayed: true``. With ``retired`` the stub is the BOM-only service: the retired routes answer 410
+a replay answers 201 ``replayed: true``. A resolution in ``already_ordered`` is one the organization already ordered:
+``POST /orders`` of it without ``additional_order: true`` answers 409 ``DESIGN_ALREADY_ORDERED`` with the earlier Orders
+in ``details.orders``, and ``GET /resolutions/<id>`` answers it with those Orders as ``design_orders``. With ``retired`` the stub is the BOM-only service: the retired routes answer 410
 ``ROUTE_RETIRED`` / ``ORDERING_BASIS_RETIRED`` before authentication, a version-1 part list with derived mechanics or
 mounting 422 ``ORDER_OPTION_RETIRED``, and ``POST /orders`` of the design resolution 410 ``ORDERING_BASIS_RETIRED``.
 """
@@ -68,6 +70,7 @@ RECOVERY_BY_CODE = {
     "ORDERING_BASIS_RETIRED": "PURCHASE_BOM", "ROUTE_RETIRED": "USE_LOCAL_PLAN", "ORDER_OPTION_RETIRED": "PURCHASE_BOM",
     "BOM_CHANGES_UNCONFIRMED": "CONFIRM_BOM_CHANGES", "BOM_NOT_ORDERABLE": "CHOOSE_ANOTHER_PRODUCT",
     "BOM_CONFIRMATION_INVALID": "FIX_REQUEST", "SUBMISSION_SCHEMA_INVALID": "FIX_REQUEST",
+    "DESIGN_ALREADY_ORDERED": "CONFIRM_ADDITIONAL_ORDER",
 }
 #: The routes the BOM-only service retired: (method, path pattern with ``*`` segments) -> code (answered with 410).
 RETIRED_ROUTES = (
@@ -191,6 +194,8 @@ class StubState:
     bom_reviews: dict[str, dict[str, Any]] = field(default_factory=dict)  # resolution_id -> its bom_review
     bom_rounds: dict[str, int] = field(default_factory=dict)  # resolution_id -> the confirmation rounds it records
     max_confirmation_rounds: int | None = None  # None: no bound on the rounds of one quote chain
+    #: resolutions the organization already ordered (module docstring): DESIGN_ALREADY_ORDERED without additional_order
+    already_ordered: set[str] = field(default_factory=set)
     retired: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -364,6 +369,14 @@ def _order_for(state: StubState, resolution_id: str, address: dict[str, Any]) ->
              "integrity": {"commercial_resolution_id": resolution_id}}
     state.orders[order_id] = order
     return order
+
+
+def _earlier_orders(state: StubState, resolution_id: str) -> list[dict[str, Any]]:
+    """The Orders of ``resolution_id`` (``already_ordered``), as ``details.orders`` / ``design_orders`` list them."""
+
+    return [{"order_id": o["order_id"], "order_number": o["order_number"], "same_resolution": True,
+             "payment_state": o["payment"]["state"]}
+            for o in state.orders.values() if o["integrity"]["commercial_resolution_id"] == resolution_id]
 
 
 def _multipart(headers: dict[str, str], body: bytes) -> tuple[bytes, dict[str, bytes]]:
@@ -715,6 +728,9 @@ def route(state: StubState, method: str, path: str, query: dict[str, list[str]],
         if document is None:
             raise Refusal(404, "OPTICAL_LAYOUT_NOT_AVAILABLE", "no optical layout here")
         return 200, document, None
+    if p[:1] == ["resolutions"] and len(p) == 2 and method == "GET" and p[1] in state.already_ordered:
+        _authorize(state, headers, "commercial:resolve")
+        return 200, {"resolution_id": p[1], "design_orders": _earlier_orders(state, p[1])}, None
     if p[:1] == ["resolutions"] and len(p) >= 2:
         if p[1] != rid:
             _authorize(state, headers, None)
@@ -753,6 +769,9 @@ def route(state: StubState, method: str, path: str, query: dict[str, list[str]],
         if method == "POST":
             _authorize(state, headers, "commercial:order:place")
             request = _json(body) or {}
+            if request.get("resolution_id") in state.already_ordered and request.get("additional_order") is not True:
+                raise Refusal(409, "DESIGN_ALREADY_ORDERED", "Your organization already has an Order of this part list",
+                              {"orders": _earlier_orders(state, request["resolution_id"])})
             review = state.bom_reviews.get(request.get("resolution_id"))
             if review is not None and review["status"] == "CHANGES_REQUIRED":
                 raise Refusal(409, "BOM_CHANGES_UNCONFIRMED", "This quote has lines that cannot be supplied as listed",

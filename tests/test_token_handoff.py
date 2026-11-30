@@ -15,17 +15,19 @@ from pathlib import Path
 
 import pytest
 
-from commerce_stub import StubServer
+from commerce_stub import StubServer, credential_for
 from os_optics.cli import main
 from os_optics.client import OpenSciConfigurationError, canonical_json_bytes, idempotency_key_for, resolve_token
 from os_optics.client.bom_review import purchase_bom_body
 from os_optics.client.credentials import account_handoff, handoff_text
-from os_optics.cli_commerce import RESUME_EXCLUDED, RESUME_PRESERVED
+from os_optics.cli_commerce import NEXT_PRESERVED, RESUME_EXCLUDED, RESUME_PRESERVED
 from os_optics.client import shell_words
 from os_optics.client.shell_words import (command_line, command_path, device_shells, printed_command, quote_portable,
                                           quote_posix, quote_powershell, shells_text)
 from os_optics.deployment import default_account_origin
 from test_commerce_cli import token_file
+from shell_harness import child_env, decoded, require_shell, run_in_shell
+from test_bom_quote_cli import CHOSEN_LABEL, DEFAULT_LABEL, SECRETS, labelled_state, token_labels
 from test_commerce_client import AGENT, new_state
 
 BOM = {"schema": "opensci.commercial.part_list_submission", "schema_version": "2",
@@ -229,6 +231,7 @@ def test_resume_preserves_every_quote_option(env, tmp_path, capsys, monkeypatch)
     options = {max(action.option_strings, key=len) for action in _quote_parser()._actions if action.option_strings}
     assert options == set(RESUME_PRESERVED) | set(RESUME_EXCLUDED)  # a new option must be classified
     assert not set(RESUME_PRESERVED) & set(RESUME_EXCLUDED)
+    assert options == set(NEXT_PRESERVED) | {"--help"}  # the next commands also repeat --token-file
     bom = tmp_path / "bom.json"
     bom.write_text(json.dumps(BOM), encoding="utf-8")
     review, out = tmp_path / "r.json", tmp_path / "o.json"
@@ -246,6 +249,12 @@ def test_resume_preserves_every_quote_option(env, tmp_path, capsys, monkeypatch)
     assert argv == ["os-optics", "order", "quote", command_path(bom), "--schema-version", "2", "--confirm",
                     command_path(review), "--review-out", command_path(out), "--api-url", "http://h:1", "--json"]
     assert [a for a in argv if a.startswith("--")] == list(RESUME_PRESERVED)
+    token = tmp_path / "token file.txt"
+    argv = _quote_argv(str(bom), schema_version="2", confirm=str(review), review_out=str(out), api_url="http://h:1",
+                       token_file=str(token), as_json=True)
+    assert argv[-5:] == ["--api-url", "http://h:1", "--token-file", command_path(token), "--json"]
+    assert [a for a in argv if a.startswith("--")] == list(NEXT_PRESERVED)
+    assert "--token-file" not in handoff["resume_argv"]  # (the sign-in handoff happens only without one)
 
 
 def _shell_env(home, api_url: str, *, plain: bool = False) -> dict[str, str]:
@@ -451,4 +460,97 @@ def test_the_order_command_executes_against_the_service_that_quoted(kind, env, t
         code, placed = run(_printed_for(confirmed, kind))
         assert code == 0 and placed["order"]["integrity"]["commercial_resolution_id"] == confirmed["resolution_id"]
         assert ordered() == [quote["resolution_id"], confirmed["resolution_id"]]
+        assert default.state.requests == []
+
+
+# ---- the service and the token file stay together (os-optics #132, #130) ------------------------------------------------
+
+
+def test_a_missing_token_still_hands_off_without_the_token_file(env, tmp_path, capsys):
+    """The sign-in handoff happens only without --token-file: its command to resume with keeps --api-url and names no
+    token file, and after the newly issued token is saved where the handoff says, it quotes at the chosen service with
+    that token."""
+
+    bom = tmp_path / "bom.json"
+    bom.write_text(json.dumps(BOM), encoding="utf-8")
+    with StubServer(labelled_state(CHOSEN_LABEL)) as chosen:
+        url = f"{chosen.url}/api/v1/"
+        code = main(["order", "quote", str(bom), "--api-url", url])
+        error = json.loads(capsys.readouterr().out)["error"]
+        assert code == 77 and error["code"] == "TOKEN_MISSING" and chosen.state.requests == []
+        handoff = error["details"]["handoff"]
+        assert handoff["resume_argv"] == ["os-optics", "order", "quote", command_path(bom), "--schema-version", "2",
+                                          "--api-url", url]
+        Path(handoff["token_file"]).parent.mkdir(parents=True)
+        token_file(Path(handoff["token_file"]), credential_for(CHOSEN_LABEL))
+        assert main(handoff["resume_argv"][1:]) == 0
+        quote = json.loads(capsys.readouterr().out)
+        assert quote["status"] == "ORDERABLE"
+        assert quote["next_argv"] == ["os-optics", "order", "create", quote["resolution_id"], "--api-url", url]
+        assert token_labels(chosen) == [("POST", "/api/v1/part-list-submissions", CHOSEN_LABEL)]
+
+
+@pytest.mark.parametrize("kind", ["posix", "powershell"])
+def test_continuations_with_a_token_file_execute_in_each_shell(kind, env, tmp_path):
+    """Executed in each shell (``shell_harness``), with the BOMs and the chosen token file in a folder whose path has a
+    space and an apostrophe, while OPENSCI_API_URL and OPENSCI_TOKEN_FILE of the shell name another service and token:
+    the quote given --api-url and --token-file, its printed order command, a changed quote, its printed confirmation,
+    the confirmed order command, a refused ``order create`` of an already ordered quote (DESIGN_ALREADY_ORDERED) and the
+    additional-order command its hint names -- every one at the chosen service with the chosen token."""
+
+    require_shell(kind)
+    folder = _hard_folder(tmp_path)
+    ready = folder / "the bom.json"
+    ready.write_text(json.dumps(BOM), encoding="utf-8")
+    changed = folder / "the changed bom.json"
+    changed.write_text(json.dumps({**BOM, "lines": [*BOM["lines"], {"opensci_sku": "OS-MECH-TR-40", "quantity": 1}]}),
+                       encoding="utf-8")
+    chosen_file = token_file(folder / "chosen token.txt", credential_for(CHOSEN_LABEL))
+    default_file = token_file(folder / "default-env token.txt", credential_for(DEFAULT_LABEL))
+    with StubServer(labelled_state(DEFAULT_LABEL)) as default, StubServer(labelled_state(CHOSEN_LABEL)) as chosen:
+        url = f"{chosen.url}/api/v1/"
+        selection = ["--api-url", url, "--token-file", command_path(chosen_file)]
+        shell_env = child_env({"OPENSCI_TOKEN_FILE": str(default_file)}, base=_shell_env(env, default.url, plain=True))
+
+        def run(line: str) -> tuple[int, dict]:
+            done = run_in_shell(kind, line, shell_env)
+            out, err = decoded(done)
+            assert not any(secret in out + err for secret in SECRETS)
+            assert out.strip(), err
+            return done.returncode, json.loads(out)
+
+        def typed(argv: list[str]) -> str:  # (a command the person types: quoted for the shell)
+            return printed_command(argv, BOTH)[2][kind]
+
+        code, quote = run(typed(["os-optics", "order", "quote", command_path(ready), *selection]))
+        rid = quote["resolution_id"]
+        assert code == 0 and quote["status"] == "ORDERABLE" and quote["next_argv"][4:] == selection
+        code, placed = run(_printed_for(quote, kind))
+        assert code == 0 and placed["order"]["integrity"]["commercial_resolution_id"] == rid
+        chosen.state.bom_unavailable = {"OS-MECH-TR-40"}
+        code, review = run(typed(["os-optics", "order", "quote", command_path(changed), *selection]))
+        assert code == 1 and review["status"] == "CHANGES_REQUIRED" and review["next_argv"][-4:] == selection
+        chosen.state.bom_unavailable = set()
+        code, confirmed = run(_printed_for(review, kind))
+        assert code == 0 and confirmed["status"] == "ORDERABLE" and confirmed["confirmed"] is True
+        code, placed = run(_printed_for(confirmed, kind))
+        assert code == 0 and placed["order"]["integrity"]["commercial_resolution_id"] == confirmed["resolution_id"]
+        chosen.state.already_ordered.add(rid)
+        code, refused = run(typed(["os-optics", "order", "create", rid, *selection]))
+        error = refused["error"]
+        assert code == 67 and error["code"] == "DESIGN_ALREADY_ORDERED" and error["recovery"] == "CONFIRM_ADDITIONAL_ORDER"
+        expected = ["os-optics", "order", "create", rid, "--additional-order", *selection]
+        if kind in device_shells():
+            hinted = printed_command(expected)[2][kind]
+            assert hinted in error["hint"], error["hint"]
+        else:  # (PowerShell on Linux: the device prints sh only; the same argument list quoted for PowerShell)
+            assert printed_command(expected)[0] in error["hint"], error["hint"]
+            hinted = printed_command(expected, BOTH)[2][kind]
+        orders = len(chosen.state.orders)
+        code, extra = run(hinted)
+        assert code == 0 and extra["order"]["integrity"]["commercial_resolution_id"] == rid
+        assert len(chosen.state.orders) == orders + 1
+        assert json.loads([r for r in chosen.state.requests if r["path"] == "/api/v1/orders"][-1]["body"]) == {
+            "resolution_id": rid, "additional_order": True}
+        assert {label for _, _, label in token_labels(chosen)} == {CHOSEN_LABEL}
         assert default.state.requests == []
