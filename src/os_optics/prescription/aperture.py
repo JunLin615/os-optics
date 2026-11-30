@@ -14,6 +14,8 @@ _RIM_FRACTION = 1.0 - 1e-7
 # radius is more than twice what the design passes is a different system, and that is still refused.
 _FLOOR_FRACTION = 0.5
 _BISECTION_STEPS = 8
+#: A fraction written as a percentage in a report sentence.
+_PERCENT = 100
 
 
 # Reasons a path leaves the prescribed interfaces. A ray clipped by a clear aperture is a vignetted design (the file
@@ -32,7 +34,17 @@ def validate_aperture(project: ProjectDocumentV2, imported: PrescriptionImport) 
     rx = imported.prescription
     where = rx.aperture_location or next((s.location for s in rx.surfaces if s.is_stop), rx.surfaces[0].location)
     axial, source = _axial(project)
-    radius = _trace(axial, source, definition, _RIM_FRACTION)['entrance_pupil_radius_mm']
+    first = _trace(axial, source, definition, _RIM_FRACTION)
+    if 'unavailable' in first:
+        # The probe is a diagnostic, not a gate: when the engine cannot build the geometry it needs to sample the
+        # pupil, the surfaces, spacings and materials are still complete and the layout is what the reader asked for.
+        imported.report.setdefault('warnings', []).append(ImportWarning(
+            'APERTURE_NOT_SAMPLED',
+            f'the declared system aperture could not be sampled, so the import states no vignetting depth: '
+            f'{first["unavailable"]}. The surfaces are imported as written; check the declared aperture against the '
+            'physical clear apertures before relying on it', where).as_dict())
+        return None
+    radius = first['entrance_pupil_radius_mm']
     conflict = _conflict(project, imported, axial, source, definition, _RIM_FRACTION)
     if conflict is None:
         return None  # the declared pupil traverses every interface: nothing to state
@@ -51,10 +63,10 @@ def validate_aperture(project: ProjectDocumentV2, imported: PrescriptionImport) 
     imported.report.setdefault('warnings', []).append(ImportWarning(
         'APERTURE_VIGNETTING',
         f'the primary-wavelength axial marginal ray at the declared entrance pupil radius {radius:g} mm {reason} source '
-        f'surface {label} ({model}); the design passes a marginal ray up to {passes:g} mm ({passes / radius * 100:.1f}% '
+        f'surface {label} ({model}); the design passes a marginal ray up to {passes:g} mm ({passes / radius * _PERCENT:.1f}% '
         f'of the declared pupil). The surfaces are imported as written: the declared aperture is wider than the design',
         where).as_dict())
-    return model.split('/')[0], (f'Vignetted at the declared pupil: the axial marginal ray passes {passes / radius * 100:.1f}% '
+    return model.split('/')[0], (f'Vignetted at the declared pupil: the axial marginal ray passes {passes / radius * _PERCENT:.1f}% '
                                  f'of it (up to {passes:g} mm of {radius:g} mm), clipped first at source surface {label}.')
 
 
@@ -67,12 +79,13 @@ def _axial(project: ProjectDocumentV2):
     return project.model_copy(update={'components': (source.model_copy(update={'nominal_pose': pose}), *rest)}), source
 
 
-def _trace(axial, source, definition, fraction):
+def _trace(axial, source, definition, fraction) -> dict:
+    """The pupil sample, or ``{'unavailable': why}`` when the engine's geometry cannot carry it."""
     try:
         return trace_system_pupil(axial, source_id=source.instance_id, wavelength_nm=definition.primary_wavelength_nm,
                                   pupil_coordinates=[(fraction, 0.0), (0.0, fraction)])
     except ValueError as exc:
-        raise refuse(E.UNSUPPORTED_FEATURE, f'Cannot sample the declared system aperture. {exc}') from None
+        return {'unavailable': str(exc)}
 
 
 def _passing_fraction(project, imported, axial, source, definition) -> float:
@@ -91,6 +104,8 @@ def _conflict(project, imported, axial, source, definition, fraction):
     """``(source label, model surface, why)`` for the first surface the axial marginal ray cannot traverse; ``None``
     when it traverses every prescribed interface."""
     trace = _trace(axial, source, definition, fraction)
+    if 'unavailable' in trace:
+        return None
 
     # A ray may miss a glass element altogether and still cross the image plane. Follow the ordered optical
     # interactions to find the first missed, blocked or internally reflected surface, including in folded systems.
