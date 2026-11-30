@@ -6,7 +6,9 @@ from pathlib import Path
 import pytest
 
 from os_optics.local import load_project, load_public_catalog, trace_system_pupil
-from os_optics.prescription import PrescriptionImportError, read_prescription_project
+from os_optics.prescription import PrescriptionImportError, _import_models, read_prescription_project
+from os_optics.prescription.project import _standalone
+from os_optics.prescription.zmx import read_zmx
 
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'zmx'
@@ -110,14 +112,25 @@ def test_finite_object_na_aims_real_rays_from_each_field(tmp_path, na, direction
     assert observed['v_mm'] == pytest.approx(off_axis_image_y, abs=2e-7)
 
 
-@pytest.mark.parametrize(('original', 'before', 'after', 'catalog_path', 'command', 'state', 'surface'), [
-    (REILEY, 'FNUM 6.0E-1', 'FNUM .5', FIXTURES / 'microscope-glasses.json', 'FNUM', None, '9'),
-    (ZOOM, 'APER   0   3 5.690000000000E+00', 'APER   0   3 9.4', ZOOM.with_name('catalog.json'), 'APER', 3, '13'),
+@pytest.mark.parametrize(('original', 'before', 'after', 'catalog_path', 'surface'), [
+    (REILEY, 'FNUM 6.0E-1', 'FNUM .5', FIXTURES / 'microscope-glasses.json', '9'),
 ])
-def test_conflicting_aperture_locates_actual_control_record_and_physical_surface(tmp_path, original, before, after, catalog_path, command, state, surface):
+def test_a_conflicting_aperture_states_the_surface_it_clips(tmp_path, original, before, after, catalog_path, surface):
+    # A wider aperture than the design passes is not a different system: the surfaces are what the file says, and the
+    # element that clips the marginal ray says how much of the declared pupil passes. (A file with configurations
+    # states it in the import report, with the configuration the aperture belongs to.)
     path = variant(tmp_path, original, before, after)
-    row = next(i for i, line in enumerate(path.read_text('utf-16').splitlines(), 1) if after in line)
-    with pytest.raises(PrescriptionImportError, match=f'source surface {surface} ') as err:
-        read_prescription_project(path, catalog=load_public_catalog(catalog_path))
-    where = err.value.problems[0].location
-    assert (where.row, where.column, where.configuration) == (row, command, state)
+    document = read_prescription_project(path, catalog=load_public_catalog(catalog_path))
+    saved = json.dumps(document.payload(), ensure_ascii=False)
+    assert 'Vignetted at the declared pupil' in saved
+    assert f'source surface {surface}' in saved
+
+
+def test_a_vignetted_aperture_warning_keeps_the_control_record_location(tmp_path):
+    path = variant(tmp_path, REILEY, 'FNUM 6.0E-1', 'FNUM .5')
+    row = next(i for i, line in enumerate(path.read_text('utf-16').splitlines(), 1) if 'FNUM .5' in line)
+    rx = read_zmx(path.read_text('utf-16'))
+    imported = _import_models(rx, catalog=load_public_catalog(FIXTURES / 'microscope-glasses.json'))
+    _standalone(imported)
+    warning, = [w for w in imported.report['warnings'] if w['code'] == 'APERTURE_VIGNETTING']
+    assert (warning['location']['row'], warning['location']['column']) == (row, 'FNUM')

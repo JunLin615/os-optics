@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from .._vendor.shared_contracts.design_catalog import PublicOpticalCatalogV2
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
-from . import PrescriptionImport, _contract_text, _import_models
+from . import DESCRIPTION_MAX, PrescriptionImport, _contract_text, _import_models
 from .aperture import validate_aperture
 from .errors import PrescriptionErrorCode as E, PrescriptionImportError, SourceLocation, refuse
 from .glass import CatalogSource, _Catalog
@@ -36,17 +36,25 @@ def _text(path: Path) -> str:
 def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
     rx = imported.prescription
     for glass in imported.report["glasses"]:
-        # A constant-index material the source states itself needs no catalogue identity (the report says so).
-        if glass.get("source_index"):
-            continue
-        if rx.glass_catalogs and glass.get("outside_catalogue_order") is not False:
-            surface = next(s for s in rx.surfaces if s.material and s.material.key == glass["written"])
-            raise refuse(E.GLASS_UNKNOWN, f"Cannot verify glass {glass['written']!r} in the specified catalogs "
-                         f"({' '.join(rx.glass_catalogs)}). Supply the matching catalog record with its identity.",
-                         surface.material.location)
+        # Every glass that reached here resolved: [materials] defines it, a catalog record answers to it, or the source
+        # states its index. A record that resolved outside the catalogues the file names is a substitution the import
+        # already states (GLASS_OUTSIDE_CATALOGUES) -- the design is opened, not refused, because the geometry is what
+        # the file says and the material is the one that answers to the name. Only a glass that resolved to nothing is
+        # a refusal, and the resolver has already reported it.
+        if not glass.get("material_id"):
+            surface = next((s for s in rx.surfaces if s.material and s.material.key == glass.get("written")), None)
+            raise refuse(E.GLASS_UNKNOWN, f"Cannot identify glass {glass.get('written')!r}: no material answers to it in "
+                         f"{' '.join(rx.glass_catalogs) or 'the catalog'}. Supply the matching catalog record.",
+                         surface.material.location if surface and surface.material else None)
     unit, *models = imported.optical_models
     components = []
     details = {member["member_id"]: member for member in imported.report["members"]}
+    # A glass the file names but its catalogues do not publish under that maker is a substitution: the element says
+    # which material was read, so a reader of the file sees it beside the surfaces it applies to.
+    substituted: dict[str, list[str]] = {}
+    for glass in imported.report["glasses"]:
+        if glass.get("outside_catalogue_order"):
+            substituted.setdefault(str(glass["written"]), []).append(str(glass["material_id"]))
     for member in unit.model.members:
         detail = details[member.member_id]
         kind = detail["model_kind"]
@@ -63,6 +71,11 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
                          and w.location.surface in detail["surfaces"]})
         if solves:
             description += f" {', '.join(solves)} imported at the saved numeric values."
+        for surface in surfaces:
+            if surface.material and surface.material.key in substituted:
+                published = ", ".join(substituted[surface.material.key])
+                description += (f" Glass {surface.material.key} is read as {published}, which catalogues "
+                                f"{' '.join(rx.glass_catalogs)} do not give for that name (a substitution).")
         components.append({"instance_id": member.member_id, "optical_role": role,
                            "custom_part": {"custom_part_key": member.model_id, "description": description},
                            "optical_model_id": member.model_id, "nominal_pose": member.pose})
@@ -89,14 +102,24 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
             image["aperture"] = {"shape": "circle", "radius_mm": float(rx.image_semi_diameter_mm)}
         observations.append(image)
     probes, aperture = illumination(imported)
-    project = ProjectDocumentV2.model_validate({
+    payload = {
         "schema": "opensci.project", "project_schema_version": "2.0", "design_intent": "OPTICAL_SYSTEM",
         "components": [*probes, *components], "optical_models": models, "model_materials": imported.model_materials or None,
         "model_coatings": imported.model_coatings or None, "environment": imported.environment, "observations": observations,
         "system_aperture": aperture,
-    })
-    validate_aperture(project, imported)
-    return project
+    }
+    project = ProjectDocumentV2.model_validate(payload)
+    vignetting = validate_aperture(project, imported)
+    if vignetting is None:
+        return project
+    # The declared aperture is wider than the design: the surfaces stay as written and the element that clips the
+    # marginal ray says so, where a reader of the file sees it (the import report states it with its source location).
+    member, sentence = vignetting
+    for component in payload["components"]:
+        if component["instance_id"] == member:
+            part = component["custom_part"]
+            part["description"] = f"{part['description']} {sentence}"[:DESCRIPTION_MAX]
+    return ProjectDocumentV2.model_validate(payload)
 
 
 def _configuration(base: ProjectDocumentV2, state: ProjectDocumentV2, imported: PrescriptionImport, number: int) -> dict:
