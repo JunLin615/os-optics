@@ -85,8 +85,8 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   file by its absolute path, never the token; a value that has the form of a token is never repeated), as do the
   re-quote hints, so the confirmation and the Order go to the service that quoted, with the same token. The
   `order create` refusals `DESIGN_ALREADY_ORDERED` and `BOM_CHANGES_UNCONFIRMED` of a command given `--api-url` or
-  `--token-file` name the next command with them (and with the same `--address`); without them nothing changes
-  (#132, #130). A
+  `--token-file` name the next command with them (the additional Order also with the same `--address`); without
+  them nothing changes (#132, #130). A
   `confirmed_changes` whose decisions have the wrong shape (for example an array `line_id`) is refused with
   `PART_LIST_INVALID` (exit 65, `details.decision`, `details.fields`) before anything is sent, and a replacement
   quantity above an `ABOVE_LIMIT` line's limit is refused locally (`DOES_NOT_RESOLVE` with the `limit`). The service's

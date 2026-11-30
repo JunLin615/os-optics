@@ -2126,8 +2126,8 @@ to use. With no address at all, `order create` is refused with `SHIPPING_ADDRESS
 Account website). The Order keeps a copy of the address. Present the Order Number, the total, the shipping address and
 the bank-transfer instructions to the person who pays. `order create --additional-order` orders a BOM your organization
 already ordered, again. When `order create` was given `--api-url` or `--token-file`, the hints of its refusals
-`DESIGN_ALREADY_ORDERED` and `BOM_CHANGES_UNCONFIRMED` name the next command with the same service and token file (and
-the same `--address`): the same Order with `--additional-order`, only if the person wants to buy it again, or
+`DESIGN_ALREADY_ORDERED` and `BOM_CHANGES_UNCONFIRMED` name the next command with the same service and token file: the
+same Order with `--additional-order` and the same `--address`, only if the person wants to buy it again, or
 `order quote BOM.json --confirm REVIEW.json`, where BOM.json and REVIEW.json stand for the quote's files.
 
 To withdraw an Order -- only when the person asks, and only before a transfer is reported:

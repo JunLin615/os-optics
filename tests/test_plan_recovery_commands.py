@@ -375,6 +375,21 @@ def test_configuration_recovery_keeps_the_customer_table(zoom_table, tmp_path):
     assert (code, skus) == (65, ["PURCHASE_BOM_EMPTY"])
 
 
+def test_a_run_directory_with_spaces_goes_into_the_argument_lists(zoom_table, tmp_path):
+    """The documented route for a directory whose path has spaces: replace the placeholder inside the arguments of
+    ``next_argv`` and run the lists without a shell (a printed text takes a name without spaces or quotes)."""
+
+    z = zoom_table
+    run_dir = (tmp_path / "it's a run dir").as_posix()
+    c1 = (tmp_path / "plan config 1").as_posix()
+    commands = z.derived["next_argv"]
+    code, ran = run(*filled(commands[0], RUN_DIR=run_dir))
+    assert code == 0, ran
+    code, planned = run(*filled(commands[1], RUN_DIR=run_dir, **{"NEW_PLAN_DIR_config-1": c1}))
+    assert code == 0 and planned["optics_results"] == "CURRENT" and planned["board"] == TABLE, planned
+    assert shown(c1, "--catalog", ZOOM_CATALOG)["derive_options"] == shown(z.plan, "--catalog", ZOOM_CATALOG)["derive_options"]
+
+
 def _two_configuration_focus() -> dict:
     """The focus Project with two configurations that place L1 10 mm before and after its base place."""
 
