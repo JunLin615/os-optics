@@ -3,15 +3,15 @@
 Project's configurations is refused as a plan's run (``RUN_HAS_CONFIGURATIONS``), and no run of another geometry
 makes a plan CURRENT. Projects without configurations and ordinary plans are unchanged.
 
-Every command a test takes from an output is split with ``shlex.split`` (backslashes of Windows paths written as
-``/``), its placeholders replaced by test paths, and ``--mechanical`` / ``--catalog`` appended, as the docs say to.
+Every command a test takes from an output is its argument list (``next_argv``) as printed: only its placeholders
+(``RUN_DIR``, ``NEW_PLAN_DIR_<id>``) are replaced by test paths. The commands carry the ``--mechanical`` and
+``--catalog`` files the printing command was given themselves; nothing is appended.
 """
 
 from __future__ import annotations
 
 import io
 import json
-import shlex
 import shutil
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -24,6 +24,7 @@ from plan_helpers import MECHANICAL
 from os_optics import assembly_plan as ap
 from os_optics._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from os_optics.cli import main
+from os_optics.client.shell_words import command_path
 from os_optics.local import json_api, load_public_catalog
 from os_optics.prescription import read_prescription_project
 
@@ -57,13 +58,15 @@ def run(*argv: str, mechanical: bool = True, catalog: str | None = None) -> tupl
         return code, None
 
 
-def argv_of(command: str, **placeholders: str) -> list[str]:
-    """``command`` (an ``os-optics ...`` line of an output) as ``main`` argv, placeholders replaced."""
+PLAN = ["os-optics", "assembly", "plan"]
 
-    tokens = shlex.split(command.replace("\\", "/"))
-    assert tokens[0] == "os-optics"
+
+def argv_of(command: list[str], **placeholders: str) -> list[str]:
+    """``command`` (a ``next_argv`` entry of an output) as ``main`` argv, placeholders replaced."""
+
+    assert command[0] == "os-optics"
     out = []
-    for token in tokens[1:]:
+    for token in command[1:]:
         for name, value in placeholders.items():
             if token == name or token.startswith(name + "/"):
                 token = value + token[len(name):]
@@ -71,16 +74,17 @@ def argv_of(command: str, **placeholders: str) -> list[str]:
     return out
 
 
-def run_command(command: str, *, catalog: str = ZOOM_CATALOG, **placeholders: str) -> tuple[int, dict | None]:
-    argv = argv_of(command, **placeholders)
-    return run(*argv, mechanical=argv[:2] != ["project", "run"], catalog=catalog)
+def run_command(command: list[str], **placeholders: str) -> tuple[int, dict | None]:
+    """Run a printed command as it is (its own ``--mechanical`` / ``--catalog``), placeholders replaced."""
+
+    return run(*argv_of(command, **placeholders), mechanical=False)
 
 
 class _Parsed(BaseException):
     """Raised once the CLI has parsed its arguments (nothing runs)."""
 
 
-def parses(command: str) -> bool:
+def parses(command: list[str]) -> bool:
     """Whether ``command`` parses with the CLI's argument parser (placeholders filled in with plain names)."""
 
     from os_optics import cli_commerce
@@ -102,17 +106,29 @@ def parses(command: str) -> bool:
     return False
 
 
-def today_next(plan_dir: str) -> list[str]:
-    return [f"os-optics assembly plan show {plan_dir} --items", f"os-optics assembly plan check {plan_dir}",
-            f"os-optics view {plan_dir}", f"os-optics assembly plan draw {plan_dir} --out DRAWING_DIR",
-            f"os-optics assembly plan bom {plan_dir} --purchase --out BOM.json"]
+def inputs(catalog: str | None = None, *, mechanical: bool = True) -> list[str]:
+    """The inputs a printed command carries: every ``--mechanical`` file, then ``--catalog`` (absolute paths)."""
+
+    out = [word for path in (MECHANICAL if mechanical else ()) for word in ("--mechanical", command_path(path))]
+    return out + (["--catalog", command_path(catalog)] if catalog else [])
 
 
-def recovery_next(plan_dir: str, project_hash: str, ids=CONFIGURATIONS) -> list[str]:
-    stored = Path(plan_dir) / "projects" / f"{project_hash}.json"
-    return [f"os-optics project run {stored} --out-dir RUN_DIR"] + [
-        f"os-optics assembly plan derive RUN_DIR/configurations/{c}/project.json --run RUN_DIR/configurations/{c} "
-        f"--from {plan_dir} --out NEW_PLAN_DIR_{c}" for c in ids]
+def today_next(plan_dir: str, catalog: str | None = None) -> list[list[str]]:
+    """The summary's commands of a plan derived with the fixture mechanical document (and ``catalog``): show, check,
+    view (left out with ``--catalog``: it has none), draw, purchase BOM."""
+
+    p = command_path(plan_dir)
+    view = [] if catalog else [["os-optics", "view", p, *inputs()]]
+    return [[*PLAN, "show", p, "--items", *inputs(catalog)], [*PLAN, "check", p, *inputs(catalog)], *view,
+            [*PLAN, "draw", p, "--out", "DRAWING_DIR", *inputs(catalog)],
+            [*PLAN, "bom", p, "--purchase", "--out", "BOM.json", *inputs(catalog)]]
+
+
+def recovery_next(plan_dir: str, project_hash: str, ids=CONFIGURATIONS, catalog: str = ZOOM_CATALOG) -> list[list[str]]:
+    stored = command_path(Path(plan_dir) / "projects" / f"{project_hash}.json")
+    return [["os-optics", "project", "run", stored, "--out-dir", "RUN_DIR", *inputs(catalog, mechanical=False)]] + [
+        [*PLAN, "derive", f"RUN_DIR/configurations/{c}/project.json", "--run", f"RUN_DIR/configurations/{c}",
+         "--from", command_path(plan_dir), "--out", f"NEW_PLAN_DIR_{c}", *inputs(catalog)] for c in ids]
 
 
 def plan_document(plan_dir: str | Path) -> dict:
@@ -149,10 +165,10 @@ def zoom(tmp_path_factory):
     code, derived = run("assembly", "plan", "derive", project_file, "--out", plan, catalog=ZOOM_CATALOG)
     assert code == 0, derived
     run_all = (tmp / "RUN_ALL").as_posix()
-    code, ran = run_command(derived["next"][0], RUN_DIR=run_all)
+    code, ran = run_command(derived["next_argv"][0], RUN_DIR=run_all)
     assert code == 0, ran
     plan_c1 = (tmp / "PLAN_C1").as_posix()
-    code, c1 = run_command(derived["next"][1], RUN_DIR=run_all, **{"NEW_PLAN_DIR_config-1": plan_c1})
+    code, c1 = run_command(derived["next_argv"][1], RUN_DIR=run_all, **{"NEW_PLAN_DIR_config-1": plan_c1})
     assert code == 0, c1
     return SimpleNamespace(tmp=tmp, project=project, project_file=project_file, plan=plan, plan_dir=derived["plan_dir"],
                            derived=derived, run_all=run_all, plan_c1=plan_c1, c1=c1,
@@ -186,10 +202,11 @@ def test_derive_of_a_project_with_configurations_reports_its_base_geometry(zoom)
     assert finding["source"] == "CHECK"
     assert finding["details"] == {"configurations": CONFIGURATIONS, "configurations_total": 3, "geometry_matches": ["config-2"]}
     assert len(finding["message"]) <= 400 and "--configuration" not in finding["message"]
-    nxt = zoom.derived["next"]
+    nxt = zoom.derived["next_argv"]
     assert nxt[:4] == recovery_next(zoom.plan_dir, zoom.project_hash)
-    assert nxt[4:] == today_next(zoom.plan_dir)
-    assert all(parses(command) for command in nxt)
+    assert nxt[4:] == today_next(zoom.plan_dir, ZOOM_CATALOG)
+    assert "catalog import" in zoom.derived["next_note"]  # view has no --catalog: the missing input is named
+    assert len(zoom.derived["next"]) == len(nxt) and all(parses(command) for command in nxt)
 
 
 def test_reopen_show_and_check_agree_on_the_configuration_finding(zoom):
@@ -218,12 +235,13 @@ def test_run_optics_of_a_base_geometry_plan_refuses_with_supported_commands(zoom
     details = doc["error"]["details"]
     assert details["configurations"] == CONFIGURATIONS and details["configurations_total"] == 3
     assert details["geometry_matches"] == ["config-2"]
+    assert details["next_argv"] == zoom.derived["next_argv"][:4]
     assert details["next"] == zoom.derived["next"][:4]
-    assert all(parses(command) for command in details["next"])
+    assert all(parses(command) for command in details["next_argv"])
     # the printed commands run: next[0] made RUN_ALL and next[1] PLAN_C1 (module fixture); config-3 runs here
     base = plan_document(zoom.plan)
     plan_c3 = (zoom.tmp / "PLAN_C3").as_posix()
-    code, c3 = run_command(details["next"][3], RUN_DIR=zoom.run_all, **{"NEW_PLAN_DIR_config-3": plan_c3})
+    code, c3 = run_command(details["next_argv"][3], RUN_DIR=zoom.run_all, **{"NEW_PLAN_DIR_config-3": plan_c3})
     assert code == 0, c3
     for summary, plan_dir in ((zoom.c1, zoom.plan_c1), (c3, plan_c3)):
         assert summary["optics_results"] == "CURRENT" and FINDING not in {f["code"] for f in summary["findings"]}
@@ -253,10 +271,11 @@ def test_derive_with_a_configurations_run_directory(zoom):
     assert "os-optics" not in error["message"] and "FileNotFoundError" not in error["message"]
     assert not out.exists()
     run_dir = Path(zoom.run_all)
-    assert error["details"]["next"] == [
-        f"os-optics assembly plan derive {run_dir / 'configurations' / c / 'project.json'} --run {run_dir / 'configurations' / c} "
-        f"--out NEW_PLAN_DIR_{c}" for c in CONFIGURATIONS]
-    code, c1 = run_command(error["details"]["next"][0], **{"NEW_PLAN_DIR_config-1": (zoom.tmp / "D-c1").as_posix()})
+    assert error["details"]["next_argv"] == [
+        [*PLAN, "derive", f"{command_path(run_dir / 'configurations' / c)}/project.json", "--run",
+         command_path(run_dir / "configurations" / c), "--out", f"NEW_PLAN_DIR_{c}", *inputs(ZOOM_CATALOG)]
+        for c in CONFIGURATIONS]
+    code, c1 = run_command(error["details"]["next_argv"][0], **{"NEW_PLAN_DIR_config-1": (zoom.tmp / "D-c1").as_posix()})
     assert code == 0 and c1["optics_results"] == "CURRENT"
     # another configuration's run
     code, other = run("assembly", "plan", "derive", f"{zoom.run_all}/configurations/config-3/project.json", "--run",
@@ -288,18 +307,19 @@ def test_a_run_of_another_geometry_never_becomes_current(zoom):
     run_dir = Path(zoom.run_all)
     code, doc = run("assembly", "plan", "check", zoom.plan, "--run", zoom.run_all, catalog=ZOOM_CATALOG)
     assert code == 65 and doc["error"]["code"] == "RUN_HAS_CONFIGURATIONS"
-    assert doc["error"]["details"]["next"] == [f"os-optics assembly plan check {Path(zoom.plan)} --run {run_dir / 'configurations' / c}"
-                                               for c in CONFIGURATIONS]
-    for command in doc["error"]["details"]["next"]:
+    assert doc["error"]["details"]["next_argv"] == [
+        [*PLAN, "check", command_path(zoom.plan), "--run", command_path(run_dir / "configurations" / c), *inputs(ZOOM_CATALOG)]
+        for c in CONFIGURATIONS]
+    for command in doc["error"]["details"]["next_argv"]:
         code, checked = run_command(command)
         assert code == 0 and checked["optics_results"] == "STALE"
     code, doc = run("assembly", "plan", "check", zoom.plan_c1, "--run", zoom.run_all, catalog=ZOOM_CATALOG)
     assert code == 65 and doc["error"]["code"] == "RUN_HAS_CONFIGURATIONS"
     states = {}
-    for command in doc["error"]["details"]["next"]:
+    for command in doc["error"]["details"]["next_argv"]:
         code, checked = run_command(command)
         assert code == 0
-        states[command.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]] = checked["optics_results"]
+        states[command[command.index("--run") + 1].rsplit("/", 1)[-1]] = checked["optics_results"]
     assert states == {"config-1": "CURRENT", "config-2": "STALE", "config-3": "STALE"}
     # a bound run of another configuration stays STALE
     plan_c1 = zoom.tmp / "PLAN_C1-bound"
@@ -334,7 +354,7 @@ def test_projects_without_configurations_and_ordinary_plans_are_unchanged(ordina
         document = plan_document(case.plan)
         assert finding_of(document) is None
         assert (case.derived["plan_id"], case.derived["content_digest"]) == BASELINE[name]
-        assert case.derived["next"] == today_next(case.derived["plan_dir"])
+        assert case.derived["next_argv"] == today_next(case.derived["plan_dir"], case.catalog)
     # an ordinary run: directory freshness, as before
     run_dir = (ordinary.tmp / "ks-run").as_posix()
     code, _ = run("project", "run", ordinary.kingslake.project, "--out-dir", run_dir, mechanical=False, catalog=KINGSLAKE_CATALOG)
@@ -409,5 +429,5 @@ def test_a_project_with_one_configuration_is_planned_on_its_base_geometry(zoom):
     code, doc = run("assembly", "plan", "run-optics", plan, "--out", out.as_posix(), catalog=ZOOM_CATALOG)
     assert code == 65 and doc["error"]["code"] == FINDING and not out.exists()
     digest = plan_document(plan)["bindings"]["project"]["project_hash"]["digest"]
-    assert doc["error"]["details"]["next"] == recovery_next(derived["plan_dir"], digest, ["config-2"])
-    assert all(parses(command) for command in doc["error"]["details"]["next"])
+    assert doc["error"]["details"]["next_argv"] == recovery_next(derived["plan_dir"], digest, ["config-2"])
+    assert all(parses(command) for command in doc["error"]["details"]["next_argv"])
