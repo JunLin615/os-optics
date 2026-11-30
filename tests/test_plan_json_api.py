@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 
 import derive_helpers as h
-from mechanical_fixture import fixture_path
+from mechanical_fixture import fixture_document, fixture_path
 
+from os_optics.assembly_plan.mechanical import canonical_mechanical_bytes, seal_mechanical_document
 from os_optics.local import json_api
 
 METHODS = ("derive_assembly_plan", "check_assembly_plan", "apply_assembly_plan_ops", "assembly_plan_preview", "assembly_plan_drawing",
@@ -87,3 +88,24 @@ def test_a_drawing_with_nothing_to_dimension_is_refused_with_its_own_code():
     edited = json_api.apply_assembly_plan_ops(derived["plan"], derived["project"], details["mountable"][0]["ops"], mechanical,
                                               catalog=cat)
     assert edited["ok"] and edited["plan"]["revision"] == 2
+
+
+def test_a_purchase_edit_through_the_json_api_keeps_the_known_mount_finding():
+    """The pure edit (no plan directory) keeps the derivation's ``MOUNT_NOT_FOUND`` through a purchase-only op (#112)."""
+
+    cat, project, _ = _inputs()
+    document = fixture_document()
+    document["identities"] = [i for i in document["identities"]
+                              if i["kind"] != "MOUNT" or i["opensci_sku"] == "OS-MECH-TEST-MIRROR-MOUNT-KIN-D25"]
+    mechanical = [json.loads(canonical_mechanical_bytes(seal_mechanical_document(document)))]
+    derived = json_api.derive_assembly_plan(project, mechanical, catalog=cat)
+    known = [(f["finding_id"], f["item_ids"], f["source"]) for f in derived["findings"] if f["code"] == "MOUNT_NOT_FOUND"]
+    assert derived["ok"] and derived["status"]["state"] == "READY_WITH_WARNINGS"
+    assert [k[1:] for k in known] == [(["opt-1"], "DERIVE")]
+    edited = json_api.apply_assembly_plan_ops(derived["plan"], derived["project"], [{"op": "set_purchase", "item_id": "opt-1",
+                                                                                     "selected": True, "spare_units": 1}],
+                                              mechanical, catalog=cat)
+    assert edited["ok"] and edited["status"]["state"] == "READY_WITH_WARNINGS", edited
+    assert [(f["finding_id"], f["item_ids"], f["source"]) for f in edited["findings"] if f["code"] == "MOUNT_NOT_FOUND"] == known
+    assert edited["op_results"][0]["changed_items"] == ["opt-1"]
+    assert next(i["purchase"] for i in edited["plan"]["items"] if i["item_id"] == "opt-1")["spare_units"] == 1
