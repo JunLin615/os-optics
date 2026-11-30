@@ -96,13 +96,13 @@ def test_e4_replaces_complete_window_and_enforces_paired_part_dimensions():
             assert "diameter" in report["reason"]
 
 
-def test_supplier_average_keeps_original_weighting():
+def test_manufacturer_average_keeps_original_weighting():
     doc = window("ZNSE", thickness=5)
-    with pytest.raises(ValueError, match="supplier"):
+    with pytest.raises(ValueError, match="manufacturer"):
         choose(doc, "znse-thorlabs-e4-average", "ZNSE", band=(2000,13000))
-    run = run_optical_project(choose(doc, "znse-thorlabs-e4-average", "ZNSE", band=(2000,13000), supplier_average=True))
+    run = run_optical_project(choose(doc, "znse-thorlabs-e4-average", "ZNSE", band=(2000,13000), manufacturer_average=True))
     report, = run.material_budgets
-    assert report["status"] == "SUPPLIER_BAND_AVERAGE" and not report["observations"]
+    assert report["status"] == "MANUFACTURER_BAND_AVERAGE" and not report["observations"]
     assert report["component_transmission"]["minimum"] == pytest.approx(.92)
 
 
@@ -144,6 +144,6 @@ def test_native_average_refuses_wrong_incidence():
     angle = math.radians(5)
     c,s = math.cos(angle), math.sin(angle)
     doc["components"][1]["nominal_pose"]["quaternion_wxyz"] = [(c-s)/2, (c-s)/2, (c+s)/2, (c+s)/2]
-    edited = choose(doc, "znse-thorlabs-e4-average", "ZNSE", band=(2000,13000), supplier_average=True)
+    edited = choose(doc, "znse-thorlabs-e4-average", "ZNSE", band=(2000,13000), manufacturer_average=True)
     report, = run_optical_project(edited).material_budgets
     assert report["status"] == "UNAVAILABLE" and "incidence" in report["reason"]

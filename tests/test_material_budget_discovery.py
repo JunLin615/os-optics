@@ -24,7 +24,7 @@ def test_customer_can_find_every_option_at_its_native_scope():
 
 def test_discovery_keeps_native_averages_points_and_partial_bands_identifiable():
     avg = budget_option("znse-thorlabs-e4-average")
-    assert coverage(avg, (2000, 13000)) == "supplier_average"
+    assert coverage(avg, (2000, 13000)) == "manufacturer_average"
     assert coverage(avg, (3000, 5000)) == "none"
     ge = budget_option("ge-umicore-absorption-maxima")
     assert coverage(ge, (4000, 4000)) == "listed_points"

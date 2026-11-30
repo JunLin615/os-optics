@@ -72,6 +72,6 @@ The Project records the component, material, band, option ID and evidence digest
 
 Read `material_budgets` in the power budget and targets. Each component is compared independently with the same traced design. A specimen attenuation limit gives a conditional throughput bound. A design allowance gives an estimate. The difference in guaranteed throughput and the possible change in actual power can be different when the original trace had unknown loss. Physical absorption and heat retain their original ledger entries.
 
-Finished-window evidence includes both faces. Check the stated grade, part, thickness, coatings and incidence against the hardware. A supplier's average applies only to its original full band and weighting. Select that metric with `project budget-option … --supplier-average`. An individual measured line applies at its stated wavelength. The report gives the reason when a scenario cannot determine a monitor result.
+Finished-window evidence includes both faces. Check the stated grade, part, thickness, coatings and incidence against the hardware. A manufacturer's average applies only to its original full band and weighting. Select that metric with `project budget-option … --manufacturer-average`. An individual measured line applies at its stated wavelength. The report gives the reason when a scenario cannot determine a monitor result.
 
 Inspect an existing component with the same `project budget-option` command without `--select` and `-o`. The `requires_change` rows show which dimensions or temperatures conflict with the modeled component.

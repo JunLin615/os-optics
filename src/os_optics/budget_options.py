@@ -63,7 +63,7 @@ def coverage(option: dict, band_nm) -> str:
         return "listed_points" if any(lo <= Decimal(w) <= hi for w, _ in option["points_um"]) else "none"
     first, last = map(Decimal, option["band_um"])
     if option["spectral_scope"] == "band_average":
-        return "supplier_average" if (lo, hi) == (first, last) else "none"
+        return "manufacturer_average" if (lo, hi) == (first, last) else "none"
     if first <= lo and hi <= last:
         return "full_band"
     return "partial_band" if max(lo, first) <= min(hi, last) else "none"

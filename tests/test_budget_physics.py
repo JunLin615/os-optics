@@ -73,13 +73,13 @@ def test_pointwise_maxima_do_not_connect_two_wavelengths():
     assert r["transmission"]["minimum_inclusive"] and r["input_quantity"]["value"] == "0.01"
 
 
-def test_supplier_average_only_uses_the_declared_metric_and_band():
+def test_manufacturer_average_only_uses_the_declared_metric_and_band():
     row = option("external_transmittance", ">", "0.92", spectral_scope="band_average", band_um=["2","13"])
     for band, average in [((4,4),False),((3,5),True),((2,13),False)]:
         with pytest.raises(ValueError, match="complete stated band"):
-            budget(row, band_um=band, supplier_average=average)
+            budget(row, band_um=band, manufacturer_average=average)
     for length in [3,5]:
-        r = budget(row, path_mm=length, band_um=(2,13), supplier_average=True)
+        r = budget(row, path_mm=length, band_um=(2,13), manufacturer_average=True)
         assert r["selected_power_W"]["minimum"] == 0.92 * 0.001
 
 

@@ -26,7 +26,7 @@ def register(catalog, project) -> None:
     mode = choice.add_mutually_exclusive_group()
     mode.add_argument("--select", metavar="OPTION_ID", help="use the named source as an explicit budget assumption")
     mode.add_argument("--skip", action="store_true", help="retain the material's existing loss model and record the choice")
-    choice.add_argument("--supplier-average", action="store_true", help="use the supplier's original full-band average metric")
+    choice.add_argument("--manufacturer-average", action="store_true", help="use the manufacturer's original full-band average metric")
     choice.add_argument("-o", "--out", help="write the validated edited Project, which may be the input file")
     choice.set_defaults(handler=_project)
 
@@ -46,8 +46,8 @@ def _project(args: argparse.Namespace) -> int:
     from .local.material_budgets import project_budget_options, set_budget_selection
 
     editing = args.select is not None or args.skip
-    if (args.supplier_average and args.select is None) or (args.out and not editing):
-        print("--supplier-average requires --select, and -o requires --select or --skip", file=sys.stderr)
+    if (args.manufacturer_average and args.select is None) or (args.out and not editing):
+        print("--manufacturer-average requires --select, and -o requires --select or --skip", file=sys.stderr)
         return 64
     try:
         raw = Path(args.project).read_bytes()
@@ -56,7 +56,7 @@ def _project(args: argparse.Namespace) -> int:
             raise ValueError("expected a Project JSON object")
         if editing:
             updated = set_budget_selection(project, instance_id=args.component, material_id=args.material,
-                                           band_nm=tuple(args.band_nm), option_id=args.select, supplier_average=args.supplier_average)
+                                           band_nm=tuple(args.band_nm), option_id=args.select, manufacturer_average=args.manufacturer_average)
             if args.out:
                 _write_atomically(args.out, (json.dumps(updated, indent=2) + "\n").encode("utf-8"))
                 report = {"out": args.out, "selection": next(s for s in updated["material_budget_selections"]

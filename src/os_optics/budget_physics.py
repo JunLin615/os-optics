@@ -55,7 +55,7 @@ def _assess(interval: _Interval, minimum: float | None, maximum: float | None) -
     return "INDETERMINATE"
 
 
-def _evidence_value(option: dict[str, Any], band: tuple[Decimal, Decimal], supplier_average: bool) -> str:
+def _evidence_value(option: dict[str, Any], band: tuple[Decimal, Decimal], manufacturer_average: bool) -> str:
     scope = option["spectral_scope"]
     if scope == "listed_wavelengths":
         if band[0] == band[1]:
@@ -65,8 +65,8 @@ def _evidence_value(option: dict[str, Any], band: tuple[Decimal, Decimal], suppl
         raise ValueError("a listed wavelength must match the evaluation wavelength exactly")
     native_band = tuple(Decimal(value) for value in option["band_um"])
     if scope == "band_average":
-        if not supplier_average or band != native_band:
-            raise ValueError("a supplier band average requires the complete stated band and original weighting")
+        if not manufacturer_average or band != native_band:
+            raise ValueError("a manufacturer band average requires the complete stated band and original weighting")
     elif scope == "continuous_band":
         if band[0] < native_band[0] or band[1] > native_band[1]:
             raise ValueError("requested wavelengths extend outside the selected evidence")
@@ -140,7 +140,7 @@ def _comparison(baseline: _Interval, selected: _Interval, kind: str, skip: bool,
 def evaluate_budget(option: dict[str, Any] | None, *, band_um: tuple[Decimal, Decimal], path_mm: float,
                     incident_power_W: float, minimum_W: float | None = None, maximum_W: float | None = None,
                     baseline_power_W: tuple[float, float] | None = None, transmission_scale: float = 1.0,
-                    supplier_average: bool = False) -> dict[str, Any]:
+                    manufacturer_average: bool = False) -> dict[str, Any]:
     """Compare a conditional power budget with the original (skip) power or interval.
 
     incident_power_W times transmission_scale is the collected power with the selected
@@ -152,7 +152,7 @@ def evaluate_budget(option: dict[str, Any] | None, *, band_um: tuple[Decimal, De
     transmission_scale at one, or supply the physical baseline interval explicitly.
 
     A point query repeats the wavelength in band_um. A band-average query represents the
-    supplier's own interval and weighting, and must explicitly request supplier_average.
+    manufacturer's own interval and weighting, and must explicitly request manufacturer_average.
     """
     band = tuple(Decimal(str(value)) for value in band_um)
     if len(band) != 2 or not all(v.is_finite() and v > 0 for v in band) or band[0] > band[1]:
@@ -172,7 +172,7 @@ def evaluate_budget(option: dict[str, Any] | None, *, band_um: tuple[Decimal, De
     if option is None:
         selected, selected_kind = baseline, base_kind
     else:
-        value = _evidence_value(option, band, supplier_average)
+        value = _evidence_value(option, band, manufacturer_average)
         transmission, kind = _transmission(option, value, path_mm)
         selected = transmission.scaled(reference)
         selected_kind = "EXACT" if reference == 0 else kind
@@ -192,7 +192,7 @@ def evaluate_budget_lines(option: dict[str, Any] | None, *, lines: list[tuple[De
     throughput can be inferred. The caller must establish this cap for the scenario.
     The transmission ratio refers to the traced direct arrivals only.
 
-    No spectral weights are inferred. A supplier's native band average cannot substitute
+    No spectral weights are inferred. A manufacturer's native band average cannot substitute
     for the response at any one of these wavelengths. Interfering arrivals must be handled
     by a field calculation and must not be passed as incoherent powers.
     """

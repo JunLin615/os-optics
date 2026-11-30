@@ -68,10 +68,10 @@ def _selection_option(choice, request):
     if scope == "none":
         raise ValueError(f"{choice.option_id} has no applicable evidence for the selected band")
     if option["spectral_scope"] == "band_average":
-        if not choice.supplier_average or scope != "supplier_average":
-            raise ValueError("a band average requires the complete supplier band and explicit supplier weighting")
-    elif choice.supplier_average:
-        raise ValueError("supplier_average applies only to a supplier band-average option")
+        if not choice.manufacturer_average or scope != "manufacturer_average":
+            raise ValueError("a band average requires the complete manufacturer band and explicit manufacturer weighting")
+    elif choice.manufacturer_average:
+        raise ValueError("manufacturer_average applies only to a manufacturer band-average option")
     return option, component, medium
 
 
@@ -81,15 +81,15 @@ def validate_selections(project, request):
 
 
 def set_budget_selection(project: dict, *, instance_id: str, material_id: str, band_nm: tuple[float, float],
-                         option_id: str | None, supplier_average: bool = False) -> dict:
+                         option_id: str | None, manufacturer_average: bool = False) -> dict:
     """Replace one component selection, leaving every other material and component as the designer specified."""
     request = check_budget_component(project, instance_id, material_id)
     selections = [s for s in project.get("material_budget_selections") or () if s["instance_id"] != instance_id]
     choice = {"instance_id": instance_id, "material_id": material_id, "band_nm": list(band_nm)}
     if option_id is not None:
         choice.update(option_id=option_id, source_sha256=option_content_sha256(budget_option(option_id)))
-    if supplier_average:
-        choice["supplier_average"] = True
+    if manufacturer_average:
+        choice["manufacturer_average"] = True
     validated = parse_project_document({**project, "material_budget_selections": [*selections, choice]})
     validate_selections(validated, request)
     return validated.payload()
@@ -186,7 +186,7 @@ def _finished_geometry(component, medium, option):
     ranges = option.get("thickness_ranges_mm")
     if ranges and not any(float(lo) <= thickness <= float(hi) for lo, hi in ranges):
         allowed = ", ".join(str(lo) if lo == hi else f"{lo} to {hi}" for lo, hi in ranges)
-        raise ValueError(f"window thickness {thickness:g} mm is outside the supplier specification ({allowed} mm)")
+        raise ValueError(f"window thickness {thickness:g} mm is outside the manufacturer specification ({allowed} mm)")
     variants = option.get("component_variants", ())
     if variants:
         # The compiled radius is the clear semi-aperture; mount_margin_mm completes the mechanical radius.
@@ -200,7 +200,7 @@ def _finished_geometry(component, medium, option):
             diameter = 2 * (faces[0].aperture.radius_mm + faces[0].mount_margin_mm)
         if not any(float(v["thickness_range_mm"][0]) <= thickness <= float(v["thickness_range_mm"][1])
                    and float(v["diameter_range_mm"][0]) <= diameter <= float(v["diameter_range_mm"][1]) for v in variants):
-            raise ValueError(f"no supplier variant matches both the diameter ({diameter:g} mm) and thickness ({thickness:g} mm)")
+            raise ValueError(f"no manufacturer variant matches both the diameter ({diameter:g} mm) and thickness ({thickness:g} mm)")
     return thickness
 
 
@@ -240,16 +240,16 @@ def _report_observations(report, choice, component, medium, option, project, req
     if option:
         external = option["quantity"] == "external_transmittance"
         _check_conditions(component, medium, project.effective_environment.temperature_c, option)
-        if choice.supplier_average:
+        if choice.manufacturer_average:
             if option.get("incidence_deg") is not None:
                 entrance = f"{choice.instance_id}/{component.surfaces[0].surface_id}"
                 angles = [seg.angle_of_incidence_deg for path in result.paths for seg in path.segments if seg.end_surface_id == entrance]
                 if not angles or any(angle is None or abs(angle - float(option["incidence_deg"])) > 1e-6 for angle in angles):
-                    raise ValueError("the supplier-average incidence condition is not established for this window")
-            # This is the supplier's own weighting; a project's lines or detector impose a different weighting.
-            report.update(status="SUPPLIER_BAND_AVERAGE", component_transmission=evaluate_budget(
+                    raise ValueError("the manufacturer-average incidence condition is not established for this window")
+            # This is the manufacturer's own weighting; a project's lines or detector impose a different weighting.
+            report.update(status="MANUFACTURER_BAND_AVERAGE", component_transmission=evaluate_budget(
                 option, band_um=tuple(x / 1000 for x in band), path_mm=0, incident_power_W=1,
-                supplier_average=True)["transmission"], reason="original supplier weighting only; no monitor target reassessed")
+                manufacturer_average=True)["transmission"], reason="original manufacturer weighting only; no monitor target reassessed")
             return
         if scope_issues or result.outcome is None or not result.outcome.execution.complete:
             raise ValueError("physical run incomplete or outside model scope")
