@@ -88,12 +88,12 @@ def require(shell: str) -> list[str]:
     pytest.skip(reason)
 
 
-def child_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The environment of a shell run: this process's, without ``SCRUBBED`` (unless ``env`` sets them), with ``env`` on
-    top and the interpreter's directory first on PATH."""
+def child_env(env: Mapping[str, str] | None = None, *, base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment of a shell run: ``base`` (default this process's) without ``SCRUBBED`` (unless ``env`` sets
+    them), with ``env`` on top and the interpreter's directory first on PATH."""
 
     extra = dict(env or {})
-    out = {k: v for k, v in os.environ.items() if k not in SCRUBBED}
+    out = {k: v for k, v in (os.environ if base is None else base).items() if k not in SCRUBBED}
     out.update(extra)
     scripts = str(Path(sys.executable).parent)
     out["PATH"] = scripts + os.pathsep + out.get("PATH", "")

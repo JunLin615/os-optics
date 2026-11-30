@@ -26,7 +26,7 @@ from os_optics.client.shell_words import (command_line, command_path, device_she
                                           quote_posix, quote_powershell, shells_text)
 from os_optics.deployment import default_account_origin
 from test_commerce_cli import token_file
-from shell_harness import child_env, decoded, require_shell, run_in_shell
+from shell_harness import child_env, require, run_text
 from test_bom_quote_cli import CHOSEN_LABEL, DEFAULT_LABEL, SECRETS, labelled_state, token_labels
 from test_commerce_client import AGENT, new_state
 
@@ -498,7 +498,7 @@ def test_continuations_with_a_token_file_execute_in_each_shell(kind, env, tmp_pa
     the confirmed order command, a refused ``order create`` of an already ordered quote (DESIGN_ALREADY_ORDERED) and the
     additional-order command its hint names -- every one at the chosen service with the chosen token."""
 
-    require_shell(kind)
+    require(kind)
     folder = _hard_folder(tmp_path)
     ready = folder / "the bom.json"
     ready.write_text(json.dumps(BOM), encoding="utf-8")
@@ -513,8 +513,8 @@ def test_continuations_with_a_token_file_execute_in_each_shell(kind, env, tmp_pa
         shell_env = child_env({"OPENSCI_TOKEN_FILE": str(default_file)}, base=_shell_env(env, default.url, plain=True))
 
         def run(line: str) -> tuple[int, dict]:
-            done = run_in_shell(kind, line, shell_env)
-            out, err = decoded(done)
+            done = run_text(kind, line, cwd=tmp_path, env=shell_env)
+            out, err = done.stdout, done.stderr
             assert not any(secret in out + err for secret in SECRETS)
             assert out.strip(), err
             return done.returncode, json.loads(out)
@@ -540,12 +540,8 @@ def test_continuations_with_a_token_file_execute_in_each_shell(kind, env, tmp_pa
         error = refused["error"]
         assert code == 67 and error["code"] == "DESIGN_ALREADY_ORDERED" and error["recovery"] == "CONFIRM_ADDITIONAL_ORDER"
         expected = ["os-optics", "order", "create", rid, "--additional-order", *selection]
-        if kind in device_shells():
-            hinted = printed_command(expected)[2][kind]
-            assert hinted in error["hint"], error["hint"]
-        else:  # (PowerShell on Linux: the device prints sh only; the same argument list quoted for PowerShell)
-            assert printed_command(expected)[0] in error["hint"], error["hint"]
-            hinted = printed_command(expected, BOTH)[2][kind]
+        hinted = printed_command(expected)[2][kind]
+        assert hinted in error["hint"], error["hint"]
         orders = len(chosen.state.orders)
         code, extra = run(hinted)
         assert code == 0 and extra["order"]["integrity"]["commercial_resolution_id"] == rid
