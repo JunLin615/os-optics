@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-from copy import deepcopy
 from decimal import Decimal, InvalidOperation
-from functools import lru_cache
 from importlib.resources import files
 from typing import Any
+
+from .units import NM_PER_UM
 
 # Catalogue identities with an established composition. Avoid matching arbitrary customer glass names by prefix.
 _FAMILIES = {
@@ -23,7 +23,6 @@ def material_family(material_id: str) -> str | None:
     return next((family for family, ids in _FAMILIES.items() if key in ids), None)
 
 
-@lru_cache(maxsize=1)
 def _options() -> dict[str, dict]:
     data = json.loads(files("os_optics").joinpath("material_budget_options.v1.json").read_bytes())
     if (data["schema"], data["schema_version"]) != ("opensci.material_budget_options", "1"):
@@ -36,7 +35,7 @@ def _options() -> dict[str, dict]:
 
 def budget_option(option_id: str) -> dict:
     try:
-        return deepcopy(_options()[option_id])
+        return _options()[option_id]
     except KeyError:
         raise ValueError(f"unknown material budget option: {option_id}") from None
 
@@ -48,7 +47,7 @@ def option_content_sha256(option: dict) -> str:
 
 def _band_um(band_nm) -> tuple[Decimal, Decimal]:
     try:
-        lo, hi = (Decimal(str(value)) / 1000 for value in band_nm)
+        lo, hi = (Decimal(str(value)) / NM_PER_UM for value in band_nm)
         if lo.is_finite() and hi.is_finite() and 0 < lo <= hi:
             return lo, hi
     except (InvalidOperation, TypeError, ValueError):
@@ -77,7 +76,7 @@ def discover(material_id: str, band_nm) -> dict[str, Any]:
         if option["material"] == family:
             scope = coverage(option, band_nm)
             if scope != "none":
-                matching.append({**deepcopy(option), "coverage": scope})
+                matching.append({**option, "coverage": scope})
     return {"material": material_id, "family": family, "band_nm": list(band_nm), "skip_available": True,
             "matching_basis": "Composition and wavelength. A selected budget assumes its stated grade, specimen or finished window.",
             "options": matching}

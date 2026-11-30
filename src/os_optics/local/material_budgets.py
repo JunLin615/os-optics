@@ -10,6 +10,13 @@ from ..budget_options import budget_option, coverage, discover, material_family,
 from ..budget_physics import evaluate_budget, evaluate_budget_lines
 from ..contracts.request import ValidationRequest
 from ..project_document import parse_project_document
+from ..units import NM_PER_UM
+
+# Reference coating and numerical checks used for a single-pass throughput budget.
+_UNIT_COATING_BAND_NM = (1, 1e9)
+_INCIDENCE_MATCH_DEG = 1e-6  # compare traced angles with the stated incidence
+_MONITOR_SUM_REL_TOL = 1e-10  # direct arrival sum versus the monitor's reported power
+_AXIAL_NORMAL_TOL = 1e-9  # allowable rounding of an axial unit normal
 
 
 def _medium(request, instance_id, material_id):
@@ -115,7 +122,7 @@ def _reference(request, instance_id, medium, external):
             if face.get(side) == medium:
                 face[side] = unique
         if external:
-            face["interaction"] = {"kind": "refract", "coating": {"kind": "constant", "valid_wavelength_nm": [1, 1e9]}}
+            face["interaction"] = {"kind": "refract", "coating": {"kind": "constant", "valid_wavelength_nm": _UNIT_COATING_BAND_NM}}
     reference = evaluate(ValidationRequest.model_validate(doc), capabilities=("plane_bounds",))
     return reference, unique
 
@@ -159,17 +166,17 @@ def _line_inputs(reference, observation, instance, medium, band_nm, option):
             raise ValueError("this arrival does not make one transmitted pass through the selected component")
         if option.get("incidence_deg") is not None:
             angle = crossings[0].angle_of_incidence_deg
-            if angle is None or abs(angle - float(option["incidence_deg"])) > 1e-6:
+            if angle is None or abs(angle - float(option["incidence_deg"])) > _INCIDENCE_MATCH_DEG:
                 raise ValueError("the actual incidence angle is outside the source specification")
         if beam.power_W is None or not band_nm[0] <= Decimal(str(beam.wavelength_nm)) <= band_nm[1]:
             raise ValueError("an arriving line has unknown power or falls outside the selected band")
-        lines.append((Decimal(str(beam.wavelength_nm)) / 1000, interior[0].length_mm, beam.power_W))
+        lines.append((Decimal(str(beam.wavelength_nm)) / NM_PER_UM, interior[0].length_mm, beam.power_W))
     # A coherent sum, clipping or another receiver response needs more than per-arrival scalar transmission.
     if len({(a.beam.source_id, a.beam.spectral_index) for a in arrivals}) != len(arrivals):
         raise ValueError("multiple paths contribute to one source line at this monitor")
     if len({(a.coherence_group, a.beam.wavelength_nm) for a in arrivals}) != len(arrivals):
         raise ValueError("coherent arrivals at the same wavelength require a field calculation")
-    if not isclose(sum(v for _, _, v in lines), observation.total_power_W, rel_tol=1e-10, abs_tol=0):
+    if not isclose(sum(v for _, _, v in lines), observation.total_power_W, rel_tol=_MONITOR_SUM_REL_TOL, abs_tol=0):
         raise ValueError("the monitor response differs from the sum of its transmitted arrivals")
     extra = max(0.0, observation.power_upper_bound_W - observation.total_power_W) if observation.quantity_state == "BOUNDED" else 0.0
     return lines, extra
@@ -180,7 +187,7 @@ def _finished_geometry(component, medium, option):
     if (len(faces) != 2 or any(f.geometry != "plane" or f.interaction.kind != "refract" for f in faces)
             or any(medium not in (f.medium_positive, f.medium_negative) for f in faces)):
         raise ValueError("a finished-window specification requires a plane-parallel window of this material")
-    if any(abs(abs(f.normal[2]) - 1.0) > 1e-9 for f in faces):
+    if any(abs(abs(f.normal[2]) - 1.0) > _AXIAL_NORMAL_TOL for f in faces):
         raise ValueError("finished-window specification requires parallel axial faces")
     thickness = abs(faces[1].origin_mm[2] - faces[0].origin_mm[2])
     ranges = option.get("thickness_ranges_mm")
@@ -244,11 +251,11 @@ def _report_observations(report, choice, component, medium, option, project, req
             if option.get("incidence_deg") is not None:
                 entrance = f"{choice.instance_id}/{component.surfaces[0].surface_id}"
                 angles = [seg.angle_of_incidence_deg for path in result.paths for seg in path.segments if seg.end_surface_id == entrance]
-                if not angles or any(angle is None or abs(angle - float(option["incidence_deg"])) > 1e-6 for angle in angles):
+                if not angles or any(angle is None or abs(angle - float(option["incidence_deg"])) > _INCIDENCE_MATCH_DEG for angle in angles):
                     raise ValueError("the manufacturer-average incidence condition is not established for this window")
             # This is the manufacturer's own weighting; a project's lines or detector impose a different weighting.
             report.update(status="MANUFACTURER_BAND_AVERAGE", component_transmission=evaluate_budget(
-                option, band_um=tuple(x / 1000 for x in band), path_mm=0, incident_power_W=1,
+                option, band_um=tuple(x / NM_PER_UM for x in band), path_mm=0, incident_power_W=1,
                 manufacturer_average=True)["transmission"], reason="original manufacturer weighting only; no monitor target reassessed")
             return
         if scope_issues or result.outcome is None or not result.outcome.execution.complete:
@@ -276,7 +283,7 @@ def _report_observations(report, choice, component, medium, option, project, req
                                                  additional_upper_W=extra)
             else:
                 def compare(minimum=None, maximum=None):
-                    return evaluate_budget(None, band_um=tuple(v/1000 for v in band), path_mm=0, incident_power_W=baseline[1],
+                    return evaluate_budget(None, band_um=tuple(v / NM_PER_UM for v in band), path_mm=0, incident_power_W=baseline[1],
                                            baseline_power_W=baseline, minimum_W=minimum, maximum_W=maximum)
             comparison = compare()
             row.update({k: v for k, v in comparison.items() if k not in ("evidence", "target")}, status="AVAILABLE")

@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from .units import MM_PER_CM
+
 
 @dataclass(frozen=True)
 class _Interval:
@@ -81,7 +83,7 @@ def _transmission(option: dict[str, Any], value: str, path_mm: float) -> tuple[_
     if quantity in ("attenuation", "bulk_absorption") and option["unit"] == "cm^-1":
         if path_mm == 0:
             return _Interval(1, 1), "EXACT"
-        number = math.exp(-number * (path_mm / 10))
+        number = math.exp(-number * (path_mm / MM_PER_CM))
         relation = {"<=": ">=", "<": ">", ">=": "<=", ">": "<", "=": "=", "~": "~"}[relation]
     elif quantity == "external_transmittance" and option["unit"] == "1":
         if number > 1:

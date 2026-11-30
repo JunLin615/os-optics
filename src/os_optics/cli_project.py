@@ -135,10 +135,11 @@ def _write_atomically(path: str, data: bytes) -> None:
     target = Path(path)
     from tempfile import NamedTemporaryFile
 
-    with NamedTemporaryFile(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp", delete=False) as stream:
-        temporary = Path(stream.name)
+    stream = NamedTemporaryFile(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp", delete=False)
+    temporary = Path(stream.name)
     try:
-        temporary.write_bytes(data)
+        with stream:
+            stream.write(data)
         temporary.replace(target)
     finally:
         temporary.unlink(missing_ok=True)

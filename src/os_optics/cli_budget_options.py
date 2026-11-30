@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from .budget_options import discover
+from .cli_project import LOCAL_INPUT_ERROR, USAGE_ERROR
 
 
 def register(catalog, project) -> None:
@@ -36,7 +37,7 @@ def _list(args: argparse.Namespace) -> int:
         report = discover(args.material, args.band_nm)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
-        return 64
+        return USAGE_ERROR
     print(json.dumps(report, indent=2))
     return 0
 
@@ -48,7 +49,7 @@ def _project(args: argparse.Namespace) -> int:
     editing = args.select is not None or args.skip
     if (args.manufacturer_average and args.select is None) or (args.out and not editing):
         print("--manufacturer-average requires --select, and -o requires --select or --skip", file=sys.stderr)
-        return 64
+        return USAGE_ERROR
     try:
         raw = Path(args.project).read_bytes()
         project = json.loads(raw)
@@ -71,7 +72,7 @@ def _project(args: argparse.Namespace) -> int:
         return 0
     except OSError as exc:
         print(str(exc), file=sys.stderr)
-        return 64
+        return USAGE_ERROR
     except ValueError as exc:
         print(json.dumps({"status": "ERROR", "error": {"code": "INVALID_MATERIAL_BUDGET", "message": str(exc)}}))
-        return 65
+        return LOCAL_INPUT_ERROR

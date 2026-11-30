@@ -58,7 +58,6 @@ same way, and so is ``record`` with a selection of targets that leaves a declare
 from __future__ import annotations
 
 from collections.abc import Iterable
-from functools import cached_property
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -342,10 +341,20 @@ class EvaluationSession:
             assert ray_paths is not None
             scene = stages.run_view(document, catalog, lowered, result, ray_paths, view_settings=view_settings, model_kind=self.model_kind)
             did(VIEW)
+        budgets = ()
+        if document.material_budget_selections:
+            if plan.runs(PLANE_BOUNDS) and scope_issues is not None:
+                from .material_budgets import material_budget_reports
+
+                budgets = material_budget_reports(document, request, result, scope_issues)
+            else:
+                budgets = tuple({**selection.model_dump(mode="json", exclude_none=True), "status": "NOT_COMPUTED",
+                                "reason": "evaluate plane_bounds and model_scope, or use project run"}
+                               for selection in document.material_budget_selections)
         return Evaluation(
             session=self, project=document, catalog=catalog, lowered=lowered, scope=plan, result=result, ray_paths=ray_paths,
             model_scope_issues=scope_issues, local_validation=record, optical_view=scene, targets=target_ids,
-            view_settings=view_settings,
+            view_settings=view_settings, material_budgets=budgets,
             executed=(*self.state.last_executed, *ran), reused=tuple(self.state.last_reused))
 
 
@@ -377,6 +386,7 @@ class Evaluation:
     view_settings: OpticalViewSettingsV1 | None = None
     executed: tuple[str, ...] = ()
     reused: tuple[str, ...] = ()
+    material_budgets: tuple[dict[str, Any], ...] = ()
 
     @property
     def request(self) -> ValidationRequest:
@@ -453,20 +463,6 @@ class Evaluation:
 
         summary = scientific_projection(self.result, self.model_scope_issues or ())
         return requirements_coverage(outcome_lead(summary.outcome, self.status)["requirements"], self.result.evaluation)
-
-    @cached_property
-    def material_budgets(self) -> tuple[dict[str, Any], ...]:
-        """Retain each alternative comparison once per evaluation alongside its immutable physical result."""
-        selections = self.project.material_budget_selections
-        if not selections:
-            return ()
-        if PLANE_BOUNDS not in self.scope.executed or self.model_scope_issues is None:
-            return tuple({**selection.model_dump(mode="json", exclude_none=True), "status": "NOT_COMPUTED",
-                          "reason": "evaluate plane_bounds and model_scope, or use project run"}
-                         for selection in selections)
-        from .material_budgets import material_budget_reports
-
-        return material_budget_reports(self.project, self.request, self.result, self.model_scope_issues)
 
     def results(self) -> Any:
         """The scientific results of this evaluation (``os_optics.results.RunResults``), built from memory. A query of a
