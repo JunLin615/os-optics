@@ -15,8 +15,9 @@ the issue's status effect (FAIL -> ERROR, UNKNOWN / OUT_OF_MODEL_SCOPE -> UNKNOW
 message is the ``ISSUE_RULES`` message, and part refs map to item ids (they are equal for a projected plan).
 
 Lifetime: CHECK findings are recomputed by every check; DERIVE findings are copied into later revisions until an op
-touches one of their items (``carry_derive_findings``). When a CHECK and a DERIVE finding share an id, the CHECK one is
-kept (``merge_findings``).
+changes how one of their items is placed, held or supplied (``carry_derive_findings``; an op that changes only what is
+bought or pinned keeps them, and ``revert_to`` restores the target revision's: ``ops``). When a CHECK and a DERIVE
+finding share an id, the CHECK one is kept (``merge_findings``).
 """
 
 from __future__ import annotations
@@ -341,7 +342,8 @@ def merge_findings(*groups: Iterable[FindingV1]) -> tuple[FindingV1, ...]:
 def carry_derive_findings(previous: Iterable[FindingV1], touched_items: Iterable[str],
                           retired_items: Iterable[str] = ()) -> tuple[FindingV1, ...]:
     """The DERIVE findings of the previous revision that the next one keeps: those naming no touched or retired item
-    (once an op touches an item, the checks speak for it). Plan-wide DERIVE findings (no items) are kept."""
+    (once an op changes an item's placement, hardware or supply, the checks speak for it; ``touched_items`` are those
+    items, ``ops.EditOutcome.invalidated``). Plan-wide DERIVE findings (no items) are kept."""
 
     dropped = set(touched_items) | set(retired_items)
     return tuple(f for f in previous if f.source is FindingSourceV1.DERIVE and not dropped.intersection(f.item_ids))

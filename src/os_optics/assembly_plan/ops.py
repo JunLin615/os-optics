@@ -14,6 +14,12 @@ The ops are applied in order on a working copy; any refusal raises ``PLAN_OP_INV
 * an optic move edits the Project (``set_component_pose`` through ``local.project_ops.update_project``) and the result says
   the Project changed (the bound run is then not current: ``check``).
 
+The derivation's findings (source DERIVE) about an item stay valid until an op changes how the item is placed, held or
+supplied: the items such an op touches are ``invalidated``. ``set_purchase`` and ``pin`` (``KEEPS_DERIVE_FINDINGS``)
+change only what is bought and what a later derive keeps, so the items they touch keep their findings. ``revert_to``
+makes the target revision's decisions the head and its DERIVE findings the known ones (``known_findings``); ops after it
+in the same call invalidate as usual.
+
 Item ids are never renumbered: a re-placed chain keeps its ids, created items take the next number of their prefix,
 retired items are listed in ``retired_item_ids``.
 """
@@ -26,11 +32,12 @@ from typing import Any
 
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from .contract import (CUSTOMER_TABLE_SKU, AssemblyPlanContentV1, AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1,
-                       FrameBasisV1, ItemIdentityKindV1, ItemPrefixV1, ItemRoleV1, MountingV1, OpResultV1, PlanOpErrorCode,
-                       PlanOriginV1, RangeKindV1, ROTATION_RANGE_KINDS, SupplyReasonV1, SupplyV1, content_payload, item_id_parts,
-                       normalize_numbers)
+                       FindingSourceV1, FrameBasisV1, ItemIdentityKindV1, ItemPrefixV1, ItemRoleV1, MountingV1, OpResultV1,
+                       PlanOpErrorCode, PlanOriginV1, RangeKindV1, ROTATION_RANGE_KINDS, SupplyReasonV1, SupplyV1, content_payload,
+                       item_id_parts, normalize_numbers)
 from .chain import SLOT_TOLERANCE_MM, ChainPlacement, board_holes, hole_xy, place_single_chain, replace_chain
 from .derive import _Builder, _pose, _previous
+from .findings import carry_derive_findings
 from .interfaces import board_view, chain_items, frame_pose, lab_pose_of_component, pose_of
 from .kernel import ChainPins, KBoard, KHolder, KMount, KPost, table_board
 from .kernel.assemble import board_pose, chain_bodies
@@ -57,6 +64,11 @@ def op_error(index: int, code: PlanOpErrorCode, message: str, **details: Any) ->
     return AssemblyPlanError(AssemblyPlanErrorCode.PLAN_OP_INVALID, message, {"op_index": index, "op_code": code.value, **details})
 
 
+#: Ops that change no placement, hardware or supply of the items they touch: the derivation's findings about those
+#: items stay valid (module docstring).
+KEEPS_DERIVE_FINDINGS = frozenset({"set_purchase", "pin"})
+
+
 def _purchase(supply: SupplyV1) -> dict[str, Any]:
     selected = supply is SupplyV1.OPENSCI
     return {"selected": selected, "quantity": 1 if selected else 0, "spare_units": 0}
@@ -65,7 +77,9 @@ def _purchase(supply: SupplyV1) -> dict[str, Any]:
 @dataclass
 class EditOutcome:
     """What ``apply_ops`` produced: the next decisions (a payload), the Project, the op results, the items the ops
-    touched or retired, the findings the ops' own searches made (source DERIVE) and the USER documents to copy."""
+    touched or retired, the touched items whose DERIVE findings no longer hold (``invalidated``), the DERIVE findings the
+    edit starts from when they are not the base revision's (``known_findings``: a ``revert_to`` target's), the findings
+    the ops' own searches made (source DERIVE) and the USER documents to copy."""
 
     content: dict[str, Any]
     project: ProjectDocumentV2
@@ -75,6 +89,8 @@ class EditOutcome:
     derive_findings: list[Any] = field(default_factory=list)
     project_changed: bool = False
     origin: PlanOriginV1 = PlanOriginV1.EDIT
+    invalidated: set[str] = field(default_factory=set)
+    known_findings: tuple[Any, ...] | None = None
 
 
 class _Edit:
@@ -89,6 +105,8 @@ class _Edit:
         self.touched: set[str] = set()
         self.retired: set[str] = set()
         self.derive_findings: list[Any] = []
+        self.invalidated: set[str] = set()
+        self.known_findings: tuple[Any, ...] | None = None
         self.project_changed = False
         self.index = 0
 
@@ -724,6 +742,9 @@ def op_revert_to(edit: _Edit, op: Any) -> None:
     current["id_counters"] = counters
     current["retired_item_ids"] = sorted(retired)
     edit.touched |= target_ids | {i for i in retired}
+    # the head's evidence, and what earlier ops of this call found or invalidated, belong to decisions the revert replaced
+    edit.known_findings = tuple(f for f in target.findings if f.source is FindingSourceV1.DERIVE)
+    edit.invalidated, edit.retired, edit.derive_findings = set(), set(), []
     if project.content_hash() != edit.project.content_hash():
         edit.project_changed = True
     edit.project = project
@@ -751,11 +772,15 @@ def apply_ops(base: AssemblyPlanContentV1 | AssemblyPlanRevisionV1, project: Pro
         touched_before, retired_before = set(edit.touched), set(edit.retired)
         changed_project = edit.project_changed
         edit.project_changed = False
+        edit.touched = set()  # this op's touched items (merged back below)
         try:
             OPS[op.op](edit, op)
             edit.model  # (every op leaves valid decisions)
         except ValueError as exc:
             raise op_error(index, PlanOpErrorCode.OP_MALFORMED, f"the op leaves an invalid plan: {str(exc)[:MAX_MESSAGE]}") from None
+        touched_now, edit.touched = edit.touched, touched_before | edit.touched
+        if op.op not in KEEPS_DERIVE_FINDINGS and op.op != "revert_to":
+            edit.invalidated |= touched_now
         after_ids = {i["item_id"] for i in edit.data["items"]}
         results.append(OpResultV1(op_index=index, op=op.op,
                                   changed_items=tuple(sorted((edit.touched - touched_before) & before_ids & after_ids)),
@@ -767,10 +792,19 @@ def apply_ops(base: AssemblyPlanContentV1 | AssemblyPlanRevisionV1, project: Pro
         elif op.op == "rebind_catalogs" and origin is PlanOriginV1.EDIT and len(ops) == 1:
             origin = PlanOriginV1.REBIND
     return EditOutcome(content=edit.data, project=edit.project, results=results, touched=edit.touched, retired=edit.retired,
-                       derive_findings=edit.derive_findings, project_changed=edit.project_changed, origin=origin)
+                       derive_findings=edit.derive_findings, project_changed=edit.project_changed, origin=origin,
+                       invalidated=edit.invalidated, known_findings=edit.known_findings)
+
+
+def carried_findings(base: AssemblyPlanRevisionV1, outcome: EditOutcome) -> list[Any]:
+    """The DERIVE findings the next revision of ``base`` carries after ``outcome``: the known ones (the base revision's,
+    or a ``revert_to`` target's) that name no invalidated or retired item, then those the ops' own searches made."""
+
+    known = base.findings if outcome.known_findings is None else outcome.known_findings
+    return [*carry_derive_findings(known, outcome.invalidated, outcome.retired), *outcome.derive_findings]
 
 
 #: Characters of a validation message an op refusal keeps.
 MAX_MESSAGE = 400
 
-__all__ = ["OPS", "EditOutcome", "apply_ops", "op_error"]
+__all__ = ["KEEPS_DERIVE_FINDINGS", "OPS", "EditOutcome", "apply_ops", "carried_findings", "op_error"]

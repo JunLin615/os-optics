@@ -28,7 +28,7 @@ from .context import PlanContext, plan_context
 from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1, DeriveOptionsV1,
                        EditRequestV1, HistoryLineV1, OpResultV1, PlanCallResultV1, PlanCallSummaryV1, PlanOriginV1, content_payload)
 from .directory import PlanDirectory
-from .findings import blocking_new_findings, carry_derive_findings, findings_diff
+from .findings import blocking_new_findings, findings_diff
 from .mechanical import MechanicalCatalogError, MechanicalSources
 from .mechanical.model import MechanicalPlanBinding
 
@@ -379,7 +379,7 @@ class OpenPlan:
         return self._edit(request, mechanical)
 
     def _edit(self, request: EditRequestV1, mechanical: Any) -> PlanResult:
-        from .ops import apply_ops
+        from .ops import apply_ops, carried_findings
 
         digest = request.request_digest()
         with self.directory.locked():
@@ -411,7 +411,7 @@ class OpenPlan:
             content = dict(outcome.content)
             content.update(revision=head.revision + 1, parent_digest=head.content_digest, origin=outcome.origin.value)
             edited = context.with_project(outcome.project) if outcome.project_changed or outcome.project.content_hash() != project.content_hash() else context
-            carried = list(carry_derive_findings(head.findings, outcome.touched, outcome.retired)) + list(outcome.derive_findings)
+            carried = carried_findings(head, outcome)
             try:
                 check = check_content(content_payload(content), edited, derive_findings=carried)
             except ValueError as exc:
@@ -487,7 +487,7 @@ def apply_plan_ops(revision: AssemblyPlanRevisionV1, project: ProjectDocumentV2,
     """The pure form of an edit (the JSON API's): the next revision of ``revision``, its Project, the op results and the
     check. Nothing is written; ``revert_to`` is not available without the plan directory."""
 
-    from .ops import apply_ops
+    from .ops import apply_ops, carried_findings
 
     try:
         request = EditRequestV1.model_validate({"ops": [o if isinstance(o, dict) else o.model_dump(mode="json") for o in ops],
@@ -498,7 +498,7 @@ def apply_plan_ops(revision: AssemblyPlanRevisionV1, project: ProjectDocumentV2,
     content = dict(outcome.content)
     content.update(revision=revision.revision + 1, parent_digest=revision.content_digest, origin=outcome.origin.value)
     edited = context.with_project(outcome.project) if outcome.project_changed else context
-    carried = list(carry_derive_findings(revision.findings, outcome.touched, outcome.retired)) + list(outcome.derive_findings)
+    carried = carried_findings(revision, outcome)
     check = check_content(content_payload(content), edited, derive_findings=carried)
     if require_check:
         blocking = blocking_new_findings(revision.findings, check.findings)
