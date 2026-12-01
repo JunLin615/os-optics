@@ -10,7 +10,7 @@ The beam's energy flows along lines that keep their place in its profile: the li
 ``exp(-2 (xi^2 + eta^2))``) lies at ``xi w_x(s) b_x + eta w_y(s) b_y`` off the chief ray ``start + s d``. For a cell of the
 profile and a stretch ``[s0, s1]`` of the chief ray every point of its lines lies in the box of ``s``, ``x = xi w`` and
 ``y = eta w`` (``w`` between the axis's narrowest and widest radius on the stretch), on which the plane's signed distance and
-the surface's coordinates are linear: their exact ranges (``tracer._linear_ranges_of``). A surface function ``F`` vanishes on
+the surface's coordinates are linear: their exact ranges (``share_bounds._linear_ranges_of``). A surface function ``F`` vanishes on
 the surface and has the sign of the side it is met from: a plane's signed distance, ``z - sag`` of a sag surface (``+`` its
 ``+normal`` side), ``sign(R) (|p - C|^2 - R^2)`` of a sphere (the side its normal ``(p - C) / R`` points to). Every line of
 the cell certainly meets the surface first on the stopping side, before the plane, when on stretches cut along the chief ray
@@ -41,6 +41,7 @@ from ...units import NM_TO_MM
 from ..surfaces.geometry import support_of
 from .. import apertures
 from .decisions import Leg, flow_stretch
+from .share_bounds import _box_terms, _linear_ranges_of, _radius_ranges, _sag_ranges_between
 
 Array = NDArray[np.float64]
 
@@ -91,8 +92,6 @@ def possible_meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg:
 
 def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: int, cfg: NumericalConfig, possible: bool) -> float | None:
     """``certain_meeting_share`` (``possible`` false) or ``possible_meeting_share``; ``None``: not computed."""
-    from .tracer import _box_terms, _linear_ranges_of, _radius_ranges, _sag_ranges_between  # noqa: PLC0415 (the tracer imports this module)
-
     if k_sigma is None or not math.isfinite(leg.length) or leg.end_offset is None or surf.geometry not in ("plane", "sag", "sphere"):
         return None
     support = support_of(surf) if surf.geometry != "sphere" else None

@@ -44,6 +44,7 @@ INSTALLED_STORE = "catalog-store"
 
 REQUIRED_WHEEL_FILES = (
     "os_optics/_vendor/MANIFEST.json",
+    "os_optics/material_budget_options.v1.json",
     "os_optics/_vendor/shared_contracts/design_catalog/manifest.py",
     "os_optics/catalog/__init__.py",
     "os_optics/catalog/service.py",
@@ -141,6 +142,7 @@ def _run(args: list[str], cwd: Path, timeout: int = 300, store: str = INSTALLED_
 def test_wheel_ships_the_public_design_bundle_and_no_catalog_and_nothing_private(wheel):
     with zipfile.ZipFile(wheel) as z:
         names = z.namelist()
+        evidence = json.loads(z.read("os_optics/material_budget_options.v1.json"))
         meta = z.read(next(n for n in names if n.endswith(".dist-info/METADATA"))).decode()
     assert [f for f in REQUIRED_WHEEL_FILES if f not in names] == []
     top_level = {n.split("/", 1)[0] for n in names}
@@ -150,8 +152,18 @@ def test_wheel_ships_the_public_design_bundle_and_no_catalog_and_nothing_private
     assert [n for n in names if any(bad in n.lower() for bad in FORBIDDEN_PATH_PARTS)] == []
     requires = [line.split(":", 1)[1].strip() for line in meta.splitlines() if line.startswith("Requires-Dist:") and "extra ==" not in line]
     assert sorted(r.split("<")[0].split(">")[0].split("=")[0].split(";")[0].strip() for r in requires) == ["numpy", "pydantic", "scipy", "shapely"]
-    # no catalog is bundled: the catalog is versioned data synchronized into a local store
-    assert [n for n in names if n.endswith(".json") and n.startswith("os_optics/") and n != "os_optics/_vendor/MANIFEST.json"] == []
+    # Only the vendoring manifest and cited, optional calculation inputs may ship as data.
+    # The product and material catalog is still synchronized into a separate store.
+    assert {n for n in names if n.endswith(".json") and n.startswith("os_optics/")} == {
+        "os_optics/_vendor/MANIFEST.json", "os_optics/material_budget_options.v1.json",
+    }
+    assert set(evidence) == {"schema", "schema_version", "options"}
+    assert evidence["schema"] == "opensci.material_budget_options"
+    assert evidence["options"]
+    for option in evidence["options"]:
+        assert option["source"]["url"].startswith("https://")
+        assert option["source"]["location"] and option["use"]
+        assert not {"optical_sku", "material_id", "products", "materials", "supplier_realizations"}.intersection(option)
 
 
 def test_no_text_file_in_the_wheel_contains_a_private_identifier(wheel):

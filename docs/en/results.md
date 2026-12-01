@@ -4,6 +4,8 @@
 
 One run produces a complete record of the design and its simulation. The results API reads that record directly, so inspecting or exporting data does not rerun the simulation.
 
+For source-qualified infrared throughput scenarios, see [infrared material budgets](catalog.md#infrared-material-budgets).
+
 ## Read the run directory
 
 | File | Contents |

@@ -1,0 +1,456 @@
+{
+  "schema": "opensci.material_budget_options",
+  "schema_version": "1",
+  "options": [
+    {
+      "option_id": "ge-kaji-attenuation",
+      "material": "Ge",
+      "designation": "Kaji et al. single-crystal germanium specimen (2014)",
+      "quantity": "attenuation",
+      "unit": "cm^-1",
+      "statistic": "specimen_upper_limit",
+      "relation": "<",
+      "conditions": "Room-temperature single-crystal germanium, FTIR internal attenuation. Reported measurement accuracy approximately 0.01 cm^-1. Exact temperature, supplier and lot are unspecified in the abstract. The 2016 cryogenic-instrument follow-up (doi:10.1117/12.2233943) identifies the earlier measurements as room-temperature results.",
+      "use": "Select as a reference-specimen throughput bound. For an internal path d in centimetres, the corresponding transmission exceeds exp(-0.01*d) over the reported interval at the measurement resolution. Absorption and scattering are unresolved. Customer material requires grade or lot verification.",
+      "spectral_scope": "continuous_band",
+      "band_um": [
+        "2.0",
+        "10.5"
+      ],
+      "value": "0.01",
+      "source": {
+        "edition": "S. Kaji et al., Proc. SPIE 9147, 914738 (2014), doi:10.1117/12.2055644. Author abstract preserved by the NASA Astrophysics Data System.",
+        "url": "https://web.archive.org/web/20170630165908id_/http://adsabs.harvard.edu/abs/2014SPIE.9147E..38K",
+        "location": "Author abstract, results sentence following the FTIR accuracy statement."
+      }
+    },
+    {
+      "option_id": "ge-tydex-ar-average",
+      "material": "Ge",
+      "designation": "TYDEX Ge broadband AR window, 7-14 um",
+      "quantity": "external_transmittance",
+      "unit": "1",
+      "statistic": "band_average_minimum",
+      "relation": ">",
+      "conditions": "Complete 2 mm AR window at normal incidence. Spectral test temperature and averaging weights are unspecified.",
+      "use": "Use only for the supplier's 7-14 um band-average metric. This does not bound any individual wavelength, the 8-12 um sub-band average, or a differently weighted detector response.",
+      "spectral_scope": "band_average",
+      "band_um": [
+        "7",
+        "14"
+      ],
+      "value": "0.97",
+      "thickness_ranges_mm": [
+        [
+          "2",
+          "2"
+        ]
+      ],
+      "incidence_deg": "0",
+      "source": {
+        "edition": "TYDEX J.S.Co., Coatings, PDF pp. 3 and 9, sections I.6 and VIII.",
+        "url": "https://www.tydexoptics.com/pdf/Coatings.pdf",
+        "location": "PDF p. 3, section I.6, Ge/7-14 table row."
+      }
+    },
+    {
+      "option_id": "ge-umicore-absorption-maxima",
+      "material": "Ge",
+      "designation": "Umicore Standard Optical Grade Ge",
+      "quantity": "bulk_absorption",
+      "unit": "cm^-1",
+      "statistic": "catalogue_point_maxima",
+      "relation": "<=",
+      "conditions": "25 C, standard n-type Ge, typically 3-40 ohm cm. Maxima accompany guaranteed external transmission through a 10 mm polished uncoated sample.",
+      "use": "Screen a budget at each listed wavelength. No bound is specified between rows. The same brochure's typical absorption at 11.9 um exceeds its maximum specified at 12 um.",
+      "spectral_scope": "listed_wavelengths",
+      "points_um": [
+        [
+          "3",
+          "0.010"
+        ],
+        [
+          "4",
+          "0.010"
+        ],
+        [
+          "5",
+          "0.010"
+        ],
+        [
+          "6",
+          "0.012"
+        ],
+        [
+          "7",
+          "0.017"
+        ],
+        [
+          "8",
+          "0.022"
+        ],
+        [
+          "9",
+          "0.025"
+        ],
+        [
+          "10",
+          "0.029"
+        ],
+        [
+          "10.6",
+          "0.035"
+        ],
+        [
+          "11",
+          "0.037"
+        ],
+        [
+          "12",
+          "0.179"
+        ]
+      ],
+      "temperature_c": "25",
+      "source": {
+        "edition": "Umicore, Germanium Optics, 2009 brochure, pp. 4-7 and 13",
+        "url": "https://web.archive.org/web/20161130171542id_/http://eom.umicore.com:80/en/materials/library/brochuresAndMarketingMaterial/show_GermaniumOpticsBrochure.pdf",
+        "location": "PDF pp. 4-5, upper table of selected wavelengths."
+      }
+    },
+    {
+      "option_id": "ge-uqg-window",
+      "material": "Ge",
+      "designation": "UQG optical-grade monocrystalline Ge, 2 mm uncoated window",
+      "quantity": "external_transmittance",
+      "unit": "1",
+      "statistic": "catalogue_minimum",
+      "relation": ">=",
+      "conditions": "2 mm uncoated optical-grade monocrystalline Ge. Spectral test temperature, angle and lot are unspecified. UQG identifies the technical data as third-party.",
+      "use": "Use as the catalogue floor for this uncoated window across the stated band, including both faces. Obtain lot certification for contractual acceptance. A different thickness or coating needs its own data.",
+      "spectral_scope": "continuous_band",
+      "band_um": [
+        "3",
+        "10"
+      ],
+      "value": "0.46",
+      "thickness_ranges_mm": [
+        [
+          "2",
+          "2"
+        ]
+      ],
+      "source": {
+        "edition": "UQG Optics, Germanium Uncoated 2mm Thick data sheet, p. 1.",
+        "url": "https://www.uqgoptics.com/wp-content/uploads/2019/07/Germanium-Uncoated-2mm-thick.pdf",
+        "location": "PDF p. 1, Spectral Data specification above the typical curve."
+      }
+    },
+    {
+      "option_id": "si-kaji-attenuation",
+      "material": "Si",
+      "designation": "Kaji et al. single-crystal silicon specimen (2014)",
+      "quantity": "attenuation",
+      "unit": "cm^-1",
+      "statistic": "specimen_upper_limit",
+      "relation": "<",
+      "conditions": "Room-temperature single-crystal silicon, FTIR internal attenuation. Reported measurement accuracy approximately 0.01 cm^-1. Exact temperature, supplier and lot are unspecified in the abstract. The 2016 cryogenic-instrument follow-up (doi:10.1117/12.2233943) identifies the earlier measurements as room-temperature results.",
+      "use": "Select as a reference-specimen throughput bound. For an internal path d in centimetres, the corresponding transmission exceeds exp(-0.01*d) over the reported interval at the measurement resolution. Absorption and scattering are unresolved. Customer material requires grade or lot verification.",
+      "spectral_scope": "continuous_band",
+      "band_um": [
+        "1.3",
+        "5.4"
+      ],
+      "value": "0.01",
+      "source": {
+        "edition": "S. Kaji et al., Proc. SPIE 9147, 914738 (2014), doi:10.1117/12.2055644. Author abstract preserved by the NASA Astrophysics Data System.",
+        "url": "https://web.archive.org/web/20170630165908id_/http://adsabs.harvard.edu/abs/2014SPIE.9147E..38K",
+        "location": "Author abstract, results sentence following the FTIR accuracy statement."
+      }
+    },
+    {
+      "option_id": "si-nesmelova-allowance",
+      "material": "Si",
+      "designation": "Nesmelova et al. optical single-crystal silicon, screening scenario",
+      "quantity": "attenuation",
+      "unit": "cm^-1",
+      "statistic": "design_allowance",
+      "relation": "=",
+      "conditions": "The authors recommend alpha <= 0.02 cm^-1 at resistivity >1 ohm cm from their free-carrier calculation. They report comparable attenuation for n-type samples above 3 ohm cm and p-type samples above 40 ohm cm. The plots compare calculations and sample attenuation at 5 um and 300 K. Measured attenuation includes defect scattering.",
+      "use": "Choose a constant 0.02 cm^-1 for a screening budget over 3-5 um. Apply exp(-0.02*d) for path length d in cm, then model surfaces separately. This is an assumed value based on the recommended criterion. Obtain spectral data for the selected lot to establish its actual attenuation.",
+      "spectral_scope": "continuous_band",
+      "band_um": [
+        "3",
+        "5"
+      ],
+      "value": "0.02",
+      "source": {
+        "edition": "I. M. Nesmelova, N. I. Astaf'ev and N. A. Kulakova, Opticheskii Zhurnal 79(3), 87-90 (2012), original Russian edition. English edition doi:10.1364/JOT.79.000191.",
+        "url": "https://opticjourn.ru/file_storage/article/full_text/a5c89f84c962aaf892e9607772562bab6e31906a.pdf",
+        "location": "Russian pp. 88-89, Figs. 1-2 (5 um, 300 K) and p. 89, conclusion"
+      }
+    },
+    {
+      "option_id": "si-topsil-hitran-window",
+      "material": "Si",
+      "designation": "Topsil HiTran float-zone silicon, 2.2 mm polished uncoated specimen",
+      "quantity": "external_transmittance",
+      "unit": "1",
+      "statistic": "specimen_minimum",
+      "relation": ">=",
+      "conditions": "Topsil reports the minimum transmission through its 2.2 mm polished uncoated HiTran specimen. The specimen contains 5e15 oxygen atoms/cm^3. Figure 3 gives no numerical measurement temperature.",
+      "use": "Use the observed minimum for an uncoated window of this thickness in a preliminary budget. Both surfaces are included. Other thicknesses, coatings and lot acceptance require separate evidence.",
+      "spectral_scope": "continuous_band",
+      "band_um": [
+        "3",
+        "5"
+      ],
+      "value": "0.53",
+      "thickness_ranges_mm": [
+        [
+          "2.2",
+          "2.2"
+        ]
+      ],
+      "source": {
+        "edition": "Topsil, High Transmission Silicon (HiTran) for Infrared Optical Applications, October 2013, pp. 3-4 and 6-7.",
+        "url": "https://www.topsil.com/wp-content/uploads/2023/05/hitran_application_note_october2013.pdf",
+        "location": "p. 6, Fig. 3 and caption, and p. 7, first paragraph"
+      }
+    },
+    {
+      "option_id": "si-topsil-peak-absorption",
+      "material": "Si",
+      "designation": "Monocrystalline silicon, intrinsic multiphonon absorption peaks",
+      "quantity": "bulk_absorption",
+      "unit": "cm^-1",
+      "statistic": "typical_peak_values",
+      "relation": "~",
+      "conditions": "Topsil lists approximate absorption coefficients at calculated multiphonon peak positions in room-temperature monocrystalline silicon.",
+      "use": "Cross-check a silicon reference spectrum at the listed wavelengths. The intervening wavelengths and lot-specific impurity contributions require spectral data.",
+      "spectral_scope": "listed_wavelengths",
+      "points_um": [
+        [
+          "8.92",
+          "1.0"
+        ],
+        [
+          "10.4",
+          "1.5"
+        ],
+        [
+          "11.2",
+          "2.4"
+        ]
+      ],
+      "source": {
+        "edition": "Topsil, High Transmission Silicon (HiTran) for Infrared Optical Applications, October 2013, pp. 3-4 and 6-7.",
+        "url": "https://www.topsil.com/wp-content/uploads/2023/05/hitran_application_note_october2013.pdf",
+        "location": "p. 3, Table 1, with the room-temperature statement on p. 4"
+      }
+    },
+    {
+      "option_id": "si-tydex-solar-blind",
+      "material": "Si",
+      "designation": "TYDEX special-grade Si solar-blind window without DLC",
+      "quantity": "external_transmittance",
+      "unit": "1",
+      "statistic": "catalogue_minimum",
+      "relation": ">=",
+      "conditions": "Special-grade Si with one-sided solar-blind coating. Substrate thickness, spectral test temperature and angle are unspecified. Operating range listed separately as -40 to +80 C.",
+      "use": "Use the finished window minimum throughout 8-12 um within the specified band. This includes surfaces and coatings and does not specify bulk Si absorption or thermal dependence.",
+      "spectral_scope": "continuous_band",
+      "band_um": [
+        "6",
+        "15"
+      ],
+      "value": "0.50",
+      "source": {
+        "edition": "TYDEX J.S.Co., Coatings, PDF pp. 3 and 9, sections I.6 and VIII.",
+        "url": "https://www.tydexoptics.com/pdf/Coatings.pdf",
+        "location": "PDF p. 9, section VIII, Specification, 6-15 um column."
+      }
+    },
+    {
+      "option_id": "si-tydex-solar-blind-dlc",
+      "material": "Si",
+      "designation": "TYDEX special-grade Si solar-blind window with DLC",
+      "quantity": "external_transmittance",
+      "unit": "1",
+      "statistic": "catalogue_minimum",
+      "relation": ">=",
+      "conditions": "Special-grade Si with one-sided solar-blind coating and an outside diamond-like carbon layer. Substrate thickness, spectral test temperature and angle are unspecified. Operating range listed separately as -40 to +80 C.",
+      "use": "Use the finished window minimum throughout 8-12 um within the specified band. This includes surfaces and coatings and does not specify bulk Si absorption or thermal dependence.",
+      "spectral_scope": "continuous_band",
+      "band_um": [
+        "6",
+        "15"
+      ],
+      "value": "0.60",
+      "source": {
+        "edition": "TYDEX J.S.Co., Coatings, PDF pp. 3 and 9, sections I.6 and VIII.",
+        "url": "https://www.tydexoptics.com/pdf/Coatings.pdf",
+        "location": "PDF p. 9, section VIII, Specification, 6-15 um column."
+      }
+    },
+    {
+      "option_id": "znse-coherent-absorption-10600",
+      "material": "ZnSe",
+      "designation": "Coherent production zinc selenide",
+      "quantity": "bulk_absorption",
+      "unit": "cm^-1",
+      "statistic": "catalogue_maximum",
+      "relation": "<",
+      "conditions": "20 degrees C. Manufacturer verifies ZnSe material absorption by CO2 laser vacuum calorimetry and offers individual optical certification on request.",
+      "use": "Apply to bulk absorption of Coherent material at this laser line. Obtain a full-band or lot-specific test if selecting an acceptance limit across 8-12 um.",
+      "spectral_scope": "listed_wavelengths",
+      "points_um": [
+        [
+          "10.6",
+          "0.0005"
+        ]
+      ],
+      "temperature_c": "20",
+      "source": {
+        "edition": "Coherent, Optical Materials, p. 4, ZnSe Material Properties, Optical Properties.",
+        "url": "https://www.coherent.com/content/dam/coherent/site/en/resources/datasheet/optics/optical-materials-ds.pdf",
+        "location": "p. 4, ZnSe Material Properties, Optical Properties, Bulk Absorption Coefficient @ 10.6 um."
+      }
+    },
+    {
+      "option_id": "znse-kaji-attenuation",
+      "material": "ZnSe",
+      "designation": "Kaji et al. CVD zinc selenide specimen (2014)",
+      "quantity": "attenuation",
+      "unit": "cm^-1",
+      "statistic": "specimen_upper_limit",
+      "relation": "<",
+      "conditions": "Room-temperature CVD zinc selenide, FTIR internal attenuation. Reported measurement accuracy approximately 0.01 cm^-1. Exact temperature, supplier and lot are unspecified in the abstract. The 2016 cryogenic-instrument follow-up (doi:10.1117/12.2233943) identifies the earlier measurements as room-temperature results.",
+      "use": "Select as a reference-specimen throughput bound. For an internal path d in centimetres, the corresponding transmission exceeds exp(-0.01*d) over the reported interval at the measurement resolution. Absorption and scattering are unresolved. Customer material requires grade or lot verification.",
+      "spectral_scope": "continuous_band",
+      "band_um": [
+        "1.7",
+        "13.2"
+      ],
+      "value": "0.01",
+      "source": {
+        "edition": "S. Kaji et al., Proc. SPIE 9147, 914738 (2014), doi:10.1117/12.2055644. Author abstract preserved by the NASA Astrophysics Data System.",
+        "url": "https://web.archive.org/web/20170630165908id_/http://adsabs.harvard.edu/abs/2014SPIE.9147E..38K",
+        "location": "Author abstract, results sentence following the FTIR accuracy statement."
+      }
+    },
+    {
+      "option_id": "znse-thorlabs-e4-average",
+      "material": "ZnSe",
+      "designation": "Thorlabs WG70530-E4 / WG71050-E4 ZnSe windows",
+      "quantity": "external_transmittance",
+      "unit": "1",
+      "statistic": "band_average_minimum",
+      "relation": ">",
+      "conditions": "Normal incidence, E4 antireflection coating on both sides. WG70530-E4 diameter 12.7 mm and thickness 3.0 +/- 0.1 mm. WG71050-E4 diameter 25.4 mm and thickness 5.0 +/- 0.1 mm. The catalogue identifies a ZnSe substrate without specifying the growth process.",
+      "use": "Use for the average over the complete 2.0-13.0 um coating range. The average in either IR sub-band or with a particular detector weighting requires spectral data.",
+      "spectral_scope": "band_average",
+      "band_um": [
+        "2.0",
+        "13.0"
+      ],
+      "value": "0.92",
+      "incidence_deg": "0",
+      "component_variants": [
+        {
+          "part_number": "WG70530-E4",
+          "thickness_range_mm": [
+            "2.9",
+            "3.1"
+          ],
+          "diameter_range_mm": [
+            "12.5",
+            "12.7"
+          ]
+        },
+        {
+          "part_number": "WG71050-E4",
+          "thickness_range_mm": [
+            "4.9",
+            "5.1"
+          ],
+          "diameter_range_mm": [
+            "25.2",
+            "25.4"
+          ]
+        }
+      ],
+      "thickness_ranges_mm": [
+        [
+          "2.9",
+          "3.1"
+        ],
+        [
+          "4.9",
+          "5.1"
+        ]
+      ],
+      "source": {
+        "edition": "Thorlabs, Zinc Selenide (ZnSe) Windows, 2025-12-13 archived manufacturer catalogue, E4 specification table and footnotes b-d.",
+        "url": "https://web.archive.org/web/20251213010154id_/https://www.thorlabs.com/newgrouppage9.cfm?objectgroup_id=3981",
+        "location": "Zinc Selenide (ZnSe) Window, AR Coated: 2.0 - 13.0 um, Transmission row and footnotes b-d."
+      }
+    },
+    {
+      "option_id": "znse-thorlabs-e4-minimum",
+      "material": "ZnSe",
+      "designation": "Thorlabs WG70530-E4 / WG71050-E4 ZnSe windows",
+      "quantity": "external_transmittance",
+      "unit": "1",
+      "statistic": "catalogue_minimum",
+      "relation": ">",
+      "conditions": "Normal incidence, E4 antireflection coating on both sides. WG70530-E4 diameter 12.7 mm and thickness 3.0 +/- 0.1 mm. WG71050-E4 diameter 25.4 mm and thickness 5.0 +/- 0.1 mm. The catalogue identifies a ZnSe substrate without specifying the growth process.",
+      "use": "Use the absolute minimum for a selected window within either band. The stated throughput includes substrate and both coated surfaces. Other thicknesses and coating designs require separate evidence.",
+      "spectral_scope": "continuous_band",
+      "band_um": [
+        "2.0",
+        "13.0"
+      ],
+      "value": "0.85",
+      "incidence_deg": "0",
+      "component_variants": [
+        {
+          "part_number": "WG70530-E4",
+          "thickness_range_mm": [
+            "2.9",
+            "3.1"
+          ],
+          "diameter_range_mm": [
+            "12.5",
+            "12.7"
+          ]
+        },
+        {
+          "part_number": "WG71050-E4",
+          "thickness_range_mm": [
+            "4.9",
+            "5.1"
+          ],
+          "diameter_range_mm": [
+            "25.2",
+            "25.4"
+          ]
+        }
+      ],
+      "thickness_ranges_mm": [
+        [
+          "2.9",
+          "3.1"
+        ],
+        [
+          "4.9",
+          "5.1"
+        ]
+      ],
+      "source": {
+        "edition": "Thorlabs, Zinc Selenide (ZnSe) Windows, 2025-12-13 archived manufacturer catalogue, E4 specification table and footnotes b-d.",
+        "url": "https://web.archive.org/web/20251213010154id_/https://www.thorlabs.com/newgrouppage9.cfm?objectgroup_id=3981",
+        "location": "Zinc Selenide (ZnSe) Window, AR Coated: 2.0 - 13.0 um, Transmission row and footnotes b-d."
+      }
+    }
+  ]
+}
