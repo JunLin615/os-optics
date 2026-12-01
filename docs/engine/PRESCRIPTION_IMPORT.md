@@ -338,7 +338,8 @@ The published dispersion of a catalog glass is copied into the Project as it is.
 the file's own materials are used. If a glass cannot be found, the error names it, lists the closest published names
 and explains how to define it.
 
-A maker the file names (`CDGM:FPL53`, or `FPL53` with `glass_manufacturer` `CDGM`) is kept through every fallback. A
+A maker the file names (`CDGM:FPL53`, or `FPL53` with `glass_manufacturer` `CDGM`) is kept through every fallback, and
+a stable id takes no maker (`CDGM:ID:F2` is refused; write `ID:F2` alone). A
 designation that maker reissued under a version prefix is read as its current record (`GLASS_RENAMED`). Another maker's
 glass of a similar name is not: with the `unknown_glass` option `refuse`, and with the default `substitute` when the
 named maker publishes nothing close, the import stops with `GLASS_UNKNOWN`. The default `substitute` opens an unpublished

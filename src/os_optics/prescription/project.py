@@ -13,7 +13,7 @@ from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from . import DESCRIPTION_MAX, PrescriptionImport, _contract_text, _import_models
 from .aperture import validate_aperture
 from .errors import PrescriptionErrorCode as E, PrescriptionImportError, SourceLocation, refuse
-from .glass import CatalogSource, _Catalog
+from .glass import UNKNOWN_GLASS, CatalogSource, _Catalog
 from .illumination import illumination
 from .ir import ImportWarning
 from .len_reader import read_len
@@ -90,10 +90,8 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
             if surface.material and surface.material.key in substituted:
                 published = ", ".join(substituted[surface.material.key])
                 if surface.material.key in across:
-                    description += (f" Glass {surface.material.key} is not published in the catalogues this file names, nor "
-                                    f"anything close by its maker; the element is opened with {published}, the closest "
-                                    f"published glass of another maker ({across[surface.material.key]}). Replace it with a glass "
-                                    "the catalogues give, or state this one in [materials].")
+                    description += (f" Glass {surface.material.key}: its maker publishes nothing close; opened with {published} "
+                                    f"({across[surface.material.key]}), another maker's substitute.")
                 elif surface.material.key in guessed:
                     description += (f" Glass {surface.material.key} is not published in the catalogues this file names; the "
                                     f"element is opened with {published}, the closest published glass. Replace it with a glass "
@@ -105,7 +103,7 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
                 description += (f" Glass {surface.material.key} is read as {renamed[surface.material.key]}: the maker "
                                 "reissued this designation under its current catalogue.")
         components.append({"instance_id": member.member_id, "optical_role": role,
-                           "custom_part": {"custom_part_key": member.model_id, "description": description},
+                           "custom_part": {"custom_part_key": member.model_id, "description": description[:DESCRIPTION_MAX]},
                            "optical_model_id": member.model_id, "nominal_pose": member.pose})
     observations = []
     image_z = imported.report["image_plane_z_mm"]
@@ -227,6 +225,8 @@ def read_prescription_project(path: str | Path, *, catalog: PublicOpticalCatalog
     source location), how each glass resolved, and the members. The Project keeps the ones that speak about the
     elements; the rest, such as the read-out dispensations, are only here.
     """
+    if unknown_glass not in UNKNOWN_GLASS:
+        raise refuse(E.OPTIONS_INVALID, f"unknown_glass must be one of {', '.join(UNKNOWN_GLASS)}, got {unknown_glass!r}")
     path = Path(path)
     extension = path.suffix.lower()
     reader = _READERS.get(extension)

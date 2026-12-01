@@ -23,6 +23,9 @@ from os_optics._vendor.shared_contracts.design_catalog.material_physics import M
 from os_optics._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from os_optics.prescription import PrescriptionImportError, import_prescription, merge_into_project, read_prescription_project
 from os_optics.prescription.api import import_prescription_json
+from os_optics.prescription.errors import ProblemList, SourceLocation
+from os_optics.prescription.glass import _resolve_glass
+from os_optics.prescription.ir import MaterialRef
 
 CATALOG = M.catalog()
 
@@ -159,7 +162,7 @@ def test_a_named_makers_glass_is_substituted_with_that_makers_closest_one(glass,
     assert record["requested_manufacturer"] == "OHARA" and record["manufacturer"] == "OHARA" and record["cross_maker"] is False
     assert record["substituted_for"] == written and record["source_edition"] == published("OHARA_S-FPL53")["identity"]["source_edition"]
     (warning,) = [w for w in result.report["warnings"] if w["code"] == "GLASS_SUBSTITUTED"]
-    assert "the closest designation of OHARA" in warning["message"] and "another maker" not in warning["message"]
+    assert "(published as 'S-FPL53', the closest designation of OHARA" in warning["message"] and "another maker" not in warning["message"]
     assert warning["location"] == {"row": 2, "column": "material", "surface": "1", "section": "surfaces"}
 
 
@@ -201,8 +204,51 @@ def test_another_makers_glass_stands_in_only_when_the_caller_allows_it(glass, ma
     assert warning_codes(result) == ["GLASS_SUBSTITUTED"]  # not GLASS_RENAMED: another maker's glass is no reissue
     (warning,) = result.report["warnings"]
     assert "CDGM publishes no designation close to it" in warning["message"] and "substitute_any_maker" in warning["message"]
-    assert "OHARA_S-FPL53 (OHARA" in warning["message"] and "substitute, not the specified one" in warning["message"]
+    assert "OHARA_S-FPL53 (OHARA, published as 'S-FPL53'" in warning["message"]  # the record's designation, not its alias
+    assert "substitute, not the specified one" in warning["message"]
     assert copy_of(result, "OHARA_S-FPL53")["copied_from"]["material_id"] == "OHARA_S-FPL53"
+
+
+
+@pytest.mark.parametrize("glass, maker", [("CDGM:ID:F2", None), ("CDGM:ID:OHARA_S-FPL53", None), ("CDGM:id:F2", "CDGM")])
+def test_a_maker_before_a_stable_id_is_refused_not_read_as_another_makers_record(glass, maker):
+    """``CDGM:ID:F2`` is not SCHOTT's ``F2`` (nor CDGM's): a stable id takes no maker."""
+
+    for policy in ("refuse", "substitute", "substitute_any_maker"):
+        (problem,) = problems(lens(glass, maker_column=maker, second="N-BK7"), unknown_glass=policy)
+        assert problem["code"] == "VALUE_INVALID" and "a stable id takes no maker" in problem["message"]
+        assert problem["location"]["column"] == "material" and problem["location"]["row"] == 2
+
+
+def test_the_resolver_keeps_the_named_maker_on_the_exact_route():
+    """Whatever reader builds the reference, a named maker never receives another maker's record by exact lookup."""
+
+    problems_, warnings = ProblemList(), []
+    ref = MaterialRef("ID:F2", SourceLocation(row=7), manufacturer="CDGM")
+    assert _resolve_glass(ref, CATALOG, MaterialNameIndex(CATALOG.materials), (), problems_, warnings, "refuse") is None
+    (problem,) = problems_.items
+    assert problem.code.value == "GLASS_UNKNOWN" and "F2 (SCHOTT F2)" in problem.message and "'CDGM'" in problem.message
+    assert problem.location == SourceLocation(row=7) and warnings == []
+
+
+def test_a_cemented_group_of_cross_maker_substitutes_opens_within_the_description_limit(tmp_path):
+    path = tmp_path / "group.seq"
+    path.write_text("rdm; dim m; wl 550; epd 2; so 0 inf; s 30 2 F5_HIKARI; sto; cir 6; s -40 2 F5_SUMITA; cir 6; s 50 2 F5_HOYA; "
+                    "cir 6; s -60 2 F5_NHG; cir 6; s -80 40; cir 6; si 0 0; go", encoding="utf-8")
+    project = read_prescription_project(path, catalog=CATALOG, unknown_glass="substitute_any_maker")
+    (group,) = [c for c in project.components if c.optical_role.value == "lens"]
+    assert len(group.custom_part.description) <= 1000
+    assert group.custom_part.description.count("another maker's substitute") == 4
+
+
+@pytest.mark.parametrize("value", ["substitute-any-maker", "SUBSTITUTE", "bogus"])
+def test_the_project_reader_refuses_an_unknown_policy(tmp_path, value):
+    path = tmp_path / "small.seq"
+    path.write_text("rdm; dim m; wl 550; epd 2; so 0 inf; s 20 3 S-FPL51; sto; cir 2; s -20 18; cir 2; si 0 0; go", encoding="utf-8")
+    with pytest.raises(PrescriptionImportError) as exc:
+        read_prescription_project(path, catalog=CATALOG, unknown_glass=value)
+    (problem,) = exc.value.problems
+    assert problem.code.value == "OPTIONS_INVALID" and "substitute, substitute_any_maker, refuse" in problem.message
 
 
 def test_a_maker_the_catalog_does_not_carry():
@@ -257,7 +303,8 @@ def test_a_seq_file_keeps_its_maker_and_the_project_names_a_cross_maker_substitu
     assert [m.material_id for m in project.model_materials] == ["OHARA_S-FPL53"]
     assert report["glasses"][0]["cross_maker"] is True and report["glasses"][0]["requested_manufacturer"] == "CDGM"
     lens_part = next(c for c in project.components if c.optical_role.value == "lens")
-    assert "closest published glass of another maker (OHARA)" in lens_part.custom_part.description
+    assert "Glass CDGM:FPL53: its maker publishes nothing close; opened with OHARA_S-FPL53 (OHARA), another maker's substitute." in (
+        lens_part.custom_part.description)
 
 
 def test_an_unknown_manufacturer_names_the_ones_the_catalog_has():

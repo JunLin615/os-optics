@@ -426,7 +426,7 @@ def _designation_history(name: str, catalog: PublicOpticalCatalogV2, index: Mate
         entry = index.materials.get(material.material_id.upper())  # type: ignore[attr-defined]
         if manufacturer is not None and (entry is None or not entry.made_by(manufacturer)):
             continue
-        for designation in {identity.designation, *identity.aliases}:
+        for designation in dict.fromkeys((identity.designation, *identity.aliases)):  # the record's own name first, in order
             compact = designation.upper().replace(" ", "")
             rank = next((i for i, prefix in enumerate(_RENAME_PREFIXES)
                          if compact.startswith(prefix) and compact[len(prefix):] in stems), None)
@@ -462,12 +462,13 @@ def _nearest_published(name: str, catalog: PublicOpticalCatalogV2, index: Materi
         if manufacturer is not None and (entry is None or not entry.made_by(manufacturer)):
             continue
         inside = bool(order) and entry is not None and any(entry.made_by(tag) for tag in order)
-        for designation in {identity.designation, *identity.aliases}:
+        for designation in dict.fromkeys((identity.designation, *identity.aliases)):
             ratio = difflib.SequenceMatcher(None, wanted, _LOOSE.sub("", designation.upper())).ratio()
             scored.append((inside, ratio, material, designation))
     if not scored:
         return None
-    scored.sort(key=lambda item: (-item[1], item[2].material_id))  # type: ignore[attr-defined]
+    # Ties: the lower id, then the record's own designation before an alias (deterministic, and the name the report states).
+    scored.sort(key=lambda item: (-item[1], item[2].material_id, item[3] != item[2].identity.designation, item[3]))  # type: ignore[attr-defined]
     inside = [item for item in scored if item[0]] or scored
     choice = inside[0] if inside[0][1] >= _SUBSTITUTION_FLOOR else scored[0]
     if choice[1] < _SUBSTITUTION_FLOOR:
@@ -506,6 +507,13 @@ def _resolve_glass(ref: MaterialRef, catalog: PublicOpticalCatalogV2, index: Mat
         if result.how == "none":
             result = index.resolve(ref.name, loose=True)
             loose = result.how == "loose match"
+    if ref.manufacturer is not None and result.resolved is not None and not index.materials[result.resolved.upper()].made_by(ref.manufacturer):
+        # The named maker is kept on the exact route too: a name that reaches another maker's record (an ``ID:`` behind a
+        # maker) is not that maker's glass.
+        problems.add(E.GLASS_UNKNOWN, f"glass {written!r} answers to {_who(by_key[result.resolved])}, which is not a material of "
+                     f"manufacturer or catalogue {ref.manufacturer!r}; write ID:<material id> alone for that record, or a "
+                     f"designation {ref.manufacturer} publishes", ref.location)
+        return None
     if result.ambiguous:
         candidates = ", ".join(_who(by_key[m]) for m in result.candidates)
         by = (f" of manufacturer {ref.manufacturer}" if ref.manufacturer is not None
