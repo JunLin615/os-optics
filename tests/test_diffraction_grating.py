@@ -917,7 +917,12 @@ def test_an_unpolarized_table_bounds_a_polarized_beam_without_giving_its_power()
     arrivals = by_order(result)
     assert arrivals[0].beam.power_W is None and arrivals[0].power_upper_bound_W == pytest.approx(POWER_W * 0.4, rel=REL), "twice the mean"
     assert arrivals[1].beam.power_W is None and arrivals[1].power_upper_bound_W == pytest.approx(POWER_W, rel=REL), "at most the incident power"
-    assert orders_table(result)[0].efficiency == pytest.approx(0.2, rel=REL)
+    reported = orders_table(result)
+    for order, mean in ((0, 0.2), (1, 0.7)):
+        row = reported[order]
+        assert row.efficiency == pytest.approx(mean, rel=REL)
+        assert row.power_state.value == "BOUNDED" and row.power_W is None
+        assert row.power_upper_bound_W == arrivals[order].power_upper_bound_W
     assert [i.numerical_context["reason"] for i in result.issues if i.code.value == "GRATING_RESPONSE_UNAVAILABLE"] == ["UNPOLARIZED"]
 
 
