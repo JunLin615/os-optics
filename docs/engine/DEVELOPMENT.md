@@ -30,6 +30,30 @@ pytest -m pyodide                        # real Pyodide install + native/Pyodide
 pytest -m install                        # build the wheel, install into a clean venv, run the local design workflow
 ```
 
+## Working on the ray tracer
+
+* **How much power can a diffraction order receive?** Start with
+  `test_an_unpolarized_table_bounds_a_polarized_beam_without_giving_its_power` in the
+  [grating tests](../../tests/test_diffraction_grating.py). In
+  [grating_orders.py](../../src/os_optics/optics/rays/grating_orders.py), `response_shares` interprets the efficiency
+  table for a single pass. An unpolarized mean of 20% lets either polarization receive up to 40% of the incident
+  power. With 2 mW incident, the order therefore has unknown power and a 0.8 mW upper bound. A 70% mean reaches
+  the 2 mW incident-power cap. `GratingShares.of` supplies the order's share and `OrderShare.upper_bound_W` gives
+  the same bound to the outgoing packet and to the table row built with `GratingShares.result_fields`. Edit this
+  module and its grating test when changing the power rule.
+* **Where does a GRIN ray meet a curved exit, and who handles the surface?** Start with
+  `test_a_beam_through_an_axial_rod_with_curved_faces_follows_the_ray_equation` in the
+  [GRIN end-face tests](../../tests/test_gradient_index_axial_faces.py).
+  [gradient.py](../../src/os_optics/optics/rays/gradient.py) computes the trajectory with `legs` and its intersection
+  with the end face with `to_face`. Edit this module and its end-face tests for a change to the endpoint calculation.
+  In [tracer.py](../../src/os_optics/optics/rays/tracer.py), `Tracer._gradient_leg` advances the packet, records its
+  arrival, checks the interaction budget and calls `self._interact` for the face.
+
+Trace-wide changes to packet state, queue order, event recording or power accounting belong in `Tracer`.
+For diffraction, `_do_diffraction_grating` owns child creation, queueing and the parent ledger, and `_record_orders`
+publishes the result rows. For a bound on a beam's geometric intersection with a surface, the interval arithmetic
+shared by the tracer and `lower_share` lives in [share_bounds.py](../../src/os_optics/optics/rays/share_bounds.py).
+
 ## Value basis
 
 The contract is `src/os_optics/contracts/basis.py` (types, carrier rules, `merge_bases`, the target rule `grade_point`),
