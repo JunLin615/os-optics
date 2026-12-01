@@ -706,8 +706,9 @@ def _register_command_modules(sub: argparse._SubParsersAction, *, assembly: argp
 
     from . import (cli_catalog, cli_commerce, cli_doctor, cli_evaluate, cli_interop, cli_layout, cli_native, cli_network, cli_paraxial,
                    cli_prescription, cli_results, cli_solids, cli_view)
-    from . import cli_project, cli_workspace
+    from . import cli_budget_options, cli_project, cli_workspace
 
+    cli_budget_options.register(catalog, project)
     cli_doctor.register(sub)  # doctor
     cli_project.register(sub)  # capabilities
     cli_project.register_project(project)  # project check|update

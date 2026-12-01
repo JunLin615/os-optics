@@ -341,10 +341,20 @@ class EvaluationSession:
             assert ray_paths is not None
             scene = stages.run_view(document, catalog, lowered, result, ray_paths, view_settings=view_settings, model_kind=self.model_kind)
             did(VIEW)
+        budgets = ()
+        if document.material_budget_selections:
+            if plan.runs(PLANE_BOUNDS) and scope_issues is not None:
+                from .material_budgets import material_budget_reports
+
+                budgets = material_budget_reports(document, request, result, scope_issues)
+            else:
+                budgets = tuple({**selection.model_dump(mode="json", exclude_none=True), "status": "NOT_COMPUTED",
+                                "reason": "evaluate plane_bounds and model_scope, or use project run"}
+                               for selection in document.material_budget_selections)
         return Evaluation(
             session=self, project=document, catalog=catalog, lowered=lowered, scope=plan, result=result, ray_paths=ray_paths,
             model_scope_issues=scope_issues, local_validation=record, optical_view=scene, targets=target_ids,
-            view_settings=view_settings,
+            view_settings=view_settings, material_budgets=budgets,
             executed=(*self.state.last_executed, *ran), reused=tuple(self.state.last_reused))
 
 
@@ -376,6 +386,7 @@ class Evaluation:
     view_settings: OpticalViewSettingsV1 | None = None
     executed: tuple[str, ...] = ()
     reused: tuple[str, ...] = ()
+    material_budgets: tuple[dict[str, Any], ...] = ()
 
     @property
     def request(self) -> ValidationRequest:
@@ -467,6 +478,7 @@ class Evaluation:
         elif self.model_scope_issues is not None:
             status["model_scope_issues"] = [issue.as_dict() for issue in self.model_scope_issues]
         recorded = {"status": status,
+                    **({"material_budgets": list(self.material_budgets)} if self.material_budgets else {}),
                     "project": validated_project_ref(document).model_dump(mode="json", by_alias=True, exclude_none=True),
                     "catalog_version": self.catalog_version, "element_models": [dict(m) for m in element_models(self.lowered)],
                     # (the record's order -- component id, then Tx..Rz -- so the list is the one the run directory's
@@ -584,7 +596,7 @@ class Evaluation:
             project=ev.project, catalog_version=ev.catalog_version, simulated_parts=ev.lowered.simulated_parts,
             request=ev.request, engine_input_hash=ev.engine_input_hash, result=ev.result, local_validation=ev.local_validation,
             ray_paths=ev.ray_paths, optical_view=ev.optical_view, model_scope_issues=ev.model_scope_issues,
-            element_models=element_models(ev.lowered), ray_data=ray_data)
+            element_models=element_models(ev.lowered), ray_data=ray_data, material_budgets=ev.material_budgets)
 
     def _again(self, names: tuple[str, ...], targets: tuple[str, ...] | None, monitor: Any, *, ray_data: str = RAY_DATA_FULL,
                writes: bool = False) -> Evaluation:

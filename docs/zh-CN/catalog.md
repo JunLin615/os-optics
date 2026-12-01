@@ -54,3 +54,24 @@ os-optics project run project-updated.json --out-dir run-updated
 保留项目和完整运行目录。清单记录引擎标识、目录标识、数值配置和文件摘要。运行 `os-optics project verify RUN_DIRECTORY` 可以校验这些结果文件是否属于同一次完整运行。
 
 目录和引擎分别发布：产品数据更新不需要重新安装引擎。如果新的目录格式要求更新引擎，按[安装指南](installation.md)升级软件包即可。
+
+## 红外材料通光预算
+
+假设项目已有名为 `W` 的硅窗。先查看该波段的依据，再把其中一条应用到窗口，运行项目并与原材料预算比较。用 `catalog material ID:SILICON --band-nm 3000 5000` 查看材料时也会显示这些选项。依据随引擎包提供，离线可用。
+
+```bash
+os-optics catalog budget-options Si --band-nm 3000 5000
+os-optics project budget-option project.json --component W --material SILICON --band-nm 3000 5000 --select si-kaji-attenuation -o selected.json
+os-optics project run selected.json --out-dir selected-run --status-contract execution
+os-optics results power-budget selected-run
+os-optics results targets selected-run
+os-optics project budget-option selected.json --component W --material SILICON --band-nm 3000 5000 --skip -o skipped.json
+```
+
+项目保存元件、材料、波段、选项 ID 和依据摘要值。省略选择时使用材料已有的损耗数据，显式跳过会在项目中记录这项决定。创建单一材料的原生元件时，也可以通过 `native build … --into project.json --budget-option OPTION_ID --budget-band-nm LO HI` 同时选定依据。
+
+查看功率预算和目标结果里的 `material_budgets`。每个选中的元件都单独与同一次物理追迹比较。样品衰减上限给出以样品适用为前提的通光下限，设计余量给出估计值。如果原先的损耗未知，预算下限的提升与实际功率可能发生的变化应分别读取。物理账本仍按原始追迹记录吸收和发热。
+
+成品窗透过率包含两面损耗，使用时应核对牌号、型号、厚度、镀膜和入射条件。厂商平均值适用于原厂完整波段及其权重，选择此指标需要 `project budget-option … --manufacturer-average`。单点数据只适用于给定波长。无法用该依据推算某个观测面时，结果会列出原因。
+
+查看现有元件时，省略 `project budget-option` 后的 `--select` 和 `-o`。尺寸或温度与当前元件不符的选项列在 `requires_change`，并说明更换条件。
