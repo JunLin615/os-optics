@@ -102,6 +102,7 @@ LAUNCH_GROWTH = 1.5
 PUPIL_APERTURE = "APERTURE"
 PUPIL_LAUNCH_DISC = "LAUNCH_DISC"
 PUPIL_NOT_BOUNDED = "PUPIL_NOT_BOUNDED"
+PUPIL_RAYS_MISSING = "PUPIL_RAYS_MISSING"
 #: The fitted disc reaches this many grid steps beyond the outermost ray that passes.
 LAUNCH_FIT_STEPS = 2.0
 #: The geometric MTF stands for the MTF where the wavefront's RMS error is at least this (waves).
@@ -700,6 +701,12 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     while not stated and traced is not None and bool(traced.arrived.all()) and radius * LAUNCH_GROWTH <= request.max_launch_radius_beam_radii:
         radius *= LAUNCH_GROWTH
         traced = _trace(results, monitor, source, preferred, count, radius, request.crossing_index).get(wavelength)
+    if traced is not None and traced.problem == PUPIL_RAYS_MISSING:
+        add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.OUT_OF_MODEL_SCOPE,
+            reason=PUPIL_RAYS_MISSING,
+            message="the tracer did not launch the imaging pupil grid for this field (for example, a beam whose waist "
+                    "is outside the paraxial Gaussian scope): no pupil rays are available for imaging analysis")
+        return
     if traced is None or not bool(traced.arrived.any()):
         add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.UNKNOWN, reason="NO_ARRIVAL",
             message="no traced ray of this field reaches the image plane: its path ends before it (a beam an aperture truncates is not followed), "
@@ -723,6 +730,12 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     check = request.convergence
     finer = _trace(results, monitor, source, preferred, min(2 * count, 2 * MAX_LAUNCH_GRID), radius, request.crossing_index).get(wavelength) \
         if check else traced
+    if (traced is not None and traced.problem == PUPIL_RAYS_MISSING) or (finer is not None and finer.problem == PUPIL_RAYS_MISSING):
+        add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.OUT_OF_MODEL_SCOPE,
+            reason=PUPIL_RAYS_MISSING,
+            message="the tracer did not launch the imaging pupil grid for this field (for example, a beam whose waist "
+                    "is outside the paraxial Gaussian scope): no pupil rays are available for imaging analysis")
+        return
     if traced is None or finer is None or not bool(traced.arrived.any()) or not bool(finer.arrived.any()):
         add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.UNKNOWN, reason="NO_ARRIVAL",
             message="the fitted launch disc leaves no ray on the image plane")
