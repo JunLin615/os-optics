@@ -2965,7 +2965,7 @@ class Tracer:
                 pk.coincidence = None
                 if physical and coincident:
                     self._settle_surface_event(pk, observed, lead_hit, arriving_d, arriving_W, terminated, marked)
-                elif coincident and terminated is None and self.out.arrivals[-1].counted:
+                elif coincident and terminated is None and self.out.arrivals and self.out.arrivals[-1].counted:
                     counted_here.append(si)
                 if coincident and terminated is None and not physical:
                     pk.alive = crossing_alive.copy()

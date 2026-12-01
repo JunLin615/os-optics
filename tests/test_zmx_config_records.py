@@ -72,13 +72,9 @@ def test_no_table_and_single_disabled_operand(end):
 
 
 @pytest.mark.parametrize('operand,error,column,config,surface', [
-    (cell('PRAM', 1, 1, '2'), 'UNSUPPORTED_FEATURE', 'PRAM', 1, None),
     (cell('THIC', 1, 2, '2'), 'VALUE_INVALID', 'THIC', 2, '1'),
-    (cell('THIC', 8, 1, '2'), 'UNSUPPORTED_FEATURE', 'THIC', 1, '8'),
     (cell('THIC', 1, 1, 'NaN'), 'VALUE_INVALID', 'THIC', 1, '1'),
     (cell('YFIE', 4, 1, '3'), 'VALUE_INVALID', 'YFIE', 1, None),
-    (cell('THIC', 1, 1, '2').replace('2 0 0 0', '2 2 0 0'), 'UNSUPPORTED_FEATURE', 'THIC', 1, '1'),
-    (cell('THIC', 1, 1, '2').replace('0.000E+00', '8.0'), 'UNSUPPORTED_FEATURE', 'THIC', 1, '1'),
     ('THIC 1 1 2\n', 'ROW_INVALID', 'THIC', 1, '1'),
     ('MOFF 0 1 "" 2 0 0 1 1 0 0.0 "" 0\n', 'UNSUPPORTED_FEATURE', 'MOFF', 1, None),
 ])
@@ -89,6 +85,24 @@ def test_operand_errors_are_at_original_cell(operand, error, column, config, sur
     assert problem.code.value == error
     assert problem.location.row == len(BASE.splitlines()) + 2
     assert (problem.location.column, problem.location.configuration, problem.location.surface) == (column, config, surface)
+
+
+@pytest.mark.parametrize('operand,code,column,config,surface,spacing', [
+    (cell('PRAM', 1, 1, '2'), 'CONFIG_OPERAND_NOT_MODELLED', 'PRAM', 1, None, '  DISZ 25'),
+    (cell('THIC', 8, 1, '2'), 'CONFIG_CELL_NOT_APPLIED', 'THIC', 1, '8', '  DISZ 25'),
+    (cell('THIC', 1, 1, '2').replace('2 0 0 0', '2 2 0 0'), 'SOLVE_NOT_MODELLED', 'THIC', 1, '1', '  DISZ 2'),
+    (cell('THIC', 1, 1, '2').replace('0.000E+00', '8.0'), 'SOLVE_NOT_MODELLED', 'THIC', 1, '1', '  DISZ 2'),
+])
+def test_a_cell_the_saved_prescription_cannot_hold_is_a_note_at_its_cell(operand, code, column, config, surface, spacing):
+    """A cell the model has no place for is dropped; the state opens with the value the file saved beside it."""
+
+    notes = []
+    _, states = configuration_states(BASE + 'MNUM 1 1\n' + operand, notes=notes)
+    seen, message, location = next(n for n in notes if n[0] == code)
+    assert message
+    assert location.row == len(BASE.splitlines()) + 2
+    assert (location.column, location.configuration, location.surface) == (column, config, surface)
+    assert spacing in states[0].splitlines()
 
 
 def test_orphan_operand_cannot_be_mistaken_for_a_merit_record():
@@ -108,20 +122,23 @@ def test_refuses_missing_and_duplicate_cell():
     assert caught.value.problems[0].location.row == len(text.splitlines()) + 1
 
 
-@pytest.mark.parametrize(('record', 'column'), [
-    ('DIAM 3 0 0 0 1 ""', 'DIAM'),
-    ('DIAM 3 2 7 0 1 ""', 'DIAM'),
-    ('MEMA 3 0 0 0 1 ""', 'MEMA'),
-    ('PZUP 2 -1 0 0', 'PZUP'),
-    ('MAZH 0 0', 'MAZH'),
-    ('CURV 0.01 4 2 1 0 ""', 'CURV'),
-    ('GLAS BK7 2 3 1 0 0 0 0 0 0 0', 'GLAS'),
+@pytest.mark.parametrize(('record', 'column', 'code'), [
+    ('DIAM 3 0 0 0 1 ""', 'DIAM', 'APERTURE_SOLVE_NOT_MODELLED'),
+    ('DIAM 3 2 7 0 1 ""', 'DIAM', 'APERTURE_SOLVE_NOT_MODELLED'),
+    ('MEMA 3 0 0 0 1 ""', 'MEMA', 'APERTURE_SOLVE_NOT_MODELLED'),
+    ('PZUP 2 -1 0 0', 'PZUP', 'SOLVE_NOT_MODELLED'),
+    ('MAZH 0 0', 'MAZH', 'SOLVE_NOT_MODELLED'),
+    ('CURV 0.01 4 2 1 0 ""', 'CURV', 'SOLVE_NOT_MODELLED'),
+    ('GLAS BK7 2 3 1 0 0 0 0 0 0 0', 'GLAS', 'SOLVE_NOT_MODELLED'),
 ])
-def test_refuses_stale_surface_solve_for_other_state(record, column):
+def test_a_surface_solve_is_a_note_at_its_own_cell(record, column, code):
+    """The saved value beside a solve describes the state that was saved; the solve is not re-resolved, it is reported."""
+
     text = BASE.replace('DIAM 3 1 0 0 1 ""', record) + 'MNUM 2 2\n'
-    with pytest.raises(PrescriptionImportError, match='configuration 1') as caught:
-        configuration_texts(text + cell('THIC', 1, 1, '7') + cell('THIC', 1, 2, '25'))
-    location = caught.value.problems[0].location
+    notes = []
+    configuration_states(text + cell('THIC', 1, 1, '7') + cell('THIC', 1, 2, '25'), notes=notes)
+    (seen, message, location) = next(n for n in notes if n[0] == code)
+    assert f'{column} is a solve' in message or f'{column} carries the aperture solve' in message
     assert (location.row, location.column, location.surface, location.configuration) == (13, column, '1', 1)
 
 
@@ -134,8 +151,10 @@ def test_auto_mechanical_edges_follow_largest_fixed_clear_radius_of_element():
     source = BASE.replace('  DIAM 3 1', '  GLAS BK7\n  MEMA 4 0 0 0 1 ""\n  DIAM 3 1')
     table = 'MNUM 2 1\n' + cell('THIC', 2, 1, 10) + cell('THIC', 2, 2, 12)
     assert all('  MEMA 4 0 0 0 1 ""' in state for state in configuration_texts(source + table))
-    with pytest.raises(PrescriptionImportError, match='MEMA'):
-        configuration_texts(source.replace('MEMA 4', 'MEMA 5') + table)
+    notes = []
+    states = configuration_states(source.replace('MEMA 4', 'MEMA 5') + table, notes=notes)
+    assert '  MEMA 5 0 0 0 1 ""' in states[1][0]
+    assert [n[0] for n in notes] == ['APERTURE_SOLVE_NOT_MODELLED']
 
 
 def test_separate_aperture_cannot_hide_a_changing_diameter():

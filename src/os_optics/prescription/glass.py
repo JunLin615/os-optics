@@ -29,6 +29,16 @@ A medium named by a surface resolves, in this order, to
    substitution, not the specified curve: reported (``GLASS_OUTSIDE_CATALOGUES``) and marked ``outside_catalogue_order``
    in the report's ``glasses`` (a record without identity cannot be checked and is not marked).
 
+   A name nothing answers to is then read, in this order, as a designation its maker reissued under a version prefix
+   (``SK16`` -> ``N-SK16``; reported ``GLASS_RENAMED``), and, with ``unknown_glass`` ``substitute`` (the default), as the
+   closest published designation (reported ``GLASS_SUBSTITUTED``, marked ``substituted_for`` in the report's ``glasses``;
+   ``unknown_glass`` ``refuse`` stops at ``GLASS_UNKNOWN`` instead). A maker the prescription states is kept through both:
+   ``CDGM:FPL53`` is never read as OHARA's ``S-FPL53``. When that maker publishes no admissible record the glass is
+   ``GLASS_UNKNOWN``, unless the caller opts into a substitute of another maker (``unknown_glass``
+   ``substitute_any_maker``), which is tried only after the named maker's own records and is reported as a substitution
+   naming both makers (``requested_manufacturer``, ``cross_maker``, and the substitute's ``manufacturer`` and
+   ``source_edition``). A name without a maker resolves among every maker, preferring the stated catalogue order.
+
    A catalog without identities (before schema 3.6) resolves by id and loose id as before. The published material's
    complete optical definition is copied verbatim into the Project (``catalog_copy.copy_catalog_material``, the copy
    every route uses: dispersion, valid band, index convention, bulk loss, thermo-optic data, and ``copied_from``: the
@@ -61,6 +71,7 @@ cover (warning ``BAND_NARROWED``, naming what limits it), and one that shares no
 
 from __future__ import annotations
 
+import difflib
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -78,8 +89,21 @@ from .errors import ImportWarning, PrescriptionErrorCode as E, ProblemList, Sour
 from .ir import LAW_AIR, CoatingDefinition, CoatingNode, ConstantIndexDefinition, MaterialDefinition, MaterialRef, Prescription, TabulatedIndexDefinition
 
 GLASS_SOURCES = ("catalog", "inline")
+#: What a material name the catalog does not publish does: ``substitute`` opens the element with the closest published
+#: glass and reports ``GLASS_SUBSTITUTED``; ``refuse`` states ``GLASS_UNKNOWN`` and stops. A layout is worth more than
+#: its material name, so the default keeps it. A maker the prescription names is kept: ``substitute`` stands in only that
+#: maker's records, and ``substitute_any_maker`` also lets another maker's closest glass stand in when the named maker
+#: has none (reported as a cross-maker substitution).
+UNKNOWN_GLASS = ("substitute", "substitute_any_maker", "refuse")
+_SUBSTITUTING = ("substitute", "substitute_any_maker")
 #: How many published names an unknown glass's message suggests.
 SUGGESTIONS = 3
+#: A constant index is the same at every wavelength, so the band says only where the stated number may be used. A file
+#: that states a single wavelength leaves no interval to state: the material's band is widened by this factor around it.
+_CONSTANT_INDEX_BAND_SPREAD = Decimal("2")
+#: How close a published designation must be to an unknown one to stand in for it (character similarity of the compacted
+#: names). Below it the file's material is reported and the file refused: a stand-in that far off is not the same family.
+_SUBSTITUTION_FLOOR = 0.72
 _LOOSE = re.compile(r"[\s._-]+")
 
 CatalogSource = Callable[[], PublicOpticalCatalogV2]
@@ -374,10 +398,90 @@ def _names(material: object) -> list[str]:
 
 HOW_TO_CHOOSE = ("write MAKER:DESIGNATION (e.g. SCHOTT:F5; or give the glass_manufacturer column), the stable id (ID:<material id>), "
                  "or state the prescription's catalogue order (#! glass_catalogs = CDGM SCHOTT)")
+#: Version prefixes a maker adds to a designation it reissues under its current catalogue ("SK16" -> "N-SK16").
+_RENAME_PREFIXES = ("N-", "J-", "H-", "K-", "L-", "F-", "S-", "P-")
+
+
+def _designation_history(name: str, catalog: PublicOpticalCatalogV2, index: MaterialNameIndex,
+                         order: tuple[str, ...], manufacturer: str | None = None) -> tuple[object, str] | None:
+    """The published record a written designation was reissued as, when the two differ only by a version prefix.
+
+    A file that names a catalogue the current release no longer indexes (ZEBASE-era ``GCAT schott OLD_SCHO``) states a
+    designation Schott has since renamed, not one the release never published. The rule accepts only a designation that
+    equals the written name once one version prefix is removed (``SK16`` -> ``N-SK16``), plus the Schott moved-``N``
+    spelling (``LAKN12`` -> ``N-LAK12``), so ``SK16`` can reach ``N-SK16`` but never ``SK14``. Of several makers'
+    reissues, the one the prescription's catalogue order names wins; otherwise the earliest prefix in the table.
+
+    ``manufacturer``: the maker (or catalogue) the prescription states for the glass; only its records are read. A
+    reissue is the same maker's glass under a current name; another maker's glass of a similar name is not a reissue.
+    """
+
+    stems = {name.upper().replace(" ", "")}
+    stems.add(re.sub(r"N(?=\d+$)", "", next(iter(stems))))
+    hits: list[tuple[int, bool, object]] = []
+    for material in catalog.materials:
+        identity = getattr(material, "identity", None)
+        if identity is None:
+            continue
+        entry = index.materials.get(material.material_id.upper())  # type: ignore[attr-defined]
+        if manufacturer is not None and (entry is None or not entry.made_by(manufacturer)):
+            continue
+        for designation in dict.fromkeys((identity.designation, *identity.aliases)):  # the record's own name first, in order
+            compact = designation.upper().replace(" ", "")
+            rank = next((i for i, prefix in enumerate(_RENAME_PREFIXES)
+                         if compact.startswith(prefix) and compact[len(prefix):] in stems), None)
+            if rank is None:
+                continue
+            inside = bool(order) and entry is not None and any(entry.made_by(tag) for tag in order)
+            hits.append((rank, inside, material))
+            break
+    if not hits:
+        return None
+    hits.sort(key=lambda item: (not item[1], item[0]))
+    chosen = hits[0][2]
+    return chosen, getattr(chosen, "identity").designation  # type: ignore[attr-defined]
+
+
+def _nearest_published(name: str, catalog: PublicOpticalCatalogV2, index: MaterialNameIndex,
+                       order: tuple[str, ...], manufacturer: str | None = None) -> tuple[object, str, float, list[str]] | None:
+    """The published record closest to a designation no record answers to, with its similarity score.
+
+    Only used when the reader is asked to open a file whose glass the release does not carry: the geometry is what the
+    customer needs, so the element is opened with the closest published glass of the catalogue the file names and the
+    substitution is stated (``GLASS_SUBSTITUTED``). ``None`` when nothing in the catalogue is close enough to stand in.
+    ``manufacturer``: only that maker's (or catalogue's) records may stand in.
+    """
+
+    wanted = _LOOSE.sub("", name.upper())
+    scored: list[tuple[bool, float, object, str]] = []
+    for material in catalog.materials:
+        identity = getattr(material, "identity", None)
+        if identity is None:
+            continue
+        entry = index.materials.get(material.material_id.upper())  # type: ignore[attr-defined]
+        if manufacturer is not None and (entry is None or not entry.made_by(manufacturer)):
+            continue
+        inside = bool(order) and entry is not None and any(entry.made_by(tag) for tag in order)
+        for designation in dict.fromkeys((identity.designation, *identity.aliases)):
+            ratio = difflib.SequenceMatcher(None, wanted, _LOOSE.sub("", designation.upper())).ratio()
+            scored.append((inside, ratio, material, designation))
+    if not scored:
+        return None
+    # Ties: the lower id, then the record's own designation before an alias (deterministic, and the name the report states).
+    scored.sort(key=lambda item: (-item[1], item[2].material_id, item[3] != item[2].identity.designation, item[3]))  # type: ignore[attr-defined]
+    inside = [item for item in scored if item[0]] or scored
+    choice = inside[0] if inside[0][1] >= _SUBSTITUTION_FLOOR else scored[0]
+    if choice[1] < _SUBSTITUTION_FLOOR:
+        return None
+    side, best, material, designation = choice
+    rivals = sorted({m.material_id for other_side, score, m, _ in scored  # type: ignore[attr-defined]
+                     if score == best and other_side == side and m is not material})
+    return material, designation, best, rivals
 
 
 def _resolve_glass(ref: MaterialRef, catalog: PublicOpticalCatalogV2, index: MaterialNameIndex, order: tuple[str, ...],
-                   problems: ProblemList, warnings: list[ImportWarning]) -> tuple[object, dict[str, object]] | None:
+                   problems: ProblemList, warnings: list[ImportWarning],
+                   unknown_glass: str = "substitute") -> tuple[object, dict[str, object]] | None:
     """The published material a glass names, by the shared resolver (``material_physics.MaterialNameIndex``; module
     docstring), with its resolution record; ``None`` with the problem added."""
 
@@ -403,6 +507,13 @@ def _resolve_glass(ref: MaterialRef, catalog: PublicOpticalCatalogV2, index: Mat
         if result.how == "none":
             result = index.resolve(ref.name, loose=True)
             loose = result.how == "loose match"
+    if ref.manufacturer is not None and result.resolved is not None and not index.materials[result.resolved.upper()].made_by(ref.manufacturer):
+        # The named maker is kept on the exact route too: a name that reaches another maker's record (an ``ID:`` behind a
+        # maker) is not that maker's glass.
+        problems.add(E.GLASS_UNKNOWN, f"glass {written!r} answers to {_who(by_key[result.resolved])}, which is not a material of "
+                     f"manufacturer or catalogue {ref.manufacturer!r}; write ID:<material id> alone for that record, or a "
+                     f"designation {ref.manufacturer} publishes", ref.location)
+        return None
     if result.ambiguous:
         candidates = ", ".join(_who(by_key[m]) for m in result.candidates)
         by = (f" of manufacturer {ref.manufacturer}" if ref.manufacturer is not None
@@ -411,16 +522,64 @@ def _resolve_glass(ref: MaterialRef, catalog: PublicOpticalCatalogV2, index: Mat
                      ref.location)
         return None
     if result.resolved is None:
-        if ref.manufacturer is not None and not any(n.made_by(ref.manufacturer) for n in index.materials.values()):
+        if ref.source_index is not None:
+            # The surface states the index itself: a model glass, or a designation this catalog release no longer
+            # publishes. The caller builds a constant-index material from it and reports the missing dispersion.
+            return "SOURCE_INDEX", {"written": written, "material_id": ref.name.upper(), "how": "source index (constant)",
+                                     "source_index": True}
+        maker = ref.manufacturer
+        # A maker the prescription states is kept through every fallback: a reissue or a stand-in is that maker's record.
+        renamed = _designation_history(ref.name, catalog, index, order, maker)
+        if renamed is not None:
+            material, current = renamed
+            published_id = material.material_id  # type: ignore[attr-defined]
+            warnings.append(ImportWarning(
+                "GLASS_RENAMED", f"glass {written!r} is read as {published_id} (published as {current!r}): the maker reissued this "
+                "designation under its current catalogue, and a prefix is not a different glass. Check the melt, or write "
+                "the current designation", ref.location))
+            return material, {"written": written, "material_id": published_id, "how": "designation history",
+                              "renamed_from": written, **_identity(material)}
+        any_maker = unknown_glass == "substitute_any_maker"
+        other_makers = (f"; a glass of another maker stands in for a named maker's glass only with unknown_glass "
+                        f"'substitute_any_maker'" if maker is not None and unknown_glass == "substitute" else "")
+        if maker is not None and not any(n.made_by(maker) for n in index.materials.values()) and not any_maker:
             makers = sorted({n.manufacturer for n in index.materials.values() if n.manufacturer})
             problems.add(E.GLASS_UNKNOWN, f"glass {written!r}: catalog {version} publishes no material of manufacturer or catalogue "
-                         f"{ref.manufacturer!r} (manufacturers: {', '.join(makers) or 'none stated'})", ref.location)
+                         f"{maker!r} (manufacturers: {', '.join(makers) or 'none stated'}){other_makers}", ref.location)
             return None
-        pool = [m for m in catalog.materials if ref.manufacturer is None or index.materials[m.material_id.upper()].made_by(ref.manufacturer)]
+        pool = [m for m in catalog.materials if maker is None or index.materials[m.material_id.upper()].made_by(maker)]
         options = _suggest(ref.name, sorted({name for m in pool for name in _names(m)}))
+        if unknown_glass in _SUBSTITUTING:
+            stand_in = _nearest_published(ref.name, catalog, index, order, maker)
+            cross_maker = False
+            if stand_in is None and maker is not None and any_maker:
+                stand_in, cross_maker = _nearest_published(ref.name, catalog, index, order), True
+            if stand_in is not None:
+                material, designation, score, rivals = stand_in
+                published_id = material.material_id  # type: ignore[attr-defined]
+                rival = f" (also {', '.join(rivals)} at the same distance)" if rivals else ""
+                if cross_maker:
+                    whose = getattr(material, "identity").manufacturer or "no stated maker"  # type: ignore[attr-defined]
+                    scope = (f"{maker} publishes no designation close to it, and unknown_glass 'substitute_any_maker' lets "
+                             f"another maker's glass stand in: the element is opened with {published_id} ({whose}, published as "
+                             f"{designation!r}, the closest designation the catalogue carries{rival})")
+                else:
+                    of = f" of {maker}" if maker is not None else ""
+                    scope = (f"the element is opened with {published_id} (published as {designation!r}, the closest "
+                             f"designation{of} the catalogue carries{rival})")
+                warnings.append(ImportWarning(
+                    "GLASS_SUBSTITUTED", f"glass {written!r} is not published in catalog {version}; {scope}. The glass "
+                    "is a substitute, not the specified one: replace it with a glass the catalogue publishes, or state this one in "
+                    "[materials]", ref.location))
+                record = {"written": written, "material_id": published_id, "how": "nearest published (substitution)",
+                          "substituted_for": written, "similarity": f"{score:.2f}"}
+                if maker is not None:
+                    record.update(requested_manufacturer=maker, cross_maker=cross_maker)
+                return material, {**record, **_identity(material)}
         problems.add(E.GLASS_UNKNOWN, f"glass {written!r} is neither defined in [materials] nor published in catalog {version} "
-                     f"(closest published: {', '.join(options)}). Use a published glass, or define it in [materials] (kind SELLMEIER "
-                     "with b1..b3, c1..c3, or CONSTANT_INDEX with index, and min_nm / max_nm)", ref.location)
+                     f"(closest published{f' of {maker}' if maker is not None else ''}: {', '.join(options) or 'none'}){other_makers}. "
+                     "Use a published glass, or define it in [materials] (kind SELLMEIER with b1..b3, c1..c3, or CONSTANT_INDEX with "
+                     "index, and min_nm / max_nm)", ref.location)
         return None
     published = by_key[result.resolved]
     record: dict[str, object] = {"written": written, "material_id": published.material_id,
@@ -455,8 +614,34 @@ def _identity(published: object) -> dict[str, object]:
     return out
 
 
+def _constant_material(ref: MaterialRef, exact: str, prescription: Prescription, chosen: dict, material_ids: dict,
+                       glasses: list, warnings: list[ImportWarning], problems: ProblemList) -> bool:
+    """Build the constant-index material a surface states itself; ``False`` when the contract refuses it."""
+    low, high = prescription.band_nm or (Decimal("400"), Decimal("700"))
+    if not low < high:  # a file that states one wavelength leaves no interval: the band is widened around it
+        low, high = low / _CONSTANT_INDEX_BAND_SPREAD, high * _CONSTANT_INDEX_BAND_SPREAD
+    definition = MaterialDefinition(name=exact, dispersion=ConstantIndexDefinition(ref.source_index),  # type: ignore[arg-type]
+                                    min_nm=low, max_nm=high, location=ref.location,
+                                    display_name=f"{ref.key} (source index, dispersion not modelled)")
+    try:
+        chosen[exact] = _inline_material(definition)
+    except ValidationError as exc:
+        reasons = "; ".join(str(e["msg"]).removeprefix("Value error, ") for e in exc.errors(include_url=False))
+        problems.add(E.MATERIAL_INVALID, f"glass {ref.key!r} states index {ref.source_index} that the material "
+                     f"contract refuses: {reasons}", ref.location)
+        return False
+    material_ids[ref.key] = exact
+    glasses.append({"written": ref.key, "material_id": exact, "how": "source index (constant)", "source_index": True})
+    warnings.append(ImportWarning("MATERIAL_DISPERSION_NOT_MODELLED",
+                                  f"glass {ref.key!r} has no catalog record, so the index {ref.source_index} it states is "
+                                  "used at every wavelength; supply a catalog glass or an [materials] definition for "
+                                  "its dispersion", ref.location))
+    return True
+
+
 def resolve_materials(prescription: Prescription, *, catalog: PublicOpticalCatalogV2 | CatalogSource | _Catalog | None, glass_source: str,
-                      band_nm: tuple[Decimal, Decimal] | None, band_stated_by: str | None, problems: ProblemList
+                      band_nm: tuple[Decimal, Decimal] | None, band_stated_by: str | None, problems: ProblemList,
+                      unknown_glass: str = "substitute"
                       ) -> ResolvedMaterials | None:
     """Resolve every medium and coating (module docstring); problems are added to ``problems`` (``None`` returned then)."""
 
@@ -502,14 +687,25 @@ def resolve_materials(prescription: Prescription, *, catalog: PublicOpticalCatal
             continue
         published_catalog = source.get()
         if published_catalog is None:
+            if ref.source_index is not None and _constant_material(ref, exact, prescription, chosen, material_ids,
+                                                                   glasses, warnings, problems):
+                first_use.setdefault(exact, ref.location)
+                continue
             problems.add(E.GLASS_UNKNOWN, f"glass {ref.key!r} is not defined in [materials], and {source.reason}. Define it in "
                          "[materials] (kind SELLMEIER with b1..b3, c1..c3, or CONSTANT_INDEX with index, and min_nm / max_nm)",
                          ref.location)
             continue
-        found = _resolve_glass(ref, published_catalog, source.index(), prescription.glass_catalogs, problems, warnings)
+        found = _resolve_glass(ref, published_catalog, source.index(), prescription.glass_catalogs, problems, warnings,
+                               unknown_glass)
         if found is None:
             continue
         published, record = found
+        if isinstance(published, str):
+            # The source states the index and no catalog record answers to the name: the geometry is exact, the
+            # dispersion is not modelled, and the import says so.
+            if _constant_material(ref, exact, prescription, chosen, material_ids, glasses, warnings, problems):
+                first_use.setdefault(exact, ref.location)
+            continue
         if published.material_id in chosen and published.material_id not in from_catalog or published.material_id in refused:
             problems.add(E.MATERIAL_INVALID, f"glass {ref.key!r} names the published material {published.material_id}, and [materials] "
                          f"defines a material of that id too; rename the [materials] definition", ref.location)
@@ -620,4 +816,4 @@ def _band(materials: dict[str, ProjectModelMaterialV1], material_use: dict[str, 
             "the intersection of the valid bands of the materials and coatings used")
 
 
-__all__ = ["GLASS_SOURCES", "ResolvedMaterials", "resolve_materials"]
+__all__ = ["GLASS_SOURCES", "UNKNOWN_GLASS", "ResolvedMaterials", "resolve_materials"]

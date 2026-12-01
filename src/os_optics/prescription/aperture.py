@@ -3,30 +3,109 @@
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from ..local.system_aperture import trace_system_pupil
 from . import PrescriptionImport
-from .errors import PrescriptionErrorCode as E, refuse
+from .errors import ImportWarning, PrescriptionErrorCode as E, refuse
 
 
 # Use a point just inside the rim so coincident calculated and machined boundaries can pass.
 _RIM_FRACTION = 1.0 - 1e-7
+# A design may vignette its pupil rim: the axial marginal ray then misses the clear aperture of a surface narrower
+# than the declared pupil. That is a property of these files (a stop, a field lens, a baffle), not a defect, so the
+# import states how much of the pupil the design passes and keeps the surfaces as written. An aperture whose declared
+# radius is more than twice what the design passes is a different system, and that is still refused.
+_FLOOR_FRACTION = 0.5
+_BISECTION_STEPS = 8
+#: A fraction written as a percentage in a report sentence.
+_PERCENT = 100
 
 
-def validate_aperture(project: ProjectDocumentV2, imported: PrescriptionImport) -> None:
+# Reasons a path leaves the prescribed interfaces. A ray clipped by a clear aperture is a vignetted design (the file
+# is opened and the depth stated); a ray that returns to a surface it already left, or is stopped on the way back,
+# describes a different system than the surfaces say, whatever the aperture: those stay refusals.
+_VIGNETTING = 'cannot pass'
+_STRUCTURAL = frozenset({'returns to', 'is blocked on its return at', 'cannot reach'})
+
+
+def validate_aperture(project: ProjectDocumentV2, imported: PrescriptionImport) -> tuple[str, str] | None:
+    """``None`` when the declared aperture passes, else ``(member id, sentence)``: the import keeps the surfaces as
+    written and states how much of the declared pupil the design passes (the report also gets the warning)."""
     definition = project.system_aperture
     if definition is None or definition.kind == 'FLOAT_BY_STOP':
-        return
+        return None
     rx = imported.prescription
     where = rx.aperture_location or next((s.location for s in rx.surfaces if s.is_stop), rx.surfaces[0].location)
+    axial, source = _axial(project)
+    first = _trace(axial, source, definition, _RIM_FRACTION)
+    if 'unavailable' in first:
+        # The probe is a diagnostic, not a gate: when the engine cannot build the geometry it needs to sample the
+        # pupil, the surfaces, spacings and materials are still complete and the layout is what the reader asked for.
+        imported.report.setdefault('warnings', []).append(ImportWarning(
+            'APERTURE_NOT_SAMPLED',
+            f'the declared system aperture could not be sampled, so the import states no vignetting depth: '
+            f'{first["unavailable"]}. The surfaces are imported as written; check the declared aperture against the '
+            'physical clear apertures before relying on it', where).as_dict())
+        return None
+    radius = first['entrance_pupil_radius_mm']
+    conflict = _conflict(project, imported, axial, source, definition, _RIM_FRACTION)
+    if conflict is None:
+        return None  # the declared pupil traverses every interface: nothing to state
+    label, model, reason = conflict
+    if reason in _STRUCTURAL:
+        raise refuse(E.UNSUPPORTED_FEATURE,
+                     f'The primary-wavelength axial marginal ray at entrance pupil radius {radius:g} mm {reason} '
+                     f'source surface {label} ({model}). Reduce the declared system aperture or verify the physical '
+                     f'clear aperture.', where)
+    if _conflict(project, imported, axial, source, definition, _FLOOR_FRACTION) is not None:
+        raise refuse(E.UNSUPPORTED_FEATURE,
+                     f'The primary-wavelength axial marginal ray at entrance pupil radius {radius:g} mm {reason} '
+                     f'source surface {label} ({model}). Even half the declared aperture does not pass: verify the '
+                     f'length unit and the physical clear apertures.', where)
+    passes = _passing_fraction(project, imported, axial, source, definition) * radius
+    imported.report.setdefault('warnings', []).append(ImportWarning(
+        'APERTURE_VIGNETTING',
+        f'the primary-wavelength axial marginal ray at the declared entrance pupil radius {radius:g} mm {reason} source '
+        f'surface {label} ({model}); the design passes a marginal ray up to {passes:g} mm ({passes / radius * _PERCENT:.1f}% '
+        f'of the declared pupil). The surfaces are imported as written: the declared aperture is wider than the design',
+        where).as_dict())
+    return model.split('/')[0], (f'Vignetted at the declared pupil: the axial marginal ray passes {passes / radius * _PERCENT:.1f}% '
+                                 f'of it (up to {passes:g} mm of {radius:g} mm), clipped first at source surface {label}.')
+
+
+def _axial(project: ProjectDocumentV2):
     # An explicitly off-axis-only design still defines its pupil on the optical axis. A separate axial launch also
     # keeps a field's annular Gaussian alignment point from becoming the center of a system aperture.
     source, *rest = project.components
     pose = source.nominal_pose.model_copy(update={'position_mm': (0.0, 0.0, source.nominal_pose.position_mm[2]),
                                                  'quaternion_wxyz': (1.0, 0.0, 0.0, 0.0)})
-    axial = project.model_copy(update={'components': (source.model_copy(update={'nominal_pose': pose}), *rest)})
+    return project.model_copy(update={'components': (source.model_copy(update={'nominal_pose': pose}), *rest)}), source
+
+
+def _trace(axial, source, definition, fraction) -> dict:
+    """The pupil sample, or ``{'unavailable': why}`` when the engine's geometry cannot carry it."""
     try:
-        trace = trace_system_pupil(axial, source_id=source.instance_id, wavelength_nm=definition.primary_wavelength_nm,
-                                   pupil_coordinates=[(_RIM_FRACTION, 0.0), (0.0, _RIM_FRACTION)])
+        return trace_system_pupil(axial, source_id=source.instance_id, wavelength_nm=definition.primary_wavelength_nm,
+                                  pupil_coordinates=[(fraction, 0.0), (0.0, fraction)])
     except ValueError as exc:
-        raise refuse(E.UNSUPPORTED_FEATURE, f'Cannot sample the declared system aperture. {exc}', where) from None
+        return {'unavailable': str(exc)}
+
+
+def _passing_fraction(project, imported, axial, source, definition) -> float:
+    """The largest fraction of the declared pupil at which the axial marginal ray still traverses every interface."""
+    low, high = 0.0, 1.0
+    for _ in range(_BISECTION_STEPS):
+        middle = (low + high) / 2
+        if _conflict(project, imported, axial, source, definition, middle) is None:
+            low = middle
+        else:
+            high = middle
+    return low
+
+
+def _conflict(project, imported, axial, source, definition, fraction):
+    """``(source label, model surface, why)`` for the first surface the axial marginal ray cannot traverse; ``None``
+    when it traverses every prescribed interface."""
+    trace = _trace(axial, source, definition, fraction)
+    if 'unavailable' in trace:
+        return None
 
     # A ray may miss a glass element altogether and still cross the image plane. Follow the ordered optical
     # interactions to find the first missed, blocked or internally reflected surface, including in folded systems.
@@ -41,19 +120,13 @@ def validate_aperture(project: ProjectDocumentV2, imported: PrescriptionImport) 
             expected.append((f'{component}/{surface}:{event}', label, role == 'aperture'))
     labels = {event.split(':')[0]: label for event, label, _ in expected}
     for ray in trace['rays']:
-        failures = []
-        for path in ray['paths']:
-            failure = _path_conflict(path, expected, labels)
-            if failure is None:
-                break
-            failures.append(failure)
-        else:
-            # If a coating splits the ray, report the path that reached the most prescribed interfaces.
-            _, surface, reason = max(failures, default=(0, next(iter(labels)), 'cannot reach'))
-            raise refuse(E.UNSUPPORTED_FEATURE,
-                         f'The primary-wavelength axial marginal ray at entrance pupil radius '
-                         f'{trace["entrance_pupil_radius_mm"]:g} mm {reason} source surface {labels[surface]} '
-                         f'({surface}). Reduce the declared system aperture or verify the physical clear aperture.', where)
+        failures = [_path_conflict(path, expected, labels) for path in ray['paths']]
+        if any(failure is None for failure in failures):
+            continue
+        # If a coating splits the ray, report the path that reached the most prescribed interfaces.
+        _, surface, reason = max(failures, default=(0, next(iter(labels)), 'cannot reach'))
+        return labels[surface], surface, reason
+    return None
 
 
 def _path_conflict(path, expected, labels):
