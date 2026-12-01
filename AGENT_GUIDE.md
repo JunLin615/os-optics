@@ -39,6 +39,48 @@ PROJECT` and `results configurations RUN`.
 `project run` reports progress on stderr; Ctrl-C stops it (exit 130, `run_stopped.json`; other files are kept).
 Details: [results](docs/en/results.md).
 
+## Plan the assembly, buy the parts
+
+The next release (0.15.0, in development; not yet on PyPI) plans the mounting locally
+and buys parts as a BOM. No token and no network are needed until the quote:
+
+```bash
+os-optics assembly plan derive project.json --out plan
+os-optics assembly plan show plan --items
+os-optics assembly plan edit plan --ops ops.json --op-id ID --expect-base DIGEST
+os-optics assembly plan check plan
+os-optics view plan --no-browser --snapshot shots
+os-optics assembly plan draw plan --out drawing
+os-optics assembly plan bom plan --purchase --out bom.json
+os-optics order quote bom.json
+```
+
+A plan with findings is still written. Read `status.state` (`READY`,
+`READY_WITH_WARNINGS`, `INCOMPLETE`, `HAS_ERRORS`; exit 0, 0, 2, 1) and each finding's
+items, interface and basis before editing. Edits are atomic. `--op-id` replays safely.
+`--expect-base` refuses an edit when the head changed. Moving an optic marks the
+bound run `STALE`; `assembly plan run-optics` binds a new one. `order quote` exits 1
+for `CHANGES_REQUIRED`: show the changed lines to the person, then confirm with
+`--confirm bom.review.json`. Without a token it sends nothing and prints the sign-in
+pages and the same command to resume. OpenSci checks supply only, never fit; it does
+not assemble. `resolve` and hosted previews and drawings are retired (exit 67,
+recovery `USE_LOCAL_PLAN`). Branch on these codes: `PLACEMENT_BELOW_BOARD` (error),
+`PLACEMENT_OUTSIDE_BOARD`, `PLACEMENT_ABOVE_HEIGHT_RANGE` (warnings): a design item's
+origin against the board; act on `details.changes` (`PROJECT_POSE`, `BEAM_HEIGHT`,
+`BOARD`, `CUSTOMER_TABLE`). `CONFIGURATION_NOT_SELECTED`: a Project with configurations
+is planned on its base geometry; plan one configuration from
+`RUN_DIR/configurations/ID/project.json` with `--run RUN_DIR/configurations/ID` (run the
+derive's `next_argv` without a shell, or `next_commands[shell]`; replace only `RUN_DIR` /
+`NEW_PLAN_DIR_<id>`, in a text by a name without spaces or quotes). `RUN_HAS_CONFIGURATIONS`: a whole configurations run given as
+`--run`; its `details.next_argv` lists the per-configuration commands.
+`DRAWING_NOTHING_TO_DIMENSION`: no optic stands in OpenSci hardware; `details.mountable`
+names the optics a re-derive with the same mechanical catalog would mount (empty: none
+would, as with a `MOUNT_NOT_FOUND` optic, so nothing to draw); its `next_argv` is one
+guarded edit (`--expect-base`) of the drawn plan, then the draw; `BASE_CHANGED` means
+draw again. Plan outputs give `next_commands` as `{shell: [text, ...]}`, one text per
+command; `order quote` gives `{shell: text}` for its one command. Details:
+[assembly plans](docs/en/assembly-plan.md), [hardware](docs/en/hardware.md).
+
 ## Tools, cases and skills
 
 ```bash
