@@ -30,7 +30,8 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "os_optics"
 #: observations, exposures and the pair metrics: no einsum, no ``@``, no LAPACK and no NumPy inverse trigonometry there.
 DETERMINISTIC_MODULES = (
     "math/vectors.py", "math/pose.py", "math/rotation.py", "scene/lower.py", "optics/surfaces/geometry.py", "optics/surfaces/sag.py",
-    "optics/surfaces/interaction.py", "optics/rays/tracer.py", "optics/rays/decisions.py", "optics/rays/lower_share.py", "optics/rays/pupil.py",
+    "optics/surfaces/interaction.py", "optics/rays/tracer.py", "optics/rays/decisions.py", "optics/rays/lower_share.py",
+    "optics/rays/share_bounds.py", "optics/rays/pupil.py",
     "optics/gaussian/ops.py", "optics/rays/gradient.py",
     "optics/gaussian/state.py", "optics/gaussian/truncation.py", "optics/interference/two_beam.py", "optics/attenuation.py",
     "validation/observations.py", "validation/superposition.py", "validation/exposures.py", "validation/rating_conditions.py",

@@ -2,12 +2,12 @@
 
 ## 1. 固定实施基线
 
-- [ ] 1.1 记录本 PR 实施时的上游 `main` SHA、Python 版本和锁定环境。按[设计里的两个问题](design.md#context)记录基线阅读路径，并运行区间、光栅和 GRIN 的专题测试。把实际命令、结果及已有失败写入 PR，供后续在相同条件下比较。
+- [x] 1.1 记录本 PR 实施时的上游 `main` SHA、Python 版本和锁定环境。按[设计里的两个问题](design.md#context)记录基线阅读路径，并运行区间、光栅和 GRIN 的专题测试。把实际命令、结果及已有失败写入 PR，供后续在相同条件下比较。
 
 ## 2. 解除区间计算的反向导入
 
-- [ ] 2.1 迁移设计列出的四个批量或区间函数及自由曲面的标量函数，更新两个调用模块和相应注释。验证 `lower_share.py` 与共享数值模块均无需从 `tracer.py` 导入，在全新 Python 进程中分别从 `lower_share` 和 `tracer` 开始导入都成功。
-- [ ] 2.2 运行 `uv run --no-sync pytest -q tests/test_tracer_batch_shares.py`。核对插桩仍截获真实追迹中 `_meeting_share`、`_sag_region_share` 的调用，且 `float.hex()` 数值与既有固定值逐项相等。
+- [x] 2.1 迁移设计列出的四个批量或区间函数及自由曲面的标量函数，更新两个调用模块和相应注释。验证 `lower_share.py` 与共享数值模块均无需从 `tracer.py` 导入，在全新 Python 进程中分别从 `lower_share` 和 `tracer` 开始导入都成功。
+- [x] 2.2 运行 `uv run --no-sync pytest -q tests/test_tracer_batch_shares.py`。核对插桩仍截获真实追迹中 `_meeting_share`、`_sag_region_share` 的调用，且 `float.hex()` 数值与既有固定值逐项相等。
 
 ## 3. 集中光栅级次功率规则
 

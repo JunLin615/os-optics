@@ -141,6 +141,7 @@ from ..complex_transmission import phase_residual as transmission_phase_residual
 from ...units import NM_TO_MM
 from .scheduler import BRANCH_NOT_TRACED, LINE_NOT_TRACED, TraceScheduler, order_power, order_quantum
 from .lower_share import EITHER_SIDE, certain_meeting_share, possible_meeting_share
+from .share_bounds import _box_terms, _linear_ranges_of, _radius_ranges, _sag_range_between, _sag_ranges_between
 from ...units import RAD_TO_MRAD
 from ...math.exact_erf import erfc_float
 from ...units import NM_TO_MM
@@ -651,31 +652,6 @@ def _sag_window(surf: SurfaceG, a: float, b: float, radius: float, rho_lo: float
     return (first, last) if first <= last else (rho, rho)
 
 
-def _sag_range_between(surf: SurfaceG, rho_first: float, rho_last: float) -> tuple[float, float]:
-    """Bounds of a sag profile over ``rho_first <= rho <= rho_last`` within its domain: the conic part monotonic in ``rho``
-    (between its values at the ends), each polynomial term at most ``|A| rho_last^(2j+4)``, the axicon term between
-    ``L rho_first`` and ``L rho_last``; a two-variable shape by ``freeform.sag_range``."""
-    if surf.freeform is not None:
-        return freeform_sag_range(surf, rho_first, rho_last)
-    k1c2 = (1.0 + surf.conic) * surf.curvature * surf.curvature
-    domain = 1.0 / math.sqrt(k1c2) if k1c2 > 0.0 else math.inf
-    rho_last = min(rho_last, domain)
-    rho_first = min(rho_first, rho_last)
-    if not math.isfinite(rho_last):
-        return -math.inf, math.inf
-    ends = []
-    for rho in (rho_first, rho_last):
-        s = rho * rho
-        ends.append(surf.curvature * s / (1.0 + math.sqrt(max(1.0 - k1c2 * s, 0.0))))
-    s = rho_last * rho_last
-    poly, power = 0.0, s * s
-    for coefficient in surf.coefficients:
-        poly += abs(coefficient) * power
-        power *= s
-    cones = (surf.linear * rho_first, surf.linear * rho_last)
-    return min(ends) + min(cones) - poly, max(ends) + max(cones) + poly
-
-
 def _sag_hessian_bound(surf: SurfaceG, rho_first: float, rho_last: float) -> float:
     """A bound of the norm of a sag profile's Hessian (without its axicon term) over ``rho_first <= rho <= rho_last``: the
     conic part's principal values are ``c / S^3`` (radial) and ``c / S`` (across), ``S`` monotonic in ``rho``; the
@@ -704,52 +680,6 @@ def _profile_beyond(z: float) -> float:
     """The share of a Gaussian profile (density ``exp(-2 x^2)``, ``x`` in units of the 1/e^2 radius) beyond ``x = z``."""
     tail = 0.5 * erfc_float(math.sqrt(2.0) * abs(z))
     return tail if z >= 0.0 else 1.0 - tail
-
-
-def _radius_ranges(q: complex, m2: float, scale: float, t0: Array, t1: Array) -> tuple[Array, Array]:
-    """A Gaussian axis's narrowest and widest 1/e^2 radius over each stretch ``[t0, t1]`` from where its parameter is ``q``
-    (element by element)."""
-    ends = [np.sqrt(m2 * scale * ((q.real + t) * (q.real + t) + q.imag * q.imag) / q.imag) for t in (t0, t1)]
-    waist = (t0 <= -q.real) & (-q.real <= t1)
-    return np.where(waist, math.sqrt(m2 * scale * q.imag), np.minimum(ends[0], ends[1])), np.maximum(ends[0], ends[1])
-
-
-def _box_terms(s: tuple[Array, Array], x: tuple[Array, Array], y: tuple[Array, Array]) -> tuple[Array, ...]:
-    """The midpoints and half-widths ``(s, x, y)`` of the boxes ``s x x x y`` (element by element) that
-    ``_linear_ranges_of`` weighs: computed once for every linear function weighed over the same boxes."""
-    return (0.5 * (s[0] + s[1]), 0.5 * (x[0] + x[1]), 0.5 * (y[0] + y[1]),
-            0.5 * (s[1] - s[0]), 0.5 * (x[1] - x[0]), 0.5 * (y[1] - y[0]))
-
-
-def _linear_ranges_of(c: tuple[float, float, float, float], terms: tuple[Array, ...]) -> tuple[Array, Array]:
-    """The exact ranges of ``c0 + cs s + cx x + cy y`` over the boxes ``s x x x y`` given by their ``_box_terms`` (element
-    by element): the value at the box's centre minus and plus ``|cs| hs + |cx| hx + |cy| hy``."""
-    mid_s, mid_x, mid_y, half_s, half_x, half_y = terms
-    mid = c[0] + c[1] * mid_s + c[2] * mid_x + c[3] * mid_y
-    half = abs(c[1]) * half_s + abs(c[2]) * half_x + abs(c[3]) * half_y
-    return mid - half, mid + half
-
-
-def _sag_ranges_between(surf: SurfaceG, rho_first: Array, rho_last: Array) -> tuple[Array, Array]:
-    """``_sag_range_between`` element by element (a two-variable shape one element at a time)."""
-    if surf.freeform is not None:
-        pairs = [_sag_range_between(surf, float(a), float(b)) for a, b in zip(rho_first, rho_last)]
-        return np.array([p[0] for p in pairs], dtype=float), np.array([p[1] for p in pairs], dtype=float)
-    k1c2 = (1.0 + surf.conic) * surf.curvature * surf.curvature
-    domain = 1.0 / math.sqrt(k1c2) if k1c2 > 0.0 else math.inf
-    last = np.minimum(rho_last, domain)
-    first = np.minimum(rho_first, last)
-    ends = [surf.curvature * (r * r) / (1.0 + np.sqrt(np.maximum(1.0 - k1c2 * (r * r), 0.0))) for r in (first, last)]
-    s = last * last
-    poly, power = np.zeros_like(last), s * s
-    for coefficient in surf.coefficients:
-        poly = poly + abs(coefficient) * power
-        power = power * s
-    cones = (surf.linear * first, surf.linear * last)
-    lo = np.minimum(ends[0], ends[1]) + np.minimum(cones[0], cones[1]) - poly
-    hi = np.maximum(ends[0], ends[1]) + np.maximum(cones[0], cones[1]) + poly
-    finite = np.isfinite(last)
-    return np.where(finite, lo, -math.inf), np.where(finite, hi, math.inf)
 
 
 def _sag_region_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg: NumericalConfig) -> float | None:
