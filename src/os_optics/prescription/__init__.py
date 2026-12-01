@@ -185,6 +185,9 @@ def import_prescription(text: str | bytes, *, format: str = CSV_SURFACE_TABLE, m
     ``report.members[].edge_thickness[]`` row says ``above_review_ratio`` (default 0.35; above 1.5 it is a warning).
     ``unknown_glass``: what a material name catalog does not publish does -- ``"substitute"`` (default) opens the
     element with the closest published glass and reports ``GLASS_SUBSTITUTED``, ``"refuse"`` states ``GLASS_UNKNOWN``.
+    A maker the file names (``MAKER:DESIGNATION``, ``glass_manufacturer``) is kept through every fallback: under
+    ``"substitute"`` only that maker's glass stands in (``GLASS_UNKNOWN`` when none is close);
+    ``"substitute_any_maker"`` then also lets another maker's closest glass stand in, reported with both makers.
     Raises ``PrescriptionImportError``.
     """
 

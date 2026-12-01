@@ -14,7 +14,9 @@ file in; default: the unit the file states, else ``mm``; a file stating another 
 ``ignore_columns`` (a list of extra column names the import does not read; listed in ``report.ignored_columns``),
 ``edge_review_ratio`` (edge thickness over clear diameter above which an element's fact row says ``above_review_ratio``;
 default 0.35), ``unknown_glass`` (``substitute`` default: a material the catalog does not publish is opened with the
-closest published glass and reported as ``GLASS_SUBSTITUTED``; ``refuse``: stated as ``GLASS_UNKNOWN`` and stopped).
+closest published glass and reported as ``GLASS_SUBSTITUTED``, of the maker the file names for it if any;
+``substitute_any_maker``: as ``substitute``, and another maker's closest glass stands in when the named maker has none;
+``refuse``: stated as ``GLASS_UNKNOWN`` and stopped).
 """
 
 from __future__ import annotations

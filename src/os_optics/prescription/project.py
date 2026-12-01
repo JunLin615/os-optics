@@ -56,6 +56,7 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
     carried: list[str] = []
     substituted: dict[str, list[str]] = {}
     guessed: set[str] = set()
+    across: dict[str, str] = {}  # a substitute of another maker than the file names (unknown_glass substitute_any_maker)
     renamed: dict[str, str] = {}
     for glass in imported.report["glasses"]:
         # Two ways a name reaches a different glass: it resolved outside the catalogue order the file names, or the
@@ -63,6 +64,8 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
         if glass.get("outside_catalogue_order") or glass.get("substituted_for"):
             if glass.get("substituted_for"):
                 guessed.add(str(glass["written"]))
+                if glass.get("cross_maker"):
+                    across[str(glass["written"])] = str(glass.get("manufacturer") or "no stated maker")
             substituted.setdefault(str(glass["written"]), []).append(str(glass["material_id"]))
         elif glass.get("renamed_from"):
             # The maker reissued the designation under its current catalogue: the same glass, a current name.
@@ -86,7 +89,12 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
         for surface in surfaces:
             if surface.material and surface.material.key in substituted:
                 published = ", ".join(substituted[surface.material.key])
-                if surface.material.key in guessed:
+                if surface.material.key in across:
+                    description += (f" Glass {surface.material.key} is not published in the catalogues this file names, nor "
+                                    f"anything close by its maker; the element is opened with {published}, the closest "
+                                    f"published glass of another maker ({across[surface.material.key]}). Replace it with a glass "
+                                    "the catalogues give, or state this one in [materials].")
+                elif surface.material.key in guessed:
                     description += (f" Glass {surface.material.key} is not published in the catalogues this file names; the "
                                     f"element is opened with {published}, the closest published glass. Replace it with a glass "
                                     "the catalogues give, or state this one in [materials].")
@@ -211,7 +219,9 @@ def read_prescription_project(path: str | Path, *, catalog: PublicOpticalCatalog
     ``unknown_glass`` decides what happens to a material the catalog does not publish and the file does not define:
     ``"substitute"`` (the default) opens the element with the closest published designation and reports
     ``GLASS_SUBSTITUTED``, so a layout is never lost over a material name; ``"refuse"`` states ``GLASS_UNKNOWN`` and
-    stops, for a caller that needs the specified glass or nothing.
+    stops, for a caller that needs the specified glass or nothing. A maker the file names is kept: ``"substitute"`` lets
+    only that maker's glass stand in (``GLASS_UNKNOWN`` when it has none), and ``"substitute_any_maker"`` also lets the
+    closest glass of another maker stand in, reported as a cross-maker substitution.
 
     ``report``: a dict the reader fills with the import report of the active state -- every warning it raised (with its
     source location), how each glass resolved, and the members. The Project keeps the ones that speak about the

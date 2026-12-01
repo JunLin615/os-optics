@@ -333,6 +333,15 @@ The published dispersion of a catalog glass is copied into the Project as it is.
 the file's own materials are used. If a glass cannot be found, the error names it, lists the closest published names
 and explains how to define it.
 
+A maker the file names (`CDGM:FPL53`, or `FPL53` with `glass_manufacturer` `CDGM`) is kept through every fallback. A
+designation that maker reissued under a version prefix is read as its current record (`GLASS_RENAMED`). Another maker's
+glass of a similar name is not: with the `unknown_glass` option `refuse`, and with the default `substitute` when the
+named maker publishes nothing close, the import stops with `GLASS_UNKNOWN`. The default `substitute` opens an unpublished
+name with the closest published glass and reports `GLASS_SUBSTITUTED`; for a named maker only that maker's glass stands
+in. `substitute_any_maker` also lets the closest glass of another maker stand in, and only when the named maker has none.
+The report's `glasses` entry then states `requested_manufacturer`, `cross_maker`, the substitute's `manufacturer` and
+its `source_edition`.
+
 ## Wavelength band
 
 The imported models are valid over one wavelength band: the one you give (option or directives), or, if you give none,
