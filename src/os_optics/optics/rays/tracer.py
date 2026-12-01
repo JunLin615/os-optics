@@ -55,6 +55,7 @@ from __future__ import annotations
 import heapq
 import math
 from dataclasses import dataclass, field, replace
+from functools import partial
 from collections.abc import Callable
 from typing import Any, Protocol
 
@@ -64,7 +65,7 @@ from numpy.typing import NDArray
 from ...config import NumericalConfig
 from ...contracts.optics import POLARIZATION_MATCH_FRACTION, OpticalPath, RaySegment
 from ...contracts.results import GratingOrderResult, NonlinearConversionResult
-from ...errors import ErrorCode, QuantityState, Status, ValidationIssue, make_issue, notice
+from ...errors import ErrorCode, Status, ValidationIssue, make_issue, notice
 from ...math.vectors import correctly_rounded_sum, dot, matmul, normalize, parallel_transport_basis, transverse_basis
 from ...run_control import checkpoint
 from ...scene.model import ApertureG, GradientFaceG, InteractionG, Scene, SourceG, SurfaceG, line_coherence_length_mm
@@ -91,7 +92,7 @@ from ...math.exact_trig import atan2 as exact_atan2
 from ..materials.group import NM3_PER_NM2_TO_MM
 from ..materials.library import MaterialLibrary
 from ..gaussian.state import check_divergence
-from . import gradient
+from . import gradient, grating_orders
 from ..polarization import (
     apply_interface,
     apply_thin_transmission,
@@ -109,7 +110,7 @@ from ..surfaces.freeform import hessian_bound as freeform_hessian_bound
 from ..surfaces.freeform import sag_range as freeform_sag_range
 from ..surfaces.geometry import support_of
 from .. import apertures
-from ..surfaces.grating import AOI_MATCH_DEG, GratingG, GratingReading, diffracted, propagating_orders
+from ..surfaces.grating import GratingG, diffracted, propagating_orders
 from ..surfaces.sag import local_normals as sag_local_normals
 from ..surfaces.sag import principal_curvatures
 from ..surfaces.tabulated_lens import (
@@ -141,6 +142,7 @@ from ..complex_transmission import phase_residual as transmission_phase_residual
 from ...units import NM_TO_MM
 from .scheduler import BRANCH_NOT_TRACED, LINE_NOT_TRACED, TraceScheduler, order_power, order_quantum
 from .lower_share import EITHER_SIDE, certain_meeting_share, possible_meeting_share
+from .share_bounds import _box_terms, _linear_ranges_of, _radius_ranges, _sag_range_between, _sag_ranges_between
 from ...units import RAD_TO_MRAD
 from ...math.exact_erf import erfc_float
 from ...units import NM_TO_MM
@@ -651,31 +653,6 @@ def _sag_window(surf: SurfaceG, a: float, b: float, radius: float, rho_lo: float
     return (first, last) if first <= last else (rho, rho)
 
 
-def _sag_range_between(surf: SurfaceG, rho_first: float, rho_last: float) -> tuple[float, float]:
-    """Bounds of a sag profile over ``rho_first <= rho <= rho_last`` within its domain: the conic part monotonic in ``rho``
-    (between its values at the ends), each polynomial term at most ``|A| rho_last^(2j+4)``, the axicon term between
-    ``L rho_first`` and ``L rho_last``; a two-variable shape by ``freeform.sag_range``."""
-    if surf.freeform is not None:
-        return freeform_sag_range(surf, rho_first, rho_last)
-    k1c2 = (1.0 + surf.conic) * surf.curvature * surf.curvature
-    domain = 1.0 / math.sqrt(k1c2) if k1c2 > 0.0 else math.inf
-    rho_last = min(rho_last, domain)
-    rho_first = min(rho_first, rho_last)
-    if not math.isfinite(rho_last):
-        return -math.inf, math.inf
-    ends = []
-    for rho in (rho_first, rho_last):
-        s = rho * rho
-        ends.append(surf.curvature * s / (1.0 + math.sqrt(max(1.0 - k1c2 * s, 0.0))))
-    s = rho_last * rho_last
-    poly, power = 0.0, s * s
-    for coefficient in surf.coefficients:
-        poly += abs(coefficient) * power
-        power *= s
-    cones = (surf.linear * rho_first, surf.linear * rho_last)
-    return min(ends) + min(cones) - poly, max(ends) + max(cones) + poly
-
-
 def _sag_hessian_bound(surf: SurfaceG, rho_first: float, rho_last: float) -> float:
     """A bound of the norm of a sag profile's Hessian (without its axicon term) over ``rho_first <= rho <= rho_last``: the
     conic part's principal values are ``c / S^3`` (radial) and ``c / S`` (across), ``S`` monotonic in ``rho``; the
@@ -704,52 +681,6 @@ def _profile_beyond(z: float) -> float:
     """The share of a Gaussian profile (density ``exp(-2 x^2)``, ``x`` in units of the 1/e^2 radius) beyond ``x = z``."""
     tail = 0.5 * erfc_float(math.sqrt(2.0) * abs(z))
     return tail if z >= 0.0 else 1.0 - tail
-
-
-def _radius_ranges(q: complex, m2: float, scale: float, t0: Array, t1: Array) -> tuple[Array, Array]:
-    """A Gaussian axis's narrowest and widest 1/e^2 radius over each stretch ``[t0, t1]`` from where its parameter is ``q``
-    (element by element)."""
-    ends = [np.sqrt(m2 * scale * ((q.real + t) * (q.real + t) + q.imag * q.imag) / q.imag) for t in (t0, t1)]
-    waist = (t0 <= -q.real) & (-q.real <= t1)
-    return np.where(waist, math.sqrt(m2 * scale * q.imag), np.minimum(ends[0], ends[1])), np.maximum(ends[0], ends[1])
-
-
-def _box_terms(s: tuple[Array, Array], x: tuple[Array, Array], y: tuple[Array, Array]) -> tuple[Array, ...]:
-    """The midpoints and half-widths ``(s, x, y)`` of the boxes ``s x x x y`` (element by element) that
-    ``_linear_ranges_of`` weighs: computed once for every linear function weighed over the same boxes."""
-    return (0.5 * (s[0] + s[1]), 0.5 * (x[0] + x[1]), 0.5 * (y[0] + y[1]),
-            0.5 * (s[1] - s[0]), 0.5 * (x[1] - x[0]), 0.5 * (y[1] - y[0]))
-
-
-def _linear_ranges_of(c: tuple[float, float, float, float], terms: tuple[Array, ...]) -> tuple[Array, Array]:
-    """The exact ranges of ``c0 + cs s + cx x + cy y`` over the boxes ``s x x x y`` given by their ``_box_terms`` (element
-    by element): the value at the box's centre minus and plus ``|cs| hs + |cx| hx + |cy| hy``."""
-    mid_s, mid_x, mid_y, half_s, half_x, half_y = terms
-    mid = c[0] + c[1] * mid_s + c[2] * mid_x + c[3] * mid_y
-    half = abs(c[1]) * half_s + abs(c[2]) * half_x + abs(c[3]) * half_y
-    return mid - half, mid + half
-
-
-def _sag_ranges_between(surf: SurfaceG, rho_first: Array, rho_last: Array) -> tuple[Array, Array]:
-    """``_sag_range_between`` element by element (a two-variable shape one element at a time)."""
-    if surf.freeform is not None:
-        pairs = [_sag_range_between(surf, float(a), float(b)) for a, b in zip(rho_first, rho_last)]
-        return np.array([p[0] for p in pairs], dtype=float), np.array([p[1] for p in pairs], dtype=float)
-    k1c2 = (1.0 + surf.conic) * surf.curvature * surf.curvature
-    domain = 1.0 / math.sqrt(k1c2) if k1c2 > 0.0 else math.inf
-    last = np.minimum(rho_last, domain)
-    first = np.minimum(rho_first, last)
-    ends = [surf.curvature * (r * r) / (1.0 + np.sqrt(np.maximum(1.0 - k1c2 * (r * r), 0.0))) for r in (first, last)]
-    s = last * last
-    poly, power = np.zeros_like(last), s * s
-    for coefficient in surf.coefficients:
-        poly = poly + abs(coefficient) * power
-        power = power * s
-    cones = (surf.linear * first, surf.linear * last)
-    lo = np.minimum(ends[0], ends[1]) + np.minimum(cones[0], cones[1]) - poly
-    hi = np.maximum(ends[0], ends[1]) + np.maximum(cones[0], cones[1]) + poly
-    finite = np.isfinite(last)
-    return np.where(finite, lo, -math.inf), np.where(finite, hi, math.inf)
 
 
 def _sag_region_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg: NumericalConfig) -> float | None:
@@ -985,45 +916,6 @@ class _Passed:
     surface_id: str
     aperture: Any
     uv: Array
-
-
-@dataclass(frozen=True)
-class _OrderShare:
-    """What one order of a grating pass receives: ``fraction`` of the incident power (``None``: not known, at most ``bound``
-    of it), with the TE and TM efficiencies it scales the field's parts by; ``stated``: a table's value that is not this
-    beam's share (an unpolarized mean)."""
-
-    fraction: float | None = None
-    bound: float = 1.0
-    te: float = 0.0
-    tm: float = 0.0
-    polarization_open: bool = False
-    stated: float | None = None
-
-
-@dataclass(frozen=True)
-class _GratingShares:
-    """What a grating's response says of one pass. ``reading`` (with the beam's TE and TM power fractions ``f_s``, ``f_p``):
-    the orders' powers are known; without it they are not, and ``bounds`` holds what the table bounds per order.
-    ``relative``: a relative table's values. ``absorbed``: the share the table says the grating absorbs."""
-
-    reading: GratingReading | None = None
-    f_s: float = 1.0
-    f_p: float = 0.0
-    polarization_open: bool = False
-    absorbed: float = 0.0
-    bounds: dict[int, float] = field(default_factory=dict)
-    stated: dict[int, float] = field(default_factory=dict)
-    relative: dict[int, float] = field(default_factory=dict)
-
-    def of(self, m: int) -> _OrderShare:
-        if self.reading is None:
-            return _OrderShare(bound=self.bounds.get(m, 1.0), stated=self.stated.get(m))
-        if m not in self.reading.efficiency_te:  # an order the table does not represent: at most what it leaves
-            listed = correctly_rounded_sum(self.f_s * self.reading.efficiency_te[k] + self.f_p * self.reading.efficiency_tm[k] for k in self.reading.efficiency_te)
-            return _OrderShare(bound=max(1.0 - listed - self.absorbed, 0.0))
-        te, tm = self.reading.efficiency_te[m], self.reading.efficiency_tm[m]
-        return _OrderShare(fraction=self.f_s * te + self.f_p * tm, te=te, tm=tm, polarization_open=self.polarization_open)
 
 
 @dataclass(frozen=True)
@@ -6806,7 +6698,7 @@ class Tracer:
         follows starts a branch, with every ray's direction from the vector grating equation, an order that does not
         propagate for a ray retiring it (for the chief ray: no branch). The branch's basis is ``(s, d x s)`` with ``s`` the
         groove axis across the ray: in a planar mount it is the TE axis, in a conical one the basis rule stays orthonormal
-        about the leaving direction. The shares come from ``_grating_shares``; the part of the incident power no followed
+        about the leaving direction. The shares come from ``grating_orders.response_shares``; the part of the incident power no followed
         order carries and no stated absorption takes goes to ``UNMODELLED_RESPONSE``. The element states no optical path."""
         cfg = self.cfg
         g = inter.grating
@@ -6858,7 +6750,10 @@ class Tracer:
         ratio = pk.wavelength_nm / g.period_nm
         propagating = propagating_orders(along_k, across_k, ratio, n1, n2)
         followed = tuple(m for m in g.orders if m in propagating) if g.all_propagating else g.orders
-        shares = self._grating_shares(pk, surf, g, from_pos, incidence, conical, j_s, j_p, power, propagating)
+        shares = grating_orders.response_shares(
+            g, pk.wavelength_nm, from_pos=from_pos, incidence=incidence, conical=conical, j_s=j_s, j_p=j_p,
+            known_power=known, report_unavailable=partial(self._grating_issue, pk, surf, power),
+        )
         basis = "NONE" if g.response is None else g.response.data_kind.upper()
         rows: dict[int, dict[str, Any]] = {}
         for m in followed:
@@ -6905,7 +6800,7 @@ class Tracer:
         return GRATING_ORDERS
 
     def _order_state(self, child: _Packet, pk: _Packet, surf: SurfaceG, inter: InteractionG, d_in: Array, d_out: Array, ok: NDArray[np.bool_], s_in: Array,
-                     ok_s: NDArray[np.bool_], p_in: Array, j_s: CArray, j_p: CArray, share: _OrderShare, m: int, power: float, n1: float, n2: float, exit_medium: str,
+                     ok_s: NDArray[np.bool_], p_in: Array, j_s: CArray, j_p: CArray, share: grating_orders.OrderShare, m: int, power: float, n1: float, n2: float, exit_medium: str,
                      aoi: float, from_pos: bool, h: Hits) -> None:
         """The branch of order ``m``: its rays' directions, basis ``(s, d x s)`` and field, Gaussian beam and record of the pass."""
         cfg, g = self.cfg, inter.grating
@@ -6919,7 +6814,7 @@ class Tracer:
         child.e1, child.e2 = s_out, np.cross(child.d, s_out)
         if share.fraction is None:
             child.jones = np.zeros_like(pk.jones)
-            child.power_bound_W = power * share.bound
+            child.power_bound_W = share.upper_bound_W(power)
             child.bulk_loss_unknown = False
         else:
             child.jones = np.stack([math.sqrt(share.te) * j_s, math.sqrt(share.tm) * j_p], axis=1)
@@ -6933,7 +6828,7 @@ class Tracer:
         child.delays = (*pk.delays, self._delay(pk, surf, f"grating_order_{m:+d}", aoi, from_pos, (float(h.u[0]), float(h.v[0])), state=state))
         self._report_gaussian_state(child, surf)
 
-    def _grating_issue(self, pk: _Packet, surf: SurfaceG, what: str, message: str, power: float, action: str) -> None:
+    def _grating_issue(self, pk: _Packet, surf: SurfaceG, power: float, what: str, message: str, action: str) -> None:
         """Why a grating's order powers are not known at this wavelength, once per surface, wavelength and reason."""
         key = (surf.surface_id, pk.wavelength_nm, what)
         if key in self._grating_reported:
@@ -6945,60 +6840,8 @@ class Tracer:
                                location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, incident_power_W=power,
                                reason=what, suggested_action=action))
 
-    def _grating_shares(self, pk: _Packet, surf: SurfaceG, g: GratingG, from_pos: bool, incidence: float, conical: float, j_s: CArray, j_p: CArray,
-                        power: float, propagating: tuple[int, ...]) -> _GratingShares:
-        """What the response says of this pass (``_GratingShares``). The orders' powers are known only for light of known
-        power, a ``te_tm`` absolute table, from the side it is stated for, inside its domain and conical limit; there the
-        field's TE and TM parts add incoherently in each order, whatever their relative phase, and the order's polarization
-        is known for light purely TE or TM, and where the table states TE = TM for every order of this reading: the response then does
-        not depend on the polarization, and each order keeps the state that arrives. Elsewhere the share is unknown and bounded: by what the table bounds where
-        it holds as a bound (twice an unpolarized mean), else by the whole incident power."""
-        r = g.response
-        known_power = pk.power_bound_W is None
-        if r is None:
-            if known_power:
-                self._grating_issue(pk, surf, "NO_RESPONSE", "it states no order response", power, "state the grating's response per wavelength, "
-                                    "angle of incidence and order to obtain the order powers")
-            return _GratingShares()
-        if not g.reflection and from_pos:
-            if known_power:
-                self._grating_issue(pk, surf, "OTHER_SIDE", "its response holds for light travelling along its local +Z, and this light travels "
-                                    "against it", power, "turn the grating, or state the response of this side in another model")
-            return _GratingShares()
-        if not conical <= r.max_conical_angle_deg + AOI_MATCH_DEG:
-            if known_power:
-                self._grating_issue(pk, surf, "CONICAL", f"the chief ray arrives {conical:.6g} deg from the plane perpendicular to the grooves, and "
-                                    f"its response holds up to {r.max_conical_angle_deg:g} deg", power,
-                                    "state the conical angle the response holds for (max_conical_angle_deg), or align the grooves")
-            return _GratingShares()
-        reading = r.at(pk.wavelength_nm, incidence)
-        if reading is None:
-            if known_power:
-                self._grating_issue(pk, surf, "OUT_OF_DOMAIN", f"at {incidence:.6g} deg it lies outside the response, stated for {r.domain_text()}", power,
-                                    "state the response at this wavelength and angle, or use a source and pose inside its domain")
-            return _GratingShares()
-        if r.normalization == "relative":
-            if known_power:
-                self._grating_issue(pk, surf, "RELATIVE", "its response is relative, not a fraction of the incident power", power,
-                                    "state an absolute response to obtain the order powers")
-            return _GratingShares(relative=dict(reading.efficiency_te))
-        if r.polarization_basis == "unpolarized":
-            if known_power:
-                self._grating_issue(pk, surf, "UNPOLARIZED", "its response states the mean of TE and TM, and the traced beam is fully polarized", power,
-                                    "state the TE and TM response (equal, where the response does not depend on the polarization)")
-            return _GratingShares(bounds={m: min(1.0, 2.0 * v) for m, v in reading.efficiency_te.items()},
-                                  stated=dict(reading.efficiency_te))
-        if not known_power:
-            return _GratingShares(bounds={m: max(reading.efficiency_te[m], reading.efficiency_tm[m]) for m in reading.efficiency_te})
-        p_s, p_p = float(np.abs(j_s[0]) ** 2), float(np.abs(j_p[0]) ** 2)
-        total = p_s + p_p
-        f_s, f_p = (p_s / total, p_p / total) if total > 0.0 else (1.0, 0.0)
-        independent = all(reading.efficiency_te[m] == reading.efficiency_tm[m] for m in reading.efficiency_te)
-        return _GratingShares(reading=reading, f_s=f_s, f_p=f_p, polarization_open=min(f_s, f_p) > POLARIZATION_MATCH_FRACTION and not independent,
-                              absorbed=f_s * reading.absorption_te + f_p * reading.absorption_tm)
-
     def _record_orders(self, pk: _Packet, surf: SurfaceG, g: GratingG, rows: dict[int, dict[str, Any]], propagating: tuple[int, ...], followed: tuple[int, ...],
-                       shares: _GratingShares, power: float, incidence: float, conical: float, basis: str) -> None:
+                       shares: grating_orders.GratingShares, power: float, incidence: float, conical: float, basis: str) -> None:
         """One ``GratingOrderResult`` per order of this pass (``_geometry_orders``)."""
         if not self._geometry_orders():
             return
@@ -7015,26 +6858,18 @@ class Tracer:
             if direction is None and propagates:
                 direction, _ok = diffracted(pk.d[:1], surf.normal, g.k_axis, m, pk.wavelength_nm / g.period_nm, n1, self._exit_index(pk, surf, g), g.reflection)
                 direction = direction[0]
-            share = shares.of(m)
             exit_angle = None
             if direction is not None:
                 exit_angle = float(atan2_deg(np.array([float(dot(direction, g.k_axis))]), np.array([abs(float(dot(direction, surf.normal)))]))[0])
-            known = share.fraction is not None and known_power
-            stated = known and not scoped
-            power_state = (QuantityState.NOT_APPLICABLE if not propagates else QuantityState.OUT_OF_MODEL_SCOPE if scoped and known_power
-                           else QuantityState.KNOWN if known else QuantityState.BOUNDED)
             self.out.grating_orders.append(GratingOrderResult(
                 surface_id=surf.surface_id, element_id=surf.owner_id, path_id=pk.path_id, source_id=pk.src.source_id, spectral_index=pk.spectral_index,
                 wavelength_nm=pk.wavelength_nm, incidence_deg=incidence, conical_angle_deg=conical, order=m,
                 propagation="PROPAGATING" if propagates else "NONPROPAGATING", followed=bool(row.get("followed")), order_path_id=row.get("path"),
                 direction=None if direction is None else (float(direction[0]), float(direction[1]), float(direction[2])), exit_angle_deg=exit_angle,
-                power_state=power_state, power_W=power * share.fraction if stated and propagates else None,  # type: ignore[operator]
-                power_upper_bound_W=None if power_state is not QuantityState.BOUNDED else power * share.bound,
-                power_out_of_scope_at=scoped if propagates and known_power else (),
-                efficiency=(share.fraction if known else share.stated) if propagates else None, relative_response=shares.relative.get(m) if propagates else None,
-                polarization_state=QuantityState.NOT_APPLICABLE if not propagates else QuantityState.KNOWN if known and not (
-                    share.polarization_open or pk.polarization_open) else QuantityState.UNKNOWN,
-                phase_state=QuantityState.NOT_APPLICABLE if not propagates else QuantityState.UNKNOWN, response_basis=basis))  # type: ignore[arg-type]
+                response_basis=basis,  # type: ignore[arg-type]
+                **shares.result_fields(m, power, propagates=propagates, known_power=known_power,
+                                       power_scope=scoped, polarization_open=pk.polarization_open),
+            ))
 
     def _exit_index(self, pk: _Packet, surf: SurfaceG, g: GratingG) -> float:
         """The index of the medium an order leaves in (an order was already evaluated in it: no new data is needed)."""
