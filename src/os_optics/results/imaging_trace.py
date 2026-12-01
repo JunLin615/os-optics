@@ -216,6 +216,19 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
         if index < 0 or index >= len(steps):
             continue
         step = steps[index]
+        if rec.pupil_count != count:
+            ends = [s for s in path.segments if s.end_surface_id == surface]
+            medium = ends[min(index, len(ends) - 1)].refractive_index if ends else 1.0
+            route_surfaces = tuple(s for s in rec.surfaces[:step] if s is not None and not s.startswith(OBSERVATION_PREFIX))
+            out[key] = FieldRays(
+                source_id=path.source_id, wavelength_nm=path.wavelength_nm, path_id=path.path_id, crossing_index=index, crossings=len(steps),
+                grid=grid, arrived=np.zeros(count, dtype=bool), points=np.zeros((count, 3)), directions=np.zeros((count, 3)),
+                opl=None, opl_defined=False, chief_point=rec.points[step][0].copy(), chief_direction=rec.directions[step][0].copy(),
+                previous_point=rec.points[step - 1][0].copy() if step > 0 else None, medium_index=float(medium),
+                source_jones=np.array(src.jones, dtype=np.complex128), path_power_W=power, irradiance=np.zeros(count),
+                component_irradiance=(), problem="PUPIL_RAYS_MISSING", physical_chief=rec.physical_chief[step],
+                route_surfaces=route_surfaces)
+            continue
         arrived = rec.reached[step][1:1 + count].copy()
         points = rec.points[step][1:1 + count].copy()
         parts: list[NDArray[np.float64]] = []
@@ -234,7 +247,8 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
                     problem = problem or "DIRECT_ROUTE_REFLECTED"
             if c != reference:
                 other_step = other_steps[index] if len(other_steps) == len(steps) else None
-                same = (other_step is not None and np.array_equal(other.reached[other_step][1:1 + count], arrived)
+                same = (other_step is not None and other.pupil_count == count
+                        and np.array_equal(other.reached[other_step][1:1 + count], arrived)
                         and bool(np.all(np.abs(other.points[other_step][1:1 + count][arrived] - points[arrived]) <= ROUTE_TOLERANCE_MM)))
                 if not same:
                     problem = problem or "POLARIZATION_COMPONENT_ROUTES_DIFFER"
