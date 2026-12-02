@@ -307,3 +307,24 @@ def test_a_network_through_a_modulator_is_refused():
     answered = json_api.linear_optical_network(document)
     assert answered["ok"] is False
     assert "PHASE_UNDEFINED_MODULATOR" in {p["code"] for p in answered["error"]["problems"]}
+
+
+def test_a_configuration_evaluation_reads_its_patterns_beside_the_project_file(tmp_path):
+    """Evaluating one configuration of a Project given as a file path still finds the FILE patterns beside that file (the
+    configured Project is a document of its own) -- through Python and the JSON API with the Project path's directory."""
+
+    from os_optics.local import EvaluationSession, evaluate_project
+
+    path, data = _dmd_run_project(tmp_path, np.ones((1080, 1920), dtype=np.uint8))
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["configurations"] = [{"configuration_id": "far", "observation_poses": [
+        {"observation_id": "OUT", "pose": {"position_mm": [0.0, 0.0, 160.0], "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]}}]}]
+    path.write_text(json.dumps(document), encoding="utf-8")
+    evaluation = evaluate_project(path, ("complete",), catalog=MODULATOR_CATALOG.read_bytes(), configuration_id="far")
+    assert evaluation.configuration_id == "far"
+    assert evaluation.lowered.pattern_files == {"mirrors.npy": data}
+    session_evaluation = EvaluationSession(catalog=MODULATOR_CATALOG.read_bytes()).evaluate(path, ("complete",), configuration_id="far")
+    assert session_evaluation.lowered.pattern_files == {"mirrors.npy": data}
+    reply = json_api.evaluate_project(document, ["complete"], None, None, None, "far", catalog=MODULATOR_CATALOG.read_bytes(),
+                                      pattern_dir=str(tmp_path))
+    assert reply["ok"] and reply["identity"]["configuration_id"] == "far"
