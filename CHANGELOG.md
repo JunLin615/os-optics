@@ -7,6 +7,22 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 
 ### Added
 
+- **Readings of quantities** (os-optics#59). A reading names a metric and a target's selectors with no comparison
+  (`[{reading_id, metric, observation_id, source_id, wavelength_nm, parameters, ...}]`). Python
+  (`EvaluationSession.evaluate(readings=...)`, `Evaluation.readings`, `RunResults.readings`), the JSON API
+  (`evaluate_project` / `evaluate_prepared` `readings`, the `run_results` query kind `readings`) and the CLI
+  (`project evaluate --readings FILE`, `results readings RUN --readings FILE`) answer each one with a `Quantity`: value,
+  unit, state and `value_basis`. It is measured by the targets' measurement path and qualified by the model-scope
+  findings as the target of the same selection is. The plan adds what its metric reads (`needed_by`
+  `reading:<id>`); an excluded capability leaves it `NOT_COMPUTED`. An ambiguous selection is refused for that reading
+  alone (`READING_AMBIGUOUS`, naming each candidate beam); malformed readings refuse the request (`READINGS_INVALID`).
+- **Configuration selection on every analysis surface** (os-optics#49). `configuration_id` is a named parameter of the
+  JSON methods `evaluate_project`, `prepare_evaluation`, `evaluate_prepared`, `linear_optical_network` and
+  `inspect_optical_solids`, of `EvaluationSession.evaluate` and of `project solids --configuration`. The evaluation
+  records it (`identity.configuration_id`, omitted for a Project of its own), and the imaging, field, ghost and
+  focal-field documents of a configuration's run or evaluation state it in their settings. `load_run` and the
+  `run_results` query know a configuration's run directory as such.
+
 - **Local assembly plans** (`os_optics.assembly_plan`, `os-optics assembly plan derive | show | check | edit | history |
   preview | draw | bom | run-optics`, schema `os-optics.assembly_plan` 1.0). A plan says which mount, post, post holder
   and board hole hold each optic, who supplies each part and what is bought. It is derived, edited, checked, previewed

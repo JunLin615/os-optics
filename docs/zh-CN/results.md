@@ -163,6 +163,7 @@ NPZ 内的 `uv_mm`、`weights` 和 `pixels` 均为 float64 数组。`metadata_js
 | `results field RUN --monitor ID` | 采样场或散斑光源的相干场：辐照度、功率和散斑对比度 |
 | `project cavity PROJECT --components M1 M2 --wavelength-nm NM` | Project 中线性谐振腔的稳定性、本征模和谐振，以及经腔镜注入光的共振增强 |
 | `results configurations RUN` | 含 `configurations` 的 Project 各配置并列比较；每个配置运行到 `RUN/configurations/ID` |
+| `results readings RUN --readings FILE` | 不设要求地读取运行中指定的量（一个指标加目标的选择器，不做比较）：每个量的值、单位、状态和值依据；`project evaluate --readings FILE` 在一次评估中读取 |
 
 `os-optics schema focal-field-request` 输出请求文件的结构定义。分析完成时退出码为 0；有物理量超出其模型
 有效范围时为 2（原因记录在 JSON 中）；请求被拒绝时为 1。

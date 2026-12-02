@@ -181,6 +181,7 @@ samples and their weights. For extended scenes and sampling details, see
 | `results field RUN --monitor ID` | Coherent field of a sampled-field or speckle source: irradiance, power and speckle contrast |
 | `project cavity PROJECT --components M1 M2 --wavelength-nm NM` | Stability, eigenmode and resonances of a linear cavity in a Project, and the build-up of light injected through a mirror |
 | `results configurations RUN` | The configurations of a Project with `configurations`, side by side; each runs into `RUN/configurations/ID` |
+| `results readings RUN --readings FILE` | Named quantities of a run read without a requirement (a metric and a target's selectors, no comparison): value, unit, state and value basis of each; `project evaluate --readings FILE` reads them in an evaluation |
 
 `os-optics schema focal-field-request` prints the request schema. An analysis exits 0 when it
 completes, 2 when a quantity lies outside its model's validity (the reason is in the JSON)

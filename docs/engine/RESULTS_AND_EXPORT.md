@@ -124,6 +124,58 @@ its run directory: every query, table and export (the same rows in the same orde
 request, beam paths and plane arrivals only: on a `readings` evaluation they give the document they give on the complete run
 (only `identity.physical.run_result_hash` names the other result), so a follow-up analysis needs no complete evaluation.
 
+An evaluation of one configuration of a Project with `configurations` (`evaluate(project, configuration_id=ID)`,
+`json_api.evaluate_project(..., configuration_id=ID)` and `prepare_evaluation` / `evaluate_prepared`, `project evaluate
+--configuration ID`) records the configuration: `Evaluation.configuration_id`, `identity["configuration_id"]` and the
+`RunResults` of `evaluation.results()`; everything else equals the evaluation of `configured(ID)` given as a Project of
+its own. `load_run(RUN/configurations/ID)`, `load_run(RUN, configuration_id=ID)` and the `configuration` member of a
+`json_api.run_results` query read one configuration's run the same way, and the imaging, field, ghost and focal-field
+documents of such a run or evaluation state `configuration_id` in their `settings` (absent for a Project of its own).
+`json_api.linear_optical_network` and `inspect_optical_solids` take `configuration_id` too, and `project solids
+--configuration ID` checks the solids of one configuration.
+
+### Readings of quantities
+
+A reading names a quantity as a target does -- `metric` and a target's selectors (`observation_id`,
+`device_instance_id`, `source_id` / `source_id_b`, `wavelength_nm` / `wavelength_nm_b`, `parameters`), in the Project's
+ids -- and states no comparison:
+
+```json
+[{"reading_id": "axis_power", "metric": "power_W", "observation_id": "image", "source_id": "AXIS"},
+ {"reading_id": "spot", "metric": "spot_rms_mm", "observation_id": "image", "source_id": "AXIS"}]
+```
+
+`EvaluationSession().evaluate(project, readings=[...])` (`Evaluation.readings`), `json_api.evaluate_project(...,
+readings=[...])` and `evaluate_prepared` (the reply's `readings`), `os-optics project evaluate PROJECT --readings FILE`,
+`RunResults.readings([...])`, the `json_api.run_results` query `{"kind": "readings", "readings": [...]}` and `os-optics
+results readings RUN --readings FILE` read them. Each reading is measured by the targets' measurement path: it selects
+the beams the target of the same metric and selectors would select and reads the same number, and the model-scope
+findings qualify it as they qualify that target (a beam outside a lens's band: `OUT_OF_MODEL_SCOPE`, the number kept,
+an `ESTIMATE` `value_basis` with the finding's checks; a beam of another wavelength on the same plane keeps its own).
+The plan adds what each reading's metric reads, `needed_by` `reading:<reading_id>` (`Evaluation.scope.readings`). A run's
+readings evaluate its Engine input again here for what the run computed and what the readings read, and are refused
+(`RUN_NOT_REPRODUCED`) where this Engine traces it to another trace.
+
+Each answer (`ReadingResultV1`: `reading_id`, `metric`, and `quantity` or `refusal`) is a `Quantity` -- `quantity_id`
+the reading id, `name` the metric, `unit`, `scope`, `state`, `value`, `interval`, `value_basis`, `depends_on` the
+measurement's issue codes:
+
+| The measurement | `state` |
+| --- | --- |
+| the model's value (`PASS` / `WARNING`, no entry or a `MODEL` one) | `KNOWN` (a pupil-sampled power with its `SAMPLING` interval) |
+| an interval (light the trace did not follow, an annular beam on an active area) or a one-sided bound | `BOUNDED` (`PROVEN` interval; an open end `null`) |
+| a capability the evaluation excluded or did not run would read it | `NOT_COMPUTED`, reason `CAPABILITY_NOT_COMPUTED` |
+| it does not apply, is outside the model, or is undetermined | `NOT_APPLICABLE`, `OUT_OF_MODEL_SCOPE` or `UNKNOWN`, the number kept where its `value_basis` says what it is |
+
+A reading that cannot be answered as written is refused on its own and every other reading is answered:
+`READING_AMBIGUOUS` when its selection matches more than one beam, pair or operand (`candidates`: each one's beams --
+`source_id`, `wavelength_nm`, `path_id`, `crossing_index` -- and `operand` `a` / `b` of a geometric pair metric), and the
+code a declared target of the same selectors would carry for a source that is not one, a metric that does not exist or a
+parameter its metric does not take (`UNKNOWN_SOURCE_REFERENCE`, `TARGET_INVALID`, `TARGET_PARAMETER_INVALID`). Readings
+that are not a list of reading objects, or repeat a `reading_id`, refuse the request (`READINGS_INVALID`). `results
+readings` exits 0 when every reading is answered and 2 when one is refused; the readings do not change the exit code of
+`project evaluate`.
+
 ## Command line
 
 ```text
@@ -139,6 +191,7 @@ os-optics results handoff RUN --monitor ID [--path P] [--crossing-index N] [--el
 os-optics results exposures RUN [--element ID]
 os-optics results grating-orders RUN [--element ID]
 os-optics results nonlinear RUN [--element ID]
+os-optics results readings RUN --readings FILE
 os-optics results metrics [--name NAME]
 os-optics results columns KIND
 os-optics export KIND RUN --format csv|jsonl|json|npz [--out FILE] [--monitor ID] [--path P] [...]
