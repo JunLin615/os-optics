@@ -1,0 +1,129 @@
+# Changelog
+
+Earlier releases are summarized in `src/os_optics/_version.py` and on
+[PyPI](https://pypi.org/project/os-optics/#history).
+
+## Unreleased (0.15.0, not published)
+
+### Added
+
+- **Local assembly plans** (`os_optics.assembly_plan`, `os-optics assembly plan derive | show | check | edit | history |
+  preview | draw | bom | run-optics`, schema `os-optics.assembly_plan` 1.0). A plan says which mount, post, post holder
+  and board hole hold each optic, who supplies each part and what is bought. It is derived, edited, checked, previewed
+  and drawn on this computer, with no token and no network. A plan directory keeps every revision, the Projects they
+  bind and a journal with op ids (`--op-id`, `--expect-base`, `--require-check`). Item ids stay stable across revisions.
+  A candidate with findings is still written. The derivation's findings about a part (e.g. `MOUNT_NOT_FOUND`) survive
+  edits that only change what is bought or pinned, and `revert_to` restores the target revision's findings with its
+  decisions (#112).
+- **Public mechanical catalog** (`opensci.public_mechanical_catalog` 1.0). It covers posts, post holders, mounts and
+  breadboards (`OS-MECH-*`) with their engineering facts and the basis of each fact, as one conservative profile per
+  identity. `catalog sync` also fetches it when the service offers it (verified by SHA-256; its absence is not an
+  error). Also new: `catalog mechanical list | show | status`, and `--mechanical FILE` / `OS_OPTICS_MECHANICAL_CATALOG`
+  for user-provided documents, including your own hardware (`USER-MECH-*`).
+- **Assembly kernel** (`os_optics.assembly_plan.kernel`): mount, post and holder selection, beam-height lift, layout
+  search and diagnosis over the public mechanical catalog.
+  - Ties are broken by delivered degrees of freedom, surplus, evidence basis and identity.
+  - A refusal becomes a finding on a fallback candidate (`DERIVE_FELL_BACK` with the refusal's finding).
+  - Work budgets end in `SEARCH_BUDGET_EXHAUSTED`, never a hang.
+- **Plan checks**, plan-level and on every edit:
+  - interface: shape, size, thickness range, transmissive aperture, thread, post diameter, board thread, insertion
+    depth, height closure;
+  - DOF delivery, fixation holes and declared envelopes (`declare_envelope`, `RESERVED_SPACE_INTRUSION`);
+  - supply and optics freshness (an optic move marks the bound run `STALE`; `run-optics` binds a new one);
+  - the unchanged local layout check of the plan's preview package;
+  - placement (`PLAN_CHECKS_VERSION` 1.1.0): `PLACEMENT_BELOW_BOARD` (error), `PLACEMENT_OUTSIDE_BOARD` and
+    `PLACEMENT_ABOVE_HEIGHT_RANGE` (warnings) name a design item whose origin lies below the board top, outside the
+    board (a light source excepted) or above the mechanical policy's highest beam height, with the distances, the
+    board, the beam height and the changes that clear them. A plan with no optic to mount gets the smallest allowed
+    board that holds the XY span of every design origin;
+  - configurations: a plan of a Project that declares configurations mounts its base geometry and reports it
+    (`CONFIGURATION_NOT_SELECTED`, a warning listing the configurations and those whose component poses the base
+    equals), and such a plan is never `CURRENT` for any run. `run-optics` refuses it (exit 65,
+    `CONFIGURATION_NOT_SELECTED`) with the commands that plan one configuration, which name the `--catalog` and
+    `--mechanical` files given and repeat the settings the plan records (customer table, beam height, board-size
+    limit, time limit and the optics still your own); a setting the command line cannot express is named in
+    `next_note`, not guessed (#146, #149). A run of a Project's configurations given as a plan's run is refused
+    (`RUN_HAS_CONFIGURATIONS`, exit 65, with the per-configuration commands). A run
+    directory without `local_validation.json` is named in its `PROJECT_REJECTED` message. `run-optics --mechanical
+    FILE` passes the documents to the bind.
+- **Local outputs of a plan:**
+  - the Assembly Preview Package with a `LOCAL_PLAN` binding (manifest 3.1, local usage terms);
+  - Assembly Detail 3.2;
+  - the Detailed drawing 4.2, titled "Assembly drawing of your design", with a parts legend from the design BOM (who
+    supplies each row);
+  - `assembly draw PACKAGE --design-bom FILE`;
+  - `assembly plan draw` refuses a plan with nothing to dimension (every optic and component placed as an anchor, as
+    in an imported prescription) with `DRAWING_NOTHING_TO_DIMENSION` instead of `PLAN_HAS_FINDINGS`; its details name
+    the anchor items and the optics a re-derive with the same mechanical catalog would mount (`mountable`; never an
+    optic no mount of the catalog holds), and the CLI prints the commands as argument lists and per shell
+    (`next_argv`, `next_shells`, `next_commands`, `next_note`): one edit of the drawn plan, bound to it with
+    `--expect-base` and `--require-check` (`set_supply`, then `set_mounting CHAIN`), which keeps the board, the
+    customer table, the recorded settings, the optic's place and the bound run; a derive into a separate plan when
+    that edit cannot apply; read-only commands for a historical revision. The texts run as printed in Windows
+    PowerShell and Git Bash, a JSON `--op` included (#146, #149).
+    `PLAN_HAS_FINDINGS` always lists its blocking findings. `draw --help` lists draw's exit codes and refusals.
+  Existing 3.0 / 3.1 / 4.1 packages still verify and draw byte-identically.
+- **The viewer opens a plan without a token** (`os-optics view PLAN_DIR` or a plan package; `--finding ID`): parts are
+  coloured by their check status, and finding pairs are highlighted.
+- **Bills of materials:**
+  - the design BOM (`os-optics.design_bom` 1.0, every item, lines `D1..Dn`);
+  - the purchase BOM, which is exactly the version-2 quote body (`PLAN` and `SPARE` lines; customer-owned and
+    unselected items are excluded and reported). `--schema-version 1` writes the earlier body.
+- **Purchase BOM quotes** (`os-optics order quote BOM.json [--confirm REVIEW.json]`, `client.quote_bom`). The service's
+  line review (`ORDERABLE` / `CHANGES_REQUIRED`) gets a review file with a proposed confirmation, which is checked
+  locally before it is sent. The review file names the BOM it belongs to (`bom_request_sha256`, `round`):
+  `--confirm` with another BOM, a missing BOM or an unbound review is refused before anything is sent
+  (`CONFIRMATION_BOM_MISMATCH`, `INPUT_FILE_UNREADABLE`, `CONFIRMATION_NOT_POSSIBLE`). A confirmation answered with
+  new changes writes the next round (`BOM.review-2.json`), confirmed the same way; a later review's `submitted`
+  confirmation must be the BOM with the recorded decisions applied (`earlier_decisions`), the recorded service review
+  must list exactly the submitted lines, and the confirmation sent must be the BOM with every recorded decision
+  applied, in every round (`REVIEW_INCONSISTENT` otherwise, nothing sent). `--review-out` never replaces an input file, directly or through its temporary name
+  (`REVIEW_OUT_COLLISION`), and one that cannot be created is refused (`REVIEW_OUT_UNWRITABLE`), both before sending; a
+  review that cannot be written after sending still prints the answer and its `resolution_id` (exit 73). The
+  `order create` next command of an `ORDERABLE` quote is printed like the confirmation command (`next_argv`,
+  `next_shells`, `next_commands`), and both repeat `--api-url` and `--token-file` when they were given (the token
+  file by its absolute path, never the token; a value that has the form of a token is never repeated), as do the
+  re-quote hints, so the confirmation and the Order go to the service that quoted, with the same token. The
+  `order create` refusals `DESIGN_ALREADY_ORDERED` and `BOM_CHANGES_UNCONFIRMED` of a command given `--api-url` or
+  `--token-file` name the next command with them (the additional Order also with the same `--address`); without
+  them nothing changes (#132, #130). A
+  `confirmed_changes` whose decisions have the wrong shape (for example an array `line_id`) is refused with
+  `PART_LIST_INVALID` (exit 65, `details.decision`, `details.fields`) before anything is sent, and a replacement
+  quantity above an `ABOVE_LIMIT` line's limit is refused locally (`DOES_NOT_RESOLVE` with the `limit`). The service's
+  `TOO_MANY_ROUNDS` refusal gets a hint: quote the confirmed lines as a new BOM.
+- **Account handoff without a token:** the registration and sign-in URLs (`OPENSCI_ACCOUNT_URL`), the token location
+  and the resume command (`resume_argv`; `resume_command` with `resume_shells`, the shells it is quoted for -- sh, and
+  on Windows PowerShell and sh with one text whenever one exists, paths written with `/`; `resume_commands` per
+  shell). It keeps every option that changes the request (`--schema-version`, `--confirm`, `--review-out`,
+  `--api-url`, `--json`) with absolute paths; the `next_command` of a review is printed the same way and keeps
+  `--json`. The same BOM gives the same idempotency key.
+- **JSON API 1.9:**
+  - new methods `derive_assembly_plan`, `check_assembly_plan`, `apply_assembly_plan_ops`, `assembly_plan_preview`,
+    `assembly_plan_drawing`, `assembly_plan_bom` and `mechanical_catalog`;
+  - the `design_bom` option of `generate_assembly_drawing`;
+  - JSON Schemas (`os-optics schema assembly-plan | assembly-plan-ops | design-bom | purchase-bom | bom-review |
+    public-mechanical-catalog`).
+- `scripts/local_assembly_smoke.py` runs the plan journey on an installed wheel. CI runs it on the candidate wheel.
+- **Native sequential prescription import:** `os_optics.prescription.read_prescription_project(path, catalog=...)`
+  opens a centered sequential `.zmx`, `.len` or `.seq` file as a validated native Project with editable elements, field
+  probes and the prescribed image plane; the zoom positions of a multi-configuration file become native
+  configurations. See [Importing a lens prescription](docs/engine/PRESCRIPTION_IMPORT.md).
+- **System aperture:** the optional `system_aperture` of a Project or configuration (`ENTRANCE_PUPIL_DIAMETER`,
+  `OBJECT_NA`, `IMAGE_F_NUMBER`, `FLOAT_BY_STOP`), `system_aperture_analysis` and `trace_system_pupil`, and `os-optics
+  project pupil`. See [System aperture analysis](docs/engine/SYSTEM_APERTURE.md).
+
+### Changed
+
+- The BOM-only OpenSci service retires the following. The client maps each retirement by its code and prints the local
+  command that replaces it, with recovery `USE_LOCAL_PLAN` and exit 67:
+  - design ordering: `resolve`, and `order create` of a design resolution (`ORDERING_BASIS_RETIRED`);
+  - hosted previews and drawings, optical layouts, mounting sheets and artifact sets (`ROUTE_RETIRED`);
+  - derived mechanics and other order options (`ORDER_OPTION_RETIRED`).
+- Drawings are never uploaded. `assembly drawing` keeps the files on this computer, and `--no-upload` is accepted and
+  has no effect.
+- `BOM_CHANGES_UNCONFIRMED` (409) has the recovery `CONFIRM_BOM_CHANGES`.
+
+### Unchanged
+
+- Engine schema 1.12.0, numerical config 1.7.0 and every Project and Engine input hash.
+- The public optical catalog schemas.

@@ -2,7 +2,7 @@
 
 ``lower_share._meeting_share`` (``certain_meeting_share`` / ``possible_meeting_share``) and ``tracer._sag_region_share``
 weigh the boxes of every profile cell and chief-ray stretch at once (``boxes``: cells as columns, stretches as rows,
-``tracer._box_terms`` computed once for every linear function) and weigh the certain cells with the axis shares of every
+``share_bounds._box_terms`` computed once for every linear function) and weigh the certain cells with the axis shares of every
 grid edge computed once (``_below`` / ``_mass``). Their results reach ``power_taken_before_lower_W`` /
 ``power_taken_before_upper_W``, which results report and hash, and no frozen snapshot depends on a share's last bits. The
 values below are ``float.hex`` of the shares the cell-by-cell implementation before that rewrite computed for the same
