@@ -644,6 +644,7 @@ INTERNAL_CASES = [
     (["results", "cavity", "RUN", "--request", "REQUEST"], "cavity"),
     (["results", "focal-field", "RUN", "--monitor", "focal_plane", "--request", "REQUEST"], "focal_field"),
     (["results", "pupil-field", "RUN", "--monitor", "focal_plane", "--request", "REQUEST"], "pupil_field"),
+    (["results", "modulator", "RUN", "--device", "M", "--request", "REQUEST"], "modulator_field"),
     (["results", "detector", "RUN", "--monitor", "focal_plane", "--detector", "REQUEST"], "irradiance_map"),
     (["export", "monitors", "RUN"], "export"),
 ]

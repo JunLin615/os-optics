@@ -22,7 +22,46 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   records it (`identity.configuration_id`, omitted for a Project of its own), and the imaging, field, ghost and
   focal-field documents of a configuration's run or evaluation state it in their settings. `load_run` and the
   `run_results` query know a configuration's run directory as such.
-
+- **Spatial light modulators in a Project** (`MODULATOR` model kind, #27). An LCOS phase modulator or a digital
+  micromirror device, declared (`optical_models`, or the native classes `modulator.lcos_phase` and `modulator.dmd_tilt`)
+  or a catalog product, compiles, lowers, runs, is written, verified, reopened and rerun like any other component.
+  - The component states the pattern it shows (`modulator_pattern`): a `UNIFORM` value, or a `FILE`: a NumPy `.npy`
+    array beside the Project, bound by its SHA-256. The Engine request carries the digest; the arrays travel beside it
+    (`patterns` of `os_optics.evaluate`, `pattern_files` of the run functions and of the JSON API methods
+    `check_project`, `run_project`, `evaluate_project` and `prepare_evaluation`, `--pattern-dir` of `project check`,
+    `project run` and `project evaluate`; by default the directory of the Project file).
+  - A refused pattern names its component: `MODULATOR_PATTERN_REQUIRED`, `_CONTENT_UNSUPPORTED` (also a pattern on a
+    component that is not a modulator), `_MISSING`, `_HASH_MISMATCH` and `_INVALID` (shape, dtype or values).
+  - A run copies each pattern file into its run directory, lists it in `manifest.json` (role `modulator_pattern/<name>`)
+    and `project verify` checks it; `RUN/project.json` reruns with it and the run stays `CURRENT`.
+  - The ray trace splits the light (PHYSICS_SCOPE P10m): a DMD into an on beam and an off beam by the share of the
+    beam's spot on each mirror state, each reflected about its state's tilted normal; an LCOS into the field across its
+    modulated axis, reflected specularly, and the modulated field, steered by the pattern's mean phase gradient (a
+    uniform value is a reflecting retarder). Each carries `fill_factor x reflectance`. The modulated beam's power, and
+    any power without a stated reflectance, is an upper bound (`OUT_OF_MODEL_SCOPE`, `MODULATOR_POWER_BOUNDED`): the
+    pattern's diffraction efficiency is not computed. A pattern that is not one ramp leaves the modulated beam with no
+    Gaussian beam and no optical path; network exports through a modulator are refused (`PHASE_UNDEFINED_MODULATOR`).
+  - `set_component_product` / `set_component_model` keep the component's pattern; a native modulator's component
+    template shows a uniform start pattern.
+  - Contracts: Engine schema 1.13.0 (the `modulator` interaction); public catalog schema 3.7 (category `MODULATOR`,
+    forms `LCOS_PHASE_MODULATOR` and `DIGITAL_MICROMIRROR_DEVICE`; no published catalog carries one yet). Projects stay
+    `2.0`: `modulator_pattern` and the new model kind are optional, so existing Projects keep their bytes and hashes.
+- **Modulator field analysis** (`MODULATOR_FIELD` 1.0, #27). `RunResults.modulator_field(device_id, request)`,
+  `os-optics results modulator RUN --device ID [--request FILE]` and `json_api.run_results` kind `modulator` analyse the
+  light a run's spatial light modulator returns from its pixels by scalar Fraunhofer diffraction (PHYSICS_SCOPE P10n,
+  request schema `modulator-field-request`): the back focal plane of an ideal lens, the outgoing directions, the
+  diffraction orders of a periodic pattern, the power through an observation plane's active area, or the reflected
+  field on the device.
+  - The device, its pose and its pattern are resolved from the run by the instance id (declared or catalog: the same
+    result); the beams on it come from tracing the run's request again in-process.
+  - The reply is an analysis document bound to the run (Engine build, input and result hashes, settings hash; the
+    settings name the device, pattern digest, phase-response digest, wavelength and power normalization). Relative
+    powers are fractions of the light on the pixel array; absolute ones are known with a stated reflectance and bounded
+    (`REFLECTANCE_NOT_STATED`, `INCIDENT_POWER_UNKNOWN`) otherwise.
+  - Refusals are codes (`MODULATOR_FIELD_*`, exit 1), among them `MODULATOR_FIELD_COLLECTION_OBSTRUCTED` for an
+    element between the device and the collecting plane.
+  - `scripts/modulator_system_evidence.py` runs a vortex on an LCOS and the orders of a striped micromirror array
+    through `native build`, `project run` and `results modulator` against independent references.
 - **Local assembly plans** (`os_optics.assembly_plan`, `os-optics assembly plan derive | show | check | edit | history |
   preview | draw | bom | run-optics`, schema `os-optics.assembly_plan` 1.0). A plan says which mount, post, post holder
   and board hole hold each optic, who supplies each part and what is bought. It is derived, edited, checked, previewed

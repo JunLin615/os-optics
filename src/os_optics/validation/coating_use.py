@@ -462,7 +462,7 @@ def _branches(hit: SurfaceHit, i: int, walk: _Walk, level: float, every: bool, c
     s = walk.scene.surfaces[i]
     inter = s.interaction
     kind = inter.kind
-    if kind in ("observe", "absorber"):
+    if kind in ("observe", "absorber", "modulator"):  # (a modulator's face leaves no unfollowed branch: its back stops light)
         return []
     d = np.array(hit.direction, dtype=np.float64)
     normal = np.array(hit.normal, dtype=np.float64)

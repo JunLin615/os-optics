@@ -86,6 +86,7 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
     """Add ``os-optics project evaluate``."""
 
     from .cli_exit import add_status_contract_argument
+    from .cli_project import add_pattern_dir_argument
 
     evaluate = project_commands.add_parser("evaluate", help="evaluate selected quantities of a Project (readings, complete, or capability ids) "
                                                             "and print what was computed and what was not",
@@ -104,6 +105,7 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
                                "source_id, wavelength_nm, parameters, ...}]): each is read as a target with no comparison "
                                "would be, and the reply's readings answers each one (a quantity, or its own refusal)")
     evaluate.add_argument("--catalog", help="use this public optical catalog JSON instead of the release the Project pins / the active one")
+    add_pattern_dir_argument(evaluate)
     evaluate.add_argument("--scene-out", metavar="FILE", help="compute the 3D view beside the outputs and write its scene JSON "
                                                               "(optical_scene.json of a run directory) to FILE instead of printing it")
     evaluate.add_argument("--glb-out", metavar="FILE", help="compute the 3D view beside the outputs and write it as a glTF 2.0 binary "
@@ -171,6 +173,7 @@ def _requirements_not_selected(declared: list[str], named_by: str) -> dict:
 def _evaluate(args: argparse.Namespace) -> int:
     from .cli import _json_out, _named_status_contract, _progress_printer, _read
     from .cli_exit import STATUS_CONTRACT_ENV, exit_code, selection_contract, stopped_exit_code
+    from .cli_project import pattern_directory
     from .contracts.outcome import ResultOutcome
     from .local import json_api
     from .run_control import monitored
@@ -213,7 +216,8 @@ def _evaluate(args: argparse.Namespace) -> int:
     with monitored(monitor):
         reply = json_api.evaluate_project(project, outputs, _ids(args.exclude), _ids(args.targets),
                                           {"pupil_ray_selection": args.pupil_rays}, catalog=catalog,
-                                          configuration_id=args.configuration_id, readings=readings)
+                                          configuration_id=args.configuration_id, readings=readings,
+                                          pattern_dir=pattern_directory(args))
     if not reply["ok"]:
         _json_out(reply)
         if "stopped" in reply:

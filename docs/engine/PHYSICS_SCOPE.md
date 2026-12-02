@@ -3398,6 +3398,118 @@ G   = exp(-sum_j p_j^2 z^2 / (2 w0_j^2 (1 + i tau_j)))   (type II: the two funda
   the first zero of the tuning curve against the phase-matched power; a pulsed source and cascaded crystals out of model scope
   with their targets.
 
+## P10m. Spatial light modulators in the ray trace (`ModulatorInteraction`, Project `MODULATOR`)
+
+A modulator's active face is a plane whose clear aperture is the pixel array (`optics/modulator.py` for the device
+arithmetic, `Tracer._do_modulator` for the trace). The pixel, tilt and footprint conventions are those of the module's
+docstring: `u` the device's +X, `v = n x u` its +Y, `n` the outward normal of the face. Light from behind meets the back
+of the device and is blocked (`BLOCKED_BY_BACK_SIDE`); light beside the array is cut as at any clear aperture. Of the
+light on the array, the share `1 - fill_factor` falls between the pixels and the share `1 - R` of the rest is not
+reflected (`R` the stated `reflectance` / `mirror_reflectance`); with every beam the trace does not follow, it is booked
+once to the ledger's `UNMODELLED_RESPONSE`.
+
+**The beam's spot.** The share of a beam on each pixel state is the integral of its Gaussian irradiance, projected along
+the beam onto the face, over the pixels of that state, read out to `SPOT_EXTENT_RADII` (4) beam radii: a midpoint rule
+on cells that tile the pixels (a block of pixels, a pixel or an equal part of one; at most 1/16 of a beam radius across),
+so no cell straddles a pixel edge. Against the closed form of a half-plane edge (`erfc`) it holds to `3e-4`. A beam
+without a valid Gaussian state (an extended emitter's ray, an obstructed chief ray) has only the box of its rays' hits.
+
+**DMD (`dmd_binary_tilt`).** Each mirror turns `n` by its state's tilt about the in-plane tilt axis `a`:
+`n' = n cos t + (a x n) sin t`. A spot that shows one state gives one beam, a mixed spot two: each reflects about its
+state's normal, `d' = d - 2 (d . n') n'`, with the share `s` of the spot in that state and the power
+`P fill_factor R s`. Its polarization reflects as from an ideal metal mirror about `n'`. Its Gaussian beam is reflected
+by the face's footprint when the whole spot shows one state; on a mixed spot each beam is cut by the pattern, so it has no
+Gaussian beam and no optical path (`TRANSMISSION_MAP_VARIES_ACROSS_BEAM`). A state's power is a value when `R` is
+stated and the spot is a Gaussian's; otherwise it is at most `P fill_factor R` (R 1 when not stated):
+`OUT_OF_MODEL_SCOPE`, `MODULATOR_POWER_BOUNDED`.
+
+**LCOS (`lcos_phase`).** Across each ray the field is split along the modulated axis `a`: `a_t = a - (a . d) d`,
+normalized (the extraordinary field of a uniaxial layer of axis `a`), and `b_t = d x a_t`. Both reflect as from an ideal
+metal mirror with the power factor `fill_factor R`.
+
+* A spot whose every pixel shows one value is a uniform reflecting retarder: one beam, reflected about `n`, the `a_t`
+  component times `A exp(i phi)` of that value (`phi` the phase, `A` its amplitude: 1 for `phase_rad` patterns and
+  linear responses). The phase is carried in the polarization, not in the optical path. The power is known when `R` is
+  stated, the value has a phase at the light's wavelength and, for `A` other than 1, the polarization is known.
+* Otherwise the `b_t` component (the orthogonal beam) reflects about `n` with its share of the power, known when `R` is
+  stated and the polarization is known. The `a_t` component (the modulated beam) is steered by the pattern's mean
+  phase gradient across the spot: the ramp `(g_u, g_v)` (rad/mm) is the spot-weighted mean of the pixel-to-pixel
+  phase steps, each wrapped into `[-pi, pi]`, and adds to the tangential wavevector,
+  `n t' = n t_specular + (lambda / 2 pi) (g_u u + g_v v)`. A blazed ramp of `P` pixels of pitch `p` per `2 pi` steers by
+  `sin(theta) = lambda / (P p)`. Its power is always a bound (`MODULATOR_POWER_BOUNDED`): the share a pattern puts into
+  the steered order is a diffraction efficiency the trace does not compute. Its optical path adds the ramp's phase at the
+  hit, `lambda phi / 2 pi`, when the weighted RMS of the phase about the ramp is within `PHASE_RESIDUAL_TOL_RAD`
+  (0.01 rad); a pattern that is not one ramp across the spot (a lens, a vortex, a hologram) leaves no Gaussian beam and
+  no optical path (`TRANSMISSION_MAP_PHASE_STRUCTURE`). Drive levels with no response at the light's wavelength have no
+  phase, and a ramp that turns the chief ray evanescent has no direction: that beam is not followed
+  (`MODULATOR_BEAM_NOT_FOLLOWED`).
+
+A beam whose optical path is undefined passes an unstated delay (`modulator_open_<kind>`): two beams' phase difference
+through it is open, and network exports through any modulator are refused (`PHASE_UNDEFINED_MODULATOR`). Each issue is
+reported once per surface, wavelength and cause. Not traced: diffraction by the pixel grid and by the pattern into other
+orders, the fringing fields between pixels, the device's response in time, its polarization-dependent reflectance and
+its thickness.
+
+### Independent references (`tests/test_modulator_trace.py`, `tests/test_modulator_device_math.py`)
+
+* A DMD of `+/-12 deg` about the `45 deg` diagonal lit at `24 deg` along that diagonal: every chief ray obeys the law of
+  reflection about the Rodrigues-rotated mirror normal (`1e-12`); the on beam leaves along the device normal and the off
+  beam at `48 deg` (`1e-6 deg`).
+* A half-on DMD with the beam centred on, `0.15 mm` and `-0.3 mm` from the edge: each state's power against
+  `fill_factor R erfc` of the half-plane (`3e-4` absolute).
+* An LCOS showing a uniform phase 0 against an ideal mirror (`1e-9` relative); a uniform half-wave rotates linear light
+  about the modulated axis; a blazed ramp along `+/-u` and `+/-v` steers by the grating equation (`1e-12`); light polarized
+  across the modulated axis stays specular with its power known; without a stated reflectance every power is a bound.
+* Every run closes its ledger; `tests/fixtures/requests/trace_modulator_beams.json` runs the same arithmetic in every
+  runtime.
+
+## P10n. Modulator field: focal pattern, directions and orders of a pixelated modulator
+
+Module `os_optics/results/modulator_field.py` (analysis `MODULATOR_FIELD` 1.0, model basis `scalar_fraunhofer_pixelated_modulator`; request
+`os-optics schema modulator-field-request`). A post-process that traces no ray: it takes a `MODULATOR` device (pixel grid, fill factor, LCOS
+response or DMD tilts), the pattern it shows, the TEM00 beams on its active face in the device frame and one output, and returns maps and
+scalars for the analysis document.
+
+**Field.** The illuminated region is the rectangle of pixels within `roi_beam_radii` (default 3) beam radii of a beam's footprint, clipped to the
+array; every reported array keeps the original pixel indices. Each beam's unit-power field is sampled at the pixel centres (Gaussian amplitude
+with the `|d_z|` flux factor, incident tilt, wavefront curvature) and is taken constant over a pixel apart from the tilt. A pixel's active
+aperture is the centred rectangle `pitch sqrt(fill_factor)` per axis; light on the gaps is not delivered. LCOS: the component along the
+modulated axis is multiplied by `amplitude exp(+i phase)` (a `LEVELS` pattern through the phase response at the light's wavelength), the
+orthogonal component is reflected unmodulated, the two add in irradiance; each pixel radiates `sinc(a_x (alpha - alpha_0) / lambda)
+sinc(a_y (beta - beta_0) / lambda)` about the specular direction. DMD: a mirror in state `s` radiates the same envelope about the direction its
+tilted face reflects the beam into, and the two states add coherently, `F = E_on AF_on + E_off AF_off`. The array factor over the region's
+pixels is a matrix Fourier transform (two matrix products) onto the requested grid: any sampling, no transform-size limit.
+
+**Coordinates.** Direction cosines `(alpha, beta)` along device +X and +Y; the reference `(alpha_0, beta_0)` is the strongest beam's specular
+direction. `FOURIER_LENS`: `u = f (alpha - alpha_0)`, `v = f (beta - beta_0)`, so a phase rising along +X puts its first order at `u = +lambda f /
+period`. `ORDERS` of a pattern period `(P_x, P_y)` pixels lie at `alpha_0 + p lambda / (P_x pitch_x)`, `beta_0 + q lambda / (P_y pitch_y)`, `q > 0`
+toward +Y (rows run along -Y); an order's power is the density summed over its cell. `COLLECTION` projects each direction bin straight from the
+beam's hit point to the observation plane and sums the bins landing inside its active area. `DEVICE_PLANE` returns the reflected field at the
+pixel centres (x / y components when the beam states a Jones vector).
+
+**Power.** `relative` values are fractions of the power incident on the pixel array. The density over direction cosines is `gamma |F|^2`
+(`gamma = sqrt(1 - alpha^2 - beta^2)`, zero for evanescent directions), each independent field scaled so that its total over every propagating
+direction equals its power on the active apertures: the relative power over the hemisphere is the delivered fraction, `fill_factor` for a DMD
+and `fill_factor (|J_a|^2 <amplitude^2> + |J_b|^2)` for an LCOS. The propagating integral uses the lattice's periodicity (the field's
+autocorrelation by FFT against the Fourier coefficients of the obliquity-weighted envelope summed over all lattice replicas). `absolute` values
+multiply by the incident power on the array and the reflectance: known when both are stated, else an upper bound (`REFLECTANCE_NOT_STATED`: the
+reflectance taken as 1; `INCIDENT_POWER_UNKNOWN`: a beam's power bound), else unavailable. Several beams add in irradiance, weighted by their
+power on the array.
+
+**Validity.** Scalar diffraction of a thin pixelated plane: no fringing fields, pixel crosstalk or polarization change besides the LCOS
+projection. `FOURIER_LENS` is paraxial about the reference direction: a marginal sine (region half diagonal over `f` plus the grid's largest
+sine) above 0.2 puts its maps out of the model's domain (`NA_ABOVE_SCALAR_LIMIT`).
+
+**Validated** (`tests/test_modulator_field_reference.py`, references in numpy / scipy only; `tests/test_modulator_field.py`): a charge-5
+vortex (`5 atan2(y, x)`, 532 nm, `w` = 0.5 mm, `f` = 100 mm, 8 um pitch, 1920 x 1200 and 1920 x 1080, fill factor 1 and 0.9555) rings at
+183.56 um diameter against the Hankel integral's 183.56 um (1 %), winding +5 and -5 reversed; a blazed 8-pixel ramp's first order at
+`lambda f / (8 pitch)` within one focal sample along +X, -X and +Y, with the staircase share 0.95253 against the plane-wave 0.95260 (1e-3); `LEVELS`
+through a `LINEAR` and a `TABLE` response equal to their phases (1e-12); micromirrors (+/-12 deg about the diagonal, 24 deg incidence) by the
+law of reflection (on along the normal, off at 48 deg, flat at 24 deg; 1e-12), brightest at the lattice order nearest it; striped mirrors'
+orders by the grating equation (1e-12) and their powers against the plane-wave array factor x single-mirror envelope (2e-4 relative on the
+strongest orders, tolerance 2e-3); reflectance or power removed giving bounds with relative values unchanged; an aperture following an order
+(1e-3); the hemisphere total against the delivered fraction by brute force (2e-4).
+
 ## P10. Tracer semantics
 
 * A *packet* is a bundle of rays sharing one source, one wavelength, one lineage and one medium; ray 0 is the chief ray and

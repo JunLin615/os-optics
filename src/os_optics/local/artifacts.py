@@ -69,6 +69,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import struct
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
@@ -140,6 +141,13 @@ RUN_FILES = (
     ("optical_scene", SCENE_FILE, JSON_MEDIA_TYPE, "the Optical Simulation View of the run (renderer-independent)"),
     ("optical_scene_glb", GLB_FILE, GLB_MEDIA_TYPE, "glTF 2.0 binary rendering of the optical scene"),
 )
+#: A modulator pattern file of the Project (``design_catalog`` ``FilePatternV1.file_name``): a run copies each beside its
+#: ``project.json`` under its file name and lists it with role ``modulator_pattern/<file name>``, so ``RUN/project.json``
+#: reopens and reruns with its patterns (``local/patterns.py``).
+PATTERN_FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.npy$")
+PATTERN_ROLE_PREFIX = "modulator_pattern/"
+NPY_MEDIA_TYPE = "application/x-npy"
+PATTERN_DESCRIPTION = "a modulator pattern of the Project (NumPy .npy array), read as the run read it"
 #: The ray data file's description in the manifest of a run that recorded the chief rays only.
 RAY_DATA_SUMMARY_DESCRIPTION = ("the chief ray of every path (points, directions, optical path lengths per surface reached) "
                                 "and each path's pupil sampling; pupil rays not recorded (ray data recording 'summary')")
@@ -337,8 +345,25 @@ def _manifest(run: LocalOpticalRun, files: Mapping[str, tuple[int, str]]) -> dic
              "description": RAY_DATA_SUMMARY_DESCRIPTION if role == RAY_DATA_ROLE and level != RAY_DATA_FULL else what,
              "bytes": files[name][0], "sha256": files[name][1]}
             for role, name, media, what in RUN_FILES
+        ] + [
+            {"role": PATTERN_ROLE_PREFIX + name, "name": name, "media_type": NPY_MEDIA_TYPE, "description": PATTERN_DESCRIPTION,
+             "bytes": files[name][0], "sha256": files[name][1]}
+            for name in _pattern_files(run)
         ],
     }
+
+
+def _pattern_files(run: LocalOpticalRun) -> dict[str, bytes]:
+    """The run's modulator pattern files by name, sorted (``LocalOpticalRun.pattern_files``)."""
+
+    return dict(sorted(getattr(run, "pattern_files", {}).items()))
+
+
+def _file_project_patterns(project: Any) -> dict[str, str]:
+    """The ``FILE`` modulator patterns of a Project: file name -> the SHA-256 it states."""
+
+    return {c.modulator_pattern.file_name: c.modulator_pattern.sha256 for c in project.components
+            if c.modulator_pattern is not None and getattr(c.modulator_pattern, "kind", None) == "FILE"}
 
 
 def _view_files(run: LocalOpticalRun) -> dict[str, bytes]:
@@ -365,6 +390,7 @@ def _run_files(run: LocalOpticalRun) -> Iterator[tuple[str, Iterable[str] | byte
     yield RAY_DATA_FILE, json_parts(ray_paths_parts(run.ray_paths, getattr(run, "ray_data", RAY_DATA_FULL)))
     yield LOCAL_VALIDATION_FILE, canonical_json_bytes(run.local_validation.payload())
     yield from _view_files(run).items()
+    yield from _pattern_files(run).items()
 
 
 def fixed_run_file_bytes(project: Any, request: Any) -> int:
@@ -517,7 +543,8 @@ def _listed_files(manifest: Any) -> dict[str, str] | None:
         if not isinstance(entry, dict):
             continue
         name, sha256 = entry.get("name"), entry.get("sha256")
-        if isinstance(name, str) and name in names and isinstance(sha256, str) and len(sha256) == SHA256_HEX_DIGITS:
+        if (isinstance(name, str) and (name in names or PATTERN_FILE_NAME.match(name)) and isinstance(sha256, str)
+                and len(sha256) == SHA256_HEX_DIGITS):
             listed[name] = sha256
     return listed
 
@@ -584,9 +611,9 @@ def _leftover_names(directory: Path) -> list[str]:
     found: list[str] = []
     for name in names if isinstance(names, list) else ():
         parts = name.split("/") if isinstance(name, str) and "\\" not in name else []
-        top = len(parts) == 1 and parts[0] in (run_files | {COMPARISON_FILE}) - {PROJECT_FILE}
+        top = len(parts) == 1 and (parts[0] in (run_files | {COMPARISON_FILE}) - {PROJECT_FILE} or bool(PATTERN_FILE_NAME.match(parts[0])))
         nested = (len(parts) in (2, 3) and parts[0] == CONFIGURATIONS_DIRECTORY and parts[1] not in ("", ".", "..")
-                  and (len(parts) == 2 or parts[2] in run_files))
+                  and (len(parts) == 2 or parts[2] in run_files or bool(PATTERN_FILE_NAME.match(parts[2]))))
         if top or nested:
             found.append(name)
     return list(dict.fromkeys(found))
@@ -644,6 +671,9 @@ def _earlier_run_names(directory: Path) -> tuple[list[str], list[str]]:
         configurations += _configuration_directories(directory, manifest)
     for relative in dict.fromkeys(configurations):
         manifests += [f"{relative}/{MANIFEST_FILE}", f"{relative}/{STOPPED_FILE}"]
+        # (the configuration's pattern files, as its manifest lists them, before the directory that holds them)
+        others += [f"{relative}/{name}" for name in _listed_files(_engine_manifest(directory / relative)) or ()
+                   if PATTERN_FILE_NAME.match(name)]
         others += _sub_run_names(relative)
     # (what a completed commit could not remove: by name, its files before the directories that hold them)
     leftover = _leftover_names(directory)
@@ -802,9 +832,20 @@ def _refuse_unlisted(directory: Path, names: Iterable[str], without_run: Iterabl
             relative = name if parent == "." else f"{parent}/{name}"
             if name == PROJECT_FILE and relative in projects and _same_project(path, projects[relative]):
                 continue
+            if PATTERN_FILE_NAME.match(name) and relative in projects and _same_bytes(path, projects[relative]):
+                continue  # (a pattern file the run copies, already there: the Project's own beside it)
             raise RunDirectoryOccupiedError(
                 f"{path} is no file of an earlier run there (no Engine manifest there lists it); a run never replaces it: move "
                 "or delete it, or write the run into another directory")
+
+
+def _same_bytes(path: Path, data: bytes) -> bool:
+    """The plain file ``path`` holds exactly ``data``."""
+
+    try:
+        return _is_plain_file(path) and _file_sha256(path) == _sha256(data)
+    except OSError:
+        return False
 
 
 @dataclass
@@ -989,8 +1030,9 @@ def write_run_artifacts(run: LocalOpticalRun, out_dir: Path | str) -> RunArtifac
     removes its temporary files and leaves the directory as it found it. A run file name, or its temporary name, that is
     a link is refused (``RunDirectoryLinkError``) and nothing is written through it."""
 
-    write = _open_run_write(out_dir, (*(name for _, name, _, _ in RUN_FILES), MANIFEST_FILE),
-                            canonical_json_bytes(run.project.payload()))
+    patterns = _pattern_files(run)
+    write = _open_run_write(out_dir, (*(name for _, name, _, _ in RUN_FILES), *patterns, MANIFEST_FILE),
+                            canonical_json_bytes(run.project.payload()), projects=patterns)
     with phase("write", unit="bytes"):
         try:
             manifest = _stage_run(write.staged, run)
@@ -1020,7 +1062,8 @@ def write_run_files(files: Mapping[str, bytes], out_dir: Path | str, *, without_
     ``without_run``: the configuration directories of the run that hold no run."""
 
     write = _open_run_write(out_dir, files, files.get(PROJECT_FILE), without_run,
-                            {name: data for name, data in files.items() if Path(name).name == PROJECT_FILE})
+                            {name: data for name, data in files.items()
+                             if Path(name).name == PROJECT_FILE or PATTERN_FILE_NAME.match(Path(name).name)})
     try:
         for name in _staging_order(files):
             write.staged.stage(name, files[name])
@@ -1181,6 +1224,27 @@ def _stopped_note(read: Callable[[str], bytes]) -> str | None:
         return None
 
 
+def _pattern_problems(read: Callable[[str], bytes], project: Any, entries: list[Any]) -> list[str]:
+    """Every ``FILE`` modulator pattern of the run's Project is there, listed by the manifest (role
+    ``modulator_pattern/<file name>``) with the SHA-256 the Project states, and its bytes have it."""
+
+    problems: list[str] = []
+    listed = {entry.get("name"): entry for entry in entries if str(entry.get("role", "")).startswith(PATTERN_ROLE_PREFIX)}
+    for name, sha256 in sorted(_file_project_patterns(project).items()):
+        entry = listed.get(name)
+        if entry is None or entry.get("role") != PATTERN_ROLE_PREFIX + name or entry.get("sha256") != sha256:
+            problems.append(f"{MANIFEST_FILE}: the modulator pattern {name} is not listed with the SHA-256 {PROJECT_FILE} states")
+            continue
+        try:
+            data = read(name)
+        except OSError:
+            problems.append(f"{name}: missing")
+            continue
+        if len(data) != entry.get("bytes") or _sha256(data) != sha256:
+            problems.append(f"{name}: size or SHA-256 differs from {MANIFEST_FILE}")
+    return problems
+
+
 def _absent(read: Callable[[str], bytes], require: frozenset[str] | None) -> frozenset[str]:
     """The run files outside ``require`` that are not there (none when every file is required)."""
 
@@ -1264,6 +1328,8 @@ def _verify_run_checked(read: Callable[[str], bytes], problems: list[str],
                 elif choice.option_id is not None and (not isinstance(row.get("evidence"), dict)
                         or option_content_sha256(row["evidence"]) != choice.source_sha256):
                     problems.append(f"{MANIFEST_FILE}: material budget evidence differs from the selected source")
+    if project is not None:
+        problems.extend(_pattern_problems(read, project, entries))
     if project is not None and record is not None:
         problems.extend(f"{LOCAL_VALIDATION_FILE}: {p}" for p in check_local_validation_binding(record, project))
     if record is not None:

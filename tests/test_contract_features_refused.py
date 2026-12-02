@@ -116,7 +116,7 @@ def _nd_product() -> dict:
 
 
 def test_a_catalog_3_1_release_is_read_and_its_attenuators_lower() -> None:
-    assert SUPPORTED_SCHEMA_VERSIONS == ("3.0", "3.1", "3.2", "3.3", "3.4", "3.5", "3.6")
+    assert SUPPORTED_SCHEMA_VERSIONS == ("3.0", "3.1", "3.2", "3.3", "3.4", "3.5", "3.6", "3.7")
     check_compatible("3.1", "2026-10-15.1")
     document = catalog_document()
     document["schema_version"] = "3.1"

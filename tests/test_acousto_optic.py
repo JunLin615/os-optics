@@ -148,7 +148,8 @@ def test_the_class_is_discovered_beside_the_others(capsys):
     assert "CUSTOMER_SUPPLIED" in described["availability"] and described["catalog_equivalents"] == []
     assert "deflector.acousto_optic" in json_api.capabilities()["native_component_classes"]
     assert cli_main(["native", "list", "--category", "modulator"]) == 0
-    assert [c["class_id"] for c in json.loads(capsys.readouterr().out)["classes"]] == ["deflector.acousto_optic"]
+    listed = [c["class_id"] for c in json.loads(capsys.readouterr().out)["classes"]]
+    assert listed == ["deflector.acousto_optic", "modulator.dmd_tilt", "modulator.lcos_phase"]  # the modulator category also holds the pixel modulators
 
 
 # ------------------------------------------------------------------------------------------------- the chain

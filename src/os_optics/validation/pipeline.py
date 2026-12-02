@@ -342,6 +342,8 @@ class _Evaluation:
     quad_rule: tuple[NDArray[np.float64], NDArray[np.float64]] | None = None
     component_poses: dict[str, Pose] | None = None
     seed: int | None = None
+    #: The arrays of the request's modulator pattern files by SHA-256 (``evaluate(patterns=)``).
+    patterns: Mapping[str, Any] = field(default_factory=dict)
     ran: list[str] = field(default_factory=list)
     reused: list[str] = field(default_factory=list)
 
@@ -390,7 +392,7 @@ def _node(ev: _Evaluation, capability: str, parameters: Any, compute: Callable[[
 
 def _scene_node(ev: _Evaluation) -> _Lowered:
     library = MaterialLibrary(ev.project.materials, ev.cfg)
-    scene, _poses = lower_scene(ev.project, ev.cfg, library, component_poses=ev.component_poses)
+    scene, _poses = lower_scene(ev.project, ev.cfg, library, component_poses=ev.component_poses, patterns=ev.patterns)
     metric_scope = {surface.surface_id: surface.interaction.table.supported_metrics for surface in scene.surfaces
                     if surface.interaction.table is not None and surface.interaction.table.supported_metrics is not None}
     return _Lowered(scene, library, tuple(scene.notices), tuple(s for s in scene.surfaces if s.freeform is not None), metric_scope)
@@ -1123,7 +1125,7 @@ def validate(request: ValidationRequest) -> ValidationResult:
 
 def evaluate(request: ValidationRequest, *, capabilities: Iterable[str] | str = (COMPLETE,), exclude: Iterable[str] | str = (),
              targets: Iterable[str] | None = None, state: EvaluationState | None = None,
-             recorder: TraceObserver | None = None) -> ValidationResult:
+             recorder: TraceObserver | None = None, patterns: Mapping[str, Any] | None = None) -> ValidationResult:
     """Evaluate ``request`` for the capabilities asked for (``os_optics.evaluation``: capability ids and the presets
     ``complete`` and ``readings``), with what they require.
 
@@ -1147,15 +1149,19 @@ def evaluate(request: ValidationRequest, *, capabilities: Iterable[str] | str = 
     a retained trace it did not observe is traced again when the evaluation runs the beam trace, and an evaluation that
     does not trace leaves the state as it is.
 
+    ``patterns``: the arrays of the request's modulator pattern files (``ModulatorPattern.sha256``) by their SHA-256, each
+    ``rows x columns`` (``os_optics.local.patterns``); the request carries the digests only. A pattern file the mapping
+    does not hold fails the evaluation as invalid input.
+
     Raises ``EvaluationPlanError`` for a selection that cannot be planned (an unknown id, a capability the request does not
     enable, an undeclared target, a required capability that is excluded); never for physical or contract problems.
     """
     plan = plan_evaluation(capabilities, exclude=exclude, targets=targets, request=request, what="capabilities")
-    return _evaluate_request(request, plan, state, recorder)
+    return _evaluate_request(request, plan, state, recorder, patterns)
 
 
 def _evaluate_request(request: ValidationRequest, plan: EvaluationPlan, state: EvaluationState | None,
-                      recorder: TraceObserver | None) -> ValidationResult:
+                      recorder: TraceObserver | None, patterns: Mapping[str, Any] | None = None) -> ValidationResult:
     cfg = request.configuration.numerical
     project = request.project
     input_hash = hash_exact(request.model_dump(mode="json"))
@@ -1183,7 +1189,8 @@ def _evaluate_request(request: ValidationRequest, plan: EvaluationPlan, state: E
         state.bind(PhysicalIdentity(build_id, projection_hash, hash_exact(cfg.model_dump(mode="json")),
                                     project.project_schema_version))
     physics = PhysicsPlan(capabilities=frozenset(c for c in plan.executed if c in PHYSICS_CAPABILITIES))
-    ev = _Evaluation(project, cfg, state, plan.executed, physics, recorder, seed=request.configuration.random_seed)
+    ev = _Evaluation(project, cfg, state, plan.executed, physics, recorder, seed=request.configuration.random_seed,
+                     patterns=patterns or {})
     try:
         return _evaluate_checked(request, plan, ev, input_hash, project_hash, projection_hash, build_id)
     except EngineInputError as exc:

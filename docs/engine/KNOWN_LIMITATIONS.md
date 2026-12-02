@@ -132,6 +132,11 @@ behind it. Section letters are kept so that references to them stay valid.
   Zernike phase and one plane-parallel window (single pass, its internal reflections not included). A real objective's prescription, a measured pupil or point spread
   function, several refractive-index interfaces and field-dependent aberrations are not modelled. The Debye integral is used within a Fresnel number of at least 100
   and a focal region within 0.1 of the reference sphere's radius; outside them the focal quantities are `OUT_OF_MODEL_SCOPE`.
+* **Modulator field.** `results modulator` is scalar Fraunhofer diffraction of a thin pixelated plane at one wavelength per analysis: no
+  fringing fields, pixel crosstalk, or polarization change besides an LCOS's projection on its modulated axis; several beams add in irradiance.
+  The diffraction orders it reports do not propagate further through the Project (the run follows the device's specular or uniform-state
+  reflection only). A `COLLECTION` output projects each direction straight to the observation plane and refuses one with an element in between.
+  Absolute powers are upper bounds when the device states no reflectance.
 * **Imaging analysis.** `results imaging` is monochromatic per field, for a uniformly lit pupil (a point object), and traces the run's request again with a dense pupil grid.
   A source beam whose chief ray an aperture cuts ends there, so such a field reports `NO_ARRIVAL`; a beam that fills the stop around its chief ray arrives (on the
   geometric pupil-sample basis when it has no valid Gaussian state) and is analysed. Extended emitters are not fields. Partial coherence and image simulation are not modelled.

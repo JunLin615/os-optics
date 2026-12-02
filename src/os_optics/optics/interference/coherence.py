@@ -201,7 +201,7 @@ BOUND_UNIT = "fs"
 #: What a bounded pass's record carries before its bound where the coating states its phase at the line.
 PHASE_MARK = "#phase"
 #: How ``delay_key`` writes a pass through an element that states no optical path (between the surface id and the side).
-NO_OPTICAL_PATH_EVENTS = (":thin_lens:", ":faraday_rotator:", ":grating_order_")
+NO_OPTICAL_PATH_EVENTS = (":thin_lens:", ":faraday_rotator:", ":grating_order_", ":modulator_open_")
 #: A degree of coherence below this changes no value it enters (below half a unit in the last place of 1).
 REVIVAL_NEGLIGIBLE = 2.0 ** -55
 
@@ -306,8 +306,8 @@ def phase_open(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
 
 
 def path_open(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
-    """Whether a pass the two beams do not share states no optical path: an ideal or tabulated thin lens, a Faraday rotator or a
-    grating. Their optical path difference then has no value; passes they share cancel, and any other pass (a coating's open
+    """Whether a pass the two beams do not share states no optical path: an ideal or tabulated thin lens, a Faraday rotator, a
+    grating, or a modulator beam behind a pattern that is not one phase ramp (or not one mirror state) across it. Their optical path difference then has no value; passes they share cancel, and any other pass (a coating's open
     phase included) leaves n x length defined."""
     return any(any(event in key for event in NO_OPTICAL_PATH_EVENTS) for key in differing_passes(a, b))
 

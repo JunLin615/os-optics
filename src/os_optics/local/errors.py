@@ -84,6 +84,15 @@ class LocalRunErrorCode(StrEnum):
     there the Engine did not write, at a name the run writes: ``artifacts.RunDirectoryOccupiedError``; move it, or write
     the run into another directory) and ``RUN_DIRECTORY_LINK`` (the directory, or a name the run writes, is a link:
     ``artifacts.RunDirectoryLinkError``).
+
+    Modulator patterns (``ProjectDocumentV2.components[].modulator_pattern``; location ``component <instance_id>``;
+    ``patterns.py``): ``MODULATOR_PATTERN_REQUIRED`` (a placed modulator that states no pattern),
+    ``MODULATOR_PATTERN_CONTENT_UNSUPPORTED`` (a pattern on a component that is no modulator, a content the modulator's
+    mechanism does not show, or drive levels of a modulator with no phase response at the light's wavelength),
+    ``MODULATOR_PATTERN_MISSING`` (a ``FILE`` pattern found neither among the given pattern files nor in the pattern
+    directory -- by default the Project file's directory), ``MODULATOR_PATTERN_HASH_MISMATCH`` (its bytes do not have the
+    SHA-256 the Project states) and ``MODULATOR_PATTERN_INVALID`` (no NumPy ``.npy`` array -- never unpickled -- of the
+    modulator's ``(rows, columns)`` shape, or values its content does not take).
     """
 
     PROJECT_INVALID = "PROJECT_INVALID"
@@ -127,6 +136,11 @@ class LocalRunErrorCode(StrEnum):
     GRADIENT_INDEX_UNSUPPORTED = "GRADIENT_INDEX_UNSUPPORTED"
     RUN_DIRECTORY_OCCUPIED = "RUN_DIRECTORY_OCCUPIED"
     RUN_DIRECTORY_LINK = "RUN_DIRECTORY_LINK"
+    MODULATOR_PATTERN_REQUIRED = "MODULATOR_PATTERN_REQUIRED"
+    MODULATOR_PATTERN_CONTENT_UNSUPPORTED = "MODULATOR_PATTERN_CONTENT_UNSUPPORTED"
+    MODULATOR_PATTERN_MISSING = "MODULATOR_PATTERN_MISSING"
+    MODULATOR_PATTERN_HASH_MISMATCH = "MODULATOR_PATTERN_HASH_MISMATCH"
+    MODULATOR_PATTERN_INVALID = "MODULATOR_PATTERN_INVALID"
 
 
 @dataclass(frozen=True)

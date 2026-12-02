@@ -103,8 +103,9 @@ apply to Engine requests with mechanical envelopes and actuators, which a pure-o
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
+from collections.abc import Mapping
 from typing import Any
 
 from pydantic import ValidationError
@@ -179,10 +180,13 @@ from .compile import (
     compile_declared,
     compile_element,
     declared_model_notices,
+    modulator_body,
     with_attenuator_position,
+    with_modulator_pattern,
 )
 from .design_point import DEFAULT_DESIGN_POINT, DesignPointTolerances
 from .errors import LocalRunError, LocalRunErrorCode, LocalRunProblem, fail
+from .patterns import project_directory, resolve_patterns
 
 # Linear polarization angles whose Jones components are written exactly (no libm trig), so the Engine input
 # hash of the common cases is identical on every platform. Other angles use math.cos / math.sin.
@@ -204,6 +208,7 @@ DECLARED_MODEL_ROLES = {
     "NEUTRAL_DENSITY": frozenset({OpticalRoleV1.FILTER, OpticalRoleV1.OTHER_OPTICAL}),
     "FARADAY_ROTATOR": frozenset({OpticalRoleV1.OTHER_OPTICAL}),
     "DIFFRACTION_GRATING": frozenset({OpticalRoleV1.OTHER_OPTICAL}),
+    "MODULATOR": frozenset({OpticalRoleV1.OTHER_OPTICAL}),
     COMPOUND: OPTICAL_ELEMENT_ROLES,
     "FACET_SOLID": OPTICAL_ELEMENT_ROLES,
     "NONLINEAR_CRYSTAL": OPTICAL_ELEMENT_ROLES,
@@ -316,6 +321,11 @@ class LoweredProject:
     #: What the runtime used instead of a stated frame symmetry or design body that contradicts its declared model
     #: (``compile.declared_model_notices``), in ``optical_models`` order.
     model_notices: tuple[dict[str, Any], ...] = ()
+    #: The arrays of the Project's ``FILE`` modulator patterns by their SHA-256 (``patterns.resolve_patterns``): what the
+    #: Engine request's ``ModulatorPattern.sha256`` names, passed beside it to the Engine (``os_optics.evaluate(patterns=)``).
+    patterns: Mapping[str, Any] = field(default_factory=dict)
+    #: The bytes of each ``FILE`` pattern by its file name, as read: what a run writes into its run directory.
+    pattern_files: Mapping[str, bytes] = field(default_factory=dict)
 
 
 def _pose(pose) -> Pose3D:
@@ -610,10 +620,13 @@ def inputs_not_simulated(project: ProjectDocumentV2) -> tuple[dict[str, str], ..
 
 def _positioned(component: OpticalComponentInstanceV1, element: CompiledElement, where: str
                 ) -> tuple[CompiledElement, list[LocalRunProblem]]:
-    """The element with its attenuator position applied, and a problem for every position parameter of the component that
-    is not this element's (or not a decimal in its unit). Other ``selected_parameters`` entries are not simulation input
+    """The element with its attenuator position and its modulator pattern (``modulator_pattern``; checked by
+    ``patterns.resolve_patterns``) applied, and a problem for every position parameter of the component that is not this
+    element's (or not a decimal in its unit). Other ``selected_parameters`` entries are not simulation input
     (``inputs_not_simulated``)."""
 
+    if component.modulator_pattern is not None and modulator_body(element) is not None:
+        element = with_modulator_pattern(element, component.modulator_pattern)
     key = attenuator_position_parameter(element)
     problems: list[LocalRunProblem] = []
     for parameter in component.selected_parameters:
@@ -842,7 +855,9 @@ def _compiled(cache: dict[Any, Any] | None, key: tuple[Any, ...], compile_: Any)
 
 def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None = None, check_solids: bool = True,
                   require_source: bool = True, inspect_solids: bool = True,
-                  compiled: dict[Any, Any] | None = None, engine_state: Any = None) -> LoweredProject:
+                  compiled: dict[Any, Any] | None = None, engine_state: Any = None,
+                  pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Any = None,
+                  require_pattern_files: bool = True) -> LoweredProject:
     """Lower ``project`` against ``catalog`` (default: the release the Project's components pin, else the active
     catalog; ``load_public_catalog``).
 
@@ -868,8 +883,17 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
     entries. Moving an element without changing these inputs reuses its compilation. ``engine_state``:
     the ``EvaluationState`` of the evaluations that follow (an ``EvaluationSession``'s), through which the excitation
     trace of a ``FLUORESCENCE`` / ``RAMAN`` sample identifies the Engine build (``sample_emission.complete_request``).
+
+    Modulator patterns (``patterns.py``): ``pattern_files`` (``{file name: bytes}``) and ``pattern_dir`` (default: the
+    directory of a Project given as a file path) are where the Project's ``FILE`` patterns are read from; every modulator's
+    pattern is checked (``MODULATOR_PATTERN_*``) and the arrays are in ``LoweredProject.patterns`` by SHA-256.
+    ``require_pattern_files=False``: a pattern file found nowhere is not refused -- the Engine input hash binds it by its
+    SHA-256 alone (a Project's identity: ``composition.validation.current_identity``, run freshness); the request then
+    cannot be traced without the file.
     """
 
+    if pattern_dir is None:
+        pattern_dir = project_directory(project)
     project = load_project(project)
     if project.configurations:
         ids = ", ".join(c.configuration_id for c in project.configurations)
@@ -1017,6 +1041,9 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
             problems.extend(exc.problems)
 
     wavelengths = tuple(sorted({wavelength for model in sources.values() for wavelength in model.wavelengths_nm}))
+    pattern_store, pattern_bytes, pattern_problems = resolve_patterns(project, elements, wavelengths, files=pattern_files, directory=pattern_dir,
+                                                                      require_files=require_pattern_files)
+    problems.extend(pattern_problems)
     if require_source and not sources and not any(p.code in (LocalRunErrorCode.SOURCE_MODEL_MISSING, LocalRunErrorCode.SOURCE_PRODUCT_UNSUPPORTED)
                                                        for p in problems):
         problems.append(LocalRunProblem(LocalRunErrorCode.SOURCE_MISSING, "the project has no light source; add an optical_role 'source' component with a source_model"))
@@ -1161,4 +1188,6 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
         inputs_not_simulated=inputs_not_simulated(project),
         target_problems=tuple(target_problems),
         model_notices=tuple(n for declared in project.optical_models or () for n in declared_model_notices(declared)),
+        patterns=pattern_store,
+        pattern_files=pattern_bytes,
     )

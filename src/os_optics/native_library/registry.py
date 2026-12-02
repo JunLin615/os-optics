@@ -18,6 +18,7 @@ from .common import BuildContext, NativeBuild
 from .compound import build_relay, build_telescope
 from .crystals import GLAN_VARIANTS, build_beam_displacer, build_glan, build_glan_thompson, build_rochon, build_wollaston
 from .errors import NativeComponentError, NativeErrorCode, NativeProblem
+from .modulators import build_dmd_tilt, build_lcos_phase
 from .lenses import FRAUNHOFER_FDC_NM, REAR_CONICS, SHAPE_FORMS, build_achromat, build_ideal_thin, build_singlet
 from .numbers import BUILD_CONTEXT, text
 from .params import ParameterSpec as P
@@ -154,6 +155,22 @@ COMMON = (
 
 def _d(name: str, description: str, unit: str | None = "mm", **kw) -> P:
     return P(name, T.DECIMAL, description, unit=unit, **kw)
+
+
+MODULATOR_ARRAY = (
+    P("pixel_count", T.PAIR, "[columns, rows]: whole numbers of pixels along local X and Y", required=True, minimum=UNIT),
+    _d("pitch_um", "pixel pitch along local X (and Y unless pitch_y_um)", unit="um", required=True, exclusive_minimum=POSITIVE),
+    _d("pitch_y_um", "pixel pitch along local Y", unit="um", default_rule="pitch_um", exclusive_minimum=POSITIVE),
+    _d("fill_factor", "active area fraction of a pixel (1: an ideal device; state the device's own value)", unit=None, default="1",
+       exclusive_minimum=POSITIVE, maximum=UNIT),
+    _d("width_mm", "device face width along local X (at least the pixel array)", default_rule="the pixel array's width", exclusive_minimum=POSITIVE),
+    _d("height_mm", "device face height along local Y (at least the pixel array)", default_rule="the pixel array's height", exclusive_minimum=POSITIVE),
+    _d("thickness_mm", "drawn body thickness behind the face z = 0 (it acts at that plane)", default="2", exclusive_minimum=POSITIVE),
+)
+MODULATOR_APPROXIMATIONS = ("thin element at the face z = 0; the pixel array is the clear aperture and the face between it and the edge blocks",
+                            "ray model: diffraction by the pixel grid and by a non-uniform pattern is not traced (its power is bounded)",
+                            "no phase or optical path through the pattern: wavefront and the linear optical network through it are not computed",
+                            "static device: frame timing, flicker and pixel crosstalk are not modeled")
 
 
 DIAMETER = _d("diameter_mm", "outer diameter of the element", required=True, exclusive_minimum=POSITIVE)
@@ -453,6 +470,35 @@ def _registry() -> dict[str, NativeClass]:
                 "no optical path: wavefront and the linear optical network through it are refused"),
                (REF_SALEH_TEICH, REF_GOODMAN), ("AOD", "AOM", "acousto-optic deflector", "acousto-optic modulator", "Bragg cell", "RF tones", "beam steering", "tweezer array"),
                build_acousto_optic),
+        _class("modulator.lcos_phase", "MODULATOR", "LCOS phase spatial light modulator", "A reflective liquid-crystal-on-silicon phase modulator: a "
+               "pixel array that retards the field along its modulated polarization by the phase each pixel shows. The component states the pattern "
+               "(modulator_pattern: PHASE_RAD phases, or LEVELS drive levels through a stated phase response).",
+               "other_optical", "MODULATOR",
+               (*MODULATOR_ARRAY,
+                _d("modulated_polarization_angle_deg", "direction of the liquid-crystal director (the modulated field component), from local +X toward local +Y",
+                   unit="deg", default="0"),
+                P("phase_responses", T.JSON, 'drive level to phase, one per wavelength: [{"kind": "LINEAR", "wavelength_nm", "levels", "stroke_rad", "data_kind", '
+                  '"basis"?} | {"kind": "TABLE", "wavelength_nm", "phase_rad": [...], "amplitude"?: [...], "data_kind", "basis"?}, ...]',
+                  default_rule="not stated: a LEVELS pattern is refused, a PHASE_RAD pattern needs none"),
+                _d("reflectance", "power reflectance of the face (the device's stated value)", unit=None, exclusive_minimum=POSITIVE, maximum=UNIT)),
+               "Ray model: the face reflects specularly; the reflected power is fill_factor x reflectance, the rest the element's unmodelled response. "
+               "A uniform phase retards the modulated component (a polarization change); a non-uniform pattern bounds the power (its diffraction is not traced).",
+               MODULATOR_APPROXIMATIONS, (REF_GOODMAN, REF_SALEH_TEICH),
+               ("SLM", "LCOS", "spatial light modulator", "phase modulator", "phase-only SLM", "hologram", "holographic", "beam shaping", "wavefront shaping"),
+               build_lcos_phase),
+        _class("modulator.dmd_tilt", "MODULATOR", "Digital micromirror device", "A digital micromirror device: a pixel array of mirrors each "
+               "tilted to its on or off angle about one in-plane axis. The component states the pattern (modulator_pattern: BINARY mirror states).",
+               "other_optical", "MODULATOR",
+               (*MODULATOR_ARRAY,
+                _d("on_tilt_deg", "mirror tilt of an on pixel about the tilt axis", unit="deg", default="12"),
+                _d("off_tilt_deg", "mirror tilt of an off pixel about the tilt axis", unit="deg", default="-12"),
+                _d("tilt_axis_angle_deg", "direction of the mirrors' tilt axis in the face, from local +X toward local +Y", unit="deg", default="45"),
+                _d("mirror_reflectance", "power reflectance of a mirror (the device's stated value)", unit=None, exclusive_minimum=POSITIVE, maximum=UNIT)),
+               "Ray model: a pattern showing one state reflects about that state's tilted mirror normal; the reflected power is fill_factor x "
+               "mirror_reflectance, the rest the element's unmodelled response. A pattern mixing states bounds the power (its diffraction is not traced).",
+               MODULATOR_APPROXIMATIONS, (REF_GOODMAN, REF_SALEH_TEICH),
+               ("DMD", "micromirror", "digital micromirror device", "binary amplitude modulator", "structured illumination", "projector", "pattern projection"),
+               build_dmd_tilt),
         _class("compound.keplerian_telescope", "COMPOUND", "Keplerian telescope / beam expander (spatial filter)",
                "Two positive native lenses spaced afocally; optional pinhole at the internal focus (spatial filter).", "other_optical", "COMPOUND",
                (_lens("lens1", "first lens"), _lens("lens2", "second lens"), COMPOUND_WAVELENGTH,

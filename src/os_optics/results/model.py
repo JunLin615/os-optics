@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -19,6 +20,7 @@ from ..local.artifacts import (
     CONFIGURATIONS_DIRECTORY,
     ENGINE_REQUEST_FILE,
     MANIFEST_FILE,
+    PATTERN_FILE_NAME,
     PROJECT_FILE,
     RAY_DATA_FILE,
     RUN_FILES,
@@ -302,6 +304,17 @@ class RunResults:
     #: ``configurations/<id>`` directory, or an evaluation of ``configured(id)``); ``None``: a run of a Project of its own.
     #: ``identity()`` states it, and the analyses of this run record it in their settings.
     configuration_id: str | None = None
+    #: The run's modulator pattern files by file name (the ``.npy`` files its manifest lists beside ``project.json``).
+    pattern_files: dict[str, bytes] = field(default_factory=dict)
+
+    @property
+    def patterns(self) -> dict[str, Any]:
+        """The run's modulator pattern arrays by the SHA-256 of their files (``local/patterns.py``): the store an Engine
+        evaluation of ``request`` reads (``os_optics.evaluate(patterns=)``)."""
+
+        from ..local.patterns import pattern_array
+
+        return {hashlib.sha256(data).hexdigest(): pattern_array(data) for data in self.pattern_files.values()}
 
     # ------------------------------------------------------------------------------------------------- identity
     def identity(self) -> dict[str, Any]:
@@ -852,6 +865,18 @@ class RunResults:
         return focal_field(request, self.handoff(monitor), run_identity=self.identity(), config=self.numerical,
                            engine_build_id=self.engine_build_id)
 
+    def modulator_field(self, device_id: str, request: Any = None) -> Any:
+        """The light the spatial light modulator ``device_id`` (a component instance id) returns from this run's beams
+        (``ModulatorFieldRequestV1``; ``None``: the reflected field at the illuminated pixels): its focal plane behind an ideal
+        Fourier lens, its directions, its diffraction orders, the power an observation plane's active area collects, or its
+        field at the pixels; an ``AnalysisResultV1`` bound to this run. The device, its pose and its pattern are the run's
+        compiled element and pattern files; the beams on it come from tracing the run's request again. See
+        ``os_optics.results.modulator_run`` and ``os_optics.results.modulator_field``."""
+
+        from .modulator_run import modulator_field_of_run
+
+        return modulator_field_of_run(self, device_id, request)
+
     def imaging(self, monitor: str, request: Any = None) -> Any:
         """The imaging analysis of the plane ``monitor`` (``ImagingRequestV1``; ``None``: the defaults): point spread function, MTF and
         encircled energy per field from a dense trace of the run's own request, an ``AnalysisResultV1`` bound to this run. See
@@ -1258,7 +1283,8 @@ def results_from_files(files: Mapping[str, bytes], *, verify: bool = False, conf
     return RunResults(result=result, ray_data=ray_data if isinstance(ray_data, dict) else None,
                       manifest=manifest if isinstance(manifest, dict) else None, numerical=numerical, integrity_problems=problems,
                       request=request_doc if isinstance(request_doc, dict) else None, project=project if isinstance(project, dict) else None,
-                      later_attempt=later_attempt(read), configuration_id=configuration_id)
+                      later_attempt=later_attempt(read), configuration_id=configuration_id,
+                      pattern_files={name: bytes(data) for name, data in files.items() if PATTERN_FILE_NAME.match(name)})
 
 
 RUN_FILE_NAMES = (MANIFEST_FILE, *(name for _role, name, _media, _what in RUN_FILES))
@@ -1280,6 +1306,27 @@ def _configuration_of(directory: Path) -> str | None:
         return None
     listed = {str(e.get("directory")) for e in manifest.get("configurations") or [] if isinstance(e, dict)}
     return directory.name if configuration_directory(directory.name) in listed else None
+
+
+def _listed_patterns(manifest_path: Path) -> list[str]:
+    """The modulator pattern files a run directory's manifest lists (``local/artifacts.py`` ``PATTERN_FILE_NAME``)."""
+
+    try:
+        return listed_pattern_names(manifest_path.read_bytes())
+    except OSError:
+        return []
+
+
+def listed_pattern_names(manifest_bytes: bytes) -> list[str]:
+    """The modulator pattern files a run manifest (its bytes) lists by name."""
+
+    try:
+        manifest = json.loads(manifest_bytes)
+    except (ValueError, RecursionError):
+        return []
+    entries = manifest.get("files") if isinstance(manifest, dict) else None
+    return [entry["name"] for entry in entries if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+            and PATTERN_FILE_NAME.match(entry["name"])] if isinstance(entries, list) else []
 
 
 def load_run(run: Any, *, verify: bool = False, configuration_id: str | None = None) -> RunResults:
@@ -1316,7 +1363,7 @@ def load_run(run: Any, *, verify: bool = False, configuration_id: str | None = N
             raise ResultsError(RUN_NOT_READABLE, f"{directory} has no {MANIFEST_FILE}: no run was completed into it; run "
                                                  "'os-optics project run' into it")
         files = {}
-        for name in (*RUN_FILE_NAMES, STOPPED_FILE):
+        for name in (*RUN_FILE_NAMES, STOPPED_FILE, *_listed_patterns(directory / MANIFEST_FILE)):
             target = directory / name
             if target.is_file():
                 try:

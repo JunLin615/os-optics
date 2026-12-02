@@ -40,6 +40,7 @@ results = load_run("run")            # a run directory, its {file name: bytes}, 
 | `imaging(monitor, request=None)` | point spread function, MTF, encircled energy and wavefront of every field at an image plane, an analysis document bound to the run (see *Imaging analysis*) |
 | `ghosts(monitor, request=None)` | the ghost images of every lens or window face's reflections at an image plane, up to a bounce order: bounce surfaces, direction, focus, relative power and irradiance, with a bound on the ghosts not listed (proven where every ghost surface met a valid Gaussian beam on a plane or a sphere); an analysis document bound to the run (see *Ghost paths*) |
 | `focal_field(monitor, request)` | the vector focal field of an ideal aplanatic objective lit by the beams at this plane, an analysis document bound to the run (see *Vector focal field of an objective*) |
+| `modulator_field(device_id, request=None)` | the light a spatial light modulator of the run returns from its pixels (focal plane of an ideal lens, directions, diffraction orders, the power through an observation plane's active area, or the reflected field on the device), an analysis document bound to the run (see *Modulator field*) |
 | `export(kind, fmt, **filters)` | bytes of one export |
 
 A bare Engine run: `results_from_engine(*validate_with_ray_paths(request))`.
@@ -1342,6 +1343,75 @@ Exit codes: 0 the analysis ran to its end (each quantity states its own state an
 `BEAM_NOT_IN_AIR`, `PHASE_NOT_DEFINED`, `POLARIZATION_NOT_DEFINED`, `BEAM_POWER_UNKNOWN`, `POWER_OUT_OF_MODEL_SCOPE`, `POWER_TAKEN_BEFORE_PLANE`), 64 usage error.
 
 Handoff beams: a beam's radii and curvatures lie along its own two Gaussian axes, whatever their orientation on the plane (an elliptical beam turned against `u` and `v` included); one `COHERENT` beam without a phase (behind an ideal thin lens, a Faraday rotator or a grating) is computed with its constant phase taken as 0 (`phase_reference` `UNDETERMINED_CONSTANT`: no irradiance depends on it), while several coherent beams must each state one (`PHASE_NOT_DEFINED`). An `INCOHERENT` sum leaves out the beams no field can be built from (power out of model scope, part taken before the plane, no known power, not TEM00, not in air) and lists them in `arrays.illumination` (`complete` false, `excluded_beams`): the quantities are those of the beams the field is built from. `arrays.phase_reference` states `UNDETERMINED_CONSTANT` for a single beam without a phase.
+
+## Modulator field
+
+`RunResults.modulator_field(device_id, request=None)`, `os-optics results modulator RUN --device ID [--request R.json]` and `json_api.run_results`
+kind `modulator` (`device`, `request`: a JSON object, as in Pyodide) analyse the light a spatial light modulator of a run (a component whose model is a
+`MODULATOR`: an LCOS phase modulator or a digital micromirror device, declared or a catalog product) returns from its pixels. The method, its
+power normalization and its validation are in `PHYSICS_SCOPE.md`, P10n; the request schema is `os-optics schema modulator-field-request`.
+
+**What the run supplies.** The device is resolved by its instance id from the run itself: the run's Engine request (`engine_request.json`) is lowered
+again with the run's pattern files (the `.npy` files the run copied beside it, by SHA-256), and the component's `modulator` face gives the pixel
+grid, pitch, fill factor, the phase response (LCOS) or mirror tilts (DMD), the reflectance when stated, the pose (device +X, +Y and the face normal
++Z) and the pattern it shows (a `UNIFORM` value or the file's array with its own dtype). A declared model and the catalog product it matches lower to
+the same device, so `set_component_product` changes the provenance of the run (`simulated_parts`, `element_models`) and not the analysis. The light
+on the device comes from tracing the run's request again in-process (the run's files and hashes are untouched): every beam that meets the device's
+face is one TEM00 beam in the device frame (position, direction, Gaussian radii and curvatures, Jones vector on the device's x / y, power). A beam
+whose power the run bounds counts with that bound; light on the back of the device is left out.
+
+**Request.** `wavelength_nm` (one wavelength per analysis; it may be left out when the beams on the device share one),
+`roi_beam_radii` (default 3: the pixel region evaluated around each beam's footprint), `include_complex_field` and one `output`:
+
+| `output.kind` | Fields | Result |
+| --- | --- | --- |
+| `DEVICE_PLANE` (default) | -- | the reflected field at the pixel centres of the region (`arrays.device_plane`) |
+| `FOURIER_LENS` | `focal_length_mm`, `half_extent_mm` (one or `[u, v]`), `samples` (one or `[u, v]`, 3 to 2049) | the back focal plane of an ideal lens: `focal_plane` (`u_mm`, `v_mm`, `relative_irradiance_per_mm2`; `field_a` / `field_b` with `include_complex_field`), `grid_relative_power` and `grid_power_W` |
+| `DIRECTIONS` | `half_extent_sine` (one or `[alpha, beta]`) about the specular direction, `samples` | `directions` (relative density per unit direction cosine and per bin), `grid_relative_power`, `grid_power_W` |
+| `ORDERS` | `period_px` `[columns, rows]` of a periodic pattern, `max_order` (one or `[p, q]`) | `orders` (`rows`: `p`, `q`, `alpha`, `beta`, `gamma`, `propagating`, `relative_power`, absolute power), `table_relative_power`, `table_power_W` |
+| `COLLECTION` | `observation_id` of an observation plane of the run | the power through that plane's active area: `collected_relative_power`, `collected_power_W` (scope `observation_id`), `arrays.collection` |
+
+A grid holds at most 4,194,304 points (`MODULATOR_FIELD_GRID_TOO_LARGE`).
+
+**Conventions** (`arrays.conventions`). The device frame: x along device +X, y along +Y, z along the active face's outward normal; pixel (row r,
+column c) is centred at `x = (c - (Nx - 1) / 2) pitch_x`, `y = ((Ny - 1) / 2 - r) pitch_y` (row 0 at +Y). `alpha`, `beta` are the direction
+cosines of the outgoing light along +X and +Y; `(alpha_0, beta_0)` the specular direction of the strongest beam (`arrays.summary.reference_direction`).
+`FOURIER_LENS`: `u = f (alpha - alpha_0)`, `v = f (beta - beta_0)`, so a phase rising along +X puts its first order at `u = +lambda f / period`; `ORDERS`:
+`alpha_0 + p lambda / (P_x pitch_x)`, `beta_0 + q lambda / (P_y pitch_y)`, `q > 0` toward +Y. A pixel multiplies the reflected field by `amplitude exp(+i
+phase)` (time dependence `exp(-i w t)`). Maps are row-major, rows along v ascending; complex values are `{re, im}`. The angles are those of the vacuum
+wavelength; the index of the medium in front of the device is reported among the model's validity checks.
+
+**Power bases.** A `relative` quantity is a fraction of the power incident on the pixel array; over every propagating direction it sums to the
+delivered fraction (`delivered_relative_power`: the fill factor for a DMD; for an LCOS the fill factor weighted by the modulated and unmodulated
+polarization shares). An absolute quantity (W) is the relative one times the incident power on the array (`incident_power_on_array_W`) and the
+reflectance: `KNOWN` when both are stated; `BOUNDED` with the interval `[0, upper]` when the device states no reflectance (`REFLECTANCE_NOT_STATED`,
+the reflectance taken as 1) or a beam's power is only bounded (`INCIDENT_POWER_UNKNOWN`); else `UNKNOWN`. Relative quantities never depend on the
+reflectance.
+
+**Document.** An analysis document (`os-optics schema analysis-result`): `identity` (Engine build, the run's `engine_input_hash` and
+`run_result_hash`, `settings_hash`), `models` (basis `scalar_fraunhofer_pixelated_modulator` with its validity checks: `pitch_over_wavelength_x/y`,
+`medium_index`, and `marginal_ray_sine` for a focal plane), `settings` (`device_id`, `surface_id`, the `configuration_id` of a configuration run, `method`,
+`pattern` with its content and SHA-256 or uniform value, `response_digest` of the phase response used, `wavelength_nm`, `power_normalization`, the
+parsed `request`), `quantities` and `arrays` (the output's arrays, `conventions`, and `summary`: the kernel's scalars, including the region of pixels
+and the beams). A focal plane past the scalar model's sine limit (0.2) keeps its maps as an estimate and states its quantities `OUT_OF_MODEL_SCOPE`.
+
+Exit codes: 0 the analysis ran to its end (each quantity states its own state and reason), 2 a budget stopped it early, 1 refused (the reply's
+`error.code`: `MODULATOR_FIELD_INVALID`, `MODULATOR_FIELD_NOT_A_MODULATOR` (a component of the run without a modulator face),
+`MODULATOR_FIELD_WAVELENGTH_REQUIRED`, `MODULATOR_FIELD_NO_BEAMS`, `MODULATOR_FIELD_NO_LIGHT_ON_ARRAY`, `MODULATOR_FIELD_BEAM_INVALID` (no valid Gaussian
+state, or `M^2` above 1), `MODULATOR_FIELD_BEAM_POWER_UNKNOWN`, `MODULATOR_FIELD_RESPONSE_MISSING`, `MODULATOR_FIELD_PATTERN_INVALID`,
+`MODULATOR_FIELD_PATTERN_CONTENT_UNSUPPORTED`, `MODULATOR_FIELD_PATTERN_NOT_IN_RUN`, `MODULATOR_FIELD_GRID_TOO_LARGE`,
+`MODULATOR_FIELD_COLLECTION_REQUIRED`, `MODULATOR_FIELD_COLLECTION_INVALID`, `MODULATOR_FIELD_OBSERVATION_NOT_FOUND`,
+`MODULATOR_FIELD_COLLECTION_OBSTRUCTED`), 64 a usage error or an id that names no element of the run (`ELEMENT_NOT_FOUND`).
+
+**Limits.** Scalar Fraunhofer diffraction of a thin pixelated plane, one wavelength per analysis: no fringing fields, pixel crosstalk, or
+polarization change besides the LCOS projection on its modulated axis; several beams add in irradiance. `COLLECTION` projects each direction straight
+from the beam's spot to the plane, so an element of the run between the device and the plane's active area (a physical surface or another absorbing
+plane) is refused rather than ignored. The run itself follows only the device's specular or uniform-state reflection (`PHYSICS_SCOPE.md`, P10m); a
+diffraction order is a result of this analysis and does not propagate further through the Project.
+
+`scripts/modulator_system_evidence.py` runs two complete Projects through these entry points (a charge-5 vortex on an LCOS in the focal plane of a
+lens; the orders of a striped micromirror array and an observation plane moved across them) and prints every result beside an independent reference;
+`tests/test_modulator_system.py` checks it.
 
 ## Imaging analysis
 

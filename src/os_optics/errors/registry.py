@@ -139,6 +139,7 @@ EXCEPTIONS: tuple[Raised, ...] = (
     Raised("os_optics.results.field:FieldError", "field analysis", A),
     Raised("os_optics.results.field:_OutOfModel", "field analysis", X),  # becomes a quantity out of model scope
     Raised("os_optics.results.focal_field:FocalFieldError", "focal-field analysis", A),
+    Raised("os_optics.results.modulator_field:ModulatorFieldError", "modulator-field analysis", A),
     Raised("os_optics.results.pupil_field:PupilFieldError", "pupil-field analysis", A),
     Raised("os_optics.results.pupil_field:_Unavailable", "pupil-field analysis", X),  # becomes an unavailable quantity
     Raised("os_optics.results.detector:DetectorError", "detector response", A),
@@ -244,13 +245,15 @@ PENDING: tuple[Pending, ...] = (
             "the analysis document is returned with the quantities the element, the source or the length affects out of model scope"),
     Pending("os_optics.network.errors:NetworkExportError",
             ("CAVITY_NOT_SUPPORTED", "PARTIAL_MODE_OVERLAP", "PHASE_UNDEFINED_IDEAL_LENS", "PHASE_UNDEFINED_ATTENUATOR",
-             "PHASE_UNDEFINED_FARADAY_ROTATOR", "PHASE_UNDEFINED_GRATING", "PHASE_UNDEFINED_SAMPLE", "MODE_UNDEFINED", "MODE_TRUNCATED",
+             "PHASE_UNDEFINED_FARADAY_ROTATOR", "PHASE_UNDEFINED_GRATING", "PHASE_UNDEFINED_SAMPLE", "PHASE_UNDEFINED_MODULATOR",
+             "MODE_UNDEFINED", "MODE_TRUNCATED",
              "POLARIZING_NORMAL_INCIDENCE", "NETWORK_NOT_PASSIVE", "OUT_OF_MODEL_SCOPE"),
             "the network is exported with the connections the element affects stated as not modelled"),
     Pending("os_optics.results.imaging:ImagingError", (), "the imaging document with the quantity out of model scope"),
     Pending("os_optics.results.ghosts:GhostError", (), "the ghost document with the quantity out of model scope"),
     Pending("os_optics.results.field:FieldError", (), "the field document with the quantity out of model scope"),
     Pending("os_optics.results.focal_field:FocalFieldError", (), "the focal-field document with the quantity out of model scope"),
+    Pending("os_optics.results.modulator_field:ModulatorFieldError", (), "the modulator-field document with its quantities unavailable"),
     Pending("os_optics.results.pupil_field:PupilFieldError", (), "the pupil-field quantities stated as unavailable"),
     Pending("os_optics.results.detector:DetectorError", (), "the detector quantities stated as unavailable"),
 )

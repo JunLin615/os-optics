@@ -96,10 +96,11 @@ POLARIZING_RATIO = 0.01
 DIRECTION_COSINE = 0.999
 #: Interactions ``_interact`` applies to a line, and those whose element it cannot follow (a neutral-density attenuator:
 #: its density depends on where the beam crosses it; a diffraction grating: a line leaves it in several directions; a
-#: complex-transmission sample: its phase turns the line by where it crosses). Every lowered kind but ``observe`` (planes are not routed through)
+#: complex-transmission sample: its phase turns the line by where it crosses; a modulator: its pattern turns or splits the
+#: line by where it lands, and the trace does not yet follow light off it). Every lowered kind but ``observe`` (planes are not routed through)
 #: is in exactly one of them; a design with another kind is refused (``KeyError``).
 FOLLOWED_INTERACTIONS = frozenset({"refract", "mirror", "beam_splitter", "polarizer", "retarder", "faraday_rotator", "thin_lens", "aperture_stop", "absorber"})
-NOT_FOLLOWED_INTERACTIONS = frozenset({"neutral_density", "diffraction_grating", "complex_transmission"})
+NOT_FOLLOWED_INTERACTIONS = frozenset({"neutral_density", "diffraction_grating", "complex_transmission", "modulator"})
 #: Interactions of a thin element: no published best share, the line keeps its direction.
 _THIN = frozenset({"polarizer", "retarder", "faraday_rotator", "thin_lens", "aperture_stop", "absorber"})
 #: How far beyond a surface's clear aperture and mount (mm) the nominal line may still be taken to cross it.

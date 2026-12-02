@@ -178,6 +178,7 @@ samples and their weights. For extended scenes and sampling details, see
 | Command | Analysis |
 | --- | --- |
 | `results focal-field --request FILE [RUN --monitor ID]` | Vector focal field of an ideal aplanatic objective at any numerical aperture; with a run, lit by the beams at that plane |
+| `results modulator RUN --device ID [--request FILE]` | Light a spatial light modulator of the run returns from its pixels: the focal plane of an ideal lens, directions, diffraction orders, the power through an observation plane's active area, or the reflected field on the device ([reference](../engine/RESULTS_AND_EXPORT.md#modulator-field)) |
 | `results field RUN --monitor ID` | Coherent field of a sampled-field or speckle source: irradiance, power and speckle contrast |
 | `project cavity PROJECT --components M1 M2 --wavelength-nm NM` | Stability, eigenmode and resonances of a linear cavity in a Project, and the build-up of light injected through a mirror |
 | `results configurations RUN` | The configurations of a Project with `configurations`, side by side; each runs into `RUN/configurations/ID` |

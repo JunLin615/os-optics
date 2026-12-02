@@ -366,6 +366,23 @@ tones; each tone is the grating's integer order `f_RF / df` and the zero order s
 * Tones add in irradiance at a detector: they differ in optical frequency. `results pupil-field` with a `HANDOFF_BEAMS` illumination takes them on to a focal plane (`path_ids` leaves the zero order out).
 * Tones on a very fine common step make a very coarse grating: a period above 10 mm is refused with the step that would do.
 
+**`modulator.lcos_phase`** and **`modulator.dmd_tilt`**: a reflective LCOS phase modulator and a digital micromirror device, each a `MODULATOR` model. Both take `pixel_count` (`[columns, rows]`, whole numbers), `pitch_um` (`pitch_y_um` when
+the pixels are not square), `fill_factor` (default `1`, an ideal device: state the device's own value), `width_mm` / `height_mm` (the device face, default the pixel array; the face between the array and its edge blocks) and `thickness_mm`
+(the drawn body behind the face). The model sits in a reflecting-face frame: its face is local `z = 0`, light arrives from `+Z`.
+
+* `modulator.lcos_phase`: `modulated_polarization_angle_deg` (default `0`, the liquid-crystal director from local `+X`), optional `phase_responses` (drive level to phase per wavelength: `LINEAR` `{wavelength_nm, levels, stroke_rad,
+  data_kind}` or `TABLE` `{wavelength_nm, phase_rad: [...], amplitude?: [...], data_kind}`) and optional `reflectance`. Example: an LCOS phase SLM, 1920 x 1200 pixels, 8 um: `{"pixel_count": [1920, 1200], "pitch_um": "8", "fill_factor": "0.95"}`.
+* `modulator.dmd_tilt`: `on_tilt_deg` (default `12`), `off_tilt_deg` (default `-12`), `tilt_axis_angle_deg` (default `45`, in the face from local `+X`) and optional `mirror_reflectance`. Example: a DMD, 1920 x 1080, 7.56 um, +/-12 deg:
+  `{"pixel_count": [1920, 1080], "pitch_um": "7.56", "fill_factor": "0.92"}`.
+* The pattern is not part of the model: the component states it in `modulator_pattern`, a `UNIFORM` value or a `FILE` (a NumPy `.npy` array `[rows, columns]`, row 0 at local `+Y`, beside the Project and bound by its SHA-256). The `component_template` shows a uniform start pattern
+  (an LCOS: `PHASE_RAD` `0`; a DMD: `BINARY` `1`, every mirror on), so the component runs as added; change it to show another. An LCOS
+  shows `PHASE_RAD` phases or `LEVELS` drive levels (these need the phase response at the light's wavelength); a DMD shows `BINARY` mirror states (`1` on, `0` off). A modulator without a pattern, a pattern of a content the
+  mechanism does not show, a missing file, a file whose SHA-256 differs and an array of the wrong shape or values are refused (`MODULATOR_PATTERN_*`).
+* The ray trace (PHYSICS_SCOPE P10m) reflects `fill_factor` x the reflectance of the light; the rest is the element's unmodelled response. A DMD sends each mirror state's share of the beam's spot along the law of reflection about
+  that state's tilted normal (an on beam and an off beam). An LCOS showing one value across the spot is a reflecting retarder; otherwise the field across the modulated axis reflects specularly and the modulated field is steered by the
+  pattern's mean phase gradient (a blazed ramp of `P` pixels per 2 pi: `sin(theta) = lambda / (P x pitch)`). The modulated beam's power, and any power without a stated reflectance, is an upper bound: the run ends `OUT_OF_MODEL_SCOPE`
+  (`MODULATOR_POWER_BOUNDED`), since the diffraction efficiency of the pattern and the pixel grid is not computed.
+
 ### Compound units
 
 A compound unit is placed as one component. Every surface of its members is simulated. Its lenses are any of the lens
