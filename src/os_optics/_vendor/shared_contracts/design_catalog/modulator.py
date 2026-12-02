@@ -207,12 +207,21 @@ class ModulatorModelV1(StrictContractModel):
                 raise ValueError(f"a modulator's {name} lies in (0, 1]")
         return self
 
+    @property
+    def is_rotationally_symmetric(self) -> bool:
+        """A pixel array is never rotationally symmetric about local Z (its rows and columns are in-plane axes)."""
+
+        return False
+
     def response_at(self, wavelength_nm: Decimal) -> LinearPhaseResponseV1 | TabulatedPhaseResponseV1 | None:
         """The phase response stated for exactly this wavelength (``None``: none)."""
 
         return next((r for r in self.phase_responses or () if _decimal(r.wavelength_nm) == wavelength_nm), None)
 
     def material_ids(self) -> tuple[str, ...]:
+        return ()
+
+    def coating_ids(self) -> tuple[str, ...]:
         return ()
 
 
@@ -253,6 +262,21 @@ PATTERN_CONTENTS_BY_MECHANISM: dict[str, frozenset[str]] = {
     "DMD_BINARY_TILT": frozenset({"BINARY"}),
 }
 
+
+
+def pattern_problem(model: ModulatorModelV1, pattern: UniformPatternV1 | FilePatternV1) -> str | None:
+    """Why ``model`` cannot show ``pattern`` without looking at the light (``None``: it can): the pattern's content must be
+    one the mechanism shows (``PATTERN_CONTENTS_BY_MECHANISM``), and a pattern of drive levels needs a model that states a
+    phase response (the response at the light's wavelength, and a file's values, are checked when the design is lowered)."""
+
+    allowed = PATTERN_CONTENTS_BY_MECHANISM[model.mechanism]
+    if pattern.content not in allowed:
+        return f"a {model.mechanism} modulator shows {' or '.join(sorted(allowed))} patterns, not {pattern.content}"
+    if pattern.content == "LEVELS" and not model.phase_responses:
+        return "a LEVELS pattern needs a modulator that states phase_responses (the phase of each drive level)"
+    return None
+
+
 __all__ = [
     "FilePatternV1",
     "LinearPhaseResponseV1",
@@ -266,4 +290,5 @@ __all__ = [
     "ResponseDataKind",
     "TabulatedPhaseResponseV1",
     "UniformPatternV1",
+    "pattern_problem",
 ]

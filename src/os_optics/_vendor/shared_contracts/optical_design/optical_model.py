@@ -7,7 +7,7 @@ local runtime compiles a declared model with the same code, into the same Engine
 
 The model vocabulary is the public optical catalog's own (``SURFACE_SEQUENCE``, ``SURFACE_SET``,
 ``POLARIZATION_ELEMENT`` and ``NEUTRAL_DENSITY``, with its frames, design geometry and coatings -- including
-angle-resolved tables and coating phases), plus seven model kinds a Project can declare directly:
+angle-resolved tables and coating phases -- and ``MODULATOR``, below), plus seven model kinds a Project can declare directly:
 
 * ``APERTURE_STOP``: an opaque plate with an opening (iris, pinhole, slit) and optionally a central obstruction. It is a
   geometric stop: rays outside the opening are blocked, diffraction at the opening is not modelled.
@@ -33,6 +33,12 @@ angle-resolved tables and coating phases), plus seven model kinds a Project can 
   entering it: its nonlinear coefficient (``d_eff`` or the ``d`` tensor), phase matching (birefringent type I / II, or a
   quasi-phase-matching period), temperature and thermo-optic coefficients. The run traces the slab like any crystal and
   generates the harmonic as a new spectral line of the source.
+
+``MODULATOR`` (``design_catalog.modulator.ModulatorModelV1``, catalog vocabulary: a catalog product publishes the same
+model) is a pixelated programmable reflecting plane, a liquid-crystal-on-silicon phase modulator (``LCOS_PHASE``) or a
+digital micromirror array (``DMD_BINARY_TILT``). Its element frame is the active-face frame (the pixel array centred at
+the origin, +Z the outward normal of the active face); the pattern it shows belongs to the placed component
+(``OpticalComponentInstanceV1.modulator_pattern``).
 
 A declared model may state its power ratings (``power_ratings``, the catalog's ``PowerRatingV1``), which runs compare
 with the local power and irradiance on the element.
@@ -66,6 +72,7 @@ from ..common.identifiers import OpenSciId
 from ..common.meshes import MAX_MESH_TRIANGLES, MAX_MESH_VERTICES, mesh_problem
 from ..common.ordering import duplicate_keys
 from ..design_catalog.enums import FactStatus
+from ..design_catalog.modulator import ModulatorModelV1, ModulatorPatternV1, pattern_problem
 from ..design_catalog.material_physics import (
     AIR_MODEL_EDLEN_1953,
     AirModel,
@@ -1641,7 +1648,8 @@ ProjectSimulationModelV1 = Annotated[
     | DiffractionGratingModelV1
     | CompoundModelV1
     | FacetSolidModelV1
-    | NonlinearCrystalModelV1,
+    | NonlinearCrystalModelV1
+    | ModulatorModelV1,
     Field(discriminator="model_kind"),
 ]
 
@@ -1691,7 +1699,8 @@ class ProjectOpticalModelV1(StrictContractModel):
     origin; a reflector placed by its coated face; a polarization or neutral-density element at its plane).
     APERTURE_STOP, IDEAL_THIN_LENS, TABULATED_THIN_LENS, FARADAY_ROTATOR and COMPOUND models have a fixed frame and no
     ``frame``; a DIFFRACTION_GRATING's follows from its mode, and it states one only to name its ports (the designed order's
-    exit, an ``APERTURE_CENTER`` frame with ``reference_axis`` ``PORTS``).
+    exit, an ``APERTURE_CENTER`` frame with ``reference_axis`` ``PORTS``). A MODULATOR's frame is its active-face frame;
+    stated, it is the reflector frame (``FACE_NORMAL``, ``REFLECTED_ABOUT_+Z``, origin ``REFLECTING_FACE_CENTER``).
     ``design_geometry``: the element's outer body for the 3D views and physical checks; absent, it is derived from the
     model's outline and surfaces. ``power_ratings``: the element's power-handling ratings as the Project's author states
     them (``PowerRatingV1``, normally with status ``DECLARED``), compared by a run with the local exposure of the
@@ -1713,6 +1722,10 @@ class ProjectOpticalModelV1(StrictContractModel):
     def _consistent(self) -> ProjectOpticalModelV1:
         if self.model.model_kind in FRAME_FREE_KINDS and self.frame is not None:
             raise ValueError(f"model {self.model_id}: a {self.model.model_kind} model has a fixed frame (omit frame)")
+        if isinstance(self.model, ModulatorModelV1) and self.frame is not None and (
+                not self.frame.is_reflector or self.frame.nominal_propagation != "REFLECTED_ABOUT_+Z"):
+            raise ValueError(f"model {self.model_id}: a MODULATOR's frame is its active-face frame: reference_axis FACE_NORMAL, "
+                             "nominal_propagation REFLECTED_ABOUT_+Z, origin REFLECTING_FACE_CENTER")
         if self.optic_axes is not None:
             if self.model.model_kind not in CRYSTAL_MODEL_KINDS:
                 raise ValueError(f"model {self.model_id}: a {self.model.model_kind} model has no crystal medium (omit optic_axes)")
@@ -1731,7 +1744,7 @@ class ProjectOpticalModelV1(StrictContractModel):
 
     def material_ids(self) -> tuple[str, ...]:
         if isinstance(self.model, (SurfaceSequenceModelV1, SurfaceSetModelV1, DiffractionGratingModelV1, FacetSolidModelV1,
-                                   NonlinearCrystalModelV1, CompoundModelV1)):
+                                   NonlinearCrystalModelV1, CompoundModelV1, ModulatorModelV1)):
             return self.model.material_ids()
         return ()
 
@@ -2007,8 +2020,8 @@ def check_optical_models(
     every medium / coating resolves, member models are not COMPOUND, and each model's band lies inside the bands of the
     materials and coatings it uses and inside a coating's phase table (the catalog's own rules, including
     ``TYPICAL_SPECTRAL_CURVE``). Every model kind is checked: the thin kinds (polarization, neutral-density, aperture
-    stop, ideal and tabulated thin lens, Faraday rotator) use no material or coating, and a diffraction grating only its
-    media."""
+    stop, ideal and tabulated thin lens, Faraday rotator, modulator) use no material or coating, and a diffraction grating
+    only its media. A MODULATOR is never a COMPOUND member: the pattern it shows belongs to a placed component."""
 
     for label, items, key in (("model_id", models, "model_id"), ("material_id", materials, "material_id"),
                               ("coating_id", coatings, "coating_id")):
@@ -2027,6 +2040,9 @@ def check_optical_models(
                     raise ValueError(f"model {model.model_id}: member {member.member_id} uses unknown model {member.model_id!r}")
                 if isinstance(target.model, CompoundModelV1):
                     raise ValueError(f"model {model.model_id}: member {member.member_id} is itself a COMPOUND unit")
+                if isinstance(target.model, ModulatorModelV1):
+                    raise ValueError(f"model {model.model_id}: member {member.member_id} is a MODULATOR, which is placed as a "
+                                     "component of its own (the pattern it shows is the component's)")
             _check_joints(model, physics, by_id, material_by_id)
             continue
         band = model.valid_band_nm
@@ -2055,6 +2071,19 @@ def check_optical_models(
             raise ValueError(
                 f"model {model.model_id}: TYPICAL_SPECTRAL_CURVE is listed only when a coating of the model is a typical curve"
             )
+
+
+def check_declared_pattern(instance_id: str, model: ProjectOpticalModelV1, pattern: ModulatorPatternV1) -> None:
+    """Refuse (``ValueError``) a ``modulator_pattern`` on component ``instance_id`` whose declared ``model`` cannot show it:
+    the model is not a ``MODULATOR``, or the pattern's content is not one its mechanism shows (``pattern_problem``)."""
+
+    physics = model.model
+    if not isinstance(physics, ModulatorModelV1):
+        raise ValueError(f"component {instance_id!r} shows a modulator_pattern, but its optical model {model.model_id} is a "
+                         f"{physics.model_kind} model, not a MODULATOR")
+    problem = pattern_problem(physics, pattern)
+    if problem is not None:
+        raise ValueError(f"component {instance_id!r} (model {model.model_id}): {problem}")
 
 
 #: The approximation labels that follow from a declared model itself (``derived_approximations``): a Project model may
@@ -2137,6 +2166,7 @@ __all__ = [
     "UniaxialBirefringenceV1",
     "ValidatedMetricV1",
     "DERIVED_APPROXIMATIONS",
+    "check_declared_pattern",
     "check_optical_models",
     "derived_approximations",
 ]

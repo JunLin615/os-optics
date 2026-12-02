@@ -23,14 +23,15 @@ from __future__ import annotations
 
 import math
 from enum import StrEnum
-from typing import Annotated, Any
+from typing import Annotated, Any, ClassVar
 
 from pydantic import Field, StringConstraints, field_validator, model_validator
 
-from ..base import StrictContractModel
+from ..base import OmitAbsentFields, StrictContractModel
 from ..common.geometry import PoseV1
 from ..common.identifiers import InstanceKey
 from ..common.ordering import duplicate_keys
+from ..design_catalog.modulator import ModulatorPatternV1
 from ..design_catalog.optical_catalog import CatalogVersion, OpticalSku
 from .design_content import CustomPartRefV1, SelectedParameterV1
 from ._ordering import sort_raw
@@ -94,7 +95,7 @@ class OpticalProductRefV1(StrictContractModel):
     )
 
 
-class OpticalComponentInstanceV1(StrictContractModel):
+class OpticalComponentInstanceV1(OmitAbsentFields, StrictContractModel):
     """One placed optical component at the design stage.
 
     Exactly one of ``product`` (a public OpenSci optical product) or ``custom_part`` (a user-defined component that
@@ -106,8 +107,14 @@ class OpticalComponentInstanceV1(StrictContractModel):
     complex field or a speckle field) is the explicit emission model a user-defined
     source needs for simulation; every other component leaves it unset. ``optical_model_id`` names the declared optical
     model (``ProjectDocumentV2.optical_models``) of a user-defined optical element; only a ``custom_part`` that is not a
-    source, detector or dump carries one.
+    source, detector or dump carries one. ``modulator_pattern`` (``design_catalog.modulator.ModulatorPatternV1``) is the
+    pattern a placed modulator shows: only a component whose optical model -- its declared model or its catalog
+    product's -- is a ``MODULATOR`` carries one (the Project checks a declared model; a product's model is checked when
+    the Project is lowered against the catalog).
     """
+
+    # Serialized only when given: a component without it keeps its earlier payload and hash.
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("modulator_pattern",)
 
     instance_id: InstanceKey
     optical_role: OpticalRoleV1
@@ -122,6 +129,10 @@ class OpticalComponentInstanceV1(StrictContractModel):
     )
     optical_model_id: ModelId | None = Field(
         None, description="Declared optical model of a user-defined optical element (ProjectDocumentV2.optical_models)."
+    )
+    modulator_pattern: ModulatorPatternV1 | None = Field(
+        None, description="The pattern a placed modulator shows (a uniform value, or a .npy file beside the Project bound by its "
+                          "SHA-256); only a component whose optical model is a MODULATOR carries one.",
     )
 
     @field_validator("selected_parameters", mode="before")
@@ -146,6 +157,10 @@ class OpticalComponentInstanceV1(StrictContractModel):
                 raise ValueError(f"component {self.instance_id!r}: optical_model_id belongs to a custom_part component, not a catalog product")
             if self.optical_role in NON_OPTICAL_MODEL_ROLES:
                 raise ValueError(f"component {self.instance_id!r}: a {self.optical_role.value} component has no optical_model_id")
+        if self.modulator_pattern is not None and (self.optical_role in NON_OPTICAL_MODEL_ROLES
+                                                   or (self.custom_part is not None and self.optical_model_id is None)):
+            raise ValueError(f"component {self.instance_id!r}: a modulator_pattern belongs to a component whose optical model "
+                             "is a MODULATOR (a catalog product or a declared model)")
         param_duplicates = duplicate_keys(self.selected_parameters, "semantic_key")
         if param_duplicates:
             raise ValueError(f"duplicate selected_parameters semantic_key in component {self.instance_id!r}: {param_duplicates}")
