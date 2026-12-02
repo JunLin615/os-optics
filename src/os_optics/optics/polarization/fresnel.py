@@ -24,7 +24,7 @@ class FresnelResult:
     tir: NDArray[np.bool_]
 
 
-def fresnel(n1: float, n2: float, cos_i: Array) -> FresnelResult:
+def fresnel(n1: float | Array, n2: float | Array, cos_i: Array) -> FresnelResult:
     """s/p amplitude and power coefficients.
 
     ``cos_i`` in ``(0, 1]``; callers must exclude grazing rows (``cos_i`` at the numerical floor). Under total
