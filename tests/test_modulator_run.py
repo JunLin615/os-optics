@@ -206,13 +206,22 @@ def test_a_run_copies_its_pattern_lists_it_verifies_and_reruns_current(tmp_path)
     assert run_freshness(path, out, catalog=MODULATOR_CATALOG.read_bytes())["freshness"] != "CURRENT"
 
 
-def test_a_mixed_pattern_bounds_the_power_of_the_run(tmp_path):
+def test_a_mixed_pattern_splits_the_run_between_the_mirror_states(tmp_path):
+    """Every other column on: half the beam's power on the array goes to each mirror state (the cells of the share grid hold
+    whole pixel pairs), each with fill factor x mirror reflectance; both beams reach the plane, 24 deg either side of the
+    device normal."""
     mixed = np.ones((1080, 1920), dtype=np.uint8)
     mixed[:, ::2] = 0
     path, _ = _dmd_run_project(tmp_path, mixed)
     run = run_optical_project(path, catalog=MODULATOR_CATALOG.read_bytes())
-    issues = [i for i in run.result.issues if i.code == "OUT_OF_MODEL_SCOPE"]
-    assert issues and all(i.numerical_context.get("cause") == "MODULATOR_POWER_BOUNDED" for i in issues)
+    assert not any(i.numerical_context.get("cause") == "MODULATOR_POWER_BOUNDED" for i in run.result.issues)
+    (line,) = run.result.power_budget.lines
+    assert line.conserved
+    assert line.observed_W["OUT"] == pytest.approx(0.001 * 0.92 * 0.88, rel=1e-9)
+    assert line.sinks["UNMODELLED_RESPONSE"] == pytest.approx(0.001 * (1.0 - 0.92 * 0.88), rel=1e-9)
+    on, off = run.result.observations[0].arrivals
+    assert on.beam.power_W == pytest.approx(0.001 * 0.5 * 0.92 * 0.88, rel=1e-9) == off.beam.power_W
+    assert on.aoi_deg == pytest.approx(24.0, rel=1e-9) and off.aoi_deg == pytest.approx(24.0, rel=1e-9)
 
 
 def test_the_command_line_runs_verifies_and_checks_with_pattern_files(tmp_path, capsys):
@@ -290,3 +299,11 @@ def test_the_run_scene_and_glb_draw_the_modulator(tmp_path):
     assert "MODULATOR" in text and "modulator" in text
     gltf = _glb_json((out / "optical_scene.glb").read_bytes())
     assert gltf["meshes"] and any("M" in (node.get("name") or "") for node in gltf["nodes"])
+
+
+def test_a_network_through_a_modulator_is_refused():
+    """The device sets a phase or a direction pixel by pixel across the beam: no mode coefficient of a network."""
+    document = native_project("modulator.dmd_tilt", DMD_PARAMETERS, {"kind": "UNIFORM", "content": "BINARY", "value": "1"})
+    answered = json_api.linear_optical_network(document)
+    assert answered["ok"] is False
+    assert "PHASE_UNDEFINED_MODULATOR" in {p["code"] for p in answered["error"]["problems"]}

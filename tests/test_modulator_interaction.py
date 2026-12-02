@@ -1,7 +1,7 @@
 """The Engine ``modulator`` interaction (``contracts.optics.ModulatorInteraction``): its contract, its lowering onto the
 plane frame (in-plane angles from the surface's ``aperture_u_axis``, mirror normals turned with the component pose) and the
-minimal ray trace (a specular face of power fill_factor x reflectance, a DMD's tilted mirror normals, a pattern or an
-unstated reflectance bounding the power, light from behind blocked)."""
+ray trace's basic cases (a specular face of power fill_factor x reflectance, a DMD's tilted mirror normals, a pattern or an
+unstated reflectance bounding the power, light from behind blocked; the full trace behaviour: ``test_modulator_trace.py``)."""
 
 from __future__ import annotations
 
@@ -158,7 +158,7 @@ def test_a_modulator_plane_states_its_u_axis_and_its_pixel_array_as_clear_apertu
         lowered(face(lcos(), half=(4.5, 2.0)))
 
 
-# ------------------------------------------------------------------------------------------------ interim trace
+# ------------------------------------------------------------------------------------------------ trace
 
 
 def _run(snap: ProjectSnapshot, patterns=None):
@@ -213,23 +213,26 @@ def test_without_a_stated_reflectance_the_power_is_bounded_out_of_model_scope():
     result = mirror_run(face(lcos(reflectance=None)))
     issues = [i for i in result.issues if i.code == "OUT_OF_MODEL_SCOPE"]
     assert issues and all(i.numerical_context.get("cause") == MODULATOR_POWER_BOUNDED for i in issues)
-    (line,) = result.power_budget.lines
-    assert line.conserved and line.sinks["UNMODELLED_RESPONSE"] == pytest.approx(1.0 - 0.9555, rel=1e-9)
-    assert line.sinks["TERMINATED_OUT_OF_MODEL"] == pytest.approx(0.9555, rel=1e-9)
+    (arrival,) = result.observations[0].arrivals
+    assert arrival.detected_power_W is None and arrival.power_upper_bound_W == pytest.approx(0.9555, rel=1e-9)
+    (line,) = result.power_budget.lines  # (the incident power, booked once where it became unknown)
+    assert line.conserved and line.sinks == {"UNMODELLED_RESPONSE": pytest.approx(1.0, rel=1e-12)}
 
 
 def test_a_patterned_face_bounds_the_power_and_its_array_travels_beside_the_request():
     phases = np.zeros((COUNT[1], COUNT[0]))
-    phases[:, COUNT[0] // 2:] = math.pi  # (a binary phase grating: its diffraction is not traced)
+    phases[:, COUNT[0] // 2:] = math.pi  # (a binary phase grating: the light it diffracts is the analyses')
     digest = "ab" * 32
-    surface = face(lcos(pattern=ModulatorPattern(content="phase_rad", sha256=digest)))
+    # (the source's light is polarized along global Y: the device modulates it there)
+    surface = face(lcos(pattern=ModulatorPattern(content="phase_rad", sha256=digest), modulated_polarization_angle_deg=90.0))
     missing = mirror_run(surface)
     assert missing.status.value == "FAIL" and any(i.code == "INVALID_INPUT" for i in missing.issues)
     result = mirror_run(surface, {digest: phases})
     issues = [i for i in result.issues if i.code == "OUT_OF_MODEL_SCOPE"]
     assert issues and all(i.numerical_context.get("cause") == MODULATOR_POWER_BOUNDED for i in issues)
-    (line,) = result.power_budget.lines  # (the reflected power, spread over diffraction orders not traced: its upper bound)
-    assert line.conserved and line.sinks["TERMINATED_OUT_OF_MODEL"] == pytest.approx(0.9555 * 0.9, rel=1e-9)
+    assert all(a.detected_power_W is None for a in result.observations[0].arrivals)
+    (line,) = result.power_budget.lines  # (the light the pattern modulates: its power is bounded, booked once)
+    assert line.conserved and line.sinks["UNMODELLED_RESPONSE"] + line.sinks.get("DETECTED", 0.0) == pytest.approx(1.0, rel=1e-12)
     # an array whose pixels all show one value is that uniform value
     flat = mirror_run(surface, {digest: np.zeros((COUNT[1], COUNT[0]))})
     assert flat.observations[0].arrivals[0].detected_power_W == pytest.approx(0.9555 * 0.9, rel=1e-9)
