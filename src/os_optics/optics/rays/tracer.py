@@ -66,7 +66,7 @@ from ...config import NumericalConfig
 from ...contracts.optics import POLARIZATION_MATCH_FRACTION, OpticalPath, RaySegment
 from ...contracts.results import GratingOrderResult, NonlinearConversionResult
 from ...errors import ErrorCode, Status, ValidationIssue, make_issue, notice
-from ...math.vectors import correctly_rounded_sum, dot, matmul, normalize, parallel_transport_basis, transverse_basis
+from ...math.vectors import correctly_rounded_sum, cross, dot, matmul, normalize, parallel_transport_basis, transverse_basis
 from ...run_control import checkpoint
 from ...scene.model import ApertureG, GradientFaceG, InteractionG, Scene, SourceG, SurfaceG, line_coherence_length_mm
 from ..gaussian import (
@@ -142,7 +142,7 @@ from ..nonlinear import shg
 from ..polarization.uniaxial import Crystal, Waves
 from .pupil import pupil_offsets
 from .scatter import SINK_BULK_SCATTER, SINK_SURFACE_SCATTER, ScatterOrigin, bulk_shares
-from ..modulator import pattern_phases, shown_value
+from ..modulator import Spot, beam_spot, box_spot, level_phases, levels_problem, modulated_basis, pattern_phases, phase_ramp, shown_value, spot_value, state_shares
 from ..modulator import response_at as modulator_response_at
 from ..complex_transmission import PHASE_RESIDUAL_TOL_RAD, POWER_FACTOR_TOL, RAY_POWER_SPREAD_TOL, TWO_PI, beam_power_fraction
 from ..complex_transmission import evaluate as transmission_evaluate
@@ -259,10 +259,16 @@ FARADAY_UNAVAILABLE = "FARADAY_RESPONSE_UNAVAILABLE"
 RETARDANCE_UNAVAILABLE = "RETARDANCE_UNAVAILABLE"
 # the beam met a diffraction grating: its light goes on in the orders' branches
 GRATING_ORDERS = "GRATING_ORDERS"
-#: The cause (``numerical_context["cause"]``) of the OUT_OF_MODEL_SCOPE issue of a beam a modulator reflects with a power
-#: that is only bounded (``Tracer._do_modulator``): the pattern across it differs from pixel to pixel, its phase response
-#: changes the amplitude, or the device states no reflectance.
+#: The cause (``numerical_context["cause"]``) of the OUT_OF_MODEL_SCOPE issue of a beam a modulator sends on with a power
+#: that is only bounded (``Tracer._do_modulator``): the device states no reflectance, a pattern diffracts the modulated light,
+#: a drive level has no phase at the light's wavelength, or the beam's polarization is not known where it decides the power.
 MODULATOR_POWER_BOUNDED = "MODULATOR_POWER_BOUNDED"
+#: The cause of the OUT_OF_MODEL_SCOPE issue of a modulator beam the trace does not follow (``numerical_context["reason"]``:
+#: ``NO_PHASE`` a pattern of drive levels without a response at the light's wavelength, ``EVANESCENT`` a phase ramp turning the
+#: light beyond grazing, ``INTO_DEVICE`` a mirror state turning it back into the device): its light goes to an unknown fate.
+MODULATOR_BEAM_NOT_FOLLOWED = "MODULATOR_BEAM_NOT_FOLLOWED"
+# the beam met a modulator: its light goes on in the beams it sent (none followed: the handler booked all of it)
+MODULATOR_BEAMS = "MODULATOR_BEAMS"
 # central-difference steps of the acceptance bandwidths of second-harmonic generation (``Tracer._acceptance``): internal angle
 # (rad), temperature (K) and fundamental wavelength (nm), for the first and the second derivative of the phase mismatch
 ACCEPTANCE_ANGLE_STEP_RAD = 1e-6
@@ -342,11 +348,11 @@ INTERACTION_LOSS_SINKS = {
     "complex_transmission": SINK_ELEMENT_TRANSMISSION_LOSS, "modulator": SINK_UNMODELLED_RESPONSE,
 }
 #: Interaction kinds that send the beam they receive back on the side it came from, as a whole or in part.
-REFLECTIVE_KINDS = frozenset({"mirror", "beam_splitter"})
+REFLECTIVE_KINDS = frozenset({"mirror", "beam_splitter", "modulator"})
 # Lineage events that reverse the handedness of the transverse frame (a reflection).
 #: Lineage events of total internal reflection: at an isotropic face, and into either wave of a crystal (``_crystal_event``).
 TIR_EVENTS = frozenset({"tir", "tir_o", "tir_e"})
-REFLECTION_EVENTS = frozenset({"reflect", "split_reflect", "fresnel_reflection", "coating_reflection", "grating_reflect",
+REFLECTION_EVENTS = frozenset({"reflect", "split_reflect", "fresnel_reflection", "coating_reflection", "grating_reflect", "modulator",
                                "fresnel_reflection_o", "fresnel_reflection_e", "coating_reflection_o", "coating_reflection_e"}) | TIR_EVENTS
 # Corners of the polygon around the image of the opening that cut an annulus (``Tracer._edge_inside``).
 EDGE_POLYGON_CORNERS = 64
@@ -970,6 +976,28 @@ class _Shadow:
     margin: float
     ray_points: Array
     holed: bool = False
+
+
+@dataclass(frozen=True)
+class _DeviceBeam:
+    """One beam a modulator sends on (``Tracer._do_modulator``): its rays' directions ``d``, basis ``e1`` / ``e2`` and field
+    ``jones`` (scaled by the device's power factors; for a beam whose power is not known, by the factors of its bound), which
+    rays ``alive`` carry it, its Gaussian state, whether its power is ``known``, the most of an incident power of unknown
+    amount it carries (``bound_fraction``), the optical path it adds to each ray (mm; ``None``: not defined), why its power is
+    bounded (``why``) and its chief ray's angle of incidence on what reflects it."""
+
+    kind: str  # on | off | modulated | orthogonal | reflected
+    d: Array
+    e1: Array
+    e2: Array
+    jones: CArray
+    alive: NDArray[np.bool_]
+    gstate: GState
+    known: bool
+    bound_fraction: float
+    opl: Array | None
+    why: str
+    aoi_deg: float
 
 
 @dataclass
@@ -1851,7 +1879,7 @@ class Tracer:
 
     def _finish(self, pk: _Packet, termination: str, surface_id: str | None) -> None:
         surface = None if surface_id is None else self._surface_by_id.get(surface_id)
-        if termination != GRATING_ORDERS:  # (a grating's handler booked all of it)
+        if termination not in (GRATING_ORDERS, MODULATOR_BEAMS):  # (a grating's or a modulator's handler booked all of it)
             self._flow(pk, TERMINATION_SINKS.get(termination, SINK_TERMINATED_OUT_OF_MODEL), pk.chief_power(), surface, termination)
         if not self.schedule.keep_path(len(self.out.paths)):
             if self.recorder is not None:
@@ -6942,22 +6970,15 @@ class Tracer:
             power_scope=pk.scope_behind()))
 
     def _do_modulator(self, pk: _Packet, surf: SurfaceG, h: Hits, inter: InteractionG) -> str | None:
-        """A modulator's active face (``contracts.optics.ModulatorInteraction``; the device conventions are
-        ``optics/modulator.py``'s). Light from behind meets the back of the device and is blocked. Light on the face (the pixel
-        array: the surface's clear aperture) is reflected as by an ideal mirror (reflection phases pi / 0 in the (s, p) axes,
-        both polarization components alike): an ``lcos_phase`` device about its face normal, a ``dmd_binary_tilt`` device about
-        the mirror normal of the state its pattern shows (``off_normal`` for every mirror off, else ``on_normal``). The power
-        it delivers is ``fill_factor x reflectance`` of the incident power; the rest goes to the ledger's
-        ``UNMODELLED_RESPONSE`` (``INTERACTION_LOSS_SINKS``).
-
-        This is the specular part of the device's light only. Its power is known when every pixel the pattern shows the same
-        value (``shown_value``), the device states its reflectance (an LCOS ``reflectance``, a DMD ``mirror_reflectance``) and,
-        for an LCOS, that value's response has unit amplitude; otherwise the reflected beam is followed with that power as its
-        upper bound (``_power_not_computed``; issue ``OUT_OF_MODEL_SCOPE``, cause ``MODULATOR_POWER_BOUNDED``): the light a
-        pattern diffracts, and the share of an unstated reflectance, are not traced. An LCOS that shows a phase other than 0
-        retards its modulated polarization against the other: the beam's polarization behind it is not known
-        (``_Packet.polarization_open``: a surface whose share depends on it bounds its power)."""
-        cfg, m = self.cfg, inter.modulator
+        """A modulator's active face (``contracts.optics.ModulatorInteraction``; the device arithmetic is ``optics/modulator.py``'s,
+        PHYSICS_SCOPE P10m). Light from behind meets the back of the device and is blocked. Light on the face (the pixel array:
+        the surface's clear aperture; ``_interact`` already cut what falls beside it) is reflected into up to two beams
+        (``_lcos_beams``, ``_dmd_beams``); the share ``1 - fill_factor`` on the gaps between the pixels, the share
+        ``1 - reflectance`` of the rest and every beam not followed are not delivered (``UNMODELLED_RESPONSE``, through
+        ``INTERACTION_LOSS_SINKS``). A beam's power is a value where the stated data give it, else an upper bound
+        (``_modulator_emit``). The trace gives the beams' directions and geometric powers: the light a pattern diffracts into
+        orders, and their efficiencies, are the modulator analyses'."""
+        m = inter.modulator
         assert m is not None
         from_pos, same_side = self._side(pk, surf, h)
         if not from_pos:
@@ -6968,66 +6989,265 @@ class Tracer:
             pk.alive[:] = False
             return BLOCKED_BACK
         pk.alive = pk.alive & same_side
-        value = shown_value(m.pattern)
-        why = ""
-        phase, amplitude = 0.0, 1.0
-        if m.mechanism == "dmd_binary_tilt":
-            mirror = m.off_normal if value == 0.0 else m.on_normal
-            if value is None:
-                why = "its mirrors show different states across the device (the light the pattern diffracts is not traced)"
-        else:
-            mirror = surf.normal
-            if value is None:
-                why = "its pixels show different phases across the device (the light the pattern diffracts is not traced)"
-            else:
-                try:
-                    shown, gain = pattern_phases(m.pattern.content, np.array([value]), modulator_response_at(m.responses, pk.wavelength_nm))
-                    phase, amplitude = float(shown[0]), float(gain[0])
-                except ValueError:
-                    why = f"it states no phase response at {pk.wavelength_nm!r} nm for its drive levels"
-                if not why and amplitude != 1.0:
-                    why = f"its response's amplitude {amplitude:.6g} acts on the modulated polarization only"
-        if not why and m.reflectance is None:
-            why = "it states no reflectance"
-        assert mirror is not None
-        normals = np.repeat(np.asarray(mirror, dtype=np.float64)[None, :], pk.d.shape[0], 0)
-        d_out, n_or, cos_i = reflect_dir(pk.d, normals, cfg.zero_vector_tol)
-        aoi_deg = incidence_deg(cos_i, pk.d, normals)
-        term = self._aoi_guard(pk, surf, aoi_deg)
+        cos_i = np.abs(dot(pk.d, surf.normal))
+        term = self._aoi_guard(pk, surf, incidence_deg(cos_i, pk.d, surf.normal))
         if term:
             return term
-        ones = np.ones(pk.o.shape[0])
+        aoi = float(incidence_deg(float(cos_i[0]), pk.d[0], surf.normal))
+        gaussian = pk.gstate.valid and not pk.chief_obstructed
+        if gaussian:
+            g = pk.gstate
+            spot = beam_spot(float(h.u[0]), float(h.v[0]), surf.u_axis, surf.v_axis, g.bx, g.by, g.radius("x"), g.radius("y"))
+        else:  # (no Gaussian footprint: an even irradiance over its live rays' hits)
+            live = np.flatnonzero(pk.alive)
+            spot = box_spot(h.u[live], h.v[live])
+        self._end_event(pk, "modulator", aoi)
+        if m.mechanism == "dmd_binary_tilt":
+            beams = self._dmd_beams(pk, surf, m, spot, gaussian, aoi)
+        else:
+            beams = self._lcos_beams(pk, surf, h, m, spot, aoi)
+        return self._modulator_emit(pk, surf, beams, from_pos)
+
+    def _modulator_issue(self, pk: _Packet, surf: SurfaceG, cause: str, why: str, message: str, action: str, **context: Any) -> None:
+        """An OUT_OF_MODEL_SCOPE issue of a modulator (``cause``), once per surface, wavelength, cause and reason ``why``."""
+        key = (surf.surface_id, pk.wavelength_nm, f"modulator:{cause}:{why}")
+        if key in self._grating_reported:
+            return
+        self._grating_reported.add(key)
+        self._issue(make_issue(ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE, message, location=f"surface:{surf.surface_id}",
+                               cause=cause, path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, suggested_action=action, **context))
+
+    def _lcos_beams(self, pk: _Packet, surf: SurfaceG, h: Hits, m: Any, spot: Spot, aoi: float) -> list[_DeviceBeam]:
+        """The beams of an ``lcos_phase`` device. The field across each ray is split along the modulated axis
+        (``modulated_basis``: ``a_t``, the field the liquid crystal retards, and ``b_t = d x a_t``); both components reflect as
+        from an ideal metal mirror (phases pi / 0 in the (s, d_out x s) axes, ``mirror_reflection``) and carry ``fill_factor x
+        reflectance`` of their power.
+
+        Where every pixel of the beam's spot shows one value the pattern acts as a uniform retarder: one beam, reflected
+        about the face normal, the modulated component times ``amplitude exp(i phase)`` of that value. Its power is known when
+        the device states its reflectance, the value has a phase at the light's wavelength and, for an amplitude other than 1,
+        the beam's polarization is known; otherwise it is bounded by ``fill_factor x reflectance`` (reflectance 1 when not
+        stated) of the incident power.
+
+        Otherwise the device splits the light. The orthogonal component reflects about the face normal, its power known when
+        the reflectance is stated and the polarization known. The modulated component leaves with the pattern's ramp across the
+        spot (``phase_ramp``: ``(g_u, g_v)`` rad / mm) added to its tangential wavevector, ``d_t' = d_t + (lambda / 2 pi n)
+        (g_u u + g_v v)`` on the face's side (the local grating equation, reflected), its basis transported from the specular
+        direction; its optical path grows by the ramp's phase over ``k0``. Its power is bounded by ``|J_a|^2 x fill_factor x
+        reflectance``: how much of it the steered order carries is a diffraction efficiency, the analyses'. A pattern whose
+        phase across the spot is not one ramp (``residual`` above ``PHASE_RESIDUAL_TOL_RAD``) leaves no Gaussian beam and no
+        optical path (``TRANSMISSION_MAP_PHASE_STRUCTURE``); one without a phase at the light's wavelength (drive levels and no
+        response there), or a ramp turning the beam beyond grazing, leaves no beam the trace follows
+        (``MODULATOR_BEAM_NOT_FOLLOWED``)."""
+        cfg = self.cfg
+        fill, reflectance = m.fill_factor, (1.0 if m.reflectance is None else m.reflectance)
+        unstated = "it states no reflectance" if m.reflectance is None else ""
+        d_in = pk.d.copy()
+        a_t, b_t, ok = modulated_basis(d_in, m.modulated_axis, cfg.zero_vector_tol)
+        alive = pk.alive & ok
+        a_t = np.where(ok[:, None], a_t, pk.e1)
+        b_t = cross(d_in, a_t)
+        j_a = pk.jones[:, 0] * dot(pk.e1, a_t) + pk.jones[:, 1] * dot(pk.e2, a_t)
+        j_b = pk.jones[:, 0] * dot(pk.e1, b_t) + pk.jones[:, 1] * dot(pk.e2, b_t)
+        d_spec, n_or, cos_i = reflect_dir(d_in, h.normal, cfg.zero_vector_tol)
+        ones = np.ones(d_in.shape[0])
         coef_s, coef_p = mirror_reflection(ones, ones, math.pi, 0.0, None)
-        s = s_axis(pk.d, n_or, pk.e1, cfg.zero_vector_tol)
-        j_new, e1_new, e2_new = apply_interface(pk.jones, pk.e1, pk.e2, pk.d, s, coef_s, coef_p, d_out)
-        factor = m.fill_factor * (1.0 if m.reflectance is None else m.reflectance)
-        pk.gstate = apply_curved_or_flat_interface(pk.gstate, kind="mirror", d_in=pk.d[0], d_out=d_out[0], n_or=n_or[0],
-                                                   cos_i=float(cos_i[0]), n1=pk.n, n2=pk.n, cos_t=float(cos_i[0]), tir=False,
-                                                   radius_signed_mm=None, cfg=cfg,
-                                                   curvature=self._local_curvature(surf, h, pk.d[0], "mirror"))
-        self._report_gaussian_state(pk, surf)
+        s = s_axis(d_in, n_or, a_t, cfg.zero_vector_tol)
+        mirrored = apply_curved_or_flat_interface(pk.gstate, kind="mirror", d_in=d_in[0], d_out=d_spec[0], n_or=n_or[0],
+                                                  cos_i=float(cos_i[0]), n1=pk.n, n2=pk.n, cos_t=float(cos_i[0]), tir=False,
+                                                  radius_signed_mm=None, cfg=cfg, curvature=None)
+        scale = math.sqrt(fill * reflectance)
+        response = modulator_response_at(m.responses, pk.wavelength_nm)
+        values = m.pattern.values
+        value = shown_value(m.pattern)
+        if value is None and values is not None:
+            value = spot_value(spot, values, m.pixel_count, m.pitch_mm)
+
+        def reflected(jones: CArray) -> tuple[CArray, Array, Array]:
+            return apply_interface(jones, a_t, b_t, d_in, s, coef_s, coef_p, d_spec)
+
+        open_split = "the beam's polarization is not known, nor therefore how its power divides between the modulated and the orthogonal component"
+        if value is not None:
+            phase, amplitude = None, 1.0
+            if m.pattern.content == "phase_rad" or (response is not None and levels_problem(np.array([value]), response) is None):
+                shown, gain = pattern_phases(m.pattern.content, np.array([value]), response)
+                phase, amplitude = float(shown[0]), float(gain[0])
+            why = unstated
+            if phase is None:
+                why = f"it states no phase response at {pk.wavelength_nm!r} nm for the drive level {value:g} it shows"
+            elif amplitude != 1.0 and pk.polarization_open:
+                why = f"its response's amplitude {amplitude:.6g} acts on the modulated polarization only, and {open_split}"
+            factor = cis(phase) * amplitude if phase is not None and not why else 1.0
+            jones, e1, e2 = reflected(np.stack([j_a * factor, j_b], axis=1) * scale)
+            if phase is not None and not why:
+                self._twins_polarized(pk, surf, 1.0 - amplitude * amplitude, "a phase modulator")
+            return [_DeviceBeam("reflected", d_spec, e1, e2, jones, alive, mirrored, not why, fill * reflectance,
+                                None if phase is None else np.zeros_like(pk.opl), why, aoi)]
+
+        self._twins_polarized(pk, surf, 1.0, "a phase modulator")
+        why_b = open_split if pk.polarization_open else unstated
+        jones, e1, e2 = reflected(np.stack([np.zeros_like(j_b), j_b], axis=1) * scale)
+        beams = [_DeviceBeam("orthogonal", d_spec, e1, e2, jones, alive, mirrored, not why_b, fill * reflectance, np.zeros_like(pk.opl),
+                             why_b, aoi)]
+        phases = None
+        if values is not None and m.pattern.content == "phase_rad":
+            phases = values
+        elif values is not None and response is not None and levels_problem(values, response) is None:
+            phases = level_phases(values, response)[0]
+        ramp = None if phases is None else phase_ramp(spot, phases, m.pixel_count, m.pitch_mm)
+        action = "use the modulator analyses for the light the pattern diffracts"
+        if ramp is None:
+            self._modulator_issue(pk, surf, MODULATOR_BEAM_NOT_FOLLOWED, "phase",
+                                  f"the modulated light leaving {surf.surface_id} is not traced: its pattern states drive levels and the device "
+                                  f"no phase response at {pk.wavelength_nm!r} nm, so its phase across the beam, and the light's direction, are not known",
+                                  "state the device's phase response at the light's wavelength, or show a phase_rad pattern", reason="NO_PHASE")
+            return beams
+        lam_mm = pk.wavelength_nm * NM_TO_MM
+        tangential = d_in - dot(d_in, surf.normal)[:, None] * surf.normal[None, :] + (lam_mm / (TWO_PI * pk.n)) * (
+            ramp.g_u * surf.u_axis + ramp.g_v * surf.v_axis)[None, :]
+        sin2 = dot(tangential, tangential)
+        if not float(sin2[0]) < 1.0:
+            self._modulator_issue(pk, surf, MODULATOR_BEAM_NOT_FOLLOWED, "evanescent",
+                                  f"the modulated light leaving {surf.surface_id} is not traced: the pattern's phase ramp turns it beyond grazing "
+                                  "(evanescent)", "reduce the phase ramp across the beam below 2 pi n / lambda", reason="EVANESCENT",
+                                  tangential_direction=math.sqrt(float(sin2[0])))
+            return beams
+        d_steer = tangential + np.sqrt(np.maximum(1.0 - sin2, 0.0))[:, None] * surf.normal[None, :]
+        jones, e1, e2 = reflected(np.stack([j_a, np.zeros_like(j_a)], axis=1) * scale)
+        e1, e2 = parallel_transport_basis(e1, e2, d_spec, d_steer, cfg.antiparallel_tol)
+        steered = apply_grating(pk.gstate, d_in[0], d_steer[0], surf.normal, pk.n, pk.n, cfg)
+        opl: Array | None = ramp.at(h.u, h.v) * (lam_mm / TWO_PI)
+        if ramp.residual > PHASE_RESIDUAL_TOL_RAD:
+            opl = None
+            if steered.valid:
+                steered = steered.invalidated(ErrorCode.TRANSMISSION_MAP_PHASE_STRUCTURE, (
+                    f"the modulator's pattern, less its best-fitting phase ramp, varies by {ramp.residual:.4g} rad RMS across the beam's "
+                    f"spot (tolerance {PHASE_RESIDUAL_TOL_RAD:g} rad): the modulated light is not a Gaussian beam and its optical path is not "
+                    "defined; its direction is the mean ramp's"))
+        why_a = open_split if pk.polarization_open else ("its pattern sends the modulated light into diffraction orders: the share the "
+                                                         "steered beam carries is a diffraction efficiency, not traced")
+        beams.insert(0, _DeviceBeam("modulated", d_steer, e1, e2, jones, alive & (sin2 < 1.0), steered, False, fill * reflectance, opl,
+                                    why_a, aoi))
+        return beams
+
+    def _dmd_beams(self, pk: _Packet, surf: SurfaceG, m: Any, spot: Spot, gaussian: bool, aoi: float) -> list[_DeviceBeam]:
+        """The beams of a ``dmd_binary_tilt`` device: the light on the mirrors showing 1 reflects about the on-state mirror
+        normal, the light on those showing 0 about the off-state one (``reflect_dir``; ideal metal mirrors, phases pi / 0 in each
+        state's (s, d_out x s) axes). Each state's beam carries its share ``s`` of the beam's power on the array
+        (``state_shares``, over the beam's Gaussian spot) times ``fill_factor x mirror_reflectance``: known when the reflectance
+        is stated, else bounded by ``s x fill_factor``; a state with share 0 sends no beam. Without a Gaussian spot the shares of
+        a pattern are not known: each state's beam is bounded by ``fill_factor x mirror_reflectance`` of the incident power. The
+        beams' Gaussian state follows the plane footprint (``apply_grating``: the array is a blazed grating). Behind a pattern
+        whose mirrors differ across the spot a state's light is not a Gaussian beam and its optical path is not defined
+        (``TRANSMISSION_MAP_VARIES_ACROSS_BEAM``); a uniform pattern reflects like a tilted mirror at the face. A state whose
+        mirrors turn the beam back into the device sends no beam the trace follows (``MODULATOR_BEAM_NOT_FOLLOWED``)."""
+        cfg = self.cfg
+        fill, reflectance = m.fill_factor, (1.0 if m.reflectance is None else m.reflectance)
+        value = shown_value(m.pattern)
+        on_share: float | None = None if value is None else (0.0 if value == 0.0 else 1.0)
+        values = m.pattern.values
+        if on_share is None and values is not None and gaussian:
+            on, off, _outside = state_shares(spot, values != 0.0, m.pixel_count, m.pitch_mm)
+            on_share = on / (on + off) if on + off > 0.0 else spot_value(spot, values, m.pixel_count, m.pitch_mm)
+        patterned = on_share is None or 0.0 < on_share < 1.0
+        why = ("it states no mirror reflectance" if m.reflectance is None else
+               "" if on_share is not None else "the beam has no Gaussian footprint to share among the mirror states")
+        d_in = pk.d.copy()
+        ones = np.ones(d_in.shape[0])
+        coef_s, coef_p = mirror_reflection(ones, ones, math.pi, 0.0, None)
+        beams = []
+        for state, mirror, share in (("on", m.on_normal, on_share), ("off", m.off_normal, None if on_share is None else 1.0 - on_share)):
+            if share == 0.0:
+                continue
+            normals = np.repeat(np.asarray(mirror, dtype=np.float64)[None, :], d_in.shape[0], 0)
+            d_out, n_or, cos_m = reflect_dir(d_in, normals, cfg.zero_vector_tol)
+            leaves = dot(d_out, surf.normal) > 0.0
+            if not bool(leaves[0]):
+                self._modulator_issue(pk, surf, MODULATOR_BEAM_NOT_FOLLOWED, f"{state}_into_device",
+                                      f"the light the {state}-state mirrors of {surf.surface_id} reflect is not traced: at this incidence they turn "
+                                      "it back into the device (shadowed by the mirrors)", "light the device closer to its normal",
+                                      reason="INTO_DEVICE", state=state.upper())
+                continue
+            s = s_axis(d_in, n_or, pk.e1, cfg.zero_vector_tol)
+            fraction = fill * reflectance * (1.0 if share is None else share)
+            jones, e1, e2 = apply_interface(pk.jones * math.sqrt(fraction), pk.e1, pk.e2, d_in, s, coef_s, coef_p, d_out)
+            gstate = apply_grating(pk.gstate, d_in[0], d_out[0], surf.normal, pk.n, pk.n, cfg)
+            if patterned and gstate.valid:
+                gstate = gstate.invalidated(ErrorCode.TRANSMISSION_MAP_VARIES_ACROSS_BEAM, (
+                    f"the modulator's mirrors show both states across the beam's spot ({state} share "
+                    f"{'not known' if share is None else format(share, '.6g')}): the light each state reflects is not a Gaussian beam "
+                    "and its optical path is not defined"))
+            beams.append(_DeviceBeam(state, d_out, e1, e2, jones, pk.alive & leaves, gstate, not why, fraction,
+                                     None if patterned else np.zeros_like(pk.opl), why, float(incidence_deg(float(cos_m[0]), d_in[0], normals[0]))))
+        return beams
+
+    def _modulator_emit(self, pk: _Packet, surf: SurfaceG, beams: list[_DeviceBeam], from_pos: bool) -> str | None:
+        """Send a modulator's beams on: the first the trace follows continues in ``pk``, the others branch (``_spawn``). A beam
+        of known power hands it on (``_branch_power``); a beam whose power is not known (or which meets light of unknown power)
+        goes on as geometry with a zero field and ``power_bound_W`` (its field's power, or the incident bound times its
+        ``bound_fraction``), and the incident power it may carry is booked once to ``UNMODELLED_RESPONSE`` here (the rest of
+        the parent's power through ``INTERACTION_LOSS_SINKS``). A beam at or below the line's negligible level is left out; a
+        probe (``bounding``) follows no beam of unknown power. With no beam to follow the path ends here (``MODULATOR_BEAMS``)."""
+        known_in = pk.power_bound_W is None
         p_in = pk.chief_power()
-        pk.jones, pk.e1, pk.e2 = j_new * math.sqrt(factor), e1_new, e2_new
-        pk.d = np.where(pk.alive[:, None], d_out, pk.d)
-        self._end_event(pk, "reflect", float(aoi_deg[0]))
-        pk.lineage.append(f"{surf.surface_id}:reflect")
-        pk.delays = (*pk.delays, self._delay(pk, surf, "reflect", float(aoi_deg[0]), from_pos))
-        if why:
-            bound = pk.chief_power()
-            if pk.power_bound_W is None:
-                self._flow(pk, SINK_UNMODELLED_RESPONSE, p_in - bound, surf, "modulator")
-            self._issue(make_issue(ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
-                                   f"the beam meets a modulator whose specular reflection is followed with its power bounded, as {why}: "
-                                   f"at most {bound:.6g} W ({factor:.6g} of the incident power) go on",
-                                   location=f"surface:{surf.surface_id}", cause=MODULATOR_POWER_BOUNDED, path_id=pk.path_id,
-                                   wavelength_nm=pk.wavelength_nm, power_upper_bound_W=bound,
-                                   suggested_action="use the modulator analyses for the light a pattern diffracts, or state the "
-                                                    "device's reflectance"))
-            self._power_not_computed(pk, surf, "modulator")
-            return None
-        if phase != 0.0:
-            pk.polarization_open = True
+        follow: list[tuple[_DeviceBeam, float]] = []
+        for beam in beams:
+            power = pk.power0_W * power2(beam.jones[0]) if known_in else float(pk.power_bound_W) * beam.bound_fraction  # type: ignore[arg-type]
+            if known_in and self._negligible(pk, power):
+                if beam.known:
+                    self._leave_out(pk, power)
+                continue
+            if not (known_in and beam.known) and not self._geometry_orders():
+                continue
+            follow.append((beam, power))
+            if known_in and not beam.known:
+                self._modulator_issue(pk, surf, MODULATOR_POWER_BOUNDED, beam.why,
+                                      f"the {beam.kind} beam leaving the modulator {surf.surface_id} is followed with its power bounded, as "
+                                      f"{beam.why}: at most {power:.6g} W go on", "state the device's reflectance and response, or use the "
+                                      "modulator analyses for the light a pattern diffracts", power_upper_bound_W=power, beam=beam.kind.upper())
+        if not follow:
+            pk.jones = np.zeros_like(pk.jones)
+            pk.alive[:] = False
+            return MODULATOR_BEAMS
+        for beam, power in follow[1:]:
+            handed = power if known_in and beam.known else 0.0
+            self._branch_power += handed
+            child = self._spawn(pk, surf, f"modulator_{beam.kind}", handed)
+            if child is None:
+                self._unknown_left += known_in and not beam.known  # (a branch of unknown power born of known power)
+                continue
+            self._modulator_state(child, surf, beam, power, from_pos, known_in)
+            if self.recorder is not None:
+                self.recorder.branch_spawned(pk, child)
+            if self._spent(child):
+                self._finish(child, ZERO_POWER, surf.surface_id)
+            else:
+                self._enqueue(child)
+        beam, power = follow[0]
+        if known_in and not beam.known:  # (booked here: _flow books nothing for a packet of unknown power)
+            self._flow(pk, SINK_UNMODELLED_RESPONSE, p_in - self._branch_power, surf, "modulator")
+        self._modulator_state(pk, surf, beam, power, from_pos, known_in)
         return ZERO_POWER if self._spent(pk) else None
+
+    def _modulator_state(self, target: _Packet, surf: SurfaceG, beam: _DeviceBeam, power: float, from_pos: bool, known_in: bool) -> None:
+        """Give ``target`` (the packet or a branch) the state of a modulator's ``beam`` (``_modulator_emit``)."""
+        target.alive = beam.alive.copy()
+        target.d = np.where(beam.alive[:, None], beam.d, target.d)
+        target.e1, target.e2 = beam.e1, beam.e2
+        if known_in and beam.known:
+            target.jones = beam.jones
+        else:
+            target.jones = np.zeros_like(beam.jones)
+            target.power_bound_W, target.polarization_open, target.bulk_loss_unknown = power, False, False
+        target.gstate = beam.gstate
+        if beam.opl is None:
+            target.opl_undefined = True
+        else:
+            target.opl = target.opl + beam.opl
+        target.lineage.append(f"{surf.surface_id}:modulator")
+        event = f"modulator_{beam.kind}" if beam.opl is not None else f"modulator_open_{beam.kind}"
+        target.delays = (*target.delays, self._delay(target, surf, event, beam.aoi_deg, from_pos))
+        self._report_gaussian_state(target, surf)
 
     def _do_complex_transmission(self, pk: _Packet, surf: SurfaceG, h: Hits, inter: InteractionG) -> str | None:
         """A thin complex-transmission element (``optics/complex_transmission.py``): every live ray gains the optical path
