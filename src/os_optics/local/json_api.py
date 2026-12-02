@@ -160,7 +160,10 @@ simulated again):
   (how each fluorescence or Raman sample's line powers follow from the excitation delivered to it), ``field`` (``monitor``, ``request``: the
   ``field-request``; an analysis document with the coherent field of a sampled-field or speckle source at the plane: irradiance maps, power,
   centroid and speckle contrast over realizations, by the angular spectrum or the paraxial transfer), ``cavity`` (``request``: a ``cavity_analysis``
-  request; the cavity analysis of the run's Project, bound to the run), ``columns`` (``export_kind``) or
+  request; the cavity analysis of the run's Project, bound to the run), ``modulator`` (``device``: a modulator's component id,
+  ``request``: the ``modulator-field-request``, omitted: the field at the pixels; an analysis document with the light the
+  modulator returns from the run's beams -- focal plane of an ideal Fourier lens, directions, diffraction orders, the power
+  an observation plane collects or the field at the pixels -- the run's pattern files read from ``files``), ``columns`` (``export_kind``) or
   ``export`` (``export_kind``, ``format``, and that kind's filters: ``result`` is ``{"file_name", "media_type", "data":
   bytes}``); ``"verify": true`` also checks the files' hashes (``describe``'s ``integrity``). A wavefront / irradiance the
   run cannot support is ``{"ok": True, "result": {"status": "UNAVAILABLE", "reason", "message"}}``; an unknown monitor,
@@ -359,6 +362,7 @@ from ..contracts.imaging import ImagingRequestV1
 from ..contracts.ghosts import MAX_BOUNCE_ORDER, GhostRequestV1
 from ..contracts.source_field import FieldRequestV1
 from ..results.focal_field import FOCAL_FIELD_ANALYSIS, FocalFieldError
+from ..results.modulator_field import MODULATOR_FIELD_ANALYSIS, ModulatorFieldError
 from ..results.focal_field import focal_field as _focal_field
 from ..results.pupil_field import SCALAR_SINE_LIMIT, PupilFieldError
 from ..results.pupil_field import pupil_field as _pupil_field
@@ -663,6 +667,11 @@ def capabilities() -> dict[str, Any]:
                            "ghost_paths": {"call": "run_results(files, {'kind': 'ghosts', 'monitor', 'request'})", "schema_kind": "ghost-request",
                                            "analysis": "GHOST_PATHS", "result_schema_kind": "analysis-result", "max_bounce_order": MAX_BOUNCE_ORDER,
                                            "reflections": ["FRESNEL", "COATING"]},
+                           "modulator": {"call": "run_results(files, {'kind': 'modulator', 'device', 'request'})",
+                                         "schema_kind": "modulator-field-request", "analysis": MODULATOR_FIELD_ANALYSIS,
+                                         "result_schema_kind": "analysis-result", "mechanisms": ["LCOS_PHASE", "DMD_BINARY_TILT"],
+                                         "outputs": ["FOURIER_LENS", "DIRECTIONS", "ORDERS", "COLLECTION", "DEVICE_PLANE"],
+                                         "default_output": "DEVICE_PLANE"},
                            "field": {"call": "run_results(files, {'kind': 'field', 'monitor', 'request'})", "schema_kind": "field-request",
                                      "analysis": "FIELD_PROPAGATION", "result_schema_kind": "analysis-result",
                                      "sources": ["SAMPLED_FIELD", "SPECKLE"], "methods": ["ANGULAR_SPECTRUM", "PARAXIAL_TRANSFER"],
@@ -2358,7 +2367,7 @@ def commercial_submission(run_files: Any, customer_constraints: Any = None) -> d
 RESULTS_QUERY_INVALID = "RESULTS_QUERY_INVALID"
 RESULT_QUERIES = ("describe", "targets", "monitors", "monitor", "paths", "power_budget", "rays", "wavefront", "irradiance", "sampled_light",
                   "superpositions", "handoff", "exposures", "grating_orders", "nonlinear", "imaging", "ghosts", "field", "cavity", "columns", "export",
-                  "detection", "sample_emission")
+                  "detection", "sample_emission", "modulator")
 # Query fields each result query accepts (besides "kind" and "verify").
 EXPORT_FILTERS = ("monitor", "path", "crossing_index", "reference", "center", "min_rays", "wavelength_nm", "half_extent_mm", "samples",
                   "element", "source_id", "center_uv_mm", "roi", "max_untraced_fraction")
@@ -2373,6 +2382,7 @@ RESULT_QUERY_FIELDS = {
     "ghosts": ("monitor", "request"),
     "field": ("monitor", "request"),
     "cavity": ("request",),
+    "modulator": ("device", "request"),
     "columns": ("export_kind",), "export": ("export_kind", "format", *EXPORT_FILTERS),
     "detection": ("monitor",), "sample_emission": (),
 }
@@ -2381,7 +2391,7 @@ EXPORT_MEDIA_TYPES = {"csv": "text/csv", "jsonl": "application/jsonl", "json": "
 #: ``offset`` and ``limit`` are checked where they are read. What a query raises after that on run files that verify is
 #: not the caller's: ``INTERNAL_ERROR``.
 INTERNAL_ERROR = "INTERNAL_ERROR"
-_TEXT_FIELDS = ("monitor", "path", "element", "source_id", "reference", "export_kind", "format")
+_TEXT_FIELDS = ("monitor", "path", "element", "source_id", "reference", "export_kind", "format", "device")
 _NUMBER_FIELDS = ("wavelength_nm", "half_extent_mm", "samples")
 
 
@@ -2473,6 +2483,8 @@ def _run_query(results: Any, kind: str, query: dict[str, Any]) -> Any:
         return results.field(get("monitor"), get("request")).model_dump(mode="json", by_alias=True)
     if kind == "cavity":
         return results.cavity(get("request")).model_dump(mode="json", by_alias=True)
+    if kind == "modulator":
+        return results.modulator_field(get("device"), get("request")).model_dump(mode="json", by_alias=True)
     export_kind, file_format = get("export_kind"), get("format", "csv")
     filters = {k: get(k) for k in EXPORT_FILTERS if get(k) is not None}
     if "max_untraced_fraction" in query:  # (stated null: no limit; not stated: the default -- as the irradiance query)
@@ -2510,7 +2522,7 @@ def run_results(files: Any, query: Any = None) -> dict[str, Any]:
         result = _run_query(results, kind, query)
     except RunProjectRefused as exc:  # (the run's Project lowered again -- the cavity analysis -- refused here)
         return _error(exc.refusal.problems)
-    except ResultsError as exc:
+    except (ResultsError, ModulatorFieldError) as exc:
         return _drawing_error(exc.code, exc.message)
     except (TypeError, ValueError, KeyError, AttributeError, RecursionError) as exc:
         if results is not None and results.integrity_problems == ():

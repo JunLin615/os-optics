@@ -283,6 +283,14 @@ ANALYSES: tuple[Capability, ...] = (
                            "os_optics.results.focal_field(request, handoff=None) for a stated illumination",
                command="os-optics results focal-field [RUN --monitor ID] --request FILE", request_schema="focal-field-request",
                controls=("gaussian_scope_divergence_rad",), method="Richards-Wolf vector diffraction integral."),
+    Capability("modulator_field", LOCAL, ANALYSIS, "The light a spatial light modulator of a run returns from its pixels: its "
+               "focal plane behind an ideal Fourier lens, its directions, its diffraction orders, the power an observation "
+               "plane collects, or its field at the pixels.",
+               entry_point="os_optics.results.RunResults.modulator_field(device_id, request=None)",
+               command="os-optics results modulator RUN --device ID [--request FILE]", request_schema="modulator-field-request",
+               controls=_retrace_controls(),
+               method="The run's light on the device traced again; scalar Fraunhofer diffraction of the illuminated pixels "
+               "(matrix Fourier transform of the pixel field times the pixel aperture's envelope)."),
     Capability("pupil_field", LOCAL, ANALYSIS, "The scalar focal irradiance of a pupil field at low numerical aperture. Lit by "
                "the beams of a plane (HANDOFF_BEAMS) it reads that plane's handoff: the plane readings, the power ledger and the "
                "plane bounds.",

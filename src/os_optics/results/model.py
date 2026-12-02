@@ -855,6 +855,18 @@ class RunResults:
         return focal_field(request, self.handoff(monitor), run_identity=self.identity(), config=self.numerical,
                            engine_build_id=self.engine_build_id)
 
+    def modulator_field(self, device_id: str, request: Any = None) -> Any:
+        """The light the spatial light modulator ``device_id`` (a component instance id) returns from this run's beams
+        (``ModulatorFieldRequestV1``; ``None``: the reflected field at the illuminated pixels): its focal plane behind an ideal
+        Fourier lens, its directions, its diffraction orders, the power an observation plane's active area collects, or its
+        field at the pixels; an ``AnalysisResultV1`` bound to this run. The device, its pose and its pattern are the run's
+        compiled element and pattern files; the beams on it come from tracing the run's request again. See
+        ``os_optics.results.modulator_run`` and ``os_optics.results.modulator_field``."""
+
+        from .modulator_run import modulator_field_of_run
+
+        return modulator_field_of_run(self, device_id, request)
+
     def imaging(self, monitor: str, request: Any = None) -> Any:
         """The imaging analysis of the plane ``monitor`` (``ImagingRequestV1``; ``None``: the defaults): point spread function, MTF and
         encircled energy per field from a dense trace of the run's own request, an ``AnalysisResultV1`` bound to this run. See

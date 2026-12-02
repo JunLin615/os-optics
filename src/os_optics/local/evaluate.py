@@ -504,7 +504,8 @@ class Evaluation:
         ray_data = ray_paths_document(self.ray_paths) if self.ray_paths is not None else None
         return RunResults(result=self.result, ray_data=ray_data, numerical=self.request.configuration.numerical,
                           request=self.request.model_dump(mode="json"), project=document.payload(), recorded=recorded,
-                          executed=self.scope.executed, engine_build_id=self.session.build_id)
+                          executed=self.scope.executed, engine_build_id=self.session.build_id,
+                          pattern_files=dict(self.lowered.pattern_files))
 
     def extend(self, outputs: Iterable[str] | str = (), *, monitor: Any = None) -> Evaluation:
         """The evaluation of what this one computed and ``outputs``, over the same session: the Engine products this one

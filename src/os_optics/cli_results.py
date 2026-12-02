@@ -18,7 +18,7 @@ RESULTS_DESCRIPTION = (
     "question, and its own --help says what it prints: 'describe', 'targets', 'freshness', 'monitors' / 'monitor', "
     "'paths', 'power-budget', 'rays', 'wavefront', 'irradiance', 'sampled-light', 'sample-emission', 'detection', "
     "'handoff', 'exposures', 'grating-orders', 'nonlinear' and 'configurations' read what the run computed; "
-    "'pupil-field', 'focal-field', 'imaging', 'geometric-psf', 'field', 'ghosts', 'cavity' and 'detector' compute an analysis from the "
+    "'pupil-field', 'focal-field', 'imaging', 'geometric-psf', 'field', 'ghosts', 'cavity', 'modulator' and 'detector' compute an analysis from the "
     "run's light; 'metrics' and 'columns' describe the target metrics and the export columns. A run answers separately "
     "whether the calculation completed (outcome.execution), whether the targets are met (outcome.requirements and each "
     "target's assessment: MET, UNMET, INDETERMINATE or NOT_APPLICABLE) and whether each number is usable (the quantity's "
@@ -86,6 +86,13 @@ RESULT_COMMAND_DESCRIPTIONS = {
     "focal-field": "The vector focal field of an ideal aplanatic objective at any numerical aperture: |E|^2 and S_z maps, "
                    "peak, widths, encircled energy and the energy balance, with convergence evidence. The request states "
                    "the illumination, or RUN with --monitor gives the plane's beams (HANDOFF_BEAMS).",
+    "modulator": "The light a spatial light modulator of the run (--device: its component id) returns from its pixels: the "
+                 "irradiance on the back focal plane of an ideal Fourier lens, the angular density, the power of each "
+                 "diffraction order of a pattern period, the power an observation plane's active area collects, or the "
+                 "reflected field at the illuminated pixels (the request's output; omitted: that field). The device, its pose "
+                 "and its pattern are the run's; the light on it is the run's, traced again. Relative powers are fractions of "
+                 "the power on the pixel array; absolute ones are known, or bounded with the reason "
+                 "(REFLECTANCE_NOT_STATED, INCIDENT_POWER_UNKNOWN).",
     "imaging": "The diffraction point spread function, the diffraction and geometric MTF, the encircled "
                "energy and the wavefront of every field at an image plane: the run's light traced again with a dense "
                "pupil grid. Each quantity states its model basis, validity and convergence; a quantity outside its model "
@@ -359,6 +366,27 @@ def _focal_field(args: argparse.Namespace) -> int:
             results = _load(args.run_dir, args.verify)
             doc = results.focal_field(args.monitor, request)
     except FocalFieldError as exc:
+        _json_out({"status": "ERROR", "error": {"code": exc.code, "message": exc.message}})
+        return ANALYSIS_REFUSED
+    except ResultsError as exc:
+        return _error(exc.code, exc.message)
+    except UNEXPECTED_STRUCTURE as exc:
+        return _failed(exc, results, args.run_dir)
+    return _analysis_exit(doc)
+
+
+def _modulator(args: argparse.Namespace) -> int:
+    from .results import ModulatorFieldError, ResultsError
+
+    try:
+        request = None if args.request is None else _read_json(args.request)
+    except (OSError, ValueError) as exc:
+        return _error("USAGE", f"cannot read the request: {exc}")
+    results = None
+    try:
+        results = _load(args.run_dir, args.verify)
+        doc = results.modulator_field(args.device, request)
+    except ModulatorFieldError as exc:
         _json_out({"status": "ERROR", "error": {"code": exc.code, "message": exc.message}})
         return ANALYSIS_REFUSED
     except ResultsError as exc:
@@ -922,6 +950,15 @@ def register(subparsers: argparse._SubParsersAction) -> None:
                                help="trace optical throughput or give equal weight to arriving pupil samples")
     geometric_psf.add_argument("--out", required=True, help="output NPZ file")
     geometric_psf.set_defaults(handler=_geometric_psf)
+    modulator = sub.add_parser("modulator", help="the light a spatial light modulator of the run returns from its pixels: focal plane of an "
+                                                 "ideal Fourier lens, directions, diffraction orders, the power an observation plane collects, "
+                                                 "or the field at the pixels; relative and absolute powers with their state",
+                               description=_described("modulator"), epilog=ANALYSIS_EPILOG)
+    modulator.add_argument("run_dir", help=RUN_HELP)
+    modulator.add_argument("--device", required=True, help="the modulator's component instance id")
+    modulator.add_argument("--request", help="the request JSON file ('os-optics schema modulator-field-request' prints its schema); "
+                                             "omitted: the reflected field at the illuminated pixels (output DEVICE_PLANE)")
+    modulator.set_defaults(handler=_modulator)
     fld = sub.add_parser("field", help="the coherent field of a sampled-field or speckle source at a plane: angular-spectrum propagation in free space or "
                                        "the Collins integral of the source axis's first-order transfer through elements, irradiance maps, power, centroid "
                                        "and speckle contrast over realizations, with model conditions and convergence",
