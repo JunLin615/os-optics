@@ -440,6 +440,11 @@ def lookup_material(catalog: Any, name: str, *, manufacturer: str | None = None,
         return document
     material = catalog.material(resolution["resolved"])
     document["material"] = material_summary(material)
+    if band_nm is not None or at_nm is not None:
+        from .budget_options import discover, material_family
+
+        if material_family(material.material_id):
+            document["material_budget_options"] = discover(material.material_id, options["band_nm"] or [options["at_nm"], options["at_nm"]])
     ir = ir_selection(material, **options)
     if ir is not None:
         document["ir"] = ir

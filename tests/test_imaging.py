@@ -397,3 +397,17 @@ def test_invalid_requests_and_the_surfaces(f8, tmp_path, capsys):
     assert reply["result"]["quantities"] == out["quantities"]
     assert json_api.capabilities()["field_analyses"]["imaging"]["schema_kind"] == "imaging-request"
     assert json_api.json_schema("imaging-request")["schema"]["title"] == "ImagingRequestV1"
+
+
+def test_tiny_waist_gaussian_beam_without_pupil_rays_returns_diagnostic():
+    """A Gaussian beam whose waist exceeds the paraxial high-NA limit launches no pupil rays (only the chief and 8
+    differential rays); imaging reports PUPIL_RAYS_MISSING instead of indexing the launch grid with differential rays."""
+
+    results = load_run(run(_lens_project(_hyperbolic(8.0, 40.0, 587.5618), waist_mm=0.0005)))
+    for extra in ({}, {"launch_radius_beam_radii": 2.0}):
+        out = results.imaging("image", {"fields": ["SRC"], "launch_grid": 40, "psf_samples": 64, **extra})
+        assert out.execution.complete and out.execution.outcome.value == "COMPLETED"
+        p = _line(out, "SRC#")
+        q = out.quantity(p + "field")
+        assert q.state is QuantityState.OUT_OF_MODEL_SCOPE and q.reason == "PUPIL_RAYS_MISSING"
+        assert q.value is None and q.values_ref is None

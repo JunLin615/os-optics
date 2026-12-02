@@ -112,7 +112,7 @@ IO_ALLOWED |= {"cli_paraxial.py"}
 IO_ALLOWED |= {"cli_workspace.py"}
 # ``os-optics capabilities`` / ``project check`` / ``project update`` (cli_project.py) read the Project / operation
 # files a caller names, print JSON and write the updated Project to the -o file a caller names.
-IO_ALLOWED |= {"cli_project.py"}
+IO_ALLOWED |= {"cli_project.py", "cli_budget_options.py"}  # budget selection also reads/writes a caller-named Project
 # ``_command.py``: a Ctrl-C while the os-optics command is still importing ends it with one line on stderr (exit code 130).
 IO_ALLOWED |= {"_command.py"}
 RESULTS_EXPORT = "results/export.py"
@@ -171,6 +171,7 @@ def test_only_declared_third_party_dependencies_are_imported():
     stdlib = {"__future__", "ast", "argparse", "collections", "heapq", "dataclasses", "enum", "functools", "hashlib", "importlib", "json", "math",
               "pathlib", "sys", "typing", "builtins", "copy", "itertools", "operator", "decimal",
               "re", "struct",  # re: id patterns; struct: the optical view's GLB byte layout (both pure, no I/O)
+              "difflib",  # the closest published designation of a glass the catalog does not publish (pure, no I/O)
               "base64", "zlib"}  # the viewer's in-memory page document (base64 arrays) and PNG encoder (zlib)
     allowed = {"numpy", "scipy", "pydantic", "shapely", "os_optics"} | stdlib
     for path in CORE_FILES:
@@ -179,6 +180,8 @@ def test_only_declared_third_party_dependencies_are_imported():
         permitted |= CLIENT_IMPORTS if rel.startswith(CLIENT_PACKAGE) else set()
         permitted |= DOCTOR_STDLIB if rel == DOCTOR_MODULE else set()
         permitted |= CLI_STDLIB if rel == CLI_MODULE else set()
+        # Atomic Project edits use an exclusively created sibling file for concurrent writers.
+        permitted |= {"tempfile"} if rel == "cli_project.py" else set()
         permitted |= DEPLOYMENT_STDLIB if rel == DEPLOYMENT_MODULE else set()
         permitted |= RESULTS_EXPORT_STDLIB if rel == RESULTS_EXPORT else set()
         permitted |= VIEWER_SERVER_ALLOWED if rel == VIEWER_SERVER else set()

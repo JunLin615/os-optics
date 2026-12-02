@@ -4,6 +4,8 @@
 
 每次运行都会生成完整的设计与仿真记录。结果 API 直接读取该记录，查看或导出数据时无需重新仿真。
 
+有关红外通光预算的依据、变化范围和目标判定，见[红外材料通光预算](catalog.md#红外材料通光预算)。
+
 ## 阅读运行目录
 
 | 文件 | 内容 |
@@ -138,6 +140,22 @@ os-optics results ghosts run-focus --monitor focal_plane
 `results imaging` 给出像面上每个视场的点扩散函数、MTF 和环围能量；`results ghosts` 列出透镜和窗口
 表面反射形成的鬼像，并给出未列出鬼像光功率的上界。每条命令输出一个 `opensci.analysis_result`
 文档：各物理量及其状态、区间和收敛依据，所用模型及其有效性检查，以及完整性说明。
+
+```bash
+os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \
+  --wavelength-nm 780 --shape 400 600 --pixel-pitch-mm 0.015 --launch-grid 128 \
+  --weighting uniform --out point.npz
+```
+
+`results geometric-psf` 对无穷远点源重新追迹直透光路。视场角以光源局部坐标系为基准，波长
+须选自光源已配置的谱线。默认由首个光学面的通光口径确定入射光瞳的取样范围，也可以用
+`--launch-radius-beam-radii` 显式指定。`--weighting transmitted` 使用逐光线的透射权重，
+要求透射率数据完整。`--weighting uniform` 给所有按几何路径到达像面的光瞳样本相同权重。
+
+NPZ 内的 `uv_mm`、`weights` 和 `pixels` 均为 float64 数组。`metadata_json` 记录运行标识、
+未裁切的覆盖范围、主光线落点，以及发射、损失、窗内和窗外的权重。像素值是线性积分权重。
+更改输出窗口时，原始光线样本和权重保持不变。整图成像和采样方式见
+[全瞳几何成像](../engine/GEOMETRIC_IMAGE.md)。
 
 | 命令 | 分析内容 |
 | --- | --- |

@@ -78,6 +78,8 @@ from .glass import ResolvedMaterials
 from .ir import IrSagShape, IrSurface, Prescription
 
 LENS_MEMBER_PREFIX = "L"
+#: The rim an import sizes around a stop opening whose row states no plate.
+_STOP_RIM_FRACTION = Decimal("0.02")
 STOP_MEMBER = "STOP"
 #: Radial samples (0 .. outline) of the outline, overlap and plate-clearance checks.
 RADIAL_SAMPLES = 64
@@ -179,6 +181,13 @@ def _directions(*groups: _Group) -> tuple:
     return SHAPE_DIRECTIONS if any(s.sag is not None for group in groups for s in group.surfaces) else AXIS_DIRECTIONS
 
 
+def _same_profile(a: IrSurface, b: IrSurface) -> bool:
+    """Two faces state the same profile: same vertex curvature, conic, aspheric terms and two-variable sag."""
+
+    return (a.radius_mm == b.radius_mm and a.conic == b.conic and a.aspheric_mm == b.aspheric_mm
+            and a.linear_sag == b.linear_sag and a.sag == b.sag)
+
+
 def _sag(profile: PrescriptionSurfaceV1, rho: Decimal, along) -> Decimal | None:
     """Sag at radius ``rho`` along a direction; ``None`` outside the profile's domain."""
 
@@ -252,6 +261,39 @@ class _Lowering:
         self.dummies = 0
 
     # --- positions and grouping
+
+    def cemented(self) -> None:
+        """Read a zero air space between two faces of the same profile as one cemented interface.
+
+        A file may split a cemented pair into two elements written one behind the other: the first element's rear face,
+        then a second surface repeating its radius at the same vertex that carries the second glass. The zero-length air
+        space is not a gap -- the two surfaces are the same interface -- and reading them as two bodies leaves the two
+        glasses touching, which no trace can resolve. The second surface's medium and spacing move onto the first.
+        """
+
+        surfaces = list(self.rx.surfaces)
+        merged: list[IrSurface] = []
+        notes: list[str] = []
+        index = 0
+        while index < len(surfaces):
+            surface = surfaces[index]
+            while (index + 1 < len(surfaces) and surface.material is None and not surface.is_mirror and not surface.is_stop
+                   and surface.thickness_mm == 0 and _same_profile(surface, surfaces[index + 1])
+                   and surfaces[index + 1].material is not None and not surfaces[index + 1].is_mirror):
+                following = surfaces[index + 1]
+                notes.append(f"surface {following.label} repeats {surface.label}'s profile at the same vertex with the spacing that "
+                             "follows it: the file splits one cemented interface in two, and it is read as one")
+                surface = replace(surface, thickness_mm=following.thickness_mm, material=following.material,
+                                  coating=surface.coating or following.coating,
+                                  mechanical_semi_diameter_mm=(surface.mechanical_semi_diameter_mm
+                                                               or following.mechanical_semi_diameter_mm),
+                                  clear_semi_diameter_mm=min(surface.clear_semi_diameter_mm, following.clear_semi_diameter_mm))
+                index += 1
+            merged.append(surface)
+            index += 1
+        if len(merged) != len(surfaces):
+            self.rx = replace(self.rx, surfaces=tuple(merged))
+            self.assumptions.extend(notes)
 
     def positions(self) -> list[Decimal]:
         z = [Decimal(0)]
@@ -579,7 +621,10 @@ class _Lowering:
         except ValidationError as exc:
             message = _contract_message(exc).replace("S1 ", f"{a.label} ").replace("S2 ", f"{b.label} ")
             if "intersect" in message:  # the pair is only a contact probe (e.g. two elements may have different cylinder axes)
-                self.problems.add(E.SURFACES_INTERSECT, f"elements {front.member_id} and {back.member_id}: {message}", b.location)
+                self.warnings.append(ImportWarning(
+                    "ELEMENTS_INTERSECT", f"elements {front.member_id} and {back.member_id}: {message} (read out to the larger of "
+                    "their clear semi-diameters, so the outline, not the light path, crosses); each element keeps its own solid",
+                    b.location))
                 return
         reach_a = front.model.glass_outline_mm(last)[0]  # type: ignore[union-attr]
         reach_b = back.model.glass_outline_mm(0)[0]  # type: ignore[union-attr]
@@ -588,10 +633,12 @@ class _Lowering:
                 for along_y in _directions(front, back):
                     gap = zb + _held(back, 0, rho, along_y) - za - _held(front, last, rho, along_y)  # type: ignore[operator]
                     if gap <= 0:
-                        self.problems.add(E.BODIES_INTERSECT, f"elements {front.member_id} (surface {a.label}) and {back.member_id} "
-                                          f"(surface {b.label}) overlap at radius {rho.normalize():f} mm (their outlines there are "
-                                          f"{_s(reach_a)} and {_s(reach_b)} mm); increase the air space or reduce the "
-                                          "mech_semi_diameter", b.location)
+                        self.warnings.append(ImportWarning(
+                            "ELEMENTS_OVERLAP", f"elements {front.member_id} (surface {a.label}) and {back.member_id} "
+                            f"(surface {b.label}) overlap at radius {rho.normalize():f} mm (their outlines there are "
+                            f"{_s(reach_a)} and {_s(reach_b)} mm): the two glass bodies meet outside their clear apertures. "
+                            "The layout is imported as the file states it; increase the air space or reduce the "
+                            "mech_semi_diameter before cutting", b.location))
                         return
 
     def clearance(self, stop: _Group, neighbour: _Group, after: bool, reach: Decimal) -> Decimal | None:
@@ -642,11 +689,26 @@ class _Lowering:
             clear = self.clearance(group, neighbour, after, reach)
             if clear is None:
                 continue
-            if mechanical is not None or clear < opening:
-                where = "inside the stop opening" if clear < opening else f"inside the plate radius {_s(reach)} mm"
-                self.problems.add(E.BODIES_INTERSECT, f"element {neighbour.member_id} reaches the plane of aperture stop {surface.label} "
-                                  f"{where}; move the stop or give a smaller mech_semi_diameter", surface.location)
-                return
+            if clear < opening:
+                # The neighbour reaches inside the opening: no plate of any size clears it while still being a plate
+                # (its rim would have to be inside the element). A plate the file states is a fact the import keeps and
+                # reports; one the import would have to invent is not, so that stays a refusal.
+                where = "inside the stop opening"
+                if mechanical is None:
+                    self.problems.add(E.BODIES_INTERSECT, f"element {neighbour.member_id} reaches the plane of aperture stop "
+                                      f"{surface.label} {where}; move the stop or give a smaller mech_semi_diameter", surface.location)
+                    return
+                self.warnings.append(ImportWarning(
+                    "STOP_CLEARANCE", f"element {neighbour.member_id} reaches the plane of aperture stop {surface.label} {where}: the "
+                    "plate the file states overlaps the element. The layout is imported as written; move the stop or give a "
+                    "smaller mech_semi_diameter", surface.location))
+                continue
+            if mechanical is not None and clear < reach:
+                self.warnings.append(ImportWarning(
+                    "STOP_CLEARANCE", f"element {neighbour.member_id} reaches into the plate radius {_s(reach)} mm of aperture stop "
+                    f"{surface.label}: the plate the file states overlaps the element. The layout is imported as written; move the "
+                    "stop or give a smaller mech_semi_diameter", surface.location))
+                continue
             edge = min(edge, max(opening, clear.quantize(PLATE_QUANTUM, rounding=ROUND_FLOOR)))
         group.edge = edge
         if mechanical is not None:
@@ -656,13 +718,15 @@ class _Lowering:
             self.assumptions.append(f"Aperture stop {surface.label}: plate radius {_s(edge)} mm ({group.edge_basis}); give "
                                     "mech_semi_diameter on the stop row to set it.")
         if edge == opening:
-            if self.rx.source_format in {".zmx", ".seq", ".len"}:
-                self.problems.add(E.EDGE_INVALID, f"aperture {surface.label} needs a plate outline larger than its "
-                                  f"{_s(opening)} mm opening. Supply a mechanical radius for the opaque rim.", surface.location)
-                return
+            # The file states no plate: the stop row's semi-diameter is its opening. A rim is not optical data, so the
+            # import sizes one and says so -- a stop with a rim of its own opening blocks no light at all.
+            sized = (opening * (1 + _STOP_RIM_FRACTION)).quantize(PLATE_QUANTUM, rounding=ROUND_CEILING)
             self.warnings.append(ImportWarning(
-                "STOP_PLATE_AT_OPENING", f"aperture stop {surface.label}: the plate radius equals the opening ({_s(opening)} mm), so the "
-                "stop blocks no light; give a larger mech_semi_diameter on the stop row", surface.location))
+                "STOP_PLATE_SIZED", f"aperture stop {surface.label}: the file states no plate around its {_s(opening)} mm opening; "
+                f"the import sizes one at {_s(sized)} mm ({_STOP_RIM_FRACTION:.0%} rim). Give a mech_semi_diameter on the stop row "
+                "to set the opaque rim", surface.location))
+            edge = sized
+            group.edge_basis = "derived: a rim sized around the stated opening (the file gives no plate)"
         try:
             group.model = ApertureStopModelV1(opening_radius_mm=_s(opening), edge_radius_mm=_s(edge), status=FactStatus.SPECIFIED)
         except ValidationError as exc:
@@ -729,6 +793,7 @@ class _Lowering:
         return (text if len(text) <= room else text[: room - 3] + "...") + suffix
 
     def lower(self) -> LoweredUnit | None:
+        self.cemented()
         z = self.positions()
         groups = self.groups(z)
         obj = self.rx.object

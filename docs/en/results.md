@@ -4,6 +4,8 @@
 
 One run produces a complete record of the design and its simulation. The results API reads that record directly, so inspecting or exporting data does not rerun the simulation.
 
+For source-qualified infrared throughput scenarios, see [infrared material budgets](catalog.md#infrared-material-budgets).
+
 ## Read the run directory
 
 | File | Contents |
@@ -153,6 +155,25 @@ at an image plane; `results ghosts` lists the ghost images formed by reflections
 window faces, with a bound on the light of the ghosts not listed. Each prints an
 `opensci.analysis_result` document: quantities with their state, interval and convergence
 evidence, the models used with their validity checks, and a completeness statement.
+
+```bash
+os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \
+  --wavelength-nm 780 --shape 400 600 --pixel-pitch-mm 0.015 --launch-grid 128 \
+  --weighting uniform --out point.npz
+```
+
+`results geometric-psf` retraces an infinity-object point through the direct transmissive route.
+The source's local axes define the field angles, and the selected wavelength must be one of its
+configured lines. The clear entrance bounds the pupil by default. Use
+`--launch-radius-beam-radii` to declare a different incident pupil. `--weighting transmitted`
+uses the modeled per-ray optical throughput and requires that throughput to be defined.
+`--weighting uniform` weights the geometrically arriving samples equally.
+
+The archive contains `uv_mm`, `weights` and `pixels` as float64 arrays. `metadata_json` records
+the run identity, the uncropped support, chief position and the launched, lost, inside and outside
+weights. Pixels are integrated linear weights. Changing the output window preserves the ray
+samples and their weights. For extended scenes and sampling details, see
+[Full-pupil geometric image formation](../engine/GEOMETRIC_IMAGE.md).
 
 | Command | Analysis |
 | --- | --- |

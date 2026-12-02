@@ -755,6 +755,11 @@ class _SurfaceReader:
                                  "(leave it blank)", row.at("glass_manufacturer"))
                 return None
             return MaterialRef(rest, row.at("material"), explicit_id=True)
+        if rest.partition(":")[0].strip().upper() == GLASS_ID_PREFIX and ":" in rest:
+            # A stable id is one record of one maker already: a maker before it could only be contradicted or ignored.
+            row.problems.add(E.VALUE_INVALID, f"material {raw!r} names maker {prefix!r} and a stable material id; a stable id takes "
+                             "no maker: write ID:<material id> alone, or MAKER:DESIGNATION", row.at("material"))
+            return None
         if maker is not None and maker.upper() != prefix.upper():
             row.problems.add(E.VALUE_INVALID, f"material {raw!r} names maker {prefix!r} and glass_manufacturer says {maker!r}; state the "
                              "maker once", row.at("glass_manufacturer"))

@@ -20,11 +20,13 @@ from numpy.typing import NDArray
 from ..config import NumericalConfig
 from ..contracts.request import ValidationRequest
 from ..math.vectors import dot
+from ..optics.materials.coatings import CoatingCoefficients, CoatingEvaluator
 from ..optics.materials.library import MaterialLibrary
 from ..optics.polarization.partial import source_components
 from ..optics.rays.path_ids import root_path_id
-from ..optics.rays.tracer import Tracer
+from ..optics.rays.tracer import Tracer, _Packet
 from ..scene.lower import lower_scene
+from ..scene.model import Scene, SurfaceG
 from ..validation.ray_paths import _RayPathRecorder
 from .rays import FORWARD_COS_MIN, OBSERVATION_PREFIX
 
@@ -92,6 +94,11 @@ class FieldRays:
     component_irradiance: tuple[NDArray[np.float64], ...] = ()
     # why the polarization components arriving on this route cannot be combined (``trace_fields``); None when they can
     problem: str | None = None
+    # Primary-route diagnostics used by the geometric scene analysis.
+    physical_chief: bool = True
+    route_surfaces: tuple[str, ...] = ()
+    unresolved_pupil: bool = False
+    undefined_power: str | None = None
 
 
 def _launch_terms(points: Array, directions: Array, origin: Array, axis: Array, n_source: float) -> Array:
@@ -107,6 +114,33 @@ def _launch_terms(points: Array, directions: Array, origin: Array, axis: Array, 
 
 #: Two polarization components share a route when their rays cross the plane at the same points within this distance.
 ROUTE_TOLERANCE_MM = 1e-9
+
+
+class _DirectImagingTracer(Tracer):
+    """Retain evidence of marginal samples for which the coating response is undefined."""
+
+    def __init__(self, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, *,
+                 recorder: _RayPathRecorder, geometry_only: bool) -> None:
+        super().__init__(scene, library, cfg, include_pupil=True, recorder=recorder)
+        self.geometry_only = geometry_only
+        self.unavailable_response: dict[str, str] = {}
+
+    def _extinction(self, pk: _Packet, medium: str | None = None, wavelength_nm: float | None = None) -> float:
+        return 0.0 if self.geometry_only else super()._extinction(pk, medium, wavelength_nm)
+
+    def _not_computed(self, pk: _Packet, surf: SurfaceG, where: str, **ctx) -> None:
+        # A Gaussian envelope or its diffraction estimate cannot clear the actual geometric ray fields.
+        return None
+
+    def _power_not_computed(self, pk: _Packet, surf: SurfaceG | None, detail: str) -> None:
+        self.unavailable_response[pk.path_id] = detail if surf is None else f"{detail} at {surf.surface_id}"
+        super()._power_not_computed(pk, surf, detail)
+
+    def _live_coating(self, pk: _Packet, surf: SurfaceG, coating: CoatingEvaluator, aoi_deg: Array) -> CoatingCoefficients | None:
+        indices = np.flatnonzero(pk.alive[:1 + pk.pupil_total])
+        if not coating.in_range(pk.wavelength_nm, aoi_deg[indices]).all():
+            self.unavailable_response[pk.path_id] = f"coating data do not cover all pupil rays at {surf.surface_id}"
+        return super()._live_coating(pk, surf, coating, aoi_deg)
 
 
 def trace_fields(request: ValidationRequest | dict, observation_id: str, wanted: set[str], preferred: dict[tuple[str, float], str],
@@ -128,11 +162,21 @@ def trace_fields(request: ValidationRequest | dict, observation_id: str, wanted:
     project = request.project
     library = MaterialLibrary(project.materials, cfg)
     scene, _poses = lower_scene(project, cfg, library)
+    return trace_scene_fields(scene, library, cfg, observation_id, wanted, preferred, grid, crossing_index, arriving)
+
+
+def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, observation_id: str, wanted: set[str],
+                       preferred: dict[tuple[str, float], str], grid: LaunchGrid, crossing_index: int | None,
+                       arriving: set[str] | None = None, *, direct_only: bool = False,
+                       geometry_only: bool = False) -> dict[tuple[str, float], FieldRays]:
+    """Trace an already lowered analysis scene with the same recorder as the run's imaging analysis."""
     sources = [replace(src, pupil_layout=grid.offsets, ring_count=1, points_per_ring=int(grid.offsets.shape[0]))
                for src in scene.sources if src.source_id in wanted]
     scene = replace(scene, sources=sources, emitters=[])
     recorder = _RayPathRecorder(keep_fields=True)
-    Tracer(scene, library, cfg, include_pupil=True, recorder=recorder).run()
+    tracer = (_DirectImagingTracer(scene, library, cfg, recorder=recorder, geometry_only=geometry_only) if direct_only else
+              Tracer(scene, library, cfg, include_pupil=True, recorder=recorder))
+    tracer.run()
     by_path = {path.path_id: (path, rec) for path, rec in recorder.finished}
     by_source = {src.source_id: src for src in sources}
     surface = OBSERVATION_PREFIX + observation_id
@@ -145,7 +189,9 @@ def trace_fields(request: ValidationRequest | dict, observation_id: str, wanted:
         root1 = root_path_id(path.source_id, path.spectral_index, 1)
         component = 1 if path.path_id.startswith(root1) else 0
         root = root1 if component else root_path_id(path.source_id, path.spectral_index)
-        routes.setdefault((path.source_id, path.wavelength_nm, path.spectral_index, path.path_id[len(root):]), {})[component] = (path, rec, steps)
+        branch = path.path_id[len(root):]
+        if not direct_only or not branch:
+            routes.setdefault((path.source_id, path.wavelength_nm, path.spectral_index, branch), {})[component] = (path, rec, steps)
     out: dict[tuple[str, float], FieldRays] = {}
     for (source_id, wavelength, spectral_index, branch), members in sorted(routes.items(), key=lambda item: item[0]):
         key = (source_id, wavelength)
@@ -164,18 +210,45 @@ def trace_fields(request: ValidationRequest | dict, observation_id: str, wanted:
         present = [c for c in reaching if c in members]
         reference = present[0] if present else min(members)
         path, rec, steps = members[reference]
+        if direct_only and rec.pupil_count != count:
+            continue
         index = len(steps) - 1 if crossing_index is None else crossing_index
         if index < 0 or index >= len(steps):
             continue
         step = steps[index]
+        if rec.pupil_count != count:
+            ends = [s for s in path.segments if s.end_surface_id == surface]
+            medium = ends[min(index, len(ends) - 1)].refractive_index if ends else 1.0
+            route_surfaces = tuple(s for s in rec.surfaces[:step] if s is not None and not s.startswith(OBSERVATION_PREFIX))
+            out[key] = FieldRays(
+                source_id=path.source_id, wavelength_nm=path.wavelength_nm, path_id=path.path_id, crossing_index=index, crossings=len(steps),
+                grid=grid, arrived=np.zeros(count, dtype=bool), points=np.zeros((count, 3)), directions=np.zeros((count, 3)),
+                opl=None, opl_defined=False, chief_point=rec.points[step][0].copy(), chief_direction=rec.directions[step][0].copy(),
+                previous_point=rec.points[step - 1][0].copy() if step > 0 else None, medium_index=float(medium),
+                source_jones=np.array(src.jones, dtype=np.complex128), path_power_W=power, irradiance=np.zeros(count),
+                component_irradiance=(), problem="PUPIL_RAYS_MISSING", physical_chief=rec.physical_chief[step],
+                route_surfaces=route_surfaces)
+            continue
         arrived = rec.reached[step][1:1 + count].copy()
         points = rec.points[step][1:1 + count].copy()
         parts: list[NDArray[np.float64]] = []
+        undefined_power = None
         for c in present or [reference]:
             other_path, other, other_steps = members[c]
+            if isinstance(tracer, _DirectImagingTracer):
+                undefined_power = undefined_power or tracer.unavailable_response.get(other_path.path_id)
+                if not geometry_only:
+                    media = dict.fromkeys(seg.medium_id for seg in other_path.segments if seg.length_mm)
+                    unknown = next((medium for medium in media if library.loss_unstated(medium) or
+                                    not library.evaluator(medium).loss_established(path.wavelength_nm)), None)
+                    if unknown is not None:
+                        undefined_power = undefined_power or f"bulk loss of {unknown} is not established"
+                if any(event.endswith(":tir") for event in other_path.lineage):
+                    problem = problem or "DIRECT_ROUTE_REFLECTED"
             if c != reference:
                 other_step = other_steps[index] if len(other_steps) == len(steps) else None
-                same = (other_step is not None and np.array_equal(other.reached[other_step][1:1 + count], arrived)
+                same = (other_step is not None and other.pupil_count == count
+                        and np.array_equal(other.reached[other_step][1:1 + count], arrived)
                         and bool(np.all(np.abs(other.points[other_step][1:1 + count][arrived] - points[arrived]) <= ROUTE_TOLERANCE_MM)))
                 if not same:
                     problem = problem or "POLARIZATION_COMPONENT_ROUTES_DIFFER"
@@ -197,13 +270,17 @@ def trace_fields(request: ValidationRequest | dict, observation_id: str, wanted:
             opl = rec.opl[step][1:1 + count] + launch
         ends = [s for s in path.segments if s.end_surface_id == surface]
         medium = ends[min(index, len(ends) - 1)].refractive_index if ends else 1.0
+        route_surfaces = tuple(s for s in rec.surfaces[:step] if s is not None and not s.startswith(OBSERVATION_PREFIX))
+        unresolved = any(1 <= ray <= count and overlaps and not arrived[ray - 1]
+                         for c in present for ray, (_, overlaps) in members[c][1].diverged_to.items())
         out[key] = FieldRays(
             source_id=path.source_id, wavelength_nm=path.wavelength_nm, path_id=path.path_id, crossing_index=index, crossings=len(steps),
             grid=grid, arrived=arrived, points=points, directions=directions, opl=opl, opl_defined=opl is not None,
             chief_point=rec.points[step][0].copy(), chief_direction=rec.directions[step][0].copy(),
             previous_point=rec.points[step - 1][0].copy() if step > 0 else None, medium_index=float(medium),
             source_jones=np.array(src.jones, dtype=np.complex128), path_power_W=power, irradiance=irradiance,
-            component_irradiance=tuple(parts), problem=problem)
+            component_irradiance=tuple(parts), problem=problem, physical_chief=rec.physical_chief[step],
+            route_surfaces=route_surfaces, unresolved_pupil=unresolved, undefined_power=undefined_power)
     return out
 
 
