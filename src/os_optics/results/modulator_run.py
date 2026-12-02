@@ -173,11 +173,11 @@ def _frame(surf: SurfaceG) -> np.ndarray:
     return np.array([surf.u_axis, surf.v_axis, surf.normal], dtype=np.float64)
 
 
-def _device_surface(scene: Scene, device_id: str) -> SurfaceG:
+def _device_surface(scene: Scene, device_id: str, component_ids: set[str]) -> SurfaceG:
     from .model import ELEMENT_NOT_FOUND, ResultsError
 
     owned = [s for s in scene.surfaces if s.owner_id == device_id and s.interaction.kind != "observe"]
-    if not owned:
+    if not owned and device_id not in component_ids:
         known = sorted({s.owner_id for s in scene.surfaces if s.interaction.kind != "observe"})
         raise ResultsError(ELEMENT_NOT_FOUND, f"no optical element {device_id!r} in this run; elements: {known}")
     faces = [s for s in owned if s.interaction.kind == "modulator"]
@@ -431,7 +431,7 @@ def modulator_field_of_run(results: Any, device_id: str, request: Any = None) ->
         scene, _poses = lower_scene(engine_request.project, cfg, library, patterns={k: np.asarray(v) for k, v in store.items()})
     except EngineInputError as exc:
         raise ModulatorFieldError(PATTERN_NOT_IN_RUN, f"the run's Engine input cannot be lowered with its pattern files: {exc.message}") from None
-    surf = _device_surface(scene, device_id)
+    surf = _device_surface(scene, device_id, {c.instance_id for c in engine_request.project.components})
     m = surf.interaction.modulator
     assert m is not None
     tracer = _DeviceHits(scene, library, cfg, include_pupil=True, hold_coating_data=True, target=surf.surface_id)
