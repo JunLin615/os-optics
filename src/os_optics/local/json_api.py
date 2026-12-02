@@ -354,6 +354,7 @@ from ..results.basis import dump_with_bases, row_bases, scoped_observation
 from ..results.model import RunProjectRefused, sampled_summary
 from ..contracts.analysis import AnalysisResultV1
 from ..contracts.focal_field import FocalFieldRequestV1
+from ..contracts.modulator_field import ModulatorFieldRequestV1
 from ..contracts.imaging import ImagingRequestV1
 from ..contracts.ghosts import MAX_BOUNCE_ORDER, GhostRequestV1
 from ..contracts.source_field import FieldRequestV1
@@ -466,6 +467,7 @@ SCHEMA_MODELS = {
     "imaging-request": ImagingRequestV1,
     "ghost-request": GhostRequestV1,
     "field-request": FieldRequestV1,
+    "modulator-field-request": ModulatorFieldRequestV1,
     "analysis-result": AnalysisResultV1,
 }
 
@@ -1857,7 +1859,7 @@ def _plan_schema_kinds() -> tuple[str, ...]:
 @api_method("runtime")
 def json_schema(kind: str) -> dict[str, Any]:
     """The JSON Schema of a contract: ``project``, ``local-validation``, ``catalog``, ``optical-scene``,
-    ``view-settings``, ``optical-workspace``, ``assembly-validation``, ``linear-optical-network``, ``pupil-field-request``, ``focal-field-request``, ``imaging-request``, ``ghost-request``, ``field-request``, ``analysis-result`` or ``detector-model``."""
+    ``view-settings``, ``optical-workspace``, ``assembly-validation``, ``linear-optical-network``, ``pupil-field-request``, ``focal-field-request``, ``imaging-request``, ``ghost-request``, ``field-request``, ``modulator-field-request``, ``analysis-result`` or ``detector-model``."""
 
     if kind == NETWORK_SCHEMA_KIND:
         return {"ok": True, "kind": kind, "schema": LinearOpticalNetworkV1.model_json_schema(by_alias=True)}
