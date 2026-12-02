@@ -4,7 +4,8 @@ validation record and Optical Simulation View, optionally written to a run direc
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass, replace
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePath
 from typing import Any
 
@@ -82,6 +83,9 @@ class LocalOpticalRun:
     #: ray, ``summary`` the chief rays only. The trace is the same either way.
     ray_data: str = RAY_DATA_FULL
     material_budgets: tuple[dict[str, Any], ...] = ()
+    #: The bytes of the Project's ``FILE`` modulator patterns by file name (``LoweredProject.pattern_files``): written into
+    #: the run directory beside ``project.json``, so the run reopens and reruns with them.
+    pattern_files: Mapping[str, bytes] = field(default_factory=dict)
 
     @property
     def status(self) -> LocalValidationStatusV1:
@@ -387,6 +391,8 @@ def run_optical_project(
     view_settings: OpticalViewSettingsV1 | None = None,
     ray_data: str = RAY_DATA_FULL,
     monitor: Any = None,
+    pattern_files: Mapping[str, bytes] | None = None,
+    pattern_dir: Path | str | None = None,
 ) -> LocalOpticalRun:
     """Simulate a pure-optical Project with the real Engine on this device and produce its local validation record and
     its 3D Optical Simulation View -- all from one Engine execution.
@@ -409,6 +415,10 @@ def run_optical_project(
     ``stopped`` is the run's ``StoppedRun`` record (execution ``CANCELLED``; every observation and target unevaluated);
     its ``run_stopped.json`` in ``output_dir`` holds that record. A monitored
     run interrupted by Ctrl-C (``KeyboardInterrupt``) stops the same way. The monitor never changes a number.
+
+    ``pattern_files`` (``{file name: bytes}``) and ``pattern_dir`` (default: the directory of a Project given as a file
+    path): where the Project's ``FILE`` modulator patterns are read from (``local/patterns.py``); the run directory holds a
+    copy of each beside ``project.json``.
 
     ``output_dir`` follows the run directory rule (``local/artifacts.py``): a run that completes replaces the run there;
     an attempt that does not complete -- stopped, refused, failed before the run is moved into place -- leaves the
@@ -436,7 +446,8 @@ def run_optical_project(
         raise ValueError(f"ray_data is one of {', '.join(RAY_DATA_LEVELS)}, not {ray_data!r}")
     from .evaluate import EvaluationSession
 
-    return session_run(EvaluationSession(catalog=catalog, model_kind=model_kind, runtime_kind=runtime_kind), project,
+    return session_run(EvaluationSession(catalog=catalog, model_kind=model_kind, runtime_kind=runtime_kind, pattern_files=pattern_files,
+                                         pattern_dir=pattern_dir), project,
                        output_dir=output_dir, view_settings=view_settings, ray_data=ray_data, monitor=monitor)
 
 
@@ -576,7 +587,7 @@ def _is_catalog_path(catalog: Any) -> bool:
 
 def lowered_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: str | None, check_solids: bool = True,
                     catalogs: dict[Any, Any] | None = None, compiled: dict[Any, Any] | None = None,
-                    engine_state: Any = None) -> Any:
+                    engine_state: Any = None, pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Any = None) -> Any:
     """The Project lowered to its Engine request against its catalog (``project_catalog``) with the capability
     ``solid_check`` (refused on an ERROR finding when ``check_solids``): ``lower_project`` with the caller's ``catalogs``,
     ``compiled`` elements and ``engine_state``, outside any phase -- a lowering made before the runs that use it
@@ -584,12 +595,13 @@ def lowered_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: st
 
     public_catalog = project_catalog(document, catalog, catalogs)  # a Project without catalog components needs none
     return lower_project(document, public_catalog, model_kind=model_kind, check_solids=check_solids, compiled=compiled,
-                         engine_state=engine_state)
+                         engine_state=engine_state, pattern_files=pattern_files, pattern_dir=pattern_dir)
 
 
 def prepare_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: str | None, solids: bool = True,
                     catalogs: dict[Any, Any] | None = None, compiled: dict[Any, Any] | None = None,
-                    lowered: Any = None, engine_state: Any = None, refuse_solids: bool = True) -> tuple[Any, Any]:
+                    lowered: Any = None, engine_state: Any = None, refuse_solids: bool = True,
+                    pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Any = None) -> tuple[Any, Any]:
     """Phase ``lower``: the catalog read and the Project lowered to its Engine request (with the capability
     ``solid_check`` when ``solids``; an ERROR finding of it refuses the Project when ``refuse_solids``, else the report
     states it). Returns ``(catalog, LoweredProject)``. The lowering computes the catalog binding
@@ -605,7 +617,8 @@ def prepare_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: st
             checkpoint()  # (the catalog is read and checked)
         if lowered is None:
             lowered = lower_project(document, public_catalog, model_kind=model_kind, inspect_solids=solids, compiled=compiled,
-                                    engine_state=engine_state, check_solids=refuse_solids)
+                                    engine_state=engine_state, check_solids=refuse_solids, pattern_files=pattern_files,
+                                    pattern_dir=pattern_dir)
         checkpoint()  # (every component lowered and every optical body checked: checkpoints inside lower_project)
     return public_catalog, lowered
 
@@ -656,13 +669,16 @@ def install_preflight(monitor: Any, document: ProjectDocumentV2, lowered: Any, *
 
 
 def traced_evaluation(request: ValidationRequest, *, capabilities: Any = ("complete",), exclude: Any = (), targets: Any = None,
-                      state: Any = None, recorder: Any = None, ray_paths: bool = True) -> tuple[ValidationResult, RayPathTrace | None]:
+                      state: Any = None, recorder: Any = None, ray_paths: bool = True,
+                      patterns: Mapping[str, Any] | None = None) -> tuple[ValidationResult, RayPathTrace | None]:
     """The Engine evaluation of ``request`` (``os_optics.evaluate``) and, with a ``recorder`` (``ray_path_recorder``) and
     ``ray_paths``, the capability ``ray_paths``: the chief and pupil rays of its beam trace (phase ``ray_paths``). With a
     ``recorder`` and ``ray_paths`` false the trace is observed and its record left in the recorder, unread: a later
-    evaluation over ``state`` that reads the ray paths passes the same recorder and does not trace again."""
+    evaluation over ``state`` that reads the ray paths passes the same recorder and does not trace again. ``patterns``: the
+    arrays of the request's modulator pattern files by SHA-256 (``LoweredProject.patterns``)."""
 
-    result = evaluate(request, capabilities=capabilities, exclude=exclude, targets=targets, state=state, recorder=recorder)
+    result = evaluate(request, capabilities=capabilities, exclude=exclude, targets=targets, state=state, recorder=recorder,
+                      patterns=patterns)
     nodes = quadrature_refusal(result)
     if nodes is not None:  # (a node count whose rule the machine cannot hold: the Project's setting, named)
         raise fail(LocalRunErrorCode.PROJECT_INVALID, str(QuadratureRuleTooLarge(nodes)))

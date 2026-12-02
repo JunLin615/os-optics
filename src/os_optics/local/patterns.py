@@ -1,0 +1,212 @@
+"""The patterns a Project's modulators show: where a pattern file's bytes come from, and which patterns a lowering accepts.
+
+A placed modulator (a component whose optical model -- declared or a catalog product's -- is a ``MODULATOR``) shows the
+``modulator_pattern`` of its component (``design_catalog.modulator``): a ``UNIFORM`` value, or a ``FILE``: a NumPy ``.npy``
+array beside the Project, bound by the SHA-256 of its bytes. The Engine request carries the pattern's digest, never the
+array (``compile.engine_modulator_pattern``), so the Engine input hash, the Project hash and a run's freshness bind the
+pattern's content; the arrays travel beside the request in a pattern store keyed by their SHA-256
+(``LoweredProject.patterns``, the ``patterns`` of ``os_optics.evaluate``).
+
+Where a ``FILE`` pattern's bytes come from (``pattern_bytes``), in this order:
+
+1. the ``pattern_files`` a caller passes, ``{file name: bytes}`` (a JSON host's file map, a Python caller's mapping);
+2. the file of that name in the pattern directory: the directory a caller names (``--pattern-dir`` of the command line),
+   else the directory of the Project file when the Project was given as a path (``project_directory``).
+
+A run copies every ``FILE`` pattern into its run directory under its file name, beside ``project.json``
+(``artifacts.py``): ``RUN/project.json`` reopens and reruns with its patterns.
+
+What a lowering checks (``resolve_patterns``), each a ``LocalRunProblem`` at ``component <instance_id>``:
+
+* ``MODULATOR_PATTERN_REQUIRED``: a modulator component that shows no pattern;
+* ``MODULATOR_PATTERN_CONTENT_UNSUPPORTED``: a pattern on a component whose model is not a ``MODULATOR``, a content the
+  mechanism does not show (``PATTERN_CONTENTS_BY_MECHANISM``), or drive levels (``LEVELS``) of a modulator that states no
+  phase response at the wavelength of any of the Project's light sources;
+* ``MODULATOR_PATTERN_MISSING``: a pattern file found neither among the given files nor in the pattern directory;
+* ``MODULATOR_PATTERN_HASH_MISMATCH``: a pattern file whose bytes do not have the SHA-256 the Project states;
+* ``MODULATOR_PATTERN_INVALID``: a pattern file that is no NumPy ``.npy`` array (read with ``allow_pickle=False``: never
+  unpickled), whose shape is not ``(rows, columns)`` = ``(pixel_count[1], pixel_count[0])``, or whose values do not suit
+  its content: finite floating-point phases (``PHASE_RAD``), integer drive levels ``0 <= level < levels`` of every phase
+  response used (``LEVELS``: the responses at the sources' wavelengths), integer or boolean mirror states 0 / 1 (``BINARY``);
+  and a uniform drive level outside those levels.
+
+An accepted array is kept as a read-only ``float64`` array of shape ``(rows, columns)`` (``[row][column]``, row 0 at the
+device's +Y: ``optics/modulator.py``) under its SHA-256.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Iterable, Mapping
+from pathlib import Path, PurePath
+from typing import Any
+
+import numpy as np
+
+from .._vendor.shared_contracts.design_catalog import PATTERN_CONTENTS_BY_MECHANISM, FilePatternV1, ModulatorModelV1
+from ..optics.modulator import RESPONSE_WAVELENGTH_REL_TOL
+from .errors import LocalRunErrorCode, LocalRunProblem
+
+#: The kinds of NumPy array a pattern of each content may hold (``numpy.dtype.kind``): floating-point phases, integer drive
+#: levels, integer or boolean mirror states.
+PATTERN_DTYPE_KINDS = {"PHASE_RAD": frozenset("f"), "LEVELS": frozenset("iu"), "BINARY": frozenset("iub")}
+#: What a JSON host's ``pattern_files`` is.
+PATTERN_FILES_SHAPE = "pattern_files is a {file name: bytes} map of the Project's FILE modulator patterns"
+
+PatternStore = Mapping[str, np.ndarray]
+
+
+def project_directory(project: Any) -> Path | None:
+    """The directory of a Project given as a file path (``pathlib`` path, or a ``str`` that is not JSON text): where its
+    ``FILE`` patterns are looked for by default. ``None`` for a Project given as a document, text or bytes."""
+
+    if isinstance(project, PurePath) or (isinstance(project, str) and not project.lstrip().startswith(("{", "["))):
+        return Path(project).parent
+    return None
+
+
+def pattern_bytes(file_name: str, files: Mapping[str, bytes] | None, directory: Path | str | None) -> bytes | None:
+    """The bytes of the pattern file ``file_name``: the given ``files``' entry, else the plain file of that name in
+    ``directory``; ``None`` when neither holds it."""
+
+    if files is not None and file_name in files:
+        return bytes(files[file_name])
+    if directory is None:
+        return None
+    path = Path(directory) / file_name
+    try:
+        return path.read_bytes() if path.is_file() else None
+    except OSError:
+        return None
+
+
+def _responses_used(element: Any, wavelengths_nm: Iterable[float]) -> tuple[Any, ...] | None:
+    """The phase responses of a modulator element the light uses: those stated at a source wavelength (all of them when the
+    Project has no source); ``None`` when it has sources and none of their wavelengths has a response."""
+
+    (surface,) = element.surfaces
+    responses = tuple(surface.interaction.responses or ())
+    waves = tuple(wavelengths_nm)
+    if not waves:
+        return responses
+    used = tuple(r for r in responses if any(abs(r.wavelength_nm - w) <= RESPONSE_WAVELENGTH_REL_TOL * r.wavelength_nm for w in waves))
+    return used or None
+
+
+def _levels(response: Any) -> int:
+    return response.levels if response.kind == "linear" else len(response.phase_rad)
+
+
+def pattern_array(data: bytes) -> np.ndarray:
+    """The array of a ``.npy`` file's bytes (``ValueError``: no single NumPy array; never unpickled)."""
+
+    from ..results.export import arrays_of  # (the one reader of .npy bytes; results imports the local runtime)
+
+    arrays = arrays_of(data)
+    if set(arrays) != {"array"}:
+        raise ValueError("not an .npy file of one array (an .npz archive holds several)")
+    return arrays["array"]
+
+
+def _array_problem(array: np.ndarray, content: str, shape: tuple[int, int], levels: int | None) -> str | None:
+    if array.ndim != 2 or tuple(array.shape) != shape:
+        return f"its shape is {list(array.shape)}, the modulator's pixel array is {list(shape)} (rows, columns)"
+    if array.dtype.kind not in PATTERN_DTYPE_KINDS[content]:
+        wanted = {"PHASE_RAD": "floating-point phases", "LEVELS": "integer drive levels", "BINARY": "integer or boolean mirror states"}
+        return f"a {content} pattern holds {wanted[content]}, not {array.dtype}"
+    if content == "PHASE_RAD" and not bool(np.all(np.isfinite(array))):
+        return "its phases are not all finite"
+    if content == "BINARY" and array.dtype.kind != "b" and not bool(np.all((array == 0) | (array == 1))):
+        return "its mirror states are not all 0 or 1"
+    if content == "LEVELS" and array.size and levels is not None:
+        low, high = int(array.min()), int(array.max())
+        if low < 0 or high >= levels:
+            return f"its drive levels run {low} .. {high}; the phase responses used take 0 .. {levels - 1}"
+    return None
+
+
+def resolve_patterns(project: Any, elements: Iterable[Any], wavelengths_nm: Iterable[float], *,
+                     files: Mapping[str, bytes] | None = None, directory: Path | str | None = None,
+                     require_files: bool = True) -> tuple[dict[str, np.ndarray], dict[str, bytes], list[LocalRunProblem]]:
+    """Check the pattern of every compiled element of ``project`` (module docstring) and read its ``FILE`` patterns:
+    ``(store, file_bytes, problems)`` -- the arrays by SHA-256, the files' bytes by file name, and a problem per component
+    whose pattern is refused. ``require_files=False``: a pattern file found nowhere is not refused (an identity of the
+    Project: the request binds the file by its SHA-256 alone); one that is found is checked."""
+
+    waves = tuple(wavelengths_nm)
+    by_id = {c.instance_id: c for c in project.components}
+    store: dict[str, np.ndarray] = {}
+    file_bytes: dict[str, bytes] = {}
+    problems: list[LocalRunProblem] = []
+
+    def refuse(code: LocalRunErrorCode, message: str, where: str) -> None:
+        problems.append(LocalRunProblem(code, message, where))
+
+    for element in elements:
+        component = by_id[element.instance_id]
+        where = f"component {element.instance_id}"
+        pattern = component.modulator_pattern
+        model = element.model
+        if not isinstance(model, ModulatorModelV1):
+            if pattern is not None:
+                refuse(LocalRunErrorCode.MODULATOR_PATTERN_CONTENT_UNSUPPORTED,
+                       f"{element.identity.label} is a {element.model.model_kind} model, not a MODULATOR: it shows no modulator_pattern "
+                       "(remove it, or place a modulator)", where)
+            continue
+        if pattern is None:
+            refuse(LocalRunErrorCode.MODULATOR_PATTERN_REQUIRED,
+                   f"{element.identity.label} is a {model.mechanism} modulator: its component states the pattern it shows "
+                   "(modulator_pattern: a UNIFORM value, or a FILE .npy array beside the Project with its SHA-256)", where)
+            continue
+        allowed = PATTERN_CONTENTS_BY_MECHANISM[model.mechanism]
+        if pattern.content not in allowed:
+            refuse(LocalRunErrorCode.MODULATOR_PATTERN_CONTENT_UNSUPPORTED,
+                   f"a {model.mechanism} modulator shows {' or '.join(sorted(allowed))} patterns, not {pattern.content}", where)
+            continue
+        levels = None
+        if pattern.content == "LEVELS":
+            used = _responses_used(element, waves)
+            if not used:
+                stated = ", ".join(f"{r.wavelength_nm:g}" for r in element.surfaces[0].interaction.responses or ()) or "none"
+                refuse(LocalRunErrorCode.MODULATOR_PATTERN_CONTENT_UNSUPPORTED,
+                       f"a LEVELS pattern needs the modulator's phase response at the light's wavelength: {element.identity.label} "
+                       f"states responses at {stated} nm, the sources emit at {', '.join(f'{w:g}' for w in waves)} nm "
+                       "(show PHASE_RAD values, or state the response)", where)
+                continue
+            levels = min(_levels(r) for r in used)
+        if not isinstance(pattern, FilePatternV1):
+            if levels is not None and int(float(pattern.value)) >= levels:
+                refuse(LocalRunErrorCode.MODULATOR_PATTERN_INVALID,
+                       f"the uniform drive level {pattern.value} is outside 0 .. {levels - 1} of the phase responses used", where)
+            continue
+        data = pattern_bytes(pattern.file_name, files, directory)
+        if data is None and not require_files:
+            continue
+        if data is None:
+            beside = "the given pattern files" if directory is None else f"the given pattern files or {Path(directory) / pattern.file_name}"
+            refuse(LocalRunErrorCode.MODULATOR_PATTERN_MISSING,
+                   f"the pattern file {pattern.file_name!r} is in none of {beside} (put it beside the Project, name its "
+                   "directory, or pass its bytes)", where)
+            continue
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != pattern.sha256:
+            refuse(LocalRunErrorCode.MODULATOR_PATTERN_HASH_MISMATCH,
+                   f"the pattern file {pattern.file_name!r} has SHA-256 {digest}; the Project states {pattern.sha256}", where)
+            continue
+        try:
+            array = pattern_array(data)
+        except ValueError as exc:
+            refuse(LocalRunErrorCode.MODULATOR_PATTERN_INVALID, f"the pattern file {pattern.file_name!r}: {exc}", where)
+            continue
+        shape = (model.pixel_count[1], model.pixel_count[0])
+        why = _array_problem(array, pattern.content, shape, levels)
+        if why is not None:
+            refuse(LocalRunErrorCode.MODULATOR_PATTERN_INVALID, f"the pattern file {pattern.file_name!r}: {why}", where)
+            continue
+        file_bytes[pattern.file_name] = data
+        if digest not in store:
+            kept = np.array(array, dtype=np.float64)
+            kept.setflags(write=False)
+            store[digest] = kept
+    return store, file_bytes, problems
+

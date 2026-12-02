@@ -106,12 +106,14 @@ PROJECT_OPS: dict[str, dict[str, Any]] = {
     "set_component_product": {
         "summary": "Point a component at a public optical SKU (see catalog_products). A component using a declared optical model "
                    "becomes a catalog component again (its custom_part and optical_model_id are removed; the model stays in "
-                   "optical_models).",
+                   "optical_models). A modulator keeps its modulator_pattern (a pattern on a product that is no modulator is "
+                   "refused by the check, MODULATOR_PATTERN_CONTENT_UNSUPPORTED).",
         "fields": {"instance_id": "component id", "optical_sku": "OS-OPT-...", "catalog_version": "catalog release (optional; null removes)"},
     },
     "set_component_model": {
         "summary": "Make a component the customer's own optic simulated with a declared optical model: product removed, custom_part "
-                   "{custom_part_key, description} set (kept when present), optical_model_id set. Not for a source, detector or dump.",
+                   "{custom_part_key, description} set (kept when present), optical_model_id set. Not for a source, detector or dump. "
+                   "A modulator keeps its modulator_pattern (a pattern left on a model that is no MODULATOR is refused).",
         "fields": {"instance_id": "component id", "optical_model_id": "a model_id of optical_models",
                    "custom_part_key": "optional (default own-<instance_id>)", "description": "optional free text (default: the model id)"},
     },
@@ -132,7 +134,7 @@ PROJECT_OPS: dict[str, dict[str, Any]] = {
     "add_optical_model": {
         "summary": "Append a ProjectOpticalModelV1 to optical_models, with the materials / coatings it needs (an entry identical to one "
                    "already declared is shared; a different one with the same id is refused). Kinds: SURFACE_SEQUENCE, SURFACE_SET, "
-                   "POLARIZATION_ELEMENT, NEUTRAL_DENSITY, APERTURE_STOP, IDEAL_THIN_LENS, TABULATED_THIN_LENS, FARADAY_ROTATOR, DIFFRACTION_GRATING, FACET_SOLID, NONLINEAR_CRYSTAL, MODULATOR (read; not yet simulated), COMPOUND (members: "
+                   "POLARIZATION_ELEMENT, NEUTRAL_DENSITY, APERTURE_STOP, IDEAL_THIN_LENS, TABULATED_THIN_LENS, FARADAY_ROTATOR, DIFFRACTION_GRATING, FACET_SOLID, NONLINEAR_CRYSTAL, MODULATOR (a spatial light modulator: its component states the pattern it shows, modulator_pattern), COMPOUND (members: "
                    "other models of the Project). "
                    "catalog_model / import_prescription / build_native_model return ready documents.",
         "fields": {"optical_model": "{model_id, display_name?, model, frame?, design_geometry?}",

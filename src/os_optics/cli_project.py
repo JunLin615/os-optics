@@ -74,6 +74,26 @@ def _out(document: object) -> None:
     print(json.dumps(document, indent=2, ensure_ascii=True))
 
 
+PATTERN_DIR_HELP = ("the directory holding the Project's FILE modulator patterns (.npy files named by modulator_pattern.file_name, "
+                    "checked against their SHA-256; default: the Project file's directory)")
+
+
+def add_pattern_dir_argument(parser: argparse.ArgumentParser) -> None:
+    """Add ``--pattern-dir`` (``pattern_directory``)."""
+
+    parser.add_argument("--pattern-dir", metavar="DIR", help=PATTERN_DIR_HELP)
+
+
+def pattern_directory(args: argparse.Namespace) -> Path | None:
+    """Where a command reads the Project's ``FILE`` modulator patterns: ``--pattern-dir``, else the directory of the Project
+    file (``None`` for a Project read from standard input)."""
+
+    if getattr(args, "pattern_dir", None):
+        return Path(args.pattern_dir)
+    project = getattr(args, "project", None)
+    return None if project in (None, "-") else Path(project).parent
+
+
 def _capabilities(args: argparse.Namespace) -> int:
     from .local import json_api
 
@@ -96,7 +116,7 @@ def _check(args: argparse.Namespace) -> int:
     catalog = _read_bytes(args.catalog, "catalog") if args.catalog else None
     if project is None or (args.catalog and catalog is None):
         return USAGE_ERROR
-    reply = json_api.check_project(project, catalog=catalog)
+    reply = json_api.check_project(project, catalog=catalog, pattern_dir=pattern_directory(args))
     if not reply["ok"]:
         _out({"status": "ERROR", "problems": reply["error"]["problems"],
               **({"optical_solids": reply["optical_solids"]} if reply.get("optical_solids") is not None else {})})
@@ -210,6 +230,7 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
                                                "(JSON with status ERROR and the problems)")
     check.add_argument("project", help="path to a Project JSON file ('-' = standard input)")
     check.add_argument("--catalog", help="check against this public optical catalog JSON instead of the release the Project pins")
+    add_pattern_dir_argument(check)
     check.set_defaults(handler=_check)
     update = project_commands.add_parser("update", help="apply headless Project edit operations and report the check of the result",
                                          description=UPDATE_DESCRIPTION,

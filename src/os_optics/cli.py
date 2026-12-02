@@ -380,6 +380,7 @@ def _project_run(args: argparse.Namespace) -> int:
             run_configured_project,
             run_optical_project,
         )
+        from .cli_project import pattern_directory
 
         if args.out_dir:
             from .local.artifacts import _is_link
@@ -409,7 +410,7 @@ def _project_run(args: argparse.Namespace) -> int:
             with monitored(monitor):
                 configured = run_configured_project(document, catalog=catalog, model_kind=args.model_kind, view_settings=settings,
                                                     ray_data=args.ray_data, configuration_ids=args.configuration,
-                                                    output_dir=args.out_dir)
+                                                    output_dir=args.out_dir, pattern_dir=pattern_directory(args))
         except RunStopped as stopped:
             return _stopped(stopped, document, monitor, contract, args.out_dir)
         except LocalRunError as exc:
@@ -423,7 +424,8 @@ def _project_run(args: argparse.Namespace) -> int:
     try:
         # (the run directory is written inside the run, so the monitor stops a write that would pass the artifact limit)
         run = run_optical_project(document, catalog=catalog, model_kind=args.model_kind, view_settings=settings,
-                                  ray_data=args.ray_data, monitor=monitor, output_dir=args.out_dir or None)
+                                  ray_data=args.ray_data, monitor=monitor, output_dir=args.out_dir or None,
+                                  pattern_dir=pattern_directory(args))
     except RunStopped as stopped:
         return _stopped(stopped, document, monitor, contract, args.out_dir)
     except LocalRunError as exc:
@@ -860,6 +862,7 @@ def _main(argv: list[str] | None, prog: str, started: dict | None = None) -> int
                             epilog=EXIT_CODE_HELP)
     proj_sub = p_proj.add_subparsers(dest="project_command", required=True)
     from .cli_paraxial import EXAMPLE_POINTER
+    from .cli_project import add_pattern_dir_argument
 
     example = proj_sub.add_parser("example", help="print a complete reference Project to copy and edit", epilog=EXAMPLE_POINTER)
     example.add_argument("--kind", choices=list(EXAMPLE_KIND_CHOICES), help="which reference design (default: focus)")
@@ -897,6 +900,7 @@ def _main(argv: list[str] | None, prog: str, started: dict | None = None) -> int
                                          "again in canonical form). A run never writes through a symbolic link "
                                          "or junction: --out-dir itself, or one under it (exit 64)")
     p_run.add_argument("-o", "--output", help="also write only the Local Validation record (JSON) to this file")
+    add_pattern_dir_argument(p_run)
     add_status_contract_argument(p_run)
     p_run.add_argument("--pupil-rays", choices=["OUTER_RING", "ALL", "NONE"], default="OUTER_RING",
                        help="which Engine pupil rays the 3D view draws (display only; default OUTER_RING)")

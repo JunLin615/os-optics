@@ -68,7 +68,8 @@ def current_identity(workspace: OpticalWorkspaceV1, *, catalog: Any = None) -> d
                                 "physics_input_hash": None,
                                 "targets_digest": project_targets_digest(project), "engine_build_id": engine_build_id()}
     try:
-        lowered = lower_project(project, catalog)
+        # (a modulator's pattern file is bound by its SHA-256: the identity does not read it)
+        lowered = lower_project(project, catalog, require_pattern_files=False)
     except LocalRunError as exc:
         identity["check"] = {"ok": False, "problems": [p.as_dict() for p in exc.problems], "warnings": []}
         return identity

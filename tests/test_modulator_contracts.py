@@ -34,7 +34,6 @@ from os_optics._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from os_optics._vendor.shared_contracts.optical_view import MODULATOR_SURFACE_ID, OpticBodyGeometryV1
 from os_optics.local import load_public_catalog, lower_project
 from os_optics.local.configurations import lower_configurations
-from os_optics.local.errors import LocalRunError, LocalRunErrorCode
 from os_optics.optical_view import optic_mesh, section
 from os_optics.optical_view.builder import optic_body
 
@@ -259,23 +258,22 @@ def test_a_declared_modulator_states_the_face_frame():
         ProjectDocumentV2.model_validate(doc)
 
 
-def test_this_runtime_reads_a_modulator_and_refuses_to_simulate_it():
-    with pytest.raises(LocalRunError) as caught:
-        lower_project(modulator_project(lcos_model(), {"kind": "UNIFORM", "content": "PHASE_RAD", "value": "0"}))
-    assert {p.code for p in caught.value.problems} == {LocalRunErrorCode.SIMULATION_MODEL_UNSUPPORTED}
-    assert "MODULATOR" in str(caught.value)
+def test_this_runtime_lowers_a_declared_modulator_with_its_pattern():
+    lowered = lower_project(modulator_project(lcos_model(), {"kind": "UNIFORM", "content": "PHASE_RAD", "value": "0"}))
+    (surface,) = lowered.request.project.components[1].surfaces
+    assert surface.interaction.kind == "modulator" and surface.interaction.pattern.uniform_value == 0.0
+    assert lowered.patterns == {}
 
 
 @pytest.mark.parametrize(("sku", "pattern"), [(SLM, {"kind": "UNIFORM", "content": "PHASE_RAD", "value": "0"}),
                                               (DMD, {"kind": "UNIFORM", "content": "BINARY", "value": "1"})])
-def test_a_catalog_modulator_is_read_and_refused_alike(sku, pattern):
+def test_a_catalog_modulator_is_lowered_alike(sku, pattern):
     device = {"instance_id": "M", "optical_role": "other_optical", "product": {"optical_sku": sku, "catalog_version": "2000-01-01.1"},
               "nominal_pose": {"position_mm": [0.0, 0.0, 0.0], "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]}, "modulator_pattern": pattern}
     doc = project([source(position=(0.0, 0.0, 100.0), wavelength_nm=532.0, quaternion=(0.0, 1.0, 0.0, 0.0)), device],
                   [plane("OUT", (0.0, 0.0, 150.0), quaternion=(1.0, 0.0, 0.0, 0.0))])
-    with pytest.raises(LocalRunError) as caught:
-        lower_project(doc, MODULATOR_CATALOG.read_bytes())
-    assert {p.code for p in caught.value.problems} == {LocalRunErrorCode.SIMULATION_MODEL_UNSUPPORTED}
+    (surface,) = lower_project(doc, MODULATOR_CATALOG.read_bytes()).request.project.components[1].surfaces
+    assert surface.interaction.kind == "modulator" and surface.interaction.pattern.content == pattern["content"].lower()
 
 
 # ------------------------------------------------------------------------------------------------ scene

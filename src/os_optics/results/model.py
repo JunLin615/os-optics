@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -18,6 +19,7 @@ from ..optics.interference.source_coherence import request_source_coherence
 from ..local.artifacts import (
     ENGINE_REQUEST_FILE,
     MANIFEST_FILE,
+    PATTERN_FILE_NAME,
     PROJECT_FILE,
     RAY_DATA_FILE,
     RUN_FILES,
@@ -295,6 +297,17 @@ class RunResults:
     #: The Engine build id of the Engine that computes this object's analyses, when its holder knows it (an evaluation held
     #: in memory: its session's); ``None``: an analysis identifies the build itself (``os_optics.analysis.document``).
     engine_build_id: str | None = None
+    #: The run's modulator pattern files by file name (the ``.npy`` files its manifest lists beside ``project.json``).
+    pattern_files: dict[str, bytes] = field(default_factory=dict)
+
+    @property
+    def patterns(self) -> dict[str, Any]:
+        """The run's modulator pattern arrays by the SHA-256 of their files (``local/patterns.py``): the store an Engine
+        evaluation of ``request`` reads (``os_optics.evaluate(patterns=)``)."""
+
+        from ..local.patterns import pattern_array
+
+        return {hashlib.sha256(data).hexdigest(): pattern_array(data) for data in self.pattern_files.values()}
 
     # ------------------------------------------------------------------------------------------------- identity
     def identity(self) -> dict[str, Any]:
@@ -1207,10 +1220,32 @@ def results_from_files(files: Mapping[str, bytes], *, verify: bool = False) -> R
     return RunResults(result=result, ray_data=ray_data if isinstance(ray_data, dict) else None,
                       manifest=manifest if isinstance(manifest, dict) else None, numerical=numerical, integrity_problems=problems,
                       request=request_doc if isinstance(request_doc, dict) else None, project=project if isinstance(project, dict) else None,
-                      later_attempt=later_attempt(read))
+                      later_attempt=later_attempt(read),
+                      pattern_files={name: bytes(data) for name, data in files.items() if PATTERN_FILE_NAME.match(name)})
 
 
 RUN_FILE_NAMES = (MANIFEST_FILE, *(name for _role, name, _media, _what in RUN_FILES))
+
+
+def _listed_patterns(manifest_path: Path) -> list[str]:
+    """The modulator pattern files a run directory's manifest lists (``local/artifacts.py`` ``PATTERN_FILE_NAME``)."""
+
+    try:
+        return listed_pattern_names(manifest_path.read_bytes())
+    except OSError:
+        return []
+
+
+def listed_pattern_names(manifest_bytes: bytes) -> list[str]:
+    """The modulator pattern files a run manifest (its bytes) lists by name."""
+
+    try:
+        manifest = json.loads(manifest_bytes)
+    except (ValueError, RecursionError):
+        return []
+    entries = manifest.get("files") if isinstance(manifest, dict) else None
+    return [entry["name"] for entry in entries if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+            and PATTERN_FILE_NAME.match(entry["name"])] if isinstance(entries, list) else []
 
 
 def load_run(run: Any, *, verify: bool = False) -> RunResults:
@@ -1234,7 +1269,7 @@ def load_run(run: Any, *, verify: bool = False) -> RunResults:
             raise ResultsError(RUN_NOT_READABLE, f"{directory} has no {MANIFEST_FILE}: no run was completed into it; run "
                                                  "'os-optics project run' into it")
         files = {}
-        for name in (*RUN_FILE_NAMES, STOPPED_FILE):
+        for name in (*RUN_FILE_NAMES, STOPPED_FILE, *_listed_patterns(directory / MANIFEST_FILE)):
             target = directory / name
             if target.is_file():
                 try:

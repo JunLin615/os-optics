@@ -501,6 +501,9 @@ def _thin_shape(model: Any) -> dict[str, Any]:
     if getattr(model, "edge_half_widths_mm", None) is not None:
         hx, hy = _floats(model.edge_half_widths_mm)
         return {"shape": "BOX", "center_mm": (0.0, 0.0, z), "half_extents_mm": (hx, hy, 0.0)}
+    if model.model_kind == "MODULATOR":  # (no stated device face: the pixel array)
+        hx, hy = (float(pitch) * count / 2.0 for pitch, count in zip(model.pitch_mm, model.pixel_count))
+        return {"shape": "BOX", "center_mm": (0.0, 0.0, z), "half_extents_mm": (hx, hy, 0.0)}
     return {"shape": "CYLINDER", "diameter_mm": 2.0 * float(model.edge_radius_mm), "z_min_mm": z, "z_max_mm": z}
 
 

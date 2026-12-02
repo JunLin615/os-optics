@@ -56,6 +56,12 @@ handle this runtime does not hold is refused with ``EVALUATION_HANDLE_UNKNOWN`` 
 ``EVALUATION_HANDLE_LIMIT`` when a prepare finds every handle at the bound evaluating. Handles live in this process's
 memory: a restarted host process holds none.
 
+Modulator patterns: a Project whose modulator shows a ``FILE`` pattern (``os_optics.local.patterns``) needs the pattern
+file's bytes. ``check_project``, ``run_project``, ``evaluate_project`` and ``prepare_evaluation`` take them as
+``pattern_files``, the ``{file name: bytes}`` file map of the call (from a Python host ``check_project`` and
+``evaluate_project`` also take ``pattern_dir``, and a Project given as a file path finds them in its directory); a missing, altered or unsuitable file is refused with its
+``MODULATOR_PATTERN_*`` code, and ``run_project`` returns each pattern file among its run ``files``.
+
 ``import_prescription(text, options=None)`` imports a lens prescription (``os_optics.prescription``; formats:
 ``capabilities()["prescription_formats"]``) as Project-native optical models: ``{"ok": True, "format", "model_id",
 "optical_models", "model_materials", "model_coatings", "component", "report"}`` (with ``options["into"]``, a Project: also
@@ -970,8 +976,9 @@ def _effective(numerical: Any, names: tuple[str, ...]) -> dict[str, Any]:
     return {name: getattr(numerical, name) for name in names}
 
 
-@api_method("project")
-def check_project(document: Any, *, catalog: Any = None, edge_review_ratio: float | None = None) -> dict[str, Any]:
+@api_method("project", file_map="pattern_files")
+def check_project(document: Any, pattern_files: Any = None, *, catalog: Any = None, edge_review_ratio: float | None = None,
+                  pattern_dir: Any = None) -> dict[str, Any]:
     """Validate a Project without running the Engine: the ``ProjectDocumentV2`` contract, then the same fail-closed
     lowering a run performs (catalog binding, declared models, source physics, metrics). On success returns the normalized
     document (``payload()``), its osc1 ``project_hash``, the Engine ``input_hash`` a run would use, the catalog binding
@@ -996,14 +1003,18 @@ def check_project(document: Any, *, catalog: Any = None, edge_review_ratio: floa
     never refuse a Project. A Project the solid check refuses gives ``{"ok": False, "error": ...,
     "optical_solids": <the report>}``, each problem with its ``details``. ``catalog`` (Python hosts): a catalog release
     to check against instead of the one the Project pins. ``edge_review_ratio``: the review ratio of the reported
-    ``optical_solids`` (``inspect_optical_solids``; default 0.35)."""
+    ``optical_solids`` (``inspect_optical_solids``; default 0.35). ``pattern_files``: ``{file name: bytes}`` of the Project's
+    ``FILE`` modulator patterns (``os_optics.local.patterns``; a Python host's Project given as a path also reads them
+    beside it, and ``pattern_dir`` -- Python hosts, ``project check --pattern-dir`` -- names the directory to read them
+    from); a pattern file found nowhere is refused, ``MODULATOR_PATTERN_MISSING``."""
 
     try:
         band = _edge_band(edge_review_ratio)
+        files, pattern_dir = _pattern_sources(pattern_files, document, pattern_dir)
         project = load_project(document)
         if project.configurations:
-            return _check_configurations(project, catalog)
-        lowered = lower_project(project, catalog)
+            return _check_configurations(project, catalog, files, pattern_dir)
+        lowered = lower_project(project, catalog, pattern_files=files, pattern_dir=pattern_dir)
     except LocalRunError as exc:
         refused = _error(exc.problems)
         if exc.optical_solids is not None:  # the whole solid report, as for an accepted Project
@@ -1030,7 +1041,22 @@ def check_project(document: Any, *, catalog: Any = None, edge_review_ratio: floa
     }
 
 
-def _check_configurations(project: ProjectDocumentV2, catalog: Any) -> dict[str, Any]:
+def _pattern_sources(pattern_files: Any, document: Any, pattern_dir: Any = None) -> tuple[dict[str, bytes] | None, Any]:
+    """``(files, directory)``: a host's ``pattern_files`` map (``LocalRunError`` ``MODULATOR_PATTERN_INVALID`` when it is no
+    ``{file name: bytes}`` map) and ``pattern_dir``, else the directory of a Project given as a path
+    (``os_optics.local.patterns``)."""
+
+    from .patterns import PATTERN_FILES_SHAPE, project_directory
+
+    files = None
+    if pattern_files is not None:
+        files, error = _file_map(pattern_files, PATTERN_FILES_SHAPE)
+        if error is not None:
+            raise LocalRunError([LocalRunProblem(LocalRunErrorCode.MODULATOR_PATTERN_INVALID, PATTERN_FILES_SHAPE, "pattern_files")])
+    return files, pattern_dir if pattern_dir is not None else project_directory(document)
+
+
+def _check_configurations(project: ProjectDocumentV2, catalog: Any, pattern_files: Any = None, pattern_dir: Any = None) -> dict[str, Any]:
     """``check_project`` of a Project with configurations: every configuration lowered on its own
     (``lower_configurations``). ``configurations`` lists per configuration ``ok``, its ``project_hash`` (of
     ``configured(id)``) and, when it can be lowered, its ``engine_input_hash``, ``compute_budget``,
@@ -1041,7 +1067,8 @@ def _check_configurations(project: ProjectDocumentV2, catalog: Any) -> dict[str,
     that lowers (configurations change poses, sources and budgets, never which models the components use);
     ``warnings`` collects every configuration's, each with its ``configuration_id``."""
 
-    lowerings = lower_configurations(project, catalog)
+    lowerings = lower_configurations(project, catalog, session=EvaluationSession(catalog=catalog, pattern_files=pattern_files,
+                                                                                pattern_dir=pattern_dir))
     rows, warnings = [], []
     for item in lowerings:
         cid, low = item.configuration_id, item.lowered
@@ -1321,9 +1348,9 @@ def stopped_reply(stopped: RunStopped) -> dict[str, Any]:
                       "problems": [{"code": stopped.cause, "message": stopped.message, "location": f"phase {stopped.phase}"}]}}
 
 
-@api_method("run")
+@api_method("run", file_map="pattern_files")
 def run_project(document: Any, view_settings: Any = None, output_dir: str | None = None, ray_data: str = "full",
-                configuration_ids: Any = None, resource_limits: Any = None) -> dict[str, Any]:
+                configuration_ids: Any = None, resource_limits: Any = None, pattern_files: Any = None) -> dict[str, Any]:
     """One local run (``run_optical_project``): the Engine result, the Local Validation record and the Optical
     Simulation View from one Engine execution.
 
@@ -1368,6 +1395,9 @@ def run_project(document: Any, view_settings: Any = None, output_dir: str | None
     interrupt that lands once the run's manifest is in place answers with the completed run, and no stop record is
     written. A monitored run that completes also returns ``progress`` (``RunMonitor.summary``: seconds per phase, elapsed time, peak memory read, run-file
     bytes, the estimate and the limits).
+
+    ``pattern_files``: ``{file name: bytes}`` of the Project's ``FILE`` modulator patterns (``check_project``); ``files``
+    then also holds each, beside ``project.json``.
     """
 
     monitor = active_monitor()
@@ -1387,11 +1417,12 @@ def run_project(document: Any, view_settings: Any = None, output_dir: str | None
                 setattr(monitor, name, value)
         if monitor is not None:
             monitor.files_in_memory = True
+        patterns, pattern_dir = _pattern_sources(pattern_files, document)
         project = load_project(document)
         with monitored(monitor):
             if project.configurations or configuration_ids is not None:
                 configured = run_configured_project(project, view_settings=settings, ray_data=ray_data,
-                                                    configuration_ids=configuration_ids)
+                                                    configuration_ids=configuration_ids, pattern_files=patterns, pattern_dir=pattern_dir)
                 files = configurations_run_files(configured)
                 verify = None
                 if output_dir is not None:
@@ -1401,7 +1432,8 @@ def run_project(document: Any, view_settings: Any = None, output_dir: str | None
                         return refused
                     verify = list(written_run_problems(files, output_dir))
                 return _configured_reply(configured, files, verify)
-            run = run_optical_project(project, view_settings=settings, ray_data=ray_data)
+            run = run_optical_project(project, view_settings=settings, ray_data=ray_data, pattern_files=patterns,
+                                      pattern_dir=pattern_dir)
             files = run_artifact_files(run)  # a view the run's coordinates cannot draw is a refusal too
             with phase("reply"):  # (the run's summary and documents: a monitored caller sees this step too)
                 reply = {**outcome_lead(run.local_validation.simulation.outcome, run.status.value),
@@ -1524,9 +1556,10 @@ def _evaluation_reply(evaluation: Any) -> dict[str, Any]:
     }
 
 
-@api_method("run")
-def evaluate_project(document: Any, outputs: Any = None, exclude: Any = None, targets: Any = None, view_settings: Any = None, *,
-                     catalog: Any = None, configuration_id: str | None = None) -> dict[str, Any]:
+@api_method("run", file_map="pattern_files")
+def evaluate_project(document: Any, outputs: Any = None, exclude: Any = None, targets: Any = None, view_settings: Any = None,
+                     pattern_files: Any = None, *, catalog: Any = None, configuration_id: str | None = None,
+                     pattern_dir: Any = None) -> dict[str, Any]:
     """A selective evaluation of a Project (``os_optics.local.evaluate_project``): it computes the capabilities and presets
     named in ``outputs`` (default ``["readings"]``: each beam's arrival at each plane with its traced power and the
     model-scope findings; ``["complete"]``: everything a run computes) and what they require, nothing in ``exclude``, and
@@ -1534,7 +1567,8 @@ def evaluate_project(document: Any, outputs: Any = None, exclude: Any = None, ta
     ``view_settings``: what the view draws when ``view`` is computed, as for ``run_project`` (display only).
     ``catalog`` (Python hosts): the public catalog to use instead of the release the Project pins. ``configuration_id``
     (Python hosts and ``project evaluate --configuration``): the configuration to evaluate, of a Project that declares
-    configurations.
+    configurations. ``pattern_files``: ``{file name: bytes}`` of the Project's ``FILE`` modulator patterns, and
+    ``pattern_dir`` (Python hosts) where to read them (``check_project``).
     Nothing is written and no run file is returned: a run directory and a Local Validation record come from ``run_project``.
     ``record`` and ``ray_paths`` can be named (they are computed), but their documents -- the Local Validation record and
     the ray data -- are not part of this reply: they come from ``run_project``.
@@ -1575,9 +1609,10 @@ def evaluate_project(document: Any, outputs: Any = None, exclude: Any = None, ta
             return {"ok": False, "error": {"code": EVALUATION_INPUT_INVALID, "message": str(exc),
                                            "problems": [{"code": EVALUATION_INPUT_INVALID, "message": str(exc)}]}}
         settings = _view_settings(view_settings)
+        patterns, pattern_dir = _pattern_sources(pattern_files, document, pattern_dir)
         project = configured_project(document, configuration_id)
         with monitored(monitor):
-            evaluation = EvaluationSession(catalog=catalog).evaluation(project, names if names is not None else ("readings",), excluded,
+            evaluation = EvaluationSession(catalog=catalog, pattern_files=patterns, pattern_dir=pattern_dir).evaluation(project, names if names is not None else ("readings",), excluded,
                                                                        selected, view_settings=settings, facts=facts)
             with phase("reply"):
                 reply = _evaluation_reply(evaluation)
@@ -1637,15 +1672,17 @@ def _input_invalid(message: str) -> dict[str, Any]:
                                    "problems": [{"code": EVALUATION_INPUT_INVALID, "message": message}]}}
 
 
-@api_method("run")
-def prepare_evaluation(document: Any) -> dict[str, Any]:
+@api_method("run", file_map="pattern_files")
+def prepare_evaluation(document: Any, pattern_files: Any = None) -> dict[str, Any]:
     """Prepare evaluations of a Project (``os_optics.local.prepared``): the Project lowered in a new
     ``EvaluationSession`` that this runtime keeps under the returned handle, for ``evaluate_prepared``. Returns ``{"ok":
     True, "handle", "project_hash", "engine_input_hash", "catalog_version", "max_handles", "handles", "notices"}``
     (``handles``: how many this runtime holds now; ``notices``: an ``EVALUATION_HANDLE_EVICTED`` notice for each handle
     evicted to stay within ``max_handles``). Refusals: a Project that cannot be simulated (``LOCAL_RUN_ERROR``, as
     ``evaluate_project``; no handle is made), ``EVALUATION_HANDLE_LIMIT`` when the bound is reached and every handle is
-    evaluating. Under a monitor, a stop while the Project is lowered returns ``stopped_reply``."""
+    evaluating. Under a monitor, a stop while the Project is lowered returns ``stopped_reply``. ``pattern_files``:
+    ``{file name: bytes}`` of the Project's ``FILE`` modulator patterns (``check_project``), kept by the handle for every
+    candidate it evaluates."""
 
     monitor = active_monitor()
     project = None
@@ -1653,8 +1690,9 @@ def prepare_evaluation(document: Any) -> dict[str, Any]:
     if refused is not None:
         return refused
     try:
+        patterns, pattern_dir = _pattern_sources(pattern_files, document)
         project = configured_project(document, None)
-        session = EvaluationSession()
+        session = EvaluationSession(pattern_files=patterns, pattern_dir=pattern_dir)
         with monitored(monitor), phase("lower"):
             lowered = session.lowering(project, check_solids=False)
     except LocalRunError as exc:

@@ -61,6 +61,9 @@ from .artifacts import (
     JSON_MEDIA_TYPE,
     LOCAL_VALIDATION_FILE,
     MANIFEST_FILE,
+    NPY_MEDIA_TYPE,
+    PATTERN_DESCRIPTION,
+    PATTERN_ROLE_PREFIX,
     PROJECT_FILE,
     SIMULATION_RESULT_FILE,
     RUN_FILES,
@@ -74,6 +77,7 @@ from .artifacts import (
 )
 from .catalog import load_project
 from .errors import LocalRunError, LocalRunErrorCode, LocalRunProblem, fail
+from .patterns import project_directory
 from .evaluate import EvaluationSession
 from .lowering import LoweredProject
 from .run import LocalOpticalRun, completed_write, session_run, stop_run
@@ -315,6 +319,8 @@ def run_configured_project(
     view_settings: OpticalViewSettingsV1 | None = None,
     ray_data: str = RAY_DATA_FULL,
     configuration_ids: Sequence[str] | None = None,
+    pattern_files: Mapping[str, bytes] | None = None,
+    pattern_dir: Path | str | None = None,
 ) -> ConfiguredProjectRun:
     """Run every configuration of a Project (module docstring), or those ``configuration_ids`` names, each as its own
     Project -- the run ``run_optical_project`` makes of it, with the same ``catalog``, ``model_kind``, ``runtime_kind``,
@@ -329,17 +335,21 @@ def run_configured_project(
     and ``output_dir`` is left as it was. A configuration whose Engine execution fails is kept as ``FAILED`` with its
     problems; budgets that run out make that configuration's run ``PARTIAL``, never another's. A monitored run that is
     stopped (``run_control.monitored``) raises ``RunStopped`` with its record, written into ``output_dir``
-    (``run_stopped.json``), as ``run_optical_project`` does."""
+    (``run_stopped.json``), as ``run_optical_project`` does. ``pattern_files`` / ``pattern_dir``: where the Project's
+    ``FILE`` modulator patterns are read from (``run_optical_project``)."""
 
     if ray_data not in RAY_DATA_LEVELS:
         raise ValueError(f"ray_data is one of {', '.join(RAY_DATA_LEVELS)}, not {ray_data!r}")
+    if pattern_dir is None:
+        pattern_dir = project_directory(project)
     document = load_project(project)
     held: dict[str, Any] = {}  # (the run being written: what a stop after its move into place answers with)
     attempt = begin_attempt()
     try:
         # (one session for every configuration: the catalog, the compiled elements and the Engine build id are shared, and
         # each configuration's run uses the lowering made here, before anything is traced)
-        session = EvaluationSession(catalog=catalog, model_kind=model_kind, runtime_kind=runtime_kind)
+        session = EvaluationSession(catalog=catalog, model_kind=model_kind, runtime_kind=runtime_kind, pattern_files=pattern_files,
+                                    pattern_dir=pattern_dir)
         lowerings = lower_configurations(document, catalog, model_kind=model_kind, configuration_ids=configuration_ids,
                                          session=session)
         run = _run_configured(document, session, lowerings, view_settings=view_settings, ray_data=ray_data)
@@ -394,7 +404,16 @@ def _sha256(data: bytes) -> str:
 
 def _top_files(run: ConfiguredProjectRun) -> dict[str, bytes]:
     return {PROJECT_FILE: canonical_json_bytes(run.project.payload()),
-            COMPARISON_FILE: canonical_json_bytes(run.comparison.model_dump(mode="json", by_alias=True))}
+            COMPARISON_FILE: canonical_json_bytes(run.comparison.model_dump(mode="json", by_alias=True)),
+            # (the Project's modulator pattern files beside its project.json, as its configurations' runs read them: the run
+            # directory's project.json reopens with them)
+            **{name: data for name, data in sorted(_run_patterns(run).items())}}
+
+
+def _run_patterns(run: ConfiguredProjectRun) -> dict[str, bytes]:
+    """The modulator pattern files the configurations' runs read, by name."""
+
+    return {name: data for c in run.configurations if c.run is not None for name, data in c.run.pattern_files.items()}
 
 
 def _manifest(run: ConfiguredProjectRun, top: Mapping[str, bytes], manifests: Mapping[str, bytes | None]) -> dict[str, Any]:
@@ -423,7 +442,9 @@ def _manifest(run: ConfiguredProjectRun, top: Mapping[str, bytes], manifests: Ma
         "configurations": entries,
         "comparison": {"analysis": run.comparison.analysis, "execution": run.comparison.execution.model_dump(mode="json")},
         "files": [{"role": role, "name": name, "media_type": media, "description": what, "bytes": len(top[name]),
-                   "sha256": _sha256(top[name])} for role, name, media, what in CONFIGURATIONS_FILES],
+                   "sha256": _sha256(top[name])} for role, name, media, what in CONFIGURATIONS_FILES]
+                 + [{"role": PATTERN_ROLE_PREFIX + name, "name": name, "media_type": NPY_MEDIA_TYPE, "description": PATTERN_DESCRIPTION,
+                     "bytes": len(top[name]), "sha256": _sha256(top[name])} for name in sorted(_run_patterns(run))],
     }
 
 
@@ -457,11 +478,14 @@ def write_configurations_artifacts(run: ConfiguredProjectRun, out_dir: Path | st
 
     top = _top_files(run)
     names = [f"{c.directory}/{name}" for c in run.configurations if c.run is not None
-             for name in (*(name for _, name, _, _ in RUN_FILES), MANIFEST_FILE)]
+             for name in (*(name for _, name, _, _ in RUN_FILES), *c.run.pattern_files, MANIFEST_FILE)]
     write = _open_run_write(out_dir, (*names, *top, MANIFEST_FILE), top[PROJECT_FILE],
                             [c.directory for c in run.configurations if c.run is None],
-                            {f"{c.directory}/{PROJECT_FILE}": canonical_json_bytes(c.run.project.payload())
-                             for c in run.configurations if c.run is not None})
+                            {**{f"{c.directory}/{PROJECT_FILE}": canonical_json_bytes(c.run.project.payload())
+                                for c in run.configurations if c.run is not None},
+                             **{f"{c.directory}/{name}": data for c in run.configurations if c.run is not None
+                                for name, data in c.run.pattern_files.items()},
+                             **{name: top[name] for name in _run_patterns(run)}})
     manifests: dict[str, bytes | None] = {}
     try:
         for c in run.configurations:
@@ -703,7 +727,7 @@ def configurations_freshness(project: Any, read: Callable[[str], bytes], *, cata
     position added to the Project, leaves the unchanged configurations' physics ``CURRENT``; ``coverage`` names what is
     missing), ``HISTORICAL`` when one is, else ``UNDETERMINED``."""
 
-    from ..results.model import RUN_FILE_NAMES
+    from ..results.model import RUN_FILE_NAMES, listed_pattern_names
     from .freshness import NOT_VERIFIED, run_freshness
 
     document = load_project(project)
@@ -724,6 +748,11 @@ def configurations_freshness(project: Any, read: Callable[[str], bytes], *, cata
         sub = _prefixed(read, str(entry.get("directory")))
         files = {}
         for name in RUN_FILE_NAMES:
+            try:
+                files[name] = sub(name)
+            except OSError:
+                continue
+        for name in listed_pattern_names(files.get(MANIFEST_FILE, b"")):
             try:
                 files[name] = sub(name)
             except OSError:

@@ -169,6 +169,16 @@ Model kinds a Project declares directly:
   mode, the period in nm (from ``line_density_per_mm`` as ``1e6 / density``), the grating vector ``(cos a, sin a, 0)`` of
   ``grating_vector_angle_deg`` and the orders, with the response table on its grid (``GratingOrderTable``: an ``UNPOLARIZED``
   table holds its mean as both TE and TM), clear aperture and outline as a neutral-density attenuator's;
+* ``MODULATOR`` (``design_catalog.modulator.ModulatorModelV1``, a catalog product's or a declared model, one path): one
+  ``PlaneSurface`` with id ``modulator`` (``MODULATOR_SURFACE_ID``) at ``(0, 0, plane_z)``, normal ``+Z`` (the outward normal
+  of the active face: light arrives from +Z), ``aperture_u_axis`` local X (the device's +X, the columns), air on both sides,
+  clear aperture the pixel array (a centred rectangle of half widths ``pixel_count x pitch / 2``) and the device face
+  ``edge_half_widths_mm`` as its outline (an even ring, or ``mount_outline``), with a ``ModulatorInteraction``
+  (``modulator_interaction``): the mechanism (``LCOS_PHASE`` -> ``lcos_phase``, ``DMD_BINARY_TILT`` -> ``dmd_binary_tilt``),
+  grid, fill factor, the LCOS polarization angle, phase responses (``LINEAR`` -> ``linear``, ``TABLE`` -> ``table``, data kinds
+  lower case) and ``reflectance``, the DMD tilts, tilt axis angle and ``mirror_reflectance``. The pattern belongs to the
+  placed component: ``positioned_for`` applies its ``modulator_pattern`` (``with_modulator_pattern``: a uniform value, or
+  the SHA-256 of a ``.npy`` file, never the array); until then the element shows ``UNPATTERNED`` (every pixel 0);
 * ``JOINED_BODIES`` (``JoinedBodiesModelV1``, a catalog polarizing prism): ONE Engine component holding every body's surfaces,
   compiled as a ``COMPOUND`` unit of ``SURFACE_SET`` members whose frame is the element frame (each body states its surfaces
   and body there): surface ids ``<body>-<surface_id>`` (``A-S1``), a crystal body's crystal the Engine ``UniaxialMaterial``
@@ -215,8 +225,10 @@ from .._vendor.shared_contracts.design_catalog import (
     AIR,
     AngleRangeV1,
     CoatingAngularSpectrumV1,
+    FilePatternV1,
     JoinedBodiesModelV1,
     ModulatorModelV1,
+    UniformPatternV1,
     PolarizationElementKind,
     PolarizationElementModelV1,
     PosedSurfaceV1,
@@ -328,6 +340,10 @@ from ..contracts.optics import (
     LinearGradientDensity,
     LinearRotaryDensity,
     MirrorInteraction,
+    ModulatorInteraction,
+    ModulatorLinearResponse,
+    ModulatorPattern,
+    ModulatorTableResponse,
     NeutralDensityInteraction,
     SteppedRotaryDensity,
     PlaneSurface,
@@ -386,8 +402,7 @@ FACET_SOLID = "FACET_SOLID"
 NONLINEAR_CRYSTAL = "NONLINEAR_CRYSTAL"
 JOINED_BODIES = "JOINED_BODIES"
 MODULATOR = "MODULATOR"
-#: Published simulation models this runtime reads: (model_kind, model_version). A ``MODULATOR`` is read and refused when
-#: compiled (``_modulator``): this runtime does not yet simulate one.
+#: Published simulation models this runtime compiles: (model_kind, model_version).
 SUPPORTED_MODELS = frozenset({(SURFACE_SEQUENCE, "2"), (SURFACE_SET, "1"), (POLARIZATION_ELEMENT, "1"), (NEUTRAL_DENSITY, "1"),
                               (JOINED_BODIES, "1"), (MODULATOR, "1")})
 #: Models a Project may declare (``ProjectOpticalModelV1.model``): the catalog's (but its joined bodies: a Project joins members
@@ -412,6 +427,8 @@ THIN_LENS_SURFACE_ID = "lens"
 FARADAY_ROTATOR_SURFACE_ID = "rotator"
 #: Engine surface id of a diffraction grating's plane.
 GRATING_SURFACE_ID = "grating"
+#: The Engine surface id of a modulator's active face (the scene contract's ``MODULATOR_SURFACE_ID``).
+MODULATOR_SURFACE_ID = "modulator"
 #: Engine surface id of a facet solid's facet surface; the run traces its planar patches as ``facets.t<k>`` (``k`` the patch's
 #: first triangle, ``scene/lower.py``).
 FACET_SURFACE_ID = "facets"
@@ -484,7 +501,7 @@ class SurfaceEnvelope:
 #: Every model kind ``compile_model`` compiles (catalog and declared).
 CompiledModel = (SurfaceSequenceModelV1 | SurfaceSetModelV1 | PolarizationElementModelV1 | ApertureStopModelV1 | IdealThinLensModelV1
                  | TabulatedThinLensModelV1 | FaradayRotatorModelV1 | DiffractionGratingModelV1 | CompoundModelV1 | NeutralDensityModelV1
-                 | FacetSolidModelV1 | NonlinearCrystalModelV1 | JoinedBodiesModelV1)
+                 | FacetSolidModelV1 | NonlinearCrystalModelV1 | JoinedBodiesModelV1 | ModulatorModelV1)
 
 
 @dataclass(frozen=True)
@@ -1612,8 +1629,13 @@ def attenuator_position_parameter(element: CompiledElement) -> str | None:
 
 def positioned_for(element: CompiledElement, component) -> CompiledElement:
     """``element`` with the attenuator position its Project ``component`` selects (``selected_parameters`` entry of the
-    model's ``position_parameter``; absent: unchanged). The lowering refuses an entry of the wrong kind or unit first."""
+    model's ``position_parameter``; absent: unchanged) and, for a modulator, the pattern the component shows
+    (``modulator_pattern``: ``with_modulator_pattern``). The lowering refuses an entry of the wrong kind or unit, and a
+    pattern the modulator cannot show, first."""
 
+    pattern = getattr(component, "modulator_pattern", None)
+    if pattern is not None and modulator_body(element) is not None:
+        element = with_modulator_pattern(element, pattern)
     key = attenuator_position_parameter(element)
     for parameter in component.selected_parameters if key is not None else ():
         if parameter.semantic_key == key and parameter.value_kind.value == "DECIMAL":
@@ -1824,12 +1846,86 @@ def diffraction_grating_interaction(model: DiffractionGratingModelV1) -> Diffrac
         response=None if model.response is None else grating_table(model.response))
 
 
-def _modulator(instance_id: str, identity: ElementIdentity, model, resolver: ModelResolver) -> CompiledElement:
-    """A spatial light modulator (``MODULATOR``): refused, ``SIMULATION_MODEL_UNSUPPORTED``. Its Engine interaction
-    (``contracts.optics.ModulatorInteraction``) exists, but this runtime does not yet compile a modulator to it."""
-    raise _problem(LocalRunErrorCode.SIMULATION_MODEL_UNSUPPORTED,
-                   f"{identity.name}: this os-optics reads a MODULATOR ({model.mechanism}) model but does not yet simulate it",
-                   f"component {instance_id}")
+#: The Engine ``data_kind`` of a modulator response's ``data_kind``.
+MODULATOR_DATA_KINDS = {"MEASURED": "measured", "DATASHEET": "datasheet", "INDEPENDENTLY_COMPUTED": "independently_computed",
+                        "ASSUMED": "assumed"}
+#: The Engine mechanism of a ``MODULATOR`` model's ``mechanism``.
+MODULATOR_MECHANISMS = {"LCOS_PHASE": "lcos_phase", "DMD_BINARY_TILT": "dmd_binary_tilt"}
+#: What a compiled modulator shows until its component's pattern is applied (``with_modulator_pattern``): every pixel 0 of
+#: the mechanism's content (an LCOS phase of 0 rad, every DMD mirror off). A lowering never keeps it: a modulator component
+#: without a pattern is refused (``MODULATOR_PATTERN_REQUIRED``).
+UNPATTERNED = {"LCOS_PHASE": ModulatorPattern(content="phase_rad", uniform_value=0.0),
+               "DMD_BINARY_TILT": ModulatorPattern(content="binary", uniform_value=0.0)}
+
+
+def engine_modulator_pattern(pattern: UniformPatternV1 | FilePatternV1) -> ModulatorPattern:
+    """The Engine ``ModulatorPattern`` of a component's ``modulator_pattern``: a uniform value (its nearest binary64), or the
+    SHA-256 of a pattern file -- never the array, which travels beside the Engine request by that digest."""
+
+    content = pattern.content.lower()
+    if isinstance(pattern, UniformPatternV1):
+        return ModulatorPattern(content=content, uniform_value=_number(pattern.value))  # type: ignore[arg-type]
+    return ModulatorPattern(content=content, sha256=pattern.sha256)  # type: ignore[arg-type]
+
+
+def _modulator_response(response) -> ModulatorLinearResponse | ModulatorTableResponse:
+    kind = MODULATOR_DATA_KINDS[response.data_kind]
+    if response.kind == "LINEAR":
+        return ModulatorLinearResponse(wavelength_nm=_number(response.wavelength_nm), levels=response.levels,
+                                       stroke_rad=_number(response.stroke_rad), data_kind=kind)  # type: ignore[arg-type]
+    return ModulatorTableResponse(wavelength_nm=_number(response.wavelength_nm), phase_rad=tuple(_number(v) for v in response.phase_rad),
+                                  amplitude=None if response.amplitude is None else tuple(_number(v) for v in response.amplitude),
+                                  data_kind=kind)  # type: ignore[arg-type]
+
+
+def modulator_interaction(model: ModulatorModelV1, pattern: ModulatorPattern | None = None) -> ModulatorInteraction:
+    """The Engine interaction of a spatial light modulator showing ``pattern`` (default ``UNPATTERNED``; module docstring)."""
+
+    common: dict[str, Any] = {"mechanism": MODULATOR_MECHANISMS[model.mechanism], "pixel_count": tuple(model.pixel_count),
+                              "pitch_mm": _pair(model.pitch_mm), "fill_factor": _number(model.fill_factor),
+                              "pattern": pattern if pattern is not None else UNPATTERNED[model.mechanism]}
+    if model.mechanism == "LCOS_PHASE":
+        return ModulatorInteraction(
+            **common, modulated_polarization_angle_deg=_number(model.modulated_polarization_angle_deg),  # type: ignore[arg-type]
+            responses=None if model.phase_responses is None else tuple(_modulator_response(r) for r in model.phase_responses),
+            reflectance=_optional_number(model.reflectance))
+    return ModulatorInteraction(**common, on_tilt_deg=_number(model.on_tilt_deg), off_tilt_deg=_number(model.off_tilt_deg),  # type: ignore[arg-type]
+                                tilt_axis_angle_deg=_number(model.tilt_axis_angle_deg),  # type: ignore[arg-type]
+                                mirror_reflectance=_optional_number(model.mirror_reflectance))
+
+
+def modulator_array_half_widths(model: ModulatorModelV1) -> tuple[float, float]:
+    """The half widths (mm) of a modulator's pixel array, ``pixel_count x pitch / 2`` in exact decimal arithmetic."""
+
+    with localcontext(DECIMAL_CONTEXT):
+        return tuple(float(Decimal(pitch) * count / 2) for pitch, count in zip(model.pitch_mm, model.pixel_count))  # type: ignore[return-value]
+
+
+def _modulator(instance_id: str, identity: ElementIdentity, model: ModulatorModelV1, resolver: ModelResolver) -> CompiledElement:
+    half_u, half_v = modulator_array_half_widths(model)
+    opening = RectangularAperture(half_width_mm=half_u, half_height_mm=half_v)
+    outline = None if model.edge_half_widths_mm is None else RectangularAperture(half_width_mm=_number(model.edge_half_widths_mm[0]),
+                                                                                 half_height_mm=_number(model.edge_half_widths_mm[1]))
+    margin, mount_outline = _mount(opening, outline)
+    surface = PlaneSurface(surface_id=MODULATOR_SURFACE_ID, origin_mm=(0.0, 0.0, _number(model.plane_z_mm)), normal=LOCAL_Z, aperture=opening,
+                           aperture_u_axis=LOCAL_X, mount_margin_mm=margin, mount_outline=mount_outline, interaction=modulator_interaction(model))
+    return CompiledElement(instance_id=instance_id, identity=identity, model=model, surfaces=(surface,), materials=(),
+                           envelopes=(SurfaceEnvelope(surface_id=MODULATOR_SURFACE_ID, traced=MODULATOR),), material_namespace=resolver.namespace)
+
+
+def modulator_body(element: CompiledElement) -> CompiledElement | None:
+    """The body of ``element`` that is a modulator (``None``: none; a modulator is never a member of a unit)."""
+
+    return element if isinstance(element.model, ModulatorModelV1) else None
+
+
+def with_modulator_pattern(element: CompiledElement, pattern: UniformPatternV1 | FilePatternV1) -> CompiledElement:
+    """``element`` (a ``MODULATOR``) showing its component's ``pattern`` (``engine_modulator_pattern``)."""
+
+    shown = engine_modulator_pattern(pattern)
+    surfaces = tuple(s.model_copy(update={"interaction": s.interaction.model_copy(update={"pattern": shown})})
+                     if isinstance(s.interaction, ModulatorInteraction) else s for s in element.surfaces)
+    return replace(element, surfaces=surfaces)
 
 
 def _diffraction_grating(instance_id: str, identity: ElementIdentity, model: DiffractionGratingModelV1, resolver: ModelResolver) -> CompiledElement:
@@ -2181,7 +2277,7 @@ def _join(surfaces: list, envelopes: list[SurfaceEnvelope], joint: MemberJointV1
 
 
 def select_model(product: PublicOpticalProductV2, model_kind: str | None = None, where: str | None = None
-                 ) -> SurfaceSequenceModelV1 | SurfaceSetModelV1 | PolarizationElementModelV1 | NeutralDensityModelV1 | JoinedBodiesModelV1:
+                 ) -> SurfaceSequenceModelV1 | SurfaceSetModelV1 | PolarizationElementModelV1 | NeutralDensityModelV1 | JoinedBodiesModelV1 | ModulatorModelV1:
     """The one published simulation model to compile (of ``model_kind`` if given). ``LocalRunError``
     ``SIMULATION_MODEL_AMBIGUOUS`` / ``SIMULATION_MODEL_UNSUPPORTED`` otherwise."""
 
