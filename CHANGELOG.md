@@ -99,7 +99,7 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   `--json`. The same BOM gives the same idempotency key.
 - **JSON API 1.9:**
   - new methods `derive_assembly_plan`, `check_assembly_plan`, `apply_assembly_plan_ops`, `assembly_plan_preview`,
-    `assembly_plan_drawing`, `assembly_plan_bom` and `mechanical_catalog`;
+    `assembly_plan_drawing`, `assembly_plan_bom`, `mechanical_catalog` and `read_project_value`;
   - the `design_bom` option of `generate_assembly_drawing`;
   - JSON Schemas (`os-optics schema assembly-plan | assembly-plan-ops | design-bom | purchase-bom | bom-review |
     public-mechanical-catalog`).
@@ -108,6 +108,18 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   opens a centered sequential `.zmx`, `.len` or `.seq` file as a validated native Project with editable elements, field
   probes and the prescribed image plane; the zoom positions of a multi-configuration file become native
   configurations. See [Importing a lens prescription](docs/engine/PRESCRIPTION_IMPORT.md).
+- **Any Project value by its stable-id address** (#169): an address is a `/`-separated path whose list segments are
+  the items' ids (`optical_models/<model_id>/model/surfaces/<surface_id>/radius_mm`, `.../members/<member_id>/pose`,
+  `components/<instance_id>/nominal_pose/position_mm/0`, `observations/<id>/...`, `targets/<id>/...`,
+  `configurations/<id>/component_poses/<instance_id>/...`); an integer index only for lists without ids. It works for
+  every model kind and every instance-level field. Read with `os-optics project get PROJECT ADDRESS`,
+  `json_api.read_project_value` (JSON API method; `capabilities().project_ops.read`) or `os_optics.local.read_value`;
+  write any JSON value with the Project operation `set_value {address, value}` (atomic, the edited Project validated as
+  a whole). `components/<id>/model/...` reads the model the component is simulated with (its declared model, or its
+  product's model in the pinned catalog release) and is read-only (`ADDRESS_READ_ONLY` names where to write or how to
+  copy a catalog model in). Refusals `ADDRESS_INVALID` / `ADDRESS_NOT_FOUND` (with the `candidates` the container holds)
+  / `ADDRESS_READ_ONLY` (`AddressErrorCode`, in the refusal registry). No Project schema change: existing Projects keep
+  their bytes and hashes.
 - **System aperture:** the optional `system_aperture` of a Project or configuration (`ENTRANCE_PUPIL_DIAMETER`,
   `OBJECT_NA`, `IMAGE_F_NUMBER`, `FLOAT_BY_STOP`), `system_aperture_analysis` and `trace_system_pupil`, and `os-optics
   project pupil`. See [System aperture analysis](docs/engine/SYSTEM_APERTURE.md).
