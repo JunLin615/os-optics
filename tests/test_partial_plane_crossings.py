@@ -27,6 +27,7 @@ from os_optics import builders as B
 from os_optics.config import NumericalConfig
 from os_optics.contracts import ProjectSnapshot, Target
 from os_optics.optics.materials.library import MaterialLibrary
+from os_optics.optics.rays.footprint.bounds import curved_plane
 from os_optics.optics.rays.tracer import Tracer
 from os_optics.scene.lower import lower_scene
 
@@ -790,8 +791,7 @@ def _curved_plane_violations(trials: int, seed: int, sag_share: float = 0.75) ->
         point, ab = _point_on(rng, surf, bool(rng.random() < 0.4))
         if point is None:
             continue
-        tracer = Tracer.__new__(Tracer)
-        tracer.scene, tracer.cfg = SimpleNamespace(surfaces=[surf]), cfg
+        scene = SimpleNamespace(surfaces=[surf])
         axis = surf.normal if surf.geometry == "sag" else surf.cap_axis
         n_t = sg.local_normals(surf, np.array([ab[0]]), np.array([ab[1]]))[0] if ab is not None else _unit(point - surf.center)
         for _ in range(4):
@@ -814,7 +814,7 @@ def _curved_plane_violations(trials: int, seed: int, sag_share: float = 0.75) ->
             counts["configs"] += 1
             checks = [(1.0, False), (-1.0, False), (-1.0, True)]
             for side, every_hit in checks:
-                normal, back, ahead = tracer._curved_plane(0, point, d, reach, side, every_hit=every_hit)
+                normal, back, ahead = curved_plane(scene, cfg, 0, point, d, reach, side, every_hit=every_hit)
                 if not math.isfinite(ahead if side > 0.0 else back):
                     continue
                 t_p = -(rho @ normal) / float(d @ normal)

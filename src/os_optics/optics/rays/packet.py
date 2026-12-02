@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field, replace
+from typing import Any
+
 import numpy as np
+from numpy.typing import NDArray
+
 from ...contracts.optics import RaySegment
 from ...math.exact_linalg import Array, CArray, power2
 from ...scene.model import SourceG
@@ -11,10 +16,6 @@ from ..polarization.uniaxial import Crystal
 from .decisions import SurfaceCoincidenceRecord
 from .envelope import NO_SPREAD, Spread
 from .hits import HeldData
-from dataclasses import dataclass, field, replace
-from numpy.typing import NDArray
-from typing import Any
-
 
 # Differential rays per packet: +-x, +-y (position) and +-a, +-b (direction) at the source plane.
 DIFFERENTIAL_RAY_COUNT = 8
@@ -36,7 +37,7 @@ class _Opening:
 class _Passed:
     """A bounded opening the packet's chief ray passed (a clear aperture, in that surface's ``(u, v)``), with where each of
     its live pupil samples crossed it (rows by source sample, ``pupil_offsets`` order; NaN where a sample was not live): the
-    light beyond the opening's edge left the beam there (``Tracer._edge_held``)."""
+    light beyond the opening's edge left the beam there (``pupil_cells.edge_held``)."""
 
     surface_id: str
     aperture: Any
@@ -64,12 +65,12 @@ class _CrystalLeg:
 
 @dataclass(frozen=True)
 class _Shadow:
-    """The element whose back the chief ray met inside the beam (``Tracer._obstruct``): the plane across the chief ray at that
+    """The element whose back the chief ray met inside the beam (``Obstruction.obstruct``): the plane across the chief ray at that
     point (``origin``, unit axes ``ax``, ``ay``), the element's support outline projected along the chief ray onto it (``ring``,
     plane coordinates, counter-clockwise), the most that projection may be off by (``margin``, mm: a curved element's sag), and
     the annulus rays' positions on that plane (``ray_points``, plane coordinates; NaN: not an annulus ray). Behind it a hole
     of a later surface passes nothing of the annulus where the rays' affine map from this plane carries the whole hole inside
-    the shadow (``Tracer._holes_in_shadow``). ``holed``: the element's support has holes of its own; light passing them goes on
+    the shadow (``obstruction.holes_in_shadow``). ``holed``: the element's support has holes of its own; light passing them goes on
     inside that outline, so no later hole is taken as lying in the shadow."""
 
     surface_id: str
@@ -113,19 +114,19 @@ class _Packet:
     crossings: dict[str, int] = field(default_factory=dict)  # observation id -> crossings of it by this path so far
     # Observation planes through the hit point of the physical surface just met (scene index, sign of the incident
     # chief direction along the plane normal, that surface's scene index): a beam leaving that surface back toward the
-    # incident side crosses them again there (``Tracer._pending_crossings``).
+    # incident side crosses them again there (``Observations.pending_crossings``).
     pending_observers: tuple[tuple[int, float, int], ...] = ()
     # What the plane being crossed now samples at a physical surface's hit point, for its arrival record (the crossing
     # sets it, and clears it after the plane has sampled): which surface, and the beam arriving at it or returning from it.
     coincidence: SurfaceCoincidenceRecord | None = None
     # Observation planes (scene indices) the chief ray crossed since the packet last met a physical surface (or started). The
-    # rays stay where they left that surface until the chief ray meets the next one (``Tracer._observation_event``): these
-    # planes may still lie ahead of them; they are not met again on the leg and do not stop them (``Tracer._stays``).
+    # rays stay where they left that surface until the chief ray meets the next one (``Observations.observation_event``): these
+    # planes may still lie ahead of them; they are not met again on the leg and do not stop them (``StraightPropagation.stays``).
     leg_crossed: tuple[int, ...] = ()
     # Observation planes already recorded as crossed by part of the beam on this leg (``Tracer._leg_end``).
     leg_partial: tuple[int, ...] = ()
     # How far along the leg (from where it began, along the chief ray) the chief ray's last event is: the observation planes
-    # it crossed sample the rays without moving them (``Tracer._observation_event``), so every ray stays where the leg began.
+    # it crossed sample the rays without moving them (``Observations.observation_event``), so every ray stays where the leg began.
     leg_t: float = 0.0
     # The chief ray fell on a central obstruction: from there it is a reference axis (no light travels along it in the
     # geometric model), the packet carries the annulus's power and its live pupil rays are the annulus (``_pass_obstruction``).
@@ -134,7 +135,7 @@ class _Packet:
     chief_obstructed: bool = False
     # Behind a central obstruction: the share of the incident beam the annulus carried there (its power / the unobstructed
     # beam's), and the radius of the opening that cut it, in units of the envelope's radii per Gaussian axis (the opening
-    # edge maps paraxially inside that many envelope radii everywhere downstream: ``Tracer._edge_inside``).
+    # edge maps paraxially inside that many envelope radii everywhere downstream: ``obstruction.edge_inside``).
     annulus_fraction: float = 1.0
     opening: _Opening | None = None
     # An untraced branch of light passing beside an element (beyond its support): it does not meet that element's surfaces
@@ -205,39 +206,39 @@ class _Packet:
     # source's x / y axes, at the source plane: ``lambda M^2 / (pi n w)``, ``w`` the beam radius there (``None``: no pupil
     # rays launched). The rays are the beam's energy-flow tangents at the source; through a paraxial system of ray-transfer
     # block ``B`` the beam's radius is ``sqrt(w_rays^2 + (B theta)^2)``, so ``B theta`` is the diffraction spread the rays
-    # do not follow (``Tracer._sample_picture``).
+    # do not follow (``PupilCells.sample_picture``).
     launch_spread: tuple[float, float] | None = None
     # The source's pupil-sample cells (``pupil_offsets`` order) an edge may already have cut without cutting the sample
-    # (``Tracer._frontier_cells``): their shares are in ``sampling`` once, and a later edge near them adds nothing more.
+    # (``pupil_cells.frontier_cells``): their shares are in ``sampling`` once, and a later edge near them adds nothing more.
     edge_cells: NDArray[np.bool_] | None = None
     # The bounded openings its chief ray passed, the most recent last (``OPENINGS_KEPT``; ``_Passed``): the light beyond
-    # their edges left the beam there, so a later edge that holds an opening's image cuts nothing (``Tracer._edge_held``).
+    # their edges left the beam there, so a later edge that holds an opening's image cuts nothing (``pupil_cells.edge_held``).
     # Inherited by a fork; not by an untraced branch (light beside an element did not pass its opening).
     openings: tuple[_Passed, ...] = ()
     # The pupil samples this step retired because another planar patch of the facet surface the chief ray meets lies first
-    # on their way (``Tracer._facet_edge``: their light falls beyond the patch's edge); this step only, never forked.
+    # on their way (``clipping.facet_edge``: their light falls beyond the patch's edge); this step only, never forked.
     facet_diverged: int = 0
-    # The surfaces where the chief ray fell outside the clear aperture while pupil samples passed (``Tracer._promote_reference``):
+    # The surfaces where the chief ray fell outside the clear aperture while pupil samples passed (``ApertureClipping.promote_reference``):
     # from the first of them, row 0 is not the source's chief ray but the passing sample nearest the centroid of those that
     # passed, which carries the beam's reference geometry (position, direction, optical path, the surface sequence).
     reference_promoted: tuple[str, ...] = ()
     # Behind a promoted reference: the 4 x 4 matrix ``P`` that turns the relaunched differential rays' output differences into
     # the first-order transfer from the source plane (``D_out P``: ``P = D_in^-1 M_1``, ``M_1`` the transfer up to the
-    # promotion, ``D_in`` the relaunched rays' input differences there; ``Tracer._first_order``). ``None``: the source's own
+    # promotion, ``D_in`` the relaunched rays' input differences there; ``pupil_cells.first_order``). ``None``: the source's own
     # differential rays (no promotion), or no transfer behind the promotion.
     transfer_base: Array | None = None
-    # The element whose back the chief ray met inside the beam, the annulus passing beside it (``Tracer._obstruct``)
+    # The element whose back the chief ray met inside the beam, the annulus passing beside it (``Obstruction.obstruct``)
     shadow: _Shadow | None = None
-    # The crystal faces where this light generated a second harmonic that travels on with it (``Tracer._second_harmonic``):
+    # The crystal faces where this light generated a second harmonic that travels on with it (``SecondHarmonic.generate``):
     # a later conversion of it would add coherently to that harmonic. Inherited by a fork.
     harmonic_at: tuple[str, ...] = ()
     # One of two crystal waves (ordinary, extraordinary) a face split this light into, both carrying more than the line's
-    # negligible level (``Tracer._do_crystal_face``): the two are one coherent field until something separates them, and a
+    # negligible level (``CrystalInteractions.cross_face``): the two are one coherent field until something separates them, and a
     # later face that splits this wave again into two waves mixes them. Inherited by a fork.
     coherent_twin: bool = False
     # The bounded shares surfaces took of the beam on the legs behind it: (surface id, the most power it took there in W,
     # the leg -- ``interactions`` when it was taken). A surface beside the chief ray the beam's tail may meet
-    # (``Tracer._tail_beside_chief``) or pupil rays meet first (``_met_beside_chief``), an absorbing plane part of the beam
+    # (``FootprintBounds.tail_beside_chief``) or pupil rays meet first (``_met_beside_chief``), an absorbing plane part of the beam
     # crosses (``_leg_end``). The beam's power follows its chief ray and still counts that light; every later element is
     # passive, so the light missing behind any of them is at most the light taken: each bound stays in W, unscaled, and
     # is inherited whole by every branch. An observation plane reads the beam on ``[P - S, P]`` (``_do_observe``).
@@ -281,6 +282,13 @@ class _Packet:
 
     def pupil_slice(self) -> slice:
         return slice(1, 1 + self.pupil_total)
+
+    def pupil_mask(self) -> NDArray[np.bool_]:
+        """The packet's pupil samples (rays ``1 .. pupil_total``): the light of an obstructed packet. The chief ray and the
+        differential rays are reference rays."""
+        mask = np.zeros(self.o.shape[0], dtype=bool)
+        mask[self.pupil_slice()] = True
+        return mask
 
     def chief_power(self) -> float:
         return self.power0_W * power2(self.jones[0])  # (no fused multiply-add: identical bits in every runtime)

@@ -1,6 +1,6 @@
 """The shares a stopping surface takes before an observation plane keep their bits.
 
-``lower_share._meeting_share`` (``certain_meeting_share`` / ``possible_meeting_share``) and ``tracer._sag_region_share``
+``lower_share._meeting_share`` (``certain_meeting_share`` / ``possible_meeting_share``) and ``bounds._sag_region_share``
 weigh the boxes of every profile cell and chief-ray stretch at once (``boxes``: cells as columns, stretches as rows,
 ``share_bounds._box_terms`` computed once for every linear function) and weigh the certain cells with the axis shares of every
 grid edge computed once (``_below`` / ``_mass``). Their results reach ``power_taken_before_lower_W`` /
@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 
 import os_optics.optics.rays.lower_share as lower_share
-import os_optics.optics.rays.tracer as tracer
+from os_optics.optics.rays.footprint import bounds
 from helpers import run
 from os_optics.scene.model import ApertureG
 
@@ -42,7 +42,7 @@ def _recorded_bowl(kind: str) -> tuple[list[tuple[str, str | None]], list[tuple[
     """The share calls the trace of a skimmed bowl makes: (function, float.hex of its result) and the arguments of each
     ``_meeting_share`` call."""
 
-    meeting, region = lower_share._meeting_share, tracer._sag_region_share
+    meeting, region = lower_share._meeting_share, bounds._sag_region_share
     values: list[tuple[str, str | None]] = []
     meeting_args: list[tuple[Any, ...]] = []
 
@@ -57,11 +57,11 @@ def _recorded_bowl(kind: str) -> tuple[list[tuple[str, str | None]], list[tuple[
         values.append(("_sag_region_share", _hex(value)))
         return value
 
-    lower_share._meeting_share, tracer._sag_region_share = recorded_meeting, recorded_region
+    lower_share._meeting_share, bounds._sag_region_share = recorded_meeting, recorded_region
     try:
         run(bowls._bowl(kind, DELTA, TARGET_MIN))
     finally:
-        lower_share._meeting_share, tracer._sag_region_share = meeting, region
+        lower_share._meeting_share, bounds._sag_region_share = meeting, region
     return values, meeting_args
 
 
@@ -122,7 +122,7 @@ def share_values() -> dict[str, str | None]:
             calls[f"{label} certain side {side}"] = lambda s=s, side=side: lower_share._meeting_share(s, leg, k_sigma, side, cfg, False)
         calls[f"{label} possible"] = lambda s=s: lower_share._meeting_share(s, leg, k_sigma, lower_share.EITHER_SIDE, cfg, True)
         if s.geometry == "sag":
-            calls[f"{label} sag region"] = lambda s=s: tracer._sag_region_share(s, leg, k_sigma, cfg)
+            calls[f"{label} sag region"] = lambda s=s: bounds._sag_region_share(s, leg, k_sigma, cfg)
     for label, call in calls.items():
         values[label] = _hex(call())
     return values

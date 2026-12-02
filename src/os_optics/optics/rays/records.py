@@ -3,177 +3,97 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
 import numpy as np
-from . import grating_orders
+from numpy.typing import NDArray
+
 from ...contracts.optics import OpticalPath
 from ...contracts.results import GratingOrderResult, NonlinearConversionResult
 from ...errors import ValidationIssue
 from ...math.exact_linalg import Array, CArray
 from ..gaussian import GState
-from ..polarization import polarizer, retarder
-from ..surfaces import refract
 from .decisions import PartialCrossing, SurfaceCoincidenceRecord
 from .hits import HeldData, SurfaceHit
 from .packet import _Packet
 from .scatter import SINK_BULK_SCATTER, SINK_SURFACE_SCATTER, ScatterOrigin
-from dataclasses import dataclass, field
-from numpy.typing import NDArray
-from typing import Any, Protocol
-
 
 ESCAPED = "ESCAPED"
-
-
 CLIPPED = "CLIPPED"
-
-
 ABSORBED = "ABSORBED"
-
-
 DETECTED = "DETECTED"
-
-
 BLOCKED_BACK = "BLOCKED_BY_BACK_SIDE"
-
 
 #: The cause (``numerical_context["cause"]``) of the OUT_OF_MODEL_SCOPE issue of a beam meeting the back of a mirror whose coating
 #: transmits: the trace does not follow light through a mirror (``os_optics.local.cavity`` evaluates a cavity fed that way).
 MIRROR_TRANSMISSION_NOT_TRACED = "MIRROR_TRANSMISSION_NOT_TRACED"
-
-
 MAX_INTERACTIONS = "MAX_INTERACTIONS"
-
-
 ZERO_POWER = "ZERO_POWER"
-
-
 GRAZING = "GRAZING_INCIDENCE"
-
-
 MEDIUM_MISMATCH = "MEDIUM_MISMATCH"
-
-
 MATERIAL_RANGE = "MATERIAL_OUT_OF_RANGE"
-
-
 COATING_RANGE = "COATING_OUT_OF_RANGE"
-
-
 DEGENERATE = "DEGENERATE_SURFACE"
-
-
 TRACE_BUDGET = "TRACE_BUDGET"  # the run's trace budget (max_trace_steps) was spent while this path was traced
-
-
 NOT_ACCEPTED = "OUTSIDE_ACCEPTANCE"  # an absorbing plane stopped the beam outside its detector's acceptance cone (not detected)
-
-
 ANNULUS_NOT_FOLLOWED = "ANNULAR_BEAM_NOT_FOLLOWED"  # the annulus behind a central obstruction is cut further on: not followed
-
 
 # a beam without a valid Gaussian state (e.g. severely truncated) meets an aperture that cuts its rays: the power that
 # passes is not computed, so the path is not followed further
 TRUNCATED_NOT_FOLLOWED = "TRUNCATED_BEAM_NOT_FOLLOWED"
 
-
 # the surface id prefix of an observation plane (``scene/lower.py``)
 OBSERVATION_PREFIX = "observation/"
-
 
 # the chief ray crosses an attenuator where its density law leaves the plane uncoated and no uncoated transmittance is stated
 # (these three end a probe; a traced beam goes on there with a power that is not computed)
 ND_UNCOATED = "ND_UNCOATED_REGION"
 
-
 # light of a wavelength a Faraday rotator states no response for
 FARADAY_UNAVAILABLE = "FARADAY_RESPONSE_UNAVAILABLE"
-
 
 # a retarder whose retardance is stated per wavelength met by light of another wavelength (out of model scope)
 RETARDANCE_UNAVAILABLE = "RETARDANCE_UNAVAILABLE"
 
-
 # the beam met a diffraction grating: its light goes on in the orders' branches
 GRATING_ORDERS = "GRATING_ORDERS"
 
-
 # Power ledger sink kinds (where traced power leaves the modelled beams).
 SINK_DETECTED = "DETECTED"  # absorbed by an absorbing observation plane (a detector / dump face) on its active area
-
-
 SINK_OUTSIDE_ACTIVE_AREA = "OUTSIDE_ACTIVE_AREA"  # the part of a beam stopped at an absorbing plane that falls beside its active area
-
-
 SINK_OUTSIDE_ACCEPTANCE = "OUTSIDE_ACCEPTANCE"  # a beam an absorbing plane stops on its active area outside the acceptance cone
-
-
 SINK_ABSORBED = "ABSORBED"  # an absorber surface
-
-
 SINK_ESCAPED = "ESCAPED"  # left the scene without meeting another surface
-
-
 SINK_CLIPPED = "CLIPPED"  # chief ray on an opaque mount rim (the whole beam), or the part a central obstruction blocks
-
-
 SINK_APERTURE_TRUNCATION = "APERTURE_TRUNCATION"  # Gaussian power outside a clear aperture the chief ray passes
-
-
 SINK_UNTRACED_REFLECTION = "UNTRACED_REFLECTION"  # reflection at a transmitting interface that is not followed
-
-
 SINK_UNTRACED_TRANSMISSION = "UNTRACED_TRANSMISSION"  # power a reflector's coating transmits (not followed)
-
-
 SINK_COATING_ABSORPTION = "COATING_ABSORPTION"  # 1 - R - T of a coated surface (absorption / scatter in the coating)
-
-
 SINK_BULK_ABSORPTION = "BULK_ABSORPTION"  # exp(-alpha L) in an absorbing medium
-
-
 SINK_POLARIZER_REJECTION = "POLARIZER_REJECTION"
-
-
 SINK_ELEMENT_TRANSMISSION_LOSS = "ELEMENT_TRANSMISSION_LOSS"  # retarder / ideal lens / aperture stop / Faraday rotator transmittance < 1, a grating's stated absorption
-
-
 SINK_ATTENUATOR_ABSORPTION = "ATTENUATOR_ABSORPTION"  # 1 - R - 10^-OD of a neutral-density attenuator
-
-
 SINK_BLOCKED_BACK_SIDE = "BLOCKED_BACK_SIDE"
-
-
 SINK_TERMINATED_OUT_OF_MODEL = "TERMINATED_OUT_OF_MODEL"  # grazing, medium mismatch, data out of range, degenerate axis
-
-
 SINK_PATH_LIMIT = "PATH_LIMIT"  # power the trace budget left untraced: a source line or branch not traced, a path cut short
-
-
 SINK_INTERACTION_LIMIT = "INTERACTION_LIMIT"
-
-
 SINK_BELOW_POWER_FLOOR = "BELOW_POWER_FLOOR"  # a path ended because its power fell to power_epsilon_W
-
-
 SINK_SOURCE_NOT_TRACED = "SOURCE_NOT_TRACED"  # a source line the tracer could not launch (medium data missing)
-
 
 # 1 - T(lambda) of a tabulated thin lens: light its response model does not deliver into the focused beam (other orders,
 # reflection, scatter, absorption); the power of a grating's orders its response does not give, and of the orders it does not
 # follow; not followed as a power, so it may still reach any plane
 SINK_UNMODELLED_RESPONSE = "UNMODELLED_RESPONSE"
 
-
 # Power entering a material whose absorption is not stated at this wavelength: the
 # ray continues geometrically with zero *assumed* attenuation, but carries only an
 # upper bound on power. Book it once, before the bound is attached to the packet.
 SINK_BULK_LOSS_UNKNOWN = "BULK_LOSS_UNKNOWN"
 
-
 # power a crystal converts into a generated second harmonic (booked on the fundamental's line; the harmonic's own line
 # starts with it, ``SourceInput.generated_from``)
 SINK_NONLINEAR_CONVERSION = "NONLINEAR_CONVERSION"
-
 
 #: Every sink kind, in reporting order.
 SINK_KINDS = (
@@ -183,7 +103,6 @@ SINK_KINDS = (
     SINK_INTERACTION_LIMIT, SINK_BELOW_POWER_FLOOR, SINK_SOURCE_NOT_TRACED, SINK_UNMODELLED_RESPONSE, SINK_SURFACE_SCATTER,
     SINK_BULK_SCATTER, SINK_NONLINEAR_CONVERSION, SINK_BULK_LOSS_UNKNOWN,
 )
-
 
 # Path termination -> the sink its remaining power goes to.
 TERMINATION_SINKS = {
@@ -196,13 +115,11 @@ TERMINATION_SINKS = {
     FARADAY_UNAVAILABLE: SINK_TERMINATED_OUT_OF_MODEL, RETARDANCE_UNAVAILABLE: SINK_TERMINATED_OUT_OF_MODEL,
 }
 
-
 #: Sinks of power whose further fate the trace does not know: it may still reach any observation plane (the trace budget,
 #: the per-path interaction limit, a source line not launched, a path ended out of model scope). A plane no traced beam
 #: reaches is dark only when no launched line has power here (``validation/power.py``: ``line_fate``).
 UNKNOWN_FATE_SINKS = (SINK_PATH_LIMIT, SINK_INTERACTION_LIMIT, SINK_SOURCE_NOT_TRACED, SINK_TERMINATED_OUT_OF_MODEL,
                       SINK_UNMODELLED_RESPONSE, SINK_SURFACE_SCATTER, SINK_BULK_SCATTER, SINK_BULK_LOSS_UNKNOWN)
-
 
 #: Light that leaves the traced beams by a model approximation but goes on physically (``UntracedBranch``): an interface
 #: reflection or a coating transmission the trace does not follow, the part of a beam that passes a clear aperture its
@@ -210,7 +127,6 @@ UNKNOWN_FATE_SINKS = (SINK_PATH_LIMIT, SINK_INTERACTION_LIMIT, SINK_SOURCE_NOT_T
 #: (inside ``APERTURE_TRUNCATION``). On a plane a traced beam reaches, the power counts the traced beams (the declared
 #: approximation); a plane no traced beam reaches is dark only where none of it can arrive (``validation/untraced.py``).
 UNTRACED_BRANCH_KINDS = (SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION, SINK_CLIPPED, SINK_APERTURE_TRUNCATION)
-
 
 # Interaction kind -> the sink of whatever power its interaction loses beyond the explicitly split parts.
 INTERACTION_LOSS_SINKS = {
@@ -221,38 +137,24 @@ INTERACTION_LOSS_SINKS = {
     "complex_transmission": SINK_ELEMENT_TRANSMISSION_LOSS,
 }
 
-
 #: Interaction kinds that send the beam they receive back on the side it came from, as a whole or in part.
 REFLECTIVE_KINDS = frozenset({"mirror", "beam_splitter"})
-
 
 # Lineage events that reverse the handedness of the transverse frame (a reflection).
 #: Lineage events of total internal reflection: at an isotropic face, and into either wave of a crystal (``_crystal_event``).
 TIR_EVENTS = frozenset({"tir", "tir_o", "tir_e"})
-
-
 REFLECTION_EVENTS = frozenset({"reflect", "split_reflect", "fresnel_reflection", "coating_reflection", "grating_reflect",
                                "fresnel_reflection_o", "fresnel_reflection_e", "coating_reflection_o", "coating_reflection_e"}) | TIR_EVENTS
-
 
 #: sqrt(2): a Gaussian's 1/e^2 radius over the rms radius of its power about its centre.
 SQRT_TWO = math.sqrt(2.0)
 
-
 # First-order transfer is unavailable when a differential ray was retired before the plane.
 TRANSFER_LOST = "a differential ray of the first-order transfer did not follow the chief ray to this plane"
-
-
 TRANSFER_NOT_SAMPLED = "the trace ran without pupil / differential rays"
-
-
 TRANSFER_AXICON = "the beam crossed an axicon (cone) surface, whose map of rays is not linear about the chief ray"
-
-
 TRANSFER_FACETS = ("the beam crossed flat facets approximating a curved surface (TESSELLATED_FROM_CAD), whose map of rays is not "
                    "linear about the chief ray")
-
-
 TRANSFER_PROMOTED = ("the chief ray fell outside a clear aperture upstream and a passing pupil ray carries the beam's reference from "
                      "there (reference_ray_promoted_at): no first-order transfer about the chief ray reaches this plane")
 
