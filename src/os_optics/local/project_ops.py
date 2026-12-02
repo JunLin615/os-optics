@@ -132,7 +132,7 @@ PROJECT_OPS: dict[str, dict[str, Any]] = {
     "add_optical_model": {
         "summary": "Append a ProjectOpticalModelV1 to optical_models, with the materials / coatings it needs (an entry identical to one "
                    "already declared is shared; a different one with the same id is refused). Kinds: SURFACE_SEQUENCE, SURFACE_SET, "
-                   "POLARIZATION_ELEMENT, NEUTRAL_DENSITY, APERTURE_STOP, IDEAL_THIN_LENS, TABULATED_THIN_LENS, FARADAY_ROTATOR, DIFFRACTION_GRATING, FACET_SOLID, NONLINEAR_CRYSTAL, COMPOUND (members: "
+                   "POLARIZATION_ELEMENT, NEUTRAL_DENSITY, APERTURE_STOP, IDEAL_THIN_LENS, TABULATED_THIN_LENS, FARADAY_ROTATOR, DIFFRACTION_GRATING, FACET_SOLID, NONLINEAR_CRYSTAL, MODULATOR (read; not yet simulated), COMPOUND (members: "
                    "other models of the Project). "
                    "catalog_model / import_prescription / build_native_model return ready documents.",
         "fields": {"optical_model": "{model_id, display_name?, model, frame?, design_geometry?}",

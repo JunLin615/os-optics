@@ -384,9 +384,11 @@ NEUTRAL_DENSITY = "NEUTRAL_DENSITY"
 FACET_SOLID = "FACET_SOLID"
 NONLINEAR_CRYSTAL = "NONLINEAR_CRYSTAL"
 JOINED_BODIES = "JOINED_BODIES"
-#: Published simulation models this runtime compiles: (model_kind, model_version).
+MODULATOR = "MODULATOR"
+#: Published simulation models this runtime reads: (model_kind, model_version). A ``MODULATOR`` is read and refused when
+#: compiled (``_modulator``): this runtime does not yet simulate one.
 SUPPORTED_MODELS = frozenset({(SURFACE_SEQUENCE, "2"), (SURFACE_SET, "1"), (POLARIZATION_ELEMENT, "1"), (NEUTRAL_DENSITY, "1"),
-                              (JOINED_BODIES, "1")})
+                              (JOINED_BODIES, "1"), (MODULATOR, "1")})
 #: Models a Project may declare (``ProjectOpticalModelV1.model``): the catalog's (but its joined bodies: a Project joins members
 #: of a ``COMPOUND`` unit) and the Project-only kinds.
 DECLARED_MODELS = (SUPPORTED_MODELS - {(JOINED_BODIES, "1")}) | frozenset({(APERTURE_STOP, "1"), (IDEAL_THIN_LENS, "1"), (TABULATED_THIN_LENS, "1"), (FARADAY_ROTATOR, "1"),
@@ -1821,6 +1823,14 @@ def diffraction_grating_interaction(model: DiffractionGratingModelV1) -> Diffrac
         response=None if model.response is None else grating_table(model.response))
 
 
+def _modulator(instance_id: str, identity: ElementIdentity, model, resolver: ModelResolver) -> CompiledElement:
+    """A spatial light modulator (``MODULATOR``): refused, ``SIMULATION_MODEL_UNSUPPORTED``. Its Engine interaction
+    (``contracts.optics.ModulatorInteraction``) exists, but this runtime does not yet compile a modulator to it."""
+    raise _problem(LocalRunErrorCode.SIMULATION_MODEL_UNSUPPORTED,
+                   f"{identity.name}: this os-optics reads a MODULATOR ({model.mechanism}) model but does not yet simulate it",
+                   f"component {instance_id}")
+
+
 def _diffraction_grating(instance_id: str, identity: ElementIdentity, model: DiffractionGratingModelV1, resolver: ModelResolver) -> CompiledElement:
     if model.clear_radius_mm is not None:
         opening: CircularAperture | RectangularAperture = CircularAperture(radius_mm=_number(model.clear_radius_mm))
@@ -1972,7 +1982,9 @@ ORIENTED_INTERACTION_AXES = {"polarizer": "axis_local", "retarder": "fast_axis_l
                              "diffraction_grating": "grating_vector_local"}
 #: Engine interactions that hold no direction of the element frame (a placed member keeps them as they are).
 AXIS_FREE_INTERACTIONS = frozenset({"refract", "mirror", "thin_lens", "tabulated_thin_lens", "beam_splitter", "absorber", "aperture_stop",
-                                     "faraday_rotator", "complex_transmission"})  # (a Faraday rotator's field axis is its plane's normal)
+                                     "faraday_rotator", "complex_transmission", "modulator"})
+# (a Faraday rotator's field axis is its plane's normal; a modulator's in-plane angles are measured from its plane's
+# aperture_u_axis, which turns with the plane)
 
 
 def _placed_interaction(interaction, rotation: Matrix3):
@@ -2191,7 +2203,7 @@ MODEL_COMPILERS = {
     SURFACE_SEQUENCE: _surface_sequence, SURFACE_SET: _surface_set, POLARIZATION_ELEMENT: _polarization_element,
     NEUTRAL_DENSITY: _neutral_density, APERTURE_STOP: _aperture_stop, IDEAL_THIN_LENS: _thin_lens,
     TABULATED_THIN_LENS: _tabulated_thin_lens, FARADAY_ROTATOR: _faraday_rotator, DIFFRACTION_GRATING: _diffraction_grating, COMPOUND: _compound,
-    FACET_SOLID: _facet_solid, NONLINEAR_CRYSTAL: _nonlinear_crystal, JOINED_BODIES: _joined_bodies,
+    FACET_SOLID: _facet_solid, NONLINEAR_CRYSTAL: _nonlinear_crystal, JOINED_BODIES: _joined_bodies, MODULATOR: _modulator,
 }
 #: The compilers that also take the location ``where`` (they name the member or surface they refuse by it).
 _LOCATED_COMPILERS = frozenset({SURFACE_SEQUENCE, SURFACE_SET, COMPOUND, NONLINEAR_CRYSTAL, JOINED_BODIES})

@@ -257,6 +257,9 @@ FARADAY_UNAVAILABLE = "FARADAY_RESPONSE_UNAVAILABLE"
 RETARDANCE_UNAVAILABLE = "RETARDANCE_UNAVAILABLE"
 # the beam met a diffraction grating: its light goes on in the orders' branches
 GRATING_ORDERS = "GRATING_ORDERS"
+#: The cause (``numerical_context["cause"]``) of the OUT_OF_MODEL_SCOPE issue of a beam meeting a modulator's active face, and
+#: the termination of its path: this trace does not yet follow light off a modulator (its power's fate is not known).
+MODULATOR_NOT_TRACED = "MODULATOR_NOT_TRACED"
 # central-difference steps of the acceptance bandwidths of second-harmonic generation (``Tracer._acceptance``): internal angle
 # (rad), temperature (K) and fundamental wavelength (nm), for the first and the second derivative of the phase mismatch
 ACCEPTANCE_ANGLE_STEP_RAD = 1e-6
@@ -315,6 +318,7 @@ TERMINATION_SINKS = {
     NOT_ACCEPTED: SINK_OUTSIDE_ACCEPTANCE, ANNULUS_NOT_FOLLOWED: SINK_TERMINATED_OUT_OF_MODEL,
     TRUNCATED_NOT_FOLLOWED: SINK_TERMINATED_OUT_OF_MODEL, ND_UNCOATED: SINK_TERMINATED_OUT_OF_MODEL,
     FARADAY_UNAVAILABLE: SINK_TERMINATED_OUT_OF_MODEL, RETARDANCE_UNAVAILABLE: SINK_TERMINATED_OUT_OF_MODEL,
+    MODULATOR_NOT_TRACED: SINK_TERMINATED_OUT_OF_MODEL,
 }
 #: Sinks of power whose further fate the trace does not know: it may still reach any observation plane (the trace budget,
 #: the per-path interaction limit, a source line not launched, a path ended out of model scope). A plane no traced beam
@@ -333,7 +337,7 @@ INTERACTION_LOSS_SINKS = {
     "polarizer": SINK_POLARIZER_REJECTION, "retarder": SINK_ELEMENT_TRANSMISSION_LOSS, "thin_lens": SINK_ELEMENT_TRANSMISSION_LOSS,
     "aperture_stop": SINK_ELEMENT_TRANSMISSION_LOSS, "neutral_density": SINK_ATTENUATOR_ABSORPTION,
     "faraday_rotator": SINK_ELEMENT_TRANSMISSION_LOSS, "diffraction_grating": SINK_UNMODELLED_RESPONSE,
-    "complex_transmission": SINK_ELEMENT_TRANSMISSION_LOSS,
+    "complex_transmission": SINK_ELEMENT_TRANSMISSION_LOSS, "modulator": SINK_UNMODELLED_RESPONSE,
 }
 #: Interaction kinds that send the beam they receive back on the side it came from, as a whole or in part.
 REFLECTIVE_KINDS = frozenset({"mirror", "beam_splitter"})
@@ -3293,6 +3297,7 @@ class Tracer:
             "absorber": self._do_absorber, "aperture_stop": self._do_aperture_stop, "observe": self._do_observe,
             "neutral_density": self._do_neutral_density, "faraday_rotator": self._do_faraday_rotator,
             "diffraction_grating": self._do_diffraction_grating, "complex_transmission": self._do_complex_transmission,
+            "modulator": self._do_modulator,
         }[inter.kind]
         p_before = pk.chief_power()
         self._branch_power, self._split, self._split_detail = 0.0, {}, ""
@@ -6933,6 +6938,27 @@ class Tracer:
             incident_power_W=p_in, fraction=sc.fraction, power_W=scattered, side=sc.side, law=sc.law, exponent=sc.exponent,
             sample_count=sc.sample_count, seed=sc.seed, beam_radius_mm=max(g.radius("x"), g.radius("y")) if g.valid and not pk.chief_obstructed else None,
             power_scope=pk.scope_behind()))
+
+    def _do_modulator(self, pk: _Packet, surf: SurfaceG, h: Hits, inter: InteractionG) -> str | None:
+        """A modulator's active face (``contracts.optics.ModulatorInteraction``). Light from behind meets the back of the device
+        and is blocked; light on the face ends here, out of model scope (cause ``MODULATOR_NOT_TRACED``): this trace does not
+        follow light off a modulator, so the beam's power goes to an unknown fate."""
+        from_pos, _same_side = self._side(pk, surf, h)
+        if not from_pos:
+            self._issue(make_issue(ErrorCode.BLOCKED_BY_BACK_SIDE, Status.WARNING, "the beam hits the back of a modulator and is blocked",
+                                   location=f"surface:{surf.surface_id}",
+                                   suggested_action="turn the modulator's active face (local +Z) toward the beam"))
+            self._end_event(pk, "blocked_back_side")
+            pk.alive[:] = False
+            return BLOCKED_BACK
+        self._issue(make_issue(ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
+                               "the beam meets a modulator, which this trace does not follow light off: the beam ends here and its "
+                               "power's fate is not known",
+                               location=f"surface:{surf.surface_id}", cause=MODULATOR_NOT_TRACED, path_id=pk.path_id,
+                               suggested_action="use an Engine build that traces modulators"))
+        self._end_event(pk, "modulator")
+        pk.alive[:] = False
+        return MODULATOR_NOT_TRACED
 
     def _do_complex_transmission(self, pk: _Packet, surf: SurfaceG, h: Hits, inter: InteractionG) -> str | None:
         """A thin complex-transmission element (``optics/complex_transmission.py``): every live ray gains the optical path

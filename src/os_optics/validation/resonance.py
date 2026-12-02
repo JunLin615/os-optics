@@ -169,7 +169,7 @@ RETURN_ANGLE_SIGMAS = 8.0
 SAG_SAMPLES = (24, 24)
 SAG_CONE_MARGIN = 1.1
 #: The reflecting interactions.
-REFLECTING = frozenset({"refract", "mirror", "beam_splitter", "neutral_density", "diffraction_grating"})
+REFLECTING = frozenset({"refract", "mirror", "beam_splitter", "neutral_density", "diffraction_grating", "modulator"})
 #: The interactions that return no light (amplitude reflectance and transmittance bounds 0 in ``_coefficients``). Every
 #: lowered interaction kind is in exactly one of ``REFLECTING`` and ``NON_RETURNING``; a kind in neither is refused
 #: (``KeyError``) rather than taken to return no light (``tests/test_element_kind_coverage.py``).
@@ -700,6 +700,11 @@ def _coefficients(s: SurfaceG, side: int, low: float, high: float, library: Mate
         if inter.grating.reflection:  # (every order on the side it faces: nothing is known of its efficiencies here)
             return (0.0, 0.0) if side == NEGATIVE else (1.0, 0.0)
         return 1.0, 1.0
+    if kind == "modulator":  # (its active face, the positive side, returns light; its back stops it)
+        if side == NEGATIVE:
+            return 0.0, 0.0
+        r = inter.modulator.reflectance
+        return (1.0 if r is None else math.sqrt(r)), 0.0
     if kind in NON_RETURNING:
         return 0.0, 0.0
     if kind != "refract":

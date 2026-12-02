@@ -31,6 +31,8 @@ class NetworkErrorCode(StrEnum):
       model states powers only (the optical path through its substrate and the phase of its reflection are not stated).
     * ``PHASE_UNDEFINED_SAMPLE``: a path crosses a complex-transmission sample, whose phase varies across a beam (no one
       coefficient of a mode).
+    * ``PHASE_UNDEFINED_MODULATOR``: a path meets a spatial light modulator, whose pattern sets a phase or a direction pixel
+      by pixel across a beam (no one coefficient of a mode).
     * ``MODE_UNDEFINED``: a beam has no valid Gaussian mode (aberration dominated, high NA, twisted astigmatism ...).
     * ``MODE_TRUNCATED``: an aperture cuts more than the Engine's truncation warning fraction (1e-3) of a beam that reaches an
       output, or a detector's active area cuts an output beam (it is no longer one mode).
@@ -64,6 +66,7 @@ class NetworkErrorCode(StrEnum):
     PHASE_UNDEFINED_FARADAY_ROTATOR = "PHASE_UNDEFINED_FARADAY_ROTATOR"
     PHASE_UNDEFINED_GRATING = "PHASE_UNDEFINED_GRATING"
     PHASE_UNDEFINED_SAMPLE = "PHASE_UNDEFINED_SAMPLE"
+    PHASE_UNDEFINED_MODULATOR = "PHASE_UNDEFINED_MODULATOR"
     MODE_UNDEFINED = "MODE_UNDEFINED"
     MODE_TRUNCATED = "MODE_TRUNCATED"
     POLARIZING_NORMAL_INCIDENCE = "POLARIZING_NORMAL_INCIDENCE"

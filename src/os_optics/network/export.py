@@ -142,6 +142,7 @@ INTERACTION_PHASE: dict[str, NetworkErrorCode | None] = {
     "faraday_rotator": NetworkErrorCode.PHASE_UNDEFINED_FARADAY_ROTATOR,
     "diffraction_grating": NetworkErrorCode.PHASE_UNDEFINED_GRATING,
     "complex_transmission": NetworkErrorCode.PHASE_UNDEFINED_SAMPLE,
+    "modulator": NetworkErrorCode.PHASE_UNDEFINED_MODULATOR,
 }
 #: The input polarizations of the classical check.
 CHECK_INPUTS = ("declared", "H", "V")
@@ -669,6 +670,12 @@ class _Exporter:
                                 f"beam path {rec.path_id} crosses the complex-transmission sample {', '.join(samples)}: its phase varies "
                                 "across the beam, which is not one coefficient of a mode; a network with its phase cannot be formed from it",
                                 where)
+                modulators = sorted({e.rsplit(":", 1)[0] for e in rec.lineage if e.endswith(":modulator")})
+                if modulators:
+                    self.refuse(NetworkErrorCode.PHASE_UNDEFINED_MODULATOR,
+                                f"beam path {rec.path_id} meets the modulator {', '.join(modulators)}: its pattern sets a phase or a "
+                                "direction pixel by pixel across the beam, which is not one coefficient of a mode; a network with its "
+                                "phase cannot be formed from it", where)
                 attenuators = _attenuator_crossings(rec.lineage)
                 if attenuators:
                     self.refuse(NetworkErrorCode.PHASE_UNDEFINED_ATTENUATOR,
