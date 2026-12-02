@@ -20,6 +20,8 @@ use and then at most hourly; offline, the stored release is used):
   and advisory warnings, without a run (``cli_project``);
 * ``os-optics project update project.json --ops ops.json [--expect-hash H] [-o OUT]``: apply headless Project
   edit operations and check the result (``cli_project``, ``os_optics.local.project_ops``);
+* ``os-optics project get project.json ADDRESS``: the value at a stable-id address such as
+  ``optical_models/objective/model/surfaces/S2/radius_mm`` (``cli_project``, ``os_optics.local.project_address``);
 * ``os-optics project run project.json --out-dir run``: simulate the Project with the Engine (one run) and write
   the run directory: ``manifest.json``, ``project.json``, ``engine_request.json``, ``simulation_result.json``,
   ``ray_data.json`` (every traced ray), ``local_validation.json`` (``LocalValidationRecordV1``), ``optical_scene.json`` and ``optical_scene.glb`` (the 3D
@@ -228,7 +230,8 @@ def _negative_values_attached(argv: list[str] | None) -> list[str]:
 PROJECT_DESCRIPTION = (
     "Pure-optical Projects. 'example' prints a complete reference design ('--kind': focus, folded, "
     "beam_expander, relay_4f, folded_expander, dichroic_routing, polarization, two_beam_interference, two_color_dichroic, "
-    "dichroic_combiner); 'check' checks a Project without running it; 'update' applies edit operations, among them "
+    "dichroic_combiner); 'check' checks a Project without running it; 'get' prints the value at a stable-id address "
+    "(set it with the update operation set_value); 'update' applies edit operations, among them "
     "set_compute_budget (how far the trace follows the light) and set_numerical_settings (the validity limits and levels "
     "under which a value is reported), both Project state and part of its identity. "
     "'run' simulates a Project with the real Engine on this device and, with --out-dir, writes the run directory: "
@@ -726,7 +729,7 @@ def _register_command_modules(sub: argparse._SubParsersAction, *, assembly: argp
     cli_budget_options.register(catalog, project)
     cli_doctor.register(sub)  # doctor
     cli_project.register(sub)  # capabilities
-    cli_project.register_project(project)  # project check|update
+    cli_project.register_project(project)  # project check|update|get
     cli_layout.register(sub)  # layout draw
     cli_results.register(sub)  # results describe|targets|freshness|monitors|monitor|paths|power-budget|rays|wavefront|irradiance|metrics|columns, export
     cli_catalog.register(catalog)  # catalog status|check|sync|verify|import|use

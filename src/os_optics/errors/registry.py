@@ -82,6 +82,7 @@ MESH = "os_optics.assembly.mesh:MeshErrorCode"
 MECHANICAL = "os_optics.assembly_plan.mechanical.model:MechanicalErrorCode"
 PLAN = "os_optics.assembly_plan.contract:AssemblyPlanErrorCode"
 PLAN_OP = "os_optics.assembly_plan.contract:PlanOpErrorCode"
+ADDRESS = "os_optics.local.project_address:AddressErrorCode"
 
 #: Every code vocabulary of the Engine (a ``StrEnum`` whose name ends in ``Code``).
 VOCABULARIES: tuple[Vocabulary, ...] = (
@@ -102,6 +103,7 @@ VOCABULARIES: tuple[Vocabulary, ...] = (
     Vocabulary(MECHANICAL, "mechanical catalog", (A,)),
     Vocabulary(PLAN, "assembly plan", (A,)),
     Vocabulary(PLAN_OP, "assembly plan", (A,)),
+    Vocabulary(ADDRESS, "project edit", (A,)),
 )
 
 #: Every exception class defined in the Engine.
@@ -119,6 +121,7 @@ EXCEPTIONS: tuple[Raised, ...] = (
     Raised("os_optics.local.errors:LocalRunError", "local run", A, LOCAL_RUN),
     Raised("os_optics.local.project_ops:ProjectOpError", "project edit", A),
     Raised("os_optics.local.project_ops:ProjectUpdateError", "project edit", A),
+    Raised("os_optics.local.project_address:AddressError", "project edit", A, ADDRESS),
     Raised("os_optics.local.artifacts:RunDirectoryLinkError", "run directory", A),
     Raised("os_optics.local.artifacts:RunDirectoryOccupiedError", "run directory", A),
     Raised("os_optics.local.freshness:RunNotReadable", "run directory", A),

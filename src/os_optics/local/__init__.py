@@ -37,6 +37,8 @@ Quick start::
     edited.project, edited.project_hash, edited.changed, edited.affected, edited.warnings
     edited.check_ok, edited.check_problems                 # whether a run accepts the edited Project, and what it refuses
                                                            # (require_check=True refuses the edit instead)
+    read_value(project, "components/L1/nominal_pose/position_mm/0")   # any value by stable id (local.project_address);
+    update_project(project, [{"op": "set_value", "address": "components/L1/nominal_pose/position_mm/0", "value": 40.0}])
     run_freshness(edited.project, "run")["freshness"]      # HISTORICAL (PHYSICS_CHANGED): "run" is the old design's
 
     from os_optics.results import load_run            # the scientific results of the run directory
@@ -340,6 +342,7 @@ from .system_aperture import SystemApertureV1, system_aperture_analysis, trace_s
 from .cavity import CavityError, cavity_analysis
 from .freshness import RunNotReadable, run_freshness
 from .project_ops import PROJECT_OPS, ProjectOpError, ProjectUpdate, ProjectUpdateError, apply_project_ops, update_project
+from .project_address import AddressError, AddressErrorCode, read_value, resolve_value
 from .lowering import COHERENCE_METRICS, LoweredProject, lower_project, metric_descriptors, pure_optical_engine_configuration, target_metrics
 from .record import detect_runtime_kind, local_validation_record
 from .run import LocalOpticalRun, run_optical_project
@@ -355,6 +358,8 @@ from .validity import AOI_TOLERANCE_DEG, MODEL_SCOPE_CODES, ModelScopeIssue
 
 __all__ = [
     "AOI_TOLERANCE_DEG",
+    "AddressError",
+    "AddressErrorCode",
     "COHERENCE_METRICS",
     "ENGINE_REQUEST_FILE",
     "EXAMPLE_KINDS",
@@ -466,6 +471,8 @@ __all__ = [
     "installed_catalogs",
     "load_project",
     "load_public_catalog",
+    "read_value",
+    "resolve_value",
     "local_validation_record",
     "lower_project",
     "metric_descriptors",
