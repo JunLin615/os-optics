@@ -22,6 +22,7 @@ a validation result. For a change to one part of that path, start here.
 | Design inputs | The [catalog store](src/os_optics/catalog) supplies optical component data, [prescription readers](src/os_optics/prescription) import lens designs, and [composition](src/os_optics/composition) assembles reusable design modules. |
 | Running a Project | The [local workflow](src/os_optics/local) prepares a Project. The [evaluation plan](src/os_optics/evaluation/plan.py) selects computations and [`EvaluationSession`](src/os_optics/local/evaluate.py) can reuse their results. |
 | Simulation and assembly | [Optics](src/os_optics/optics), [layout](src/os_optics/layout) and [control](src/os_optics/control) implement the numerical models. [Assembly](src/os_optics/assembly) checks a physical layout. The [tracing guide](docs/engine/DEVELOPMENT.md#tracing-decisions-and-their-tests) connects individual physics decisions to focused tests. |
+| Ray tracing | [Tracer](src/os_optics/optics/rays/tracer.py) schedules light packets. Start at the [physical module and test map](docs/engine/DEVELOPMENT.md#working-on-the-ray-tracer) for propagation, apertures, detectors or an optical element. |
 | Reading a run | [Results](src/os_optics/results) provides scientific queries and exports. [Optical view](src/os_optics/optical_view) builds the 3D scene that the [viewer](src/os_optics/viewer) displays. |
 
 ## Develop from a checkout

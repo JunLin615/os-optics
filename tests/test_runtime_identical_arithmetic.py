@@ -28,10 +28,20 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "os_optics"
 
 #: Modules whose results reach a run's files through the traced geometry, the Gaussian / polarization states, the
 #: observations, exposures and the pair metrics: no einsum, no ``@``, no LAPACK and no NumPy inverse trigonometry there.
+# All physical domains remain subject to the same arithmetic restrictions as the trace kernel.
+TRACE_DOMAINS = tuple(
+    path.relative_to(SRC).as_posix()
+    for package in ("propagation", "footprint", "interactions")
+    for path in sorted((SRC / "optics" / "rays" / package).glob("*.py"))
+    if path.name != "__init__.py"
+)
+
 DETERMINISTIC_MODULES = (
+    *TRACE_DOMAINS,
+    "optics/rays/observations.py", "optics/rays/packet.py", "optics/rays/records.py",
     "math/vectors.py", "math/pose.py", "math/rotation.py", "scene/lower.py", "optics/surfaces/geometry.py", "optics/surfaces/sag.py",
     "optics/surfaces/interaction.py", "optics/rays/tracer.py", "optics/rays/decisions.py", "optics/rays/lower_share.py",
-    "optics/rays/share_bounds.py", "optics/rays/grating_orders.py", "optics/rays/pupil.py",
+    "optics/rays/share_bounds.py", "optics/rays/pupil.py",
     "optics/gaussian/ops.py", "optics/rays/gradient.py",
     "optics/rays/computation.py", "optics/polarization/interface.py",
     "optics/gaussian/state.py", "optics/gaussian/truncation.py", "optics/interference/two_beam.py", "optics/attenuation.py",
@@ -81,7 +91,7 @@ LIBM_FREE_MODULES = (
     "optics/polarization/partial.py", "validation/polarization_mixture.py", "validation/time_delay.py", "optics/gaussian/aperture_regions.py",
     "validation/closed_returns.py", "validation/return_work.py", "validation/pair_selection.py", "validation/solid_folds.py", "local/cavity.py",
     "local/cavity_build_up.py", "optics/polarization/uniaxial.py", "optics/rays/gradient.py", "optics/rays/lower_share.py",
-    "optics/rays/share_bounds.py", "optics/rays/grating_orders.py",
+    "optics/rays/share_bounds.py", "optics/rays/interactions/grating.py",
     "analysis/configurations.py", "local/configurations.py",
     "results/ghost_trace.py",
     "optics/rays/scatter.py", "optics/rays/scatter_trace.py", "validation/scattered_light.py",
