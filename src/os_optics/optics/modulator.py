@@ -19,6 +19,19 @@ normal its +Z, the outward normal of the active face. Coordinates ``(u, v)`` are
   every node taken by its nearest pixel (``binary_shares``, ``weighted_share``).
 * Region of interest: the pixels whose centres lie within a reach of given points, as offsets into the full array
   (``illuminated_roi``; ``crop`` keeps the original indices as the region's offsets).
+* A beam's spot (``Spot``, ``beam_spot``): the Gaussian irradiance a beam lays on the device plane, read out to
+  ``SPOT_EXTENT_RADII`` beam radii. Its power is shared among pixel states on a grid of cells that tile the pixels (each a
+  block of whole pixels, a pixel or an equal part of one, at most ``1 / CELLS_PER_RADIUS`` of a beam radius across along each
+  axis), every cell taking the irradiance at its centre (the midpoint rule): ``state_shares`` (a DMD's on / off / outside
+  shares, exact for the pixel boundaries since no cell straddles one) and ``spot_value`` (the one value every pixel of the
+  spot shows).
+* Phase ramp (``phase_ramp``): the spot-weighted mean of the pixel-to-pixel phase steps (each wrapped into ``[-pi, pi]``,
+  so a blazed sawtooth is one ramp) is the ramp ``(g_u, g_v)`` (rad / mm) a phase pattern adds to the reflected light's
+  tangential wavevector; the phase less that ramp, wrapped about its weighted mean, has the weighted RMS ``residual``: 0 for
+  a pattern that is one ramp across the spot (a uniform phase included), large for any other structure.
+* LCOS polarization basis (``modulated_basis``): across each ray, the unit field direction nearest the modulated axis
+  ``a`` (``a - (a.d) d``, normalized: the extraordinary field of a uniaxial layer whose axis is ``a``) and ``d x`` it (the
+  ordinary field, perpendicular to ``a``: not modulated); a right-handed transverse basis about ``d``.
 
 Every step is ``+ - x /`` and ``sqrt``, and the angles go through ``math.exact_trig.cis``: the same bits in every runtime
 (``docs/engine/NUMERICAL_CONVENTIONS.md`` section 4).
@@ -33,7 +46,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..math.exact_trig import cis
-from ..math.vectors import cross, dot
+from ..math.exact_trig import exp as exact_exp
+from ..math.vectors import correctly_rounded_sum, cross, dot, normalize
 
 Array = NDArray[np.float64]
 IntArray = NDArray[np.intp]
@@ -43,6 +57,15 @@ DEG_TO_RAD = 0.017453292519943295
 #: A phase response holds at a line whose vacuum wavelength equals its own within this relative difference (the two are
 #: the same decimal value converted to binary64: they differ at most in the last bits).
 RESPONSE_WAVELENGTH_REL_TOL = 1e-12
+#: A beam's spot on the device is read out to this many beam radii (1/e^2 irradiance) from its centre: the Gaussian beyond
+#: carries exp(-2 x 4^2), about 1.3e-14, of its power.
+SPOT_EXTENT_RADII = 4.0
+#: Cells per beam radius, along each device axis, of the grid on which a spot's power is shared among pixel states.
+CELLS_PER_RADIUS = 16
+#: The most pixels of a spot the phase ramp reads (``phase_ramp``); a larger spot is read on every s-th row and column.
+MAX_SPOT_PIXELS = 1 << 18
+#: 2 pi (the nearest double).
+TWO_PI = 6.283185307179586
 
 
 @dataclass(frozen=True)
@@ -237,6 +260,242 @@ def crop(pattern: float | NDArray, roi: PixelRoi) -> NDArray:
     return np.full((roi.rows, roi.columns), float(pattern))
 
 
-__all__ = ["DEG_TO_RAD", "ModulatorResponseG", "PixelRoi", "RESPONSE_WAVELENGTH_REL_TOL", "binary_shares", "crop", "dmd_normals",
-           "footprint_pixels", "illuminated_roi", "in_plane_axis", "level_phases", "levels_problem", "pattern_phases", "pixel_centers",
-           "pixel_values", "response_at", "tilted_normal", "weighted_share"]
+@dataclass(frozen=True)
+class Spot:
+    """A beam's irradiance on the device plane: ``exp(-2 (a du^2 + 2 b du dv + c dv^2))`` at the offset ``(du, dv)`` (mm) from
+    its centre ``(u0, v0)``, read within ``half_u`` x ``half_v`` (mm) of the centre; ``step_u``, ``step_v`` (mm) the most a cell
+    of its grid spans along u and v. ``a = b = c = 0``: an even irradiance over that box (``box_spot``)."""
+
+    u0: float
+    v0: float
+    a: float
+    b: float
+    c: float
+    half_u: float
+    half_v: float
+    step_u: float
+    step_v: float
+
+
+def beam_spot(u0: float, v0: float, u_axis: Array, v_axis: Array, bx: Array, by: Array, wx: float, wy: float) -> Spot:
+    """The spot of a Gaussian beam whose chief ray meets the plane at ``(u0, v0)``, its transverse axes ``bx``, ``by`` and
+    1/e^2 radii ``wx``, ``wy`` there. The plane point at offset ``du u + dv v`` from the hit lies at the beam coordinates
+    ``xi = (du u.bx + dv v.bx) / wx``, ``eta = (du u.by + dv v.by) / wy`` (the beam's axes lie across its direction, so the
+    offset's part along the beam drops out), where the irradiance is ``exp(-2 (xi^2 + eta^2))``. The box holds the ellipse
+    ``xi^2 + eta^2 = SPOT_EXTENT_RADII^2``; a cell spans at most ``1 / CELLS_PER_RADIUS`` of the 1/e^2 half width of the spot's
+    profile along each axis."""
+
+    ux, vx = float(dot(u_axis, bx)) / wx, float(dot(v_axis, bx)) / wx
+    uy, vy = float(dot(u_axis, by)) / wy, float(dot(v_axis, by)) / wy
+    a, b, c = ux * ux + uy * uy, ux * vx + uy * vy, vx * vx + vy * vy
+    det = a * c - b * b
+    reach = SPOT_EXTENT_RADII
+    return Spot(u0, v0, a, b, c, reach * math.sqrt(c / det), reach * math.sqrt(a / det), 1.0 / (CELLS_PER_RADIUS * math.sqrt(a)),
+                1.0 / (CELLS_PER_RADIUS * math.sqrt(c)))
+
+
+def box_spot(u: Array, v: Array) -> Spot:
+    """An even irradiance over the box that holds the points ``(u, v)`` (a beam without a Gaussian state: its rays' hits)."""
+
+    u, v = np.asarray(u, dtype=np.float64), np.asarray(v, dtype=np.float64)
+    u_low, u_high, v_low, v_high = float(np.min(u)), float(np.max(u)), float(np.min(v)), float(np.max(v))
+    half_u, half_v = 0.5 * (u_high - u_low), 0.5 * (v_high - v_low)
+    cells = SPOT_EXTENT_RADII * CELLS_PER_RADIUS
+    return Spot(0.5 * (u_low + u_high), 0.5 * (v_low + v_high), 0.0, 0.0, 0.0, half_u, half_v, half_u / cells, half_v / cells)
+
+
+def spot_irradiance(spot: Spot, du: Array, dv: Array) -> Array:
+    """The spot's relative irradiance at the offsets ``(du, dv)`` (mm) from its centre."""
+
+    q = spot.a * (du * du) + 2.0 * spot.b * (du * dv) + spot.c * (dv * dv)
+    return exact_exp(-2.0 * q)
+
+
+@dataclass(frozen=True)
+class _Cells:
+    """Cells along one axis of the pixel array, in pixel indices: ``count`` blocks of ``block`` pixels from pixel ``first``
+    (a virtual index: the block may reach beyond the array), each cut into ``parts`` equal cells."""
+
+    first: int
+    block: int
+    count: int
+    parts: int
+
+    def centres(self) -> Array:
+        """The cells' centres in pixel-index coordinates (a pixel's centre at its index)."""
+        j = np.repeat(np.arange(self.count, dtype=np.float64), self.parts)
+        i = np.tile(np.arange(self.parts, dtype=np.float64), self.count)
+        return self.first + j * self.block + (self.block - 1) * 0.5 + ((i + 0.5) / self.parts - 0.5)
+
+    def inside(self, pixels: int) -> Array:
+        """Per cell: the share of its pixels on the array (``0 .. pixels - 1``)."""
+        start = self.first + np.arange(self.count) * self.block
+        held = np.clip(np.minimum(start + self.block, pixels) - np.maximum(start, 0), 0, self.block)
+        return np.repeat(held.astype(np.float64) / self.block, self.parts)
+
+
+def _axis_cells(centre: float, half: float, step: float) -> _Cells:
+    """The cells over ``centre +- half`` (pixel-index units) at most ``step`` across (a block of whole pixels, or a pixel cut
+    into equal parts)."""
+
+    first, last = int(np.rint(centre - half)), int(np.rint(centre + half))
+    if not step > 0.0:
+        block, parts = 1, 1
+    elif step >= 1.0:
+        block, parts = min(int(step), last - first + 1), 1
+    else:
+        block, parts = 1, math.ceil(1.0 / step)
+    return _Cells(first, block, -(-(last - first + 1) // block), parts)
+
+
+def _spot_cells(spot: Spot, pixel_count: tuple[int, int], pitch_mm: tuple[float, float]) -> tuple[_Cells, _Cells, Array]:
+    """The spot's cells along the columns and the rows and the irradiance at their centres (``[row cell][column cell]``)."""
+
+    nx, ny = pixel_count
+    columns = _axis_cells(spot.u0 / pitch_mm[0] + (nx - 1) * 0.5, spot.half_u / pitch_mm[0], spot.step_u / pitch_mm[0])
+    rows = _axis_cells((ny - 1) * 0.5 - spot.v0 / pitch_mm[1], spot.half_v / pitch_mm[1], spot.step_v / pitch_mm[1])
+    du = (columns.centres() - (nx - 1) * 0.5) * pitch_mm[0] - spot.u0
+    dv = ((ny - 1) * 0.5 - rows.centres()) * pitch_mm[1] - spot.v0
+    return columns, rows, spot_irradiance(spot, du[None, :], dv[:, None])
+
+
+def _cell_counts(mask: NDArray[np.bool_], columns: _Cells, rows: _Cells) -> Array:
+    """Per cell (``[row cell][column cell]``): the share of its pixels on which ``mask`` (``[row][column]`` over the whole
+    array) holds; pixels beyond the array count as not holding it."""
+
+    ny, nx = mask.shape
+    window = np.zeros((rows.count * rows.block, columns.count * columns.block), dtype=np.int64)
+    r0, r1 = max(rows.first, 0), min(rows.first + rows.count * rows.block, ny)
+    c0, c1 = max(columns.first, 0), min(columns.first + columns.count * columns.block, nx)
+    if r1 > r0 and c1 > c0:
+        window[r0 - rows.first:r1 - rows.first, c0 - columns.first:c1 - columns.first] = mask[r0:r1, c0:c1]
+    counts = window.reshape(rows.count, rows.block, columns.count, columns.block).sum(axis=(1, 3))
+    counts = np.repeat(np.repeat(counts, rows.parts, axis=0), columns.parts, axis=1)
+    return counts.astype(np.float64) / (rows.block * columns.block)
+
+
+def _weighted_total(values: Array) -> float:
+    return correctly_rounded_sum(np.asarray(values, dtype=np.float64).ravel().tolist())
+
+
+def state_shares(spot: Spot, on: NDArray[np.bool_] | bool, pixel_count: tuple[int, int],
+                 pitch_mm: tuple[float, float]) -> tuple[float, float, float]:
+    """``(on, off, outside)``: the shares of the spot's power on pixels where ``on`` holds (a ``[row][column]`` mask over the
+    whole array, or one value for every pixel), on the other pixels and off the pixel array; they sum to 1. Every cell
+    takes the irradiance at its centre (the midpoint rule on cells that never straddle a pixel boundary)."""
+
+    nx, ny = pixel_count
+    columns, rows, irradiance = _spot_cells(spot, pixel_count, pitch_mm)
+    inside = rows.inside(ny)[:, None] * columns.inside(nx)[None, :]
+    if isinstance(on, np.ndarray):
+        held = _cell_counts(on, columns, rows)
+    else:
+        held = inside if on else np.zeros_like(inside)
+    total = _weighted_total(irradiance)
+    on_share = _weighted_total(irradiance * held) / total
+    in_share = _weighted_total(irradiance * inside) / total
+    return on_share, in_share - on_share, 1.0 - in_share
+
+
+def _spot_box(spot: Spot, pixel_count: tuple[int, int], pitch_mm: tuple[float, float]) -> tuple[int, int, int, int] | None:
+    """``(column0, column1, row0, row1)``: the pixels (inclusive, clipped to the array) whose centres lie nearest the spot's
+    box; ``None``: the box lies off the array."""
+
+    nx, ny = pixel_count
+    c0 = max(0, int(np.rint((spot.u0 - spot.half_u) / pitch_mm[0] + (nx - 1) * 0.5)))
+    c1 = min(nx - 1, int(np.rint((spot.u0 + spot.half_u) / pitch_mm[0] + (nx - 1) * 0.5)))
+    r0 = max(0, int(np.rint((ny - 1) * 0.5 - (spot.v0 + spot.half_v) / pitch_mm[1])))
+    r1 = min(ny - 1, int(np.rint((ny - 1) * 0.5 - (spot.v0 - spot.half_v) / pitch_mm[1])))
+    return None if c1 < c0 or r1 < r0 else (c0, c1, r0, r1)
+
+
+def spot_value(spot: Spot, pattern: NDArray, pixel_count: tuple[int, int], pitch_mm: tuple[float, float]) -> float | None:
+    """The one value every pixel within the spot's box shows (``None``: they differ, or the box lies off the array)."""
+
+    box = _spot_box(spot, pixel_count, pitch_mm)
+    if box is None:
+        return None
+    c0, c1, r0, r1 = box
+    values = pattern[r0:r1 + 1, c0:c1 + 1]
+    first = float(values[0, 0])
+    return first if bool(np.all(values == first)) else None
+
+
+def wrap_phase(phase: Array) -> Array:
+    """``phase`` wrapped into ``[-pi, pi]`` (``phase - 2 pi round(phase / 2 pi)``)."""
+
+    return phase - TWO_PI * np.rint(phase / TWO_PI)
+
+
+@dataclass(frozen=True)
+class PhaseRamp:
+    """The phase ramp a pattern shows across a spot: ``phase(u, v) = phase0 + g_u u + g_v v`` (rad; ``(u, v)`` in mm on the
+    plane) up to whole turns, and the weighted RMS ``residual`` (rad) of the pattern's wrapped phase about it."""
+
+    g_u: float
+    g_v: float
+    phase0: float
+    residual: float
+
+    def at(self, u: Array, v: Array) -> Array:
+        """The ramp's phase at the plane points ``(u, v)``."""
+        return self.phase0 + self.g_u * np.asarray(u, dtype=np.float64) + self.g_v * np.asarray(v, dtype=np.float64)
+
+
+def phase_ramp(spot: Spot, phase: Array, pixel_count: tuple[int, int], pitch_mm: tuple[float, float]) -> PhaseRamp | None:
+    """The ramp a phase pattern (``[row][column]``, rad, over the whole array) shows across the spot (``None``: the spot lies
+    off the array). Each pixel of the spot's box (every s-th row and column beyond ``MAX_SPOT_PIXELS``) is weighted by the
+    irradiance at its centre. Its steps to the next pixel along +u (column + 1) and along +v (row - 1; the edge pixels: the
+    step from the previous one), wrapped into ``[-pi, pi]``, average to the ramp's ``(g_u, g_v)``; the pattern less the ramp,
+    wrapped about its weighted mean (taken about the pixel nearest the spot's centre, so it wraps once), gives ``phase0`` and
+    the ``residual``. A pattern one pixel wide along an axis shows no ramp along it."""
+
+    box = _spot_box(spot, pixel_count, pitch_mm)
+    if box is None:
+        return None
+    nx, ny = pixel_count
+    c0, c1, r0, r1 = box
+    stride = max(1, math.ceil(math.sqrt((c1 - c0 + 1) * (r1 - r0 + 1) / MAX_SPOT_PIXELS)))
+    columns, rows = np.arange(c0, c1 + 1, stride), np.arange(r0, r1 + 1, stride)
+    u, v = pixel_centers(columns[None, :], rows[:, None], pixel_count, pitch_mm)
+    u, v = np.broadcast_to(u, (rows.size, columns.size)), np.broadcast_to(v, (rows.size, columns.size))
+    weight = spot_irradiance(spot, u - spot.u0, v - spot.v0)
+    total = _weighted_total(weight)
+    phi = phase[np.ix_(rows, columns)]
+    if nx > 1:
+        ahead = columns < nx - 1
+        step_u = wrap_phase(phase[np.ix_(rows, np.where(ahead, columns + 1, columns - 1))] - phi) * np.where(ahead, 1.0, -1.0)[None, :]
+        g_u = _weighted_total(weight * step_u) / (total * pitch_mm[0])
+    else:
+        g_u = 0.0
+    if ny > 1:
+        above = rows > 0
+        step_v = wrap_phase(phase[np.ix_(np.where(above, rows - 1, rows + 1), columns)] - phi) * np.where(above, 1.0, -1.0)[:, None]
+        g_v = _weighted_total(weight * step_v) / (total * pitch_mm[1])
+    else:
+        g_v = 0.0
+    rest = phi - g_u * u - g_v * v
+    centre = np.unravel_index(int(np.argmax(weight)), weight.shape)
+    reference = float(rest[centre])
+    phase0 = reference + _weighted_total(weight * wrap_phase(rest - reference)) / total
+    deviation = wrap_phase(rest - phase0)
+    residual = math.sqrt(max(_weighted_total(weight * (deviation * deviation)) / total, 0.0))
+    return PhaseRamp(g_u, g_v, float(wrap_phase(np.array(phase0))), residual)
+
+
+def modulated_basis(d: Array, axis: Array, zero_tol: float) -> tuple[Array, Array, NDArray[np.bool_]]:
+    """Per ray (rows of ``d``): ``(a_t, b_t, ok)``, the unit field direction across the ray nearest the in-plane modulated
+    ``axis`` (``axis - (axis . d) d``, normalized: the field a uniaxial layer of that axis retards) and ``d x a_t`` (the field
+    perpendicular to the axis: not modulated), a right-handed transverse basis about ``d``; ``ok`` false where the ray runs
+    along the axis (no such direction: grazing incidence)."""
+
+    d = np.asarray(d, dtype=np.float64)
+    along = dot(d, np.asarray(axis, dtype=np.float64)[None, :])
+    a_t, ok = normalize(np.asarray(axis, dtype=np.float64)[None, :] - along[:, None] * d, zero_tol)
+    return a_t, cross(d, a_t), ok
+
+
+__all__ = ["CELLS_PER_RADIUS", "DEG_TO_RAD", "MAX_SPOT_PIXELS", "ModulatorResponseG", "PhaseRamp", "PixelRoi", "RESPONSE_WAVELENGTH_REL_TOL",
+           "SPOT_EXTENT_RADII", "Spot", "beam_spot", "binary_shares", "box_spot", "crop", "dmd_normals", "footprint_pixels", "illuminated_roi",
+           "in_plane_axis", "level_phases", "levels_problem", "modulated_basis", "pattern_phases", "phase_ramp", "pixel_centers",
+           "pixel_values", "response_at", "spot_irradiance", "spot_value", "state_shares", "tilted_normal", "weighted_share", "wrap_phase"]
