@@ -104,7 +104,7 @@ def test_install_refuses_what_it_cannot_use():
 
 
 def test_json_api_install_and_status(empty_catalog_store):
-    assert json_api.catalog_status() == {"ok": True, "available": False, "active": None, "installed": [], "supported_schema_versions": ["3.0", "3.1", "3.2", "3.3", "3.4", "3.5", "3.6"]}
+    assert json_api.catalog_status() == {"ok": True, "available": False, "active": None, "installed": [], "supported_schema_versions": ["3.0", "3.1", "3.2", "3.3", "3.4", "3.5", "3.6", "3.7"]}
     capabilities = json_api.capabilities()
     assert capabilities["ok"] is True and capabilities["catalog"] is None and capabilities["catalog_version"] is None
     for call in (lambda: json_api.catalog_products(limit=1), lambda: json_api.catalog_product(PCX_F100), json_api.catalog_materials,
