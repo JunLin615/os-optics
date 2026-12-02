@@ -1,0 +1,157 @@
+# 本地装配方案
+
+[用户指南](README.md) · [English](../en/assembly-plan.md) · 简体中文
+
+本地装配方案说明你的 Project 如何搭建在面包板上：每个光学元件装在哪个镜架里、立在哪根立杆上、插在哪个杆座里、固定在哪个面包板孔上，每个零件由谁提供，以及你要购买什么。`os-optics assembly plan` 在你的电脑上推导、编辑、检查并绘制方案，不需要 OpenSci 账户令牌，也不建立任何网络连接。它的输入是 Project、[公开光学目录](catalog.md)和[公开机械目录](mechanical-catalog.md)。
+
+方案每次改变都会重新检查。每个修订版都会保留，因此你可以重新打开、比较并回到任何一个修订版。方案就绪后，它写出的采购 BOM 正是 `os-optics order quote` 发送的文件（见[继续到硬件](hardware.md)）。
+
+## 推导方案
+
+```bash
+os-optics catalog sync                  # 或：os-optics catalog import FILE（光学与机械目录版本）
+os-optics project example --kind focus > project.json
+os-optics assembly plan derive project.json --out plan
+```
+
+`derive` 在设计高度为每个目录光学元件选择镜架、立杆和杆座，并把杆座转向能容纳整个布局的最小面包板上最近的空闲孔。光源以及其他非 OpenSci 产品的零件作为你自己的部件留在设计位置，并在其周围预留空间。没有合适的硬件时仍然写出方案：发现项说明哪里不合适以及原因。
+
+选项：`--max-board-size-mm X Y` 限制面包板尺寸，`--beam-height-mm H` 设定设计平面的高度，`--customer-table X Y` 把方案放到你自己的光学平台上，`--customer-owned INSTANCE_ID` 标记你已有的光学元件，`--run RUN_DIR` 绑定一次光学运行，`--from PLAN` 从已有方案重新推导，保留其条目 ID、供应方、采购选择和已固定的硬件。`--mechanical FILE`（可重复）或 `OS_OPTICS_MECHANICAL_CATALOG` 使用你指定的机械文档，包括你自己的 `USER-MECH-*` 硬件。
+
+方案把 Project 的设计 +Z 轴放在实验室高度方向：设计 z = 0 位于面包板顶面以上 `--beam-height-mm` 处。没有可由 OpenSci 安装的光学元件时，`derive` 让每个零件留在设计位置，并选择能容纳所有设计原点 XY 范围的最小允许面包板；`--max-board-size-mm` 限制这一选择。你自己放置的零件按其原点与面包板比对：低于面包板顶面是错误（`PLACEMENT_BELOW_BOARD`），超出面包板是警告（`PLACEMENT_OUTSIDE_BOARD`；光源可以放在面包板旁边），高于面包板硬件能达到的最高光束高度是警告（`PLACEMENT_ABOVE_HEIGHT_RANGE`）。`details.changes` 列出能消除各发现项的改动：
+
+- `PROJECT_POSE`：在 Project 中转动或移动设计，然后重新推导。对于沿 +Z 排列的导入透镜组：`os-optics project update project.json --ops turn.json -o project.json`，其中 `turn.json` 为 `[{"op": "transform", "selector": {"ids": ["SRC1", "L1", "L2"]}, "rotation": {"axis": [0, 1, 0], "angle_deg": 90}, "pivot": "selection_centroid"}]`（列出所有部件），然后运行 `os-optics assembly plan derive project.json --from plan`；
+- `BEAM_HEIGHT`（仅当单独改变光束高度就能消除该发现项时列出）：`os-optics assembly plan derive project.json --from plan --beam-height-mm H`；
+- `BOARD`：`os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`；
+- `CUSTOMER_TABLE`：`os-optics assembly plan derive project.json --from plan --customer-table X Y`。
+
+只检查原点：零件本体越过面包板边缘不会被报告，也不会替你转动任何零件。有错误的方案仍会写出，你可以修改后用 `--from` 重新推导。
+
+命令打印摘要：方案 ID、修订版号、其 `content_digest`、状态、需要处理的发现项以及接下来要运行的命令。
+
+### 包含配置的 Project
+
+声明了配置的 Project（例如变焦镜头）按其基础几何推导方案，即 Project 本身的元件位姿。方案以警告 `CONFIGURATION_NOT_SELECTED` 说明这一点，其 `details.geometry_matches` 列出元件位姿与基础几何相同的配置；`run-optics` 拒绝这样的方案（退出码 65，`CONFIGURATION_NOT_SELECTED`），因为每个配置的运行都是另一种几何的运行。要为某一配置推导方案，先把所有配置运行一次，再用每个配置自己的 Project 和运行各推导一个方案；`derive` 和该拒绝会打印这些命令：
+
+```bash
+os-optics project run plan/projects/HASH.json --out-dir RUN_DIR
+os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --run RUN_DIR/configurations/config-1 --from plan --out NEW_PLAN_DIR_config-1
+```
+
+用 `--from` 推导的方案保留基础方案的 `plan_id` 和条目 ID，其 `content_digest` 不同。配置运行把每个配置的运行放在 `RUN_DIR/configurations/<id>`，旁边是它运行的 `project.json`：把该目录作为 `--run`。整个运行目录作为方案的运行会被拒绝（`RUN_HAS_CONFIGURATIONS`，退出码 65），其 `details.next` 给出每个配置的目录。
+
+打印的命令有三种形式：`next`（你的默认 shell 的文本）、`next_argv`（参数列表，供不经 shell 运行的 Agent 使用）和 `next_commands`（每个 shell 一组文本：`posix`，在 Windows 上还有 `powershell`；`next_shells` 说明 `next` 的文本适用于哪些 shell）。只需把 `RUN_DIR`、`NEW_PLAN_DIR_<id>`、`NEW_PLAN_DIR` 和 `DRAWING_DIR` 换成你自己的目录。在 `next` 或 `next_commands` 的文本中，使用不含空格和引号的名称或相对路径，例如 `run1` 或 `runs/zoom`：占位符可能是更长参数的开头（`RUN_DIR/configurations/config-1`），在那里加引号的路径在 Windows PowerShell 中不会保持为一个参数。目录路径含空格时，在 `next_argv` 的参数中替换占位符，并不经 shell 运行该列表；`preview.zip` 和 `BOM.json` 写在当前目录。这些命令带上你给出的 `--catalog` 和 `--mechanical` 文件，并重复方案记录的设置：客户光学平台（尺寸、孔距、边距、螺纹）、光束高度、面包板尺寸上限、时间限制，以及仍归你所有的光学元件（`--customer-owned`；之后改为 OpenSci 供货的不会重复）。命令行无法表达的记录设置（含 `/` 的平台螺纹）不会被猜测：需要它的推导命令被省略，由 `next_note` 指出，并说明可用 Python API `os_optics.assembly_plan.derive_plan(..., options=...)` 重复它。`os-optics view` 没有 `--catalog`；给了 `--catalog` 时省略 `view`，`next_note` 说明先用 `os-optics catalog import FILE` 导入该文件（这也会把该版本设为本设备的当前版本）。含 `"` 的参数（JSON `--op`）的 Windows PowerShell 文本从停止解析符 `--%` 之后继续；没有 PowerShell 文本时（这样的参数之后出现 `%`、`|` 或换行），所有文本只适用于 `posix`，`next_note` 会说明。
+
+## 方案目录
+
+| 条目 | 内容 |
+| --- | --- |
+| `revisions/r0001.json` ... | 每个修订版，写入后不再改变 |
+| `plan.json` | 最新修订版（头版本）的副本 |
+| `projects/<hash>.json` | 修订版所绑定的每个 Project |
+| `mechanical/<sha256>.json` | 你自己的机械文档的副本，使方案可离线重新打开 |
+| `runs/<hash>.json` | 每次绑定的光学运行的本地验证记录 |
+| `history.jsonl` | 日志：每次推导、编辑或重新绑定一行，带操作 ID |
+
+`os-optics assembly plan show PLAN` 先检查整个目录，文件被修改或缺失时以 66 退出。`--items` 列出每个条目的供应方、采购、链、面包板孔和调整范围；`--revision N` 显示较早的修订版；`--json` 打印修订版文档。`history PLAN` 打印日志。
+
+每个条目都有稳定的 ID（`opt-1`、`mnt-1`、`pst-1`、`hld-1`、`brd-1`、`cmp-1`、`env-1`）。ID 不会被重复使用：替换零件的编辑保留其 ID，移除的零件的 ID 被注销。
+
+## 检查方案
+
+每个修订版都记录写入时所做的检查。`os-optics assembly plan check PLAN` 用当前的 Engine 和你现有的目录重新检查，不写入任何内容（`--out FILE` 保存结果）。检查包括：
+
+- 每条链的接口：光学元件在镜架中（形状、尺寸、厚度范围、透射元件的通光孔径）、镜架螺纹与立杆、立杆直径与杆座、插入深度及其闭合的高度、杆座螺纹与面包板；
+- 布局：每个杆座位于其叉槽范围内的面包板孔上，孔不共用，声明的包络内没有任何零件；
+- 放置：你自己放置的每个零件按其原点比对：低于面包板顶面（错误）、超出面包板（警告；光源可以放在其旁边）、高于硬件能达到的最高光束高度（警告）；
+- 方案预览包的布局与碰撞检查：零件之间的干涉、零件超出面包板、光束轴被硬件遮挡；
+- 供应与目录：无人提供的零件、OpenSci 不带镜架提供的光学元件、当前目录中缺失的标识；
+- 光学：绑定到方案的光学运行对其 Project 是否仍然有效，以及方案是否安装的是包含配置的 Project 的基础几何。
+
+发现项指明它涉及的零件或零件对、涉及的接口、发现它的检查及其依据。严重程度决定状态：
+
+| 状态 | 含义 | 退出码 |
+| --- | --- | --- |
+| `READY` | 除信息外没有发现项 | 0 |
+| `READY_WITH_WARNINGS` | 只有警告 | 0 |
+| `INCOMPLETE` | 某项检查无法评估（`UNKNOWN`），例如缺少参数，或预览无法显示你自己的硬件 | 2 |
+| `HAS_ERRORS` | 至少一个错误 | 1 |
+
+如果发现项涉及的零件依据机械目录中的保守配置，其依据为 `CONSERVATIVE_PROFILE`：实际零件可能比配置所示更合适。
+
+## 编辑方案
+
+`os-optics assembly plan edit PLAN --op JSON`（可重复）或 `--ops OPS.json` 把操作作为一个新修订版应用：要么全部应用，要么全不应用。
+
+| 操作 | 作用 |
+| --- | --- |
+| `move_optic` | 在 Project 中移动光学元件（`delta_design_mm` 或 `position_design_mm`，可选 `quaternion_wxyz`）；其链随之移动，叉槽够不到原孔时杆座重新固定（`refix`） |
+| `adjust` | 在声明的某个范围内移动光学元件（`range_id`、`delta`） |
+| `set_hardware` | 替换镜架、立杆或杆座（`opensci_sku`，OS-MECH 或 USER-MECH） |
+| `set_fixation` | 把杆座固定到另一个面包板孔（`hole: [i, j]`） |
+| `set_board` | 替换面包板（`opensci_sku` 或 `customer_table`），`recentre` 使布局居中 |
+| `set_supply` | 条目的供应方：`OPENSCI` 或 `CUSTOMER_OWNED` |
+| `set_purchase` | 是否购买条目、数量及备件数 |
+| `set_mounting` | `ANCHOR`（你自己安装光学元件）或 `CHAIN`（OpenSci 硬件） |
+| `rederive_chain` | 为光学元件重新选择硬件（`keep` 指定保留的硬件） |
+| `pin` | 重新推导方案时保留条目的硬件 |
+| `declare_envelope` / `remove_envelope` | 为只知道尺寸的自有零件预留（或释放）空间：实验室坐标中的 `BOX` 或 `CYLINDER` |
+| `rebind_catalogs` | 把方案绑定到当前使用的目录 |
+| `revert_to` | 把较早修订版的决定作为新的头版本 |
+
+```bash
+os-optics assembly plan edit plan --op '{"op": "set_hardware", "item_id": "mnt-2", "opensci_sku": "OS-MECH-..."}'
+os-optics assembly plan edit plan --op '{"op": "move_optic", "item_id": "opt-2", "delta_design_mm": [-25, 0, 0]}' --write-project moved.json
+```
+
+`--require-check` 拒绝会新增错误或未知发现项的编辑。`--op-id ID` 为编辑命名：用同一 ID 再次发送相同操作时直接从日志返回，不写入任何内容；同一 ID 配不同操作则被拒绝。`--expect-base DIGEST` 在头版本已不是你读到的修订版时拒绝编辑。被拒绝的编辑不写入任何内容，以 65 退出。
+
+推导得到的发现项（例如 `MOUNT_NOT_FOUND`）会一直保留在其部件上，直到某个操作改变该部件的放置、夹持或供应方式：`set_purchase` 和 `pin` 会保留它们。`revert_to` 会连同目标修订版的决定一起恢复该修订版记录的发现项。要清除这类发现项，请安装能夹持该部件的硬件，或用 `--from` 重新推导方案。
+
+移动光学元件会改变 Project，因此绑定到方案的光学结果失效。编辑报告 `project_changed` 和 `run_freshness`，状态显示 `optics_results: STALE`。`os-optics assembly plan run-optics PLAN --out RUN_DIR` 在你的电脑上运行 Project 并绑定新的运行，结果重新变为 `CURRENT`。
+
+## 预览、查看与绘图
+
+```bash
+os-optics assembly plan preview plan --out preview.zip      # 方案的装配预览包
+os-optics view plan                                         # 在浏览器中按检查结果着色的 3D 装配
+os-optics view plan --finding f-1a2b3c4d5e6f                # 聚焦某个发现项的零件
+os-optics assembly plan draw plan --out drawing             # 你的设计的装配图（SVG 和 PDF）
+```
+
+预览包（清单 `3.1`）绑定到方案修订版及其设计 BOM。包含你自己的 `USER-MECH` 硬件的方案暂时没有预览包，但方案检查仍然运行。布局检查通过时 `draw` 写出详细装配图（schema `4.2`）。方案有方案级错误或未知发现项时拒绝绘图（`PLAN_HAS_FINDINGS`，并列出这些发现项）；加 `--diagnostic` 时对未通过的布局检查写出诊断图（退出码 2）。如果方案中没有任何光学元件由 OpenSci 硬件安装在面包板上，图纸就没有可标注的尺寸：每个光学元件和组件都是你自己的或未安装的，导入的处方就是这种情况。`draw` 以 `DRAWING_NOTHING_TO_DIMENSION` 拒绝这样的方案，并列出这些项目。对于机械目录中有安装座能够夹持的目录光学元件（`mountable`），它打印一条针对所绘修订版的编辑命令，让 OpenSci 供货并在方案自己的面包板上、在它们原来的位置安装它们，然后是绘图命令。面包板、你的客户光学平台、记录的推导设置和绑定的光学运行都保持不变。`--expect-base` 把编辑绑定到所绘的修订版：如果方案此后有变化，编辑会被拒绝（`BASE_CHANGED`），不写入任何内容；重新绘图即可得到当前的命令。该编辑无法应用时，命令改为用记录的设置把所绘的 Project 推导到单独的方案 `NEW_PLAN_DIR`，你绘制的方案不变。绘制较早的修订版（`--revision N`）时只打印针对修订版 N 的只读命令和绘制最新修订版的命令，不打印编辑；没有安装座能够夹持（`MOUNT_NOT_FOUND`）或朝向不受支持的光学元件不会给出这样的命令。`preview`、`view` 和 `bom --design` 仍然可以展示这样的方案。图纸从不上传。`--locale zh-CN` 以简体中文绘图。
+
+## 物料清单
+
+```bash
+os-optics assembly plan bom plan --design                         # 方案的每个条目
+os-optics assembly plan bom plan --purchase --out bom.json        # 你要购买的内容
+os-optics order quote bom.json
+```
+
+设计 BOM 按行 `D1`、`D2`……列出每个条目：先是 OpenSci 光学元件，然后按角色列出 OpenSci 硬件，再是你自己的硬件、你的光学平台和你自己的部件，并注明每项的供应方。采购 BOM 正是报价请求的正文：每个购买的料号一行 `PLAN`，每个有备件的料号一行 `SPARE`。你自有或未选择的条目不计入，并列在报告中（`--report FILE`）。`--schema-version 1` 为只读取版本 1 的服务写出较早的正文（备件计入数量）。不购买任何东西的方案没有采购 BOM（退出码 65，`PURCHASE_BOM_EMPTY`）。
+
+## 退出码
+
+| 退出码 | 含义 |
+| --- | --- |
+| 0 | 完成；方案为 `READY` 或 `READY_WITH_WARNINGS`（`draw`：详细装配图） |
+| 1 | 完成；方案 `HAS_ERRORS`（修订版或输出已写入；`derive` 仍会写出方案） |
+| 2 | 完成；方案 `INCOMPLETE`（`draw`：诊断图） |
+| 64 | 用法错误，或文件无法读取或写入 |
+| 65 | 被拒绝：无效的 Project 或操作、没有机械目录、把包含配置的 Project 的方案交给 `run-optics`（`CONFIGURATION_NOT_SELECTED`）、把配置运行作为 `--run`（`RUN_HAS_CONFIGURATIONS`）、绘图被拒绝（`draw`：`PLAN_HAS_FINDINGS`、`DRAWING_NOTHING_TO_DIMENSION`、`PLAN_USER_HARDWARE_NOT_PROJECTABLE`、未加 `--diagnostic` 时布局检查未通过）；未写入任何内容 |
+| 66 | 方案目录不一致 |
+| 70 | os-optics 内部错误 |
+
+## Python 与 JSON
+
+```python
+from os_optics import assembly_plan as ap
+
+result = ap.derive_plan("project.json", out_dir="plan")
+plan = ap.open_plan("plan")
+plan.edit([{"op": "set_purchase", "item_id": "pst-1", "selected": True, "spare_units": 1}])
+body, report = ap.purchase_bom(plan)
+```
+
+`ap.check_plan`、`ap.plan_preview`、`ap.plan_drawing` 和 `ap.design_bom` 接受方案目录或已打开的方案；`ap.apply_plan_ops` 在内存中编辑修订版。非 Python 程序的宿主使用 JSON API 方法 `derive_assembly_plan`、`check_assembly_plan`、`apply_assembly_plan_ops`、`assembly_plan_preview`、`assembly_plan_drawing`、`assembly_plan_bom` 和 `mechanical_catalog`。`os-optics schema assembly-plan`（以及 `assembly-plan-ops`、`design-bom`、`purchase-bom`、`bom-review`、`public-mechanical-catalog`）打印每种文档的 JSON Schema。

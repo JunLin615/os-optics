@@ -24,12 +24,29 @@ SURF 2
 """
 
 
-def test_standalone_refuses_virtual_image(tmp_path):
+def test_a_virtual_image_is_opened_and_states_that_no_plane_records_it(tmp_path):
+    """A virtual image is a conjugate the sequence cannot reach: the optics are complete, the observation is not."""
+
     path = tmp_path / "virtual.ZMX"
     path.write_text(STOP.replace("DISZ 10", "DISZ -10"), encoding="utf-16")
-    with pytest.raises(PrescriptionImportError, match="virtual image") as err:
-        read_prescription_project(path)
-    assert err.value.problems[0].location.surface == "2"
+    document = read_prescription_project(path)
+    payload = document.payload()
+    assert [o["observation_id"] for o in payload["observations"]] == []
+    descriptions = " ".join(c["custom_part"]["description"] for c in payload["components"] if "custom_part" in c)
+    assert "The saved image at z=" in descriptions and "is virtual" in descriptions
+    assert "Add an observation plane where the image should form." in descriptions
+
+
+def test_the_reader_can_hand_the_caller_its_whole_report(tmp_path):
+    """The Project keeps what speaks about an element; the report also carries what the read worked out on the way."""
+
+    path = tmp_path / "plain.ZMX"
+    path.write_text(STOP, encoding="utf-16")
+    report: dict = {}
+    read_prescription_project(path, report=report)
+    assert report["members"] and report["glasses"] is not None
+    assert any(w["code"] == "IMAGE_NOT_RECORDED" for w in report["warnings"]) is False
+    assert all({"code", "message"} <= set(w) for w in report["warnings"])
 
 
 def test_two_mirror_image_before_primary_has_two_crossings(tmp_path):

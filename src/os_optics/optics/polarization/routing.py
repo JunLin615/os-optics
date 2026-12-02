@@ -53,6 +53,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -72,9 +73,9 @@ from ..materials.coatings import CoatingEvaluator
 from ..materials.library import MaterialLibrary
 from ..surfaces.interaction import reflect_dir, refract
 from ..surfaces.tabulated_lens import orthogonal_fractions, response_at
-from .fresnel import fresnel
+from .interface import CoatingPowers, interface_amplitudes, interface_fresnel
 from .jones import apply_interface, apply_thin_transmission, faraday_rotation, polarizer, project_axis, retarder, s_axis
-from .phases import PhaseValues, coated_interface, mirror_reflection, splitter_amplitudes
+from .phases import PhaseValues, mirror_reflection, splitter_amplitudes
 
 Array = NDArray[np.float64]
 CArray = NDArray[np.complex128]
@@ -380,7 +381,7 @@ class PolarizationRouter:
         return None if best is None else (best[2], best[3])
 
     def _coefficients(self, surface: SurfaceG, wavelength_nm: float, cos_i: Array, walk: _Walk,
-                      refractive_index: float | None) -> tuple[Array, Array, Array, Array] | None:
+                      refractive_index: float | None) -> CoatingPowers | None:
         """The coating's (rs, rp, ts, tp) at the nominal angle, held inside the angles its table covers (noted, as is an
         angle outside the surface's characterized range); ``None`` outside its wavelength range."""
 
@@ -423,7 +424,7 @@ class PolarizationRouter:
             return None
         return n
 
-    def _phases(self, surface: SurfaceG, wavelength_nm: float) -> PhaseValues | None | bool:
+    def _phases(self, surface: SurfaceG, wavelength_nm: float) -> PhaseValues | None | Literal[False]:
         """The surface's stated phases at ``wavelength_nm`` (``None``: it states none; ``False``: outside their table)."""
 
         evaluator = surface.interaction.phases
@@ -458,8 +459,8 @@ class PolarizationRouter:
                 return False
             res = refract(d, normal, n1, n2, cfg.zero_vector_tol)
             tir = bool(res.tir[0])
-            fr = fresnel(n1, n2, np.maximum(res.cos_i, np.finfo(float).tiny))
-            tau_s, tau_p, r_s, r_p = fr.tau_s, fr.tau_p, fr.r_s, fr.r_p
+            fr = interface_fresnel(n1, n2, res)
+            cc = ph = None
             if inter.coating is not None and not tir:
                 cc = self._coefficients(surface, wavelength_nm, res.cos_i, walk, n1)
                 if cc is None:
@@ -467,8 +468,7 @@ class PolarizationRouter:
                 ph = self._phases(surface, wavelength_nm)
                 if ph is False:
                     return False
-                rs, rp, ts, tp = cc
-                tau_s, tau_p, r_s, r_p = coated_interface(rs, rp, ts, tp, tau_s, tau_p, r_s, r_p, ph)
+            tau_s, tau_p, r_s, r_p = interface_amplitudes(fr, cc, ph)
             s = s_axis(d, res.n_oriented, walk.e1, cfg.zero_vector_tol)
             reflect_here = not tir and route == ROUTE_SPLIT_REFLECT and inter.trace_reflection and not walk.reflected
             if tir or reflect_here:

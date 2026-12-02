@@ -30,8 +30,10 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "os_optics"
 #: observations, exposures and the pair metrics: no einsum, no ``@``, no LAPACK and no NumPy inverse trigonometry there.
 DETERMINISTIC_MODULES = (
     "math/vectors.py", "math/pose.py", "math/rotation.py", "scene/lower.py", "optics/surfaces/geometry.py", "optics/surfaces/sag.py",
-    "optics/surfaces/interaction.py", "optics/rays/tracer.py", "optics/rays/decisions.py", "optics/rays/lower_share.py", "optics/rays/pupil.py",
+    "optics/surfaces/interaction.py", "optics/rays/tracer.py", "optics/rays/decisions.py", "optics/rays/lower_share.py",
+    "optics/rays/share_bounds.py", "optics/rays/grating_orders.py", "optics/rays/pupil.py",
     "optics/gaussian/ops.py", "optics/rays/gradient.py",
+    "optics/rays/computation.py", "optics/polarization/interface.py",
     "optics/gaussian/state.py", "optics/gaussian/truncation.py", "optics/interference/two_beam.py", "optics/attenuation.py",
     "validation/observations.py", "validation/superposition.py", "validation/exposures.py", "validation/rating_conditions.py",
     "math/exact_erf.py",
@@ -79,6 +81,7 @@ LIBM_FREE_MODULES = (
     "optics/polarization/partial.py", "validation/polarization_mixture.py", "validation/time_delay.py", "optics/gaussian/aperture_regions.py",
     "validation/closed_returns.py", "validation/return_work.py", "validation/pair_selection.py", "validation/solid_folds.py", "local/cavity.py",
     "local/cavity_build_up.py", "optics/polarization/uniaxial.py", "optics/rays/gradient.py", "optics/rays/lower_share.py",
+    "optics/rays/share_bounds.py", "optics/rays/grating_orders.py",
     "analysis/configurations.py", "local/configurations.py",
     "results/ghost_trace.py",
     "optics/rays/scatter.py", "optics/rays/scatter_trace.py", "validation/scattered_light.py",

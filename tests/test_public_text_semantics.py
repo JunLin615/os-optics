@@ -59,6 +59,8 @@ CLI_HELP_ARGV = (
     ["project", "paraxial", "--help"], ["project", "cavity", "--help"], ["interop", "--help"], ["interop", "list", "--help"], ["interop", "show", "--help"],
     ["view", "--help"], ["project", "solids", "--help"], ["project", "evaluate", "--help"],
     ["results", "focal-field", "--help"], ["results", "imaging", "--help"], ["results", "ghosts", "--help"], ["results", "cavity", "--help"],
+    ["assembly", "plan", "derive", "--help"], ["assembly", "plan", "run-optics", "--help"], ["assembly", "plan", "draw", "--help"],
+    ["catalog", "budget-options", "--help"], ["project", "budget-option", "--help"],
 )
 
 

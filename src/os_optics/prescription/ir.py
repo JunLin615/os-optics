@@ -216,6 +216,10 @@ class MaterialRef:
     location: SourceLocation
     manufacturer: str | None = None
     explicit_id: bool = False
+    #: The index the source states on the surface itself (a Zemax model glass, or a designation the catalog no longer
+    #: publishes). ``None`` when the source states no index; a resolver may use it only when no published material
+    #: answers to the name, and must then report that dispersion is not modelled.
+    source_index: Decimal | None = None
 
     @property
     def key(self) -> str:
@@ -280,6 +284,7 @@ class IrSurface:
     is_mirror: bool = False
     hole_radius_mm: Decimal | None = None
     has_clear_aperture: bool = False  # explicit aperture also clips light on an otherwise inert air plane
+    automatic_clear_aperture: bool = False  # the file saved the semi-diameter as an unsolved automatic (0)
     automatic_mechanical_edge: bool = False  # a computed body outline can extend beyond the polished profile
 
     @property

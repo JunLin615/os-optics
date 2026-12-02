@@ -786,16 +786,11 @@ ERROR_CASES = [
      {"row": 6, "column": "name", "section": "coatings"}),
     ("surface-profile", singlet(r1="8"), {}, E.SURFACE_INVALID, {"row": 2, "surface": "1"}),
     ("surfaces-intersect", singlet(r1="10", r2="-10", t="0.5", sd="5"), {}, E.SURFACES_INTERSECT, {"row": 2}),
-    ("elements-intersect", HEADER + "1,50,3,N-BK7,3\n2,10,0.2,,3\n3,-10,3,N-BK7,3\n4,-50,10,,3\n", {}, E.SURFACES_INTERSECT, {"row": 4}),
     ("edge-mechanical", singlet(extra_header=",mech_semi_diameter", extra1=",9", extra2=","), {}, E.EDGE_INVALID,
      {"row": 2, "column": "mech_semi_diameter"}),
     ("edge-thickness", singlet(r1="20", r2="-20", t="1.5", sd="5", extra_header=",mech_semi_diameter", extra1=",8", extra2=",8"), {},
      E.EDGE_INVALID, {"row": 3}),
     ("edge-profile", singlet(r1="10", sd="5", extra_header=",mech_semi_diameter", extra1=",12", extra2=","), {}, E.EDGE_INVALID, {"row": 2}),
-    ("bodies", "surface,radius,thickness,material,semi_diameter,mech_semi_diameter\n1,50,3,N-BK7,3,10\n2,30,1,,3,10\n3,-30,3,N-BK7,3,10\n"
-     "4,-50,10,,3,10\n", {}, E.BODIES_INTERSECT, {"row": 4}),
-    ("stop-plate", "surface,radius,thickness,material,semi_diameter,mech_semi_diameter,stop\n1,-60,4,N-BK7,7,8,\n2,15,1,,7,8,\n"
-     "STO,,6,,3,8,yes\n4,40,4,N-BK7,8,8,\n5,-40,20,,8,8,\n", {}, E.BODIES_INTERSECT, {"row": 4, "surface": "STO"}),
     ("stop-in-opening", "surface,radius,thickness,material,semi_diameter,stop\n1,-60,4,N-BK7,7,\n2,15,0.2,,7,\nSTO,,6,,3,yes\n"
      "4,40,4,N-BK7,8,\n5,-40,20,,8,\n", {}, E.BODIES_INTERSECT, {"row": 4}),
     ("decenter", singlet(extra_header=",decenter_x", extra1=",0.1", extra2=","), {}, E.UNSUPPORTED_FEATURE, {"row": 2, "column": "decenter_x"}),
@@ -841,6 +836,28 @@ ERROR_CASES = [
     ("coated-stop", HEADER.replace("\n", ",stop,coating\n") + "STO,,5,,5,yes,AR_400-1100R0.01T0.99_AOI0-10\n1,50,5,N-BK7,10,,\n2,-50,5,,10,,\n",
      {}, E.UNSUPPORTED_FEATURE, {"row": 2, "column": "coating", "surface": "STO"}),
 ]
+
+
+# A pair of elements whose outlines meet, a material body that meets its neighbour, and a stop plate an element
+# reaches into: none of them is a reason to lose the layout. The file is opened as written and the report says what
+# crosses what, so the reader can change an air space or a mechanical diameter -- the optics are complete either way.
+GEOMETRY_WARNING_CASES = [
+    ("elements-intersect", HEADER + "1,50,3,N-BK7,3\n2,10,0.2,,3\n3,-10,3,N-BK7,3\n4,-50,10,,3\n", "ELEMENTS_INTERSECT",
+     {"row": 4}),
+    ("bodies", "surface,radius,thickness,material,semi_diameter,mech_semi_diameter\n1,50,3,N-BK7,3,10\n2,30,1,,3,10\n"
+     "3,-30,3,N-BK7,3,10\n4,-50,10,,3,10\n", "ELEMENTS_OVERLAP", {"row": 4}),
+    ("stop-plate", "surface,radius,thickness,material,semi_diameter,mech_semi_diameter,stop\n1,-60,4,N-BK7,7,8,\n2,15,1,,7,8,\n"
+     "STO,,6,,3,8,yes\n4,40,4,N-BK7,8,8,\n5,-40,20,,8,8,\n", "STOP_CLEARANCE", {"row": 4, "surface": "STO"}),
+]
+
+
+@pytest.mark.parametrize("case_id, source, code, location", GEOMETRY_WARNING_CASES, ids=[c[0] for c in GEOMETRY_WARNING_CASES])
+def test_a_geometry_conflict_opens_the_layout_and_states_it(case_id, source, code, location):
+    result = imported(source)
+    warning = next((w for w in result.report["warnings"] if w["code"] == code), None)
+    assert warning is not None, [w["code"] for w in result.report["warnings"]]
+    assert warning["message"] and {k: warning["location"].get(k) for k in location} == location
+    assert result.component is not None and result.optical_models
 
 
 @pytest.mark.parametrize("case_id, source, options, code, location", ERROR_CASES, ids=[c[0] for c in ERROR_CASES])

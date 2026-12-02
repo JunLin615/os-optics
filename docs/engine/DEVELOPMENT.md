@@ -48,11 +48,119 @@ uv run --no-sync pytest                  # native tests (golden physics, robustn
 python tests/generate_fixtures.py        # regenerate fixtures / snapshots
 python benchmarks/bench_validation.py    # standard local-validation benchmark
 python benchmarks/bench_scale.py core-625 --ray-data summary --out-dir run   # large-run time, memory and file sizes
-python benchmarks/bench_evaluation.py --repeats 5 --analyses   # selective vs complete evaluation, candidate loop, CLI, memory
 cd tests/pyodide && npm ci && cd ../..
 pytest -m pyodide                        # real Pyodide install + native/Pyodide parity (needs node + network on a cold cache)
 pytest -m install                        # build the wheel, install into a clean venv, run the local design workflow
 ```
+
+## Evaluation benchmark comparisons
+
+For every PR, CI compares GitHub's trial merge with its first parent. Open **Checks → candidate (build, check, clean
+install, quickstart) → Details → Summary** and find **Engine evaluation comparison**. The table shows the two commit
+SHAs, each pair's base and candidate elapsed times, percentage change and phase deltas. A regression or an invalid
+comparison fails the candidate check and blocks merging while the check is required by the branch rules.
+
+CI checks that each wheel installs under its own lock. For timings it tries the trial merge's lock for both wheels,
+then the base lock if needed. This also supports a PR that drops a package still required by the base wheel. The
+summary identifies the shared lock and distinguishes a wheel installation failure, incomparable dependency
+environments when neither lock works for both wheels, and a measured performance regression.
+Use the shared lock named in the CI summary to reproduce a comparison for a PR with changed dependencies.
+
+To reproduce a comparison locally, run the harness from the PR checkout. Build the Engine at the PR commit and at its merge base with
+`main`. Install both wheels into separate virtual environments using the same interpreter and the PR's locked
+dependencies. For example, with a CPython 3.14 executable on PATH:
+
+```bash
+git fetch origin main
+head_sha=$(git rev-parse HEAD)
+base_sha=$(git merge-base "$head_sha" origin/main)
+bench_work=$(mktemp -d)
+bench_python=$(command -v python3.14)
+for side in base head; do
+    sha=$base_sha
+    if [ "$side" = head ]; then sha=$head_sha; fi
+    mkdir "$bench_work/$side-src"
+    git archive "$sha" | tar -xf - -C "$bench_work/$side-src"
+    uv build --wheel "$bench_work/$side-src" --out-dir "$bench_work/$side-wheel"
+    UV_PROJECT_ENVIRONMENT="$bench_work/$side" uv sync --locked --no-install-project --python "$bench_python"
+    uv pip install --python "$bench_work/$side/bin/python" --no-deps "$bench_work/$side-wheel/"*.whl
+    uv pip check --python "$bench_work/$side/bin/python"
+done
+"$bench_work/head/bin/python" benchmarks/bench_evaluation.py \
+    --compare "$bench_work/base/bin/python" --json "$bench_work/comparison.json"
+```
+
+Use `--fixtures branching --repeats 3` for a smaller check. Each of the three pairs starts two fresh processes, one at
+a time, in base/head, head/base, then base/head order. The workers time the same scripts and fixtures with fixed
+numerical-library thread settings. The command exits 1 when a fixture's `complete` or `readings` median ratio is
+strictly above 1.10 in at least two pairs. Exit 2 means the comparison is invalid, for example because an environment
+or an effective evaluation budget differs or a worker failed. `run_optical_project` and per-phase timings are
+diagnostic. Phase times include nested phases and the report identifies which phases were entered by each build.
+
+In comparison JSON, `pairs` contains the worker metadata, raw samples, phase samples and execution records.
+`rows` carries the gate status, per-pair medians, ratios and phase deltas. `fixture_sha256` identifies the common input
+and `errors` explains incomplete or incomparable runs. Issue #62 can reuse the complete and readings ratios and
+apply its own +2% acceptance criterion.
+
+### Stop latency
+
+`--exercise-stops` adds a `stops` section to the report. The benchmark uses complete local JSON API calls and
+serializes run files in memory. The stop probes use branching, emitter and the off-axis double Gauss fixture to cover
+all registered phases, including `return_analysis`, `write` and `reply`.
+
+- `phase_started` means the cancel request was issued after phase entry and waits for a real checkpoint or the next
+  phase entry. `phase_entry` means it was issued before the normal entry check of a phase with no work checkpoint.
+- `request` gives the requested phase, occurrence and nesting. `stop` identifies where the Engine received the request,
+  and `received_at` gives the kind of check. `latency_ms` measures through the API return of caller `RUN_STOPPED`.
+- Missing coverage or an unsuccessful stop is reported as an error and the benchmark exits 1. Latency is descriptive.
+
+### Scheduled main reports
+
+The **Engine evaluation benchmark** workflow runs the full suite daily at 03:23 UTC, checking out `main` when its job
+starts. The run summary shows the measured SHA, artifact and run ID. Use the measured SHA to identify a report, since
+the schedule event SHA can precede the checkout. Successful runs upload `evaluation-benchmark-<SHA>.json` in the
+`evaluation-benchmark-<SHA>` artifact for up to 90 days, subject to repository retention. The PR check uses the paired
+fixture comparison described above.
+
+For the first baseline, find the first successful scheduled run after the workflow lands. Download the report and
+keep its run URL, measured SHA and JSON together outside Actions before retention expires. For later reports, query the
+artifact name to find the associated run IDs, then download the chosen result:
+
+```bash
+repo=JunLin615/os-optics
+sha=FULL_MEASURED_SHA
+artifact="evaluation-benchmark-$sha"
+gh api --method GET --paginate "repos/$repo/actions/artifacts" -f name="$artifact" \
+    --jq '.artifacts[] | select(.expired == false) | .workflow_run.id'
+gh run download RUN_ID --repo "$repo" --name "$artifact"
+```
+
+Verify that the downloaded report's `commit_sha` matches its filename, and use its environment and input hashes when
+reading historical timings.
+
+## Working on the ray tracer
+
+* **How much power can a diffraction order receive?** Start with
+  `test_an_unpolarized_table_bounds_a_polarized_beam_without_giving_its_power` in the
+  [grating tests](../../tests/test_diffraction_grating.py). In
+  [grating_orders.py](../../src/os_optics/optics/rays/grating_orders.py), `response_shares` interprets the efficiency
+  table for a single pass. An unpolarized mean of 20% lets either polarization receive up to 40% of the incident
+  power. With 2 mW incident, the order therefore has unknown power and a 0.8 mW upper bound. A 70% mean reaches
+  the 2 mW incident-power cap. `GratingShares.of` supplies the order's share and `OrderShare.upper_bound_W` gives
+  the same bound to the outgoing packet and to the table row built with `GratingShares.result_fields`. Edit this
+  module and its grating test when changing the power rule.
+* **Where does a GRIN ray meet a curved exit, and who handles the surface?** Start with
+  `test_a_beam_through_an_axial_rod_with_curved_faces_follows_the_ray_equation` in the
+  [GRIN end-face tests](../../tests/test_gradient_index_axial_faces.py).
+  [gradient.py](../../src/os_optics/optics/rays/gradient.py) computes the trajectory with `legs` and its intersection
+  with the end face with `to_face`. Edit this module and its end-face tests for a change to the endpoint calculation.
+  In [tracer.py](../../src/os_optics/optics/rays/tracer.py), `Tracer._gradient_leg` advances the packet, records its
+  arrival, checks the interaction budget and calls `self._interact` for the face.
+
+Trace-wide changes to packet state, queue order, event recording or power accounting belong in `Tracer`.
+For diffraction, `_do_diffraction_grating` owns child creation, queueing and the parent ledger, and `_record_orders`
+publishes the result rows. For a bound on a beam's geometric intersection with a surface, the interval arithmetic
+shared by the tracer and `lower_share` lives in [share_bounds.py](../../src/os_optics/optics/rays/share_bounds.py).
 
 ## Value basis
 
