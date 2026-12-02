@@ -1525,16 +1525,17 @@ def _evaluation_reply(evaluation: Any) -> dict[str, Any]:
 
 
 @api_method("run")
-def evaluate_project(document: Any, outputs: Any = None, exclude: Any = None, targets: Any = None, view_settings: Any = None, *,
-                     catalog: Any = None, configuration_id: str | None = None) -> dict[str, Any]:
+def evaluate_project(document: Any, outputs: Any = None, exclude: Any = None, targets: Any = None, view_settings: Any = None,
+                     configuration_id: str | None = None, *, catalog: Any = None) -> dict[str, Any]:
     """A selective evaluation of a Project (``os_optics.local.evaluate_project``): it computes the capabilities and presets
     named in ``outputs`` (default ``["readings"]``: each beam's arrival at each plane with its traced power and the
     model-scope findings; ``["complete"]``: everything a run computes) and what they require, nothing in ``exclude``, and
     the declared ``targets`` named (naming targets requests ``requirements``). ``evaluation_capabilities()`` lists the ids.
     ``view_settings``: what the view draws when ``view`` is computed, as for ``run_project`` (display only).
     ``catalog`` (Python hosts): the public catalog to use instead of the release the Project pins. ``configuration_id``
-    (Python hosts and ``project evaluate --configuration``): the configuration to evaluate, of a Project that declares
-    configurations.
+    (``project evaluate --configuration``): the configuration to evaluate, of a Project that declares configurations
+    (``CONFIGURATION_UNKNOWN`` for an id it does not declare); the reply equals that of the configured Project
+    (``ProjectDocumentV2.configured(id)``) given as a Project of its own, with ``identity.configuration_id``.
     Nothing is written and no run file is returned: a run directory and a Local Validation record come from ``run_project``.
     ``record`` and ``ray_paths`` can be named (they are computed), but their documents -- the Local Validation record and
     the ray data -- are not part of this reply: they come from ``run_project``.
@@ -1578,7 +1579,8 @@ def evaluate_project(document: Any, outputs: Any = None, exclude: Any = None, ta
         project = configured_project(document, configuration_id)
         with monitored(monitor):
             evaluation = EvaluationSession(catalog=catalog).evaluation(project, names if names is not None else ("readings",), excluded,
-                                                                       selected, view_settings=settings, facts=facts)
+                                                                       selected, view_settings=settings, facts=facts,
+                                                                       configuration_id=configuration_id)
             with phase("reply"):
                 reply = _evaluation_reply(evaluation)
     except LocalRunError as exc:
@@ -1638,10 +1640,13 @@ def _input_invalid(message: str) -> dict[str, Any]:
 
 
 @api_method("run")
-def prepare_evaluation(document: Any) -> dict[str, Any]:
+def prepare_evaluation(document: Any, configuration_id: str | None = None) -> dict[str, Any]:
     """Prepare evaluations of a Project (``os_optics.local.prepared``): the Project lowered in a new
-    ``EvaluationSession`` that this runtime keeps under the returned handle, for ``evaluate_prepared``. Returns ``{"ok":
-    True, "handle", "project_hash", "engine_input_hash", "catalog_version", "max_handles", "handles", "notices"}``
+    ``EvaluationSession`` that this runtime keeps under the returned handle, for ``evaluate_prepared``.
+    ``configuration_id``: the configuration to prepare, of a Project that declares configurations (its ``configured(id)``;
+    the handle keeps the id and its evaluations record it; ``CONFIGURATION_UNKNOWN`` for an id the Project does not
+    declare). Returns ``{"ok": True, "handle", "project_hash", "engine_input_hash", "catalog_version", "max_handles",
+    "handles", "notices"}`` (with ``configuration_id`` when one is prepared)
     (``handles``: how many this runtime holds now; ``notices``: an ``EVALUATION_HANDLE_EVICTED`` notice for each handle
     evicted to stay within ``max_handles``). Refusals: a Project that cannot be simulated (``LOCAL_RUN_ERROR``, as
     ``evaluate_project``; no handle is made), ``EVALUATION_HANDLE_LIMIT`` when the bound is reached and every handle is
@@ -1653,7 +1658,7 @@ def prepare_evaluation(document: Any) -> dict[str, Any]:
     if refused is not None:
         return refused
     try:
-        project = configured_project(document, None)
+        project = configured_project(document, configuration_id)
         session = EvaluationSession()
         with monitored(monitor), phase("lower"):
             lowered = session.lowering(project, check_solids=False)
@@ -1665,21 +1670,26 @@ def prepare_evaluation(document: Any) -> dict[str, Any]:
         if monitor is None:
             raise
         return stopped_reply(stop_run(monitor.stopped_by_interrupt(), project, monitor))
-    entry, notices, refused = PREPARED_EVALUATIONS.add(session, project)
+    entry, notices, refused = PREPARED_EVALUATIONS.add(session, project, configuration_id)
     if refused is not None:
         return refused
     return {"ok": True, "handle": entry.handle, "project_hash": project.content_hash(), "engine_input_hash": lowered.engine_input_hash,
             "catalog_version": lowered.catalog_version, "max_handles": PREPARED_EVALUATIONS.max_handles,
-            "handles": len(PREPARED_EVALUATIONS.listing()), "notices": notices}
+            "handles": len(PREPARED_EVALUATIONS.listing()), "notices": notices,
+            **({} if configuration_id is None else {"configuration_id": configuration_id})}
 
 
 @api_method("run")
 def evaluate_prepared(handle: Any, outputs: Any = None, exclude: Any = None, targets: Any = None, view_settings: Any = None,
-                      document: Any = None) -> dict[str, Any]:
+                      document: Any = None, configuration_id: str | None = None) -> dict[str, Any]:
     """A selective evaluation through a prepared handle (``prepare_evaluation``): ``outputs``, ``exclude``, ``targets`` and
     ``view_settings`` as for ``evaluate_project`` (its ``optical_scene`` when ``view`` is computed); ``document``: a candidate Project to evaluate instead of the handle's current one; once
     evaluated it is the handle's current one (default: the Project the handle was prepared with, or the last candidate it
-    evaluated). The reply is
+    evaluated). ``configuration_id``: the configuration of ``document`` to evaluate, of a candidate that declares
+    configurations (default: the configuration the handle evaluates -- the one it was prepared with, or the last one
+    selected -- for a candidate that declares configurations; a candidate without configurations is evaluated as it is,
+    as the Project of the handle's configuration). Without ``document`` it can only name the handle's own configuration
+    (another is refused, ``CONFIGURATION_UNKNOWN``: give the candidate to evaluate another). The reply is
     ``evaluate_project``'s reply for that document and selection -- the same values and hashes -- with ``handle``,
     ``reuse`` (``executed``: the capabilities this call ran; ``reused``: those whose retained products it read) and
     ``notices``. Refusals: those of ``evaluate_project`` (a malformed ``outputs``, ``exclude`` or ``targets`` too), each with
@@ -1707,14 +1717,15 @@ def evaluate_prepared(handle: Any, outputs: Any = None, exclude: Any = None, tar
         else:
             try:
                 settings = _view_settings(view_settings)
+                chosen = _prepared_configuration(entry, document, configuration_id)
                 if document is not None:
-                    project = configured_project(document, None)
+                    project = configured_project(document, chosen if _declares_configurations(document) else configuration_id)
                 with monitored(monitor):
                     evaluation = entry.session.evaluation(project, names if names is not None else ("readings",), excluded,
-                                                          selected, view_settings=settings, facts=facts)
+                                                          selected, view_settings=settings, facts=facts, configuration_id=chosen)
                     with phase("reply"):
                         reply = _evaluation_reply(evaluation)
-                entry.project, evaluated = project, True
+                entry.project, entry.configuration_id, evaluated = project, chosen, True
             except LocalRunError as exc:
                 reply = _error(exc.problems)
             except EvaluationPlanError as exc:
@@ -1732,6 +1743,30 @@ def evaluate_prepared(handle: Any, outputs: Any = None, exclude: Any = None, tar
         reply = {**reply, "reuse": {"executed": list(evaluation.executed), "reused": list(evaluation.reused)},
                  **({"progress": host.summary()} if host is not None and hasattr(host, "summary") else {})}
     return {**reply, "handle": entry.handle, "notices": notices}
+
+
+def _declares_configurations(document: Any) -> bool:
+    """Whether a candidate Project declares configurations (``False`` for one that cannot be read: lowering refuses it)."""
+
+    try:
+        return bool(load_project(document).configurations)
+    except LocalRunError:
+        return False
+
+
+def _prepared_configuration(entry: Any, document: Any, configuration_id: Any) -> str | None:
+    """The configuration an ``evaluate_prepared`` call evaluates: ``configuration_id`` when given, else the handle's
+    (``entry.configuration_id``). Without a candidate ``document`` only the handle's own configuration can be named: its
+    current Project is that configuration's (``LocalRunError`` ``CONFIGURATION_UNKNOWN`` for another)."""
+
+    if configuration_id is None:
+        return entry.configuration_id
+    if document is None and configuration_id != entry.configuration_id:
+        held = "no configuration" if entry.configuration_id is None else f"configuration {entry.configuration_id!r}"
+        raise LocalRunError([LocalRunProblem(LocalRunErrorCode.CONFIGURATION_UNKNOWN,
+                                             f"the handle holds the Project of {held}: give the candidate Project (document) to "
+                                             f"evaluate its configuration {configuration_id!r}", "configurations")])
+    return configuration_id
 
 
 @api_method("run")
@@ -2466,7 +2501,8 @@ def run_results(files: Any, query: Any = None) -> dict[str, Any]:
         return _drawing_error(RESULTS_QUERY_INVALID, f"invalid query value: {problem}")
     results = None
     try:
-        results = results_from_files(files, verify=bool(query.get("verify", False)))
+        results = results_from_files(files, verify=bool(query.get("verify", False)),
+                                     configuration_id=None if query.get("configuration") is None else str(query["configuration"]))
         result = _run_query(results, kind, query)
     except RunProjectRefused as exc:  # (the run's Project lowered again -- the cavity analysis -- refused here)
         return _error(exc.refusal.problems)
@@ -2533,23 +2569,28 @@ def _edge_band(edge_review_ratio: Any) -> Any:
 
 
 @api_method("analysis")
-def inspect_optical_solids(document: Any, *, edge_review_ratio: float | None = None) -> dict[str, Any]:
+def inspect_optical_solids(document: Any, configuration_id: str | None = None, *, edge_review_ratio: float | None = None,
+                           catalog: Any = None) -> dict[str, Any]:
     """Are the Project's optical bodies physically possible solids (``os_optics.optical_solids``)? The same lowering a
     run performs, then -- before any tracing -- every element's profile domain over its outline, thickness between
     consecutive surfaces over the whole outline, medium chain, and every pair of placed optical bodies (overlap / touch).
     ``{"ok": True, "status": "VALID" | "INVALID", "issues": [...], "elements": [...], ...}``; a Project the lowering refuses
     gives the ``LOCAL_RUN_ERROR`` envelope. ``edge_review_ratio``: a declared model's edge thickness over its clear
-    diameter above which ``EDGE_THICKNESS_IMPLAUSIBLE`` is listed as an INFO finding (default 0.35)."""
+    diameter above which ``EDGE_THICKNESS_IMPLAUSIBLE`` is listed as an INFO finding (default 0.35). ``configuration_id``:
+    the configuration to inspect, of a Project that declares configurations (its ``configured(id)``, named in the reply
+    as ``configuration_id``; a Project with configurations and no id is refused, ``CONFIGURATION_NOT_SELECTED``).
+    ``catalog`` (Python hosts): the public catalog to use instead of the release the Project pins."""
 
     from ..optical_solids import inspect_lowered
 
     try:
         band = _edge_band(edge_review_ratio)
-        project = load_project(document)
-        lowered = lower_project(project, check_solids=False)
+        project = configured_project(document, configuration_id)
+        lowered = lower_project(project, catalog, check_solids=False)
     except LocalRunError as exc:
         return _error(exc.problems)
-    return {"ok": True, **inspect_lowered(lowered, project, edge_band=band).as_dict()}
+    return {"ok": True, **inspect_lowered(lowered, project, edge_band=band).as_dict(),
+            **({} if configuration_id is None else {"configuration_id": configuration_id})}
 
 
 def _section_elements(document_or_run: Any) -> tuple[list[Any], tuple[Any, ...], tuple[Any, ...]]:
@@ -2785,15 +2826,16 @@ def _engine_request_document(document: Any) -> Any:
 
 
 @api_method("analysis")
-def linear_optical_network(document: Any, options: Any = None, *, catalog: Any = None,
-                           configuration_id: str | None = None) -> dict[str, Any]:
+def linear_optical_network(document: Any, options: Any = None, configuration_id: str | None = None, *,
+                           catalog: Any = None) -> dict[str, Any]:
     """The linear optical network of a Project (module docstring): ``{"ok": True, "network", "contract_hash"}``.
 
     ``document``: a Project document (as ``check_project`` takes it) or an Engine request; ``options``: ``{"wavelength_nm",
     "source_ids", "observation_ids", "mode_overlap_tolerance"}`` (all optional); ``catalog``: a catalog release to use instead
     of the one the Project pins (Python hosts; the browser installs its catalog with ``install_catalog``);
-    ``configuration_id`` (Python hosts and ``project network --configuration``): the configuration to export, of a Project
-    that declares configurations."""
+    ``configuration_id`` (``project network --configuration``): the configuration to export, of a Project that declares
+    configurations (named in the reply as ``configuration_id``; ``CONFIGURATION_UNKNOWN`` for an id it does not declare);
+    the export equals that of the configured Project given as a Project of its own."""
 
     from ..network import NetworkExportError
     from .network import export_linear_optical_network, export_request_network
@@ -2811,7 +2853,8 @@ def linear_optical_network(document: Any, options: Any = None, *, catalog: Any =
         return _error(exc.problems)
     except NetworkExportError as exc:
         return {"ok": False, "error": exc.as_dict()}
-    return {"ok": True, "network": network.model_dump(mode="json", by_alias=True), "contract_hash": network.contract_hash}
+    return {"ok": True, "network": network.model_dump(mode="json", by_alias=True), "contract_hash": network.contract_hash,
+            **({} if configuration_id is None else {"configuration_id": configuration_id})}
 
 
 # ---------------------------------------------------------------------------------------------- interop catalog

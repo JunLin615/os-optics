@@ -16,6 +16,7 @@ from ..contracts.request import ValidationRequest
 from ..contracts.results import ValidationResult
 from ..optics.interference.source_coherence import request_source_coherence
 from ..local.artifacts import (
+    CONFIGURATIONS_DIRECTORY,
     ENGINE_REQUEST_FILE,
     MANIFEST_FILE,
     PROJECT_FILE,
@@ -295,11 +296,16 @@ class RunResults:
     #: The Engine build id of the Engine that computes this object's analyses, when its holder knows it (an evaluation held
     #: in memory: its session's); ``None``: an analysis identifies the build itself (``os_optics.analysis.document``).
     engine_build_id: str | None = None
+    #: The configuration this run is of, for the run of one configuration of a Project with configurations (its
+    #: ``configurations/<id>`` directory, or an evaluation of ``configured(id)``); ``None``: a run of a Project of its own.
+    #: ``identity()`` states it, and the analyses of this run record it in their settings.
+    configuration_id: str | None = None
 
     # ------------------------------------------------------------------------------------------------- identity
     def identity(self) -> dict[str, Any]:
         """Engine version and build, input / result / trace hashes, Project hash and catalog release of the run.
-        ``engine_input_hash`` is ``input_hash`` under the name the network export's provenance and ``check_project`` use."""
+        ``engine_input_hash`` is ``input_hash`` under the name the network export's provenance and ``check_project`` use.
+        ``configuration_id``: the configuration the run is of (absent for a run of a Project of its own)."""
 
         m = self.result.manifest
         out: dict[str, Any] = {
@@ -314,6 +320,8 @@ class RunResults:
             out["project_hash"] = _object(project.get("project_hash")).get("digest")
             out["project_id"] = project.get("project_id")
             out["catalog_version"] = facts.get("catalog_version")
+        if self.configuration_id is not None:
+            out["configuration_id"] = self.configuration_id
         return out
 
     @property
@@ -1170,9 +1178,10 @@ def _refuse_configurations(manifest_bytes: bytes | None) -> None:
                                                "'os-optics results configurations' compares them")
 
 
-def results_from_files(files: Mapping[str, bytes], *, verify: bool = False) -> RunResults:
+def results_from_files(files: Mapping[str, bytes], *, verify: bool = False, configuration_id: str | None = None) -> RunResults:
     """``RunResults`` of a run directory held in memory (``{file name: bytes}``: ``json_api.run_project``'s ``files``).
-    ``verify``: also check the files' hashes and cross-references (``describe()["integrity"]``)."""
+    ``verify``: also check the files' hashes and cross-references (``describe()["integrity"]``). ``configuration_id``: the
+    configuration these files are the run of (``RunResults.configuration_id``)."""
 
     def get(name: str) -> bytes | None:
         data = files.get(name)
@@ -1207,13 +1216,31 @@ def results_from_files(files: Mapping[str, bytes], *, verify: bool = False) -> R
     return RunResults(result=result, ray_data=ray_data if isinstance(ray_data, dict) else None,
                       manifest=manifest if isinstance(manifest, dict) else None, numerical=numerical, integrity_problems=problems,
                       request=request_doc if isinstance(request_doc, dict) else None, project=project if isinstance(project, dict) else None,
-                      later_attempt=later_attempt(read))
+                      later_attempt=later_attempt(read), configuration_id=configuration_id)
 
 
 RUN_FILE_NAMES = (MANIFEST_FILE, *(name for _role, name, _media, _what in RUN_FILES))
 
 
-def load_run(run: Any, *, verify: bool = False) -> RunResults:
+def _configuration_of(directory: Path) -> str | None:
+    """The configuration whose run ``directory`` is: ``configurations/<id>`` of a run of a Project with configurations whose
+    manifest lists that directory; ``None`` for any other directory."""
+
+    from ..local.configurations import configuration_directory, is_configurations_manifest
+
+    if directory.parent.name != CONFIGURATIONS_DIRECTORY:
+        return None
+    try:
+        manifest = json.loads((directory.parent.parent / MANIFEST_FILE).read_bytes())
+    except (OSError, ValueError):
+        return None
+    if not is_configurations_manifest(manifest):
+        return None
+    listed = {str(e.get("directory")) for e in manifest.get("configurations") or [] if isinstance(e, dict)}
+    return directory.name if configuration_directory(directory.name) in listed else None
+
+
+def load_run(run: Any, *, verify: bool = False, configuration_id: str | None = None) -> RunResults:
     """Load the scientific results of a run: a run directory (``str`` / ``pathlib.Path``, written by ``project run --out-dir``
     or ``run_optical_project(..., output_dir=...)``), its files held in memory (``{file name: bytes}``) or a
     ``LocalOpticalRun``. The results are read as stored. With ``verify`` the run's hashes and cross-references are
@@ -1222,12 +1249,25 @@ def load_run(run: Any, *, verify: bool = False) -> RunResults:
     (``local/artifacts.py``) -- not by every query. Raises ``ResultsError`` (``RUN_NOT_READABLE``)
     when the Engine result cannot be read, or when a directory has no ``manifest.json`` (no run was completed into it).
     A directory that also holds the record of a later attempt that stopped (``run_stopped.json``) loads the run that is
-    there, with ``describe()["later_attempt"]``."""
+    there, with ``describe()["later_attempt"]``.
+
+    ``configuration_id``: read the run of that configuration out of a run of a Project with configurations (its
+    ``configurations/<id>`` directory, or those files of the run's files held in memory). A configuration's directory is
+    known as such, given this way or by its path: the results state its ``configuration_id`` (``RunResults``)."""
 
     if isinstance(run, Mapping):
+        if configuration_id is not None:
+            from ..local.configurations import configuration_files
+
+            files = configuration_files(run, str(configuration_id))
+            if not files:
+                raise ResultsError(RUN_NOT_READABLE, f"the run has no run directory of configuration {configuration_id!r}")
+            return results_from_files(files, verify=verify, configuration_id=str(configuration_id))
         return results_from_files(run, verify=verify)
     if isinstance(run, (str, Path)):
         directory = Path(run)
+        if configuration_id is not None:
+            directory = directory / CONFIGURATIONS_DIRECTORY / str(configuration_id)
         if not directory.is_dir():
             raise ResultsError(RUN_NOT_READABLE, f"{directory} is not a run directory")
         if not (directory / MANIFEST_FILE).is_file():
@@ -1241,7 +1281,7 @@ def load_run(run: Any, *, verify: bool = False) -> RunResults:
                     files[name] = target.read_bytes()
                 except OSError as exc:
                     raise ResultsError(RUN_NOT_READABLE, f"{name}: cannot be read ({exc})") from None
-        return results_from_files(files, verify=verify)
+        return results_from_files(files, verify=verify, configuration_id=_configuration_of(directory.resolve()))
     if isinstance(run, LocalOpticalRun):
         return results_from_files(run_artifact_files(run), verify=verify)
     raise ResultsError(RUN_NOT_READABLE, "a run is a run directory path, its {file name: bytes} files or a LocalOpticalRun")

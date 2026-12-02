@@ -133,6 +133,16 @@ def _members(names: tuple[str, ...]) -> set[str]:
     return out
 
 
+def _configured(project: Any, configuration_id: str | None) -> Any:
+    """``project`` itself, or the Project of its configuration ``configuration_id`` (``configurations.configured_project``)."""
+
+    if configuration_id is None:
+        return project
+    from .configurations import configured_project  # (configurations.py imports this module)
+
+    return configured_project(project, configuration_id)
+
+
 def _same_physics(a: ValidationRequest | None, b: ValidationRequest) -> bool:
     """Whether two requests trace the same: everything but their targets equal (a target threshold traces nothing)."""
 
@@ -170,7 +180,7 @@ class EvaluationSession:
     # ------------------------------------------------------------------------------------------------------ public
     def evaluate(self, project: Any, outputs: Iterable[str] | str = (READINGS,), exclude: Iterable[str] | str = (),
                  targets: Iterable[str] | None = None, monitor: Any = None, *,
-                 view_settings: OpticalViewSettingsV1 | None = None) -> Evaluation:
+                 view_settings: OpticalViewSettingsV1 | None = None, configuration_id: str | None = None) -> Evaluation:
         """Evaluate ``project`` (a ``ProjectDocumentV2``, its JSON document or text, or a file path) for ``outputs``:
         capability ids and presets (``readings``, the default: the plane readings with their model-scope findings;
         ``complete``: everything a run computes). The plan adds what they require; ``exclude`` names capabilities that
@@ -178,6 +188,10 @@ class EvaluationSession:
         targets to evaluate (naming targets requests ``requirements``). ``view_settings``: what the view draws, when
         ``view`` is computed. ``monitor``: progress, cancellation and limits as for ``run_optical_project``; a stop raises
         ``RunStopped`` and leaves the session holding what finished before it, so the next evaluation continues.
+        ``configuration_id``: the configuration to evaluate, of a Project that declares configurations (its
+        ``configured(id)``: ``configurations.configured_project``; ``CONFIGURATION_UNKNOWN`` for an id it does not
+        declare); the evaluation records it (``Evaluation.configuration_id``, ``identity``) and equals the evaluation of
+        the configured Project given as a Project of its own.
 
         Raises ``LocalRunError`` for a Project that cannot be simulated as given and ``EvaluationPlanError`` for a
         selection that cannot be planned."""
@@ -186,7 +200,9 @@ class EvaluationSession:
         facts: dict[str, Any] = {}
         try:
             with monitored(monitor):
-                return self.evaluation(project, outputs, exclude, targets, view_settings=view_settings, facts=facts)
+                project = _configured(project, configuration_id)
+                return self.evaluation(project, outputs, exclude, targets, view_settings=view_settings, facts=facts,
+                                       configuration_id=configuration_id)
         except RunStopped as stopped:
             raise stop_run(stopped, facts.get("document"), monitor, engine_input_hash=facts.get("engine_input_hash")) from None
         except KeyboardInterrupt:
@@ -258,11 +274,12 @@ class EvaluationSession:
     def evaluation(self, project: Any, outputs: Iterable[str] | str = (READINGS,), exclude: Iterable[str] | str = (),
                    targets: Iterable[str] | None = None, *, view_settings: OpticalViewSettingsV1 | None = None,
                    ray_data: str = RAY_DATA_FULL, writes: bool = False, facts: dict[str, Any] | None = None,
-                   prepared: Evaluation | None = None, lowered: Any = None) -> Evaluation:
+                   prepared: Evaluation | None = None, lowered: Any = None, configuration_id: str | None = None) -> Evaluation:
         """``evaluate`` inside the caller's monitor context, without converting a stop (``run_optical_project`` keeps its
         own stop handling). ``prepared``: an evaluation of the same Project whose lowering is reused (``extend``);
         ``lowered``: the Project's lowering by ``lowering`` (with its optical solids checked), used instead of lowering it
-        again."""
+        again. ``configuration_id``: the configuration ``project`` is (already configured: ``configured(id)``), which the
+        evaluation records; ``None``: a Project of its own."""
 
         facts = {} if facts is None else facts
         ran: list[str] = []  # (the local capabilities this call runs)
@@ -355,7 +372,8 @@ class EvaluationSession:
             session=self, project=document, catalog=catalog, lowered=lowered, scope=plan, result=result, ray_paths=ray_paths,
             model_scope_issues=scope_issues, local_validation=record, optical_view=scene, targets=target_ids,
             view_settings=view_settings, material_budgets=budgets,
-            executed=(*self.state.last_executed, *ran), reused=tuple(self.state.last_reused))
+            executed=(*self.state.last_executed, *ran), reused=tuple(self.state.last_reused),
+            configuration_id=prepared.configuration_id if prepared is not None else configuration_id)
 
 
 @dataclass(frozen=True)
@@ -387,6 +405,9 @@ class Evaluation:
     executed: tuple[str, ...] = ()
     reused: tuple[str, ...] = ()
     material_budgets: tuple[dict[str, Any], ...] = ()
+    #: The configuration this evaluation is of (``project`` is that configuration's Project, ``configured(id)``); ``None``:
+    #: a Project of its own.
+    configuration_id: str | None = None
 
     @property
     def request(self) -> ValidationRequest:
@@ -425,14 +446,17 @@ class Evaluation:
     @property
     def identity(self) -> dict[str, Any]:
         """What the numbers belong to: Engine version and build, the Engine input hash, the hash of the design's physical
-        inputs (targets excluded), the result and trace hashes, the Project hash and the catalog release."""
+        inputs (targets excluded), the result and trace hashes, the Project hash (of the Project evaluated: a
+        configuration's ``configured(id)``) and the catalog release; ``configuration_id`` for the evaluation of one
+        configuration of a Project (absent otherwise)."""
 
         m = self.result.manifest
         return {"engine_version": m.engine_version if m else None, "engine_build_id": m.engine_build_id if m else None,
                 "engine_input_hash": self.engine_input_hash,
                 "design_projection_hash": m.design_projection_hash if m else None,
                 "result_hash": m.result_hash if m else None, "trace_hash": m.trace_hash if m else None,
-                "project_hash": self.project.content_hash(), "catalog_version": self.catalog_version}
+                "project_hash": self.project.content_hash(), "catalog_version": self.catalog_version,
+                **({} if self.configuration_id is None else {"configuration_id": self.configuration_id})}
 
     def not_computed(self) -> list[dict[str, Any]]:
         """Each capability of the request's complete scope this evaluation did not compute: why (``NOT_REQUESTED`` /
@@ -489,7 +513,8 @@ class Evaluation:
         ray_data = ray_paths_document(self.ray_paths) if self.ray_paths is not None else None
         return RunResults(result=self.result, ray_data=ray_data, numerical=self.request.configuration.numerical,
                           request=self.request.model_dump(mode="json"), project=document.payload(), recorded=recorded,
-                          executed=self.scope.executed, engine_build_id=self.session.build_id)
+                          executed=self.scope.executed, engine_build_id=self.session.build_id,
+                          configuration_id=self.configuration_id)
 
     def extend(self, outputs: Iterable[str] | str = (), *, monitor: Any = None) -> Evaluation:
         """The evaluation of what this one computed and ``outputs``, over the same session: the Engine products this one
@@ -626,12 +651,9 @@ def evaluate_project(project: Any, outputs: Iterable[str] | str = (READINGS,), e
     and ``run`` still reuse the Engine products it computed. ``configuration_id``: the configuration to evaluate, of a
     Project that declares configurations (its ``configured(id)``; ``configurations.configured_project``)."""
 
-    if configuration_id is not None:
-        from .configurations import configured_project  # (configurations.py imports this module)
-
-        project = configured_project(project, configuration_id)
     return EvaluationSession(catalog=catalog, model_kind=model_kind).evaluate(project, outputs, exclude, targets, monitor,
-                                                                              view_settings=view_settings)
+                                                                              view_settings=view_settings,
+                                                                              configuration_id=configuration_id)
 
 
 #: What each preset computes, in words (``capability_index``).
