@@ -688,7 +688,8 @@ def capabilities() -> dict[str, Any]:
                             "call": API_METHODS["interop_catalog"].signature()},
         "composition": composition_capability(),
         "project_ops": {"call": API_METHODS["update_project"].signature(), "ops": list(PROJECT_OPS), "options": list(UPDATE_OPTIONS),
-                        "op_codes": list(OP_ERROR_CODES), "error_codes": ["PROJECT_OP_INVALID", "PROJECT_REJECTED", "PROJECT_CHANGED"]},
+                        "op_codes": list(OP_ERROR_CODES), "error_codes": ["PROJECT_OP_INVALID", "PROJECT_REJECTED", "PROJECT_CHANGED"],
+                        "read": API_METHODS["read_project_value"].signature()},
         "check_warnings": list(WARNING_CODES),
         "model_scope_boundary": _model_scope_boundary(),
         "run_freshness": {"call": API_METHODS["run_freshness"].signature(), "states": ["CURRENT", "HISTORICAL", "UNDETERMINED"],
@@ -1118,6 +1119,35 @@ def update_project(document: Any, ops: Any, options: Any = None) -> dict[str, An
     except ProjectUpdateError as exc:
         return {"ok": False, "error": exc.as_dict()}
     return {"ok": True, **update.as_dict()}
+
+
+@api_method("project")
+def read_project_value(document: Any, address: Any, model_kind: Any = None, *, catalog: Any = None) -> dict[str, Any]:
+    """The value at ``address`` in a Project (``os_optics.local.project_address``): a ``/``-separated path whose list
+    segments are the items' stable ids (``optical_models/objective/model/surfaces/S2/radius_mm``,
+    ``components/L1/nominal_pose/position_mm/0``, ``configurations/tele/component_poses/L2/nominal_pose``); an integer index only
+    for a list without ids. ``components/<id>/model/...`` reads the model the component is simulated with: its declared
+    model, or its product's catalog model (``model_kind`` selects one when the product publishes several; ``catalog``, a
+    Python host's catalog release, default the release the Project pins).
+
+    Success: ``{"ok": True, "address", "value", "source": PROJECT | DECLARED_MODEL | CATALOG_MODEL, "writable",
+    "write_address", "optical_model_id"?, "optical_sku"?, "catalog_version"?, "model_kind"?, "project_hash"}``:
+    ``write_address`` is the address ``set_value`` edits the value at (``null`` for a catalog model: copy it into the
+    Project first), ``project_hash`` the Project's osc1 hash (``null`` when the document is not a valid Project; its JSON
+    is then read as given). Refusals: ``{"ok": False, "error": {"code": ADDRESS_INVALID | ADDRESS_NOT_FOUND, "message",
+    "address", "candidates", "problems"}}`` (``candidates``: the ids or field names the container holds) or
+    ``LOCAL_RUN_ERROR`` (a document that is no JSON object, a catalog that cannot be read)."""
+
+    from .project_address import AddressError, project_document, resolve_value
+
+    try:
+        _payload, project = project_document(document)
+        resolved = resolve_value(project if project is not None else document, address, catalog=catalog, model_kind=model_kind)
+    except AddressError as exc:
+        return {"ok": False, "error": exc.as_dict()}
+    except LocalRunError as exc:
+        return _error(exc.problems)
+    return {"ok": True, **resolved.as_dict(), "project_hash": None if project is None else project.content_hash()}
 
 
 @api_method("run", file_map="run")
