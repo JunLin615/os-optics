@@ -36,6 +36,12 @@ install, quickstart) → Details → Summary** and find **Engine evaluation comp
 SHAs, each pair's base and candidate elapsed times, percentage change and phase deltas. A regression or an invalid
 comparison fails the candidate check and blocks merging while the check is required by the branch rules.
 
+CI checks that each wheel installs under its own lock. For timings it tries the trial merge's lock for both wheels,
+then the base lock if needed. This also supports a PR that drops a package still required by the base wheel. The
+summary identifies the shared lock and distinguishes a wheel installation failure, incomparable dependency
+environments when neither lock works for both wheels, and a measured performance regression.
+Use the shared lock named in the CI summary to reproduce a comparison for a PR with changed dependencies.
+
 To reproduce a comparison locally, run the harness from the PR checkout. Build the Engine at the PR commit and at its merge base with
 `main`. Install both wheels into separate virtual environments using the same interpreter and the PR's locked
 dependencies. For example, with a CPython 3.14 executable on PATH:

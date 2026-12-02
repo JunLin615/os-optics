@@ -86,3 +86,9 @@ CI SHALL 对每个 PR 在同一 runner 比较 GitHub 试合并提交和它的基
 #### Scenario: 性能超线或对照无效
 - **WHEN** 对照达到同一行三对中至少两对慢超 +10% 的条件，或对照无效
 - **THEN** CI 保留已生成的报告和原因，并将非零结果传递给 main 的必过检查
+
+#### Scenario: PR 变更依赖
+- **WHEN** base 和试合并提交使用不同的依赖锁
+- **THEN** CI 先验证每个 wheel 在自身锁下安装并通过依赖检查
+- **AND** 仅在其中一份锁能同时满足两个 wheel 时计时，并在 Summary 标识所用的锁
+- **AND** Summary 区分 wheel 安装失败、两份锁均不可共用和实测回归

@@ -334,35 +334,4 @@ jobs:
       - name: Engine evaluation comparison
         if: github.event_name == 'pull_request'
         shell: bash
-        run: |
-          # The first parent of the tested merge commit is the exact base included in that build.
-          base=$(git rev-parse HEAD^1)
-          candidate=$(git rev-parse HEAD)
-          {
-            echo "## Engine evaluation comparison"
-            echo ""
-            printf -- '- Base: `%s`\n- Trial merge: `%s`\n\n' "$base" "$candidate"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          work=$(mktemp -d "$RUNNER_TEMP/evaluation-comparison.XXXXXX")
-          interpreter=$(command -v python)
-          mkdir "$work/base-source"
-          git archive "$base" | tar -xf - -C "$work/base-source"
-          python -m build --wheel --no-isolation --outdir "$work/base-wheel" "$work/base-source"
-          for side in base head; do
-            UV_PROJECT_ENVIRONMENT="$work/$side" uv sync --locked --no-install-project --python "$interpreter"
-          done
-          uv pip install --python "$work/base/bin/python" --no-deps "$work/base-wheel/"os_optics-*.whl
-          uv pip install --python "$work/head/bin/python" --no-deps dist/os_optics-*.whl
-          uv pip check --python "$work/base/bin/python"
-          uv pip check --python "$work/head/bin/python"
-
-          result=0
-          "$work/head/bin/python" benchmarks/bench_evaluation.py --compare "$work/base/bin/python" \
-            --markdown "$work/comparison.md" || result=$?
-          if [[ -f "$work/comparison.md" ]]; then
-            cat "$work/comparison.md" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "Comparison exited with status $result before writing a report." >> "$GITHUB_STEP_SUMMARY"
-          fi
-          exit "$result"
+        run: bash .github/scripts/ci_evaluation_comparison.sh

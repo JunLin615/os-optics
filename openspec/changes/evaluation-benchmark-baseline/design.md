@@ -42,7 +42,9 @@
 
 ### 在 PR 的必过检查展示合并前对照
 
-复用 CI 中已是 `main` 必过检查的 `candidate (build, check, clean install, quickstart)` job。每个 PR 的 job 已构建 GitHub 试合并提交的 wheel。取这个提交的第一父提交作为基线，从其源码构建基线 wheel，使用同一构建工具、解释器和试合并提交的依赖锁约束环境。同一 runner 上调用 `--compare` 跑四个样例。
+复用 CI 中已是 `main` 必过检查的 `candidate (build, check, clean install, quickstart)` job。每个 PR 的 job 已构建 GitHub 试合并提交的 wheel。取这个提交的第一父提交作为基线，用同一构建工具和解释器构建基线 wheel。同一 runner 上调用 `--compare` 跑四个样例。
+
+先用各自的锁安装并验证两个 wheel。计时优先用试合并提交的锁构建相同依赖环境。若 base wheel 在该环境缺依赖或版本不符，尝试共用 base 的锁。两份现有锁都无法满足两版时，报告依赖环境不可比并中止计时。安装失败、依赖环境不可比和实测回归分别在 Summary 可见。
 
 把实测两个 SHA、三对耗时和百分比变化、阶段差异写入该次 CI 的 Summary。从 PR 的 Checks 可打开运行详情。将对照命令的退出状态传回现有必过 job，退出非零时仍保留已生成的 Markdown 表。完整测速继续在 main 定时运行，现有 candidate 产物照常上传。
 

@@ -149,7 +149,7 @@ def test_comparison_uses_interleaved_workers_and_writes_results_before_failing(t
         assert report["status"] == expected
         complete, readings, wrapper = report["rows"]
         assert not readings["regression"] and not wrapper["gated"] and not wrapper["regression"]
-        text = report_md.read_text()
+        text = report_md.read_text(encoding="utf-8")
         if expected == "regression":
             assert code == 1 and complete["regression"] and wrapper["over_threshold"] == 3
             assert complete["pairs"][0]["phases"]["targets"]["base"] is None
