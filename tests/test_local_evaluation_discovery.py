@@ -290,7 +290,9 @@ def test_a_project_with_configurations_is_refused_with_the_ways_to_one_configura
     assert one["ok"] and one["evaluation"]["requested"] == ["readings"]
     assert "configuration_id= of evaluate_project" in message and "request field configuration_id" in message
     named = json_api.evaluate_project(json.loads(zoom), configuration_id="wide")
-    assert named["ok"] and named["monitors"] == one["monitors"] and named["identity"] == one["identity"]
+    assert named["ok"] and named["monitors"] == one["monitors"]
+    # (the evaluation of a named configuration records it; otherwise its identity is the configured Project's)
+    assert named["identity"] == {**one["identity"], "configuration_id": "wide"} and "configuration_id" not in one["identity"]
     assert "CONFIGURATION_NOT_SELECTED" in json_api.evaluate_project.__doc__
 
 
