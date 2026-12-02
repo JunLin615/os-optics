@@ -518,7 +518,7 @@ def optic_body(product: PublicOpticalProductV2, model: PublicModel, catalog: Pub
         return catalog_unit(product, model, coating_kind)
     common: dict[str, Any] = dict(
         **_design_shape(product), category=product.category, form=product.form, reference_axis=product.frame.reference_axis,
-        model_kind=model.model_kind, fidelity=model.fidelity,
+        model_kind=model.model_kind, fidelity=ModelFidelity.IDEAL_THIN_ELEMENT if model.model_kind == "MODULATOR" else model.fidelity,
     )
     return _body(common, model, coating_kind)
 
@@ -553,7 +553,7 @@ def declared_body(element: Any, project: ProjectDocumentV2) -> OpticBodyGeometry
     shape = _shape_fields(identity.design_geometry) if identity.design_geometry is not None else _thin_shape(model)
     frame = identity.frame
     fidelity = getattr(model, "fidelity", None)
-    if fidelity is None and model.model_kind in ("IDEAL_THIN_LENS", "TABULATED_THIN_LENS", "FARADAY_ROTATOR", "DIFFRACTION_GRATING"):
+    if fidelity is None and model.model_kind in ("IDEAL_THIN_LENS", "TABULATED_THIN_LENS", "FARADAY_ROTATOR", "DIFFRACTION_GRATING", "MODULATOR"):
         fidelity = ModelFidelity.IDEAL_THIN_ELEMENT
     common: dict[str, Any] = dict(**shape, reference_axis=frame.reference_axis if frame is not None else None, model_kind=model.model_kind,
                                   fidelity=fidelity, basis=GeometryBasisV1.PROJECT_DECLARED_MODEL)

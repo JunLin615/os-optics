@@ -216,6 +216,7 @@ from .._vendor.shared_contracts.design_catalog import (
     AngleRangeV1,
     CoatingAngularSpectrumV1,
     JoinedBodiesModelV1,
+    ModulatorModelV1,
     PolarizationElementKind,
     PolarizationElementModelV1,
     PosedSurfaceV1,
@@ -2372,6 +2373,8 @@ def _derived_frame(model, symmetry: OpticalSymmetry) -> OpticalFrameV1 | None:
         if face is not None:
             return _face_frame(_face_propagation(face.traced), symmetry)  # type: ignore[arg-type]
         return _transmissive_frame(symmetry) if _decimals(model.surfaces[0].origin_mm) == ORIGIN else None
+    if isinstance(model, ModulatorModelV1):  # (its active face at the origin, normal +Z: the light it returns is reflected)
+        return _face_frame("REFLECTED_ABOUT_+Z", symmetry)
     return _transmissive_frame(symmetry)
 
 
@@ -2382,6 +2385,9 @@ def _frame_problem(model, frame: OpticalFrameV1) -> str | None:
     if (frame.symmetry is OpticalSymmetry.NONE) == symmetric:
         return ("symmetry is NONE exactly when the element is not rotationally symmetric about local Z (an in-plane axis, a "
                 "cylindrical surface, a rectangular or decentred aperture or outline, posed surfaces)")
+    if isinstance(model, ModulatorModelV1):
+        return None if frame.is_reflector and frame.nominal_propagation == "REFLECTED_ABOUT_+Z" else (
+            "a modulator's frame is face-normal: its active face at the origin, normal +Z, the light it returns reflected about +Z")
     if isinstance(model, (PolarizationElementModelV1, NeutralDensityModelV1)):
         what = "a polarization element" if isinstance(model, PolarizationElementModelV1) else "a neutral-density attenuator"
         if frame.reference_axis is not None:
@@ -2574,6 +2580,11 @@ def _plane_points(model) -> list[tuple[Decimal, Decimal, Decimal]]:
     elif isinstance(model, (ApertureStopModelV1, NeutralDensityModelV1, DiffractionGratingModelV1)):
         planes = [Decimal(model.plane_z_mm)]
         reach = (Decimal(model.edge_radius_mm),) * 2 if model.edge_radius_mm is not None else _decimals(model.edge_half_widths_mm)  # type: ignore[arg-type]
+    elif isinstance(model, ModulatorModelV1):  # (its device face: the edge, else the pixel array)
+        planes = [Decimal(model.plane_z_mm)]
+        with localcontext(DECIMAL_CONTEXT):
+            reach = (_decimals(model.edge_half_widths_mm) if model.edge_half_widths_mm is not None
+                     else tuple(Decimal(pitch) * count / 2 for pitch, count in zip(model.pitch_mm, model.pixel_count)))
     else:
         planes = [Decimal(model.plane_z_mm)]
         reach = (Decimal(model.edge_radius_mm),) * 2
