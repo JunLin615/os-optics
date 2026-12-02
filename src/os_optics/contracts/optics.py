@@ -18,6 +18,8 @@ from .basis import BasisCarrier, ValidityCheck, ValueBasisField
 from .geometry import Pose3D
 from .materials import CoatingModel
 from .._vendor.shared_contracts.common.polygons import MAX_POLYGON_VERTICES, polygon_problem
+# (a modulator's bounds are the Project contract's own)
+from .._vendor.shared_contracts.design_catalog.modulator import MAX_MODULATOR_LEVELS, MAX_MODULATOR_PIXELS_PER_AXIS, MAX_MODULATOR_RESPONSES
 from .polarization import JonesVector, PolarizationBasis
 
 # --------------------------------------------------------------------------------------------- apertures
@@ -836,6 +838,132 @@ class ComplexTransmissionInteraction(_OmitAbsent, StrictModel):
     sampled_map: SampledTransmissionMap | None = Field(None, description="A sampled amplitude / phase map (omitted: none).")
 
 
+class ModulatorLinearResponse(StrictModel):
+    """An ideal phase response at one vacuum wavelength: drive level ``g`` (``0 .. levels - 1``) gives the phase
+    ``stroke_rad g / levels`` with unit amplitude."""
+
+    kind: Literal["linear"] = "linear"
+    wavelength_nm: float = Field(gt=0)
+    levels: int = Field(ge=2, le=MAX_MODULATOR_LEVELS)
+    stroke_rad: float
+    data_kind: Literal["measured", "datasheet", "independently_computed", "assumed"]
+
+    @model_validator(mode="after")
+    def _stroke(self) -> ModulatorLinearResponse:
+        if self.stroke_rad == 0.0:
+            raise ValueError("a linear response's stroke_rad is not zero")
+        return self
+
+
+class ModulatorTableResponse(StrictModel):
+    """A tabulated phase response at one vacuum wavelength: entry ``g`` of ``phase_rad`` (and of ``amplitude``, the relative
+    field amplitude of the modulated component in [0, 1]; omitted: 1) is drive level ``g``'s."""
+
+    kind: Literal["table"] = "table"
+    wavelength_nm: float = Field(gt=0)
+    phase_rad: tuple[float, ...] = Field(min_length=2, max_length=MAX_MODULATOR_LEVELS)
+    amplitude: tuple[float, ...] | None = Field(None, min_length=2, max_length=MAX_MODULATOR_LEVELS)
+    data_kind: Literal["measured", "datasheet", "independently_computed", "assumed"]
+
+    @model_validator(mode="after")
+    def _table(self) -> ModulatorTableResponse:
+        if self.amplitude is not None and (len(self.amplitude) != len(self.phase_rad) or any(not 0.0 <= a <= 1.0 for a in self.amplitude)):
+            raise ValueError("a table response states one amplitude in [0, 1] per phase entry")
+        return self
+
+
+ModulatorResponse = Annotated[ModulatorLinearResponse | ModulatorTableResponse, Field(discriminator="kind")]
+
+
+class ModulatorPattern(StrictModel):
+    """What the modulator shows: every pixel ``uniform_value``, or the array whose bytes (a NumPy ``.npy`` file of
+    ``rows x columns`` values) have the SHA-256 ``sha256``; ``content`` says what a value is (``phase_rad``: a phase in rad,
+    ``levels``: a drive level, ``binary``: a mirror state, 1 on and 0 off). The request carries the digest, never the array:
+    the array travels beside it, keyed by its digest, so the Engine input hash binds the pattern's content."""
+
+    content: Literal["phase_rad", "levels", "binary"]
+    uniform_value: float | None = None
+    sha256: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def _one(self) -> ModulatorPattern:
+        if (self.uniform_value is None) == (self.sha256 is None):
+            raise ValueError("a pattern is a uniform_value or the sha256 of its array, exactly one")
+        value = self.uniform_value
+        if value is not None and self.content == "levels" and (value < 0.0 or value != math.floor(value)):
+            raise ValueError("a uniform levels pattern shows a non-negative integer level")
+        if value is not None and self.content == "binary" and value not in (0.0, 1.0):
+            raise ValueError("a uniform binary pattern shows 0 or 1")
+        return self
+
+
+class ModulatorInteraction(_OmitAbsent, StrictModel):
+    """A pixelated programmable reflecting plane (``design_catalog.modulator.ModulatorModelV1``), its active face the plane:
+    the surface normal is the face's outward normal (light arrives from the +normal side; from the other side it meets the
+    back of the device and is blocked), the surface's ``aperture_u_axis`` is the device's +X (columns) and normal x u its
+    +Y; the clear aperture is the pixel array, a rectangle centred on the origin, and ``mount_outline`` the device face.
+    In-plane angles are measured from u toward v.
+
+    Grid: ``pixel_count`` ``(columns, rows)``, ``pitch_mm`` ``(x, y)``; column ``c`` is centred at ``x = (c - (Nx - 1) / 2)
+    pitch_x``, row ``r`` at ``y = ((Ny - 1) / 2 - r) pitch_y`` (row 0 at +Y). ``fill_factor``: the area fraction of a pixel
+    that modulates (a centred rectangle of the pixel's aspect ratio); light on the gaps is not delivered.
+
+    ``lcos_phase``: the component along ``modulated_polarization_angle_deg`` is reflected with the pixel's phase (and
+    relative amplitude) ``exp(+i phase)`` (``responses`` map drive levels to phases at their wavelengths), the orthogonal
+    component without modulation; ``reflectance``: the power fraction the active apertures reflect. ``dmd_binary_tilt``: each
+    mirror is turned ``on_tilt_deg`` (pattern 1) or ``off_tilt_deg`` (pattern 0) about the in-plane axis at
+    ``tilt_axis_angle_deg``, right-handed (a positive tilt about +Y turns the normal toward +X); ``mirror_reflectance`` its
+    reflectance. A reflectance that is omitted is not known: powers behind the device are bounds. Fields of the other
+    mechanism are omitted."""
+
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("modulated_polarization_angle_deg", "responses", "reflectance", "on_tilt_deg",
+                                                  "off_tilt_deg", "tilt_axis_angle_deg", "mirror_reflectance")
+
+    kind: Literal["modulator"] = "modulator"
+    mechanism: Literal["lcos_phase", "dmd_binary_tilt"]
+    pixel_count: tuple[int, int]
+    pitch_mm: Vector2
+    fill_factor: float = Field(gt=0, le=1)
+    pattern: ModulatorPattern
+    modulated_polarization_angle_deg: float | None = None
+    responses: tuple[ModulatorResponse, ...] | None = Field(None, min_length=1, max_length=MAX_MODULATOR_RESPONSES)
+    reflectance: float | None = Field(None, gt=0, le=1)
+    on_tilt_deg: float | None = None
+    off_tilt_deg: float | None = None
+    tilt_axis_angle_deg: float | None = None
+    mirror_reflectance: float | None = Field(None, gt=0, le=1)
+
+    @model_validator(mode="after")
+    def _mechanism(self) -> ModulatorInteraction:
+        if not all(1 <= n <= MAX_MODULATOR_PIXELS_PER_AXIS for n in self.pixel_count):
+            raise ValueError(f"a modulator has 1 to {MAX_MODULATOR_PIXELS_PER_AXIS} pixels along each axis")
+        if self.pitch_mm[0] <= 0.0 or self.pitch_mm[1] <= 0.0:
+            raise ValueError("pitch_mm is positive along both axes")
+        lcos = ("modulated_polarization_angle_deg", "responses", "reflectance")
+        dmd = ("on_tilt_deg", "off_tilt_deg", "tilt_axis_angle_deg", "mirror_reflectance")
+        other = dmd if self.mechanism == "lcos_phase" else lcos
+        stray = [name for name in other if getattr(self, name) is not None]
+        if stray:
+            raise ValueError(f"a {self.mechanism} modulator leaves {', '.join(stray)} unset")
+        if self.mechanism == "lcos_phase":
+            if self.modulated_polarization_angle_deg is None:
+                raise ValueError("an lcos_phase modulator states modulated_polarization_angle_deg")
+            if self.pattern.content == "binary":
+                raise ValueError("an lcos_phase modulator shows phase_rad or levels patterns")
+            waves = [r.wavelength_nm for r in self.responses or ()]
+            if len(set(waves)) != len(waves):
+                raise ValueError("an lcos_phase modulator states one response per wavelength")
+        else:
+            missing = [name for name in dmd[:3] if getattr(self, name) is None]
+            if missing:
+                raise ValueError(f"a dmd_binary_tilt modulator states {', '.join(missing)}")
+            if self.on_tilt_deg == self.off_tilt_deg:
+                raise ValueError("a dmd_binary_tilt modulator's on and off tilts differ")
+            if self.pattern.content != "binary":
+                raise ValueError("a dmd_binary_tilt modulator shows binary patterns")
+        return self
+
+
 #: Optical density is a base-10 logarithm: T = 10^-OD.
 DECADE_BASE = 10.0
 #: Slack of the reflectance + transmittance <= 1 check (decimal values lowered to floats).
@@ -863,7 +991,8 @@ Interaction = Annotated[
     | NeutralDensityInteraction
     | FaradayRotatorInteraction
     | DiffractionGratingInteraction
-    | ComplexTransmissionInteraction,
+    | ComplexTransmissionInteraction
+    | ModulatorInteraction,
     Field(discriminator="kind"),
 ]
 
