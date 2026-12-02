@@ -160,6 +160,7 @@ NPZ 内的 `uv_mm`、`weights` 和 `pixels` 均为 float64 数组。`metadata_js
 | 命令 | 分析内容 |
 | --- | --- |
 | `results focal-field --request FILE [RUN --monitor ID]` | 任意数值孔径下理想齐明物镜的矢量焦场；给出运行时，以该平面上的光束照明 |
+| `results modulator RUN --device ID [--request FILE]` | 运行中空间光调制器经其像素返回的光：理想透镜的焦平面、方向分布、衍射级次、通过观测平面有效区域的功率，或器件面上的反射场（[参考](../engine/RESULTS_AND_EXPORT.md#modulator-field)） |
 | `results field RUN --monitor ID` | 采样场或散斑光源的相干场：辐照度、功率和散斑对比度 |
 | `project cavity PROJECT --components M1 M2 --wavelength-nm NM` | Project 中线性谐振腔的稳定性、本征模和谐振，以及经腔镜注入光的共振增强 |
 | `results configurations RUN` | 含 `configurations` 的 Project 各配置并列比较；每个配置运行到 `RUN/configurations/ID` |

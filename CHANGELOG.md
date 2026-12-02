@@ -28,6 +28,22 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
     Gaussian beam and no optical path; network exports through a modulator are refused (`PHASE_UNDEFINED_MODULATOR`).
   - `set_component_product` / `set_component_model` keep the component's pattern; a native modulator's component
     template shows a uniform start pattern.
+- **Modulator field analysis** (`MODULATOR_FIELD` 1.0, #27). `RunResults.modulator_field(device_id, request)`,
+  `os-optics results modulator RUN --device ID [--request FILE]` and `json_api.run_results` kind `modulator` analyse the
+  light a run's spatial light modulator returns from its pixels by scalar Fraunhofer diffraction (PHYSICS_SCOPE P10n,
+  request schema `modulator-field-request`): the back focal plane of an ideal lens, the outgoing directions, the
+  diffraction orders of a periodic pattern, the power through an observation plane's active area, or the reflected
+  field on the device.
+  - The device, its pose and its pattern are resolved from the run by the instance id (declared or catalog: the same
+    result); the beams on it come from tracing the run's request again in-process.
+  - The reply is an analysis document bound to the run (Engine build, input and result hashes, settings hash; the
+    settings name the device, pattern digest, phase-response digest, wavelength and power normalization). Relative
+    powers are fractions of the light on the pixel array; absolute ones are known with a stated reflectance and bounded
+    (`REFLECTANCE_NOT_STATED`, `INCIDENT_POWER_UNKNOWN`) otherwise.
+  - Refusals are codes (`MODULATOR_FIELD_*`, exit 1), among them `MODULATOR_FIELD_COLLECTION_OBSTRUCTED` for an
+    element between the device and the collecting plane.
+  - `scripts/modulator_system_evidence.py` runs a vortex on an LCOS and the orders of a striped micromirror array
+    through `native build`, `project run` and `results modulator` against independent references.
 - **Local assembly plans** (`os_optics.assembly_plan`, `os-optics assembly plan derive | show | check | edit | history |
   preview | draw | bom | run-optics`, schema `os-optics.assembly_plan` 1.0). A plan says which mount, post, post holder
   and board hole hold each optic, who supplies each part and what is bought. It is derived, edited, checked, previewed

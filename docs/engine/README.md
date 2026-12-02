@@ -798,6 +798,19 @@ every node count doubled and checked by an independent evaluation of the same in
 beam within the paraxial Gaussian scope; at higher numerical aperture it is `OUT_OF_MODEL_SCOPE` and the widths describe the spot.
 `docs/engine/PHYSICS_SCOPE.md` (P10g) has the conventions and the references it was validated against.
 
+## The light from a spatial light modulator
+
+```bash
+os-optics results modulator RUN --device SLM --request orders.json > orders.json   # without --request: the field on the device
+```
+
+`modulator_field` reads a run's spatial light modulator (an LCOS phase modulator or a digital micromirror device) by its instance id: the
+device, its pose and the pattern it shows come from the run, and the light on it from tracing the run again. One request picks the output:
+the back focal plane of an ideal lens, the directions or the diffraction orders the pixels send the light into, the power through an
+observation plane's active area, or the reflected field on the device. Powers are fractions of the light on the pixel array; in watts they
+are known when the device states its reflectance and an upper bound otherwise. `docs/engine/RESULTS_AND_EXPORT.md` (*Modulator field*) has
+the request, conventions and power bases, `docs/engine/PHYSICS_SCOPE.md` (P10n) the model and its validation.
+
 ## Point spread function and MTF of an image plane
 
 ```bash
