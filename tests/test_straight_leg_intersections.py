@@ -77,6 +77,13 @@ def test_reflection_recomputes_both_plane_and_sphere_distances(monkeypatch):
 
     assert [arrival.observation_id for arrival in trace.arrivals] == ["B", "C", "D", "D", "C", "B"]
     assert [arrival.direction[0] for arrival in trace.arrivals] == [1.0, 1.0, 1.0, -1.0, -1.0, -1.0]
+    returning = trace.arrivals[3]
+    assert returning.crossing_index == 1 and returning.pupil_points.size > 0
+    np.testing.assert_array_equal(returning.pupil_points[:, 0], 50.0)
+    assert returning.length_mm == returning.opl_mm == 50.0
+    (path,) = trace.paths
+    assert path.termination == "ESCAPED"
+    assert path.geometric_path_length_mm == path.optical_path_length_mm == 90.0
     assert plane_calls == sphere_calls == [(0.0, 1.0), (50.0, -1.0)]
 
 

@@ -68,3 +68,13 @@ def test_position_and_length_accept_a_single_ray_or_relaunched_rows():
     optical, geometric = path_lengths_after(old_path, old_length, 1.5, steps)
     np.testing.assert_array_equal(optical, [11.0, 11.75, 10.25])
     np.testing.assert_array_equal(geometric, [10.0, 10.5, 9.5])
+
+
+def test_batched_positions_preserve_masked_distances_and_signed_zero():
+    origin = np.array([[-0.0, 0.0, -0.0], [2.0, -4.0, 8.0], [0.0, -0.0, 0.0], [-6.0, 7.0, 8.0]])
+    direction = np.array([[1.0, -0.0, 0.0], [-1.0, 0.0, -0.5], [-1.0, 0.0, 0.0], [1.0, 0.5, 0.25]])
+    reached = np.array([True, True, False, True])
+    distance = np.where(reached, [-0.0, -0.125, np.inf, 0.5], 0.0)[:, None]
+    point = point_along_ray(origin, direction, distance)
+    assert point.shape == origin.shape and point.dtype == origin.dtype
+    assert point.tobytes() == (origin + distance * direction).tobytes()

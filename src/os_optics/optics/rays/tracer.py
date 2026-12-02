@@ -2467,7 +2467,7 @@ class Tracer:
             t = np.where(ok, dot(surf.origin - pk.o, surf.normal) / np.where(ok, denom, 1.0), np.inf)
             reached = pk.alive & ok
             step = np.where(reached, t, 0.0)
-            point = pk.o + step[:, None] * pk.d
+            point = point_along_ray(pk.o, pk.d, step[:, None])
             rel = point - surf.origin
             hit = Hits(np.where(reached, t, np.inf), point, np.broadcast_to(surf.normal, pk.o.shape).copy(),
                        np.ones(pk.o.shape[0], dtype=bool), dot(rel, surf.u_axis), dot(rel, surf.v_axis))
