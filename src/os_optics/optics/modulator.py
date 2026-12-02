@@ -124,6 +124,19 @@ def binary_shares(u: Array, v: Array, weight: Array, pattern: float | NDArray, p
     return on_share, in_share - on_share, 1.0 - in_share
 
 
+def shown_value(pattern) -> float | None:
+    """The one value every pixel of ``pattern`` shows (``scene.model.ModulatorPatternG``): a uniform pattern's value, or an
+    array's when all its pixels are equal; ``None`` when its pixels differ or its array was not read."""
+
+    if pattern.uniform_value is not None:
+        return float(pattern.uniform_value)
+    values = pattern.values
+    if values is None or values.size == 0:
+        return None
+    first = float(values.flat[0])
+    return first if bool(np.all(values == first)) else None
+
+
 def response_at(responses: tuple[ModulatorResponseG, ...], wavelength_nm: float) -> ModulatorResponseG | None:
     """The response stated at the vacuum wavelength ``wavelength_nm`` (``None``: none holds there)."""
 

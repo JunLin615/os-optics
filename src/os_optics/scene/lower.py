@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
+from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
@@ -246,6 +247,29 @@ def _lower_modulator(inter: co.ModulatorInteraction) -> ModulatorG:
                       reflectance=inter.reflectance if lcos else inter.mirror_reflectance, responses=responses,
                       modulated_polarization_angle_deg=inter.modulated_polarization_angle_deg, on_tilt_deg=inter.on_tilt_deg,
                       off_tilt_deg=inter.off_tilt_deg, tilt_axis_angle_deg=inter.tilt_axis_angle_deg)
+
+
+def _with_pattern_values(surface: SurfaceG, patterns: Mapping[str, Array]) -> SurfaceG:
+    """``surface`` with its modulator's pattern array from ``patterns`` (``lower_scene``)."""
+
+    m = surface.interaction.modulator
+    if m is None or m.pattern.sha256 is None:
+        return surface
+    values = patterns.get(m.pattern.sha256)
+    loc = f"surface:{surface.surface_id}"
+    if values is None:
+        raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator pattern {m.pattern.sha256} is not in the pattern store "
+                               "passed with the request", location=loc)
+    columns, rows = m.pixel_count
+    if tuple(np.shape(values)) != (rows, columns):
+        raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator pattern {m.pattern.sha256} is "
+                               f"{list(np.shape(values))}, the pixel array is [{rows}, {columns}] (rows, columns)", location=loc)
+    shown = np.asarray(values, dtype=np.float64)
+    if shown.flags.writeable:
+        shown = shown.copy()
+        shown.setflags(write=False)
+    pattern = replace(m.pattern, values=shown)
+    return replace(surface, interaction=replace(surface.interaction, modulator=replace(m, pattern=pattern)))
 
 
 def _modulator_on_plane(surf: co.PlaneSurface, ap: ApertureG, m: ModulatorG, normal: Array, u_axis: Array, v_axis: Array,
@@ -733,8 +757,14 @@ def lower_scene(
     library: MaterialLibrary,
     *,
     component_poses: dict[str, Pose] | None = None,
+    patterns: Mapping[str, Array] | None = None,
 ) -> tuple[Scene, dict[str, Pose]]:
-    """Build the lowered scene. ``component_poses`` may be supplied to override poses (actuator offsets)."""
+    """Build the lowered scene. ``component_poses`` may be supplied to override poses (actuator offsets).
+
+    ``patterns``: the arrays of the request's modulator pattern files by SHA-256 (``ModulatorPattern.sha256``), each
+    ``rows x columns``; each becomes its ``ModulatorPatternG.values``. A pattern the mapping does not hold, or an array of
+    another shape, is an ``EngineInputError`` (``INVALID_INPUT``). ``None``: the patterns are not read (``values`` stays
+    ``None``; an analysis of the scene's geometry)."""
     scene = Scene()
     poses: dict[str, Pose] = {}
     for comp in project.components:
@@ -768,6 +798,8 @@ def lower_scene(
                                          acceptance_half_angle_deg=obs.acceptance_half_angle_deg, observation_medium=obs.medium),
             )
         )
+    if patterns is not None:
+        scene.surfaces[:] = [_with_pattern_values(s, patterns) for s in scene.surfaces]
     scene.surface_index = {s.surface_id: i for i, s in enumerate(scene.surfaces)}
     if len(scene.surface_index) != len(scene.surfaces):
         raise EngineInputError(ErrorCode.DUPLICATE_ID, "duplicate surface ids in the scene")

@@ -142,6 +142,8 @@ from ..nonlinear import shg
 from ..polarization.uniaxial import Crystal, Waves
 from .pupil import pupil_offsets
 from .scatter import SINK_BULK_SCATTER, SINK_SURFACE_SCATTER, ScatterOrigin, bulk_shares
+from ..modulator import pattern_phases, shown_value
+from ..modulator import response_at as modulator_response_at
 from ..complex_transmission import PHASE_RESIDUAL_TOL_RAD, POWER_FACTOR_TOL, RAY_POWER_SPREAD_TOL, TWO_PI, beam_power_fraction
 from ..complex_transmission import evaluate as transmission_evaluate
 from ..complex_transmission import evanescent as transmission_evanescent
@@ -257,9 +259,10 @@ FARADAY_UNAVAILABLE = "FARADAY_RESPONSE_UNAVAILABLE"
 RETARDANCE_UNAVAILABLE = "RETARDANCE_UNAVAILABLE"
 # the beam met a diffraction grating: its light goes on in the orders' branches
 GRATING_ORDERS = "GRATING_ORDERS"
-#: The cause (``numerical_context["cause"]``) of the OUT_OF_MODEL_SCOPE issue of a beam meeting a modulator's active face, and
-#: the termination of its path: this trace does not yet follow light off a modulator (its power's fate is not known).
-MODULATOR_NOT_TRACED = "MODULATOR_NOT_TRACED"
+#: The cause (``numerical_context["cause"]``) of the OUT_OF_MODEL_SCOPE issue of a beam a modulator reflects with a power
+#: that is only bounded (``Tracer._do_modulator``): the pattern across it differs from pixel to pixel, its phase response
+#: changes the amplitude, or the device states no reflectance.
+MODULATOR_POWER_BOUNDED = "MODULATOR_POWER_BOUNDED"
 # central-difference steps of the acceptance bandwidths of second-harmonic generation (``Tracer._acceptance``): internal angle
 # (rad), temperature (K) and fundamental wavelength (nm), for the first and the second derivative of the phase mismatch
 ACCEPTANCE_ANGLE_STEP_RAD = 1e-6
@@ -318,7 +321,6 @@ TERMINATION_SINKS = {
     NOT_ACCEPTED: SINK_OUTSIDE_ACCEPTANCE, ANNULUS_NOT_FOLLOWED: SINK_TERMINATED_OUT_OF_MODEL,
     TRUNCATED_NOT_FOLLOWED: SINK_TERMINATED_OUT_OF_MODEL, ND_UNCOATED: SINK_TERMINATED_OUT_OF_MODEL,
     FARADAY_UNAVAILABLE: SINK_TERMINATED_OUT_OF_MODEL, RETARDANCE_UNAVAILABLE: SINK_TERMINATED_OUT_OF_MODEL,
-    MODULATOR_NOT_TRACED: SINK_TERMINATED_OUT_OF_MODEL,
 }
 #: Sinks of power whose further fate the trace does not know: it may still reach any observation plane (the trace budget,
 #: the per-path interaction limit, a source line not launched, a path ended out of model scope). A plane no traced beam
@@ -6940,10 +6942,24 @@ class Tracer:
             power_scope=pk.scope_behind()))
 
     def _do_modulator(self, pk: _Packet, surf: SurfaceG, h: Hits, inter: InteractionG) -> str | None:
-        """A modulator's active face (``contracts.optics.ModulatorInteraction``). Light from behind meets the back of the device
-        and is blocked; light on the face ends here, out of model scope (cause ``MODULATOR_NOT_TRACED``): this trace does not
-        follow light off a modulator, so the beam's power goes to an unknown fate."""
-        from_pos, _same_side = self._side(pk, surf, h)
+        """A modulator's active face (``contracts.optics.ModulatorInteraction``; the device conventions are
+        ``optics/modulator.py``'s). Light from behind meets the back of the device and is blocked. Light on the face (the pixel
+        array: the surface's clear aperture) is reflected as by an ideal mirror (reflection phases pi / 0 in the (s, p) axes,
+        both polarization components alike): an ``lcos_phase`` device about its face normal, a ``dmd_binary_tilt`` device about
+        the mirror normal of the state its pattern shows (``off_normal`` for every mirror off, else ``on_normal``). The power
+        it delivers is ``fill_factor x reflectance`` of the incident power; the rest goes to the ledger's
+        ``UNMODELLED_RESPONSE`` (``INTERACTION_LOSS_SINKS``).
+
+        This is the specular part of the device's light only. Its power is known when every pixel the pattern shows the same
+        value (``shown_value``), the device states its reflectance (an LCOS ``reflectance``, a DMD ``mirror_reflectance``) and,
+        for an LCOS, that value's response has unit amplitude; otherwise the reflected beam is followed with that power as its
+        upper bound (``_power_not_computed``; issue ``OUT_OF_MODEL_SCOPE``, cause ``MODULATOR_POWER_BOUNDED``): the light a
+        pattern diffracts, and the share of an unstated reflectance, are not traced. An LCOS that shows a phase other than 0
+        retards its modulated polarization against the other: the beam's polarization behind it is not known
+        (``_Packet.polarization_open``: a surface whose share depends on it bounds its power)."""
+        cfg, m = self.cfg, inter.modulator
+        assert m is not None
+        from_pos, same_side = self._side(pk, surf, h)
         if not from_pos:
             self._issue(make_issue(ErrorCode.BLOCKED_BY_BACK_SIDE, Status.WARNING, "the beam hits the back of a modulator and is blocked",
                                    location=f"surface:{surf.surface_id}",
@@ -6951,14 +6967,67 @@ class Tracer:
             self._end_event(pk, "blocked_back_side")
             pk.alive[:] = False
             return BLOCKED_BACK
-        self._issue(make_issue(ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
-                               "the beam meets a modulator, which this trace does not follow light off: the beam ends here and its "
-                               "power's fate is not known",
-                               location=f"surface:{surf.surface_id}", cause=MODULATOR_NOT_TRACED, path_id=pk.path_id,
-                               suggested_action="use an Engine build that traces modulators"))
-        self._end_event(pk, "modulator")
-        pk.alive[:] = False
-        return MODULATOR_NOT_TRACED
+        pk.alive = pk.alive & same_side
+        value = shown_value(m.pattern)
+        why = ""
+        phase, amplitude = 0.0, 1.0
+        if m.mechanism == "dmd_binary_tilt":
+            mirror = m.off_normal if value == 0.0 else m.on_normal
+            if value is None:
+                why = "its mirrors show different states across the device (the light the pattern diffracts is not traced)"
+        else:
+            mirror = surf.normal
+            if value is None:
+                why = "its pixels show different phases across the device (the light the pattern diffracts is not traced)"
+            else:
+                try:
+                    shown, gain = pattern_phases(m.pattern.content, np.array([value]), modulator_response_at(m.responses, pk.wavelength_nm))
+                    phase, amplitude = float(shown[0]), float(gain[0])
+                except ValueError:
+                    why = f"it states no phase response at {pk.wavelength_nm!r} nm for its drive levels"
+                if not why and amplitude != 1.0:
+                    why = f"its response's amplitude {amplitude:.6g} acts on the modulated polarization only"
+        if not why and m.reflectance is None:
+            why = "it states no reflectance"
+        assert mirror is not None
+        normals = np.repeat(np.asarray(mirror, dtype=np.float64)[None, :], pk.d.shape[0], 0)
+        d_out, n_or, cos_i = reflect_dir(pk.d, normals, cfg.zero_vector_tol)
+        aoi_deg = incidence_deg(cos_i, pk.d, normals)
+        term = self._aoi_guard(pk, surf, aoi_deg)
+        if term:
+            return term
+        ones = np.ones(pk.o.shape[0])
+        coef_s, coef_p = mirror_reflection(ones, ones, math.pi, 0.0, None)
+        s = s_axis(pk.d, n_or, pk.e1, cfg.zero_vector_tol)
+        j_new, e1_new, e2_new = apply_interface(pk.jones, pk.e1, pk.e2, pk.d, s, coef_s, coef_p, d_out)
+        factor = m.fill_factor * (1.0 if m.reflectance is None else m.reflectance)
+        pk.gstate = apply_curved_or_flat_interface(pk.gstate, kind="mirror", d_in=pk.d[0], d_out=d_out[0], n_or=n_or[0],
+                                                   cos_i=float(cos_i[0]), n1=pk.n, n2=pk.n, cos_t=float(cos_i[0]), tir=False,
+                                                   radius_signed_mm=None, cfg=cfg,
+                                                   curvature=self._local_curvature(surf, h, pk.d[0], "mirror"))
+        self._report_gaussian_state(pk, surf)
+        p_in = pk.chief_power()
+        pk.jones, pk.e1, pk.e2 = j_new * math.sqrt(factor), e1_new, e2_new
+        pk.d = np.where(pk.alive[:, None], d_out, pk.d)
+        self._end_event(pk, "reflect", float(aoi_deg[0]))
+        pk.lineage.append(f"{surf.surface_id}:reflect")
+        pk.delays = (*pk.delays, self._delay(pk, surf, "reflect", float(aoi_deg[0]), from_pos))
+        if why:
+            bound = pk.chief_power()
+            if pk.power_bound_W is None:
+                self._flow(pk, SINK_UNMODELLED_RESPONSE, p_in - bound, surf, "modulator")
+            self._issue(make_issue(ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
+                                   f"the beam meets a modulator whose specular reflection is followed with its power bounded, as {why}: "
+                                   f"at most {bound:.6g} W ({factor:.6g} of the incident power) go on",
+                                   location=f"surface:{surf.surface_id}", cause=MODULATOR_POWER_BOUNDED, path_id=pk.path_id,
+                                   wavelength_nm=pk.wavelength_nm, power_upper_bound_W=bound,
+                                   suggested_action="use the modulator analyses for the light a pattern diffracts, or state the "
+                                                    "device's reflectance"))
+            self._power_not_computed(pk, surf, "modulator")
+            return None
+        if phase != 0.0:
+            pk.polarization_open = True
+        return ZERO_POWER if self._spent(pk) else None
 
     def _do_complex_transmission(self, pk: _Packet, surf: SurfaceG, h: Hits, inter: InteractionG) -> str | None:
         """A thin complex-transmission element (``optics/complex_transmission.py``): every live ray gains the optical path

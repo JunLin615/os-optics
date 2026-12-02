@@ -1,6 +1,7 @@
 """The Engine ``modulator`` interaction (``contracts.optics.ModulatorInteraction``): its contract, its lowering onto the
 plane frame (in-plane angles from the surface's ``aperture_u_axis``, mirror normals turned with the component pose) and the
-interim trace (light on the active face ends out of model scope, light from behind is blocked)."""
+minimal ray trace (a specular face of power fill_factor x reflectance, a DMD's tilted mirror normals, a pattern or an
+unstated reflectance bounding the power, light from behind blocked)."""
 
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from os_optics import EngineConfiguration, ValidationRequest, validate
+from os_optics import EngineConfiguration, ValidationRequest
 from os_optics import builders as B
 from os_optics.config import NumericalConfig
 from os_optics.contracts import (EngineeringComponentSnapshot, ModulatorInteraction, ModulatorLinearResponse, ModulatorPattern,
@@ -19,8 +20,9 @@ from os_optics.contracts.optics import RectangularAperture
 from os_optics.errors import EngineInputError
 from os_optics.optics.materials.library import MaterialLibrary
 from os_optics.optics.modulator import DEG_TO_RAD
-from os_optics.optics.rays.tracer import MODULATOR_NOT_TRACED
+from os_optics.optics.rays.tracer import MODULATOR_POWER_BOUNDED
 from os_optics.scene.lower import lower_scene
+from os_optics.validation.pipeline import evaluate
 
 COUNT = (16, 8)
 PITCH = (0.5, 0.5)
@@ -159,17 +161,78 @@ def test_a_modulator_plane_states_its_u_axis_and_its_pixel_array_as_clear_apertu
 # ------------------------------------------------------------------------------------------------ interim trace
 
 
-def _run(snap: ProjectSnapshot):
-    return validate(ValidationRequest(project=snap, configuration=EngineConfiguration(run_layout=False, run_control=False)))
+def _run(snap: ProjectSnapshot, patterns=None):
+    request = ValidationRequest(project=snap, configuration=EngineConfiguration(run_layout=False, run_control=False))
+    return evaluate(request, patterns=patterns)
 
 
-def test_light_on_the_active_face_ends_out_of_model_scope_and_its_power_is_accounted():
-    result = _run(snapshot(face(lcos())))
-    issues = [i for i in result.issues if i.code == "OUT_OF_MODEL_SCOPE"]
-    assert issues and all(i.numerical_context.get("cause") == MODULATOR_NOT_TRACED for i in issues)
-    assert not result.observations[0].arrivals
+def mirror_run(surface: PlaneSurface, patterns=None):
+    """The face at the origin lit along -Z from z = 100 mm, a wide absorbing detector back at z = 100 mm facing it."""
+    src = B.laser("S", wavelength_nm=532.0, power_W=1.0, waist_radius_mm=0.5, position=(0.0, 0.0, 100.0), direction=(0.0, 0.0, -1.0))
+    device = EngineeringComponentSnapshot(instance_id="SLM", role="other_optical", pose=Pose3D(), surfaces=(surface,))
+    det = B.observation_plane("D", position=(0.0, 0.0, 100.0), normal=(0.0, 0.0, 1.0), radius_mm=200.0, absorbing=True)
+    return _run(ProjectSnapshot(name="modulator", components=(src, device), observations=(det,)), patterns)
+
+
+def test_an_lcos_reflects_fill_factor_times_reflectance_and_books_the_rest_as_unmodelled():
+    result = mirror_run(face(lcos()))
+    (arrival,) = result.observations[0].arrivals
+    assert arrival.detected_power_W == pytest.approx(0.9555 * 0.9, rel=1e-9)
+    assert arrival.uv_mm == pytest.approx((0.0, 0.0), abs=1e-9) and arrival.aoi_deg == pytest.approx(0.0, abs=1e-9)
     (line,) = result.power_budget.lines
-    assert line.conserved and line.sinks["TERMINATED_OUT_OF_MODEL"] == pytest.approx(1.0, rel=1e-9)
+    assert line.conserved and line.sinks["UNMODELLED_RESPONSE"] == pytest.approx(1.0 - 0.9555 * 0.9, rel=1e-9)
+    assert not any(i.code == "OUT_OF_MODEL_SCOPE" for i in result.issues)
+
+
+def test_an_lcos_showing_a_drive_level_reflects_like_its_phase():
+    """A uniform drive level is a uniform phase through the response at the light's wavelength (here 64 of 256 levels over
+    2 pi: pi / 2); the face reflects the same power, and with no response at the wavelength the power is bounded."""
+    shown = mirror_run(face(lcos(pattern=ModulatorPattern(content="levels", uniform_value=64.0))))
+    assert shown.observations[0].arrivals[0].detected_power_W == pytest.approx(0.9555 * 0.9, rel=1e-9)
+    other = lcos(pattern=ModulatorPattern(content="levels", uniform_value=64.0),
+                 responses=(ModulatorLinearResponse(wavelength_nm=633.0, levels=256, stroke_rad=2.0 * math.pi, data_kind="assumed"),))
+    bounded = mirror_run(face(other))
+    assert any(i.numerical_context.get("cause") == MODULATOR_POWER_BOUNDED for i in bounded.issues if i.code == "OUT_OF_MODEL_SCOPE")
+
+
+@pytest.mark.parametrize("state", [1.0, 0.0])
+def test_a_dmd_reflects_about_the_tilted_mirror_normal_of_the_state_it_shows(state):
+    """+/-12 deg tilts about the in-plane 45 deg axis turn a normal beam by 24 deg, toward opposite diagonals: at z = 100 mm the
+    beam lands 100 tan(24 deg) from the axis, along (1, 1) / sqrt(2) or its opposite (up to the tilt sign convention)."""
+    result = mirror_run(face(dmd(pattern=ModulatorPattern(content="binary", uniform_value=state))))
+    (arrival,) = result.observations[0].arrivals
+    reach = 100.0 * math.tan(24.0 * DEG_TO_RAD) / math.sqrt(2.0)
+    assert abs(arrival.uv_mm[0]) == pytest.approx(reach, rel=1e-9) and arrival.uv_mm[0] == pytest.approx(arrival.uv_mm[1], rel=1e-9)
+    assert arrival.aoi_deg == pytest.approx(24.0, rel=1e-9)
+    assert arrival.detected_power_W == pytest.approx(0.92 * 0.88, rel=1e-9)
+    on = mirror_run(face(dmd())).observations[0].arrivals[0]
+    assert (math.copysign(1.0, arrival.uv_mm[0]) == math.copysign(1.0, on.uv_mm[0])) == (state == 1.0)
+
+
+def test_without_a_stated_reflectance_the_power_is_bounded_out_of_model_scope():
+    result = mirror_run(face(lcos(reflectance=None)))
+    issues = [i for i in result.issues if i.code == "OUT_OF_MODEL_SCOPE"]
+    assert issues and all(i.numerical_context.get("cause") == MODULATOR_POWER_BOUNDED for i in issues)
+    (line,) = result.power_budget.lines
+    assert line.conserved and line.sinks["UNMODELLED_RESPONSE"] == pytest.approx(1.0 - 0.9555, rel=1e-9)
+    assert line.sinks["TERMINATED_OUT_OF_MODEL"] == pytest.approx(0.9555, rel=1e-9)
+
+
+def test_a_patterned_face_bounds_the_power_and_its_array_travels_beside_the_request():
+    phases = np.zeros((COUNT[1], COUNT[0]))
+    phases[:, COUNT[0] // 2:] = math.pi  # (a binary phase grating: its diffraction is not traced)
+    digest = "ab" * 32
+    surface = face(lcos(pattern=ModulatorPattern(content="phase_rad", sha256=digest)))
+    missing = mirror_run(surface)
+    assert missing.status.value == "FAIL" and any(i.code == "INVALID_INPUT" for i in missing.issues)
+    result = mirror_run(surface, {digest: phases})
+    issues = [i for i in result.issues if i.code == "OUT_OF_MODEL_SCOPE"]
+    assert issues and all(i.numerical_context.get("cause") == MODULATOR_POWER_BOUNDED for i in issues)
+    (line,) = result.power_budget.lines  # (the reflected power, spread over diffraction orders not traced: its upper bound)
+    assert line.conserved and line.sinks["TERMINATED_OUT_OF_MODEL"] == pytest.approx(0.9555 * 0.9, rel=1e-9)
+    # an array whose pixels all show one value is that uniform value
+    flat = mirror_run(surface, {digest: np.zeros((COUNT[1], COUNT[0]))})
+    assert flat.observations[0].arrivals[0].detected_power_W == pytest.approx(0.9555 * 0.9, rel=1e-9)
 
 
 def test_light_from_behind_meets_the_back_of_the_device_and_is_blocked():
