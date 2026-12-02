@@ -50,7 +50,7 @@ def _network(args: argparse.Namespace) -> int:
         return USAGE_ERROR
     options = {key: value for key, value in (("wavelength_nm", args.wavelength_nm), ("observation_ids", args.observation_ids),
                                               ("source_ids", args.source_ids)) if value is not None}
-    reply = linear_optical_network(document, options or None, catalog=args.catalog, configuration_id=args.configuration_id)
+    reply = linear_optical_network(document, options or None, args.configuration_id, catalog=args.catalog)
     if not reply["ok"]:
         print(json.dumps({"status": "ERROR", "error": reply["error"]}, indent=2))
         return NOT_EXPORTABLE

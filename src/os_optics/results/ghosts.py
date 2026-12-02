@@ -432,7 +432,7 @@ def ghosts(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
     identity = results.identity()
     return document(GHOST_ANALYSIS, GHOST_ANALYSIS_VERSION, settings, execution, engine_input_hash=identity.get("engine_input_hash"),
                     run_result_hash=identity.get("result_hash"), models=MODELS, quantities=quantities, arrays=arrays, completeness=completeness,
-                    engine_build_id=results.engine_build_id)
+                    engine_build_id=results.engine_build_id, configuration_id=identity.get("configuration_id"))
 
 
 def _line_pattern(key: tuple[str, int]) -> re.Pattern[str]:

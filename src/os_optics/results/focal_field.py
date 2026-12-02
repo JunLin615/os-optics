@@ -624,7 +624,8 @@ def _analysis(request: FocalFieldRequestV1, handoff: Any, setup: _Setup, identit
         # (the analysis ran to its end: the pupil ledger is stated, the focal quantities say they are outside the model)
         return document(FOCAL_FIELD_ANALYSIS, FOCAL_FIELD_ANALYSIS_VERSION, settings, completed(),
                         engine_input_hash=identity.get("engine_input_hash"), run_result_hash=identity.get("result_hash"),
-                        models=models, quantities=_scoped(quantities, setup), arrays=arrays, engine_build_id=engine_build_id)
+                        models=models, quantities=_scoped(quantities, setup), arrays=arrays, engine_build_id=engine_build_id,
+                    configuration_id=identity.get("configuration_id"))
 
     # the energy balance: the flux through the focal plane over one period of the grid transform
     plane = [focus.plane_integrals(setup.z_centre, ENERGY_OVERSAMPLING, setup.map_centre, scale) for scale in (1, 2)]
@@ -734,7 +735,8 @@ def _analysis(request: FocalFieldRequestV1, handoff: Any, setup: _Setup, identit
     add("electric_irradiance_maps", "|E|^2 and S_z on the transverse planes and the xz / yz sections", "W/um^2", None, values_ref="maps")
     return document(FOCAL_FIELD_ANALYSIS, FOCAL_FIELD_ANALYSIS_VERSION, settings, completed(),
                     engine_input_hash=identity.get("engine_input_hash"), run_result_hash=identity.get("result_hash"),
-                    models=models, quantities=_scoped(quantities, setup), arrays=arrays, engine_build_id=engine_build_id)
+                    models=models, quantities=_scoped(quantities, setup), arrays=arrays, engine_build_id=engine_build_id,
+                    configuration_id=identity.get("configuration_id"))
 
 
 def _scoped(quantities: list[Quantity], setup: _Setup) -> list[Quantity]:

@@ -16,6 +16,7 @@ from ..contracts.request import ValidationRequest
 from ..contracts.results import ValidationResult
 from ..optics.interference.source_coherence import request_source_coherence
 from ..local.artifacts import (
+    CONFIGURATIONS_DIRECTORY,
     ENGINE_REQUEST_FILE,
     MANIFEST_FILE,
     PROJECT_FILE,
@@ -98,6 +99,8 @@ RAY_DATA_NOT_AVAILABLE = "RAY_DATA_NOT_AVAILABLE"
 EXPORT_INVALID = "EXPORT_INVALID"
 #: A run whose Project no longer lowers to the run's Engine input (the cavity analysis of a run).
 RUN_INPUT_MISMATCH = "RUN_INPUT_MISMATCH"
+#: A run whose Engine input this Engine traces to another trace (the readings of a run evaluate its input again).
+RUN_NOT_REPRODUCED = "RUN_NOT_REPRODUCED"
 #: A query option of the wrong type or outside its bound (the json_api code of an invalid results query).
 RESULTS_QUERY_INVALID = "RESULTS_QUERY_INVALID"
 #: A query of a part of an evaluation that was not computed (``os_optics.local.Evaluation.results``): the message names the
@@ -295,11 +298,16 @@ class RunResults:
     #: The Engine build id of the Engine that computes this object's analyses, when its holder knows it (an evaluation held
     #: in memory: its session's); ``None``: an analysis identifies the build itself (``os_optics.analysis.document``).
     engine_build_id: str | None = None
+    #: The configuration this run is of, for the run of one configuration of a Project with configurations (its
+    #: ``configurations/<id>`` directory, or an evaluation of ``configured(id)``); ``None``: a run of a Project of its own.
+    #: ``identity()`` states it, and the analyses of this run record it in their settings.
+    configuration_id: str | None = None
 
     # ------------------------------------------------------------------------------------------------- identity
     def identity(self) -> dict[str, Any]:
         """Engine version and build, input / result / trace hashes, Project hash and catalog release of the run.
-        ``engine_input_hash`` is ``input_hash`` under the name the network export's provenance and ``check_project`` use."""
+        ``engine_input_hash`` is ``input_hash`` under the name the network export's provenance and ``check_project`` use.
+        ``configuration_id``: the configuration the run is of (absent for a run of a Project of its own)."""
 
         m = self.result.manifest
         out: dict[str, Any] = {
@@ -314,6 +322,8 @@ class RunResults:
             out["project_hash"] = _object(project.get("project_hash")).get("digest")
             out["project_id"] = project.get("project_id")
             out["catalog_version"] = facts.get("catalog_version")
+        if self.configuration_id is not None:
+            out["configuration_id"] = self.configuration_id
         return out
 
     @property
@@ -957,6 +967,46 @@ class RunResults:
         return handoff(self.result, self.request, monitor, path=path, crossing_index=crossing_index, element=element, cfg=self.numerical,
                        findings=self._scope_findings() or ())
 
+    def readings(self, readings: Any) -> list[dict[str, Any]]:
+        """Quantities of this run read without a requirement (``contracts/readings.py``, ``local/readings.py``): each reading
+        is measured as a target of its metric and selectors with no comparison would be in this run, from the run's Engine
+        input evaluated again here for what the run computed and what each reading's metric reads (nothing is written), and
+        qualified by the run's own model-scope findings. Each answer (``ReadingResultV1``) is a ``Quantity`` -- value,
+        unit, state and ``value_basis`` -- or the refusal of that reading alone (``READING_AMBIGUOUS`` with the candidates,
+        or the code a declared target of the same selectors would carry). Raises ``ResultsError`` ``RUN_NOT_READABLE``
+        (no Engine request or Project in the run), ``READINGS_INVALID`` (not a list of readings) and ``RUN_NOT_REPRODUCED``
+        (the Engine here traces the run's input to another trace: another Engine)."""
+
+        from ..evaluation.capabilities import CAPABILITY_BY_ID, COMPLETE, ENGINE
+        from ..evaluation.plan import plan_evaluation
+        from ..evaluation.state import EvaluationState
+        from ..local.catalog import load_project
+        from ..local.errors import LocalRunError
+        from ..local.readings import parse_readings, read_quantities
+        from ..validation.pipeline import evaluate
+
+        if self.request is None or self.project is None:
+            raise ResultsError(RUN_NOT_READABLE, f"this run carries no {'Engine request' if self.request is None else PROJECT_FILE}: "
+                                                 "a reading evaluates the run's Engine input again and reads its Project's ids")
+        try:
+            asked = parse_readings(readings)
+            project = load_project(self.project)
+        except LocalRunError as exc:
+            raise ResultsError(exc.problems[0].code.value, "; ".join(p.message for p in exc.problems)) from None
+        request = ValidationRequest.model_validate(self.request)
+        ran = (COMPLETE,) if self.executed is None else tuple(c for c in self.executed if CAPABILITY_BY_ID[c].level == ENGINE)
+        plan = plan_evaluation(ran, request=request, readings=[(r.reading_id, r.metric) for r in asked])
+        state = EvaluationState()
+        again = evaluate(request, capabilities=plan.executed, state=state)
+        recorded = self.result.manifest.trace_hash if self.result.manifest is not None else None
+        if recorded is not None and again.manifest is not None and again.manifest.trace_hash != recorded:
+            raise ResultsError(RUN_NOT_REPRODUCED, f"the Engine here traces this run's input to the trace {again.manifest.trace_hash}, "
+                                                   f"not the run's {recorded}: read the quantities with the Engine that made the run, or "
+                                                   "run the Project again")
+        answers = read_quantities(asked, project, request, self.result, state=state, executed=plan.executed,
+                                  scope_rows=self._scope_findings(), configuration_id=self.configuration_id)
+        return [json.loads(answer.model_dump_json(by_alias=True)) for answer in answers]
+
     def metrics(self, include_stage_metrics: bool = False) -> list[dict[str, Any]]:
         """Every public target metric's descriptor: unit, definition, sign convention, operands, frame, selectors, model
         basis, validity and version."""
@@ -1170,9 +1220,10 @@ def _refuse_configurations(manifest_bytes: bytes | None) -> None:
                                                "'os-optics results configurations' compares them")
 
 
-def results_from_files(files: Mapping[str, bytes], *, verify: bool = False) -> RunResults:
+def results_from_files(files: Mapping[str, bytes], *, verify: bool = False, configuration_id: str | None = None) -> RunResults:
     """``RunResults`` of a run directory held in memory (``{file name: bytes}``: ``json_api.run_project``'s ``files``).
-    ``verify``: also check the files' hashes and cross-references (``describe()["integrity"]``)."""
+    ``verify``: also check the files' hashes and cross-references (``describe()["integrity"]``). ``configuration_id``: the
+    configuration these files are the run of (``RunResults.configuration_id``)."""
 
     def get(name: str) -> bytes | None:
         data = files.get(name)
@@ -1207,13 +1258,31 @@ def results_from_files(files: Mapping[str, bytes], *, verify: bool = False) -> R
     return RunResults(result=result, ray_data=ray_data if isinstance(ray_data, dict) else None,
                       manifest=manifest if isinstance(manifest, dict) else None, numerical=numerical, integrity_problems=problems,
                       request=request_doc if isinstance(request_doc, dict) else None, project=project if isinstance(project, dict) else None,
-                      later_attempt=later_attempt(read))
+                      later_attempt=later_attempt(read), configuration_id=configuration_id)
 
 
 RUN_FILE_NAMES = (MANIFEST_FILE, *(name for _role, name, _media, _what in RUN_FILES))
 
 
-def load_run(run: Any, *, verify: bool = False) -> RunResults:
+def _configuration_of(directory: Path) -> str | None:
+    """The configuration whose run ``directory`` is: ``configurations/<id>`` of a run of a Project with configurations whose
+    manifest lists that directory; ``None`` for any other directory."""
+
+    from ..local.configurations import configuration_directory, is_configurations_manifest
+
+    if directory.parent.name != CONFIGURATIONS_DIRECTORY:
+        return None
+    try:
+        manifest = json.loads((directory.parent.parent / MANIFEST_FILE).read_bytes())
+    except (OSError, ValueError):
+        return None
+    if not is_configurations_manifest(manifest):
+        return None
+    listed = {str(e.get("directory")) for e in manifest.get("configurations") or [] if isinstance(e, dict)}
+    return directory.name if configuration_directory(directory.name) in listed else None
+
+
+def load_run(run: Any, *, verify: bool = False, configuration_id: str | None = None) -> RunResults:
     """Load the scientific results of a run: a run directory (``str`` / ``pathlib.Path``, written by ``project run --out-dir``
     or ``run_optical_project(..., output_dir=...)``), its files held in memory (``{file name: bytes}``) or a
     ``LocalOpticalRun``. The results are read as stored. With ``verify`` the run's hashes and cross-references are
@@ -1222,12 +1291,25 @@ def load_run(run: Any, *, verify: bool = False) -> RunResults:
     (``local/artifacts.py``) -- not by every query. Raises ``ResultsError`` (``RUN_NOT_READABLE``)
     when the Engine result cannot be read, or when a directory has no ``manifest.json`` (no run was completed into it).
     A directory that also holds the record of a later attempt that stopped (``run_stopped.json``) loads the run that is
-    there, with ``describe()["later_attempt"]``."""
+    there, with ``describe()["later_attempt"]``.
+
+    ``configuration_id``: read the run of that configuration out of a run of a Project with configurations (its
+    ``configurations/<id>`` directory, or those files of the run's files held in memory). A configuration's directory is
+    known as such, given this way or by its path: the results state its ``configuration_id`` (``RunResults``)."""
 
     if isinstance(run, Mapping):
+        if configuration_id is not None:
+            from ..local.configurations import configuration_files
+
+            files = configuration_files(run, str(configuration_id))
+            if not files:
+                raise ResultsError(RUN_NOT_READABLE, f"the run has no run directory of configuration {configuration_id!r}")
+            return results_from_files(files, verify=verify, configuration_id=str(configuration_id))
         return results_from_files(run, verify=verify)
     if isinstance(run, (str, Path)):
         directory = Path(run)
+        if configuration_id is not None:
+            directory = directory / CONFIGURATIONS_DIRECTORY / str(configuration_id)
         if not directory.is_dir():
             raise ResultsError(RUN_NOT_READABLE, f"{directory} is not a run directory")
         if not (directory / MANIFEST_FILE).is_file():
@@ -1241,7 +1323,7 @@ def load_run(run: Any, *, verify: bool = False) -> RunResults:
                     files[name] = target.read_bytes()
                 except OSError as exc:
                     raise ResultsError(RUN_NOT_READABLE, f"{name}: cannot be read ({exc})") from None
-        return results_from_files(files, verify=verify)
+        return results_from_files(files, verify=verify, configuration_id=_configuration_of(directory.resolve()))
     if isinstance(run, LocalOpticalRun):
         return results_from_files(run_artifact_files(run), verify=verify)
     raise ResultsError(RUN_NOT_READABLE, "a run is a run directory path, its {file name: bytes} files or a LocalOpticalRun")

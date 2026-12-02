@@ -17,7 +17,8 @@ RESULTS_DESCRIPTION = (
     "Read the scientific results of a run directory on this device. Each command answers one "
     "question, and its own --help says what it prints: 'describe', 'targets', 'freshness', 'monitors' / 'monitor', "
     "'paths', 'power-budget', 'rays', 'wavefront', 'irradiance', 'sampled-light', 'sample-emission', 'detection', "
-    "'handoff', 'exposures', 'grating-orders', 'nonlinear' and 'configurations' read what the run computed; "
+    "'handoff', 'exposures', 'grating-orders', 'nonlinear' and 'configurations' read what the run computed; 'readings' "
+    "reads named quantities of the run without a requirement; "
     "'pupil-field', 'focal-field', 'imaging', 'geometric-psf', 'field', 'ghosts', 'cavity' and 'detector' compute an analysis from the "
     "run's light; 'metrics' and 'columns' describe the target metrics and the export columns. A run answers separately "
     "whether the calculation completed (outcome.execution), whether the targets are met (outcome.requirements and each "
@@ -101,6 +102,13 @@ RESULT_COMMAND_DESCRIPTIONS = {
               "each ghost's bounce surfaces, direction, focus position, relative power and irradiance, and a bound on "
               "the ghosts not listed (proven where every ghost surface met a valid Gaussian beam; "
               "completeness.not_followed names what it does not count).",
+    "readings": "Quantities of the run read without a requirement: each reading of the --readings file ([{reading_id, "
+                "metric, observation_id, source_id, wavelength_nm, parameters, ...}]) is read as a target of its metric and "
+                "selectors with no comparison would be in this run (the run's Engine input evaluated again here) and "
+                "qualified by the run's model-scope findings. Each answer is a quantity (value, unit, state, interval, "
+                "value_basis) or the refusal of that reading alone: READING_AMBIGUOUS names every beam, pair or operand its "
+                "selection matches; a source that is not one or an unknown metric carries a target's code. Exit 0 when every "
+                "reading is answered, 2 when one is refused, 64 for READINGS_INVALID or RUN_NOT_REPRODUCED.",
     "cavity": "The cavity analysis of the run's Project, bound to the run: stability, Gaussian eigenmode, resonances and "
               "the resonant build-up of light injected through a mirror, with the Project's targets of a cavity metric "
               "assessed on its quantities. The request is the one 'project cavity --request' takes.",
@@ -387,6 +395,25 @@ def _ghosts(args: argparse.Namespace) -> int:
     except UNEXPECTED_STRUCTURE as exc:
         return _failed(exc, results, args.run_dir)
     return _analysis_exit(doc)
+
+
+def _readings(args: argparse.Namespace) -> int:
+    from .results import ResultsError
+
+    try:
+        readings = _read_json(args.readings)
+    except (OSError, ValueError) as exc:
+        return _error("USAGE", f"cannot read the readings: {exc}")
+    results = None
+    try:
+        results = _load(args.run_dir, args.verify)
+        answers = results.readings(readings)
+    except ResultsError as exc:
+        return _error(exc.code, exc.message)
+    except UNEXPECTED_STRUCTURE as exc:
+        return _failed(exc, results, args.run_dir)
+    _json_out({"readings": answers, "identity": results.identity()})
+    return 0 if all("quantity" in answer for answer in answers) else NOT_EVALUATED
 
 
 def _cavity(args: argparse.Namespace) -> int:
@@ -947,6 +974,12 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     cavity.add_argument("run_dir", help=RUN_HELP)
     cavity.add_argument("--request", required=True, help="the request JSON file, as 'os-optics project cavity --request' takes it")
     cavity.set_defaults(handler=_cavity)
+    readings = sub.add_parser("readings", help="quantities of the run read without a requirement (a metric and the selectors of a target, "
+                                               "no comparison): value, unit, state and value_basis of each",
+                              description=_described("readings"))
+    readings.add_argument("run_dir", help=RUN_HELP)
+    readings.add_argument("--readings", required=True, help="the readings JSON file: [{reading_id, metric, observation_id, source_id, ...}]")
+    readings.set_defaults(handler=_readings)
     detector = sub.add_parser("detector", help="photons, electrons, ADU, saturation, noise and SNR per pixel of a stated detector, from a plane's irradiance or a focal "
                                                "field; what the detector does not state stays unavailable",
                               description=_described("detector"), epilog=RESULTS_EPILOG)
