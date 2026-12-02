@@ -1,0 +1,212 @@
+{
+ "catalog_version": "2000-01-01.1",
+ "categories_offered": [
+  "MODULATOR"
+ ],
+ "coatings": [],
+ "materials": [],
+ "mechanical_accessories": "CONFIGURED_PER_DESIGN",
+ "products": [
+  {
+   "category": "MODULATOR",
+   "commercial_readiness": "SIMULATION_ONLY",
+   "design_geometry": {
+    "center_mm": [
+     "0",
+     "0",
+     "-1.5"
+    ],
+    "half_extents_mm": [
+     "8",
+     "5",
+     "1.5"
+    ],
+    "kind": "BOX",
+    "status": "NOMINAL"
+   },
+   "display_name": "Test fixture digital micromirror device, 1920 x 1080, 7.56 um pitch, +/-12 deg",
+   "display_name_zh_cn": "\u6d4b\u8bd5\u6837\u4f8b \u6570\u5b57\u5fae\u955c\u5668\u4ef6 1920 x 1080",
+   "form": "DIGITAL_MICROMIRROR_DEVICE",
+   "frame": {
+    "nominal_propagation": "REFLECTED_ABOUT_+Z",
+    "optical_axis": "+Z",
+    "origin": "REFLECTING_FACE_CENTER",
+    "reference_axis": "FACE_NORMAL",
+    "symmetry": "NONE"
+   },
+   "notices": [
+    "Synthetic test fixture: not an OpenSci product; every fact of it is a test value.",
+    "The on state (pattern value 1) tilts each mirror +12 deg, the off state -12 deg, about the in-plane axis at 45 deg from local +X."
+   ],
+   "optical_sku": "OS-OPT-TEST-DMD-1920X1080-7P56UM",
+   "simulation_models": [
+    {
+     "edge_half_widths_mm": [
+      "8",
+      "5"
+     ],
+     "fill_factor": "0.92",
+     "mechanism": "DMD_BINARY_TILT",
+     "mirror_reflectance": "0.88",
+     "model_kind": "MODULATOR",
+     "model_version": "1",
+     "off_tilt_deg": "-12",
+     "on_tilt_deg": "12",
+     "pitch_mm": [
+      "0.00756",
+      "0.00756"
+     ],
+     "pixel_count": [
+      1920,
+      1080
+     ],
+     "plane_z_mm": "0",
+     "status": "SPECIFIED",
+     "tilt_axis_angle_deg": "45"
+    }
+   ],
+   "specifications": {
+    "clear_aperture_dimensions_mm": {
+     "status": "SPECIFIED",
+     "value": [
+      "14.5152",
+      "8.1648"
+     ]
+    },
+    "coating": "UNCOATED",
+    "materials": [],
+    "outer_dimensions_mm": {
+     "status": "SPECIFIED",
+     "value": [
+      "16",
+      "10",
+      "3"
+     ]
+    },
+    "thickness_mm": {
+     "status": "SPECIFIED",
+     "value": "3"
+    },
+    "working_band_nm": {
+     "max_nm": "700",
+     "min_nm": "400",
+     "status": "SPECIFIED"
+    }
+   },
+   "summary": "Digital micromirror array of 1920 x 1080 mirrors at 7.56 um pitch tilting +12 / -12 deg about the diagonal axis, mirror reflectance 0.88, over 400-700 nm."
+  },
+  {
+   "category": "MODULATOR",
+   "commercial_readiness": "SIMULATION_ONLY",
+   "design_geometry": {
+    "center_mm": [
+     "0",
+     "0",
+     "-1"
+    ],
+    "half_extents_mm": [
+     "8.5",
+     "5.5",
+     "1"
+    ],
+    "kind": "BOX",
+    "status": "NOMINAL"
+   },
+   "display_name": "Test fixture LCOS phase modulator, 1920 x 1200, 8 um pitch, 420-850 nm",
+   "display_name_zh_cn": "\u6d4b\u8bd5\u6837\u4f8b LCOS \u76f8\u4f4d\u8c03\u5236\u5668 1920 x 1200",
+   "form": "LCOS_PHASE_MODULATOR",
+   "frame": {
+    "nominal_propagation": "REFLECTED_ABOUT_+Z",
+    "optical_axis": "+Z",
+    "origin": "REFLECTING_FACE_CENTER",
+    "reference_axis": "FACE_NORMAL",
+    "symmetry": "NONE"
+   },
+   "notices": [
+    "Synthetic test fixture: not an OpenSci product; every fact of it is a test value.",
+    "The phase responses are linear test responses; no reflectance is stated, so absolute powers behind it are bounds."
+   ],
+   "optical_sku": "OS-OPT-TEST-SLM-1920X1200-8UM",
+   "simulation_models": [
+    {
+     "edge_half_widths_mm": [
+      "8.5",
+      "5.5"
+     ],
+     "fill_factor": "0.9555",
+     "mechanism": "LCOS_PHASE",
+     "model_kind": "MODULATOR",
+     "model_version": "1",
+     "modulated_polarization_angle_deg": "0",
+     "phase_responses": [
+      {
+       "data_kind": "ASSUMED",
+       "kind": "LINEAR",
+       "levels": 256,
+       "source": "Synthetic test fixture value",
+       "stroke_rad": "7.5",
+       "wavelength_nm": "450"
+      },
+      {
+       "data_kind": "ASSUMED",
+       "kind": "LINEAR",
+       "levels": 256,
+       "source": "Synthetic test fixture value",
+       "stroke_rad": "6.5",
+       "wavelength_nm": "532"
+      },
+      {
+       "data_kind": "ASSUMED",
+       "kind": "LINEAR",
+       "levels": 256,
+       "source": "Synthetic test fixture value",
+       "stroke_rad": "4.25",
+       "wavelength_nm": "808"
+      }
+     ],
+     "pitch_mm": [
+      "0.008",
+      "0.008"
+     ],
+     "pixel_count": [
+      1920,
+      1200
+     ],
+     "plane_z_mm": "0",
+     "status": "SPECIFIED"
+    }
+   ],
+   "specifications": {
+    "clear_aperture_dimensions_mm": {
+     "status": "SPECIFIED",
+     "value": [
+      "15.36",
+      "9.6"
+     ]
+    },
+    "coating": "UNCOATED",
+    "materials": [],
+    "outer_dimensions_mm": {
+     "status": "SPECIFIED",
+     "value": [
+      "17",
+      "11",
+      "2"
+     ]
+    },
+    "thickness_mm": {
+     "status": "SPECIFIED",
+     "value": "2"
+    },
+    "working_band_nm": {
+     "max_nm": "850",
+     "min_nm": "420",
+     "status": "SPECIFIED"
+    }
+   },
+   "summary": "Reflective LCOS phase modulator of 1920 x 1200 pixels at 8 um pitch, fill factor 0.9555, modulating light polarized along local X; linear 256-level phase responses at 450, 532 and 808 nm; reflectance not stated."
+  }
+ ],
+ "schema": "opensci.design_catalog.public_optical_catalog",
+ "schema_version": "3.7"
+}
