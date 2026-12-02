@@ -7,6 +7,23 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 
 ### Added
 
+- **Spatial light modulators in a Project** (`MODULATOR` model kind, #27). An LCOS phase modulator or a digital
+  micromirror device, declared (`optical_models`, or the native classes `modulator.lcos_phase` and `modulator.dmd_tilt`)
+  or a catalog product, compiles, lowers, runs, is written, verified, reopened and rerun like any other component.
+  - The component states the pattern it shows (`modulator_pattern`): a `UNIFORM` value, or a `FILE`: a NumPy `.npy`
+    array beside the Project, bound by its SHA-256. The Engine request carries the digest; the arrays travel beside it
+    (`patterns` of `os_optics.evaluate`, `pattern_files` of the run functions and of the JSON API methods
+    `check_project`, `run_project`, `evaluate_project` and `prepare_evaluation`, `--pattern-dir` of `project check`,
+    `project run` and `project evaluate`; by default the directory of the Project file).
+  - A refused pattern names its component: `MODULATOR_PATTERN_REQUIRED`, `_CONTENT_UNSUPPORTED` (also a pattern on a
+    component that is not a modulator), `_MISSING`, `_HASH_MISMATCH` and `_INVALID` (shape, dtype or values).
+  - A run copies each pattern file into its run directory, lists it in `manifest.json` (role `modulator_pattern/<name>`)
+    and `project verify` checks it; `RUN/project.json` reruns with it and the run stays `CURRENT`.
+  - The ray trace follows the specular light: a face of power `fill_factor x reflectance`, a DMD's mirrors tilted to the
+    state shown. A pattern that is not uniform, or an unstated reflectance, bounds the power (`OUT_OF_MODEL_SCOPE`,
+    `MODULATOR_POWER_BOUNDED`): diffraction by the pattern and the pixel grid is not traced.
+  - `set_component_product` / `set_component_model` keep the component's pattern; a native modulator's component
+    template shows a uniform start pattern.
 - **Local assembly plans** (`os_optics.assembly_plan`, `os-optics assembly plan derive | show | check | edit | history |
   preview | draw | bom | run-optics`, schema `os-optics.assembly_plan` 1.0). A plan says which mount, post, post holder
   and board hole hold each optic, who supplies each part and what is bought. It is derived, edited, checked, previewed
