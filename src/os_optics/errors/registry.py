@@ -136,6 +136,7 @@ EXCEPTIONS: tuple[Raised, ...] = (
     Raised("os_optics.results.field:FieldError", "field analysis", A),
     Raised("os_optics.results.field:_OutOfModel", "field analysis", X),  # becomes a quantity out of model scope
     Raised("os_optics.results.focal_field:FocalFieldError", "focal-field analysis", A),
+    Raised("os_optics.results.modulator_field:ModulatorFieldError", "modulator-field analysis", A),
     Raised("os_optics.results.pupil_field:PupilFieldError", "pupil-field analysis", A),
     Raised("os_optics.results.pupil_field:_Unavailable", "pupil-field analysis", X),  # becomes an unavailable quantity
     Raised("os_optics.results.detector:DetectorError", "detector response", A),
@@ -249,6 +250,7 @@ PENDING: tuple[Pending, ...] = (
     Pending("os_optics.results.ghosts:GhostError", (), "the ghost document with the quantity out of model scope"),
     Pending("os_optics.results.field:FieldError", (), "the field document with the quantity out of model scope"),
     Pending("os_optics.results.focal_field:FocalFieldError", (), "the focal-field document with the quantity out of model scope"),
+    Pending("os_optics.results.modulator_field:ModulatorFieldError", (), "the modulator-field document with its quantities unavailable"),
     Pending("os_optics.results.pupil_field:PupilFieldError", (), "the pupil-field quantities stated as unavailable"),
     Pending("os_optics.results.detector:DetectorError", (), "the detector quantities stated as unavailable"),
 )
