@@ -19,9 +19,13 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
     component that is not a modulator), `_MISSING`, `_HASH_MISMATCH` and `_INVALID` (shape, dtype or values).
   - A run copies each pattern file into its run directory, lists it in `manifest.json` (role `modulator_pattern/<name>`)
     and `project verify` checks it; `RUN/project.json` reruns with it and the run stays `CURRENT`.
-  - The ray trace follows the specular light: a face of power `fill_factor x reflectance`, a DMD's mirrors tilted to the
-    state shown. A pattern that is not uniform, or an unstated reflectance, bounds the power (`OUT_OF_MODEL_SCOPE`,
-    `MODULATOR_POWER_BOUNDED`): diffraction by the pattern and the pixel grid is not traced.
+  - The ray trace splits the light (PHYSICS_SCOPE P10m): a DMD into an on beam and an off beam by the share of the
+    beam's spot on each mirror state, each reflected about its state's tilted normal; an LCOS into the field across its
+    modulated axis, reflected specularly, and the modulated field, steered by the pattern's mean phase gradient (a
+    uniform value is a reflecting retarder). Each carries `fill_factor x reflectance`. The modulated beam's power, and
+    any power without a stated reflectance, is an upper bound (`OUT_OF_MODEL_SCOPE`, `MODULATOR_POWER_BOUNDED`): the
+    pattern's diffraction efficiency is not computed. A pattern that is not one ramp leaves the modulated beam with no
+    Gaussian beam and no optical path; network exports through a modulator are refused (`PHASE_UNDEFINED_MODULATOR`).
   - `set_component_product` / `set_component_model` keep the component's pattern; a native modulator's component
     template shows a uniform start pattern.
 - **Local assembly plans** (`os_optics.assembly_plan`, `os-optics assembly plan derive | show | check | edit | history |

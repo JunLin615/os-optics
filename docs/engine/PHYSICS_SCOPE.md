@@ -3398,6 +3398,71 @@ G   = exp(-sum_j p_j^2 z^2 / (2 w0_j^2 (1 + i tau_j)))   (type II: the two funda
   the first zero of the tuning curve against the phase-matched power; a pulsed source and cascaded crystals out of model scope
   with their targets.
 
+## P10m. Spatial light modulators in the ray trace (`ModulatorInteraction`, Project `MODULATOR`)
+
+A modulator's active face is a plane whose clear aperture is the pixel array (`optics/modulator.py` for the device
+arithmetic, `Tracer._do_modulator` for the trace). The pixel, tilt and footprint conventions are those of the module's
+docstring: `u` the device's +X, `v = n x u` its +Y, `n` the outward normal of the face. Light from behind meets the back
+of the device and is blocked (`BLOCKED_BY_BACK_SIDE`); light beside the array is cut as at any clear aperture. Of the
+light on the array, the share `1 - fill_factor` falls between the pixels and the share `1 - R` of the rest is not
+reflected (`R` the stated `reflectance` / `mirror_reflectance`); with every beam the trace does not follow, it is booked
+once to the ledger's `UNMODELLED_RESPONSE`.
+
+**The beam's spot.** The share of a beam on each pixel state is the integral of its Gaussian irradiance, projected along
+the beam onto the face, over the pixels of that state, read out to `SPOT_EXTENT_RADII` (4) beam radii: a midpoint rule
+on cells that tile the pixels (a block of pixels, a pixel or an equal part of one; at most 1/16 of a beam radius across),
+so no cell straddles a pixel edge. Against the closed form of a half-plane edge (`erfc`) it holds to `3e-4`. A beam
+without a valid Gaussian state (an extended emitter's ray, an obstructed chief ray) has only the box of its rays' hits.
+
+**DMD (`dmd_binary_tilt`).** Each mirror turns `n` by its state's tilt about the in-plane tilt axis `a`:
+`n' = n cos t + (a x n) sin t`. A spot that shows one state gives one beam, a mixed spot two: each reflects about its
+state's normal, `d' = d - 2 (d . n') n'`, with the share `s` of the spot in that state and the power
+`P fill_factor R s`. Its polarization reflects as from an ideal metal mirror about `n'`. Its Gaussian beam is reflected
+by the face's footprint when the whole spot shows one state; on a mixed spot each beam is cut by the pattern, so it has no
+Gaussian beam and no optical path (`TRANSMISSION_MAP_VARIES_ACROSS_BEAM`). A state's power is a value when `R` is
+stated and the spot is a Gaussian's; otherwise it is at most `P fill_factor R` (R 1 when not stated):
+`OUT_OF_MODEL_SCOPE`, `MODULATOR_POWER_BOUNDED`.
+
+**LCOS (`lcos_phase`).** Across each ray the field is split along the modulated axis `a`: `a_t = a - (a . d) d`,
+normalized (the extraordinary field of a uniaxial layer of axis `a`), and `b_t = d x a_t`. Both reflect as from an ideal
+metal mirror with the power factor `fill_factor R`.
+
+* A spot whose every pixel shows one value is a uniform reflecting retarder: one beam, reflected about `n`, the `a_t`
+  component times `A exp(i phi)` of that value (`phi` the phase, `A` its amplitude: 1 for `phase_rad` patterns and
+  linear responses). The phase is carried in the polarization, not in the optical path. The power is known when `R` is
+  stated, the value has a phase at the light's wavelength and, for `A` other than 1, the polarization is known.
+* Otherwise the `b_t` component (the orthogonal beam) reflects about `n` with its share of the power, known when `R` is
+  stated and the polarization is known. The `a_t` component (the modulated beam) is steered by the pattern's mean
+  phase gradient across the spot: the ramp `(g_u, g_v)` (rad/mm) is the spot-weighted mean of the pixel-to-pixel
+  phase steps, each wrapped into `[-pi, pi]`, and adds to the tangential wavevector,
+  `n t' = n t_specular + (lambda / 2 pi) (g_u u + g_v v)`. A blazed ramp of `P` pixels of pitch `p` per `2 pi` steers by
+  `sin(theta) = lambda / (P p)`. Its power is always a bound (`MODULATOR_POWER_BOUNDED`): the share a pattern puts into
+  the steered order is a diffraction efficiency the trace does not compute. Its optical path adds the ramp's phase at the
+  hit, `lambda phi / 2 pi`, when the weighted RMS of the phase about the ramp is within `PHASE_RESIDUAL_TOL_RAD`
+  (0.01 rad); a pattern that is not one ramp across the spot (a lens, a vortex, a hologram) leaves no Gaussian beam and
+  no optical path (`TRANSMISSION_MAP_PHASE_STRUCTURE`). Drive levels with no response at the light's wavelength have no
+  phase, and a ramp that turns the chief ray evanescent has no direction: that beam is not followed
+  (`MODULATOR_BEAM_NOT_FOLLOWED`).
+
+A beam whose optical path is undefined passes an unstated delay (`modulator_open_<kind>`): two beams' phase difference
+through it is open, and network exports through any modulator are refused (`PHASE_UNDEFINED_MODULATOR`). Each issue is
+reported once per surface, wavelength and cause. Not traced: diffraction by the pixel grid and by the pattern into other
+orders, the fringing fields between pixels, the device's response in time, its polarization-dependent reflectance and
+its thickness.
+
+### Independent references (`tests/test_modulator_trace.py`, `tests/test_modulator_device_math.py`)
+
+* A DMD of `+/-12 deg` about the `45 deg` diagonal lit at `24 deg` along that diagonal: every chief ray obeys the law of
+  reflection about the Rodrigues-rotated mirror normal (`1e-12`); the on beam leaves along the device normal and the off
+  beam at `48 deg` (`1e-6 deg`).
+* A half-on DMD with the beam centred on, `0.15 mm` and `-0.3 mm` from the edge: each state's power against
+  `fill_factor R erfc` of the half-plane (`3e-4` absolute).
+* An LCOS showing a uniform phase 0 against an ideal mirror (`1e-9` relative); a uniform half-wave rotates linear light
+  about the modulated axis; a blazed ramp along `+/-u` and `+/-v` steers by the grating equation (`1e-12`); light polarized
+  across the modulated axis stays specular with its power known; without a stated reflectance every power is a bound.
+* Every run closes its ledger; `tests/fixtures/requests/trace_modulator_beams.json` runs the same arithmetic in every
+  runtime.
+
 ## P10. Tracer semantics
 
 * A *packet* is a bundle of rays sharing one source, one wavelength, one lineage and one medium; ray 0 is the chief ray and

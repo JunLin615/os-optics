@@ -378,8 +378,10 @@ the pixels are not square), `fill_factor` (default `1`, an ideal device: state t
   (an LCOS: `PHASE_RAD` `0`; a DMD: `BINARY` `1`, every mirror on), so the component runs as added; change it to show another. An LCOS
   shows `PHASE_RAD` phases or `LEVELS` drive levels (these need the phase response at the light's wavelength); a DMD shows `BINARY` mirror states (`1` on, `0` off). A modulator without a pattern, a pattern of a content the
   mechanism does not show, a missing file, a file whose SHA-256 differs and an array of the wrong shape or values are refused (`MODULATOR_PATTERN_*`).
-* The ray trace reflects the light specularly (an LCOS) or about the mirrors' normal of the state shown (a DMD); the reflected power is `fill_factor` x the reflectance and the rest is the element's unmodelled response. A pattern
-  that is not uniform, or a device without a stated reflectance, bounds the power: the run ends `OUT_OF_MODEL_SCOPE` (`MODULATOR_POWER_BOUNDED`), since diffraction by the pattern and the pixel grid is not traced.
+* The ray trace (PHYSICS_SCOPE P10m) reflects `fill_factor` x the reflectance of the light; the rest is the element's unmodelled response. A DMD sends each mirror state's share of the beam's spot along the law of reflection about
+  that state's tilted normal (an on beam and an off beam). An LCOS showing one value across the spot is a reflecting retarder; otherwise the field across the modulated axis reflects specularly and the modulated field is steered by the
+  pattern's mean phase gradient (a blazed ramp of `P` pixels per 2 pi: `sin(theta) = lambda / (P x pitch)`). The modulated beam's power, and any power without a stated reflectance, is an upper bound: the run ends `OUT_OF_MODEL_SCOPE`
+  (`MODULATOR_POWER_BOUNDED`), since the diffraction efficiency of the pattern and the pixel grid is not computed.
 
 ### Compound units
 
