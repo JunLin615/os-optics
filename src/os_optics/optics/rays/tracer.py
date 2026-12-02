@@ -54,21 +54,56 @@ from __future__ import annotations
 
 import heapq
 import math
-from dataclasses import dataclass, field, replace
-from functools import partial
-from collections.abc import Callable
-from typing import Any, Protocol
-
 import numpy as np
-from numpy.typing import NDArray
-
+from . import gradient, grating_orders
+from .. import apertures
 from ...config import NumericalConfig
-from ...contracts.optics import POLARIZATION_MATCH_FRACTION, OpticalPath, RaySegment
+from ...contracts.optics import OpticalPath, POLARIZATION_MATCH_FRACTION, RaySegment
 from ...contracts.results import GratingOrderResult, NonlinearConversionResult
 from ...errors import ErrorCode, Status, ValidationIssue, make_issue, notice
-from ...math.vectors import correctly_rounded_sum, dot, matmul, normalize, parallel_transport_basis, transverse_basis
+from ...math.exact_erf import erfc_float
+from ...math.exact_linalg import Array, CArray, cmul, power2
+from ...math.exact_trig import (
+    atan2_deg,
+    cis,
+    cos_sin,
+    atan2 as exact_atan2,
+    exp as exact_exp,
+    exp_float,
+    incidence_deg,
+)
+from ...math.vectors import (
+    correctly_rounded_sum,
+    dot,
+    matmul,
+    normalize,
+    parallel_transport_basis,
+    transverse_basis,
+)
 from ...run_control import checkpoint
-from ...scene.model import ApertureG, GradientFaceG, InteractionG, Scene, SourceG, SurfaceG, line_coherence_length_mm
+from ...scene.model import (
+    ApertureG,
+    GradientFaceG,
+    InteractionG,
+    Scene,
+    SourceG,
+    SurfaceG,
+    line_coherence_length_mm,
+)
+from ...units import NM_TO_MM, RAD_TO_MRAD
+from ..attenuation import ND_FOOTPRINT_OD_TOLERANCE, transmission_error_estimate
+from ..complex_transmission import (
+    PHASE_RESIDUAL_TOL_RAD,
+    POWER_FACTOR_TOL,
+    RAY_POWER_SPREAD_TOL,
+    TWO_PI,
+    beam_power_fraction,
+    evanescent_share_bound,
+    evaluate as transmission_evaluate,
+    evanescent as transmission_evanescent,
+    footprint as transmission_footprint,
+    phase_residual as transmission_phase_residual,
+)
 from ..gaussian import (
     GState,
     LocalCurvature,
@@ -82,18 +117,12 @@ from ..gaussian import (
     propagate,
     transmission_fraction,
 )
+from ..gaussian.state import check_divergence
+from ..interference.coherence import delay_key, polarization_state
 from ..materials.coatings import CoatingCoefficients, CoatingEvaluator
-from ..polarization.interface import interface_amplitudes, interface_fresnel, reflected_candidate
-from ..polarization.phases import PhaseValues, coated_interface, mirror_reflection, mirror_transmission, splitter_amplitudes
-from ...math.exact_linalg import cmul, power2
-from ...math.exact_trig import atan2_deg, cis, cos_sin, incidence_deg
-from ...math.exact_trig import exp as exact_exp
-from ...math.exact_trig import exp_float
-from ...math.exact_trig import atan2 as exact_atan2
 from ..materials.group import NM3_PER_NM2_TO_MM
 from ..materials.library import MaterialLibrary
-from ..gaussian.state import check_divergence
-from . import gradient, grating_orders
+from ..nonlinear import shg
 from ..polarization import (
     apply_interface,
     apply_thin_transmission,
@@ -105,15 +134,33 @@ from ..polarization import (
     retarder,
     s_axis,
     to_sp,
+    uniaxial,
 )
-from ..surfaces import Hits, PlaneBatch, SphereBatch, aperture_inside, aperture_miss_distance, intersect, reflect_dir, refract, thin_lens_dir
-from ..surfaces.freeform import hessian_bound as freeform_hessian_bound
-from ..surfaces.freeform import sag_range as freeform_sag_range
+from ..polarization.interface import interface_amplitudes, interface_fresnel, reflected_candidate
+from ..polarization.partial import source_components
+from ..polarization.phases import (
+    PhaseValues,
+    coated_interface,
+    mirror_reflection,
+    mirror_transmission,
+    splitter_amplitudes,
+)
+from ..polarization.uniaxial import Crystal, Waves
+from ..surfaces import (
+    Hits,
+    PlaneBatch,
+    SphereBatch,
+    aperture_inside,
+    aperture_miss_distance,
+    intersect,
+    reflect_dir,
+    refract,
+    thin_lens_dir,
+)
+from ..surfaces.freeform import hessian_bound as freeform_hessian_bound, sag_range as freeform_sag_range
 from ..surfaces.geometry import support_of
-from .. import apertures
 from ..surfaces.grating import GratingG, diffracted, propagating_orders
-from ..surfaces.sag import local_normals as sag_local_normals
-from ..surfaces.sag import principal_curvatures
+from ..surfaces.sag import principal_curvatures, local_normals as sag_local_normals
 from ..surfaces.tabulated_lens import (
     DOMAIN_LIMIT_ABS_TOLERANCE_DEG,
     DOMAIN_LIMIT_ABS_TOLERANCE_MM,
@@ -123,7 +170,6 @@ from ..surfaces.tabulated_lens import (
     orthogonal_fractions,
     response_at,
 )
-from ..attenuation import ND_FOOTPRINT_OD_TOLERANCE, transmission_error_estimate
 from .computation import (
     attenuate_field,
     bulk_loss,
@@ -132,223 +178,221 @@ from .computation import (
     point_along_ray,
     power_after,
 )
-from .envelope import NO_SPREAD, PARALLEL_PLATE_TOL, Spread, add_spread, plate_spread
-from ..interference.coherence import delay_key, polarization_state
-from .hits import HeldData, SurfaceHit
-from .path_ids import child_path_id, root_path_id
-from ..polarization.partial import source_components
-from ..polarization import uniaxial
-from ..nonlinear import shg
-from ..polarization.uniaxial import Crystal, Waves
-from .pupil import pupil_offsets
-from .scatter import SINK_BULK_SCATTER, SINK_SURFACE_SCATTER, ScatterOrigin, bulk_shares
-from ..complex_transmission import PHASE_RESIDUAL_TOL_RAD, POWER_FACTOR_TOL, RAY_POWER_SPREAD_TOL, TWO_PI, beam_power_fraction
-from ..complex_transmission import evaluate as transmission_evaluate
-from ..complex_transmission import evanescent as transmission_evanescent
-from ..complex_transmission import evanescent_share_bound
-from ..complex_transmission import footprint as transmission_footprint
-from ..complex_transmission import phase_residual as transmission_phase_residual
-from ...units import NM_TO_MM
-from .scheduler import BRANCH_NOT_TRACED, LINE_NOT_TRACED, TraceScheduler, order_power, order_quantum
-from .lower_share import EITHER_SIDE, certain_meeting_share, possible_meeting_share
-from .share_bounds import _box_terms, _linear_ranges_of, _radius_ranges, _sag_range_between, _sag_ranges_between
-from ...units import RAD_TO_MRAD
-from ...math.exact_erf import erfc_float
-from ...units import NM_TO_MM
 from .decisions import (
+    AnnulusOnArea,
+    BeamView,
+    Leg,
+    NextSurface,
     PREFILTER_REL_MARGIN,
+    PartialCrossing,
     SETTLE_MARGIN,
     SETTLE_STEPS,
     START_SURFACE,
-    TAIL_BESIDE,
-    AnnulusOnArea,
-    BeamView,
-    TakenBefore,
-    beam_part_W,
-    Leg,
-    NextSurface,
-    PartialCrossing,
     SceneIndex,
     Sheet,
     StartSurface,
     SurfaceCoincidenceRecord,
-    literal_crossing_share,
+    TAIL_BESIDE,
+    TakenBefore,
+    _surface_balls,
+    beam_part_W,
     counts_on_active_area,
     crossing_group,
     envelope_sigmas,
     first_blocking,
     flow_stretch,
-    reach_stretch,
-    _surface_balls,
     leg_end_candidates,
     leg_partial_crossings,
+    literal_crossing_share,
     observation_reading,
+    reach_stretch,
     taken_before,
     widest,
 )
+from .envelope import PARALLEL_PLATE_TOL, Spread, add_spread, plate_spread
+from .hits import HeldData, SurfaceHit
+from .lower_share import EITHER_SIDE, certain_meeting_share, possible_meeting_share
+from .packet import DIFFERENTIAL_RAY_COUNT, _CrystalLeg, _Opening, _Packet as _Packet, _Passed, _Shadow
+from .path_ids import child_path_id, root_path_id
+from .pupil import pupil_offsets
+from .records import (
+    ABSORBED,
+    ANNULUS_NOT_FOLLOWED,
+    ArrivalRecord as ArrivalRecord,
+    BLOCKED_BACK as BLOCKED_BACK,
+    CLIPPED,
+    COATING_RANGE,
+    DEGENERATE,
+    DETECTED as DETECTED,
+    ESCAPED as ESCAPED,
+    FARADAY_UNAVAILABLE,
+    GRATING_ORDERS as GRATING_ORDERS,
+    GRAZING,
+    INTERACTION_LOSS_SINKS as INTERACTION_LOSS_SINKS,
+    MATERIAL_RANGE,
+    MAX_INTERACTIONS,
+    MEDIUM_MISMATCH,
+    MIRROR_TRANSMISSION_NOT_TRACED,
+    ND_UNCOATED,
+    NOT_ACCEPTED as NOT_ACCEPTED,
+    OBSERVATION_PREFIX as OBSERVATION_PREFIX,
+    PowerFlow as PowerFlow,
+    ProbeOutcome as ProbeOutcome,
+    REFLECTION_EVENTS as REFLECTION_EVENTS,
+    REFLECTIVE_KINDS,
+    RETARDANCE_UNAVAILABLE,
+    SINK_ABSORBED,
+    SINK_APERTURE_TRUNCATION as SINK_APERTURE_TRUNCATION,
+    SINK_BELOW_POWER_FLOOR as SINK_BELOW_POWER_FLOOR,
+    SINK_BLOCKED_BACK_SIDE,
+    SINK_BULK_ABSORPTION,
+    SINK_BULK_LOSS_UNKNOWN as SINK_BULK_LOSS_UNKNOWN,
+    SINK_CLIPPED as SINK_CLIPPED,
+    SINK_DETECTED as SINK_DETECTED,
+    SINK_ELEMENT_TRANSMISSION_LOSS,
+    SINK_ESCAPED as SINK_ESCAPED,
+    SINK_INTERACTION_LIMIT as SINK_INTERACTION_LIMIT,
+    SINK_KINDS as SINK_KINDS,
+    SINK_NONLINEAR_CONVERSION,
+    SINK_OUTSIDE_ACTIVE_AREA,
+    SINK_PATH_LIMIT as SINK_PATH_LIMIT,
+    SINK_POLARIZER_REJECTION,
+    SINK_SOURCE_NOT_TRACED as SINK_SOURCE_NOT_TRACED,
+    SINK_TERMINATED_OUT_OF_MODEL as SINK_TERMINATED_OUT_OF_MODEL,
+    SINK_UNMODELLED_RESPONSE as SINK_UNMODELLED_RESPONSE,
+    SINK_UNTRACED_REFLECTION as SINK_UNTRACED_REFLECTION,
+    SINK_UNTRACED_TRANSMISSION as SINK_UNTRACED_TRANSMISSION,
+    SQRT_TWO,
+    SourceInput as SourceInput,
+    TERMINATION_SINKS as TERMINATION_SINKS,
+    TIR_EVENTS,
+    TRACE_BUDGET as TRACE_BUDGET,
+    TRANSFER_AXICON,
+    TRANSFER_FACETS,
+    TRANSFER_LOST,
+    TRANSFER_NOT_SAMPLED,
+    TRANSFER_PROMOTED,
+    TRUNCATED_NOT_FOLLOWED,
+    TakenShares as TakenShares,
+    TraceObserver as TraceObserver,
+    TraceOutput as TraceOutput,
+    UNKNOWN_FATE_SINKS as UNKNOWN_FATE_SINKS,
+    UntracedBranch as UntracedBranch,
+    ZERO_POWER as ZERO_POWER,
+)
+from .scatter import (
+    SINK_BULK_SCATTER as SINK_BULK_SCATTER,
+    SINK_SURFACE_SCATTER as SINK_SURFACE_SCATTER,
+    ScatterOrigin,
+    bulk_shares,
+)
+from .scheduler import BRANCH_NOT_TRACED, LINE_NOT_TRACED, TraceScheduler, order_power, order_quantum
+from .share_bounds import _box_terms, _linear_ranges_of, _radius_ranges, _sag_range_between, _sag_ranges_between
+from collections.abc import Callable
+from dataclasses import field, replace
+from functools import partial
+from numpy.typing import NDArray
+from typing import Any
 
-Array = NDArray[np.float64]
-CArray = NDArray[np.complex128]
 
 # Termination reasons (strings appear in OpticalPath.termination)
 #: A grating with more propagating orders than this (a coarse period: an acousto-optic deflector's) lists only the orders it follows in ``grating_orders``.
 MAX_LISTED_PROPAGATING_ORDERS = 129
+
+
 #: The chief ray's leg in a gradient-index rod is recorded as this many straight pieces per period of its path (at most
 #: ``GRADIENT_MAX_SEGMENTS``); the first-order transfer of the Gaussian beam is taken by central differences of this step
 #: (mm across the chief ray, rad of tilt) and must be symplectic to ``GRADIENT_SYMPLECTIC_TOL``.
 #: Corners of an element's projected support outline and of a hole's outline in the shadow check (``Tracer._holes_in_shadow``),
 #: and the fewest annulus rays the affine map is fitted from.
 SHADOW_RING_SEGMENTS = 128
+
+
 SHADOW_FIT_MIN_RAYS = 6
+
+
 #: A curved support (sag surface, sphere) that obstructs the beam is taken as met along its axis when the chief ray's direction
 #: lies within this sine of it (rounding of rotated unit vectors); met farther off it, the share it stops is not computed
 #: (``Tracer._off_axis_curved``): the annulus's power behind it is out of model scope.
 CURVED_SUPPORT_AXIS_SIN_TOL = 1e-7
+
+
 GRADIENT_SEGMENTS_PER_PERIOD = 16
+
+
 GRADIENT_MAX_SEGMENTS = 256
+
+
 GRADIENT_JACOBIAN_STEP = 1e-6
+
+
 GRADIENT_SYMPLECTIC_TOL = 1e-6
+
+
 #: A chief ray within this cosine of running along a rod's end face has no first-order transfer through the rod.
 GRADIENT_GRAZING_COS = 1e-9
+
+
 #: Angles per turn of the beam's envelope rays checked against a rod's side (``Tracer._gradient_envelope``).
 GRADIENT_ENVELOPE_STEPS = 16
+
+
 #: The chief ray's leg in an axial gradient-index medium is recorded as this many straight pieces.
 GRADIENT_AXIAL_SEGMENTS = 8
-ESCAPED = "ESCAPED"
-CLIPPED = "CLIPPED"
-ABSORBED = "ABSORBED"
-DETECTED = "DETECTED"
-BLOCKED_BACK = "BLOCKED_BY_BACK_SIDE"
-#: The cause (``numerical_context["cause"]``) of the OUT_OF_MODEL_SCOPE issue of a beam meeting the back of a mirror whose coating
-#: transmits: the trace does not follow light through a mirror (``os_optics.local.cavity`` evaluates a cavity fed that way).
-MIRROR_TRANSMISSION_NOT_TRACED = "MIRROR_TRANSMISSION_NOT_TRACED"
-MAX_INTERACTIONS = "MAX_INTERACTIONS"
-ZERO_POWER = "ZERO_POWER"
-GRAZING = "GRAZING_INCIDENCE"
-MEDIUM_MISMATCH = "MEDIUM_MISMATCH"
-MATERIAL_RANGE = "MATERIAL_OUT_OF_RANGE"
-COATING_RANGE = "COATING_OUT_OF_RANGE"
-DEGENERATE = "DEGENERATE_SURFACE"
-TRACE_BUDGET = "TRACE_BUDGET"  # the run's trace budget (max_trace_steps) was spent while this path was traced
-NOT_ACCEPTED = "OUTSIDE_ACCEPTANCE"  # an absorbing plane stopped the beam outside its detector's acceptance cone (not detected)
-ANNULUS_NOT_FOLLOWED = "ANNULAR_BEAM_NOT_FOLLOWED"  # the annulus behind a central obstruction is cut further on: not followed
-# a beam without a valid Gaussian state (e.g. severely truncated) meets an aperture that cuts its rays: the power that
-# passes is not computed, so the path is not followed further
-TRUNCATED_NOT_FOLLOWED = "TRUNCATED_BEAM_NOT_FOLLOWED"
-# the surface id prefix of an observation plane (``scene/lower.py``)
-OBSERVATION_PREFIX = "observation/"
+
+
 # ``Tracer._sag_tangent`` looks for a window radius ``r`` with ``F(r) < r`` from the tangent plane's own estimate, growing
 # the trial radius by this factor at most this many times
 SAG_WINDOW_GROWTH = 1.25
+
+
 SAG_WINDOW_STEPS = 12
+
+
 # ``_sag_region_share``: the beam's profile within ``K`` radii is cut into REGION_GRID x REGION_GRID cells, each split in four
 # up to REGION_CELL_DEPTH times where its lines may meet the surface before the plane, the chief ray's stretch halved up to
 # REGION_STRETCH_DEPTH times per cell; past REGION_BOX_BUDGET weighed boxes the region states no bound
 REGION_GRID = 8
+
+
 REGION_CELL_DEPTH = 4
+
+
 REGION_STRETCH_DEPTH = 12
+
+
 REGION_BOX_BUDGET = 600_000
-# the chief ray crosses an attenuator where its density law leaves the plane uncoated and no uncoated transmittance is stated
-# (these three end a probe; a traced beam goes on there with a power that is not computed)
-ND_UNCOATED = "ND_UNCOATED_REGION"
-# light of a wavelength a Faraday rotator states no response for
-FARADAY_UNAVAILABLE = "FARADAY_RESPONSE_UNAVAILABLE"
-# a retarder whose retardance is stated per wavelength met by light of another wavelength (out of model scope)
-RETARDANCE_UNAVAILABLE = "RETARDANCE_UNAVAILABLE"
-# the beam met a diffraction grating: its light goes on in the orders' branches
-GRATING_ORDERS = "GRATING_ORDERS"
+
+
 # central-difference steps of the acceptance bandwidths of second-harmonic generation (``Tracer._acceptance``): internal angle
 # (rad), temperature (K) and fundamental wavelength (nm), for the first and the second derivative of the phase mismatch
 ACCEPTANCE_ANGLE_STEP_RAD = 1e-6
+
+
 ACCEPTANCE_ANGLE_STEP2_RAD = 1e-4
+
+
 ACCEPTANCE_TEMPERATURE_STEP_K = 1e-2
+
+
 ACCEPTANCE_TEMPERATURE_STEP2_K = 1.0
+
+
 ACCEPTANCE_WAVELENGTH_STEP_NM = 1e-3
+
+
 ACCEPTANCE_WAVELENGTH_STEP2_NM = 0.1
 
-# Power ledger sink kinds (where traced power leaves the modelled beams).
-SINK_DETECTED = "DETECTED"  # absorbed by an absorbing observation plane (a detector / dump face) on its active area
-SINK_OUTSIDE_ACTIVE_AREA = "OUTSIDE_ACTIVE_AREA"  # the part of a beam stopped at an absorbing plane that falls beside its active area
-SINK_OUTSIDE_ACCEPTANCE = "OUTSIDE_ACCEPTANCE"  # a beam an absorbing plane stops on its active area outside the acceptance cone
-SINK_ABSORBED = "ABSORBED"  # an absorber surface
-SINK_ESCAPED = "ESCAPED"  # left the scene without meeting another surface
-SINK_CLIPPED = "CLIPPED"  # chief ray on an opaque mount rim (the whole beam), or the part a central obstruction blocks
-SINK_APERTURE_TRUNCATION = "APERTURE_TRUNCATION"  # Gaussian power outside a clear aperture the chief ray passes
-SINK_UNTRACED_REFLECTION = "UNTRACED_REFLECTION"  # reflection at a transmitting interface that is not followed
-SINK_UNTRACED_TRANSMISSION = "UNTRACED_TRANSMISSION"  # power a reflector's coating transmits (not followed)
-SINK_COATING_ABSORPTION = "COATING_ABSORPTION"  # 1 - R - T of a coated surface (absorption / scatter in the coating)
-SINK_BULK_ABSORPTION = "BULK_ABSORPTION"  # exp(-alpha L) in an absorbing medium
-SINK_POLARIZER_REJECTION = "POLARIZER_REJECTION"
-SINK_ELEMENT_TRANSMISSION_LOSS = "ELEMENT_TRANSMISSION_LOSS"  # retarder / ideal lens / aperture stop / Faraday rotator transmittance < 1, a grating's stated absorption
-SINK_ATTENUATOR_ABSORPTION = "ATTENUATOR_ABSORPTION"  # 1 - R - 10^-OD of a neutral-density attenuator
-SINK_BLOCKED_BACK_SIDE = "BLOCKED_BACK_SIDE"
-SINK_TERMINATED_OUT_OF_MODEL = "TERMINATED_OUT_OF_MODEL"  # grazing, medium mismatch, data out of range, degenerate axis
-SINK_PATH_LIMIT = "PATH_LIMIT"  # power the trace budget left untraced: a source line or branch not traced, a path cut short
-SINK_INTERACTION_LIMIT = "INTERACTION_LIMIT"
-SINK_BELOW_POWER_FLOOR = "BELOW_POWER_FLOOR"  # a path ended because its power fell to power_epsilon_W
-SINK_SOURCE_NOT_TRACED = "SOURCE_NOT_TRACED"  # a source line the tracer could not launch (medium data missing)
-# 1 - T(lambda) of a tabulated thin lens: light its response model does not deliver into the focused beam (other orders,
-# reflection, scatter, absorption); the power of a grating's orders its response does not give, and of the orders it does not
-# follow; not followed as a power, so it may still reach any plane
-SINK_UNMODELLED_RESPONSE = "UNMODELLED_RESPONSE"
-# Power entering a material whose absorption is not stated at this wavelength: the
-# ray continues geometrically with zero *assumed* attenuation, but carries only an
-# upper bound on power. Book it once, before the bound is attached to the packet.
-SINK_BULK_LOSS_UNKNOWN = "BULK_LOSS_UNKNOWN"
-# power a crystal converts into a generated second harmonic (booked on the fundamental's line; the harmonic's own line
-# starts with it, ``SourceInput.generated_from``)
-SINK_NONLINEAR_CONVERSION = "NONLINEAR_CONVERSION"
-#: Every sink kind, in reporting order.
-SINK_KINDS = (
-    SINK_DETECTED, SINK_OUTSIDE_ACTIVE_AREA, SINK_OUTSIDE_ACCEPTANCE, SINK_ABSORBED, SINK_ESCAPED, SINK_CLIPPED, SINK_APERTURE_TRUNCATION, SINK_UNTRACED_REFLECTION,
-    SINK_UNTRACED_TRANSMISSION, SINK_COATING_ABSORPTION, SINK_BULK_ABSORPTION, SINK_POLARIZER_REJECTION,
-    SINK_ELEMENT_TRANSMISSION_LOSS, SINK_ATTENUATOR_ABSORPTION, SINK_BLOCKED_BACK_SIDE, SINK_TERMINATED_OUT_OF_MODEL, SINK_PATH_LIMIT,
-    SINK_INTERACTION_LIMIT, SINK_BELOW_POWER_FLOOR, SINK_SOURCE_NOT_TRACED, SINK_UNMODELLED_RESPONSE, SINK_SURFACE_SCATTER,
-    SINK_BULK_SCATTER, SINK_NONLINEAR_CONVERSION, SINK_BULK_LOSS_UNKNOWN,
-)
-# Path termination -> the sink its remaining power goes to.
-TERMINATION_SINKS = {
-    ESCAPED: SINK_ESCAPED, CLIPPED: SINK_CLIPPED, ABSORBED: SINK_ABSORBED, DETECTED: SINK_DETECTED,
-    BLOCKED_BACK: SINK_BLOCKED_BACK_SIDE, MAX_INTERACTIONS: SINK_INTERACTION_LIMIT, ZERO_POWER: SINK_BELOW_POWER_FLOOR,
-    GRAZING: SINK_TERMINATED_OUT_OF_MODEL, MEDIUM_MISMATCH: SINK_TERMINATED_OUT_OF_MODEL, MATERIAL_RANGE: SINK_TERMINATED_OUT_OF_MODEL,
-    COATING_RANGE: SINK_TERMINATED_OUT_OF_MODEL, DEGENERATE: SINK_TERMINATED_OUT_OF_MODEL, TRACE_BUDGET: SINK_PATH_LIMIT,
-    NOT_ACCEPTED: SINK_OUTSIDE_ACCEPTANCE, ANNULUS_NOT_FOLLOWED: SINK_TERMINATED_OUT_OF_MODEL,
-    TRUNCATED_NOT_FOLLOWED: SINK_TERMINATED_OUT_OF_MODEL, ND_UNCOATED: SINK_TERMINATED_OUT_OF_MODEL,
-    FARADAY_UNAVAILABLE: SINK_TERMINATED_OUT_OF_MODEL, RETARDANCE_UNAVAILABLE: SINK_TERMINATED_OUT_OF_MODEL,
-}
-#: Sinks of power whose further fate the trace does not know: it may still reach any observation plane (the trace budget,
-#: the per-path interaction limit, a source line not launched, a path ended out of model scope). A plane no traced beam
-#: reaches is dark only when no launched line has power here (``validation/power.py``: ``line_fate``).
-UNKNOWN_FATE_SINKS = (SINK_PATH_LIMIT, SINK_INTERACTION_LIMIT, SINK_SOURCE_NOT_TRACED, SINK_TERMINATED_OUT_OF_MODEL,
-                      SINK_UNMODELLED_RESPONSE, SINK_SURFACE_SCATTER, SINK_BULK_SCATTER, SINK_BULK_LOSS_UNKNOWN)
-#: Light that leaves the traced beams by a model approximation but goes on physically (``UntracedBranch``): an interface
-#: reflection or a coating transmission the trace does not follow, the part of a beam that passes a clear aperture its
-#: chief ray misses (the whole beam is booked ``CLIPPED``), the part of a beam that passes beside an element's support
-#: (inside ``APERTURE_TRUNCATION``). On a plane a traced beam reaches, the power counts the traced beams (the declared
-#: approximation); a plane no traced beam reaches is dark only where none of it can arrive (``validation/untraced.py``).
-UNTRACED_BRANCH_KINDS = (SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION, SINK_CLIPPED, SINK_APERTURE_TRUNCATION)
-# Interaction kind -> the sink of whatever power its interaction loses beyond the explicitly split parts.
-INTERACTION_LOSS_SINKS = {
-    "refract": SINK_COATING_ABSORPTION, "mirror": SINK_COATING_ABSORPTION, "beam_splitter": SINK_COATING_ABSORPTION,
-    "polarizer": SINK_POLARIZER_REJECTION, "retarder": SINK_ELEMENT_TRANSMISSION_LOSS, "thin_lens": SINK_ELEMENT_TRANSMISSION_LOSS,
-    "aperture_stop": SINK_ELEMENT_TRANSMISSION_LOSS, "neutral_density": SINK_ATTENUATOR_ABSORPTION,
-    "faraday_rotator": SINK_ELEMENT_TRANSMISSION_LOSS, "diffraction_grating": SINK_UNMODELLED_RESPONSE,
-    "complex_transmission": SINK_ELEMENT_TRANSMISSION_LOSS,
-}
-#: Interaction kinds that send the beam they receive back on the side it came from, as a whole or in part.
-REFLECTIVE_KINDS = frozenset({"mirror", "beam_splitter"})
-# Lineage events that reverse the handedness of the transverse frame (a reflection).
-#: Lineage events of total internal reflection: at an isotropic face, and into either wave of a crystal (``_crystal_event``).
-TIR_EVENTS = frozenset({"tir", "tir_o", "tir_e"})
-REFLECTION_EVENTS = frozenset({"reflect", "split_reflect", "fresnel_reflection", "coating_reflection", "grating_reflect",
-                               "fresnel_reflection_o", "fresnel_reflection_e", "coating_reflection_o", "coating_reflection_e"}) | TIR_EVENTS
+
 # Corners of the polygon around the image of the opening that cut an annulus (``Tracer._edge_inside``).
 EDGE_POLYGON_CORNERS = 64
+
+
 # The annulus rays show the sign of the paraxial map from the opening on a Gaussian axis when their offsets there and at
 # the surface correlate at least this well (otherwise both signs are taken).
 EDGE_SIGN_CORRELATION_MIN = 0.5
-# Differential rays per packet: +-x, +-y (position) and +-a, +-b (direction) at the source plane.
-DIFFERENTIAL_RAY_COUNT = 8
+
+
 #: The geometric pupil-sample basis (``Tracer._sample_picture``) holds while the diffraction spread its rays do not follow
 #: is at most this fraction of the radius they picture (``sqrt(2)`` times the live samples' rms radius about the chief ray,
 #: a Gaussian's 1/e^2 radius): the beam's radius then exceeds the rays' picture by at most 3.1 % (``sqrt(1 + 0.25^2)``),
@@ -357,15 +401,21 @@ DIFFERENTIAL_RAY_COUNT = 8
 #: of 12 samples in 96). For a collimated beam of radius ``w`` over a path ``L``: a Fresnel number ``w^2 / (lambda L)`` of
 #: about 1.3 or more.
 GEOMETRIC_DIFFRACTION_RATIO = 0.25
-#: sqrt(2): a Gaussian's 1/e^2 radius over the rms radius of its power about its centre.
-SQRT_TWO = math.sqrt(2.0)
+
+
 # States of a pupil sample's cell at a cut (``Tracer._cell_grid``): retired earlier, passing, cut; no neighbour there.
 _GONE, _PASSED, _TAKEN, _NONE = 0, 1, 2, 3
+
+
 #: The bounded openings a packet keeps (``_Packet.openings``, the most recent ones): the light beyond their edges left it.
 OPENINGS_KEPT = 4
+
+
 #: The power of the extrapolation of the samples' affine map from their farthest sample to an opening's edge
 #: (``Tracer._edge_held``): its residual there is taken to grow at most as the cube of the distance (third-order aberration).
 EDGE_MAP_GROWTH = 3
+
+
 #: An affine fit of pupil samples whose position covariance has ``det <= this x the product of its diagonal`` (samples near a
 #: line) is not formed (``_affine_map``).
 AFFINE_FIT_MIN_SPREAD = 1e-12
@@ -407,14 +457,6 @@ def _neighbours(grid: NDArray[Any], none: int) -> list[NDArray[Any]]:
     return out
 
 
-# First-order transfer is unavailable when a differential ray was retired before the plane.
-TRANSFER_LOST = "a differential ray of the first-order transfer did not follow the chief ray to this plane"
-TRANSFER_NOT_SAMPLED = "the trace ran without pupil / differential rays"
-TRANSFER_AXICON = "the beam crossed an axicon (cone) surface, whose map of rays is not linear about the chief ray"
-TRANSFER_FACETS = ("the beam crossed flat facets approximating a curved surface (TESSELLATED_FROM_CAD), whose map of rays is not "
-                   "linear about the chief ray")
-TRANSFER_PROMOTED = ("the chief ray fell outside a clear aperture upstream and a passing pupil ray carries the beam's reference from "
-                     "there (reference_ray_promoted_at): no first-order transfer about the chief ray reaches this plane")
 #: How far before the surface the differential rays are relaunched about a promoted reference ray (mm): far beyond
 #: ``ray_min_advance_mm`` and short against any surface's curvature, so each meets the surface at the reference's hit.
 RELAUNCH_BACKOFF_MM = 0.1
@@ -436,178 +478,6 @@ def _inverse4(m: list[list[float]]) -> list[list[float]] | None:
                 f = a[r][col]
                 a[r] = [x - f * y for x, y in zip(a[r], a[col])]
     return [row[4:] for row in a]
-
-
-@dataclass(frozen=True)
-class PowerFlow:
-    """Power leaving the traced beams at one place (``kind``: a ``SINK_*`` value). ``surface_id``: the scene surface
-    (``None``: free space or the source); ``owner_id``: the component owning it; ``detail``: the termination, event or
-    medium that caused it."""
-
-    kind: str
-    power_W: float
-    source_id: str
-    spectral_index: int
-    wavelength_nm: float
-    path_id: str | None
-    surface_id: str | None
-    owner_id: str | None
-    detail: str
-
-
-@dataclass(frozen=True)
-class SourceInput:
-    """Power launched by one source at one spectral line."""
-
-    source_id: str
-    owner_id: str
-    spectral_index: int
-    wavelength_nm: float
-    power_W: float
-    # a line a crystal generates (a second harmonic): the line it is generated from (``<source>#<index>``); its power is
-    # the harmonic power generated, booked on that line as ``NONLINEAR_CONVERSION``
-    generated_from: str | None = None
-
-
-@dataclass
-class ArrivalRecord:
-    observation_id: str
-    surface_id: str
-    path_id: str
-    source_id: str
-    spectral_index: int
-    wavelength_nm: float
-    medium: str
-    n: float
-    position: Array
-    direction: Array
-    power_W: float
-    opl_mm: float
-    length_mm: float
-    jones: CArray
-    e1: Array
-    e2: Array
-    gstate: GState
-    uv: tuple[float, float]
-    aoi_deg: float
-    pupil_uv: Array  # (M_alive, 2)
-    pupil_total: int
-    coherence_group: str
-    coherence_length_mm: float | None
-    lineage: tuple[str, ...]
-    plane_normal: Array = field(default_factory=lambda: np.zeros(3))
-    plane_u: Array = field(default_factory=lambda: np.zeros(3))
-    plane_v: Array = field(default_factory=lambda: np.zeros(3))
-    plane_origin: Array = field(default_factory=lambda: np.zeros(3))
-    # The live pupil rays at the plane, in the order of ``pupil_uv``: hit points and directions (design frame) and launch
-    # offsets in units of the source beam radii (``pupil_offsets(1, 1, ...)``: x along the source's e1, y along e2). The
-    # Gaussian aberration check (``validation/observations.py``) compares their spread with the Gaussian beam.
-    pupil_points: Array = field(default_factory=lambda: np.zeros((0, 3)))
-    pupil_directions: Array = field(default_factory=lambda: np.zeros((0, 3)))
-    pupil_launch: Array = field(default_factory=lambda: np.zeros((0, 2)))
-    # Which crossing of this plane by this path it is (0 = first): a folded or double-pass path can cross a plane twice.
-    crossing_index: int = 0
-    # The chief ray's AOI is within the plane's acceptance cone (None: the plane declares none). A beam outside it is not
-    # detected: on an absorbing plane it is stopped without being detected (``detected_power_W`` 0), and a transparent
-    # plane receives no power from it.
-    within_acceptance: bool | None = None
-    # A crossing that does not count (``counted`` False) on a plane with an acceptance cone: does the beam's Gaussian tail on
-    # the active area arrive inside the cone? The tail is off the chief ray, so it travels along the local wavefront normal
-    # there, tilted from the chief by up to rho_max / |R| (rho_max: the farthest point of the area from the chief hit point,
-    # R: the wavefront's radius of curvature), with a local angular spread whose 1/e^2 half-width is at most the far-field
-    # half angle theta_0 (Gaussian; beyond aperture_quad_extent_sigmas of it the power is negligible, as for the beam's
-    # spatial tails). ``False``: every direction within that bound of the chief is outside the cone (the tail is not
-    # detected); ``True``: every one is inside; ``None``: not decided (no cone, no valid Gaussian state, or the bound
-    # straddles the cone's edge) -- then the tail is taken as possibly arriving.
-    tail_within_acceptance: bool | None = None
-    # The chief ray fell on a central obstruction upstream: it is an unpowered reference axis of the annulus that continues
-    # (the packet power is the annulus's; the Gaussian state is invalid; phase at the chief point is not defined).
-    chief_obstructed: bool = False
-    # Surfaces behind which the beam's power is out of model scope (``_Packet.power_scope``).
-    power_scope: tuple[str, ...] = ()
-    # Of those, the surfaces whose data the beam met outside its stated range, held at the nearest stated point (``_Packet.held``).
-    held: tuple[HeldData, ...] = ()
-    # Which polarization component of a partially polarized source's line the beam is (``SourceG.polarization_component``;
-    # None: fully polarized light).
-    polarization_component: int | None = None
-    # Of those, the physical surfaces that part of the beam met before this plane on the chief ray's leg, and the one whose
-    # reflection sent part of it beyond the plane at the leg's start (``_Packet.met_first`` / ``left_beyond``)
-    met_first: tuple[str, ...] = ()
-    left_beyond: tuple[str, ...] = ()
-    # Whether the beam counts as reaching the plane's active area (always True without an active area): the chief ray is
-    # inside it, or at least capture_min_power_fraction of the Gaussian power falls inside it. Only counted arrivals are
-    # results; an absorbing plane absorbs only counted beams, the others pass it unchanged.
-    counted: bool = True
-    # A crossing that does not count: the fraction of the beam's power on the active area (its Gaussian tail; behind a
-    # central obstruction that of the unobstructed envelope; 0.0 beyond aperture_quad_extent_sigmas beam radii), None when
-    # it is not computed (no valid Gaussian state). A plane no traced beam reaches is dark only where this is negligible.
-    area_fraction: float | None = None
-    # Power an absorbing plane detects from this beam (the ledger's DETECTED): its power on the plane's active area, or the
-    # whole beam without one; None on a transparent plane and for a beam an absorbing plane does not count.
-    detected_power_W: float | None = None
-    # A lower bound of ``detected_power_W`` when it is not exact (an annulus counted on an active area that may miss up to
-    # ``capture_min_power_fraction`` of it); None when it is exact.
-    detected_power_min_W: float | None = None
-    parent_path_id: str | None = None
-    # First-order ray-transfer matrix d(u, v, l_u, l_v)/d(x0, y0, a0, b0) from the source plane (None: ``transfer_issue``).
-    transfer: Array | None = None
-    transfer_issue: str | None = None
-    # The per-ray optical path lengths are defined (False after an ideal thin lens, a Faraday rotator or a grating, whose
-    # per-ray OPL is not modelled).
-    ray_opl_defined: bool = True
-    source_e1: Array = field(default_factory=lambda: np.zeros(3))
-    source_e2: Array = field(default_factory=lambda: np.zeros(3))
-    # The chief ray's group optical path (sum of n_g x length, mm; None: a medium's group index is not available), its group-
-    # delay dispersion (sum of k2 x length, mm^2) and whether it crossed a dispersive medium (``_Packet.gpl``)
-    group_opl_mm: float | None = None
-    gdd_mm2: float = 0.0
-    dispersive: bool = False
-    # the passes on its way whose group delay the model does not state (``_Packet.delays``)
-    delays: tuple[str, ...] = ()
-    # Its power is not known: at most this (``_Packet.power_bound_W``; ``None``: ``power_W`` is the model's value), its
-    # polarization is not known (``_Packet.polarization_open``), and the grating orders on its way: (surface id, order).
-    power_bound_W: float | None = None
-    polarization_open: bool = False
-    grating_steps: tuple[tuple[str, int], ...] = ()
-    # The plane passes through a physical surface's chief-ray hit point (``_Packet.coincidence``)
-    coincidence: SurfaceCoincidenceRecord | None = None
-    # The power is on the geometric pupil-sample basis (``_Packet.sampling``): its sampling resolution as a fraction of
-    # ``power_W`` (``None``: the Gaussian model's power).
-    sampling: float | None = None
-    # The physical surfaces and absorbing planes that take a bounded share of the beam before this plane on the chief
-    # ray's leg (``Tracer._taken_before``), and the most power they take together: the beam's crossing power lies in
-    # ``[power_W - taken_upper_W, power_W]``; where a stopping surface certainly takes part of it, the least power they take
-    # together (``taken_lower_W``): it lies in ``[power_W - taken_upper_W, power_W - taken_lower_W]``.
-    taken_at: tuple[str, ...] = ()
-    taken_upper_W: float | None = None
-    taken_lower_W: float | None = None
-    # The surfaces where the chief ray fell outside a clear aperture and a passing pupil sample became the reference ray
-    # (``_Packet.reference_promoted``): position, direction, AOI and optical path are that ray's.
-    reference_promoted: tuple[str, ...] = ()
-    # The pupil samples do not follow the beam's diffraction from that surface on (``_Packet.samples_unresolved``)
-    samples_unresolved: tuple[str, float, float, str] | None = None
-
-
-@dataclass(frozen=True)
-class UntracedBranch:
-    """Light that leaves the traced beams by a model approximation but goes on physically (``UNTRACED_BRANCH_KINDS``).
-
-    It starts at ``origin`` (the chief-ray hit on ``surface_id``) along ``direction`` with ``power_W``; ``gstate`` is its
-    Gaussian beam there (the reflected beam of an untraced reflection, the incident beam otherwise), ``None`` when it is
-    not known. ``seed`` is that light as a one-ray packet (chief ray, Jones vector, basis, Gaussian state, medium) ready
-    to be followed by a probe trace (``Tracer.trace_probes``). It only decides whether a plane no traced beam reaches is
-    dark (``validation/untraced.py``); it is never added to a result."""
-
-    kind: str
-    source_id: str
-    spectral_index: int
-    path_id: str
-    surface_id: str
-    origin: Array
-    direction: Array
-    gstate: GState | None
-    power_W: float
-    seed: Any = None  # _Packet
 
 
 def _sag_range(surf: SurfaceG, rho_max: float) -> tuple[float, float]:
@@ -837,337 +707,9 @@ def _sag_region_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg: Nume
     return min(1.0, correctly_rounded_sum(shares) + (1.0 - inside * inside))
 
 
-@dataclass(frozen=True)
-class ProbeOutcome:
-    """What a probe trace of one ``UntracedBranch`` did: its crossings of observation planes (counted or not) and where its
-    power left the probe's beams (``traced`` False: the probe budget was spent before it, nothing is known)."""
-
-    traced: bool
-    arrivals: tuple[ArrivalRecord, ...] = ()
-    flows: tuple[PowerFlow, ...] = ()
-    not_followed_W: float = 0.0  # its descendants' untraced branches the budget did not reach (their power at their origin)
-    not_followed: int = 0
-    # its (and its descendants') arrivals at physical surfaces (the exposure of the surfaces by untraced light)
-    surface_hits: tuple[SurfaceHit, ...] = ()
-    # planes part of its beams crosses where their chief rays do not (``PartialCrossing``)
-    partial_crossings: tuple[PartialCrossing, ...] = ()
-
-
 #: An angle of incidence (deg) below which an undetermined pass's record prints 0 (``coherence.delay_key``, 1e-6 deg): a
 #: coating met there treats every polarization state alike, so its record carries none.
 NORMAL_INCIDENCE_RECORD_DEG = 5e-7
-
-
-@dataclass
-class TraceOutput:
-    paths: list[OpticalPath] = field(default_factory=list)
-    arrivals: list[ArrivalRecord] = field(default_factory=list)
-    issues: list[ValidationIssue] = field(default_factory=list)
-    trace_events: list[dict[str, Any]] = field(default_factory=list)  # canonical event list for trace_hash
-    power_flows: list[PowerFlow] = field(default_factory=list)
-    inputs: list[SourceInput] = field(default_factory=list)
-    untraced_branches: list[UntracedBranch] = field(default_factory=list)
-    # every beam's meeting with a scattering surface, in trace order (``optics/rays/scatter.py``)
-    scatter_origins: list[ScatterOrigin] = field(default_factory=list)
-    # every traced packet's arrival at a physical surface (``optics/rays/hits.py``; a probe trace's in ``ProbeOutcome``)
-    surface_hits: list[SurfaceHit] = field(default_factory=list)
-    # transparent planes part of a traced beam crosses on a leg its chief ray does not cross them on (``PartialCrossing``)
-    partial_crossings: list[PartialCrossing] = field(default_factory=list)
-    # per source line (source_id, spectral_index): the total power of the branches of light the trace left out as negligible
-    # for its line (each at most ``negligible_power_fraction`` x the line input, or the line's ``follow_W`` level; not
-    # followed): wherever it goes, its field may still add to the light of its line (the exposures bound it by its
-    # diffraction limit, ``validation/exposures.py``)
-    left_out_W: dict[tuple[str, int], float] = field(default_factory=dict)
-    # per source line: the sum of the square roots of those branches' powers (sqrt(W)) -- the branches of a line are
-    # mutually coherent, so where they meet their fields add in amplitude: the bounds use this sum, not the total power
-    left_out_root: dict[tuple[str, int], float] = field(default_factory=dict)
-    # with ``Tracer(keep_faint=True)``: those left-out branches themselves, with their seeds (a deeper probe pass can follow
-    # them; ``validation/untraced.py``: ``follow_untraced(levels=...)``)
-    faint_branches: list[UntracedBranch] = field(default_factory=list)
-    # every order of every traced beam's pass through a diffraction grating
-    grating_orders: list[GratingOrderResult] = field(default_factory=list)
-    # every traced beam's pass into a crystal that generates its second harmonic
-    nonlinear_conversions: list[NonlinearConversionResult] = field(default_factory=list)
-
-
-@dataclass(frozen=True)
-class TakenShares:
-    """What ``Tracer._taken_before`` found for one plane: the surfaces behind which the plane's power is out of model scope
-    (``scope``; of them the reflecting start surface, ``beyond``), or the surfaces that take a bounded share of the beam
-    before it (``bounded``) and the most power they take together (``upper_W``), and the least (``lower_W``: ``None`` where
-    none is certain)."""
-
-    scope: tuple[str, ...]
-    beyond: tuple[str, ...]
-    bounded: tuple[str, ...] = ()
-    upper_W: float | None = None
-    lower_W: float | None = None
-
-
-@dataclass(frozen=True)
-class _Opening:
-    """The opening that cut an annulus, seen from the chief ray where it did, on the Gaussian axes ``bx``, ``by`` there:
-    its radius and centre (``centre``: (x, y) of the opening's centre relative to the chief ray), the envelope's radii
-    there, and each annulus ray's offset from the chief ray there (rows of the packet; NaN for the other rays)."""
-
-    radius: float
-    centre: tuple[float, float]
-    beam_radii: tuple[float, float]
-    ray_offsets: Array
-
-
-@dataclass(frozen=True)
-class _Passed:
-    """A bounded opening the packet's chief ray passed (a clear aperture, in that surface's ``(u, v)``), with where each of
-    its live pupil samples crossed it (rows by source sample, ``pupil_offsets`` order; NaN where a sample was not live): the
-    light beyond the opening's edge left the beam there (``Tracer._edge_held``)."""
-
-    surface_id: str
-    aperture: Any
-    uv: Array
-
-
-@dataclass(frozen=True)
-class _CrystalLeg:
-    """A beam travelling in a uniaxial crystal as one of its two waves (``optics/polarization/uniaxial.py``): which wave, the
-    crystal at the beam's wavelength, each ray's wave vector and phase index along its ray (its optical path per mm), the
-    group index and dispersion along the chief ray, the error per mm of reduced Gaussian path of carrying the beam with one
-    diffraction index, and the chief ray's path length where the leg began."""
-
-    mode: str
-    crystal: Crystal
-    wave: Array
-    ray_index: Array
-    group: tuple[float, float] | None
-    gaussian_error_per_mm: float
-    start_length: float
-
-    def rows(self, rows: NDArray[np.intp]) -> _CrystalLeg:
-        return replace(self, wave=self.wave[rows], ray_index=self.ray_index[rows])
-
-
-@dataclass(frozen=True)
-class _Shadow:
-    """The element whose back the chief ray met inside the beam (``Tracer._obstruct``): the plane across the chief ray at that
-    point (``origin``, unit axes ``ax``, ``ay``), the element's support outline projected along the chief ray onto it (``ring``,
-    plane coordinates, counter-clockwise), the most that projection may be off by (``margin``, mm: a curved element's sag), and
-    the annulus rays' positions on that plane (``ray_points``, plane coordinates; NaN: not an annulus ray). Behind it a hole
-    of a later surface passes nothing of the annulus where the rays' affine map from this plane carries the whole hole inside
-    the shadow (``Tracer._holes_in_shadow``). ``holed``: the element's support has holes of its own; light passing them goes on
-    inside that outline, so no later hole is taken as lying in the shadow."""
-
-    surface_id: str
-    origin: Array
-    ax: Array
-    ay: Array
-    ring: Array
-    margin: float
-    ray_points: Array
-    holed: bool = False
-
-
-@dataclass
-class _Packet:
-    path_id: str
-    src: SourceG
-    spectral_index: int
-    wavelength_nm: float
-    power0_W: float
-    medium: str
-    n: float
-    o: Array
-    d: Array
-    e1: Array
-    e2: Array
-    jones: CArray
-    alive: NDArray[np.bool_]
-    opl: Array
-    length: Array
-    gstate: GState
-    lineage: list[str]
-    parent_path_id: str | None = None
-    branch_surface_id: str | None = None
-    branch_kind: str | None = None
-    segments: list[RaySegment] = field(default_factory=list)
-    interactions: int = 0
-    children: int = 0
-    pupil_total: int = 0  # pupil samples: rays 1 .. pupil_total
-    differential: int = 0  # differential rays: the last ``differential`` rays (0 or DIFFERENTIAL_RAY_COUNT)
-    opl_undefined: bool = False  # a thin lens, Faraday rotator or grating was crossed (per-ray OPL undefined from there on)
-    crossings: dict[str, int] = field(default_factory=dict)  # observation id -> crossings of it by this path so far
-    # Observation planes through the hit point of the physical surface just met (scene index, sign of the incident
-    # chief direction along the plane normal, that surface's scene index): a beam leaving that surface back toward the
-    # incident side crosses them again there (``Tracer._pending_crossings``).
-    pending_observers: tuple[tuple[int, float, int], ...] = ()
-    # What the plane being crossed now samples at a physical surface's hit point, for its arrival record (the crossing
-    # sets it, and clears it after the plane has sampled): which surface, and the beam arriving at it or returning from it.
-    coincidence: SurfaceCoincidenceRecord | None = None
-    # Observation planes (scene indices) the chief ray crossed since the packet last met a physical surface (or started). The
-    # rays stay where they left that surface until the chief ray meets the next one (``Tracer._observation_event``): these
-    # planes may still lie ahead of them; they are not met again on the leg and do not stop them (``Tracer._stays``).
-    leg_crossed: tuple[int, ...] = ()
-    # Observation planes already recorded as crossed by part of the beam on this leg (``Tracer._leg_end``).
-    leg_partial: tuple[int, ...] = ()
-    # How far along the leg (from where it began, along the chief ray) the chief ray's last event is: the observation planes
-    # it crossed sample the rays without moving them (``Tracer._observation_event``), so every ray stays where the leg began.
-    leg_t: float = 0.0
-    # The chief ray fell on a central obstruction: from there it is a reference axis (no light travels along it in the
-    # geometric model), the packet carries the annulus's power and its live pupil rays are the annulus (``_pass_obstruction``).
-    # ``gstate`` is then the *unobstructed* beam's Gaussian state, carried on only as the envelope that bounds where the
-    # annulus can be (an arrival reports it out of model scope, ``GAUSSIAN_CENTRAL_OBSTRUCTION``).
-    chief_obstructed: bool = False
-    # Behind a central obstruction: the share of the incident beam the annulus carried there (its power / the unobstructed
-    # beam's), and the radius of the opening that cut it, in units of the envelope's radii per Gaussian axis (the opening
-    # edge maps paraxially inside that many envelope radii everywhere downstream: ``Tracer._edge_inside``).
-    annulus_fraction: float = 1.0
-    opening: _Opening | None = None
-    # An untraced branch of light passing beside an element (beyond its support): it does not meet that element's surfaces
-    # until it has met another physical surface (``Tracer._trace``); never inherited by a fork.
-    passes_owner: str | None = None
-    # Surfaces behind which the packet's power is out of model scope (a variable attenuator whose density varies across the
-    # beam: ``ND_DENSITY_VARIES_ACROSS_BEAM``); inherited by every branch it makes (``ArrivalResult.power_out_of_scope_at``).
-    power_scope: tuple[str, ...] = ()
-    # Surfaces whose coating the packet met outside the wavelengths or angles its data covers: the trace went on with the
-    # data's values at the nearest stated point (``Tracer._live_coating``), each such surface is in ``power_scope``, and the
-    # powers behind it say so in their ``value_basis``; inherited by every branch it makes.
-    held: tuple[HeldData, ...] = ()
-    # the physical surfaces part of the beam met before the observation plane being sampled (``_taken_before``; that sample
-    # only, never forked), and the surface whose reflection sent part of it beyond that plane at the leg's start
-    met_first: tuple[str, ...] = ()
-    left_beyond: tuple[str, ...] = ()
-    # The chief ray's group optical path from its source (sum of n_g x length over the media it crossed, mm; ``None`` when a
-    # medium's group index is not available), its group-delay dispersion (sum of k2 x length, mm^2) and whether it crossed a
-    # dispersive medium (n_g != n): two beams' degree of coherence follows their relative group delay (``SurfaceHit``)
-    gpl: float | None = 0.0
-    gdd: float = 0.0
-    dispersive: bool = False
-    # how much the envelope delay can vary over the beam's ray families (``optics/rays/envelope.py``; ``None``: not bounded
-    # -- it crossed a dispersive medium other than between two parallel planes), the plane where its present segment began
-    # (its unit normal; ``None``: a curved surface) and the chief ray's length since
-    spread: Spread | None = NO_SPREAD
-    segment_normal: tuple[float, float, float] | None = None
-    # the curved surface (scene index) the present segment began at (``None``: a plane, the source, or not known), and the
-    # physical surface it began at (its id; ``None``: the source, or not known)
-    segment_surface: int | None = None
-    segment_start: str | None = None
-    segment_mm: float = 0.0
-    # which of the source's pupil samples the packet's pupil rays are (``pupil_offsets`` order, rays 1 .. pupil_total;
-    # ``None``: all of them in order): a probe keeps two whole rings of its parent's (``Tracer._branch``)
-    launch_rows: NDArray[np.intp] | None = None
-    # the passes on its way whose group delay the model does not state (``optics/interference/coherence.py``: an element
-    # without a thickness, a coating without a stated constant phase), as ``delay_key`` records
-    delays: tuple[str, ...] = ()
-    # A grating order whose power is not known: ``jones`` is zero and this is the most power it can carry (the power incident
-    # on the grating, or the share its response bounds). Unknown bulk loss instead keeps Jones as the *unattenuated upper*
-    # field for downstream interactions and geometry; its actual amplitude and power remain unknown.
-    power_bound_W: float | None = None
-    bulk_loss_unknown: bool = False
-    # Missing absorption in a nonlinear crystal leaves the pump split between wavelengths unknown. The packet's bound then
-    # uses the incident power without tightening it by the attenuation along a pump ray that never changes wavelength.
-    conversion_loss_unknown: bool = False
-    # The order's power is known but not its polarization (a TE / TM response leaves the relative phase of a mixed state open:
-    # ``jones`` holds the right magnitudes with an arbitrary relative phase): a surface whose share depends on it opens its power.
-    polarization_open: bool = False
-    # the grating orders on its way: (surface id, order)
-    grating_steps: tuple[tuple[str, int], ...] = ()
-    # The packet's power is on the geometric pupil-sample basis (``Tracer._geometric_cut``): a clear aperture cut its pupil
-    # rays while it had no valid Gaussian state, and its power is the incident power times the share of its equal-power
-    # pupil samples that passed. The value is the sampling resolution of that power, as a fraction of it (``None``: the
-    # Gaussian model's power); inherited by every branch it makes.
-    sampling: float | None = None
-    # The surfaces that take a bounded share of the beam before the observation plane being sampled, and the most power
-    # they take together, and the least where it is certain (``Tracer._taken_before``; that sample only, never forked)
-    taken_at: tuple[str, ...] = ()
-    taken_upper_W: float | None = None
-    taken_lower_W: float | None = None
-    # In a uniaxial crystal: the wave the beam travels as (``None``: an isotropic medium, where ``n`` is the medium's index);
-    # ``n`` is then the chief ray's phase index along its ray. ``gaussian_error_mm``: the reduced q-parameter error the crystal
-    # legs behind it accumulated (``optics/polarization/uniaxial.py``, ``birefringent_gaussian_rel_tol``).
-    crystal: _CrystalLeg | None = None
-    gaussian_error_mm: float = 0.0
-    # The far-field half angles (rad, M^2 included) of the Gaussian beam the pupil rays were launched from, along the
-    # source's x / y axes, at the source plane: ``lambda M^2 / (pi n w)``, ``w`` the beam radius there (``None``: no pupil
-    # rays launched). The rays are the beam's energy-flow tangents at the source; through a paraxial system of ray-transfer
-    # block ``B`` the beam's radius is ``sqrt(w_rays^2 + (B theta)^2)``, so ``B theta`` is the diffraction spread the rays
-    # do not follow (``Tracer._sample_picture``).
-    launch_spread: tuple[float, float] | None = None
-    # The source's pupil-sample cells (``pupil_offsets`` order) an edge may already have cut without cutting the sample
-    # (``Tracer._frontier_cells``): their shares are in ``sampling`` once, and a later edge near them adds nothing more.
-    edge_cells: NDArray[np.bool_] | None = None
-    # The bounded openings its chief ray passed, the most recent last (``OPENINGS_KEPT``; ``_Passed``): the light beyond
-    # their edges left the beam there, so a later edge that holds an opening's image cuts nothing (``Tracer._edge_held``).
-    # Inherited by a fork; not by an untraced branch (light beside an element did not pass its opening).
-    openings: tuple[_Passed, ...] = ()
-    # The pupil samples this step retired because another planar patch of the facet surface the chief ray meets lies first
-    # on their way (``Tracer._facet_edge``: their light falls beyond the patch's edge); this step only, never forked.
-    facet_diverged: int = 0
-    # The surfaces where the chief ray fell outside the clear aperture while pupil samples passed (``Tracer._promote_reference``):
-    # from the first of them, row 0 is not the source's chief ray but the passing sample nearest the centroid of those that
-    # passed, which carries the beam's reference geometry (position, direction, optical path, the surface sequence).
-    reference_promoted: tuple[str, ...] = ()
-    # Behind a promoted reference: the 4 x 4 matrix ``P`` that turns the relaunched differential rays' output differences into
-    # the first-order transfer from the source plane (``D_out P``: ``P = D_in^-1 M_1``, ``M_1`` the transfer up to the
-    # promotion, ``D_in`` the relaunched rays' input differences there; ``Tracer._first_order``). ``None``: the source's own
-    # differential rays (no promotion), or no transfer behind the promotion.
-    transfer_base: Array | None = None
-    # The element whose back the chief ray met inside the beam, the annulus passing beside it (``Tracer._obstruct``)
-    shadow: _Shadow | None = None
-    # The crystal faces where this light generated a second harmonic that travels on with it (``Tracer._second_harmonic``):
-    # a later conversion of it would add coherently to that harmonic. Inherited by a fork.
-    harmonic_at: tuple[str, ...] = ()
-    # One of two crystal waves (ordinary, extraordinary) a face split this light into, both carrying more than the line's
-    # negligible level (``Tracer._do_crystal_face``): the two are one coherent field until something separates them, and a
-    # later face that splits this wave again into two waves mixes them. Inherited by a fork.
-    coherent_twin: bool = False
-    # The bounded shares surfaces took of the beam on the legs behind it: (surface id, the most power it took there in W,
-    # the leg -- ``interactions`` when it was taken). A surface beside the chief ray the beam's tail may meet
-    # (``Tracer._tail_beside_chief``) or pupil rays meet first (``_met_beside_chief``), an absorbing plane part of the beam
-    # crosses (``_leg_end``). The beam's power follows its chief ray and still counts that light; every later element is
-    # passive, so the light missing behind any of them is at most the light taken: each bound stays in W, unscaled, and
-    # is inherited whole by every branch. An observation plane reads the beam on ``[P - S, P]`` (``_do_observe``).
-    taken_path: tuple[tuple[str, float, int], ...] = ()
-    # Where its pupil samples first did not follow the beam's diffraction within reach of an edge (``Tracer._not_computed``):
-    # (surface id, the spread beyond them in mm, the most spread they follow there in mm, the code of the beam's lost state).
-    # Its rays go on as geometry; an arrival behind states its sample radius as an estimate. Inherited by a fork.
-    samples_unresolved: tuple[str, float, float, str] | None = None
-
-    def fork(self, path_id: str, surface_id: str, kind: str) -> _Packet:
-        return _Packet(
-            path_id, self.src, self.spectral_index, self.wavelength_nm, self.power0_W, self.medium, self.n,
-            self.o.copy(), self.d.copy(), self.e1.copy(), self.e2.copy(), self.jones.copy(), self.alive.copy(),
-            self.opl.copy(), self.length.copy(), self.gstate, list(self.lineage), self.path_id, surface_id, kind,
-            [], self.interactions, 0, self.pupil_total, self.differential, self.opl_undefined,
-            pending_observers=self.pending_observers, leg_crossed=self.leg_crossed, chief_obstructed=self.chief_obstructed,
-            annulus_fraction=self.annulus_fraction, opening=self.opening, power_scope=self.power_scope, held=self.held,
-            gpl=self.gpl, gdd=self.gdd, dispersive=self.dispersive, spread=self.spread, segment_normal=self.segment_normal, segment_surface=self.segment_surface, segment_start=self.segment_start,
-            segment_mm=self.segment_mm, launch_rows=self.launch_rows, delays=self.delays, power_bound_W=self.power_bound_W,
-            bulk_loss_unknown=self.bulk_loss_unknown, conversion_loss_unknown=self.conversion_loss_unknown,
-            polarization_open=self.polarization_open, grating_steps=self.grating_steps, sampling=self.sampling, crystal=self.crystal,
-            gaussian_error_mm=self.gaussian_error_mm, launch_spread=self.launch_spread, edge_cells=self.edge_cells,
-            openings=self.openings, reference_promoted=self.reference_promoted, transfer_base=self.transfer_base,
-            shadow=self.shadow, harmonic_at=self.harmonic_at, coherent_twin=self.coherent_twin,
-            taken_path=self.taken_path, samples_unresolved=self.samples_unresolved,
-        )
-
-    def take(self, surface_id: str, bound_W: float) -> None:
-        """A surface took at most ``bound_W`` of the beam beside its chief ray on the present leg (``taken_path``)."""
-        self.taken_path = (*self.taken_path, (surface_id, bound_W, self.interactions))
-
-    @property
-    def taken_path_at(self) -> tuple[str, ...]:
-        """The surfaces of ``taken_path``, each once, in the order they took their shares."""
-        return tuple(dict.fromkeys(entry[0] for entry in self.taken_path))
-
-    def scope_behind(self) -> tuple[str, ...]:
-        """The surfaces behind which the beam's power is not the light's: out of model scope (``power_scope``) or less a
-        bounded share (``taken_path_at``). What reads the beam's profile or peak there states no value behind either."""
-        return (*self.power_scope, *(at for at in self.taken_path_at if at not in self.power_scope))
-
-    def pupil_slice(self) -> slice:
-        return slice(1, 1 + self.pupil_total)
-
-    def chief_power(self) -> float:
-        return self.power0_W * power2(self.jones[0])  # (no fused multiply-add: identical bits in every runtime)
 
 
 def _to_scene(grin: Any, local: Array, *, point: bool = True) -> Array:
@@ -1242,47 +784,6 @@ OBSTRUCTED_TEXT = ("the chief ray fell on a central obstruction: the light passi
 def _cdot(field: CArray, axis: Array) -> CArray:
     """``field . axis`` per row of a complex 3D field and a real axis (separately rounded products, index order)."""
     return field[:, 0] * axis[:, 0] + field[:, 1] * axis[:, 1] + field[:, 2] * axis[:, 2]
-
-
-class TraceObserver(Protocol):
-    """Read-only observer of a trace, called at fixed points of each packet's life.
-
-    A packet's *steps* are its start (source or branch point) and every surface its chief ray is advanced to. The
-    observer may read ``pk.path_id``, ``pk.src``, ``pk.o`` (per-ray positions), ``pk.d`` (per-ray directions) and
-    ``pk.alive`` (per-ray mask); it must copy what it keeps and must never write to the packet or the tracer.
-    """
-
-    def sampled_finished(self, sampled: Any) -> None:
-        """The rays of the extended emitters are traced (``sampled.SampledTrace``). Read only."""
-
-    def packet_started(self, pk: _Packet, surface_id: str | None) -> None:
-        """A root packet was created at its source (``surface_id`` None) or a branch was spawned at ``surface_id``."""
-
-    def pupil_rays_diverged(self, pk: _Packet, rays: NDArray[np.intp], next_surface_ids: tuple[str | None, ...],
-                            delivered: NDArray[np.bool_]) -> None:
-        """Live pupil rays ``rays`` (indices into the packet) are about to be retired because the surface that would stop or
-        turn each first, ``next_surface_ids`` (``None``: none), is not the physical surface the chief ray reaches next (called
-        just before ``packet_advanced``; observation planes never retire a ray). ``delivered[k]``: ray ``rays[k]`` would otherwise reach the chief's surface
-        inside its clear aperture, i.e. the packet's power and Gaussian beam still count it as travelling with the chief."""
-
-    def packet_advanced(self, pk: _Packet, surface_id: str | None) -> None:
-        """Every ray in ``pk.alive`` is at ``surface_id`` (rays that would hit another surface already removed from it; at an
-        observation plane ``pk.alive`` holds the live rays the plane samples, each where it crosses the plane, for this call
-        only: a live ray the plane does not sample goes on and is in ``pk.alive`` again at ``packet_interacted``);
-        ``None``: the chief hits nothing and the packet is about to leave the scene."""
-
-    def packet_interacted(self, pk: _Packet) -> None:
-        """The interaction with the surface just reached was applied (the path may still end there)."""
-
-    def branch_spawned(self, parent: _Packet, child: _Packet) -> None:
-        """A splitting interaction set the state of the branch ``child`` it split from ``parent`` (its direction, Jones vector,
-        basis and lineage), before ``parent`` itself is changed by that interaction and before the branch is queued."""
-
-    def path_finished(self, pk: _Packet, path: OpticalPath) -> None:
-        """The packet ended and the tracer kept it as ``path``."""
-
-    def path_dropped(self, pk: _Packet) -> None:
-        """The packet ended but the path limit discarded it."""
 
 
 class Tracer:
