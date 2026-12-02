@@ -408,7 +408,7 @@ def test_the_handle_calls_are_registered_and_discoverable():
         assert methods[name]["category"] == "run" and "runtime_state" not in methods[name]
     assert methods["prepare_evaluation"]["required"] == ["document"]
     assert methods["evaluate_prepared"]["parameters"] == ["handle", "outputs", "exclude", "targets", "view_settings", "document",
-                                                     "configuration_id"]
+                                                     "configuration_id", "readings"]
     discovery = caps["evaluation"]["prepared"]
     assert discovery["calls"] == [json_api.API_METHODS[name].signature() for name in json_api.PREPARED_METHODS]
     assert discovery["default_max_handles"] == DEFAULT_MAX_HANDLES and discovery["max_handles_limit"] == MAX_HANDLES_LIMIT

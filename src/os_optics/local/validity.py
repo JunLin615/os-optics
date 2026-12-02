@@ -1701,6 +1701,37 @@ class _TargetReads:
         return not selected_arrivals.isdisjoint(arrivals) or not selected_lines.isdisjoint(lines)
 
 
+def reading_scope_checks(target: Target, rows: Iterable[dict], result: ValidationResult, numerical: NumericalConfig
+                         ) -> tuple[tuple[str, tuple[ValidityCheck, ...]], ...]:
+    """The model-scope findings (their rows, ``ModelScopeIssue.as_dict``) that qualify the value of ``target`` -- a reading
+    measured as a target without a comparison (``local/readings.py``) -- each as ``(code, its validity checks)``: a finding
+    whose metric kinds the target reads (``finding_applies``) and whose light it reads, by the rule a finding names a
+    declared target by (``_TargetReads``: on its plane the beams and sampled lines its selection reads, on the element it
+    names its beams). A row records the elements a finding reaches but not the source and wavelength of their beams, so a
+    reading on an element reads every finding on it. Of a finding's checks those whose light the target reads
+    (``validity_reach``), all of them where it does not say per check or names none of the target's light."""
+
+    reads = _TargetReads(result, numerical)
+
+    def light(row: dict) -> tuple[set, set]:
+        return ({(a["observation_id"], a["path_id"], a["crossing_index"]) for a in row.get("affected_arrivals") or ()},
+                {(line["observation_id"], line["source_id"], line["spectral_index"]) for line in row.get("affected_sampled_lines") or ()})
+
+    marks = []
+    for row in rows:
+        code = row["code"]
+        arrivals, lines = light(row)
+        devices = {(element, None, None) for element in row.get("affected_element_ids") or ()}
+        if not finding_applies(code, target.metric) or not reads.reads(target, arrivals, lines, devices):
+            continue
+        stated = [ValidityCheck.model_validate(c) for c in row.get("validity") or ()]
+        reach = row.get("validity_reach") or ()
+        if len(reach) == len(stated):
+            stated = [c for c, part in zip(stated, reach, strict=True) if reads.reads(target, *light(part), set())] or stated
+        marks.append((code, tuple(stated) or (ValidityCheck(parameter=code.lower(), within=False, at=(row["instance_id"],), code=code),)))
+    return tuple(marks)
+
+
 def element_scope_issues(result: ValidationResult, elements: tuple[CompiledElement, ...], *, ray_paths: RayPathTrace | None = None,
                          poses: dict[str, Pose] | None = None, tabulated_domains: bool = True,
                          targets: Iterable[Target] | None = None, numerical: NumericalConfig | None = None) -> tuple[ModelScopeIssue, ...]:

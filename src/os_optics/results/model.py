@@ -99,6 +99,8 @@ RAY_DATA_NOT_AVAILABLE = "RAY_DATA_NOT_AVAILABLE"
 EXPORT_INVALID = "EXPORT_INVALID"
 #: A run whose Project no longer lowers to the run's Engine input (the cavity analysis of a run).
 RUN_INPUT_MISMATCH = "RUN_INPUT_MISMATCH"
+#: A run whose Engine input this Engine traces to another trace (the readings of a run evaluate its input again).
+RUN_NOT_REPRODUCED = "RUN_NOT_REPRODUCED"
 #: A query option of the wrong type or outside its bound (the json_api code of an invalid results query).
 RESULTS_QUERY_INVALID = "RESULTS_QUERY_INVALID"
 #: A query of a part of an evaluation that was not computed (``os_optics.local.Evaluation.results``): the message names the
@@ -964,6 +966,46 @@ class RunResults:
             raise ResultsError(RESULTS_QUERY_INVALID, f"element is a component instance id, not {element!r}")
         return handoff(self.result, self.request, monitor, path=path, crossing_index=crossing_index, element=element, cfg=self.numerical,
                        findings=self._scope_findings() or ())
+
+    def readings(self, readings: Any) -> list[dict[str, Any]]:
+        """Quantities of this run read without a requirement (``contracts/readings.py``, ``local/readings.py``): each reading
+        is measured as a target of its metric and selectors with no comparison would be in this run, from the run's Engine
+        input evaluated again here for what the run computed and what each reading's metric reads (nothing is written), and
+        qualified by the run's own model-scope findings. Each answer (``ReadingResultV1``) is a ``Quantity`` -- value,
+        unit, state and ``value_basis`` -- or the refusal of that reading alone (``READING_AMBIGUOUS`` with the candidates,
+        or the code a declared target of the same selectors would carry). Raises ``ResultsError`` ``RUN_NOT_READABLE``
+        (no Engine request or Project in the run), ``READINGS_INVALID`` (not a list of readings) and ``RUN_NOT_REPRODUCED``
+        (the Engine here traces the run's input to another trace: another Engine)."""
+
+        from ..evaluation.capabilities import CAPABILITY_BY_ID, COMPLETE, ENGINE
+        from ..evaluation.plan import plan_evaluation
+        from ..evaluation.state import EvaluationState
+        from ..local.catalog import load_project
+        from ..local.errors import LocalRunError
+        from ..local.readings import parse_readings, read_quantities
+        from ..validation.pipeline import evaluate
+
+        if self.request is None or self.project is None:
+            raise ResultsError(RUN_NOT_READABLE, f"this run carries no {'Engine request' if self.request is None else PROJECT_FILE}: "
+                                                 "a reading evaluates the run's Engine input again and reads its Project's ids")
+        try:
+            asked = parse_readings(readings)
+            project = load_project(self.project)
+        except LocalRunError as exc:
+            raise ResultsError(exc.problems[0].code.value, "; ".join(p.message for p in exc.problems)) from None
+        request = ValidationRequest.model_validate(self.request)
+        ran = (COMPLETE,) if self.executed is None else tuple(c for c in self.executed if CAPABILITY_BY_ID[c].level == ENGINE)
+        plan = plan_evaluation(ran, request=request, readings=[(r.reading_id, r.metric) for r in asked])
+        state = EvaluationState()
+        again = evaluate(request, capabilities=plan.executed, state=state)
+        recorded = self.result.manifest.trace_hash if self.result.manifest is not None else None
+        if recorded is not None and again.manifest is not None and again.manifest.trace_hash != recorded:
+            raise ResultsError(RUN_NOT_REPRODUCED, f"the Engine here traces this run's input to the trace {again.manifest.trace_hash}, "
+                                                   f"not the run's {recorded}: read the quantities with the Engine that made the run, or "
+                                                   "run the Project again")
+        answers = read_quantities(asked, project, request, self.result, state=state, executed=plan.executed,
+                                  scope_rows=self._scope_findings(), configuration_id=self.configuration_id)
+        return [json.loads(answer.model_dump_json(by_alias=True)) for answer in answers]
 
     def metrics(self, include_stage_metrics: bool = False) -> list[dict[str, Any]]:
         """Every public target metric's descriptor: unit, definition, sign convention, operands, frame, selectors, model

@@ -154,7 +154,8 @@ simulated again):
   (how each fluorescence or Raman sample's line powers follow from the excitation delivered to it), ``field`` (``monitor``, ``request``: the
   ``field-request``; an analysis document with the coherent field of a sampled-field or speckle source at the plane: irradiance maps, power,
   centroid and speckle contrast over realizations, by the angular spectrum or the paraxial transfer), ``cavity`` (``request``: a ``cavity_analysis``
-  request; the cavity analysis of the run's Project, bound to the run), ``columns`` (``export_kind``) or
+  request; the cavity analysis of the run's Project, bound to the run), ``readings`` (``readings``: quantities of the run read
+  without a requirement, ``RunResults.readings``: a ``ReadingResultV1`` per reading), ``columns`` (``export_kind``) or
   ``export`` (``export_kind``, ``format``, and that kind's filters: ``result`` is ``{"file_name", "media_type", "data":
   bytes}``); ``"verify": true`` also checks the files' hashes (``describe``'s ``integrity``). A wavefront / irradiance the
   run cannot support is ``{"ok": True, "result": {"status": "UNAVAILABLE", "reason", "message"}}``; an unknown monitor,
@@ -1484,7 +1485,8 @@ def _evaluation_reply(evaluation: Any) -> dict[str, Any]:
     ``identity``; when ``solid_check`` was computed, ``optical_solids`` (the optical-solid report: ``status``, each
     finding with its code, severity, location, ``zone`` and measured value, and per element the centre, minimum and edge
     thickness of every gap); when ``view`` was computed, ``optical_scene`` (the scene, ``OpticalSimulationSceneV1``, bound
-    to this evaluation's result)."""
+    to this evaluation's result); when readings were asked for, ``readings`` (each ``ReadingResultV1``, quantized like
+    ``run_summary``: a ``Quantity`` or the refusal of that reading alone)."""
 
     result = evaluation.result
     numerical = evaluation.request.configuration.numerical
@@ -1521,12 +1523,14 @@ def _evaluation_reply(evaluation: Any) -> dict[str, Any]:
         "identity": evaluation.identity,
         **({} if evaluation.optical_solids is None else {"optical_solids": evaluation.optical_solids.as_dict()}),
         **({} if evaluation.optical_view is None else {"optical_scene": evaluation.optical_view.payload()}),
+        **({} if evaluation.readings is None else
+           {"readings": [quantize(json.loads(r.model_dump_json(by_alias=True)), sig, floor) for r in evaluation.readings]}),
     }
 
 
 @api_method("run")
 def evaluate_project(document: Any, outputs: Any = None, exclude: Any = None, targets: Any = None, view_settings: Any = None,
-                     configuration_id: str | None = None, *, catalog: Any = None) -> dict[str, Any]:
+                     configuration_id: str | None = None, readings: Any = None, *, catalog: Any = None) -> dict[str, Any]:
     """A selective evaluation of a Project (``os_optics.local.evaluate_project``): it computes the capabilities and presets
     named in ``outputs`` (default ``["readings"]``: each beam's arrival at each plane with its traced power and the
     model-scope findings; ``["complete"]``: everything a run computes) and what they require, nothing in ``exclude``, and
@@ -1536,6 +1540,13 @@ def evaluate_project(document: Any, outputs: Any = None, exclude: Any = None, ta
     (``project evaluate --configuration``): the configuration to evaluate, of a Project that declares configurations
     (``CONFIGURATION_UNKNOWN`` for an id it does not declare); the reply equals that of the configured Project
     (``ProjectDocumentV2.configured(id)``) given as a Project of its own, with ``identity.configuration_id``.
+    ``readings`` (``project evaluate --readings``): quantities to read without a requirement, ``[{reading_id, metric,
+    observation_id, device_instance_id, source_id, source_id_b, wavelength_nm, wavelength_nm_b, parameters}]``
+    (``contracts/readings.py``): each is read as a target of its metric and selectors without a comparison would be, the
+    plan adds what its metric reads, and the reply's ``readings`` answers each one -- a ``Quantity`` (value, unit, state,
+    ``value_basis``; ``NOT_COMPUTED`` where an exclusion keeps what it reads from running) or the refusal of that reading
+    alone (``READING_AMBIGUOUS`` naming each candidate beam, or a target's code); malformed readings refuse the call
+    (``READINGS_INVALID``).
     Nothing is written and no run file is returned: a run directory and a Local Validation record come from ``run_project``.
     ``record`` and ``ray_paths`` can be named (they are computed), but their documents -- the Local Validation record and
     the ray data -- are not part of this reply: they come from ``run_project``.
@@ -1580,7 +1591,7 @@ def evaluate_project(document: Any, outputs: Any = None, exclude: Any = None, ta
         with monitored(monitor):
             evaluation = EvaluationSession(catalog=catalog).evaluation(project, names if names is not None else ("readings",), excluded,
                                                                        selected, view_settings=settings, facts=facts,
-                                                                       configuration_id=configuration_id)
+                                                                       configuration_id=configuration_id, readings=readings)
             with phase("reply"):
                 reply = _evaluation_reply(evaluation)
     except LocalRunError as exc:
@@ -1681,7 +1692,7 @@ def prepare_evaluation(document: Any, configuration_id: str | None = None) -> di
 
 @api_method("run")
 def evaluate_prepared(handle: Any, outputs: Any = None, exclude: Any = None, targets: Any = None, view_settings: Any = None,
-                      document: Any = None, configuration_id: str | None = None) -> dict[str, Any]:
+                      document: Any = None, configuration_id: str | None = None, readings: Any = None) -> dict[str, Any]:
     """A selective evaluation through a prepared handle (``prepare_evaluation``): ``outputs``, ``exclude``, ``targets`` and
     ``view_settings`` as for ``evaluate_project`` (its ``optical_scene`` when ``view`` is computed); ``document``: a candidate Project to evaluate instead of the handle's current one; once
     evaluated it is the handle's current one (default: the Project the handle was prepared with, or the last candidate it
@@ -1689,7 +1700,8 @@ def evaluate_prepared(handle: Any, outputs: Any = None, exclude: Any = None, tar
     configurations (default: the configuration the handle evaluates -- the one it was prepared with, or the last one
     selected -- for a candidate that declares configurations; a candidate without configurations is evaluated as it is,
     as the Project of the handle's configuration). Without ``document`` it can only name the handle's own configuration
-    (another is refused, ``CONFIGURATION_UNKNOWN``: give the candidate to evaluate another). The reply is
+    (another is refused, ``CONFIGURATION_UNKNOWN``: give the candidate to evaluate another). ``readings``: as for
+    ``evaluate_project``, read from this call's evaluation (the handle keeps none). The reply is
     ``evaluate_project``'s reply for that document and selection -- the same values and hashes -- with ``handle``,
     ``reuse`` (``executed``: the capabilities this call ran; ``reused``: those whose retained products it read) and
     ``notices``. Refusals: those of ``evaluate_project`` (a malformed ``outputs``, ``exclude`` or ``targets`` too), each with
@@ -1722,7 +1734,8 @@ def evaluate_prepared(handle: Any, outputs: Any = None, exclude: Any = None, tar
                     project = configured_project(document, chosen if _declares_configurations(document) else configuration_id)
                 with monitored(monitor):
                     evaluation = entry.session.evaluation(project, names if names is not None else ("readings",), excluded,
-                                                          selected, view_settings=settings, facts=facts, configuration_id=chosen)
+                                                          selected, view_settings=settings, facts=facts, configuration_id=chosen,
+                                                          readings=readings)
                     with phase("reply"):
                         reply = _evaluation_reply(evaluation)
                 entry.project, entry.configuration_id, evaluated = project, chosen, True
@@ -2353,7 +2366,7 @@ def commercial_submission(run_files: Any, customer_constraints: Any = None) -> d
 RESULTS_QUERY_INVALID = "RESULTS_QUERY_INVALID"
 RESULT_QUERIES = ("describe", "targets", "monitors", "monitor", "paths", "power_budget", "rays", "wavefront", "irradiance", "sampled_light",
                   "superpositions", "handoff", "exposures", "grating_orders", "nonlinear", "imaging", "ghosts", "field", "cavity", "columns", "export",
-                  "detection", "sample_emission")
+                  "detection", "sample_emission", "readings")
 # Query fields each result query accepts (besides "kind" and "verify").
 EXPORT_FILTERS = ("monitor", "path", "crossing_index", "reference", "center", "min_rays", "wavelength_nm", "half_extent_mm", "samples",
                   "element", "source_id", "center_uv_mm", "roi", "max_untraced_fraction")
@@ -2369,7 +2382,7 @@ RESULT_QUERY_FIELDS = {
     "field": ("monitor", "request"),
     "cavity": ("request",),
     "columns": ("export_kind",), "export": ("export_kind", "format", *EXPORT_FILTERS),
-    "detection": ("monitor",), "sample_emission": (),
+    "detection": ("monitor",), "sample_emission": (), "readings": ("readings",),
 }
 EXPORT_MEDIA_TYPES = {"csv": "text/csv", "jsonl": "application/jsonl", "json": "application/json", "npz": "application/octet-stream"}
 #: The JSON type of a query value (``None`` = absent), checked before the query runs; ``crossing_index``, ``min_rays``,
@@ -2468,6 +2481,8 @@ def _run_query(results: Any, kind: str, query: dict[str, Any]) -> Any:
         return results.field(get("monitor"), get("request")).model_dump(mode="json", by_alias=True)
     if kind == "cavity":
         return results.cavity(get("request")).model_dump(mode="json", by_alias=True)
+    if kind == "readings":
+        return results.readings(get("readings"))
     export_kind, file_format = get("export_kind"), get("format", "csv")
     filters = {k: get(k) for k in EXPORT_FILTERS if get(k) is not None}
     if "max_untraced_fraction" in query:  # (stated null: no limit; not stated: the default -- as the irradiance query)

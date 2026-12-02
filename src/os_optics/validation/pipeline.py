@@ -53,6 +53,7 @@ from ..evaluation.capabilities import (
     BEAM_TRACE,
     COMPLETE,
     CONTROL,
+    ENGINE,
     LAYOUT,
     PHYSICS_CAPABILITIES,
     PLANE_BOUNDS,
@@ -65,7 +66,7 @@ from ..evaluation.capabilities import (
     UNTRACED_LIGHT,
     not_computed_produces,
 )
-from ..evaluation.plan import EvaluationPlan, plan_evaluation
+from ..evaluation.plan import EvaluationPlan, enabled_capabilities, plan_evaluation
 from ..evaluation.state import RECORDER_CHANGED, EvaluationState, PhysicalIdentity
 from ..manifest import engine_build_id, hash_exact, hash_quantized, runtime_info
 from ..manifest.streaming import hash_quantized_parts, model_parts
@@ -85,7 +86,7 @@ from .exposures import (POWER_RATING_UTILIZATION, build_exposure_report, closed_
                         named_returns, pair_facts, rated_surfaces, spectral_factor, unbounded_pairs, closed_return_facts,
                         SCENE_WIDE)
 from .detection import detection_result
-from .metrics import PAIR_METRICS, assess_targets
+from .metrics import PAIR_METRICS, MetricValue, assess_targets, measure_targets
 from .pair_selection import plane_pairs, same_wavelength_pair_count
 from .outcome import quantity_state_of, result_outcome
 from .power import PARTIAL_CROSSING_PLACEMENT, build_power_budget
@@ -1259,36 +1260,59 @@ def _requirements(plan: EvaluationPlan, ev: _Evaluation, observations: list[Obse
     evaluated: tuple[Target, ...] = ()
     results: list[TargetResult] = []
     if ev.runs(REQUIREMENTS):
-        lowered: _Lowered | None = ev.product(SCENE) if ev.runs(SCENE) else None
-        beams: _Traced | None = ev.product(BEAM_TRACE) if ev.runs(BEAM_TRACE) else None
-        exposed: _Exposed | None = ev.product(SURFACE_EXPOSURES) if ev.runs(SURFACE_EXPOSURES) else None
-        pairs: _Pairs | None = ev.product(BEAM_PAIRS) if ev.runs(BEAM_PAIRS) else None
-        detections = {o.observation_id: o.detection for o in project.observations if o.detection is not None}
         evaluated = tuple(by_id[requirement.target_id] for requirement in plan.targets)
         with phase("targets", total=len(evaluated), unit="targets"):
-            results = assess_targets(
-                evaluated, {o.observation_id: o for o in observations}, pairs.interference if pairs is not None else [],
-                layout, control, cfg, ev.product(POWER_LEDGER).budget if ev.runs(POWER_LEDGER) else None,
-                ev.product(PLANE_BOUNDS).reach if ev.runs(PLANE_BOUNDS) else None,
-                exposed.exposure.report if exposed is not None else None,
-                metric_scope=lowered.metric_scope if lowered is not None else {},
-                truncated_pairs=pairs.truncated if pairs is not None else frozenset(),
-                element_scope=exposed.exposure.element_scope if exposed is not None else {},
-                element_power_scope=exposed.exposure.power_scope if exposed is not None else {},
-                attenuators=frozenset(s.surface_id for s in lowered.scene.surfaces
-                                      if s.interaction.kind == "neutral_density") if lowered is not None else None,
-                met_first={(rec.observation_id, rec.path_id, rec.crossing_index): (rec.met_first, rec.left_beyond)
-                           for rec in beams.trace.arrivals if rec.met_first or rec.left_beyond}
-                if beams is not None else None,
-                actuators={c.instance_id: c.actuators for c in project.components if c.actuators},
-                detections=detections,
-                conversions=tuple(beams.trace.nonlinear_conversions) if beams is not None else (),
-                # (the plane bounds left out of an evaluation whose request enables them; a request that does not trace
-                # has none to leave out, and its targets read as in ``validate``)
-                plane_bounds=ev.runs(PLANE_BOUNDS) or PLANE_BOUNDS not in plan.complete_scope)
+            # (the plane bounds left out of an evaluation whose request enables them; a request that does not trace has
+            # none to leave out, and its targets read as in ``validate``)
+            results = assess_targets(evaluated, **_assessment_inputs(ev, observations, layout, control,
+                                                                     ev.runs(PLANE_BOUNDS) or PLANE_BOUNDS not in plan.complete_scope))
         ev.state.count(REQUIREMENTS)
         ev.ran.append(REQUIREMENTS)
     return evaluated, results, skipped
+
+
+def _assessment_inputs(ev: _Evaluation, observations: list[ObservationResult], layout: Any, control: Any,
+                       plane_bounds: bool) -> dict[str, Any]:
+    """What a target's measurement reads of the evaluation's products (``assess_targets``' arguments past the targets)."""
+    project, cfg = ev.project, ev.cfg
+    lowered: _Lowered | None = ev.product(SCENE) if ev.runs(SCENE) else None
+    beams: _Traced | None = ev.product(BEAM_TRACE) if ev.runs(BEAM_TRACE) else None
+    exposed: _Exposed | None = ev.product(SURFACE_EXPOSURES) if ev.runs(SURFACE_EXPOSURES) else None
+    pairs: _Pairs | None = ev.product(BEAM_PAIRS) if ev.runs(BEAM_PAIRS) else None
+    return dict(
+        observations={o.observation_id: o for o in observations}, interference=pairs.interference if pairs is not None else [],
+        layout=layout, control=control, cfg=cfg, power_budget=ev.product(POWER_LEDGER).budget if ev.runs(POWER_LEDGER) else None,
+        reach=ev.product(PLANE_BOUNDS).reach if ev.runs(PLANE_BOUNDS) else None,
+        exposures=exposed.exposure.report if exposed is not None else None,
+        metric_scope=lowered.metric_scope if lowered is not None else {},
+        truncated_pairs=pairs.truncated if pairs is not None else frozenset(),
+        element_scope=exposed.exposure.element_scope if exposed is not None else {},
+        element_power_scope=exposed.exposure.power_scope if exposed is not None else {},
+        attenuators=frozenset(s.surface_id for s in lowered.scene.surfaces
+                              if s.interaction.kind == "neutral_density") if lowered is not None else None,
+        met_first={(rec.observation_id, rec.path_id, rec.crossing_index): (rec.met_first, rec.left_beyond)
+                   for rec in beams.trace.arrivals if rec.met_first or rec.left_beyond} if beams is not None else None,
+        actuators={c.instance_id: c.actuators for c in project.components if c.actuators},
+        detections={o.observation_id: o.detection for o in project.observations if o.detection is not None},
+        conversions=tuple(beams.trace.nonlinear_conversions) if beams is not None else (),
+        plane_bounds=plane_bounds)
+
+
+def measure_readings(request: ValidationRequest, readings: tuple[Target, ...], *, state: EvaluationState,
+                     executed: Iterable[str]) -> list[tuple[MetricValue, TargetResult]]:
+    """Each reading's measurement and its result through the targets' measurement path (``metrics.measure_targets``),
+    read from the products an evaluation of ``request`` that executed ``executed`` left in ``state`` (``evaluate`` with that
+    state, just before): nothing is computed again. A reading is a target without a comparison (``local/readings.py``);
+    one whose capability the state does not hold reads as a target does where it did not run."""
+    cfg = request.configuration.numerical
+    ran = tuple(c for c in executed if state.has(c))
+    ev = _Evaluation(request.project, cfg, state, ran, PhysicsPlan(capabilities=frozenset(c for c in ran if c in PHYSICS_CAPABILITIES)),
+                     seed=request.configuration.random_seed)
+    layout = ev.product(LAYOUT).layout if ev.runs(LAYOUT) else None
+    control = ev.product(CONTROL).control if ev.runs(CONTROL) else None
+    complete_scope = enabled_capabilities(request, ENGINE)
+    inputs = _assessment_inputs(ev, _observations(ev), layout, control, ev.runs(PLANE_BOUNDS) or PLANE_BOUNDS not in complete_scope)
+    return measure_targets(readings, **inputs)
 
 
 def _evaluate_checked(request: ValidationRequest, plan: EvaluationPlan, ev: _Evaluation, input_hash: str, project_hash: str,
