@@ -1,0 +1,322 @@
+"""The ``MODULATOR_FIELD`` kernel (``os_optics.results.modulator_field``) against references computed here with numpy and
+scipy alone, never with the kernel's own helpers.
+
+References and tolerances:
+
+* Vortex (``l = +5``, ``phase = 5 atan2(y, x)`` with row 0 at +Y; LCOS 1920 x 1200 and the historical 1920 x 1080 input
+  dimensions, 8 um pitch, fill factor 1 and 0.9555; Gaussian ``w = 0.5 mm`` (1/e^2 intensity radius), 532 nm, ``f = 100
+  mm``): the ring radius is the peak of ``|E(rho)|^2``, ``E(rho) ~ integral exp(-r^2 / w^2) J_5(2 pi r rho / (lambda f)) r
+  dr`` (the continuous Hankel transform; about 91.8 um, diameter 183.5 um). The kernel's ring (peak of the azimuthal mean
+  of its focal irradiance) lies within 1 %. The phase of the focal field winds by +5 turns counterclockwise in (u, v)
+  around the ring, -5 for the reversed pattern.
+* Blaze (period P pixels rising along +X): the first order at ``u = +lambda f / (P pitch)`` within one focal sample, at
+  ``-u`` reversed, at ``v = +lambda f / (P pitch)`` along +Y. Its power: the plane-wave share of a P-level staircase
+  (orders ``1 + m P`` with ``|c|^2 = sinc^2((1 + m P) / P)``, weighted by ``gamma`` and normalized over the propagating
+  orders: 0.9526 for P = 8), within 1e-3.
+* LEVELS through a LINEAR and a TABLE response: the same maps as the PHASE_RAD pattern of the mapped phases (1e-12).
+* Micromirrors (+/-12 deg about the 45 deg diagonal, incidence 24 deg in the plane across the diagonal): on, off and flat
+  directions by the law of reflection about Rodrigues-turned normals (1e-12); on leaves along the normal, off at 48 deg,
+  flat at 24 deg. The brightest direction of the all-on / all-off pattern is the lattice order nearest the reflected
+  direction, within one grid step.
+* Micromirror stripes (period 4 columns, 2 on, 2 off): order directions by the grating equation (1e-12); order powers by
+  the plane-wave limit ``gamma_pq |c_pq|^2``, ``c_pq = (1/4) sum_j exp(-2 pi i p j / 4) E_{s_j}(alpha_pq, beta_pq)``,
+  ``E_s`` the single-mirror sinc envelope about state s's reflected direction, normalized to ``fill_factor`` over every
+  propagating order: within 2e-3 relative for orders above 1e-2, 5e-3 between 1e-3 and 1e-2 (the Gaussian beam's spots,
+  0.2 mm beam radius, average the envelope over their width: near an envelope zero the plane-wave value moves most),
+  2e-5 absolute below.
+* Reflectance removed: relative values unchanged (exactly), absolute values become upper bounds with
+  ``REFLECTANCE_NOT_STATED``; an unknown incident power gives ``INCIDENT_POWER_UNKNOWN``.
+* Collection: an aperture on the first order collects its power (1e-3); moved onto the opposite order, that order's.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+from scipy.interpolate import RegularGridInterpolator
+from scipy.special import jv
+
+from os_optics._vendor.shared_contracts.design_catalog.modulator import ModulatorModelV1
+from os_optics.results.modulator_field import CollectionPlane, IncidentBeam, modulator_field
+from os_optics.scene.model import ApertureG
+
+WAVELENGTH_NM = 532.0
+LAMBDA_MM = WAVELENGTH_NM * 1e-6
+FOCAL_MM = 100.0
+WAIST_MM = 0.5
+CHARGE = 5
+LCOS_PITCH_MM = 0.008
+DMD_PITCH_MM = 0.00756
+DMD_FILL = 0.92
+
+
+def lcos(columns: int, rows: int, fill: str = "1", responses: list | None = None, reflectance: str | None = None) -> ModulatorModelV1:
+    document = {"mechanism": "LCOS_PHASE", "pixel_count": [columns, rows], "pitch_mm": [str(LCOS_PITCH_MM)] * 2, "fill_factor": fill,
+                "modulated_polarization_angle_deg": "0", "status": "DECLARED"}
+    if responses is not None:
+        document["phase_responses"] = responses
+    if reflectance is not None:
+        document["reflectance"] = reflectance
+    return ModulatorModelV1.model_validate(document)
+
+
+def dmd(reflectance: str | None = "0.88") -> ModulatorModelV1:
+    document = {"mechanism": "DMD_BINARY_TILT", "pixel_count": [1920, 1080], "pitch_mm": [str(DMD_PITCH_MM)] * 2, "fill_factor": str(DMD_FILL),
+                "on_tilt_deg": "12", "off_tilt_deg": "-12", "tilt_axis_angle_deg": "45", "status": "DECLARED"}
+    if reflectance is not None:
+        document["mirror_reflectance"] = reflectance
+    return ModulatorModelV1.model_validate(document)
+
+
+def normal_beam(radius_mm: float = WAIST_MM, power_w: float | None = 1e-3) -> IncidentBeam:
+    return IncidentBeam(position_mm=(0.0, 0.0), direction=(0.0, 0.0, -1.0), radius_mm=(radius_mm, radius_mm), axis_x=(1.0, 0.0, 0.0),
+                        wavelength_nm=WAVELENGTH_NM, jones=(1.0 + 0.0j, 0.0j), power_w=power_w)
+
+
+def centres(columns: int, rows: int, pitch: float) -> tuple[np.ndarray, np.ndarray]:
+    """Pixel centres by the device convention: column 0 at -X, row 0 at +Y."""
+    return (np.arange(columns) - (columns - 1) / 2) * pitch, ((rows - 1) / 2 - np.arange(rows)) * pitch
+
+
+def fourier(half: float | tuple, samples: int | tuple, complex_field: bool = False) -> dict:
+    half = list(half) if isinstance(half, tuple) else half
+    samples = list(samples) if isinstance(samples, tuple) else samples
+    return {"output": {"kind": "FOURIER_LENS", "focal_length_mm": FOCAL_MM, "half_extent_mm": half, "samples": samples},
+            "include_complex_field": complex_field}
+
+
+# ----------------------------------------------------------------------------------------------------------- vortex
+
+
+@pytest.fixture(scope="module")
+def hankel_ring_radius_mm() -> float:
+    r = np.linspace(0.0, 4 * WAIST_MM, 2001)
+    rho = np.arange(0.085, 0.1, 0.00002)
+    integrand = np.exp(-(r * r) / (WAIST_MM * WAIST_MM))[None, :] * jv(CHARGE, 2 * np.pi * r[None, :] * rho[:, None] / (LAMBDA_MM * FOCAL_MM)) * r[None, :]
+    field = np.trapezoid(integrand, r, axis=1)
+    return float(rho[np.argmax(field * field)])
+
+
+def ring_radius(u: np.ndarray, v: np.ndarray, irradiance: np.ndarray) -> float:
+    interpolate = RegularGridInterpolator((v, u), irradiance)
+    theta = np.linspace(0.0, 2 * np.pi, 720, endpoint=False)
+    radii = np.arange(0.08, 0.105, 0.00002)
+    points = np.stack([np.outer(radii, np.sin(theta)), np.outer(radii, np.cos(theta))], axis=-1)
+    return float(radii[np.argmax(interpolate(points).mean(axis=1))])
+
+
+def winding(u: np.ndarray, v: np.ndarray, field: np.ndarray, radius: float) -> float:
+    theta = np.linspace(0.0, 2 * np.pi, 721)
+    points = np.stack([radius * np.sin(theta), radius * np.cos(theta)], axis=-1)
+    values = RegularGridInterpolator((v, u), field.real)(points) + 1j * RegularGridInterpolator((v, u), field.imag)(points)
+    return float(np.unwrap(np.angle(values))[-1] - np.unwrap(np.angle(values))[0]) / (2 * np.pi)
+
+
+@pytest.mark.parametrize("columns, rows, fill", [(1920, 1200, "1"), (1920, 1200, "0.9555"), (1920, 1080, "1"), (1920, 1080, "0.9555")])
+def test_a_charge_5_vortex_rings_where_the_hankel_integral_does_and_winds_plus_5(columns, rows, fill, hankel_ring_radius_mm):
+    x, y = centres(columns, rows, LCOS_PITCH_MM)
+    phase = CHARGE * np.arctan2(y[:, None], x[None, :])
+    result = modulator_field(lcos(columns, rows, fill), phase, "PHASE_RAD", [normal_beam()], fourier(0.12, 241, complex_field=True))
+    u, v = result.arrays["u_mm"], result.arrays["v_mm"]
+    radius = ring_radius(u, v, result.arrays["relative_irradiance_per_mm2"])
+    assert abs(2 * radius - 2 * hankel_ring_radius_mm) <= 0.01 * 2 * hankel_ring_radius_mm, (2 * radius, 2 * hankel_ring_radius_mm)
+    assert abs(2 * hankel_ring_radius_mm - 0.1835) < 0.0005
+    assert round(winding(u, v, result.arrays["field_a"][0], radius)) == CHARGE
+    reversed_ = modulator_field(lcos(columns, rows, fill), -phase, "PHASE_RAD", [normal_beam()], fourier(0.12, 241, complex_field=True))
+    assert round(winding(u, v, reversed_.arrays["field_a"][0], radius)) == -CHARGE
+    assert result.scalars["delivered_relative_power"] == pytest.approx(float(fill), rel=1e-12)
+
+
+# ----------------------------------------------------------------------------------------------------------- blaze
+
+PERIOD = 8
+
+
+def blaze(columns: int, rows: int, axis: str, sign: int) -> np.ndarray:
+    index = np.arange(columns)[None, :] if axis == "x" else (rows - 1 - np.arange(rows))[:, None]  # rising along +X / +Y
+    ramp = 2 * np.pi * np.mod(sign * index, PERIOD) / PERIOD
+    return np.broadcast_to(ramp, (rows, columns)).astype(np.float64)
+
+
+@pytest.mark.parametrize("axis, sign", [("x", 1), ("x", -1), ("y", 1)])
+def test_a_blazed_ramp_steers_its_first_order_to_lambda_f_over_the_period(axis, sign):
+    first = LAMBDA_MM * FOCAL_MM / (PERIOD * LCOS_PITCH_MM)
+    half, samples = ((1.0, 0.1), (401, 41)) if axis == "x" else ((0.1, 1.0), (41, 401))
+    result = modulator_field(lcos(1920, 1200), blaze(1920, 1200, axis, sign), "PHASE_RAD", [normal_beam()], fourier(half, samples))
+    irradiance, u, v = result.arrays["relative_irradiance_per_mm2"], result.arrays["u_mm"], result.arrays["v_mm"]
+    row, column = np.unravel_index(np.argmax(irradiance), irradiance.shape)
+    step = result.scalars["grid"]["step_mm"]
+    expected = (sign * first, 0.0) if axis == "x" else (0.0, sign * first)
+    assert abs(u[column] - expected[0]) <= step[0] and abs(v[row] - expected[1]) <= step[1], (u[column], v[row], expected)
+
+
+def test_a_blazed_staircase_puts_sinc_squared_of_its_power_in_the_first_order():
+    pattern = blaze(1920, 1200, "x", 1)
+    result = modulator_field(lcos(1920, 1200), pattern, "PHASE_RAD", [normal_beam()],
+                             {"output": {"kind": "ORDERS", "period_px": [PERIOD, 1], "max_order": [2, 0]}})
+    first = next(o for o in result.scalars["orders"] if (o["p"], o["q"]) == (1, 0))
+    # plane wave: c_p = (1/P) sum_j exp(i phi_j) exp(-2 pi i p j / P) sinc(p / P) (fill 1); power gamma |c_p|^2 over every propagating order
+    j = np.arange(PERIOD)
+    step = LAMBDA_MM / (PERIOD * LCOS_PITCH_MM)
+    powers = {}
+    for p in range(-200, 201):
+        alpha = p * step
+        if alpha * alpha < 1.0:
+            c = np.mean(np.exp(1j * 2 * np.pi * j / PERIOD) * np.exp(-2j * np.pi * p * j / PERIOD)) * np.sinc(p / PERIOD)
+            powers[p] = math.sqrt(1.0 - alpha * alpha) * abs(c) ** 2
+    expected = powers[1] / math.fsum(powers.values())
+    assert first["relative_power"] == pytest.approx(expected, rel=1e-3)
+
+
+# ----------------------------------------------------------------------------------------------------------- LEVELS
+
+
+def test_levels_through_linear_and_table_responses_equal_their_phase_pattern():
+    rng = np.random.default_rng(574)
+    levels = rng.integers(0, 256, size=(120, 160))
+    table = rng.uniform(-np.pi, 3 * np.pi, size=256)
+    stroke = 2 * np.pi
+    responses = [{"kind": "LINEAR", "wavelength_nm": "532", "levels": 256, "stroke_rad": repr(stroke), "data_kind": "ASSUMED"}]
+    table_responses = [{"kind": "TABLE", "wavelength_nm": "532", "phase_rad": [repr(float(t)) for t in table], "data_kind": "MEASURED"}]
+    request = fourier(0.4, 81, complex_field=True)
+    beam = normal_beam(radius_mm=0.15)
+    for response, phases in ((responses, stroke * levels.astype(np.float64) / 256), (table_responses, table[levels])):
+        through = modulator_field(lcos(160, 120, responses=response), levels, "LEVELS", [beam], request)
+        direct = modulator_field(lcos(160, 120), phases, "PHASE_RAD", [beam], request)
+        scale = float(np.max(direct.arrays["relative_irradiance_per_mm2"]))
+        assert np.allclose(through.arrays["relative_irradiance_per_mm2"], direct.arrays["relative_irradiance_per_mm2"], rtol=0.0, atol=1e-12 * scale)
+        assert np.allclose(through.arrays["field_a"], direct.arrays["field_a"], rtol=0.0, atol=1e-12 * math.sqrt(scale))
+        assert through.scalars["response"]["kind"] in ("linear", "table") and through.scalars["response_digest"]
+
+
+# ----------------------------------------------------------------------------------------------------------- micromirrors
+
+S24, C24 = math.sin(math.radians(24.0)), math.cos(math.radians(24.0))
+#: Incidence 24 deg from the normal in the plane across the tilt diagonal, travelling toward -X+Y (so the +12 deg mirrors,
+#: whose normals lean toward +X-Y, send it back along the normal).
+INCIDENT = np.array([-S24 / math.sqrt(2), S24 / math.sqrt(2), -C24])
+
+
+def rodrigues(vector: np.ndarray, axis: np.ndarray, angle_deg: float) -> np.ndarray:
+    axis = axis / np.linalg.norm(axis)
+    t = math.radians(angle_deg)
+    return vector * math.cos(t) + np.cross(axis, vector) * math.sin(t) + axis * np.dot(axis, vector) * (1 - math.cos(t))
+
+
+def reflected(direction: np.ndarray, normal: np.ndarray) -> np.ndarray:
+    return direction - 2 * np.dot(direction, normal) * normal
+
+
+Z = np.array([0.0, 0.0, 1.0])
+DIAGONAL = np.array([1.0, 1.0, 0.0])
+ON = reflected(INCIDENT, rodrigues(Z, DIAGONAL, 12.0))
+OFF = reflected(INCIDENT, rodrigues(Z, DIAGONAL, -12.0))
+FLAT = reflected(INCIDENT, Z)
+
+
+def dmd_beam(radius_mm: float, power_w: float | None = 2e-3, upper_w: float | None = None) -> IncidentBeam:
+    across = np.cross(INCIDENT, Z)
+    return IncidentBeam(position_mm=(0.0, 0.0), direction=tuple(INCIDENT), radius_mm=(radius_mm, radius_mm), axis_x=tuple(across / np.linalg.norm(across)),
+                        wavelength_nm=WAVELENGTH_NM, power_w=power_w, power_upper_w=upper_w)
+
+
+def angle_from_normal_deg(direction) -> float:
+    return math.degrees(math.acos(min(1.0, direction[2] / np.linalg.norm(direction))))
+
+
+@pytest.mark.parametrize("state, expected", [(1, ON), (0, OFF)])
+def test_all_on_and_all_off_mirrors_follow_the_law_of_reflection(state, expected):
+    assert angle_from_normal_deg(ON) == pytest.approx(0.0, abs=1e-6)
+    assert angle_from_normal_deg(OFF) == pytest.approx(48.0, abs=1e-9) and angle_from_normal_deg(FLAT) == pytest.approx(24.0, abs=1e-9)
+    request = {"output": {"kind": "DIRECTIONS", "half_extent_sine": 0.34, "samples": 545}}
+    result = modulator_field(dmd(), state, "BINARY", [dmd_beam(0.05)], request)
+    directions = result.scalars["beams"][0]["directions"]
+    assert np.allclose(directions["on"], ON, atol=1e-12) and np.allclose(directions["off"], OFF, atol=1e-12)
+    assert np.allclose(directions["specular"], FLAT, atol=1e-12)
+    # the lattice orders lie at the specular direction plus m lambda / pitch; the brightest is the one nearest the reflection
+    spacing = LAMBDA_MM / DMD_PITCH_MM
+    nearest = [FLAT[i] + round((expected[i] - FLAT[i]) / spacing) * spacing for i in (0, 1)]
+    density = result.arrays["relative_density"]
+    row, column = np.unravel_index(np.argmax(density), density.shape)
+    step = result.scalars["grid"]["step"]
+    assert abs(result.arrays["alpha"][column] - nearest[0]) <= step[0] and abs(result.arrays["beta"][row] - nearest[1]) <= step[1]
+
+
+def stripes() -> np.ndarray:
+    on = (np.arange(1920) % 4) < 2
+    return np.broadcast_to(on.astype(np.int8)[None, :], (1080, 1920)).copy()
+
+
+def plane_wave_orders(fill: float) -> dict[tuple[int, int], float]:
+    """Order powers of the infinite striped array under a plane wave, normalized to ``fill`` over every propagating order."""
+    aperture = DMD_PITCH_MM * math.sqrt(fill)
+    step_x, step_y = LAMBDA_MM / (4 * DMD_PITCH_MM), LAMBDA_MM / DMD_PITCH_MM
+    raw = {}
+    for p in range(-int(2 / step_x) - 2, int(2 / step_x) + 3):
+        for q in range(-int(2 / step_y) - 2, int(2 / step_y) + 3):
+            alpha, beta = FLAT[0] + p * step_x, FLAT[1] + q * step_y
+            g2 = 1.0 - alpha * alpha - beta * beta
+            if g2 <= 0.0:
+                continue
+            envelope = {s: np.sinc(aperture * (alpha - d[0]) / LAMBDA_MM) * np.sinc(aperture * (beta - d[1]) / LAMBDA_MM) for s, d in ((1, ON), (0, OFF))}
+            c = np.mean([np.exp(-2j * np.pi * p * j / 4) * envelope[1 if j % 4 < 2 else 0] for j in range(4)])
+            raw[(p, q)] = math.sqrt(g2) * abs(c) ** 2
+    total = math.fsum(raw.values())
+    return {key: fill * value / total for key, value in raw.items()}
+
+
+ORDERS_REQUEST = {"output": {"kind": "ORDERS", "period_px": [4, 1], "max_order": [20, 5]}}
+
+
+def test_striped_mirrors_diffract_by_the_grating_equation_with_array_factor_times_envelope_powers():
+    result = modulator_field(dmd(), stripes(), "BINARY", [dmd_beam(0.2)], ORDERS_REQUEST)
+    reference = plane_wave_orders(DMD_FILL)
+    rows = result.scalars["orders"]
+    assert len(rows) == 41 * 11
+    for row in rows:
+        assert row["alpha"] == pytest.approx(FLAT[0] + row["p"] * LAMBDA_MM / (4 * DMD_PITCH_MM), abs=1e-12)
+        assert row["beta"] == pytest.approx(FLAT[1] + row["q"] * LAMBDA_MM / DMD_PITCH_MM, abs=1e-12)
+        expected = reference.get((row["p"], row["q"]), 0.0)
+        if expected > 1e-2:
+            assert row["relative_power"] == pytest.approx(expected, rel=2e-3), row
+        elif expected > 1e-3:
+            assert row["relative_power"] == pytest.approx(expected, rel=5e-3), row
+        else:
+            assert abs(row["relative_power"] - expected) < 2e-5, row
+    strongest = max(rows, key=lambda r: r["relative_power"])
+    assert (strongest["p"], strongest["q"]) == (16, -4)  # the order nearest the on mirrors' reflection (the normal)
+
+
+def test_removing_the_reflectance_bounds_the_absolute_powers_and_keeps_the_relative_ones():
+    stated = modulator_field(dmd("0.88"), stripes(), "BINARY", [dmd_beam(0.1)], ORDERS_REQUEST)
+    unstated = modulator_field(dmd(None), stripes(), "BINARY", [dmd_beam(0.1)], ORDERS_REQUEST)
+    unknown = modulator_field(dmd("0.88"), stripes(), "BINARY", [dmd_beam(0.1, power_w=None, upper_w=3e-3)], ORDERS_REQUEST)
+    on_array = stated.scalars["beams"][0]["power_on_array_fraction"]
+    assert stated.scalars["normalization"]["absolute_state"] == "KNOWN"
+    assert unstated.scalars["normalization"]["absolute_state"] == "BOUNDED"
+    assert unstated.scalars["normalization"]["absolute_reasons"] == ["REFLECTANCE_NOT_STATED"]
+    assert unknown.scalars["normalization"]["absolute_reasons"] == ["INCIDENT_POWER_UNKNOWN"]
+    for a, b, c in zip(stated.scalars["orders"], unstated.scalars["orders"], unknown.scalars["orders"]):
+        assert a["relative_power"] == b["relative_power"] == c["relative_power"]
+        assert a["absolute_W"] == pytest.approx(a["relative_power"] * 2e-3 * on_array * 0.88, rel=1e-12, abs=1e-300)
+        assert "absolute_W" not in b and b["absolute_upper_W"] == pytest.approx(b["relative_power"] * 2e-3 * on_array, rel=1e-12, abs=1e-300)
+        assert "absolute_W" not in c and c["absolute_upper_W"] == pytest.approx(c["relative_power"] * 3e-3 * on_array * 0.88, rel=1e-12, abs=1e-300)
+
+
+# ----------------------------------------------------------------------------------------------------------- collection
+
+
+def test_an_aperture_on_an_order_collects_that_orders_power_and_follows_it():
+    model, pattern, beam = lcos(1920, 1200), blaze(1920, 1200, "x", 1), normal_beam()
+    orders = modulator_field(model, pattern, "PHASE_RAD", [beam], {"output": {"kind": "ORDERS", "period_px": [PERIOD, 1], "max_order": [2, 0]}})
+    power = {o["p"]: o["relative_power"] for o in orders.scalars["orders"]}
+    distance = 100.0
+    sine = LAMBDA_MM / (PERIOD * LCOS_PITCH_MM)
+    for p in (1, -1, 0):
+        centre = distance * math.tan(math.asin(p * sine))
+        plane = CollectionPlane(origin_mm=(centre, 0.0, distance), normal=(0.0, 0.0, -1.0), u_axis=(1.0, 0.0, 0.0),
+                                aperture=ApertureG(shape="circle", p1=0.3))
+        collected = modulator_field(model, pattern, "PHASE_RAD", [beam], {"output": {"kind": "COLLECTION", "observation_id": "camera"}}, collection=plane)
+        assert collected.scalars["collection"]["relative_power"] == pytest.approx(power[p], rel=1e-3, abs=1e-6), (p, power[p])
