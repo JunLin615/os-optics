@@ -5,6 +5,7 @@ physics against independent references is ``test_modulator_field_reference.py``.
 
 from __future__ import annotations
 
+import json
 import math
 
 import numpy as np
@@ -75,6 +76,7 @@ def test_the_propagating_total_is_the_delivered_fraction(mechanism, content, fil
     assert delivered == pytest.approx(float(fill), rel=1e-12)  # unit amplitude: every active aperture delivers
     assert result.scalars["grid_relative_power"] == pytest.approx(delivered, rel=2e-4)
     assert all(kappa >= 1.0 for kappa in result.scalars["beams"][0]["propagating_renormalization"].values())
+    json.dumps(result.scalars, allow_nan=False)  # the scalars are JSON-ready
 
 
 def test_the_three_device_forms_give_the_same_field():

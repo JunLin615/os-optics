@@ -695,7 +695,7 @@ def _fourier_lens(output: FourierLensOutputV1, lights: list[_Light], reference: 
     pupil_sine = float(np.max(np.sqrt(np.sum(corners * corners, axis=1)))) / f
     field_sine = math.sqrt(half_u * half_u + half_v * half_v) / f
     marginal = pupil_sine + field_sine
-    grid_power = float(np.sum(irradiance)) * du * dv
+    grid_power = float(np.sum(irradiance) * du * dv)
     scalars["grid"] = {"u_mm": [float(u[0]), float(u[-1])], "v_mm": [float(v[0]), float(v[-1])], "shape": [n_v, n_u],
                        "step_mm": [float(du), float(dv)], "order": "row-major: rows are v ascending, columns u ascending",
                        "focal_length_mm": f}
@@ -716,7 +716,7 @@ def _directions(output: DirectionsOutputV1, lights: list[_Light], reference: _Li
     da, db = sa[1] - sa[0], sb[1] - sb[0]
     arrays.update({"alpha": alpha0 + sa, "beta": beta0 + sb, "relative_density": density, "relative_bin_power": density * (da * db)})
     arrays.update(fields)
-    grid_power = float(np.sum(density)) * da * db
+    grid_power = float(np.sum(density) * da * db)
     scalars["grid"] = {"alpha": [float(alpha0 + sa[0]), float(alpha0 + sa[-1])], "beta": [float(beta0 + sb[0]), float(beta0 + sb[-1])],
                        "shape": [n_b, n_a], "step": [float(da), float(db)], "order": "row-major: rows are beta ascending, columns alpha ascending"}
     scalars["grid_relative_power"] = grid_power
@@ -821,7 +821,7 @@ def _device_plane(lights: list[_Light], ctx: dict[str, Any], arrays: dict[str, N
     components: dict[str, list[CArray]] = {}
     for light in lights:
         tilt = np.exp(1j * ctx["k"] * (light.direction[0] * ctx["x"][None, :] + light.direction[1] * ctx["y"][:, None])) * light.phase_constant
-        scale = math.sqrt(light.weight / light.power_on_array)
+        scale = math.sqrt(light.weight / light.power_on_array) if light.power_on_array > 0.0 else 0.0
         by_name = {f.name: _sum_states(f) * tilt * scale for f in light.fields}
         if device.mechanism == LCOS:
             fa = by_name.get("field_a", np.zeros(tilt.shape, dtype=np.complex128))
