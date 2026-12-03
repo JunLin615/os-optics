@@ -25,7 +25,7 @@ Some refusals have their own codes: ``validate_assembly_package(package)`` (the 
 False, "error": {"code": <DrawingErrorCode>, "problems": [{"code": ..., "message": ...}]}}``; ``commercial_submission(run_files,
 customer_constraints=None)`` (the exact body and ``Idempotency-Key`` of the commercial submission of a run the host holds,
 ``os_optics.local.submission``) refuses a file set that does not verify with ``{"ok": False, "error": {"code":
-"RUN_DIRECTORY_INCONSISTENT", "problems": [...]}}``. ``update_project(document, ops, options=None)`` applies the
+"RUN_DIRECTORY_INCONSISTENT", "problems": [...]}}``. ``update_project(document, ops, options=None, pattern_files=None)`` applies the
 Project edit operations atomically and reports the check of the result (``os_optics.local.project_ops``),
 ``run_freshness(document, run, verify=False)`` says
 whether a run is current for a Project, ``inspect_optical_solids(document)`` whether the optical bodies are possible
@@ -1122,13 +1122,15 @@ def _check_configurations(project: ProjectDocumentV2, catalog: Any, pattern_file
 UPDATE_OPTIONS = ("expected_project_hash", "require_check")
 
 
-@api_method("project")
-def update_project(document: Any, ops: Any, options: Any = None) -> dict[str, Any]:
+@api_method("project", file_map="pattern_files")
+def update_project(document: Any, ops: Any, options: Any = None, pattern_files: Any = None, *, pattern_dir: Any = None) -> dict[str, Any]:
     """Apply field-level Project edit operations (``os_optics.local.project_ops``) to a Project and report the check of the result (``check_project``) -- atomically.
 
     ``document``: the Project; ``ops``: a non-empty list of ``{"op": NAME, ...}``; ``options``: ``{"expected_project_hash":
     H, "require_check": B}`` (both optional; the Project's osc1 hash the operations were written against; ``require_check``
-    true refuses an edit whose result the check does not accept).
+    true refuses an edit whose result the check does not accept). ``pattern_files``: ``{file name: bytes}`` of the edited
+    Project's ``FILE`` modulator patterns, which the check reads (as ``check_project``; a Project given as a file path finds
+    them beside it, and ``pattern_dir`` -- Python hosts, ``project update --pattern-dir`` -- names their directory).
 
     Success: ``{"ok": True, "project", "project_hash", "engine_input_hash", "base_project_hash", "changed", "affected":
     [{kind, id, change, fields}], "already_present": [{op_index, op, kind, id}], "check": {"ok", "problems"}, "warnings",
@@ -1154,7 +1156,8 @@ def update_project(document: Any, ops: Any, options: Any = None) -> dict[str, An
                                        "problems": [{"code": "BAD_ARGUMENT", "message": message}]}}
     try:
         update = _update_project(document, ops, expected_project_hash=options.get("expected_project_hash"),
-                                 require_check=options.get("require_check", False))
+                                 require_check=options.get("require_check", False), pattern_files=pattern_files,
+                                 pattern_dir=pattern_dir)
     except ProjectUpdateError as exc:
         return {"ok": False, "error": exc.as_dict()}
     return {"ok": True, **update.as_dict()}
