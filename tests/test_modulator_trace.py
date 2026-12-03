@@ -1,9 +1,10 @@
 """The modulator's ray trace (``Tracer._do_modulator``, PHYSICS_SCOPE P10m) against references computed here, without the
 engine's device arithmetic: a DMD's on / off beams against the law of reflection about Rodrigues-turned mirror normals; a
-patterned DMD's power split against the Gaussian beam's power on each side of a pixel edge (``erfc``); an LCOS showing a
-uniform phase 0 against an ideal mirror; a blazed LCOS ramp against the grating equation ``sin = lambda / period``; the
-orthogonal polarization's specular reflection; powers bounded, never invented, without a stated reflectance; and the
-power ledger closing on every run."""
+patterned DMD's power bounds against the Gaussian beam's power on each side of a pixel edge (``erfc``); a DMD's beams and
+an LCOS's whose fill factor is below 1 carry their power as a bound (``MODULATOR_DIFFRACTION_IN_ANALYSIS``: the pixel
+lattice spreads it into orders); an LCOS of fill factor 1 showing a uniform phase 0 against an ideal mirror; a blazed LCOS
+ramp against the grating equation ``sin = lambda / period``; the orthogonal polarization's specular reflection; powers
+bounded, never invented, without a stated reflectance; and the power ledger closing on every run."""
 
 from __future__ import annotations
 
@@ -18,12 +19,13 @@ from os_optics import builders as B
 from os_optics.contracts import (EngineeringComponentSnapshot, JonesVector, ModulatorInteraction, ModulatorLinearResponse,
                                  ModulatorPattern, Observation, PlaneSurface, Pose3D, ProjectSnapshot)
 from os_optics.contracts.optics import CircularAperture, MirrorInteraction, RectangularAperture
-from os_optics.optics.rays.tracer import MODULATOR_BEAM_NOT_FOLLOWED, MODULATOR_POWER_BOUNDED
+from os_optics.optics.rays.tracer import MODULATOR_BEAM_NOT_FOLLOWED, MODULATOR_DIFFRACTION_IN_ANALYSIS, MODULATOR_POWER_BOUNDED
 from os_optics.validation.pipeline import evaluate
 
 DEG = math.pi / 180.0
 WAVELENGTH_NM = 532.0
-LCOS_FILL, LCOS_R = 0.9555, 0.9
+LCOS_FILL, LCOS_R = 1.0, 0.9  # (a fill factor of 1: no pixel lattice to diffract the light, its powers known)
+LATTICE_FILL = 0.9555
 DMD_FILL, DMD_R = 0.92, 0.88
 DMD_COUNT, DMD_PITCH = (1920, 1080), 0.00756
 LCOS_COUNT, LCOS_PITCH = (512, 512), 0.008
@@ -94,6 +96,12 @@ def causes(result) -> set:
     return {i.numerical_context.get("cause") for i in result.issues if i.code == "OUT_OF_MODEL_SCOPE"}
 
 
+def diffraction_bounded(result) -> bool:
+    """A ``MODULATOR_POWER_BOUNDED`` issue states the lattice's or the pattern's diffraction as its reason."""
+    return any(i.numerical_context.get("cause") == MODULATOR_POWER_BOUNDED and i.numerical_context.get("reason") == MODULATOR_DIFFRACTION_IN_ANALYSIS
+               for i in result.issues if i.code == "OUT_OF_MODEL_SCOPE")
+
+
 def rodrigues(v, axis, angle_rad):
     v, k = np.asarray(v, dtype=float), np.asarray(axis, dtype=float) / np.linalg.norm(axis)
     return v * math.cos(angle_rad) + np.cross(k, v) * math.sin(angle_rad) + k * np.dot(k, v) * (1.0 - math.cos(angle_rad))
@@ -117,7 +125,9 @@ D_DIAGONAL = -(math.sin(24.0 * DEG) * LEAN + math.cos(24.0 * DEG) * Z)  # 24 deg
 @pytest.mark.parametrize("state", ["on", "off"])
 def test_dmd_all_on_and_all_off_follow_the_law_of_reflection_about_the_tilted_mirrors(state):
     """+/-12 deg about the 45 deg axis, lit at 24 deg along the diagonal: the on mirrors send the light along the device
-    normal, the off mirrors 48 deg from it (a flat mirror: 24 deg)."""
+    normal, the off mirrors 48 deg from it (a flat mirror: 24 deg). The mirror lattice is a blazed grating: the beam carries
+    at most fill factor x mirror reflectance of the light (the orders nearest it carry most of it, MODULATOR_FIELD computes
+    them), a bound, never a value; the incident power is booked once where it became unknown."""
     value = 1.0 if state == "on" else 0.0
     result = run(face(dmd(pattern=ModulatorPattern(content="binary", uniform_value=value))), D_DIAGONAL)
     (arrival,) = arrivals(result)
@@ -125,12 +135,13 @@ def test_dmd_all_on_and_all_off_follow_the_law_of_reflection_about_the_tilted_mi
     assert np.allclose(arrival.beam.direction, expected, atol=1e-12, rtol=0.0)
     leaving_deg = math.degrees(math.acos(min(1.0, arrival.beam.direction[2])))
     assert leaving_deg == pytest.approx(0.0 if state == "on" else 48.0, abs=1e-6)
-    assert arrival.detected_power_W == pytest.approx(DMD_FILL * DMD_R, rel=1e-12)
+    assert arrival.detected_power_W is None and arrival.beam.power_W is None
+    assert arrival.power_upper_bound_W == pytest.approx(DMD_FILL * DMD_R, rel=1e-12)
     assert arrival.ray_opl_defined  # (a uniform pattern: a tilted mirror at the face)
     assert_ledger_closes(result)
     (line,) = result.power_budget.lines
-    assert line.sinks["UNMODELLED_RESPONSE"] == pytest.approx(1.0 - DMD_FILL * DMD_R, rel=1e-9)
-    assert MODULATOR_POWER_BOUNDED not in causes(result)
+    assert line.sinks == {"UNMODELLED_RESPONSE": pytest.approx(1.0, rel=1e-12)}
+    assert diffraction_bounded(result)
 
 
 def _half_pattern() -> np.ndarray:
@@ -142,9 +153,10 @@ def _half_pattern() -> np.ndarray:
 @pytest.mark.parametrize("offset_mm", [0.0, 0.15, -0.3])
 def test_a_half_on_dmd_splits_the_power_by_the_beams_share_on_each_side_of_the_edge(offset_mm):
     """At normal incidence the beam's centre lies ``offset_mm`` right of the edge between the on half (x < 0) and the off half:
-    the on beam carries the Gaussian power left of the edge, ``erfc(sqrt(2) offset / w) / 2`` (``w`` the beam radius at the
-    device), times fill factor x mirror reflectance; the off beam the rest. The engine shares the power on a midpoint grid
-    of cells that never straddle a pixel edge: within 3e-4 of the share here."""
+    the on beam carries at most the Gaussian power left of the edge, ``erfc(sqrt(2) offset / w) / 2`` (``w`` the beam radius
+    at the device), times fill factor x mirror reflectance; the off beam at most the rest (bounds: the lattice diffracts
+    both). The engine shares the power on a midpoint grid of cells that never straddle a pixel edge: within 3e-4 of the
+    share here."""
     surface = face(dmd(pattern=ModulatorPattern(content="binary", sha256=DIGEST)))
     result = run(surface, (0.0, 0.0, -1.0), at=(offset_mm, 0.0), patterns={DIGEST: _half_pattern()})
     rayleigh_mm = math.pi * 0.5 * 0.5 / (WAVELENGTH_NM * 1e-6)
@@ -155,17 +167,17 @@ def test_a_half_on_dmd_splits_the_power_by_the_beams_share_on_each_side_of_the_e
         # (the on mirrors lean toward +x -y: their beam leaves toward +x -y, the off beam toward -x +y)
         found["on" if arrival.beam.direction[0] > 0.0 else "off"] = arrival
     assert set(found) == {"on", "off"}
-    assert found["on"].detected_power_W == pytest.approx(on_share * DMD_FILL * DMD_R, abs=3e-4)
-    assert found["off"].detected_power_W == pytest.approx((1.0 - on_share) * DMD_FILL * DMD_R, abs=3e-4)
+    assert found["on"].detected_power_W is None and found["off"].detected_power_W is None
+    assert found["on"].power_upper_bound_W == pytest.approx(on_share * DMD_FILL * DMD_R, abs=3e-4)
+    assert found["off"].power_upper_bound_W == pytest.approx((1.0 - on_share) * DMD_FILL * DMD_R, abs=3e-4)
     assert np.allclose(found["on"].beam.direction, law_of_reflection((0.0, 0.0, -1.0), ON_NORMAL), atol=1e-12)
     assert np.allclose(found["off"].beam.direction, law_of_reflection((0.0, 0.0, -1.0), OFF_NORMAL), atol=1e-12)
     # (two mirror states across the beam: neither state's light is a Gaussian beam, nor has an optical path)
     assert not found["on"].ray_opl_defined and not found["off"].ray_opl_defined
-    assert MODULATOR_POWER_BOUNDED not in causes(result)
+    assert diffraction_bounded(result)
     assert_ledger_closes(result)
     (line,) = result.power_budget.lines
-    assert line.sinks["DETECTED"] == pytest.approx(DMD_FILL * DMD_R, rel=1e-12)
-    assert line.sinks["UNMODELLED_RESPONSE"] == pytest.approx(1.0 - DMD_FILL * DMD_R, rel=1e-9)
+    assert line.sinks == {"UNMODELLED_RESPONSE": pytest.approx(1.0, rel=1e-12)}  # (the incident power, booked once)
 
 
 def test_without_a_mirror_reflectance_a_dmd_states_bounds_never_values():
@@ -183,6 +195,28 @@ def test_without_a_mirror_reflectance_a_dmd_states_bounds_never_values():
 
 
 # --------------------------------------------------------------------------------------------- LCOS
+
+
+def test_an_lcos_whose_fill_factor_is_below_1_bounds_every_beam_by_the_lattice_diffraction():
+    """Pixel apertures with gaps between them are a lattice that spreads the light into orders lambda / pitch apart: a
+    uniform phase 0 still reflects the beam specularly, but at most fill factor x reflectance of the light goes on in it, a
+    bound; on a blazed pattern the orthogonal beam is bounded too. A fill factor of exactly 1 keeps them values."""
+    uniform = run(face(lcos(fill_factor=LATTICE_FILL)), D_OBLIQUE)
+    (arrival,) = arrivals(uniform)
+    assert np.allclose(arrival.beam.direction, law_of_reflection(D_OBLIQUE, Z), atol=1e-15)
+    assert arrival.detected_power_W is None and arrival.power_upper_bound_W == pytest.approx(LATTICE_FILL * LCOS_R, rel=1e-9)
+    assert diffraction_bounded(uniform)
+    assert_ledger_closes(uniform)
+    whole = run(face(lcos()), D_OBLIQUE)
+    assert arrivals(whole)[0].detected_power_W == pytest.approx(LCOS_R, rel=1e-9) and not causes(whole)
+
+    surface = face(lcos(fill_factor=LATTICE_FILL, pattern=ModulatorPattern(content="phase_rad", sha256=DIGEST)))
+    crossed = run(surface, (0.0, 0.0, -1.0), patterns={DIGEST: _blaze("x", 1.0)}, polarization=JonesVector.linear(_modulated_source_angle(90.0)))
+    (orthogonal,) = arrivals(crossed)
+    assert np.allclose(orthogonal.beam.direction, (0.0, 0.0, 1.0), atol=1e-15)
+    assert orthogonal.detected_power_W is None and orthogonal.power_upper_bound_W == pytest.approx(LATTICE_FILL * LCOS_R, rel=1e-12)
+    assert diffraction_bounded(crossed)
+    assert_ledger_closes(crossed)
 
 
 D_OBLIQUE = np.array([math.sin(30.0 * DEG), 0.0, -math.cos(30.0 * DEG)])
@@ -252,7 +286,7 @@ def test_a_blazed_lcos_ramp_steers_the_modulated_light_by_the_grating_equation(a
     assert np.allclose(arrival.beam.direction, expected, atol=1e-12, rtol=0.0)
     assert arrival.detected_power_W is None and arrival.power_upper_bound_W == pytest.approx(LCOS_FILL * LCOS_R, rel=1e-9)
     assert arrival.ray_opl_defined and arrival.beam.gaussian is not None
-    assert MODULATOR_POWER_BOUNDED in causes(result)
+    assert MODULATOR_POWER_BOUNDED in causes(result) and diffraction_bounded(result)
     assert_ledger_closes(result)
 
 

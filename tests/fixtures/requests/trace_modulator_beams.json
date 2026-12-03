@@ -306,7 +306,7 @@
       ],
       "geometry": "plane",
       "interaction": {
-       "fill_factor": 0.9555,
+       "fill_factor": 1.0,
        "kind": "modulator",
        "mechanism": "lcos_phase",
        "modulated_polarization_angle_deg": 30.0,

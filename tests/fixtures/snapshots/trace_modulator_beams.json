@@ -109,7 +109,7 @@
    "wavelength_rel": 0.02
   },
   "trace_complete": false,
-  "unknown_fate_power_W": 0.0011400499999920616,
+  "unknown_fate_power_W": 0.001099999999994332,
   "untraced_light_included": false
  },
  "interference": [],
@@ -124,16 +124,17 @@
     "cause": "MODULATOR_POWER_BOUNDED",
     "path_id": "S2#0",
     "power_upper_bound_W": 0.0009199999999999997,
+    "reason": "MODULATOR_DIFFRACTION_IN_ANALYSIS",
     "wavelength_nm": 532.0
    },
    "status": "OUT_OF_MODEL_SCOPE",
-   "suggested_action": "state the device's reflectance and response, or use the modulator analyses for the light a pattern diffracts"
+   "suggested_action": "state the device's reflectance and response, and use the modulator analysis (results modulator) for the light its pixels and pattern diffract"
   }
  ],
  "layout": null,
  "manifest": {
-  "design_projection_hash": "9c1ee850b02af8a05e228fa504daa7ed30e39d307e5ed40f3424470f16ce91ff",
-  "input_hash_identity_masked": "9d2bc9d0fddd6b8c449931089fb350326948a61cef70f520e80eb53ebdcc2ff6",
+  "design_projection_hash": "1e8307a65ab481e593e944e7b976419cf48f2b38359e2dad2d5ff87cd17d173d",
+  "input_hash_identity_masked": "494d29f3b50f0985c9d7266468be715b530272b659cc486975756ff0f02fc027",
   "manifest_version": "1.0.0",
   "model_scope": [
    "geometric_optics_3d: plane, sphere and sag surfaces (conic, even asphere, cylinder, off-axis sections), reflection, Snell refraction, TIR, ideal thin lens, apertures, grating order directions (vector grating equation)",
@@ -297,10 +298,10 @@
    "zero_vector_tol": 1e-12
   },
   "prng_id": null,
-  "project_hash_identity_masked": "aa8a88f6321025ced652aa02b2b3d9e8a0efc178ef47bbe8ced0543a1e0f74c4",
+  "project_hash_identity_masked": "10165415d4d721d2e3a0125fa1475b50bde15cf0282077001d99a3597bf467f4",
   "random_seed": null,
-  "result_hash": "291b940849f535d14744c591674d9861931cd323ac531152d7fd8215f3bac381",
-  "trace_hash": "dfeea07cccd0ee74ad938604efde9244f1924a501cf8cd70b135885ae8ec1534",
+  "result_hash": "2d6e361fdc9511e7f07eb04cf37560427cab4fa3b4ece7b84a4471cd0759ef39",
+  "trace_hash": "d7dc0b155fd205ba623428c0d118ff649970cc37f5700a544f16c49b3ddfa306",
   "warnings": []
  },
  "observations": [
@@ -380,12 +381,12 @@
       "phase_rad": 0.608349,
       "polarization": {
        "ex": [
-        0.40945218607473244,
-        0.4507989773375105
+        0.4188782866515392,
+        0.4611769326759378
        ],
        "ey": [
-        -0.3144794600633389,
-        -0.6246453861989278
+        -0.32171916990178107,
+        -0.6390255029387972
        ]
       },
       "position_mm": [
@@ -393,7 +394,7 @@
        -5.82867087928207e-15,
        60.0
       ],
-      "power_W": 0.0008599499999512595,
+      "power_W": 0.0008999999999489892,
       "source_id": "S1",
       "spectral_index": 0,
       "wavelength_nm": 532.0
@@ -403,7 +404,7 @@
      "coherence_group": "source:S1",
      "coherence_length_mm": null,
      "crossing_index": 0,
-     "detected_power_W": 0.0008599499999512595,
+     "detected_power_W": 0.0008999999999489892,
      "detected_power_min_W": null,
      "direction_uvn": [
       0.6,
@@ -454,18 +455,18 @@
      ],
      "parent_path_id": null,
      "polarization_state": {
-      "azimuth_in_plane_deg": 47.278101599131965,
+      "azimuth_in_plane_deg": 47.27810159913197,
       "degree_of_polarization": 1.0,
-      "ellipticity_deg": -7.687071237388734,
+      "ellipticity_deg": -7.687071237388737,
       "handedness": "RIGHT",
       "major_axis": [
-       0.6046648322918213,
+       0.6046648322918212,
        0.6547667053394663,
-       -0.4534986242188659
+       -0.45349862421886583
       ],
       "s1": -0.1374595949277447,
       "s2": -0.9543666578728176,
-      "s3": -0.2651209952134471
+      "s3": -0.2651209952134472
      },
      "pupil_centroid_uv_mm": [
       45.0,
@@ -679,19 +680,19 @@
    "power_by_wavelength": [
     {
      "complete": false,
-     "power_W": 0.0008599499999512595,
-     "untraced_power_W": 0.0011400499999920616,
+     "power_W": 0.0008999999999489892,
+     "untraced_power_W": 0.001099999999994332,
      "wavelength_nm": 532.0
     }
    ],
    "power_complete": false,
-   "power_lower_bound_W": 0.0008599499999512595,
+   "power_lower_bound_W": 0.0008999999999489892,
    "power_upper_bound_W": 0.002,
    "quantity_state": "BOUNDED",
    "status": "PASS",
    "superpositions": [],
-   "total_power_W": 0.0008599499999512595,
-   "untraced_power_W": 0.0011400499999920616,
+   "total_power_W": 0.0008999999999489892,
+   "untraced_power_W": 0.001099999999994332,
    "value_basis": {
     "total_power_W": {
      "kind": "LOWER_BOUND",
@@ -703,7 +704,7 @@
        ],
        "code": "OUT_OF_MODEL_SCOPE",
        "part": "OUT_OF_MODEL",
-       "upper": 0.0011400499999920616
+       "upper": 0.001099999999994332
       },
       {
        "code": "FAINT_LIGHT_BOUNDED",
@@ -768,7 +769,7 @@
   {
    "branch_kind": null,
    "branch_surface_id": null,
-   "final_power_W": 0.0008599499999512595,
+   "final_power_W": 0.0008999999999489892,
    "geometric_path_length_mm": 104.99999999999999,
    "lineage": [
     "LCOS/modulator:modulator",
@@ -815,8 +816,8 @@
      "length_mm": 75.0,
      "medium_id": "air",
      "optical_path_length_mm": 75.0,
-     "power_end_W": 0.0008599499999512595,
-     "power_start_W": 0.0008599499999512595,
+     "power_end_W": 0.0008999999999489892,
+     "power_start_W": 0.0008999999999489892,
      "refractive_index": 1.0,
      "start_mm": [
       -3.552713678800501e-15,
@@ -911,9 +912,9 @@
     "element_id": "LCOS",
     "sinks": {
      "APERTURE_TRUNCATION": 5.7e-14,
-     "UNMODELLED_RESPONSE": 0.00014004999999206165
+     "UNMODELLED_RESPONSE": 9.999999999433194e-05
     },
-    "total_loss_W": 0.00014005000004906166
+    "total_loss_W": 0.00010000000005133195
    }
   ],
   "conserved": true,
@@ -934,7 +935,7 @@
     "element_id": "LCOS",
     "kind": "UNMODELLED_RESPONSE",
     "path_id": "S1#0",
-    "power_W": 0.00014004999999206165,
+    "power_W": 9.999999999433194e-05,
     "source_id": "S1",
     "spectral_index": 0,
     "surface_id": "LCOS/modulator",
@@ -945,7 +946,7 @@
     "element_id": "observation",
     "kind": "DETECTED",
     "path_id": "S1#0",
-    "power_W": 0.0008599499999512595,
+    "power_W": 0.0008999999999489892,
     "source_id": "S1",
     "spectral_index": 0,
     "surface_id": "observation/D",
@@ -968,13 +969,13 @@
     "conserved": true,
     "input_power_W": 0.001,
     "observed_W": {
-     "D": 0.0008599499999512595
+     "D": 0.0008999999999489892
     },
     "residual_W": -3.211406834902064e-16,
     "sinks": {
      "APERTURE_TRUNCATION": 5.7e-14,
-     "DETECTED": 0.0008599499999512595,
-     "UNMODELLED_RESPONSE": 0.00014004999999206165
+     "DETECTED": 0.0008999999999489892,
+     "UNMODELLED_RESPONSE": 9.999999999433194e-05
     },
     "source_id": "S1",
     "spectral_index": 0,
@@ -993,13 +994,13 @@
     "wavelength_nm": 532.0
    }
   ],
-  "residual_W": -3.209238430557093e-16,
+  "residual_W": -3.213575239247035e-16,
   "tolerance_W": 2.0020000000000006e-12,
   "total_input_W": 0.002,
   "total_sinks": {
    "APERTURE_TRUNCATION": 5.7e-14,
-   "DETECTED": 0.0008599499999512595,
-   "UNMODELLED_RESPONSE": 0.0011400499999920616
+   "DETECTED": 0.0008999999999489892,
+   "UNMODELLED_RESPONSE": 0.001099999999994332
   }
  },
  "status": "OUT_OF_MODEL_SCOPE",

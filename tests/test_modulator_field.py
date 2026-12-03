@@ -179,3 +179,17 @@ def test_refusals_carry_their_code(call, code):
     with pytest.raises(ModulatorFieldError) as refused:
         call()
     assert refused.value.code == code
+
+
+def test_the_documented_far_field_distance_is_where_the_collection_bound_reaches_its_limit():
+    """``COLLECTION_FAR_FIELD_RAYLEIGH_RANGES``: for a beam whose waist lies on the device at normal incidence the projected
+    and propagated squared radii differ by ``1 + 1 / K^2`` on both axes, and the bound (two axes) reaches the limit at K."""
+    from os_optics.results.modulator_field import (
+        COLLECTION_FAR_FIELD_MAX_ERROR,
+        COLLECTION_FAR_FIELD_RAYLEIGH_RANGES,
+        _gaussian_spread_error,
+    )
+
+    k = COLLECTION_FAR_FIELD_RAYLEIGH_RANGES
+    assert 2 * _gaussian_spread_error(1 + 1 / (k * k)) == pytest.approx(COLLECTION_FAR_FIELD_MAX_ERROR, rel=2e-3)
+    assert _gaussian_spread_error(1.0) == 0.0 and _gaussian_spread_error(2.0) == pytest.approx(_gaussian_spread_error(0.5), rel=1e-12)

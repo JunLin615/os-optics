@@ -1,6 +1,6 @@
 """The Engine ``modulator`` interaction (``contracts.optics.ModulatorInteraction``): its contract, its lowering onto the
 plane frame (in-plane angles from the surface's ``aperture_u_axis``, mirror normals turned with the component pose) and the
-ray trace's basic cases (a specular face of power fill_factor x reflectance, a DMD's tilted mirror normals, a pattern or an
+ray trace's basic cases (a specular face of power fill_factor x reflectance, a value at fill factor 1 and a bound below, a DMD's tilted mirror normals, a pattern or an
 unstated reflectance bounding the power, light from behind blocked; the full trace behaviour: ``test_modulator_trace.py``)."""
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from os_optics.contracts.optics import RectangularAperture
 from os_optics.errors import EngineInputError
 from os_optics.optics.materials.library import MaterialLibrary
 from os_optics.optics.modulator import DEG_TO_RAD
-from os_optics.optics.rays.tracer import MODULATOR_POWER_BOUNDED
+from os_optics.optics.rays.tracer import MODULATOR_DIFFRACTION_IN_ANALYSIS, MODULATOR_POWER_BOUNDED
 from os_optics.scene.lower import lower_scene
 from os_optics.validation.pipeline import evaluate
 
@@ -175,21 +175,29 @@ def mirror_run(surface: PlaneSurface, patterns=None):
 
 
 def test_an_lcos_reflects_fill_factor_times_reflectance_and_books_the_rest_as_unmodelled():
-    result = mirror_run(face(lcos()))
+    """A fill factor of 1 reflects the beam whole: reflectance x its power, the rest unmodelled. Below 1 the pixel lattice
+    spreads the light into orders: the specular beam carries at most fill factor x reflectance, a bound."""
+    result = mirror_run(face(lcos(fill_factor=1.0)))
     (arrival,) = result.observations[0].arrivals
-    assert arrival.detected_power_W == pytest.approx(0.9555 * 0.9, rel=1e-9)
+    assert arrival.detected_power_W == pytest.approx(0.9, rel=1e-9)
     assert arrival.uv_mm == pytest.approx((0.0, 0.0), abs=1e-9) and arrival.aoi_deg == pytest.approx(0.0, abs=1e-9)
     (line,) = result.power_budget.lines
-    assert line.conserved and line.sinks["UNMODELLED_RESPONSE"] == pytest.approx(1.0 - 0.9555 * 0.9, rel=1e-9)
+    assert line.conserved and line.sinks["UNMODELLED_RESPONSE"] == pytest.approx(1.0 - 0.9, rel=1e-9)
     assert not any(i.code == "OUT_OF_MODEL_SCOPE" for i in result.issues)
+    lattice = mirror_run(face(lcos()))
+    (arrival,) = lattice.observations[0].arrivals
+    assert arrival.detected_power_W is None and arrival.power_upper_bound_W == pytest.approx(0.9555 * 0.9, rel=1e-9)
+    (line,) = lattice.power_budget.lines
+    assert line.conserved and line.sinks == {"UNMODELLED_RESPONSE": pytest.approx(1.0, rel=1e-12)}
+    assert any(i.numerical_context.get("reason") == MODULATOR_DIFFRACTION_IN_ANALYSIS for i in lattice.issues if i.code == "OUT_OF_MODEL_SCOPE")
 
 
 def test_an_lcos_showing_a_drive_level_reflects_like_its_phase():
     """A uniform drive level is a uniform phase through the response at the light's wavelength (here 64 of 256 levels over
     2 pi: pi / 2); the face reflects the same power, and with no response at the wavelength the power is bounded."""
-    shown = mirror_run(face(lcos(pattern=ModulatorPattern(content="levels", uniform_value=64.0))))
-    assert shown.observations[0].arrivals[0].detected_power_W == pytest.approx(0.9555 * 0.9, rel=1e-9)
-    other = lcos(pattern=ModulatorPattern(content="levels", uniform_value=64.0),
+    shown = mirror_run(face(lcos(pattern=ModulatorPattern(content="levels", uniform_value=64.0), fill_factor=1.0)))
+    assert shown.observations[0].arrivals[0].detected_power_W == pytest.approx(0.9, rel=1e-9)
+    other = lcos(pattern=ModulatorPattern(content="levels", uniform_value=64.0), fill_factor=1.0,
                  responses=(ModulatorLinearResponse(wavelength_nm=633.0, levels=256, stroke_rad=2.0 * math.pi, data_kind="assumed"),))
     bounded = mirror_run(face(other))
     assert any(i.numerical_context.get("cause") == MODULATOR_POWER_BOUNDED for i in bounded.issues if i.code == "OUT_OF_MODEL_SCOPE")
@@ -204,7 +212,8 @@ def test_a_dmd_reflects_about_the_tilted_mirror_normal_of_the_state_it_shows(sta
     reach = 100.0 * math.tan(24.0 * DEG_TO_RAD) / math.sqrt(2.0)
     assert abs(arrival.uv_mm[0]) == pytest.approx(reach, rel=1e-9) and arrival.uv_mm[0] == pytest.approx(arrival.uv_mm[1], rel=1e-9)
     assert arrival.aoi_deg == pytest.approx(24.0, rel=1e-9)
-    assert arrival.detected_power_W == pytest.approx(0.92 * 0.88, rel=1e-9)
+    # (the mirror lattice is a blazed grating: the beam carries at most fill factor x mirror reflectance, a bound)
+    assert arrival.detected_power_W is None and arrival.power_upper_bound_W == pytest.approx(0.92 * 0.88, rel=1e-9)
     on = mirror_run(face(dmd())).observations[0].arrivals[0]
     assert (math.copysign(1.0, arrival.uv_mm[0]) == math.copysign(1.0, on.uv_mm[0])) == (state == 1.0)
 
@@ -224,7 +233,7 @@ def test_a_patterned_face_bounds_the_power_and_its_array_travels_beside_the_requ
     phases[:, COUNT[0] // 2:] = math.pi  # (a binary phase grating: the light it diffracts is the analyses')
     digest = "ab" * 32
     # (the source's light is polarized along global Y: the device modulates it there)
-    surface = face(lcos(pattern=ModulatorPattern(content="phase_rad", sha256=digest), modulated_polarization_angle_deg=90.0))
+    surface = face(lcos(pattern=ModulatorPattern(content="phase_rad", sha256=digest), modulated_polarization_angle_deg=90.0, fill_factor=1.0))
     missing = mirror_run(surface)
     assert missing.status.value == "FAIL" and any(i.code == "INVALID_INPUT" for i in missing.issues)
     result = mirror_run(surface, {digest: phases})
@@ -235,7 +244,7 @@ def test_a_patterned_face_bounds_the_power_and_its_array_travels_beside_the_requ
     assert line.conserved and line.sinks["UNMODELLED_RESPONSE"] + line.sinks.get("DETECTED", 0.0) == pytest.approx(1.0, rel=1e-12)
     # an array whose pixels all show one value is that uniform value
     flat = mirror_run(surface, {digest: np.zeros((COUNT[1], COUNT[0]))})
-    assert flat.observations[0].arrivals[0].detected_power_W == pytest.approx(0.9555 * 0.9, rel=1e-9)
+    assert flat.observations[0].arrivals[0].detected_power_W == pytest.approx(0.9, rel=1e-9)
 
 
 def test_light_from_behind_meets_the_back_of_the_device_and_is_blocked():

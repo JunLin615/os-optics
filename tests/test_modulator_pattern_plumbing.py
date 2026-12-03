@@ -95,7 +95,8 @@ def test_a_trace_refuses_a_pattern_file_whose_array_it_was_not_given(twin_runs):
     # with the run's store it traces the one beam the run traced
     read, _ = lower_scene(request.project, cfg, library, patterns=run.patterns)
     arrivals = Tracer(read, library, cfg, include_pupil=True).run().arrivals
-    assert [a.observation_id for a in arrivals] == ["OUT"] and arrivals[0].power_W == pytest.approx(8.096e-4, rel=1e-12)
+    # (the mirror lattice diffracts the on-state light: the beam carries at most fill factor x mirror reflectance of it)
+    assert [a.observation_id for a in arrivals] == ["OUT"] and arrivals[0].power_bound_W == pytest.approx(8.096e-4, rel=1e-12)
 
 
 def test_the_analyses_of_a_file_pattern_run_equal_those_of_its_uniform_twin(twin_runs):
@@ -103,13 +104,17 @@ def test_the_analyses_of_a_file_pattern_run_equal_those_of_its_uniform_twin(twin
     assert file_run.identity()["trace_hash"] == uniform_run.identity()["trace_hash"]
     ghosts = _quantities(file_run.ghosts("OUT"))
     assert ghosts == _quantities(uniform_run.ghosts("OUT"))
-    primary = dict((q[0], q[2]) for q in ghosts)["SRC#0.primary_power_relative_to_line"]
-    assert primary == pytest.approx(0.8096, rel=1e-9)  # (fill factor x mirror reflectance: the on-state beam, alone)
+    (primary,) = [q for q in file_run.ghosts("OUT").quantities if q.quantity_id == "SRC#0.primary_power_relative_to_line"]
+    # (the on-state beam, alone, carries at most fill factor x mirror reflectance: the lattice diffracts it, a bound)
+    assert primary.state.value == "BOUNDED" and primary.reason == "BEAM_POWER_UNKNOWN" and primary.value is None
+    assert primary.interval.lower == 0.0 and primary.interval.upper == pytest.approx(0.8096, rel=1e-9)
     assert _quantities(file_run.imaging("OUT")) == _quantities(uniform_run.imaging("OUT"))
     asked = [{"reading_id": "p", "metric": "power_W", "observation_id": "OUT", "source_id": "SRC"}]
     answers = file_run.readings(asked)
     assert answers == uniform_run.readings(asked)
-    assert answers[0]["quantity"]["value"] == pytest.approx(8.096e-4, rel=1e-12)
+    # (a transparent plane: light of unknown power may cross it more than once, so the reading is bounded below only)
+    assert answers[0]["quantity"]["state"] == "BOUNDED" and answers[0]["quantity"]["value"] is None
+    assert answers[0]["quantity"]["interval"]["lower"] == 0.0
 
 
 def test_results_readings_of_a_file_pattern_run_on_the_command_line(twin_runs, tmp_path):
@@ -119,7 +124,8 @@ def test_results_readings_of_a_file_pattern_run_on_the_command_line(twin_runs, t
     code, reply = _cli(["results", "readings", str(twin_runs["directory"]), "--readings", str(readings)])
     assert code == 0, reply
     (answer,) = reply["readings"]
-    assert answer["quantity"]["value"] == pytest.approx(8.096e-4, rel=1e-12)
+    assert answer["quantity"] == twin_runs["file"].readings(json.loads(readings.read_text(encoding="utf-8")))[0]["quantity"]
+    assert answer["quantity"]["state"] == "BOUNDED"
 
 
 # ----------------------------------------------------------------------------------------------- the Project's surfaces
@@ -300,4 +306,5 @@ def test_a_polarization_reading_over_several_routes_is_ambiguous_with_its_candid
 def test_a_reading_carries_no_verdict_on_a_target(twin_runs):
     (answer,) = twin_runs["file"].readings([{"reading_id": "p", "metric": "power_W", "observation_id": "OUT", "source_id": "SRC"}])
     message = answer["quantity"]["message"]
-    assert message.endswith("the plane receives at least 0.0008096 W") and "the target is met" not in message, message
+    # (the on-state beam's power is a bound: the plane receives at least nothing for sure, and no verdict is stated)
+    assert message.endswith("the plane receives at least 0 W") and "the target is" not in message and "not met" not in message, message

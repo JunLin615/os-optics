@@ -193,12 +193,16 @@ def test_the_faraday_snapshot_holds_the_hand_values():
 
 
 def test_the_modulator_snapshot_holds_the_hand_values():
-    """1 mW on each device: the LCOS returns fill 0.9555 x R 0.9 of it at 36.87 deg; the all-on DMD at most fill 0.92 of it, 24 deg off its normal."""
+    """1 mW on each device: the LCOS (fill factor 1: no lattice diffracts it) returns R 0.9 of it at 36.87 deg; the all-on DMD at
+    most fill 0.92 of it, 24 deg off its normal, its power bounded since the mirror lattice diffracts it."""
 
-    lcos, dmd = _snapshot("trace_modulator_beams")["observations"][0]["arrivals"]
-    assert lcos["detected_power_W"] == pytest.approx(1e-3 * 0.9555 * 0.9, rel=1e-9) and lcos["aoi_deg"] == pytest.approx(36.869897645844, abs=1e-9)
+    snapshot = _snapshot("trace_modulator_beams")
+    lcos, dmd = snapshot["observations"][0]["arrivals"]
+    assert lcos["detected_power_W"] == pytest.approx(1e-3 * 0.9, rel=1e-9) and lcos["aoi_deg"] == pytest.approx(36.869897645844, abs=1e-9)
     assert dmd["beam"]["power_W"] is None and dmd["power_upper_bound_W"] == pytest.approx(9.2e-4, rel=1e-12)
     assert dmd["aoi_deg"] == pytest.approx(24.0, abs=1e-9)
+    (bounded,) = [i for i in snapshot["issues"] if i["numerical_context"].get("cause") == "MODULATOR_POWER_BOUNDED"]
+    assert bounded["numerical_context"]["reason"] == "MODULATOR_DIFFRACTION_IN_ANALYSIS"
 
 
 def test_the_emitter_snapshot_accounts_for_every_watt():

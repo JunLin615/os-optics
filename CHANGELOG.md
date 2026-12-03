@@ -45,10 +45,16 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   - The ray trace splits the light (PHYSICS_SCOPE P10m): a DMD into an on beam and an off beam by the share of the
     beam's spot on each mirror state, each reflected about its state's tilted normal; an LCOS into the field across its
     modulated axis, reflected specularly, and the modulated field, steered by the pattern's mean phase gradient (a
-    uniform value is a reflecting retarder). Each carries `fill_factor x reflectance`. The modulated beam's power, and
-    any power without a stated reflectance, is an upper bound (`OUT_OF_MODEL_SCOPE`, `MODULATOR_POWER_BOUNDED`): the
-    pattern's diffraction efficiency is not computed. A pattern that is not one ramp leaves the modulated beam with no
-    Gaussian beam and no optical path; network exports through a modulator are refused (`PHASE_UNDEFINED_MODULATOR`).
+    uniform value is a reflecting retarder). Each carries at most its share x `fill_factor x reflectance`. The pixel
+    lattice and the pattern spread that light into diffraction orders the trace does not follow, so every DMD beam, and
+    every LCOS beam except a uniform value on a `fill_factor` of exactly 1 with a stated reflectance, states its power as
+    that upper bound (`power_upper_bound_W`; `OUT_OF_MODEL_SCOPE`, `MODULATOR_POWER_BOUNDED`, reason
+    `MODULATOR_DIFFRACTION_IN_ANALYSIS`), never as a value; `results modulator` computes the orders. Directions, the
+    ledger (the incident power booked once to `UNMODELLED_RESPONSE`) and the arithmetic shared by every runtime are as
+    before. A pattern that is not one ramp leaves the modulated beam with no Gaussian beam and no optical path; network
+    exports through a modulator, or behind a modulator's bounded or unfollowed beam, are refused
+    (`PHASE_UNDEFINED_MODULATOR`). The ghost analysis states a primary behind a modulator `BOUNDED`
+    (`BEAM_POWER_UNKNOWN`) and a ghost carrying such light `UNKNOWN`, never a `KNOWN` 0.
   - `set_component_product` / `set_component_model` keep the component's pattern; a native modulator's component
     template shows a uniform start pattern.
   - Contracts: Engine schema 1.13.0 (the `modulator` interaction); public catalog schema 3.7 (category `MODULATOR`,
@@ -66,6 +72,15 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
     settings name the device, pattern digest, phase-response digest, wavelength and power normalization). Relative
     powers are fractions of the light on the pixel array; absolute ones are known with a stated reflectance and bounded
     (`REFLECTANCE_NOT_STATED`, `INCIDENT_POWER_UNKNOWN`) otherwise.
+  - Each mirror state of a DMD sends out the power its mirrors receive: the states' fields are scaled so each state's
+    propagating power equals its share of the light on the array, keeping their coherent sum and the lattice orders (a
+    50/50 pattern gives two clusters of 0.459 and 0.461 of the light, not 0.55 and 0.37). Uniform patterns and LCOS
+    results are unchanged, bit for bit.
+  - `COLLECTION` projects directions straight to the plane only in the far field of the beams on the device. It states
+    the bound on its error against Gaussian propagation (`arrays.collection.far_field`, the validity check
+    `collection_far_field_error`, limit `COLLECTION_FAR_FIELD_MAX_ERROR` 0.01, reached at about 6.92 Rayleigh ranges);
+    beyond the limit the collected powers are `OUT_OF_MODEL_SCOPE` (`COLLECTION_NOT_FAR_FIELD`) with an estimate,
+    never `KNOWN`.
   - Refusals are codes (`MODULATOR_FIELD_*`, exit 1), among them `MODULATOR_FIELD_COLLECTION_OBSTRUCTED` for an
     element between the device and the collecting plane.
   - `scripts/modulator_system_evidence.py` runs a vortex on an LCOS and the orders of a striped micromirror array

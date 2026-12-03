@@ -3419,27 +3419,34 @@ without a valid Gaussian state (an extended emitter's ray, an obstructed chief r
 state's normal, `d' = d - 2 (d . n') n'`, with the share `s` of the spot in that state and the power
 `P fill_factor R s`. Its polarization reflects as from an ideal metal mirror about `n'`. Its Gaussian beam is reflected
 by the face's footprint when the whole spot shows one state; on a mixed spot each beam is cut by the pattern, so it has no
-Gaussian beam and no optical path (`TRANSMISSION_MAP_VARIES_ACROSS_BEAM`). A state's power is a value when `R` is
-stated and the spot is a Gaussian's; otherwise it is at most `P fill_factor R` (R 1 when not stated):
-`OUT_OF_MODEL_SCOPE`, `MODULATOR_POWER_BOUNDED`.
+Gaussian beam and no optical path (`TRANSMISSION_MAP_VARIES_ACROSS_BEAM`). A state's power is never a value: the mirror
+lattice is a blazed grating that spreads each state's light into diffraction orders `lambda / pitch` apart (P10n), and the
+geometric beam stands for all of them. It is at most `P fill_factor R s` (R 1 when not stated), the arrival's
+`power_upper_bound_W`: `OUT_OF_MODEL_SCOPE`, `MODULATOR_POWER_BOUNDED`, reason `MODULATOR_DIFFRACTION_IN_ANALYSIS`
+(`results modulator` computes the orders). Without a Gaussian spot the share is not known and each state's beam is at
+most `P fill_factor R`. The incident power is booked once to `UNMODELLED_RESPONSE`, so the ledger closes.
 
 **LCOS (`lcos_phase`).** Across each ray the field is split along the modulated axis `a`: `a_t = a - (a . d) d`,
 normalized (the extraordinary field of a uniaxial layer of axis `a`), and `b_t = d x a_t`. Both reflect as from an ideal
-metal mirror with the power factor `fill_factor R`.
+metal mirror with the power factor `fill_factor R`. A fill factor below 1 makes the pixels a lattice of apertures that
+spreads every beam into orders `lambda / pitch` apart: each beam's power is then a bound (reason
+`MODULATOR_DIFFRACTION_IN_ANALYSIS`), and only a device whose fill factor is exactly 1 can return a value.
 
 * A spot whose every pixel shows one value is a uniform reflecting retarder: one beam, reflected about `n`, the `a_t`
   component times `A exp(i phi)` of that value (`phi` the phase, `A` its amplitude: 1 for `phase_rad` patterns and
   linear responses). The phase is carried in the polarization, not in the optical path. The power is known when `R` is
-  stated, the value has a phase at the light's wavelength and, for `A` other than 1, the polarization is known.
+  stated, the fill factor is 1, the value has a phase at the light's wavelength and, for `A` other than 1, the
+  polarization is known.
 * Otherwise the `b_t` component (the orthogonal beam) reflects about `n` with its share of the power, known when `R` is
-  stated and the polarization is known. Of a beam whose polarization is open (magnitudes with an arbitrary relative
+  stated, the fill factor is 1 and the polarization is known. Of a beam whose polarization is open (magnitudes with an arbitrary relative
   phase, behind a TE / TM response) either component may carry all of it: each beam is bounded by `fill_factor R` of the
   whole incident power. The `a_t` component (the modulated beam) is steered by the pattern's mean
   phase gradient across the spot: the ramp `(g_u, g_v)` (rad/mm) is the spot-weighted mean of the pixel-to-pixel
   phase steps, each wrapped into `[-pi, pi]`, and adds to the tangential wavevector,
   `n t' = n t_specular + (lambda / 2 pi) (g_u u + g_v v)`. A blazed ramp of `P` pixels of pitch `p` per `2 pi` steers by
-  `sin(theta) = lambda / (P p)`. Its power is always a bound (`MODULATOR_POWER_BOUNDED`): the share a pattern puts into
-  the steered order is a diffraction efficiency the trace does not compute. Its optical path adds the ramp's phase at the
+  `sin(theta) = lambda / (P p)`. Its power is always a bound (`MODULATOR_POWER_BOUNDED`, reason
+  `MODULATOR_DIFFRACTION_IN_ANALYSIS`): the share a pattern puts into the steered order is a diffraction efficiency the
+  trace does not compute (`results modulator` does). Its optical path adds the ramp's phase at the
   hit, `lambda phi / 2 pi`, when the weighted RMS of the phase about the ramp is within `PHASE_RESIDUAL_TOL_RAD`
   (0.01 rad); a pattern that is not one ramp across the spot (a lens, a vortex, a hologram) leaves no Gaussian beam and
   no optical path (`TRANSMISSION_MAP_PHASE_STRUCTURE`). Drive levels with no response at the light's wavelength have no
@@ -3457,11 +3464,13 @@ its thickness.
 * A DMD of `+/-12 deg` about the `45 deg` diagonal lit at `24 deg` along that diagonal: every chief ray obeys the law of
   reflection about the Rodrigues-rotated mirror normal (`1e-12`); the on beam leaves along the device normal and the off
   beam at `48 deg` (`1e-6 deg`).
-* A half-on DMD with the beam centred on, `0.15 mm` and `-0.3 mm` from the edge: each state's power against
-  `fill_factor R erfc` of the half-plane (`3e-4` absolute).
+* A half-on DMD with the beam centred on, `0.15 mm` and `-0.3 mm` from the edge: each state's power bound against
+  `fill_factor R erfc` of the half-plane (`3e-4` absolute); every DMD beam is bounded with the reason
+  `MODULATOR_DIFFRACTION_IN_ANALYSIS` and the ledger books the incident power to `UNMODELLED_RESPONSE`.
 * An LCOS showing a uniform phase 0 against an ideal mirror (`1e-9` relative); a uniform half-wave rotates linear light
   about the modulated axis; a blazed ramp along `+/-u` and `+/-v` steers by the grating equation (`1e-12`); light polarized
-  across the modulated axis stays specular with its power known; without a stated reflectance every power is a bound.
+  across the modulated axis stays specular with its power known (fill factor 1); a fill factor below 1 bounds every beam
+  by the lattice's diffraction; without a stated reflectance every power is a bound.
 * Every run closes its ledger; `tests/fixtures/requests/trace_modulator_beams.json` runs the same arithmetic in every
   runtime.
 
@@ -3486,7 +3495,8 @@ Unpolarized light puts half its power in each. A beam whose polarization the run
 field, or with an open relative phase) is not taken as unpolarized: every summed relative power states its interval over every
 polarization, `[min(P_a, P_b), max(P_a, P_b)]` per such beam (its two components add in irradiance, so the interval is exact), with
 `POLARIZATION_UNKNOWN`; the maps take an equal split and are an estimate. DMD: a mirror in state `s` radiates the same envelope about the direction its
-tilted face reflects the beam into, and the two states add coherently, `F = E_on AF_on + E_off AF_off`. The array factor over the region's
+tilted face reflects the beam into, and the two states add coherently, `F = c_on E_on AF_on + c_off E_off AF_off`, each state's amplitude
+factor `c_s` conserving its flux (below). The array factor over the region's
 pixels is a matrix Fourier transform (two matrix products) onto the requested grid: any sampling, no transform-size limit.
 
 **Coordinates.** Direction cosines `(alpha, beta)` along device +X and +Y; the reference `(alpha_0, beta_0)` is the strongest beam's specular
@@ -3499,7 +3509,14 @@ pixel centres (x / y components when the beam states a Jones vector).
 **Power.** `relative` values are fractions of the power incident on the pixel array. The density over direction cosines is `gamma |F|^2`
 (`gamma = sqrt(1 - alpha^2 - beta^2)`, zero for evanescent directions), each independent field scaled so that its total over every propagating
 direction equals its power on the active apertures: the relative power over the hemisphere is the delivered fraction, `fill_factor` for a DMD
-and `fill_factor (|J_a|^2 <amplitude^2> + |J_b|^2)` for an LCOS. The propagating integral uses the lattice's periodicity (the field's
+and `fill_factor (|J_a|^2 <amplitude^2> + |J_b|^2)` for an LCOS. A DMD's mirror states conserve their flux each: a tilted mirror sends out the
+power it receives, but a wave leaving at `gamma_s` (the cosine of the state's reflected direction about the device normal) carries `gamma_s`
+times its field's power through the face, so one normalization for both states would weight the off cluster by `gamma_off / gamma_on` (cos 48
+deg = 0.67 for +/-12 deg mirrors lit at 24 deg) and hand the difference to the on cluster. Each state's amplitude factor `c_s` (`c_s^2 ~ P_s /
+T_ss`, `T_ss` the state's own propagating integral and `P_s` its power on its active apertures; to first order `sqrt(gamma_in / gamma_s)`)
+makes the state alone carry `P_s` = its share of the lit mirrors x `fill_factor`; the coherent sum, its interference between the states and the
+lattice orders are kept, and one common factor brings the total to the delivered fraction (`arrays.summary.beams[].state_scale`). A uniform
+pattern (one state) and an LCOS are unchanged by it. The propagating integral uses the lattice's periodicity (the field's
 autocorrelation by FFT against the Fourier coefficients of the obliquity-weighted envelope summed over all lattice replicas, resolved with 32
 samples per lattice period): a quadrature. Against a sum over every propagating order the hemisphere holds the delivered fraction within
 1e-4 (relative) near normal incidence, 5e-4 up to 40 deg and 2e-3 up to 60 deg for pitches of 1.9 wavelengths and more, less for a coarser
@@ -3512,7 +3529,16 @@ power on the array.
 projection. Each beam's radius along each pixel axis is at least four pitches (`beam_radius_pitches`); below, the field varies within a pixel and
 every value but the incident power is `OUT_OF_MODEL_SCOPE` (`BEAM_BELOW_PIXEL_SCALE`), an estimate. At four pitches a uniform pattern's strongest
 order lies within 1 % of its wide-beam value (fill factor 0.9: 0.9 %; 3.6 % at two pitches, 0.4 % at six, 0.13 % at ten). `FOURIER_LENS` is paraxial about the reference direction: a marginal sine (region half diagonal over `f` plus the grid's largest
-sine) above 0.2 puts its maps out of the model's domain (`NA_ABOVE_SCALAR_LIMIT`).
+sine) above 0.2 puts its maps out of the model's domain (`NA_ABOVE_SCALAR_LIMIT`). `COLLECTION` holds in the far field only: it
+projects directions from the beam's spot, while within a few Rayleigh ranges of the beam on the device the light has not yet spread
+into them (a 0.3 mm disk 120 mm from a 0.2 mm beam passes 96.5 % of it, the projection all of it). Each outgoing beam is taken as the
+incident Gaussian (`q = z + i z_R`) scaled by the footprint's stretch (`(gamma_out / gamma_in)^2`); over the plane's distances and
+directions the ratio of its projected to its propagated squared radius, `L^2 / (z_R^2 + (z + L)^2)`, bounds how far the collected power
+can be off over any area (the total variation distance of the two Gaussians, per axis, summed; a fraction of the delivered light,
+`collection.far_field.error_bound`, validity check `collection_far_field_error`). Above 1 % the collected values are
+`OUT_OF_MODEL_SCOPE` (`COLLECTION_NOT_FAR_FIELD`), an estimate: for a beam whose waist lies on the device at normal incidence a plane
+nearer than 6.92 Rayleigh ranges; a beam converging or diverging on the device needs more. The collection's bins are the region's
+resolution `lambda / (N pitch)`, or finer so that the area's directions span at least 64 of them.
 
 **Validated** (`tests/test_modulator_field_reference.py`, references in numpy / scipy only; `tests/test_modulator_field.py`): a charge-5
 vortex (`5 atan2(y, x)`, 532 nm, `w` = 0.5 mm, `f` = 100 mm, 8 um pitch, 1920 x 1200 and 1920 x 1080, fill factor 1 and 0.9555) rings at
@@ -3520,9 +3546,13 @@ vortex (`5 atan2(y, x)`, 532 nm, `w` = 0.5 mm, `f` = 100 mm, 8 um pitch, 1920 x 
 `lambda f / (8 pitch)` within one focal sample along +X, -X and +Y, with the staircase share 0.95253 against the plane-wave 0.95260 (1e-3); `LEVELS`
 through a `LINEAR` and a `TABLE` response equal to their phases (1e-12); micromirrors (+/-12 deg about the diagonal, 24 deg incidence) by the
 law of reflection (on along the normal, off at 48 deg, flat at 24 deg; 1e-12), brightest at the lattice order nearest it; striped mirrors'
-orders by the grating equation (1e-12) and their powers against the plane-wave array factor x single-mirror envelope (2e-4 relative on the
-strongest orders, tolerance 2e-3); reflectance or power removed giving bounds with relative values unchanged; an aperture following an order
-(1e-3); the hemisphere total against the delivered fraction by brute force (2e-4). `tests/test_modulator_field_light.py`: at 20 to 35 deg of
+orders by the grating equation (1e-12) and their powers against the plane-wave array factor x single-mirror envelope with per-state flux
+conservation (3.2e-4 relative on the orders above 1e-2, tolerance 1e-3; without it the strongest order is 21 % high); half the mirrors on and
+half off under a beam centred on the boundary: each state's cluster of lattice orders carries half of the delivered fraction, 0.4591 and
+0.4609 against 0.46, within the leakage of the uniform patterns across the boundary (0.005); reflectance or power removed giving bounds with relative values unchanged; an aperture following an order
+17 Rayleigh ranges away (1e-3); the collection against a Gaussian beam propagated to the plane (waist on, before or past the device,
+centred and offset disks, 0.42 to 30 Rayleigh ranges): within its stated bound (+1.5e-3) everywhere and within 0.6 % where it states the
+far field, out of its domain inside a Rayleigh range; the hemisphere total against the delivered fraction by brute force (2e-4). `tests/test_modulator_field_light.py`: at 20 to 35 deg of
 incidence the analysis's orthogonal fraction times the reflectance equals the trace's known orthogonal power (1e-9); a beam of unknown
 polarization bounded exactly by the beam all modulated and all orthogonal (1e-9), and in a run (an upstream device without a stated
 reflectance) the order table not known and the stated case inside the bounds; beams of 2 to 20 um on 8 um pixels, on a pixel centre and on a
