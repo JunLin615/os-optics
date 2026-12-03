@@ -2928,7 +2928,7 @@ def _engine_request_document(document: Any) -> Any:
 
 @api_method("analysis")
 def linear_optical_network(document: Any, options: Any = None, configuration_id: str | None = None, *,
-                           catalog: Any = None) -> dict[str, Any]:
+                           catalog: Any = None, pattern_files: Any = None, pattern_dir: Any = None) -> dict[str, Any]:
     """The linear optical network of a Project (module docstring): ``{"ok": True, "network", "contract_hash"}``.
 
     ``document``: a Project document (as ``check_project`` takes it) or an Engine request; ``options``: ``{"wavelength_nm",
@@ -2936,7 +2936,9 @@ def linear_optical_network(document: Any, options: Any = None, configuration_id:
     of the one the Project pins (Python hosts; the browser installs its catalog with ``install_catalog``);
     ``configuration_id`` (``project network --configuration``): the configuration to export, of a Project that declares
     configurations (named in the reply as ``configuration_id``; ``CONFIGURATION_UNKNOWN`` for an id it does not declare);
-    the export equals that of the configured Project given as a Project of its own."""
+    the export equals that of the configured Project given as a Project of its own. ``pattern_files`` / ``pattern_dir``
+    (Python hosts; ``project network --pattern-dir``): where the Project's ``FILE`` modulator patterns are read from, as
+    for ``check_project`` (a Project given as a file path finds them beside it)."""
 
     from ..network import NetworkExportError
     from .network import export_linear_optical_network, export_request_network
@@ -2949,7 +2951,9 @@ def linear_optical_network(document: Any, options: Any = None, configuration_id:
             except ValidationError as exc:
                 return _error([LocalRunProblem(LocalRunErrorCode.ENGINE_INPUT_INVALID, f"not a valid Engine request: {_validation_message(exc)}")])
         else:
-            network = export_linear_optical_network(document, catalog=catalog, options=options, configuration_id=configuration_id)
+            files, pattern_dir = _pattern_sources(pattern_files, document, pattern_dir)
+            network = export_linear_optical_network(document, catalog=catalog, options=options, configuration_id=configuration_id,
+                                                    pattern_files=files, pattern_dir=pattern_dir)
     except LocalRunError as exc:
         return _error(exc.problems)
     except NetworkExportError as exc:

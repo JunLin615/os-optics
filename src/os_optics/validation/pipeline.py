@@ -697,6 +697,7 @@ def run_physics(
     component_poses: dict[str, Pose] | None = None,
     recorder: TraceObserver | None = None,
     quad_rule: tuple[NDArray[np.float64], NDArray[np.float64]] | None = None,
+    patterns: Mapping[str, Any] | None = None,
 ) -> PhysicsOutcome:
     """Lower the scene, trace it, and derive observation and interference results: the physics capabilities of ``plan``,
     each run once by the node an evaluation runs (``evaluate``), over a state of this call's own.
@@ -705,9 +706,10 @@ def run_physics(
     ``SENSOR_READINGS`` (the control analysis), ``CHIEF_RAYS`` -- which run every physics capability but the beam pairs.
     ``recorder`` observes the trace step by step (``validation/ray_paths.py``); it cannot change the trace.
     ``quad_rule``: the Gauss-Legendre rule of ``cfg.aperture_quad_sector_nodes`` nodes, from a caller that traces many times
-    in one validation call (control readings) and builds it once."""
+    in one validation call (control readings) and builds it once. ``patterns``: the arrays of the project's modulator
+    pattern files by SHA-256, as for ``evaluate``."""
     ev = _Evaluation(project, cfg, EvaluationState(), tuple(c for c in PHYSICS_CAPABILITIES if c in plan.capabilities), plan,
-                     recorder, quad_rule, component_poses)
+                     recorder, quad_rule, component_poses, patterns=patterns or {})
     _run_physics_nodes(ev)
     lowered: _Lowered = ev.product(SCENE)
     secondary: _Secondary = ev.product(SECONDARY_RAYS)
@@ -1235,7 +1237,7 @@ def _control_node(ev: _Evaluation) -> _Controlled:
 
     spec = ev.project.control_spec
     assert spec is not None
-    control, issues = run_control_analysis(ev.project, ev.cfg, ev.seed)
+    control, issues = run_control_analysis(ev.project, ev.cfg, ev.seed, patterns=ev.patterns)
     seed = ev.seed
     if spec.monte_carlo is not None:  # the seed its samples were drawn with (the documented default when none is stated)
         seed = (control.monte_carlo_seed if control.monte_carlo_seed is not None

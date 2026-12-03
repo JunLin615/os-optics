@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -52,7 +54,7 @@ def sensed_power_W(arrival: ArrivalResult) -> float:
 
 
 def evaluate(project: ProjectSnapshot, spec: ControlSpec, values: dict[str, float], cfg: NumericalConfig,
-             quad_rule: tuple[Array, Array] | None = None) -> Reading:
+             quad_rule: tuple[Array, Array] | None = None, patterns: Mapping[str, Any] | None = None) -> Reading:
     """Trace the scene with DOF ``values`` applied and read every sensor (``sensed_power_W``).
 
     A sensor is *lost* when the detected power (inside the active area, if any, and the acceptance cone) is below
@@ -62,9 +64,10 @@ def evaluate(project: ProjectSnapshot, spec: ControlSpec, values: dict[str, floa
     inside the sensor's acceptance leaves its reading not known too, whatever else arrives: it weighs in a power and a centroid by an amount no one states; so does a
     beam whose power is out of model scope there (``ArrivalResult.power_out_of_scope_at``), or light scattered out of one. The trace runs without
     pupil rays; behind a central obstruction the annulus is then carried by its envelope bounds alone. ``quad_rule``: the
-    analysis' Gauss-Legendre rule, built once for all its readings."""
+    analysis' Gauss-Legendre rule, built once for all its readings. ``patterns``: the project's modulator pattern arrays by
+    SHA-256 (``os_optics.evaluate(patterns=)``)."""
     poses = offset_poses(project, values, cfg)
-    outcome = run_physics(project, cfg, plan=SENSOR_READINGS, component_poses=poses, quad_rule=quad_rule)
+    outcome = run_physics(project, cfg, plan=SENSOR_READINGS, component_poses=poses, quad_rule=quad_rule, patterns=patterns)
     obs = {o.observation_id: o for o in outcome.observations}
     out = np.full(len(spec.sensors), np.nan)
     worst_fraction = 1.0

@@ -22,6 +22,8 @@ NETWORK_DESCRIPTION = (
 def register_project(project_commands: argparse._SubParsersAction) -> None:
     """Add ``os-optics project network``."""
 
+    from .cli_project import add_pattern_dir_argument
+
     network = project_commands.add_parser(
         "network", help="export the Project as a linear optical network (modes, transfer matrix, paths) for a quantum simulator",
         description=NETWORK_DESCRIPTION,
@@ -37,10 +39,12 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
                          help="the configuration to export, of a Project that declares configurations")
     network.add_argument("--catalog", help="use this public optical catalog JSON instead of the release the Project pins / the active one")
     network.add_argument("--out", help="write the network JSON here and print a short summary (default: print the network)")
+    add_pattern_dir_argument(network)
     network.set_defaults(handler=_network)
 
 
 def _network(args: argparse.Namespace) -> int:
+    from .cli_project import pattern_directory
     from .local.json_api import linear_optical_network
 
     try:
@@ -50,7 +54,8 @@ def _network(args: argparse.Namespace) -> int:
         return USAGE_ERROR
     options = {key: value for key, value in (("wavelength_nm", args.wavelength_nm), ("observation_ids", args.observation_ids),
                                               ("source_ids", args.source_ids)) if value is not None}
-    reply = linear_optical_network(document, options or None, args.configuration_id, catalog=args.catalog)
+    reply = linear_optical_network(document, options or None, args.configuration_id, catalog=args.catalog,
+                                   pattern_dir=pattern_directory(args))
     if not reply["ok"]:
         print(json.dumps({"status": "ERROR", "error": reply["error"]}, indent=2))
         return NOT_EXPORTABLE
