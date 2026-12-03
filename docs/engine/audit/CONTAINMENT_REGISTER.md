@@ -46,7 +46,7 @@ finding is a notice. Only the run trace holds coating data this way; sampled ray
 and field analyses end the path at such a coating (`Tracer._live_coating`, `hold_coating_data` false).
 
 Two neighbouring mechanisms are not sites: a retarder, Faraday rotator or attenuator whose response at the line is not
-stated passes the light on with its power not computed and bounded by what arrived (`Tracer._pass_not_computed`),
+stated passes the light on with its power not computed and bounded by what arrived ([Interfaces.pass_not_computed](../../../src/os_optics/optics/rays/interactions/interfaces.py)),
 and a share taken beside the chief ray that has a bound travels with the beam as an interval (`_Packet.taken_path`).
 Both report what bounds the value instead of marking the power out of scope.
 

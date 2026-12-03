@@ -293,7 +293,7 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
   (rel 1e-7) and the image's true power lies in the stated interval. The beam's tail between and beyond the pupil samples:
   with a valid Gaussian state every physical surface whose bounding balls come within `sqrt(2) K` beam radii of the leg is
   weighed by the cell bound of the lines that may meet it before the leg's end (`lower_share.possible_meeting_share`, below);
-  above the line's negligible level it joins `power_out_of_scope_at` the same way (`Tracer._tail_surfaces`; the faces of the
+  above the line's negligible level it joins `power_out_of_scope_at` the same way ([FootprintBounds.tail_surfaces](../../src/os_optics/optics/rays/footprint/bounds.py); the faces of the
   body the beam travels in and the other surfaces of the elements the leg begins and ends on are left out). Behind a central
   obstruction only the annulus's pupil samples find an element (for a straight edge the share missed is about
   `0.5 erfc(√2 ρ cos(π/M))`, `ρ = √(ln(2K) / 2)` the outermost ring's radius in beam radii, `K` rings, `M` points per ring:
@@ -1198,7 +1198,7 @@ field over the crystal): the trace does not carry their relative phase, and the 
 (`power_out_of_scope_at`). A face that passes each wave into one wave of the next crystal mixes nothing and is traced as before. A
 non-crystal surface that passes the two waves' polarizations by powers differing by `D` (a polarizer's two axes, a coating's or a bare
 interface's s and p, any diffraction grating taken as `D` = 1) passes their sum with a cross term up to `D` times the line's power that
-depends on their relative phase: above the line's negligible level the power behind it is out of model scope (`Tracer._twins_polarized`).
+depends on their relative phase: above the line's negligible level the power behind it is out of model scope ([twins_polarized](../../src/os_optics/optics/rays/interactions/crystal.py)).
 Overlap is not tested (a displacer's separated beams count too). Isotropic surfaces at normal incidence, retarders and planes add the two
 orthogonal waves' powers exactly.
 
@@ -3252,7 +3252,7 @@ A `NONLINEAR_CRYSTAL` is a rectangular slab of a declared uniaxial crystal (entr
 optic axis in `optic_axes`). The run traces the slab as any crystal (P5: refraction, ordinary and extraordinary beams,
 walk-off, Fresnel or coating power at each face). Its Engine crystal material carries the interaction
 (`SecondHarmonicGeneration`) and, when stated, its temperature (`CrystalTemperature`). Light of a traced Gaussian beam
-entering the crystal through a face generates the second harmonic (`optics/nonlinear/shg.py`, `Tracer._second_harmonic`).
+entering the crystal through a face generates the second harmonic (`optics/nonlinear/shg.py`, [SecondHarmonic.generate](../../src/os_optics/optics/rays/interactions/second_harmonic.py)).
 
 ### Governing equations
 
