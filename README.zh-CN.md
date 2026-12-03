@@ -53,7 +53,7 @@ python -m pip install os-optics
 | [`os-optics`](https://github.com/JunLin615/os-optics) | GitHub | 本仓库：引擎源代码（`src/os_optics`）、测试套件、文档与公开路线图 |
 | [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | 社区生态仓：完整案例库、跨宿主 Agent 技能、工作流与社区贡献 |
 | [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | PyPI · GitHub | 光学处方库：离线检索可作为设计起点的原生 Project（`python -m pip install os-optics-lens`） |
-| [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub | 可选：LCOS 液晶盒物理，计算调制器的相位响应表 |
+| [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | PyPI · GitHub | 可选：LCOS 液晶盒物理，计算调制器的相位响应表 |
 
 ## 为什么选择 OS Optics
 
@@ -235,7 +235,7 @@ os-optics interop show quantum-photonics
 | **`os-optics`（本仓库）** | 仿真与检查任何原生 Project：元件目录、光线与光束物理、结构化结果与 3D 查看器 | `os-optics project check project.json` |
 | **[`os-optics-kit`](https://github.com/JunLin615/os-optics-kit)** | 围绕设计的工作：引擎可复现案例、并行扫描、运行比较、灵敏度与公差、绘图与渲染、空间光调制器模板、图样与衍射级（LCOS 与 DMD），以及一个跨宿主 Agent 技能 `optical-design` | `os-optics-kit skills install --dest SKILLS_DIR` |
 | **[`os-optics-lens`](https://github.com/JunLin615/os-optics-lens)** | 设计起点：离线可检索的原生 Project 处方库（相机镜头、显微物镜、望远镜等），取出后在引擎中继续设计 | `os-optics-lens help quickstart` |
-| **[`os-optics-lc`](https://github.com/JunLin615/os-optics-lc)**（可选） | 仅当 LCOS 任务需要由液晶盒物理（指向矢、电光与偏振行为）计算器件相位响应时使用；它写出 `modulator.lcos_phase` 模型读取的驱动级到相位表 | `python -m pip install "git+https://github.com/JunLin615/os-optics-lc"`，再看其 [README](https://github.com/JunLin615/os-optics-lc#readme) |
+| **[`os-optics-lc`](https://github.com/JunLin615/os-optics-lc)**（可选） | 仅当 LCOS 任务需要由液晶盒物理（指向矢、电光与偏振行为）计算器件相位响应时使用；它写出 `modulator.lcos_phase` 模型读取的驱动级到相位表 | `python -m pip install os-optics-lc`，再看其 [README](https://github.com/JunLin615/os-optics-lc#readme) |
 
 ```bash
 python -m pip install os-optics-kit os-optics-lens

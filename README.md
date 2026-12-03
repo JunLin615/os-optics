@@ -53,7 +53,7 @@ python -m pip install os-optics
 | [`os-optics`](https://github.com/JunLin615/os-optics) | GitHub | This repository: engine source (`src/os_optics`), tests, documentation & roadmap |
 | [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | Community hub: worked cases, the vendor-neutral agent skill, workflows & contributions |
 | [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | PyPI · GitHub | Prescription library: offline search for native starting Projects (`python -m pip install os-optics-lens`) |
-| [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub | Optional: LCOS liquid-crystal cell physics that computes a modulator's phase-response table |
+| [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | PyPI · GitHub | Optional: LCOS liquid-crystal cell physics that computes a modulator's phase-response table |
 
 ## Why OS Optics
 
@@ -235,7 +235,7 @@ The engine stays minimal (`numpy`, `scipy`, `pydantic`, `shapely`), deterministi
 | **`os-optics` (this repo)** | Simulating and checking any native Project: catalog, ray and beam physics, structured results and the 3D viewer | `os-optics project check project.json` |
 | **[`os-optics-kit`](https://github.com/JunLin615/os-optics-kit)** | Work around a design: engine-reproducible cases, parallel sweeps, run comparison, sensitivity and tolerance, plots and renders, spatial light modulator templates, patterns and diffraction orders (LCOS and DMD), and one vendor-neutral agent skill, `optical-design` | `os-optics-kit skills install --dest SKILLS_DIR` |
 | **[`os-optics-lens`](https://github.com/JunLin615/os-optics-lens)** | A starting prescription: an offline, searchable library of native Projects (camera lenses, objectives, telescopes and more) to open and continue in the engine | `os-optics-lens help quickstart` |
-| **[`os-optics-lc`](https://github.com/JunLin615/os-optics-lc)** (optional) | Only when an LCOS task needs the device's phase response computed from liquid-crystal cell physics (director, electro-optic and polarization behavior); it writes the drive-level-to-phase table a `modulator.lcos_phase` model reads | `python -m pip install "git+https://github.com/JunLin615/os-optics-lc"`, then its [README](https://github.com/JunLin615/os-optics-lc#readme) |
+| **[`os-optics-lc`](https://github.com/JunLin615/os-optics-lc)** (optional) | Only when an LCOS task needs the device's phase response computed from liquid-crystal cell physics (director, electro-optic and polarization behavior); it writes the drive-level-to-phase table a `modulator.lcos_phase` model reads | `python -m pip install os-optics-lc`, then its [README](https://github.com/JunLin615/os-optics-lc#readme) |
 
 ```bash
 python -m pip install os-optics-kit os-optics-lens
