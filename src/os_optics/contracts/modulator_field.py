@@ -1,9 +1,10 @@
 """A modulator-field request (``modulator-field-request``): the light a placed spatial light modulator returns, from its pixels.
 
 The analysis (``results/modulator_field.py``, analysis ``MODULATOR_FIELD``) takes the beams that reach the modulator's active
-face, builds their field at the centres of the illuminated pixels, applies the device response (an LCOS phase modulator's
-pixel phases on the modulated polarization, a micromirror array's per-mirror tilt) and transforms it by a scalar
-Fraunhofer integral to the requested output.
+face, builds their field at the centres of the illuminated pixels (a beam narrower than four pitches: its values out of
+the model's domain; narrower than two, its irradiance integrated over each pixel), applies the device response (an LCOS phase
+modulator's pixel phases on the modulated polarization, split from the orthogonal one as the ray trace splits it; a
+micromirror array's per-mirror tilt) and transforms it by a scalar Fraunhofer integral to the requested output.
 
 Frames and signs (the device conventions of ``design_catalog.modulator``). Directions are direction cosines ``(alpha,
 beta)`` along the device's +X and +Y (the outgoing light leaves toward +Z). The reference direction ``(alpha_0, beta_0)``
