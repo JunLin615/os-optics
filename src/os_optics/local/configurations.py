@@ -30,8 +30,9 @@ configurations it ran, in the Project's order (``configurations_input_hash``); e
 its own Engine request. There is no overall PASS: each configuration keeps its own status, outcome and requirements.
 
 ``verify_configurations_run`` re-checks a run directory offline (the manifest's file list, every configuration's run
-directory with ``verify_run_artifacts``, each configuration's Project against ``configured(id)`` of the Project, the input
-hashes and the comparison's binding); ``verify_run_artifacts`` and ``verify_run_files`` do the same for such a directory.
+directory with ``verify_run_artifacts``, each configuration's Project against ``configured(id)`` of the Project, the
+modulator pattern files beside ``project.json`` against the manifest and the SHA-256 the Project states, the input hashes and
+the comparison's binding); ``verify_run_artifacts`` and ``verify_run_files`` do the same for such a directory.
 ``configurations_freshness`` says, per configuration, whether the run is current for a Project.
 """
 
@@ -69,6 +70,7 @@ from .artifacts import (
     RUN_FILES,
     _commit_run,
     _open_run_write,
+    _pattern_problems,
     _stage_run,
     _staging_order,
     _verify_run,
@@ -665,6 +667,9 @@ def _verify_configurations(read: Callable[[str], bytes], problems: list[str]) ->
                 problems.append(f"{MANIFEST_FILE}: configuration {cid}'s Engine input hash differs from its record's")
             if (record.get("result_hash") or {}).get("digest") != entry.get("result_hash"):
                 problems.append(f"{MANIFEST_FILE}: configuration {cid}'s Engine result hash differs from its record's")
+    if project is not None and any(e.get("manifest_sha256") is not None for e in entries):
+        # (the copies beside project.json that RUN/project.json reruns with: every configuration that ran read them all)
+        problems.extend(_pattern_problems(read, project, [e for e in manifest.get("files") or [] if isinstance(e, dict)]))
     if configurations_input_hash(pairs) != manifest.get("engine_input_hash"):
         problems.append(f"{MANIFEST_FILE}: its engine_input_hash is not the hash of its configurations' input hashes")
     comparison = _json(read, COMPARISON_FILE, [])
