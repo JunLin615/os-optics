@@ -103,6 +103,6 @@ os-optics results freshness run --project revised.json
 
 > 使用 OS Optics 创建扩束系统示例，在本地运行，查看目标结果与功率收支，将光束到达数据导出为 CSV。展示三维光路，并解释光束尺寸和元件间距。
 
-命令行提供结构化输出，Python API 可以读取相同的项目和科学结果。os-optics-kit 中的[扩束系统案例](https://github.com/JunLin615/os-optics-kit/tree/main/cases/beam-expander)展示了完整的本地工作流；`os-optics-kit skills install --dest DIR` 可为 Agent 安装工具包中的任务技能。
+命令行提供结构化输出，Python API 可以读取相同的项目和科学结果。os-optics-kit 中的[扩束系统案例](https://github.com/JunLin615/os-optics-kit/tree/main/cases/beam-expander)展示了完整的本地工作流；`os-optics-kit skills install --dest DIR` 可为 Agent 安装工具包的 `optical-design` 技能（`DIR/optical-design/`）。
 
 下一步：[读取与导出结果](results.md)，或[继续完成硬件实现](hardware.md)。

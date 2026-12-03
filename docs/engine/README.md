@@ -59,6 +59,20 @@ run. If a published `os-optics-kit` wheel includes a local Project/run-follow vi
 this installed `os-optics` version, use the kit's documented command and install it with normal dependency resolution.
 The kit viewer is not a command in this Engine wheel.
 
+**Companion packages.** Three optional MIT packages build on this engine. Pick by task:
+
+- [os-optics-kit](https://github.com/JunLin615/os-optics-kit) (`python -m pip install os-optics-kit`): worked cases, studies
+  (sweeps, run comparison, sensitivity, tolerance, plots), spatial light modulator templates, drive patterns and order
+  analysis for LCOS and DMD devices (`os-optics-kit modulator`), and one agent skill, `optical-design`
+  (`os-optics-kit skills install --dest SKILLS_DIR`).
+- [os-optics-lens](https://github.com/JunLin615/os-optics-lens) (`python -m pip install os-optics-lens`): an offline
+  library of native Projects to start a lens design from: `os-optics-lens help quickstart`, then
+  `os-optics-lens project ID --out start.project.json` and `os-optics project check start.project.json`.
+- [os-optics-lc](https://github.com/JunLin615/os-optics-lc) (optional; from source:
+  `python -m pip install "git+https://github.com/JunLin615/os-optics-lc"`): only for an
+  LCOS whose phase response must be computed from its liquid-crystal cell; it writes the `TABLE` phase responses of a
+  `modulator.lcos_phase` model. A DMD, or an LCOS whose response is known, needs only this engine and the kit.
+
 **When the service asks for a newer engine.** A submission validated with an engine version the OpenSci service does
 not accept is refused with `ENGINE_VERSION_NOT_ACCEPTED` (recovery `UPGRADE_ENGINE_AND_RERUN`). Upgrade, then move each
 saved Project to the current catalog and run it again:
@@ -471,7 +485,7 @@ position, an entry of the Project's `materials` list -- is listed as `INPUT_NOT_
 (`inputs_not_simulated`). From Python:
 `json_api.update_project(project, ops, {"expected_project_hash": h})`, `json_api.check_project(project)["warnings"]`,
 `json_api.run_freshness(project, "run")` and `load_run("run").targets()`. Tools built on these calls -- parameter
-sweeps, run comparisons, plots and reports --, engine-reproducible cases and agent skills are in the separate
+sweeps, run comparisons, plots and reports --, engine-reproducible cases and the `optical-design` agent skill are in the separate
 os-optics-kit package (<https://github.com/JunLin615/os-optics-kit>). Install and use a kit release only when its
 declared `os-optics` dependency includes the Engine version on your machine; its own guide gives the compatible
 installation and commands.
@@ -843,6 +857,8 @@ the back focal plane of an ideal lens, the directions or the diffraction orders 
 observation plane's active area, or the reflected field on the device. Powers are fractions of the light on the pixel array; in watts they
 are known when the device states its reflectance and an upper bound otherwise. `docs/engine/RESULTS_AND_EXPORT.md` (*Modulator field*) has
 the request, conventions and power bases, `docs/engine/PHYSICS_SCOPE.md` (P10n) the model and its validation.
+Templates, drive patterns and placements for these devices are in os-optics-kit (`os-optics-kit modulator`); an LCOS
+response computed from its liquid-crystal cell comes from os-optics-lc (see *Companion packages* above).
 
 ## Point spread function and MTF of an image plane
 

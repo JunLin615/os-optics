@@ -30,7 +30,8 @@ MODULATOR_FACTS = {
     DMD: {"mechanism": "DMD_BINARY_TILT", "pixel_count": [1920, 1080], "pitch_mm": ["0.00756", "0.00756"],
           "working_band_nm": {"min_nm": "400", "max_nm": "700"}, "form": "DIGITAL_MICROMIRROR_DEVICE"},
 }
-MODULATOR_KEYS = {"mechanism", "pixel_count", "pitch_mm"}
+MODULATOR_KEYS = set(json_api.MODULATOR_SUMMARY_FIELDS)
+assert MODULATOR_KEYS == {"mechanism", "pixel_count", "pitch_mm"}
 
 
 def _document() -> dict:
@@ -153,3 +154,17 @@ def test_the_cli_and_the_json_api_answer_alike(catalog_file, capsys, installed, 
     assert api["ok"] is True and api["total"] == reply["total"] and api["products"] == reply["products"]
     full = json_api.catalog_products(**params)
     assert [p["optical_sku"] for p in full["products"]] == _skus(reply)
+
+
+@pytest.mark.parametrize(("class_id", "sku"), [("modulator.lcos_phase", SLM), ("modulator.dmd_tilt", DMD)])
+def test_a_native_modulators_catalog_equivalent_query_finds_the_product_of_its_kind(installed, class_id, sku):
+    """``native describe``'s catalog equivalent of a native modulator lists the catalog product of the same mechanism, and its
+    row carries every field the equivalent says to compare."""
+    from os_optics.native_library import describe_native_class
+
+    (equivalent,) = describe_native_class(class_id)["catalog_equivalents"]
+    (form,) = equivalent["forms"]
+    found = json_api.catalog_products(category=equivalent["category"], form=form, wavelength_nm=532, summary=True)
+    assert found["ok"] and [row["optical_sku"] for row in found["products"]] == [sku]
+    row = found["products"][0]
+    assert {name: row[name] for name in equivalent["match"]} == {name: MODULATOR_FACTS[sku][name] for name in equivalent["match"]}

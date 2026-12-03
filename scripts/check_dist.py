@@ -12,7 +12,7 @@ For the one wheel and the one sdist in DIST_DIR (default version: src/os_optics/
 * contents: the wheel holds only ``os_optics/`` and its ``.dist-info``, with the console script ``os-optics``; the sdist
   holds only ``src/os_optics/``, ``docs/engine/README.md``, ``LICENSE``, ``pyproject.toml``, ``PKG-INFO`` and hatchling's ``.gitignore``; neither
   carries tests, compiled caches, a catalog release, the earlier ``opensci_engine`` package or a reference to a
-  repository of the owner other than ``os-optics`` and ``os-optics-kit``;
+  repository of the owner other than the public ``os-optics``, ``os-optics-kit``, ``os-optics-lens`` and ``os-optics-lc``;
 * ``identity.json``, when present (``scripts/build_dist.py``): every file's SHA-256 and size, and the Engine build id
   recomputed from the wheel.
 
@@ -51,7 +51,7 @@ FORBIDDEN_TEXT = (
     re.compile(r"is not open-source software"),
 )
 #: The owner's repositories a shipped file may name; a reference to any other repository of the owner is refused.
-PUBLIC_REPOSITORIES = {"os-optics", "os-optics-kit"}
+PUBLIC_REPOSITORIES = {"os-optics", "os-optics-kit", "os-optics-lens", "os-optics-lc"}  # the public companion repositories
 REPOSITORY_REFERENCE = re.compile(r"JunLin615/([A-Za-z0-9_.-]+)")
 TEXT_SUFFIXES = {".py", ".json", ".toml", ".txt", ".md", ".html", ".css", ".js", ".typed", ""}
 SDIST_TOP = ("src/os_optics/", "docs/engine/README.md", "LICENSE", "pyproject.toml", "PKG-INFO", ".gitignore")

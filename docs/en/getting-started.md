@@ -109,6 +109,6 @@ Give your coding agent a concrete task:
 
 > Use OS Optics to create a beam-expander example. Run it locally, inspect the target outcomes and power budget, and export the beam-arrival table as CSV. Show me the 3D view and explain the beam sizes and component spacing.
 
-The CLI returns structured output, and the Python API lets an agent read the same project and scientific results. The [beam-expander case](https://github.com/JunLin615/os-optics-kit/tree/main/cases/beam-expander) in os-optics-kit shows the complete local workflow, and `os-optics-kit skills install --dest DIR` gives your agent the kit's task skills.
+The CLI returns structured output, and the Python API lets an agent read the same project and scientific results. The [beam-expander case](https://github.com/JunLin615/os-optics-kit/tree/main/cases/beam-expander) in os-optics-kit shows the complete local workflow, and `os-optics-kit skills install --dest DIR` installs the kit's agent skill, `optical-design` (`DIR/optical-design/`).
 
 Next: [Read and export results](results.md) or [continue to hardware](hardware.md).

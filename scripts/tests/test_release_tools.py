@@ -149,6 +149,10 @@ def test_check_dist_accepts_a_clean_pair_and_names_each_defect(tmp_path):
     clean.mkdir()
     _synthetic_dist(clean)
     assert check_dist.check(clean, VERSION)["problems"] == []
+    companions = tmp_path / "companions"  # the public companion repositories may be named
+    companions.mkdir()
+    _synthetic_dist(companions, extra={"os_optics/x.py": b"JunLin615/os-optics-kit JunLin615/os-optics-lens JunLin615/os-optics-lc"})
+    assert check_dist.check(companions, VERSION)["problems"] == []
     bad = tmp_path / "bad"
     bad.mkdir()
     _synthetic_dist(bad, license_expression="LicenseRef-OpenSci-Engine",

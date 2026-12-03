@@ -216,6 +216,14 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 - Drawings are never uploaded. `assembly drawing` keeps the files on this computer, and `--no-upload` is accepted and
   has no effect.
 - `BOM_CHANGES_UNCONFIRMED` (409) has the recovery `CONFIRM_BOM_CHANGES`.
+- `native describe modulator.lcos_phase` names a phase response's optional `source`, the key the contract reads. It
+  named `basis`, which a build refuses. It also lists the `data_kind` values. `modulator.lcos_phase` and
+  `modulator.dmd_tilt` state their catalog equivalents: `MODULATOR` `LCOS_PHASE_MODULATOR` and
+  `DIGITAL_MICROMIRROR_DEVICE`, compared on the row's `pixel_count` and `pitch_mm`.
+- `os-optics --help`, the package description, the READMEs and the agent guide name the companion packages and when to
+  use each: os-optics-kit (one `optical-design` agent skill, plus modulator patterns), os-optics-lens (starting
+  prescriptions) and the optional os-optics-lc (an LCOS phase response computed from its liquid-crystal cell; never a
+  DMD).
 
 ### Unchanged
 

@@ -66,7 +66,7 @@ combination are three different statements; the catalog keeps them apart.
 |---|---|---|
 | `optimization-tolerance` | SciPy / Optuna / SALib (BoTorch): optimization, tolerancing, sensitivity over OpenSci runs | verified example |
 | `scalar-diffraction-imaging` | LightPipes / prysm / POPPY (Diffractio): diffraction, PSF, spatial filtering from the handoff export | verified example |
-| `vector-doe-inverse-design` | Diffractio, TorchOptics, Chromatix: DOE / SLM, vector focusing, inverse design | guidance |
+| `vector-doe-inverse-design` | Diffractio, TorchOptics, Chromatix: DOE / SLM, vector focusing, inverse design (an LCOS or DMD pattern's own diffraction: native `modulator.*` and `os-optics results modulator`; patterns: `os-optics-kit modulator`; an LCOS cell's phase response: os-optics-lc) | guidance |
 | `cavity-interferometer` | Finesse 3: cavities and interferometers | guidance |
 | `quantum-photonics` | Perceval (Piquasso cross-check; QuTiP, NetSquid companions) on the linear optical network | verified example |
 | `quantum-photonics-strawberry-fields` | Strawberry Fields, archived upstream: reproducing earlier work | deprecated |

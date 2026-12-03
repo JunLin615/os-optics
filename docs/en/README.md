@@ -17,7 +17,9 @@ Start with a working optical design, then explore its results and adapt it to yo
 
 ## Cases, tools and skills
 
-[os-optics-kit](https://github.com/JunLin615/os-optics-kit) holds worked cases, reusable tools and agent skills built on the engine. Install it with `python -m pip install os-optics-kit`; `os-optics-kit cases list` lists the cases.
+[os-optics-kit](https://github.com/JunLin615/os-optics-kit) holds worked cases, reusable tools and one agent skill, `optical-design`, built on the engine. Install it with `python -m pip install os-optics-kit`; `os-optics-kit cases list` lists the cases and `os-optics-kit skills install --dest SKILLS_DIR` installs the skill. Its `modulator` tool writes LCOS and DMD templates, drive patterns and placements, and reads a run's focal ring or diffraction orders.
+
+To start from an existing lens instead of a blank Project, search [os-optics-lens](https://github.com/JunLin615/os-optics-lens), a library of native Projects: `python -m pip install os-optics-lens`, `os-optics-lens help quickstart`, then `os-optics-lens project ID --out start.project.json` and `os-optics project check start.project.json`. [os-optics-lc](https://github.com/JunLin615/os-optics-lc) is optional and only for an LCOS whose phase response must be computed from its liquid-crystal cell; a DMD, or an LCOS with a known response, needs only the engine and the kit.
 
 | Case | Guide |
 | --- | --- |

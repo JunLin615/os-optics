@@ -26,7 +26,7 @@
   <a href="#visual-gallery">Gallery</a> ·
   <a href="#capabilities">Capabilities</a> ·
   <a href="#scientific-ecosystem--interop">Interop</a> ·
-  <a href="#ecosystem-os-optics--os-optics-kit">Toolkit</a> ·
+  <a href="#ecosystem-engine-kit-lens-and-lc">Ecosystem</a> ·
   <a href="#contributing--roadmap">Roadmap</a>
 </p>
 
@@ -49,9 +49,11 @@ python -m pip install os-optics
 | Package / Repo | Where | Role |
 | --- | --- | --- |
 | [`os-optics`](https://pypi.org/project/os-optics/) | PyPI | The MIT-licensed optical engine: catalog, physics simulation, structured results & 3D viewer |
-| [`os-optics-kit`](https://pypi.org/project/os-optics-kit/) | PyPI | Community toolkit: 18 reproducible cases, agent skills, parallel sweeps, tolerance, live viewer & plots |
+| [`os-optics-kit`](https://pypi.org/project/os-optics-kit/) | PyPI | Community toolkit: reproducible cases, the `optical-design` agent skill, parallel sweeps, tolerance, live viewer & plots |
 | [`os-optics`](https://github.com/JunLin615/os-optics) | GitHub | This repository: engine source (`src/os_optics`), tests, documentation & roadmap |
-| [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | Community hub: worked cases, vendor-neutral agent skills, workflows & contributions |
+| [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | Community hub: worked cases, the vendor-neutral agent skill, workflows & contributions |
+| [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | PyPI · GitHub | Prescription library: offline search for native starting Projects (`python -m pip install os-optics-lens`) |
+| [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub | Optional: LCOS liquid-crystal cell physics that computes a modulator's phase-response table |
 
 ## Why OS Optics
 
@@ -204,6 +206,7 @@ See [AGENT_GUIDE.md](AGENT_GUIDE.md) for the concise agent entry point.
 | **Gaussian Beams & Polarization** | Astigmatic Gaussian `q`-parameter propagation (waist, beam radius, divergence, Rayleigh range, `M²`), Jones & Stokes calculus, partial/unpolarized light, uniaxial birefringence, Faraday rotators, SHG slabs. |
 | **Interference, Power & Safety** | Full power ledger with proven upper/lower bounds, two-beam interference (fringe period, visibility, coherence margin), per-surface peak irradiance & pulsed fluence checked against damage ratings. |
 | **Imaging & Wave Analyses** | Diffraction & geometric PSF / MTF, encircled energy, geometric wavefront, 4-bounce interface ghost analysis with remainder bounds, coherent/speckle field propagation, high-NA vector focal fields, linear optical cavities, linear optical network export. |
+| **Spatial Light Modulators** | LCOS phase modulators and digital micromirror devices (`modulator.lcos_phase`, `modulator.dmd_tilt` or catalog products) showing a pixel pattern; `results modulator` computes by scalar Fraunhofer diffraction the light they send to an ideal lens's back focal plane, into each direction or diffraction order, or through an observation plane. |
 | **Parallelism, Evaluation & Workspaces** | Stateless engine for multi-process & multi-agent swarm exploration, `project evaluate` / `EvaluationSession`, multi-configuration comparison, modular `workspace` composition, headless 3D/2D snapshots (`--section ALL`), and SHA-256 verified runs. |
 
 ## Scientific Ecosystem & Interop
@@ -223,21 +226,28 @@ os-optics interop list
 os-optics interop show quantum-photonics
 ```
 
-## Ecosystem: `os-optics` + `os-optics-kit`
+## Ecosystem: engine, kit, lens and LC
 
-We intentionally keep the **engine** and the **community toolkit** in two focused MIT repositories:
+The engine stays minimal (`numpy`, `scipy`, `pydantic`, `shapely`), deterministic and stateless. Three MIT companion repositories build on it; pick the one your task needs:
 
-- **`os-optics` (this repo)** — Minimal dependencies (`numpy`, `scipy`, `pydantic`, `shapely`), strict physical determinism, stateless parallelism, fast CI, and clean Python/CLI APIs.
-- **[`os-optics-kit`](https://github.com/JunLin615/os-optics-kit)** — Builds on `os-optics` with:
-  - **18 engine-reproducible optical cases** (Sonnar telephoto, aspheric f/3.5, MWIR 3–5 µm imager, beam expander, polarization control, Hong-Ou-Mandel quantum optics, metasurface interop, flat-top shaping, and more).
-  - **18 vendor-neutral Agent Skills** (`os-optics-kit skills install --dest ...`) ready for DeepSeek Harness, Claude Code, Codex, WorkBuddy, and other agent hosts.
-  - **Parallel studies & visualization**: resumable multi-worker parameter sweeps (`--workers N`), sensitivity ranking, Monte Carlo tolerance, live read-only viewer (`os-optics-kit view`), publication plots, ISO 12233 e-SFR, and slide-ready 3D renders/animations.
+| Package | Use it for | Start with |
+| --- | --- | --- |
+| **`os-optics` (this repo)** | Simulating and checking any native Project: catalog, ray and beam physics, structured results and the 3D viewer | `os-optics project check project.json` |
+| **[`os-optics-kit`](https://github.com/JunLin615/os-optics-kit)** | Work around a design: engine-reproducible cases, parallel sweeps, run comparison, sensitivity and tolerance, plots and renders, spatial light modulator templates, patterns and diffraction orders (LCOS and DMD), and one vendor-neutral agent skill, `optical-design` | `os-optics-kit skills install --dest SKILLS_DIR` |
+| **[`os-optics-lens`](https://github.com/JunLin615/os-optics-lens)** | A starting prescription: an offline, searchable library of native Projects (camera lenses, objectives, telescopes and more) to open and continue in the engine | `os-optics-lens help quickstart` |
+| **[`os-optics-lc`](https://github.com/JunLin615/os-optics-lc)** (optional) | Only when an LCOS task needs the device's phase response computed from liquid-crystal cell physics (director, electro-optic and polarization behavior); it writes the drive-level-to-phase table a `modulator.lcos_phase` model reads | `python -m pip install "git+https://github.com/JunLin615/os-optics-lc"`, then its [README](https://github.com/JunLin615/os-optics-lc#readme) |
 
 ```bash
-python -m pip install os-optics-kit
+python -m pip install os-optics-kit os-optics-lens
+os-optics-kit skills install --dest SKILLS_DIR     # installs SKILLS_DIR/optical-design
 os-optics-kit cases list
-os-optics-kit skills list
+os-optics-lens search --mode specification --filter design_type=camera_lens \
+  --where 'first_order.effective_focal_length_mm between_inclusive [17.1,18.9]'
+os-optics-lens project ID --out start.project.json
+os-optics project check start.project.json
 ```
+
+Spatial light modulators need only the engine and the kit: an LCOS phase modulator or a DMD is a native `modulator.lcos_phase` / `modulator.dmd_tilt` component (or a catalog product), `os-optics results modulator` computes the light it sends into the focal plane or its diffraction orders, and `os-optics-kit modulator` writes device templates, drive patterns and placements. A DMD's diffraction orders never involve `os-optics-lc`: its micromirrors hold no liquid crystal. For an LCOS whose response is known (datasheet, measurement or an assumed stroke), state it in the model; `os-optics-lc` is for computing that response from the cell.
 
 ## Documentation
 
@@ -266,7 +276,7 @@ Contributions and discussions are welcome in English or Chinese!
 
 **Key areas where community issues & PRs are especially welcome:**
 
-- **Surface & medium extensibility** — Modularizing tracer/surface dispatch and adding new optical elements (e.g., DMD / SLM models, diffractive optical elements).
+- **Surface & medium extensibility** — Modularizing tracer/surface dispatch and adding new optical elements (e.g., diffractive optical elements).
 - **File format interoperability** — Additional prescription records, export formats, and STEP/CAD alignment helpers.
 - **Optimization & merit-function helpers** — Native optimization and multi-agent search workflows built on `EvaluationSession`.
 - **Worked optical cases & agent skills** — Contribute reproducible designs and skills directly to [os-optics-kit](https://github.com/JunLin615/os-optics-kit) (your agent can package a finished design as a PR with `os-optics-kit contrib case`).

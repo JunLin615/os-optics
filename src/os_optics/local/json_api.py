@@ -523,6 +523,8 @@ SUMMARY_SPECIFICATIONS = ("outer_diameter_mm", "outer_dimensions_mm", "focal_len
                           "retardance_waves", "extinction_ratio", "parent_focal_length_mm", "off_axis_angle_deg", "deviation_angle_deg",
                           "wedge_angle_deg", "thickness_mm", "clear_aperture_diameter_mm", "clear_aperture_dimensions_mm",
                           "center_wavelength_nm", "bandwidth_fwhm_nm", "edge_wavelength_nm", "optical_density", "cone_angle_deg")
+#: The fields a modulator's summary row adds (its model's mechanism and pixel grid), beside its SUMMARY_SPECIFICATIONS.
+MODULATOR_SUMMARY_FIELDS = ("mechanism", "pixel_count", "pitch_mm")
 
 
 def _counts(values) -> dict[str, int]:

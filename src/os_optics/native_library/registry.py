@@ -74,6 +74,8 @@ AVAILABILITY = ("LOCAL_SIMULATION", "CUSTOMER_SUPPLIED")
 LENS_FORMS = ("PLANO_CONVEX_LENS", "BICONVEX_LENS", "PLANO_CONCAVE_LENS", "BICONCAVE_LENS", "POSITIVE_MENISCUS_LENS",
               "NEGATIVE_MENISCUS_LENS", "BEST_FORM_LENS", "ASPHERIC_LENS", "CYLINDRICAL_LENS", "ACHROMATIC_DOUBLET")
 LENS_MATCH = ("focal_length_mm", "design_wavelength_nm", "outer_diameter_mm", "clear_aperture_diameter_mm")
+#: A modulator row states its pixel grid (``pixel_count`` [columns, rows], ``pitch_mm`` [x, y] = the native pitch_um / 1000).
+MODULATOR_MATCH = ("pixel_count", "pitch_mm")
 
 
 def _equivalent(category: str, forms: tuple[str, ...], match: tuple[str, ...]) -> dict[str, Any]:
@@ -104,6 +106,8 @@ CATALOG_EQUIVALENTS: dict[str, tuple[dict[str, Any], ...]] = {
                                                                              "clear_aperture_diameter_mm")),),
     # a right-angle prism used through its hypotenuse returns a beam by two total internal reflections, reversed in one axis
     "mirror.hollow_roof": (_equivalent("PRISM", ("RIGHT_ANGLE_PRISM",), ("outer_dimensions_mm", "clear_aperture_dimensions_mm")),),
+    "modulator.lcos_phase": (_equivalent("MODULATOR", ("LCOS_PHASE_MODULATOR",), MODULATOR_MATCH),),
+    "modulator.dmd_tilt": (_equivalent("MODULATOR", ("DIGITAL_MICROMIRROR_DEVICE",), MODULATOR_MATCH),),
 }
 
 
@@ -478,7 +482,9 @@ def _registry() -> dict[str, NativeClass]:
                 _d("modulated_polarization_angle_deg", "direction of the liquid-crystal director (the modulated field component), from local +X toward local +Y",
                    unit="deg", default="0"),
                 P("phase_responses", T.JSON, 'drive level to phase, one per wavelength: [{"kind": "LINEAR", "wavelength_nm", "levels", "stroke_rad", "data_kind", '
-                  '"basis"?} | {"kind": "TABLE", "wavelength_nm", "phase_rad": [...], "amplitude"?: [...], "data_kind", "basis"?}, ...]',
+                  '"source"?} | {"kind": "TABLE", "wavelength_nm", "phase_rad": [...], "amplitude"?: [...], "data_kind", "source"?}, ...]; data_kind '
+                  '"MEASURED" | "DATASHEET" | "INDEPENDENTLY_COMPUTED" | "ASSUMED", source: where the response comes from (a datasheet, a measurement, '
+                  'or a liquid-crystal cell calculation such as os-optics-lc)',
                   default_rule="not stated: a LEVELS pattern is refused, a PHASE_RAD pattern needs none"),
                 _d("reflectance", "power reflectance of the face (the device's stated value)", unit=None, exclusive_minimum=POSITIVE, maximum=UNIT)),
                "Ray model: the face reflects specularly; the reflected power is fill_factor x reflectance, the rest the element's unmodelled response. "
