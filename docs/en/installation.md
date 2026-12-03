@@ -6,12 +6,12 @@ OS Optics runs on Windows, macOS, and Linux with **Python 3.11 or newer**. Choos
 
 ## Match the documentation to the installed version
 
-This documentation describes os-optics **0.14.0**, the release recorded in
+This documentation describes os-optics **0.15.0**, the release recorded in
 [engine-baseline.json](../../engine-baseline.json). Install that exact version in a fresh
 environment:
 
 ```bash
-python -m pip install "os-optics==0.14.0"
+python -m pip install "os-optics==0.15.0"
 ```
 
 `os-optics doctor` reports the installed version. Each case in
@@ -93,14 +93,13 @@ Up to 0.9.0 the package was published as `opensci-engine` (command `opensci-engi
 Then use the `os-optics` command and `import os_optics`. A `uv tool` installation under the
 earlier name installs the new one with `uv tool install os-optics`, then uses `os-optics`.
 
-Projects need no change for 0.14.0. Runs made with 0.13.0 remain readable: they report
-`HISTORICAL` in `os-optics results freshness` (reason `ENGINE_CHANGED`), and
-`os-optics project verify` reports their directories `INCONSISTENT`, because 0.14.0 changes
-every engine input (engine schema 1.12.0). Run each Project again with 0.14.0 for
-a current run that verifies. Scripts that read the exit code of `project run` follow the
-[exit codes](results.md#exit-codes) of 0.14.0.
+Projects need no change for 0.15.0. Runs made with 0.14.0 remain readable: they report
+`HISTORICAL` in `os-optics results freshness` (reason `ENGINE_CHANGED`), because 0.15.0 changes every
+engine input (engine schema 1.13.0). `os-optics project verify` still reports an unchanged 0.14.0 run
+directory `CONSISTENT`; run each Project again with 0.15.0 for a current run. Scripts that read the exit
+code of `project run` follow the [exit codes](results.md#exit-codes) of 0.15.0.
 
-Run `os-optics doctor` to see the installed version. To pin the documented version, install `"os-optics==0.14.0"`.
+Run `os-optics doctor` to see the installed version. To pin the documented version, install `"os-optics==0.15.0"`.
 
 Tools, cases and agent skills are a separate package. `python -m pip install os-optics-kit` installs them into the same environment; the package declares the os-optics releases it supports.
 
@@ -110,8 +109,8 @@ The `protected` extra installs `cryptography`, which opens the AES-256-GCM envel
 encrypted Assembly Preview or Assembly Detail delivery of a commercial resolution:
 
 ```bash
-python -m pip install "os-optics[protected]==0.14.0"
-uv tool install "os-optics[protected]==0.14.0"      # for a uv tool installation
+python -m pip install "os-optics[protected]==0.15.0"
+uv tool install "os-optics[protected]==0.15.0"      # for a uv tool installation
 ```
 
 Local design and simulation, the catalog, the 3D view, Local Validation and the local assembly check and drawing work
@@ -127,6 +126,6 @@ without it. `os-optics doctor` reports `protected_extra.installed`; opening a de
 | `DOWNLOAD_ON_FIRST_USE` in doctor | Run `os-optics catalog sync` or start a catalog-based design |
 | Catalog download fails | Check connectivity with `os-optics catalog check`; offline catalog import is described in the [catalog guide](catalog.md) |
 | Service requests a newer engine | Upgrade, update the project's catalog, and rerun the design before submitting it |
-| `project verify` reports a 0.13.0 run `INCONSISTENT` | Run the Project again with 0.14.0 |
+| `results freshness` reports a 0.14.0 run `HISTORICAL` | Run the Project again with 0.15.0 |
 
 Next: [Run your first optical design](getting-started.md).
