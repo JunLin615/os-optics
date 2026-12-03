@@ -22,8 +22,10 @@ mirrors at 7.56 um (fill factor 0.92, mirror reflectance 0.88, +/-12 deg about t
 24 deg along the diagonal so that the on mirrors send it along the device normal: all on and all off against the law of
 reflection about the Rodrigues-rotated mirror normals (run arrivals and the strongest lattice order); stripes of 8
 columns (4 on, 4 off): order directions against the grating equation and order powers against a plane-wave array factor
-x tilted-mirror envelope, each mirror state sending out the power its mirrors receive; an observation plane's active area (radius 0.3 mm, 100 mm away) moved across the strongest
-order (collected power); an absorbing plane put between them (refused); the mirror reflectance removed (absolute powers
+x tilted-mirror envelope, each mirror state sending out the power its mirrors receive; an observation plane's active area
+(radius 9 mm, 3 m away: about ten Rayleigh ranges of the beam, the far field the collection's projection needs) moved
+across the strongest order (collected power), and the same angular size 100 mm away (inside the Rayleigh range: its
+collected power out of the model's domain, beside an independent Gaussian-propagation estimate); an absorbing plane put between them (refused); the mirror reflectance removed (absolute powers
 bounded, relative ones unchanged); the run reopened and run again; the device switched to the test catalog's DMD.
 
 The devices are generic test devices; the catalog is the repository's internal test catalog
@@ -62,6 +64,11 @@ SLM_PARAMETERS = {"pixel_count": [1920, 1200], "pitch_um": "8", "fill_factor": "
 DMD_PARAMETERS = {"pixel_count": [1920, 1080], "pitch_um": "7.56", "fill_factor": "0.92", "mirror_reflectance": "0.88",
                   "on_tilt_deg": "12", "off_tilt_deg": "-12", "tilt_axis_angle_deg": "45",
                   "width_mm": "16", "height_mm": "10", "thickness_mm": "3", "model_id": "dmd"}
+#: The DMD collection plane: in the far field of the 0.2 mm beam on the device (Rayleigh range about 236 mm, 283 mm along
+#: the stretched footprint), and the same angular size of active area 100 mm away, inside it.
+COLLECT_DISTANCE_MM = 3000.0
+COLLECT_RADIUS_MM = 9.0
+NEAR_DISTANCE_MM = 100.0
 #: Vacuum around the elements: the wavelength in the medium is the vacuum wavelength (the references assume index 1).
 VACUUM = {"pressure_pa": "0"}
 
@@ -255,6 +262,22 @@ def dmd_orders_reference(d_in: np.ndarray, n_on: np.ndarray, n_off: np.ndarray, 
     return {(int(pi), int(qi)): float(r) for pi, qi, r in zip(p.ravel(), q.ravel(), relative.ravel()) if r > 0.0}
 
 
+def rayleigh_range_mm(waist_mm: float, wavelength_nm: float) -> float:
+    return math.pi * waist_mm * waist_mm / (wavelength_nm * 1e-6)
+
+
+def gaussian_disk_fraction(waists_mm: tuple[float, float], wavelength_nm: float, distance_mm: float, radius_mm: float) -> float:
+    """The fraction of a Gaussian beam (1/e^2 waist radii ``waists_mm`` along its two axes, the waists at the start)
+    propagated ``distance_mm`` (Fresnel: ``w(L) = w0 sqrt(1 + (L / z_R)^2)`` per axis) that passes a centred disk of
+    ``radius_mm``: a midpoint sum over the disk."""
+
+    w = [w0 * math.sqrt(1.0 + (distance_mm / rayleigh_range_mm(w0, wavelength_nm)) ** 2) for w0 in waists_mm]
+    t = (np.arange(1601) + 0.5) / 1601 * 2.0 * radius_mm - radius_mm
+    x, y = np.meshgrid(t, t)
+    irradiance = 2.0 / (math.pi * w[0] * w[1]) * np.exp(-2.0 * (x * x / (w[0] * w[0]) + y * y / (w[1] * w[1])))
+    return float(np.sum(irradiance[x * x + y * y <= radius_mm * radius_mm])) * (t[1] - t[0]) ** 2
+
+
 # ------------------------------------------------------------------------------------------------ reading the documents
 
 
@@ -445,16 +468,16 @@ def dmd_diffraction_orders(workdir: Path) -> dict[str, Any]:
                      "table_relative_power": quantity(orders, "table_relative_power")["value"],
                      "table_power_W": quantity(orders, "table_power_W")}
 
-    # an observation plane's active area moved across the strongest order
+    # an observation plane's active area moved across the strongest order, in the far field of the beam on the device
     p0, q0 = top[0]
     o = np.array([spec[0] + p0 * lam / (period * pitch), spec[1] + q0 * lam / pitch, 0.0])
     o[2] = math.sqrt(1.0 - o[0] ** 2 - o[1] ** 2)
-    centre = 100.0 * o
     u_axis = rotate(quaternion_z_to(o), np.array([1.0, 0.0, 0.0]))
-    spacing = 100.0 * lam / (period * pitch)
-    with_plane = root / "collect.json"
-    update(project, [{"op": "add_observation", "observation": observation("C", centre, o, 0.3)}], with_plane)
     collection = {"output": {"kind": "COLLECTION", "observation_id": "C"}}
+    centre = COLLECT_DISTANCE_MM * o
+    spacing = COLLECT_DISTANCE_MM * lam / (period * pitch)
+    with_plane = root / "collect.json"
+    update(project, [{"op": "add_observation", "observation": observation("C", centre, o, COLLECT_RADIUS_MM)}], with_plane)
     scan = []
     for shift in (0.0, 0.25 * spacing, 0.5 * spacing, 0.75 * spacing, spacing):
         moved = root / "collect_moved.json"
@@ -462,13 +485,27 @@ def dmd_diffraction_orders(workdir: Path) -> dict[str, Any]:
         scan_run = root / "RUN_COLLECT"
         run(moved, scan_run)
         doc = analyse(scan_run, collection)
-        scan.append({"shift_mm": shift, "collected_relative_power": quantity(doc, "collected_relative_power")["value"],
-                     "collected_power_W": quantity(doc, "collected_power_W")})
+        scan.append({"shift_mm": shift, "collected_relative_power": quantity(doc, "collected_relative_power"),
+                     "collected_power_W": quantity(doc, "collected_power_W"), "far_field": doc["arrays"]["collection"]["far_field"]})
+    # the same area's angular size 100 mm away: inside the beam's Rayleigh range, where projecting directions is not valid
+    near = root / "collect_near.json"
+    near_radius = COLLECT_RADIUS_MM * NEAR_DISTANCE_MM / COLLECT_DISTANCE_MM
+    update(project, [{"op": "add_observation", "observation": observation("C", NEAR_DISTANCE_MM * o, o, near_radius)}], near)
+    run(near, root / "RUN_NEAR")
+    near_doc = analyse(root / "RUN_NEAR", collection)
+    gamma_in = abs(float(d_in[2]))
     out["collection"] = {"order": [p0, q0], "order_relative_power": rows[(p0, q0)]["relative_power"],
                          "next_order_relative_power": rows[(p0 + 1, q0)]["relative_power"], "order_spacing_mm": spacing,
-                         "aperture_radius_mm": 0.3, "distance_mm": 100.0, "scan": scan}
+                         "aperture_radius_mm": COLLECT_RADIUS_MM, "distance_mm": COLLECT_DISTANCE_MM,
+                         "rayleigh_range_mm": rayleigh_range_mm(0.2 * float(o[2]) / gamma_in, WAVELENGTH_NM), "scan": scan,
+                         "near": {"distance_mm": NEAR_DISTANCE_MM, "aperture_radius_mm": near_radius,
+                                  "collected_relative_power": quantity(near_doc, "collected_relative_power"),
+                                  "collected_power_W": quantity(near_doc, "collected_power_W"),
+                                  "far_field": near_doc["arrays"]["collection"]["far_field"],
+                                  "independent_gaussian_estimate": rows[(p0, q0)]["relative_power"] * gaussian_disk_fraction(
+                                      (0.2 * float(o[2]) / gamma_in, 0.2), WAVELENGTH_NM, NEAR_DISTANCE_MM, near_radius)}}
     blocked = root / "collect_blocked.json"
-    update(with_plane, [{"op": "add_observation", "observation": observation("B", 0.5 * centre, o, 5.0, absorbing=True)}], blocked)
+    update(with_plane, [{"op": "add_observation", "observation": observation("B", 0.5 * centre, o, 50.0, absorbing=True)}], blocked)
     run(blocked, root / "RUN_BLOCKED")
     refusal = analyse(root / "RUN_BLOCKED", collection, expected=1)
     out["collection"]["obstructed"] = refusal["error"]

@@ -20,7 +20,10 @@ The kernel (``results/modulator_field.py``) computes; this module wires it to a 
   device delivers nothing and is left out.
 * **A COLLECTION output** collects through the active area of an observation plane of the run, in the device frame; an
   element of the run (any physical surface, or another absorbing plane) between the device's lit spots and that area is
-  refused (``MODULATOR_FIELD_COLLECTION_OBSTRUCTED``): the analysis projects each direction straight to the plane.
+  refused (``MODULATOR_FIELD_COLLECTION_OBSTRUCTED``): the analysis projects each direction straight to the plane. That
+  projection holds in the far field only: a plane in a beam's near field (``kernel._far_field``: the projection's error bound
+  above ``COLLECTION_FAR_FIELD_MAX_ERROR`` of the delivered light) states the collected values ``OUT_OF_MODEL_SCOPE``
+  (``COLLECTION_NOT_FAR_FIELD``), an estimate, never ``KNOWN``.
 
 The document (``analysis.document``): identity = Engine build, the run's Engine input hash and result hash, the settings
 hash; ``models`` the ``scalar_fraunhofer_pixelated_modulator`` basis; ``settings`` the device id, the configuration of a
@@ -345,6 +348,10 @@ POLARIZATION_MESSAGE = ("the polarization of a beam on the LCOS is not known (th
 
 
 def _scope_message(check: ValidityCheck) -> str:
+    if check.code == kernel.COLLECTION_NOT_FAR_FIELD:
+        return (f"the observation plane lies in the near field of a beam on the device: projecting each direction straight to it may be off "
+                f"by {check.observed} of the delivered light, above the model's {check.maximum} (move the plane farther, beyond about "
+                f"{kernel.COLLECTION_FAR_FIELD_RAYLEIGH_RANGES:g} Rayleigh ranges of the beam on the device, or use a FOURIER_LENS output)")
     if check.code == kernel.BEAM_BELOW_PIXEL_SCALE:
         return (f"a beam's radius along a pixel axis is {check.observed} pitches, below the model's {check.minimum}: the field varies "
                 "within a pixel and the value is the scalar model's estimate (widen the beam on the device)")
@@ -386,6 +393,12 @@ def _analysis(results: Any, device_id: str, surf: SurfaceG, request: Any, out: k
     if medium_index is not None:
         checks.append(ValidityCheck(parameter="medium_index", observed=_sig(medium_index), within=True))
     domain_check = None
+    far_field_check = None
+    if "collection_far_field_error" in validity:
+        far_field_check = ValidityCheck(parameter="collection_far_field_error", maximum=validity["collection_far_field_limit"],
+                                        observed=_sig(validity["collection_far_field_error"]), within=bool(validity["collection_far_field"]),
+                                        code=validity["collection_reason"])
+        checks.append(far_field_check)
     if "marginal_ray_sine" in validity:
         domain_check = ValidityCheck(parameter="marginal_ray_sine", maximum=validity["limit"], observed=_sig(validity["marginal_ray_sine"]),
                                      within=bool(validity["in_domain"]), code=validity["reason"] if not validity["in_domain"] else None)
@@ -476,10 +489,12 @@ def _analysis(results: Any, device_id: str, surf: SurfaceG, request: Any, out: k
         doc_arrays["collection"] = _json(collected)
         plane_scope = scope.model_copy(update={"observation_id": output.observation_id})
         collected_bounds = collected.get("relative_power_bounds")
+        near = (ValueBasis(kind=ValueKind.ESTIMATE, validity=(far_field_check,))
+                if outside is None and far_field_check is not None and not far_field_check.within else outside)
         relative("collected_relative_power", f"fraction of the incident power on the array through the active area of {output.observation_id}",
-                 collected["relative_power"], collected_bounds, plane_scope)
-        absolute("collected_power_W", f"power through the active area of {output.observation_id}", collected["relative_power"], collected_bounds,
-                 plane_scope)
+                 collected["relative_power"], collected_bounds, plane_scope, estimate=near)
+        quantities.append(_absolute("collected_power_W", f"power through the active area of {output.observation_id}", collected["relative_power"],
+                                    normalization, plane_scope, collected_bounds, near))
     elif isinstance(output, DevicePlaneOutputV1):
         doc_arrays["device_plane"] = _json(arrays)
         mapped("device_plane_field", "reflected relative field at the illuminated pixel centres (sqrt(1/mm^2))", "device_plane")

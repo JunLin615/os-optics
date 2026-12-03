@@ -32,7 +32,11 @@ References and tolerances:
   0.4609, against 0.553 and 0.367 when the off cluster's obliquity is not compensated).
 * Reflectance removed: relative values unchanged (exactly), absolute values become upper bounds with
   ``REFLECTANCE_NOT_STATED``; an unknown incident power gives ``INCIDENT_POWER_UNKNOWN``.
-* Collection: an aperture on the first order collects its power (1e-3); moved onto the opposite order, that order's.
+* Collection (far field: a plane 17 Rayleigh ranges away): an aperture on the first order collects its power (1e-3);
+  moved onto the opposite order, that order's. Against a Gaussian beam propagated to the plane (``q(L) = q + L``, waist on,
+  before or past the device, disks centred or off the spot): the projection of directions differs by at most its stated
+  bound (+1.5e-3, its bins' quadrature), and by at most 1 % where it states the far field (worst measured 0.6 %, 7
+  Rayleigh ranges); inside a Rayleigh range the plane is out of its domain (``COLLECTION_NOT_FAR_FIELD``).
 """
 
 from __future__ import annotations
@@ -350,14 +354,59 @@ def test_removing_the_reflectance_bounds_the_absolute_powers_and_keeps_the_relat
 
 
 def test_an_aperture_on_an_order_collects_that_orders_power_and_follows_it():
-    model, pattern, beam = lcos(1920, 1200), blaze(1920, 1200, "x", 1), normal_beam()
+    # a 0.1 mm beam (Rayleigh range 59 mm) and a plane 1 m away: the far field the projection of directions needs
+    model, pattern, beam = lcos(1920, 1200), blaze(1920, 1200, "x", 1), normal_beam(radius_mm=0.1)
     orders = modulator_field(model, pattern, "PHASE_RAD", [beam], {"output": {"kind": "ORDERS", "period_px": [PERIOD, 1], "max_order": [2, 0]}})
     power = {o["p"]: o["relative_power"] for o in orders.scalars["orders"]}
-    distance = 100.0
+    distance = 1000.0
     sine = LAMBDA_MM / (PERIOD * LCOS_PITCH_MM)
     for p in (1, -1, 0):
         centre = distance * math.tan(math.asin(p * sine))
         plane = CollectionPlane(origin_mm=(centre, 0.0, distance), normal=(0.0, 0.0, -1.0), u_axis=(1.0, 0.0, 0.0),
-                                aperture=ApertureG(shape="circle", p1=0.3))
+                                aperture=ApertureG(shape="circle", p1=4.0))
         collected = modulator_field(model, pattern, "PHASE_RAD", [beam], {"output": {"kind": "COLLECTION", "observation_id": "camera"}}, collection=plane)
+        assert collected.scalars["collection"]["far_field"]["in_domain"] and collected.scalars["validity"]["collection_far_field"]
         assert collected.scalars["collection"]["relative_power"] == pytest.approx(power[p], rel=1e-3, abs=1e-6), (p, power[p])
+
+
+def gaussian_disk_fraction(w_mm: float, radius_mm: float, offset_mm: float) -> float:
+    """The fraction of a round Gaussian spot (1/e^2 radius ``w_mm``) through a disk of ``radius_mm`` whose centre lies
+    ``offset_mm`` from the spot's: a midpoint sum."""
+    t = (np.arange(1201) + 0.5) / 1201 * 2 * radius_mm - radius_mm
+    x, y = np.meshgrid(t, t)
+    inside = x * x + y * y <= radius_mm * radius_mm
+    return float(np.sum(np.exp(-2 * ((x + offset_mm) ** 2 + y * y) / (w_mm * w_mm))[inside])) * 2 / (math.pi * w_mm * w_mm) * (t[1] - t[0]) ** 2
+
+
+@pytest.mark.parametrize("waist_offset, distance, radius, offset", [
+    (0.0, 0.42, 1.0, 0.0), (0.0, 1.0, 0.5, 1.0), (0.0, 3.0, 1.0, 0.0), (0.0, 7.0, 1.0, 0.0), (0.0, 7.0, 0.5, 1.0),
+    (0.0, 10.0, 1.0, 0.0), (0.0, 10.0, 0.5, 1.0), (-1.0, 3.0, 1.0, 0.0), (1.0, 3.0, 1.0, 0.0), (-0.5, 30.0, 1.0, 0.5),
+    (0.5, 30.0, 0.7, 0.0), (-2.0, 2.0, 1.0, 0.0)])
+def test_the_collection_states_how_far_its_far_field_projection_may_be_from_gaussian_propagation(waist_offset, distance, radius, offset):
+    """A uniform mirror (fill factor 1) returns the incident Gaussian beam; the light through a disk at distance ``L`` is
+    that beam propagated (``q(L) = q + L``), here summed independently. The collection's projection of directions differs
+    from it by no more than its stated bound (plus 1.5e-3, its bins' quadrature), and where it states the far field (the
+    bound within 1 %) by at most 1 %; inside a Rayleigh range the bound is far above 1 % and the plane is out of its domain.
+    ``waist_offset``, ``distance``: in Rayleigh ranges (the beam past its waist at the device: positive, diverging);
+    ``radius``, ``offset``: in beam radii at the plane."""
+    waist = 0.1
+    z_r = math.pi * waist * waist / LAMBDA_MM
+    q = complex(waist_offset * z_r, z_r)
+    w_device = math.sqrt(LAMBDA_MM * abs(q) ** 2 / (math.pi * z_r))
+    curvature = None if q.real == 0.0 else abs(q) ** 2 / q.real
+    at_plane = q + distance * z_r
+    w_plane = math.sqrt(LAMBDA_MM * abs(at_plane) ** 2 / (math.pi * at_plane.imag))
+    beam = IncidentBeam(position_mm=(0.0, 0.0), direction=(0.0, 0.0, -1.0), radius_mm=(w_device, w_device), axis_x=(1.0, 0.0, 0.0),
+                        curvature_radius_mm=(curvature, curvature), wavelength_nm=WAVELENGTH_NM, jones=(1.0 + 0.0j, 0.0j), power_w=1e-3)
+    plane = CollectionPlane(origin_mm=(offset * w_plane, 0.0, distance * z_r), normal=(0.0, 0.0, -1.0), u_axis=(1.0, 0.0, 0.0),
+                            aperture=ApertureG(shape="circle", p1=radius * w_plane))
+    result = modulator_field(lcos(1000, 1000), 0.0, "PHASE_RAD", [beam], {"output": {"kind": "COLLECTION", "observation_id": "C"}}, collection=plane)
+    collection = result.scalars["collection"]
+    error = abs(collection["relative_power"] - gaussian_disk_fraction(w_plane, radius * w_plane, offset * w_plane))
+    bound = collection["far_field"]["error_bound"]
+    assert error <= bound + 1.5e-3, (error, bound)
+    assert collection["far_field"]["in_domain"] == (bound <= 0.01)
+    if collection["far_field"]["in_domain"]:
+        assert error <= 0.01
+    if distance <= 1.0:
+        assert not collection["far_field"]["in_domain"] and collection["far_field"]["reason"] == "COLLECTION_NOT_FAR_FIELD" and bound > 0.3

@@ -11,8 +11,8 @@ run both scenarios once and check them against those references:
   LCOS (with the provenance naming the catalog product);
 * ``dmd-diffraction-orders``: the law of reflection for all on / all off (run arrivals and the strongest lattice order),
   the orders of 4-on / 4-off stripes against the grating equation and a plane-wave array factor with the flux conserved per
-  mirror state (1e-3), an observation plane's
-  active area moved across an order, an absorbing plane between them refused, the mirror reflectance removed (absolute
+  mirror state (1e-3), an observation plane's active area moved across an order in the far field (3 m) and the same
+  angular size inside the beam's Rayleigh range (out of the model's domain), an absorbing plane between them refused, the mirror reflectance removed (absolute
   powers bounded with the reason, relative ones unchanged), a rerun and the catalog switch.
 """
 
@@ -149,13 +149,32 @@ def test_dmd_absolute_powers_with_a_stated_reflectance(dmd):
 
 def test_dmd_collection_follows_the_moved_active_area(dmd):
     collection = dmd["collection"]
-    scan = {round(s["shift_mm"] / collection["order_spacing_mm"], 2): s["collected_relative_power"] for s in collection["scan"]}
+    # 3 m away: about ten Rayleigh ranges of the beam on the device, the far field the projection of directions needs
+    assert collection["distance_mm"] / collection["rayleigh_range_mm"] > 10.0
+    for sample in collection["scan"]:
+        assert sample["far_field"]["in_domain"] and sample["far_field"]["error_bound"] < 0.005
+        assert sample["collected_relative_power"]["state"] == "KNOWN" and sample["collected_power_W"]["state"] == "KNOWN"
+    scan = {round(s["shift_mm"] / collection["order_spacing_mm"], 2): s["collected_relative_power"]["value"] for s in collection["scan"]}
     assert scan[0.0] == pytest.approx(collection["order_relative_power"], rel=1e-3)
     assert scan[0.5] < 1e-3 * collection["order_relative_power"]
     assert scan[1.0] == pytest.approx(collection["next_order_relative_power"], rel=1e-3)
     absolute = collection["scan"][0]["collected_power_W"]
-    assert absolute["state"] == "KNOWN" and absolute["scope"]["observation_id"] == "C"
+    assert absolute["scope"]["observation_id"] == "C"
+    assert absolute["value"] == pytest.approx(scan[0.0] * EVIDENCE.POWER_W * 0.88, rel=1e-9)
     assert collection["obstructed"]["code"] == "MODULATOR_FIELD_COLLECTION_OBSTRUCTED"
+
+
+def test_dmd_collection_inside_the_rayleigh_range_is_out_of_the_model(dmd):
+    """The same angular size of area 100 mm away (0.35 Rayleigh ranges): the projection of directions is not the light's
+    propagation there (an independent Gaussian estimate collects 0.971 of the order, the projection all of it), so the
+    collected values are out of the model's domain, never KNOWN."""
+    near = dmd["collection"]["near"]
+    assert not near["far_field"]["in_domain"] and near["far_field"]["reason"] == "COLLECTION_NOT_FAR_FIELD"
+    for key in ("collected_relative_power", "collected_power_W"):
+        assert near[key]["state"] == "OUT_OF_MODEL_SCOPE" and near[key]["reason"] == "COLLECTION_NOT_FAR_FIELD", near[key]
+    projected = near["collected_relative_power"]["value"]
+    assert projected == pytest.approx(dmd["collection"]["order_relative_power"], rel=1e-3)
+    assert near["independent_gaussian_estimate"] < 0.98 * projected
 
 
 def test_dmd_reflectance_removed_bounds_absolute_powers(dmd):

@@ -98,7 +98,8 @@ beam's); ``DIRECTIONS`` the density ``rho`` and the bin powers ``rho d_alpha d_b
 order cell (``|alpha - alpha_p| <= lambda / (2 P_x pitch_x)``, likewise along beta), sampled at ``max(MIN_SAMPLES_PER_ORDER,
 ceil(N / P))`` points per cell (``N`` the region's pixels along that axis: one lattice period holds ``N`` samples, which
 sums its trigonometric polynomial exactly); ``COLLECTION`` the bin powers whose ray from the beam's hit point lands inside
-the plane's aperture (bins of ``lambda / (N pitch)``); ``DEVICE_PLANE`` the reflected relative field at the pixel centres,
+the plane's aperture (bins of ``lambda / (N pitch)``, finer where the aperture's directions span fewer than
+``COLLECTION_MIN_BINS_ACROSS`` of them; ``step`` per beam), valid in the far field only (below); ``DEVICE_PLANE`` the reflected relative field at the pixel centres,
 normalized so that ``sum |E|^2 a_x a_y`` is the delivered relative power (LCOS ``field_a`` / ``field_b`` along ``a_t`` /
 ``b_t``; ``field_x`` / ``field_y`` the x and y of the field, its z following as for ``jones``, where every beam states its
 polarization). Maps are ``[rows][columns]`` with rows along v
@@ -110,7 +111,19 @@ Validity: scalar diffraction of a thin pixelated plane (no fringing between pixe
 polarization change apart from the LCOS projection), each beam at least ``BEAM_RADIUS_MIN_PITCHES`` pitches across
 (``BEAM_BELOW_PIXEL_SCALE``, step 2). ``FOURIER_LENS`` is paraxial about the reference direction: its marginal sine (the
 region's half diagonal over f plus the grid's largest sine) above ``SCALAR_SINE_LIMIT`` puts the maps out of the model's
-domain (``NA_ABOVE_SCALAR_LIMIT``).
+domain (``NA_ABOVE_SCALAR_LIMIT``). ``COLLECTION`` projects each direction straight from the beam's hit point, the far field
+of the light leaving the device: on a plane in a beam's near field the light has not yet spread into its directions
+(``_far_field``). Each outgoing beam is a Gaussian beam of the incident ``q = z + i z_R`` scaled by the footprint's stretch
+``m^2 = (gamma_out / gamma_in)^2``; at a distance ``L`` the projection gives it the squared radius ``w0^2 (L / z_R)^2``,
+the propagation ``w0^2 (1 + ((z + L) / z_R)^2)``. Over the plane's box of distances and outgoing cosines the ratio of the two
+and the most two Gaussians of those widths can differ over any area (their total variation distance, per axis, summed)
+bound the projection's error, a fraction of the delivered light (``collection.far_field.error_bound``); above
+``COLLECTION_FAR_FIELD_MAX_ERROR`` (1 %) the collected values are out of the model's domain (``COLLECTION_NOT_FAR_FIELD``). For
+a beam whose waist lies on the device at normal incidence that is a plane nearer than ``COLLECTION_FAR_FIELD_RAYLEIGH_RANGES``
+(6.92) Rayleigh ranges; a beam converging or diverging on the device needs more (its waist's distance enters to first order).
+Measured against Gaussian propagation (waist on, before or past the device, disks centred or off the spot) the projection
+stays within its bound (+1.5e-3, its bins' quadrature) and within 0.6 % wherever it states the far field. The orders are taken
+as separate beams (the plane far enough for them not to overlap).
 """
 
 from __future__ import annotations
@@ -191,6 +204,8 @@ INCIDENT_POWER_UNKNOWN = "INCIDENT_POWER_UNKNOWN"
 POLARIZATION_UNKNOWN = "POLARIZATION_UNKNOWN"
 # reason of values outside the model's domain: a beam narrower than BEAM_RADIUS_MIN_PITCHES pixels
 BEAM_BELOW_PIXEL_SCALE = "BEAM_BELOW_PIXEL_SCALE"
+# reason of collected values outside the model's domain: the plane lies in the near field of a beam (_far_field_error)
+COLLECTION_NOT_FAR_FIELD = "COLLECTION_NOT_FAR_FIELD"
 # states of the absolute values and of the beam weights
 KNOWN = "KNOWN"
 BOUNDED = "BOUNDED"
@@ -223,6 +238,18 @@ MAX_GRID_POINTS = 4194304
 COLLECTION_EDGE_POINTS = 64
 #: Bins added on each side of a collection grid beyond the aperture's directions.
 COLLECTION_MARGIN_BINS = 2
+#: The fewest bins a collection grid puts across the directions of the plane's active area along each axis: its bins are
+#: ``lambda / (N pitch)`` (the region's resolution) or finer, so that an area whose directions span only a few of those bins
+#: is not counted in whole bins (at 64 bins across, a disk on a Gaussian beam is summed within 1e-3 of its integral).
+COLLECTION_MIN_BINS_ACROSS = 64
+#: The most a ``COLLECTION``'s far-field projection may be off, as a fraction of the light the device delivers, for the
+#: collected power to be in the model's domain (``_far_field_error``): above it the collected values are out of the model's
+#: domain (``COLLECTION_NOT_FAR_FIELD``). For a beam whose waist lies on the device at normal incidence this is a plane at
+#: least ``COLLECTION_FAR_FIELD_RAYLEIGH_RANGES`` Rayleigh ranges away.
+COLLECTION_FAR_FIELD_MAX_ERROR = 0.01
+#: The distance, in Rayleigh ranges of a beam whose waist lies on the device at normal incidence, at which the far-field
+#: error bound reaches ``COLLECTION_FAR_FIELD_MAX_ERROR`` (documentation: the check itself uses each beam's own state).
+COLLECTION_FAR_FIELD_RAYLEIGH_RANGES = 6.92
 #: A beam's axis_x is perpendicular to its direction within this cosine; its direction is a unit vector within this.
 AXIS_TOLERANCE = 1e-6
 #: The analysis's beams are mutually incoherent: the field of each is reported on its own.
@@ -978,15 +1005,20 @@ def _collection(output: CollectionOutputV1, plane: CollectionPlane | None, light
     edge_u = np.concatenate([u_lo + (u_hi - u_lo) * t, np.full(t.size, u_hi), u_hi - (u_hi - u_lo) * t, np.full(t.size, u_lo)])
     edge_v = np.concatenate([np.full(t.size, v_lo), v_lo + (v_hi - v_lo) * t, np.full(t.size, v_hi), v_hi - (v_hi - v_lo) * t])
     edge = origin[None, :] + edge_u[:, None] * u_axis[None, :] + edge_v[:, None] * v_axis[None, :]
-    step_a = wavelength / (roi.columns * device.pitch_mm[0])
-    step_b = wavelength / (roi.rows * device.pitch_mm[1])
-    collected, half_widths, bins = [], [], 0
+    lattice_a = wavelength / (roi.columns * device.pitch_mm[0])
+    lattice_b = wavelength / (roi.rows * device.pitch_mm[1])
+    collected, half_widths, bins, steps = [], [], 0, []
     for light in lights:
         start = np.array([light.beam.position_mm[0], light.beam.position_mm[1], 0.0])
         towards = edge - start[None, :]
         if bool(np.any(towards[:, 2] <= 0.0)):
             raise ModulatorFieldError(COLLECTION_INVALID, f"observation plane {output.observation_id!r}'s active area does not lie wholly in front of the modulator")
         directions = towards / np.sqrt(np.sum(towards * towards, axis=1))[:, None]
+        span_a = float(np.max(directions[:, 0]) - np.min(directions[:, 0]))
+        span_b = float(np.max(directions[:, 1]) - np.min(directions[:, 1]))
+        step_a = min(lattice_a, span_a / COLLECTION_MIN_BINS_ACROSS) if span_a > 0.0 else lattice_a
+        step_b = min(lattice_b, span_b / COLLECTION_MIN_BINS_ACROSS) if span_b > 0.0 else lattice_b
+        steps.append([step_a, step_b])
         a_lo = float(np.min(directions[:, 0])) - COLLECTION_MARGIN_BINS * step_a
         a_hi = float(np.max(directions[:, 0])) + COLLECTION_MARGIN_BINS * step_a
         b_lo = float(np.min(directions[:, 1])) - COLLECTION_MARGIN_BINS * step_b
@@ -1012,11 +1044,82 @@ def _collection(output: CollectionOutputV1, plane: CollectionPlane | None, light
         bins += n_a * n_b
     power = math.fsum(collected)
     bounds = _bounds(power, math.fsum(half_widths)) if any(light.open_split for light in lights) else None
+    far_field = _far_field(lights, plane, origin, normal, u_axis, v_axis, edge, wavelength)
     scalars["collection"] = {"observation_id": output.observation_id, "relative_power": power, **_absolute(power, scalars["normalization"], bounds),
-                             "per_beam_relative_power": collected, "bins": bins, "step": [step_a, step_b],
-                             "method": "direction bins projected straight from each beam's hit point to the plane"}
+                             "per_beam_relative_power": collected, "bins": bins, "step": steps,
+                             "method": "direction bins projected straight from each beam's hit point to the plane", "far_field": far_field}
     if bounds is not None:
         scalars["collection"]["relative_power_bounds"] = bounds
+    scalars["validity"].update({"collection_far_field_error": far_field["error_bound"], "collection_far_field_limit": COLLECTION_FAR_FIELD_MAX_ERROR,
+                                "collection_far_field": far_field["in_domain"],
+                                "collection_reason": None if far_field["in_domain"] else COLLECTION_NOT_FAR_FIELD})
+
+
+def _gaussian_spread_error(ratio: float) -> float:
+    """The most two centred 1-D Gaussian distributions whose variances differ by ``ratio`` differ by over any set (their total
+    variation distance): ``erf(c / sqrt(2)) - erf(c / (s sqrt(2)))`` with ``s = sqrt(ratio)`` (or its reciprocal, at least 1)
+    and ``c^2 = 2 s^2 ln s / (s^2 - 1)`` where their densities cross."""
+
+    s = math.sqrt(max(ratio, 1.0 / ratio))
+    if s == 1.0:
+        return 0.0
+    c = math.sqrt(2.0 * s * s * math.log(s) / (s * s - 1.0))
+    return math.erf(c / math.sqrt(2.0)) - math.erf(c / (s * math.sqrt(2.0)))
+
+
+def _far_field(lights: list[_Light], plane: CollectionPlane, origin: Array, normal: Array, u_axis: Array, v_axis: Array, edge: Array,
+               wavelength: float) -> dict[str, Any]:
+    """How far a ``COLLECTION``'s far-field projection may be from the light's propagation to the plane (module docstring,
+    collection): per beam and per axis, the squared radius the projection gives an outgoing Gaussian at the distance ``L``
+    against its true one, ``(z_R^2 + (z + L)^2) / L^2`` for ``q = z + i z_R`` there; the outgoing beam's ``q`` is the incident
+    one times ``m^2`` (``m = gamma_out / gamma_in``, the footprint's stretch), so over the plane's box (its distances ``L``
+    and the cosines ``gamma_out`` of the directions toward it) the ratio is ``1 + 2 z v + |q|^2 v^2`` for ``v = m^2 / L`` in
+    ``[m_lo^2 / L_max, m_hi^2 / L_min]``. Its extremes give the most a Gaussian's power through any area can differ
+    (``_gaussian_spread_error`` per axis, summed over the two); the bound is the largest over the beams, a fraction of the
+    light the device delivers."""
+
+    box = apertures.bounds(plane.aperture)
+    worst, details = 0.0, []
+    for light in lights:
+        start = np.array([light.beam.position_mm[0], light.beam.position_mm[1], 0.0])
+        towards = edge - start[None, :]
+        distances = np.sqrt(np.sum(towards * towards, axis=1))
+        cosines = towards[:, 2] / distances
+        reach = float(np.dot(origin - start, normal))
+        foot = start + reach * normal - origin  # (the plane's point nearest the hit point)
+        fu, fv = float(np.dot(foot, u_axis)), float(np.dot(foot, v_axis))
+        inside_box = box[0] <= fu <= box[1] and box[2] <= fv <= box[3]
+        l_min = abs(reach) if inside_box else float(np.min(distances))
+        l_max = float(np.max(distances))
+        cos_hi = float(np.max(cosines))
+        along = reach / float(normal[2]) if normal[2] != 0.0 else -1.0  # (the device normal from the hit point meets the plane there)
+        if along > 0.0:
+            hit = start + np.array([0.0, 0.0, along]) - origin
+            hu, hv = float(np.dot(hit, u_axis)), float(np.dot(hit, v_axis))
+            if box[0] <= hu <= box[1] and box[2] <= hv <= box[3]:
+                cos_hi = 1.0  # (the direction along the normal reaches the box: gamma_out up to 1)
+        cos_lo = float(np.min(cosines))
+        gamma_in = abs(float(light.direction[2]))
+        m2_lo, m2_hi = min(1.0, cos_lo * cos_lo / (gamma_in * gamma_in)), max(1.0, cos_hi * cos_hi / (gamma_in * gamma_in))
+        v_lo, v_hi = m2_lo / l_max, m2_hi / l_min
+        error, rayleigh = 0.0, 0.0
+        for w, radius in zip(light.beam.radius_mm, light.beam.curvature_radius_mm):
+            inverse = complex(0.0 if radius is None else 1.0 / radius, -wavelength / (math.pi * w * w))
+            q = 1.0 / inverse
+            z, z_r = q.real, q.imag
+            modulus2 = z * z + z_r * z_r
+            candidates = [v_lo, v_hi]
+            vertex = -z / modulus2
+            if v_lo < vertex < v_hi:
+                candidates.append(vertex)
+            ratios = [1.0 + 2.0 * z * v + modulus2 * v * v for v in candidates]
+            error += max(_gaussian_spread_error(r) for r in ratios)
+            rayleigh = max(rayleigh, z_r * m2_hi)
+        details.append({"distance_mm": [l_min, l_max], "outgoing_cosine": [cos_lo, cos_hi], "rayleigh_range_mm": rayleigh,
+                        "distance_over_rayleigh_range": l_min / rayleigh, "error_bound": error})
+        worst = max(worst, error)
+    return {"error_bound": worst, "limit": COLLECTION_FAR_FIELD_MAX_ERROR, "in_domain": worst <= COLLECTION_FAR_FIELD_MAX_ERROR,
+            "reason": None if worst <= COLLECTION_FAR_FIELD_MAX_ERROR else COLLECTION_NOT_FAR_FIELD, "beams": details}
 
 
 def _device_plane(lights: list[_Light], ctx: dict[str, Any], arrays: dict[str, NDArray[Any]]) -> None:
@@ -1177,7 +1280,8 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
 
 
 __all__ = [
-    "ASSUMPTIONS", "BEAM_BELOW_PIXEL_SCALE", "BEAM_RADIUS_MIN_PITCHES", "BOUNDED", "CollectionPlane", "INCIDENT_POWER_UNKNOWN", "IncidentBeam",
+    "ASSUMPTIONS", "BEAM_BELOW_PIXEL_SCALE", "BEAM_RADIUS_MIN_PITCHES", "BOUNDED", "COLLECTION_FAR_FIELD_MAX_ERROR",
+    "COLLECTION_FAR_FIELD_RAYLEIGH_RANGES", "COLLECTION_NOT_FAR_FIELD", "CollectionPlane", "INCIDENT_POWER_UNKNOWN", "IncidentBeam",
     "KNOWN", "MODEL_ID", "MODULATOR_FIELD_ANALYSIS", "MODULATOR_FIELD_ANALYSIS_VERSION", "ModulatorFieldError", "ModulatorFieldResult",
     "POLARIZATION_UNKNOWN", "REFLECTANCE_NOT_STATED", "UNAVAILABLE",
     "device_of", "modulator_field", "parse_request",

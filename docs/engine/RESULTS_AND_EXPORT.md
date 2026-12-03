@@ -1396,13 +1396,20 @@ equal split and are `UNKNOWN` with an estimate's value basis.
 
 **Document.** An analysis document (`os-optics schema analysis-result`): `identity` (Engine build, the run's `engine_input_hash` and
 `run_result_hash`, `settings_hash`), `models` (basis `scalar_fraunhofer_pixelated_modulator` with its validity checks: `pitch_over_wavelength_x/y`,
-`beam_radius_pitches` (at least 4), `polarization_unknown_beams` for an LCOS, `medium_index`, and `marginal_ray_sine` for a focal plane), `settings` (`device_id`, `surface_id`, the `configuration_id` of a configuration run, `method`,
+`beam_radius_pitches` (at least 4), `polarization_unknown_beams` for an LCOS, `medium_index`, `marginal_ray_sine` for a focal plane and
+`collection_far_field_error` for a collection), `settings` (`device_id`, `surface_id`, the `configuration_id` of a configuration run, `method`,
 `pattern` with its content and SHA-256 or uniform value, `response_digest` of the phase response used, `wavelength_nm`, `power_normalization`, the
 parsed `request`), `quantities` and `arrays` (the output's arrays, `conventions`, and `summary`: the kernel's scalars, including the region of pixels
 and the beams). A focal plane past the scalar model's sine limit (0.2) keeps its maps as an estimate and states its quantities `OUT_OF_MODEL_SCOPE`.
 A beam narrower than four pitches along a pixel axis (a beam focused on the device) states every quantity but the incident power on the array
 `OUT_OF_MODEL_SCOPE` (`BEAM_BELOW_PIXEL_SCALE`), an estimate: the field varies within a pixel. Below two pitches it is integrated over each pixel,
-so the incident power on the array stays its true value, never above the beam's power.
+so the incident power on the array stays its true value, never above the beam's power. A `COLLECTION` plane in the near field of a beam on
+the device states `collected_relative_power` and `collected_power_W` `OUT_OF_MODEL_SCOPE` (`COLLECTION_NOT_FAR_FIELD`), an estimate, never
+`KNOWN`: the projection of directions is the light's far field, and `arrays.collection.far_field` states how far it may be off there
+(`error_bound`, a fraction of the delivered light, at most 0.01 in the model's domain; per beam the plane's distances, the outgoing cosines,
+the outgoing Rayleigh range and the distance in Rayleigh ranges). For a beam whose waist lies on the device that means at least about 7
+Rayleigh ranges (`pi w^2 / lambda`, `w` the beam's radius on the device; more for a beam converging or diverging there): a 0.2 mm beam at
+532 nm needs about 2 m (the focal plane of a lens is `FOURIER_LENS`'s).
 
 Exit codes: 0 the analysis ran to its end (each quantity states its own state and reason), 2 a budget stopped it early, 1 refused (the reply's
 `error.code`: `MODULATOR_FIELD_INVALID`, `MODULATOR_FIELD_NOT_A_MODULATOR` (a component of the run without a modulator face),
@@ -1415,7 +1422,7 @@ state, or `M^2` above 1), `MODULATOR_FIELD_BEAM_POWER_UNKNOWN`, `MODULATOR_FIELD
 **Limits.** Scalar Fraunhofer diffraction of a thin pixelated plane, one wavelength per analysis: no fringing fields, pixel crosstalk, or
 polarization change besides the LCOS projection on its modulated axis; several beams add in irradiance. `COLLECTION` projects each direction straight
 from the beam's spot to the plane, so an element of the run between the device and the plane's active area (a physical surface or another absorbing
-plane) is refused rather than ignored. The run itself follows only the device's specular or uniform-state reflection (`PHYSICS_SCOPE.md`, P10m); a
+plane) is refused rather than ignored, and holds in the far field of the beams on the device only (above). The run itself follows only the device's specular or uniform-state reflection (`PHYSICS_SCOPE.md`, P10m); a
 diffraction order is a result of this analysis and does not propagate further through the Project.
 
 `scripts/modulator_system_evidence.py` runs two complete Projects through these entry points (a charge-5 vortex on an LCOS in the focal plane of a

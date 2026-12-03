@@ -3520,7 +3520,16 @@ power on the array.
 projection. Each beam's radius along each pixel axis is at least four pitches (`beam_radius_pitches`); below, the field varies within a pixel and
 every value but the incident power is `OUT_OF_MODEL_SCOPE` (`BEAM_BELOW_PIXEL_SCALE`), an estimate. At four pitches a uniform pattern's strongest
 order lies within 1 % of its wide-beam value (fill factor 0.9: 0.9 %; 3.6 % at two pitches, 0.4 % at six, 0.13 % at ten). `FOURIER_LENS` is paraxial about the reference direction: a marginal sine (region half diagonal over `f` plus the grid's largest
-sine) above 0.2 puts its maps out of the model's domain (`NA_ABOVE_SCALAR_LIMIT`).
+sine) above 0.2 puts its maps out of the model's domain (`NA_ABOVE_SCALAR_LIMIT`). `COLLECTION` holds in the far field only: it
+projects directions from the beam's spot, while within a few Rayleigh ranges of the beam on the device the light has not yet spread
+into them (a 0.3 mm disk 120 mm from a 0.2 mm beam passes 96.5 % of it, the projection all of it). Each outgoing beam is taken as the
+incident Gaussian (`q = z + i z_R`) scaled by the footprint's stretch (`(gamma_out / gamma_in)^2`); over the plane's distances and
+directions the ratio of its projected to its propagated squared radius, `L^2 / (z_R^2 + (z + L)^2)`, bounds how far the collected power
+can be off over any area (the total variation distance of the two Gaussians, per axis, summed; a fraction of the delivered light,
+`collection.far_field.error_bound`, validity check `collection_far_field_error`). Above 1 % the collected values are
+`OUT_OF_MODEL_SCOPE` (`COLLECTION_NOT_FAR_FIELD`), an estimate: for a beam whose waist lies on the device at normal incidence a plane
+nearer than 6.92 Rayleigh ranges; a beam converging or diverging on the device needs more. The collection's bins are the region's
+resolution `lambda / (N pitch)`, or finer so that the area's directions span at least 64 of them.
 
 **Validated** (`tests/test_modulator_field_reference.py`, references in numpy / scipy only; `tests/test_modulator_field.py`): a charge-5
 vortex (`5 atan2(y, x)`, 532 nm, `w` = 0.5 mm, `f` = 100 mm, 8 um pitch, 1920 x 1200 and 1920 x 1080, fill factor 1 and 0.9555) rings at
@@ -3532,7 +3541,9 @@ orders by the grating equation (1e-12) and their powers against the plane-wave a
 conservation (3.2e-4 relative on the orders above 1e-2, tolerance 1e-3; without it the strongest order is 21 % high); half the mirrors on and
 half off under a beam centred on the boundary: each state's cluster of lattice orders carries half of the delivered fraction, 0.4591 and
 0.4609 against 0.46, within the leakage of the uniform patterns across the boundary (0.005); reflectance or power removed giving bounds with relative values unchanged; an aperture following an order
-(1e-3); the hemisphere total against the delivered fraction by brute force (2e-4). `tests/test_modulator_field_light.py`: at 20 to 35 deg of
+17 Rayleigh ranges away (1e-3); the collection against a Gaussian beam propagated to the plane (waist on, before or past the device,
+centred and offset disks, 0.42 to 30 Rayleigh ranges): within its stated bound (+1.5e-3) everywhere and within 0.6 % where it states the
+far field, out of its domain inside a Rayleigh range; the hemisphere total against the delivered fraction by brute force (2e-4). `tests/test_modulator_field_light.py`: at 20 to 35 deg of
 incidence the analysis's orthogonal fraction times the reflectance equals the trace's known orthogonal power (1e-9); a beam of unknown
 polarization bounded exactly by the beam all modulated and all orthogonal (1e-9), and in a run (an upstream device without a stated
 reflectance) the order table not known and the stated case inside the bounds; beams of 2 to 20 um on 8 um pixels, on a pixel centre and on a
