@@ -77,6 +77,8 @@ EXAMPLE_POINTER = ("To space lenses of your own choice: 'os-optics project parax
 def register_project(project_commands: argparse._SubParsersAction) -> None:
     """Add ``os-optics project paraxial``."""
 
+    from .cli_project import add_pattern_dir_argument
+
     paraxial = project_commands.add_parser("paraxial", help="thick-lens and mirror ABCD, focal distances, principal planes, afocal and collimation "
                                                             "spacing of placed components", description=PARAXIAL_DESCRIPTION,
                                            epilog=PARAXIAL_EPILOG)
@@ -107,6 +109,7 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
     pupil.add_argument("--wavelength-nm", type=float, help="select one emitted vacuum wavelength or the primary reference")
     pupil.add_argument("--configuration", help="configuration id of a Project with multiple states")
     pupil.add_argument("--catalog", help="public optical catalog JSON")
+    add_pattern_dir_argument(pupil)
     pupil.set_defaults(handler=_pupil)
     cavity = project_commands.add_parser("cavity", help="stability, Gaussian eigenmode, Gouy phase, free spectral range, transverse-mode spacing, finesse, "
                                                         "mode matching and the resonant build-up of injected light of a linear cavity of placed mirrors",
@@ -161,6 +164,7 @@ def _coaxial_tolerance(args: argparse.Namespace) -> dict:
 
 
 def _pupil(args: argparse.Namespace) -> int:
+    from .cli_project import pattern_directory
     from .local import LocalRunError, ParaxialError, trace_system_pupil
 
     try:
@@ -172,7 +176,7 @@ def _pupil(args: argparse.Namespace) -> int:
     try:
         samples = {} if args.sample is None else {"pupil_coordinates": args.sample}
         result = trace_system_pupil(document, source_id=args.source, wavelength_nm=args.wavelength_nm,
-                                    configuration_id=args.configuration, catalog=catalog, **samples)
+                                    configuration_id=args.configuration, catalog=catalog, pattern_dir=pattern_directory(args), **samples)
     except (LocalRunError, ParaxialError) as exc:
         print(json.dumps({"status": "ERROR", **exc.as_dict()}, indent=2))
         return REFUSED

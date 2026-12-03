@@ -475,7 +475,7 @@ def _setup(results: Any, monitor: str, parsed: FieldRequestV1) -> _Setup:
     validated = ValidationRequest.model_validate(results.request)
     cfg = validated.configuration.numerical
     library = MaterialLibrary(validated.project.materials, cfg)
-    scene, _poses = lower_scene(validated.project, cfg, library)
+    scene, _poses = lower_scene(validated.project, cfg, library, patterns=results.patterns)
     fields = [e for e in scene.emitters if e.pattern is not None and e.pattern.coherent]
     if parsed.source_id is not None:
         emitter = next((e for e in fields if e.source_id == parsed.source_id), None)

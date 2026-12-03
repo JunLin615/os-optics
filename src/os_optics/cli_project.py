@@ -205,7 +205,8 @@ def _update(args: argparse.Namespace) -> int:
         print(f"error: the operations file is not JSON: {exc}", file=sys.stderr)
         return USAGE_ERROR
     try:
-        update = update_project(project, ops, expected_project_hash=args.expect_hash, require_check=args.require_check)
+        update = update_project(project, ops, expected_project_hash=args.expect_hash, require_check=args.require_check,
+                                pattern_dir=pattern_directory(args))
     except ProjectUpdateError as exc:
         _out({"status": "ERROR", "error": exc.as_dict()})
         return LOCAL_INPUT_ERROR
@@ -278,6 +279,7 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
     update.add_argument("--require-check", action="store_true", help="refuse the update (PROJECT_REJECTED) when the check does not "
                         "accept the edited Project")
     update.add_argument("-o", "--out", help="write the updated Project here (may be the input file) instead of printing it")
+    add_pattern_dir_argument(update)
     update.set_defaults(handler=_update)
     get = project_commands.add_parser("get", help="print the value at a stable-id address of a Project (JSON)", description=GET_DESCRIPTION,
                                       epilog="exit codes: 0 = printed, 64 = unreadable file, 65 = refused (JSON with status ERROR: "

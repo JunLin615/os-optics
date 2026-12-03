@@ -12,10 +12,12 @@ The kernel (``results/modulator_field.py``) computes; this module wires it to a 
 * **The light on it** comes from tracing the run's request again in-process (as ``results imaging`` does; the run's
   files, result and hashes are untouched): every ``SurfaceHit`` of the trace on the device's face, the beam state there
   before its clear aperture acts, is one TEM00 beam, taken into the device frame (position, direction, Gaussian radii and
-  curvatures along the beam's own axes, the Jones vector projected on the device's x / y, power). A beam whose power the
-  run does not know is a bound (``power_taken_at``, a branch whose power is bounded) or unknown (``power_scope``); a hit
-  without a valid Gaussian state, or with ``M^2`` above 1, is refused (``MODULATOR_FIELD_BEAM_INVALID``). Light that meets
-  the back of the device delivers nothing and is left out.
+  curvatures along the beam's own axes, the field's x / y in the device frame, power). A beam whose power the run does
+  not know is a bound (``power_taken_at``, a branch whose power is bounded) or unknown (``power_scope``). A beam the trace
+  follows with its power bounded carries no field, and one behind a TE / TM response an open relative phase: its
+  polarization is not known (``IncidentBeam.polarization_known`` false), never taken as unpolarized. A hit without a valid
+  Gaussian state, or with ``M^2`` above 1, is refused (``MODULATOR_FIELD_BEAM_INVALID``). Light that meets the back of the
+  device delivers nothing and is left out.
 * **A COLLECTION output** collects through the active area of an observation plane of the run, in the device frame; an
   element of the run (any physical surface, or another absorbing plane) between the device's lit spots and that area is
   refused (``MODULATOR_FIELD_COLLECTION_OBSTRUCTED``): the analysis projects each direction straight to the plane.
@@ -25,8 +27,12 @@ hash; ``models`` the ``scalar_fraunhofer_pixelated_modulator`` basis; ``settings
 configuration run, the method, the pattern (content and SHA-256 or uniform value), the content digest of the phase
 response used, the wavelength, the power normalization and the request. Its quantities state relative values (fractions
 of the power incident on the pixel array) as ``KNOWN`` and absolute ones as ``KNOWN``, ``BOUNDED`` (the reason in the
-quantity: ``REFLECTANCE_NOT_STATED``, ``INCIDENT_POWER_UNKNOWN``) or ``UNKNOWN``; a focal-plane map past the scalar
-model's sine limit is ``OUT_OF_MODEL_SCOPE`` with its estimate's value basis.
+quantity: ``REFLECTANCE_NOT_STATED``, ``INCIDENT_POWER_UNKNOWN``) or ``UNKNOWN``. On an LCOS lit by a beam of unknown
+polarization the summed relative powers and their absolute ones are ``BOUNDED`` (``POLARIZATION_UNKNOWN``: between the beam
+all modulated and all orthogonal) and the maps and the order table ``UNKNOWN`` with an estimate's value basis (an equal
+split; each order row states its bounds). A beam narrower than four pitches puts every quantity but the incident power
+``OUT_OF_MODEL_SCOPE`` (``BEAM_BELOW_PIXEL_SCALE``), as a focal-plane map past the scalar model's sine limit puts it and its
+grid power, each with its estimate's value basis.
 
 The diffraction angles are those of the vacuum wavelength: the medium in front of the device is taken as index 1 (its
 index at the wavelength is reported in the model's validity checks; in air the angles are 1/n = 0.9997 of these).
@@ -108,6 +114,9 @@ CONVENTIONS = {
              "holds the delivered fraction). absolute (W): relative x incident power on the array x reflectance, KNOWN when "
              "both are stated, else BOUNDED above by taking the reflectance as 1 (REFLECTANCE_NOT_STATED) or a beam's power "
              "bound (INCIDENT_POWER_UNKNOWN).",
+    "polarization": "LCOS: the field across each beam splits along a_t, its direction nearest the modulated axis, and b_t = d x a_t "
+                    "(field_a, field_b); a beam's polarization the run does not know bounds every summed relative power between "
+                    "the beam all along a_t and all along b_t (*_bounds, POLARIZATION_UNKNOWN); the maps then take an equal split.",
 }
 
 
@@ -153,18 +162,28 @@ def _rounded(values: np.ndarray, largest: float) -> list[Any]:
 class _DeviceHits(Tracer):
     """The run's trace, recording the beams on one surface also where their power is only bounded (the ordinary trace
     records a ``SurfaceHit`` for a beam whose power it knows): ``bounds`` maps the index of such a hit in
-    ``out.surface_hits`` to the bound."""
+    ``out.surface_hits`` to the bound. ``open_polarization`` holds the indices of the hits whose polarization the trace does
+    not know: a beam of bounded power (the trace follows it with no field) or one whose Jones vector holds the right
+    magnitudes with an arbitrary relative phase (``polarization_open``, behind a TE / TM grating response)."""
 
     def __init__(self, *args: Any, target: str, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._target = target
         self.bounds: dict[int, float] = {}
+        self.open_polarization: set[int] = set()
 
     def _interact(self, pk: Any, surf: SurfaceG, h: Any) -> str | None:
-        if surf.surface_id == self._target and pk.power_bound_W is not None:
+        if surf.surface_id != self._target:
+            return super()._interact(pk, surf, h)
+        if pk.power_bound_W is not None:
             self._record_hit(pk, surf, h, pk.chief_power())
             self.bounds[len(self.out.surface_hits) - 1] = float(pk.power_bound_W)
-        return super()._interact(pk, surf, h)
+            self.open_polarization.add(len(self.out.surface_hits) - 1)
+        first, open_split = len(self.out.surface_hits), bool(pk.polarization_open)
+        outcome = super()._interact(pk, surf, h)
+        if open_split:
+            self.open_polarization.update(i for i in range(first, len(self.out.surface_hits)) if self.out.surface_hits[i].surface_id == self._target)
+        return outcome
 
 
 def _frame(surf: SurfaceG) -> np.ndarray:
@@ -210,7 +229,10 @@ def _beams(tracer: _DeviceHits, surf: SurfaceG) -> list[IncidentBeam]:
         position = frame @ (np.asarray(hit.position, dtype=np.float64) - origin)
         field = complex(hit.jones[0]) * np.asarray(hit.e1, dtype=np.complex128) + complex(hit.jones[1]) * np.asarray(hit.e2, dtype=np.complex128)
         local = frame.astype(np.complex128) @ field
-        jones = (complex(local[0]), complex(local[1])) if abs(local[0]) ** 2 + abs(local[1]) ** 2 > 0.0 else None
+        # (the field's x / y in the device frame: its z follows, the field being transverse; a beam whose field the trace
+        # cleared or left with an open relative phase has a polarization that is not known, not an unpolarized one)
+        known = index not in tracer.open_polarization and abs(local[0]) ** 2 + abs(local[1]) ** 2 > 0.0
+        jones = (complex(local[0]), complex(local[1])) if known else None
         power, upper = float(hit.power_W), None
         if hit.power_scope:  # (the power is the chief ray's, not the light's: not known)
             power = None
@@ -223,7 +245,7 @@ def _beams(tracer: _DeviceHits, surf: SurfaceG) -> list[IncidentBeam]:
                                   radius_mm=(g.radius("x"), g.radius("y")), axis_x=(float(axis[0]), float(axis[1]), float(axis[2])),
                                   wavelength_nm=float(hit.wavelength_nm),
                                   curvature_radius_mm=(g.curvature_radius("x"), g.curvature_radius("y")), jones=jones,
-                                  power_w=power, power_upper_w=upper, label=hit.path_id))
+                                  power_w=power, power_upper_w=upper, label=hit.path_id, polarization_known=known))
     return beams
 
 
@@ -286,11 +308,23 @@ def _collection(results: Any, scene: Scene, surf: SurfaceG, output: CollectionOu
 # ------------------------------------------------------------------------------------------------ the document
 
 
-def _absolute(quantity_id: str, name: str, relative: float, normalization: dict[str, Any], scope: QuantityScope) -> Quantity:
-    """The absolute power (W) of a relative one: known, bounded above, or unknown (``kernel._normalization``)."""
+def _absolute(quantity_id: str, name: str, relative: float, normalization: dict[str, Any], scope: QuantityScope,
+              bounds: list[float] | None = None, estimate: ValueBasis | None = None) -> Quantity:
+    """The absolute power (W) of a relative one: known, bounded above, or unknown (``kernel._normalization``); bounded over
+    the polarization when the relative one is (``bounds``); out of the model's domain with ``estimate``."""
 
     state = normalization["absolute_state"]
     reasons = normalization["absolute_reasons"]
+    if estimate is not None:
+        check = estimate.validity[0]
+        value = _sig(relative * normalization["absolute_scale_W"]) if state == KNOWN else None
+        return Quantity(quantity_id=quantity_id, name=name, unit="W", scope=scope, state=QuantityState.OUT_OF_MODEL_SCOPE, value=value,
+                        reason=check.code, message=_scope_message(check), basis=MODEL_ID, value_basis=estimate if value is not None else None)
+    if state == KNOWN and bounds is not None:
+        scale = normalization["absolute_scale_W"]
+        return Quantity(quantity_id=quantity_id, name=name, unit="W", scope=scope, state=QuantityState.BOUNDED,
+                        interval=Interval(lower=_sig(bounds[0] * scale), upper=_sig(bounds[1] * scale), kind=IntervalKind.PROVEN),
+                        reason=kernel.POLARIZATION_UNKNOWN, message=POLARIZATION_MESSAGE, basis=MODEL_ID)
     if state == KNOWN:
         return Quantity(quantity_id=quantity_id, name=name, unit="W", scope=scope, state=QuantityState.KNOWN,
                         value=_sig(relative * normalization["absolute_scale_W"]), basis=MODEL_ID)
@@ -298,11 +332,24 @@ def _absolute(quantity_id: str, name: str, relative: float, normalization: dict[
            kernel.INCIDENT_POWER_UNKNOWN: "the power of a beam on the device is not known (its bound is used)"}
     message = "; ".join(why[r] for r in reasons)
     if state == BOUNDED:
+        upper = relative if bounds is None else bounds[1]
         return Quantity(quantity_id=quantity_id, name=name, unit="W", scope=scope, state=QuantityState.BOUNDED,
-                        interval=Interval(lower=0.0, upper=_sig(relative * normalization["absolute_upper_scale_W"]), kind=IntervalKind.PROVEN),
+                        interval=Interval(lower=0.0, upper=_sig(upper * normalization["absolute_upper_scale_W"]), kind=IntervalKind.PROVEN),
                         reason=reasons[0], message=f"an upper bound: {message}", basis=MODEL_ID)
     return Quantity(quantity_id=quantity_id, name=name, unit="W", scope=scope, state=QuantityState.UNKNOWN, reason=kernel.INCIDENT_POWER_UNKNOWN,
                     message="the power of a beam on the device is not known and no bound of it is", basis=MODEL_ID)
+
+
+POLARIZATION_MESSAGE = ("the polarization of a beam on the LCOS is not known (the run follows it with its power only bounded, or with an "
+                        "open relative phase): the value lies between that beam all modulated and all orthogonal")
+
+
+def _scope_message(check: ValidityCheck) -> str:
+    if check.code == kernel.BEAM_BELOW_PIXEL_SCALE:
+        return (f"a beam's radius along a pixel axis is {check.observed} pitches, below the model's {check.minimum}: the field varies "
+                "within a pixel and the value is the scalar model's estimate (widen the beam on the device)")
+    return (f"the marginal sine {check.observed} exceeds the scalar model's {check.maximum}: the map and its power are the scalar "
+            "model's estimates (use a longer focal length or a smaller extent)")
 
 
 def _analysis(results: Any, device_id: str, surf: SurfaceG, request: Any, out: kernel.ModulatorFieldResult, medium_index: float | None,
@@ -327,6 +374,15 @@ def _analysis(results: Any, device_id: str, surf: SurfaceG, request: Any, out: k
                             within=validity["pitch_over_wavelength"][0] >= 1.0),
               ValidityCheck(parameter="pitch_over_wavelength_y", minimum=1.0, observed=_sig(validity["pitch_over_wavelength"][1]),
                             within=validity["pitch_over_wavelength"][1] >= 1.0)]
+    beam_check = ValidityCheck(parameter="beam_radius_pitches", minimum=validity["beam_radius_min_pitches"],
+                               observed=_sig(validity["beam_radius_pitches"]), within=bool(validity["beam_resolved"]), code=validity["beam_reason"])
+    checks.append(beam_check)
+    unknown = validity.get("polarization_unknown_beams")
+    polarization_check = None
+    if unknown is not None:
+        polarization_check = ValidityCheck(parameter="polarization_unknown_beams", maximum=0.0, observed=float(len(unknown)),
+                                           within=not unknown, code=kernel.POLARIZATION_UNKNOWN if unknown else None)
+        checks.append(polarization_check)
     if medium_index is not None:
         checks.append(ValidityCheck(parameter="medium_index", observed=_sig(medium_index), within=True))
     domain_check = None
@@ -338,10 +394,39 @@ def _analysis(results: Any, device_id: str, surf: SurfaceG, request: Any, out: k
                          validity=tuple(checks))]
     scope = QuantityScope(surface_id=surf.surface_id, wavelength_nm=wavelength)
     quantities: list[Quantity] = []
+    # every value but the incident power rests on the pixel sampling of the beams; a beam of unknown polarization on an LCOS
+    # bounds the relative values (their bounds) and leaves the maps estimates
+    outside = ValueBasis(kind=ValueKind.ESTIMATE, validity=(beam_check,)) if not beam_check.within else None
+    open_maps = (ValueBasis(kind=ValueKind.ESTIMATE, validity=(polarization_check,))
+                 if polarization_check is not None and not polarization_check.within else None)
 
-    def relative(quantity_id: str, name: str, value: float) -> None:
-        quantities.append(Quantity(quantity_id=quantity_id, name=name, scope=scope, state=QuantityState.KNOWN, value=_sig(value),
-                                   basis=MODEL_ID))
+    def relative(quantity_id: str, name: str, value: float, bounds: list[float] | None = None, at: QuantityScope = scope,
+                 estimate: ValueBasis | None = outside) -> None:
+        if estimate is not None:
+            quantities.append(Quantity(quantity_id=quantity_id, name=name, scope=at, state=QuantityState.OUT_OF_MODEL_SCOPE, value=_sig(value),
+                                       reason=estimate.validity[0].code, message=_scope_message(estimate.validity[0]), basis=MODEL_ID,
+                                       value_basis=estimate))
+        elif bounds is not None:
+            quantities.append(Quantity(quantity_id=quantity_id, name=name, scope=at, state=QuantityState.BOUNDED,
+                                       interval=Interval(lower=_sig(bounds[0]), upper=_sig(bounds[1]), kind=IntervalKind.PROVEN),
+                                       reason=kernel.POLARIZATION_UNKNOWN, message=POLARIZATION_MESSAGE, basis=MODEL_ID))
+        else:
+            quantities.append(Quantity(quantity_id=quantity_id, name=name, scope=at, state=QuantityState.KNOWN, value=_sig(value), basis=MODEL_ID))
+
+    def mapped(quantity_id: str, name: str, ref: str, estimate: ValueBasis | None = outside) -> None:
+        if estimate is not None:
+            quantities.append(Quantity(quantity_id=quantity_id, name=name, scope=scope, state=QuantityState.OUT_OF_MODEL_SCOPE, values_ref=ref,
+                                       reason=estimate.validity[0].code, message=_scope_message(estimate.validity[0]), basis=MODEL_ID,
+                                       value_basis=estimate))
+        elif open_maps is not None:
+            quantities.append(Quantity(quantity_id=quantity_id, name=name, scope=scope, state=QuantityState.UNKNOWN, values_ref=ref,
+                                       reason=kernel.POLARIZATION_UNKNOWN, basis=MODEL_ID, value_basis=open_maps,
+                                       message=f"{POLARIZATION_MESSAGE}; the values take each such beam as an equal split (an estimate)"))
+        else:
+            quantities.append(Quantity(quantity_id=quantity_id, name=name, scope=scope, state=QuantityState.KNOWN, values_ref=ref, basis=MODEL_ID))
+
+    def absolute(quantity_id: str, name: str, value: float, bounds: list[float] | None = None, at: QuantityScope = scope) -> None:
+        quantities.append(_absolute(quantity_id, name, value, normalization, at, bounds, outside))
 
     incident = normalization["incident_power_on_array_W"]
     upper = normalization["incident_power_on_array_upper_W"]
@@ -356,54 +441,48 @@ def _analysis(results: Any, device_id: str, surf: SurfaceG, request: Any, out: k
         quantities.append(Quantity(quantity_id="incident_power_on_array_W", name="power of the beams on the pixel array", unit="W", scope=scope,
                                    state=QuantityState.UNKNOWN, reason=kernel.INCIDENT_POWER_UNKNOWN,
                                    message="the power of a beam on the device is not known", basis=MODEL_ID))
+    delivered_bounds = scalars.get("delivered_relative_power_bounds")
     relative("delivered_relative_power", "fraction of the incident power on the array the device sends into the propagating directions",
-             scalars["delivered_relative_power"])
-    quantities.append(_absolute("delivered_power_W", "power the device sends into the propagating directions", scalars["delivered_relative_power"],
-                                normalization, scope))
+             scalars["delivered_relative_power"], delivered_bounds)
+    absolute("delivered_power_W", "power the device sends into the propagating directions", scalars["delivered_relative_power"], delivered_bounds)
 
     doc_arrays: dict[str, Any] = {"conventions": CONVENTIONS, "summary": _json({k: v for k, v in scalars.items() if k not in ("assumptions",)})}
     if isinstance(output, FourierLensOutputV1):
         doc_arrays["focal_plane"] = _json(arrays)
         grid_rel = scalars["grid_relative_power"]
-        if domain_check is not None and not domain_check.within:
+        grid_bounds = scalars.get("grid_relative_power_bounds")
+        if domain_check is not None and not domain_check.within and outside is None:
             estimate = ValueBasis(kind=ValueKind.ESTIMATE, validity=(domain_check,))
-            message = (f"the marginal sine {domain_check.observed} exceeds the scalar model's {domain_check.maximum}: the map and its "
-                       "power are the scalar model's estimates (use a longer focal length or a smaller extent)")
-            for quantity_id, name, value, ref in (("focal_plane_relative_irradiance", "relative irradiance on the back focal plane (1/mm^2)", None, "focal_plane"),
-                                                  ("grid_relative_power", "fraction of the incident power on the array within the focal-plane grid", grid_rel, None)):
-                quantities.append(Quantity(quantity_id=quantity_id, name=name, scope=scope, state=QuantityState.OUT_OF_MODEL_SCOPE,
-                                           value=None if value is None else _sig(value), values_ref=ref, reason=domain_check.code or "NA_ABOVE_SCALAR_LIMIT",
-                                           message=message, basis=MODEL_ID, value_basis=estimate))
+            mapped("focal_plane_relative_irradiance", "relative irradiance on the back focal plane (1/mm^2)", "focal_plane", estimate)
+            relative("grid_relative_power", "fraction of the incident power on the array within the focal-plane grid", grid_rel, estimate=estimate)
         else:
-            quantities.append(Quantity(quantity_id="focal_plane_relative_irradiance", name="relative irradiance on the back focal plane (1/mm^2)",
-                                       scope=scope, state=QuantityState.KNOWN, values_ref="focal_plane", basis=MODEL_ID))
-            relative("grid_relative_power", "fraction of the incident power on the array within the focal-plane grid", grid_rel)
-            quantities.append(_absolute("grid_power_W", "power within the focal-plane grid", grid_rel, normalization, scope))
+            mapped("focal_plane_relative_irradiance", "relative irradiance on the back focal plane (1/mm^2)", "focal_plane")
+            relative("grid_relative_power", "fraction of the incident power on the array within the focal-plane grid", grid_rel, grid_bounds)
+            absolute("grid_power_W", "power within the focal-plane grid", grid_rel, grid_bounds)
     elif output.kind == "DIRECTIONS":
         doc_arrays["directions"] = _json(arrays)
-        quantities.append(Quantity(quantity_id="directions_relative_density", name="relative power per unit direction cosine squared",
-                                   scope=scope, state=QuantityState.KNOWN, values_ref="directions", basis=MODEL_ID))
-        relative("grid_relative_power", "fraction of the incident power on the array within the direction grid", scalars["grid_relative_power"])
-        quantities.append(_absolute("grid_power_W", "power within the direction grid", scalars["grid_relative_power"], normalization, scope))
+        grid_bounds = scalars.get("grid_relative_power_bounds")
+        mapped("directions_relative_density", "relative power per unit direction cosine squared", "directions")
+        relative("grid_relative_power", "fraction of the incident power on the array within the direction grid", scalars["grid_relative_power"], grid_bounds)
+        absolute("grid_power_W", "power within the direction grid", scalars["grid_relative_power"], grid_bounds)
     elif output.kind == "ORDERS":
         doc_arrays["orders"] = _json({"rows": scalars["orders"], **scalars["order_grid"]})
-        quantities.append(Quantity(quantity_id="order_relative_powers", name="fraction of the incident power on the array in each order",
-                                   scope=scope, state=QuantityState.KNOWN, values_ref="orders", basis=MODEL_ID))
-        relative("table_relative_power", "fraction of the incident power on the array in the listed orders", scalars["table_relative_power"])
-        quantities.append(_absolute("table_power_W", "power in the listed orders", scalars["table_relative_power"], normalization, scope))
+        table_bounds = scalars.get("table_relative_power_bounds")
+        mapped("order_relative_powers", "fraction of the incident power on the array in each order", "orders")
+        relative("table_relative_power", "fraction of the incident power on the array in the listed orders", scalars["table_relative_power"], table_bounds)
+        absolute("table_power_W", "power in the listed orders", scalars["table_relative_power"], table_bounds)
     elif isinstance(output, CollectionOutputV1):
         collected = scalars["collection"]
         doc_arrays["collection"] = _json(collected)
         plane_scope = scope.model_copy(update={"observation_id": output.observation_id})
+        collected_bounds = collected.get("relative_power_bounds")
         relative("collected_relative_power", f"fraction of the incident power on the array through the active area of {output.observation_id}",
-                 collected["relative_power"])
-        quantities[-1] = quantities[-1].model_copy(update={"scope": plane_scope})
-        quantities.append(_absolute("collected_power_W", f"power through the active area of {output.observation_id}", collected["relative_power"],
-                                    normalization, plane_scope))
+                 collected["relative_power"], collected_bounds, plane_scope)
+        absolute("collected_power_W", f"power through the active area of {output.observation_id}", collected["relative_power"], collected_bounds,
+                 plane_scope)
     elif isinstance(output, DevicePlaneOutputV1):
         doc_arrays["device_plane"] = _json(arrays)
-        quantities.append(Quantity(quantity_id="device_plane_field", name="reflected relative field at the illuminated pixel centres (sqrt(1/mm^2))",
-                                   scope=scope, state=QuantityState.KNOWN, values_ref="device_plane", basis=MODEL_ID))
+        mapped("device_plane_field", "reflected relative field at the illuminated pixel centres (sqrt(1/mm^2))", "device_plane")
     return document(MODULATOR_FIELD_ANALYSIS, MODULATOR_FIELD_ANALYSIS_VERSION, settings, completed(),
                     engine_input_hash=identity.get("engine_input_hash"), run_result_hash=identity.get("result_hash"), models=models,
                     quantities=quantities, arrays=doc_arrays, engine_build_id=results.engine_build_id)

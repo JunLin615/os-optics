@@ -31,7 +31,9 @@ The run directory rule (``os_optics.output_files``: the rule of every output a c
   copied beside it (``.manifest.json.earlier``), the stop record and the manifest there are removed, the files are
   renamed (``project.json`` first), what the earlier run held and the new one does not
   write is removed by name (a configuration's run directory, ``comparison.json``, the files of a single run where a run
-  of configurations is written), the manifest is moved last and the copies are removed. A process killed during these
+  of configurations is written; never a modulator pattern file beside ``project.json``: a run in the Project's own
+  directory lists the person's pattern file there as its copy, so it stays, no longer listed, when the Project shows another
+  pattern), the manifest is moved last and the copies are removed. A process killed during these
   steps -- or a step that fails there, a file held open elsewhere -- leaves no manifest, which is no run, and the copies,
   which list by name what the earlier run still holds there, so the same run started again -- or any other run --
   completes there and removes by name what the earlier run and the interrupted commit (its staged manifest) left there
@@ -933,7 +935,8 @@ def _commit_run(write: _RunWrite, artifacts: Any = None) -> None:
        directory's manifest still describes what is there.
     2. ``project.json`` is moved into place, first of the files.
     3. The other files are moved; what the earlier run held and this one does not write is removed by name (a
-       configuration's run directory, after its copy of the manifest; ``comparison.json``; the files of a single run).
+       configuration's run directory, after its copy of the manifest; ``comparison.json``; the files of a single run) --
+       never a modulator pattern file beside ``project.json``, which may be the person's own (it stays, no longer listed).
     4. What step 3 could not remove (a file held open elsewhere) stays and is recorded by name (``_record_leftover``),
        then the directory's manifest is moved last, then the copies and the kept staged manifests are removed."""
 
@@ -947,7 +950,10 @@ def _commit_run(write: _RunWrite, artifacts: Any = None) -> None:
              *(name for name in named if Path(name).name == STOPPED_FILE),
              *(name for name in named if Path(name).name == MANIFEST_FILE and name != MANIFEST_FILE), MANIFEST_FILE]
     held = list(dict.fromkeys([*others, *(name for sub in write.without_run for name in _sub_run_names(sub))]))
-    stale = [name for name in held if name not in written and not any(other.startswith(name + "/") for other in written)]
+    # (a modulator pattern file beside project.json is never removed: a run in the Project's own directory lists the
+    # person's pattern file there as the copy it reads, so the earlier run's may be the only copy of a pattern)
+    stale = [name for name in held if name not in written and not any(other.startswith(name + "/") for other in written)
+             and not ("/" not in name and PATTERN_FILE_NAME.match(name))]
     directories = list(dict.fromkeys(Path(name).parent.as_posix() for name in first if Path(name).name == MANIFEST_FILE))
     copies, kept = _keep_earlier_manifests(write.directory, directories)
     # (the staged manifests interrupted commits left where this run writes: removed once it completes; in a configuration's

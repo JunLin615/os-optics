@@ -1022,7 +1022,7 @@ class RunResults:
         ran = (COMPLETE,) if self.executed is None else tuple(c for c in self.executed if CAPABILITY_BY_ID[c].level == ENGINE)
         plan = plan_evaluation(ran, request=request, readings=[(r.reading_id, r.metric) for r in asked])
         state = EvaluationState()
-        again = evaluate(request, capabilities=plan.executed, state=state)
+        again = evaluate(request, capabilities=plan.executed, state=state, patterns=self.patterns)
         recorded = self.result.manifest.trace_hash if self.result.manifest is not None else None
         if recorded is not None and again.manifest is not None and again.manifest.trace_hash != recorded:
             raise ResultsError(RUN_NOT_REPRODUCED, f"the Engine here traces this run's input to the trace {again.manifest.trace_hash}, "

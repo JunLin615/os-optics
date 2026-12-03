@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from ..config import NumericalConfig
 from ..contracts.project import ProjectSnapshot
 from ..contracts.results import ControlResult, ControllerRun, RecoverabilityCase, SensitivityResult
@@ -39,7 +42,10 @@ def _classify(run: ControllerRun, sensitivity: SensitivityResult | None) -> tupl
     return "NOT_CONVERGED", "controller did not converge"
 
 
-def run_control_analysis(project: ProjectSnapshot, cfg: NumericalConfig, request_seed: int | None) -> tuple[ControlResult, list[ValidationIssue]]:
+def run_control_analysis(project: ProjectSnapshot, cfg: NumericalConfig, request_seed: int | None, *,
+                         patterns: Mapping[str, Any] | None = None) -> tuple[ControlResult, list[ValidationIssue]]:
+    """The control analysis of ``project``'s control specification. ``patterns``: the arrays of its modulator pattern files
+    by SHA-256 (``os_optics.evaluate(patterns=)``), which every reading's trace takes."""
     spec = project.control_spec
     assert spec is not None
     issues: list[ValidationIssue] = []
@@ -58,7 +64,7 @@ def run_control_analysis(project: ProjectSnapshot, cfg: NumericalConfig, request
         part.setflags(write=False)
 
     def evaluator(values: dict[str, float]):
-        reading = evaluate(project, spec, values, cfg, quad_rule=quad_rule)
+        reading = evaluate(project, spec, values, cfg, quad_rule=quad_rule, patterns=patterns)
         if reading.unknown:
             unknown_states.append((values, tuple(s for s, u in zip(sensor_ids, reading.unknown_sensors) if u)))
         return reading

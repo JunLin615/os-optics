@@ -31,8 +31,10 @@ listed in ``validity.warnings``.
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal, localcontext
+from typing import Any
 
 import numpy as np
 
@@ -359,8 +361,10 @@ def _source_lab_polarization(src: SourceG, basis: tuple[np.ndarray, np.ndarray])
 
 
 class _Exporter:
-    def __init__(self, project: ProjectSnapshot, cfg: NumericalConfig, options: NetworkExportOptionsV1) -> None:
+    def __init__(self, project: ProjectSnapshot, cfg: NumericalConfig, options: NetworkExportOptionsV1,
+                 patterns: Mapping[str, Any] | None = None) -> None:
         self.project, self.cfg, self.options = project, cfg, options
+        self.patterns = patterns or {}
         self.problems: list[NetworkProblem] = []
         self.material_models: dict | None = None
         self.warnings: dict[tuple[str, str | None], ValidityIssueV1] = {}
@@ -385,7 +389,7 @@ class _Exporter:
     def lines(self) -> tuple[list[_Line], float, list[str]]:
         library = MaterialLibrary(self.project.materials, self.cfg)
         try:
-            scene, _poses = lower_scene(self.project, self.cfg, library)
+            scene, _poses = lower_scene(self.project, self.cfg, library)  # (its geometry: the probes' own runs trace it)
         except EngineInputError as exc:
             raise NetworkExportError([NetworkProblem(NetworkErrorCode.ENGINE_INPUT_INVALID, exc.message, exc.location)]) from None
         self.scene = scene
@@ -483,14 +487,14 @@ class _Exporter:
         vector = line.basis[0] if polarization == "H" else line.basis[1]
         project = _probe_project(self.project, line, _jones_for(vector, line.src), coherent=True)
         recorder = ElementRecorder()
-        outcome = run_physics(project, self.cfg, plan=BEAMS_ALONE, recorder=recorder)
+        outcome = run_physics(project, self.cfg, plan=BEAMS_ALONE, recorder=recorder, patterns=self.patterns)
         return _Probe(line, polarization, outcome, recorder.events)
 
     def run_check(self, line: _Line) -> PhysicsOutcome:
         project = _probe_project(self.project, line, JonesVector(ex=tuple(map(float, (line.src.jones[0].real, line.src.jones[0].imag))),
                                                                  ey=(float(line.src.jones[1].real), float(line.src.jones[1].imag))),
                                  coherent=True)
-        return run_physics(project, self.cfg, plan=BEAMS_ALONE)
+        return run_physics(project, self.cfg, plan=BEAMS_ALONE, patterns=self.patterns)
 
     # -- trace completeness -----------------------------------------------------------------------------------------
     def check_trace(self, outcome: PhysicsOutcome, line: _Line) -> None:
@@ -1366,9 +1370,11 @@ def contract_hash_of(document: dict) -> str:
 
 def build_linear_optical_network(project: ProjectSnapshot, cfg: NumericalConfig | None = None, options: NetworkExportOptionsV1 | dict | None = None,
                                  *, engine_input_hash: str, project_hash: str | None = None, catalog_version: str | None = None,
-                                 catalog_sha256: str | None = None, warnings: tuple[ValidityIssueV1, ...] = ()) -> LinearOpticalNetworkV1:
+                                 catalog_sha256: str | None = None, warnings: tuple[ValidityIssueV1, ...] = (),
+                                 patterns: Mapping[str, Any] | None = None) -> LinearOpticalNetworkV1:
     """The linear optical network of ``project`` (module docstring). Raises ``NetworkExportError`` when it is not exportable.
-    ``warnings``: findings of the caller's own checks on light no exported output receives (``validity.warnings``)."""
+    ``warnings``: findings of the caller's own checks on light no exported output receives (``validity.warnings``).
+    ``patterns``: the arrays of the project's modulator pattern files by SHA-256, which its probe traces take."""
     cfg = cfg if cfg is not None else NumericalConfig()
     if options is None:
         options = NetworkExportOptionsV1()
@@ -1378,7 +1384,7 @@ def build_linear_optical_network(project: ProjectSnapshot, cfg: NumericalConfig 
         engine_version=ENGINE_VERSION, engine_build_id=engine_build_id(), numerical_config_version=NUMERICAL_CONFIG_VERSION,
         catalog_version=catalog_version, catalog_sha256=catalog_sha256, project_hash=project_hash, engine_input_hash=engine_input_hash,
         options=options)
-    exporter = _Exporter(project, cfg, options)
+    exporter = _Exporter(project, cfg, options, patterns or {})
     for warning in warnings:
         exporter.warnings.setdefault((warning.code, warning.location), warning)
     try:

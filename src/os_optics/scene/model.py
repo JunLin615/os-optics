@@ -56,7 +56,8 @@ class ModulatorPatternG:
     """What a modulator shows (``contracts.optics.ModulatorPattern``): ``content`` ``phase_rad`` | ``levels`` | ``binary``;
     every pixel ``uniform_value``, or the array with the SHA-256 ``sha256`` (``rows x columns``), which the run reads from its
     pattern store by that digest: ``values``, the read-only ``float64`` array ``[row][column]`` (``None``: a uniform pattern,
-    or a scene lowered without the pattern store -- an analysis that does not read the pattern)."""
+    or a scene lowered without the pattern store -- an analysis that does not read the pattern; a trace that meets such a
+    pattern file refuses it, ``tracer.MODULATOR_PATTERN_NOT_SUPPLIED``)."""
 
     content: str
     uniform_value: float | None = None

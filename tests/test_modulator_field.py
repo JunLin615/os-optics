@@ -104,13 +104,20 @@ def test_the_device_plane_field_keeps_the_original_pixel_indices_and_the_deliver
     assert arrays["columns"][0] == roi["column0"] > 0 and arrays["rows"][0] == roi["row0"]
     assert np.array_equal(arrays["phase_rad"], pattern[roi["row0"]:roi["row0"] + roi["rows"], roi["column0"]:roi["column0"] + roi["columns"]])
     a_x, a_y = result.scalars["pixel_aperture_mm"]
-    delivered = float(np.sum(np.abs(arrays["field_x"][0]) ** 2 + np.abs(arrays["field_y"][0]) ** 2)) * a_x * a_y
+    # field_x / field_y are the x and y components of a field transverse to the beam: z = -(d_x x + d_y y) / d_z completes it
+    d = np.asarray(beam.direction)
+    field_z = -(d[0] * arrays["field_x"][0] + d[1] * arrays["field_y"][0]) / d[2]
+    delivered = float(np.sum(np.abs(arrays["field_x"][0]) ** 2 + np.abs(arrays["field_y"][0]) ** 2 + np.abs(field_z) ** 2)) * a_x * a_y
     assert delivered == pytest.approx(result.scalars["delivered_relative_power"], rel=1e-12)
     ab = float(np.sum(np.abs(arrays["field_a"][0]) ** 2 + np.abs(arrays["field_b"][0]) ** 2)) * a_x * a_y
     assert ab == pytest.approx(delivered, rel=1e-12)
-    # the modulated axis at 30 deg: (x, y) = a (cos 30, sin 30) + b (-sin 30, cos 30)
-    c, s = math.cos(math.radians(30.0)), math.sin(math.radians(30.0))
-    assert np.allclose(arrays["field_x"][0], arrays["field_a"][0] * c - arrays["field_b"][0] * s)
+    # the modulated axis at 30 deg: a_t its part across the beam, b_t = d x a_t; (x, y) are those of a a_t + b b_t
+    axis = np.array([math.cos(math.radians(30.0)), math.sin(math.radians(30.0)), 0.0])
+    a_t = axis - np.dot(axis, d) * d
+    a_t /= np.linalg.norm(a_t)
+    b_t = np.cross(d, a_t)
+    assert np.allclose(arrays["field_x"][0], arrays["field_a"][0] * a_t[0] + arrays["field_b"][0] * b_t[0])
+    assert np.allclose(arrays["field_y"][0], arrays["field_a"][0] * a_t[1] + arrays["field_b"][0] * b_t[1])
 
 
 def test_an_unpolarized_beam_puts_half_its_power_in_each_lcos_component():

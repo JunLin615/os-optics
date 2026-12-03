@@ -12,7 +12,9 @@ The grid is regular, so each ray keeps its grid index for the solid angle its tu
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -144,7 +146,8 @@ class _DirectImagingTracer(Tracer):
 
 
 def trace_fields(request: ValidationRequest | dict, observation_id: str, wanted: set[str], preferred: dict[tuple[str, float], str],
-                 grid: LaunchGrid, crossing_index: int | None, arriving: set[str] | None = None) -> dict[tuple[str, float], FieldRays]:
+                 grid: LaunchGrid, crossing_index: int | None, arriving: set[str] | None = None, *,
+                 patterns: Mapping[str, Any] | None = None) -> dict[tuple[str, float], FieldRays]:
     """Trace the sources ``wanted`` with ``grid`` and read their rays at ``observation_id``: ``{(source id, wavelength):
     FieldRays}``, of the route ``preferred`` names for a line (the run's strongest path at the plane), else of the strongest route
     that reaches the plane. ``crossing_index`` ``None``: the last crossing.
@@ -154,14 +157,15 @@ def trace_fields(request: ValidationRequest | dict, observation_id: str, wanted:
     polarizer passes one). ``arriving``: the path ids of the run's arrivals at the plane, which say which components reach it; a
     component the run has no arrival of there adds nothing, one it has but this trace does not reach is not retraced
     (``POLARIZATION_COMPONENT_NOT_RETRACED``), and two components whose rays do not cross the plane together are not added
-    (``POLARIZATION_COMPONENT_ROUTES_DIFFER``)."""
+    (``POLARIZATION_COMPONENT_ROUTES_DIFFER``). ``patterns``: the run's modulator pattern store (``RunResults.patterns``),
+    which a request with a modulator pattern file needs."""
 
     if not isinstance(request, ValidationRequest):
         request = ValidationRequest.model_validate(request)
     cfg: NumericalConfig = request.configuration.numerical
     project = request.project
     library = MaterialLibrary(project.materials, cfg)
-    scene, _poses = lower_scene(project, cfg, library)
+    scene, _poses = lower_scene(project, cfg, library, patterns=patterns)
     return trace_scene_fields(scene, library, cfg, observation_id, wanted, preferred, grid, crossing_index, arriving)
 
 

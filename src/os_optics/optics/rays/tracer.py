@@ -65,7 +65,7 @@ from numpy.typing import NDArray
 from ...config import NumericalConfig
 from ...contracts.optics import POLARIZATION_MATCH_FRACTION, OpticalPath, RaySegment
 from ...contracts.results import GratingOrderResult, NonlinearConversionResult
-from ...errors import ErrorCode, Status, ValidationIssue, make_issue, notice
+from ...errors import EngineInputError, ErrorCode, Status, ValidationIssue, make_issue, notice
 from ...math.vectors import correctly_rounded_sum, cross, dot, matmul, normalize, parallel_transport_basis, transverse_basis
 from ...run_control import checkpoint
 from ...scene.model import ApertureG, GradientFaceG, InteractionG, Scene, SourceG, SurfaceG, line_coherence_length_mm
@@ -269,6 +269,10 @@ MODULATOR_POWER_BOUNDED = "MODULATOR_POWER_BOUNDED"
 MODULATOR_BEAM_NOT_FOLLOWED = "MODULATOR_BEAM_NOT_FOLLOWED"
 # the beam met a modulator: its light goes on in the beams it sent (none followed: the handler booked all of it)
 MODULATOR_BEAMS = "MODULATOR_BEAMS"
+#: The reason (``EngineInputError.context["reason"]``, code ``INVALID_INPUT``) a trace refuses a modulator showing a pattern
+#: file whose array the scene was lowered without (``lower_scene(patterns=None)``): the trace never takes the pixels of a
+#: pattern it was not given for an unknown pattern; every caller that traces passes the pattern store.
+MODULATOR_PATTERN_NOT_SUPPLIED = "MODULATOR_PATTERN_NOT_SUPPLIED"
 # central-difference steps of the acceptance bandwidths of second-harmonic generation (``Tracer._acceptance``): internal angle
 # (rad), temperature (K) and fundamental wavelength (nm), for the first and the second derivative of the phase mismatch
 ACCEPTANCE_ANGLE_STEP_RAD = 1e-6
@@ -6980,6 +6984,13 @@ class Tracer:
         orders, and their efficiencies, are the modulator analyses'."""
         m = inter.modulator
         assert m is not None
+        if m.pattern.sha256 is not None and m.pattern.values is None:
+            # (a scene lowered without its pattern store: the trace never guesses the pixels of a pattern it was not given)
+            raise EngineInputError(ErrorCode.INVALID_INPUT, (
+                f"the modulator {surf.owner_id} shows the pattern file {m.pattern.sha256}, whose array this trace was not given: "
+                "trace a scene lowered with the pattern store (lower_scene(patterns=), os_optics.evaluate(patterns=), a run's "
+                "RunResults.patterns)"), location=f"surface:{surf.surface_id}", reason=MODULATOR_PATTERN_NOT_SUPPLIED,
+                sha256=m.pattern.sha256)
         from_pos, same_side = self._side(pk, surf, h)
         if not from_pos:
             self._issue(make_issue(ErrorCode.BLOCKED_BY_BACK_SIDE, Status.WARNING, "the beam hits the back of a modulator and is blocked",
@@ -7030,7 +7041,9 @@ class Tracer:
         stated) of the incident power.
 
         Otherwise the device splits the light. The orthogonal component reflects about the face normal, its power known when
-        the reflectance is stated and the polarization known. The modulated component leaves with the pattern's ramp across the
+        the reflectance is stated and the polarization known. Of a beam whose polarization is open (magnitudes with an
+        arbitrary relative phase) either component may carry all of its power: each beam is bounded by ``fill_factor x
+        reflectance`` of the whole incident power. The modulated component leaves with the pattern's ramp across the
         spot (``phase_ramp``: ``(g_u, g_v)`` rad / mm) added to its tangential wavevector, ``d_t' = d_t + (lambda / 2 pi n)
         (g_u u + g_v v)`` on the face's side (the local grating equation, reflected), its basis transported from the specular
         direction; its optical path grows by the ramp's phase over ``k0``. Its power is bounded by ``|J_a|^2 x fill_factor x
@@ -7085,6 +7098,8 @@ class Tracer:
                                 None if phase is None else np.zeros_like(pk.opl), why, aoi)]
 
         self._twins_polarized(pk, surf, 1.0, "a phase modulator")
+        if pk.polarization_open:  # (magnitudes with an arbitrary relative phase: either component may carry all the power)
+            j_a = j_b = np.sqrt(np.array([power2(row) for row in pk.jones])).astype(np.complex128)
         why_b = open_split if pk.polarization_open else unstated
         jones, e1, e2 = reflected(np.stack([np.zeros_like(j_b), j_b], axis=1) * scale)
         beams = [_DeviceBeam("orthogonal", d_spec, e1, e2, jones, alive, mirrored, not why_b, fill * reflectance, np.zeros_like(pk.opl),
