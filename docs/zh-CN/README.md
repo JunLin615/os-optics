@@ -31,6 +31,6 @@
 
 每个案例注明是否使用光学目录，以及验证时使用的引擎和目录版本。os-optics-kit 需安装在 os-optics 所在的同一 Python 环境中：`python -m pip install os-optics-kit`。
 
-这些指南对应 **os-optics 0.14.0**；本地装配方案、机械目录和采购清单页面对应下一版本（0.15.0，开发中）；匹配的安装方式见[版本匹配说明](installation.md#让文档与安装版本一致)。命令参数可通过 `--help` 查看；Python API 说明可查阅已安装的软件包和 [PyPI 参考文档](https://pypi.org/project/os-optics/)。
+这些指南对应 **os-optics 0.15.0**；匹配的安装方式见[版本匹配说明](installation.md#让文档与安装版本一致)。命令参数可通过 `--help` 查看；Python API 说明可查阅已安装的软件包和 [PyPI 参考文档](https://pypi.org/project/os-optics/)。
 
 [OpenSci 官网](https://opensci-optics.com/) · [软件包版本](https://pypi.org/project/os-optics/#history) · [交流与反馈](https://github.com/JunLin615/os-optics/issues/new/choose)
