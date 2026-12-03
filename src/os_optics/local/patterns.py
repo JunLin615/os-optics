@@ -24,7 +24,9 @@ What a lowering checks (``resolve_patterns``), each a ``LocalRunProblem`` at ``c
   phase response at the wavelength of any of the Project's light sources;
 * ``MODULATOR_PATTERN_MISSING``: a pattern file found neither among the given files nor in the pattern directory;
 * ``MODULATOR_PATTERN_HASH_MISMATCH``: a pattern file whose bytes do not have the SHA-256 the Project states;
-* ``MODULATOR_PATTERN_INVALID``: a pattern file that is no NumPy ``.npy`` array (read with ``allow_pickle=False``: never
+* ``MODULATOR_PATTERN_INVALID``: a pattern file name that differs from another pattern's only by case, or is a Windows
+  device name (``CON.npy``, ``NUL.npy``, ...): a run directory holds every pattern file beside ``project.json`` on any file
+  system; a pattern file that is no NumPy ``.npy`` array (read with ``allow_pickle=False``: never
   unpickled), whose shape is not ``(rows, columns)`` = ``(pixel_count[1], pixel_count[0])``, or whose values do not suit
   its content: finite floating-point phases (``PHASE_RAD``), integer drive levels ``0 <= level < levels`` of every phase
   response used (``LEVELS``: the responses at the sources' wavelengths), integer or boolean mirror states 0 / 1 (``BINARY``);
@@ -54,6 +56,10 @@ PATTERN_DTYPE_KINDS = {"PHASE_RAD": frozenset("f"), "LEVELS": frozenset("iu"), "
 PATTERN_FILES_SHAPE = "pattern_files is a {file name: bytes} map of the Project's FILE modulator patterns"
 
 PatternStore = Mapping[str, np.ndarray]
+#: The names Windows keeps for its devices, with or without an extension: no pattern file may be named so.
+WINDOWS_DEVICE_NAMES = frozenset({"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))})
+#: The first bytes of every NumPy ``.npy`` file (``numpy.lib.format.MAGIC_PREFIX``).
+NPY_MAGIC = b"\x93NUMPY"
 
 
 def project_directory(project: Any) -> Path | None:
@@ -102,10 +108,28 @@ def pattern_array(data: bytes) -> np.ndarray:
 
     from ..results.export import arrays_of  # (the one reader of .npy bytes; results imports the local runtime)
 
+    if not data.startswith(NPY_MAGIC):
+        raise ValueError("not an .npy file (it does not start with the NumPy .npy magic; an .npz archive is not a pattern)")
     arrays = arrays_of(data)
     if set(arrays) != {"array"}:
-        raise ValueError("not an .npy file of one array (an .npz archive holds several)")
+        raise ValueError("not an .npy file of one array")
     return arrays["array"]
+
+
+def _file_name_problem(file_name: str, names: dict[str, str]) -> str | None:
+    """Why the pattern file name ``file_name`` cannot be a file of every file system (``None``: it can), recording it in
+    ``names`` (the names met so far by their case-folded form): a name that differs from another pattern's only by case
+    (one file where the file system ignores case), or a device name of Windows (``CON``, ``NUL``, ``COM1``, ...)."""
+
+    stem = file_name.split(".", 1)[0].upper()
+    if stem in WINDOWS_DEVICE_NAMES:
+        return (f"the pattern file name {file_name!r} is a device name on Windows, where it can be no file: give the pattern "
+                "file another name")
+    other = names.setdefault(file_name.casefold(), file_name)
+    if other != file_name:
+        return (f"the pattern file names {other!r} and {file_name!r} differ only by case: on a file system that ignores case they "
+                "are one file (a run directory holds both beside project.json); give the patterns names that differ otherwise")
+    return None
 
 
 def _array_problem(array: np.ndarray, content: str, shape: tuple[int, int], levels: int | None) -> str | None:
@@ -114,8 +138,11 @@ def _array_problem(array: np.ndarray, content: str, shape: tuple[int, int], leve
     if array.dtype.kind not in PATTERN_DTYPE_KINDS[content]:
         wanted = {"PHASE_RAD": "floating-point phases", "LEVELS": "integer drive levels", "BINARY": "integer or boolean mirror states"}
         return f"a {content} pattern holds {wanted[content]}, not {array.dtype}"
-    if content == "PHASE_RAD" and not bool(np.all(np.isfinite(array))):
-        return "its phases are not all finite"
+    if content == "PHASE_RAD":
+        with np.errstate(over="ignore"):  # (finite wider floats beyond the float64 range become inf where the array is kept)
+            finite = bool(np.all(np.isfinite(np.asarray(array, dtype=np.float64))))
+        if not finite:
+            return "its phases are not all finite float64 values"
     if content == "BINARY" and array.dtype.kind != "b" and not bool(np.all((array == 0) | (array == 1))):
         return "its mirror states are not all 0 or 1"
     if content == "LEVELS" and array.size and levels is not None:
@@ -138,6 +165,7 @@ def resolve_patterns(project: Any, elements: Iterable[Any], wavelengths_nm: Iter
     store: dict[str, np.ndarray] = {}
     file_bytes: dict[str, bytes] = {}
     problems: list[LocalRunProblem] = []
+    names: dict[str, str] = {}  # (the pattern file names met so far, by their case-folded form)
 
     def refuse(code: LocalRunErrorCode, message: str, where: str) -> None:
         problems.append(LocalRunProblem(code, message, where))
@@ -178,6 +206,10 @@ def resolve_patterns(project: Any, elements: Iterable[Any], wavelengths_nm: Iter
             if levels is not None and int(float(pattern.value)) >= levels:
                 refuse(LocalRunErrorCode.MODULATOR_PATTERN_INVALID,
                        f"the uniform drive level {pattern.value} is outside 0 .. {levels - 1} of the phase responses used", where)
+            continue
+        why_name = _file_name_problem(pattern.file_name, names)
+        if why_name is not None:
+            refuse(LocalRunErrorCode.MODULATOR_PATTERN_INVALID, why_name, where)
             continue
         data = pattern_bytes(pattern.file_name, files, directory)
         if data is None and not require_files:
