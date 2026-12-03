@@ -65,7 +65,7 @@ from numpy.typing import NDArray
 from ...config import NumericalConfig
 from ...contracts.optics import POLARIZATION_MATCH_FRACTION, OpticalPath, RaySegment
 from ...contracts.results import GratingOrderResult, NonlinearConversionResult
-from ...errors import ErrorCode, Status, ValidationIssue, make_issue, notice
+from ...errors import EngineInputError, ErrorCode, Status, ValidationIssue, make_issue, notice
 from ...math.vectors import correctly_rounded_sum, cross, dot, matmul, normalize, parallel_transport_basis, transverse_basis
 from ...run_control import checkpoint
 from ...scene.model import ApertureG, GradientFaceG, InteractionG, Scene, SourceG, SurfaceG, line_coherence_length_mm
@@ -269,6 +269,10 @@ MODULATOR_POWER_BOUNDED = "MODULATOR_POWER_BOUNDED"
 MODULATOR_BEAM_NOT_FOLLOWED = "MODULATOR_BEAM_NOT_FOLLOWED"
 # the beam met a modulator: its light goes on in the beams it sent (none followed: the handler booked all of it)
 MODULATOR_BEAMS = "MODULATOR_BEAMS"
+#: The reason (``EngineInputError.context["reason"]``, code ``INVALID_INPUT``) a trace refuses a modulator showing a pattern
+#: file whose array the scene was lowered without (``lower_scene(patterns=None)``): the trace never takes the pixels of a
+#: pattern it was not given for an unknown pattern; every caller that traces passes the pattern store.
+MODULATOR_PATTERN_NOT_SUPPLIED = "MODULATOR_PATTERN_NOT_SUPPLIED"
 # central-difference steps of the acceptance bandwidths of second-harmonic generation (``Tracer._acceptance``): internal angle
 # (rad), temperature (K) and fundamental wavelength (nm), for the first and the second derivative of the phase mismatch
 ACCEPTANCE_ANGLE_STEP_RAD = 1e-6
@@ -6980,6 +6984,13 @@ class Tracer:
         orders, and their efficiencies, are the modulator analyses'."""
         m = inter.modulator
         assert m is not None
+        if m.pattern.sha256 is not None and m.pattern.values is None:
+            # (a scene lowered without its pattern store: the trace never guesses the pixels of a pattern it was not given)
+            raise EngineInputError(ErrorCode.INVALID_INPUT, (
+                f"the modulator {surf.owner_id} shows the pattern file {m.pattern.sha256}, whose array this trace was not given: "
+                "trace a scene lowered with the pattern store (lower_scene(patterns=), os_optics.evaluate(patterns=), a run's "
+                "RunResults.patterns)"), location=f"surface:{surf.surface_id}", reason=MODULATOR_PATTERN_NOT_SUPPLIED,
+                sha256=m.pattern.sha256)
         from_pos, same_side = self._side(pk, surf, h)
         if not from_pos:
             self._issue(make_issue(ErrorCode.BLOCKED_BY_BACK_SIDE, Status.WARNING, "the beam hits the back of a modulator and is blocked",
