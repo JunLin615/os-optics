@@ -445,7 +445,8 @@ def dmd_diffraction_orders(workdir: Path) -> dict[str, Any]:
         strongest = max(rows, key=lambda r: r["relative_power"])
         nearest = (round((expected[0] - spec[0]) / (lam / pitch)), round((expected[1] - spec[1]) / (lam / pitch)))
         out[name] = {"run_direction": direction.tolist(), "reference_direction": expected.tolist(),
-                     "run_power_W": arrival["beam"]["power_W"], "angle_to_reference_deg": angle_deg(direction, expected), "angle_from_normal_deg": angle_deg(direction, normal),
+                     "run_power_W": arrival["beam"]["power_W"], "run_power_upper_bound_W": arrival.get("power_upper_bound_W"),
+                     "angle_to_reference_deg": angle_deg(direction, expected), "angle_from_normal_deg": angle_deg(direction, normal),
                      "strongest_lattice_order": [strongest["p"], strongest["q"]], "nearest_lattice_order": list(nearest),
                      "strongest_order_relative_power": strongest["relative_power"]}
         out["reference_direction"]["engine"] = doc["arrays"]["summary"]["reference_direction"][:2]

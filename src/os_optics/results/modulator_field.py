@@ -112,7 +112,7 @@ polarization change apart from the LCOS projection), each beam at least ``BEAM_R
 (``BEAM_BELOW_PIXEL_SCALE``, step 2). ``FOURIER_LENS`` is paraxial about the reference direction: its marginal sine (the
 region's half diagonal over f plus the grid's largest sine) above ``SCALAR_SINE_LIMIT`` puts the maps out of the model's
 domain (``NA_ABOVE_SCALAR_LIMIT``). ``COLLECTION`` projects each direction straight from the beam's hit point, the far field
-of the light leaving the device: on a plane in a beam's near field the light has not yet spread into its directions
+of the light leaving the device: on a plane in a beam's near field the light has still to spread into its directions
 (``_far_field``). Each outgoing beam is a Gaussian beam of the incident ``q = z + i z_R`` scaled by the footprint's stretch
 ``m^2 = (gamma_out / gamma_in)^2``; at a distance ``L`` the projection gives it the squared radius ``w0^2 (L / z_R)^2``,
 the propagation ``w0^2 (1 + ((z + L) / z_R)^2)``. Over the plane's box of distances and outgoing cosines the ratio of the two

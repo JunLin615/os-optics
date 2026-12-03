@@ -124,7 +124,9 @@ def test_json_api_returns_the_cli_document(slm, workdir):
 def test_dmd_uniform_states_follow_the_law_of_reflection(dmd, state, from_normal_deg):
     result = dmd[state]
     assert result["angle_to_reference_deg"] < 1e-9 and result["angle_from_normal_deg"] == pytest.approx(from_normal_deg, abs=1e-9)
-    assert result["run_power_W"] == pytest.approx(EVIDENCE.POWER_W * 0.92 * 0.88, rel=1e-9)
+    # (the mirror lattice diffracts the beam: the trace states at most fill factor x reflectance of the power, not a value)
+    assert result["run_power_W"] is None
+    assert result["run_power_upper_bound_W"] == pytest.approx(EVIDENCE.POWER_W * 0.92 * 0.88, rel=1e-9)
     assert result["strongest_lattice_order"] == result["nearest_lattice_order"]
     assert dmd["reference_direction"]["engine"] == pytest.approx(dmd["reference_direction"]["reference"], abs=1e-9)
 

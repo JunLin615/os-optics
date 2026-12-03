@@ -1423,7 +1423,10 @@ state, or `M^2` above 1), `MODULATOR_FIELD_BEAM_POWER_UNKNOWN`, `MODULATOR_FIELD
 polarization change besides the LCOS projection on its modulated axis; several beams add in irradiance. `COLLECTION` projects each direction straight
 from the beam's spot to the plane, so an element of the run between the device and the plane's active area (a physical surface or another absorbing
 plane) is refused rather than ignored, and holds in the far field of the beams on the device only (above). The run itself follows only the device's specular or uniform-state reflection (`PHYSICS_SCOPE.md`, P10m); a
-diffraction order is a result of this analysis and does not propagate further through the Project.
+diffraction order is a result of this analysis and does not propagate further through the Project. So the run states the power of every beam it
+follows from a micromirror array, and from an LCOS unless the beam's spot shows one value on a `fill_factor` of 1, as an upper bound only: the
+state's share x `fill_factor` x reflectance (the arrival's `power_upper_bound_W`; `MODULATOR_POWER_BOUNDED`, reason
+`MODULATOR_DIFFRACTION_IN_ANALYSIS`). This analysis states how that light divides among the orders.
 
 `scripts/modulator_system_evidence.py` runs two complete Projects through these entry points (a charge-5 vortex on an LCOS in the focal plane of a
 lens; the orders of a striped micromirror array and an observation plane moved across them) and prints every result beside an independent reference;
@@ -1484,7 +1487,10 @@ Model scope: a run's model-scope finding that lists an arrival of a line on the 
 line; one that reaches the line anywhere and names an element a ghost bounces at marks that ghost's numbers, and every finding
 that reaches the line marks the bound on the ghosts not listed. A marked number reads `OUT_OF_MODEL_SCOPE`, keeps its value
 and carries the findings' `ESTIMATE` in `value_basis`; focus, waists and spot are marked only by a finding that touches the
-geometry. `arrays["model_scope"]` lists the findings applied.
+geometry. `arrays["model_scope"]` lists the findings applied. Light the run follows with its power known only as an upper bound
+(behind a modulator, P10m) is never counted as 0: a primary carrying such light states `primary_power_relative_to_line` `BOUNDED` between its
+known part and that plus the bounds (`BEAM_POWER_UNKNOWN`), a ghost path carrying it states its powers `UNKNOWN` (`BEAM_POWER_UNKNOWN`), and
+ratios to such a primary are `UNKNOWN` and `unlisted_power_upper_relative_to_primary` is left out.
 
 Execution: `COMPLETED` when the enumeration ran to its end, `PARTIAL` (`BUDGET_EXHAUSTED`) when the ghost budget ran out. What the enumeration could not state is not an
 execution state: light that ended outside the model, scattered light and light an element's response left undelivered are listed in `completeness.not_followed` with their

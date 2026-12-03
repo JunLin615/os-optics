@@ -72,15 +72,16 @@ def mat_to_quat(m: np.ndarray) -> tuple[float, float, float, float]:
 
 @pytest.mark.parametrize(("theta_deg", "azimuth_deg", "polarization_deg"), [(30.0, 0.0, 45.0), (20.0, 0.0, 45.0), (35.0, 50.0, 65.0)])
 def test_at_oblique_incidence_the_analysis_splits_the_light_as_the_trace_does(theta_deg, azimuth_deg, polarization_deg):
-    """An LCOS (modulated axis +X) showing a blaze, lit off its normal by linearly polarized light: the trace states the
-    orthogonal beam's power (KNOWN); the analysis's orthogonal fraction times the reflectance and the incident power is the
-    same power, and the two fractions sum to the fill factor (no power in a field component across the face is lost)."""
+    """An LCOS (modulated axis +X, fill factor 1: no pixel lattice to diffract the orthogonal light) showing a blaze, lit off
+    its normal by linearly polarized light: the trace states the orthogonal beam's power (KNOWN); the analysis's orthogonal
+    fraction times the reflectance and the incident power is the same power, and the two fractions sum to the fill factor
+    (no power in a field component across the face is lost)."""
     t, a = theta_deg * DEG, azimuth_deg * DEG
     d = np.array([math.sin(t) * math.cos(a), math.sin(t) * math.sin(a), -math.cos(t)])
     src = B.laser("S", wavelength_nm=WAVELENGTH_NM, power_W=1.0, waist_radius_mm=0.5, position=tuple(-30.0 * d), direction=tuple(d),
                   up=(0.0, 1.0, 0.0), polarization=JonesVector.linear(polarization_deg))
     device = EngineeringComponentSnapshot(instance_id="SLM", role="other_optical", pose=Pose3D(),
-                                          surfaces=(face(lcos(ModulatorPattern(content="phase_rad", sha256=DIGEST))),))
+                                          surfaces=(face(lcos(ModulatorPattern(content="phase_rad", sha256=DIGEST), fill_factor=1.0)),))
     plane = Observation(observation_id="D", pose=Pose3D(position_mm=(0.0, 0.0, 60.0)), aperture=CircularAperture(radius_mm=400.0), absorbing=True)
     request = ValidationRequest(project=ProjectSnapshot(name="oblique", components=(src, device), observations=(plane,)),
                                 configuration=EngineConfiguration(run_layout=False, run_control=False))
@@ -92,8 +93,8 @@ def test_at_oblique_incidence_the_analysis_splits_the_light_as_the_trace_does(th
     fractions = beam["fractions"]
     assert beam["polarization"] == "STATED"
     assert fractions["orthogonal"] * R * 1.0 == pytest.approx(orthogonal.detected_power_W, rel=1e-9)
-    assert fractions["modulated"] + fractions["orthogonal"] == pytest.approx(FILL, rel=1e-12)
-    assert 0.05 < fractions["orthogonal"] / FILL < 0.95  # (both components carry light: the case discriminates)
+    assert fractions["modulated"] + fractions["orthogonal"] == pytest.approx(1.0, rel=1e-12)
+    assert 0.05 < fractions["orthogonal"] < 0.95  # (both components carry light: the case discriminates)
 
 
 # ------------------------------------------------------------------------------------------------ unknown polarization
@@ -157,7 +158,9 @@ def _two_devices(first_reflectance: float | None) -> tuple[ValidationRequest, di
     z2 = -d_r
     x2 = np.array([0.0, 1.0, 0.0])
     q2 = mat_to_quat(np.column_stack([x2, np.cross(z2, x2), z2]))
-    first = lcos(ModulatorPattern(content="phase_rad", uniform_value=0.0), modulated_polarization_angle_deg=90.0, reflectance=first_reflectance)
+    # (SLM1 of fill factor 1: no pixel lattice diffracts its light, so its reflectance alone decides whether the power is known)
+    first = lcos(ModulatorPattern(content="phase_rad", uniform_value=0.0), modulated_polarization_angle_deg=90.0, reflectance=first_reflectance,
+                 fill_factor=1.0)
     second = lcos(ModulatorPattern(content="phase_rad", sha256=DIGEST))
     src = B.laser("S", wavelength_nm=WAVELENGTH_NM, power_W=1.0, waist_radius_mm=0.5, position=tuple(-30.0 * d_in), direction=tuple(d_in),
                   up=(0.0, 1.0, 0.0), polarization=JonesVector.linear(0.0))

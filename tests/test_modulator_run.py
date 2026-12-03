@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from os_optics.optics.rays.tracer import MODULATOR_DIFFRACTION_IN_ANALYSIS
 from os_optics.cli import main
 from os_optics.local import apply_project_ops, json_api, lower_project, run_optical_project, verify_run_artifacts
 from os_optics.local.artifacts import verify_run_files
@@ -111,7 +112,10 @@ def test_a_native_modulator_component_runs_as_added_with_its_start_pattern():
     base = scene(catalog_device(DMD, None))
     base["components"] = [c for c in base["components"] if c["instance_id"] != "M"]
     run = run_optical_project(add_to_project(base, built, instance_id="M"))
-    assert run.engine_input_hash and not [i for i in run.result.issues if i.code == "OUT_OF_MODEL_SCOPE"]
+    # (it runs: its only finding is the mirror lattice's diffraction, which bounds the power of the beam it sends on)
+    scope = [i for i in run.result.issues if i.code == "OUT_OF_MODEL_SCOPE"]
+    assert run.engine_input_hash and scope
+    assert all(i.numerical_context.get("reason") == MODULATOR_DIFFRACTION_IN_ANALYSIS for i in scope)
 
 
 def test_every_pattern_refusal_names_its_component(tmp_path):
@@ -179,12 +183,13 @@ def test_a_run_copies_its_pattern_lists_it_verifies_and_reruns_current(tmp_path)
     (entry,) = [f for f in manifest["files"] if f["name"] == "mirrors.npy"]
     assert entry["role"] == "modulator_pattern/mirrors.npy" and entry["sha256"] == hashlib.sha256(data).hexdigest()
     assert verify_run_artifacts(out) == ()
-    # every mirror on: the light is reflected and traced (0.92 x 0.88 of it reaches the plane)
+    # every mirror on: the light is reflected and traced, at most 0.92 x 0.88 of it in the beam (the lattice diffracts it),
+    # the incident power booked once where it became a bound
     (line,) = run.result.power_budget.lines
-    assert line.observed_W["OUT"] == pytest.approx(0.001 * 0.92 * 0.88, rel=1e-9)
-    assert line.sinks["UNMODELLED_RESPONSE"] == pytest.approx(0.001 * (1.0 - 0.92 * 0.88), rel=1e-9)
+    assert line.conserved and line.sinks == {"UNMODELLED_RESPONSE": pytest.approx(0.001, rel=1e-12)}
     (arrival,) = run.result.observations[0].arrivals
     assert arrival.aoi_deg == pytest.approx(24.0, rel=1e-9)
+    assert arrival.beam.power_W is None and arrival.power_upper_bound_W == pytest.approx(0.001 * 0.92 * 0.88, rel=1e-9)
 
     loaded = load_run(out, verify=True)
     assert loaded.integrity_problems == () and set(loaded.patterns) == {hashlib.sha256(data).hexdigest()}
@@ -208,19 +213,19 @@ def test_a_run_copies_its_pattern_lists_it_verifies_and_reruns_current(tmp_path)
 
 def test_a_mixed_pattern_splits_the_run_between_the_mirror_states(tmp_path):
     """Every other column on: half the beam's power on the array goes to each mirror state (the cells of the share grid hold
-    whole pixel pairs), each with fill factor x mirror reflectance; both beams reach the plane, 24 deg either side of the
-    device normal."""
+    whole pixel pairs), each beam carrying at most that share x fill factor x mirror reflectance (the lattice diffracts it:
+    MODULATOR_DIFFRACTION_IN_ANALYSIS); both beams reach the plane, 24 deg either side of the device normal."""
     mixed = np.ones((1080, 1920), dtype=np.uint8)
     mixed[:, ::2] = 0
     path, _ = _dmd_run_project(tmp_path, mixed)
     run = run_optical_project(path, catalog=MODULATOR_CATALOG.read_bytes())
-    assert not any(i.numerical_context.get("cause") == "MODULATOR_POWER_BOUNDED" for i in run.result.issues)
+    assert any(i.numerical_context.get("cause") == "MODULATOR_POWER_BOUNDED" and i.numerical_context.get("reason") == MODULATOR_DIFFRACTION_IN_ANALYSIS
+               for i in run.result.issues)
     (line,) = run.result.power_budget.lines
-    assert line.conserved
-    assert line.observed_W["OUT"] == pytest.approx(0.001 * 0.92 * 0.88, rel=1e-9)
-    assert line.sinks["UNMODELLED_RESPONSE"] == pytest.approx(0.001 * (1.0 - 0.92 * 0.88), rel=1e-9)
+    assert line.conserved and line.sinks == {"UNMODELLED_RESPONSE": pytest.approx(0.001, rel=1e-12)}
     on, off = run.result.observations[0].arrivals
-    assert on.beam.power_W == pytest.approx(0.001 * 0.5 * 0.92 * 0.88, rel=1e-9) == off.beam.power_W
+    assert on.beam.power_W is None and off.beam.power_W is None
+    assert on.power_upper_bound_W == pytest.approx(0.001 * 0.5 * 0.92 * 0.88, rel=1e-9) == off.power_upper_bound_W
     assert on.aoi_deg == pytest.approx(24.0, rel=1e-9) and off.aoi_deg == pytest.approx(24.0, rel=1e-9)
 
 

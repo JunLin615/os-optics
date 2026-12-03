@@ -3419,27 +3419,34 @@ without a valid Gaussian state (an extended emitter's ray, an obstructed chief r
 state's normal, `d' = d - 2 (d . n') n'`, with the share `s` of the spot in that state and the power
 `P fill_factor R s`. Its polarization reflects as from an ideal metal mirror about `n'`. Its Gaussian beam is reflected
 by the face's footprint when the whole spot shows one state; on a mixed spot each beam is cut by the pattern, so it has no
-Gaussian beam and no optical path (`TRANSMISSION_MAP_VARIES_ACROSS_BEAM`). A state's power is a value when `R` is
-stated and the spot is a Gaussian's; otherwise it is at most `P fill_factor R` (R 1 when not stated):
-`OUT_OF_MODEL_SCOPE`, `MODULATOR_POWER_BOUNDED`.
+Gaussian beam and no optical path (`TRANSMISSION_MAP_VARIES_ACROSS_BEAM`). A state's power is never a value: the mirror
+lattice is a blazed grating that spreads each state's light into diffraction orders `lambda / pitch` apart (P10n), and the
+geometric beam stands for all of them. It is at most `P fill_factor R s` (R 1 when not stated), the arrival's
+`power_upper_bound_W`: `OUT_OF_MODEL_SCOPE`, `MODULATOR_POWER_BOUNDED`, reason `MODULATOR_DIFFRACTION_IN_ANALYSIS`
+(`results modulator` computes the orders). Without a Gaussian spot the share is not known and each state's beam is at
+most `P fill_factor R`. The incident power is booked once to `UNMODELLED_RESPONSE`, so the ledger closes.
 
 **LCOS (`lcos_phase`).** Across each ray the field is split along the modulated axis `a`: `a_t = a - (a . d) d`,
 normalized (the extraordinary field of a uniaxial layer of axis `a`), and `b_t = d x a_t`. Both reflect as from an ideal
-metal mirror with the power factor `fill_factor R`.
+metal mirror with the power factor `fill_factor R`. A fill factor below 1 makes the pixels a lattice of apertures that
+spreads every beam into orders `lambda / pitch` apart: each beam's power is then a bound (reason
+`MODULATOR_DIFFRACTION_IN_ANALYSIS`), and only a device whose fill factor is exactly 1 can return a value.
 
 * A spot whose every pixel shows one value is a uniform reflecting retarder: one beam, reflected about `n`, the `a_t`
   component times `A exp(i phi)` of that value (`phi` the phase, `A` its amplitude: 1 for `phase_rad` patterns and
   linear responses). The phase is carried in the polarization, not in the optical path. The power is known when `R` is
-  stated, the value has a phase at the light's wavelength and, for `A` other than 1, the polarization is known.
+  stated, the fill factor is 1, the value has a phase at the light's wavelength and, for `A` other than 1, the
+  polarization is known.
 * Otherwise the `b_t` component (the orthogonal beam) reflects about `n` with its share of the power, known when `R` is
-  stated and the polarization is known. Of a beam whose polarization is open (magnitudes with an arbitrary relative
+  stated, the fill factor is 1 and the polarization is known. Of a beam whose polarization is open (magnitudes with an arbitrary relative
   phase, behind a TE / TM response) either component may carry all of it: each beam is bounded by `fill_factor R` of the
   whole incident power. The `a_t` component (the modulated beam) is steered by the pattern's mean
   phase gradient across the spot: the ramp `(g_u, g_v)` (rad/mm) is the spot-weighted mean of the pixel-to-pixel
   phase steps, each wrapped into `[-pi, pi]`, and adds to the tangential wavevector,
   `n t' = n t_specular + (lambda / 2 pi) (g_u u + g_v v)`. A blazed ramp of `P` pixels of pitch `p` per `2 pi` steers by
-  `sin(theta) = lambda / (P p)`. Its power is always a bound (`MODULATOR_POWER_BOUNDED`): the share a pattern puts into
-  the steered order is a diffraction efficiency the trace does not compute. Its optical path adds the ramp's phase at the
+  `sin(theta) = lambda / (P p)`. Its power is always a bound (`MODULATOR_POWER_BOUNDED`, reason
+  `MODULATOR_DIFFRACTION_IN_ANALYSIS`): the share a pattern puts into the steered order is a diffraction efficiency the
+  trace does not compute (`results modulator` does). Its optical path adds the ramp's phase at the
   hit, `lambda phi / 2 pi`, when the weighted RMS of the phase about the ramp is within `PHASE_RESIDUAL_TOL_RAD`
   (0.01 rad); a pattern that is not one ramp across the spot (a lens, a vortex, a hologram) leaves no Gaussian beam and
   no optical path (`TRANSMISSION_MAP_PHASE_STRUCTURE`). Drive levels with no response at the light's wavelength have no
@@ -3457,11 +3464,13 @@ its thickness.
 * A DMD of `+/-12 deg` about the `45 deg` diagonal lit at `24 deg` along that diagonal: every chief ray obeys the law of
   reflection about the Rodrigues-rotated mirror normal (`1e-12`); the on beam leaves along the device normal and the off
   beam at `48 deg` (`1e-6 deg`).
-* A half-on DMD with the beam centred on, `0.15 mm` and `-0.3 mm` from the edge: each state's power against
-  `fill_factor R erfc` of the half-plane (`3e-4` absolute).
+* A half-on DMD with the beam centred on, `0.15 mm` and `-0.3 mm` from the edge: each state's power bound against
+  `fill_factor R erfc` of the half-plane (`3e-4` absolute); every DMD beam is bounded with the reason
+  `MODULATOR_DIFFRACTION_IN_ANALYSIS` and the ledger books the incident power to `UNMODELLED_RESPONSE`.
 * An LCOS showing a uniform phase 0 against an ideal mirror (`1e-9` relative); a uniform half-wave rotates linear light
   about the modulated axis; a blazed ramp along `+/-u` and `+/-v` steers by the grating equation (`1e-12`); light polarized
-  across the modulated axis stays specular with its power known; without a stated reflectance every power is a bound.
+  across the modulated axis stays specular with its power known (fill factor 1); a fill factor below 1 bounds every beam
+  by the lattice's diffraction; without a stated reflectance every power is a bound.
 * Every run closes its ledger; `tests/fixtures/requests/trace_modulator_beams.json` runs the same arithmetic in every
   runtime.
 
