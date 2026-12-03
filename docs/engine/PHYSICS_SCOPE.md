@@ -3095,7 +3095,7 @@ bulk loss.
 
 ## P10j. Thin complex-transmission samples (`ComplexTransmissionInteraction`)
 
-Module `os_optics/optics/complex_transmission.py`; the tracer's handler `_do_complex_transmission`. A thin plane, the same medium on both
+Module `os_optics/optics/complex_transmission.py`; the tracer's handler [Transmission.complex_transmission](../../src/os_optics/optics/rays/interactions/transmission.py). A thin plane, the same medium on both
 sides, with `t(u, v) = A exp(iφ)`: `A` = `amplitude` x the sampled map's amplitude; `φ` = `phase_rad` + linear ramps + steps + Zernike
 terms (`NOLL` / `RMS_ORTHONORMAL`, `FRINGE` / `PEAK_UNIT`, evaluated as a Zernike sag is) + the map's phase (bilinear between nodes, the
 unwrapped phase). In a Project: an `APERTURE_STOP`'s `sample` (`ComplexTransmissionSampleV1`): the opening holds the sample, the plate
