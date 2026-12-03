@@ -19,14 +19,24 @@ References and tolerances:
   flat at 24 deg. The brightest direction of the all-on / all-off pattern is the lattice order nearest the reflected
   direction, within one grid step.
 * Micromirror stripes (period 4 columns, 2 on, 2 off): order directions by the grating equation (1e-12); order powers by
-  the plane-wave limit ``gamma_pq |c_pq|^2``, ``c_pq = (1/4) sum_j exp(-2 pi i p j / 4) E_{s_j}(alpha_pq, beta_pq)``,
-  ``E_s`` the single-mirror sinc envelope about state s's reflected direction, normalized to ``fill_factor`` over every
-  propagating order: within 2e-3 relative for orders above 1e-2, 5e-3 between 1e-3 and 1e-2 (the Gaussian beam's spots,
-  0.2 mm beam radius, average the envelope over their width: near an envelope zero the plane-wave value moves most),
-  2e-5 absolute below.
+  the plane-wave limit with per-state flux conservation: ``gamma_pq |c_pq|^2``, ``c_pq = sum_s A_s c^s_pq``, ``c^s_pq =
+  (1/4) sum_{j in s} exp(-2 pi i p j / 4) E_s(alpha_pq, beta_pq)`` (``E_s`` the single-mirror sinc envelope about state s's
+  reflected direction), each ``A_s`` making state s alone carry ``fill_factor x`` its share of the columns over the
+  propagating orders, the coherent total normalized to ``fill_factor``: within 1e-3 relative for orders above 1e-2
+  (measured 3.2e-4), 5e-3 between 1e-3 and 1e-2 (measured 2.8e-3: the Gaussian beam's spots, 0.2 mm beam radius, average
+  the envelope over their width, and near an envelope zero the plane-wave value moves most), 1e-5 absolute below (measured
+  4.8e-6). Without per-state conservation (one normalization for both states, the obliquity about the device normal) the
+  strongest order is 0.2499 against 0.2072, 21 % off.
+* Half on, half off (the beam centred on the boundary): each state's cluster of lattice orders carries half of the
+  delivered power (0.46) within the leakage of the uniform patterns across the boundary (0.005; measured 0.4591 and
+  0.4609, against 0.553 and 0.367 when the off cluster's obliquity is not compensated).
 * Reflectance removed: relative values unchanged (exactly), absolute values become upper bounds with
   ``REFLECTANCE_NOT_STATED``; an unknown incident power gives ``INCIDENT_POWER_UNKNOWN``.
-* Collection: an aperture on the first order collects its power (1e-3); moved onto the opposite order, that order's.
+* Collection (far field: a plane 17 Rayleigh ranges away): an aperture on the first order collects its power (1e-3);
+  moved onto the opposite order, that order's. Against a Gaussian beam propagated to the plane (``q(L) = q + L``, waist on,
+  before or past the device, disks centred or off the spot): the projection of directions differs by at most its stated
+  bound (+1.5e-3, its bins' quadrature), and by at most 1 % where it states the far field (worst measured 0.6 %, 7
+  Rayleigh ranges); inside a Rayleigh range the plane is out of its domain (``COLLECTION_NOT_FAR_FIELD``).
 """
 
 from __future__ import annotations
@@ -249,22 +259,28 @@ def stripes() -> np.ndarray:
     return np.broadcast_to(on.astype(np.int8)[None, :], (1080, 1920)).copy()
 
 
-def plane_wave_orders(fill: float) -> dict[tuple[int, int], float]:
-    """Order powers of the infinite striped array under a plane wave, normalized to ``fill`` over every propagating order."""
+def plane_wave_orders(fill: float, period: int = 4) -> dict[tuple[int, int], float]:
+    """Order powers of the infinite striped array (``period`` columns, the first half on) under a plane wave, with
+    per-state flux conservation: each state's mirrors alone send into the propagating orders the power they receive
+    (``fill x`` their share of the columns), the two states add coherently, and the total over every propagating order is
+    ``fill``."""
     aperture = DMD_PITCH_MM * math.sqrt(fill)
-    step_x, step_y = LAMBDA_MM / (4 * DMD_PITCH_MM), LAMBDA_MM / DMD_PITCH_MM
-    raw = {}
-    for p in range(-int(2 / step_x) - 2, int(2 / step_x) + 3):
-        for q in range(-int(2 / step_y) - 2, int(2 / step_y) + 3):
-            alpha, beta = FLAT[0] + p * step_x, FLAT[1] + q * step_y
-            g2 = 1.0 - alpha * alpha - beta * beta
-            if g2 <= 0.0:
-                continue
-            envelope = {s: np.sinc(aperture * (alpha - d[0]) / LAMBDA_MM) * np.sinc(aperture * (beta - d[1]) / LAMBDA_MM) for s, d in ((1, ON), (0, OFF))}
-            c = np.mean([np.exp(-2j * np.pi * p * j / 4) * envelope[1 if j % 4 < 2 else 0] for j in range(4)])
-            raw[(p, q)] = math.sqrt(g2) * abs(c) ** 2
-    total = math.fsum(raw.values())
-    return {key: fill * value / total for key, value in raw.items()}
+    step_x, step_y = LAMBDA_MM / (period * DMD_PITCH_MM), LAMBDA_MM / DMD_PITCH_MM
+    p, q = np.meshgrid(np.arange(-int(2 / step_x) - 2, int(2 / step_x) + 3), np.arange(-int(2 / step_y) - 2, int(2 / step_y) + 3))
+    alpha, beta = FLAT[0] + p * step_x, FLAT[1] + q * step_y
+    g2 = 1.0 - alpha * alpha - beta * beta
+    gamma = np.sqrt(np.maximum(g2, 0.0))
+    on_columns = np.arange(period) < period // 2
+    amplitudes = {}
+    for state, direction, columns in ((1, ON, on_columns), (0, OFF, ~on_columns)):
+        envelope = np.sinc(aperture * (alpha - direction[0]) / LAMBDA_MM) * np.sinc(aperture * (beta - direction[1]) / LAMBDA_MM)
+        array = sum(np.exp(-2j * np.pi * p * j / period) for j in np.flatnonzero(columns)) / period
+        c = envelope * array
+        alone = float(np.sum(gamma * np.abs(c) ** 2))
+        amplitudes[state] = c * math.sqrt(fill * columns.mean() / alone)
+    power = gamma * np.abs(amplitudes[1] + amplitudes[0]) ** 2
+    power *= fill / float(np.sum(power))
+    return {(int(a), int(b)): float(v) for a, b, v, g in zip(p.ravel(), q.ravel(), power.ravel(), g2.ravel()) if g > 0.0}
 
 
 ORDERS_REQUEST = {"output": {"kind": "ORDERS", "period_px": [4, 1], "max_order": [20, 5]}}
@@ -280,13 +296,42 @@ def test_striped_mirrors_diffract_by_the_grating_equation_with_array_factor_time
         assert row["beta"] == pytest.approx(FLAT[1] + row["q"] * LAMBDA_MM / DMD_PITCH_MM, abs=1e-12)
         expected = reference.get((row["p"], row["q"]), 0.0)
         if expected > 1e-2:
-            assert row["relative_power"] == pytest.approx(expected, rel=2e-3), row
+            assert row["relative_power"] == pytest.approx(expected, rel=1e-3), row
         elif expected > 1e-3:
             assert row["relative_power"] == pytest.approx(expected, rel=5e-3), row
         else:
-            assert abs(row["relative_power"] - expected) < 2e-5, row
+            assert abs(row["relative_power"] - expected) < 1e-5, row
     strongest = max(rows, key=lambda r: r["relative_power"])
     assert (strongest["p"], strongest["q"]) == (16, -4)  # the order nearest the on mirrors' reflection (the normal)
+
+
+def test_each_mirror_state_sends_out_the_power_its_mirrors_receive():
+    """A half-on / half-off array with the beam centred on the boundary: each state's mirrors receive half of the delivered
+    light, and each state's cluster of lattice orders (the orders nearer its reflected direction) carries it, within the
+    leakage the uniform patterns show across the same boundary (the off cluster leaves at 48 deg, the on one along the
+    normal: an obliquity taken about the device normal alone would put cos 48 deg = 0.67 times the on cluster's power
+    in it)."""
+
+    half = np.zeros((1080, 1920), dtype=np.int8)
+    half[:, :960] = 1  # (columns 0-959 lie at -X: on)
+    request = {"output": {"kind": "ORDERS", "period_px": [1, 1], "max_order": 19}}  # (every propagating lattice order)
+
+    def clusters(pattern) -> tuple[float, float, float]:
+        result = modulator_field(dmd(), pattern, "BINARY", [dmd_beam(0.05)], request)
+        on = off = 0.0
+        for row in result.scalars["orders"]:
+            nearer_on = (row["alpha"] - ON[0]) ** 2 + (row["beta"] - ON[1]) ** 2 < (row["alpha"] - OFF[0]) ** 2 + (row["beta"] - OFF[1]) ** 2
+            on, off = (on + row["relative_power"], off) if nearer_on else (on, off + row["relative_power"])
+        return on, off, result.scalars["table_relative_power"]
+
+    on, off, table = clusters(half)
+    all_on, all_off = clusters(1), clusters(0)
+    assert table == pytest.approx(DMD_FILL, rel=1e-6) and all_on[2] == pytest.approx(DMD_FILL, rel=1e-6)  # (the quadrature: module docstring)
+    leakage = max(all_on[1], all_off[0])  # (a uniform pattern's light in the other state's cluster: 0.005)
+    assert leakage < 0.01
+    assert abs(on - 0.5 * DMD_FILL) <= leakage and abs(off - 0.5 * DMD_FILL) <= leakage, (on, off)
+    # the clusters of the split are the halves of the uniform patterns' (the light each state receives, each spread alike)
+    assert on == pytest.approx(0.5 * (all_on[0] + all_off[0]), abs=1e-3) and off == pytest.approx(0.5 * (all_on[1] + all_off[1]), abs=1e-3)
 
 
 def test_removing_the_reflectance_bounds_the_absolute_powers_and_keeps_the_relative_ones():
@@ -309,14 +354,59 @@ def test_removing_the_reflectance_bounds_the_absolute_powers_and_keeps_the_relat
 
 
 def test_an_aperture_on_an_order_collects_that_orders_power_and_follows_it():
-    model, pattern, beam = lcos(1920, 1200), blaze(1920, 1200, "x", 1), normal_beam()
+    # a 0.1 mm beam (Rayleigh range 59 mm) and a plane 1 m away: the far field the projection of directions needs
+    model, pattern, beam = lcos(1920, 1200), blaze(1920, 1200, "x", 1), normal_beam(radius_mm=0.1)
     orders = modulator_field(model, pattern, "PHASE_RAD", [beam], {"output": {"kind": "ORDERS", "period_px": [PERIOD, 1], "max_order": [2, 0]}})
     power = {o["p"]: o["relative_power"] for o in orders.scalars["orders"]}
-    distance = 100.0
+    distance = 1000.0
     sine = LAMBDA_MM / (PERIOD * LCOS_PITCH_MM)
     for p in (1, -1, 0):
         centre = distance * math.tan(math.asin(p * sine))
         plane = CollectionPlane(origin_mm=(centre, 0.0, distance), normal=(0.0, 0.0, -1.0), u_axis=(1.0, 0.0, 0.0),
-                                aperture=ApertureG(shape="circle", p1=0.3))
+                                aperture=ApertureG(shape="circle", p1=4.0))
         collected = modulator_field(model, pattern, "PHASE_RAD", [beam], {"output": {"kind": "COLLECTION", "observation_id": "camera"}}, collection=plane)
+        assert collected.scalars["collection"]["far_field"]["in_domain"] and collected.scalars["validity"]["collection_far_field"]
         assert collected.scalars["collection"]["relative_power"] == pytest.approx(power[p], rel=1e-3, abs=1e-6), (p, power[p])
+
+
+def gaussian_disk_fraction(w_mm: float, radius_mm: float, offset_mm: float) -> float:
+    """The fraction of a round Gaussian spot (1/e^2 radius ``w_mm``) through a disk of ``radius_mm`` whose centre lies
+    ``offset_mm`` from the spot's: a midpoint sum."""
+    t = (np.arange(1201) + 0.5) / 1201 * 2 * radius_mm - radius_mm
+    x, y = np.meshgrid(t, t)
+    inside = x * x + y * y <= radius_mm * radius_mm
+    return float(np.sum(np.exp(-2 * ((x + offset_mm) ** 2 + y * y) / (w_mm * w_mm))[inside])) * 2 / (math.pi * w_mm * w_mm) * (t[1] - t[0]) ** 2
+
+
+@pytest.mark.parametrize("waist_offset, distance, radius, offset", [
+    (0.0, 0.42, 1.0, 0.0), (0.0, 1.0, 0.5, 1.0), (0.0, 3.0, 1.0, 0.0), (0.0, 7.0, 1.0, 0.0), (0.0, 7.0, 0.5, 1.0),
+    (0.0, 10.0, 1.0, 0.0), (0.0, 10.0, 0.5, 1.0), (-1.0, 3.0, 1.0, 0.0), (1.0, 3.0, 1.0, 0.0), (-0.5, 30.0, 1.0, 0.5),
+    (0.5, 30.0, 0.7, 0.0), (-2.0, 2.0, 1.0, 0.0)])
+def test_the_collection_states_how_far_its_far_field_projection_may_be_from_gaussian_propagation(waist_offset, distance, radius, offset):
+    """A uniform mirror (fill factor 1) returns the incident Gaussian beam; the light through a disk at distance ``L`` is
+    that beam propagated (``q(L) = q + L``), here summed independently. The collection's projection of directions differs
+    from it by no more than its stated bound (plus 1.5e-3, its bins' quadrature), and where it states the far field (the
+    bound within 1 %) by at most 1 %; inside a Rayleigh range the bound is far above 1 % and the plane is out of its domain.
+    ``waist_offset``, ``distance``: in Rayleigh ranges (the beam past its waist at the device: positive, diverging);
+    ``radius``, ``offset``: in beam radii at the plane."""
+    waist = 0.1
+    z_r = math.pi * waist * waist / LAMBDA_MM
+    q = complex(waist_offset * z_r, z_r)
+    w_device = math.sqrt(LAMBDA_MM * abs(q) ** 2 / (math.pi * z_r))
+    curvature = None if q.real == 0.0 else abs(q) ** 2 / q.real
+    at_plane = q + distance * z_r
+    w_plane = math.sqrt(LAMBDA_MM * abs(at_plane) ** 2 / (math.pi * at_plane.imag))
+    beam = IncidentBeam(position_mm=(0.0, 0.0), direction=(0.0, 0.0, -1.0), radius_mm=(w_device, w_device), axis_x=(1.0, 0.0, 0.0),
+                        curvature_radius_mm=(curvature, curvature), wavelength_nm=WAVELENGTH_NM, jones=(1.0 + 0.0j, 0.0j), power_w=1e-3)
+    plane = CollectionPlane(origin_mm=(offset * w_plane, 0.0, distance * z_r), normal=(0.0, 0.0, -1.0), u_axis=(1.0, 0.0, 0.0),
+                            aperture=ApertureG(shape="circle", p1=radius * w_plane))
+    result = modulator_field(lcos(1000, 1000), 0.0, "PHASE_RAD", [beam], {"output": {"kind": "COLLECTION", "observation_id": "C"}}, collection=plane)
+    collection = result.scalars["collection"]
+    error = abs(collection["relative_power"] - gaussian_disk_fraction(w_plane, radius * w_plane, offset * w_plane))
+    bound = collection["far_field"]["error_bound"]
+    assert error <= bound + 1.5e-3, (error, bound)
+    assert collection["far_field"]["in_domain"] == (bound <= 0.01)
+    if collection["far_field"]["in_domain"]:
+        assert error <= 0.01
+    if distance <= 1.0:
+        assert not collection["far_field"]["in_domain"] and collection["far_field"]["reason"] == "COLLECTION_NOT_FAR_FIELD" and bound > 0.3

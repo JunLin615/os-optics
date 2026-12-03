@@ -269,6 +269,16 @@ MODULATOR_POWER_BOUNDED = "MODULATOR_POWER_BOUNDED"
 MODULATOR_BEAM_NOT_FOLLOWED = "MODULATOR_BEAM_NOT_FOLLOWED"
 # the beam met a modulator: its light goes on in the beams it sent (none followed: the handler booked all of it)
 MODULATOR_BEAMS = "MODULATOR_BEAMS"
+#: The reason (``numerical_context["reason"]`` of a ``MODULATOR_POWER_BOUNDED`` issue) a modulator's beam carries its power as
+#: an upper bound only: the pixel lattice (every micromirror array: a blazed grating; an LCOS whose fill factor is below 1)
+#: or the pattern spreads that light into diffraction orders, so the geometric beam carries at most its state's share x
+#: ``fill_factor`` x reflectance; ``MODULATOR_FIELD`` (``results modulator``) computes the orders.
+MODULATOR_DIFFRACTION_IN_ANALYSIS = "MODULATOR_DIFFRACTION_IN_ANALYSIS"
+#: Why such a beam is bounded (the issue's message).
+LATTICE_DIFFRACTION_WHY = ("the pixel lattice spreads this light into diffraction orders (the modulator analysis, MODULATOR_FIELD, "
+                           "computes them)")
+PATTERN_DIFFRACTION_WHY = ("its pattern sends the modulated light into diffraction orders: the share the steered beam carries is a "
+                           "diffraction efficiency, which the modulator analysis (MODULATOR_FIELD) computes")
 #: The reason (``EngineInputError.context["reason"]``, code ``INVALID_INPUT``) a trace refuses a modulator showing a pattern
 #: file whose array the scene was lowered without (``lower_scene(patterns=None)``): the trace never takes the pixels of a
 #: pattern it was not given for an unknown pattern; every caller that traces passes the pattern store.
@@ -988,7 +998,8 @@ class _DeviceBeam:
     ``jones`` (scaled by the device's power factors; for a beam whose power is not known, by the factors of its bound), which
     rays ``alive`` carry it, its Gaussian state, whether its power is ``known``, the most of an incident power of unknown
     amount it carries (``bound_fraction``), the optical path it adds to each ray (mm; ``None``: not defined), why its power is
-    bounded (``why``) and its chief ray's angle of incidence on what reflects it."""
+    bounded (``why``), its chief ray's angle of incidence on what reflects it, and whether the pixel lattice or the pattern
+    spreads its light into diffraction orders (``diffracted``: its power is then a bound, ``MODULATOR_DIFFRACTION_IN_ANALYSIS``)."""
 
     kind: str  # on | off | modulated | orthogonal | reflected
     d: Array
@@ -1002,6 +1013,7 @@ class _DeviceBeam:
     opl: Array | None
     why: str
     aoi_deg: float
+    diffracted: bool = False  # the lattice or the pattern spreads its light into orders (MODULATOR_DIFFRACTION_IN_ANALYSIS)
 
 
 @dataclass
@@ -7034,14 +7046,18 @@ class Tracer:
         from an ideal metal mirror (phases pi / 0 in the (s, d_out x s) axes, ``mirror_reflection``) and carry ``fill_factor x
         reflectance`` of their power.
 
+        A device whose fill factor is below 1 is a lattice of pixel apertures: it spreads every beam it reflects into the
+        lattice's orders (``lambda / pitch`` apart), so each beam's power is bounded by its share of ``fill_factor x
+        reflectance`` (``MODULATOR_DIFFRACTION_IN_ANALYSIS``); only a fill factor of exactly 1 reflects a beam whole.
+
         Where every pixel of the beam's spot shows one value the pattern acts as a uniform retarder: one beam, reflected
         about the face normal, the modulated component times ``amplitude exp(i phase)`` of that value. Its power is known when
-        the device states its reflectance, the value has a phase at the light's wavelength and, for an amplitude other than 1,
-        the beam's polarization is known; otherwise it is bounded by ``fill_factor x reflectance`` (reflectance 1 when not
-        stated) of the incident power.
+        the device states its reflectance, its fill factor is 1, the value has a phase at the light's wavelength and, for an
+        amplitude other than 1, the beam's polarization is known; otherwise it is bounded by ``fill_factor x reflectance``
+        (reflectance 1 when not stated) of the incident power.
 
         Otherwise the device splits the light. The orthogonal component reflects about the face normal, its power known when
-        the reflectance is stated and the polarization known. Of a beam whose polarization is open (magnitudes with an
+        the reflectance is stated, the fill factor is 1 and the polarization known. Of a beam whose polarization is open (magnitudes with an
         arbitrary relative phase) either component may carry all of its power: each beam is bounded by ``fill_factor x
         reflectance`` of the whole incident power. The modulated component leaves with the pattern's ramp across the
         spot (``phase_ramp``: ``(g_u, g_v)`` rad / mm) added to its tangential wavevector, ``d_t' = d_t + (lambda / 2 pi n)
@@ -7055,6 +7071,7 @@ class Tracer:
         cfg = self.cfg
         fill, reflectance = m.fill_factor, (1.0 if m.reflectance is None else m.reflectance)
         unstated = "it states no reflectance" if m.reflectance is None else ""
+        lattice = fill != 1.0  # (pixel apertures with gaps between them: a lattice that diffracts every beam)
         d_in = pk.d.copy()
         a_t, b_t, ok = modulated_basis(d_in, m.modulated_axis, cfg.zero_vector_tol)
         alive = pk.alive & ok
@@ -7090,20 +7107,22 @@ class Tracer:
                 why = f"it states no phase response at {pk.wavelength_nm!r} nm for the drive level {value:g} it shows"
             elif amplitude != 1.0 and pk.polarization_open:
                 why = f"its response's amplitude {amplitude:.6g} acts on the modulated polarization only, and {open_split}"
+            elif lattice and not why:
+                why = LATTICE_DIFFRACTION_WHY
             factor = cis(phase) * amplitude if phase is not None and not why else 1.0
             jones, e1, e2 = reflected(np.stack([j_a * factor, j_b], axis=1) * scale)
             if phase is not None and not why:
                 self._twins_polarized(pk, surf, 1.0 - amplitude * amplitude, "a phase modulator")
             return [_DeviceBeam("reflected", d_spec, e1, e2, jones, alive, mirrored, not why, fill * reflectance,
-                                None if phase is None else np.zeros_like(pk.opl), why, aoi)]
+                                None if phase is None else np.zeros_like(pk.opl), why, aoi, lattice)]
 
         self._twins_polarized(pk, surf, 1.0, "a phase modulator")
         if pk.polarization_open:  # (magnitudes with an arbitrary relative phase: either component may carry all the power)
             j_a = j_b = np.sqrt(np.array([power2(row) for row in pk.jones])).astype(np.complex128)
-        why_b = open_split if pk.polarization_open else unstated
+        why_b = open_split if pk.polarization_open else unstated or (LATTICE_DIFFRACTION_WHY if lattice else "")
         jones, e1, e2 = reflected(np.stack([np.zeros_like(j_b), j_b], axis=1) * scale)
         beams = [_DeviceBeam("orthogonal", d_spec, e1, e2, jones, alive, mirrored, not why_b, fill * reflectance, np.zeros_like(pk.opl),
-                             why_b, aoi)]
+                             why_b, aoi, lattice)]
         phases = None
         if values is not None and m.pattern.content == "phase_rad":
             phases = values
@@ -7139,18 +7158,19 @@ class Tracer:
                     f"the modulator's pattern, less its best-fitting phase ramp, varies by {ramp.residual:.4g} rad RMS across the beam's "
                     f"spot (tolerance {PHASE_RESIDUAL_TOL_RAD:g} rad): the modulated light is not a Gaussian beam and its optical path is not "
                     "defined; its direction is the mean ramp's"))
-        why_a = open_split if pk.polarization_open else ("its pattern sends the modulated light into diffraction orders: the share the "
-                                                         "steered beam carries is a diffraction efficiency, not traced")
+        why_a = open_split if pk.polarization_open else PATTERN_DIFFRACTION_WHY
         beams.insert(0, _DeviceBeam("modulated", d_steer, e1, e2, jones, alive & (sin2 < 1.0), steered, False, fill * reflectance, opl,
-                                    why_a, aoi))
+                                    why_a, aoi, True))
         return beams
 
     def _dmd_beams(self, pk: _Packet, surf: SurfaceG, m: Any, spot: Spot, gaussian: bool, aoi: float) -> list[_DeviceBeam]:
         """The beams of a ``dmd_binary_tilt`` device: the light on the mirrors showing 1 reflects about the on-state mirror
         normal, the light on those showing 0 about the off-state one (``reflect_dir``; ideal metal mirrors, phases pi / 0 in each
-        state's (s, d_out x s) axes). Each state's beam carries its share ``s`` of the beam's power on the array
-        (``state_shares``, over the beam's Gaussian spot) times ``fill_factor x mirror_reflectance``: known when the reflectance
-        is stated, else bounded by ``s x fill_factor``; a state with share 0 sends no beam. Without a Gaussian spot the shares of
+        state's (s, d_out x s) axes). Each state's beam carries at most its share ``s`` of the beam's power on the array
+        (``state_shares``, over the beam's Gaussian spot) times ``fill_factor x mirror_reflectance`` (the reflectance 1 when not
+        stated): an upper bound, never a value, since the mirror lattice is a blazed grating that spreads each state's light
+        into diffraction orders (``MODULATOR_DIFFRACTION_IN_ANALYSIS``: the orders nearest the state's reflected direction carry
+        most of it; ``MODULATOR_FIELD`` computes them); a state with share 0 sends no beam. Without a Gaussian spot the shares of
         a pattern are not known: each state's beam is bounded by ``fill_factor x mirror_reflectance`` of the incident power. The
         beams' Gaussian state follows the plane footprint (``apply_grating``: the array is a blazed grating). Behind a pattern
         whose mirrors differ across the spot a state's light is not a Gaussian beam and its optical path is not defined
@@ -7166,7 +7186,7 @@ class Tracer:
             on_share = on / (on + off) if on + off > 0.0 else spot_value(spot, values, m.pixel_count, m.pitch_mm)
         patterned = on_share is None or 0.0 < on_share < 1.0
         why = ("it states no mirror reflectance" if m.reflectance is None else
-               "" if on_share is not None else "the beam has no Gaussian footprint to share among the mirror states")
+               LATTICE_DIFFRACTION_WHY if on_share is not None else "the beam has no Gaussian footprint to share among the mirror states")
         d_in = pk.d.copy()
         ones = np.ones(d_in.shape[0])
         coef_s, coef_p = mirror_reflection(ones, ones, math.pi, 0.0, None)
@@ -7192,8 +7212,8 @@ class Tracer:
                     f"the modulator's mirrors show both states across the beam's spot ({state} share "
                     f"{'not known' if share is None else format(share, '.6g')}): the light each state reflects is not a Gaussian beam "
                     "and its optical path is not defined"))
-            beams.append(_DeviceBeam(state, d_out, e1, e2, jones, pk.alive & leaves, gstate, not why, fraction,
-                                     None if patterned else np.zeros_like(pk.opl), why, float(incidence_deg(float(cos_m[0]), d_in[0], normals[0]))))
+            beams.append(_DeviceBeam(state, d_out, e1, e2, jones, pk.alive & leaves, gstate, False, fraction,
+                                     None if patterned else np.zeros_like(pk.opl), why, float(incidence_deg(float(cos_m[0]), d_in[0], normals[0])), True))
         return beams
 
     def _modulator_emit(self, pk: _Packet, surf: SurfaceG, beams: list[_DeviceBeam], from_pos: bool) -> str | None:
@@ -7218,8 +7238,10 @@ class Tracer:
             if known_in and not beam.known:
                 self._modulator_issue(pk, surf, MODULATOR_POWER_BOUNDED, beam.why,
                                       f"the {beam.kind} beam leaving the modulator {surf.surface_id} is followed with its power bounded, as "
-                                      f"{beam.why}: at most {power:.6g} W go on", "state the device's reflectance and response, or use the "
-                                      "modulator analyses for the light a pattern diffracts", power_upper_bound_W=power, beam=beam.kind.upper())
+                                      f"{beam.why}: at most {power:.6g} W go on", "state the device's reflectance and response, and use the "
+                                      "modulator analysis (results modulator) for the light its pixels and pattern diffract",
+                                      power_upper_bound_W=power, beam=beam.kind.upper(),
+                                      **({"reason": MODULATOR_DIFFRACTION_IN_ANALYSIS} if beam.diffracted else {}))
         if not follow:
             pk.jones = np.zeros_like(pk.jones)
             pk.alive[:] = False

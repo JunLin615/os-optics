@@ -1384,7 +1384,8 @@ wavelength; the index of the medium in front of the device is reported among the
 
 **Power bases.** A `relative` quantity is a fraction of the power incident on the pixel array; over every propagating direction it sums to the
 delivered fraction (`delivered_relative_power`: the fill factor for a DMD; for an LCOS the fill factor weighted by the modulated and unmodulated
-polarization shares). An absolute quantity (W) is the relative one times the incident power on the array (`incident_power_on_array_W`) and the
+polarization shares). On a DMD each mirror state's light carries the power its mirrors receive (its share of the lit mirrors times the fill
+factor), whatever direction it leaves in; the states' fields add coherently (`summary.beams[].state_scale`: each state's amplitude factor). An absolute quantity (W) is the relative one times the incident power on the array (`incident_power_on_array_W`) and the
 reflectance: `KNOWN` when both are stated; `BOUNDED` with the interval `[0, upper]` when the device states no reflectance (`REFLECTANCE_NOT_STATED`,
 the reflectance taken as 1) or a beam's power is only bounded (`INCIDENT_POWER_UNKNOWN`); else `UNKNOWN`. Relative quantities never depend on the
 reflectance. On an LCOS lit by a beam of unknown polarization the summed relative powers (`delivered_relative_power`, `grid_relative_power`,
@@ -1395,13 +1396,20 @@ equal split and are `UNKNOWN` with an estimate's value basis.
 
 **Document.** An analysis document (`os-optics schema analysis-result`): `identity` (Engine build, the run's `engine_input_hash` and
 `run_result_hash`, `settings_hash`), `models` (basis `scalar_fraunhofer_pixelated_modulator` with its validity checks: `pitch_over_wavelength_x/y`,
-`beam_radius_pitches` (at least 4), `polarization_unknown_beams` for an LCOS, `medium_index`, and `marginal_ray_sine` for a focal plane), `settings` (`device_id`, `surface_id`, the `configuration_id` of a configuration run, `method`,
+`beam_radius_pitches` (at least 4), `polarization_unknown_beams` for an LCOS, `medium_index`, `marginal_ray_sine` for a focal plane and
+`collection_far_field_error` for a collection), `settings` (`device_id`, `surface_id`, the `configuration_id` of a configuration run, `method`,
 `pattern` with its content and SHA-256 or uniform value, `response_digest` of the phase response used, `wavelength_nm`, `power_normalization`, the
 parsed `request`), `quantities` and `arrays` (the output's arrays, `conventions`, and `summary`: the kernel's scalars, including the region of pixels
 and the beams). A focal plane past the scalar model's sine limit (0.2) keeps its maps as an estimate and states its quantities `OUT_OF_MODEL_SCOPE`.
 A beam narrower than four pitches along a pixel axis (a beam focused on the device) states every quantity but the incident power on the array
 `OUT_OF_MODEL_SCOPE` (`BEAM_BELOW_PIXEL_SCALE`), an estimate: the field varies within a pixel. Below two pitches it is integrated over each pixel,
-so the incident power on the array stays its true value, never above the beam's power.
+so the incident power on the array stays its true value, never above the beam's power. A `COLLECTION` plane in the near field of a beam on
+the device states `collected_relative_power` and `collected_power_W` `OUT_OF_MODEL_SCOPE` (`COLLECTION_NOT_FAR_FIELD`), an estimate, never
+`KNOWN`: the projection of directions is the light's far field, and `arrays.collection.far_field` states how far it may be off there
+(`error_bound`, a fraction of the delivered light, at most 0.01 in the model's domain; per beam the plane's distances, the outgoing cosines,
+the outgoing Rayleigh range and the distance in Rayleigh ranges). For a beam whose waist lies on the device that means at least about 7
+Rayleigh ranges (`pi w^2 / lambda`, `w` the beam's radius on the device; more for a beam converging or diverging there): a 0.2 mm beam at
+532 nm needs about 2 m (the focal plane of a lens is `FOURIER_LENS`'s).
 
 Exit codes: 0 the analysis ran to its end (each quantity states its own state and reason), 2 a budget stopped it early, 1 refused (the reply's
 `error.code`: `MODULATOR_FIELD_INVALID`, `MODULATOR_FIELD_NOT_A_MODULATOR` (a component of the run without a modulator face),
@@ -1414,8 +1422,11 @@ state, or `M^2` above 1), `MODULATOR_FIELD_BEAM_POWER_UNKNOWN`, `MODULATOR_FIELD
 **Limits.** Scalar Fraunhofer diffraction of a thin pixelated plane, one wavelength per analysis: no fringing fields, pixel crosstalk, or
 polarization change besides the LCOS projection on its modulated axis; several beams add in irradiance. `COLLECTION` projects each direction straight
 from the beam's spot to the plane, so an element of the run between the device and the plane's active area (a physical surface or another absorbing
-plane) is refused rather than ignored. The run itself follows only the device's specular or uniform-state reflection (`PHYSICS_SCOPE.md`, P10m); a
-diffraction order is a result of this analysis and does not propagate further through the Project.
+plane) is refused rather than ignored, and holds in the far field of the beams on the device only (above). The run itself follows only the device's specular or uniform-state reflection (`PHYSICS_SCOPE.md`, P10m); a
+diffraction order is a result of this analysis and does not propagate further through the Project. So the run states the power of every beam it
+follows from a micromirror array, and from an LCOS unless the beam's spot shows one value on a `fill_factor` of 1, as an upper bound only: the
+state's share x `fill_factor` x reflectance (the arrival's `power_upper_bound_W`; `MODULATOR_POWER_BOUNDED`, reason
+`MODULATOR_DIFFRACTION_IN_ANALYSIS`). This analysis states how that light divides among the orders.
 
 `scripts/modulator_system_evidence.py` runs two complete Projects through these entry points (a charge-5 vortex on an LCOS in the focal plane of a
 lens; the orders of a striped micromirror array and an observation plane moved across them) and prints every result beside an independent reference;
@@ -1476,7 +1487,10 @@ Model scope: a run's model-scope finding that lists an arrival of a line on the 
 line; one that reaches the line anywhere and names an element a ghost bounces at marks that ghost's numbers, and every finding
 that reaches the line marks the bound on the ghosts not listed. A marked number reads `OUT_OF_MODEL_SCOPE`, keeps its value
 and carries the findings' `ESTIMATE` in `value_basis`; focus, waists and spot are marked only by a finding that touches the
-geometry. `arrays["model_scope"]` lists the findings applied.
+geometry. `arrays["model_scope"]` lists the findings applied. Light the run follows with its power known only as an upper bound
+(behind a modulator, P10m) is never counted as 0: a primary carrying such light states `primary_power_relative_to_line` `BOUNDED` between its
+known part and that plus the bounds (`BEAM_POWER_UNKNOWN`), a ghost path carrying it states its powers `UNKNOWN` (`BEAM_POWER_UNKNOWN`), and
+ratios to such a primary are `UNKNOWN` and `unlisted_power_upper_relative_to_primary` is left out.
 
 Execution: `COMPLETED` when the enumeration ran to its end, `PARTIAL` (`BUDGET_EXHAUSTED`) when the ghost budget ran out. What the enumeration could not state is not an
 execution state: light that ended outside the model, scattered light and light an element's response left undelivered are listed in `completeness.not_followed` with their

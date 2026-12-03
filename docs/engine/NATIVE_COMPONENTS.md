@@ -380,8 +380,9 @@ the pixels are not square), `fill_factor` (default `1`, an ideal device: state t
   mechanism does not show, a missing file, a file whose SHA-256 differs and an array of the wrong shape or values are refused (`MODULATOR_PATTERN_*`).
 * The ray trace (PHYSICS_SCOPE P10m) reflects `fill_factor` x the reflectance of the light; the rest is the element's unmodelled response. A DMD sends each mirror state's share of the beam's spot along the law of reflection about
   that state's tilted normal (an on beam and an off beam). An LCOS showing one value across the spot is a reflecting retarder; otherwise the field across the modulated axis reflects specularly and the modulated field is steered by the
-  pattern's mean phase gradient (a blazed ramp of `P` pixels per 2 pi: `sin(theta) = lambda / (P x pitch)`). The modulated beam's power, and any power without a stated reflectance, is an upper bound: the run ends `OUT_OF_MODEL_SCOPE`
-  (`MODULATOR_POWER_BOUNDED`), since the diffraction efficiency of the pattern and the pixel grid is not computed.
+  pattern's mean phase gradient (a blazed ramp of `P` pixels per 2 pi: `sin(theta) = lambda / (P x pitch)`). The pixel lattice and the pattern spread the light into diffraction orders the trace does not follow, so every DMD beam, the modulated LCOS beam,
+  every beam of an LCOS whose `fill_factor` is below 1 and any power without a stated reflectance is an upper bound: the run ends `OUT_OF_MODEL_SCOPE` (`MODULATOR_POWER_BOUNDED`, reason
+  `MODULATOR_DIFFRACTION_IN_ANALYSIS`). Only a uniform LCOS pattern on a `fill_factor` of 1 with a stated reflectance returns a known power. `results modulator` (RESULTS_AND_EXPORT) computes how the light divides among the orders.
 
 ### Compound units
 

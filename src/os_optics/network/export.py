@@ -72,7 +72,7 @@ from ..optics.interference.spectrum import spectrum_summary
 from ..optics.materials.group import group_index
 from ..optics.materials.library import BUILTIN_MATERIALS, MaterialLibrary
 from ..optics.polarization.phases import coated_interface, splitter_amplitudes
-from ..optics.rays.tracer import ArrivalRecord
+from ..optics.rays.tracer import MODULATOR_BEAM_NOT_FOLLOWED, MODULATOR_POWER_BOUNDED, ArrivalRecord
 from ..scene.lower import lower_scene
 from ..scene.model import SourceG
 from ..units import NM_TO_MM
@@ -599,6 +599,12 @@ class _Exporter:
             elif code.startswith("GAUSSIAN_"):
                 self.refuse(NetworkErrorCode.MODE_UNDEFINED, f"the beam is not a valid Gaussian mode here ({code})", location,
                             observation_id=_one(planes))
+            elif issue.numerical_context.get("cause") in (MODULATOR_POWER_BOUNDED, MODULATOR_BEAM_NOT_FOLLOWED):
+                # (the modulator itself: its pixels and pattern set the light's phase and direction pixel by pixel)
+                self.refuse(NetworkErrorCode.PHASE_UNDEFINED_MODULATOR,
+                            f"{name} is a spatial light modulator: its pixels and its pattern set a phase or a direction pixel by pixel "
+                            "across the beam and spread it into diffraction orders, which is not one coefficient of a mode; a network "
+                            "with its phase cannot be formed from it", location, observation_id=_one(planes))
             else:
                 self.refuse(NetworkErrorCode.OUT_OF_MODEL_SCOPE, f"the Engine reports {code}: outside its model", location,
                             observation_id=_one(planes))
