@@ -39,7 +39,7 @@ def check_budget_component(project: dict, instance_id: str, material_id: str):
     if document.configurations:
         # Configurations move components, change sources and select targets. Their material identities are shared.
         document = document.configured(document.configurations[0].configuration_id)
-    lower = lower_project(document, require_source=False)
+    lower = lower_project(document, require_source=False, require_pattern_files=False)  # (the media alone)
     _medium(lower.request, instance_id, material_id)
     return lower.request
 

@@ -2687,7 +2687,7 @@ def inspect_optical_solids(document: Any, configuration_id: str | None = None, *
     try:
         band = _edge_band(edge_review_ratio)
         project = configured_project(document, configuration_id)
-        lowered = lower_project(project, catalog, check_solids=False)
+        lowered = lower_project(project, catalog, check_solids=False, require_pattern_files=False)  # (no pattern array is read)
     except LocalRunError as exc:
         return _error(exc.problems)
     return {"ok": True, **inspect_lowered(lowered, project, edge_band=band).as_dict(),
@@ -2718,7 +2718,7 @@ def _section_elements(document_or_run: Any) -> tuple[list[Any], tuple[Any, ...],
         scene = OpticalSimulationSceneV1.model_validate(scene_doc)
         return scene_section_elements(scene), tuple(scene.beam_paths), tuple(scene.observation_planes)
     project = load_project(document_or_run)
-    lowered = lower_project(project, check_solids=False)
+    lowered = lower_project(project, check_solids=False, require_pattern_files=False)  # (a section reads no pattern array)
     catalog = None
     if any(c.product is not None for c in project.components):
         catalog = load_public_catalog(None, catalog_version=pinned_catalog_version(project))
@@ -2803,7 +2803,7 @@ def project_layout(document: Any, view_settings: Any = None) -> dict[str, Any]:
     try:
         project = load_project(document)
         settings = _view_settings(view_settings) or OpticalViewSettingsV1()
-        lowered = lower_project(project, check_solids=False, require_source=False)
+        lowered = lower_project(project, check_solids=False, require_source=False, require_pattern_files=False)  # (geometry alone)
         catalog = load_public_catalog(None, catalog_version=lowered.catalog_version) if lowered.catalog_version is not None else None
         axes, unavailable = nominal_axes(lowered.request, settings.free_ray_display_length_mm, settings.coordinate_decimals)
         layout = build_project_layout(project=project, catalog=catalog, request=lowered.request, compiled={e.instance_id: e for e in lowered.elements},
