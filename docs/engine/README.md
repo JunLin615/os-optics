@@ -1333,7 +1333,9 @@ their optic axes, joined face to face or across an air gap, traced like a Projec
 their bodies. A release in catalog schema 3.6 also publishes design materials: materials no product is made of,
 published for designing with them (they are in the release's materials, not in its product list). Catalog schema 3.7
 describes spatial light modulators (an LCOS phase modulator, a digital micromirror device: a `MODULATOR` model of their
-pixel grid, phase responses or mirror tilts). Every product has its specifications, published simulation model and design
+pixel grid, phase responses or mirror tilts); a modulator's `catalog list` row states its `mechanism`, `pixel_count`
+(`[columns, rows]`) and `pitch_mm` (`[x, y]`), its fidelity is `IDEAL_THIN_ELEMENT`, and `--wavelength-nm` selects it
+within its `working_band_nm`. Every product has its specifications, published simulation model and design
 geometry, an English name (`display_name`) and a Simplified Chinese name (`display_name_zh_cn`); `optical_sku`
 (`OS-OPT-...`) is the product identity. On Windows, set `PYTHONIOENCODING=utf-8` to see the Chinese names directly in
 `catalog list` output; otherwise they are printed as JSON `\u` escapes.

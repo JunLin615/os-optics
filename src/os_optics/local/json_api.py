@@ -93,7 +93,8 @@ Catalog browsing scales to catalogs of thousands of products:
   mounting=None, focal_length_mm=None, focal_tolerance_mm=None, focal_min_mm=None, focal_max_mm=None, focal_sign=None)`` ->
   ``{"ok": True, "catalog_version", "mechanical_accessories", "total", "offset", "limit", "products": [...]}``:
   the products matching the filters (like ``PublicOpticalCatalogV2.select``: a category, a form, a wavelength at which a
-  published simulation model is valid), in ``optical_sku`` order; ``total`` counts all matches, ``products`` holds the
+  published simulation model is valid -- a ``MODULATOR`` model's band is its product's ``working_band_nm``), in
+  ``optical_sku`` order; ``total`` counts all matches, ``products`` holds the
   page ``[offset, offset + limit)`` (``limit=None``: to the end). The focal filters (``FocalLengthQuery``) compare the
   signed nominal focal length a product publishes, in millimetres: ``focal_length_mm`` with ``focal_tolerance_mm`` (default
   exact) or the inclusive ``focal_min_mm`` / ``focal_max_mm``, and ``focal_sign`` (``positive`` / ``negative``). A product
@@ -106,7 +107,9 @@ Catalog browsing scales to catalogs of thousands of products:
   ``NOT_AVAILABLE``: it is supplied without, you mount it), ``delivered_form`` ``HOUSED`` for a product delivered in its
   manufacturer's housing, whose outline differs from the design geometry (absent: the optic itself) -- as they apply to
   the release (one that does not state them mounts every ORDERABLE product and delivers the optic itself),
-  ``design_roles`` (sorted), ``model_kind`` and ``fidelity`` (of the product's first published simulation model), and
+  ``design_roles`` (sorted), ``model_kind`` and ``fidelity`` (of the product's first published simulation model; a
+  ``MODULATOR`` model, which states none, is ``IDEAL_THIN_ELEMENT``), for a spatial light modulator its ``mechanism``
+  (``LCOS_PHASE`` / ``DMD_BINARY_TILT``), ``pixel_count`` (``[columns, rows]``) and ``pitch_mm`` (``[x, y]``), and
   the key specification values present on the product -- ``outer_diameter_mm`` (a round element) or
   ``outer_dimensions_mm`` (``[x, y, z]``: a rectangular plate or a solid such as a cube or a prism), ``focal_length_mm``,
   ``design_wavelength_nm``, ``reflectance``, ``transmittance``, ``retardance_waves``, ``extinction_ratio``,
@@ -301,7 +304,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from .._vendor.shared_contracts.design_catalog import CatalogQueryError, FocalLengthQuery, OpticalCategory, OpticalForm, PublicOpticalCatalogV2, PublicOpticalProductV2
+from .._vendor.shared_contracts.design_catalog import (CatalogQueryError, FocalLengthQuery, ModulatorModelV1, OpticalCategory, OpticalForm,
+                                                       PublicOpticalCatalogV2, PublicOpticalProductV2)
 from .._vendor.shared_contracts.optical_design import (
     DetectorModelV1,
     DofAxisV1,
@@ -394,6 +398,7 @@ from .catalog import install_catalog as _install_catalog
 from .advisories import WARNING_CODES, configuration_warnings, project_warnings
 from .api_registry import ApiRegistry, _binary, call_registered
 from .catalog_update import update_project_catalog as _update_project_catalog
+from .compile import model_fidelity
 from .errors import LocalRunError, LocalRunErrorCode, LocalRunProblem
 from .example import EXAMPLE_KINDS, example_project_of_kind
 from .freshness import FRESHNESS_REASONS, RunNotReadable
@@ -786,8 +791,10 @@ def product_summary(product: PublicOpticalProductV2) -> dict[str, Any]:
         "commercial_readiness": product.commercial_readiness.value,
         "design_roles": sorted(product.design_roles),
         "model_kind": model.model_kind,
-        "fidelity": model.fidelity.value,
+        "fidelity": model_fidelity(model).value,  # (a published model states one or is a thin element: never None)
     }
+    if isinstance(model, ModulatorModelV1):  # what tells modulators apart: the mechanism and the pixel grid
+        row.update(mechanism=model.mechanism, pixel_count=list(model.pixel_count), pitch_mm=list(model.pitch_mm))
     if product.commercial_readiness.value == "ORDERABLE":  # whether OpenSci also supplies mounting hardware for it
         row["opensci_mounting"] = product.mounting.value
     if product.delivery_form.value == "HOUSED":
