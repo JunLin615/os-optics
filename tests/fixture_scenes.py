@@ -467,9 +467,10 @@ def trace_birefringent_crystals() -> ValidationRequest:
 
 def trace_modulator_beams() -> ValidationRequest:
     """An LCOS showing a uniform phase of 1 rad on its modulated axis at 30 deg, lit at 36.87 deg by light at 45 deg to it (a
-    reflecting retarder of stated reflectance: a known power and polarization), and a DMD with every mirror on and no stated
-    reflectance lit along its normal (the on-state beam 24 deg off it, its power bounded): the modulator trace's
-    arithmetic in every runtime (patterns of pixel arrays travel beside a request, not in it)."""
+    reflecting retarder of stated reflectance and fill factor 1, so no pixel lattice diffracts it: a known power and
+    polarization), and a DMD with every mirror on and no stated reflectance lit along its normal (the on-state beam 24 deg
+    off it, its power bounded by the lattice's diffraction): the modulator trace's arithmetic in every runtime (patterns of
+    pixel arrays travel beside a request, not in it)."""
     from os_optics.contracts import ModulatorInteraction, ModulatorLinearResponse, ModulatorPattern, Observation, PlaneSurface
     from os_optics.contracts.optics import CircularAperture, RectangularAperture
 
@@ -480,7 +481,7 @@ def trace_modulator_beams() -> ValidationRequest:
                             mount_outline=RectangularAperture(half_width_mm=half[0] + 1.0, half_height_mm=half[1] + 1.0), interaction=interaction)
         return EngineeringComponentSnapshot(instance_id=instance_id, role="other_optical", pose=Pose3D(position_mm=(x, 0.0, 0.0)), surfaces=(face,))
 
-    lcos = ModulatorInteraction(mechanism="lcos_phase", pixel_count=(512, 512), pitch_mm=(0.008, 0.008), fill_factor=0.9555,
+    lcos = ModulatorInteraction(mechanism="lcos_phase", pixel_count=(512, 512), pitch_mm=(0.008, 0.008), fill_factor=1.0,
                                 pattern=ModulatorPattern(content="phase_rad", uniform_value=1.0), modulated_polarization_angle_deg=30.0,
                                 responses=(ModulatorLinearResponse(wavelength_nm=532.0, levels=256, stroke_rad=6.5, data_kind="assumed"),),
                                 reflectance=0.9)
