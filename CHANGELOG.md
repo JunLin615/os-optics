@@ -28,12 +28,20 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   - The component states the pattern it shows (`modulator_pattern`): a `UNIFORM` value, or a `FILE`: a NumPy `.npy`
     array beside the Project, bound by its SHA-256. The Engine request carries the digest; the arrays travel beside it
     (`patterns` of `os_optics.evaluate`, `pattern_files` of the run functions and of the JSON API methods
-    `check_project`, `run_project`, `evaluate_project` and `prepare_evaluation`, `--pattern-dir` of `project check`,
-    `project run` and `project evaluate`; by default the directory of the Project file).
+    `check_project`, `update_project`, `run_project`, `evaluate_project` and `prepare_evaluation`, `--pattern-dir` of
+    `project check`, `project update`, `project run`, `project evaluate`, `project network` and `project pupil`; by
+    default the directory of the Project file). Every analysis that traces a run again reads the run's pattern files
+    (`RunResults.patterns`); a trace never takes a pattern file whose array it was not given for an unknown pattern: it
+    refuses it (`INVALID_INPUT`, reason `MODULATOR_PATTERN_NOT_SUPPLIED`). Optical solids, sections, layouts and the
+    paraxial analyses read no pattern array and need no pattern file.
   - A refused pattern names its component: `MODULATOR_PATTERN_REQUIRED`, `_CONTENT_UNSUPPORTED` (also a pattern on a
-    component that is not a modulator), `_MISSING`, `_HASH_MISMATCH` and `_INVALID` (shape, dtype or values).
+    component that is not a modulator), `_MISSING`, `_HASH_MISMATCH` and `_INVALID` (no `.npy` file, a malformed
+    header, shape, dtype or values; a file name that differs from another pattern's only by case, or a Windows device
+    name).
   - A run copies each pattern file into its run directory, lists it in `manifest.json` (role `modulator_pattern/<name>`)
-    and `project verify` checks it; `RUN/project.json` reruns with it and the run stays `CURRENT`.
+    and `project verify` checks it (also the copies beside a configured run's `project.json`); `RUN/project.json` reruns
+    with it and the run stays `CURRENT`. A run never removes a pattern file beside `project.json`: run in the Project's
+    own directory, the person's pattern file is the copy it lists.
   - The ray trace splits the light (PHYSICS_SCOPE P10m): a DMD into an on beam and an off beam by the share of the
     beam's spot on each mirror state, each reflected about its state's tilted normal; an LCOS into the field across its
     modulated axis, reflected specularly, and the modulated field, steered by the pattern's mean phase gradient (a
