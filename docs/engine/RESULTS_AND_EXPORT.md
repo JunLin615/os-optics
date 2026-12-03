@@ -1384,7 +1384,8 @@ wavelength; the index of the medium in front of the device is reported among the
 
 **Power bases.** A `relative` quantity is a fraction of the power incident on the pixel array; over every propagating direction it sums to the
 delivered fraction (`delivered_relative_power`: the fill factor for a DMD; for an LCOS the fill factor weighted by the modulated and unmodulated
-polarization shares). An absolute quantity (W) is the relative one times the incident power on the array (`incident_power_on_array_W`) and the
+polarization shares). On a DMD each mirror state's light carries the power its mirrors receive (its share of the lit mirrors times the fill
+factor), whatever direction it leaves in; the states' fields add coherently (`summary.beams[].state_scale`: each state's amplitude factor). An absolute quantity (W) is the relative one times the incident power on the array (`incident_power_on_array_W`) and the
 reflectance: `KNOWN` when both are stated; `BOUNDED` with the interval `[0, upper]` when the device states no reflectance (`REFLECTANCE_NOT_STATED`,
 the reflectance taken as 1) or a beam's power is only bounded (`INCIDENT_POWER_UNKNOWN`); else `UNKNOWN`. Relative quantities never depend on the
 reflectance. On an LCOS lit by a beam of unknown polarization the summed relative powers (`delivered_relative_power`, `grid_relative_power`,

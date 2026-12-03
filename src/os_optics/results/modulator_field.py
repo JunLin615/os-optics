@@ -51,7 +51,8 @@ Field model (scalar, Fraunhofer):
 5. ``DMD_BINARY_TILT``: a mirror in state ``s`` (1: on, 0: off) radiates its aperture's pattern about the direction the
    tilted mirror reflects the beam into (``reflect(d, n_s)``, ``n_s`` from ``optics.modulator.dmd_normals``):
    ``E_s(alpha, beta) = (a_x a_y / lambda) sinc(a_x (alpha - alpha_s) / lambda) sinc(a_y (beta - beta_s) / lambda)``; the
-   two states add coherently: ``F = E_on AF_on + E_off AF_off``.
+   two states add coherently, each with its flux-conserving amplitude factor (power normalization): ``F = c_on E_on AF_on +
+   c_off E_off AF_off``.
 6. The array factor ``AF_s(alpha, beta) = sum_n c_n exp(-i k ((alpha - alpha_0) x_n + (beta - beta_0) y_n))`` over the
    region's pixels is a matrix Fourier transform onto the requested grid: two matrix products, ``E_beta C E_alpha^T``,
    any grid, no transform-size limit.
@@ -63,6 +64,16 @@ component; a DMD's two states together) scaled so that its total over all propag
 on the active apertures (``Parseval: sum_n |c_n|^2 a_x a_y``)::
 
     rho(alpha, beta) = sum_fields kappa gamma |F|^2 / P_array,   kappa = sum_n |c_n|^2 a_x a_y / integral_{alpha^2+beta^2<1} gamma |F|^2
+
+A DMD field's two states conserve their flux each: a tilted mirror sends out the power it receives, while a wave leaving at
+``gamma_s`` (the cosine of state ``s``'s reflected direction about the device normal) carries ``gamma_s`` times its field's power
+through the face, so one ``kappa`` for both would weight the off cluster by ``gamma_off / gamma_on`` (cos 48 deg for +/-12 deg
+mirrors lit at 24 deg) and give the difference to the on cluster. Each state takes the amplitude factor ``c_s``, ``c_s^2``
+proportional to ``P_s / T_ss`` (``P_s = sum_{n in s} |c_n|^2 a_x a_y`` its power on its active apertures, ``T_ss`` its own
+propagating integral; to first order ``sqrt(gamma_in / gamma_s)``, the tilted facet's flux correction), so that each state alone
+carries ``P_s`` over the propagating directions; ``kappa`` then brings the coherent sum, the states' interference included, to
+the field's power. The factors are relative to the smallest (that state keeps 1 exactly), so a field of one state (a uniform
+pattern, an LCOS component) is computed exactly as without them; the summary reports them (``beams[].state_scale``).
 
 so the relative power over all propagating directions is the delivered fraction: ``fill_factor`` for a DMD,
 ``fill_factor (|J_a|^2 <amplitude^2> + |J_b|^2)`` for an LCOS (``<amplitude^2>`` weighted by the incident power). No power
@@ -156,6 +167,7 @@ ASSUMPTIONS = (
     "the incident field is taken at the pixel centres, constant over a pixel apart from the incident tilt (a beam radius of at least four pitches)",
     "a micromirror radiates its aperture's pattern about the direction its tilted face reflects the beam into",
     "obliquity-weighted density gamma |F|^2, each field's propagating total equal to its power on the active apertures",
+    "each micromirror state sends into the propagating directions the power its mirrors receive (flux conserved per state)",
     "beams add in irradiance; an LCOS's modulated and orthogonal components add in irradiance",
 )
 
@@ -301,11 +313,13 @@ class _Device:
 
 @dataclass
 class _State:
-    """One field of a beam over the region: its pixel values (demodulated about the beam's specular direction) and the
-    direction its aperture pattern is centred on."""
+    """One field of a beam over the region: its pixel values (demodulated about the beam's specular direction), the
+    direction its aperture pattern is centred on and the amplitude factor its radiation takes in the coherent sum
+    (``scale``: a DMD mirror state's per-state flux normalization, module docstring; 1 for a field of one state)."""
 
     values: CArray
     centre: tuple[float, float]
+    scale: float = 1.0
 
 
 @dataclass
@@ -560,9 +574,11 @@ def _array_factor(values: CArray, x: Array, y: Array, s_alpha: Array, s_beta: Ar
     return (e_beta @ values) @ e_alpha.T
 
 
-def _propagating_total(states: list[_State], light_dir: tuple[float, float], device: _Device, aperture: tuple[float, float],
-                       wavelength: float, k: float) -> float:
-    """``integral over alpha^2 + beta^2 < 1 of gamma |sum_s E_s AF_s|^2`` (module docstring, power normalization)."""
+def _propagating_terms(states: list[_State], light_dir: tuple[float, float], device: _Device, aperture: tuple[float, float],
+                       wavelength: float, k: float) -> dict[tuple[int, int], complex]:
+    """``T_ij = integral over alpha^2 + beta^2 < 1 of gamma E_i AF_i conj(E_j AF_j)`` for every pair of ``states`` (their
+    ``scale`` not applied): ``sum_ij scale_i scale_j T_ij`` is the propagating total of ``gamma |sum_s scale_s E_s AF_s|^2``
+    and ``T_ii`` that of state ``i`` alone (module docstring, power normalization)."""
 
     zone = NORMALIZATION_ZONE_SAMPLES
     gx, gy = wavelength / device.pitch_mm[0], wavelength / device.pitch_mm[1]
@@ -591,12 +607,41 @@ def _propagating_total(states: list[_State], light_dir: tuple[float, float], dev
     spectra = [np.fft.fft2(s.values, s=shape) for s in states]
     lags = np.arange(-(zone // 2) + 1, zone // 2)
     lag_r, lag_c = lags[:, None], lags[None, :]
-    total = 0.0 + 0.0j
+    terms: dict[tuple[int, int], complex] = {}
     for i, j in pairs:
         correlation = np.fft.ifft2(spectra[i] * np.conj(spectra[j]))
         coefficients = np.fft.fft2(weights[(i, j)]) / (zone * zone)
-        total += np.sum(correlation[lag_r % shape[0], lag_c % shape[1]] * coefficients[(-lag_r) % zone, lag_c % zone])
+        terms[(i, j)] = complex(np.sum(correlation[lag_r % shape[0], lag_c % shape[1]] * coefficients[(-lag_r) % zone, lag_c % zone]))
+    return terms
+
+
+def _propagating_total(states: list[_State], terms: dict[tuple[int, int], complex], device: _Device, aperture: tuple[float, float],
+                       wavelength: float) -> float:
+    """``integral over alpha^2 + beta^2 < 1 of gamma |sum_s scale_s E_s AF_s|^2`` from the pair terms (``_propagating_terms``)."""
+
+    gx, gy = wavelength / device.pitch_mm[0], wavelength / device.pitch_mm[1]
+    prefactor = aperture[0] * aperture[1] / wavelength
+    total = 0.0 + 0.0j
+    for (i, j), term in terms.items():
+        total += term if states[i].scale == 1.0 and states[j].scale == 1.0 else states[i].scale * states[j].scale * term
     return float(total.real) * gx * gy * prefactor * prefactor
+
+
+def _state_power(state: _State, aperture: tuple[float, float]) -> float:
+    """A state's power on its active apertures (``sum_n |c_n|^2 a_x a_y``)."""
+
+    return float(np.sum((state.values * np.conj(state.values)).real)) * aperture[0] * aperture[1]
+
+
+def _conserve_per_state(states: list[_State], terms: dict[tuple[int, int], complex], aperture: tuple[float, float]) -> None:
+    """Scale the states of one coherent field so that each state alone sends into the propagating directions the power on
+    its own active apertures (module docstring, power normalization): ``scale_s^2`` proportional to ``P_s / T_ss``, taken
+    relative to the smallest of these (that state keeps ``scale`` 1 exactly; the common factor is the field's ``kappa``)."""
+
+    factors = [_state_power(s, aperture) / terms[(i, i)].real for i, s in enumerate(states)]
+    reference = min(factors)
+    for s, factor in zip(states, factors):
+        s.scale = 1.0 if factor == reference else math.sqrt(factor / reference)
 
 
 def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray[Any], content: str, response: ModulatorResponseG | None,
@@ -664,7 +709,10 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
             f.power = float(np.sum(np.concatenate([(s.values * np.conj(s.values)).real.ravel() for s in f.states]))) * aperture[0] * aperture[1]
             if f.power > 0.0:
                 f.states = [s for s in f.states if bool(np.any(s.values != 0.0))]
-                f.kappa = f.power / _propagating_total(f.states, (alpha0, beta0), device, aperture, wavelength, k)
+                terms = _propagating_terms(f.states, (alpha0, beta0), device, aperture, wavelength, k)
+                if len(f.states) > 1:
+                    _conserve_per_state(f.states, terms, aperture)
+                f.kappa = f.power / _propagating_total(f.states, terms, device, aperture, wavelength)
         light.fields = [f for f in light.fields if f.power > 0.0]
         lights.append(light)
     return lights
@@ -757,7 +805,8 @@ def _maps(lights: list[_Light], alpha: Array, beta: Array, device: _Device, wave
             total = np.zeros((beta.size, alpha.size), dtype=np.complex128)
             for s in f.states:
                 envelope = _envelope(beta, s.centre[1], aperture[1], wavelength)[:, None] * _envelope(alpha, s.centre[0], aperture[0], wavelength)[None, :]
-                total += envelope * _array_factor(s.values, x, y, alpha - alpha0, beta - beta0, k)
+                term = envelope * _array_factor(s.values, x, y, alpha - alpha0, beta - beta0, k)
+                total += term if s.scale == 1.0 else s.scale * term
             total *= prefactor * light.phase_constant
             share = light.weight * f.kappa / light.power_on_array
             part = share * gamma * (total * np.conj(total)).real
@@ -1016,6 +1065,13 @@ def _sum_states(f: _Field) -> CArray:
     return total
 
 
+def _state_scales(light: _Light) -> dict[str, float]:
+    """A DMD beam's per-state amplitude factors (``_conserve_per_state``): ``on`` and ``off`` where both states are lit."""
+
+    states = light.fields[0].states if light.fields else []
+    return {"on": states[0].scale, "off": states[1].scale} if len(states) == 2 else {}
+
+
 def _response_record(response: ModulatorResponseG | None) -> dict[str, Any] | None:
     if response is None:
         return None
@@ -1086,7 +1142,8 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
                    "directions": light.directions, "fractions": light.fractions,
                    **({"fraction_bounds": light.fraction_bounds} if light.open_split else {}), "polarization": light.polarization,
                    "radius_pitches": list(light.radius_pitches), "pixel_samples": list(light.samples),
-                   "propagating_renormalization": {f.name: f.kappa for f in light.fields}} for light in lights],
+                   "propagating_renormalization": {f.name: f.kappa for f in light.fields},
+                   **({"state_scale": _state_scales(light)} if dev.mechanism == DMD else {})} for light in lights],
         "delivered_relative_power": delivered, "normalization": normalization,
         "validity": {"scalar_model": True, "pitch_over_wavelength": [dev.pitch_mm[0] / wavelength, dev.pitch_mm[1] / wavelength],
                      "roi_half_widths_mm": [half_x, half_y],

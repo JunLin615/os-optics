@@ -22,7 +22,7 @@ mirrors at 7.56 um (fill factor 0.92, mirror reflectance 0.88, +/-12 deg about t
 24 deg along the diagonal so that the on mirrors send it along the device normal: all on and all off against the law of
 reflection about the Rodrigues-rotated mirror normals (run arrivals and the strongest lattice order); stripes of 8
 columns (4 on, 4 off): order directions against the grating equation and order powers against a plane-wave array factor
-x tilted-mirror envelope; an observation plane's active area (radius 0.3 mm, 100 mm away) moved across the strongest
+x tilted-mirror envelope, each mirror state sending out the power its mirrors receive; an observation plane's active area (radius 0.3 mm, 100 mm away) moved across the strongest
 order (collected power); an absorbing plane put between them (refused); the mirror reflectance removed (absolute powers
 bounded, relative ones unchanged); the run reopened and run again; the device switched to the test catalog's DMD.
 
@@ -225,8 +225,10 @@ def dmd_orders_reference(d_in: np.ndarray, n_on: np.ndarray, n_off: np.ndarray, 
     plane wave along ``d_in``, the plane-wave limit of the scalar model: order ``(p, q)`` at ``alpha_0 + p lambda / (P
     pitch)``, ``beta_0 + q lambda / pitch`` (``alpha_0, beta_0`` the flat face's reflection); amplitude ``sum_j E_s(j)
     exp(-i k (alpha - alpha_0) x_j)`` with ``E_s = sinc(a (alpha - alpha_s) / lambda) sinc(a (beta - beta_s) / lambda)``,
-    ``a = pitch sqrt(fill)``, ``(alpha_s, beta_s)`` the reflection about the state's mirror normal; power ``gamma |A|^2``
-    normalized so the propagating orders hold ``fill``."""
+    ``a = pitch sqrt(fill)``, ``(alpha_s, beta_s)`` the reflection about the state's mirror normal; the flux conserved per
+    state: the sum over each state's mirrors alone (``A_s``) is scaled so that ``sum gamma |A_s|^2`` over the propagating
+    orders is ``fill x`` its share of the mirrors (a tilted mirror sends out the power it receives, whichever direction it
+    leaves in); power ``gamma |A_on + A_off|^2`` normalized so the propagating orders hold ``fill``."""
 
     lam = wavelength_nm * 1e-6
     period = states.size
@@ -239,12 +241,16 @@ def dmd_orders_reference(d_in: np.ndarray, n_on: np.ndarray, n_off: np.ndarray, 
     alpha, beta = spec[0] + p * gx, spec[1] + q * gy
     gamma2 = 1.0 - alpha * alpha - beta * beta
     x = np.arange(period) * pitch_mm
+    gamma = np.where(gamma2 > 0.0, np.sqrt(np.maximum(gamma2, 0.0)), 0.0)
     amplitude = np.zeros(alpha.shape, dtype=complex)
-    for j, state in enumerate(states):
-        centre = on if state else off
+    for value, centre in ((1, on), (0, off)):
+        mirrors = np.flatnonzero(np.asarray(states) == value)
+        if mirrors.size == 0:
+            continue
         envelope = np.sinc(a * (alpha - centre[0]) / lam) * np.sinc(a * (beta - centre[1]) / lam)
-        amplitude += envelope * np.exp(-2j * math.pi / lam * (alpha - spec[0]) * x[j])
-    weight = np.where(gamma2 > 0.0, np.sqrt(np.maximum(gamma2, 0.0)) * np.abs(amplitude) ** 2, 0.0)
+        alone = envelope * sum(np.exp(-2j * math.pi / lam * (alpha - spec[0]) * x[j]) for j in mirrors)
+        amplitude += alone * math.sqrt(fill * mirrors.size / period / float(np.sum(gamma * np.abs(alone) ** 2)))
+    weight = gamma * np.abs(amplitude) ** 2
     relative = fill * weight / weight.sum()
     return {(int(pi), int(qi)): float(r) for pi, qi, r in zip(p.ravel(), q.ravel(), relative.ravel()) if r > 0.0}
 

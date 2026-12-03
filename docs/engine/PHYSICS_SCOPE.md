@@ -3486,7 +3486,8 @@ Unpolarized light puts half its power in each. A beam whose polarization the run
 field, or with an open relative phase) is not taken as unpolarized: every summed relative power states its interval over every
 polarization, `[min(P_a, P_b), max(P_a, P_b)]` per such beam (its two components add in irradiance, so the interval is exact), with
 `POLARIZATION_UNKNOWN`; the maps take an equal split and are an estimate. DMD: a mirror in state `s` radiates the same envelope about the direction its
-tilted face reflects the beam into, and the two states add coherently, `F = E_on AF_on + E_off AF_off`. The array factor over the region's
+tilted face reflects the beam into, and the two states add coherently, `F = c_on E_on AF_on + c_off E_off AF_off`, each state's amplitude
+factor `c_s` conserving its flux (below). The array factor over the region's
 pixels is a matrix Fourier transform (two matrix products) onto the requested grid: any sampling, no transform-size limit.
 
 **Coordinates.** Direction cosines `(alpha, beta)` along device +X and +Y; the reference `(alpha_0, beta_0)` is the strongest beam's specular
@@ -3499,7 +3500,14 @@ pixel centres (x / y components when the beam states a Jones vector).
 **Power.** `relative` values are fractions of the power incident on the pixel array. The density over direction cosines is `gamma |F|^2`
 (`gamma = sqrt(1 - alpha^2 - beta^2)`, zero for evanescent directions), each independent field scaled so that its total over every propagating
 direction equals its power on the active apertures: the relative power over the hemisphere is the delivered fraction, `fill_factor` for a DMD
-and `fill_factor (|J_a|^2 <amplitude^2> + |J_b|^2)` for an LCOS. The propagating integral uses the lattice's periodicity (the field's
+and `fill_factor (|J_a|^2 <amplitude^2> + |J_b|^2)` for an LCOS. A DMD's mirror states conserve their flux each: a tilted mirror sends out the
+power it receives, but a wave leaving at `gamma_s` (the cosine of the state's reflected direction about the device normal) carries `gamma_s`
+times its field's power through the face, so one normalization for both states would weight the off cluster by `gamma_off / gamma_on` (cos 48
+deg = 0.67 for +/-12 deg mirrors lit at 24 deg) and hand the difference to the on cluster. Each state's amplitude factor `c_s` (`c_s^2 ~ P_s /
+T_ss`, `T_ss` the state's own propagating integral and `P_s` its power on its active apertures; to first order `sqrt(gamma_in / gamma_s)`)
+makes the state alone carry `P_s` = its share of the lit mirrors x `fill_factor`; the coherent sum, its interference between the states and the
+lattice orders are kept, and one common factor brings the total to the delivered fraction (`arrays.summary.beams[].state_scale`). A uniform
+pattern (one state) and an LCOS are unchanged by it. The propagating integral uses the lattice's periodicity (the field's
 autocorrelation by FFT against the Fourier coefficients of the obliquity-weighted envelope summed over all lattice replicas, resolved with 32
 samples per lattice period): a quadrature. Against a sum over every propagating order the hemisphere holds the delivered fraction within
 1e-4 (relative) near normal incidence, 5e-4 up to 40 deg and 2e-3 up to 60 deg for pitches of 1.9 wavelengths and more, less for a coarser
@@ -3520,8 +3528,10 @@ vortex (`5 atan2(y, x)`, 532 nm, `w` = 0.5 mm, `f` = 100 mm, 8 um pitch, 1920 x 
 `lambda f / (8 pitch)` within one focal sample along +X, -X and +Y, with the staircase share 0.95253 against the plane-wave 0.95260 (1e-3); `LEVELS`
 through a `LINEAR` and a `TABLE` response equal to their phases (1e-12); micromirrors (+/-12 deg about the diagonal, 24 deg incidence) by the
 law of reflection (on along the normal, off at 48 deg, flat at 24 deg; 1e-12), brightest at the lattice order nearest it; striped mirrors'
-orders by the grating equation (1e-12) and their powers against the plane-wave array factor x single-mirror envelope (2e-4 relative on the
-strongest orders, tolerance 2e-3); reflectance or power removed giving bounds with relative values unchanged; an aperture following an order
+orders by the grating equation (1e-12) and their powers against the plane-wave array factor x single-mirror envelope with per-state flux
+conservation (3.2e-4 relative on the orders above 1e-2, tolerance 1e-3; without it the strongest order is 21 % high); half the mirrors on and
+half off under a beam centred on the boundary: each state's cluster of lattice orders carries half of the delivered fraction, 0.4591 and
+0.4609 against 0.46, within the leakage of the uniform patterns across the boundary (0.005); reflectance or power removed giving bounds with relative values unchanged; an aperture following an order
 (1e-3); the hemisphere total against the delivered fraction by brute force (2e-4). `tests/test_modulator_field_light.py`: at 20 to 35 deg of
 incidence the analysis's orthogonal fraction times the reflectance equals the trace's known orthogonal power (1e-9); a beam of unknown
 polarization bounded exactly by the beam all modulated and all orthogonal (1e-9), and in a run (an upstream device without a stated

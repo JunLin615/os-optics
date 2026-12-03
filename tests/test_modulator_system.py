@@ -10,7 +10,8 @@ run both scenarios once and check them against those references:
   identical rerun from ``RUN/project.json`` and an identical result after ``set_component_product`` to the test catalog's
   LCOS (with the provenance naming the catalog product);
 * ``dmd-diffraction-orders``: the law of reflection for all on / all off (run arrivals and the strongest lattice order),
-  the orders of 4-on / 4-off stripes against the grating equation and a plane-wave array factor, an observation plane's
+  the orders of 4-on / 4-off stripes against the grating equation and a plane-wave array factor with the flux conserved per
+  mirror state (1e-3), an observation plane's
   active area moved across an order, an absorbing plane between them refused, the mirror reflectance removed (absolute
   powers bounded with the reason, relative ones unchanged), a rerun and the catalog switch.
 """
@@ -130,10 +131,12 @@ def test_dmd_uniform_states_follow_the_law_of_reflection(dmd, state, from_normal
 
 def test_dmd_stripe_orders_match_the_grating_equation_and_the_array_factor(dmd):
     rows = dmd["orders"]["rows"]
-    assert [(r["p"], r["q"]) for r in rows[:2]] == [(32, -4), (33, -4)]
+    # the strongest order of each state's cluster: on (along the normal) and off (48 deg), each state carrying the power its
+    # mirrors receive (half of 0.92 each)
+    assert [(r["p"], r["q"]) for r in rows[:2]] == [(32, -4), (-24, 3)]
     for row in rows:
         assert row["alpha"] == pytest.approx(row["grating_alpha"], abs=1e-9) and row["beta"] == pytest.approx(row["grating_beta"], abs=1e-9)
-        assert row["relative_power"] == pytest.approx(row["reference"], rel=0.01)
+        assert row["relative_power"] == pytest.approx(row["reference"], rel=1e-3)  # (measured within 2.0e-4)
 
 
 def test_dmd_absolute_powers_with_a_stated_reflectance(dmd):
