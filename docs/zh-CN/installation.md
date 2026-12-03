@@ -6,14 +6,23 @@ OS Optics 支持 Windows、macOS 和 Linux，要求 **Python 3.11 及以上版�
 
 ## 让文档与安装版本一致
 
-本文档对应 os-optics **0.15.0**，该版本记录在 [engine-baseline.json](../../engine-baseline.json)。
-请在全新环境中安装该精确版本：
+`main` 上的指南描述 `main` 上的源代码。每个发布版本都带有自己的一份指南，描述该版本：见
+[PyPI 项目页](https://pypi.org/project/os-optics/)，或[仓库标签](https://github.com/JunLin615/os-optics/tags)中该版本的标签。
+`os-optics doctor` 显示已安装版本。
+
+安装当前发布版本：
 
 ```bash
-python -m pip install "os-optics==0.15.0"
+python -m pip install os-optics
 ```
 
-`os-optics doctor` 显示已安装版本。[os-optics-kit](https://github.com/JunLin615/os-optics-kit)
+已在 `main` 上、尚未进入发布版本的功能需要从源代码安装：
+
+```bash
+python -m pip install "os-optics @ git+https://github.com/JunLin615/os-optics@main"
+```
+
+[os-optics-kit](https://github.com/JunLin615/os-optics-kit)
 中的每个案例都注明了验证时使用的引擎版本。
 
 ## Python 环境
@@ -95,8 +104,6 @@ uv tool upgrade os-optics
 未被改动的 0.14.0 运行目录在 `os-optics project verify` 中仍为 `CONSISTENT`；用 0.15.0 重新运行各 Project，
 即可得到当前的运行。读取 `project run` 退出码的脚本请按 0.15.0 的[退出码](results.md#退出码)处理。
 
-运行 `os-optics doctor` 查看已安装版本。需要固定本文档对应的版本时，安装 `"os-optics==0.15.0"`。
-
 工具、案例和 Agent 技能是独立的软件包。`python -m pip install os-optics-kit` 将它们安装到同一环境中；该软件包声明了它支持的 os-optics 版本。
 
 ## 打开加密的商业交付
@@ -104,8 +111,8 @@ uv tool upgrade os-optics
 `protected` 扩展会安装 `cryptography`，用于解开 AES-256-GCM 信封，仅用于打开商业方案的加密装配预览或装配详情：
 
 ```bash
-python -m pip install "os-optics[protected]==0.15.0"
-uv tool install "os-optics[protected]==0.15.0"      # 使用 uv 工具安装时
+python -m pip install "os-optics[protected]"
+uv tool install "os-optics[protected]"      # 使用 uv 工具安装时
 ```
 
 本地设计与仿真、光学目录、三维视图、本地验证以及本地装配校验与图纸都不需要该扩展。`os-optics doctor` 会报告

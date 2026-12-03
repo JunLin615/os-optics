@@ -78,8 +78,7 @@ os-optics export arrivals run --format csv --out arrivals.csv
 os-optics schema project
 ```
 
-OS Optics 0.13.0 提供语义编辑与精简结果读取；匹配的安装方式见
-[版本匹配说明](installation.md#让文档与安装版本一致)。将编辑操作保存为 `ops.json`，例如带
+将编辑操作保存为 `ops.json`，例如带
 `instance_id` 和 `position_mm` 的 `set_component_pose`（`os-optics project update --help`
 列出全部操作），然后保留原始 Project，运行修改后的设计：
 

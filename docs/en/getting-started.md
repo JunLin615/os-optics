@@ -79,9 +79,6 @@ os-optics export arrivals run --format csv --out arrivals.csv
 os-optics schema project
 ```
 
-OS Optics 0.13.0 includes semantic edits and compact reads; see
-[version matching](installation.md#match-the-documentation-to-the-installed-version) for the
-matching installation.
 Save edit operations as `ops.json`, for example `set_component_pose` with an `instance_id`
 and `position_mm` (`os-optics project update --help` lists every operation), then preserve
 the original Project while running the revised design:
