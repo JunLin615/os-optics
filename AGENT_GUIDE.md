@@ -41,8 +41,8 @@ Details: [results](docs/en/results.md).
 
 ## Plan the assembly, buy the parts
 
-The engine plans the mounting locally
-and buys parts as a BOM. No token and no network are needed until the quote:
+The engine plans the mounting locally;
+you buy the parts as a BOM. No token and no network are needed until the quote:
 
 ```bash
 os-optics assembly plan derive project.json --out plan

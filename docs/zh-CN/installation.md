@@ -6,8 +6,8 @@ OS Optics 支持 Windows、macOS 和 Linux，要求 **Python 3.11 及以上版�
 
 ## 让文档与安装版本一致
 
-`main` 上的指南描述 `main` 上的源代码。每个发布版本都带有自己的一份指南，描述该版本：见
-[PyPI 项目页](https://pypi.org/project/os-optics/)，或[仓库标签](https://github.com/JunLin615/os-optics/tags)中该版本的标签。
+`main` 上的指南描述 `main` 上的源代码。某个发布版本的指南位于[仓库标签](https://github.com/JunLin615/os-optics/tags)中该版本的标签；
+[PyPI 项目页](https://pypi.org/project/os-optics/)列出已发布的版本。
 `os-optics doctor` 显示已安装版本。
 
 安装当前发布版本：

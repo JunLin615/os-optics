@@ -6,9 +6,9 @@ OS Optics runs on Windows, macOS, and Linux with **Python 3.11 or newer**. Choos
 
 ## Match the documentation to the installed version
 
-The guides on `main` describe the source on `main`. Each release carries its own copy, which
-describes that release: see the [PyPI project page](https://pypi.org/project/os-optics/) or the
-release's tag among the [repository tags](https://github.com/JunLin615/os-optics/tags).
+The guides on `main` describe the source on `main`. The guides of a release are in its tag among the
+[repository tags](https://github.com/JunLin615/os-optics/tags); the
+[PyPI project page](https://pypi.org/project/os-optics/) lists the published releases.
 `os-optics doctor` reports the installed version.
 
 Install the current release:

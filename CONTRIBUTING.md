@@ -84,7 +84,7 @@ For example:
 | An interface, calculation or failure mode changed | Update its [engineering reference](docs/engine/DEVELOPMENT.md#engineering-documents-repository-only) in the same PR. Link the implementation and the test that exercises the changed behavior. |
 | A user command or workflow changed | Update the affected pages in [English](docs/en) and [Simplified Chinese](docs/zh-CN) with matching headings, commands and links. If the quickstart changed, update the examples in both [English](README.md#quick-start) and [Chinese](README.zh-CN.md#快速开始). |
 | A fix exposed a recurring mistake | Record the rule, why it matters and the regression test or fixing commit in the reference for that area. For example, the [containment register](docs/engine/audit/CONTAINMENT_REGISTER.md) records the physical reason for withholding a value, and its [audit test](tests/test_containment_register.py) checks each recorded site. |
-| A version was released | Summarize user-visible changes and compatibility in [GitHub Releases](https://github.com/JunLin615/os-optics/releases). The [release checks](docs/engine/DEVELOPMENT.md#release-check) cover the distribution built from the [package version](src/os_optics/_version.py). The release workflow verifies the published distributions and records its evidence in the workflow run and the GitHub Release; the documentation needs no follow-up pull request. |
+| A version was released | Summarize user-visible changes and compatibility in [GitHub Releases](https://github.com/JunLin615/os-optics/releases). The [release checks](docs/engine/DEVELOPMENT.md#release-check) cover the distribution built from the [package version](src/os_optics/_version.py). The release workflow verifies the distributions it publishes and records its evidence in its workflow run; the documentation needs no follow-up pull request. |
 
 Some reference tables come directly from code. After changing a tolerance, a viewer material finish or a
 metric's declared scope, regenerate the affected tables with `uv run --no-sync python docs/engine/generate_docs.py`.
@@ -102,7 +102,7 @@ Run `uv run --no-sync pytest tests/test_docs_in_sync.py` to compare the referenc
 - Real version constraints live in [pyproject.toml](pyproject.toml), the release configuration and the locks. Build
   identity, consumer verification and the schema and fixture guards live in their configuration and tests.
 - The [release workflow](.github/workflows/release.yml) verifies the actual distributions and records its evidence in
-  the workflow run and the GitHub Release. A release needs no wording-only follow-up pull request.
+  its workflow run; the GitHub Release carries the release notes. A release needs no wording-only follow-up pull request.
 - A stale version number in the documentation is deleted rather than updated. A link that points at the wrong feature,
   or an example that does not run, is a defect worth an issue.
 
