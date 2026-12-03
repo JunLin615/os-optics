@@ -67,7 +67,7 @@ class FieldRays:
     directions after it; ``opl`` their optical path from the source's phase front to the plane (``launch`` term included);
     ``None`` arrays and ``opl_defined`` false when the path's optical path is not defined (an ideal or tabulated thin lens, a
     Faraday rotator, a grating). ``chief_*`` is the source axis's ray (behind a clear aperture whose rim it fell on, the
-    passing pupil ray promoted to carry the beam's reference, ``Tracer._promote_reference``); ``previous_point`` where it met
+    passing pupil ray promoted to carry the beam's reference, ``ApertureClipping.promote_reference``); ``previous_point`` where it met
     the last surface before the plane."""
 
     source_id: str

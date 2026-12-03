@@ -168,7 +168,7 @@ def delay_stated(inter: InteractionG, which: str) -> bool:
 def delay(pk: _Packet, surf: SurfaceG, event: str, aoi_deg: float, from_positive: bool,
            at: tuple[float, float] | None = None, state: str | None = None, inter: InteractionG | None = None) -> str:
     """The record of a pass of ``pk`` whose group delay the model does not state (``delay_key``); ``state``: the
-    packet's polarization state there where that delay may depend on it (``_sp_state``, ``_axis_state``); ``inter``:
+    packet's polarization state there where that delay may depend on it (``sp_state``, ``axis_state``); ``inter``:
     the coated interface of a coating pass, whose group-delay bound the record then carries (none beyond the critical
     angle, where the coating's data do not hold)."""
     bound, stated = None, False
@@ -202,7 +202,7 @@ def axis_state(pk: _Packet, a1: Array, a2: Array) -> str:
 def stated_phases(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, inter: InteractionG) -> PhaseValues | None:
     """The interface's stated phases at the packet's wavelength (``None`` when it states none). A phase table that does
     not cover the wavelength states no phase there: the interface's own phases apply, as for a coating without stated
-    phases, the pass is recorded as one whose phase is not stated (``_delay``), and the ``COATING_OUT_OF_RANGE`` issue
+    phases, the pass is recorded as one whose phase is not stated (``delay``), and the ``COATING_OUT_OF_RANGE`` issue
     names the path."""
     if inter.phases is None:
         return None

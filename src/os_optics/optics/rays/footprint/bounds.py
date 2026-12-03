@@ -349,11 +349,11 @@ def reach_along(scene: Scene, cfg: NumericalConfig, si: int | None, point: Array
       |rho|^2)`` along ``d`` from the plane (``u = point - C``, ``a = d . u``). With ``p`` the distance of ``u`` from
       the ray, it lies at most ``|a| - sqrt(a^2 - 2 reach p - reach^2)`` toward ``-sgn(a) d`` (the way it bends) and at
       most ``sqrt(a^2 + m) - |a|`` the other way (``m``: ``p^2``, or ``2 reach p - reach^2`` for ``p > reach``).
-    * A sphere's whole cap (``_cap_extent``): the range of ``d . (P - point)`` over its points (also where a ray of the
+    * A sphere's whole cap (``cap_extent``): the range of ``d . (P - point)`` over its points (also where a ray of the
       envelope passes the cap's rim and meets its far part).
     ``every_hit`` (the surface a ray meets first, ``_taken_before``): a sphere's nearest-root bound only where no ray of
-    the envelope meets the cap first at the other root of its line (``_other_root_clear``), else its whole cap.
-    * A sag surface (``_sag_extent``): the slab of its sag range over the part of its support such a ray can meet, and
+    the envelope meets the cap first at the other root of its line (``other_root_clear``), else its whole cap.
+    * A sag surface (``sag_extent``): the slab of its sag range over the part of its support such a ray can meet, and
       the box of its whole support's extent along the ray."""
     if si is None:
         return None
@@ -393,9 +393,9 @@ def other_root_clear(cfg: NumericalConfig, surf: SurfaceG, point: Array, d: Arra
     ``point``, not at the other one: always where the chief line enters the sphere at ``point`` (``a = d . (point -
     C) < 0``: the other roots lie ahead); else the chief line crossed the sphere before, at ``P2 = point - 2 a d``, and
     the other root of each envelope line lies within ``radius`` of ``P2`` (across ``d`` within the reach, along it
-    within the nearest roots' spread, ``_reach_along``). None of them is on the cap when every point within
+    within the nearest roots' spread, ``reach_along``). None of them is on the cap when every point within
     ``radius`` of ``P2`` lies below the cap's rim plane, ``(P2 - C) . cap_axis + radius < rim`` (that coordinate
-    changes by at most the distance; the rim from the support with the edge tolerance, as ``_cap_extent``)."""
+    changes by at most the distance; the rim from the support with the edge tolerance, as ``cap_extent``)."""
     if a < 0.0:
         return True
     sphere_r = abs(surf.radius)
@@ -478,10 +478,10 @@ def curved_plane(scene: Scene, cfg: NumericalConfig, si: int | None, point: Arra
     """A curved surface ``si`` at its point ``point``, for the rays parallel to ``d`` within ``reach`` of it: a plane
     normal and how far back and ahead along ``d`` the surface lies from that plane through ``point`` -- it lies between
     the plane shifted ``back`` against ``d`` and ``ahead`` along it (``inf``: not bounded). ``None``: a plane surface.
-    A sphere: the plane across ``d`` (``_reach_along``). A sag surface: of its tangent plane at the point, the surface
-    within ``|D| (n_t . n) / |d . n_t|`` of it along a ray (``_sag_tangent``), and the plane across ``d``, the one that
+    A sphere: the plane across ``d`` (``reach_along``). A sag surface: of its tangent plane at the point, the surface
+    within ``|D| (n_t . n) / |d . n_t|`` of it along a ray (``sag_tangent``), and the plane across ``d``, the one that
     lies nearer the point on the ``side`` used (+1: ahead, an end surface; -1: back, a start surface).
-    ``every_hit``: a sag surface's tangent plane only where it holds every hit of such a ray (``_sag_tangent``'s
+    ``every_hit``: a sag surface's tangent plane only where it holds every hit of such a ray (``sag_tangent``'s
     axis window), not only the one that continues the point's, and a sphere's nearest roots only where no such ray
     meets the cap first at the other root of its line (the surface a ray meets first, ``_taken_before``)."""
     if si is None or scene.surfaces[si].geometry == "plane":
@@ -505,7 +505,7 @@ def sag_tangent(cfg: NumericalConfig, surf: SurfaceG, point: Array, d: Array, re
     across the axis, where the profile departs from its tangent plane by at most ``D(r) = H r^2 / 2 + 2 |L| r`` (``H``
     a bound of its Hessian over that window of ``rho``, ``_sag_hessian_bound``; ``L`` the axicon term, by its slope);
     along the ray that is ``D(r) (n_t . n) / |d . n_t|``. ``r`` is the smaller of
-    * ``(reach + dz |n x d|) / |d . n|`` (``_sag_extent``'s window; every hit), and
+    * ``(reach + dz |n x d|) / |d . n|`` (``sag_extent``'s window; every hit), and
     * where that window does not localize the hits (wider than the support's range of ``rho``; a ray across the axis'
       plane, as on an off-axis paraboloid's reflected leg) and not ``every_hit``, a radius ``r`` with ``F(r) < r``,
       ``F(r) = sqrt(reach^2 + ((D(r) (n_t . n) + reach |n_t x d|) / |d . n_t|)^2)`` the farthest a hit within ``r``
@@ -583,7 +583,7 @@ def sphere_tangent(cfg: NumericalConfig, surf: SurfaceG, point: Array, d: Array,
     tangent plane, toward the centre. Such a hit lies within ``l`` of the point when ``F(l) < l``, ``F(l) = sqrt(reach^2
     + ((reach sin + l^2 / (2 R)) / cos)^2)`` the farthest a hit within ``l`` can lie (``cos = |d . n_t|``; as ``rho``
     grows the root cannot leave the disc), so the sphere lies within ``l^2 / (2 R cos)`` of the plane along ``d``, on
-    the centre's side; and only where the cap holds every point within ``l`` (``_inside_cap``). ``None``: no such ``l``
+    the centre's side; and only where the cap holds every point within ``l`` (``inside_cap``). ``None``: no such ``l``
     (a ray near grazing), or the cap's rim within it."""
     radius = abs(surf.radius)
     rel = point - surf.center
@@ -644,7 +644,7 @@ def on_support(cfg: NumericalConfig, quad_rule: tuple[Array, Array], pk: _Packet
 
 def off_axis_curved(surf: SurfaceG, d0: Array) -> bool:
     """A curved support (a sag surface, a sphere) met by the chief ray ``d0`` more than ``CURVED_SUPPORT_AXIS_SIN_TOL`` (sine)
-    from its axis: ``_on_support`` maps the support onto the plane at the chief ray's hit, which is the shadow of the
+    from its axis: ``on_support`` maps the support onto the plane at the chief ray's hit, which is the shadow of the
     sagged surface along the beam only along that axis."""
     if surf.geometry == "plane":
         return False
@@ -702,7 +702,7 @@ class FootprintBounds:
         start plane. Left out: ``skip`` (ids weighed already), the surface the chief ray meets next (``lead``) and the one the
         leg began at, the other surfaces of their elements (light reaching them first passes beside the surface met: its clear
         aperture books it), and the faces of the body the beam travels in. None without a leg (no valid Gaussian state), for
-        a probe, a beam of unknown power or behind a central obstruction (``_met_beside_obstruction``)."""
+        a probe, a beam of unknown power or behind a central obstruction (``Obstruction.met_beside_obstruction``)."""
         if (leg is None or self.bounding or pk.power_bound_W is not None or pk.chief_obstructed or not pk.gstate.valid
                 or leg.end_offset is None or not math.isfinite(leg.length)):
             return []
@@ -773,9 +773,9 @@ class FootprintBounds:
 
     def tail_beside_chief(self, pk: _Packet, lead: int, lead_hit: Hits, met: tuple[str, ...] = ()) -> None:
         """The leg ends where the chief ray meets ``lead``: a physical surface beside the chief ray that the beam's tail may
-        meet first (``_tail_surfaces``; one a pupil ray meets on this leg is counted already, ``_met_beside_chief``:
+        meet first (``FootprintBounds.tail_surfaces``; one a pupil ray meets on this leg is counted already, ``ApertureClipping.met_beside_chief``:
         ``met``) takes light that the beam's power, which follows its chief ray, still counts. Where the share it may take
-        is bounded and the surface stops the light it meets (``_stops_light``: the share never reaches a plane again) it
+        is bounded and the surface stops the light it meets (``straight.stops_light``: the share never reaches a plane again) it
         joins the shares taken on the way (``_Packet.take``: the planes behind read ``[P - S, P]``) with a
         ``POWER_TAKEN_BEFORE_PLANE`` warning stating the bound; otherwise -- no bound, or a surface that turns the light (a
         mirror, a lens or plate face, a splitter, a scattering absorber), which may send it to a plane behind, so ``P`` is no
@@ -808,12 +808,12 @@ class FootprintBounds:
                 tail_fraction_upper=share, tail_power_upper_W=p_in * share, suggested_action=action))
 
     def start_surface(self, pk: _Packet, leg: Leg | None) -> StartSurface | None:
-        """The physical surface the leg began at, when it reflected the beam (``_turned_back``; ``None`` otherwise), with the
-        plane standing for it in ``decisions.start_beyond``: its own plane, a curved one as a plane (``_curved_plane``: a
+        """The physical surface the leg began at, when it reflected the beam (``straight.turned_back``; ``None`` otherwise), with the
+        plane standing for it in ``decisions.start_beyond``: its own plane, a curved one as a plane (``curved_plane``: a
         sphere's across the ray, a sag surface's across it or its tangent plane at the chief ray's start) shifted as far
         beyond the chief ray's start as the surface reaches within the beam's envelope (``None``: not bounded); for the
         energy flow (``decisions.start_flow_share``) the same with the reach grown to hold the lines within ``K`` radii over
-        the stretch they meet it on, and for a sphere also its tangent plane (``_sphere_tangent``). Without a leg (no valid
+        the stretch they meet it on, and for a sphere also its tangent plane (``sphere_tangent``). Without a leg (no valid
         Gaussian state) the surface without planes: only the pupil rays decide."""
         if pk.segment_start is None or not straight.turned_back(pk):
             return None
@@ -870,7 +870,7 @@ class FootprintBounds:
         vertex plane (a sphere: the plane of its rim); the in-plane distance ``s`` from the chief ray's crossing to the
         support's edge gives the transverse distance ``s |cos(AOI)|``, a lower bound of the nearest support point's distance
         from the chief ray. The footprint reaches it when that is within ``aperture_quad_extent_sigmas`` of the larger 1/e^2
-        radius there; without a valid Gaussian state, within the reach its live pupil rays imply (``_pupil_reach``; every
+        radius there; without a valid Gaussian state, within the reach its live pupil rays imply (``FootprintBounds.pupil_reach``; every
         crossed surface without pupil rays) -- then the distance is recorded as ``inf``: nothing bounds what arrives."""
         cfg = self.cfg
         surfaces = self.scene.surfaces
@@ -951,7 +951,7 @@ class FootprintBounds:
     def annulus_diverges(self, pk: _Packet, times: Array) -> bool:
         """An obstructed packet's annulus must meet the surface its reference axis meets next (or leave the scene with it).
         When one of its live pupil rays would meet another surface first (a transparent observation plane aside, which
-        never splits light), or none, the light splits up: the power that goes on is not computed (``_annulus_not_followed``),
+        never splits light), or none, the light splits up: the power that goes on is not computed (``ApertureClipping.annulus_not_followed``),
         the rays that part are retired and the rest goes on. Returns True when the path ended (a probe)."""
         rays = np.flatnonzero(pk.alive & pk.pupil_mask())
         if rays.size == 0:  # no ray of the annulus (none sampled it, or no pupil rays): the bounds alone decide, at the surfaces
@@ -963,7 +963,7 @@ class FootprintBounds:
             stays, nearest, _t = self.straight.stays(pk, times, crossing, lead)
             apart = ~stays[rays]
         else:  # (observation planes alone, or none: the first surface that stops or turns the rays must be the axis's; an
-            # absorbing plane as a whole: where its active area takes part of the annulus, the plane decides, ``_annulus_on_area``)
+            # absorbing plane as a whole: where its active area takes part of the annulus, the plane decides, ``obstruction.annulus_on_area``)
             _t, nearest = self.straight.first_blocking(times, pk.leg_crossed, whole_planes=True)
             apart = nearest[rays] != nearest[0]
         if not bool(apart.any()):

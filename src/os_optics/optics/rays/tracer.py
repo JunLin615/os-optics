@@ -249,7 +249,7 @@ class Tracer:
     #: ``_leg_end`` skips an observation plane no live pupil ray reaches first and whose Gaussian share is certainly at or
     #: below the line's negligible level (``decisions.beyond_reach``); False checks every plane in full (the same results, slower)
     _prefilter_leg_ends = True
-    #: Whether light entering a crystal that generates a second harmonic generates it (``_second_harmonic``): for the beams of a
+    #: Whether light entering a crystal that generates a second harmonic generates it (``SecondHarmonic.generate``): for the beams of a
     #: run; a probe's light and an extended emitter's sampled rays pass the crystal unconverted
     _converts_harmonics = True
 
@@ -267,14 +267,14 @@ class Tracer:
         # ``bounding``: a probe trace, whose light only ever raises the bounds of a result -- where a traced beam's power that
         # passes is not computed (a beam without a valid Gaussian state whose pupil rays an aperture cuts) it goes on with its
         # whole power, and a beam whose chief ray falls on a central obstruction goes on without pupil rays (the bounds of
-        # its annulus alone decide, ``_pass_obstruction``)
+        # its annulus alone decide, ``Obstruction.pass_obstruction``)
         self.bounding = bounding
         # ``follow_W``: per source line, the power at or below which a branch is left out (default: the line's negligible
         # level, ``negligible_power_fraction`` x its input); ``keep_faint``: keep the left-out branches' seeds
         # (``TraceOutput.faint_branches``)
         self.follow_W = dict(follow_W or {})
         self.keep_faint = keep_faint
-        # surfaces (ids) a beam whose chief ray misses them but whose footprint reaches them is recorded for (``_beside``):
+        # surfaces (ids) a beam whose chief ray misses them but whose footprint reaches them is recorded for (``FootprintBounds.beside``):
         # the rated surfaces of a run with power ratings
         self._watch = [i for i, s in enumerate(scene.surfaces) if s.surface_id in watch and s.interaction.kind != "observe"]
         self.include_pupil = include_pupil
@@ -301,18 +301,18 @@ class Tracer:
         # observation planes' frames and active areas: the scene as the decisions see it (``decisions.py``)
         self.index = SceneIndex.of(scene.surfaces, tuple(light.position for light in (*scene.sources, *scene.emitters)),
                                    self.cfg.laboratory_reach_mm)
-        # the absorbing planes with an active area: they stop only the rays that cross them on it (``_blocking_view``)
+        # the absorbing planes with an active area: they stop only the rays that cross them on it (``StraightPropagation.blocking_view``)
         absorbing_areas = [i for i in self.index.observe_ids if scene.surfaces[i].interaction.absorbing
                                  and scene.surfaces[i].interaction.active_aperture is not None
                                  and apertures.bounded(scene.surfaces[i].interaction.active_aperture)]
-        # the observation planes with an active area (``_off_area_far``)
+        # the observation planes with an active area (``bounds.off_area_far``)
         self._area_planes = [i for i in self.index.observe_ids if int(self.index.area_shape[i]) != 0]
         self._surface_by_id = {s.surface_id: s for s in scene.surfaces}
         self._surface_index = {s.surface_id: i for i, s in enumerate(scene.surfaces)}
-        balls: dict[int, list[tuple[Array, float]]] = {}  # (``_tail_surfaces``: each surface's bounding balls)
+        balls: dict[int, list[tuple[Array, float]]] = {}  # (``FootprintBounds.tail_surfaces``: each surface's bounding balls)
         self._owners = np.array([s.owner_id for s in scene.surfaces], dtype=object)
         # the media inside each element's own body: those of its surfaces that are not the surround (a source's medium or an
-        # observation plane's); light in one of them is inside the element (``_spill_beside``)
+        # observation plane's); light in one of them is inside the element (``ApertureClipping.spill_beside``)
         surround = {src.medium for src in scene.sources} | {emitter.medium for emitter in scene.emitters} | {
             s.interaction.observation_medium or "air" for s in scene.surfaces if s.interaction.kind == "observe"}
         interior: dict[str, set[str]] = {}
@@ -331,7 +331,7 @@ class Tracer:
         # the lines crystals generate (a second harmonic): (source id, spectral index) -> [owner, wavelength, power, parent line]
         self._generated: dict[tuple[str, int], list[Any]] = {}
         # surfaces with holes and the same surfaces without them: an annulus's reference axis that crosses a hole while the
-        # annulus meets the surface around it takes the surface's continued profile there (``_filled_chief``)
+        # annulus meets the surface around it takes the surface's continued profile there (``obstruction.filled_chief``)
         self._filled = {i: replace(s, aperture=replace(s.aperture, holes=())) for i, s in enumerate(scene.surfaces)
                         if s.interaction.kind != "observe" and s.aperture.holes}
         self.straight = StraightPropagation(
@@ -640,7 +640,7 @@ class Tracer:
         against them where it meets a surface, as the trace checks its own beams (``validation/exposures.py``): ``rays``
         gives every ray's (direction, e1, e2, Jones vector) in the branch (rows as the packet's; default: the packet's rays
         going on unchanged, their Jones vectors scaled as the chief's), ``alive`` which rays carry it (default: the packet's
-        live rays); ``delay``: the record of its own pass when the model does not state its group delay (``_delay``);
+        live rays); ``delay``: the record of its own pass when the model does not state its group delay (``interfaces.delay``);
         ``wave``: its index along the ray and crystal wave where it leaves as another wave of a crystal (default: the packet's)."""
         if pk.power_bound_W is not None:  # (its power was booked once: nothing separate leaves it)
             return
@@ -907,7 +907,7 @@ class Tracer:
                     return
                 if physical:
                     # a new straight leg starts at the surface (for the branches it makes too); its coincident planes lie at
-                    # that start: crossed (``_stays``), and crossed again by a beam leaving toward their incident side
+                    # that start: crossed (``StraightPropagation.stays``), and crossed again by a beam leaving toward their incident side
                     pk.leg_crossed, pk.leg_partial = tuple(counted_here), ()
                     if coincident:
                         pk.pending_observers = tuple((i, float(dot(pk.d[0], surfaces[i].normal)), lead) for i in crossing[:-1])
@@ -1174,7 +1174,7 @@ class Tracer:
 
     def _record_interaction_loss(self, pk: _Packet, surf: SurfaceG, kind: str, p_before: float) -> None:
         """Ledger of one interaction: the power it removed from this path beyond what it handed to child paths, split into
-        the parts the handler attributed (``self._split``) and the rest (``INTERACTION_LOSS_SINKS`` of its kind)."""
+        the parts the handler attributed (``self.power.losses``) and the rest (``INTERACTION_LOSS_SINKS`` of its kind)."""
         loss = p_before - pk.chief_power() - self.power.children_W
         for sink, power in self.power.losses.items():
             if power > 0.0:

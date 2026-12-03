@@ -123,7 +123,7 @@ def test_the_rays_a_plane_does_not_sample_go_on_in_the_ray_data():
     assert all(ray.surface_ids[-1] == "observation/D" for ray in skipped)
 
 
-# --------------------------------------------------------- a rated element beside the beam (``_beside``)
+# ------------------------------------------ a rated element beside the beam (``FootprintBounds.beside``)
 
 
 def _rated(component, value: float = 1e3):

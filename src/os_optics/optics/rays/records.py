@@ -161,7 +161,7 @@ INTERACTION_LOSS_SINKS = {
 REFLECTIVE_KINDS = frozenset({"mirror", "beam_splitter", "modulator"})
 
 # Lineage events that reverse the handedness of the transverse frame (a reflection).
-#: Lineage events of total internal reflection: at an isotropic face, and into either wave of a crystal (``_crystal_event``).
+#: Lineage events of total internal reflection: at an isotropic face, and into either wave of a crystal (``crystal.crystal_event``).
 TIR_EVENTS = frozenset({"tir", "tir_o", "tir_e"})
 REFLECTION_EVENTS = frozenset({"reflect", "split_reflect", "fresnel_reflection", "coating_reflection", "grating_reflect", "modulator",
                                "fresnel_reflection_o", "fresnel_reflection_e", "coating_reflection_o", "coating_reflection_e"}) | TIR_EVENTS

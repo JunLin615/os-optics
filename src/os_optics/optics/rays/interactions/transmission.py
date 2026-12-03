@@ -116,7 +116,7 @@ class Transmission:
         and where it is the chief ray the path ends out of model scope (``TRANSMISSION_MAP_EVANESCENT``). Where only part of the
         beam is turned beyond grazing -- some of its pupil rays, or nodes of its Gaussian footprint within the clear aperture
         (``complex_transmission.evanescent``, the Gaussian's local ray directions) -- the beam is no longer Gaussian, and its
-        power goes on the geometric pupil-sample basis (``_evanescent_share``): the evanescent share leaves it, booked
+        power goes on the geometric pupil-sample basis (``Transmission.evanescent_share``): the evanescent share leaves it, booked
         ``TERMINATED_OUT_OF_MODEL`` (light of unknown fate), with the sampling resolution of the share that goes on. Where no
         pupil ray is turned and the footprint's turned nodes stand for at most the line's negligible level
         (``complex_transmission.evanescent_share_bound`` x the incident power, at most ``negligible_power_fraction`` x the line
@@ -219,14 +219,14 @@ class Transmission:
     def evanescent_share(self, pk: _Packet, surf: SurfaceG, inter: InteractionG, d_in: Array, d_out: Array, from_pos: bool,
                           annulus: NDArray[np.bool_], turned: NDArray[np.bool_], amp: Array, phi: Array, footprint_turned: int,
                           aoi: float) -> str | None:
-        """A complex-transmission element turns part of a beam beyond grazing (``_do_complex_transmission``: ``d_out`` its
+        """A complex-transmission element turns part of a beam beyond grazing (``Transmission.complex_transmission``: ``d_out`` its
         rays' new directions, the evanescent pupil rays retired). The beam behind it is not a Gaussian beam: its state is invalidated
         (``TRANSMISSION_MAP_EVANESCENT``) and its power goes on the geometric pupil-sample basis (``_geometric_cut``): of the
         ``n_live`` live equal-power pupil samples that met the element, the turned ones carry the evanescent share
         ``sum A^2 / n_live`` over them, booked ``TERMINATED_OUT_OF_MODEL`` (light of unknown fate), the others go on with
         ``sum A^2 / n_live`` over them, the rest is the element's loss. The share's sampling resolution grows by the samples whose
         cell may straddle the evanescent edge, and the outermost ring's (its cell reaches the Gaussian tail, which may be turned
-        though no sample is: ``_sampling_boundary``), over the samples that go on (``_Packet.sampling``). With no live pupil
+        though no sample is: ``pupil_cells.sampling_boundary``), over the samples that go on (``_Packet.sampling``). With no live pupil
         sample the share is not computed and with none left the power that goes on is not known: the path ends out of model scope
         (``TERMINATED_OUT_OF_MODEL``)."""
         cfg, m = self.cfg, inter.transmission_map

@@ -1290,7 +1290,7 @@ def _truncating_surfaces(outcome: PhysicsOutcome) -> dict[str, set[str]]:
     return out
 
 
-#: Lineage events of a neutral-density attenuator (``optics/rays/tracer.py``): its transmission and its traced reflection.
+#: Lineage events of a neutral-density attenuator (``optics/rays/interactions/transmission.py``): its transmission and its traced reflection.
 ATTENUATOR_EVENTS = {"neutral_density": "crosses the attenuator", "attenuator_reflect": "is reflected by the attenuator"}
 
 
@@ -1308,7 +1308,7 @@ def _attenuator_crossings(lineage) -> list[str]:
     return found
 
 
-#: Lineage event of a Faraday rotator (``optics/rays/tracer.py``).
+#: Lineage event of a Faraday rotator (``optics/rays/interactions/thin_elements.py``).
 FARADAY_EVENT = "faraday_rotator"
 
 
@@ -1319,7 +1319,7 @@ def _faraday_crossings(lineage) -> list[str]:
     return list(dict.fromkeys(surfaces))
 
 
-#: Lineage events of a diffraction grating's orders (``optics/rays/tracer.py``).
+#: Lineage events of a diffraction grating's orders (``optics/rays/interactions/grating.py``).
 GRATING_EVENTS = frozenset({"grating_reflect", "grating_transmit"})
 
 

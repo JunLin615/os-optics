@@ -232,7 +232,7 @@ def geometric_divergence(bounding: bool, accounting: TraceAccounting, pk: _Packe
     share the power the reference ray goes on with: it is not computed and the path ends (``_not_computed``; the
     termination is returned). A probe, a beam behind a central obstruction (its envelope decides), one of unknown power
     or without live samples is left as it is. With a valid Gaussian state the Gaussian integrals at each support and
-    aperture decide instead (``_spill_beside``)."""
+    aperture decide instead (``ApertureClipping.spill_beside``)."""
     if pk.gstate.valid or bounding or pk.power_bound_W is not None or pk.chief_obstructed or not pk.pupil_total:
         return None
     annulus = pk.pupil_mask()
@@ -269,7 +269,7 @@ def geometric_divergence(bounding: bool, accounting: TraceAccounting, pk: _Packe
 def report_clip(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, h: Hits, chief_cos: float, *,
                  promoted: dict[str, Any] | None = None) -> None:
     """``CLIPPED``: the chief ray falls outside the clear aperture. ``promoted``: the beam goes on as its pupil samples
-    that pass (``_promote_reference``; the numbers: how many pass, the reference ray, the power that passes)."""
+    that pass (``ApertureClipping.promote_reference``; the numbers: how many pass, the reference ray, the power that passes)."""
     ap = surf.aperture
     aoi = float(incidence_deg(chief_cos, pk.d[0], interfaces.chief_plane_normal(surf, h)))
     u0, v0 = float(h.u[0]), float(h.v[0])
@@ -428,7 +428,7 @@ class ApertureClipping:
         """An obstructed packet meets a surface with its reference axis: the annulus passes the clear aperture only when
         every live ray of it does and the whole envelope of the unobstructed beam (its Gaussian state) fits inside it (at
         most ``negligible_power_fraction`` of the envelope's power outside: the annulus is part of that beam). Otherwise the
-        power that passes is not computed (``_annulus_not_followed``: the issue ``ANNULAR_BEAM_NOT_FOLLOWED``; the rays that
+        power that passes is not computed (``ApertureClipping.annulus_not_followed``: the issue ``ANNULAR_BEAM_NOT_FOLLOWED``; the rays that
         pass go on with a power that is not known)."""
         annulus = pk.alive & pk.pupil_mask()
         cut = annulus & ~h.inside
@@ -487,16 +487,16 @@ class ApertureClipping:
         Power behind the aperture:
         * a valid Gaussian state: the Gaussian power inside the opening (``transmission_fraction``, exact for the incident
           Gaussian beam); the rest is booked ``APERTURE_TRUNCATION`` (the part beyond the element's support handed on as
-          light passing beside it, ``_spill_beside``). The light that passed is not a Gaussian beam about its new reference:
+          light passing beside it, ``ApertureClipping.spill_beside``). The light that passed is not a Gaussian beam about its new reference:
           the state becomes invalid (``GAUSSIAN_SEVERE_TRUNCATION``) and later edges take the geometric pupil-sample basis.
-        * no valid Gaussian state: the geometric pupil-sample basis (``_geometric_aperture``: the share of the equal-power
+        * no valid Gaussian state: the geometric pupil-sample basis (``ApertureClipping.geometric_aperture``: the share of the equal-power
           samples that pass, with its sampling resolution; not computed where the samples do not follow the beam's
           diffraction).
 
         The reference's position, direction, polarization basis, Jones vector (scaled to the power that passes), optical
         path and length are the promoted sample's; the arrivals behind it say so (``reference_promoted``). The differential
         rays are relaunched about it, so the samples' diffraction check behind it keeps a first-order transfer (composed with
-        the chief ray's up to here: ``_first_order``); an arrival reports no first-order transfer (``TRANSFER_PROMOTED``).
+        the chief ray's up to here: ``pupil_cells.first_order``); an arrival reports no first-order transfer (``TRANSFER_PROMOTED``).
         The group path keeps the chief ray's up to here. Edge diffraction is not modelled, as for every cut."""
         cfg = self.cfg
         if (self.bounding or not pk.pupil_total or surf.facet is not None or pk.crystal is not None
@@ -576,13 +576,13 @@ class ApertureClipping:
         """A beam without a valid Gaussian state whose chief ray passes a bounded clear aperture (``cut``: the live pupil rays
         it cuts): the geometric pupil-sample basis, where its samples represent the beam.
 
-        * The samples do not follow the beam's diffraction (``_sample_picture``: the spread of the Gaussian beam they were
+        * The samples do not follow the beam's diffraction (``PupilCells.sample_picture``: the spread of the Gaussian beam they were
           launched from beyond them is more than ``GEOMETRIC_DIFFRACTION_RATIO`` of the radius they picture) and the aperture's
-          edge comes within reach of the beam (``_unresolved_reach``): what passes is not computed, the path ends
+          edge comes within reach of the beam (``ApertureClipping.unresolved_reach``): what passes is not computed, the path ends
           (``_not_computed``). An aperture beyond that reach passes the beam whole.
         * Some samples are cut: ``_geometric_cut``.
         * None is cut, but the edge passes within one sample spacing beyond a sample at the frontier of the live samples
-          (``_frontier_cells``): the edge may cut part of that sample's cell, which no sample resolves. The power stays and
+          (``pupil_cells.frontier_cells``): the edge may cut part of that sample's cell, which no sample resolves. The power stays and
           its sampling resolution grows by those samples' shares (``GEOMETRIC_POWER_BASIS``).
 
         Without differential rays to the surface (an axicon crossed, a differential ray retired) the diffraction spread is
@@ -627,15 +627,15 @@ class ApertureClipping:
         (``lower_share.possible_meeting_share``, as ``_taken_before`` bounds it for a plane on the leg; not a face of the
         body the beam travels in) the surface joins the shares taken on the way (``_Packet.take``: the beam's own light that
         reaches a plane behind lies between the power stated there less that bound and the power stated) with a
-        ``POWER_TAKEN_BEFORE_PLANE`` warning -- only for a surface that stops the light it meets (``_stops_light``): light a
+        ``POWER_TAKEN_BEFORE_PLANE`` warning -- only for a surface that stops the light it meets (``straight.stops_light``): light a
         mirror, a lens or plate face, a splitter or a scattering absorber turns may reach a plane behind, where the power
         stated is then no upper end. Otherwise it joins ``power_scope`` (the beam's power behind it is out of model scope,
         never a known value) with an ``OUT_OF_MODEL_SCOPE`` issue. Either issue states the share of the pupil
         samples the surface takes (equal-power samples: an estimate of the power share) and, for a plane or sag surface,
-        the Gaussian integral of the beam over its support in the plane of its vertex (``_support_share_beside``). Returns
+        the Gaussian integral of the beam over its support in the plane of its vertex (``bounds.support_share_beside``). Returns
         the surfaces counted. Samples that would have missed ``lead``'s clear aperture are
         not counted: the Gaussian integral at ``lead`` already takes that light out of the beam. Without a valid Gaussian
-        state ``_geometric_divergence`` books their share instead; a beam behind a central obstruction (``_obstruct``), a
+        state ``_geometric_divergence`` books their share instead; a beam behind a central obstruction (``Obstruction.obstruct``), a
         probe, a beam of unknown power, an observation plane (``_leg_end``) and another patch of the same facet surface
         (``FACET_EDGE_DIVIDES_BEAM``) keep their own rules."""
         if not pk.gstate.valid or self.bounding or pk.power_bound_W is not None or pk.chief_obstructed or not pk.pupil_total:
@@ -699,11 +699,11 @@ class ApertureClipping:
         each keeps its share along its ray, so the aperture passes the share ``f = n_pass / n_live`` of the live pupil
         samples. The cut rays retire (as with a valid Gaussian state), the packet's power is scaled by ``f`` and the rest,
         ``p_in (1 - f)``, is booked ``APERTURE_TRUNCATION``. Outside the element's own body the cut light beyond the element's
-        support goes on physically beside it (as ``_spill_beside`` for a Gaussian beam): the share of the cut samples that
+        support goes on physically beside it (as ``ApertureClipping.spill_beside`` for a Gaussian beam): the share of the cut samples that
         land beyond the support, and of those on the support whose cells may reach beyond it, is recorded as an
         ``UntracedBranch`` with the cut rays. The power is a sampled quantity: its resolution grows by the samples whose cell
-        may straddle the cut (``_boundary_cells``, and the passing samples at the frontier of the live ones whose cell the
-        edge may reach, ``_frontier_cells``) over the samples that pass, as a fraction of the power that passes
+        may straddle the cut (``pupil_cells.boundary_cells``, and the passing samples at the frontier of the live ones whose cell the
+        edge may reach, ``pupil_cells.frontier_cells``) over the samples that pass, as a fraction of the power that passes
         (``_Packet.sampling``). Diffraction at the edge is not modelled. The Gaussian beam metrics stay unavailable behind it
         (the state keeps its reason). With no pupil sample left the power that passes is not computed: ``_not_computed``."""
         annulus = pk.alive & pk.pupil_mask()
@@ -719,7 +719,7 @@ class ApertureClipping:
         support = support_of(surf)
         if pk.medium not in self.interior.get(surf.owner_id, ()) and support.shape != "none":
             # the cut light beyond the element's support passes beside it: the samples cut there, and those cut on the
-            # support whose cells may reach beyond it (``_sampling_boundary`` between the two)
+            # support whose cells may reach beyond it (``pupil_cells.sampling_boundary`` between the two)
             beside = cut & ~aperture_inside(support, h.u, h.v, 0.0)
             reach = int(beside.sum()) + pupil_cells.sampling_boundary(pk, cut, beside)
             if reach:
@@ -753,7 +753,7 @@ class ApertureClipping:
         area the opening; ``GEOMETRIC_POWER_BASIS`` where it is not all), with the packet's sampling resolution compounded
         with that step's (``(share, sampling)``). Where it is not computable, why (a ``dict`` for ``_not_computed``): no live
         pupil sample, none on the area, or samples that do not follow the beam's diffraction while the area's edge is within
-        its reach (``_unresolved_reach``)."""
+        its reach (``ApertureClipping.unresolved_reach``)."""
         live = pk.alive & pk.pupil_mask()
         if not bool(live.any()):
             return {"pupil_rays_live": 0}
@@ -792,7 +792,7 @@ class ApertureClipping:
     def unresolved_reach(self, pk: _Packet, surf: SurfaceG, h: Hits, live: NDArray[np.bool_],
                           region: ApertureG) -> dict[str, Any] | None:
         """``None`` where the live pupil samples ``live`` represent the beam for the region ``region`` of the surface (its
-        clear aperture, a plane's active area): their picture follows the beam's diffraction (``_sample_picture``), or the
+        clear aperture, a plane's active area): their picture follows the beam's diffraction (``PupilCells.sample_picture``), or the
         region holds the beam in either picture (a disc about the chief ray of ``aperture_quad_extent_sigmas`` times the
         larger of the samples' farthest radius and the spread beyond them, where the Gaussian tail is nil, fits in it).
         Otherwise the numbers that say why (for ``_not_computed``)."""

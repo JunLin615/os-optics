@@ -93,7 +93,7 @@ def cell_grid(pk: _Packet, live: NDArray[np.bool_], cut: NDArray[np.bool_]) -> t
 
 def boundary_cells(pk: _Packet, live: NDArray[np.bool_], cut: NDArray[np.bool_], *,
                     outer: bool = True) -> NDArray[np.bool_]:
-    """The cells (``_cell_grid``) of the live pupil samples ``live`` that may straddle the cut of a clear aperture
+    """The cells (``cell_grid``) of the live pupil samples ``live`` that may straddle the cut of a clear aperture
     (``cut``), in samples' shares: one of whose live neighbours met the other fate there (passed / cut), and (``outer``)
     a passing sample of the outermost ring (its cell reaches out to the Gaussian's tail, which a finite aperture cuts):
     up to its whole share may be on the other side. Samples retired earlier do not count as neighbours: the live
@@ -109,7 +109,7 @@ def boundary_cells(pk: _Packet, live: NDArray[np.bool_], cut: NDArray[np.bool_],
 
 def sampling_boundary(pk: _Packet, live: NDArray[np.bool_], cut: NDArray[np.bool_]) -> int:
     """How many live pupil samples ``live`` may have a cell that straddles the cut of a clear aperture (``cut``):
-    ``_boundary_cells`` counted."""
+    ``boundary_cells`` counted."""
     return int(boundary_cells(pk, live, cut).sum())
 
 
@@ -120,13 +120,13 @@ def mark_edge_cells(pk: _Packet, cells: NDArray[np.bool_]) -> None:
 
 
 def frontier_cells(cfg: NumericalConfig, pk: _Packet, passing: NDArray[np.bool_], h: Hits, region: ApertureG) -> NDArray[np.bool_]:
-    """The cells (``_cell_grid``) of the passing live pupil samples ``passing`` at the frontier of the live samples --
+    """The cells (``cell_grid``) of the passing live pupil samples ``passing`` at the frontier of the live samples --
     on the outermost ring (the cell reaches out to the Gaussian's tail), or beside a sample retired earlier or cut here
     (it reaches out to that cut's edge) -- that the edge of the region ``region`` may cut although the sample lies inside
     it: the region holds no disc about the sample as wide as the sample's spacing to its nearest passing neighbour at
     the surface (a cell's size; ``apertures.room``). An edge farther out is taken to cut nothing of the cell. A cell an edge may already have
     cut (``_Packet.edge_cells``) is not counted again: its share can be lost once. None where the region holds the image
-    of an opening the beam passed earlier (``_edge_held``): all light that passed that opening is inside the region."""
+    of an opening the beam passed earlier (``edge_held``): all light that passed that opening is inside the region."""
     grid, others = cell_grid(pk, passing, np.zeros_like(passing))
     frontier = np.zeros(grid.shape, dtype=bool)
     for other in others:
@@ -209,10 +209,10 @@ def first_order(cfg: NumericalConfig, axicon_ids: frozenset[str], tessellated_id
     """Central-difference ray-transfer matrix ``d(u, v, l_u, l_v) / d(x0, y0, a0, b0)`` from the source plane to this
     plane (``l``: direction cosines on the plane's u / v axes), from the packet's differential rays.
 
-    Behind a promoted reference ray (``_promote_reference``) the differential rays were relaunched about it, and the
+    Behind a promoted reference ray (``ApertureClipping.promote_reference``) the differential rays were relaunched about it, and the
     matrix composes their transfer from the promotion with the chief ray's up to it (``_Packet.transfer_base``): it
     is about two different rays, an approximation within the aberration between them. It is used only where
-    ``promoted`` is asked for (the samples' diffraction spread, ``_sample_picture``); an arrival reports none
+    ``promoted`` is asked for (the samples' diffraction spread, ``PupilCells.sample_picture``); an arrival reports none
     (``TRANSFER_PROMOTED``)."""
     if pk.reference_promoted and not promoted:
         return None, TRANSFER_PROMOTED
@@ -271,7 +271,7 @@ class PupilCells:
         beam's radius, slopes of its wavefront), so through a paraxial system of ray-transfer matrix ``[[A, B], [C, D]]``
         from the source plane they land at ``(A + B / R) x0`` while the beam's radius is ``|A + B / q| w``: the rays'
         picture and ``B theta`` added in quadrature (``theta = lambda M^2 / (pi n w)``, ``_Packet.launch_spread``). ``B`` is
-        the differential rays' (``_first_order``); the spread is the largest semi-axis of the image of the launch angles'
+        the differential rays' (``first_order``); the spread is the largest semi-axis of the image of the launch angles'
         ellipse, ``B diag(theta_x, theta_y)``. A beam truncated on its way spreads at least as fast as that Gaussian."""
         rows = np.flatnonzero(live)
         du, dv = h.u[rows] - h.u[0], h.v[rows] - h.v[0]

@@ -129,7 +129,7 @@ class _Packet:
     # it crossed sample the rays without moving them (``Observations.observation_event``), so every ray stays where the leg began.
     leg_t: float = 0.0
     # The chief ray fell on a central obstruction: from there it is a reference axis (no light travels along it in the
-    # geometric model), the packet carries the annulus's power and its live pupil rays are the annulus (``_pass_obstruction``).
+    # geometric model), the packet carries the annulus's power and its live pupil rays are the annulus (``Obstruction.pass_obstruction``).
     # ``gstate`` is then the *unobstructed* beam's Gaussian state, carried on only as the envelope that bounds where the
     # annulus can be (an arrival reports it out of model scope, ``GAUSSIAN_CENTRAL_OBSTRUCTION``).
     chief_obstructed: bool = False
@@ -238,7 +238,7 @@ class _Packet:
     coherent_twin: bool = False
     # The bounded shares surfaces took of the beam on the legs behind it: (surface id, the most power it took there in W,
     # the leg -- ``interactions`` when it was taken). A surface beside the chief ray the beam's tail may meet
-    # (``FootprintBounds.tail_beside_chief``) or pupil rays meet first (``_met_beside_chief``), an absorbing plane part of the beam
+    # (``FootprintBounds.tail_beside_chief``) or pupil rays meet first (``ApertureClipping.met_beside_chief``), an absorbing plane part of the beam
     # crosses (``_leg_end``). The beam's power follows its chief ray and still counts that light; every later element is
     # passive, so the light missing behind any of them is at most the light taken: each bound stays in W, unscaled, and
     # is inherited whole by every branch. An observation plane reads the beam on ``[P - S, P]`` (``_do_observe``).

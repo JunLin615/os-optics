@@ -1,4 +1,4 @@
-"""The conditions of the second-harmonic model (``Tracer._second_harmonic``) beyond one continuous-wave pass through a clear
+"""The conditions of the second-harmonic model (``SecondHarmonic.generate``) beyond one continuous-wave pass through a clear
 crystal: a pulsed source, a line of stated width, cascaded crystals, an absorbing crystal and a detuning onto a zero of the
 tuning curve. Each case was a review finding (a pulsed source graded PASS with the continuous-wave value, a crash on a stated
 linewidth, cascaded crystals added incoherently, an absorbing crystal's harmonic generated at its entrance face, a refusal at

@@ -62,7 +62,7 @@ if TYPE_CHECKING:
 def sample(paths: PacketOperations, accounting: TraceAccounting, pk: _Packet, hit: Hits, rows: NDArray[np.bool_]) -> tuple:
     """Put the rays ``rows`` where each crosses an observation plane (``hit``, from where the leg began), for that plane
     to sample: positions, optical paths, lengths, the chief ray's power after the bulk absorption on the way, Gaussian beam
-    and group delay. Returns what ``_restore`` puts back (observation planes never move a ray)."""
+    and group delay. Returns what ``restore`` puts back (observation planes never move a ray)."""
     held = (pk.o, pk.opl, pk.length, pk.jones, pk.gstate, pk.gpl, pk.gdd, pk.dispersive, pk.segment_mm, pk.alive, pk.power_scope,
             pk.met_first, pk.left_beyond, pk.taken_at, pk.taken_upper_W, pk.taken_lower_W)
     dt = np.where(rows, hit.t, 0.0)
@@ -249,8 +249,8 @@ class Observations:
         """The surfaces that take part of the beam out of it, or turn it, before it reaches the plane ``si`` (``hit``; an
         absorbing plane as a transparent one) that the chief ray crosses on this leg (``decisions.taken_before``: absorbing planes, surfaces a live
         pupil ray meets first -- ``t_block`` / ``nearest``, each ray's first surface that stops or turns it --, the
-        physical surface the chief ray meets next, ``_next_surface``, and the reflecting surface the leg began at,
-        ``_start_surface``): the power the plane records (the beam's, which follows its chief ray) is then not the power that
+        physical surface the chief ray meets next, ``StraightPropagation.next_surface``, and the reflecting surface the leg began at,
+        ``FootprintBounds.start_surface``): the power the plane records (the beam's, which follows its chief ray) is then not the power that
         reaches it (``power_scope``). Returns all of them, and apart the start surface when it is one; or, when every one
         counted states a supported bound of the power it takes (``TakenBefore.bound_W``), none of them as out of scope but
         all as taken before the plane with the sum of their bounds (``TakenShares``)."""
