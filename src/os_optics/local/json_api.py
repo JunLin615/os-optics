@@ -25,7 +25,7 @@ Some refusals have their own codes: ``validate_assembly_package(package)`` (the 
 False, "error": {"code": <DrawingErrorCode>, "problems": [{"code": ..., "message": ...}]}}``; ``commercial_submission(run_files,
 customer_constraints=None)`` (the exact body and ``Idempotency-Key`` of the commercial submission of a run the host holds,
 ``os_optics.local.submission``) refuses a file set that does not verify with ``{"ok": False, "error": {"code":
-"RUN_DIRECTORY_INCONSISTENT", "problems": [...]}}``. ``update_project(document, ops, options=None)`` applies the
+"RUN_DIRECTORY_INCONSISTENT", "problems": [...]}}``. ``update_project(document, ops, options=None, pattern_files=None)`` applies the
 Project edit operations atomically and reports the check of the result (``os_optics.local.project_ops``),
 ``run_freshness(document, run, verify=False)`` says
 whether a run is current for a Project, ``inspect_optical_solids(document)`` whether the optical bodies are possible
@@ -1122,13 +1122,15 @@ def _check_configurations(project: ProjectDocumentV2, catalog: Any, pattern_file
 UPDATE_OPTIONS = ("expected_project_hash", "require_check")
 
 
-@api_method("project")
-def update_project(document: Any, ops: Any, options: Any = None) -> dict[str, Any]:
+@api_method("project", file_map="pattern_files")
+def update_project(document: Any, ops: Any, options: Any = None, pattern_files: Any = None, *, pattern_dir: Any = None) -> dict[str, Any]:
     """Apply field-level Project edit operations (``os_optics.local.project_ops``) to a Project and report the check of the result (``check_project``) -- atomically.
 
     ``document``: the Project; ``ops``: a non-empty list of ``{"op": NAME, ...}``; ``options``: ``{"expected_project_hash":
     H, "require_check": B}`` (both optional; the Project's osc1 hash the operations were written against; ``require_check``
-    true refuses an edit whose result the check does not accept).
+    true refuses an edit whose result the check does not accept). ``pattern_files``: ``{file name: bytes}`` of the edited
+    Project's ``FILE`` modulator patterns, which the check reads (as ``check_project``; a Project given as a file path finds
+    them beside it, and ``pattern_dir`` -- Python hosts, ``project update --pattern-dir`` -- names their directory).
 
     Success: ``{"ok": True, "project", "project_hash", "engine_input_hash", "base_project_hash", "changed", "affected":
     [{kind, id, change, fields}], "already_present": [{op_index, op, kind, id}], "check": {"ok", "problems"}, "warnings",
@@ -1154,7 +1156,8 @@ def update_project(document: Any, ops: Any, options: Any = None) -> dict[str, An
                                        "problems": [{"code": "BAD_ARGUMENT", "message": message}]}}
     try:
         update = _update_project(document, ops, expected_project_hash=options.get("expected_project_hash"),
-                                 require_check=options.get("require_check", False))
+                                 require_check=options.get("require_check", False), pattern_files=pattern_files,
+                                 pattern_dir=pattern_dir)
     except ProjectUpdateError as exc:
         return {"ok": False, "error": exc.as_dict()}
     return {"ok": True, **update.as_dict()}
@@ -2684,7 +2687,7 @@ def inspect_optical_solids(document: Any, configuration_id: str | None = None, *
     try:
         band = _edge_band(edge_review_ratio)
         project = configured_project(document, configuration_id)
-        lowered = lower_project(project, catalog, check_solids=False)
+        lowered = lower_project(project, catalog, check_solids=False, require_pattern_files=False)  # (no pattern array is read)
     except LocalRunError as exc:
         return _error(exc.problems)
     return {"ok": True, **inspect_lowered(lowered, project, edge_band=band).as_dict(),
@@ -2715,7 +2718,7 @@ def _section_elements(document_or_run: Any) -> tuple[list[Any], tuple[Any, ...],
         scene = OpticalSimulationSceneV1.model_validate(scene_doc)
         return scene_section_elements(scene), tuple(scene.beam_paths), tuple(scene.observation_planes)
     project = load_project(document_or_run)
-    lowered = lower_project(project, check_solids=False)
+    lowered = lower_project(project, check_solids=False, require_pattern_files=False)  # (a section reads no pattern array)
     catalog = None
     if any(c.product is not None for c in project.components):
         catalog = load_public_catalog(None, catalog_version=pinned_catalog_version(project))
@@ -2800,7 +2803,7 @@ def project_layout(document: Any, view_settings: Any = None) -> dict[str, Any]:
     try:
         project = load_project(document)
         settings = _view_settings(view_settings) or OpticalViewSettingsV1()
-        lowered = lower_project(project, check_solids=False, require_source=False)
+        lowered = lower_project(project, check_solids=False, require_source=False, require_pattern_files=False)  # (geometry alone)
         catalog = load_public_catalog(None, catalog_version=lowered.catalog_version) if lowered.catalog_version is not None else None
         axes, unavailable = nominal_axes(lowered.request, settings.free_ray_display_length_mm, settings.coordinate_decimals)
         layout = build_project_layout(project=project, catalog=catalog, request=lowered.request, compiled={e.instance_id: e for e in lowered.elements},
@@ -2925,7 +2928,7 @@ def _engine_request_document(document: Any) -> Any:
 
 @api_method("analysis")
 def linear_optical_network(document: Any, options: Any = None, configuration_id: str | None = None, *,
-                           catalog: Any = None) -> dict[str, Any]:
+                           catalog: Any = None, pattern_files: Any = None, pattern_dir: Any = None) -> dict[str, Any]:
     """The linear optical network of a Project (module docstring): ``{"ok": True, "network", "contract_hash"}``.
 
     ``document``: a Project document (as ``check_project`` takes it) or an Engine request; ``options``: ``{"wavelength_nm",
@@ -2933,7 +2936,9 @@ def linear_optical_network(document: Any, options: Any = None, configuration_id:
     of the one the Project pins (Python hosts; the browser installs its catalog with ``install_catalog``);
     ``configuration_id`` (``project network --configuration``): the configuration to export, of a Project that declares
     configurations (named in the reply as ``configuration_id``; ``CONFIGURATION_UNKNOWN`` for an id it does not declare);
-    the export equals that of the configured Project given as a Project of its own."""
+    the export equals that of the configured Project given as a Project of its own. ``pattern_files`` / ``pattern_dir``
+    (Python hosts; ``project network --pattern-dir``): where the Project's ``FILE`` modulator patterns are read from, as
+    for ``check_project`` (a Project given as a file path finds them beside it)."""
 
     from ..network import NetworkExportError
     from .network import export_linear_optical_network, export_request_network
@@ -2946,7 +2951,9 @@ def linear_optical_network(document: Any, options: Any = None, configuration_id:
             except ValidationError as exc:
                 return _error([LocalRunProblem(LocalRunErrorCode.ENGINE_INPUT_INVALID, f"not a valid Engine request: {_validation_message(exc)}")])
         else:
-            network = export_linear_optical_network(document, catalog=catalog, options=options, configuration_id=configuration_id)
+            files, pattern_dir = _pattern_sources(pattern_files, document, pattern_dir)
+            network = export_linear_optical_network(document, catalog=catalog, options=options, configuration_id=configuration_id,
+                                                    pattern_files=files, pattern_dir=pattern_dir)
     except LocalRunError as exc:
         return _error(exc.problems)
     except NetworkExportError as exc:

@@ -209,11 +209,12 @@ class _Trace:
     inputs: dict[tuple[str, int], tuple[float, float]]  # line -> (wavelength nm, input power W)
 
 
-def _trace(request: dict[str, Any], wanted: set[str], parsed: GhostRequestV1, scale: int) -> _Trace:
+def _trace(request: dict[str, Any], wanted: set[str], parsed: GhostRequestV1, scale: int, patterns: Any) -> _Trace:
+    """``patterns``: the run's modulator pattern store (``RunResults.patterns``)."""
     validated = ValidationRequest.model_validate(request)
     cfg = validated.configuration.numerical.model_copy(update={"max_paths": parsed.max_paths, "max_trace_steps": parsed.max_trace_steps})
     library = MaterialLibrary(validated.project.materials, cfg)
-    scene, _poses = lower_scene(validated.project, cfg, library)
+    scene, _poses = lower_scene(validated.project, cfg, library, patterns=patterns)
     sources = [replace(src, ring_count=src.ring_count * scale, points_per_ring=src.points_per_ring * scale) for src in scene.sources
                if src.source_id in wanted]
     scene = replace(scene, sources=sources, emitters=[])
@@ -391,8 +392,9 @@ def ghosts(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
     findings = results._scope_findings() or ()
     applied: list[list[dict[str, Any]]] = []
     if traced:
-        coarse = _trace(results.request, traced, parsed, 1)
-        fine = _trace(results.request, traced, parsed, REFINEMENT_FACTOR) if parsed.convergence else coarse
+        patterns = results.patterns
+        coarse = _trace(results.request, traced, parsed, 1, patterns)
+        fine = _trace(results.request, traced, parsed, REFINEMENT_FACTOR, patterns) if parsed.convergence else coarse
         exhausted = tuple(sorted(set(coarse.tracer.schedule.exhausted) | set(fine.tracer.schedule.exhausted)))
         budgets = BudgetUsage(limits=budget_limits(max_paths=parsed.max_paths, max_trace_steps=parsed.max_trace_steps,
                                                    max_interactions_per_path=fine.tracer.cfg.max_interactions_per_path),

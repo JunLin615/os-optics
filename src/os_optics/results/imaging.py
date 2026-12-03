@@ -624,7 +624,8 @@ def outside_model(quantity: Quantity, marks: list[tuple[str, frozenset[Any], tup
 def _trace(results: Any, monitor: str, source: str, preferred: dict[tuple[str, float], str], count: int, radius: float,
            crossing: int | None) -> dict[float, FieldRays]:
     arriving = {arrival.beam.path_id for arrival in results._observation(monitor).arrivals}
-    traced = trace_fields(results.request, monitor, {source}, preferred, launch_grid(count, radius), crossing, arriving)
+    traced = trace_fields(results.request, monitor, {source}, preferred, launch_grid(count, radius), crossing, arriving,
+                          patterns=results.patterns)
     return {wavelength: rays for (src, wavelength), rays in traced.items() if src == source}
 
 

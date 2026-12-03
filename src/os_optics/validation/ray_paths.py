@@ -36,6 +36,7 @@ a query that needs pupil rays refuses it (``PUPIL_RAYS_NOT_RECORDED``) instead o
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -343,14 +344,16 @@ def _ray_path(path: OpticalPath, rec: _Recording) -> RayPath:
     )
 
 
-def validate_with_ray_paths(request: ValidationRequest) -> tuple[ValidationResult, RayPathTrace]:
+def validate_with_ray_paths(request: ValidationRequest, *, patterns: Mapping[str, Any] | None = None
+                            ) -> tuple[ValidationResult, RayPathTrace]:
     """``validate(request)`` plus the chief / pupil ray paths of its one physics trace (never raises, like ``validate``).
+    ``patterns``: the arrays of the request's modulator pattern files by SHA-256 (``os_optics.evaluate(patterns=)``).
 
     The result is exactly ``validate(request)``'s. The trace is ``NOT_TRACED`` when that run produced no trace: an
     unsupported ``project_schema_version``, ``run_physics`` disabled, or a run that failed (``message`` names the issue).
     """
     recorder = _RayPathRecorder()
-    return recorded_ray_paths(request, evaluate(request, recorder=recorder), recorder)
+    return recorded_ray_paths(request, evaluate(request, recorder=recorder, patterns=patterns), recorder)
 
 
 def ray_path_recorder() -> TraceObserver:

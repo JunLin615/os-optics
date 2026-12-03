@@ -943,18 +943,21 @@ def _base_document(document: Any) -> tuple[dict[str, Any], str | None]:
 
 
 def update_project(document: Any, ops: Any, *, expected_project_hash: str | None = None, catalog: Any = None,
-                   require_check: bool = False) -> ProjectUpdate:
+                   require_check: bool = False, pattern_files: Any = None, pattern_dir: Any = None) -> ProjectUpdate:
     """Apply ``ops`` (module docstring) to a Project and report the check of the result (``json_api.check_project``) --
     atomically: a refusal raises ``ProjectUpdateError`` and nothing changes. The edited document must be a Project
     (``PROJECT_REJECTED`` otherwise); the check is reported in the update (``check_ok``, ``check_problems``) and, with
     ``require_check``, required (``PROJECT_REJECTED`` with the check's problems). ``document``: a Project document (dict,
     JSON text or bytes, a file path) or a ``ProjectDocumentV2``; ``expected_project_hash``: the osc1 hash the operations
     were written against (``PROJECT_CHANGED`` when the Project's hash differs); ``catalog``: a catalog release to check
-    against instead of the one the Project pins."""
+    against instead of the one the Project pins. ``pattern_files`` (``{file name: bytes}``) and ``pattern_dir`` (default:
+    the directory of a Project given as a file path): where the check reads the edited Project's ``FILE`` modulator
+    patterns (``local/patterns.py``), as ``check_project`` does."""
 
     from .catalog import load_project
     from .errors import LocalRunError
     from .json_api import check_project
+    from .patterns import project_directory
 
     if not isinstance(require_check, bool):
         raise ProjectUpdateError(PROJECT_OP_INVALID, "require_check is true or false", op_index=-1, op_code="BAD_ARGUMENT",
@@ -980,7 +983,8 @@ def update_project(document: Any, ops: Any, *, expected_project_hash: str | None
         project = load_project(edited)
     except LocalRunError as exc:  # (no Project: there is nothing to keep, with or without the check)
         raise ProjectUpdateError(PROJECT_REJECTED, refused, problems=[p.as_dict() for p in exc.problems]) from None
-    check = check_project(project, catalog=catalog)
+    check = check_project(project, pattern_files, catalog=catalog,
+                          pattern_dir=pattern_dir if pattern_dir is not None else project_directory(document))
     if require_check and not check["ok"]:
         extra = {"optical_solids": check["optical_solids"]} if check.get("optical_solids") is not None else {}
         raise ProjectUpdateError(PROJECT_REJECTED, refused, problems=check["error"]["problems"], **extra)

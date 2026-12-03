@@ -129,6 +129,19 @@ def _scope(reading: ReadingV1, configuration_id: str | None) -> QuantityScope:
                          path_id=path if isinstance(path, str) else None, surface_id=None, wavelength_nm=reading.wavelength_nm)
 
 
+#: The clause a target's grading adds to the message of a value known to lie in an interval (``metrics._graded``): a
+#: reading has no comparison, so its message keeps the interval and drops the verdict.
+GRADED_CLAUSE = ": the target is met"
+
+
+def _reading_message(message: str | None) -> str | None:
+    """A reading's message: its comparison-free target's, less the verdict on a target that does not exist."""
+
+    if message and message.endswith(GRADED_CLAUSE):
+        return message[:-len(GRADED_CLAUSE)]
+    return message
+
+
 def reading_quantity(reading: ReadingV1, mv: Any, result: Any, configuration_id: str | None = None,
                      marks: tuple[tuple[str, tuple[Any, ...]], ...] = ()) -> ReadingResultV1:
     """The answer to ``reading`` from its measurement ``mv`` (``MetricValue``) and the result of its comparison-free target
@@ -143,7 +156,7 @@ def reading_quantity(reading: ReadingV1, mv: Any, result: Any, configuration_id:
             code=LocalRunErrorCode.READING_AMBIGUOUS.value, message=result.message or mv.message,
             candidates=tuple(ReadingCandidate.model_validate(c) for c in mv.candidates)))
     common = dict(quantity_id=reading.reading_id, name=reading.metric, unit=result.unit or mv.unit or None,
-                  scope=_scope(reading, configuration_id), message=result.message, depends_on=codes)
+                  scope=_scope(reading, configuration_id), message=_reading_message(result.message), depends_on=codes)
     reason = codes[0] if codes else result.status.value
     basis: ValueBasis | None = basis_of(result, "value")
     status = result.status

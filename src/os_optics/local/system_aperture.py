@@ -20,6 +20,7 @@ from .compile import environment_air, surrounding_index
 from .configurations import configured_project
 from .lowering import lower_project
 from .paraxial import paraxial_analysis
+from .patterns import project_directory
 from .stop_pupil import projected_stop
 
 
@@ -53,7 +54,7 @@ def _geometry(project, source_id, catalog, lowered=None):
     pupil_z = aperture.entrance_pupil_z_mm
     if aperture.kind == 'FLOAT_BY_STOP':
         if lowered is None:
-            lowered = lower_project(project, catalog, check_solids=False)
+            lowered = lower_project(project, catalog, check_solids=False, require_pattern_files=False)  # (geometry alone)
         pupil_z, radius = projected_stop(project, lowered)
     distance = abs(pupil_z - float(field.nominal_pose.position_mm[2]))
     if distance == 0 and aperture.object_conjugate == 'FINITE':
@@ -134,15 +135,20 @@ def _trace_component(scene, library, cfg, src, spectrum, share, origins, directi
 
 
 def trace_system_pupil(project: Any, *, source_id: str, pupil_coordinates: Sequence[Sequence[float]] = _DEFAULT_PUPIL,
-                       wavelength_nm: float | None = None, configuration_id: str | None = None, catalog: Any = None) -> dict:
+                       wavelength_nm: float | None = None, configuration_id: str | None = None, catalog: Any = None,
+                       pattern_files: Any = None, pattern_dir: Any = None) -> dict:
     """Trace geometric rays at normalized (X, Y) entrance-pupil coordinates through the selected native Project.
 
     The default samples the center and four cardinal rim points. Explicit radii greater than one probe physical clipping
     outside the declared pupil. All emitted lines share the primary aiming geometry. A named wavelength selects one line,
-    or the primary reference at zero emitted power if it is absent from the source spectrum.
+    or the primary reference at zero emitted power if it is absent from the source spectrum. ``pattern_files`` /
+    ``pattern_dir`` (default: the directory of a Project given as a file path): where the Project's ``FILE`` modulator
+    patterns are read from (``local/patterns.py``), which the trace needs.
     """
+    if pattern_dir is None:
+        pattern_dir = project_directory(project)
     document = configured_project(project, configuration_id)
-    lowered = lower_project(document, catalog)
+    lowered = lower_project(document, catalog, pattern_files=pattern_files, pattern_dir=pattern_dir)
     geometry = _geometry(document, source_id, catalog, lowered)
     coords = np.asarray(pupil_coordinates, dtype=float)
     if coords.ndim != 2 or coords.shape[1] != 2 or not len(coords) or not np.isfinite(coords).all():
@@ -150,7 +156,7 @@ def trace_system_pupil(project: Any, *, source_id: str, pupil_coordinates: Seque
     request = lowered.request
     cfg = request.configuration.numerical
     library = MaterialLibrary(request.project.materials, cfg)
-    scene, _ = lower_scene(request.project, cfg, library)
+    scene, _ = lower_scene(request.project, cfg, library, patterns=lowered.patterns)
     source = next(s for s in scene.sources if s.source_id == source_id)
     origins, directions = _launch_points(source, geometry, coords)
     spectrum = source.spectrum

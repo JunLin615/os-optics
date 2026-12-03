@@ -66,7 +66,7 @@ def _solids(args: argparse.Namespace) -> int:
     try:
         configuration_id = getattr(args, "configuration_id", None)
         project = configured_project(document, configuration_id)
-        lowered = lower_project(project, catalog, check_solids=False)
+        lowered = lower_project(project, catalog, check_solids=False, require_pattern_files=False)  # (no pattern array is read)
     except LocalRunError as exc:
         print(json.dumps(exc.as_dict(), indent=2, ensure_ascii=True))
         return LOCAL_INPUT_ERROR

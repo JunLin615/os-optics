@@ -23,6 +23,7 @@ from ..network.export import export_scope_projects
 from ..validation.ray_paths import validate_with_ray_paths
 from .catalog import installed_catalogs, load_project, load_public_catalog, pinned_catalog_version
 from .lowering import lower_project
+from .patterns import project_directory
 from .validity import model_scope_issues
 
 
@@ -42,25 +43,30 @@ def _catalog_sha256(catalog_version: str) -> str | None:
 
 
 def export_linear_optical_network(project: Any, *, catalog: Any = None, options: NetworkExportOptionsV1 | dict | None = None,
-                                  model_kind: str | None = None, configuration_id: str | None = None) -> LinearOpticalNetworkV1:
+                                  model_kind: str | None = None, configuration_id: str | None = None, pattern_files: Any = None,
+                                  pattern_dir: Any = None) -> LinearOpticalNetworkV1:
     """The linear optical network of a Project (``ProjectDocumentV2``, its JSON document / text, or a file path).
 
     ``catalog`` defaults to the release the Project pins (else the active one), as for a run; a Project without catalog
     components loads none and its provenance names none. ``options``:
     ``NetworkExportOptionsV1`` or its JSON form (``wavelength_nm``, ``source_ids``, ``observation_ids``,
     ``mode_overlap_tolerance``). ``configuration_id``: the configuration to export, of a Project that declares
-    configurations (``configurations.configured_project``). Raises ``LocalRunError`` for a Project the runtime cannot
-    simulate and ``NetworkExportError`` for optics that are not a linear optical network."""
+    configurations (``configurations.configured_project``). ``pattern_files`` / ``pattern_dir`` (default: the directory of
+    a Project given as a file path): where its ``FILE`` modulator patterns are read from (``local/patterns.py``), which the
+    probe traces take. Raises ``LocalRunError`` for a Project the runtime cannot simulate and ``NetworkExportError`` for
+    optics that are not a linear optical network."""
 
     from .configurations import configured_project  # (configurations.py imports the run, which imports this package's lowering)
 
+    if pattern_dir is None:
+        pattern_dir = project_directory(project)
     document = configured_project(project, configuration_id)
     explicit = catalog is not None
     uses_catalog = any(c.product is not None for c in document.components)
     public_catalog = None  # as for a run: a Project without catalog components needs (and names) no catalog
     if uses_catalog:
         public_catalog = load_public_catalog(catalog, catalog_version=pinned_catalog_version(document) if catalog is None else None)
-    lowered = lower_project(document, public_catalog, model_kind=model_kind)
+    lowered = lower_project(document, public_catalog, model_kind=model_kind, pattern_files=pattern_files, pattern_dir=pattern_dir)
     options = _options(options)
     request = lowered.request
     warnings: dict[tuple[str, str], ValidityIssueV1] = {}
@@ -69,7 +75,7 @@ def export_linear_optical_network(project: Any, *, catalog: Any = None, options:
         outputs = set(options.observation_ids if options.observation_ids is not None
                       else (o.observation_id for o in request.project.observations))
         for project in export_scope_projects(request.project, request.configuration.numerical, options):
-            result, ray_paths = validate_with_ray_paths(request.model_copy(update={"project": project}))
+            result, ray_paths = validate_with_ray_paths(request.model_copy(update={"project": project}), patterns=lowered.patterns)
             # (a tabulated thin lens's own domain issues are Engine issues of the probe run, which the export refuses itself)
             for issue in model_scope_issues(lowered, result, ray_paths, tabulated_domains=False):
                 location = f"component {issue.instance_id}" + (f" surface {issue.surface_id}" if issue.surface_id else "")
@@ -90,7 +96,7 @@ def export_linear_optical_network(project: Any, *, catalog: Any = None, options:
         project_hash=document.content_hash(),
         catalog_version=lowered.catalog_version if uses_catalog else None,
         catalog_sha256=None if not uses_catalog or explicit else _catalog_sha256(lowered.catalog_version),
-        warnings=tuple(warnings.values()))
+        warnings=tuple(warnings.values()), patterns=lowered.patterns)
 
 
 def export_request_network(request: ValidationRequest | dict | str | bytes, *, options: NetworkExportOptionsV1 | dict | None = None
