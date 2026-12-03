@@ -9,8 +9,8 @@ use and then at most hourly; offline, the stored release is used):
   [--focal-length-mm F [--focal-tolerance-mm T] | --focal-min-mm MIN --focal-max-mm MAX] [--focal-sign positive|negative]
   [--readiness ORDERABLE|SIMULATION_ONLY] [--mounting AVAILABLE|NOT_AVAILABLE] [--offset N] [--limit N]``: published optical
   products as compact rows (JSON; ``total`` counts every match; each row states whether OpenSci supplies the product,
-  whether OpenSci mounts it and its delivered form; the focal filters compare the signed nominal focal length:
-  ``FocalLengthQuery``);
+  whether OpenSci mounts it, its delivered form and, for a spatial light modulator, its mechanism, pixel count and pitch;
+  the focal filters compare the signed nominal focal length: ``FocalLengthQuery``);
 * ``os-optics catalog show OS-OPT-...``: one product's public document (specifications, simulation models, geometry);
 * ``os-optics project example [--kind KIND | --folded]``: a complete reference ``ProjectDocumentV2`` to copy and edit
   (kinds: focus, folded, beam_expander, relay_4f, folded_expander, dichroic_routing, polarization,

@@ -57,6 +57,10 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
     (`BEAM_POWER_UNKNOWN`) and a ghost carrying such light `UNKNOWN`, never a `KNOWN` 0.
   - `set_component_product` / `set_component_model` keep the component's pattern; a native modulator's component
     template shows a uniform start pattern.
+  - `catalog list` and `catalog_products(summary=True)` list a catalog that holds a modulator product (#179; it failed
+    with an internal error, exit 70). A modulator's row states fidelity `IDEAL_THIN_ELEMENT`, as the 3D view does, and
+    its `mechanism`, `pixel_count` (`[columns, rows]`) and `pitch_mm` (`[x, y]`); `--wavelength-nm` / `wavelength_nm`
+    select it within its product's `working_band_nm`. The rows of other products are unchanged.
   - Contracts: Engine schema 1.13.0 (the `modulator` interaction); public catalog schema 3.7 (category `MODULATOR`,
     forms `LCOS_PHASE_MODULATOR` and `DIGITAL_MICROMIRROR_DEVICE`; no published catalog carries one yet). Projects stay
     `2.0`: `modulator_pattern` and the new model kind are optional, so existing Projects keep their bytes and hashes.
