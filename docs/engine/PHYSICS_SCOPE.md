@@ -3432,7 +3432,9 @@ metal mirror with the power factor `fill_factor R`.
   linear responses). The phase is carried in the polarization, not in the optical path. The power is known when `R` is
   stated, the value has a phase at the light's wavelength and, for `A` other than 1, the polarization is known.
 * Otherwise the `b_t` component (the orthogonal beam) reflects about `n` with its share of the power, known when `R` is
-  stated and the polarization is known. The `a_t` component (the modulated beam) is steered by the pattern's mean
+  stated and the polarization is known. Of a beam whose polarization is open (magnitudes with an arbitrary relative
+  phase, behind a TE / TM response) either component may carry all of it: each beam is bounded by `fill_factor R` of the
+  whole incident power. The `a_t` component (the modulated beam) is steered by the pattern's mean
   phase gradient across the spot: the ramp `(g_u, g_v)` (rad/mm) is the spot-weighted mean of the pixel-to-pixel
   phase steps, each wrapped into `[-pi, pi]`, and adds to the tangential wavevector,
   `n t' = n t_specular + (lambda / 2 pi) (g_u u + g_v v)`. A blazed ramp of `P` pixels of pitch `p` per `2 pi` steers by
@@ -3472,11 +3474,18 @@ scalars for the analysis document.
 
 **Field.** The illuminated region is the rectangle of pixels within `roi_beam_radii` (default 3) beam radii of a beam's footprint, clipped to the
 array; every reported array keeps the original pixel indices. Each beam's unit-power field is sampled at the pixel centres (Gaussian amplitude
-with the `|d_z|` flux factor, incident tilt, wavefront curvature) and is taken constant over a pixel apart from the tilt. A pixel's active
-aperture is the centred rectangle `pitch sqrt(fill_factor)` per axis; light on the gaps is not delivered. LCOS: the component along the
-modulated axis is multiplied by `amplitude exp(+i phase)` (a `LEVELS` pattern through the phase response at the light's wavelength), the
-orthogonal component is reflected unmodulated, the two add in irradiance; each pixel radiates `sinc(a_x (alpha - alpha_0) / lambda)
-sinc(a_y (beta - beta_0) / lambda)` about the specular direction. DMD: a mirror in state `s` radiates the same envelope about the direction its
+with the `|d_z|` flux factor, incident tilt, wavefront curvature) and is taken constant over a pixel apart from the tilt. A beam whose radius
+along a pixel axis is below two pitches has its irradiance integrated over each pixel instead (each pixel's amplitude the root of its mean
+irradiance), so its power on the array is its integral over the pixels and never more than the beam's power; below four pitches its other
+values are out of the model's domain (below). A pixel's active aperture is the centred rectangle `pitch sqrt(fill_factor)` per axis; light on the gaps is not
+delivered. LCOS: the field across the beam splits as in the trace (P10m): along `a_t = a - (a . d) d`, normalized, and `b_t = d x a_t`, the
+beam's field z component following from its x and y (the field is transverse). The `a_t` component is multiplied by `amplitude exp(+i
+phase)` (a `LEVELS` pattern through the phase response at the light's wavelength), the `b_t` component is reflected unmodulated, the two add
+in irradiance; each pixel radiates `sinc(a_x (alpha - alpha_0) / lambda) sinc(a_y (beta - beta_0) / lambda)` about the specular direction.
+Unpolarized light puts half its power in each. A beam whose polarization the run does not know (followed with its power bounded and no
+field, or with an open relative phase) is not taken as unpolarized: every summed relative power states its interval over every
+polarization, `[min(P_a, P_b), max(P_a, P_b)]` per such beam (its two components add in irradiance, so the interval is exact), with
+`POLARIZATION_UNKNOWN`; the maps take an equal split and are an estimate. DMD: a mirror in state `s` radiates the same envelope about the direction its
 tilted face reflects the beam into, and the two states add coherently, `F = E_on AF_on + E_off AF_off`. The array factor over the region's
 pixels is a matrix Fourier transform (two matrix products) onto the requested grid: any sampling, no transform-size limit.
 
@@ -3491,13 +3500,18 @@ pixel centres (x / y components when the beam states a Jones vector).
 (`gamma = sqrt(1 - alpha^2 - beta^2)`, zero for evanescent directions), each independent field scaled so that its total over every propagating
 direction equals its power on the active apertures: the relative power over the hemisphere is the delivered fraction, `fill_factor` for a DMD
 and `fill_factor (|J_a|^2 <amplitude^2> + |J_b|^2)` for an LCOS. The propagating integral uses the lattice's periodicity (the field's
-autocorrelation by FFT against the Fourier coefficients of the obliquity-weighted envelope summed over all lattice replicas). `absolute` values
+autocorrelation by FFT against the Fourier coefficients of the obliquity-weighted envelope summed over all lattice replicas, resolved with 32
+samples per lattice period): a quadrature. Against a sum over every propagating order the hemisphere holds the delivered fraction within
+1e-4 (relative) near normal incidence, 5e-4 up to 40 deg and 2e-3 up to 60 deg for pitches of 1.9 wavelengths and more, less for a coarser
+pitch (6e-4 at 60 deg for 3.8 wavelengths). `absolute` values
 multiply by the incident power on the array and the reflectance: known when both are stated, else an upper bound (`REFLECTANCE_NOT_STATED`: the
 reflectance taken as 1; `INCIDENT_POWER_UNKNOWN`: a beam's power bound), else unavailable. Several beams add in irradiance, weighted by their
 power on the array.
 
 **Validity.** Scalar diffraction of a thin pixelated plane: no fringing fields, pixel crosstalk or polarization change besides the LCOS
-projection. `FOURIER_LENS` is paraxial about the reference direction: a marginal sine (region half diagonal over `f` plus the grid's largest
+projection. Each beam's radius along each pixel axis is at least four pitches (`beam_radius_pitches`); below, the field varies within a pixel and
+every value but the incident power is `OUT_OF_MODEL_SCOPE` (`BEAM_BELOW_PIXEL_SCALE`), an estimate. At four pitches a uniform pattern's strongest
+order lies within 1 % of its wide-beam value (fill factor 0.9: 0.9 %; 3.6 % at two pitches, 0.4 % at six, 0.13 % at ten). `FOURIER_LENS` is paraxial about the reference direction: a marginal sine (region half diagonal over `f` plus the grid's largest
 sine) above 0.2 puts its maps out of the model's domain (`NA_ABOVE_SCALAR_LIMIT`).
 
 **Validated** (`tests/test_modulator_field_reference.py`, references in numpy / scipy only; `tests/test_modulator_field.py`): a charge-5
@@ -3508,7 +3522,11 @@ through a `LINEAR` and a `TABLE` response equal to their phases (1e-12); micromi
 law of reflection (on along the normal, off at 48 deg, flat at 24 deg; 1e-12), brightest at the lattice order nearest it; striped mirrors'
 orders by the grating equation (1e-12) and their powers against the plane-wave array factor x single-mirror envelope (2e-4 relative on the
 strongest orders, tolerance 2e-3); reflectance or power removed giving bounds with relative values unchanged; an aperture following an order
-(1e-3); the hemisphere total against the delivered fraction by brute force (2e-4).
+(1e-3); the hemisphere total against the delivered fraction by brute force (2e-4). `tests/test_modulator_field_light.py`: at 20 to 35 deg of
+incidence the analysis's orthogonal fraction times the reflectance equals the trace's known orthogonal power (1e-9); a beam of unknown
+polarization bounded exactly by the beam all modulated and all orthogonal (1e-9), and in a run (an upstream device without a stated
+reflectance) the order table not known and the stated case inside the bounds; beams of 2 to 20 um on 8 um pixels, on a pixel centre and on a
+corner, put their `erf` integral over the array on it (1e-6), never more than their power.
 
 ## P10. Tracer semantics
 

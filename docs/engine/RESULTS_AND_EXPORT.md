@@ -1357,8 +1357,9 @@ grid, pitch, fill factor, the phase response (LCOS) or mirror tilts (DMD), the r
 +Z) and the pattern it shows (a `UNIFORM` value or the file's array with its own dtype). A declared model and the catalog product it matches lower to
 the same device, so `set_component_product` changes the provenance of the run (`simulated_parts`, `element_models`) and not the analysis. The light
 on the device comes from tracing the run's request again in-process (the run's files and hashes are untouched): every beam that meets the device's
-face is one TEM00 beam in the device frame (position, direction, Gaussian radii and curvatures, Jones vector on the device's x / y, power). A beam
-whose power the run bounds counts with that bound; light on the back of the device is left out.
+face is one TEM00 beam in the device frame (position, direction, Gaussian radii and curvatures, the field's x / y in the device frame, power). A beam
+whose power the run bounds counts with that bound; the run follows such a beam without a field, so its polarization is not known (nor that of a
+beam behind a TE / TM response, whose relative phase is open): it is never taken as unpolarized. Light on the back of the device is left out.
 
 **Request.** `wavelength_nm` (one wavelength per analysis; it may be left out when the beams on the device share one),
 `roi_beam_radii` (default 3: the pixel region evaluated around each beam's footprint), `include_complex_field` and one `output`:
@@ -1386,14 +1387,21 @@ delivered fraction (`delivered_relative_power`: the fill factor for a DMD; for a
 polarization shares). An absolute quantity (W) is the relative one times the incident power on the array (`incident_power_on_array_W`) and the
 reflectance: `KNOWN` when both are stated; `BOUNDED` with the interval `[0, upper]` when the device states no reflectance (`REFLECTANCE_NOT_STATED`,
 the reflectance taken as 1) or a beam's power is only bounded (`INCIDENT_POWER_UNKNOWN`); else `UNKNOWN`. Relative quantities never depend on the
-reflectance.
+reflectance. On an LCOS lit by a beam of unknown polarization the summed relative powers (`delivered_relative_power`, `grid_relative_power`,
+`table_relative_power`, `collected_relative_power`) and their absolute ones are `BOUNDED` (`POLARIZATION_UNKNOWN`: between that beam all along
+the modulated field direction and all along the orthogonal one; the summary states `*_bounds`, each order row `relative_power_bounds`, each beam
+`polarization` and, for such a beam, `fraction_bounds` instead of `fractions`); the maps, the order table and the device-plane field take an
+equal split and are `UNKNOWN` with an estimate's value basis.
 
 **Document.** An analysis document (`os-optics schema analysis-result`): `identity` (Engine build, the run's `engine_input_hash` and
 `run_result_hash`, `settings_hash`), `models` (basis `scalar_fraunhofer_pixelated_modulator` with its validity checks: `pitch_over_wavelength_x/y`,
-`medium_index`, and `marginal_ray_sine` for a focal plane), `settings` (`device_id`, `surface_id`, the `configuration_id` of a configuration run, `method`,
+`beam_radius_pitches` (at least 4), `polarization_unknown_beams` for an LCOS, `medium_index`, and `marginal_ray_sine` for a focal plane), `settings` (`device_id`, `surface_id`, the `configuration_id` of a configuration run, `method`,
 `pattern` with its content and SHA-256 or uniform value, `response_digest` of the phase response used, `wavelength_nm`, `power_normalization`, the
 parsed `request`), `quantities` and `arrays` (the output's arrays, `conventions`, and `summary`: the kernel's scalars, including the region of pixels
 and the beams). A focal plane past the scalar model's sine limit (0.2) keeps its maps as an estimate and states its quantities `OUT_OF_MODEL_SCOPE`.
+A beam narrower than four pitches along a pixel axis (a beam focused on the device) states every quantity but the incident power on the array
+`OUT_OF_MODEL_SCOPE` (`BEAM_BELOW_PIXEL_SCALE`), an estimate: the field varies within a pixel. Below two pitches it is integrated over each pixel,
+so the incident power on the array stays its true value, never above the beam's power.
 
 Exit codes: 0 the analysis ran to its end (each quantity states its own state and reason), 2 a budget stopped it early, 1 refused (the reply's
 `error.code`: `MODULATOR_FIELD_INVALID`, `MODULATOR_FIELD_NOT_A_MODULATOR` (a component of the run without a modulator face),
