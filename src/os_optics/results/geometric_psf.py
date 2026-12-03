@@ -249,7 +249,7 @@ def trace_geometric_psf_grid(
         raise _scope("the run does not have a readable Engine request") from None
     cfg = request.configuration.numerical
     library = MaterialLibrary(request.project.materials, cfg)
-    scene, _ = lower_scene(request.project, cfg, library)
+    scene, _ = lower_scene(request.project, cfg, library, patterns=run.patterns)
     _scope_scene(scene)
     source = next((s for s in scene.sources if s.source_id == source_id), None)
     if source is None:
