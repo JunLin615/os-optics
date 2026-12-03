@@ -101,12 +101,13 @@ sweep, compare, tolerance, candidates and modulator) and to worked workflows; `s
   native Projects offline (`python -m pip install os-optics-lens`, `os-optics-lens help
   quickstart`); `os-optics-lens project ID --out P.json` writes one, then
   `os-optics project check P.json`.
-- An SLM or DMD (engine 0.15.0, in development): native `modulator.lcos_phase` /
+- An SLM or DMD (os-optics 0.15.0 or newer): native `modulator.lcos_phase` /
   `modulator.dmd_tilt` (`os-optics native describe CLASS`) or a `MODULATOR` catalog product,
   `os-optics results modulator RUN --device ID`, and `os-optics-kit modulator` for templates,
   patterns, placement and analysis. A DMD (micromirrors) never needs os-optics-lc.
 - An LCOS whose phase response must come from liquid-crystal cell physics:
-  [os-optics-lc](https://github.com/JunLin615/os-optics-lc) (optional, not on PyPI) writes a
+  [os-optics-lc](https://github.com/JunLin615/os-optics-lc) (optional; from source:
+  `python -m pip install "git+https://github.com/JunLin615/os-optics-lc"`) writes a
   `MODULATOR` model or its `TABLE` phase responses (`data_kind` `INDEPENDENTLY_COMPUTED`)
   for `os-optics-kit modulator place --model` or `pattern --response`. A known response is
   stated in the model directly.

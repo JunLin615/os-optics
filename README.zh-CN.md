@@ -206,7 +206,7 @@ print(run.status.value, results.power_budget())
 | **高斯光束与偏振** | 像散高斯光束 `q` 参数追迹（束腰、光斑尺寸、发散角、瑞利长度、`M²`）；Jones 与 Stokes 偏振计算，支持部分偏振与非偏振光源、单轴双折射晶体、法拉第旋光器与二次谐波晶体平板。 |
 | **干涉、功率与损伤评估** | 完整功率收支账本与严格上下界；双光束干涉（条纹周期、可见度、相干余量）；逐面统计功率、峰值辐照度与脉冲能流，并与元件损伤阈值测试条件逐项核对。 |
 | **成像与波动光学分析** | 衍射与几何 PSF / MTF、包围能量、几何波前、四次反射界面鬼像及未枚举鬼像功率上界、相干光场与散斑传播、高数值孔径矢量焦场、线性光学谐振腔、线性光学网络导出。 |
-| **空间光调制器**（0.15.0，开发中） | LCOS 相位调制器与数字微镜器件（`modulator.lcos_phase`、`modulator.dmd_tilt` 或目录产品）显示像素图样；`results modulator` 以标量夫琅禾费衍射计算其射向理想透镜后焦面、各方向或各衍射级以及穿过观测面的光。 |
+| **空间光调制器** | LCOS 相位调制器与数字微镜器件（`modulator.lcos_phase`、`modulator.dmd_tilt` 或目录产品）显示像素图样；`results modulator` 以标量夫琅禾费衍射计算其射向理想透镜后焦面、各方向或各衍射级以及穿过观测面的光。 |
 | **高并行、评估与模块化** | 无状态纯计算内核支撑多进程与多智能体群并发探索；`project evaluate` / `EvaluationSession` 选择性评估；多配置并列对比；`workspace` 模块化组合；无头 3D/2D 剖面快照（`--section ALL`）与 SHA-256 可校验运行目录。 |
 
 ## 科学计算生态联用（Interop）
@@ -235,7 +235,7 @@ os-optics interop show quantum-photonics
 | **`os-optics`（本仓库）** | 仿真与检查任何原生 Project：元件目录、光线与光束物理、结构化结果与 3D 查看器 | `os-optics project check project.json` |
 | **[`os-optics-kit`](https://github.com/JunLin615/os-optics-kit)** | 围绕设计的工作：引擎可复现案例、并行扫描、运行比较、灵敏度与公差、绘图与渲染、空间光调制器模板、图样与衍射级（LCOS 与 DMD），以及一个跨宿主 Agent 技能 `optical-design` | `os-optics-kit skills install --dest SKILLS_DIR` |
 | **[`os-optics-lens`](https://github.com/JunLin615/os-optics-lens)** | 设计起点：离线可检索的原生 Project 处方库（相机镜头、显微物镜、望远镜等），取出后在引擎中继续设计 | `os-optics-lens help quickstart` |
-| **[`os-optics-lc`](https://github.com/JunLin615/os-optics-lc)**（可选，未发布到 PyPI） | 仅当 LCOS 任务需要由液晶盒物理（指向矢、电光与偏振行为）计算器件相位响应时使用；它写出 `modulator.lcos_phase` 模型读取的驱动级到相位表 | 其 [README](https://github.com/JunLin615/os-optics-lc#readme) |
+| **[`os-optics-lc`](https://github.com/JunLin615/os-optics-lc)**（可选） | 仅当 LCOS 任务需要由液晶盒物理（指向矢、电光与偏振行为）计算器件相位响应时使用；它写出 `modulator.lcos_phase` 模型读取的驱动级到相位表 | `python -m pip install "git+https://github.com/JunLin615/os-optics-lc"`，再看其 [README](https://github.com/JunLin615/os-optics-lc#readme) |
 
 ```bash
 python -m pip install os-optics-kit os-optics-lens
