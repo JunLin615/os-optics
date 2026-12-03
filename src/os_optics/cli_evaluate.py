@@ -121,11 +121,12 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
     evaluate.set_defaults(handler=_evaluate, contract_by_selection=True)
 
 
-def _assesses_targets(args: argparse.Namespace, project: bytes, catalog: bytes | None) -> bool | None:
+def _assesses_targets(args: argparse.Namespace, project: bytes, catalog: bytes | None, pattern_dir: Path | None = None) -> bool | None:
     """Whether the evaluation the command line selects assesses targets: ``--targets``, or the plan of the selection
-    against the request the evaluation runs -- the Project lowered as ``evaluate_project`` lowers it, since what a
-    capability requires can depend on the Project (the exposures need the untraced light only on a rated element);
-    ``None`` when the Project cannot be lowered or the selection cannot be planned (``evaluate_project`` refuses those)."""
+    against the request the evaluation runs -- the Project lowered as ``evaluate_project`` lowers it (with its modulator
+    pattern files from ``pattern_dir``), since what a capability requires can depend on the Project (the exposures need the
+    untraced light only on a rated element); ``None`` when the Project cannot be lowered or the selection cannot be planned
+    (``evaluate_project`` refuses those; an evaluation that still runs is checked against what it executed)."""
 
     from .evaluation.capabilities import LOCAL, REQUIREMENTS
     from .evaluation.plan import EvaluationPlanError, plan_evaluation
@@ -137,7 +138,7 @@ def _assesses_targets(args: argparse.Namespace, project: bytes, catalog: bytes |
         return True
     try:
         document = configured_project(project, args.configuration_id)
-        lowered = EvaluationSession(catalog=catalog).lowering(document, check_solids=False)
+        lowered = EvaluationSession(catalog=catalog, pattern_dir=pattern_dir).lowering(document, check_solids=False)
         return plan_evaluation(_ids(args.outputs) or ["readings"], exclude=_ids(args.exclude) or (), request=lowered.request,
                                level=LOCAL, what="outputs").runs(REQUIREMENTS)
     except (LocalRunError, EvaluationPlanError):
@@ -199,13 +200,13 @@ def _evaluate(args: argparse.Namespace) -> int:
     readings = _read(args.readings, "readings") if args.readings else None
     if project is None or (args.catalog and catalog is None) or (args.readings and readings is None):
         return USAGE_ERROR
-    assesses = _assesses_targets(args, project, catalog)
+    assesses = _assesses_targets(args, project, catalog, pattern_directory(args))
     contract = chosen or selection_contract(assesses is not False)
+    named_by = "--status-contract requirements" if args.status_contract else f"{STATUS_CONTRACT_ENV}=requirements"
     if chosen == "requirements" and assesses is False:
         # (a requirements exit code over no assessed target would be a verdict on nothing: refused before computing)
         declared = _declared_targets(project, args.configuration_id)
         if declared:
-            named_by = "--status-contract requirements" if args.status_contract else f"{STATUS_CONTRACT_ENV}=requirements"
             _json_out(_requirements_not_selected(declared, named_by))
             return USAGE_ERROR
     outputs = _ids(args.outputs)
@@ -226,8 +227,14 @@ def _evaluate(args: argparse.Namespace) -> int:
     if scene_files and (problem := _write_scene(reply["optical_scene"], scene_files)) is not None:
         _json_out({"ok": False, "error": {"code": "INPUT_INVALID", "message": problem}})
         return USAGE_ERROR
+    if assesses is None and "requirements" not in reply["evaluation"]["executed"]:
+        # (the selection could not be planned before computing: what the evaluation ran decides; a requirements exit code
+        # is never given over targets the evaluation did not assess)
+        declared = _declared_targets(project, args.configuration_id) if chosen == "requirements" else []
+        if declared:
+            _json_out(_requirements_not_selected(declared, named_by))
+            return USAGE_ERROR
     if chosen is None and assesses is None:
-        # (the selection could not be planned before computing: the contract follows what the evaluation ran)
         contract = selection_contract("requirements" in reply["evaluation"]["executed"])
     document = {k: v for k, v in reply.items() if k != "ok" and not (scene_files and k == "optical_scene")}
     _json_out({**document, "exit_contract": contract})
