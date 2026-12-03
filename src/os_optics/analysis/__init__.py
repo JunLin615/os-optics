@@ -70,10 +70,17 @@ def document(
     completeness: Completeness | None = None,
     issues: Iterable[ValidationIssue] = (),
     engine_build_id: str | None = None,
+    configuration_id: str | None = None,
 ) -> AnalysisResultV1:
     """An analysis document bound to the Engine build, the run it reads and its own settings. ``engine_build_id``: the
     build id the caller already holds (an evaluation session's, the run's it reads); without one the build is identified
-    here, which reads every source file of the Engine."""
+    here, which reads every source file of the Engine. ``configuration_id``: the configuration the run it reads is of (a
+    run of one configuration of a Project with configurations: ``RunResults.configuration_id``), recorded in its
+    settings as ``configuration_id`` (and so in its settings hash); ``None`` adds nothing, so an analysis of any other run
+    keeps its settings and their hash."""
+
+    if configuration_id is not None:
+        settings = {**settings, "configuration_id": configuration_id}
 
     identity = AnalysisIdentity(
         physical=PhysicalIdentity(engine_build_id=engine_build_id if engine_build_id is not None else _identified_build(),

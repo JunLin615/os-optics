@@ -7,6 +7,61 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 
 ### Added
 
+- **Readings of quantities** (os-optics#59). A reading names a metric and a target's selectors with no comparison
+  (`[{reading_id, metric, observation_id, source_id, wavelength_nm, parameters, ...}]`). Python
+  (`EvaluationSession.evaluate(readings=...)`, `Evaluation.readings`, `RunResults.readings`), the JSON API
+  (`evaluate_project` / `evaluate_prepared` `readings`, the `run_results` query kind `readings`) and the CLI
+  (`project evaluate --readings FILE`, `results readings RUN --readings FILE`) answer each one with a `Quantity`: value,
+  unit, state and `value_basis`. It is measured by the targets' measurement path and qualified by the model-scope
+  findings as the target of the same selection is. The plan adds what its metric reads (`needed_by`
+  `reading:<id>`); an excluded capability leaves it `NOT_COMPUTED`. An ambiguous selection is refused for that reading
+  alone (`READING_AMBIGUOUS`, naming each candidate beam); malformed readings refuse the request (`READINGS_INVALID`).
+- **Configuration selection on every analysis surface** (os-optics#49). `configuration_id` is a named parameter of the
+  JSON methods `evaluate_project`, `prepare_evaluation`, `evaluate_prepared`, `linear_optical_network` and
+  `inspect_optical_solids`, of `EvaluationSession.evaluate` and of `project solids --configuration`. The evaluation
+  records it (`identity.configuration_id`, omitted for a Project of its own), and the imaging, field, ghost and
+  focal-field documents of a configuration's run or evaluation state it in their settings. `load_run` and the
+  `run_results` query know a configuration's run directory as such.
+- **Spatial light modulators in a Project** (`MODULATOR` model kind, #27). An LCOS phase modulator or a digital
+  micromirror device, declared (`optical_models`, or the native classes `modulator.lcos_phase` and `modulator.dmd_tilt`)
+  or a catalog product, compiles, lowers, runs, is written, verified, reopened and rerun like any other component.
+  - The component states the pattern it shows (`modulator_pattern`): a `UNIFORM` value, or a `FILE`: a NumPy `.npy`
+    array beside the Project, bound by its SHA-256. The Engine request carries the digest; the arrays travel beside it
+    (`patterns` of `os_optics.evaluate`, `pattern_files` of the run functions and of the JSON API methods
+    `check_project`, `run_project`, `evaluate_project` and `prepare_evaluation`, `--pattern-dir` of `project check`,
+    `project run` and `project evaluate`; by default the directory of the Project file).
+  - A refused pattern names its component: `MODULATOR_PATTERN_REQUIRED`, `_CONTENT_UNSUPPORTED` (also a pattern on a
+    component that is not a modulator), `_MISSING`, `_HASH_MISMATCH` and `_INVALID` (shape, dtype or values).
+  - A run copies each pattern file into its run directory, lists it in `manifest.json` (role `modulator_pattern/<name>`)
+    and `project verify` checks it; `RUN/project.json` reruns with it and the run stays `CURRENT`.
+  - The ray trace splits the light (PHYSICS_SCOPE P10m): a DMD into an on beam and an off beam by the share of the
+    beam's spot on each mirror state, each reflected about its state's tilted normal; an LCOS into the field across its
+    modulated axis, reflected specularly, and the modulated field, steered by the pattern's mean phase gradient (a
+    uniform value is a reflecting retarder). Each carries `fill_factor x reflectance`. The modulated beam's power, and
+    any power without a stated reflectance, is an upper bound (`OUT_OF_MODEL_SCOPE`, `MODULATOR_POWER_BOUNDED`): the
+    pattern's diffraction efficiency is not computed. A pattern that is not one ramp leaves the modulated beam with no
+    Gaussian beam and no optical path; network exports through a modulator are refused (`PHASE_UNDEFINED_MODULATOR`).
+  - `set_component_product` / `set_component_model` keep the component's pattern; a native modulator's component
+    template shows a uniform start pattern.
+  - Contracts: Engine schema 1.13.0 (the `modulator` interaction); public catalog schema 3.7 (category `MODULATOR`,
+    forms `LCOS_PHASE_MODULATOR` and `DIGITAL_MICROMIRROR_DEVICE`; no published catalog carries one yet). Projects stay
+    `2.0`: `modulator_pattern` and the new model kind are optional, so existing Projects keep their bytes and hashes.
+- **Modulator field analysis** (`MODULATOR_FIELD` 1.0, #27). `RunResults.modulator_field(device_id, request)`,
+  `os-optics results modulator RUN --device ID [--request FILE]` and `json_api.run_results` kind `modulator` analyse the
+  light a run's spatial light modulator returns from its pixels by scalar Fraunhofer diffraction (PHYSICS_SCOPE P10n,
+  request schema `modulator-field-request`): the back focal plane of an ideal lens, the outgoing directions, the
+  diffraction orders of a periodic pattern, the power through an observation plane's active area, or the reflected
+  field on the device.
+  - The device, its pose and its pattern are resolved from the run by the instance id (declared or catalog: the same
+    result); the beams on it come from tracing the run's request again in-process.
+  - The reply is an analysis document bound to the run (Engine build, input and result hashes, settings hash; the
+    settings name the device, pattern digest, phase-response digest, wavelength and power normalization). Relative
+    powers are fractions of the light on the pixel array; absolute ones are known with a stated reflectance and bounded
+    (`REFLECTANCE_NOT_STATED`, `INCIDENT_POWER_UNKNOWN`) otherwise.
+  - Refusals are codes (`MODULATOR_FIELD_*`, exit 1), among them `MODULATOR_FIELD_COLLECTION_OBSTRUCTED` for an
+    element between the device and the collecting plane.
+  - `scripts/modulator_system_evidence.py` runs a vortex on an LCOS and the orders of a striped micromirror array
+    through `native build`, `project run` and `results modulator` against independent references.
 - **Local assembly plans** (`os_optics.assembly_plan`, `os-optics assembly plan derive | show | check | edit | history |
   preview | draw | bom | run-optics`, schema `os-optics.assembly_plan` 1.0). A plan says which mount, post, post holder
   and board hole hold each optic, who supplies each part and what is bought. It is derived, edited, checked, previewed
@@ -99,7 +154,7 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   `--json`. The same BOM gives the same idempotency key.
 - **JSON API 1.9:**
   - new methods `derive_assembly_plan`, `check_assembly_plan`, `apply_assembly_plan_ops`, `assembly_plan_preview`,
-    `assembly_plan_drawing`, `assembly_plan_bom` and `mechanical_catalog`;
+    `assembly_plan_drawing`, `assembly_plan_bom`, `mechanical_catalog` and `read_project_value`;
   - the `design_bom` option of `generate_assembly_drawing`;
   - JSON Schemas (`os-optics schema assembly-plan | assembly-plan-ops | design-bom | purchase-bom | bom-review |
     public-mechanical-catalog`).
@@ -108,6 +163,18 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   opens a centered sequential `.zmx`, `.len` or `.seq` file as a validated native Project with editable elements, field
   probes and the prescribed image plane; the zoom positions of a multi-configuration file become native
   configurations. See [Importing a lens prescription](docs/engine/PRESCRIPTION_IMPORT.md).
+- **Any Project value by its stable-id address** (#169): an address is a `/`-separated path whose list segments are
+  the items' ids (`optical_models/<model_id>/model/surfaces/<surface_id>/radius_mm`, `.../members/<member_id>/pose`,
+  `components/<instance_id>/nominal_pose/position_mm/0`, `observations/<id>/...`, `targets/<id>/...`,
+  `configurations/<id>/component_poses/<instance_id>/...`); an integer index only for lists without ids. It works for
+  every model kind and every instance-level field. Read with `os-optics project get PROJECT ADDRESS`,
+  `json_api.read_project_value` (JSON API method; `capabilities().project_ops.read`) or `os_optics.local.read_value`;
+  write any JSON value with the Project operation `set_value {address, value}` (atomic, the edited Project validated as
+  a whole). `components/<id>/model/...` reads the model the component is simulated with (its declared model, or its
+  product's model in the pinned catalog release) and is read-only (`ADDRESS_READ_ONLY` names where to write or how to
+  copy a catalog model in). Refusals `ADDRESS_INVALID` / `ADDRESS_NOT_FOUND` (with the `candidates` the container holds)
+  / `ADDRESS_READ_ONLY` (`AddressErrorCode`, in the refusal registry). No Project schema change: existing Projects keep
+  their bytes and hashes.
 - **System aperture:** the optional `system_aperture` of a Project or configuration (`ENTRANCE_PUPIL_DIAMETER`,
   `OBJECT_NA`, `IMAGE_F_NUMBER`, `FLOAT_BY_STOP`), `system_aperture_analysis` and `trace_system_pupil`, and `os-optics
   project pupil`. See [System aperture analysis](docs/engine/SYSTEM_APERTURE.md).

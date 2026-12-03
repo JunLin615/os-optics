@@ -14,7 +14,8 @@ from os_optics.assembly_plan.optics import FORM_CATEGORY, MissingMechanics, mech
 
 #: Forms the kernel holds no post mount for (prisms, retroreflectors, birefringent splitting prisms).
 UNHELD_FORMS = {"RIGHT_ANGLE_PRISM", "PENTA_PRISM", "DOVE_PRISM", "EQUILATERAL_PRISM", "WEDGE_PRISM", "ROOF_PRISM",
-                "CORNER_CUBE_RETROREFLECTOR", "WOLLASTON_PRISM", "ROCHON_PRISM"}
+                "CORNER_CUBE_RETROREFLECTOR", "WOLLASTON_PRISM", "ROCHON_PRISM",
+                "LCOS_PHASE_MODULATOR", "DIGITAL_MICROMIRROR_DEVICE"}  # (a modulator is no mounted optic of the kernel)
 
 
 def test_every_public_form_is_either_held_by_a_kernel_category_or_listed_as_not_held():

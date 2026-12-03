@@ -139,7 +139,9 @@ catalog corrections arrive without a new engine release:
 * **Minimum os-optics per catalog schema.** A release states its catalog schema (`schema_version` in the service's
   manifest; `catalog status` lists the schemas this engine reads as `supported_schema_versions`). Catalog schema 3.5
   (polarizing prisms) needs os-optics 0.13.0 or later; catalog schema 3.6, a release that also publishes design
-  materials (materials no product is made of, published for designing with them), needs os-optics 0.14.0 or later.
+  materials (materials no product is made of, published for designing with them), needs os-optics 0.14.0 or later;
+  catalog schema 3.7, a release that publishes spatial light modulators (category `MODULATOR`), needs os-optics 0.15.0 or
+  later.
   os-optics 0.13.0 sees a 3.6 release in the manifest, reports `ENGINE_UPGRADE_REQUIRED` before downloading it and keeps
   its stored release; with no stored release it takes the newest release of schema 3.5 or earlier the service still
   distributes.
@@ -446,7 +448,8 @@ os-optics capabilities                                # versions, metrics with u
 
 `--expect-hash` refuses the update (`PROJECT_CHANGED`, with the current `project_hash`) when the Project is no longer
 the one the operations were written for. A refused operation names its index and code (`PROJECT_OP_INVALID`:
-`NOT_FOUND`, `DUPLICATE_ID`, `BAD_ARGUMENT`, `IN_USE`, `UNKNOWN_OP`, `TRANSFORM_REFUSED`); an edit whose result is not a
+`NOT_FOUND`, `DUPLICATE_ID`, `BAD_ARGUMENT`, `IN_USE`, `UNKNOWN_OP`, `TRANSFORM_REFUSED`, and for `set_value`
+`ADDRESS_INVALID`, `ADDRESS_NOT_FOUND`, `ADDRESS_READ_ONLY`); an edit whose result is not a
 Project is refused with its problems (`PROJECT_REJECTED`). The edit and the check are two results: an edit that leaves a
 Project is written, and the report's `check` says whether a run accepts it (`ok`) and what it refuses (`problems`; then
 `engine_input_hash`, `catalog_version` and `compute_budget` are null), so a design is built and repaired one edit at a
@@ -472,6 +475,38 @@ sweeps, run comparisons, plots and reports --, engine-reproducible cases and age
 os-optics-kit package (<https://github.com/JunLin615/os-optics-kit>). Install and use a kit release only when its
 declared `os-optics` dependency includes the Engine version on your machine; its own guide gives the compatible
 installation and commands.
+
+**Any value by its stable-id address.** An address is a `/`-separated path into the Project whose list segments are
+the items' ids, never their positions, so inserting a surface, a member or a component leaves every other address as
+it was: `optical_models/<model_id>/model/...` (inside a model `surfaces/<surface_id>`, `members/<member_id>`,
+`ports/<port_id>`), `components/<instance_id>/...`, `observations/<id>/...`, `targets/<id>/...`,
+`configurations/<id>/...` (with `component_poses/<instance_id>`, `observation_poses/<id>`, `source_models/<instance_id>`),
+`retained_dofs/<axis>`, `selected_parameters/<semantic_key>`; a list without ids (a position, a table's rows, a
+polynomial's terms) takes a zero-based index. The grammar knows no model kind: every kind, and every field a kind has,
+is addressed the same way. `os-optics project get PROJECT ADDRESS` (`json_api.read_project_value`,
+`os_optics.local.read_value`) prints the value; the operation `set_value {address, value}` of `project update` writes
+any JSON value there (`null` removes an object field; a list item is replaced, never added or removed: the `add_*` /
+`remove_*` operations do that), and the edited Project is validated as a whole like every update:
+
+```bash
+os-optics project get project.json optical_models/objective/model/surfaces/S2/radius_mm      # "value": "-44.64"
+cat > ops.json <<'EOF'
+[{"op": "set_value", "address": "optical_models/objective/model/surfaces/S2/radius_mm", "value": "-45.1"},
+ {"op": "set_value", "address": "components/L1/nominal_pose/position_mm/0", "value": 40.0},
+ {"op": "set_value", "address": "configurations/tele/component_poses/G2/nominal_pose/position_mm/0", "value": 61.2}]
+EOF
+os-optics project update project.json --ops ops.json -o project.json
+```
+
+`components/<instance_id>/model/...` reads the model a component is simulated with: its declared model (`source`
+`DECLARED_MODEL`; `write_address` names the `optical_models/<model_id>/model/...` address that edits it) or, for a
+catalog component, its product's model in the catalog release the Project pins (`CATALOG_MODEL`; `--model-kind` when
+the product publishes several, as in a run). Both are read-only at this address: `set_value` refuses a write there with
+`ADDRESS_READ_ONLY` and names where to write, and a catalog model is first copied into the Project (`project
+model-from-catalog`, `add_optical_model`, `set_component_model`). An address that names nothing is refused with
+`ADDRESS_NOT_FOUND` and its `candidates`: the ids, field names or index range the container holds (`ADDRESS_INVALID`:
+not a path). The read reply carries `project_hash`, the value to give `--expect-hash` / `expected_project_hash` when
+writing.
 
 
 ### Numerical settings
@@ -795,6 +830,19 @@ the power, the Strehl ratio, the share of the electric energy in `E_z`, and maps
 every node count doubled and checked by an independent evaluation of the same integral. A Gaussian waist is reported only for a Gaussian
 beam within the paraxial Gaussian scope; at higher numerical aperture it is `OUT_OF_MODEL_SCOPE` and the widths describe the spot.
 `docs/engine/PHYSICS_SCOPE.md` (P10g) has the conventions and the references it was validated against.
+
+## The light from a spatial light modulator
+
+```bash
+os-optics results modulator RUN --device SLM --request orders.json > orders.json   # without --request: the field on the device
+```
+
+`modulator_field` reads a run's spatial light modulator (an LCOS phase modulator or a digital micromirror device) by its instance id: the
+device, its pose and the pattern it shows come from the run, and the light on it from tracing the run again. One request picks the output:
+the back focal plane of an ideal lens, the directions or the diffraction orders the pixels send the light into, the power through an
+observation plane's active area, or the reflected field on the device. Powers are fractions of the light on the pixel array; in watts they
+are known when the device states its reflectance and an upper bound otherwise. `docs/engine/RESULTS_AND_EXPORT.md` (*Modulator field*) has
+the request, conventions and power bases, `docs/engine/PHYSICS_SCOPE.md` (P10n) the model and its validation.
 
 ## Point spread function and MTF of an image plane
 
@@ -1283,7 +1331,9 @@ right-angle and equilateral prisms, windows, half- and quarter-wave plates and l
 describes polarizing prisms (Glan-Taylor, Glan-laser, Glan-Thompson, Wollaston, Rochon): two uniaxial crystal prisms with
 their optic axes, joined face to face or across an air gap, traced like a Project's cemented crystal prisms and drawn as a unit of
 their bodies. A release in catalog schema 3.6 also publishes design materials: materials no product is made of,
-published for designing with them (they are in the release's materials, not in its product list). Every product has its specifications, published simulation model and design
+published for designing with them (they are in the release's materials, not in its product list). Catalog schema 3.7
+describes spatial light modulators (an LCOS phase modulator, a digital micromirror device: a `MODULATOR` model of their
+pixel grid, phase responses or mirror tilts). Every product has its specifications, published simulation model and design
 geometry, an English name (`display_name`) and a Simplified Chinese name (`display_name_zh_cn`); `optical_sku`
 (`OS-OPT-...`) is the product identity. On Windows, set `PYTHONIOENCODING=utf-8` to see the Chinese names directly in
 `catalog list` output; otherwise they are printed as JSON `\u` escapes.
@@ -2260,7 +2310,7 @@ print(result.status.value, result.targets[0].value)    # the focused 1/e² beam 
 
 | Object | Purpose |
 |---|---|
-| `os_optics.local` | local pure-optical design workflow: public catalog, `run_optical_project`, selective evaluation (`EvaluationSession`, `evaluate_project`, `json_api.evaluate_project`), run directory, `verify_run_artifacts`, `update_project_catalog`; Project edit operations: `project_ops.update_project` / `json_api.update_project`; run freshness: `freshness.run_freshness` / `json_api.run_freshness`; declared optical models: `compile_model` (the one compile path), `declared_copy`, `json_api.catalog_model` |
+| `os_optics.local` | local pure-optical design workflow: public catalog, `run_optical_project`, selective evaluation (`EvaluationSession`, `evaluate_project`, `json_api.evaluate_project`), run directory, `verify_run_artifacts`, `update_project_catalog`; Project edit operations: `project_ops.update_project` / `json_api.update_project`; any value by its stable-id address: `read_value` / `json_api.read_project_value` and the operation `set_value` (`project_address`); run freshness: `freshness.run_freshness` / `json_api.run_freshness`; declared optical models: `compile_model` (the one compile path), `declared_copy`, `json_api.catalog_model` |
 | `os_optics.composition` | reusable layouts: workspaces, `import_layout`, `select`, `transform`, editing groups, `replace_instance`, `batch`, `export_module`, `run_workspace`, `workspace_status` |
 | `os_optics.results` | the scientific results of a run: `load_run`, target outcomes (`targets()`), monitors, beams, paths, power budget, rays, wavefront, irradiance map, metric descriptors, CSV / JSONL / JSON / NPZ export |
 | `os_optics.catalog` | the local catalog store: `status`, `check`, `sync`, `verify`, `import_release` |

@@ -160,6 +160,8 @@ def test_expected_fixture_outcomes():
         # The extended-emitter fixture explicitly assumes ideal N-BK7 transmission to isolate source sampling;
         # the birefringent fixture states no loss, so its transmitted-power/coherence quantities remain unknown.
         "trace_grating_orders": "UNKNOWN", "trace_faraday_rotator": "PASS", "trace_extended_emitter": "PASS", "trace_birefringent_crystals": "UNKNOWN",
+        # the DMD states no mirror reflectance: its beam's power is a bound, reported once as out of model scope
+        "trace_modulator_beams": "OUT_OF_MODEL_SCOPE",
     }
     assert set(expected) == set(NAMES)
     for name, status in expected.items():
@@ -188,6 +190,15 @@ def test_the_faraday_snapshot_holds_the_hand_values():
     passing, back = _snapshot("trace_faraday_rotator")["observations"]
     assert [a["beam"]["power_W"] for a in passing["arrivals"]] == pytest.approx([9e-4, 8.91e-4], rel=1e-12)
     assert [a["beam"]["power_W"] for a in back["arrivals"]] == pytest.approx([1e-3, 8.019e-4], rel=1e-12)
+
+
+def test_the_modulator_snapshot_holds_the_hand_values():
+    """1 mW on each device: the LCOS returns fill 0.9555 x R 0.9 of it at 36.87 deg; the all-on DMD at most fill 0.92 of it, 24 deg off its normal."""
+
+    lcos, dmd = _snapshot("trace_modulator_beams")["observations"][0]["arrivals"]
+    assert lcos["detected_power_W"] == pytest.approx(1e-3 * 0.9555 * 0.9, rel=1e-9) and lcos["aoi_deg"] == pytest.approx(36.869897645844, abs=1e-9)
+    assert dmd["beam"]["power_W"] is None and dmd["power_upper_bound_W"] == pytest.approx(9.2e-4, rel=1e-12)
+    assert dmd["aoi_deg"] == pytest.approx(24.0, abs=1e-9)
 
 
 def test_the_emitter_snapshot_accounts_for_every_watt():

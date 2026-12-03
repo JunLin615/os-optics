@@ -87,6 +87,7 @@ Material = str
 ROLE_MATERIALS: dict[str, Material | None] = {
     "REFRACT": None, "REFLECT": "mirror_face", "SPLIT": "splitter_face", "POLARIZATION_ELEMENT": "polarization_plane",
     "APERTURE_STOP": STOP_MATERIAL, "THIN_LENS": "thin_lens", "ATTENUATOR": "attenuator_plane", "FARADAY_ROTATOR": "faraday_plane", "GRATING": "grating_face",
+    "MODULATOR": "mirror_face",  # (a modulator's active face reflects: drawn as a reflecting face)
 }
 #: The materials of a refracting surface: plain glass (uncoated or anti-reflection) and a coated filter face.
 REFRACT_MATERIALS = ("optic_glass", "filter_face")
@@ -1051,12 +1052,12 @@ def _facet_solid(geom: OpticBodyGeometryV1, tolerance: float) -> BodyDrawing:
 # ----------------------------------------------------------------------------------------------------- entry points
 
 
-#: How each optic-body model kind is drawn (a thin lens, a tabulated thin lens and an attenuator: one plane, its clear
-#: aperture inside its outline).
+#: How each optic-body model kind is drawn (a thin lens, a tabulated thin lens, an attenuator and a modulator: one plane, its
+#: clear aperture inside its outline).
 BODY_DRAWINGS = {
     "SURFACE_SEQUENCE": _sequence, "SURFACE_SET": _set, "POLARIZATION_ELEMENT": _polarization, "APERTURE_STOP": _stop,
     "IDEAL_THIN_LENS": _thin_lens, "TABULATED_THIN_LENS": _thin_lens, "NEUTRAL_DENSITY": _thin_lens, "FARADAY_ROTATOR": _faraday_rotator,
-    "DIFFRACTION_GRATING": _diffraction_grating, "FACET_SOLID": _facet_solid,
+    "DIFFRACTION_GRATING": _diffraction_grating, "FACET_SOLID": _facet_solid, "MODULATOR": _thin_lens,
 }
 
 

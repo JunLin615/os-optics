@@ -718,7 +718,8 @@ def _plane_sheet(model: Any, outline: Circle | Polygon, plane_z: float) -> Sheet
             x, y = outline_point(outline, u, v)
             return (x, y, plane_z)
         kind = getattr(model, "model_kind", "")
-        name = {"POLARIZATION_ELEMENT": "element", "NEUTRAL_DENSITY": "attenuator", "FARADAY_ROTATOR": "rotator", "DIFFRACTION_GRATING": "grating"}.get(kind, "lens")
+        name = {"POLARIZATION_ELEMENT": "element", "NEUTRAL_DENSITY": "attenuator", "FARADAY_ROTATOR": "rotator", "DIFFRACTION_GRATING": "grating",
+                "MODULATOR": "modulator"}.get(kind, "lens")
         return Sheet(name, whole, outline.reach)
     opening, obstruction_disc = _stop_opening(model)
     cx, cy = (opening.cx, opening.cy) if isinstance(opening, Circle) else _centre_of(opening)
@@ -803,6 +804,8 @@ def body_of(element: Any, *, member_id: str | None = None, design_geometry: Any 
         plane_z = _f(getattr(model, "plane_z_mm", "0") or "0")
         edge = getattr(model, "edge_radius_mm", None)
         half = getattr(model, "edge_half_widths_mm", None)
+        if half is None and kind == "MODULATOR":  # (a modulator without a stated device face: its pixel array)
+            half = tuple(Decimal(pitch) * count / 2 for pitch, count in zip(model.pitch_mm, model.pixel_count))
         outline_shape: Circle | Polygon | None = (Circle(0.0, 0.0, _f(edge)) if edge is not None
                                                   else Polygon.rectangle(0.0, 0.0, _f(half[0]), _f(half[1])) if half is not None else None)
         pieces = []

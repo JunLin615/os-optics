@@ -45,12 +45,17 @@ Operations (``PROJECT_OPS``; each is ``{"op": NAME, ...}``):
 * ``transform`` ``{selector, translation_mm?, rotation?, frame?, pivot?}``: a rigid move of the selected components and
   observation planes, exactly as ``os_optics.composition.transform`` computes it on the bare Project (selector
   ``{ids, kinds}``; frame ``"design"`` or ``{component}``; pivot ``"frame_origin"``, ``"selection_centroid"``,
-  ``{point_mm}`` or ``{component}``). Groups and instances belong to a workspace: use the workspace calls for them.
+  ``{point_mm}`` or ``{component}``). Groups and instances belong to a workspace: use the workspace calls for them;
+* ``set_value`` ``{address, value}``: any JSON value at an address that names list items by their stable id
+  (``optical_models/objective/model/surfaces/S2/radius_mm``, ``components/L1/nominal_pose/position_mm/0``,
+  ``configurations/tele/component_poses/L2/nominal_pose``; ``os_optics.local.project_address``), for every model kind; a
+  ``null`` removes an object field. ``components/<id>/model/...`` (the model a component is simulated with) is read-only.
 
 Refusals (``ProjectOpError``) carry the failing operation's index and one of ``UNKNOWN_OP``, ``NOT_FOUND``,
-``DUPLICATE_ID``, ``BAD_ARGUMENT``, ``IN_USE`` and, for ``transform``, ``TRANSFORM_REFUSED`` (``problems``: the
-composition codes such as ``SELECTION_INVALID``, ``ROTATION_INVALID``, ``FRAME_INVALID``). A malformed ``ops`` list has
-index -1.
+``DUPLICATE_ID``, ``BAD_ARGUMENT``, ``IN_USE``, for ``transform`` ``TRANSFORM_REFUSED`` (``problems``: the
+composition codes such as ``SELECTION_INVALID``, ``ROTATION_INVALID``, ``FRAME_INVALID``) and, for ``set_value``,
+``ADDRESS_INVALID``, ``ADDRESS_NOT_FOUND`` or ``ADDRESS_READ_ONLY`` (``problems``: the address and its ``candidates``,
+the ids or fields the container holds). A malformed ``ops`` list has index -1.
 
 Retries: the set / merge / remove-by-value operations are absolute, so applying the same list again to its result
 changes nothing (``changed`` false). An ``add_*`` of an item identical to the one already present under its id (compared
@@ -106,12 +111,14 @@ PROJECT_OPS: dict[str, dict[str, Any]] = {
     "set_component_product": {
         "summary": "Point a component at a public optical SKU (see catalog_products). A component using a declared optical model "
                    "becomes a catalog component again (its custom_part and optical_model_id are removed; the model stays in "
-                   "optical_models).",
+                   "optical_models). A modulator keeps its modulator_pattern (a pattern on a product that is no modulator is "
+                   "refused by the check, MODULATOR_PATTERN_CONTENT_UNSUPPORTED).",
         "fields": {"instance_id": "component id", "optical_sku": "OS-OPT-...", "catalog_version": "catalog release (optional; null removes)"},
     },
     "set_component_model": {
         "summary": "Make a component the customer's own optic simulated with a declared optical model: product removed, custom_part "
-                   "{custom_part_key, description} set (kept when present), optical_model_id set. Not for a source, detector or dump.",
+                   "{custom_part_key, description} set (kept when present), optical_model_id set. Not for a source, detector or dump. "
+                   "A modulator keeps its modulator_pattern (a pattern left on a model that is no MODULATOR is refused).",
         "fields": {"instance_id": "component id", "optical_model_id": "a model_id of optical_models",
                    "custom_part_key": "optional (default own-<instance_id>)", "description": "optional free text (default: the model id)"},
     },
@@ -132,7 +139,7 @@ PROJECT_OPS: dict[str, dict[str, Any]] = {
     "add_optical_model": {
         "summary": "Append a ProjectOpticalModelV1 to optical_models, with the materials / coatings it needs (an entry identical to one "
                    "already declared is shared; a different one with the same id is refused). Kinds: SURFACE_SEQUENCE, SURFACE_SET, "
-                   "POLARIZATION_ELEMENT, NEUTRAL_DENSITY, APERTURE_STOP, IDEAL_THIN_LENS, TABULATED_THIN_LENS, FARADAY_ROTATOR, DIFFRACTION_GRATING, FACET_SOLID, NONLINEAR_CRYSTAL, COMPOUND (members: "
+                   "POLARIZATION_ELEMENT, NEUTRAL_DENSITY, APERTURE_STOP, IDEAL_THIN_LENS, TABULATED_THIN_LENS, FARADAY_ROTATOR, DIFFRACTION_GRATING, FACET_SOLID, NONLINEAR_CRYSTAL, MODULATOR (a spatial light modulator: its component states the pattern it shows, modulator_pattern), COMPOUND (members: "
                    "other models of the Project). "
                    "catalog_model / import_prescription / build_native_model return ready documents.",
         "fields": {"optical_model": "{model_id, display_name?, model, frame?, design_geometry?}",
@@ -196,10 +203,22 @@ PROJECT_OPS: dict[str, dict[str, Any]] = {
                                          "single_angle_deg?: {<coating kind>?}, interference_shift_fraction?, "
                                          "interference_angle_max_deg?}} | null"},
     },
+    "set_value": {
+        "summary": "Set any value of the Project at an address: a '/'-separated path whose list segments are the items' stable ids "
+                   "(optical_models/<model_id>/model/surfaces/<surface_id>/radius_mm, .../members/<member_id>/pose, "
+                   "components/<instance_id>/nominal_pose/position_mm/0, observations/<id>/aperture, targets/<id>/maximum, "
+                   "configurations/<id>/component_poses/<instance_id>/nominal_pose); an integer index only for lists without ids. "
+                   "Every model kind, any JSON value; null removes an object field; a list item is replaced, never added or "
+                   "removed. components/<id>/model/... (the model a component is simulated with) is read-only: edit a declared "
+                   "model at optical_models/<model_id>/model/..., copy a catalog model in first (catalog_model, add_optical_model, "
+                   "set_component_model). Read a value with read_project_value / os-optics project get.",
+        "fields": {"address": "path, e.g. optical_models/objective/model/surfaces/S2/radius_mm", "value": "any JSON value (null removes a field)"},
+    },
 }
 
 #: The refusal codes of an operation (``ProjectOpError.code``).
-OP_ERROR_CODES = ("UNKNOWN_OP", "NOT_FOUND", "DUPLICATE_ID", "BAD_ARGUMENT", "IN_USE", "TRANSFORM_REFUSED")
+OP_ERROR_CODES = ("UNKNOWN_OP", "NOT_FOUND", "DUPLICATE_ID", "BAD_ARGUMENT", "IN_USE", "TRANSFORM_REFUSED", "ADDRESS_INVALID",
+                  "ADDRESS_NOT_FOUND", "ADDRESS_READ_ONLY")
 DOF_AXES = ("Tx", "Ty", "Tz", "Rx", "Ry", "Rz")
 DESIGN_INTENTS = ("LAB_ASSEMBLY", "OPTICAL_SYSTEM")
 AIR = "AIR"
@@ -734,6 +753,18 @@ def _apply_one(state: _Applied, op: dict[str, Any], index: int) -> None:  # noqa
         state.doc = {**doc, "targets": [t for i, t in enumerate(targets) if i != at]}
     elif name == "transform":
         state.doc = _transform(doc, op, index)
+    elif name == "set_value":
+        from .project_address import AddressError, json_value_problem, set_value
+
+        if "value" not in op:
+            raise ProjectOpError("BAD_ARGUMENT", "set_value needs a value (null removes an object field)", index)
+        problem = json_value_problem(op["value"])
+        if problem is not None:
+            raise ProjectOpError("BAD_ARGUMENT", problem, index)
+        try:
+            state.doc = set_value(doc, get("address", _ABSENT), op["value"])
+        except AddressError as exc:
+            raise ProjectOpError(exc.code.value, exc.message, index, [exc.as_problem()]) from None
     else:
         raise _unknown_op(name, index)
 

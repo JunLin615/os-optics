@@ -54,6 +54,7 @@ from .optical_model import (
     ProjectModelMaterialV1,
     ProjectOpticalModelV1,
     PropagationEnvironmentV1,
+    check_declared_pattern,
     check_optical_models,
 )
 
@@ -176,12 +177,14 @@ class ProjectDocumentV2(OmitAbsentFields, StrictContractModel):
                 raise ValueError(f"duplicate {label} in ProjectDocumentV2")
         models = self.optical_models or ()
         check_optical_models(models, self.model_materials or (), self.model_coatings or ())
-        model_ids = {model.model_id for model in models}
+        model_by_id = {model.model_id: model for model in models}
         for component in self.components:
-            if component.optical_model_id is not None and component.optical_model_id not in model_ids:
+            if component.optical_model_id is not None and component.optical_model_id not in model_by_id:
                 raise ValueError(
                     f"component {component.instance_id!r} uses unknown optical model {component.optical_model_id!r}"
                 )
+            if component.modulator_pattern is not None and component.optical_model_id is not None:
+                check_declared_pattern(component.instance_id, model_by_id[component.optical_model_id], component.modulator_pattern)
         if (self.model_materials or self.model_coatings) and not models:
             raise ValueError("model_materials and model_coatings belong to declared optical_models")
         known_instances = set(instance_ids)

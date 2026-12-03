@@ -57,7 +57,7 @@ same way, and so is ``record`` with a selection of targets that leaves a declare
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -105,6 +105,8 @@ from ..run_control import RunStopped, active_monitor, begin_attempt, end_attempt
 from ..validation.ray_paths import RAY_DATA_FULL, RAY_DATA_LEVELS, RayPathTrace, ray_path_recorder, ray_paths_document
 from .artifacts import recorded_status
 from .catalog import load_project
+from .readings import parse_readings, read_quantities
+from .patterns import project_directory
 from . import run as stages  # (the capabilities of a local run, one function each)
 from .run import LocalOpticalRun, completed_write, element_models, outcome_lead, requirements_coverage, stop_run
 from .record import scientific_projection, validation_status_of
@@ -133,6 +135,16 @@ def _members(names: tuple[str, ...]) -> set[str]:
     return out
 
 
+def _configured(project: Any, configuration_id: str | None) -> Any:
+    """``project`` itself, or the Project of its configuration ``configuration_id`` (``configurations.configured_project``)."""
+
+    if configuration_id is None:
+        return project
+    from .configurations import configured_project  # (configurations.py imports this module)
+
+    return configured_project(project, configuration_id)
+
+
 def _same_physics(a: ValidationRequest | None, b: ValidationRequest) -> bool:
     """Whether two requests trace the same: everything but their targets equal (a target threshold traces nothing)."""
 
@@ -152,13 +164,19 @@ class EvaluationSession:
     ``session.catalog`` takes effect at the next evaluation (its elements are compiled anew), while a catalog document
     edited in place after its first use is not read again -- pass a new object. ``model_kind``: the simulation
     model of catalog products that publish several; ``runtime_kind``: the runtime the Local Validation record of a
-    complete run names (default: detected).
+    complete run names (default: detected). ``pattern_files`` (``{file name: bytes}``) and ``pattern_dir``: where the
+    ``FILE`` modulator patterns of the Projects it evaluates are read from (``local/patterns.py``); without ``pattern_dir``,
+    the directory of a Project given as a file path.
     """
 
-    def __init__(self, catalog: Any = None, model_kind: str | None = None, runtime_kind: LocalRuntimeKindV1 | str | None = None) -> None:
+    def __init__(self, catalog: Any = None, model_kind: str | None = None, runtime_kind: LocalRuntimeKindV1 | str | None = None,
+                 *, pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Path | str | None = None) -> None:
         self.catalog = catalog
         self.model_kind = model_kind
         self.runtime_kind = runtime_kind
+        self.pattern_files = pattern_files
+        self.pattern_dir = pattern_dir
+        self._origin_dir: Path | None = None
         self.state = EvaluationState()
         self._catalogs: dict[Any, Any] = {}
         self._compiled: dict[Any, Any] = {}
@@ -170,7 +188,8 @@ class EvaluationSession:
     # ------------------------------------------------------------------------------------------------------ public
     def evaluate(self, project: Any, outputs: Iterable[str] | str = (READINGS,), exclude: Iterable[str] | str = (),
                  targets: Iterable[str] | None = None, monitor: Any = None, *,
-                 view_settings: OpticalViewSettingsV1 | None = None) -> Evaluation:
+                 view_settings: OpticalViewSettingsV1 | None = None, configuration_id: str | None = None,
+                 readings: Any = None) -> Evaluation:
         """Evaluate ``project`` (a ``ProjectDocumentV2``, its JSON document or text, or a file path) for ``outputs``:
         capability ids and presets (``readings``, the default: the plane readings with their model-scope findings;
         ``complete``: everything a run computes). The plan adds what they require; ``exclude`` names capabilities that
@@ -178,6 +197,14 @@ class EvaluationSession:
         targets to evaluate (naming targets requests ``requirements``). ``view_settings``: what the view draws, when
         ``view`` is computed. ``monitor``: progress, cancellation and limits as for ``run_optical_project``; a stop raises
         ``RunStopped`` and leaves the session holding what finished before it, so the next evaluation continues.
+        ``configuration_id``: the configuration to evaluate, of a Project that declares configurations (its
+        ``configured(id)``: ``configurations.configured_project``; ``CONFIGURATION_UNKNOWN`` for an id it does not
+        declare); the evaluation records it (``Evaluation.configuration_id``, ``identity``) and equals the evaluation of
+        the configured Project given as a Project of its own. ``readings``: quantities to read without a requirement
+        (``contracts/readings.py``: ``[{reading_id, metric, observation_id, source_id, wavelength_nm, parameters, ...}]``,
+        ``local/readings.py``): the plan adds what each one's metric reads (``needed_by`` ``reading:<id>``), and
+        ``Evaluation.readings`` answers each one with a ``Quantity`` or its own refusal; malformed readings are refused whole
+        (``READINGS_INVALID``).
 
         Raises ``LocalRunError`` for a Project that cannot be simulated as given and ``EvaluationPlanError`` for a
         selection that cannot be planned."""
@@ -186,7 +213,10 @@ class EvaluationSession:
         facts: dict[str, Any] = {}
         try:
             with monitored(monitor):
-                return self.evaluation(project, outputs, exclude, targets, view_settings=view_settings, facts=facts)
+                self._origin_dir = project_directory(project)  # (a configured Project is a document: keep its file's dir)
+                project = _configured(project, configuration_id)
+                return self.evaluation(project, outputs, exclude, targets, view_settings=view_settings, facts=facts,
+                                       configuration_id=configuration_id, readings=readings)
         except RunStopped as stopped:
             raise stop_run(stopped, facts.get("document"), monitor, engine_input_hash=facts.get("engine_input_hash")) from None
         except KeyboardInterrupt:
@@ -194,6 +224,8 @@ class EvaluationSession:
                 raise
             raise stop_run(monitor.stopped_by_interrupt(), facts.get("document"), monitor,
                            engine_input_hash=facts.get("engine_input_hash")) from None
+        finally:
+            self._origin_dir = None
 
     def statistics(self) -> dict[str, Any]:
         """What the session did: ``evaluations``; ``prepared`` (Projects lowered); ``compiled_elements`` /
@@ -224,7 +256,8 @@ class EvaluationSession:
 
         known = set(self._compiled)
         lowered = stages.lowered_project(load_project(project), self.catalog, model_kind=self.model_kind, check_solids=check_solids,
-                                         catalogs=self._catalogs, compiled=self._compiled, engine_state=self.state)
+                                         catalogs=self._catalogs, compiled=self._compiled, engine_state=self.state,
+                                         **self._pattern_sources(project))
         self._count_lowering(known, lowered)
         return lowered
 
@@ -237,6 +270,13 @@ class EvaluationSession:
         self._counts["prepared"] += 1
         self._counts["compiled_elements"] += compiled
         self._counts["reused_elements"] += len(lowered.elements) - compiled
+
+    def _pattern_sources(self, project: Any) -> dict[str, Any]:
+        """Where the ``FILE`` modulator patterns of ``project`` are read from: the session's files, and its pattern directory
+        or else the directory of a Project given as a file path."""
+
+        directory = self.pattern_dir if self.pattern_dir is not None else (project_directory(project) or self._origin_dir)
+        return {"pattern_files": self.pattern_files, "pattern_dir": directory}
 
     def _count(self, capability: str) -> None:
         self._local_executions[capability] = self._local_executions.get(capability, 0) + 1
@@ -258,11 +298,14 @@ class EvaluationSession:
     def evaluation(self, project: Any, outputs: Iterable[str] | str = (READINGS,), exclude: Iterable[str] | str = (),
                    targets: Iterable[str] | None = None, *, view_settings: OpticalViewSettingsV1 | None = None,
                    ray_data: str = RAY_DATA_FULL, writes: bool = False, facts: dict[str, Any] | None = None,
-                   prepared: Evaluation | None = None, lowered: Any = None) -> Evaluation:
+                   prepared: Evaluation | None = None, lowered: Any = None, configuration_id: str | None = None,
+                   readings: Any = None) -> Evaluation:
         """``evaluate`` inside the caller's monitor context, without converting a stop (``run_optical_project`` keeps its
         own stop handling). ``prepared``: an evaluation of the same Project whose lowering is reused (``extend``);
         ``lowered``: the Project's lowering by ``lowering`` (with its optical solids checked), used instead of lowering it
-        again."""
+        again. ``configuration_id``: the configuration ``project`` is (already configured: ``configured(id)``), which the
+        evaluation records; ``None``: a Project of its own. ``readings``: as for ``evaluate`` (``prepared``: default its
+        readings)."""
 
         facts = {} if facts is None else facts
         ran: list[str] = []  # (the local capabilities this call runs)
@@ -273,6 +316,11 @@ class EvaluationSession:
 
         names, excluded_names = _ids(outputs), _ids(exclude)
         target_ids = None if targets is None else _ids(targets)
+        if readings is None and prepared is not None:
+            asked = prepared.reading_requests
+        else:
+            asked = None if readings is None else parse_readings(readings)  # (malformed: refused before anything runs)
+        reading_metrics = None if asked is None else [(r.reading_id, r.metric) for r in asked]
         # (whether the optical solids are checked is known from the names alone: it decides how the Project is lowered.
         # An ERROR finding refuses the Project only when the record is made -- the record is made of valid bodies;
         # any other evaluation that asks for the check carries its report, findings included, beside what it computed)
@@ -285,7 +333,7 @@ class EvaluationSession:
             facts["document"] = document
             # (its request is known: a selection that cannot be planned is refused before anything runs or is counted)
             plan = plan_evaluation(names, exclude=excluded_names, targets=target_ids, request=lowered.request, level=LOCAL,
-                                   what="outputs")
+                                   what="outputs", readings=reading_metrics)
             if solids and lowered.solids is None:
                 lowered = stages.checked_solids(document, lowered, refuse=records)
                 did(SOLID_CHECK)
@@ -299,7 +347,7 @@ class EvaluationSession:
                 known = set(self._compiled)
                 catalog, lowered = stages.prepare_project(document, self.catalog, model_kind=self.model_kind, solids=solids,
                                                           catalogs=self._catalogs, compiled=self._compiled, engine_state=self.state,
-                                                          refuse_solids=records)
+                                                          refuse_solids=records, **self._pattern_sources(project))
                 self._count_lowering(known, lowered)
             if solids:
                 did(SOLID_CHECK)
@@ -309,7 +357,8 @@ class EvaluationSession:
         facts["engine_input_hash"] = lowered.engine_input_hash
         request = lowered.request
         if plan is None:
-            plan = plan_evaluation(names, exclude=excluded_names, targets=target_ids, request=request, level=LOCAL, what="outputs")
+            plan = plan_evaluation(names, exclude=excluded_names, targets=target_ids, request=request, level=LOCAL, what="outputs",
+                                   readings=reading_metrics)
         self._counts["evaluations"] += 1
         complete_run = plan.runs(RECORD) and plan.runs(VIEW)
         if complete_run:
@@ -318,7 +367,8 @@ class EvaluationSession:
         engine_excluded = tuple(c for c in plan.excluded if c in PRESETS or CAPABILITY_BY_ID[c].level == ENGINE)
         recorder = self._recorder_for(request) if plan.runs(BEAM_TRACE) else None
         result, ray_paths = stages.traced_evaluation(request, capabilities=engine, exclude=engine_excluded, targets=target_ids,
-                                                     state=self.state, recorder=recorder, ray_paths=plan.runs(RAY_PATHS))
+                                                     state=self.state, recorder=recorder, ray_paths=plan.runs(RAY_PATHS),
+                                                     patterns=lowered.patterns)
         if ray_paths is not None:
             did(RAY_PATHS)
         stages.require_complete(request, result)
@@ -351,11 +401,18 @@ class EvaluationSession:
                 budgets = tuple({**selection.model_dump(mode="json", exclude_none=True), "status": "NOT_COMPUTED",
                                 "reason": "evaluate plane_bounds and model_scope, or use project run"}
                                for selection in document.material_budget_selections)
+        answers = None
+        if asked is not None:
+            answers = read_quantities(asked, document, request, result, state=self.state, executed=engine,
+                                      excluded={r.reading_id: r.excluded for r in plan.readings if r.excluded}, scope_rows=scope_issues,
+                                      configuration_id=prepared.configuration_id if prepared is not None else configuration_id)
         return Evaluation(
             session=self, project=document, catalog=catalog, lowered=lowered, scope=plan, result=result, ray_paths=ray_paths,
             model_scope_issues=scope_issues, local_validation=record, optical_view=scene, targets=target_ids,
             view_settings=view_settings, material_budgets=budgets,
-            executed=(*self.state.last_executed, *ran), reused=tuple(self.state.last_reused))
+            executed=(*self.state.last_executed, *ran), reused=tuple(self.state.last_reused),
+            configuration_id=prepared.configuration_id if prepared is not None else configuration_id,
+            reading_requests=asked, readings=answers)
 
 
 @dataclass(frozen=True)
@@ -387,6 +444,13 @@ class Evaluation:
     executed: tuple[str, ...] = ()
     reused: tuple[str, ...] = ()
     material_budgets: tuple[dict[str, Any], ...] = ()
+    #: The configuration this evaluation is of (``project`` is that configuration's Project, ``configured(id)``); ``None``:
+    #: a Project of its own.
+    configuration_id: str | None = None
+    #: The readings of quantities asked for (``evaluate(readings=...)``; ``None``: none) and the answer to each, in order
+    #: (``ReadingResultV1``: a ``Quantity``, or the refusal of that reading alone). ``extend`` reads them again.
+    reading_requests: tuple[Any, ...] | None = None
+    readings: tuple[Any, ...] | None = None
 
     @property
     def request(self) -> ValidationRequest:
@@ -425,14 +489,17 @@ class Evaluation:
     @property
     def identity(self) -> dict[str, Any]:
         """What the numbers belong to: Engine version and build, the Engine input hash, the hash of the design's physical
-        inputs (targets excluded), the result and trace hashes, the Project hash and the catalog release."""
+        inputs (targets excluded), the result and trace hashes, the Project hash (of the Project evaluated: a
+        configuration's ``configured(id)``) and the catalog release; ``configuration_id`` for the evaluation of one
+        configuration of a Project (absent otherwise)."""
 
         m = self.result.manifest
         return {"engine_version": m.engine_version if m else None, "engine_build_id": m.engine_build_id if m else None,
                 "engine_input_hash": self.engine_input_hash,
                 "design_projection_hash": m.design_projection_hash if m else None,
                 "result_hash": m.result_hash if m else None, "trace_hash": m.trace_hash if m else None,
-                "project_hash": self.project.content_hash(), "catalog_version": self.catalog_version}
+                "project_hash": self.project.content_hash(), "catalog_version": self.catalog_version,
+                **({} if self.configuration_id is None else {"configuration_id": self.configuration_id})}
 
     def not_computed(self) -> list[dict[str, Any]]:
         """Each capability of the request's complete scope this evaluation did not compute: why (``NOT_REQUESTED`` /
@@ -489,7 +556,9 @@ class Evaluation:
         ray_data = ray_paths_document(self.ray_paths) if self.ray_paths is not None else None
         return RunResults(result=self.result, ray_data=ray_data, numerical=self.request.configuration.numerical,
                           request=self.request.model_dump(mode="json"), project=document.payload(), recorded=recorded,
-                          executed=self.scope.executed, engine_build_id=self.session.build_id)
+                          executed=self.scope.executed, engine_build_id=self.session.build_id,
+                          configuration_id=self.configuration_id,
+                          pattern_files=dict(self.lowered.pattern_files))
 
     def extend(self, outputs: Iterable[str] | str = (), *, monitor: Any = None) -> Evaluation:
         """The evaluation of what this one computed and ``outputs``, over the same session: the Engine products this one
@@ -596,7 +665,8 @@ class Evaluation:
             project=ev.project, catalog_version=ev.catalog_version, simulated_parts=ev.lowered.simulated_parts,
             request=ev.request, engine_input_hash=ev.engine_input_hash, result=ev.result, local_validation=ev.local_validation,
             ray_paths=ev.ray_paths, optical_view=ev.optical_view, model_scope_issues=ev.model_scope_issues,
-            element_models=element_models(ev.lowered), ray_data=ray_data, material_budgets=ev.material_budgets)
+            element_models=element_models(ev.lowered), ray_data=ray_data, material_budgets=ev.material_budgets,
+            pattern_files=ev.lowered.pattern_files)
 
     def _again(self, names: tuple[str, ...], targets: tuple[str, ...] | None, monitor: Any, *, ray_data: str = RAY_DATA_FULL,
                writes: bool = False) -> Evaluation:
@@ -621,17 +691,20 @@ class Evaluation:
 def evaluate_project(project: Any, outputs: Iterable[str] | str = (READINGS,), exclude: Iterable[str] | str = (),
                      targets: Iterable[str] | None = None, monitor: Any = None, *, catalog: Any = None,
                      model_kind: str | None = None, view_settings: OpticalViewSettingsV1 | None = None,
-                     configuration_id: str | None = None) -> Evaluation:
+                     configuration_id: str | None = None, readings: Any = None,
+                     pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Path | str | None = None) -> Evaluation:
     """One evaluation in a session of its own (``EvaluationSession(catalog, model_kind).evaluate(...)``): its ``extend``
     and ``run`` still reuse the Engine products it computed. ``configuration_id``: the configuration to evaluate, of a
-    Project that declares configurations (its ``configured(id)``; ``configurations.configured_project``)."""
+    Project that declares configurations (its ``configured(id)``; ``configurations.configured_project``). ``readings``:
+    quantities to read without a requirement (``EvaluationSession.evaluate``). ``pattern_files`` / ``pattern_dir``: where
+    its ``FILE`` modulator patterns are read from (``EvaluationSession``)."""
 
-    if configuration_id is not None:
-        from .configurations import configured_project  # (configurations.py imports this module)
-
-        project = configured_project(project, configuration_id)
-    return EvaluationSession(catalog=catalog, model_kind=model_kind).evaluate(project, outputs, exclude, targets, monitor,
-                                                                              view_settings=view_settings)
+    if pattern_dir is None:
+        pattern_dir = project_directory(project)
+    return EvaluationSession(catalog=catalog, model_kind=model_kind, pattern_files=pattern_files,
+                             pattern_dir=pattern_dir).evaluate(project, outputs, exclude, targets, monitor,
+                                                               view_settings=view_settings,
+                                                               configuration_id=configuration_id, readings=readings)
 
 
 #: What each preset computes, in words (``capability_index``).

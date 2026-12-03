@@ -24,6 +24,8 @@ approximations, references):
 * gratings: ``grating.plane`` (``DIFFRACTION_GRATING``: order directions from its period and grooves, order powers from a stated
   response);
 * modulators: ``deflector.acousto_optic`` (``DIFFRACTION_GRATING``: RF tones as the orders of one grating, each tone's optical frequency shift in its design report);
+  ``modulator.lcos_phase`` and ``modulator.dmd_tilt`` (``MODULATOR``: an LCOS phase modulator and a digital micromirror device; the
+  component states the pattern, ``modulator_pattern``);
 * compound units (``COMPOUND``): ``compound.keplerian_telescope``, ``compound.galilean_telescope``, ``compound.relay_4f``.
 
 Field models (``native_field_models()``) are devices that act on a field or an irradiance map, with no optical model of

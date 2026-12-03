@@ -34,7 +34,12 @@ EVALUATE_DESCRIPTION = (
     "scene; '--pupil-rays' sets which pupil rays it draws. Nothing is written but the scene files these options name: a run "
     "directory and a Local Validation record come from 'project run'. A Project that declares configurations is evaluated one configuration at a time: '--configuration ID' "
     "evaluates that configuration as its own Project (without it the Project is refused, CONFIGURATION_NOT_SELECTED: no "
-    "configuration is chosen for you); 'project run PROJECT --configuration ID --out-dir DIR' runs one completely. '--describe' lists the "
+    "configuration is chosen for you); 'project run PROJECT --configuration ID --out-dir DIR' runs one completely. "
+    "'--readings FILE' reads named quantities without a requirement ([{reading_id, metric, observation_id, source_id, "
+    "wavelength_nm, parameters, ...}]): each is measured as a target of its metric and selectors with no comparison would "
+    "be, the evaluation computes what its metric reads, and the reply's readings holds each answer -- a quantity (value, "
+    "unit, state, value_basis) or the refusal of that reading alone (READING_AMBIGUOUS names each candidate beam); the "
+    "readings do not change the exit code. '--describe' lists the "
     "capabilities, presets, analyses (with the command that runs each) and the run "
     "directory; '--describe ID' describes one (what it requires and produces, the target metrics that read it, its numerical "
     "controls, phases and method; for a preset: its summary, the capabilities it runs and those it leaves out)."
@@ -81,6 +86,7 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
     """Add ``os-optics project evaluate``."""
 
     from .cli_exit import add_status_contract_argument
+    from .cli_project import add_pattern_dir_argument
 
     evaluate = project_commands.add_parser("evaluate", help="evaluate selected quantities of a Project (readings, complete, or capability ids) "
                                                             "and print what was computed and what was not",
@@ -94,7 +100,12 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
                                "evaluating")
     evaluate.add_argument("--configuration", dest="configuration_id", metavar="ID",
                           help="the configuration to evaluate, of a Project that declares configurations")
+    evaluate.add_argument("--readings", metavar="FILE",
+                          help="a JSON file of quantities to read without a requirement ([{reading_id, metric, observation_id, "
+                               "source_id, wavelength_nm, parameters, ...}]): each is read as a target with no comparison "
+                               "would be, and the reply's readings answers each one (a quantity, or its own refusal)")
     evaluate.add_argument("--catalog", help="use this public optical catalog JSON instead of the release the Project pins / the active one")
+    add_pattern_dir_argument(evaluate)
     evaluate.add_argument("--scene-out", metavar="FILE", help="compute the 3D view beside the outputs and write its scene JSON "
                                                               "(optical_scene.json of a run directory) to FILE instead of printing it")
     evaluate.add_argument("--glb-out", metavar="FILE", help="compute the 3D view beside the outputs and write it as a glTF 2.0 binary "
@@ -162,6 +173,7 @@ def _requirements_not_selected(declared: list[str], named_by: str) -> dict:
 def _evaluate(args: argparse.Namespace) -> int:
     from .cli import _json_out, _named_status_contract, _progress_printer, _read
     from .cli_exit import STATUS_CONTRACT_ENV, exit_code, selection_contract, stopped_exit_code
+    from .cli_project import pattern_directory
     from .contracts.outcome import ResultOutcome
     from .local import json_api
     from .run_control import monitored
@@ -184,7 +196,8 @@ def _evaluate(args: argparse.Namespace) -> int:
             return USAGE_ERROR
     project = _read(args.project, "project")
     catalog = _read(args.catalog, "catalog") if args.catalog else None
-    if project is None or (args.catalog and catalog is None):
+    readings = _read(args.readings, "readings") if args.readings else None
+    if project is None or (args.catalog and catalog is None) or (args.readings and readings is None):
         return USAGE_ERROR
     assesses = _assesses_targets(args, project, catalog)
     contract = chosen or selection_contract(assesses is not False)
@@ -203,7 +216,8 @@ def _evaluate(args: argparse.Namespace) -> int:
     with monitored(monitor):
         reply = json_api.evaluate_project(project, outputs, _ids(args.exclude), _ids(args.targets),
                                           {"pupil_ray_selection": args.pupil_rays}, catalog=catalog,
-                                          configuration_id=args.configuration_id)
+                                          configuration_id=args.configuration_id, readings=readings,
+                                          pattern_dir=pattern_directory(args))
     if not reply["ok"]:
         _json_out(reply)
         if "stopped" in reply:

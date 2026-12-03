@@ -136,6 +136,9 @@ ALL_CLASSES = {
                         "evidence": {"method": "fixture", "tools": [{"name": "fixture", "version": "1"}], "source_data_sha256": "ab" * 32,
                                      "fit_model": "the stated rows", "validation_summary": "fixture", "date": "2026-10-30"}},
     "deflector.acousto_optic": {"acoustic_velocity_m_per_s": "650", "rf_tones_mhz": ["80", "90"], "width_mm": "10", "height_mm": "10"},
+    "modulator.lcos_phase": {"pixel_count": [1920, 1200], "pitch_um": "8", "fill_factor": "0.95", "reflectance": "0.9",
+                             "phase_responses": [{"kind": "LINEAR", "wavelength_nm": "532", "levels": 256, "stroke_rad": "6.5", "data_kind": "ASSUMED"}]},
+    "modulator.dmd_tilt": {"pixel_count": [1920, 1080], "pitch_um": "7.56", "fill_factor": "0.92", "mirror_reflectance": "0.88"},
     "grating.plane": {"mode": "REFLECTION", "line_density_per_mm": "600", "orders": [-1, 0, 1], "width_mm": "25", "height_mm": "25"},
     "polarizer.linear": {"transmittance": "0.9", "extinction_ratio": "10000", "diameter_mm": "12.7", "valid_band_nm": [400, 700]},
     "waveplate.retarder": {"retardance_waves": "0.25", "design_wavelength_nm": "633", "diameter_mm": "12.7", "valid_band_nm": [600, 660]},
@@ -174,7 +177,8 @@ def test_registry_lists_every_class_with_described_parameters():
     assert ids == sorted(ALL_CLASSES)
     for description in native_components():
         assert description["model_kind"] in {"APERTURE_STOP", "IDEAL_THIN_LENS", "SURFACE_SEQUENCE", "POLARIZATION_ELEMENT", "COMPOUND",
-                                             "SURFACE_SET", "NEUTRAL_DENSITY", "TABULATED_THIN_LENS", "FARADAY_ROTATOR", "DIFFRACTION_GRATING"}
+                                             "SURFACE_SET", "NEUTRAL_DENSITY", "TABULATED_THIN_LENS", "FARADAY_ROTATOR", "DIFFRACTION_GRATING",
+                                             "MODULATOR"}
         assert description["references"] and description["physics"] and description["approximations"]
         names = [p["name"] for p in description["parameters"]]
         assert len(names) == len(set(names)) and {"model_id", "display_name", "instance_id"} <= set(names)
@@ -718,6 +722,8 @@ def _sweep() -> list[tuple[str, dict]]:
         add("polarizer.glan_thompson", **{**ALL_CLASSES["polarizer.glan_thompson"], "gap_angle_deg": angle, "cement_thickness_mm": layer})
     for class_id, angle, edge in itertools.product(("splitter.wollaston", "splitter.rochon"), ["5", "20", "40"], [None, "0.05"]):
         add(class_id, **{**ALL_CLASSES[class_id], "wedge_angle_deg": angle, "edge_thickness_mm": edge})
+    for class_id, face in itertools.product(("modulator.lcos_phase", "modulator.dmd_tilt"), [{}, {"width_mm": "20", "height_mm": "15", "thickness_mm": "0.5"}]):
+        add(class_id, **{**ALL_CLASSES[class_id], **face})
     add("splitter.wollaston", **{**ALL_CLASSES["splitter.wollaston"], "cement": {"constant_index": "1.55", "valid_band_nm": [300, 2500]}})
     return cases
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
+from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
@@ -41,6 +42,7 @@ from ..optics.polarization.faraday import FaradayResponse, RetardanceTable
 from ..optics.surfaces.grating import GratingG, GratingResponse
 from ..optics.surfaces.tabulated_lens import ThinLensTable
 from ..optics.complex_transmission import TransmissionMapG, grid_extent, lower_map
+from ..optics.modulator import ModulatorResponseG, dmd_normals, in_plane_axis
 from ..optics.surfaces.facet_topology import solid_problem
 from ..optics.fields.source_fields import (
     MAX_PHASE_STEP_RAD,
@@ -52,7 +54,8 @@ from ..optics.fields.source_fields import (
     realization_phase,
 )
 from ..optics.surfaces.facets import FITTED_FACE_NOTICE_FRACTION, coplanar_tolerance, mesh_extent, outline_problem, planar_patches
-from .model import ApertureG, EmitterG, FacetG, FreeformG, GradientFaceG, GradientG, InteractionG, NonlinearG, ScatterG, Scene, SourceG, SurfaceG
+from .model import (ApertureG, EmitterG, FacetG, FreeformG, GradientFaceG, GradientG, InteractionG, ModulatorG, ModulatorPatternG, NonlinearG,
+                    ScatterG, Scene, SourceG, SurfaceG)
 
 Array = NDArray[np.float64]
 
@@ -227,7 +230,63 @@ def _lower_interaction(inter: co.Interaction, pose: Pose, cfg: NumericalConfig, 
         return InteractionG("neutral_density")  # the plane frame is set by _lower_surface (_attenuator)
     if isinstance(inter, co.ComplexTransmissionInteraction):
         return InteractionG("complex_transmission", transmission_map=lower_map(inter))
+    if isinstance(inter, co.ModulatorInteraction):
+        # (the plane's axes turn the in-plane angles into vectors: _lower_surface completes it, _modulator_on_plane)
+        return InteractionG("modulator", modulator=_lower_modulator(inter))
     raise EngineInputError(ErrorCode.INVALID_INPUT, f"unsupported interaction {type(inter).__name__}", location=location)  # pragma: no cover
+
+
+def _lower_modulator(inter: co.ModulatorInteraction) -> ModulatorG:
+    responses = tuple(
+        ModulatorResponseG("linear", r.wavelength_nm, r.levels, r.data_kind, stroke_rad=r.stroke_rad) if isinstance(r, co.ModulatorLinearResponse)
+        else ModulatorResponseG("table", r.wavelength_nm, len(r.phase_rad), r.data_kind, phase_rad=r.phase_rad, amplitude=r.amplitude)
+        for r in inter.responses or ())
+    pattern = ModulatorPatternG(inter.pattern.content, inter.pattern.uniform_value, inter.pattern.sha256)
+    lcos = inter.mechanism == "lcos_phase"
+    return ModulatorG(inter.mechanism, inter.pixel_count, inter.pitch_mm, inter.fill_factor, pattern,
+                      reflectance=inter.reflectance if lcos else inter.mirror_reflectance, responses=responses,
+                      modulated_polarization_angle_deg=inter.modulated_polarization_angle_deg, on_tilt_deg=inter.on_tilt_deg,
+                      off_tilt_deg=inter.off_tilt_deg, tilt_axis_angle_deg=inter.tilt_axis_angle_deg)
+
+
+def _with_pattern_values(surface: SurfaceG, patterns: Mapping[str, Array]) -> SurfaceG:
+    """``surface`` with its modulator's pattern array from ``patterns`` (``lower_scene``)."""
+
+    m = surface.interaction.modulator
+    if m is None or m.pattern.sha256 is None:
+        return surface
+    values = patterns.get(m.pattern.sha256)
+    loc = f"surface:{surface.surface_id}"
+    if values is None:
+        raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator pattern {m.pattern.sha256} is not in the pattern store "
+                               "passed with the request", location=loc)
+    columns, rows = m.pixel_count
+    if tuple(np.shape(values)) != (rows, columns):
+        raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator pattern {m.pattern.sha256} is "
+                               f"{list(np.shape(values))}, the pixel array is [{rows}, {columns}] (rows, columns)", location=loc)
+    shown = np.asarray(values, dtype=np.float64)
+    if shown.flags.writeable:
+        shown = shown.copy()
+        shown.setflags(write=False)
+    pattern = replace(m.pattern, values=shown)
+    return replace(surface, interaction=replace(surface.interaction, modulator=replace(m, pattern=pattern)))
+
+
+def _modulator_on_plane(surf: co.PlaneSurface, ap: ApertureG, m: ModulatorG, normal: Array, u_axis: Array, v_axis: Array,
+                        cfg: NumericalConfig, loc: str) -> ModulatorG:
+    """A modulator's active face: its plane states the device's +X (``aperture_u_axis``) and its clear aperture is the pixel
+    array (a rectangle centred on the origin); its in-plane angles become global vectors."""
+    if surf.aperture_u_axis is None:
+        raise EngineInputError(ErrorCode.INVALID_INPUT, "a modulator's plane states aperture_u_axis (the device's +X)", location=loc)
+    half_u, half_v = m.pixel_count[0] * m.pitch_mm[0] * 0.5, m.pixel_count[1] * m.pitch_mm[1] * 0.5
+    tol = cfg.aperture_edge_tol_mm
+    if ap.shape != "rectangle" or abs(ap.offset_u) > tol or abs(ap.offset_v) > tol or abs(ap.p1 - half_u) > tol or abs(ap.p2 - half_v) > tol:
+        raise EngineInputError(ErrorCode.INVALID_INPUT, f"a modulator's clear aperture is its pixel array: a rectangle of half widths "
+                               f"{half_u:.6g} x {half_v:.6g} mm centred on the origin", location=loc)
+    if m.mechanism == "lcos_phase":
+        return replace(m, modulated_axis=in_plane_axis(u_axis, v_axis, m.modulated_polarization_angle_deg))  # type: ignore[arg-type]
+    on, off, axis = dmd_normals(normal, u_axis, v_axis, m.tilt_axis_angle_deg, m.on_tilt_deg, m.off_tilt_deg)  # type: ignore[arg-type]
+    return replace(m, on_normal=on, off_normal=off, tilt_axis=axis)
 
 
 def _refuse_mesh(surf: co.MeshSurface, why: str, loc: str, action: str, **context: object) -> None:
@@ -375,6 +434,8 @@ def _lower_surface(owner: str, surf: co.OpticalSurface, pose: Pose, cfg: Numeric
             inter = replace(inter, table=replace(inter.table, u_axis=u_axis.copy(), v_axis=v_axis.copy()))
         if inter.transmission_map is not None:
             _check_transmission_map(surf, ap, inter.transmission_map, cfg, loc)
+        if inter.modulator is not None:
+            inter = replace(inter, modulator=_modulator_on_plane(surf, ap, inter.modulator, normal, u_axis, v_axis, cfg, loc))
         if isinstance(surf.interaction, co.NeutralDensityInteraction):
             inter = InteractionG("neutral_density", attenuator=_attenuator(surf.interaction, pose, pose.apply_points(np.array(surf.origin_mm)),
                                                                           normal, cfg, loc))
@@ -696,8 +757,14 @@ def lower_scene(
     library: MaterialLibrary,
     *,
     component_poses: dict[str, Pose] | None = None,
+    patterns: Mapping[str, Array] | None = None,
 ) -> tuple[Scene, dict[str, Pose]]:
-    """Build the lowered scene. ``component_poses`` may be supplied to override poses (actuator offsets)."""
+    """Build the lowered scene. ``component_poses`` may be supplied to override poses (actuator offsets).
+
+    ``patterns``: the arrays of the request's modulator pattern files by SHA-256 (``ModulatorPattern.sha256``), each
+    ``rows x columns``; each becomes its ``ModulatorPatternG.values``. A pattern the mapping does not hold, or an array of
+    another shape, is an ``EngineInputError`` (``INVALID_INPUT``). ``None``: the patterns are not read (``values`` stays
+    ``None``; an analysis of the scene's geometry)."""
     scene = Scene()
     poses: dict[str, Pose] = {}
     for comp in project.components:
@@ -731,6 +798,8 @@ def lower_scene(
                                          acceptance_half_angle_deg=obs.acceptance_half_angle_deg, observation_medium=obs.medium),
             )
         )
+    if patterns is not None:
+        scene.surfaces[:] = [_with_pattern_values(s, patterns) for s in scene.surfaces]
     scene.surface_index = {s.surface_id: i for i, s in enumerate(scene.surfaces)}
     if len(scene.surface_index) != len(scene.surfaces):
         raise EngineInputError(ErrorCode.DUPLICATE_ID, "duplicate surface ids in the scene")

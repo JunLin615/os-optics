@@ -44,7 +44,8 @@ Project-declared model carries ``optical_model_id`` instead of an ``optical_sku`
 (a body of zero thickness -- ``z_min_mm == z_max_mm`` -- for a thin element without a stated body), and, besides the
 catalog's model kinds, ``APERTURE_STOP`` (one ``stop`` plane: the opening as clear aperture, its central obstruction, the
 plate outline as edge), ``IDEAL_THIN_LENS`` (one ``lens`` plane with its focal length) and ``TABULATED_THIN_LENS`` (one
-``lens`` plane; its focal length depends on the wavelength, so the plane states none). A surface may carry an axicon term
+``lens`` plane; its focal length depends on the wavelength, so the plane states none). A ``MODULATOR`` (declared, or a
+catalog product of schema 3.7) is one ``modulator`` plane, its active face. A surface may carry an axicon term
 (``linear_sag_coefficient``, optional: absent from every scene without one). A ``COMPOUND`` unit is ONE
 element whose geometry is an ``OPTICAL_UNIT``: the unit's envelope and ports in its frame and one ``OPTIC_BODY`` per member
 at the member's pose in the unit frame.
@@ -153,7 +154,8 @@ class OpticSurfaceRoleV1(StrEnum):
     the plane of a declared aperture stop (light inside the opening passes, light on the plate is blocked);
     ``THIN_LENS``: the plane of a declared ideal thin lens; ``ATTENUATOR``: the plane of a neutral-density attenuator
     (``NEUTRAL_DENSITY`` model: its optical density may vary across the plane); ``FARADAY_ROTATOR``: the plane of a declared
-    nonreciprocal polarization rotator; ``GRATING``: the ruled plane of a declared diffraction grating.
+    nonreciprocal polarization rotator; ``GRATING``: the ruled plane of a declared diffraction grating; ``MODULATOR``: the
+    active face of a modulator (``MODULATOR`` model: its pixel array as clear aperture inside the device face).
     """
 
     REFRACT = "REFRACT"
@@ -165,6 +167,7 @@ class OpticSurfaceRoleV1(StrEnum):
     ATTENUATOR = "ATTENUATOR"
     FARADAY_ROTATOR = "FARADAY_ROTATOR"
     GRATING = "GRATING"
+    MODULATOR = "MODULATOR"
 
 
 #: The Engine / scene id of the one plane of a ``POLARIZATION_ELEMENT`` model (surface-sequence surfaces are S1, S2, ...).
@@ -178,26 +181,28 @@ ATTENUATOR_SURFACE_ID = "attenuator"
 FARADAY_ROTATOR_SURFACE_ID = "rotator"
 #: The Engine / scene id of the ruled plane of a declared ``DIFFRACTION_GRATING``.
 GRATING_SURFACE_ID = "grating"
+#: The Engine / scene id of the active face of a ``MODULATOR``.
+MODULATOR_SURFACE_ID = "modulator"
 #: The single-plane surface id of each single-plane surface role.
 _PLANE_SURFACE_IDS = {"POLARIZATION_ELEMENT": POLARIZATION_ELEMENT_SURFACE_ID, "APERTURE_STOP": APERTURE_STOP_SURFACE_ID,
                       "THIN_LENS": THIN_LENS_SURFACE_ID, "ATTENUATOR": ATTENUATOR_SURFACE_ID, "FARADAY_ROTATOR": FARADAY_ROTATOR_SURFACE_ID,
-                      "GRATING": GRATING_SURFACE_ID}
+                      "GRATING": GRATING_SURFACE_ID, "MODULATOR": MODULATOR_SURFACE_ID}
 OpticSurfaceId = Annotated[
     str,
-    StringConstraints(strict=True, pattern=r"^(S[1-9][0-9]?|element|stop|lens|attenuator|rotator|grating)$"),
+    StringConstraints(strict=True, pattern=r"^(S[1-9][0-9]?|element|stop|lens|attenuator|rotator|grating|modulator)$"),
     Field(description="The model's surface label 'S1', 'S2', ... (surface sequence / set), 'element' (polarization element plane), "
                       "'stop' (aperture stop plane), 'lens' (ideal thin lens plane), 'attenuator' (neutral-density plane), 'rotator' "
-                      "(Faraday rotator plane) or 'grating' (diffraction grating plane)."),
+                      "(Faraday rotator plane), 'grating' (diffraction grating plane) or 'modulator' (modulator active face)."),
 ]
 #: Optic-body model kinds: the public catalog's simulation model kinds and the single-plane kinds a Project declares.
 OPTIC_MODEL_KINDS = ("SURFACE_SEQUENCE", "SURFACE_SET", "POLARIZATION_ELEMENT", "APERTURE_STOP", "IDEAL_THIN_LENS",
-                     "TABULATED_THIN_LENS", "NEUTRAL_DENSITY", "FARADAY_ROTATOR", "DIFFRACTION_GRATING", "FACET_SOLID")
+                     "TABULATED_THIN_LENS", "NEUTRAL_DENSITY", "FARADAY_ROTATOR", "DIFFRACTION_GRATING", "FACET_SOLID", "MODULATOR")
 #: The model kinds a public catalog body may carry.
-CATALOG_OPTIC_MODEL_KINDS = ("SURFACE_SEQUENCE", "SURFACE_SET", "POLARIZATION_ELEMENT", "NEUTRAL_DENSITY")
+CATALOG_OPTIC_MODEL_KINDS = ("SURFACE_SEQUENCE", "SURFACE_SET", "POLARIZATION_ELEMENT", "NEUTRAL_DENSITY", "MODULATOR")
 #: The surface role of each single-plane model kind.
 _PLANE_ROLE_BY_KIND = {"POLARIZATION_ELEMENT": "POLARIZATION_ELEMENT", "APERTURE_STOP": "APERTURE_STOP", "IDEAL_THIN_LENS": "THIN_LENS",
                        "TABULATED_THIN_LENS": "THIN_LENS", "NEUTRAL_DENSITY": "ATTENUATOR", "FARADAY_ROTATOR": "FARADAY_ROTATOR",
-                       "DIFFRACTION_GRATING": "GRATING"}
+                       "DIFFRACTION_GRATING": "GRATING", "MODULATOR": "MODULATOR"}
 _SEQUENCE_ROLES = frozenset({"REFRACT", "REFLECT", "SPLIT"})
 # Per catalog category: surface roles a body may carry, and the roles it must carry at least one of (``None``: no demand).
 # A transmissive category never carries a reflector; a mirror reflects (a partial reflector also transmits); a splitter
@@ -211,6 +216,7 @@ _CATEGORY_SURFACE_ROLES: dict[OpticalCategory, tuple[frozenset[str], frozenset[s
     OpticalCategory.WAVEPLATE: (frozenset({"POLARIZATION_ELEMENT"}), frozenset({"POLARIZATION_ELEMENT"})),
     OpticalCategory.POLARIZER: (frozenset({"POLARIZATION_ELEMENT"}), frozenset({"POLARIZATION_ELEMENT"})),
     OpticalCategory.PRISM: (frozenset({"REFRACT", "REFLECT", "SPLIT"}), None),
+    OpticalCategory.MODULATOR: (frozenset({"MODULATOR"}), frozenset({"MODULATOR"})),
 }
 #: Surface roles a body of a polarizing prism carries (its crystal faces refract; an optical contact is one of them).
 _PRISM_BODY_SURFACE_ROLES = frozenset({"REFRACT"})
@@ -495,6 +501,8 @@ class OpticBodyGeometryV1(OmitAbsentFields, StrictContractModel):
     * ``FARADAY_ROTATOR`` (declared): one ``rotator`` plane with its clear radius and edge radius, its field axis local +Z;
     * ``DIFFRACTION_GRATING`` (declared): one ``grating`` plane, its clear aperture inside the outline ``edge_radius_mm`` /
       ``edge_half_widths_mm``, and ``grating`` (its mode, period and grating vector);
+    * ``MODULATOR`` (declared or catalog): one ``modulator`` plane, the active face: its pixel array as the clear aperture
+      (``clear_half_widths_mm``) inside the device face ``edge_half_widths_mm``;
     * ``FACET_SOLID`` (declared): no ``surfaces``; its ``facets`` (``OpticFacetsV1``) inside the body (the design geometry, by
       default the box around the facets).
 
@@ -529,7 +537,7 @@ class OpticBodyGeometryV1(OmitAbsentFields, StrictContractModel):
     form: OpticalForm | None = None
     reference_axis: FrameReferenceAxis | None = None
     model_kind: Literal["SURFACE_SEQUENCE", "SURFACE_SET", "POLARIZATION_ELEMENT", "APERTURE_STOP", "IDEAL_THIN_LENS", "TABULATED_THIN_LENS",
-                        "NEUTRAL_DENSITY", "FARADAY_ROTATOR", "DIFFRACTION_GRATING", "FACET_SOLID"]
+                        "NEUTRAL_DENSITY", "FARADAY_ROTATOR", "DIFFRACTION_GRATING", "FACET_SOLID", "MODULATOR"]
     fidelity: ModelFidelity | None = None
     edge_radius_mm: float | None = Field(None, gt=0)
     edge_half_widths_mm: tuple[float, float] | None = None
@@ -605,9 +613,10 @@ class OpticBodyGeometryV1(OmitAbsentFields, StrictContractModel):
             raise ValueError("give exactly one of edge_radius_mm and edge_half_widths_mm")
         if self.edge_half_widths_mm is not None:
             _finite(self.edge_half_widths_mm, "edge_half_widths_mm")
-            if self.model_kind not in ("SURFACE_SEQUENCE", "APERTURE_STOP", "NEUTRAL_DENSITY", "DIFFRACTION_GRATING") or min(self.edge_half_widths_mm) <= 0:
+            if self.model_kind not in ("SURFACE_SEQUENCE", "APERTURE_STOP", "NEUTRAL_DENSITY", "DIFFRACTION_GRATING", "MODULATOR") \
+                    or min(self.edge_half_widths_mm) <= 0:
                 raise ValueError("a rectangular outline has positive edge_half_widths_mm and belongs to a SURFACE_SEQUENCE, APERTURE_STOP, "
-                                 "NEUTRAL_DENSITY or DIFFRACTION_GRATING body")
+                                 "NEUTRAL_DENSITY, DIFFRACTION_GRATING or MODULATOR body")
         if self.shape == "CYLINDER" and self.edge_radius_mm is not None and self.edge_radius_mm > self.diameter_mm / 2:  # type: ignore[operator]
             raise ValueError("edge_radius_mm exceeds the body radius")
         low, high = self._z_range()

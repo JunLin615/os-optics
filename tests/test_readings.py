@@ -1,0 +1,225 @@
+"""Readings of quantities (os-optics#59): a metric read without a requirement through the targets' measurement path.
+
+A reading names a quantity as a target does -- its metric and selectors, no comparison -- and is answered with a
+``Quantity`` (value, unit, state, ``value_basis``): it equals the value of the target of the same selection, the
+model-scope findings qualify it as they qualify that target, a selection that matches more than one beam is refused for
+that reading alone with its candidates, the plan adds what its metric reads and a reading an exclusion keeps from running
+is ``NOT_COMPUTED``. Python, the JSON API, ``project evaluate --readings`` and ``results readings RUN`` give the same
+answers.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+from os_optics.errors.status import QuantityState, ValueKind
+from os_optics.evaluation.capabilities import LOCAL
+from os_optics.evaluation.plan import AddedCapability, plan_evaluation
+from os_optics.local import EvaluationSession, LocalRunError, json_api
+from os_optics.results import ResultsError, load_run
+
+from local_helpers import run
+
+HERE = Path(__file__).resolve().parent
+ZOOM = HERE / "fixtures" / "configurations" / "zoom_35_70_105.json"
+BAND = HERE / "fixtures" / "scope" / "thin_lens_band.project.json"
+OUTSIDE = "MODEL_WAVELENGTH_OUTSIDE_BAND"
+
+
+def zoom() -> dict:
+    return json.loads(ZOOM.read_text(encoding="utf-8"))
+
+
+def by_id(answers) -> dict:
+    return {a.reading_id: a for a in answers}
+
+
+def reading(reading_id: str, metric: str, **selectors) -> dict:
+    return {"reading_id": reading_id, "metric": metric, **selectors}
+
+
+#: Plane metrics on the zoom's image plane: the plane's power, and of the on-axis beam its power, radius, spot and centroid.
+PLANE = [reading("plane_power", "power_W", observation_id="image"),
+         reading("axis_power", "power_W", observation_id="image", source_id="AXIS"),
+         reading("axis_spot", "beam_radius_mm", observation_id="image", source_id="AXIS"),
+         reading("axis_spot_rms", "spot_rms_mm", observation_id="image", source_id="AXIS"),
+         reading("axis_centroid", "spot_centroid_u_mm", observation_id="image", source_id="AXIS"),
+         reading("image_height_mid", "position_u_mm", observation_id="image", source_id="FIELD")]
+
+
+def test_a_reading_equals_the_target_of_the_same_selection():
+    evaluation = EvaluationSession().evaluate(zoom(), ("readings", "requirements"), configuration_id="mid", readings=PLANE)
+    answers = by_id(evaluation.readings)
+    assert list(answers) == [r["reading_id"] for r in PLANE]
+    for target in evaluation.result.targets:  # (the declared targets of the zoom read the same metrics and selectors)
+        quantity = answers[target.target_id].quantity
+        assert quantity.state is QuantityState.KNOWN and quantity.value == target.value and quantity.unit == target.unit
+        assert quantity.name == target.metric and quantity.scope.configuration_id == "mid"
+        assert quantity.scope.observation_id == "image"
+    for name in ("plane_power", "axis_spot_rms", "axis_centroid"):  # (plane metrics on an observation plane)
+        quantity = answers[name].quantity
+        assert quantity.state is QuantityState.KNOWN and quantity.value is not None and quantity.value_basis is None
+    # the plane's power is the sum over its two beams, with the code that says it adds no interference term
+    assert answers["plane_power"].quantity.value == pytest.approx(2 * answers["axis_power"].quantity.value)
+    assert answers["plane_power"].quantity.depends_on == ("POWER_INCOHERENT_SUM",)
+    # an extended evaluation reads them again, from its own result
+    extended = evaluation.extend(outputs=("surface_exposures",))
+    assert [a.model_dump() for a in extended.readings] == [a.model_dump() for a in evaluation.readings]
+
+
+def test_an_ambiguous_selection_is_refused_alone_with_its_candidates():
+    asked = [reading("height", "position_u_mm", observation_id="image"),
+             reading("separation", "centroid_separation_mm", observation_id="image"),
+             reading("axis_power", "power_W", observation_id="image", source_id="AXIS"),
+             reading("stranger", "power_W", observation_id="image", source_id="NOPE")]
+    answers = by_id(EvaluationSession().evaluate(zoom(), configuration_id="wide", readings=asked).readings)
+    height = answers["height"].refusal
+    assert answers["height"].quantity is None and height.code == "READING_AMBIGUOUS" and "2 beams match" in height.message
+    assert [[(b.source_id, b.path_id, b.crossing_index) for b in c.beams] for c in height.candidates] == [
+        [("AXIS", "AXIS#0", 0)], [("FIELD", "FIELD#0", 0)]]
+    separation = answers["separation"].refusal
+    assert separation.code == "READING_AMBIGUOUS"
+    assert [(c.operand, c.beams[0].source_id) for c in separation.candidates] == [("a", "AXIS"), ("a", "FIELD"), ("b", "AXIS"), ("b", "FIELD")]
+    # a source that is not one is refused with the target's code; the other readings are answered
+    assert answers["stranger"].refusal.code == "UNKNOWN_SOURCE_REFERENCE"
+    assert answers["axis_power"].quantity.state is QuantityState.KNOWN
+
+
+def test_the_plan_adds_what_a_reading_reads_and_an_exclusion_leaves_it_not_computed():
+    evaluation = EvaluationSession().evaluate(zoom(), configuration_id="tele",
+                                              readings=[reading("p", "power_W", observation_id="image", source_id="AXIS")])
+    assert AddedCapability("plane_bounds", "reading:p") in evaluation.scope.added
+    assert evaluation.scope.readings[0].requires and evaluation.scope.readings[0].excluded == ()
+    # the default readings do not run the plane bounds: without the reading they are not computed
+    assert "plane_bounds" not in EvaluationSession().evaluate(zoom(), configuration_id="tele").scope.executed
+    plan = plan_evaluation(("readings",), level=LOCAL, readings=[("u", "power_rating_utilization")])
+    assert AddedCapability("surface_exposures", "reading:u") in plan.added
+    # excluded, what a reading reads is not run, and the reading says so; nothing is refused
+    excluded = EvaluationSession().evaluate(zoom(), ("readings",), ("plane_bounds",), configuration_id="tele", readings=[
+        reading("p", "power_W", observation_id="image", source_id="AXIS"),
+        reading("r", "beam_radius_mm", observation_id="image", source_id="AXIS")])
+    answers = by_id(excluded.readings)
+    power = answers["p"].quantity
+    assert power.state is QuantityState.NOT_COMPUTED and power.reason == "CAPABILITY_NOT_COMPUTED" and "plane_bounds" in power.message
+    assert answers["r"].quantity.state is QuantityState.KNOWN
+    assert "plane_bounds" not in excluded.scope.executed and excluded.scope.readings[0].excluded == ("plane_bounds",)
+
+
+def _two_lines() -> dict:
+    """The thin lens published for 400-1100 nm, lit at 1200 nm (``SRC``, outside its band) and at 1000 nm (``IN``), with
+    targets on the image plane of both."""
+
+    document = json.loads(BAND.read_text(encoding="utf-8"))
+    document["components"][0]["source_model"]["wavelength_nm"] = 1200
+    inside = copy.deepcopy(document["components"][0])
+    inside["instance_id"] = "IN"
+    inside["source_model"]["wavelength_nm"] = 1000
+    document["components"].append(inside)
+    document["targets"] = [{"target_id": "out", "metric": "power_W", "observation_id": "image", "source_id": "SRC", "minimum": 0.0},
+                           {"target_id": "in", "metric": "power_W", "observation_id": "image", "source_id": "IN", "minimum": 0.0},
+                           {"target_id": "out_radius", "metric": "beam_radius_mm", "observation_id": "image", "source_id": "SRC",
+                            "maximum": 10.0}]
+    return document
+
+
+SCOPED = [reading("out", "power_W", observation_id="image", source_id="SRC"),
+          reading("in", "power_W", observation_id="image", source_id="IN"),
+          reading("out_radius", "beam_radius_mm", observation_id="image", source_id="SRC")]
+
+
+def test_the_model_scope_findings_qualify_a_reading_as_they_qualify_its_target():
+    reply = json_api.evaluate_project(_two_lines(), ["readings", "requirements"], readings=SCOPED)
+    assert reply["ok"], reply
+    targets = {t["target_id"]: t for t in reply["targets"]}
+    answers = {r["reading_id"]: r["quantity"] for r in reply["readings"]}
+    assert [i["affected_target_ids"] for i in reply["model_scope_issues"]] == [["out", "out_radius"]]
+    for name in ("out", "out_radius"):  # (light outside the lens's band: the number is the model's, outside its validity)
+        quantity = answers[name]
+        assert quantity["state"] == "OUT_OF_MODEL_SCOPE" and quantity["reason"] == OUTSIDE and OUTSIDE in quantity["depends_on"]
+        assert quantity["value"] == targets[name]["value"] and quantity["value_basis"] == targets[name]["value_basis"]["value"]
+        assert quantity["value_basis"]["kind"] == ValueKind.ESTIMATE.value
+    inside = answers["in"]  # (the other line on the same plane: inside the band, no finding)
+    assert inside["state"] == "KNOWN" and inside["value"] == targets["in"]["value"] and "value_basis" not in inside
+    assert "value_basis" not in targets["in"]
+
+
+def test_python_the_json_api_and_the_cli_give_the_same_answers(tmp_path, capsys):
+    from os_optics.cli import main
+
+    document = zoom()
+    direct = EvaluationSession().evaluate(document, configuration_id="mid", readings=PLANE)
+    reply, _ = json_api.call_method("evaluate_project", {"document": document, "configuration_id": "mid", "readings": PLANE})
+    assert reply["ok"], reply
+    assert "readings" in json_api.API_METHODS["evaluate_project"].parameter_names
+    keyword = json_api.evaluate_project(document, configuration_id="mid", readings={"readings": PLANE})
+    assert json.loads(json.dumps(keyword)) == reply
+    assert [r["reading_id"] for r in reply["readings"]] == [a.reading_id for a in direct.readings]
+    for row, answer in zip(reply["readings"], direct.readings, strict=True):
+        assert row["quantity"]["value"] == pytest.approx(answer.quantity.value, rel=1e-9)
+        assert row["quantity"]["state"] == answer.quantity.state.value
+    assert "readings" not in json_api.evaluate_project(document, configuration_id="mid")  # (asked for none: no member)
+    readings_file = tmp_path / "readings.json"
+    readings_file.write_text(json.dumps(PLANE), encoding="utf-8")
+    assert main(["project", "evaluate", str(ZOOM), "--configuration", "mid", "--readings", str(readings_file)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["readings"] == reply["readings"]
+
+
+def test_prepared_evaluations_read_quantities():
+    document = zoom()
+    prepared = json_api.prepare_evaluation(document, "mid")
+    try:
+        reply = json_api.evaluate_prepared(prepared["handle"], None, None, None, None, None, None, PLANE)
+        assert reply["ok"], reply
+        assert reply["readings"] == json_api.evaluate_project(document, configuration_id="mid", readings=PLANE)["readings"]
+        assert "readings" not in json_api.evaluate_prepared(prepared["handle"])  # (the handle keeps no readings)
+    finally:
+        json_api.release_evaluation(prepared["handle"])
+
+
+def test_malformed_readings_refuse_the_request():
+    for malformed in ({"reading_id": "a", "metric": "power_W"}, [reading("a", "power_W"), reading("a", "beam_radius_mm")],
+                      [{"metric": "power_W"}], [reading("a", "power_W", colour="red")]):
+        reply = json_api.evaluate_project(zoom(), configuration_id="mid", readings=malformed)
+        assert reply["ok"] is False and reply["error"]["problems"][0]["code"] == "READINGS_INVALID", malformed
+    with pytest.raises(LocalRunError) as refused:
+        EvaluationSession().evaluate(zoom(), configuration_id="mid", readings="[")
+    assert refused.value.problems[0].code.value == "READINGS_INVALID"
+
+
+def test_the_readings_of_a_run_equal_those_of_its_evaluation(tmp_path, capsys):
+    from os_optics.cli import main
+
+    document = _two_lines()
+    out = tmp_path / "run"
+    run(document, output_dir=out)
+    results = load_run(out)
+    answers = results.readings(SCOPED)
+    evaluated = json_api.evaluate_project(document, ["complete"], readings=SCOPED)
+    assert evaluated["ok"], evaluated
+    for row, expected in zip(answers, evaluated["readings"], strict=True):
+        assert row["reading_id"] == expected["reading_id"]
+        assert row["quantity"]["state"] == expected["quantity"]["state"]
+        assert row["quantity"]["value"] == pytest.approx(expected["quantity"]["value"], rel=1e-9)
+        assert row["quantity"].get("value_basis") == expected["quantity"].get("value_basis")
+    # the JSON results query and the CLI read the same
+    files = {p.name: p.read_bytes() for p in out.iterdir() if p.is_file()}
+    queried = json_api.run_results(files, {"kind": "readings", "readings": SCOPED})
+    assert queried["ok"], queried
+    assert queried["result"] == answers
+    readings_file = tmp_path / "readings.json"
+    readings_file.write_text(json.dumps(SCOPED), encoding="utf-8")
+    assert main(["results", "readings", str(out), "--readings", str(readings_file)]) == 0
+    assert json.loads(capsys.readouterr().out)["readings"] == answers
+    # a refused reading answers the others and exits 2
+    readings_file.write_text(json.dumps([*SCOPED, reading("both", "power_W", observation_id="image", source_id="ELSE")]), encoding="utf-8")
+    assert main(["results", "readings", str(out), "--readings", str(readings_file)]) == 2
+    printed = json.loads(capsys.readouterr().out)["readings"]
+    assert printed[-1]["refusal"]["code"] == "UNKNOWN_SOURCE_REFERENCE" and all("quantity" in r for r in printed[:-1])
+    with pytest.raises(ResultsError) as refused:
+        results.readings({"not": "readings"})
+    assert refused.value.code == "READINGS_INVALID"

@@ -1,6 +1,7 @@
-"""``os-optics capabilities``, ``os-optics project check PROJECT`` and ``os-optics project update PROJECT --ops
-OPS.json``: what this runtime offers, a Project's identity and check without a run, and headless Project edit
-operations from the shell (``os_optics.local.project_ops``)."""
+"""``os-optics capabilities``, ``os-optics project check PROJECT``, ``os-optics project update PROJECT --ops
+OPS.json`` and ``os-optics project get PROJECT ADDRESS``: what this runtime offers, a Project's identity and check
+without a run, headless Project edit operations from the shell (``os_optics.local.project_ops``) and any value of a
+Project by its stable-id address (``os_optics.local.project_address``)."""
 
 from __future__ import annotations
 
@@ -53,8 +54,11 @@ UPDATE_DESCRIPTION = (
     "validity limits, levels and match windows; 'capabilities' lists each with its default, unit and direction under "
     "numerical_settings.fields; the ranges are the Project schema's, os-optics schema project), "
     "add_/remove_component, add_/remove_observation, add_/remove_target, add_/update_/remove_optical_model, "
-    "add_/update_/remove_model_material, add_/remove_model_coating and transform {selector, translation_mm, rotation, frame, "
-    "pivot}; in 'changes' a null value removes that field ('capabilities' lists the operations under project_ops; "
+    "add_/update_/remove_model_material, add_/remove_model_coating, transform {selector, translation_mm, rotation, frame, "
+    "pivot} and set_value {address, value} (any JSON value at a stable-id address such as "
+    "optical_models/MODEL/model/surfaces/S2/radius_mm or components/L1/nominal_pose/position_mm/0, for every model kind; "
+    "'project get' reads one; a refused address names the candidate ids); in 'changes' a null value removes that field "
+    "('capabilities' lists the operations under project_ops; "
     "os_optics.local.project_ops documents each). The operations apply together or not at all, and the edited document is a "
     "Project or nothing is written. The check is reported, not required: the report's check.ok says whether a run accepts "
     "the edited Project and check.problems lists what it refuses (engine_input_hash, catalog_version and compute_budget are "
@@ -69,9 +73,42 @@ UPDATE_DESCRIPTION = (
     "--expect-hash: PROJECT_CHANGED then reports the current project_hash."
 )
 
+GET_DESCRIPTION = (
+    "Print the value at ADDRESS in a Project as JSON. ADDRESS is a '/'-separated path whose list segments are the items' "
+    "stable ids, never their positions: optical_models/MODEL/model/surfaces/S2/radius_mm, "
+    "optical_models/UNIT/model/members/L2/pose, components/L1/nominal_pose/position_mm/0, observations/OBS/aperture, "
+    "targets/T/maximum, configurations/CFG/component_poses/L2/nominal_pose; a list without ids (a position, a table's rows) "
+    "takes a zero-based index. Every model kind and every field it has is addressed the same way. "
+    "components/ID/model/... reads the model the component is simulated with: its declared model (write_address names "
+    "optical_models/MODEL/model/..., where set_value edits it) or its product's model in the catalog release the "
+    "Project pins (read-only: copy it into the Project with 'project model-from-catalog' to edit it). The report holds "
+    "address, value, source (PROJECT, DECLARED_MODEL or CATALOG_MODEL), writable, write_address and project_hash. "
+    "Change a value with 'project update' and the operation {\"op\": \"set_value\", \"address\": ..., \"value\": ...}."
+)
+
 
 def _out(document: object) -> None:
     print(json.dumps(document, indent=2, ensure_ascii=True))
+
+
+PATTERN_DIR_HELP = ("the directory holding the Project's FILE modulator patterns (.npy files named by modulator_pattern.file_name, "
+                    "checked against their SHA-256; default: the Project file's directory)")
+
+
+def add_pattern_dir_argument(parser: argparse.ArgumentParser) -> None:
+    """Add ``--pattern-dir`` (``pattern_directory``)."""
+
+    parser.add_argument("--pattern-dir", metavar="DIR", help=PATTERN_DIR_HELP)
+
+
+def pattern_directory(args: argparse.Namespace) -> Path | None:
+    """Where a command reads the Project's ``FILE`` modulator patterns: ``--pattern-dir``, else the directory of the Project
+    file (``None`` for a Project read from standard input)."""
+
+    if getattr(args, "pattern_dir", None):
+        return Path(args.pattern_dir)
+    project = getattr(args, "project", None)
+    return None if project in (None, "-") else Path(project).parent
 
 
 def _capabilities(args: argparse.Namespace) -> int:
@@ -96,7 +133,7 @@ def _check(args: argparse.Namespace) -> int:
     catalog = _read_bytes(args.catalog, "catalog") if args.catalog else None
     if project is None or (args.catalog and catalog is None):
         return USAGE_ERROR
-    reply = json_api.check_project(project, catalog=catalog)
+    reply = json_api.check_project(project, catalog=catalog, pattern_dir=pattern_directory(args))
     if not reply["ok"]:
         _out({"status": "ERROR", "problems": reply["error"]["problems"],
               **({"optical_solids": reply["optical_solids"]} if reply.get("optical_solids") is not None else {})})
@@ -192,6 +229,21 @@ def _update(args: argparse.Namespace) -> int:
     return 0
 
 
+def _get(args: argparse.Namespace) -> int:
+    from .local import json_api
+
+    project = _read_bytes(args.project, "project")
+    catalog = _read_bytes(args.catalog, "catalog") if args.catalog else None
+    if project is None or (args.catalog and catalog is None):
+        return USAGE_ERROR
+    reply = json_api.read_project_value(project, args.address, args.model_kind, catalog=catalog)
+    if not reply["ok"]:
+        _out({"status": "ERROR", "error": reply["error"]})
+        return LOCAL_INPUT_ERROR
+    _out({"status": "OK", **{key: value for key, value in reply.items() if key != "ok"}})
+    return 0
+
+
 def register(subparsers: argparse._SubParsersAction) -> None:
     """Add ``os-optics capabilities``."""
 
@@ -202,7 +254,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
 
 
 def register_project(project_commands: argparse._SubParsersAction) -> None:
-    """Add ``os-optics project check`` and ``os-optics project update``."""
+    """Add ``os-optics project check``, ``os-optics project update`` and ``os-optics project get``."""
 
     check = project_commands.add_parser("check", help="check a Project without running it: identity, problems, advisory warnings",
                                         description=CHECK_DESCRIPTION,
@@ -210,6 +262,7 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
                                                "(JSON with status ERROR and the problems)")
     check.add_argument("project", help="path to a Project JSON file ('-' = standard input)")
     check.add_argument("--catalog", help="check against this public optical catalog JSON instead of the release the Project pins")
+    add_pattern_dir_argument(check)
     check.set_defaults(handler=_check)
     update = project_commands.add_parser("update", help="apply headless Project edit operations and report the check of the result",
                                          description=UPDATE_DESCRIPTION,
@@ -226,3 +279,13 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
                         "accept the edited Project")
     update.add_argument("-o", "--out", help="write the updated Project here (may be the input file) instead of printing it")
     update.set_defaults(handler=_update)
+    get = project_commands.add_parser("get", help="print the value at a stable-id address of a Project (JSON)", description=GET_DESCRIPTION,
+                                      epilog="exit codes: 0 = printed, 64 = unreadable file, 65 = refused (JSON with status ERROR: "
+                                             "ADDRESS_INVALID, ADDRESS_NOT_FOUND with the candidates the container holds, or "
+                                             "LOCAL_RUN_ERROR with the problems of the document or the catalog)")
+    get.add_argument("project", help="path to a Project JSON file ('-' = standard input)")
+    get.add_argument("address", help="e.g. optical_models/objective/model/surfaces/S2/radius_mm")
+    get.add_argument("--catalog", help="read a catalog component's model from this public optical catalog JSON instead of the "
+                                       "release the Project pins")
+    get.add_argument("--model-kind", help="simulation model kind of a catalog component whose product publishes several")
+    get.set_defaults(handler=_get)

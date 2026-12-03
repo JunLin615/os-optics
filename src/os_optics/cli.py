@@ -20,6 +20,8 @@ use and then at most hourly; offline, the stored release is used):
   and advisory warnings, without a run (``cli_project``);
 * ``os-optics project update project.json --ops ops.json [--expect-hash H] [-o OUT]``: apply headless Project
   edit operations and check the result (``cli_project``, ``os_optics.local.project_ops``);
+* ``os-optics project get project.json ADDRESS``: the value at a stable-id address such as
+  ``optical_models/objective/model/surfaces/S2/radius_mm`` (``cli_project``, ``os_optics.local.project_address``);
 * ``os-optics project run project.json --out-dir run``: simulate the Project with the Engine (one run) and write
   the run directory: ``manifest.json``, ``project.json``, ``engine_request.json``, ``simulation_result.json``,
   ``ray_data.json`` (every traced ray), ``local_validation.json`` (``LocalValidationRecordV1``), ``optical_scene.json`` and ``optical_scene.glb`` (the 3D
@@ -171,8 +173,9 @@ MAIN_DESCRIPTION = (
     "scientific results (beams at every monitor, rays, wavefronts, power budget), then 'view run' to look at "
     "run/optical_scene.glb in 3D; 'results freshness run --project project.json' says whether the run is still current "
     "after an edit. 'project evaluate project.json' computes selected quantities and only what they require, without "
-    "writing a run; 'results imaging', 'results ghosts', 'results focal-field' and 'results field' compute the point "
-    "spread function and MTF, ghost images, focal fields and coherent fields from a run's light. Run "
+    "writing a run; 'results imaging', 'results ghosts', 'results focal-field', 'results field' and 'results modulator' "
+    "compute the point spread function and MTF, ghost images, focal fields, coherent fields and a spatial light modulator's "
+    "diffraction from a run's light. Run "
     "'os-optics <command> --help' for details; 'capabilities' prints what this runtime offers as JSON. Python: "
     "print(os_optics.local.__doc__). The public optical catalog "
     "is downloaded into a local store on first use (one line on stderr says so; 'catalog sync' does it now; 'catalog status', "
@@ -228,7 +231,8 @@ def _negative_values_attached(argv: list[str] | None) -> list[str]:
 PROJECT_DESCRIPTION = (
     "Pure-optical Projects. 'example' prints a complete reference design ('--kind': focus, folded, "
     "beam_expander, relay_4f, folded_expander, dichroic_routing, polarization, two_beam_interference, two_color_dichroic, "
-    "dichroic_combiner); 'check' checks a Project without running it; 'update' applies edit operations, among them "
+    "dichroic_combiner); 'check' checks a Project without running it; 'get' prints the value at a stable-id address "
+    "(set it with the update operation set_value); 'update' applies edit operations, among them "
     "set_compute_budget (how far the trace follows the light) and set_numerical_settings (the validity limits and levels "
     "under which a value is reported), both Project state and part of its identity. "
     "'run' simulates a Project with the real Engine on this device and, with --out-dir, writes the run directory: "
@@ -380,6 +384,7 @@ def _project_run(args: argparse.Namespace) -> int:
             run_configured_project,
             run_optical_project,
         )
+        from .cli_project import pattern_directory
 
         if args.out_dir:
             from .local.artifacts import _is_link
@@ -409,7 +414,7 @@ def _project_run(args: argparse.Namespace) -> int:
             with monitored(monitor):
                 configured = run_configured_project(document, catalog=catalog, model_kind=args.model_kind, view_settings=settings,
                                                     ray_data=args.ray_data, configuration_ids=args.configuration,
-                                                    output_dir=args.out_dir)
+                                                    output_dir=args.out_dir, pattern_dir=pattern_directory(args))
         except RunStopped as stopped:
             return _stopped(stopped, document, monitor, contract, args.out_dir)
         except LocalRunError as exc:
@@ -423,7 +428,8 @@ def _project_run(args: argparse.Namespace) -> int:
     try:
         # (the run directory is written inside the run, so the monitor stops a write that would pass the artifact limit)
         run = run_optical_project(document, catalog=catalog, model_kind=args.model_kind, view_settings=settings,
-                                  ray_data=args.ray_data, monitor=monitor, output_dir=args.out_dir or None)
+                                  ray_data=args.ray_data, monitor=monitor, output_dir=args.out_dir or None,
+                                  pattern_dir=pattern_directory(args))
     except RunStopped as stopped:
         return _stopped(stopped, document, monitor, contract, args.out_dir)
     except LocalRunError as exc:
@@ -702,6 +708,7 @@ def _design_schema(which: str) -> dict:
     from .contracts.focal_field import FocalFieldRequestV1
     from .contracts.ghosts import GhostRequestV1
     from .contracts.imaging import ImagingRequestV1
+    from .contracts.modulator_field import ModulatorFieldRequestV1
     from .contracts.network import LinearOpticalNetworkV1
     from .contracts.source_field import FieldRequestV1
 
@@ -709,7 +716,7 @@ def _design_schema(which: str) -> dict:
              "optical-scene": OpticalSimulationSceneV1, "assembly-validation": AssemblyLocalValidationV1,
              "linear-optical-network": LinearOpticalNetworkV1, "pupil-field-request": PupilFieldRequestV1, "detector-model": DetectorModelV1,
              "focal-field-request": FocalFieldRequestV1, "imaging-request": ImagingRequestV1, "ghost-request": GhostRequestV1,
-             "field-request": FieldRequestV1, "analysis-result": AnalysisResultV1}[which]
+             "field-request": FieldRequestV1, "modulator-field-request": ModulatorFieldRequestV1, "analysis-result": AnalysisResultV1}[which]
     return model.model_json_schema(by_alias=True)
 
 
@@ -726,7 +733,7 @@ def _register_command_modules(sub: argparse._SubParsersAction, *, assembly: argp
     cli_budget_options.register(catalog, project)
     cli_doctor.register(sub)  # doctor
     cli_project.register(sub)  # capabilities
-    cli_project.register_project(project)  # project check|update
+    cli_project.register_project(project)  # project check|update|get
     cli_layout.register(sub)  # layout draw
     cli_results.register(sub)  # results describe|targets|freshness|monitors|monitor|paths|power-budget|rays|wavefront|irradiance|metrics|columns, export
     cli_catalog.register(catalog)  # catalog status|check|sync|verify|import|use
@@ -821,10 +828,10 @@ def _main(argv: list[str] | None, prog: str, started: dict | None = None) -> int
     add_status_contract_argument(p_val)
     p_schema = sub.add_parser("schema", help="print a JSON Schema: design project / local-validation / catalog / optical-scene / "
                                              "assembly-validation / linear-optical-network / pupil-field-request / detector-model, an analysis request "
-                                             "(focal-field-request / imaging-request / ghost-request / field-request) or an analysis-result, or Engine request / result")
+                                             "(focal-field-request / imaging-request / ghost-request / field-request / modulator-field-request) or an analysis-result, or Engine request / result")
     p_schema.add_argument("which", choices=["project", "local-validation", "catalog", "optical-scene", "assembly-validation",
                                             "linear-optical-network", "pupil-field-request", "detector-model", "focal-field-request",
-                                            "imaging-request", "ghost-request", "field-request", "analysis-result", "assembly-plan",
+                                            "imaging-request", "ghost-request", "field-request", "modulator-field-request", "analysis-result", "assembly-plan",
                                             "assembly-plan-ops", "design-bom", "purchase-bom", "bom-review", "public-mechanical-catalog",
                                             "request", "result"])
     p_cmp = sub.add_parser("compare", help="compare two Engine result JSON files within the cross-runtime tolerances")
@@ -860,6 +867,7 @@ def _main(argv: list[str] | None, prog: str, started: dict | None = None) -> int
                             epilog=EXIT_CODE_HELP)
     proj_sub = p_proj.add_subparsers(dest="project_command", required=True)
     from .cli_paraxial import EXAMPLE_POINTER
+    from .cli_project import add_pattern_dir_argument
 
     example = proj_sub.add_parser("example", help="print a complete reference Project to copy and edit", epilog=EXAMPLE_POINTER)
     example.add_argument("--kind", choices=list(EXAMPLE_KIND_CHOICES), help="which reference design (default: focus)")
@@ -897,6 +905,7 @@ def _main(argv: list[str] | None, prog: str, started: dict | None = None) -> int
                                          "again in canonical form). A run never writes through a symbolic link "
                                          "or junction: --out-dir itself, or one under it (exit 64)")
     p_run.add_argument("-o", "--output", help="also write only the Local Validation record (JSON) to this file")
+    add_pattern_dir_argument(p_run)
     add_status_contract_argument(p_run)
     p_run.add_argument("--pupil-rays", choices=["OUTER_RING", "ALL", "NONE"], default="OUTER_RING",
                        help="which Engine pupil rays the 3D view draws (display only; default OUTER_RING)")

@@ -82,6 +82,7 @@ MESH = "os_optics.assembly.mesh:MeshErrorCode"
 MECHANICAL = "os_optics.assembly_plan.mechanical.model:MechanicalErrorCode"
 PLAN = "os_optics.assembly_plan.contract:AssemblyPlanErrorCode"
 PLAN_OP = "os_optics.assembly_plan.contract:PlanOpErrorCode"
+ADDRESS = "os_optics.local.project_address:AddressErrorCode"
 
 #: Every code vocabulary of the Engine (a ``StrEnum`` whose name ends in ``Code``).
 VOCABULARIES: tuple[Vocabulary, ...] = (
@@ -102,6 +103,7 @@ VOCABULARIES: tuple[Vocabulary, ...] = (
     Vocabulary(MECHANICAL, "mechanical catalog", (A,)),
     Vocabulary(PLAN, "assembly plan", (A,)),
     Vocabulary(PLAN_OP, "assembly plan", (A,)),
+    Vocabulary(ADDRESS, "project edit", (A,)),
 )
 
 #: Every exception class defined in the Engine.
@@ -119,6 +121,7 @@ EXCEPTIONS: tuple[Raised, ...] = (
     Raised("os_optics.local.errors:LocalRunError", "local run", A, LOCAL_RUN),
     Raised("os_optics.local.project_ops:ProjectOpError", "project edit", A),
     Raised("os_optics.local.project_ops:ProjectUpdateError", "project edit", A),
+    Raised("os_optics.local.project_address:AddressError", "project edit", A, ADDRESS),
     Raised("os_optics.local.artifacts:RunDirectoryLinkError", "run directory", A),
     Raised("os_optics.local.artifacts:RunDirectoryOccupiedError", "run directory", A),
     Raised("os_optics.local.freshness:RunNotReadable", "run directory", A),
@@ -136,6 +139,7 @@ EXCEPTIONS: tuple[Raised, ...] = (
     Raised("os_optics.results.field:FieldError", "field analysis", A),
     Raised("os_optics.results.field:_OutOfModel", "field analysis", X),  # becomes a quantity out of model scope
     Raised("os_optics.results.focal_field:FocalFieldError", "focal-field analysis", A),
+    Raised("os_optics.results.modulator_field:ModulatorFieldError", "modulator-field analysis", A),
     Raised("os_optics.results.pupil_field:PupilFieldError", "pupil-field analysis", A),
     Raised("os_optics.results.pupil_field:_Unavailable", "pupil-field analysis", X),  # becomes an unavailable quantity
     Raised("os_optics.results.detector:DetectorError", "detector response", A),
@@ -241,13 +245,15 @@ PENDING: tuple[Pending, ...] = (
             "the analysis document is returned with the quantities the element, the source or the length affects out of model scope"),
     Pending("os_optics.network.errors:NetworkExportError",
             ("CAVITY_NOT_SUPPORTED", "PARTIAL_MODE_OVERLAP", "PHASE_UNDEFINED_IDEAL_LENS", "PHASE_UNDEFINED_ATTENUATOR",
-             "PHASE_UNDEFINED_FARADAY_ROTATOR", "PHASE_UNDEFINED_GRATING", "PHASE_UNDEFINED_SAMPLE", "MODE_UNDEFINED", "MODE_TRUNCATED",
+             "PHASE_UNDEFINED_FARADAY_ROTATOR", "PHASE_UNDEFINED_GRATING", "PHASE_UNDEFINED_SAMPLE", "PHASE_UNDEFINED_MODULATOR",
+             "MODE_UNDEFINED", "MODE_TRUNCATED",
              "POLARIZING_NORMAL_INCIDENCE", "NETWORK_NOT_PASSIVE", "OUT_OF_MODEL_SCOPE"),
             "the network is exported with the connections the element affects stated as not modelled"),
     Pending("os_optics.results.imaging:ImagingError", (), "the imaging document with the quantity out of model scope"),
     Pending("os_optics.results.ghosts:GhostError", (), "the ghost document with the quantity out of model scope"),
     Pending("os_optics.results.field:FieldError", (), "the field document with the quantity out of model scope"),
     Pending("os_optics.results.focal_field:FocalFieldError", (), "the focal-field document with the quantity out of model scope"),
+    Pending("os_optics.results.modulator_field:ModulatorFieldError", (), "the modulator-field document with its quantities unavailable"),
     Pending("os_optics.results.pupil_field:PupilFieldError", (), "the pupil-field quantities stated as unavailable"),
     Pending("os_optics.results.detector:DetectorError", (), "the detector quantities stated as unavailable"),
 )
