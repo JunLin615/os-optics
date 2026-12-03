@@ -80,7 +80,7 @@ def test_a_disturbance_whose_readings_are_not_known_is_undecided_and_names_the_s
     from os_optics.control import analysis
     from os_optics.control.readings import Reading
 
-    def fake(_project, _spec, values, _cfg, quad_rule=None):
+    def fake(_project, _spec, values, _cfg, quad_rule=None, patterns=None):
         if values.get("A/x", 0.0) == 0.0:
             return Reading(np.array([1e-3, 1e-3]), False, 1.0, False, (False, False))
         return Reading(np.array([np.nan, np.nan]), True, 0.0, True, (False, True))

@@ -255,9 +255,9 @@ def test_ghosts_without_convergence_trace_once_with_the_sources_own_sampling(pla
     scales: list[int] = []
     traced = ghosts_module._trace
 
-    def recording(request, wanted, parsed, scale):
+    def recording(request, wanted, parsed, scale, patterns):
         scales.append(scale)
-        return traced(request, wanted, parsed, scale)
+        return traced(request, wanted, parsed, scale, patterns)
 
     monkeypatch.setattr(ghosts_module, "_trace", recording)
     single = plate.ghosts("image", {"convergence": False})
