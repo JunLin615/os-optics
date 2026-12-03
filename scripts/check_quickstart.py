@@ -1,15 +1,16 @@
 """Run the README / getting-started quickstart against a clean installation.
 
-Creates a fresh virtual environment, installs the engine release recorded in
-engine-baseline.json (or a local wheel with --engine-wheel), then runs the documented
+Creates a fresh virtual environment, installs a local wheel (--engine-wheel, as the CI
+candidate job does for the commit under test) or a published release from PyPI
+(--engine-version, to verify a release as a consumer would), then runs the documented
 commands in order: doctor, catalog sync, project example, project check, project run,
 results describe / targets, export arrivals, project verify, view --snapshot and the
 README's Python example. Any non-zero exit fails the check. The catalog store lives
 inside the work directory; --catalog-file imports a catalog release file instead of
 downloading one. Prints one compact JSON line; per-step output is kept in WORK/logs.
 
-    python scripts/check_quickstart.py [--work DIR]
-    python scripts/check_quickstart.py --engine-wheel os_optics-X.Y.Z-py3-none-any.whl --catalog-file catalog.json
+    python scripts/check_quickstart.py --engine-wheel os_optics-X.Y.Z-py3-none-any.whl [--catalog-file catalog.json]
+    python scripts/check_quickstart.py --engine-version X.Y.Z [--work DIR]
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 STEP_TIMEOUT_S = 900
+DISTRIBUTION = "os-optics"
+EXTRA = "protected"
 
 
 def readme_python_example() -> str:
@@ -39,17 +42,17 @@ def readme_python_example() -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--work", type=Path, help="work directory (default: a new temporary directory)")
-    parser.add_argument("--engine-wheel", type=Path, help="install this wheel instead of the PyPI release")
+    engine = parser.add_mutually_exclusive_group(required=True)
+    engine.add_argument("--engine-wheel", type=Path, help="install this local wheel")
+    engine.add_argument("--engine-version", help="install this published release from PyPI")
     parser.add_argument("--catalog-file", type=Path, help="import this catalog release file instead of 'catalog sync'")
     parser.add_argument("--python", default=sys.executable, help="interpreter for the virtual environment")
     args = parser.parse_args()
 
-    baseline = json.loads((ROOT / "engine-baseline.json").read_text(encoding="utf-8"))
-    extra = baseline["extra"]
     if args.engine_wheel:
-        requirement = f"{args.engine_wheel.resolve()}[{extra}]"
+        requirement = f"{args.engine_wheel.resolve()}[{EXTRA}]"
     else:
-        requirement = f"{baseline['distribution']}[{extra}]=={baseline['version']}"
+        requirement = f"{DISTRIBUTION}[{EXTRA}]=={args.engine_version}"
 
     work = (args.work or Path(tempfile.mkdtemp(prefix="os-optics-quickstart-"))).resolve()
     project_dir, logs = work / "project", work / "logs"
@@ -108,7 +111,7 @@ def main() -> int:
             break
 
     print(json.dumps({"status": status, "requirement": requirement if not args.engine_wheel else
-                      f"{args.engine_wheel.name}[{extra}]", "catalog": "import" if args.catalog_file else "sync",
+                      f"{args.engine_wheel.name}[{EXTRA}]", "catalog": "import" if args.catalog_file else "sync",
                       "work": str(work), "steps": results}, separators=(",", ":")))
     return 0 if status == "OK" else 1
 

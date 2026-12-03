@@ -3,9 +3,10 @@
 Checks that relative links and anchors resolve, that every English page has a Simplified
 Chinese page with the same heading structure, that both READMEs carry the four-name index
 and the install command on their first screen, that no stale repository name, retired host
-or moved path remains, that version pins match engine-baseline.json, that the optional
-``os-optics[protected]`` extra is named only under a section that marks it optional, and that
-engine-baseline.json is well formed. Prints one compact JSON line; exit 0 = clean, 1 = problems.
+or moved path remains, and that the optional ``os-optics[protected]`` extra is named only under
+a section that marks it optional. The guides describe the source on main, so the package's own
+version is not checked against a published release (CONTRIBUTING.md, "Documentation follows the
+source"). Prints one compact JSON line; exit 0 = clean, 1 = problems.
 
     python scripts/check_docs.py
 """
@@ -18,7 +19,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BASELINE = "engine-baseline.json"
 SKIP_DIRS = {".git", ".venv", "__pycache__", "node_modules"}
 TEXT_SUFFIXES = {".md", ".yml", ".yaml", ".json"}
 
@@ -34,6 +34,7 @@ STALE = (
     (r"(?<![\w./-])examples/", "path moved to os-optics-kit"),
     (r"requirements-" + r"examples\.txt", "file moved to os-optics-kit"),
 )
+RETIRED_HOSTS = ("opensci-optic" + ".com",)
 PAIRS = (("README.md", "README.zh-CN.md"),)
 # Plain ``os-optics`` is the default installation target; the ``protected`` extra exists for opening encrypted
 # commercial assembly deliveries, so a page names it only in a section whose heading says so. The spec is matched
@@ -45,8 +46,6 @@ FENCE = re.compile(r"^\s*(```|~~~)")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 LINK = re.compile(r"!?\[(?:[^\[\]]|\[[^\]]*\])*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 HTML_REF = re.compile(r"""(?:href|src)=["']([^"']+)["']""")
-PIN = re.compile(r"os-optics(?:\[[a-z,]+\])?==([0-9][0-9A-Za-z.+-]*)")
-SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 
 
 def text_files() -> list[Path]:
@@ -180,57 +179,29 @@ def check_protected_extra(files: list[Path], problems: list[str]) -> None:
                                 f"(section: {title or 'none'}): {line.strip()[:100]}")
 
 
-def check_baseline(problems: list[str]) -> dict:
-    try:
-        baseline = json.loads((ROOT / BASELINE).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        problems.append(f"{BASELINE}: unreadable: {error}")
-        return {}
-    expected = {"schema_version": int, "distribution": str, "version": str, "extra": str,
-                "website": str, "retired_hosts": list}
-    for key, kind in expected.items():
-        if not isinstance(baseline.get(key), kind):
-            problems.append(f"{BASELINE}: '{key}' missing or not {kind.__name__}")
-    if baseline.get("schema_version") != 2:
-        problems.append(f"{BASELINE}: schema_version must be 2")
-    if not SEMVER.match(str(baseline.get("version", ""))):
-        problems.append(f"{BASELINE}: version is not MAJOR.MINOR.PATCH")
-    if not str(baseline.get("website", "")).startswith("https://"):
-        problems.append(f"{BASELINE}: website must be an https URL")
-    return baseline
-
-
-def check_content(files: list[Path], baseline: dict, problems: list[str]) -> None:
+def check_content(files: list[Path], problems: list[str]) -> None:
     stale = list(STALE)
-    for host in baseline.get("retired_hosts") or []:
+    for host in RETIRED_HOSTS:
         stale.append((r"(?<![\w.-])" + re.escape(host) + r"(?![\w-])", "retired host"))
-    version = baseline.get("version")
     for path in files:
         rel = path.relative_to(ROOT).as_posix()
-        if rel == BASELINE:
-            continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             for pattern, reason in stale:
                 if re.search(pattern, line):
                     problems.append(f"{rel}:{number}: {reason}: {line.strip()[:120]}")
-            for pinned in PIN.findall(line):
-                if pinned != version:
-                    problems.append(f"{rel}:{number}: pins os-optics {pinned}, baseline is {version}")
 
 
 def main() -> int:
     problems: list[str] = []
     files = text_files()
-    baseline = check_baseline(problems)
     for path in files:
         if path.suffix == ".md":
             check_links(path, problems)
     check_pairs(problems)
     check_index(problems)
     check_protected_extra(files, problems)
-    check_content(files, baseline, problems)
-    print(json.dumps({"status": "FAIL" if problems else "OK", "files": len(files),
-                      "baseline": baseline.get("version"), "problems": problems},
+    check_content(files, problems)
+    print(json.dumps({"status": "FAIL" if problems else "OK", "files": len(files), "problems": problems},
                      ensure_ascii=False, separators=(",", ":")))
     return 1 if problems else 0
 
