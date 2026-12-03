@@ -227,6 +227,7 @@ from .._vendor.shared_contracts.design_catalog import (
     CoatingAngularSpectrumV1,
     FilePatternV1,
     JoinedBodiesModelV1,
+    ModelFidelity,
     ModulatorModelV1,
     UniformPatternV1,
     PolarizationElementKind,
@@ -410,6 +411,8 @@ SUPPORTED_MODELS = frozenset({(SURFACE_SEQUENCE, "2"), (SURFACE_SET, "1"), (POLA
 DECLARED_MODELS = (SUPPORTED_MODELS - {(JOINED_BODIES, "1")}) | frozenset({(APERTURE_STOP, "1"), (IDEAL_THIN_LENS, "1"), (TABULATED_THIN_LENS, "1"), (FARADAY_ROTATOR, "1"),
                                                 (DIFFRACTION_GRATING, "1"), (COMPOUND, "1"), (FACET_SOLID, "1"),
                                                 (NONLINEAR_CRYSTAL, "1")})
+#: Model kinds that state no fidelity of their own: an idealized element at one plane, reported ``IDEAL_THIN_ELEMENT``.
+THIN_ELEMENT_KINDS = frozenset({IDEAL_THIN_LENS, TABULATED_THIN_LENS, FARADAY_ROTATOR, DIFFRACTION_GRATING, MODULATOR})
 #: A tabulated thin lens's validated metric that names a group of Engine target metrics rather than one: its delivered
 #: power fraction validates the power the focused beam brings to a plane.
 METRIC_GROUPS = {"transmittance": ("power_W", "coherent_power_W")}
@@ -467,6 +470,17 @@ LOCAL_Z = (0.0, 0.0, 1.0)
 OUTLINE_TOLERANCE_MM = 1e-9
 #: Paraxial axes of ``paraxial_matrix``: a rotationally symmetric element (``None``) or one local transverse axis.
 PARAXIAL_AXES = (None, "X", "Y")
+
+
+def model_fidelity(model: Any) -> ModelFidelity | None:
+    """The fidelity a published or declared model is reported with: the one it states; ``IDEAL_THIN_ELEMENT`` for a kind
+    that states none (``THIN_ELEMENT_KINDS``: a thin lens, a Faraday rotator, a diffraction grating, a spatial light
+    modulator); ``None`` for an aperture stop."""
+
+    fidelity = getattr(model, "fidelity", None)
+    if fidelity is None and model.model_kind in THIN_ELEMENT_KINDS:
+        return ModelFidelity.IDEAL_THIN_ELEMENT
+    return fidelity
 
 
 def _number(value: str | Decimal) -> float:
