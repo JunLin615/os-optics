@@ -27,7 +27,7 @@ normal ``k = K / |K|``. ``c`` is the crystal's unit optic axis (scene frame), ``
   the optic axis (the tangential fields of each eigenwave then obey the isotropic boundary conditions at its own index); at
   oblique incidence it is exact where every crystal's optic axis is perpendicular to the plane of incidence (s-polarized light
   then meets only ``n_e``, p-polarized light only ``n_o``: two isotropic interfaces; ``decoupled``), and an approximation
-  elsewhere, which ``tracer.py`` reports (``BIREFRINGENT_INTERFACE_APPROXIMATE``).
+  elsewhere, which ``optics/rays/interactions/crystal.py`` reports (``BIREFRINGENT_INTERFACE_APPROXIMATE``).
 * Along the optic axis (the wave normal within ``AXIAL_SIN_TOL`` of it) the two waves are one: both have the index ``n_o``,
   the same wave vector and ray, and every field transverse to the axis is an eigenwave (it is perpendicular to the axis).
   The light crosses such a face as at an isotropic medium of index ``n_o`` (from an isotropic medium the exact plane-wave

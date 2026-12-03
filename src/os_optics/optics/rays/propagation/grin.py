@@ -106,7 +106,7 @@ def gradient_refusal(paths: PacketOperations, accounting: TraceAccounting, pk: _
 
 def gradient_envelope(accounting: TraceAccounting, pk: _Packet, profile: gradient.Profile | gradient.AxialProfile, grin: Any,
                        chief_sign: float) -> float | None:
-    """``K`` (``_envelope_sigmas``) when the beam's envelope reaches the rod's side on this leg, else ``None``: the rays of
+    """``K`` (``straight.beam_envelope_sigmas``) when the beam's envelope reaches the rod's side on this leg, else ``None``: the rays of
     the beam's family at ``K`` beam radii -- per Gaussian axis, from its waist (``w0``, ``qx`` / ``qy``), the rays at
     ``K w0 cos phi`` across and ``K (w0 / z_R) sin phi`` in angle, carried to where the leg starts (exact for a Gaussian
     beam), and their combinations ``cos psi`` along one axis with ``sin psi`` along the other, 16 values of each angle and
@@ -410,7 +410,7 @@ class GradientPropagation:
         face ahead along the rod's axis -- its position, direction, optical path and length there, its polarization carried
         along the ray -- and meets that face (``_interact``). A pupil ray that reaches the rod's side or another surface on
         the way is retired; the chief ray doing so ends the path out of model scope. The Gaussian beam takes the leg's
-        first-order transfer about the chief ray (``_gradient_gaussian``). Returns whether the path ended."""
+        first-order transfer about the chief ray (``gradient_gaussian``). Returns whether the path ended."""
         cfg, scene = self.cfg, self.scene
         grin = self.scene.gradients[pk.medium]
         profile, issue = gradient_profile(self.library, pk)

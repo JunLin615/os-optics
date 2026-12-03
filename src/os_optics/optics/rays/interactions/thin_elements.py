@@ -234,7 +234,7 @@ class ThinElements:
     def faraday_rotator(self, pk: _Packet, surf: SurfaceG, h: Hits, inter: InteractionG) -> str | None:
         """A Faraday rotator (``contracts.optics.FaradayRotatorInteraction``): each ray's field turns about the surface
         normal, the same way in the laboratory whichever way the ray travels (``optics/polarization/jones.py``). Light of a
-        wavelength outside its stated response passes on with a power that is not computed (``_pass_not_computed``; a probe
+        wavelength outside its stated response passes on with a power that is not computed (``Interfaces.pass_not_computed``; a probe
         stops here); the element states no optical path, so per-ray
         optical path lengths are undefined from here on and the pass's group delay is recorded as not stated, with the
         beam's polarization state (its two circular components may be delayed differently)."""

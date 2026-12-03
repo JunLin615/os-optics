@@ -128,7 +128,7 @@ def shadow_of(cfg: NumericalConfig, pk: _Packet, surf: SurfaceG, h: Hits, p_hit:
 def holes_in_shadow(cfg: NumericalConfig, pk: _Packet, surf: SurfaceG, h: Hits) -> bool:
     """Do the surface's holes lie inside the shadow of the element the annulus passed (``_Shadow``), so that no light of
     the annulus reaches them? The annulus rays' least-squares affine map from the shadow's plane to the surface's (u, v)
-    (``_affine_map``) carries the shadow's outline onto the surface; every point of every hole's outline must lie inside
+    (``pupil_cells._affine_map``) carries the shadow's outline onto the surface; every point of every hole's outline must lie inside
     the mapped outline by more than the map's largest residual plus the shadow's margin (scaled by the map). Not where the
     element itself has holes (``_Shadow.holed``): light through them goes on inside its outline and may reach a later hole."""
     shadow = pk.shadow
@@ -158,7 +158,7 @@ def filled_chief(cfg: NumericalConfig, filled_surfaces: dict[int, SurfaceG], pk:
     """An annulus's reference axis crossing a hole of a surface the annulus meets around it (a Cassegrain primary's
     central hole, behind the secondary's shadow): its time to that surface is taken on the surface without its holes, so
     it keeps the sequence the annulus takes; whether the hole passes any of the annulus is decided there
-    (``_holes_in_shadow``)."""
+    (``holes_in_shadow``)."""
     rays = np.flatnonzero(pk.alive & pk.pupil_mask())
     if rays.size == 0:
         return
@@ -176,7 +176,7 @@ def filled_chief(cfg: NumericalConfig, filled_surfaces: dict[int, SurfaceG], pk:
 def whole_annulus_inside(cfg: NumericalConfig, pk: _Packet, surf: SurfaceG, h: Hits, ap: Any, outside_envelope: float) -> bool:
     """Does the whole annulus lie inside the aperture / active area ``ap``? Yes when at most ``negligible_power_fraction``
     of the envelope's power falls outside it, or when the opening that cut the annulus provably maps inside it
-    (``_edge_inside``)."""
+    (``edge_inside``)."""
     return outside_envelope <= cfg.negligible_power_fraction or edge_inside(cfg, pk, surf, h, ap)
 
 
@@ -243,7 +243,7 @@ def edge_sign(pk: _Packet, opening: _Opening, axis: Array, d0: Array) -> tuple[f
 def annulus_on_area(cfg: NumericalConfig, quad_rule: tuple[Array, Array], pk: _Packet, surf: SurfaceG, h: Hits, cos_a: float) -> tuple[bool | None, float | None, str, float]:
     """Does an obstructed packet's annulus count on the plane's active area?
 
-    ``True``: every live ray of the annulus is on it and the whole annulus provably is (``_whole_annulus_inside``), or
+    ``True``: every live ray of the annulus is on it and the whole annulus provably is (``whole_annulus_inside``), or
     at most ``capture_min_power_fraction`` of the annulus's power can fall beside it (the envelope's power outside the
     area relative to the annulus's share of it; the last value returned, reported as a WARNING); ``False``: none of it
     is (at most ``negligible_power_fraction`` of the envelope, no ray); ``None``: part of it, so the share on the area is
@@ -309,7 +309,7 @@ class Obstruction:
         Behind the obstruction the packet's Gaussian state is the *unobstructed* beam's, carried on as the envelope that
         bounds where the annulus can be (the annulus is part of that beam), and the opening's radius is kept in units of the
         envelope's radii (``opening``): the annulus is carried through a later aperture or onto an active area only
-        while it provably passes whole (``_annulus_through_aperture``, ``_annulus_on_area``). Its pupil rays, where any are
+        while it provably passes whole (``ApertureClipping.annulus_through_aperture``, ``annulus_on_area``). Its pupil rays, where any are
         left, must also take the surfaces and interactions its axis takes; with none (an obstruction wider than the sampled
         rings, or a trace without pupil rays: control readings, probes) the bounds alone decide."""
         cfg, ap = self.cfg, surf.aperture
@@ -346,7 +346,7 @@ class Obstruction:
         pk.chief_obstructed = True
         pk.annulus_fraction = passed
         # the opening that cut the annulus, seen from the chief ray on the Gaussian axes, and the annulus rays' offsets there
-        # (``_edge_inside`` maps it paraxially to later apertures)
+        # (``edge_inside`` maps it paraxially to later apertures)
         bx, by, d0 = pk.gstate.bx, pk.gstate.by, pk.d[0]
         centre_3d = (ap.offset_u - centre[0]) * ap_u + (ap.offset_v - centre[1]) * ap_v
         rel = pk.o - pk.o[0]
@@ -376,7 +376,7 @@ class Obstruction:
 
     def obstructs(self, pk: _Packet, surf: SurfaceG, h: Hits) -> bool:
         """Does the chief ray meet an opaque element whose whole support lies inside the beam, a non-negligible part of the
-        beam passing beside it (``_blocker``: the back of a mirror -- the secondary mirror of a Cassegrain telescope, met by the
+        beam passing beside it (``Obstruction.blocker``: the back of a mirror -- the secondary mirror of a Cassegrain telescope, met by the
         incoming beam --, an absorber, or the opaque plate of an aperture stop beside its opening)? Only for a traced beam with
         pupil rays and a valid Gaussian state in the element's surround."""
         if (self.bounding or not self.include_pupil or pk.pupil_total == 0 or not pk.gstate.valid or pk.crystal is not None
@@ -418,9 +418,9 @@ class Obstruction:
         return None
 
     def met_beside_obstruction(self, pk: _Packet, surf: SurfaceG, met: NDArray[np.bool_], nearest: NDArray[np.intp]) -> None:
-        """Pupil rays of a beam whose chief ray meets an obstructing element (``_obstruct``) that meet another physical surface
+        """Pupil rays of a beam whose chief ray meets an obstructing element (``Obstruction.obstruct``) that meet another physical surface
         first, beside the element's support (``met``): they leave the beam there, but the annulus's power is the Gaussian share
-        beside the support, which still counts their light. So, as in ``_met_beside_chief``, each such surface joins
+        beside the support, which still counts their light. So, as in ``ApertureClipping.met_beside_chief``, each such surface joins
         ``power_scope`` (the annulus's power behind it is out of model scope, never a known value) and an ``OUT_OF_MODEL_SCOPE``
         issue states the share of the pupil samples it takes. Observation planes keep their own rule (``_leg_end``)."""
         if self.bounding or pk.power_bound_W is not None or not bool(met.any()):
@@ -451,7 +451,7 @@ class Obstruction:
                                  "the power at a plane before that surface"))
 
     def obstruct(self, pk: _Packet, surf: SurfaceG, h: Hits, times: Array, si: int) -> bool:
-        """The chief ray meets an opaque element inside the beam (``_obstructs``): the element is a central obstruction. The
+        """The chief ray meets an opaque element inside the beam (``Obstruction.obstructs``): the element is a central obstruction. The
         share of the Gaussian beam on its support is stopped there (a mirror's back: ``BLOCKED_BACK_SIDE``; an absorber:
         ``ABSORBED``; a stop's plate: ``CLIPPED``); the rest passes beside it as an
         annulus with that exact power, its pupil rays outside the support going on as its geometric rays, the chief ray as an
@@ -555,7 +555,7 @@ class Obstruction:
 
     def hits(self, pk: _Packet, si: int) -> Hits:
         """``intersect`` of the packet's rays with surface ``si``; an obstructed packet's reference axis that crosses a hole
-        there takes the surface without its holes (``_filled_chief``)."""
+        there takes the surface without its holes (``filled_chief``)."""
         hits = intersect(self.scene.surfaces[si], pk.o, pk.d, self.cfg)
         filled = self.filled.get(si)
         if filled is None or not pk.chief_obstructed or bool(np.isfinite(hits.t[0])):

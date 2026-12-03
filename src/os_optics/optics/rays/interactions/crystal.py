@@ -105,7 +105,7 @@ def twins_polarized(bounding: bool, accounting: TraceAccounting, pk: _Packet, su
     powers that differ by ``diattenuation``: the power it passes of the two waves' sum is not the sum of what it passes of
     each (their cross term, up to ``diattenuation`` times the line's power, depends on their relative phase, which the
     trace does not carry; a crystal plate between a polarizer pair reads the same power at every thickness by the sum).
-    Above the line's negligible level the power behind the surface is out of model scope (``_twins_mixed``). A surface
+    Above the line's negligible level the power behind the surface is out of model scope (``twins_mixed``). A surface
     that treats both polarizations alike (normal incidence on an isotropic interface, an unpolarized coating) mixes
     nothing; neither does a polarization-preserving one (a retarder: its phase delay mixes them only at a later
     diattenuating surface, which this rule meets there). Whether the two waves still overlap there is not tested: two

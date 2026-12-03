@@ -88,7 +88,7 @@ def _mixed_groups_arrivals():
     """The plane's arrivals of one run of ``_mixed_groups_project`` (shared by the tests below).
 
     Each recombining splitter BR lies 0.002 mm behind its BS, so every beam ends on one coating with the other one beside
-    its chief ray. The Gaussian-tail check beside the chief ray (``Tracer._tail_surfaces``) tests a plane coating by its own
+    its chief ray. The Gaussian-tail check beside the chief ray (``FootprintBounds.tail_surfaces``) tests a plane coating by its own
     outline against the leg's start and end planes: the other coating lies wholly beyond the end (or behind the start), so
     no arrival's power is out of model scope."""
     (obs,) = run(_mixed_groups_project()).observations

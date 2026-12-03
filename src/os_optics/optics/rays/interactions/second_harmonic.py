@@ -457,7 +457,7 @@ class SecondHarmonic:
     def harmonic_child(self, pk: _Packet, surf: SurfaceG, medium: str, index: int, wavelength_nm: float, power_W: float,
                         crystal: Crystal, waves: Waves, g_f: GState, walk: Array, path: float, normal: Array,
                         pupil: NDArray[np.bool_]) -> str | None:
-        """Queue the harmonic beam generated at ``surf`` (``_second_harmonic``) and return its path id (``None``: the trace
+        """Queue the harmonic beam generated at ``surf`` (``SecondHarmonic.generate``) and return its path id (``None``: the trace
         budget refused it; its power is booked to the harmonic line's ``PATH_LIMIT``). Its rays are the fundamental's, with the
         pupil rays drawn in toward the chief ray by ``1/sqrt 2`` in position and in transverse wave vector (the harmonic of a
         Gaussian beam is a Gaussian beam of the same reduced q-parameter and ``1/sqrt 2`` of its radius; a pupil ray's optical

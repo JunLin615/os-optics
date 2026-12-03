@@ -1,4 +1,4 @@
-"""Second-harmonic generation traced by the Engine (``Tracer._second_harmonic``): a uniaxial crystal slab with a chi(2)
+"""Second-harmonic generation traced by the Engine (``SecondHarmonic.generate``): a uniaxial crystal slab with a chi(2)
 interaction converts part of a Gaussian beam entering it into a harmonic beam at half the wavelength, traced as a new
 spectral line of the source, while the fundamental goes on with the power the harmonic took.
 

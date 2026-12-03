@@ -5,7 +5,7 @@ uniform phase plus the linear ramps, steps and Zernike terms (evaluated with the
 arithmetic as a Zernike sag, in rad instead of mm) plus the sampled map's phase; the amplitude is the uniform factor times the
 map's amplitude. The map is bilinear between its nodes (value and the patch's gradient).
 
-What the tracer reads (``Tracer._do_complex_transmission``):
+What the tracer reads (``Transmission.complex_transmission``):
 
 * ``evaluate``: ``A``, ``phi`` and ``grad phi`` at each ray's hit point: the ray's optical path grows by ``phi / k0`` and its
   tangential wavevector by ``grad phi`` (the local grating equation, ``n d_t' = n d_t + grad phi / k0``);

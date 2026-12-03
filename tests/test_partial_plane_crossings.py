@@ -774,10 +774,10 @@ def _curved_plane_violations(trials: int, seed: int, sag_share: float = 0.75) ->
     """Random sag surfaces and spheres (``_random_sag``, ``_random_sphere``), a point P on each (the chief ray's hit),
     leg directions d (``_direction``) and a reach r. Each ray P + rho + t d (|rho| <= r: 8 rings x 48) is intersected
     with the surface along its whole line by the engine's own ``intersect``; with ``t_P`` the ray's crossing of the
-    plane through P (``_curved_plane``'s normal), the counts of rays (beyond 1e-7 mm) where
-    * C (``_curved_plane``, side +1 / -1: a leg's end / start surface; ``_start_beyond``): the root that continues P's
+    plane through P (``curved_plane``'s normal), the counts of rays (beyond 1e-7 mm) where
+    * C (``curved_plane``, side +1 / -1: a leg's end / start surface; ``_start_beyond``): the root that continues P's
       (nearest ``t_P``) lies after ``t_P + ahead`` or before ``t_P - back``;
-    * M (``_curved_plane(..., -1, every_hit=True)``: the surface a ray meets first, ``_taken_before``): the ray's first
+    * M (``curved_plane(..., -1, every_hit=True)``: the surface a ray meets first, ``_taken_before``): the ray's first
       root after the leg start (just after the chief line's last root before P) lies before ``t_P - back`` -- on a sag
       surface and on a sphere (the other root of a line on the cap, the near rim of a steep cap)."""
     from types import SimpleNamespace  # noqa: PLC0415

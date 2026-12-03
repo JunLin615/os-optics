@@ -26,7 +26,7 @@ def test_annular_project_probes_keep_opening_geometry_without_discarded_ray_indi
             packet = emitted.seed
             if packet.pupil_total == 0 and packet.opening is not None:
                 # Check the actual one-ray probe seed, rather than waiting for a later aperture to
-                # need _edge_sign: _whole_annulus_inside can already prove containment from the envelope.
+                # need edge_sign: obstruction.whole_annulus_inside can already prove containment from the envelope.
                 opening = packet.opening
                 assert opening.radius == 4.0
                 assert opening.ray_offsets.shape == (1, 2)

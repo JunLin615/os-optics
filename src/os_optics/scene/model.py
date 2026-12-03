@@ -261,7 +261,7 @@ class SourceG:
 def line_coherence_length_mm(src: Any, index: int) -> float | None:
     """The coherence length (mm) of spectral line ``index`` of a source (``SourceG`` / ``EmitterG``; ``None``: undefined). A
     line a crystal generates (``index`` at or beyond the source's line count: the second harmonic of line ``index - count``,
-    ``Tracer._second_harmonic``) has half its fundamental's: the harmonic field ``E^2`` carries twice the fundamental's phase
+    ``SecondHarmonic.generate``) has half its fundamental's: the harmonic field ``E^2`` carries twice the fundamental's phase
     fluctuations, so in the Gaussian-decay model ``|gamma_2(tau)| = |gamma_1(tau)|^4`` (the line's frequency width doubles,
     its wavelength width halves). This reads the stated line as one longitudinal mode with Gaussian phase noise; a multimode
     or chaotic line (``|gamma_2| = |gamma_1|^2``) is not modelled."""

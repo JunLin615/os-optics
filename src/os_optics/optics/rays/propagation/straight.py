@@ -120,7 +120,7 @@ def beside_end(scene: Scene, cfg: NumericalConfig, pk: _Packet, end_si: int | No
     support -- through one of its holes or past its outline (``inf`` for the others; ``None``: no such ray, or the
     surface is not a plane, or the beam has no valid Gaussian state there). That light is the surface's own: where the
     chief ray meets the surface, the Gaussian beam's part beyond the support is booked there and goes on as its untraced
-    branch (``_spill_beside``; on the opaque rim, ``_clipped_branch``), followed by a probe trace -- so it does not also
+    branch (``ApertureClipping.spill_beside``; on the opaque rim, ``_clipped_branch``), followed by a probe trace -- so it does not also
     cross the planes beyond as part of this leg (``decisions.leg_partial_crossings``: those rays' light ends at the
     surface's plane). Without a valid Gaussian state (or behind a central obstruction) no such branch carries it, and
     the rays keep counting."""
@@ -247,20 +247,20 @@ class StraightPropagation:
     def first_blocking(self, times: Array, exclude: list[int] | tuple[int, ...] = (), *,
                         whole_planes: bool = False) -> tuple[Array, NDArray[np.intp]]:
         """Per ray, the parameter and scene index (-1: none) of the first surface that stops or turns it (a physical surface or
-        an absorbing plane on its active area, ``_blocking_view``; ``whole_planes``: anywhere on it; a transparent
+        an absorbing plane on its active area, ``StraightPropagation.blocking_view``; ``whole_planes``: anywhere on it; a transparent
         observation plane is virtual), leaving out ``exclude`` (``decisions.first_blocking``)."""
         return first_blocking(self.index.blocking_ids, times if whole_planes else self.blocking_view(times), exclude)
 
     def blocking_view(self, times: Array) -> Array:
         """``times`` (this step's ray parameters per surface) as the surfaces that stop or turn a ray see them: an absorbing
         plane with an active area stops a ray only where the ray crosses it on that area (elsewhere ``inf``), as it stops
-        the beam only when its active area takes it (``_stops_beam``) and bounds the part of a beam it takes on that area
+        the beam only when its active area takes it (``Observations.stops_beam``) and bounds the part of a beam it takes on that area
         (``decisions.part_on_sheet``)."""
         held = self.step_blocking
         return held[1] if held is not None and held[0] is times else times
 
     def set_blocking(self, pk: _Packet, times: Array) -> None:
-        """Form this step's ``_blocking_view`` of ``times`` (after its last change)."""
+        """Form this step's ``StraightPropagation.blocking_view`` of ``times`` (after its last change)."""
         if not self.absorbing_areas:
             self.step_blocking = None
             return
@@ -283,7 +283,7 @@ class StraightPropagation:
 
     def stays(self, pk: _Packet, times: Array, crossing: list[int], lead: int) -> tuple[NDArray[np.bool_], NDArray[np.intp], Array]:
         """Which rays reach the physical surface ``lead`` of the chief ray's crossing with it: those whose first surface that
-        stops or turns them (``_first_blocking``; the crossing's coincident observation planes and the planes the chief ray
+        stops or turns them (``StraightPropagation.first_blocking``; the crossing's coincident observation planes and the planes the chief ray
         crossed on this leg aside) is ``lead``. Also returns, per ray, that first surface and its parameter. Only a physical
         surface or an absorbing plane takes a pupil ray out of the beam, and only here, where the chief ray meets one:
         transparent observation planes never do."""
@@ -295,8 +295,8 @@ class StraightPropagation:
         """The packet's present straight leg for the partial-crossing bounds (``Leg``), ending at ``end`` (the chief-ray hit
         point, the surface's normal there and the chief-ray parameter; ``end_si``: that surface, for a curved one; ``None``:
         a leg that leaves the scene). ``start``: where the leg began and its Gaussian beam there, when the packet has moved
-        along it to sample a plane (``_open_leg``). A curved start or end surface is taken as a plane shifted as far out as
-        the surface reaches within ``K`` beam radii (``_envelope_sigmas``, ``_curved_plane``: a sphere across the ray, a sag
+        along it to sample a plane (``StraightPropagation.open_leg``). A curved start or end surface is taken as a plane shifted as far out as
+        the surface reaches within ``K`` beam radii (``beam_envelope_sigmas``, ``bounds.curved_plane``: a sphere across the ray, a sag
         surface its tangent plane; the share beyond them is below the negligible level). ``None``: no valid Gaussian state,
         or a curved surface whose reach is not bounded (a sag surface without a bounded support, no stated negligible
         level)."""
@@ -341,7 +341,7 @@ class StraightPropagation:
         return Leg(a_point, d, s_e, normal_s, start_offset, normal_e, end_offset, first, length, beam)
 
     def open_leg(self, pk: _Packet, h: Hits) -> Leg | None:
-        """The leg so far, while the packet samples a plane (``h``: the rays' hits on it, from where the leg began; ``_sample``
+        """The leg so far, while the packet samples a plane (``h``: the rays' hits on it, from where the leg began; ``observations.sample``
         has moved the packet there): it has no end yet, so it runs out of the scene."""
         t = float(h.t[0])
         return self.leg(pk, None, start=(h.point[0] - t * pk.d[0], propagate(pk.gstate, -t)))
@@ -376,11 +376,11 @@ class StraightPropagation:
     def next_surface(self, pk: _Packet, times: Array, leg: Leg | None) -> NextSurface | None:
         """The physical surface the chief ray meets next (``None``: none, or no leg), as ``taken_before`` bounds the part of
         the beam that meets it first: the surface as its own plane at the chief ray's hit, a curved one as a plane shifted
-        as far back as it reaches within the beam's envelope (``_curved_plane`` with ``every_hit``: for a sag surface its
+        as far back as it reaches within the beam's envelope (``bounds.curved_plane`` with ``every_hit``: for a sag surface its
         tangent plane only where the axis window holds every hit of the envelope's rays, else the plane across the ray
         before every point of the support those rays can meet; for a sphere the plane across the ray before the root of
         each line nearest the chief ray's hit while the envelope stays inside the cap there and no envelope line can meet
-        the cap first at its other root -- the near rim of a steep cap the beam passes, ``_other_root_clear`` --, else
+        the cap first at its other root -- the near rim of a steep cap the beam passes, ``bounds.other_root_clear`` --, else
         before the whole cap; ``NextSurface.sheet`` ``None``: that reach is not bounded). The plane is taken without its
         support, so the share may be larger than the part that meets the surface."""
         surfaces = self.scene.surfaces

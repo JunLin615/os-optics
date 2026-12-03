@@ -18,7 +18,7 @@ without building a scene or tracing a beam:
 
 Inputs: ``SceneIndex`` (the scene's observation planes and blocking surfaces, built once per ``Tracer``), ``BeamView``
 (the packet fields a decision reads, at that moment), the step's ray parameters per surface (``times``) and their blocking
-view, a leg (``Leg``, built by ``Tracer._leg``), and geometry the tracer resolves for a curved surface (``NextSurface``,
+view, a leg (``Leg``, built by ``StraightPropagation.leg``), and geometry the tracer resolves for a curved surface (``NextSurface``,
 ``StartSurface``: the plane that stands for it). The functions keep the tracer's operation order and its libm-free
 helpers (``exact_erfc_float``, ``exact_log``); they never write an input. The tracer applies their results (appends,
 power scope) itself.
@@ -209,9 +209,9 @@ class Sheet:
 
 @dataclass(frozen=True)
 class Leg:
-    """A straight leg as the partial-crossing bounds take it (``Tracer._leg``): the chief ray ``start + s d``, its end at
+    """A straight leg as the partial-crossing bounds take it (``StraightPropagation.leg``): the chief ray ``start + s d``, its end at
     ``s_end``; the start surface as the plane ``s = start_offset - rho . start_normal / (d . start_normal)`` of the ray at
-    transverse offset ``rho`` (a plane surface: its own plane; a curved one: a plane, ``_curved_plane`` -- a sphere's
+    transverse offset ``rho`` (a plane surface: its own plane; a curved one: a plane, ``bounds.curved_plane`` -- a sphere's
     across the ray, a sag surface's across it or its tangent plane at the chief ray's start -- shifted ``start_offset``
     before the chief ray's start, the farthest the surface reaches back within the beam's envelope), the end surface
     likewise (``end_offset``: after ``s_end`` by the farthest a curved end surface reaches on), and the Gaussian beam over
@@ -261,7 +261,7 @@ class PartialCrossing:
 class SurfaceCoincidenceRecord:
     """A plane within ``ray_min_advance_mm`` of a physical surface's chief-ray hit point records the beam arriving at that
     surface before the interaction (``crossing_group``, role ``ARRIVING``) or, crossed again where the beam leaves it toward
-    the side it came from, the beam returning (``Tracer._pending_crossings``, role ``RETURNING``, a splitter's child path too).
+    the side it came from, the beam returning (``Observations.pending_crossings``, role ``RETURNING``, a splitter's child path too).
     ``event``: what the chief ray does at that hit (``REFLECTIVE``, ``TRANSMISSIVE``, ``ABSORBING``: an absorbing plane stops
     the beam at the arrival, as an absorber does; ``Tracer._settle_surface_event``). ``crossing_upper_W``: the auxiliary bound
     of the power that crosses the literal plane before the surface (``literal_crossing_share``); it never replaces the arrival."""
@@ -275,7 +275,7 @@ class SurfaceCoincidenceRecord:
 @dataclass(frozen=True)
 class NextSurface:
     """The physical surface the chief ray meets next, as ``taken_before`` bounds the part of the beam that meets it before
-    the plane: its id and the plane standing for it (``Tracer._next_surface``: the surface's own plane at the chief ray's
+    the plane: its id and the plane standing for it (``StraightPropagation.next_surface``: the surface's own plane at the chief ray's
     hit, a curved one shifted as far back as it reaches within the beam's envelope; ``None``: that reach is not bounded)."""
 
     surface_id: str
@@ -283,7 +283,7 @@ class NextSurface:
     #: extraction: a surface already counted is never resolved)
     sheet: Sheet | None | Callable[[], Sheet | None]
     #: a sag surface: a function bounding the fraction of the beam that may meet the surface itself before the plane
-    #: (``Tracer._sag_region_share``; ``None``: no bound that way), called only for a surface counted as taking a share
+    #: (``bounds._sag_region_share``; ``None``: no bound that way), called only for a surface counted as taking a share
     region: Callable[[], float | None] | None = None
     #: a surface that stops the light it meets from the side the beam comes from (the back of an uncoated mirror, an
     #: absorber): a function giving a lower bound of the fraction of the beam that certainly meets it first, before the
@@ -297,7 +297,7 @@ class NextSurface:
 @dataclass(frozen=True)
 class StartSurface:
     """The physical surface the leg began at, when it reflected the beam: its id and its plane (unit normal, and the offset
-    along the chief ray of the plane's crossing beyond the chief ray's start; ``Tracer._start_surface``; ``None``: not
+    along the chief ray of the plane's crossing beyond the chief ray's start; ``FootprintBounds.start_surface``; ``None``: not
     bounded)."""
 
     surface_id: str
@@ -307,7 +307,7 @@ class StartSurface:
     #: on (``start_flow_share``; a plane surface: ``plane`` itself; ``None``: not bounded), or a function that resolves it
     flow: tuple[Array, float] | None | Callable[[], tuple[Array, float] | None] = None
     #: a sphere: its tangent plane at the chief ray's start shifted as far beyond it as the cap reaches for the lines
-    #: within ``K`` radii over that stretch (``Tracer._sphere_tangent``), standing for it in both pictures beside ``plane``
+    #: within ``K`` radii over that stretch (``bounds.sphere_tangent``), standing for it in both pictures beside ``plane``
     #: and ``flow`` (the smaller share of each picture counts); ``None``: none, or a function
     tangent: tuple[Array, float] | None | Callable[[], tuple[Array, float] | None] = None
 
@@ -786,7 +786,7 @@ def leg_share(beam: BeamView, surf: SurfaceG, leg: Leg | None, cfg: NumericalCon
     * On a leg that leaves the scene there is no widest radius, so no rays' picture: the flow's on the stretch from where
       every line has left the start surface (``settled``) out of the scene, and the finite leg's bound before that.
 
-    ``None``: no leg (``Tracer._leg``: no valid Gaussian state, a curved surface whose reach is not bounded)."""
+    ``None``: no leg (``StraightPropagation.leg``: no valid Gaussian state, a curved surface whose reach is not bounded)."""
     if leg is None:
         return None
     k_sigma = beam_sigmas(beam)
@@ -1017,7 +1017,7 @@ def observation_crossing(index: SceneIndex, chief_s: int, times: Array, cfg: Num
     chief ray crosses within ``ray_min_advance_mm`` of it belongs to the crossing, whatever its orientation (planes
     through one point, coplanar or opposite planes, one just behind another): the tracer cannot step between them, and
     a plane left behind the minimum advance would never be crossed. Transparent planes come before absorbing ones, then
-    by id (never by declaration order); each samples every ray where that ray crosses it (``Tracer._observation_event``),
+    by id (never by declaration order); each samples every ray where that ray crosses it (``Observations.observation_event``),
     so nearby planes are not collapsed onto one point."""
     surfaces = index.surfaces
     reach = times[chief_s, 0] + cfg.ray_min_advance_mm
@@ -1034,7 +1034,7 @@ def coincident_crossing(index: SceneIndex, chief_s: int, times: Array, cfg: Nume
     at the surface first, exactly as a plane just on the incident side would (transparent observers before an absorbing
     one, then by id), each ray where it crosses the plane (its point and optical path length there, also in the ray
     data); a beam that leaves the surface back toward the incident side crosses them again there
-    (``Tracer._pending_crossings``). ``None``: no physical surface with a coincident observation plane."""
+    (``Observations.pending_crossings``). ``None``: no physical surface with a coincident observation plane."""
     surfaces = index.surfaces
     window = times[chief_s, 0] + cfg.ray_min_advance_mm
     physical = [int(i) for i in np.flatnonzero(times[:, 0] <= window) if surfaces[i].interaction.kind != "observe"]
@@ -1064,7 +1064,7 @@ def crossing_group(index: SceneIndex, chief_s: int, times: Array, cfg: Numerical
 def first_blocking(blocking_ids: NDArray[np.intp], times: Array, exclude: list[int] | tuple[int, ...] = ()) -> tuple[Array, NDArray[np.intp]]:
     """Per ray, the parameter and scene index (-1: none) of the first surface that stops or turns it among
     ``blocking_ids``, leaving out ``exclude``. ``times``: the step's ray parameters per surface as the blocking surfaces
-    see them (``Tracer._blocking_view``: an absorbing plane with an active area stops only the rays that cross it on that
+    see them (``StraightPropagation.blocking_view``: an absorbing plane with an active area stops only the rays that cross it on that
     area), or the whole planes."""
     ids = blocking_ids[~np.isin(blocking_ids, exclude)] if exclude else blocking_ids
     n_rays = times.shape[1]
@@ -1237,8 +1237,8 @@ def beyond_reach(index: SceneIndex, beam: BeamView, leg: Leg | None, cand: NDArr
 
     A leg that leaves the scene has no tube of its own: the flow's from where every line has left the start surface out of
     the scene (``settled``), and both tests on the finite stretch before that (``near_leg``). The leg's start and end planes
-    and the stretch of the chief ray the widest radius is taken over are the leg's (``Tracer._leg``: a curved surface as a
-    plane, ``_curved_plane``, shifted as far out as it reaches). Nothing is marked (all False) where that does not hold
+    and the stretch of the chief ray the widest radius is taken over are the leg's (``StraightPropagation.leg``: a curved surface as a
+    plane, ``bounds.curved_plane``, shifted as far out as it reaches). Nothing is marked (all False) where that does not hold
     cheaply: no leg (no valid Gaussian state, a curved surface whose reach is not bounded), a start or end surface along
     the ray."""
     far = np.zeros(cand.size, dtype=bool)
@@ -1269,11 +1269,11 @@ def leg_partial_crossings(index: SceneIndex, beam: BeamView, times: Array, block
     Gaussian state -- or the leg leaves the scene). Without a bound and without such a ray the rule is that light that may be
     detected and is not traced is no known zero: the whole beam when the plane comes within the reach of the live pupil
     rays' envelope (``within_ray_envelope``), nothing when it lies beyond (no evidence of light there, or no live ray
-    to tell). A part at or below the line's negligible level is not recorded. ``blocking``: ``times`` as the surfaces that stop or turn a ray see them (``Tracer._blocking_view``);
-    ``end_si``: the surface the leg ends at; ``leg``: ``Tracer._leg`` (``None``: no Gaussian bound); ``prefilter``: skip
+    to tell). A part at or below the line's negligible level is not recorded. ``blocking``: ``times`` as the surfaces that stop or turn a ray see them (``StraightPropagation.blocking_view``);
+    ``end_si``: the surface the leg ends at; ``leg``: ``StraightPropagation.leg`` (``None``: no Gaussian bound); ``prefilter``: skip
     the planes ``beyond_reach`` marks that no live pupil ray reaches first (the same results, faster); ``beside``: per ray,
     where it crosses the plane of the end surface beyond that surface's support -- through a hole or past its outline
-    (``Tracer._beside_end``; ``inf`` elsewhere): that light is booked at the end surface and followed as its untraced branch,
+    (``straight.beside_end``; ``inf`` elsewhere): that light is booked at the end surface and followed as its untraced branch,
     so its ray ends there for this leg (counted once, by that branch's probe).
 
     A traced beam a hard edge truncated severely (``GAUSSIAN_SEVERE_TRUNCATION``) has no Gaussian state, and its diffraction falls
@@ -1350,14 +1350,14 @@ NEXT_SURFACE = "next_surface"
 #: the reflecting surface the leg began at, that sends a share of the beam beyond the plane
 START_SURFACE = "start_surface"
 #: a physical surface beside the chief ray that the beam's tail may meet before the plane while no pupil ray does
-#: (``Tracer._tail_surfaces``)
+#: (``FootprintBounds.tail_surfaces``)
 TAIL_BESIDE = "tail_beside"
 
 
 @dataclass(frozen=True)
 class TakenBefore:
     """One surface ``taken_before`` weighed: its id, why (``ABSORBING_PLANE``, ``PUPIL_RAY_FIRST``, ``NEXT_SURFACE``,
-    ``START_SURFACE``; ``TAIL_BESIDE``: added by ``Tracer._tail_surfaces``), the Gaussian share of the beam it takes (``share_W``; ``None``: not bounded -- for an absorbing
+    ``START_SURFACE``; ``TAIL_BESIDE``: added by ``FootprintBounds.tail_surfaces``), the Gaussian share of the beam it takes (``share_W``; ``None``: not bounded -- for an absorbing
     plane the pupil rays then decide, for the next or start surface it is not counted; a pupil ray's surface has none)
     and whether it counts (``taken``: above the line's negligible level, or a pupil ray meets it first). ``bound_W``: for a
     counted surface, a supported upper bound of the power it takes before the plane -- the larger of the rays' picture
@@ -1380,7 +1380,7 @@ def taken_before(index: SceneIndex, beam: BeamView, blocking: Array, si: int, hi
                  cfg: NumericalConfig, quad_rule: tuple[Array, Array],
                  beside: Callable[[int], float | None] | None = None) -> tuple[TakenBefore, ...]:
     """The surfaces that take part of the beam out of it, or turn it, before it reaches the transparent plane ``si``
-    (``hit_t``: each ray's parameter there) that the chief ray crosses on this leg (``leg``, ``Tracer._leg`` to that
+    (``hit_t``: each ray's parameter there) that the chief ray crosses on this leg (``leg``, ``StraightPropagation.leg`` to that
     plane): the power the plane records (the beam's, which follows its chief ray) is then not the power that reaches it
     (``power_scope``). Weighed, in this order (a surface already counted is not weighed again):
     * an absorbing plane (the planes the chief ray already crossed on the leg, ``leg_crossed``, aside; one of the same
@@ -1578,7 +1578,7 @@ def tail_within_acceptance(gstate: GState, surf: SurfaceG, h: Hits, aoi_deg: flo
 
 @dataclass(frozen=True)
 class AnnulusOnArea:
-    """Behind a central obstruction, whether the plane's active area counts the annulus whole (``Tracer._annulus_on_area``,
+    """Behind a central obstruction, whether the plane's active area counts the annulus whole (``obstruction.annulus_on_area``,
     decided: ``True`` or ``False``), the envelope's fraction on the area, and the bound of the annulus's power that may
     fall beside it (counted whole all the same: ``detected_min_W``)."""
 
@@ -1613,11 +1613,11 @@ def observation_reading(beam: BeamView, surf: SurfaceG, h: Hits, cos_i: float, a
     ray's incidence there): on its active area (``counts_on_active_area``; behind a central obstruction the decided
     ``annulus``), inside its acceptance cone (the chief ray's angle of incidence; the Gaussian tail of an uncounted
     crossing, ``tail_within_acceptance``) and, on an absorbing plane that counts the beam, the power on its active area
-    it detects (the rest is stopped beside it: ``outside``). ``open_leg``: the leg so far (``Tracer._open_leg``), called only
+    it detects (the rest is stopped beside it: ``outside``). ``open_leg``: the leg so far (``StraightPropagation.open_leg``), called only
     for an uncounted crossing: the beam's tail on the active area is then at least what the energy flow may carry
     across the area (``beside_area_share``); the crossing stays uncounted, whatever that fraction. ``area_share``: for a
     beam without a valid Gaussian state, the share of its power on the active area of an absorbing plane that counts it,
-    from its pupil samples (``Tracer._geometric_area``); without either, the whole beam is detected (a probe: an upper
+    from its pupil samples (``ApertureClipping.geometric_area``); without either, the whole beam is detected (a probe: an upper
     bound)."""
     inter = surf.interaction
     if annulus is not None:
