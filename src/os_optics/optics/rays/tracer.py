@@ -7041,7 +7041,9 @@ class Tracer:
         stated) of the incident power.
 
         Otherwise the device splits the light. The orthogonal component reflects about the face normal, its power known when
-        the reflectance is stated and the polarization known. The modulated component leaves with the pattern's ramp across the
+        the reflectance is stated and the polarization known. Of a beam whose polarization is open (magnitudes with an
+        arbitrary relative phase) either component may carry all of its power: each beam is bounded by ``fill_factor x
+        reflectance`` of the whole incident power. The modulated component leaves with the pattern's ramp across the
         spot (``phase_ramp``: ``(g_u, g_v)`` rad / mm) added to its tangential wavevector, ``d_t' = d_t + (lambda / 2 pi n)
         (g_u u + g_v v)`` on the face's side (the local grating equation, reflected), its basis transported from the specular
         direction; its optical path grows by the ramp's phase over ``k0``. Its power is bounded by ``|J_a|^2 x fill_factor x
@@ -7096,6 +7098,8 @@ class Tracer:
                                 None if phase is None else np.zeros_like(pk.opl), why, aoi)]
 
         self._twins_polarized(pk, surf, 1.0, "a phase modulator")
+        if pk.polarization_open:  # (magnitudes with an arbitrary relative phase: either component may carry all the power)
+            j_a = j_b = np.sqrt(np.array([power2(row) for row in pk.jones])).astype(np.complex128)
         why_b = open_split if pk.polarization_open else unstated
         jones, e1, e2 = reflected(np.stack([np.zeros_like(j_b), j_b], axis=1) * scale)
         beams = [_DeviceBeam("orthogonal", d_spec, e1, e2, jones, alive, mirrored, not why_b, fill * reflectance, np.zeros_like(pk.opl),

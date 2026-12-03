@@ -329,3 +329,29 @@ def test_drive_levels_without_a_response_at_the_wavelength_leave_the_modulated_l
     assert arrival.detected_power_W == pytest.approx(0.5 * LCOS_FILL * LCOS_R, rel=1e-12)
     assert MODULATOR_BEAM_NOT_FOLLOWED in causes(result)
     assert_ledger_closes(result)
+
+
+def test_a_beam_of_open_polarization_on_a_patterned_lcos_bounds_each_beam_by_its_whole_power(monkeypatch):
+    """A beam whose Jones vector holds the right magnitudes with an arbitrary relative phase (``polarization_open``, as behind
+    a TE / TM grating response) meets a blazed LCOS. Its Jones vector here lies along the modulated axis, so the placeholder
+    phase would put nothing in the orthogonal component; but either component may carry all of the light: both beams are
+    followed, each bounded by fill factor x reflectance of the whole incident power, never dropped on a zero estimate."""
+    from os_optics.optics.rays.tracer import Tracer
+
+    original = Tracer._do_modulator
+
+    def open_polarization(self, pk, surf, h, inter):
+        pk.polarization_open = True
+        return original(self, pk, surf, h, inter)
+
+    monkeypatch.setattr(Tracer, "_do_modulator", open_polarization)
+    surface = face(lcos(pattern=ModulatorPattern(content="phase_rad", sha256=DIGEST)))
+    result = run(surface, (0.0, 0.0, -1.0), patterns={DIGEST: _blaze("x", 1.0)}, polarization=JonesVector.linear(_modulated_source_angle(0.0)))
+    found = sorted(arrivals(result), key=lambda a: a.beam.direction[0])
+    assert len(found) == 2
+    specular, steered = found
+    assert np.allclose(specular.beam.direction, (0.0, 0.0, 1.0), atol=1e-15)
+    assert steered.beam.direction[0] == pytest.approx(WAVELENGTH_NM * 1e-6 / (8 * LCOS_PITCH), rel=1e-12)
+    for arrival in found:
+        assert arrival.detected_power_W is None and arrival.power_upper_bound_W == pytest.approx(LCOS_FILL * LCOS_R, rel=1e-12)
+    assert_ledger_closes(result)
