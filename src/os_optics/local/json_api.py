@@ -25,7 +25,7 @@ Some refusals have their own codes: ``validate_assembly_package(package)`` (the 
 False, "error": {"code": <DrawingErrorCode>, "problems": [{"code": ..., "message": ...}]}}``; ``commercial_submission(run_files,
 customer_constraints=None)`` (the exact body and ``Idempotency-Key`` of the commercial submission of a run the host holds,
 ``os_optics.local.submission``) refuses a file set that does not verify with ``{"ok": False, "error": {"code":
-"RUN_DIRECTORY_INCONSISTENT", "problems": [...]}}``. ``update_project(document, ops, options=None)`` applies the
+"RUN_DIRECTORY_INCONSISTENT", "problems": [...]}}``. ``update_project(document, ops, options=None, pattern_files=None)`` applies the
 Project edit operations atomically and reports the check of the result (``os_optics.local.project_ops``),
 ``run_freshness(document, run, verify=False)`` says
 whether a run is current for a Project, ``inspect_optical_solids(document)`` whether the optical bodies are possible
@@ -55,6 +55,12 @@ handle this runtime does not hold is refused with ``EVALUATION_HANDLE_UNKNOWN`` 
 ``EVICTED``, ``NOT_HELD``) -- prepare the Project again; ``EVALUATION_HANDLE_BUSY`` while the handle evaluates;
 ``EVALUATION_HANDLE_LIMIT`` when a prepare finds every handle at the bound evaluating. Handles live in this process's
 memory: a restarted host process holds none.
+
+Modulator patterns: a Project whose modulator shows a ``FILE`` pattern (``os_optics.local.patterns``) needs the pattern
+file's bytes. ``check_project``, ``run_project``, ``evaluate_project`` and ``prepare_evaluation`` take them as
+``pattern_files``, the ``{file name: bytes}`` file map of the call (from a Python host ``check_project`` and
+``evaluate_project`` also take ``pattern_dir``, and a Project given as a file path finds them in its directory); a missing, altered or unsuitable file is refused with its
+``MODULATOR_PATTERN_*`` code, and ``run_project`` returns each pattern file among its run ``files``.
 
 ``import_prescription(text, options=None)`` imports a lens prescription (``os_optics.prescription``; formats:
 ``capabilities()["prescription_formats"]``) as Project-native optical models: ``{"ok": True, "format", "model_id",
@@ -87,7 +93,8 @@ Catalog browsing scales to catalogs of thousands of products:
   mounting=None, focal_length_mm=None, focal_tolerance_mm=None, focal_min_mm=None, focal_max_mm=None, focal_sign=None)`` ->
   ``{"ok": True, "catalog_version", "mechanical_accessories", "total", "offset", "limit", "products": [...]}``:
   the products matching the filters (like ``PublicOpticalCatalogV2.select``: a category, a form, a wavelength at which a
-  published simulation model is valid), in ``optical_sku`` order; ``total`` counts all matches, ``products`` holds the
+  published simulation model is valid -- a ``MODULATOR`` model's band is its product's ``working_band_nm``), in
+  ``optical_sku`` order; ``total`` counts all matches, ``products`` holds the
   page ``[offset, offset + limit)`` (``limit=None``: to the end). The focal filters (``FocalLengthQuery``) compare the
   signed nominal focal length a product publishes, in millimetres: ``focal_length_mm`` with ``focal_tolerance_mm`` (default
   exact) or the inclusive ``focal_min_mm`` / ``focal_max_mm``, and ``focal_sign`` (``positive`` / ``negative``). A product
@@ -100,7 +107,9 @@ Catalog browsing scales to catalogs of thousands of products:
   ``NOT_AVAILABLE``: it is supplied without, you mount it), ``delivered_form`` ``HOUSED`` for a product delivered in its
   manufacturer's housing, whose outline differs from the design geometry (absent: the optic itself) -- as they apply to
   the release (one that does not state them mounts every ORDERABLE product and delivers the optic itself),
-  ``design_roles`` (sorted), ``model_kind`` and ``fidelity`` (of the product's first published simulation model), and
+  ``design_roles`` (sorted), ``model_kind`` and ``fidelity`` (of the product's first published simulation model; a
+  ``MODULATOR`` model, which states none, is ``IDEAL_THIN_ELEMENT``), for a spatial light modulator its ``mechanism``
+  (``LCOS_PHASE`` / ``DMD_BINARY_TILT``), ``pixel_count`` (``[columns, rows]``) and ``pitch_mm`` (``[x, y]``), and
   the key specification values present on the product -- ``outer_diameter_mm`` (a round element) or
   ``outer_dimensions_mm`` (``[x, y, z]``: a rectangular plate or a solid such as a cube or a prism), ``focal_length_mm``,
   ``design_wavelength_nm``, ``reflectance``, ``transmittance``, ``retardance_waves``, ``extinction_ratio``,
@@ -154,7 +163,11 @@ simulated again):
   (how each fluorescence or Raman sample's line powers follow from the excitation delivered to it), ``field`` (``monitor``, ``request``: the
   ``field-request``; an analysis document with the coherent field of a sampled-field or speckle source at the plane: irradiance maps, power,
   centroid and speckle contrast over realizations, by the angular spectrum or the paraxial transfer), ``cavity`` (``request``: a ``cavity_analysis``
-  request; the cavity analysis of the run's Project, bound to the run), ``columns`` (``export_kind``) or
+  request; the cavity analysis of the run's Project, bound to the run), ``readings`` (``readings``: quantities of the run read
+  without a requirement, ``RunResults.readings``: a ``ReadingResultV1`` per reading), ``modulator`` (``device``: a modulator's component id,
+  ``request``: the ``modulator-field-request``, omitted: the field at the pixels; an analysis document with the light the
+  modulator returns from the run's beams -- focal plane of an ideal Fourier lens, directions, diffraction orders, the power
+  an observation plane collects or the field at the pixels -- the run's pattern files read from ``files``), ``columns`` (``export_kind``) or
   ``export`` (``export_kind``, ``format``, and that kind's filters: ``result`` is ``{"file_name", "media_type", "data":
   bytes}``); ``"verify": true`` also checks the files' hashes (``describe``'s ``integrity``). A wavefront / irradiance the
   run cannot support is ``{"ok": True, "result": {"status": "UNAVAILABLE", "reason", "message"}}``; an unknown monitor,
@@ -291,7 +304,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from .._vendor.shared_contracts.design_catalog import CatalogQueryError, FocalLengthQuery, OpticalCategory, OpticalForm, PublicOpticalCatalogV2, PublicOpticalProductV2
+from .._vendor.shared_contracts.design_catalog import (CatalogQueryError, FocalLengthQuery, ModulatorModelV1, OpticalCategory, OpticalForm,
+                                                       PublicOpticalCatalogV2, PublicOpticalProductV2)
 from .._vendor.shared_contracts.optical_design import (
     DetectorModelV1,
     DofAxisV1,
@@ -348,10 +362,12 @@ from ..results.basis import dump_with_bases, row_bases, scoped_observation
 from ..results.model import RunProjectRefused, sampled_summary
 from ..contracts.analysis import AnalysisResultV1
 from ..contracts.focal_field import FocalFieldRequestV1
+from ..contracts.modulator_field import ModulatorFieldRequestV1
 from ..contracts.imaging import ImagingRequestV1
 from ..contracts.ghosts import MAX_BOUNCE_ORDER, GhostRequestV1
 from ..contracts.source_field import FieldRequestV1
 from ..results.focal_field import FOCAL_FIELD_ANALYSIS, FocalFieldError
+from ..results.modulator_field import MODULATOR_FIELD_ANALYSIS, ModulatorFieldError
 from ..results.focal_field import focal_field as _focal_field
 from ..results.pupil_field import SCALAR_SINE_LIMIT, PupilFieldError
 from ..results.pupil_field import pupil_field as _pupil_field
@@ -382,6 +398,7 @@ from .catalog import install_catalog as _install_catalog
 from .advisories import WARNING_CODES, configuration_warnings, project_warnings
 from .api_registry import ApiRegistry, _binary, call_registered
 from .catalog_update import update_project_catalog as _update_project_catalog
+from .compile import model_fidelity
 from .errors import LocalRunError, LocalRunErrorCode, LocalRunProblem
 from .example import EXAMPLE_KINDS, example_project_of_kind
 from .freshness import FRESHNESS_REASONS, RunNotReadable
@@ -460,6 +477,7 @@ SCHEMA_MODELS = {
     "imaging-request": ImagingRequestV1,
     "ghost-request": GhostRequestV1,
     "field-request": FieldRequestV1,
+    "modulator-field-request": ModulatorFieldRequestV1,
     "analysis-result": AnalysisResultV1,
 }
 
@@ -655,6 +673,11 @@ def capabilities() -> dict[str, Any]:
                            "ghost_paths": {"call": "run_results(files, {'kind': 'ghosts', 'monitor', 'request'})", "schema_kind": "ghost-request",
                                            "analysis": "GHOST_PATHS", "result_schema_kind": "analysis-result", "max_bounce_order": MAX_BOUNCE_ORDER,
                                            "reflections": ["FRESNEL", "COATING"]},
+                           "modulator": {"call": "run_results(files, {'kind': 'modulator', 'device', 'request'})",
+                                         "schema_kind": "modulator-field-request", "analysis": MODULATOR_FIELD_ANALYSIS,
+                                         "result_schema_kind": "analysis-result", "mechanisms": ["LCOS_PHASE", "DMD_BINARY_TILT"],
+                                         "outputs": ["FOURIER_LENS", "DIRECTIONS", "ORDERS", "COLLECTION", "DEVICE_PLANE"],
+                                         "default_output": "DEVICE_PLANE"},
                            "field": {"call": "run_results(files, {'kind': 'field', 'monitor', 'request'})", "schema_kind": "field-request",
                                      "analysis": "FIELD_PROPAGATION", "result_schema_kind": "analysis-result",
                                      "sources": ["SAMPLED_FIELD", "SPECKLE"], "methods": ["ANGULAR_SPECTRUM", "PARAXIAL_TRANSFER"],
@@ -688,7 +711,8 @@ def capabilities() -> dict[str, Any]:
                             "call": API_METHODS["interop_catalog"].signature()},
         "composition": composition_capability(),
         "project_ops": {"call": API_METHODS["update_project"].signature(), "ops": list(PROJECT_OPS), "options": list(UPDATE_OPTIONS),
-                        "op_codes": list(OP_ERROR_CODES), "error_codes": ["PROJECT_OP_INVALID", "PROJECT_REJECTED", "PROJECT_CHANGED"]},
+                        "op_codes": list(OP_ERROR_CODES), "error_codes": ["PROJECT_OP_INVALID", "PROJECT_REJECTED", "PROJECT_CHANGED"],
+                        "read": API_METHODS["read_project_value"].signature()},
         "check_warnings": list(WARNING_CODES),
         "model_scope_boundary": _model_scope_boundary(),
         "run_freshness": {"call": API_METHODS["run_freshness"].signature(), "states": ["CURRENT", "HISTORICAL", "UNDETERMINED"],
@@ -767,8 +791,10 @@ def product_summary(product: PublicOpticalProductV2) -> dict[str, Any]:
         "commercial_readiness": product.commercial_readiness.value,
         "design_roles": sorted(product.design_roles),
         "model_kind": model.model_kind,
-        "fidelity": model.fidelity.value,
+        "fidelity": model_fidelity(model).value,  # (a published model states one or is a thin element: never None)
     }
+    if isinstance(model, ModulatorModelV1):  # what tells modulators apart: the mechanism and the pixel grid
+        row.update(mechanism=model.mechanism, pixel_count=list(model.pixel_count), pitch_mm=list(model.pitch_mm))
     if product.commercial_readiness.value == "ORDERABLE":  # whether OpenSci also supplies mounting hardware for it
         row["opensci_mounting"] = product.mounting.value
     if product.delivery_form.value == "HOUSED":
@@ -970,8 +996,9 @@ def _effective(numerical: Any, names: tuple[str, ...]) -> dict[str, Any]:
     return {name: getattr(numerical, name) for name in names}
 
 
-@api_method("project")
-def check_project(document: Any, *, catalog: Any = None, edge_review_ratio: float | None = None) -> dict[str, Any]:
+@api_method("project", file_map="pattern_files")
+def check_project(document: Any, pattern_files: Any = None, *, catalog: Any = None, edge_review_ratio: float | None = None,
+                  pattern_dir: Any = None) -> dict[str, Any]:
     """Validate a Project without running the Engine: the ``ProjectDocumentV2`` contract, then the same fail-closed
     lowering a run performs (catalog binding, declared models, source physics, metrics). On success returns the normalized
     document (``payload()``), its osc1 ``project_hash``, the Engine ``input_hash`` a run would use, the catalog binding
@@ -996,14 +1023,18 @@ def check_project(document: Any, *, catalog: Any = None, edge_review_ratio: floa
     never refuse a Project. A Project the solid check refuses gives ``{"ok": False, "error": ...,
     "optical_solids": <the report>}``, each problem with its ``details``. ``catalog`` (Python hosts): a catalog release
     to check against instead of the one the Project pins. ``edge_review_ratio``: the review ratio of the reported
-    ``optical_solids`` (``inspect_optical_solids``; default 0.35)."""
+    ``optical_solids`` (``inspect_optical_solids``; default 0.35). ``pattern_files``: ``{file name: bytes}`` of the Project's
+    ``FILE`` modulator patterns (``os_optics.local.patterns``; a Python host's Project given as a path also reads them
+    beside it, and ``pattern_dir`` -- Python hosts, ``project check --pattern-dir`` -- names the directory to read them
+    from); a pattern file found nowhere is refused, ``MODULATOR_PATTERN_MISSING``."""
 
     try:
         band = _edge_band(edge_review_ratio)
+        files, pattern_dir = _pattern_sources(pattern_files, document, pattern_dir)
         project = load_project(document)
         if project.configurations:
-            return _check_configurations(project, catalog)
-        lowered = lower_project(project, catalog)
+            return _check_configurations(project, catalog, files, pattern_dir)
+        lowered = lower_project(project, catalog, pattern_files=files, pattern_dir=pattern_dir)
     except LocalRunError as exc:
         refused = _error(exc.problems)
         if exc.optical_solids is not None:  # the whole solid report, as for an accepted Project
@@ -1030,7 +1061,22 @@ def check_project(document: Any, *, catalog: Any = None, edge_review_ratio: floa
     }
 
 
-def _check_configurations(project: ProjectDocumentV2, catalog: Any) -> dict[str, Any]:
+def _pattern_sources(pattern_files: Any, document: Any, pattern_dir: Any = None) -> tuple[dict[str, bytes] | None, Any]:
+    """``(files, directory)``: a host's ``pattern_files`` map (``LocalRunError`` ``MODULATOR_PATTERN_INVALID`` when it is no
+    ``{file name: bytes}`` map) and ``pattern_dir``, else the directory of a Project given as a path
+    (``os_optics.local.patterns``)."""
+
+    from .patterns import PATTERN_FILES_SHAPE, project_directory
+
+    files = None
+    if pattern_files is not None:
+        files, error = _file_map(pattern_files, PATTERN_FILES_SHAPE)
+        if error is not None:
+            raise LocalRunError([LocalRunProblem(LocalRunErrorCode.MODULATOR_PATTERN_INVALID, PATTERN_FILES_SHAPE, "pattern_files")])
+    return files, pattern_dir if pattern_dir is not None else project_directory(document)
+
+
+def _check_configurations(project: ProjectDocumentV2, catalog: Any, pattern_files: Any = None, pattern_dir: Any = None) -> dict[str, Any]:
     """``check_project`` of a Project with configurations: every configuration lowered on its own
     (``lower_configurations``). ``configurations`` lists per configuration ``ok``, its ``project_hash`` (of
     ``configured(id)``) and, when it can be lowered, its ``engine_input_hash``, ``compute_budget``,
@@ -1041,7 +1087,8 @@ def _check_configurations(project: ProjectDocumentV2, catalog: Any) -> dict[str,
     that lowers (configurations change poses, sources and budgets, never which models the components use);
     ``warnings`` collects every configuration's, each with its ``configuration_id``."""
 
-    lowerings = lower_configurations(project, catalog)
+    lowerings = lower_configurations(project, catalog, session=EvaluationSession(catalog=catalog, pattern_files=pattern_files,
+                                                                                pattern_dir=pattern_dir))
     rows, warnings = [], []
     for item in lowerings:
         cid, low = item.configuration_id, item.lowered
@@ -1082,13 +1129,15 @@ def _check_configurations(project: ProjectDocumentV2, catalog: Any) -> dict[str,
 UPDATE_OPTIONS = ("expected_project_hash", "require_check")
 
 
-@api_method("project")
-def update_project(document: Any, ops: Any, options: Any = None) -> dict[str, Any]:
+@api_method("project", file_map="pattern_files")
+def update_project(document: Any, ops: Any, options: Any = None, pattern_files: Any = None, *, pattern_dir: Any = None) -> dict[str, Any]:
     """Apply field-level Project edit operations (``os_optics.local.project_ops``) to a Project and report the check of the result (``check_project``) -- atomically.
 
     ``document``: the Project; ``ops``: a non-empty list of ``{"op": NAME, ...}``; ``options``: ``{"expected_project_hash":
     H, "require_check": B}`` (both optional; the Project's osc1 hash the operations were written against; ``require_check``
-    true refuses an edit whose result the check does not accept).
+    true refuses an edit whose result the check does not accept). ``pattern_files``: ``{file name: bytes}`` of the edited
+    Project's ``FILE`` modulator patterns, which the check reads (as ``check_project``; a Project given as a file path finds
+    them beside it, and ``pattern_dir`` -- Python hosts, ``project update --pattern-dir`` -- names their directory).
 
     Success: ``{"ok": True, "project", "project_hash", "engine_input_hash", "base_project_hash", "changed", "affected":
     [{kind, id, change, fields}], "already_present": [{op_index, op, kind, id}], "check": {"ok", "problems"}, "warnings",
@@ -1114,10 +1163,40 @@ def update_project(document: Any, ops: Any, options: Any = None) -> dict[str, An
                                        "problems": [{"code": "BAD_ARGUMENT", "message": message}]}}
     try:
         update = _update_project(document, ops, expected_project_hash=options.get("expected_project_hash"),
-                                 require_check=options.get("require_check", False))
+                                 require_check=options.get("require_check", False), pattern_files=pattern_files,
+                                 pattern_dir=pattern_dir)
     except ProjectUpdateError as exc:
         return {"ok": False, "error": exc.as_dict()}
     return {"ok": True, **update.as_dict()}
+
+
+@api_method("project")
+def read_project_value(document: Any, address: Any, model_kind: Any = None, *, catalog: Any = None) -> dict[str, Any]:
+    """The value at ``address`` in a Project (``os_optics.local.project_address``): a ``/``-separated path whose list
+    segments are the items' stable ids (``optical_models/objective/model/surfaces/S2/radius_mm``,
+    ``components/L1/nominal_pose/position_mm/0``, ``configurations/tele/component_poses/L2/nominal_pose``); an integer index only
+    for a list without ids. ``components/<id>/model/...`` reads the model the component is simulated with: its declared
+    model, or its product's catalog model (``model_kind`` selects one when the product publishes several; ``catalog``, a
+    Python host's catalog release, default the release the Project pins).
+
+    Success: ``{"ok": True, "address", "value", "source": PROJECT | DECLARED_MODEL | CATALOG_MODEL, "writable",
+    "write_address", "optical_model_id"?, "optical_sku"?, "catalog_version"?, "model_kind"?, "project_hash"}``:
+    ``write_address`` is the address ``set_value`` edits the value at (``null`` for a catalog model: copy it into the
+    Project first), ``project_hash`` the Project's osc1 hash (``null`` when the document is not a valid Project; its JSON
+    is then read as given). Refusals: ``{"ok": False, "error": {"code": ADDRESS_INVALID | ADDRESS_NOT_FOUND, "message",
+    "address", "candidates", "problems"}}`` (``candidates``: the ids or field names the container holds) or
+    ``LOCAL_RUN_ERROR`` (a document that is no JSON object, a catalog that cannot be read)."""
+
+    from .project_address import AddressError, project_document, resolve_value
+
+    try:
+        _payload, project = project_document(document)
+        resolved = resolve_value(project if project is not None else document, address, catalog=catalog, model_kind=model_kind)
+    except AddressError as exc:
+        return {"ok": False, "error": exc.as_dict()}
+    except LocalRunError as exc:
+        return _error(exc.problems)
+    return {"ok": True, **resolved.as_dict(), "project_hash": None if project is None else project.content_hash()}
 
 
 @api_method("run", file_map="run")
@@ -1321,9 +1400,9 @@ def stopped_reply(stopped: RunStopped) -> dict[str, Any]:
                       "problems": [{"code": stopped.cause, "message": stopped.message, "location": f"phase {stopped.phase}"}]}}
 
 
-@api_method("run")
+@api_method("run", file_map="pattern_files")
 def run_project(document: Any, view_settings: Any = None, output_dir: str | None = None, ray_data: str = "full",
-                configuration_ids: Any = None, resource_limits: Any = None) -> dict[str, Any]:
+                configuration_ids: Any = None, resource_limits: Any = None, pattern_files: Any = None) -> dict[str, Any]:
     """One local run (``run_optical_project``): the Engine result, the Local Validation record and the Optical
     Simulation View from one Engine execution.
 
@@ -1368,6 +1447,9 @@ def run_project(document: Any, view_settings: Any = None, output_dir: str | None
     interrupt that lands once the run's manifest is in place answers with the completed run, and no stop record is
     written. A monitored run that completes also returns ``progress`` (``RunMonitor.summary``: seconds per phase, elapsed time, peak memory read, run-file
     bytes, the estimate and the limits).
+
+    ``pattern_files``: ``{file name: bytes}`` of the Project's ``FILE`` modulator patterns (``check_project``); ``files``
+    then also holds each, beside ``project.json``.
     """
 
     monitor = active_monitor()
@@ -1387,11 +1469,12 @@ def run_project(document: Any, view_settings: Any = None, output_dir: str | None
                 setattr(monitor, name, value)
         if monitor is not None:
             monitor.files_in_memory = True
+        patterns, pattern_dir = _pattern_sources(pattern_files, document)
         project = load_project(document)
         with monitored(monitor):
             if project.configurations or configuration_ids is not None:
                 configured = run_configured_project(project, view_settings=settings, ray_data=ray_data,
-                                                    configuration_ids=configuration_ids)
+                                                    configuration_ids=configuration_ids, pattern_files=patterns, pattern_dir=pattern_dir)
                 files = configurations_run_files(configured)
                 verify = None
                 if output_dir is not None:
@@ -1401,7 +1484,8 @@ def run_project(document: Any, view_settings: Any = None, output_dir: str | None
                         return refused
                     verify = list(written_run_problems(files, output_dir))
                 return _configured_reply(configured, files, verify)
-            run = run_optical_project(project, view_settings=settings, ray_data=ray_data)
+            run = run_optical_project(project, view_settings=settings, ray_data=ray_data, pattern_files=patterns,
+                                      pattern_dir=pattern_dir)
             files = run_artifact_files(run)  # a view the run's coordinates cannot draw is a refusal too
             with phase("reply"):  # (the run's summary and documents: a monitored caller sees this step too)
                 reply = {**outcome_lead(run.local_validation.simulation.outcome, run.status.value),
@@ -1484,7 +1568,8 @@ def _evaluation_reply(evaluation: Any) -> dict[str, Any]:
     ``identity``; when ``solid_check`` was computed, ``optical_solids`` (the optical-solid report: ``status``, each
     finding with its code, severity, location, ``zone`` and measured value, and per element the centre, minimum and edge
     thickness of every gap); when ``view`` was computed, ``optical_scene`` (the scene, ``OpticalSimulationSceneV1``, bound
-    to this evaluation's result)."""
+    to this evaluation's result); when readings were asked for, ``readings`` (each ``ReadingResultV1``, quantized like
+    ``run_summary``: a ``Quantity`` or the refusal of that reading alone)."""
 
     result = evaluation.result
     numerical = evaluation.request.configuration.numerical
@@ -1521,20 +1606,33 @@ def _evaluation_reply(evaluation: Any) -> dict[str, Any]:
         "identity": evaluation.identity,
         **({} if evaluation.optical_solids is None else {"optical_solids": evaluation.optical_solids.as_dict()}),
         **({} if evaluation.optical_view is None else {"optical_scene": evaluation.optical_view.payload()}),
+        **({} if evaluation.readings is None else
+           {"readings": [quantize(json.loads(r.model_dump_json(by_alias=True)), sig, floor) for r in evaluation.readings]}),
     }
 
 
-@api_method("run")
-def evaluate_project(document: Any, outputs: Any = None, exclude: Any = None, targets: Any = None, view_settings: Any = None, *,
-                     catalog: Any = None, configuration_id: str | None = None) -> dict[str, Any]:
+@api_method("run", file_map="pattern_files")
+def evaluate_project(document: Any, outputs: Any = None, exclude: Any = None, targets: Any = None, view_settings: Any = None,
+                     configuration_id: str | None = None, readings: Any = None, pattern_files: Any = None, *,
+                     catalog: Any = None, pattern_dir: Any = None) -> dict[str, Any]:
     """A selective evaluation of a Project (``os_optics.local.evaluate_project``): it computes the capabilities and presets
     named in ``outputs`` (default ``["readings"]``: each beam's arrival at each plane with its traced power and the
     model-scope findings; ``["complete"]``: everything a run computes) and what they require, nothing in ``exclude``, and
     the declared ``targets`` named (naming targets requests ``requirements``). ``evaluation_capabilities()`` lists the ids.
     ``view_settings``: what the view draws when ``view`` is computed, as for ``run_project`` (display only).
     ``catalog`` (Python hosts): the public catalog to use instead of the release the Project pins. ``configuration_id``
-    (Python hosts and ``project evaluate --configuration``): the configuration to evaluate, of a Project that declares
-    configurations.
+    (``project evaluate --configuration``): the configuration to evaluate, of a Project that declares configurations
+    (``CONFIGURATION_UNKNOWN`` for an id it does not declare); the reply equals that of the configured Project
+    (``ProjectDocumentV2.configured(id)``) given as a Project of its own, with ``identity.configuration_id``.
+    ``readings`` (``project evaluate --readings``): quantities to read without a requirement, ``[{reading_id, metric,
+    observation_id, device_instance_id, source_id, source_id_b, wavelength_nm, wavelength_nm_b, parameters}]``
+    (``contracts/readings.py``): each is read as a target of its metric and selectors without a comparison would be, the
+    plan adds what its metric reads, and the reply's ``readings`` answers each one -- a ``Quantity`` (value, unit, state,
+    ``value_basis``; ``NOT_COMPUTED`` where an exclusion keeps what it reads from running) or the refusal of that reading
+    alone (``READING_AMBIGUOUS`` naming each candidate beam, or a target's code); malformed readings refuse the call
+    (``READINGS_INVALID``).
+    ``pattern_files``: ``{file name: bytes}`` of the Project's ``FILE`` modulator patterns, and ``pattern_dir`` (Python
+    hosts) where to read them (``check_project``).
     Nothing is written and no run file is returned: a run directory and a Local Validation record come from ``run_project``.
     ``record`` and ``ray_paths`` can be named (they are computed), but their documents -- the Local Validation record and
     the ray data -- are not part of this reply: they come from ``run_project``.
@@ -1575,10 +1673,12 @@ def evaluate_project(document: Any, outputs: Any = None, exclude: Any = None, ta
             return {"ok": False, "error": {"code": EVALUATION_INPUT_INVALID, "message": str(exc),
                                            "problems": [{"code": EVALUATION_INPUT_INVALID, "message": str(exc)}]}}
         settings = _view_settings(view_settings)
+        patterns, pattern_dir = _pattern_sources(pattern_files, document, pattern_dir)
         project = configured_project(document, configuration_id)
         with monitored(monitor):
-            evaluation = EvaluationSession(catalog=catalog).evaluation(project, names if names is not None else ("readings",), excluded,
-                                                                       selected, view_settings=settings, facts=facts)
+            evaluation = EvaluationSession(catalog=catalog, pattern_files=patterns, pattern_dir=pattern_dir).evaluation(
+                project, names if names is not None else ("readings",), excluded, selected, view_settings=settings, facts=facts,
+                configuration_id=configuration_id, readings=readings)
             with phase("reply"):
                 reply = _evaluation_reply(evaluation)
     except LocalRunError as exc:
@@ -1637,15 +1737,20 @@ def _input_invalid(message: str) -> dict[str, Any]:
                                    "problems": [{"code": EVALUATION_INPUT_INVALID, "message": message}]}}
 
 
-@api_method("run")
-def prepare_evaluation(document: Any) -> dict[str, Any]:
+@api_method("run", file_map="pattern_files")
+def prepare_evaluation(document: Any, configuration_id: str | None = None, pattern_files: Any = None) -> dict[str, Any]:
     """Prepare evaluations of a Project (``os_optics.local.prepared``): the Project lowered in a new
-    ``EvaluationSession`` that this runtime keeps under the returned handle, for ``evaluate_prepared``. Returns ``{"ok":
-    True, "handle", "project_hash", "engine_input_hash", "catalog_version", "max_handles", "handles", "notices"}``
+    ``EvaluationSession`` that this runtime keeps under the returned handle, for ``evaluate_prepared``.
+    ``configuration_id``: the configuration to prepare, of a Project that declares configurations (its ``configured(id)``;
+    the handle keeps the id and its evaluations record it; ``CONFIGURATION_UNKNOWN`` for an id the Project does not
+    declare). Returns ``{"ok": True, "handle", "project_hash", "engine_input_hash", "catalog_version", "max_handles",
+    "handles", "notices"}`` (with ``configuration_id`` when one is prepared)
     (``handles``: how many this runtime holds now; ``notices``: an ``EVALUATION_HANDLE_EVICTED`` notice for each handle
     evicted to stay within ``max_handles``). Refusals: a Project that cannot be simulated (``LOCAL_RUN_ERROR``, as
     ``evaluate_project``; no handle is made), ``EVALUATION_HANDLE_LIMIT`` when the bound is reached and every handle is
-    evaluating. Under a monitor, a stop while the Project is lowered returns ``stopped_reply``."""
+    evaluating. Under a monitor, a stop while the Project is lowered returns ``stopped_reply``. ``pattern_files``:
+    ``{file name: bytes}`` of the Project's ``FILE`` modulator patterns (``check_project``), kept by the handle for every
+    candidate it evaluates."""
 
     monitor = active_monitor()
     project = None
@@ -1653,8 +1758,9 @@ def prepare_evaluation(document: Any) -> dict[str, Any]:
     if refused is not None:
         return refused
     try:
-        project = configured_project(document, None)
-        session = EvaluationSession()
+        patterns, pattern_dir = _pattern_sources(pattern_files, document)
+        project = configured_project(document, configuration_id)
+        session = EvaluationSession(pattern_files=patterns, pattern_dir=pattern_dir)
         with monitored(monitor), phase("lower"):
             lowered = session.lowering(project, check_solids=False)
     except LocalRunError as exc:
@@ -1665,21 +1771,27 @@ def prepare_evaluation(document: Any) -> dict[str, Any]:
         if monitor is None:
             raise
         return stopped_reply(stop_run(monitor.stopped_by_interrupt(), project, monitor))
-    entry, notices, refused = PREPARED_EVALUATIONS.add(session, project)
+    entry, notices, refused = PREPARED_EVALUATIONS.add(session, project, configuration_id)
     if refused is not None:
         return refused
     return {"ok": True, "handle": entry.handle, "project_hash": project.content_hash(), "engine_input_hash": lowered.engine_input_hash,
             "catalog_version": lowered.catalog_version, "max_handles": PREPARED_EVALUATIONS.max_handles,
-            "handles": len(PREPARED_EVALUATIONS.listing()), "notices": notices}
+            "handles": len(PREPARED_EVALUATIONS.listing()), "notices": notices,
+            **({} if configuration_id is None else {"configuration_id": configuration_id})}
 
 
 @api_method("run")
 def evaluate_prepared(handle: Any, outputs: Any = None, exclude: Any = None, targets: Any = None, view_settings: Any = None,
-                      document: Any = None) -> dict[str, Any]:
+                      document: Any = None, configuration_id: str | None = None, readings: Any = None) -> dict[str, Any]:
     """A selective evaluation through a prepared handle (``prepare_evaluation``): ``outputs``, ``exclude``, ``targets`` and
     ``view_settings`` as for ``evaluate_project`` (its ``optical_scene`` when ``view`` is computed); ``document``: a candidate Project to evaluate instead of the handle's current one; once
     evaluated it is the handle's current one (default: the Project the handle was prepared with, or the last candidate it
-    evaluated). The reply is
+    evaluated). ``configuration_id``: the configuration of ``document`` to evaluate, of a candidate that declares
+    configurations (default: the configuration the handle evaluates -- the one it was prepared with, or the last one
+    selected -- for a candidate that declares configurations; a candidate without configurations is evaluated as it is,
+    as the Project of the handle's configuration). Without ``document`` it can only name the handle's own configuration
+    (another is refused, ``CONFIGURATION_UNKNOWN``: give the candidate to evaluate another). ``readings``: as for
+    ``evaluate_project``, read from this call's evaluation (the handle keeps none). The reply is
     ``evaluate_project``'s reply for that document and selection -- the same values and hashes -- with ``handle``,
     ``reuse`` (``executed``: the capabilities this call ran; ``reused``: those whose retained products it read) and
     ``notices``. Refusals: those of ``evaluate_project`` (a malformed ``outputs``, ``exclude`` or ``targets`` too), each with
@@ -1707,14 +1819,16 @@ def evaluate_prepared(handle: Any, outputs: Any = None, exclude: Any = None, tar
         else:
             try:
                 settings = _view_settings(view_settings)
+                chosen = _prepared_configuration(entry, document, configuration_id)
                 if document is not None:
-                    project = configured_project(document, None)
+                    project = configured_project(document, chosen if _declares_configurations(document) else configuration_id)
                 with monitored(monitor):
                     evaluation = entry.session.evaluation(project, names if names is not None else ("readings",), excluded,
-                                                          selected, view_settings=settings, facts=facts)
+                                                          selected, view_settings=settings, facts=facts, configuration_id=chosen,
+                                                          readings=readings)
                     with phase("reply"):
                         reply = _evaluation_reply(evaluation)
-                entry.project, evaluated = project, True
+                entry.project, entry.configuration_id, evaluated = project, chosen, True
             except LocalRunError as exc:
                 reply = _error(exc.problems)
             except EvaluationPlanError as exc:
@@ -1732,6 +1846,30 @@ def evaluate_prepared(handle: Any, outputs: Any = None, exclude: Any = None, tar
         reply = {**reply, "reuse": {"executed": list(evaluation.executed), "reused": list(evaluation.reused)},
                  **({"progress": host.summary()} if host is not None and hasattr(host, "summary") else {})}
     return {**reply, "handle": entry.handle, "notices": notices}
+
+
+def _declares_configurations(document: Any) -> bool:
+    """Whether a candidate Project declares configurations (``False`` for one that cannot be read: lowering refuses it)."""
+
+    try:
+        return bool(load_project(document).configurations)
+    except LocalRunError:
+        return False
+
+
+def _prepared_configuration(entry: Any, document: Any, configuration_id: Any) -> str | None:
+    """The configuration an ``evaluate_prepared`` call evaluates: ``configuration_id`` when given, else the handle's
+    (``entry.configuration_id``). Without a candidate ``document`` only the handle's own configuration can be named: its
+    current Project is that configuration's (``LocalRunError`` ``CONFIGURATION_UNKNOWN`` for another)."""
+
+    if configuration_id is None:
+        return entry.configuration_id
+    if document is None and configuration_id != entry.configuration_id:
+        held = "no configuration" if entry.configuration_id is None else f"configuration {entry.configuration_id!r}"
+        raise LocalRunError([LocalRunProblem(LocalRunErrorCode.CONFIGURATION_UNKNOWN,
+                                             f"the handle holds the Project of {held}: give the candidate Project (document) to "
+                                             f"evaluate its configuration {configuration_id!r}", "configurations")])
+    return configuration_id
 
 
 @api_method("run")
@@ -1819,7 +1957,7 @@ def _plan_schema_kinds() -> tuple[str, ...]:
 @api_method("runtime")
 def json_schema(kind: str) -> dict[str, Any]:
     """The JSON Schema of a contract: ``project``, ``local-validation``, ``catalog``, ``optical-scene``,
-    ``view-settings``, ``optical-workspace``, ``assembly-validation``, ``linear-optical-network``, ``pupil-field-request``, ``focal-field-request``, ``imaging-request``, ``ghost-request``, ``field-request``, ``analysis-result`` or ``detector-model``."""
+    ``view-settings``, ``optical-workspace``, ``assembly-validation``, ``linear-optical-network``, ``pupil-field-request``, ``focal-field-request``, ``imaging-request``, ``ghost-request``, ``field-request``, ``modulator-field-request``, ``analysis-result`` or ``detector-model``."""
 
     if kind == NETWORK_SCHEMA_KIND:
         return {"ok": True, "kind": kind, "schema": LinearOpticalNetworkV1.model_json_schema(by_alias=True)}
@@ -2318,7 +2456,7 @@ def commercial_submission(run_files: Any, customer_constraints: Any = None) -> d
 RESULTS_QUERY_INVALID = "RESULTS_QUERY_INVALID"
 RESULT_QUERIES = ("describe", "targets", "monitors", "monitor", "paths", "power_budget", "rays", "wavefront", "irradiance", "sampled_light",
                   "superpositions", "handoff", "exposures", "grating_orders", "nonlinear", "imaging", "ghosts", "field", "cavity", "columns", "export",
-                  "detection", "sample_emission")
+                  "detection", "sample_emission", "readings", "modulator")
 # Query fields each result query accepts (besides "kind" and "verify").
 EXPORT_FILTERS = ("monitor", "path", "crossing_index", "reference", "center", "min_rays", "wavelength_nm", "half_extent_mm", "samples",
                   "element", "source_id", "center_uv_mm", "roi", "max_untraced_fraction")
@@ -2333,15 +2471,16 @@ RESULT_QUERY_FIELDS = {
     "ghosts": ("monitor", "request"),
     "field": ("monitor", "request"),
     "cavity": ("request",),
+    "modulator": ("device", "request"),
     "columns": ("export_kind",), "export": ("export_kind", "format", *EXPORT_FILTERS),
-    "detection": ("monitor",), "sample_emission": (),
+    "detection": ("monitor",), "sample_emission": (), "readings": ("readings",),
 }
 EXPORT_MEDIA_TYPES = {"csv": "text/csv", "jsonl": "application/jsonl", "json": "application/json", "npz": "application/octet-stream"}
 #: The JSON type of a query value (``None`` = absent), checked before the query runs; ``crossing_index``, ``min_rays``,
 #: ``offset`` and ``limit`` are checked where they are read. What a query raises after that on run files that verify is
 #: not the caller's: ``INTERNAL_ERROR``.
 INTERNAL_ERROR = "INTERNAL_ERROR"
-_TEXT_FIELDS = ("monitor", "path", "element", "source_id", "reference", "export_kind", "format")
+_TEXT_FIELDS = ("monitor", "path", "element", "source_id", "reference", "export_kind", "format", "device")
 _NUMBER_FIELDS = ("wavelength_nm", "half_extent_mm", "samples")
 
 
@@ -2433,6 +2572,10 @@ def _run_query(results: Any, kind: str, query: dict[str, Any]) -> Any:
         return results.field(get("monitor"), get("request")).model_dump(mode="json", by_alias=True)
     if kind == "cavity":
         return results.cavity(get("request")).model_dump(mode="json", by_alias=True)
+    if kind == "readings":
+        return results.readings(get("readings"))
+    if kind == "modulator":
+        return results.modulator_field(get("device"), get("request")).model_dump(mode="json", by_alias=True)
     export_kind, file_format = get("export_kind"), get("format", "csv")
     filters = {k: get(k) for k in EXPORT_FILTERS if get(k) is not None}
     if "max_untraced_fraction" in query:  # (stated null: no limit; not stated: the default -- as the irradiance query)
@@ -2466,11 +2609,12 @@ def run_results(files: Any, query: Any = None) -> dict[str, Any]:
         return _drawing_error(RESULTS_QUERY_INVALID, f"invalid query value: {problem}")
     results = None
     try:
-        results = results_from_files(files, verify=bool(query.get("verify", False)))
+        results = results_from_files(files, verify=bool(query.get("verify", False)),
+                                     configuration_id=None if query.get("configuration") is None else str(query["configuration"]))
         result = _run_query(results, kind, query)
     except RunProjectRefused as exc:  # (the run's Project lowered again -- the cavity analysis -- refused here)
         return _error(exc.refusal.problems)
-    except ResultsError as exc:
+    except (ResultsError, ModulatorFieldError) as exc:
         return _drawing_error(exc.code, exc.message)
     except (TypeError, ValueError, KeyError, AttributeError, RecursionError) as exc:
         if results is not None and results.integrity_problems == ():
@@ -2533,23 +2677,28 @@ def _edge_band(edge_review_ratio: Any) -> Any:
 
 
 @api_method("analysis")
-def inspect_optical_solids(document: Any, *, edge_review_ratio: float | None = None) -> dict[str, Any]:
+def inspect_optical_solids(document: Any, configuration_id: str | None = None, *, edge_review_ratio: float | None = None,
+                           catalog: Any = None) -> dict[str, Any]:
     """Are the Project's optical bodies physically possible solids (``os_optics.optical_solids``)? The same lowering a
     run performs, then -- before any tracing -- every element's profile domain over its outline, thickness between
     consecutive surfaces over the whole outline, medium chain, and every pair of placed optical bodies (overlap / touch).
     ``{"ok": True, "status": "VALID" | "INVALID", "issues": [...], "elements": [...], ...}``; a Project the lowering refuses
     gives the ``LOCAL_RUN_ERROR`` envelope. ``edge_review_ratio``: a declared model's edge thickness over its clear
-    diameter above which ``EDGE_THICKNESS_IMPLAUSIBLE`` is listed as an INFO finding (default 0.35)."""
+    diameter above which ``EDGE_THICKNESS_IMPLAUSIBLE`` is listed as an INFO finding (default 0.35). ``configuration_id``:
+    the configuration to inspect, of a Project that declares configurations (its ``configured(id)``, named in the reply
+    as ``configuration_id``; a Project with configurations and no id is refused, ``CONFIGURATION_NOT_SELECTED``).
+    ``catalog`` (Python hosts): the public catalog to use instead of the release the Project pins."""
 
     from ..optical_solids import inspect_lowered
 
     try:
         band = _edge_band(edge_review_ratio)
-        project = load_project(document)
-        lowered = lower_project(project, check_solids=False)
+        project = configured_project(document, configuration_id)
+        lowered = lower_project(project, catalog, check_solids=False, require_pattern_files=False)  # (no pattern array is read)
     except LocalRunError as exc:
         return _error(exc.problems)
-    return {"ok": True, **inspect_lowered(lowered, project, edge_band=band).as_dict()}
+    return {"ok": True, **inspect_lowered(lowered, project, edge_band=band).as_dict(),
+            **({} if configuration_id is None else {"configuration_id": configuration_id})}
 
 
 def _section_elements(document_or_run: Any) -> tuple[list[Any], tuple[Any, ...], tuple[Any, ...]]:
@@ -2576,7 +2725,7 @@ def _section_elements(document_or_run: Any) -> tuple[list[Any], tuple[Any, ...],
         scene = OpticalSimulationSceneV1.model_validate(scene_doc)
         return scene_section_elements(scene), tuple(scene.beam_paths), tuple(scene.observation_planes)
     project = load_project(document_or_run)
-    lowered = lower_project(project, check_solids=False)
+    lowered = lower_project(project, check_solids=False, require_pattern_files=False)  # (a section reads no pattern array)
     catalog = None
     if any(c.product is not None for c in project.components):
         catalog = load_public_catalog(None, catalog_version=pinned_catalog_version(project))
@@ -2661,7 +2810,7 @@ def project_layout(document: Any, view_settings: Any = None) -> dict[str, Any]:
     try:
         project = load_project(document)
         settings = _view_settings(view_settings) or OpticalViewSettingsV1()
-        lowered = lower_project(project, check_solids=False, require_source=False)
+        lowered = lower_project(project, check_solids=False, require_source=False, require_pattern_files=False)  # (geometry alone)
         catalog = load_public_catalog(None, catalog_version=lowered.catalog_version) if lowered.catalog_version is not None else None
         axes, unavailable = nominal_axes(lowered.request, settings.free_ray_display_length_mm, settings.coordinate_decimals)
         layout = build_project_layout(project=project, catalog=catalog, request=lowered.request, compiled={e.instance_id: e for e in lowered.elements},
@@ -2785,15 +2934,18 @@ def _engine_request_document(document: Any) -> Any:
 
 
 @api_method("analysis")
-def linear_optical_network(document: Any, options: Any = None, *, catalog: Any = None,
-                           configuration_id: str | None = None) -> dict[str, Any]:
+def linear_optical_network(document: Any, options: Any = None, configuration_id: str | None = None, *,
+                           catalog: Any = None, pattern_files: Any = None, pattern_dir: Any = None) -> dict[str, Any]:
     """The linear optical network of a Project (module docstring): ``{"ok": True, "network", "contract_hash"}``.
 
     ``document``: a Project document (as ``check_project`` takes it) or an Engine request; ``options``: ``{"wavelength_nm",
     "source_ids", "observation_ids", "mode_overlap_tolerance"}`` (all optional); ``catalog``: a catalog release to use instead
     of the one the Project pins (Python hosts; the browser installs its catalog with ``install_catalog``);
-    ``configuration_id`` (Python hosts and ``project network --configuration``): the configuration to export, of a Project
-    that declares configurations."""
+    ``configuration_id`` (``project network --configuration``): the configuration to export, of a Project that declares
+    configurations (named in the reply as ``configuration_id``; ``CONFIGURATION_UNKNOWN`` for an id it does not declare);
+    the export equals that of the configured Project given as a Project of its own. ``pattern_files`` / ``pattern_dir``
+    (Python hosts; ``project network --pattern-dir``): where the Project's ``FILE`` modulator patterns are read from, as
+    for ``check_project`` (a Project given as a file path finds them beside it)."""
 
     from ..network import NetworkExportError
     from .network import export_linear_optical_network, export_request_network
@@ -2806,12 +2958,15 @@ def linear_optical_network(document: Any, options: Any = None, *, catalog: Any =
             except ValidationError as exc:
                 return _error([LocalRunProblem(LocalRunErrorCode.ENGINE_INPUT_INVALID, f"not a valid Engine request: {_validation_message(exc)}")])
         else:
-            network = export_linear_optical_network(document, catalog=catalog, options=options, configuration_id=configuration_id)
+            files, pattern_dir = _pattern_sources(pattern_files, document, pattern_dir)
+            network = export_linear_optical_network(document, catalog=catalog, options=options, configuration_id=configuration_id,
+                                                    pattern_files=files, pattern_dir=pattern_dir)
     except LocalRunError as exc:
         return _error(exc.problems)
     except NetworkExportError as exc:
         return {"ok": False, "error": exc.as_dict()}
-    return {"ok": True, "network": network.model_dump(mode="json", by_alias=True), "contract_hash": network.contract_hash}
+    return {"ok": True, "network": network.model_dump(mode="json", by_alias=True), "contract_hash": network.contract_hash,
+            **({} if configuration_id is None else {"configuration_id": configuration_id})}
 
 
 # ---------------------------------------------------------------------------------------------- interop catalog

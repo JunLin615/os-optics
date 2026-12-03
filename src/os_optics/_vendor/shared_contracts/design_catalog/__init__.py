@@ -2,7 +2,7 @@
 
 The OpenSci optical products a user's own Agent, a local/headless workflow, or the Browser Designer uses during
 optical design. Products are published as data for the Engine's general physics (materials, coatings, surface
-sequences, polarization elements), not as per-product algorithms. Catalog releases are versioned data distributed by
+sequences, polarization elements, modulators), not as per-product algorithms. Catalog releases are versioned data distributed by
 the service (``CatalogManifestV1``), independently of any Engine release.
 """
 
@@ -56,6 +56,20 @@ from .material_physics import (
     loose_name,
     resolve_material_name,
 )
+from .modulator import (
+    MAX_MODULATOR_LEVELS,
+    MAX_MODULATOR_PIXELS_PER_AXIS,
+    MAX_MODULATOR_RESPONSES,
+    PATTERN_CONTENTS_BY_MECHANISM,
+    FilePatternV1,
+    LinearPhaseResponseV1,
+    ModulatorModelV1,
+    ModulatorPatternV1,
+    PhaseResponseV1,
+    TabulatedPhaseResponseV1,
+    UniformPatternV1,
+    pattern_problem,
+)
 from .optical_catalog import (
     VACUUM,
     RESERVED_MEDIA,
@@ -75,6 +89,7 @@ from .optical_catalog import (
     MAX_ANGULAR_SPECTRUM_NODES,
     MAX_LINEAR_SAG_COEFFICIENT,
     MODEL_KINDS_BY_CATEGORY,
+    MODULATOR_MECHANISM_BY_FORM,
     PORTS_FORMS,
     PORTS_FORM_ORIGINS,
     PUBLIC_OPTICAL_CATALOG_SCHEMA_ID,
@@ -86,6 +101,7 @@ from .optical_catalog import (
     PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_4,
     PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5,
     PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6,
+    PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7,
     GLAN_PRISM_FORMS,
     JOINT_FACING_TOLERANCE,
     JOINT_GAP_TOLERANCE_MM,
@@ -175,12 +191,14 @@ from .optical_catalog import (
     catalog_schema_3_4_features,
     catalog_schema_3_5_features,
     catalog_schema_3_6_features,
+    catalog_schema_3_7_features,
     check_power_ratings,
     design_roles_for,
     model_schema_3_1_features,
     model_schema_3_3_features,
     model_schema_3_4_features,
     model_schema_3_5_features,
+    model_schema_3_7_features,
     required_catalog_schema_version,
 )
 
@@ -229,6 +247,19 @@ __all__ = [
     "MAX_ANGULAR_SPECTRUM_NODES",
     "MAX_LINEAR_SAG_COEFFICIENT",
     "MODEL_KINDS_BY_CATEGORY",
+    "MODULATOR_MECHANISM_BY_FORM",
+    "MAX_MODULATOR_LEVELS",
+    "MAX_MODULATOR_PIXELS_PER_AXIS",
+    "MAX_MODULATOR_RESPONSES",
+    "PATTERN_CONTENTS_BY_MECHANISM",
+    "FilePatternV1",
+    "LinearPhaseResponseV1",
+    "ModulatorModelV1",
+    "ModulatorPatternV1",
+    "PhaseResponseV1",
+    "TabulatedPhaseResponseV1",
+    "UniformPatternV1",
+    "pattern_problem",
     "PORTS_FORMS",
     "PORTS_FORM_ORIGINS",
     "PUBLIC_OPTICAL_CATALOG_SCHEMA_ID",
@@ -240,6 +271,7 @@ __all__ = [
     "PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_4",
     "PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5",
     "PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6",
+    "PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7",
     "GLAN_PRISM_FORMS",
     "JOINT_FACING_TOLERANCE",
     "JOINT_GAP_TOLERANCE_MM",
@@ -347,11 +379,13 @@ __all__ = [
     "catalog_schema_3_4_features",
     "catalog_schema_3_5_features",
     "catalog_schema_3_6_features",
+    "catalog_schema_3_7_features",
     "check_power_ratings",
     "design_roles_for",
     "model_schema_3_1_features",
     "model_schema_3_3_features",
     "model_schema_3_4_features",
     "model_schema_3_5_features",
+    "model_schema_3_7_features",
     "required_catalog_schema_version",
 ]

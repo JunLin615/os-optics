@@ -54,8 +54,8 @@ def test_the_project_operations_preserve_the_regression_result(case):
         with pytest.raises(ProjectOpError) as raised:
             apply_project_ops(document, ops)
         assert (raised.value.code, raised.value.op_index) == (expected["code"], expected["op_index"])
-        if expected["code"] == "UNKNOWN_OP":  # native vocabulary also includes transform and numerical settings
-            assert raised.value.message == expected["message"] + ", transform, set_numerical_settings"
+        if expected["code"] == "UNKNOWN_OP":  # native vocabulary also includes transform, numerical settings and set_value
+            assert raised.value.message == expected["message"] + ", transform, set_numerical_settings, set_value"
         else:
             assert raised.value.message == expected["message"]
     assert document == before  # the input is never changed
@@ -70,8 +70,8 @@ def test_the_regression_corpus_covers_every_project_editor_operation_and_error_c
     assert any("expected" not in case for case in REGRESSIONS["cases"])  # idempotent retry has its own assertion
 
 
-def test_the_vocabulary_includes_project_edits_transform_and_numerical_settings():
-    assert sorted(PROJECT_OPS) == sorted([*PROJECT_EDITOR_OPS, "transform", "set_numerical_settings"])
+def test_the_vocabulary_includes_project_edits_transform_numerical_settings_and_set_value():
+    assert sorted(PROJECT_OPS) == sorted([*PROJECT_EDITOR_OPS, "transform", "set_numerical_settings", "set_value"])
     for spec in PROJECT_OPS.values():
         assert len(spec["summary"]) > 10 and spec["fields"]
 

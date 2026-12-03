@@ -126,9 +126,10 @@ def unique_by(items, key: str) -> tuple:
 
 def finish(class_id: str, model: ProjectOpticalModelV1, *, members: tuple[ProjectOpticalModelV1, ...] = (),
            materials=(), coatings=(), role: str, values: Mapping[str, Any], design: dict[str, Any],
-           selected_parameters: list[dict[str, Any]] | None = None) -> NativeBuild:
+           selected_parameters: list[dict[str, Any]] | None = None, template_fields: Mapping[str, Any] | None = None) -> NativeBuild:
     """Check the produced models with the Project contract's own cross-reference rules and wrap them
-    (``selected_parameters``: entries of the component template, e.g. an attenuator's position)."""
+    (``selected_parameters``: entries of the component template, e.g. an attenuator's position; ``template_fields``: further
+    fields of the component template, e.g. a modulator's pattern)."""
 
     materials_t = tuple(sorted(unique_by(materials, "material_id"), key=lambda m: m.material_id))
     coatings_t = tuple(sorted(unique_by(coatings, "coating_id"), key=lambda c: c.coating_id))
@@ -144,6 +145,7 @@ def finish(class_id: str, model: ProjectOpticalModelV1, *, members: tuple[Projec
             "custom_part": {"custom_part_key": model.model_id, "description": f"{name} (native component {class_id})"},
             "nominal_pose": {"position_mm": [0.0, 0.0, 0.0], "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]},
             "optical_model_id": model.model_id, **({"selected_parameters": selected_parameters} if selected_parameters else {}),
+            **(template_fields or {}),
         })
     except ValidationError as exc:  # pragma: no cover - every field above is checked by the library
         raise invalid(f"component template: {exc.errors(include_url=False)[0]['msg']}", "instance_id") from None

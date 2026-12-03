@@ -15,7 +15,7 @@ Schema 3.0 publishes products as **data for the Engine's general physics**, not 
   tabulated spectrum (optionally per polarization) or as s / p tables over wavelength and angle of incidence, with an
   angle-of-incidence range and, optionally, the coating's reflection / transmission phases and a bound of its group
   delay;
-* four simulation model kinds:
+* the simulation model kinds:
 
   - ``SURFACE_SEQUENCE`` (model version 2): coaxial surfaces along local Z (vertex position, surface profile -- plane,
     sphere, conic, even asphere or cylinder --, clear aperture -- circle or rectangle, optionally decentred --, coating,
@@ -32,12 +32,15 @@ Schema 3.0 publishes products as **data for the Engine's general physics**, not 
     frame, joined face to face by an optical contact or a cement layer, or apart across air, each body with the optic axis
     of every uniaxial crystal it is made of. Polarizing prisms (Glan-Taylor, Glan-laser, Glan-Thompson, Wollaston, Rochon)
     are instances;
+  - ``MODULATOR`` (catalog schema 3.7; ``modulator.ModulatorModelV1``): a pixelated programmable reflecting plane, a
+    liquid-crystal-on-silicon phase modulator or a digital micromirror device (category ``MODULATOR``), the same model a
+    Project declares for its own device;
 * optionally, per product, the power ratings (laser-induced damage thresholds) the manufacturer states, with the
   conditions they hold for.
 
 The local runtime lowers every product the same way (``opensci_engine.local``); a product only supplies numbers.
 
-Schema versions: ``3.0``, ``3.1``, ``3.2``, ``3.3``, ``3.4``, ``3.5`` and ``3.6`` are read (``PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSIONS``); a catalog document of
+Schema versions: ``3.0``, ``3.1``, ``3.2``, ``3.3``, ``3.4``, ``3.5``, ``3.6`` and ``3.7`` are read (``PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSIONS``); a catalog document of
 an earlier schema is not accepted. ``3.1`` adds optional fields only, and a document that uses any of them states
 ``schema_version = "3.1"`` (``catalog_schema_3_1_features``): polarization-resolved tabulated spectra, angle-resolved coating
 tables, coating phases, the axicon term and conic / aspheric terms on cylindrical surfaces, band-resolved polarization
@@ -52,7 +55,9 @@ uniaxial crystal materials (``PublicMaterialV1.birefringence``: the extraordinar
 kind (bodies joined face to face, with optic axes); a document that uses them states ``schema_version = "3.5"``
 (``catalog_schema_3_5_features``) and may use every earlier field. ``3.6`` adds unreferenced design materials, additional
 material index laws and source conventions, measured tables, bulk loss, thermo-optic data and material identity. A document
-using any of these features states ``schema_version = "3.6"`` (``catalog_schema_3_6_features``). Documents recorded in
+using any of these features states ``schema_version = "3.6"`` (``catalog_schema_3_6_features``). ``3.7`` adds the
+``MODULATOR`` category, its forms and the ``MODULATOR`` model kind; a document that publishes a modulator states
+``schema_version = "3.7"`` (``catalog_schema_3_7_features``) and may use every earlier feature. Documents recorded in
 earlier schema versions keep their existing payloads and hashes.
 
 All derived checks below run in exact decimal arithmetic in ``DECIMAL_CONTEXT``, so a document is accepted or refused
@@ -88,6 +93,7 @@ from ..common.sag_shapes import (
     xy_terms_problem,
     zernike_terms_problem,
 )
+from .modulator import ModulatorModelV1
 from .material_physics import (
     MAX_SELLMEIER_TERMS,
     BulkLossV1,
@@ -132,11 +138,13 @@ PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_4 = "3.4"
 PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5 = "3.5"
 #: The catalog ``schema_version`` a document that publishes a design material (a material no product names) states.
 PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6 = "3.6"
+#: The catalog ``schema_version`` a document that publishes a ``MODULATOR`` product states.
+PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7 = "3.7"
 #: Every catalog ``schema_version`` this contract reads, oldest first.
 PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSIONS: tuple[str, ...] = (PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_1,
                                                            PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_2, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_3,
                                                            PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_4, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5,
-                                                           PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6)
+                                                           PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7)
 
 OpticalSku = Annotated[
     str,
@@ -228,14 +236,21 @@ FORMS_BY_CATEGORY: dict[OpticalCategory, frozenset[OpticalForm]] = {
     OpticalCategory.WAVEPLATE: frozenset({OpticalForm.HALF_WAVE_PLATE, OpticalForm.QUARTER_WAVE_PLATE}),
     OpticalCategory.POLARIZER: frozenset({OpticalForm.LINEAR_POLARIZER, *GLAN_PRISM_FORMS}),
     OpticalCategory.PRISM: _PRISM_FORMS,
+    OpticalCategory.MODULATOR: frozenset({OpticalForm.LCOS_PHASE_MODULATOR, OpticalForm.DIGITAL_MICROMIRROR_DEVICE}),
 }
-#: Forms whose frame is the reflector / splitter frame (``reference_axis = FACE_NORMAL``, origin on the coated face).
+#: The ``MODULATOR`` mechanism each modulator form publishes.
+MODULATOR_MECHANISM_BY_FORM: dict[OpticalForm, str] = {
+    OpticalForm.LCOS_PHASE_MODULATOR: "LCOS_PHASE",
+    OpticalForm.DIGITAL_MICROMIRROR_DEVICE: "DMD_BINARY_TILT",
+}
+#: Forms whose frame is the reflector / splitter frame (``reference_axis = FACE_NORMAL``, origin on the coated face; a
+#: modulator's: the centre of its pixel array, +Z the outward normal of its active face).
 FACE_NORMAL_FORMS: frozenset[OpticalForm] = frozenset({
     OpticalForm.FLAT_MIRROR, OpticalForm.CONCAVE_MIRROR, OpticalForm.PLATE_BEAMSPLITTER, OpticalForm.BEAM_SAMPLER,
-    OpticalForm.DICHROIC_MIRROR, OpticalForm.POLARIZING_PLATE_BEAMSPLITTER,
+    OpticalForm.DICHROIC_MIRROR, OpticalForm.POLARIZING_PLATE_BEAMSPLITTER, *MODULATOR_MECHANISM_BY_FORM,
 })
-#: Nominal propagation of a face-normal form: a mirror only reflects; the others also transmit.
-REFLECT_ONLY_FORMS: frozenset[OpticalForm] = frozenset({OpticalForm.FLAT_MIRROR, OpticalForm.CONCAVE_MIRROR})
+#: Nominal propagation of a face-normal form: a mirror (and a reflective modulator) only reflects; the others also transmit.
+REFLECT_ONLY_FORMS: frozenset[OpticalForm] = frozenset({OpticalForm.FLAT_MIRROR, OpticalForm.CONCAVE_MIRROR, *MODULATOR_MECHANISM_BY_FORM})
 #: Forms placed by their ports (``reference_axis = PORTS``) and the frame origin each uses.
 PORTS_FORM_ORIGINS: dict[OpticalForm, FrameOrigin] = {
     OpticalForm.CUBE_BEAMSPLITTER: FrameOrigin.BODY_CENTER,
@@ -248,7 +263,7 @@ PORTS_FORMS: frozenset[OpticalForm] = frozenset(PORTS_FORM_ORIGINS)
 SPHERICAL_LENS_FORMS: frozenset[OpticalForm] = FORMS_BY_CATEGORY[OpticalCategory.LENS] - {
     OpticalForm.ASPHERIC_LENS, OpticalForm.CYLINDRICAL_LENS, OpticalForm.AXICON}
 # The simulation model kinds each category may publish (a NEUTRAL_DENSITY model: a NEUTRAL_DENSITY_FILTER only; a
-# JOINED_BODIES model: a polarizing prism only).
+# JOINED_BODIES model: a polarizing prism only; a MODULATOR model: a MODULATOR product, catalog schema 3.7).
 MODEL_KINDS_BY_CATEGORY: dict[OpticalCategory, frozenset[str]] = {
     OpticalCategory.LENS: frozenset({"SURFACE_SEQUENCE"}),
     OpticalCategory.MIRROR: frozenset({"SURFACE_SEQUENCE", "SURFACE_SET"}),
@@ -258,10 +273,13 @@ MODEL_KINDS_BY_CATEGORY: dict[OpticalCategory, frozenset[str]] = {
     OpticalCategory.WAVEPLATE: frozenset({"POLARIZATION_ELEMENT"}),
     OpticalCategory.POLARIZER: frozenset({"POLARIZATION_ELEMENT", "JOINED_BODIES"}),
     OpticalCategory.PRISM: frozenset({"SURFACE_SET"}),
+    OpticalCategory.MODULATOR: frozenset({"MODULATOR"}),
 }
 #: Project ``optical_role`` values (``shared_contracts.optical_design.OpticalRoleV1``) a product of each category may play.
 #: A dichroic mirror is a wavelength-selective splitter, so FILTER products may also be placed as a ``splitter``; a prism
-#: may also be placed as a fold ``mirror``.
+#: may also be placed as a fold ``mirror``. A modulator is ``other_optical`` (as a declared grating or Faraday rotator):
+#: no role of the closed role list names a programmable plane, and reading one as a ``mirror`` would be wrong for a
+#: phase modulator.
 DESIGN_ROLES_BY_CATEGORY: dict[OpticalCategory, frozenset[str]] = {
     OpticalCategory.LENS: frozenset({"lens"}),
     OpticalCategory.MIRROR: frozenset({"mirror"}),
@@ -271,6 +289,7 @@ DESIGN_ROLES_BY_CATEGORY: dict[OpticalCategory, frozenset[str]] = {
     OpticalCategory.WAVEPLATE: frozenset({"waveplate"}),
     OpticalCategory.POLARIZER: frozenset({"polarizer"}),
     OpticalCategory.PRISM: frozenset({"prism", "mirror"}),
+    OpticalCategory.MODULATOR: frozenset({"other_optical"}),
 }
 #: Roles a product of a form may play beyond its category's (a polarizing splitter is also a polarizer).
 EXTRA_DESIGN_ROLES_BY_FORM: dict[OpticalForm, frozenset[str]] = {
@@ -3765,11 +3784,12 @@ class NeutralDensityModelV1(StrictContractModel):
 
 
 SimulationModelV2 = Annotated[
-    SurfaceSequenceModelV1 | SurfaceSetModelV1 | PolarizationElementModelV1 | NeutralDensityModelV1 | JoinedBodiesModelV1,
+    SurfaceSequenceModelV1 | SurfaceSetModelV1 | PolarizationElementModelV1 | NeutralDensityModelV1 | JoinedBodiesModelV1
+    | ModulatorModelV1,
     Field(discriminator="model_kind"),
 ]
 #: Single-plane catalog model kinds: no surfaces, media or coatings.
-THIN_ELEMENT_MODELS = (PolarizationElementModelV1, NeutralDensityModelV1)
+THIN_ELEMENT_MODELS = (PolarizationElementModelV1, NeutralDensityModelV1, ModulatorModelV1)
 
 
 def model_schema_3_3_features(model: object) -> tuple[str, ...]:
@@ -3795,6 +3815,12 @@ def model_schema_3_5_features(model: object) -> tuple[str, ...]:
     materials and optic axes only it uses)."""
 
     return ("JOINED_BODIES model",) if isinstance(model, JoinedBodiesModelV1) else ()
+
+
+def model_schema_3_7_features(model: object) -> tuple[str, ...]:
+    """The catalog-schema-3.7 fields a simulation model uses: the ``MODULATOR`` model kind."""
+
+    return ("MODULATOR model",) if isinstance(model, ModulatorModelV1) else ()
 
 
 def model_schema_3_1_features(model: object) -> tuple[str, ...]:
@@ -4259,6 +4285,7 @@ REQUIRED_SPECIFICATIONS: dict[OpticalCategory, frozenset[str]] = {
     OpticalCategory.WAVEPLATE: frozenset({"retardance_waves", "design_wavelength_nm", "working_band_nm"}),
     OpticalCategory.POLARIZER: frozenset({"extinction_ratio", "working_band_nm"}),
     OpticalCategory.PRISM: frozenset({"working_band_nm"}),
+    OpticalCategory.MODULATOR: frozenset({"working_band_nm"}),
 }
 #: Specification fields a product of a form must publish beyond its category's.
 REQUIRED_SPECIFICATIONS_BY_FORM: dict[OpticalForm, frozenset[str]] = {
@@ -4408,8 +4435,11 @@ class PublicOpticalProductV2(StrictContractModel):
             raise ValueError(f"a {self.form} product's frame origin is {PORTS_FORM_ORIGINS[self.form]}")
 
     def _check_model(self, model: SurfaceSequenceModelV1 | SurfaceSetModelV1 | PolarizationElementModelV1 | NeutralDensityModelV1
-                     | JoinedBodiesModelV1) -> None:
+                     | JoinedBodiesModelV1 | ModulatorModelV1) -> None:
         spec = self.specifications
+        if isinstance(model, ModulatorModelV1):
+            self._check_modulator(model)
+            return
         if spec.working_band_nm is not None and not model.valid_band_nm.within(spec.working_band_nm):
             raise ValueError("a simulation model's valid band lies outside the working band")
         if isinstance(model, NeutralDensityModelV1):
@@ -4437,6 +4467,29 @@ class PublicOpticalProductV2(StrictContractModel):
             self._check_joined(model)
         else:
             self._check_surface_set(model)
+
+    def _check_modulator(self, model: ModulatorModelV1) -> None:
+        """A modulator: the form's mechanism; the pixel array inside the published clear aperture and the device face (its
+        edge, else the array) inside the published outer size along local X / Y; every stated phase response inside the
+        working band. A modulator has no media (``specifications.materials`` lists none)."""
+
+        spec = self.specifications
+        if model.mechanism != MODULATOR_MECHANISM_BY_FORM[self.form]:
+            raise ValueError(f"a {self.form} product publishes a {MODULATOR_MECHANISM_BY_FORM[self.form]} modulator, not {model.mechanism}")
+        if spec.materials:
+            raise ValueError("a MODULATOR product has no media: specifications.materials lists none")
+        with localcontext(DECIMAL_CONTEXT):
+            array = [Decimal(pitch) * count for pitch, count in zip(model.pitch_mm, model.pixel_count)]
+            face = [Decimal(edge) * 2 for edge in model.edge_half_widths_mm] if model.edge_half_widths_mm is not None else array
+            clear_x, clear_y = spec.clear_aperture_extents_mm()
+            outer_x, outer_y, _ = spec.outer_extents_mm()
+            if array[0] > clear_x or array[1] > clear_y:
+                raise ValueError("a modulator's pixel array (pitch_mm x pixel_count) exceeds the published clear aperture")
+            if face[0] > outer_x or face[1] > outer_y:
+                raise ValueError("a modulator's device face (edge_half_widths_mm, else its pixel array) exceeds the published outer size")
+        band = spec.working_band_nm
+        if band is not None and any(not band.contains(Decimal(r.wavelength_nm)) for r in model.phase_responses or ()):
+            raise ValueError("a modulator's phase responses lie inside the working band")
 
     def _check_joined(self, model: JoinedBodiesModelV1) -> None:
         """A polarizing prism: its outer dimensions are the bodies' extents along local X, Y, Z; the first body's first surface
@@ -4692,15 +4745,27 @@ def catalog_schema_3_6_features(coatings: tuple[PublicCoatingV1, ...], products:
     return tuple(features)
 
 
+def catalog_schema_3_7_features(coatings: tuple[PublicCoatingV1, ...], products: tuple[PublicOpticalProductV2, ...]) -> tuple[str, ...]:
+    """Every catalog-schema-3.7 feature of a catalog document: a ``MODULATOR`` product (category, forms and model kind).
+    Empty for a document of an earlier schema."""
+
+    del coatings  # (schema 3.7 adds a product kind only)
+    return tuple(f"{product.optical_sku}: {feature}" for product in products for model in product.simulation_models
+                 for feature in model_schema_3_7_features(model))
+
+
 def required_catalog_schema_version(coatings: tuple[PublicCoatingV1, ...], products: tuple[PublicOpticalProductV2, ...],
                                     materials: tuple[PublicMaterialV1, ...] = ()) -> str:
-    """The ``schema_version`` a catalog document with these coatings, products and published materials states: ``3.6`` when it
+    """The ``schema_version`` a catalog document with these coatings, products and published materials states: ``3.7`` when it
+    publishes a ``MODULATOR`` product (``catalog_schema_3_7_features``), else ``3.6`` when it
     publishes a design material (``catalog_schema_3_6_features``), else ``3.5`` when it uses any 3.5 field
     (``catalog_schema_3_5_features``), else ``3.4`` when it uses any 3.4 field (``catalog_schema_3_4_features``), else ``3.3``
     when it uses any 3.3 field (``catalog_schema_3_3_features``), else ``3.2`` when it uses any 3.2 field
     (``catalog_schema_3_2_features``), else ``3.1`` when it uses any 3.1 field (``catalog_schema_3_1_features``), else ``3.0``.
     Without ``materials`` no design material is considered."""
 
+    if catalog_schema_3_7_features(coatings, products):
+        return PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7
     if catalog_schema_3_6_features(coatings, products, materials):
         return PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6
     if catalog_schema_3_5_features(coatings, products):
@@ -4873,6 +4938,15 @@ class FocalLengthQuery:
         }
 
 
+def _model_band(product: PublicOpticalProductV2, model: object) -> WavelengthBandV1:
+    """The band a published model is valid over: its own ``valid_band_nm``; a ``MODULATOR`` model, which states none, the
+    product's working band (a modulator product always publishes one)."""
+
+    if isinstance(model, ModulatorModelV1):
+        return product.specifications.working_band_nm  # type: ignore[return-value]
+    return model.valid_band_nm  # type: ignore[attr-defined]
+
+
 def _model_surfaces(model: object) -> tuple:
     """Every surface of a published model (a joined model's: every body's)."""
 
@@ -4909,9 +4983,10 @@ def _check_joined_media(sku: str, model: JoinedBodiesModelV1, materials: dict[st
 
 
 class PublicOpticalCatalogV2(StrictContractModel):
-    """The public optical catalog document (schema 3.0, 3.1, 3.2, 3.3, 3.4, 3.5 or 3.6).
+    """The public optical catalog document (schema 3.0, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6 or 3.7).
 
-    ``schema_version`` is ``3.6`` when the document publishes an unreferenced design material or uses any of the material
+    ``schema_version`` is ``3.7`` when the document publishes a ``MODULATOR`` product (``catalog_schema_3_7_features``; a
+    reader of schema 3.6 only cannot read it), else ``3.6`` when the document publishes an unreferenced design material or uses any of the material
     physics features listed by ``catalog_schema_3_6_features``, else ``3.5`` when the document uses what schema 3.5 adds
     (``catalog_schema_3_5_features``: crystal materials
     and ``JOINED_BODIES`` models; a reader of schema 3.4 only cannot read it), else ``3.4`` when it uses the field schema 3.4 adds
@@ -4927,7 +5002,7 @@ class PublicOpticalCatalogV2(StrictContractModel):
     """
 
     schema_id: Literal["opensci.design_catalog.public_optical_catalog"] = Field(alias="schema")
-    schema_version: Literal["3.0", "3.1", "3.2", "3.3", "3.4", "3.5", "3.6"] = PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION
+    schema_version: Literal["3.0", "3.1", "3.2", "3.3", "3.4", "3.5", "3.6", "3.7"] = PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION
     catalog_version: CatalogVersion
     mechanical_accessories: MechanicalAccessoryPolicy
     categories_offered: tuple[OpticalCategory, ...]
@@ -5032,13 +5107,14 @@ class PublicOpticalCatalogV2(StrictContractModel):
                 raise ValueError(f"a catalog that uses schema 3.1 fields states schema_version \"3.1\" ({listed})")
         if self.schema_version not in (PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_2, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_3,
                                        PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_4, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5,
-                                       PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6):
+                                       PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7):
             features = catalog_schema_3_2_features(self.coatings, self.products)
             if features:
                 listed = "; ".join(features[:10]) + (f"; and {len(features) - 10} more" if len(features) > 10 else "")
                 raise ValueError(f"a catalog that uses schema 3.2 fields states schema_version \"3.2\" ({listed})")
         if self.schema_version not in (PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_3, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_4,
-                                       PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6):
+                                       PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6,
+                                       PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7):
             features = catalog_schema_3_3_features(self.coatings, self.products)
             if features:
                 listed = "; ".join(features[:10]) + (f"; and {len(features) - 10} more" if len(features) > 10 else "")
@@ -5056,21 +5132,27 @@ class PublicOpticalCatalogV2(StrictContractModel):
             raise ValueError("surface scatter is declared in Project optical models, not in a published catalog ("
                              + "; ".join(scattering[:10]) + ")")
         if self.schema_version not in (PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_4, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5,
-                                       PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6):
+                                       PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7):
             features = catalog_schema_3_4_features(self.coatings, self.products)
             if features:
                 listed = "; ".join(features[:10]) + (f"; and {len(features) - 10} more" if len(features) > 10 else "")
                 raise ValueError(f"a catalog that uses schema 3.4 fields states schema_version \"3.4\" ({listed})")
-        if self.schema_version not in (PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6):
+        if self.schema_version not in (PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6,
+                                       PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7):
             features = catalog_schema_3_5_features(self.coatings, self.products)
             if features:
                 listed = "; ".join(features[:10]) + (f"; and {len(features) - 10} more" if len(features) > 10 else "")
                 raise ValueError(f"a catalog that uses schema 3.5 fields states schema_version \"3.5\" ({listed})")
-        if self.schema_version != PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6:
+        if self.schema_version not in (PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7):
             features = catalog_schema_3_6_features(self.coatings, self.products, self.materials)
             if features:
                 listed = "; ".join(features[:10]) + (f"; and {len(features) - 10} more" if len(features) > 10 else "")
                 raise ValueError(f"a catalog that publishes design materials states schema_version \"3.6\" ({listed})")
+        if self.schema_version != PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7:
+            features = catalog_schema_3_7_features(self.coatings, self.products)
+            if features:
+                listed = "; ".join(features[:10]) + (f"; and {len(features) - 10} more" if len(features) > 10 else "")
+                raise ValueError(f"a catalog that publishes MODULATOR products states schema_version \"3.7\" ({listed})")
         return self
 
     def payload(self) -> dict[str, Any]:
@@ -5124,7 +5206,7 @@ class PublicOpticalCatalogV2(StrictContractModel):
             and (wanted_form is None or product.form is wanted_form)
             and (wanted_readiness is None or product.commercial_readiness is wanted_readiness)
             and (wanted_mounting is None or product.mounting is wanted_mounting)
-            and (wavelength is None or any(model.valid_band_nm.contains(wavelength) for model in product.simulation_models))
+            and (wavelength is None or any(_model_band(product, model).contains(wavelength) for model in product.simulation_models))
             and (focal is None or focal.matches(product))
         )
 

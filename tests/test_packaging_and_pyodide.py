@@ -1376,7 +1376,8 @@ def prepared_documents() -> dict[str, dict]:
 
 
 #: The Project update / freshness calls that are refusals (``project_update_calls``).
-PROJECT_UPDATE_REFUSED = {"update_project_op_refused", "update_project_rejected", "update_project_changed", "update_project_transform_refused"}
+PROJECT_UPDATE_REFUSED = {"update_project_op_refused", "update_project_rejected", "update_project_changed", "update_project_transform_refused",
+                          "update_project_set_value_refused", "read_project_value_refused"}
 
 
 def project_update_calls() -> dict[str, list]:
@@ -1408,6 +1409,13 @@ def project_update_calls() -> dict[str, list]:
         "update_project_rejected": ["update_project", [doc, [{"op": "set_source_model", "instance_id": "SRC", "changes": {"waist_radius_mm": -1}}]]],
         "update_project_changed": ["update_project", [doc, fields, {"expected_project_hash": "0" * 64}]],
         "update_project_transform_refused": ["update_project", [doc, [{**transform, "selector": {"ids": ["NOPE"]}}]]],
+        # any value by its stable-id address (os_optics.local.project_address): set, read through the component, refused
+        "update_project_set_value": ["update_project", [doc, [{"op": "set_value", "address": "optical_models/pcx/model/surfaces/S1/radius_mm",
+                                                               "value": "55"}]]],
+        "update_project_set_value_refused": ["update_project", [doc, [{"op": "set_value", "address": "optical_models/pcx/model/surfaces/S9/radius_mm",
+                                                                       "value": "55"}]]],
+        "read_project_value": ["read_project_value", [doc, "components/L1/model/surfaces/S1/radius_mm"]],
+        "read_project_value_refused": ["read_project_value", [doc, "components/L9/nominal_pose"]],
         "check_project_warnings": ["check_project", [json_api.update_project(doc, fields)["project"]]],
         "run_freshness_current": ["run_freshness", [doc, record]],
         "run_freshness_historical": ["run_freshness", [moved, record]],

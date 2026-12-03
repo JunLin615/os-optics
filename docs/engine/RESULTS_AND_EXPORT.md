@@ -40,6 +40,7 @@ results = load_run("run")            # a run directory, its {file name: bytes}, 
 | `imaging(monitor, request=None)` | point spread function, MTF, encircled energy and wavefront of every field at an image plane, an analysis document bound to the run (see *Imaging analysis*) |
 | `ghosts(monitor, request=None)` | the ghost images of every lens or window face's reflections at an image plane, up to a bounce order: bounce surfaces, direction, focus, relative power and irradiance, with a bound on the ghosts not listed (proven where every ghost surface met a valid Gaussian beam on a plane or a sphere); an analysis document bound to the run (see *Ghost paths*) |
 | `focal_field(monitor, request)` | the vector focal field of an ideal aplanatic objective lit by the beams at this plane, an analysis document bound to the run (see *Vector focal field of an objective*) |
+| `modulator_field(device_id, request=None)` | the light a spatial light modulator of the run returns from its pixels (focal plane of an ideal lens, directions, diffraction orders, the power through an observation plane's active area, or the reflected field on the device), an analysis document bound to the run (see *Modulator field*) |
 | `export(kind, fmt, **filters)` | bytes of one export |
 
 A bare Engine run: `results_from_engine(*validate_with_ray_paths(request))`.
@@ -124,6 +125,58 @@ its run directory: every query, table and export (the same rows in the same orde
 request, beam paths and plane arrivals only: on a `readings` evaluation they give the document they give on the complete run
 (only `identity.physical.run_result_hash` names the other result), so a follow-up analysis needs no complete evaluation.
 
+An evaluation of one configuration of a Project with `configurations` (`evaluate(project, configuration_id=ID)`,
+`json_api.evaluate_project(..., configuration_id=ID)` and `prepare_evaluation` / `evaluate_prepared`, `project evaluate
+--configuration ID`) records the configuration: `Evaluation.configuration_id`, `identity["configuration_id"]` and the
+`RunResults` of `evaluation.results()`; everything else equals the evaluation of `configured(ID)` given as a Project of
+its own. `load_run(RUN/configurations/ID)`, `load_run(RUN, configuration_id=ID)` and the `configuration` member of a
+`json_api.run_results` query read one configuration's run the same way, and the imaging, field, ghost and focal-field
+documents of such a run or evaluation state `configuration_id` in their `settings` (absent for a Project of its own).
+`json_api.linear_optical_network` and `inspect_optical_solids` take `configuration_id` too, and `project solids
+--configuration ID` checks the solids of one configuration.
+
+### Readings of quantities
+
+A reading names a quantity as a target does -- `metric` and a target's selectors (`observation_id`,
+`device_instance_id`, `source_id` / `source_id_b`, `wavelength_nm` / `wavelength_nm_b`, `parameters`), in the Project's
+ids -- and states no comparison:
+
+```json
+[{"reading_id": "axis_power", "metric": "power_W", "observation_id": "image", "source_id": "AXIS"},
+ {"reading_id": "spot", "metric": "spot_rms_mm", "observation_id": "image", "source_id": "AXIS"}]
+```
+
+`EvaluationSession().evaluate(project, readings=[...])` (`Evaluation.readings`), `json_api.evaluate_project(...,
+readings=[...])` and `evaluate_prepared` (the reply's `readings`), `os-optics project evaluate PROJECT --readings FILE`,
+`RunResults.readings([...])`, the `json_api.run_results` query `{"kind": "readings", "readings": [...]}` and `os-optics
+results readings RUN --readings FILE` read them. Each reading is measured by the targets' measurement path: it selects
+the beams the target of the same metric and selectors would select and reads the same number, and the model-scope
+findings qualify it as they qualify that target (a beam outside a lens's band: `OUT_OF_MODEL_SCOPE`, the number kept,
+an `ESTIMATE` `value_basis` with the finding's checks; a beam of another wavelength on the same plane keeps its own).
+The plan adds what each reading's metric reads, `needed_by` `reading:<reading_id>` (`Evaluation.scope.readings`). A run's
+readings evaluate its Engine input again here for what the run computed and what the readings read, and are refused
+(`RUN_NOT_REPRODUCED`) where this Engine traces it to another trace.
+
+Each answer (`ReadingResultV1`: `reading_id`, `metric`, and `quantity` or `refusal`) is a `Quantity` -- `quantity_id`
+the reading id, `name` the metric, `unit`, `scope`, `state`, `value`, `interval`, `value_basis`, `depends_on` the
+measurement's issue codes:
+
+| The measurement | `state` |
+| --- | --- |
+| the model's value (`PASS` / `WARNING`, no entry or a `MODEL` one) | `KNOWN` (a pupil-sampled power with its `SAMPLING` interval) |
+| an interval (light the trace did not follow, an annular beam on an active area) or a one-sided bound | `BOUNDED` (`PROVEN` interval; an open end `null`) |
+| a capability the evaluation excluded or did not run would read it | `NOT_COMPUTED`, reason `CAPABILITY_NOT_COMPUTED` |
+| it does not apply, is outside the model, or is undetermined | `NOT_APPLICABLE`, `OUT_OF_MODEL_SCOPE` or `UNKNOWN`, the number kept where its `value_basis` says what it is |
+
+A reading that cannot be answered as written is refused on its own and every other reading is answered:
+`READING_AMBIGUOUS` when its selection matches more than one beam, pair or operand (`candidates`: each one's beams --
+`source_id`, `wavelength_nm`, `path_id`, `crossing_index` -- and `operand` `a` / `b` of a geometric pair metric), and the
+code a declared target of the same selectors would carry for a source that is not one, a metric that does not exist or a
+parameter its metric does not take (`UNKNOWN_SOURCE_REFERENCE`, `TARGET_INVALID`, `TARGET_PARAMETER_INVALID`). Readings
+that are not a list of reading objects, or repeat a `reading_id`, refuse the request (`READINGS_INVALID`). `results
+readings` exits 0 when every reading is answered and 2 when one is refused; the readings do not change the exit code of
+`project evaluate`.
+
 ## Command line
 
 ```text
@@ -139,6 +192,7 @@ os-optics results handoff RUN --monitor ID [--path P] [--crossing-index N] [--el
 os-optics results exposures RUN [--element ID]
 os-optics results grating-orders RUN [--element ID]
 os-optics results nonlinear RUN [--element ID]
+os-optics results readings RUN --readings FILE
 os-optics results metrics [--name NAME]
 os-optics results columns KIND
 os-optics export KIND RUN --format csv|jsonl|json|npz [--out FILE] [--monitor ID] [--path P] [...]
@@ -1290,6 +1344,94 @@ Exit codes: 0 the analysis ran to its end (each quantity states its own state an
 
 Handoff beams: a beam's radii and curvatures lie along its own two Gaussian axes, whatever their orientation on the plane (an elliptical beam turned against `u` and `v` included); one `COHERENT` beam without a phase (behind an ideal thin lens, a Faraday rotator or a grating) is computed with its constant phase taken as 0 (`phase_reference` `UNDETERMINED_CONSTANT`: no irradiance depends on it), while several coherent beams must each state one (`PHASE_NOT_DEFINED`). An `INCOHERENT` sum leaves out the beams no field can be built from (power out of model scope, part taken before the plane, no known power, not TEM00, not in air) and lists them in `arrays.illumination` (`complete` false, `excluded_beams`): the quantities are those of the beams the field is built from. `arrays.phase_reference` states `UNDETERMINED_CONSTANT` for a single beam without a phase.
 
+## Modulator field
+
+`RunResults.modulator_field(device_id, request=None)`, `os-optics results modulator RUN --device ID [--request R.json]` and `json_api.run_results`
+kind `modulator` (`device`, `request`: a JSON object, as in Pyodide) analyse the light a spatial light modulator of a run (a component whose model is a
+`MODULATOR`: an LCOS phase modulator or a digital micromirror device, declared or a catalog product) returns from its pixels. The method, its
+power normalization and its validation are in `PHYSICS_SCOPE.md`, P10n; the request schema is `os-optics schema modulator-field-request`.
+
+**What the run supplies.** The device is resolved by its instance id from the run itself: the run's Engine request (`engine_request.json`) is lowered
+again with the run's pattern files (the `.npy` files the run copied beside it, by SHA-256), and the component's `modulator` face gives the pixel
+grid, pitch, fill factor, the phase response (LCOS) or mirror tilts (DMD), the reflectance when stated, the pose (device +X, +Y and the face normal
++Z) and the pattern it shows (a `UNIFORM` value or the file's array with its own dtype). A declared model and the catalog product it matches lower to
+the same device, so `set_component_product` changes the provenance of the run (`simulated_parts`, `element_models`) and not the analysis. The light
+on the device comes from tracing the run's request again in-process (the run's files and hashes are untouched): every beam that meets the device's
+face is one TEM00 beam in the device frame (position, direction, Gaussian radii and curvatures, the field's x / y in the device frame, power). A beam
+whose power the run bounds counts with that bound; the run follows such a beam without a field, so its polarization is not known (nor that of a
+beam behind a TE / TM response, whose relative phase is open): it is never taken as unpolarized. Light on the back of the device is left out.
+
+**Request.** `wavelength_nm` (one wavelength per analysis; it may be left out when the beams on the device share one),
+`roi_beam_radii` (default 3: the pixel region evaluated around each beam's footprint), `include_complex_field` and one `output`:
+
+| `output.kind` | Fields | Result |
+| --- | --- | --- |
+| `DEVICE_PLANE` (default) | -- | the reflected field at the pixel centres of the region (`arrays.device_plane`) |
+| `FOURIER_LENS` | `focal_length_mm`, `half_extent_mm` (one or `[u, v]`), `samples` (one or `[u, v]`, 3 to 2049) | the back focal plane of an ideal lens: `focal_plane` (`u_mm`, `v_mm`, `relative_irradiance_per_mm2`; `field_a` / `field_b` with `include_complex_field`), `grid_relative_power` and `grid_power_W` |
+| `DIRECTIONS` | `half_extent_sine` (one or `[alpha, beta]`) about the specular direction, `samples` | `directions` (relative density per unit direction cosine and per bin), `grid_relative_power`, `grid_power_W` |
+| `ORDERS` | `period_px` `[columns, rows]` of a periodic pattern, `max_order` (one or `[p, q]`) | `orders` (`rows`: `p`, `q`, `alpha`, `beta`, `gamma`, `propagating`, `relative_power`, absolute power), `table_relative_power`, `table_power_W` |
+| `COLLECTION` | `observation_id` of an observation plane of the run | the power through that plane's active area: `collected_relative_power`, `collected_power_W` (scope `observation_id`), `arrays.collection` |
+
+A grid holds at most 4,194,304 points (`MODULATOR_FIELD_GRID_TOO_LARGE`).
+
+**Conventions** (`arrays.conventions`). The device frame: x along device +X, y along +Y, z along the active face's outward normal; pixel (row r,
+column c) is centred at `x = (c - (Nx - 1) / 2) pitch_x`, `y = ((Ny - 1) / 2 - r) pitch_y` (row 0 at +Y). `alpha`, `beta` are the direction
+cosines of the outgoing light along +X and +Y; `(alpha_0, beta_0)` the specular direction of the strongest beam (`arrays.summary.reference_direction`).
+`FOURIER_LENS`: `u = f (alpha - alpha_0)`, `v = f (beta - beta_0)`, so a phase rising along +X puts its first order at `u = +lambda f / period`; `ORDERS`:
+`alpha_0 + p lambda / (P_x pitch_x)`, `beta_0 + q lambda / (P_y pitch_y)`, `q > 0` toward +Y. A pixel multiplies the reflected field by `amplitude exp(+i
+phase)` (time dependence `exp(-i w t)`). Maps are row-major, rows along v ascending; complex values are `{re, im}`. The angles are those of the vacuum
+wavelength; the index of the medium in front of the device is reported among the model's validity checks.
+
+**Power bases.** A `relative` quantity is a fraction of the power incident on the pixel array; over every propagating direction it sums to the
+delivered fraction (`delivered_relative_power`: the fill factor for a DMD; for an LCOS the fill factor weighted by the modulated and unmodulated
+polarization shares). On a DMD each mirror state's light carries the power its mirrors receive (its share of the lit mirrors times the fill
+factor), whatever direction it leaves in; the states' fields add coherently (`summary.beams[].state_scale`: each state's amplitude factor). An absolute quantity (W) is the relative one times the incident power on the array (`incident_power_on_array_W`) and the
+reflectance: `KNOWN` when both are stated; `BOUNDED` with the interval `[0, upper]` when the device states no reflectance (`REFLECTANCE_NOT_STATED`,
+the reflectance taken as 1) or a beam's power is only bounded (`INCIDENT_POWER_UNKNOWN`); else `UNKNOWN`. Relative quantities never depend on the
+reflectance. On an LCOS lit by a beam of unknown polarization the summed relative powers (`delivered_relative_power`, `grid_relative_power`,
+`table_relative_power`, `collected_relative_power`) and their absolute ones are `BOUNDED` (`POLARIZATION_UNKNOWN`: between that beam all along
+the modulated field direction and all along the orthogonal one; the summary states `*_bounds`, each order row `relative_power_bounds`, each beam
+`polarization` and, for such a beam, `fraction_bounds` instead of `fractions`); the maps, the order table and the device-plane field take an
+equal split and are `UNKNOWN` with an estimate's value basis.
+
+**Document.** An analysis document (`os-optics schema analysis-result`): `identity` (Engine build, the run's `engine_input_hash` and
+`run_result_hash`, `settings_hash`), `models` (basis `scalar_fraunhofer_pixelated_modulator` with its validity checks: `pitch_over_wavelength_x/y`,
+`beam_radius_pitches` (at least 4), `polarization_unknown_beams` for an LCOS, `medium_index`, `marginal_ray_sine` for a focal plane and
+`collection_far_field_error` for a collection), `settings` (`device_id`, `surface_id`, the `configuration_id` of a configuration run, `method`,
+`pattern` with its content and SHA-256 or uniform value, `response_digest` of the phase response used, `wavelength_nm`, `power_normalization`, the
+parsed `request`), `quantities` and `arrays` (the output's arrays, `conventions`, and `summary`: the kernel's scalars, including the region of pixels
+and the beams). A focal plane past the scalar model's sine limit (0.2) keeps its maps as an estimate and states its quantities `OUT_OF_MODEL_SCOPE`.
+A beam narrower than four pitches along a pixel axis (a beam focused on the device) states every quantity but the incident power on the array
+`OUT_OF_MODEL_SCOPE` (`BEAM_BELOW_PIXEL_SCALE`), an estimate: the field varies within a pixel. Below two pitches it is integrated over each pixel,
+so the incident power on the array stays its true value, never above the beam's power. A `COLLECTION` plane in the near field of a beam on
+the device states `collected_relative_power` and `collected_power_W` `OUT_OF_MODEL_SCOPE` (`COLLECTION_NOT_FAR_FIELD`), an estimate, never
+`KNOWN`: the projection of directions is the light's far field, and `arrays.collection.far_field` states how far it may be off there
+(`error_bound`, a fraction of the delivered light, at most 0.01 in the model's domain; per beam the plane's distances, the outgoing cosines,
+the outgoing Rayleigh range and the distance in Rayleigh ranges). For a beam whose waist lies on the device that means at least about 7
+Rayleigh ranges (`pi w^2 / lambda`, `w` the beam's radius on the device; more for a beam converging or diverging there): a 0.2 mm beam at
+532 nm needs about 2 m (the focal plane of a lens is `FOURIER_LENS`'s).
+
+Exit codes: 0 the analysis ran to its end (each quantity states its own state and reason), 2 a budget stopped it early, 1 refused (the reply's
+`error.code`: `MODULATOR_FIELD_INVALID`, `MODULATOR_FIELD_NOT_A_MODULATOR` (a component of the run without a modulator face),
+`MODULATOR_FIELD_WAVELENGTH_REQUIRED`, `MODULATOR_FIELD_NO_BEAMS`, `MODULATOR_FIELD_NO_LIGHT_ON_ARRAY`, `MODULATOR_FIELD_BEAM_INVALID` (no valid Gaussian
+state, or `M^2` above 1), `MODULATOR_FIELD_BEAM_POWER_UNKNOWN`, `MODULATOR_FIELD_RESPONSE_MISSING`, `MODULATOR_FIELD_PATTERN_INVALID`,
+`MODULATOR_FIELD_PATTERN_CONTENT_UNSUPPORTED`, `MODULATOR_FIELD_PATTERN_NOT_IN_RUN`, `MODULATOR_FIELD_GRID_TOO_LARGE`,
+`MODULATOR_FIELD_COLLECTION_REQUIRED`, `MODULATOR_FIELD_COLLECTION_INVALID`, `MODULATOR_FIELD_OBSERVATION_NOT_FOUND`,
+`MODULATOR_FIELD_COLLECTION_OBSTRUCTED`), 64 a usage error or an id that names no element of the run (`ELEMENT_NOT_FOUND`).
+
+**Limits.** Scalar Fraunhofer diffraction of a thin pixelated plane, one wavelength per analysis: no fringing fields, pixel crosstalk, or
+polarization change besides the LCOS projection on its modulated axis; several beams add in irradiance. `COLLECTION` projects each direction straight
+from the beam's spot to the plane, so an element of the run between the device and the plane's active area (a physical surface or another absorbing
+plane) is refused rather than ignored, and holds in the far field of the beams on the device only (above). The run itself follows only the device's specular or uniform-state reflection (`PHYSICS_SCOPE.md`, P10m); a
+diffraction order is a result of this analysis and does not propagate further through the Project. So the run states the power of every beam it
+follows from a micromirror array, and from an LCOS unless the beam's spot shows one value on a `fill_factor` of 1, as an upper bound only: the
+state's share x `fill_factor` x reflectance (the arrival's `power_upper_bound_W`; `MODULATOR_POWER_BOUNDED`, reason
+`MODULATOR_DIFFRACTION_IN_ANALYSIS`). This analysis states how that light divides among the orders.
+
+`scripts/modulator_system_evidence.py` runs two complete Projects through these entry points (a charge-5 vortex on an LCOS in the focal plane of a
+lens; the orders of a striped micromirror array and an observation plane moved across them) and prints every result beside an independent reference;
+`tests/test_modulator_system.py` checks it.
+
 ## Imaging analysis
 
 `RunResults.imaging(monitor, request=None)`, `os-optics results imaging RUN --monitor ID [--request R.json]` and `json_api.run_results(files, {"kind": "imaging", "monitor", "request"})`
@@ -1345,7 +1487,10 @@ Model scope: a run's model-scope finding that lists an arrival of a line on the 
 line; one that reaches the line anywhere and names an element a ghost bounces at marks that ghost's numbers, and every finding
 that reaches the line marks the bound on the ghosts not listed. A marked number reads `OUT_OF_MODEL_SCOPE`, keeps its value
 and carries the findings' `ESTIMATE` in `value_basis`; focus, waists and spot are marked only by a finding that touches the
-geometry. `arrays["model_scope"]` lists the findings applied.
+geometry. `arrays["model_scope"]` lists the findings applied. Light the run follows with its power known only as an upper bound
+(behind a modulator, P10m) is never counted as 0: a primary carrying such light states `primary_power_relative_to_line` `BOUNDED` between its
+known part and that plus the bounds (`BEAM_POWER_UNKNOWN`), a ghost path carrying it states its powers `UNKNOWN` (`BEAM_POWER_UNKNOWN`), and
+ratios to such a primary are `UNKNOWN` and `unlisted_power_upper_relative_to_primary` is left out.
 
 Execution: `COMPLETED` when the enumeration ran to its end, `PARTIAL` (`BUDGET_EXHAUSTED`) when the ghost budget ran out. What the enumeration could not state is not an
 execution state: light that ended outside the model, scattered light and light an element's response left undelivered are listed in `completeness.not_followed` with their

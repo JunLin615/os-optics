@@ -213,6 +213,24 @@ class MetricValue:
     # reports it under ``validity`` with no value; or the check light left out as negligible leaves open (a detector's linear
     # range or bandwidth, ``_detection_metric``), reported beside the value
     validity: tuple[ValidityCheck, ...] = ()
+    # where the selection matches more than one beam (pair, operand) and the measurement reads none of them: each candidate it
+    # could have read, ``{"beams": [beam, ...]}`` (``beam_row``; a pair's two beams, ``"operand"`` ``a`` / ``b`` for an
+    # operand of a geometric pair metric), for the reading that names them (``local/readings.py``)
+    candidates: tuple[dict[str, Any], ...] = ()
+
+
+def beam_row(a: ArrivalResult) -> dict[str, Any]:
+    """A beam on a plane as a selection names it: its source, wavelength, path and crossing."""
+    return {"source_id": a.beam.source_id, "wavelength_nm": a.beam.wavelength_nm, "path_id": a.beam.path_id,
+            "crossing_index": a.crossing_index}
+
+
+def _pair_row(r: InterferenceResult) -> dict[str, Any]:
+    """A beam pair as a selection names it: its two beams."""
+    return {"beams": [{"source_id": r.source_id_a, "wavelength_nm": r.wavelength_nm, "path_id": r.path_id_a,
+                       "crossing_index": r.crossing_index_a},
+                      {"source_id": r.source_id_b, "wavelength_nm": r.wavelength_nm, "path_id": r.path_id_b,
+                       "crossing_index": r.crossing_index_b}]}
 
 
 def _unknown_power(t: Target, arrivals: list[ArrivalResult], unit: str, obs: ObservationResult | None, fate: LineFate) -> MetricValue:
@@ -562,7 +580,8 @@ def _coherent_power(obs: ObservationResult, arrivals: list[ArrivalResult], unit:
     wavelengths = sorted({a.beam.wavelength_nm for a in arrivals})
     if len(wavelengths) > 1:
         return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.INVALID_INPUT.value,),
-                           "beams of several wavelengths match; select one with wavelength_nm")
+                           "beams of several wavelengths match; select one with wavelength_nm",
+                           candidates=tuple({"beams": [beam_row(a) for a in arrivals if a.beam.wavelength_nm == w]} for w in wavelengths))
     if len(arrivals) == 1:
         return _received_power(arrivals, unit)
     for s in obs.superpositions:
@@ -723,9 +742,48 @@ def assess_targets(
     A target that is not assessable (``Target.not_assessable``) reads nothing: its result is ``UNKNOWN`` with the marker's
     code and message, in its place among the others."""
     declared, targets = targets, tuple(t for t in targets if t.not_assessable is None)
-    results = [_evaluate(t, observations, interference, layout, control, cfg, power_budget, reach, exposures, truncated_pairs,
-                         actuators=actuators, detections=detections, conversions=conversions, plane_bounds=plane_bounds)
-               for t in targets]
+    _, results = _assessed(targets, observations, interference, layout, control, cfg, power_budget, reach, exposures, metric_scope,
+                           truncated_pairs, element_scope, attenuators, met_first, actuators, detections, conversions,
+                           element_power_scope, plane_bounds)
+    if len(targets) == len(declared):
+        return results
+    assessed = iter(results)
+    return [next(assessed) if t.not_assessable is None else _not_assessable(t) for t in declared]
+
+
+def measure_targets(targets: tuple[Target, ...], **inputs: Any) -> list[tuple[MetricValue, TargetResult]]:
+    """Each target's measurement and its result, as ``assess_targets`` (the same ``inputs``) assesses it: the reading of a
+    quantity through the measurement path of the targets (``local/readings.py``: a reading is a target without a
+    comparison). Every target is assessable."""
+    values, results = _assessed(targets, **inputs)
+    return list(zip(values, results, strict=True))
+
+
+def _assessed(
+    targets: tuple[Target, ...],
+    observations: dict[str, ObservationResult],
+    interference: list[InterferenceResult],
+    layout: LayoutResult | None,
+    control: ControlResult | None,
+    cfg: NumericalConfig,
+    power_budget: PowerBudget | None = None,
+    reach: PlaneReach | None = None,
+    exposures: ExposureReport | None = None,
+    metric_scope: dict[str, frozenset[str]] | None = None,
+    truncated_pairs: frozenset[str] = frozenset(),
+    element_scope: dict[str, tuple[str, ...]] | None = None,
+    attenuators: frozenset[str] | None = None,
+    met_first: dict[tuple[str, str, int], tuple[tuple[str, ...], tuple[str, ...]]] | None = None,
+    actuators: dict[str, tuple[Any, ...]] | None = None,
+    detections: dict[str, Any] | None = None,
+    conversions: tuple[Any, ...] = (),
+    element_power_scope: dict[str, tuple[str, ...]] | None = None,
+    plane_bounds: bool = True,
+) -> tuple[list[MetricValue], list[TargetResult]]:
+    """The measurements of assessable ``targets`` and their results (``assess_targets``)."""
+    values = [_measure(t, observations, interference, layout, control, cfg, power_budget, reach, exposures, truncated_pairs,
+                       actuators, detections, conversions, plane_bounds) for t in targets]
+    results = [_graded(t, mv) for t, mv in zip(targets, values)]
     converters = frozenset(c.surface_id for c in conversions)
     results = [_power_scope(t, r, observations.get(t.observation_id or ""), cfg, attenuators, met_first, converters)
                for t, r in zip(targets, results)]
@@ -736,10 +794,7 @@ def assess_targets(
     if metric_scope:
         results = [_metric_scope(t, r, observations.get(t.observation_id or ""), metric_scope, cfg, element_scope or {}, interference)
                    for t, r in zip(targets, results)]
-    if len(targets) == len(declared):
-        return results
-    assessed = iter(results)
-    return [next(assessed) if t.not_assessable is None else _not_assessable(t) for t in declared]
+    return values, results
 
 
 def _not_assessable(t: Target) -> TargetResult:
@@ -1563,7 +1618,8 @@ def _measure(
             arrivals = arrivals[:1]  # (the two polarization components of one route agree on this quantity)
         if len(arrivals) > 1:
             return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.INVALID_INPUT.value,),
-                               f"{len(arrivals)} beams match; select one with source_id / wavelength_nm / parameters['path_id']")
+                               f"{len(arrivals)} beams match; select one with source_id / wavelength_nm / parameters['path_id']",
+                               candidates=tuple({"beams": [beam_row(a)]} for a in arrivals))
         a = arrivals[0]
         if m in OPTICAL_PATH_METRICS and not a.ray_opl_defined:
             return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.PHASE_UNDEFINED.value,),
@@ -1628,7 +1684,8 @@ def _measure(
                                what="pair of beams for this target", known_zero=False, reach=reach)
         if len(pairs) > 1:
             return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.INVALID_INPUT.value,),
-                               f"{len(pairs)} beam pairs match; select with source_id/source_id_b/parameters path_id_a,path_id_b")
+                               f"{len(pairs)} beam pairs match; select with source_id/source_id_b/parameters path_id_a,path_id_b",
+                               candidates=tuple(_pair_row(r) for r in pairs))
         r = pairs[0]
         if m in PAIR_DELAY_METRICS:
             return time_delay(r, _target_reverses_pair(t, r), observations.get(t.observation_id))
@@ -2035,7 +2092,12 @@ def _alignment(t: Target, observations: dict[str, ObservationResult], cfg: Numer
     obs = observations.get(t.observation_id)
     got = measure_alignment(t, obs, cfg)
     if not got.empty:
-        return MetricValue(got.value, unit, got.status, got.codes, got.message, validity=got.validity)
+        candidates: tuple[dict[str, Any], ...] = ()
+        if obs is not None and got.value is None and got.codes == (ErrorCode.INVALID_INPUT.value,):
+            a_beams, b_beams = alignment_operands(t, obs, cfg)
+            candidates = tuple({"operand": operand, "beams": [beam_row(a)]}
+                               for operand, beams in (("a", a_beams), ("b", b_beams)) if len(beams) > 1 for a in beams)
+        return MetricValue(got.value, unit, got.status, got.codes, got.message, validity=got.validity, candidates=candidates)
     if power_budget is not None and t.wavelength_nm_b is not None:
         sources = {t.source_id_b if t.source_id_b is not None else t.source_id} - {None}
         lines = [line for line in power_budget.lines if not sources or line.source_id in sources]
@@ -2184,8 +2246,12 @@ def _evaluate(t: Target, observations: dict[str, ObservationResult], interferenc
               exposures: ExposureReport | None = None, truncated_pairs: frozenset[str] = frozenset(),
               actuators: dict[str, tuple[Any, ...]] | None = None, detections: dict[str, Any] | None = None,
               conversions: tuple[Any, ...] = (), plane_bounds: bool = True) -> TargetResult:
-    mv = _measure(t, observations, interference, layout, control, cfg, power_budget, reach, exposures, truncated_pairs, actuators,
-                  detections, conversions, plane_bounds)
+    return _graded(t, _measure(t, observations, interference, layout, control, cfg, power_budget, reach, exposures, truncated_pairs,
+                               actuators, detections, conversions, plane_bounds))
+
+
+def _graded(t: Target, mv: MetricValue) -> TargetResult:
+    """The result of target ``t`` whose measurement is ``mv``: the value compared with the target."""
     base = dict(target_id=t.target_id, device_id=t.device_id, observation_id=t.observation_id, metric=t.metric,
                 target_value=t.target_value, minimum=t.minimum, maximum=t.maximum, unit=mv.unit or t.unit,
                 source_revision=t.source_revision, issue_codes=tuple(mv.codes))

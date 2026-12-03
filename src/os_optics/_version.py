@@ -258,11 +258,13 @@ MIN_PYTHON = (3, 11)
 # and the sample emission record (`EngineeringComponentSnapshot.sample_emission`), and the issue codes of these. 1.12.0:
 # the scope of a narrowed evaluation (`ValidationResult.evaluation`, omitted for a complete one), the quantity state
 # `NOT_COMPUTED`, `untraced_power_W` null where the plane bounds did not run, the issue code `CAPABILITY_NOT_COMPUTED` and
-# `MetricDescriptor.requires`.
+# `MetricDescriptor.requires`. 1.13.0: the spatial light modulator (`ModulatorInteraction` on the frozen PlaneSurface:
+# an LCOS phase modulator or a micromirror array, its phase responses and the pattern it shows by value or by the SHA-256
+# of its array) and the network refusal PHASE_UNDEFINED_MODULATOR; a Project without a modulator keeps its hash.
 # This schema also includes
 # material physics (index reference, Sellmeier of 1-10 terms, power-series, Herzberger, temperature-Sellmeier and air models,
 # measured tables, spectral bulk loss, Schott thermo-optic data and a material temperature) and BULK_LOSS_NOT_ESTABLISHED.
-SCHEMA_VERSION = "1.12.0"
+SCHEMA_VERSION = "1.13.0"
 
 # The last release of DISTRIBUTION_NAME published on PyPI and the SCHEMA_VERSION it carries. Publishing a release sets
 # both to that release's values. A published version's contracts never change in place, so tests/generate_fixtures.py

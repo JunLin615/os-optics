@@ -104,7 +104,7 @@ from .ghost_trace import (
 from .imaging import MM_TO_UM, NOT_CHECKED, RAY_TOLERANCE, _sig, settings_request
 from .handoff import merged_scope
 from .model import ResultsError
-from .quantity import POWER_OUT_OF_MODEL_SCOPE, power_scope_message
+from .quantity import BEAM_POWER_UNKNOWN, POWER_OUT_OF_MODEL_SCOPE, power_scope_message
 from .rays import _ray_focus
 
 GHOST_ANALYSIS = "GHOST_PATHS"
@@ -139,6 +139,9 @@ NOT_LISTED = "NOT_LISTED"
 #: ``ArrivalRecord.power_scope``); where the light lands (focus, waist, spot) stays.
 GHOST_POWER_QUANTITIES = frozenset({"reflected_power_relative_to_line", "end_power_relative_to_line", "power_relative_to_line",
                                     "relative_power", "irradiance_ratio"})
+#: Why a power quantity of light the trace follows with an unknown power (only an upper bound) is not stated.
+UNKNOWN_POWER_MESSAGE = ("{what} is known only as an upper bound (BEAM_POWER_UNKNOWN: a modulator, or a grating or deflector without a stated "
+                         "efficiency, on the light's way spreads it into orders the trace does not follow): not stated")
 #: Of those, the ratios to the primary light's: out of model scope also where the primary's power is.
 RELATIVE_TO_PRIMARY = frozenset({"relative_power", "irradiance_ratio"})
 #: The quantities that read where the light lands only: a finding that touches no geometry (a coefficient used outside its
@@ -209,11 +212,12 @@ class _Trace:
     inputs: dict[tuple[str, int], tuple[float, float]]  # line -> (wavelength nm, input power W)
 
 
-def _trace(request: dict[str, Any], wanted: set[str], parsed: GhostRequestV1, scale: int) -> _Trace:
+def _trace(request: dict[str, Any], wanted: set[str], parsed: GhostRequestV1, scale: int, patterns: Any) -> _Trace:
+    """``patterns``: the run's modulator pattern store (``RunResults.patterns``)."""
     validated = ValidationRequest.model_validate(request)
     cfg = validated.configuration.numerical.model_copy(update={"max_paths": parsed.max_paths, "max_trace_steps": parsed.max_trace_steps})
     library = MaterialLibrary(validated.project.materials, cfg)
-    scene, _poses = lower_scene(validated.project, cfg, library)
+    scene, _poses = lower_scene(validated.project, cfg, library, patterns=patterns)
     sources = [replace(src, ring_count=src.ring_count * scale, points_per_ring=src.points_per_ring * scale) for src in scene.sources
                if src.source_id in wanted]
     scene = replace(scene, sources=sources, emitters=[])
@@ -391,8 +395,9 @@ def ghosts(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
     findings = results._scope_findings() or ()
     applied: list[list[dict[str, Any]]] = []
     if traced:
-        coarse = _trace(results.request, traced, parsed, 1)
-        fine = _trace(results.request, traced, parsed, REFINEMENT_FACTOR) if parsed.convergence else coarse
+        patterns = results.patterns
+        coarse = _trace(results.request, traced, parsed, 1, patterns)
+        fine = _trace(results.request, traced, parsed, REFINEMENT_FACTOR, patterns) if parsed.convergence else coarse
         exhausted = tuple(sorted(set(coarse.tracer.schedule.exhausted) | set(fine.tracer.schedule.exhausted)))
         budgets = BudgetUsage(limits=budget_limits(max_paths=parsed.max_paths, max_trace_steps=parsed.max_trace_steps,
                                                    max_interactions_per_path=fine.tracer.cfg.max_interactions_per_path),
@@ -432,7 +437,7 @@ def ghosts(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
     identity = results.identity()
     return document(GHOST_ANALYSIS, GHOST_ANALYSIS_VERSION, settings, execution, engine_input_hash=identity.get("engine_input_hash"),
                     run_result_hash=identity.get("result_hash"), models=MODELS, quantities=quantities, arrays=arrays, completeness=completeness,
-                    engine_build_id=results.engine_build_id)
+                    engine_build_id=results.engine_build_id, configuration_id=identity.get("configuration_id"))
 
 
 def _line_pattern(key: tuple[str, int]) -> re.Pattern[str]:
@@ -565,6 +570,20 @@ class _Line:
         primary_scope = sorted({s for pid, items in fine_arrivals.items() if orders.get(pid, 0) == 0
                                 for s in (*path_scope(pid), *(x for a in items for x in a.power_scope))})
         out_of_scope = primary_scope
+
+        # (light the trace follows with its power known only as an upper bound -- behind a modulator, or a grating or deflector
+        # without a stated efficiency: an arrival with ``ArrivalRecord.power_bound_W`` whose field was cleared, ``power_W`` 0 --
+        # carries no power: nothing computed from its power is stated, never a KNOWN 0. An unknown bulk loss keeps its upper
+        # field, ``power_W`` equal to the bound, and is read as before.)
+        def bounded_only(a: ArrivalRecord) -> bool:
+            return a.power_bound_W is not None and a.power_W == 0.0
+
+        def unknown_power(pid: str) -> bool:
+            return any(bounded_only(a) for a in fine_arrivals.get(pid, ()))
+
+        primary_bounds = [a.power_bound_W for pid, items in fine_arrivals.items() if orders.get(pid, 0) == 0 for a in items
+                          if bounded_only(a)]
+        primary_unknown = bool(primary_bounds)
         if primary is None:
             quantities.append(Quantity(quantity_id=p + "primary_power_relative_to_line", name="primary light on the image plane over the line's input",
                                        scope=self.scope, state=QuantityState.UNKNOWN, reason=PRIMARY_NOT_ON_PLANE, basis=FRESNEL_MODEL_ID,
@@ -575,6 +594,12 @@ class _Line:
                 quantities.append(Quantity(quantity_id=p + "primary_power_relative_to_line", name="primary light on the image plane over the line's input",
                                            scope=self.scope, state=QuantityState.OUT_OF_MODEL_SCOPE, reason=POWER_OUT_OF_MODEL_SCOPE, basis=FRESNEL_MODEL_ID,
                                            message=power_scope_message(out_of_scope, "the primary light's power")))
+            elif primary_unknown:
+                upper = correctly_rounded_sum([primary_W, *primary_bounds])  # type: ignore[list-item]
+                quantities.append(Quantity(quantity_id=p + "primary_power_relative_to_line", name="primary light on the image plane over the line's input",
+                                           scope=self.scope, state=QuantityState.BOUNDED, reason=BEAM_POWER_UNKNOWN, basis=FRESNEL_MODEL_ID,
+                                           interval=Interval(lower=_sig(primary_W / self.line_W), upper=_sig(upper / self.line_W), kind=IntervalKind.PROVEN),
+                                           message=UNKNOWN_POWER_MESSAGE.format(what="the primary light's power")))
             else:
                 resolution = None if primary_res is None else primary_res / self.line_W
                 quantities.append(Quantity(quantity_id=p + "primary_power_relative_to_line", name="primary light on the image plane over the line's input",
@@ -613,6 +638,7 @@ class _Line:
             q = f"{p}{pid}."
             scope = self.scope.model_copy(update={"path_id": pid})
             own_scope = path_scope(pid)
+            own_unknown = unknown_power(pid)
             birth = self.fine.tracer.birth_W.get(pid)
             coarse_birth = self.coarse.tracer.birth_W.get(pid) if pid in coarse_paths["paths"] else None
 
@@ -625,6 +651,9 @@ class _Line:
                 if behind and name in GHOST_POWER_QUANTITIES:
                     value, state, reason, convergence = None, QuantityState.OUT_OF_MODEL_SCOPE, POWER_OUT_OF_MODEL_SCOPE, None
                     message = power_scope_message(sorted(behind), label)
+                elif name in GHOST_POWER_QUANTITIES and (own_unknown or (primary_unknown and name in RELATIVE_TO_PRIMARY)):
+                    value, state, reason, convergence = None, QuantityState.UNKNOWN, BEAM_POWER_UNKNOWN, None
+                    message = UNKNOWN_POWER_MESSAGE.format(what=label if own_unknown else "the primary light's power")
                 if value is None:
                     quantities.append(Quantity(quantity_id=quantity_id, name=label, unit=unit, scope=scope, state=state, reason=reason or "NOT_DETERMINED",
                                                message=message, basis=basis))
@@ -774,7 +803,7 @@ class _Line:
         quantities.append(Quantity(quantity_id=p + "unlisted_power_upper_relative_to_line", name="power every ghost not listed brings to any plane, over the line's input",
                                    scope=self.scope, state=QuantityState.BOUNDED, value=_sig(nominal / self.line_W), interval=bound, basis=BOUND_MODEL_ID,
                                    message=message))
-        if primary_W > 0.0:
+        if primary_W > 0.0 and not primary_unknown:
             quantities.append(Quantity(quantity_id=p + "unlisted_power_upper_relative_to_primary", name="power every ghost not listed brings to any plane, over the primary image's",
                                        scope=self.scope, state=QuantityState.BOUNDED, value=_sig(nominal / primary_W),
                                        interval=Interval(lower=0.0, upper=_sig(self.upper_W / primary_W), kind=kind), basis=BOUND_MODEL_ID,

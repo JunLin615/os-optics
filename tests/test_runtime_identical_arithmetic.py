@@ -42,7 +42,7 @@ DETERMINISTIC_MODULES = (
     "math/vectors.py", "math/pose.py", "math/rotation.py", "scene/lower.py", "optics/surfaces/geometry.py", "optics/surfaces/sag.py",
     "optics/surfaces/interaction.py", "optics/rays/tracer.py", "optics/rays/decisions.py", "optics/rays/lower_share.py",
     "optics/rays/share_bounds.py", "optics/rays/pupil.py",
-    "optics/gaussian/ops.py", "optics/rays/gradient.py",
+    "optics/gaussian/ops.py", "optics/rays/gradient.py", "optics/modulator.py",
     "optics/rays/computation.py", "optics/polarization/interface.py",
     "optics/gaussian/state.py", "optics/gaussian/truncation.py", "optics/interference/two_beam.py", "optics/attenuation.py",
     "validation/observations.py", "validation/superposition.py", "validation/exposures.py", "validation/rating_conditions.py",
@@ -96,7 +96,7 @@ LIBM_FREE_MODULES = (
     "results/ghost_trace.py",
     "optics/rays/scatter.py", "optics/rays/scatter_trace.py", "validation/scattered_light.py",
     "optics/interference/spectrum.py", "optics/interference/source_coherence.py",
-    "optics/complex_transmission.py", "results/imaging_trace.py", "results/ghosts.py", "optics/nonlinear/shg.py",
+    "optics/complex_transmission.py", "optics/modulator.py", "results/imaging_trace.py", "results/ghosts.py", "optics/nonlinear/shg.py",
 )
 _LIBM = frozenset({"exp", "expm1", "log", "log1p", "log2", "log10", "pow", "power", "float_power", "cos", "sin", "tan", "atan",
                    "atan2", "acos", "asin", "arccos", "arcsin", "arctan", "arctan2", "hypot", "erf", "erfc", "cosh", "sinh",

@@ -75,15 +75,31 @@ class LocalRunErrorCode(StrEnum):
     ``os-optics project run``), ``CONFIGURATION_UNKNOWN`` (a configuration selection names an id the Project does not
     declare, repeats one, or the Project declares no configurations).
 
+    Readings of quantities (``local/readings.py``): ``READINGS_INVALID`` (the readings of a request are not a list of reading
+    objects, an item is not one, or two share a ``reading_id``: the request is refused whole) and ``READING_AMBIGUOUS`` (the
+    selection of one reading matches more than one beam, pair or operand: that reading alone is refused, naming each
+    candidate, and every other reading is answered).
+
     Run directory (``json_api.run_project`` with ``output_dir``; nothing is written): ``RUN_DIRECTORY_OCCUPIED`` (a file
     there the Engine did not write, at a name the run writes: ``artifacts.RunDirectoryOccupiedError``; move it, or write
     the run into another directory) and ``RUN_DIRECTORY_LINK`` (the directory, or a name the run writes, is a link:
     ``artifacts.RunDirectoryLinkError``).
+
+    Modulator patterns (``ProjectDocumentV2.components[].modulator_pattern``; location ``component <instance_id>``;
+    ``patterns.py``): ``MODULATOR_PATTERN_REQUIRED`` (a placed modulator that states no pattern),
+    ``MODULATOR_PATTERN_CONTENT_UNSUPPORTED`` (a pattern on a component that is no modulator, a content the modulator's
+    mechanism does not show, or drive levels of a modulator with no phase response at the light's wavelength),
+    ``MODULATOR_PATTERN_MISSING`` (a ``FILE`` pattern found neither among the given pattern files nor in the pattern
+    directory -- by default the Project file's directory), ``MODULATOR_PATTERN_HASH_MISMATCH`` (its bytes do not have the
+    SHA-256 the Project states) and ``MODULATOR_PATTERN_INVALID`` (no NumPy ``.npy`` array -- never unpickled -- of the
+    modulator's ``(rows, columns)`` shape, or values its content does not take).
     """
 
     PROJECT_INVALID = "PROJECT_INVALID"
     CONFIGURATION_NOT_SELECTED = "CONFIGURATION_NOT_SELECTED"
     CONFIGURATION_UNKNOWN = "CONFIGURATION_UNKNOWN"
+    READINGS_INVALID = "READINGS_INVALID"
+    READING_AMBIGUOUS = "READING_AMBIGUOUS"
     CATALOG_INVALID = "CATALOG_INVALID"
     CATALOG_NOT_AVAILABLE = "CATALOG_NOT_AVAILABLE"
     ENGINE_UPGRADE_REQUIRED = "ENGINE_UPGRADE_REQUIRED"
@@ -120,6 +136,11 @@ class LocalRunErrorCode(StrEnum):
     GRADIENT_INDEX_UNSUPPORTED = "GRADIENT_INDEX_UNSUPPORTED"
     RUN_DIRECTORY_OCCUPIED = "RUN_DIRECTORY_OCCUPIED"
     RUN_DIRECTORY_LINK = "RUN_DIRECTORY_LINK"
+    MODULATOR_PATTERN_REQUIRED = "MODULATOR_PATTERN_REQUIRED"
+    MODULATOR_PATTERN_CONTENT_UNSUPPORTED = "MODULATOR_PATTERN_CONTENT_UNSUPPORTED"
+    MODULATOR_PATTERN_MISSING = "MODULATOR_PATTERN_MISSING"
+    MODULATOR_PATTERN_HASH_MISMATCH = "MODULATOR_PATTERN_HASH_MISMATCH"
+    MODULATOR_PATTERN_INVALID = "MODULATOR_PATTERN_INVALID"
 
 
 @dataclass(frozen=True)

@@ -475,7 +475,7 @@ def _setup(results: Any, monitor: str, parsed: FieldRequestV1) -> _Setup:
     validated = ValidationRequest.model_validate(results.request)
     cfg = validated.configuration.numerical
     library = MaterialLibrary(validated.project.materials, cfg)
-    scene, _poses = lower_scene(validated.project, cfg, library)
+    scene, _poses = lower_scene(validated.project, cfg, library, patterns=results.patterns)
     fields = [e for e in scene.emitters if e.pattern is not None and e.pattern.coherent]
     if parsed.source_id is not None:
         emitter = next((e for e in fields if e.source_id == parsed.source_id), None)
@@ -1180,7 +1180,7 @@ def field(results: Any, monitor: str, request: Any = None) -> AnalysisResultV1:
             arrays = {**arrays, "model_scope": line_scope}
         return document(FIELD_ANALYSIS, FIELD_ANALYSIS_VERSION, settings, completed(), engine_input_hash=identity.get("engine_input_hash"),
                         run_result_hash=identity.get("result_hash"), models=models, quantities=quantities, arrays=arrays,
-                        engine_build_id=results.engine_build_id)
+                        engine_build_id=results.engine_build_id, configuration_id=identity.get("configuration_id"))
 
     try:
         setup = _setup(results, monitor, parsed)

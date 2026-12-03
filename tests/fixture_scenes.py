@@ -465,6 +465,41 @@ def trace_birefringent_crystals() -> ValidationRequest:
     return _req(project, layout=False, control=False)
 
 
+def trace_modulator_beams() -> ValidationRequest:
+    """An LCOS showing a uniform phase of 1 rad on its modulated axis at 30 deg, lit at 36.87 deg by light at 45 deg to it (a
+    reflecting retarder of stated reflectance and fill factor 1, so no pixel lattice diffracts it: a known power and
+    polarization), and a DMD with every mirror on and no stated reflectance lit along its normal (the on-state beam 24 deg
+    off it, its power bounded by the lattice's diffraction): the modulator trace's arithmetic in every runtime (patterns of
+    pixel arrays travel beside a request, not in it)."""
+    from os_optics.contracts import ModulatorInteraction, ModulatorLinearResponse, ModulatorPattern, Observation, PlaneSurface
+    from os_optics.contracts.optics import CircularAperture, RectangularAperture
+
+    def device(instance_id: str, x: float, interaction: ModulatorInteraction) -> EngineeringComponentSnapshot:
+        half = (interaction.pixel_count[0] * interaction.pitch_mm[0] * 0.5, interaction.pixel_count[1] * interaction.pitch_mm[1] * 0.5)
+        face = PlaneSurface(surface_id="modulator", origin_mm=(0.0, 0.0, 0.0), normal=(0.0, 0.0, 1.0), aperture_u_axis=(1.0, 0.0, 0.0),
+                            aperture=RectangularAperture(half_width_mm=half[0], half_height_mm=half[1]),
+                            mount_outline=RectangularAperture(half_width_mm=half[0] + 1.0, half_height_mm=half[1] + 1.0), interaction=interaction)
+        return EngineeringComponentSnapshot(instance_id=instance_id, role="other_optical", pose=Pose3D(position_mm=(x, 0.0, 0.0)), surfaces=(face,))
+
+    lcos = ModulatorInteraction(mechanism="lcos_phase", pixel_count=(512, 512), pitch_mm=(0.008, 0.008), fill_factor=1.0,
+                                pattern=ModulatorPattern(content="phase_rad", uniform_value=1.0), modulated_polarization_angle_deg=30.0,
+                                responses=(ModulatorLinearResponse(wavelength_nm=532.0, levels=256, stroke_rad=6.5, data_kind="assumed"),),
+                                reflectance=0.9)
+    dmd = ModulatorInteraction(mechanism="dmd_binary_tilt", pixel_count=(1920, 1080), pitch_mm=(0.00756, 0.00756), fill_factor=0.92,
+                               pattern=ModulatorPattern(content="binary", uniform_value=1.0), on_tilt_deg=12.0, off_tilt_deg=-12.0,
+                               tilt_axis_angle_deg=45.0)
+    proj = ProjectSnapshot(
+        name="Modulator beams: a uniform LCOS retarder and an all-on DMD",
+        components=(B.laser("S1", wavelength_nm=532.0, waist_radius_mm=0.5, position=(-18.0, 0.0, 24.0), direction=(0.6, 0.0, -0.8),
+                            polarization=JonesVector.linear(45.0)),
+                    B.laser("S2", wavelength_nm=532.0, waist_radius_mm=0.5, position=(200.0, 0.0, 30.0), direction=(0.0, 0.0, -1.0)),
+                    device("LCOS", 0.0, lcos), device("DMD", 200.0, dmd)),
+        observations=(Observation(observation_id="D", pose=Pose3D(position_mm=(0.0, 0.0, 60.0)), aperture=CircularAperture(radius_mm=400.0),
+                                  absorbing=True),),
+    )
+    return _req(proj, layout=False, control=False)
+
+
 FIXTURES = {
     "interference_405_500": interference_405_500,
     "keplerian_expander": keplerian_expander,
@@ -490,4 +525,5 @@ FIXTURES = {
     "trace_faraday_rotator": trace_faraday_rotator,
     "trace_extended_emitter": trace_extended_emitter,
     "trace_birefringent_crystals": trace_birefringent_crystals,
+    "trace_modulator_beams": trace_modulator_beams,
 }

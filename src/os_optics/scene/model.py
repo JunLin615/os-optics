@@ -12,6 +12,7 @@ from ..optics.attenuation import AttenuatorG
 from ..optics.complex_transmission import TransmissionMapG
 from ..optics.fields.source_fields import PatternG
 from ..optics.materials.coatings import CoatingEvaluator
+from ..optics.modulator import ModulatorResponseG
 from ..optics.polarization.phases import PhaseEvaluator
 
 if TYPE_CHECKING:  # the scene model is imported by the surface modules
@@ -51,8 +52,52 @@ class ScatterG:
 
 
 @dataclass(frozen=True)
+class ModulatorPatternG:
+    """What a modulator shows (``contracts.optics.ModulatorPattern``): ``content`` ``phase_rad`` | ``levels`` | ``binary``;
+    every pixel ``uniform_value``, or the array with the SHA-256 ``sha256`` (``rows x columns``), which the run reads from its
+    pattern store by that digest: ``values``, the read-only ``float64`` array ``[row][column]`` (``None``: a uniform pattern,
+    or a scene lowered without the pattern store -- an analysis that does not read the pattern; a trace that meets such a
+    pattern file refuses it, ``tracer.MODULATOR_PATTERN_NOT_SUPPLIED``)."""
+
+    content: str
+    uniform_value: float | None = None
+    sha256: str | None = None
+    values: NDArray[np.float64] | None = field(default=None, compare=False, repr=False)
+
+
+@dataclass(frozen=True)
+class ModulatorG:
+    """A modulator's active face (``contracts.optics.ModulatorInteraction``) in the global frame. The plane's ``u_axis`` /
+    ``v_axis`` / ``normal`` are the device's +X / +Y / +Z and its aperture the pixel array (``optics/modulator.py`` holds the
+    pixel, response, tilt and footprint conventions).
+
+    ``mechanism`` ``lcos_phase`` | ``dmd_binary_tilt``; ``pixel_count`` ``(columns, rows)``; ``pitch_mm`` ``(u, v)``;
+    ``fill_factor``; ``reflectance`` the stated power fraction the active apertures reflect (an LCOS ``reflectance``, a DMD
+    ``mirror_reflectance``; ``None``: not stated); ``pattern``. LCOS: ``modulated_axis`` the global unit vector of the
+    modulated polarization, ``responses`` its phase responses. DMD: ``on_normal`` / ``off_normal`` the mirror normals of
+    the two states and ``tilt_axis`` the global unit tilt axis."""
+
+    mechanism: str
+    pixel_count: tuple[int, int]
+    pitch_mm: tuple[float, float]
+    fill_factor: float
+    pattern: ModulatorPatternG
+    reflectance: float | None = None
+    modulated_axis: Array | None = None
+    responses: tuple[ModulatorResponseG, ...] = ()
+    on_normal: Array | None = None
+    off_normal: Array | None = None
+    tilt_axis: Array | None = None
+    # the in-plane angles the lowering turns into the vectors above, once the plane's axes are known
+    modulated_polarization_angle_deg: float | None = None
+    on_tilt_deg: float | None = None
+    off_tilt_deg: float | None = None
+    tilt_axis_angle_deg: float | None = None
+
+
+@dataclass(frozen=True)
 class InteractionG:
-    kind: str  # refract|mirror|thin_lens|beam_splitter|polarizer|retarder|absorber|aperture_stop|neutral_density|faraday_rotator|diffraction_grating|complex_transmission|observe
+    kind: str  # refract|mirror|thin_lens|beam_splitter|polarizer|retarder|absorber|aperture_stop|neutral_density|faraday_rotator|diffraction_grating|complex_transmission|modulator|observe
     coating: CoatingEvaluator | None = None
     trace_reflection: bool = False
     reflective_side: str = "positive"
@@ -87,6 +132,8 @@ class InteractionG:
     scatter: ScatterG | None = None
     # complex_transmission: the element's amplitude and phase over its plane (optics/complex_transmission.py)
     transmission_map: TransmissionMapG | None = None
+    # modulator: the device's grid, response, state normals and pattern (optics/modulator.py)
+    modulator: ModulatorG | None = None
 
     def transmittances(self, wavelength_nm: float) -> tuple[float, float]:
         """``(t, t_perp)`` at ``wavelength_nm``: the values of a band holding it -- on a boundary two bands share, the

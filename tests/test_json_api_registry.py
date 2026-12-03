@@ -31,9 +31,11 @@ def test_capabilities_list_the_registered_methods():
                                                     "required": ["package", "detail"], "file_map": "package", "data": "detail"}
     assert methods["run_results"]["file_map"] == "files" and methods["commercial_submission"]["file_map"] == "run_files"
     # Python-host keyword-only parameters (a catalog object) are not part of the JSON surface
-    assert methods["check_project"]["parameters"] == ["document"] and methods["paraxial_analysis"]["parameters"] == ["document", "request"]
+    assert methods["check_project"]["parameters"] == ["document", "pattern_files"] and methods["check_project"]["file_map"] == "pattern_files"
+    assert methods["paraxial_analysis"]["parameters"] == ["document", "request"]
     assert caps["composition"]["functions"] == json_api.API_METHODS.of_category("workspace")
-    assert caps["project_ops"]["call"] == "update_project(document, ops, options=None)"
+    assert caps["project_ops"]["call"] == "update_project(document, ops, options=None, pattern_files=None)"
+    assert methods["update_project"]["file_map"] == "pattern_files"
     assert caps["run_freshness"]["call"] == "run_freshness(document, run, verify=False)"
 
 

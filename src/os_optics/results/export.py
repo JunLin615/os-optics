@@ -107,9 +107,9 @@ def arrays_of(data: bytes) -> dict[str, np.ndarray]:
 
     try:
         loaded = np.load(io.BytesIO(data), allow_pickle=False)
-    except (OSError, EOFError, zipfile.BadZipFile) as exc:
-        raise ValueError(f"not an .npy or .npz file: {exc}") from None
-    if isinstance(loaded, np.ndarray):
-        return {"array": loaded}
-    with loaded:
-        return {name: loaded[name] for name in loaded.files}
+        if isinstance(loaded, np.ndarray):
+            return {"array": loaded}
+        with loaded:
+            return {name: loaded[name] for name in loaded.files}
+    except Exception as exc:  # (malformed bytes: NumPy's header parser also raises tokenize / syntax errors, not only ValueError)
+        raise ValueError(f"not an .npy or .npz file: {type(exc).__name__}: {exc}") from None

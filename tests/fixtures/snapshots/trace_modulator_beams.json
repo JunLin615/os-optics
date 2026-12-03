@@ -1,0 +1,1016 @@
+{
+ "control": null,
+ "exposures": {
+  "elements": [
+   {
+    "element_id": "LCOS",
+    "max_utilization": null,
+    "rating_count": 0,
+    "rating_status": "RATING_MISSING",
+    "worst_surface_id": null
+   },
+   {
+    "element_id": "DMD",
+    "max_utilization": null,
+    "rating_count": 0,
+    "rating_status": "RATING_MISSING",
+    "worst_surface_id": null
+   }
+  ],
+  "model": "chief-ray packet power and paraxial Gaussian beam at each surface hit: peak irradiance 2P/(pi w_x w_y) in the transverse plane (x cos(AOI) on the surface; P the average power, so for a pulsed source the spatial peak of the average irradiance), P/d, peak fluence 2E/(pi w_x w_y) with E = P / repetition rate (one pulse's); light of different lines or coherence groups adds, in a peak fluence the lines of one source along one path (one pulse), while pulses of different sources or paths need not arrive together and the lower bound is the strongest pulse's; mutually coherent beams (one coherence group and line, from either side: a standing wave) add their fields with open phases: between max(0, sqrt(v_k) - sum sqrt(v_j))^2 and sum v + 2 sum gamma sqrt(v_i v_j) (gamma the largest degree of coherence over the surface from the declared coherence length, else 1; a pulse train coherent again at multiples of its period length); upper bounds at the beams' peaks, lower bounds at the traced beams' centres and a traced beam's mean over a window on its area, which light of unknown place lowers only by what its power can take away there (in P/d, as Gaussian beams crossing the surface from one side, by the strip each covers); incident power a flux (no cross term between the two sides); a J/cm2 or W/cm2 rated value is a threshold for the peak exposure as its stated definition gives it (a peak value: the value; the total over the 1/e^2 area of a Gaussian test beam: twice it) and no threshold when the rating does not state it, a typical value no threshold; with power ratings, light the trace does not follow is followed to the surfaces and bounds the exposure, and light left out as negligible or of unknown fate of known power adds a field of at most the amplitude of its diffraction limit 2 pi n^2 P / lambda^2 (P = (sum of the square roots of its pieces' powers)^2: they are mutually coherent) times the most its open paths' crossings bring onto a surface or across a plane, sqrt(2) m sum_{j=0}^{N} a_j, at least 2 (m the meetings after each number of reflections, from either side: 1 on a lens or a refracting surface between different media, on any other surface as often per straight leg between two reflections as a straight line meets it -- once a plane, twice a sphere or a conic, an asphere by the degree of its sag; a_j the most field of its pieces after j reflections, from different sequences of the N surfaces that may reflect it, added in phase: the smaller of the sum over those sequences of the products of m_s sqrt(R_s) and the square root of their number times the power they share), and times the factor of the returns between two surfaces facing each other, which leave them toward every surface (followed deeper where that decides a comparison; light at the interaction limit, and a pair whose gain bound is 1, bound nothing: a pair's surface and every other then has no upper bound and the run names each with EXPOSURE_BOUND_WITHHELD, which changes no bound, target or status; a coating whose record states an air-equivalent angle range is read, from a medium denser than air, at the air-equivalent angles asin(n sin(theta)) of the left-out light's own bounded extent on its way to its next reflection, and the surface and a pair that refusal leaves at a gain bound of 1 have no exposure upper bound where that extent leaves the record's range or has no real air-equivalent angle, a plane's power bound keeping the record's stated value); closed returns through three or more surfaces of separate elements (a ring, a folded or coupled cavity, a periscope's windows through its folds) and stacks of parallel planes are screened: a stack keeps an all-orders series of its returns where one converges, and a possible return without one leaves every surface it may reach without an upper bound (EXPOSURE_BOUND_WITHHELD); the internal folds of a plane-faced solid (a cube's diagonal and faces, a penta prism's mirrors, total internal reflection there) counted: its certified closed walks add to the open paths' count, and a solid without a certified sum of them is a closed return; not counted: light that total internal reflection holds in a curved lens body: none at the reference designs' feeds (internal angle at most 0.9 deg against a critical angle of 41.4 deg), 2.6 % of the power at a 75 deg entry cone and 13-16.9 % near grazing, with no bound on its consecutive total internal reflections; light that refraction turns back onto a refracting surface it already passed before its next reflection: no such path in a search of 14 fixture runs and 540 two-singlet configurations, which did not cover plane-faced prisms and retroreflectors, ball and hemispherical refractors, trains of three or more elements and catalog products; coherence from the group delay; no thermal or damage model",
+  "surfaces": [
+   {
+    "complete": false,
+    "element_id": "DMD",
+    "hits": [
+     {
+      "aoi_deg": 0.0,
+      "beam_radius_x_mm": 0.500103224120826,
+      "beam_radius_y_mm": 0.500103224120826,
+      "footprint_semi_axes_mm": [
+       0.500103224120826,
+       0.500103224120826
+      ],
+      "incident_power_W": 0.001,
+      "linear_power_density_W_per_cm": 0.009997935943704274,
+      "pass_index": 0,
+      "path_id": "S2#0",
+      "peak_fluence_J_per_cm2": null,
+      "peak_irradiance_W_per_cm2": 0.2545427982719386,
+      "peak_irradiance_surface_W_per_cm2": 0.2545427982719386,
+      "pulse_energy_J": null,
+      "reason": null,
+      "source_id": "S2",
+      "spectral_index": 0,
+      "status": "PASS",
+      "wavelength_nm": 532.0
+     }
+    ],
+    "incident_power_W": 0.001,
+    "linear_power_density_W_per_cm": 0.009997935943704274,
+    "peak_fluence_J_per_cm2": null,
+    "peak_irradiance_W_per_cm2": 0.2545427982719386,
+    "peak_irradiance_surface_W_per_cm2": 0.2545427982719386,
+    "rating_status": "RATING_MISSING",
+    "ratings": [],
+    "reason_codes": [
+     "INCOMPLETE_TRACE",
+     "OUT_OF_MODEL_SCOPE"
+    ],
+    "surface_id": "DMD/modulator"
+   },
+   {
+    "complete": false,
+    "element_id": "LCOS",
+    "hits": [
+     {
+      "aoi_deg": 36.86989764584399,
+      "beam_radius_x_mm": 0.500103224120826,
+      "beam_radius_y_mm": 0.500103224120826,
+      "footprint_semi_axes_mm": [
+       0.6251290301510323,
+       0.5001032241208259
+      ],
+      "incident_power_W": 0.001,
+      "linear_power_density_W_per_cm": 0.009997935943704274,
+      "pass_index": 0,
+      "path_id": "S1#0",
+      "peak_fluence_J_per_cm2": null,
+      "peak_irradiance_W_per_cm2": 0.2545427982719386,
+      "peak_irradiance_surface_W_per_cm2": 0.20363423861755095,
+      "pulse_energy_J": null,
+      "reason": null,
+      "source_id": "S1",
+      "spectral_index": 0,
+      "status": "PASS",
+      "wavelength_nm": 532.0
+     }
+    ],
+    "incident_power_W": 0.001,
+    "linear_power_density_W_per_cm": 0.009997935943704274,
+    "peak_fluence_J_per_cm2": null,
+    "peak_irradiance_W_per_cm2": 0.2545427982719386,
+    "peak_irradiance_surface_W_per_cm2": 0.20363423861755095,
+    "rating_status": "RATING_MISSING",
+    "ratings": [],
+    "reason_codes": [
+     "INCOMPLETE_TRACE",
+     "OUT_OF_MODEL_SCOPE"
+    ],
+    "surface_id": "LCOS/modulator"
+   }
+  ],
+  "tolerances": {
+   "beam_diameter_rel": 0.05,
+   "polarization_fraction": 0.01,
+   "pulse_duration_rel": 0.1,
+   "repetition_rate_rel": 0.1,
+   "unlocated_light_share": 0.01,
+   "wavelength_rel": 0.02
+  },
+  "trace_complete": false,
+  "unknown_fate_power_W": 0.001099999999994332,
+  "untraced_light_included": false
+ },
+ "interference": [],
+ "issues": [
+  {
+   "affected_targets": [],
+   "code": "OUT_OF_MODEL_SCOPE",
+   "location": "surface:DMD/modulator",
+   "message": "the on beam leaving the modulator DMD/modulator is followed with its power bounded, as it states no mirror reflectance: at most 0.00092 W go on",
+   "numerical_context": {
+    "beam": "ON",
+    "cause": "MODULATOR_POWER_BOUNDED",
+    "path_id": "S2#0",
+    "power_upper_bound_W": 0.0009199999999999997,
+    "reason": "MODULATOR_DIFFRACTION_IN_ANALYSIS",
+    "wavelength_nm": 532.0
+   },
+   "status": "OUT_OF_MODEL_SCOPE",
+   "suggested_action": "state the device's reflectance and response, and use the modulator analysis (results modulator) for the light its pixels and pattern diffract"
+  }
+ ],
+ "layout": null,
+ "manifest": {
+  "design_projection_hash": "1e8307a65ab481e593e944e7b976419cf48f2b38359e2dad2d5ff87cd17d173d",
+  "input_hash_identity_masked": "494d29f3b50f0985c9d7266468be715b530272b659cc486975756ff0f02fc027",
+  "manifest_version": "1.0.0",
+  "model_scope": [
+   "geometric_optics_3d: plane, sphere and sag surfaces (conic, even asphere, cylinder, off-axis sections), reflection, Snell refraction, TIR, ideal thin lens, apertures, grating order directions (vector grating equation)",
+   "gaussian_beam: paraxial x/y-independent q-parameter (ABCD, Coddington tilted surfaces at the local principal curvatures), untwisted astigmatism",
+   "polarization: Jones calculus with 3D transverse basis transport, Fresnel s/p, stated Faraday rotation; a partially polarized or unpolarized source traced as two mutually incoherent orthogonal Jones components whose Stokes parameters add",
+   "birefringence: uniaxial crystals with plane faces (ordinary and extraordinary beams, walk-off of the extraordinary ray, each beam's index along its ray)",
+   "second_harmonic_generation: a uniaxial crystal slab with a stated chi(2) coefficient or d tensor, birefringent (type I / II) or quasi-phase matching, angle and temperature tuning; undepleted-pump conversion of a TEM00 Gaussian beam (near field, or Boyd-Kleinman focusing) with walk-off; the harmonic traced as a new spectral line, the fundamental's power reduced by it",
+   "interference: analytic two-beam (plane-wave phase, Gaussian envelope) on a plane; no wave propagation",
+   "spectrum: discrete mutually incoherent spectral lines; a continuous spectral density traced as midpoint-quadrature lines",
+   "scatter: single diffuse surface scatter (Lambertian, cosine-power) traced as incoherent unpolarized rays from the beam's chief-ray hit point; bulk scattering attenuates the beams and is booked, not followed",
+   "complex_transmission: thin sample of stated amplitude and phase in an aperture stop; rays take its optical path and phase gradient (geometric), the beam its Gaussian-weighted transmittance",
+   "materials: constant / Sellmeier / tabulated index with validity bands; constant and tabulated coatings",
+   "sample_emission: fluorescence (absorbed share, quantum yield, emission lines) and spontaneous Stokes Raman scattering (shifts, cross-sections, number density, path length) of a thin sample, derived from the excitation the Project's other sources deliver to it and traced as an incoherent emitter (photon numbers, each photon at its own wavelength)",
+   "detection: photodetector photocurrent from the quantum efficiency, white shot / dark / thermal noise in a stated bandwidth and its SNR; square-wave or sinusoidal modulation read by a lock-in (fundamental, RC output filter of 1 to 4 sections)",
+   "layout: 2.5D rotated footprints, keepout, beam envelope, plate boundary, moving envelope",
+   "control: finite-difference Jacobian, Levenberg-Marquardt, capture scan, deterministic Monte Carlo",
+   "unsupported:angular_spectrum_propagation",
+   "unsupported:birefringent_double_refraction",
+   "unsupported:complex_amplitude_field",
+   "unsupported:doe_response",
+   "unsupported:far_field_pattern",
+   "unsupported:fdtd",
+   "unsupported:field_amplitude_map",
+   "unsupported:fraunhofer_propagation",
+   "unsupported:fresnel_propagation",
+   "unsupported:high_na_vector_diffraction",
+   "unsupported:metasurface_response",
+   "unsupported:mtf",
+   "unsupported:partial_polarization",
+   "unsupported:phase_retrieval",
+   "unsupported:pinhole_far_field",
+   "unsupported:psf",
+   "unsupported:rcwa",
+   "unsupported:rough_surface_scattering",
+   "unsupported:speckle_contrast",
+   "unsupported:spectral_resolution_nm",
+   "unsupported:stray_light"
+  ],
+  "model_versions": {
+   "birefringence_uniaxial": "1.0",
+   "bulk_scatter": "1.0",
+   "complex_transmission": "1.0",
+   "continuous_spectrum": "1.0",
+   "control_lm": "1.0",
+   "first_order_transfer": "1.0",
+   "fresnel": "1.0",
+   "gaussian_q": "1.1",
+   "interference_two_beam": "1.0",
+   "layout_2p5d": "1.0",
+   "materials": "1.1",
+   "polarization_jones": "1.2",
+   "power_ledger": "1.2",
+   "ray_geometry": "1.2",
+   "surface_scatter": "1.0"
+  },
+  "numerical_config_version": "1.7.0",
+  "numerical_tolerances": {
+   "antiparallel_tol": 1e-12,
+   "aperture_edge_tol_mm": 1e-09,
+   "aperture_quad_angular": 256.0,
+   "aperture_quad_extent_sigmas": 6.0,
+   "aperture_quad_sector_nodes": 48.0,
+   "basis_orthonormality_tol": 1e-09,
+   "beam_envelope_k": 2.0,
+   "birefringent_gaussian_rel_tol": 0.01,
+   "birefringent_interface_warn_aoi_deg": 2.0,
+   "capture_min_power_fraction": 0.001,
+   "capture_scan_max_points": 4096.0,
+   "cross_runtime_abs_tol": 1e-12,
+   "cross_runtime_rel_tol": 1e-09,
+   "design_point_angle_anti_reflection_deg": 3.0,
+   "design_point_angle_beamsplitter_deg": 2.0,
+   "design_point_angle_dielectric_high_reflector_deg": 3.0,
+   "design_point_angle_metallic_reflector_deg": 5.0,
+   "design_point_interference_angle_max_deg": 3.0,
+   "design_point_interference_shift_fraction": 0.25,
+   "design_point_retarder_wavelength_rel": 0.0005,
+   "design_point_wavelength_rel": 0.005,
+   "energy_conservation_tol": 1e-09,
+   "fd_step_rotation_rad": 1e-05,
+   "fd_step_translation_mm": 0.001,
+   "first_order_angle_step_rad": 0.0001,
+   "first_order_b_resolution_mm": 0.0001,
+   "first_order_c_resolution_per_mm": 1e-08,
+   "first_order_position_step_mm": 0.01,
+   "first_order_unitless_resolution": 1e-06,
+   "gaussian_astig_align_tol": 1e-09,
+   "gaussian_clip_scope_fraction": 0.1,
+   "gaussian_clip_warn_fraction": 0.001,
+   "gaussian_max_aoi_deg": 60.0,
+   "gaussian_max_ray_spread_ratio": 2.0,
+   "gaussian_max_w_over_radius": 0.2,
+   "gaussian_plane_axial_spread_fraction": 0.1,
+   "gaussian_round_tol": 1e-09,
+   "gaussian_scope_divergence_rad": 0.3,
+   "gaussian_umbilic_rel_tol": 1e-09,
+   "gaussian_warn_divergence_rad": 0.1,
+   "grazing_fail_aoi_deg": 89.9,
+   "grazing_warn_aoi_deg": 85.0,
+   "hash_float_abs_floor": 1e-12,
+   "hash_float_sig_digits": 9.0,
+   "interference_collinear_period_ratio": 10.0,
+   "interference_det_tol": 1e-30,
+   "interference_min_crossing_deg": 1e-06,
+   "interference_min_overlap": 0.001,
+   "interference_wavelength_tol_nm": 1e-09,
+   "jacobian_condition_warn": 1000000.0,
+   "jacobian_rcond": 1e-10,
+   "laboratory_reach_mm": 1000.0,
+   "layout_arc_resolution": 32.0,
+   "layout_geometry_tol_mm": 1e-06,
+   "layout_height_tol_mm": 1e-06,
+   "lm_cost_tol": 1e-18,
+   "lm_damping_down": 0.1,
+   "lm_damping_up": 10.0,
+   "lm_gain_accept": 0.0,
+   "lm_initial_damping": 0.001,
+   "lm_max_damping": 1000000000000.0,
+   "lm_max_iterations": 100.0,
+   "lm_residual_tol": 1e-06,
+   "lm_scaling_floor": 1e-12,
+   "lm_step_tol": 1e-12,
+   "max_interactions_per_path": 64.0,
+   "max_interference_pairs": 256.0,
+   "max_mesh_patches": 1024.0,
+   "max_paths": 512.0,
+   "max_return_analysis_work": 4000000.0,
+   "max_scatter_origins": 64.0,
+   "max_trace_steps": 2048.0,
+   "moving_envelope_rotation_samples": 9.0,
+   "negligible_power_fraction": 1e-09,
+   "nonlinear_beam_quality_tol": 0.05,
+   "nonlinear_depletion_rel_tol": 0.02,
+   "nonlinear_focusing_rel_tol": 0.02,
+   "nonlinear_harmonic_gaussian_rel_tol": 0.02,
+   "nonlinear_linewidth_rel_tol": 0.02,
+   "nonlinear_quadrature_rel_tol": 1e-07,
+   "observability_participation_min": 0.25,
+   "parallel_dot_tol": 1e-12,
+   "power_epsilon_W": 1e-15,
+   "power_ledger_fraction_resolution": 1e-12,
+   "pupil_points_per_ring": 12.0,
+   "pupil_ring_count": 8.0,
+   "quaternion_norm_tol": 1e-06,
+   "rating_beam_diameter_tol_rel": 0.05,
+   "rating_polarization_fraction_tol": 0.01,
+   "rating_pulse_duration_tol_rel": 0.1,
+   "rating_repetition_rate_tol_rel": 0.1,
+   "rating_unlocated_light_share": 0.01,
+   "rating_wavelength_tol_rel": 0.02,
+   "ray_min_advance_mm": 1e-07,
+   "retarder_warn_aoi_deg": 20.0,
+   "sag_bracket_samples": 65.0,
+   "sag_intersection_tol_mm": 1e-12,
+   "sag_max_iterations": 64.0,
+   "sellmeier_pole_rel_tol": 1e-09,
+   "tabulated_aoi_tol_deg": 1e-09,
+   "tabulated_range_tol_nm": 1e-09,
+   "tir_warn_margin": 0.001,
+   "unit_vector_tol": 1e-09,
+   "zero_vector_tol": 1e-12
+  },
+  "prng_id": null,
+  "project_hash_identity_masked": "10165415d4d721d2e3a0125fa1475b50bde15cf0282077001d99a3597bf467f4",
+  "random_seed": null,
+  "result_hash": "2d6e361fdc9511e7f07eb04cf37560427cab4fa3b4ece7b84a4471cd0759ef39",
+  "trace_hash": "d7dc0b155fd205ba623428c0d118ff649970cc37f5700a544f16c49b3ddfa306",
+  "warnings": []
+ },
+ "observations": [
+  {
+   "arrivals": [
+    {
+     "acceptance_margin_deg": null,
+     "active_area_power_fraction": 1.0,
+     "aoi_deg": 36.869897645844006,
+     "beam": {
+      "basis": {
+       "direction": [
+        0.6,
+        -5.5511151231257815e-17,
+        0.8
+       ],
+       "e1": [
+        -9.25185853854297e-17,
+        -1.0,
+        6.705317694378601e-33
+       ],
+       "e2": [
+        0.8,
+        -7.401486830834377e-17,
+        -0.6
+       ]
+      },
+      "direction": [
+       0.6,
+       -5.5511151231257815e-17,
+       0.8
+      ],
+      "gaussian": {
+       "beam_radius_x_mm": 0.5012630307598519,
+       "beam_radius_y_mm": 0.5012630307598519,
+       "curvature_radius_x_mm": 20862.124923886146,
+       "curvature_radius_y_mm": 20862.124923886146,
+       "e1": [
+        -9.25185853854297e-17,
+        -1.0,
+        4.930380657631324e-33
+       ],
+       "e2": [
+        0.8,
+        -7.401486830834377e-17,
+        -0.6
+       ],
+       "far_field_half_angle_x_rad": 0.0003386817188995533,
+       "far_field_half_angle_y_rad": 0.0003386817188995533,
+       "local_divergence_x_rad": 2.4027419670271918e-05,
+       "local_divergence_y_rad": 2.4027419670271918e-05,
+       "m2_x": 1.0,
+       "m2_y": 1.0,
+       "medium_index": 1.0,
+       "q_x_mm": [
+        104.99999999999999,
+        1476.3123372132486
+       ],
+       "q_y_mm": [
+        104.99999999999999,
+        1476.3123372132486
+       ],
+       "rayleigh_range_x_mm": 1476.3123372132486,
+       "rayleigh_range_y_mm": 1476.3123372132486,
+       "reason": null,
+       "status": "PASS",
+       "valid": true,
+       "waist_distance_x_mm": 104.99999999999999,
+       "waist_distance_y_mm": 104.99999999999999,
+       "waist_radius_x_mm": 0.5,
+       "waist_radius_y_mm": 0.5,
+       "wavelength_nm": 532.0
+      },
+      "geometric_length_mm": 104.99999999999999,
+      "optical_path_length_mm": 104.99999999999999,
+      "path_id": "S1#0",
+      "phase_rad": 0.608349,
+      "polarization": {
+       "ex": [
+        0.4188782866515392,
+        0.4611769326759378
+       ],
+       "ey": [
+        -0.32171916990178107,
+        -0.6390255029387972
+       ]
+      },
+      "position_mm": [
+       45.0,
+       -5.82867087928207e-15,
+       60.0
+      ],
+      "power_W": 0.0008999999999489892,
+      "source_id": "S1",
+      "spectral_index": 0,
+      "wavelength_nm": 532.0
+     },
+     "capture_margin_mm": 354.3734212115502,
+     "chief_ray_obstructed": false,
+     "coherence_group": "source:S1",
+     "coherence_length_mm": null,
+     "crossing_index": 0,
+     "detected_power_W": 0.0008999999999489892,
+     "detected_power_min_W": null,
+     "direction_uvn": [
+      0.6,
+      -5.5511151231257815e-17,
+      0.8
+     ],
+     "first_order": {
+      "handedness_preserved": false,
+      "image_rotation_deg": null,
+      "matrix": [
+       [
+        0.0,
+        1.25,
+        0.0,
+        131.25
+       ],
+       [
+        1.0,
+        -0.0,
+        105.0,
+        -0.0
+       ],
+       [
+        0.0,
+        0.0,
+        0.0,
+        0.7999999999999999
+       ],
+       [
+        0.0,
+        0.0,
+        1.0,
+        -0.0
+       ]
+      ],
+      "mirror_axis_deg": 45.0,
+      "reflection_count": 1,
+      "transverse_magnification": 1.118033988749895
+     },
+     "first_order_issue": null,
+     "group_delay_dispersion_mm2": 0.0,
+     "group_delay_unknown_at": [
+      "LCOS/modulator:modulator_reflected:+@36.869898"
+     ],
+     "group_path_length_mm": 104.99999999999999,
+     "lineage": [
+      "LCOS/modulator:modulator"
+     ],
+     "parent_path_id": null,
+     "polarization_state": {
+      "azimuth_in_plane_deg": 47.27810159913197,
+      "degree_of_polarization": 1.0,
+      "ellipticity_deg": -7.687071237388737,
+      "handedness": "RIGHT",
+      "major_axis": [
+       0.6046648322918212,
+       0.6547667053394663,
+       -0.45349862421886583
+      ],
+      "s1": -0.1374595949277447,
+      "s2": -0.9543666578728176,
+      "s3": -0.2651209952134472
+     },
+     "pupil_centroid_uv_mm": [
+      45.0,
+      -5.788193998175946e-15
+     ],
+     "pupil_ray_count": 96,
+     "pupil_rays_arrived": 96,
+     "pupil_rms_radius_mm": 0.39156376619754707,
+     "ray_opl_defined": true,
+     "uv_mm": [
+      45.0,
+      -5.82867087928207e-15
+     ],
+     "within_acceptance": null
+    },
+    {
+     "acceptance_margin_deg": null,
+     "active_area_power_fraction": 1.0,
+     "aoi_deg": 24.000000000000004,
+     "beam": {
+      "basis": {
+       "direction": [
+        0.28760623847595085,
+        -0.28760623847595096,
+        0.9135454576426009
+       ],
+       "e1": [
+        -0.7071067811865477,
+        -0.7071067811865474,
+        0.0
+       ],
+       "e2": [
+        0.6459741880212508,
+        -0.6459741880212512,
+        -0.40673664307580043
+       ]
+      },
+      "direction": [
+       0.28760623847595085,
+       -0.28760623847595096,
+       0.9135454576426009
+      ],
+      "gaussian": {
+       "beam_radius_x_mm": 0.5010489480456385,
+       "beam_radius_y_mm": 0.45800914632423706,
+       "curvature_radius_x_mm": 22875.14776888112,
+       "curvature_radius_y_mm": 16824.623761773586,
+       "e1": [
+        0.7071067811865478,
+        0.7071067811865474,
+        -5.071196005582703e-17
+       ],
+       "e2": [
+        -0.6459741880212508,
+        0.6459741880212513,
+        0.4067366430758005
+       ],
+       "far_field_half_angle_x_rad": 0.000338681718899553,
+       "far_field_half_angle_y_rad": 0.0003707332963742378,
+       "local_divergence_x_rad": 2.1903637655502056e-05,
+       "local_divergence_y_rad": 2.722254909288715e-05,
+       "m2_x": 1.0,
+       "m2_y": 1.0,
+       "medium_index": 1.0,
+       "q_x_mm": [
+        95.67817671036285,
+        1476.3123372132507
+       ],
+       "q_y_mm": [
+        90.71513580574572,
+        1232.079053293908
+       ],
+       "rayleigh_range_x_mm": 1476.3123372132507,
+       "rayleigh_range_y_mm": 1232.079053293908,
+       "reason": null,
+       "status": "PASS",
+       "valid": true,
+       "waist_distance_x_mm": 95.67817671036285,
+       "waist_distance_y_mm": 90.71513580574572,
+       "waist_radius_x_mm": 0.5000000000000003,
+       "waist_radius_y_mm": 0.4567727288213007,
+       "wavelength_nm": 532.0
+      },
+      "geometric_length_mm": 95.6781767103628,
+      "optical_path_length_mm": 95.6781767103628,
+      "path_id": "S2#0",
+      "phase_rad": null,
+      "polarization": null,
+      "position_mm": [
+       218.88945335362624,
+       -18.889453353626255,
+       60.0
+      ],
+      "power_W": null,
+      "source_id": "S2",
+      "spectral_index": 0,
+      "wavelength_nm": 532.0
+     },
+     "capture_margin_mm": 179.795781746906,
+     "chief_ray_obstructed": false,
+     "coherence_group": "source:S2",
+     "coherence_length_mm": null,
+     "crossing_index": 0,
+     "detected_power_W": null,
+     "detected_power_min_W": null,
+     "direction_uvn": [
+      0.28760623847595085,
+      -0.28760623847595096,
+      0.9135454576426009
+     ],
+     "first_order": {
+      "handedness_preserved": false,
+      "image_rotation_deg": null,
+      "matrix": [
+       [
+        0.0,
+        1.0,
+        -3.1078,
+        98.7859
+       ],
+       [
+        1.0,
+        0.0,
+        98.7859,
+        -3.1078
+       ],
+       [
+        0.0,
+        0.0,
+        0.043226999999999995,
+        0.956773
+       ],
+       [
+        0.0,
+        0.0,
+        0.956773,
+        0.043226999999999995
+       ]
+      ],
+      "mirror_axis_deg": 45.0,
+      "reflection_count": 1,
+      "transverse_magnification": 1.0
+     },
+     "first_order_issue": null,
+     "group_delay_dispersion_mm2": 0.0,
+     "group_delay_unknown_at": [
+      "DMD/modulator:modulator_on:+@12.000000"
+     ],
+     "group_path_length_mm": 95.6781767103628,
+     "lineage": [
+      "DMD/modulator:modulator"
+     ],
+     "parent_path_id": null,
+     "polarization_state": null,
+     "power_upper_bound_W": 0.0009199999999999997,
+     "pupil_centroid_uv_mm": [
+      218.88945335362618,
+      -18.889453353626255
+     ],
+     "pupil_ray_count": 96,
+     "pupil_rays_arrived": 96,
+     "pupil_rms_radius_mm": 0.3459278740544775,
+     "ray_opl_defined": true,
+     "uv_mm": [
+      218.88945335362624,
+      -18.889453353626255
+     ],
+     "within_acceptance": null
+    }
+   ],
+   "message": "",
+   "observation_id": "D",
+   "outside_active_area": [],
+   "plane": {
+    "absorbing": true,
+    "absorbing_extent": "ACTIVE_AREA",
+    "acceptance_half_angle_deg": null,
+    "aperture": {
+     "center_offset_mm": [
+      0.0,
+      0.0
+     ],
+     "obstruction_radius_mm": 0.0,
+     "radius_mm": 400.0,
+     "shape": "circle"
+    },
+    "device_id": null,
+    "medium": "air",
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "origin_mm": [
+     0.0,
+     0.0,
+     60.0
+    ],
+    "pose_frame": "DESIGN",
+    "u_axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "v_axis": [
+     0.0,
+     1.0,
+     0.0
+    ]
+   },
+   "power_by_wavelength": [
+    {
+     "complete": false,
+     "power_W": 0.0008999999999489892,
+     "untraced_power_W": 0.001099999999994332,
+     "wavelength_nm": 532.0
+    }
+   ],
+   "power_complete": false,
+   "power_lower_bound_W": 0.0008999999999489892,
+   "power_upper_bound_W": 0.002,
+   "quantity_state": "BOUNDED",
+   "status": "PASS",
+   "superpositions": [],
+   "total_power_W": 0.0008999999999489892,
+   "untraced_power_W": 0.001099999999994332,
+   "value_basis": {
+    "total_power_W": {
+     "kind": "LOWER_BOUND",
+     "omitted": [
+      {
+       "at": [
+        "surface:DMD/modulator",
+        "surface:LCOS/modulator"
+       ],
+       "code": "OUT_OF_MODEL_SCOPE",
+       "part": "OUT_OF_MODEL",
+       "upper": 0.001099999999994332
+      },
+      {
+       "code": "FAINT_LIGHT_BOUNDED",
+       "part": "BELOW_NEGLIGIBLE_LEVEL",
+       "setting": "negligible_power_fraction",
+       "upper": 5.7e-14
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "outcome": {
+  "execution": {
+   "budgets": {
+    "affected_observation_ids": [],
+    "affected_path_ids": [],
+    "affected_source_ids": [],
+    "exhausted": [],
+    "exhausted_by_phase": {},
+    "limits": {
+     "max_interactions_per_path": 64,
+     "max_interference_pairs": 256,
+     "max_paths": 512,
+     "max_return_analysis_work": 4000000,
+     "max_trace_steps": 2048
+    },
+    "return_analysis": [
+     {
+      "closed_return_kinds": [],
+      "closed_return_screen": "COMPLETED_NO_RETURN",
+      "closed_return_surfaces": [],
+      "closed_series_bound": null,
+      "ended_in": "closed_returns",
+      "frames_limit": 0,
+      "frames_peak": 0,
+      "search_depth": 0,
+      "solid_fold_work": 0,
+      "termination": "COMPLETED",
+      "wavelength_nm": 532.0,
+      "work_before": 0,
+      "work_done": 1000,
+      "work_limit": 4000000
+     }
+    ],
+    "untraced_power_W": null
+   },
+   "complete": true,
+   "outcome": "COMPLETED",
+   "reason": "",
+   "termination": "COMPLETED"
+  },
+  "requirements": {
+   "declared": false,
+   "indeterminate": [],
+   "met": [],
+   "not_applicable": [],
+   "unmet": []
+  }
+ },
+ "paths": [
+  {
+   "branch_kind": null,
+   "branch_surface_id": null,
+   "final_power_W": 0.0008999999999489892,
+   "geometric_path_length_mm": 104.99999999999999,
+   "lineage": [
+    "LCOS/modulator:modulator",
+    "observation/D:observe"
+   ],
+   "optical_path_length_mm": 104.99999999999999,
+   "parent_path_id": null,
+   "path_id": "S1#0",
+   "segments": [
+    {
+     "angle_of_incidence_deg": 36.86989764584399,
+     "beam_radius_end_mm": 0.500103224120826,
+     "beam_radius_start_mm": 0.5,
+     "end_event": "modulator",
+     "end_mm": [
+      -3.552713678800501e-15,
+      -1.6653345369377342e-15,
+      0.0
+     ],
+     "end_surface_id": "LCOS/modulator",
+     "length_mm": 29.99999999999999,
+     "medium_id": "air",
+     "optical_path_length_mm": 29.99999999999999,
+     "power_end_W": 0.001,
+     "power_start_W": 0.001,
+     "refractive_index": 1.0,
+     "start_mm": [
+      -18.0,
+      0.0,
+      24.0
+     ]
+    },
+    {
+     "angle_of_incidence_deg": 36.869897645844006,
+     "beam_radius_end_mm": 0.5012630307598519,
+     "beam_radius_start_mm": 0.500103224120826,
+     "end_event": "observed",
+     "end_mm": [
+      45.0,
+      -5.82867087928207e-15,
+      60.0
+     ],
+     "end_surface_id": "observation/D",
+     "length_mm": 75.0,
+     "medium_id": "air",
+     "optical_path_length_mm": 75.0,
+     "power_end_W": 0.0008999999999489892,
+     "power_start_W": 0.0008999999999489892,
+     "refractive_index": 1.0,
+     "start_mm": [
+      -3.552713678800501e-15,
+      -1.6653345369377342e-15,
+      0.0
+     ]
+    }
+   ],
+   "source_id": "S1",
+   "spectral_index": 0,
+   "termination": "DETECTED",
+   "termination_surface_id": "observation/D",
+   "wavelength_nm": 532.0
+  },
+  {
+   "branch_kind": null,
+   "branch_surface_id": null,
+   "final_power_W": null,
+   "geometric_path_length_mm": 95.6781767103628,
+   "lineage": [
+    "DMD/modulator:modulator",
+    "observation/D:observe"
+   ],
+   "optical_path_length_mm": 95.6781767103628,
+   "parent_path_id": null,
+   "path_id": "S2#0",
+   "segments": [
+    {
+     "angle_of_incidence_deg": 0.0,
+     "beam_radius_end_mm": 0.500103224120826,
+     "beam_radius_start_mm": 0.5,
+     "end_event": "modulator",
+     "end_mm": [
+      200.0,
+      0.0,
+      0.0
+     ],
+     "end_surface_id": "DMD/modulator",
+     "length_mm": 30.0,
+     "medium_id": "air",
+     "optical_path_length_mm": 30.0,
+     "power_end_W": 0.001,
+     "power_start_W": 0.001,
+     "refractive_index": 1.0,
+     "start_mm": [
+      200.0,
+      0.0,
+      30.0
+     ]
+    },
+    {
+     "angle_of_incidence_deg": 24.000000000000004,
+     "beam_radius_end_mm": 0.5010489480456385,
+     "beam_radius_start_mm": 0.5001032241208263,
+     "end_event": "observed",
+     "end_mm": [
+      218.88945335362624,
+      -18.889453353626255,
+      60.0
+     ],
+     "end_surface_id": "observation/D",
+     "length_mm": 65.6781767103628,
+     "medium_id": "air",
+     "optical_path_length_mm": 65.6781767103628,
+     "power_end_W": null,
+     "power_start_W": null,
+     "refractive_index": 1.0,
+     "start_mm": [
+      200.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "source_id": "S2",
+   "spectral_index": 0,
+   "termination": "DETECTED",
+   "termination_surface_id": "observation/D",
+   "wavelength_nm": 532.0
+  }
+ ],
+ "power_budget": {
+  "by_element": [
+   {
+    "element_id": "DMD",
+    "sinks": {
+     "UNMODELLED_RESPONSE": 0.001
+    },
+    "total_loss_W": 0.001
+   },
+   {
+    "element_id": "LCOS",
+    "sinks": {
+     "APERTURE_TRUNCATION": 5.7e-14,
+     "UNMODELLED_RESPONSE": 9.999999999433194e-05
+    },
+    "total_loss_W": 0.00010000000005133195
+   }
+  ],
+  "conserved": true,
+  "entries": [
+   {
+    "detail": "aperture",
+    "element_id": "LCOS",
+    "kind": "APERTURE_TRUNCATION",
+    "path_id": "S1#0",
+    "power_W": 5.7e-14,
+    "source_id": "S1",
+    "spectral_index": 0,
+    "surface_id": "LCOS/modulator",
+    "wavelength_nm": 532.0
+   },
+   {
+    "detail": "modulator",
+    "element_id": "LCOS",
+    "kind": "UNMODELLED_RESPONSE",
+    "path_id": "S1#0",
+    "power_W": 9.999999999433194e-05,
+    "source_id": "S1",
+    "spectral_index": 0,
+    "surface_id": "LCOS/modulator",
+    "wavelength_nm": 532.0
+   },
+   {
+    "detail": "DETECTED",
+    "element_id": "observation",
+    "kind": "DETECTED",
+    "path_id": "S1#0",
+    "power_W": 0.0008999999999489892,
+    "source_id": "S1",
+    "spectral_index": 0,
+    "surface_id": "observation/D",
+    "wavelength_nm": 532.0
+   },
+   {
+    "detail": "modulator",
+    "element_id": "DMD",
+    "kind": "UNMODELLED_RESPONSE",
+    "path_id": "S2#0",
+    "power_W": 0.001,
+    "source_id": "S2",
+    "spectral_index": 0,
+    "surface_id": "DMD/modulator",
+    "wavelength_nm": 532.0
+   }
+  ],
+  "lines": [
+   {
+    "conserved": true,
+    "input_power_W": 0.001,
+    "observed_W": {
+     "D": 0.0008999999999489892
+    },
+    "residual_W": -3.211406834902064e-16,
+    "sinks": {
+     "APERTURE_TRUNCATION": 5.7e-14,
+     "DETECTED": 0.0008999999999489892,
+     "UNMODELLED_RESPONSE": 9.999999999433194e-05
+    },
+    "source_id": "S1",
+    "spectral_index": 0,
+    "wavelength_nm": 532.0
+   },
+   {
+    "conserved": true,
+    "input_power_W": 0.001,
+    "observed_W": {},
+    "residual_W": 0.0,
+    "sinks": {
+     "UNMODELLED_RESPONSE": 0.001
+    },
+    "source_id": "S2",
+    "spectral_index": 0,
+    "wavelength_nm": 532.0
+   }
+  ],
+  "residual_W": -3.213575239247035e-16,
+  "tolerance_W": 2.0020000000000006e-12,
+  "total_input_W": 0.002,
+  "total_sinks": {
+   "APERTURE_TRUNCATION": 5.7e-14,
+   "DETECTED": 0.0008999999999489892,
+   "UNMODELLED_RESPONSE": 0.001099999999994332
+  }
+ },
+ "status": "OUT_OF_MODEL_SCOPE",
+ "summary": {
+  "issue_counts": {
+   "OUT_OF_MODEL_SCOPE": 1
+  },
+  "observation_count": 1,
+  "path_count": 2,
+  "target_counts": {}
+ },
+ "targets": []
+}

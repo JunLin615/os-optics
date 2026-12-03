@@ -97,6 +97,11 @@ from .interactions import interfaces
 from .interactions.crystal import CrystalInteractions
 from .interactions.grating import GratingInteractions
 from .interactions.interfaces import Interfaces
+from .interactions.modulator import (
+    LATTICE_DIFFRACTION_WHY as LATTICE_DIFFRACTION_WHY,
+    PATTERN_DIFFRACTION_WHY as PATTERN_DIFFRACTION_WHY,
+    ModulatorInteractions,
+)
 from .interactions.second_harmonic import SecondHarmonic
 from .interactions.thin_elements import ThinElements
 from .interactions.transmission import Transmission
@@ -130,6 +135,13 @@ from .records import (
 )
 from .records import (
     INTERACTION_LOSS_SINKS as INTERACTION_LOSS_SINKS,
+)
+from .records import (
+    MODULATOR_BEAMS as MODULATOR_BEAMS,
+    MODULATOR_BEAM_NOT_FOLLOWED as MODULATOR_BEAM_NOT_FOLLOWED,
+    MODULATOR_DIFFRACTION_IN_ANALYSIS as MODULATOR_DIFFRACTION_IN_ANALYSIS,
+    MODULATOR_PATTERN_NOT_SUPPLIED as MODULATOR_PATTERN_NOT_SUPPLIED,
+    MODULATOR_POWER_BOUNDED as MODULATOR_POWER_BOUNDED,
 )
 from .records import (
     NOT_ACCEPTED as NOT_ACCEPTED,
@@ -313,7 +325,7 @@ class Tracer:
         axicon_ids = frozenset(s.surface_id for s in scene.surfaces if s.linear != 0.0)
         # planar patches of facet surfaces that approximate curved ones (no first-order transfer behind them either)
         tessellated_ids = frozenset(s.surface_id for s in scene.surfaces if s.facet is not None and s.facet.tessellated)
-        # (surface id, wavelength, what) of a grating's response issues already reported
+        # (surface id, wavelength, what) of grating and modulator response issues already reported
         self._grating_reported: set[tuple[str, float, str]] = set()
         crystals: dict[tuple[str, float], Crystal] = {}
         # the lines crystals generate (a second harmonic): (source id, spectral index) -> [owner, wavelength, power, parent line]
@@ -338,6 +350,9 @@ class Tracer:
             library=self.library, cfg=self.cfg, bounding=self.bounding, out=self.out, paths=self.paths,
             accounting=self.power, grating_reported=self._grating_reported,
         )
+        self.modulator = ModulatorInteractions(
+            cfg=self.cfg, bounding=self.bounding, paths=self.paths, accounting=self.power, reported=self._grating_reported,
+        )
         self.second_harmonic = SecondHarmonic(
             scene=self.scene, library=self.library, cfg=self.cfg, quad_rule_nl=self.quad_rule_nl,
             out=self.out, paths=self.paths, accounting=self.power, crystals=crystals,
@@ -354,7 +369,7 @@ class Tracer:
             accounting=self.power, converts_harmonics=self._converts_harmonics,
             crystals=crystals, second_harmonic=self.second_harmonic,
         )
-        self.bounds = FootprintBounds(
+        self.footprint_bounds = FootprintBounds(
             scene=self.scene, cfg=self.cfg, index=self.index, bounding=self.bounding, out=self.out,
             paths=self.paths, accounting=self.power, balls=balls, interior=interior,
             surface_index=self._surface_index, watch=self._watch, clipping=self.clipping,
@@ -369,13 +384,13 @@ class Tracer:
             scene=self.scene, cfg=self.cfg, index=self.index, bounding=self.bounding,
             quad_rule=self.quad_rule, out=self.out, paths=self.paths, accounting=self.power,
             axicon_ids=axicon_ids, interior=interior, surface_index=self._surface_index,
-            tessellated_ids=tessellated_ids, bounds=self.bounds, clipping=self.clipping,
+            tessellated_ids=tessellated_ids, bounds=self.footprint_bounds, clipping=self.clipping,
             pupil_cells=self.pupil_cells, straight=self.straight,
         )
         self.obstruction = Obstruction(
             scene=self.scene, cfg=self.cfg, bounding=self.bounding, include_pupil=self.include_pupil,
             quad_rule=self.quad_rule, out=self.out, paths=self.paths, accounting=self.power,
-            filled=self._filled, interior=interior, bounds=self.bounds, clipping=self.clipping,
+            filled=self._filled, interior=interior, bounds=self.footprint_bounds, clipping=self.clipping,
             straight=self.straight,
         )
         self.thin_elements = ThinElements(
@@ -711,7 +726,7 @@ class Tracer:
 
     def _finish(self, pk: _Packet, termination: str, surface_id: str | None) -> None:
         surface = None if surface_id is None else self._surface_by_id.get(surface_id)
-        if termination != GRATING_ORDERS:  # (a grating's handler booked all of it)
+        if termination not in (GRATING_ORDERS, MODULATOR_BEAMS):  # these handlers already booked the incident power
             self._flow(pk, TERMINATION_SINKS.get(termination, SINK_TERMINATED_OUT_OF_MODEL), pk.chief_power(), surface, termination)
         if not self.schedule.keep_path(len(self.out.paths)):
             if self.recorder is not None:
@@ -796,10 +811,10 @@ class Tracer:
             if pk.chief_obstructed and self._filled:
                 obstruction.filled_chief(self.cfg, self._filled, pk, times)
             self.straight.set_blocking(pk, times)
-            if pk.chief_obstructed and self.bounds.annulus_diverges(pk, times):
+            if pk.chief_obstructed and self.footprint_bounds.annulus_diverges(pk, times):
                 return
             if self._watch and pk.power_bound_W is None:  # (also for a beam that leaves the scene: its tail may still meet a rated element on the way)
-                self.bounds.beside(pk, times, float(np.min(times[:, 0])))
+                self.footprint_bounds.beside(pk, times, float(np.min(times[:, 0])))
             if not surfaces or not np.isfinite(times[:, 0]).any():
                 self._leg_end(pk, times, pk.leg_crossed, None, None)
                 # the beam leaves the scene: a pupil ray a surface stops or turns on the way leaves the beam there
@@ -856,7 +871,7 @@ class Tracer:
                     self._finish(pk, parted, None)
                     return
             met = self.clipping.met_beside_chief(pk, diverged, nearest, lead, hits[-1])
-            self.bounds.tail_beside_chief(pk, lead, hits[-1], met)
+            self.footprint_bounds.tail_beside_chief(pk, lead, hits[-1], met)
             pk.alive = pk.alive & ~diverged
             step_t = straight.advance_to_surface(self.paths, self.power, pk, hits[-1], surf)
             crossing_alive = pk.alive.copy()
@@ -995,6 +1010,7 @@ class Tracer:
             "absorber": self.transmission.absorb, "aperture_stop": self.transmission.aperture_stop, "observe": self._do_observe,
             "neutral_density": self.transmission.neutral_density, "faraday_rotator": self.thin_elements.faraday_rotator,
             "diffraction_grating": self.grating.diffract, "complex_transmission": self.transmission.complex_transmission,
+            "modulator": self._do_modulator,
         }[inter.kind]
         p_before = pk.chief_power()
         self.power.children_W, self.power.losses, self.power.detail = 0.0, {}, ""
@@ -1205,6 +1221,9 @@ class Tracer:
 
     def _do_refract(self, pk: _Packet, surf: SurfaceG, h: Hits, inter: InteractionG) -> str | None:
         return self.interfaces.refract(pk, surf, h, inter)
+
+    def _do_modulator(self, pk: _Packet, surf: SurfaceG, h: Hits, inter: InteractionG) -> str | None:
+        return self.modulator.interact(pk, surf, h, inter)
 
     def _do_observe(self, pk: _Packet, surf: SurfaceG, h: Hits, inter: InteractionG) -> str | None:
         return self.observations.observe(pk, surf, h, inter)

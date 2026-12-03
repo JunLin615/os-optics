@@ -80,10 +80,10 @@ class RunNotReadable(ValueError):
 
 
 def _files_of(directory: Path) -> dict[str, bytes]:
-    from ..results.model import RUN_FILE_NAMES
+    from ..results.model import RUN_FILE_NAMES, _listed_patterns
 
     files: dict[str, bytes] = {}
-    for name in RUN_FILE_NAMES:
+    for name in (*RUN_FILE_NAMES, *_listed_patterns(directory / "manifest.json")):
         target = directory / name
         if target.is_file():
             try:

@@ -76,7 +76,7 @@ src/os_optics/
     rays/              non-sequential scheduling, packets, trace records and virtual observations
       propagation/     straight legs and gradient-index transport
       footprint/       surface bounds, aperture clipping, central obstructions and pupil cells
-      interactions/    interfaces, thin elements, transmission, gratings, crystals and second harmonics
+      interactions/    interfaces, thin elements, transmission, gratings, modulators, crystals and second harmonics
     interference/      two-beam analytic model
   layout/              footprint, keepout, beam envelope, moving envelope (Shapely, 2D/2.5D only)
   control/             actuators, sensors, Jacobian, Levenberg-Marquardt, recoverability, Monte Carlo

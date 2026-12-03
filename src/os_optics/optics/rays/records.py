@@ -59,6 +59,26 @@ RETARDANCE_UNAVAILABLE = "RETARDANCE_UNAVAILABLE"
 # the beam met a diffraction grating: its light goes on in the orders' branches
 GRATING_ORDERS = "GRATING_ORDERS"
 
+#: The cause (``numerical_context["cause"]``) of the OUT_OF_MODEL_SCOPE issue of a beam a modulator sends on with a power
+#: that is only bounded (``Tracer._do_modulator``): the device states no reflectance, a pattern diffracts the modulated light,
+#: a drive level has no phase at the light's wavelength, or the beam's polarization is not known where it decides the power.
+MODULATOR_POWER_BOUNDED = "MODULATOR_POWER_BOUNDED"
+#: The cause of the OUT_OF_MODEL_SCOPE issue of a modulator beam the trace does not follow (``numerical_context["reason"]``:
+#: ``NO_PHASE`` a pattern of drive levels without a response at the light's wavelength, ``EVANESCENT`` a phase ramp turning the
+#: light beyond grazing, ``INTO_DEVICE`` a mirror state turning it back into the device): its light goes to an unknown fate.
+MODULATOR_BEAM_NOT_FOLLOWED = "MODULATOR_BEAM_NOT_FOLLOWED"
+# the beam met a modulator: its light goes on in the beams it sent (none followed: the handler booked all of it)
+MODULATOR_BEAMS = "MODULATOR_BEAMS"
+#: The reason (``numerical_context["reason"]`` of a ``MODULATOR_POWER_BOUNDED`` issue) a modulator's beam carries its power as
+#: an upper bound only: the pixel lattice (every micromirror array: a blazed grating; an LCOS whose fill factor is below 1)
+#: or the pattern spreads that light into diffraction orders, so the geometric beam carries at most its state's share x
+#: ``fill_factor`` x reflectance; ``MODULATOR_FIELD`` (``results modulator``) computes the orders.
+MODULATOR_DIFFRACTION_IN_ANALYSIS = "MODULATOR_DIFFRACTION_IN_ANALYSIS"
+#: The reason (``EngineInputError.context["reason"]``, code ``INVALID_INPUT``) a trace refuses a modulator showing a pattern
+#: file whose array the scene was lowered without (``lower_scene(patterns=None)``): the trace never takes the pixels of a
+#: pattern it was not given for an unknown pattern; every caller that traces passes the pattern store.
+MODULATOR_PATTERN_NOT_SUPPLIED = "MODULATOR_PATTERN_NOT_SUPPLIED"
+
 # Power ledger sink kinds (where traced power leaves the modelled beams).
 SINK_DETECTED = "DETECTED"  # absorbed by an absorbing observation plane (a detector / dump face) on its active area
 SINK_OUTSIDE_ACTIVE_AREA = "OUTSIDE_ACTIVE_AREA"  # the part of a beam stopped at an absorbing plane that falls beside its active area
@@ -134,16 +154,16 @@ INTERACTION_LOSS_SINKS = {
     "polarizer": SINK_POLARIZER_REJECTION, "retarder": SINK_ELEMENT_TRANSMISSION_LOSS, "thin_lens": SINK_ELEMENT_TRANSMISSION_LOSS,
     "aperture_stop": SINK_ELEMENT_TRANSMISSION_LOSS, "neutral_density": SINK_ATTENUATOR_ABSORPTION,
     "faraday_rotator": SINK_ELEMENT_TRANSMISSION_LOSS, "diffraction_grating": SINK_UNMODELLED_RESPONSE,
-    "complex_transmission": SINK_ELEMENT_TRANSMISSION_LOSS,
+    "complex_transmission": SINK_ELEMENT_TRANSMISSION_LOSS, "modulator": SINK_UNMODELLED_RESPONSE,
 }
 
 #: Interaction kinds that send the beam they receive back on the side it came from, as a whole or in part.
-REFLECTIVE_KINDS = frozenset({"mirror", "beam_splitter"})
+REFLECTIVE_KINDS = frozenset({"mirror", "beam_splitter", "modulator"})
 
 # Lineage events that reverse the handedness of the transverse frame (a reflection).
 #: Lineage events of total internal reflection: at an isotropic face, and into either wave of a crystal (``_crystal_event``).
 TIR_EVENTS = frozenset({"tir", "tir_o", "tir_e"})
-REFLECTION_EVENTS = frozenset({"reflect", "split_reflect", "fresnel_reflection", "coating_reflection", "grating_reflect",
+REFLECTION_EVENTS = frozenset({"reflect", "split_reflect", "fresnel_reflection", "coating_reflection", "grating_reflect", "modulator",
                                "fresnel_reflection_o", "fresnel_reflection_e", "coating_reflection_o", "coating_reflection_e"}) | TIR_EVENTS
 
 #: sqrt(2): a Gaussian's 1/e^2 radius over the rms radius of its power about its centre.

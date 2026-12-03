@@ -67,6 +67,9 @@ class PreparedEvaluation:
     evaluations: int = 0
     monitor: Any = None
     running: bool = False
+    #: The configuration the handle's Project is of (``json_api.prepare_evaluation(document, configuration_id)``, or the
+    #: last one its evaluations selected); ``None``: a Project of its own.
+    configuration_id: str | None = None
 
     def row(self) -> dict[str, Any]:
         return {"handle": self.handle, "project_hash": self.project.content_hash(), "evaluations": self.evaluations,
@@ -95,7 +98,8 @@ class PreparedEvaluations:
         with self._lock:
             return self._room()
 
-    def add(self, session: EvaluationSession, project: ProjectDocumentV2) -> tuple[PreparedEvaluation | None, list[dict[str, Any]], dict[str, Any] | None]:
+    def add(self, session: EvaluationSession, project: ProjectDocumentV2,
+            configuration_id: str | None = None) -> tuple[PreparedEvaluation | None, list[dict[str, Any]], dict[str, Any] | None]:
         """Hold ``session`` under a new handle: ``(entry, eviction notices, None)``, or ``(None, [], refusal)`` when every
         handle held is evaluating and the bound leaves no room."""
 
@@ -104,7 +108,7 @@ class PreparedEvaluations:
             if refused is not None:
                 return None, [], refused
             handle = "evh_" + secrets.token_hex(HANDLE_ID_BYTES)
-            entry = PreparedEvaluation(handle, session, project)
+            entry = PreparedEvaluation(handle, session, project, configuration_id=configuration_id)
             self._held[handle] = entry
             return entry, self._evict(keep=handle), None
 

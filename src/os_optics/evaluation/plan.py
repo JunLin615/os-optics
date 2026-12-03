@@ -44,6 +44,8 @@ TARGET_SELECTION_INCOMPLETE = "TARGET_SELECTION_INCOMPLETE"
 #: Who asked for a capability the caller did not name: the targets selected with ``targets`` ask for the requirements.
 TARGET_SELECTION = "targets"
 TARGET_PREFIX = "target:"
+#: What a reading of a quantity (``local/readings.py``) requires a capability as: ``reading:<reading_id>``.
+READING_PREFIX = "reading:"
 
 
 class EvaluationPlanError(ValueError):
@@ -81,6 +83,19 @@ class TargetRequirement:
 
 
 @dataclass(frozen=True)
+class ReadingRequirement:
+    """One reading of a quantity the plan measures (``local/readings.py``): the capabilities its metric reads
+    (``requires``), those of them the request does not enable (``missing``: read as a target is without them) and those an
+    exclusion keeps from running (``excluded``: the reading is not computed; nothing is refused for it)."""
+
+    reading_id: str
+    metric: str
+    requires: tuple[str, ...] = ()
+    missing: tuple[str, ...] = ()
+    excluded: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class EvaluationPlan:
     """What an evaluation runs.
 
@@ -91,7 +106,8 @@ class EvaluationPlan:
     ``excluded_capabilities``: the capabilities those exclusions stand for, presets expanded, in execution order: every
     statement of why a capability did not run reads it (``EXCLUDED``). ``complete_scope``: the capabilities the request
     enables at this level. ``targets``: the selected targets with what each requires (empty when the requirements are not
-    executed); ``unselected_targets``: the declared targets the plan does not evaluate.
+    executed); ``unselected_targets``: the declared targets the plan does not evaluate. ``readings``: the readings of
+    quantities asked for (``plan_evaluation(readings=...)``) with what each requires.
     """
 
     requested: tuple[str, ...] = ()
@@ -103,6 +119,7 @@ class EvaluationPlan:
     targets: tuple[TargetRequirement, ...] = ()
     unselected_targets: tuple[str, ...] = ()
     excluded_capabilities: tuple[str, ...] = ()
+    readings: tuple[ReadingRequirement, ...] = ()
 
     def runs(self, capability_id: str) -> bool:
         """Whether the plan executes the capability."""
@@ -238,7 +255,8 @@ def _expand(ids: tuple[str, ...], scope: tuple[str, ...], level: str) -> tuple[l
 
 
 def plan_evaluation(requested: Iterable[str] | str, *, exclude: Iterable[str] | str = (), targets: Iterable[str] | None = None,
-                    request: Any = None, level: str = ENGINE, what: str = "requested") -> EvaluationPlan:
+                    request: Any = None, level: str = ENGINE, what: str = "requested",
+                    readings: Iterable[tuple[str, str]] | None = None) -> EvaluationPlan:
     """The plan of an evaluation of ``request`` (a ``ValidationRequest``; ``None``: the table alone, every capability
     enabled and no target known) that asks for ``requested`` -- capability ids and presets (``complete``: every capability
     the request enables; ``readings``: the plane readings).
@@ -250,7 +268,10 @@ def plan_evaluation(requested: Iterable[str] | str, *, exclude: Iterable[str] | 
     record of the local workflow). ``level``: ``engine`` (the capabilities of
     ``os_optics.evaluate``) or ``local`` (those and the local workflow's, with the local members of the presets).
     ``what``: the name of the caller's parameter that holds ``requested`` (``capabilities`` of ``os_optics.evaluate``,
-    ``outputs`` of the local workflow): a refusal names the parameter the caller wrote.
+    ``outputs`` of the local workflow): a refusal names the parameter the caller wrote. ``readings``: ``(reading_id, metric)``
+    of each reading of a quantity (``local/readings.py``): the plan adds the capabilities its metric reads, each with
+    ``needed_by`` ``reading:<reading_id>``, as it does for a target's; a reading that needs an excluded capability is planned
+    without it (``ReadingRequirement.excluded``: it is not computed) and refuses nothing.
     """
     names, excluded_names = _ids(requested), _ids(exclude)
     _check_ids(names, level, what)
@@ -319,6 +340,25 @@ def plan_evaluation(requested: Iterable[str] | str, *, exclude: Iterable[str] | 
     def needs(capability_id: str) -> tuple[str, ...]:
         return _requires(capability_id, request, scope, level)
 
+    read: list[ReadingRequirement] = []
+    if readings is not None:
+        from ..validation.metrics import METRIC_REQUIRES  # (the metric registry: it imports the capability table)
+
+        for reading_id, metric in readings:
+            requires = METRIC_REQUIRES.get(metric, ())
+            missing = tuple(need for need in requires if request is not None and disabled_reason(need, request))
+            kept = [need for need in requires if need not in missing]
+            barred = tuple(c for c in (row.id for row in CAPABILITIES) if c in excluded
+                           and any(need == c or _reaches(need, c, needs) for need in kept))
+            if not barred:
+                for need in kept:
+                    if need not in origin:
+                        key = f"{READING_PREFIX}{reading_id}"
+                        origin[need], needed_by[need] = key, key
+                        wanted.append(need)
+                        close(need)
+            read.append(ReadingRequirement(reading_id, metric, tuple(requires), missing, barred))
+
     for name in (row.id for row in CAPABILITIES):
         if name in excluded and name in origin:
             by_preset = {"excluded_by": excluded_via[name]} if name in excluded_via else {}
@@ -346,7 +386,7 @@ def plan_evaluation(requested: Iterable[str] | str, *, exclude: Iterable[str] | 
         added=tuple(AddedCapability(c, needed_by[c]) for c in executed if c in needed_by),
         complete=all(c in origin for c in scope) and not unselected, excluded=_ordered(excluded_names), complete_scope=scope,
         targets=tuple(requirements), unselected_targets=unselected,
-        excluded_capabilities=tuple(row.id for row in CAPABILITIES if row.id in excluded))
+        excluded_capabilities=tuple(row.id for row in CAPABILITIES if row.id in excluded), readings=tuple(read))
 
 
 def _named(key: str, metrics: dict[str, str]) -> str:
@@ -465,5 +505,5 @@ def _incomplete_text(name: str, needed_by: dict[str, str], origin: dict[str, str
 
 __all__ = ["CAPABILITY_NOT_ENABLED", "EXCLUDED_CAPABILITY_REQUIRED", "TARGET_SELECTION_INCOMPLETE", "UNKNOWN_CAPABILITY",
            "UNKNOWN_TARGET", "AddedCapability",
-           "EvaluationPlan", "EvaluationPlanError", "TargetRequirement", "disabled_reason", "enabled_capabilities",
+           "EvaluationPlan", "EvaluationPlanError", "ReadingRequirement", "TargetRequirement", "disabled_reason", "enabled_capabilities",
            "plan_evaluation"]

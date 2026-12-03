@@ -1,0 +1,1288 @@
+"""The light a placed spatial light modulator returns, from its pixels: the ``MODULATOR_FIELD`` kernel.
+
+This module computes; ``results`` callers wire it to a run (they resolve the device, its pattern, the beams reaching its
+active face and an observation plane, and build the analysis document with ``os_optics.analysis.document``). It takes
+
+* the device (``ModulatorModelV1``, its Engine interaction ``contracts.optics.ModulatorInteraction`` or its lowered
+  ``scene.model.ModulatorG``: the same grid, response and tilts; ``device_of``),
+* the pattern it shows (an array ``[rows][columns]`` of the full pixel array, or one value for every pixel) and what its
+  values are (``PHASE_RAD``, ``LEVELS``, ``BINARY``),
+* the TEM00 beams on its active face, in the device frame (``IncidentBeam``),
+* the request (``contracts.modulator_field.ModulatorFieldRequestV1``) and, for a ``COLLECTION`` output, the observation
+  plane in the device frame (``CollectionPlane``),
+
+and returns plain arrays and a dict of JSON-ready scalars (``ModulatorFieldResult``).
+
+Frame and signs: the device conventions (``design_catalog.modulator``, ``optics/modulator.py``). Device +X is u, +Y is v,
++Z the outward normal; light arrives from +Z and leaves toward +Z. Pixel ``(row r, column c)`` is centred at ``x = (c -
+(Nx - 1) / 2) pitch_x``, ``y = ((Ny - 1) / 2 - r) pitch_y`` (row 0 at +Y). Time dependence ``exp(-i w t)``, a wave
+``exp(+i k d . r)``; a pixel multiplies the reflected field by ``amplitude exp(+i phase)``.
+
+Field model (scalar, Fraunhofer):
+
+1. The region of interest is the smallest rectangle of pixels holding every pixel within ``roi_beam_radii`` beam radii of a
+   beam's centre (its footprint on the face, widened by the tilt), clipped to the array; every array reported keeps the
+   original pixel indices (``roi``).
+2. Each beam's field is sampled at the pixel centres: ``g = sqrt(2 |d_z| / (pi w1 w2)) exp(-(t1^2 / w1^2 + t2^2 / w2^2))
+   exp(i k (d_x dx + d_y dy + t1^2 / (2 R1) + t2^2 / (2 R2)))`` for unit power (``t1``, ``t2``: the in-plane offset along
+   the beam's axes; ``|d_z|``: the cosine of incidence, the flux through the face). The field is taken constant over a
+   pixel apart from the incident tilt. That holds for a beam whose radius along each pixel axis (``_pixel_radii``) is at
+   least ``BEAM_RADIUS_MIN_PITCHES`` (4) pitches: there a uniform pattern's strongest order lies within 1 % of its value
+   for a wide beam (0.9 % at fill factor 0.9; 0.4 % at 6 pitches, 0.13 % at 10, 3.6 % at 2). Below, every value but the
+   incident power is out of the model's domain (``validity.beam_resolved`` false, ``BEAM_BELOW_PIXEL_SCALE``): the field
+   varies within a pixel. A beam narrower than ``BEAM_SAMPLES_PER_RADIUS`` centre samples per radius (2 pitches) has its
+   irradiance integrated over each pixel (each pixel's amplitude the root of its mean irradiance, its phase the
+   centre's), so its power on the array is its integral over the pixels, never above the beam's power.
+3. The active aperture of a pixel is the centred rectangle ``a = pitch sqrt(fill_factor)`` per axis (the contract's
+   rectangle of the pixel's aspect ratio); light on the gaps is not delivered.
+4. ``LCOS_PHASE``: the field across the beam is split as the trace splits it (``optics.modulator.modulated_basis``):
+   along ``a_t``, the direction across the beam nearest the modulated axis (``modulated_polarization_angle_deg`` from +X
+   toward +Y), and ``b_t = d x a_t``. The beam's ``jones`` gives the field's x and y; its z follows, ``-(d_x E_x + d_y
+   E_y) / d_z``. The ``a_t`` component is multiplied by ``amplitude exp(i phase)`` of each pixel (a ``LEVELS`` pattern
+   through the phase response at the light's wavelength); the ``b_t`` component is reflected unmodulated. The two are
+   mutually incoherent in the maps (they are orthogonal polarizations); an unpolarized beam puts half its power in each.
+   A beam whose polarization is not known (``polarization_known`` false: in a run, light the trace follows with its power
+   bounded and no field, or with an open relative phase) is taken as an equal split for the maps, which are then an
+   estimate, and every summed relative power states its bounds over every polarization (``*_bounds``, reason
+   ``POLARIZATION_UNKNOWN``): its two components add in irradiance, so the value lies between the beam all along ``a_t``
+   and all along ``b_t``, ``value +/- sum |P_a - P_b| / 2`` over such beams. Each pixel's aperture radiates about the
+   specular direction: ``E(alpha, beta) = (a_x a_y / lambda) sinc(a_x (alpha - alpha_0) / lambda) sinc(a_y (beta - beta_0)
+   / lambda)``.
+5. ``DMD_BINARY_TILT``: a mirror in state ``s`` (1: on, 0: off) radiates its aperture's pattern about the direction the
+   tilted mirror reflects the beam into (``reflect(d, n_s)``, ``n_s`` from ``optics.modulator.dmd_normals``):
+   ``E_s(alpha, beta) = (a_x a_y / lambda) sinc(a_x (alpha - alpha_s) / lambda) sinc(a_y (beta - beta_s) / lambda)``; the
+   two states add coherently, each with its flux-conserving amplitude factor (power normalization): ``F = c_on E_on AF_on +
+   c_off E_off AF_off``.
+6. The array factor ``AF_s(alpha, beta) = sum_n c_n exp(-i k ((alpha - alpha_0) x_n + (beta - beta_0) y_n))`` over the
+   region's pixels is a matrix Fourier transform onto the requested grid: two matrix products, ``E_beta C E_alpha^T``,
+   any grid, no transform-size limit.
+
+Power normalization. ``relative`` values are fractions of the power incident on the pixel array (the region's pixel-sampled
+power of each beam). The density over direction cosines is the obliquity-weighted scalar Fraunhofer density
+``gamma |F|^2`` (``gamma = sqrt(1 - alpha^2 - beta^2)``, zero for evanescent directions), each independent field (an LCOS
+component; a DMD's two states together) scaled so that its total over all propagating directions equals its total power
+on the active apertures (``Parseval: sum_n |c_n|^2 a_x a_y``)::
+
+    rho(alpha, beta) = sum_fields kappa gamma |F|^2 / P_array,   kappa = sum_n |c_n|^2 a_x a_y / integral_{alpha^2+beta^2<1} gamma |F|^2
+
+A DMD field's two states conserve their flux each: a tilted mirror sends out the power it receives, while a wave leaving at
+``gamma_s`` (the cosine of state ``s``'s reflected direction about the device normal) carries ``gamma_s`` times its field's power
+through the face, so one ``kappa`` for both would weight the off cluster by ``gamma_off / gamma_on`` (cos 48 deg for +/-12 deg
+mirrors lit at 24 deg) and give the difference to the on cluster. Each state takes the amplitude factor ``c_s``, ``c_s^2``
+proportional to ``P_s / T_ss`` (``P_s = sum_{n in s} |c_n|^2 a_x a_y`` its power on its active apertures, ``T_ss`` its own
+propagating integral; to first order ``sqrt(gamma_in / gamma_s)``, the tilted facet's flux correction), so that each state alone
+carries ``P_s`` over the propagating directions; ``kappa`` then brings the coherent sum, the states' interference included, to
+the field's power. The factors are relative to the smallest (that state keeps 1 exactly), so a field of one state (a uniform
+pattern, an LCOS component) is computed exactly as without them; the summary reports them (``beams[].state_scale``).
+
+so the relative power over all propagating directions is the delivered fraction: ``fill_factor`` for a DMD,
+``fill_factor (|J_a|^2 <amplitude^2> + |J_b|^2)`` for an LCOS (``<amplitude^2>`` weighted by the incident power). No power
+is lost to evanescent waves or to the obliquity factor. The propagating integral uses the pixel lattice's periodicity:
+``|AF|^2`` is a trigonometric polynomial whose lags are the pixel offsets, so the integral is ``G_x G_y sum_lags R_lag
+w_lag`` with ``R`` the autocorrelation of the pixel field (a zero-padded FFT) and ``w`` the Fourier coefficients of the
+obliquity-weighted envelope summed over all lattice replicas (``G = lambda / pitch``). ``w`` is resolved with
+``NORMALIZATION_ZONE_SAMPLES`` (32) samples per lattice period and its lags truncated at half of that, so the integral is
+a quadrature, not exact. Against a sum over every propagating order, the hemisphere holds the delivered fraction within
+1e-4 (relative) near normal incidence, 5e-4 up to 40 deg and 2e-3 up to 60 deg for pitches of 1.9 wavelengths and more;
+the error falls with a coarser pitch (6e-4 at 60 deg for 3.8 wavelengths): the obliquity's root at the horizon is what the
+samples resolve least. Several beams add in irradiance, weighted by their power on the array.
+
+``absolute`` values are the relative values times the incident power on the array times the reflectance: ``KNOWN`` when
+every beam's power and the reflectance are stated, else an upper bound with the reason ``REFLECTANCE_NOT_STATED`` (the
+reflectance taken as 1) and / or ``INCIDENT_POWER_UNKNOWN`` (a beam's power bound used), else unavailable
+(``INCIDENT_POWER_UNKNOWN``). The scalars ``normalization`` state which.
+
+Outputs (``contracts/modulator_field.py``): ``FOURIER_LENS`` irradiance ``rho / f^2`` (1/mm^2 relative) on ``u = f (alpha -
+alpha_0)``, ``v = f (beta - beta_0)`` with ``(alpha_0, beta_0)`` the reference beam's specular direction (the strongest
+beam's); ``DIRECTIONS`` the density ``rho`` and the bin powers ``rho d_alpha d_beta``; ``ORDERS`` the bin powers summed per
+order cell (``|alpha - alpha_p| <= lambda / (2 P_x pitch_x)``, likewise along beta), sampled at ``max(MIN_SAMPLES_PER_ORDER,
+ceil(N / P))`` points per cell (``N`` the region's pixels along that axis: one lattice period holds ``N`` samples, which
+sums its trigonometric polynomial exactly); ``COLLECTION`` the bin powers whose ray from the beam's hit point lands inside
+the plane's aperture (bins of ``lambda / (N pitch)``, finer where the aperture's directions span fewer than
+``COLLECTION_MIN_BINS_ACROSS`` of them; ``step`` per beam), valid in the far field only (below); ``DEVICE_PLANE`` the reflected relative field at the pixel centres,
+normalized so that ``sum |E|^2 a_x a_y`` is the delivered relative power (LCOS ``field_a`` / ``field_b`` along ``a_t`` /
+``b_t``; ``field_x`` / ``field_y`` the x and y of the field, its z following as for ``jones``, where every beam states its
+polarization). Maps are ``[rows][columns]`` with rows along v
+(beta) ascending and columns along u (alpha) ascending. Complex fields carry ``sqrt`` of their share of ``rho`` (the
+focal field also the lens factor ``-i / f``), one per beam (axis 0) and per field (LCOS ``field_a`` / ``field_b``, DMD
+``field``).
+
+Validity: scalar diffraction of a thin pixelated plane (no fringing between pixels, no pixel crosstalk, no
+polarization change apart from the LCOS projection), each beam at least ``BEAM_RADIUS_MIN_PITCHES`` pitches across
+(``BEAM_BELOW_PIXEL_SCALE``, step 2). ``FOURIER_LENS`` is paraxial about the reference direction: its marginal sine (the
+region's half diagonal over f plus the grid's largest sine) above ``SCALAR_SINE_LIMIT`` puts the maps out of the model's
+domain (``NA_ABOVE_SCALAR_LIMIT``). ``COLLECTION`` projects each direction straight from the beam's hit point, the far field
+of the light leaving the device: on a plane in a beam's near field the light has still to spread into its directions
+(``_far_field``). Each outgoing beam is a Gaussian beam of the incident ``q = z + i z_R`` scaled by the footprint's stretch
+``m^2 = (gamma_out / gamma_in)^2``; at a distance ``L`` the projection gives it the squared radius ``w0^2 (L / z_R)^2``,
+the propagation ``w0^2 (1 + ((z + L) / z_R)^2)``. Over the plane's box of distances and outgoing cosines the ratio of the two
+and the most two Gaussians of those widths can differ over any area (their total variation distance, per axis, summed)
+bound the projection's error, a fraction of the delivered light (``collection.far_field.error_bound``); above
+``COLLECTION_FAR_FIELD_MAX_ERROR`` (1 %) the collected values are out of the model's domain (``COLLECTION_NOT_FAR_FIELD``). For
+a beam whose waist lies on the device at normal incidence that is a plane nearer than ``COLLECTION_FAR_FIELD_RAYLEIGH_RANGES``
+(6.92) Rayleigh ranges; a beam converging or diverging on the device needs more (its waist's distance enters to first order).
+Measured against Gaussian propagation (waist on, before or past the device, disks centred or off the spot) the projection
+stays within its bound (+1.5e-3, its bins' quadrature) and within 0.6 % wherever it states the far field. The orders are taken
+as separate beams (the plane far enough for them not to overlap).
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+from pydantic import ValidationError
+
+from .._vendor.shared_contracts.design_catalog.modulator import LinearPhaseResponseV1, ModulatorModelV1
+from ..contracts.modulator_field import (
+    CollectionOutputV1,
+    DevicePlaneOutputV1,
+    DirectionsOutputV1,
+    FourierLensOutputV1,
+    ModulatorFieldRequestV1,
+    OrdersOutputV1,
+)
+from ..contracts.optics import ModulatorInteraction, ModulatorLinearResponse
+from ..manifest.canonical import hash_exact
+from ..optics import apertures
+from ..optics.modulator import (
+    ModulatorResponseG,
+    PixelRoi,
+    crop,
+    dmd_normals,
+    illuminated_roi,
+    in_plane_axis,
+    levels_problem,
+    modulated_basis,
+    pattern_phases,
+    pixel_centers,
+    response_at,
+)
+from ..scene.model import ApertureG, ModulatorG
+from ..units import NM_TO_MM
+from .pupil_field import NA_ABOVE_SCALAR_LIMIT, SCALAR_SINE_LIMIT, WAVELENGTH_TOLERANCE_NM
+
+Array = NDArray[np.float64]
+CArray = NDArray[np.complex128]
+
+MODULATOR_FIELD_ANALYSIS = "MODULATOR_FIELD"
+MODULATOR_FIELD_ANALYSIS_VERSION = "1.0"
+#: The ``ModelBasis.model_id`` of the analysis.
+MODEL_ID = "scalar_fraunhofer_pixelated_modulator"
+MODEL_NAME = "Scalar Fraunhofer diffraction of a pixelated modulator lit by TEM00 beams"
+ASSUMPTIONS = (
+    "scalar diffraction of a thin pixelated plane: no fringing fields, pixel crosstalk or polarization change besides the LCOS projection",
+    "each pixel's active aperture is the centred rectangle pitch * sqrt(fill_factor) per axis; light on the gaps is not delivered",
+    "the incident field is taken at the pixel centres, constant over a pixel apart from the incident tilt (a beam radius of at least four pitches)",
+    "a micromirror radiates its aperture's pattern about the direction its tilted face reflects the beam into",
+    "obliquity-weighted density gamma |F|^2, each field's propagating total equal to its power on the active apertures",
+    "each micromirror state sends into the propagating directions the power its mirrors receive (flux conserved per state)",
+    "beams add in irradiance; an LCOS's modulated and orthogonal components add in irradiance",
+)
+
+# refusal codes (ModulatorFieldError.code)
+MODULATOR_FIELD_INVALID = "MODULATOR_FIELD_INVALID"
+WAVELENGTH_REQUIRED = "MODULATOR_FIELD_WAVELENGTH_REQUIRED"
+NO_BEAMS = "MODULATOR_FIELD_NO_BEAMS"
+NO_LIGHT_ON_ARRAY = "MODULATOR_FIELD_NO_LIGHT_ON_ARRAY"
+BEAM_INVALID = "MODULATOR_FIELD_BEAM_INVALID"
+BEAM_POWER_UNKNOWN = "MODULATOR_FIELD_BEAM_POWER_UNKNOWN"
+RESPONSE_MISSING = "MODULATOR_FIELD_RESPONSE_MISSING"
+PATTERN_INVALID = "MODULATOR_FIELD_PATTERN_INVALID"
+PATTERN_CONTENT_UNSUPPORTED = "MODULATOR_FIELD_PATTERN_CONTENT_UNSUPPORTED"
+GRID_TOO_LARGE = "MODULATOR_FIELD_GRID_TOO_LARGE"
+COLLECTION_REQUIRED = "MODULATOR_FIELD_COLLECTION_REQUIRED"
+COLLECTION_INVALID = "MODULATOR_FIELD_COLLECTION_INVALID"
+# reasons of an absolute value that is a bound or unavailable
+REFLECTANCE_NOT_STATED = "REFLECTANCE_NOT_STATED"
+INCIDENT_POWER_UNKNOWN = "INCIDENT_POWER_UNKNOWN"
+# reason of an LCOS value bounded over every polarization (a beam's polarization not known)
+POLARIZATION_UNKNOWN = "POLARIZATION_UNKNOWN"
+# reason of values outside the model's domain: a beam narrower than BEAM_RADIUS_MIN_PITCHES pixels
+BEAM_BELOW_PIXEL_SCALE = "BEAM_BELOW_PIXEL_SCALE"
+# reason of collected values outside the model's domain: the plane lies in the near field of a beam (_far_field_error)
+COLLECTION_NOT_FAR_FIELD = "COLLECTION_NOT_FAR_FIELD"
+# states of the absolute values and of the beam weights
+KNOWN = "KNOWN"
+BOUNDED = "BOUNDED"
+UNAVAILABLE = "UNAVAILABLE"
+STATED = "STATED"
+UPPER_BOUNDS = "UPPER_BOUNDS"
+
+LCOS = "lcos_phase"
+DMD = "dmd_binary_tilt"
+CONTENTS = {LCOS: ("phase_rad", "levels"), DMD: ("binary",)}
+
+#: Samples per lattice period of the obliquity-weighted envelope whose Fourier coefficients give the propagating integral;
+#: lags up to half of it enter (the envelope's coefficients beyond the first few lags come from the obliquity and the
+#: horizon only, and are small).
+NORMALIZATION_ZONE_SAMPLES = 32
+#: The model takes the incident field constant over a pixel: a beam's radius along each pixel axis (its amplitude's 1/e
+#: half width there) is at least this many pitches, else its values are out of the model's domain
+#: (``BEAM_BELOW_PIXEL_SCALE``; module docstring, step 2: the error it allows).
+BEAM_RADIUS_MIN_PITCHES = 4.0
+#: The fewest samples per beam radius along each pixel axis of a beam's irradiance integrated over each pixel; a beam
+#: coarser than this on the pixel centres is sampled there (one sample per pixel).
+BEAM_SAMPLES_PER_RADIUS = 2.0
+#: A beam whose direction runs within this of the modulated axis has no modulated field direction (grazing incidence).
+BASIS_ZERO_TOLERANCE = 1e-12
+#: The fewest samples per order cell of an order table.
+MIN_SAMPLES_PER_ORDER = 4
+#: The most direction bins one evaluation computes (an order table, a collection grid).
+MAX_GRID_POINTS = 4194304
+#: Points per side of the bounding box of an aperture traced to directions (the box of a projected aperture).
+COLLECTION_EDGE_POINTS = 64
+#: Bins added on each side of a collection grid beyond the aperture's directions.
+COLLECTION_MARGIN_BINS = 2
+#: The fewest bins a collection grid puts across the directions of the plane's active area along each axis: its bins are
+#: ``lambda / (N pitch)`` (the region's resolution) or finer, so that an area whose directions span only a few of those bins
+#: is not counted in whole bins (at 64 bins across, a disk on a Gaussian beam is summed within 1e-3 of its integral).
+COLLECTION_MIN_BINS_ACROSS = 64
+#: The most a ``COLLECTION``'s far-field projection may be off, as a fraction of the light the device delivers, for the
+#: collected power to be in the model's domain (``_far_field_error``): above it the collected values are out of the model's
+#: domain (``COLLECTION_NOT_FAR_FIELD``). For a beam whose waist lies on the device at normal incidence this is a plane at
+#: least ``COLLECTION_FAR_FIELD_RAYLEIGH_RANGES`` Rayleigh ranges away.
+COLLECTION_FAR_FIELD_MAX_ERROR = 0.01
+#: The distance, in Rayleigh ranges of a beam whose waist lies on the device at normal incidence, at which the far-field
+#: error bound reaches ``COLLECTION_FAR_FIELD_MAX_ERROR`` (documentation: the check itself uses each beam's own state).
+COLLECTION_FAR_FIELD_RAYLEIGH_RANGES = 6.92
+#: A beam's axis_x is perpendicular to its direction within this cosine; its direction is a unit vector within this.
+AXIS_TOLERANCE = 1e-6
+#: The analysis's beams are mutually incoherent: the field of each is reported on its own.
+COMPOSITION = "INCOHERENT"
+
+
+class ModulatorFieldError(Exception):
+    """A request that is not valid, or a device, pattern or illumination no field can be built from: no analysis is made."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+@dataclass(frozen=True)
+class IncidentBeam:
+    """A TEM00 beam on the modulator's active face, in the device frame: the chief ray meets the face (``z = 0``) at
+    ``position_mm`` ``(x, y)`` travelling along the unit ``direction`` (its z component negative: the light arrives from
+    +Z); ``radius_mm`` are the 1/e^2 intensity radii along the transverse unit ``axis_x`` and ``direction x axis_x``, and
+    ``curvature_radius_mm`` their wavefront radii (positive diverging; ``None``: flat). ``jones``: the x and y components of
+    the field across the beam in the device frame (its z component follows, the field being transverse to ``direction``;
+    ``None``: unpolarized light, an equal incoherent mix of any two orthogonal states). ``polarization_known`` false: the
+    beam's polarization is not known (``jones`` is not read): the LCOS split, and every value resting on it, is bounded over
+    every polarization. ``power_w`` the beam's power when known, else ``power_upper_w`` a bound when one is known.
+    ``wavelength_nm``: vacuum wavelength."""
+
+    position_mm: tuple[float, float]
+    direction: tuple[float, float, float]
+    radius_mm: tuple[float, float]
+    axis_x: tuple[float, float, float]
+    wavelength_nm: float
+    curvature_radius_mm: tuple[float | None, float | None] = (None, None)
+    jones: tuple[complex, complex] | None = None
+    power_w: float | None = None
+    power_upper_w: float | None = None
+    label: str = ""
+    polarization_known: bool = True
+
+    @classmethod
+    def from_q(cls, *, position_mm: tuple[float, float], direction: tuple[float, float, float], axis_x: tuple[float, float, float],
+               q_mm: tuple[complex, complex], wavelength_nm: float, **rest: Any) -> IncidentBeam:
+        """A beam from its complex beam parameters ``q = z + i z_R`` (mm, in air, ``M^2 = 1``) along ``axis_x`` and the
+        second axis: ``1 / q = 1 / R - i lambda / (pi w^2)``."""
+
+        lam = wavelength_nm * NM_TO_MM
+        radii, curvatures = [], []
+        for q in q_mm:
+            modulus2 = q.real * q.real + q.imag * q.imag
+            radii.append(math.sqrt(lam * modulus2 / (math.pi * q.imag)))
+            curvatures.append(None if q.real == 0.0 else modulus2 / q.real)
+        return cls(position_mm=position_mm, direction=direction, radius_mm=(radii[0], radii[1]), axis_x=axis_x,
+                   wavelength_nm=wavelength_nm, curvature_radius_mm=(curvatures[0], curvatures[1]), **rest)
+
+
+@dataclass(frozen=True)
+class CollectionPlane:
+    """An observation plane in the device frame: its origin, unit normal and unit ``u_axis`` (its v axis is ``normal x
+    u_axis``) and its active ``aperture`` in its ``(u, v)`` coordinates (bounded)."""
+
+    origin_mm: tuple[float, float, float]
+    normal: tuple[float, float, float]
+    u_axis: tuple[float, float, float]
+    aperture: ApertureG
+
+
+@dataclass(frozen=True)
+class ModulatorFieldResult:
+    """``scalars``: JSON-ready values (numbers, strings, lists, dicts); ``arrays``: named NumPy arrays (complex fields
+    complex)."""
+
+    scalars: dict[str, Any]
+    arrays: dict[str, NDArray[Any]]
+
+
+@dataclass(frozen=True)
+class _Device:
+    mechanism: str
+    pixel_count: tuple[int, int]
+    pitch_mm: tuple[float, float]
+    fill_factor: float
+    reflectance: float | None
+    responses: tuple[ModulatorResponseG, ...] = ()
+    modulated_angle_deg: float | None = None
+    on_tilt_deg: float | None = None
+    off_tilt_deg: float | None = None
+    tilt_axis_angle_deg: float | None = None
+
+
+@dataclass
+class _State:
+    """One field of a beam over the region: its pixel values (demodulated about the beam's specular direction), the
+    direction its aperture pattern is centred on and the amplitude factor its radiation takes in the coherent sum
+    (``scale``: a DMD mirror state's per-state flux normalization, module docstring; 1 for a field of one state)."""
+
+    values: CArray
+    centre: tuple[float, float]
+    scale: float = 1.0
+
+
+@dataclass
+class _Field:
+    name: str
+    states: list[_State]
+    kappa: float = 1.0
+    power: float = 0.0
+
+
+@dataclass
+class _Light:
+    beam: IncidentBeam
+    direction: Array
+    axes: tuple[Array, Array]
+    incident: CArray
+    power_on_array: float
+    fields: list[_Field] = field(default_factory=list)
+    weight: float = 1.0
+    phase_constant: complex = 1.0 + 0.0j
+    directions: dict[str, list[float]] = field(default_factory=dict)
+    fractions: dict[str, float | None] = field(default_factory=dict)
+    # LCOS: the modulated and orthogonal field directions across the beam (``optics.modulator.modulated_basis``)
+    basis: tuple[Array, Array] | None = None
+    # STATED, UNPOLARIZED or UNKNOWN; for UNKNOWN on an LCOS the fractions' bounds over every polarization
+    polarization: str = "STATED"
+    fraction_bounds: dict[str, list[float]] = field(default_factory=dict)
+    # irradiance samples per pixel along x and y (1: the pixel centre), the beam's radius along x and y in pitches
+    samples: tuple[int, int] = (1, 1)
+    radius_pitches: tuple[float, float] = (math.inf, math.inf)
+
+    @property
+    def open_split(self) -> bool:
+        """An LCOS beam whose split between the modulated and orthogonal components is not known."""
+
+        return self.polarization == "UNKNOWN" and self.basis is not None
+
+
+def parse_request(request: Any) -> ModulatorFieldRequestV1:
+    if isinstance(request, ModulatorFieldRequestV1):
+        return request
+    try:
+        return ModulatorFieldRequestV1.model_validate(request)
+    except ValidationError as exc:
+        problems = "; ".join(f"{'.'.join(str(p) for p in e['loc']) or 'request'}: {e['msg']}" for e in exc.errors(include_url=False))
+        raise ModulatorFieldError(MODULATOR_FIELD_INVALID, f"the modulator-field request is not valid: {problems}") from None
+
+
+def _response_of(response: Any) -> ModulatorResponseG:
+    if isinstance(response, ModulatorResponseG):
+        return response
+    linear = isinstance(response, (LinearPhaseResponseV1, ModulatorLinearResponse))
+    data_kind = str(response.data_kind).lower()
+    if linear:
+        return ModulatorResponseG("linear", float(response.wavelength_nm), int(response.levels), data_kind, stroke_rad=float(response.stroke_rad))
+    amplitude = None if response.amplitude is None else tuple(float(a) for a in response.amplitude)
+    return ModulatorResponseG("table", float(response.wavelength_nm), len(response.phase_rad), data_kind,
+                              phase_rad=tuple(float(p) for p in response.phase_rad), amplitude=amplitude)
+
+
+def device_of(model: ModulatorModelV1 | ModulatorInteraction | ModulatorG) -> _Device:
+    """The device arithmetic needs of a modulator definition: the Project / catalog model, its Engine interaction or its
+    lowered form (they describe the same device)."""
+
+    if isinstance(model, ModulatorModelV1):
+        lcos = model.mechanism == "LCOS_PHASE"
+        reflectance = model.reflectance if lcos else model.mirror_reflectance
+        responses = model.phase_responses or ()
+    elif isinstance(model, ModulatorInteraction):
+        lcos = model.mechanism == LCOS
+        reflectance = model.reflectance if lcos else model.mirror_reflectance
+        responses = model.responses or ()
+    elif isinstance(model, ModulatorG):  # (its reflectance is the LCOS's or the mirrors', whichever the device states)
+        lcos, reflectance, responses = model.mechanism == LCOS, model.reflectance, model.responses
+    else:
+        raise ModulatorFieldError(MODULATOR_FIELD_INVALID, f"a modulator is a ModulatorModelV1, ModulatorInteraction or ModulatorG, not {type(model).__name__}")
+
+    def number(value: Any) -> float | None:
+        return None if value is None else float(value)
+
+    return _Device(mechanism=LCOS if lcos else DMD, pixel_count=(int(model.pixel_count[0]), int(model.pixel_count[1])),
+                   pitch_mm=(float(model.pitch_mm[0]), float(model.pitch_mm[1])), fill_factor=float(model.fill_factor),
+                   reflectance=number(reflectance), responses=tuple(_response_of(r) for r in responses),
+                   modulated_angle_deg=number(model.modulated_polarization_angle_deg), on_tilt_deg=number(model.on_tilt_deg), off_tilt_deg=number(model.off_tilt_deg),
+                   tilt_axis_angle_deg=number(model.tilt_axis_angle_deg))
+
+
+def _content(content: str, device: _Device) -> str:
+    name = str(content).lower()
+    if name not in CONTENTS[device.mechanism]:
+        raise ModulatorFieldError(PATTERN_CONTENT_UNSUPPORTED, f"a {device.mechanism} modulator shows {' or '.join(c.upper() for c in CONTENTS[device.mechanism])} "
+                                                               f"patterns, not {str(content).upper()}")
+    return name
+
+
+def _pattern(pattern: Any, content: str, device: _Device, response: ModulatorResponseG | None) -> float | NDArray[Any]:
+    """The pattern checked against the device and its content (module docstring of ``design_catalog.modulator``)."""
+
+    columns, rows = device.pixel_count
+    if isinstance(pattern, np.ndarray):
+        if pattern.shape != (rows, columns):
+            raise ModulatorFieldError(PATTERN_INVALID, f"the pattern has shape {list(pattern.shape)}; the device's is [rows, columns] = [{rows}, {columns}]")
+        kind = pattern.dtype.kind
+        if content == "phase_rad" and (kind != "f" or not bool(np.all(np.isfinite(pattern)))):
+            raise ModulatorFieldError(PATTERN_INVALID, "a PHASE_RAD pattern holds finite floating-point phases in rad")
+        if content == "levels" and kind not in "iu":
+            raise ModulatorFieldError(PATTERN_INVALID, "a LEVELS pattern holds integer drive levels")
+        if content == "binary" and (kind not in "biu" or not bool(np.all((pattern == 0) | (pattern == 1)))):
+            raise ModulatorFieldError(PATTERN_INVALID, "a BINARY pattern holds 0 (off) or 1 (on) per mirror")
+        values: float | NDArray[Any] = pattern
+    else:
+        value = float(pattern)
+        if not math.isfinite(value) or (content == "binary" and value not in (0.0, 1.0)):
+            raise ModulatorFieldError(PATTERN_INVALID, f"a uniform {content.upper()} pattern cannot show {pattern!r}")
+        values = value
+    if content == "levels" and response is not None:
+        problem = levels_problem(np.atleast_1d(np.asarray(values, dtype=np.float64)), response)
+        if problem is not None:
+            raise ModulatorFieldError(PATTERN_INVALID, f"the LEVELS pattern does not fit the response: {problem}")
+    return values
+
+
+def _select(beams: Sequence[IncidentBeam], wavelength_nm: float | None) -> tuple[float, list[IncidentBeam]]:
+    if not beams:
+        raise ModulatorFieldError(NO_BEAMS, "no beam reaches the modulator's active face")
+    if wavelength_nm is None:
+        lines: list[float] = []
+        for beam in beams:
+            if all(abs(beam.wavelength_nm - line) > WAVELENGTH_TOLERANCE_NM for line in lines):
+                lines.append(beam.wavelength_nm)
+        if len(lines) > 1:
+            raise ModulatorFieldError(WAVELENGTH_REQUIRED, f"beams of {len(lines)} wavelengths reach the modulator "
+                                                           f"({', '.join(f'{w:g}' for w in sorted(lines))} nm): state wavelength_nm")
+        wavelength_nm = lines[0]
+    chosen = [beam for beam in beams if abs(beam.wavelength_nm - wavelength_nm) <= WAVELENGTH_TOLERANCE_NM]
+    if not chosen:
+        raise ModulatorFieldError(NO_BEAMS, f"no beam of {wavelength_nm:g} nm reaches the modulator's active face")
+    return wavelength_nm, chosen
+
+
+def _unit(vector: Sequence[float]) -> Array:
+    v = np.asarray(vector, dtype=np.float64)
+    return v / math.sqrt(float(np.dot(v, v)))
+
+
+def _beam_frame(beam: IncidentBeam) -> tuple[Array, Array, Array]:
+    """``(direction, axis_1, axis_2)``: the beam's unit direction and transverse axes, right-handed."""
+
+    d = np.asarray(beam.direction, dtype=np.float64)
+    if not np.all(np.isfinite(d)) or abs(math.sqrt(float(np.dot(d, d))) - 1.0) > AXIS_TOLERANCE or d[2] >= 0.0:
+        raise ModulatorFieldError(BEAM_INVALID, f"beam {beam.label!r}: its direction is a unit vector toward -Z (arriving on the active face)")
+    a1 = np.asarray(beam.axis_x, dtype=np.float64)
+    if abs(math.sqrt(float(np.dot(a1, a1))) - 1.0) > AXIS_TOLERANCE or abs(float(np.dot(a1, d))) > AXIS_TOLERANCE:
+        raise ModulatorFieldError(BEAM_INVALID, f"beam {beam.label!r}: axis_x is a unit vector across its direction")
+    if not all(r > 0.0 and math.isfinite(r) for r in beam.radius_mm):
+        raise ModulatorFieldError(BEAM_INVALID, f"beam {beam.label!r}: its radii are positive")
+    d, a1 = _unit(d), _unit(a1 - float(np.dot(a1, d)) * d)
+    return d, a1, np.cross(d, a1)
+
+
+def _footprint_reach(beam: IncidentBeam, axes: tuple[Array, Array], radii: float) -> tuple[float, float]:
+    """Half extents along x and y of the footprint ellipse ``t1^2 / w1^2 + t2^2 / w2^2 <= radii^2`` on the face."""
+
+    (a1x, a1y), (a2x, a2y) = (axes[0][0], axes[0][1]), (axes[1][0], axes[1][1])
+    det = a1x * a2y - a1y * a2x
+    w1, w2 = beam.radius_mm
+    return (radii * math.sqrt((a2y * a2y * w1 * w1 + a1y * a1y * w2 * w2) / (det * det)),
+            radii * math.sqrt((a2x * a2x * w1 * w1 + a1x * a1x * w2 * w2) / (det * det)))
+
+
+def _roi(lights: list[tuple[IncidentBeam, Array, Array, Array]], device: _Device, radii: float) -> PixelRoi:
+    us, vs = [], []
+    for beam, _d, a1, a2 in lights:
+        ex, ey = _footprint_reach(beam, (a1, a2), radii)
+        rx, ry = _pixel_radii(beam, a1, a2)
+        if BEAM_SAMPLES_PER_RADIUS * device.pitch_mm[0] > rx or BEAM_SAMPLES_PER_RADIUS * device.pitch_mm[1] > ry:
+            # (a beam integrated over each pixel: every pixel any part of which lies within the reach)
+            ex, ey = ex + 0.5 * device.pitch_mm[0], ey + 0.5 * device.pitch_mm[1]
+        x0, y0 = beam.position_mm
+        us += [x0 - ex, x0 + ex, x0, x0]
+        vs += [y0, y0, y0 - ey, y0 + ey]
+    roi = illuminated_roi(np.asarray(us), np.asarray(vs), np.zeros(len(us)), device.pixel_count, device.pitch_mm)
+    if roi is None:
+        raise ModulatorFieldError(NO_LIGHT_ON_ARRAY, "no beam's footprint reaches the pixel array")
+    return roi
+
+
+def _pixel_radii(beam: IncidentBeam, a1: Array, a2: Array) -> tuple[float, float]:
+    """The beam's radius along x and along y on the face: the 1/e half width of its amplitude along that axis (at any fixed
+    position along the other), ``1 / sqrt(a1_x^2 / w1^2 + a2_x^2 / w2^2)`` along x, likewise along y."""
+
+    w1, w2 = beam.radius_mm
+    return (1.0 / math.sqrt(a1[0] * a1[0] / (w1 * w1) + a2[0] * a2[0] / (w2 * w2)),
+            1.0 / math.sqrt(a1[1] * a1[1] / (w1 * w1) + a2[1] * a2[1] / (w2 * w2)))
+
+
+def _incident(beam: IncidentBeam, d: Array, a1: Array, a2: Array, x: Array, y: Array, k: float,
+              pitch: tuple[float, float]) -> tuple[CArray, tuple[int, int], tuple[float, float]]:
+    """The beam's unit-power field at the pixel centres ``[rows][columns]`` without its specular tilt (module docstring,
+    step 2): the tilt ``exp(i k (alpha_0 x + beta_0 y))`` is the demodulation the array factor is taken about. Also its
+    irradiance samples per pixel along x and y and its radius along x and y in pitches (``_pixel_radii``).
+
+    A beam narrower than ``BEAM_SAMPLES_PER_RADIUS`` pixel-centre samples per radius along an axis has its irradiance
+    integrated over each pixel (the midpoint rule on ``s_x x s_y`` equal parts of it, at least that many samples per radius):
+    each pixel's amplitude is the root of its mean irradiance, its phase the field's at its centre. Its power on the array is
+    then the beam's integral over the pixels, never above the beam's power, where centre samples alone would hold an
+    arbitrary multiple of it."""
+
+    w1, w2 = beam.radius_mm
+    flux = 2.0 * abs(float(d[2])) / (math.pi * w1 * w2)
+    rx, ry = _pixel_radii(beam, a1, a2)
+    samples = (max(1, math.ceil(BEAM_SAMPLES_PER_RADIUS * pitch[0] / rx)), max(1, math.ceil(BEAM_SAMPLES_PER_RADIUS * pitch[1] / ry)))
+
+    def offsets(dx: Array, dy: Array) -> tuple[Array, Array]:
+        return a1[0] * dx + a1[1] * dy, a2[0] * dx + a2[1] * dy
+
+    dx = x[None, :] - beam.position_mm[0]
+    dy = y[:, None] - beam.position_mm[1]
+    t1, t2 = offsets(dx, dy)
+    phase = np.zeros(np.broadcast(t1, t2).shape)
+    for t, radius in ((t1, beam.curvature_radius_mm[0]), (t2, beam.curvature_radius_mm[1])):
+        if radius is not None:
+            phase = phase + k * t * t / (2.0 * radius)
+    if samples == (1, 1):
+        amplitude = np.sqrt(flux) * np.exp(-(t1 * t1 / (w1 * w1) + t2 * t2 / (w2 * w2)))
+    else:
+        _check_points(x.size * y.size * samples[0] * samples[1], "sampling a beam narrower than the pixels")
+        parts_x = ((np.arange(samples[0]) + 0.5) / samples[0] - 0.5) * pitch[0]
+        parts_y = ((np.arange(samples[1]) + 0.5) / samples[1] - 0.5) * pitch[1]
+        irradiance = np.zeros(phase.shape)
+        for oy in parts_y.tolist():
+            for ox in parts_x.tolist():
+                s1, s2 = offsets(dx + ox, dy + oy)
+                irradiance += np.exp(-2.0 * (s1 * s1 / (w1 * w1) + s2 * s2 / (w2 * w2)))
+        amplitude = np.sqrt(flux * irradiance / (samples[0] * samples[1]))
+    return amplitude * np.exp(1j * phase), samples, (rx / pitch[0], ry / pitch[1])
+
+
+def _reflect(d: Array, n: Array) -> Array:
+    return d - 2.0 * float(np.dot(d, n)) * n
+
+
+def _envelope(alpha: Array, centre: float, width: float, wavelength: float) -> Array:
+    return np.sinc(width * (alpha - centre) / wavelength)
+
+
+def _array_factor(values: CArray, x: Array, y: Array, s_alpha: Array, s_beta: Array, k: float) -> CArray:
+    """``sum_n c_n exp(-i k (s_alpha x_n + s_beta y_n))`` on the grid ``[beta][alpha]``: two matrix products."""
+
+    e_alpha = np.exp(-1j * k * np.outer(s_alpha, x))
+    e_beta = np.exp(-1j * k * np.outer(s_beta, y))
+    return (e_beta @ values) @ e_alpha.T
+
+
+def _propagating_terms(states: list[_State], light_dir: tuple[float, float], device: _Device, aperture: tuple[float, float],
+                       wavelength: float, k: float) -> dict[tuple[int, int], complex]:
+    """``T_ij = integral over alpha^2 + beta^2 < 1 of gamma E_i AF_i conj(E_j AF_j)`` for every pair of ``states`` (their
+    ``scale`` not applied): ``sum_ij scale_i scale_j T_ij`` is the propagating total of ``gamma |sum_s scale_s E_s AF_s|^2``
+    and ``T_ii`` that of state ``i`` alone (module docstring, power normalization)."""
+
+    zone = NORMALIZATION_ZONE_SAMPLES
+    gx, gy = wavelength / device.pitch_mm[0], wavelength / device.pitch_mm[1]
+    alpha0, beta0 = light_dir
+    xi = np.arange(zone) * (gx / zone)
+    eta = np.arange(zone) * (gy / zone)
+    mx = np.arange(math.floor((-1.0 - alpha0) / gx) - 1, math.ceil((1.0 - alpha0) / gx) + 2)
+    my = np.arange(math.floor((-1.0 - beta0) / gy) - 1, math.ceil((1.0 - beta0) / gy) + 2)
+    alpha = alpha0 + xi[:, None] + gx * mx[None, :]
+    prefactor = aperture[0] * aperture[1] / wavelength
+    env_x = [_envelope(alpha, s.centre[0], aperture[0], wavelength) for s in states]
+    pairs = [(i, j) for i in range(len(states)) for j in range(len(states))]
+    weights = {pair: np.zeros((zone, zone)) for pair in pairs}
+    alpha2 = alpha * alpha
+    for m in my.tolist():
+        beta = beta0 + eta + gy * m
+        gamma2 = 1.0 - alpha2[None, :, :] - (beta * beta)[:, None, None]
+        if not bool(np.any(gamma2 > 0.0)):
+            continue
+        gamma = np.sqrt(np.maximum(gamma2, 0.0))
+        env_y = [_envelope(beta, s.centre[1], aperture[1], wavelength) for s in states]
+        for i, j in pairs:
+            weights[(i, j)] += (env_y[i] * env_y[j])[:, None] * np.sum(gamma * (env_x[i] * env_x[j])[None, :, :], axis=2)
+    rows, columns = states[0].values.shape
+    shape = (2 * rows, 2 * columns)
+    spectra = [np.fft.fft2(s.values, s=shape) for s in states]
+    lags = np.arange(-(zone // 2) + 1, zone // 2)
+    lag_r, lag_c = lags[:, None], lags[None, :]
+    terms: dict[tuple[int, int], complex] = {}
+    for i, j in pairs:
+        correlation = np.fft.ifft2(spectra[i] * np.conj(spectra[j]))
+        coefficients = np.fft.fft2(weights[(i, j)]) / (zone * zone)
+        terms[(i, j)] = complex(np.sum(correlation[lag_r % shape[0], lag_c % shape[1]] * coefficients[(-lag_r) % zone, lag_c % zone]))
+    return terms
+
+
+def _propagating_total(states: list[_State], terms: dict[tuple[int, int], complex], device: _Device, aperture: tuple[float, float],
+                       wavelength: float) -> float:
+    """``integral over alpha^2 + beta^2 < 1 of gamma |sum_s scale_s E_s AF_s|^2`` from the pair terms (``_propagating_terms``)."""
+
+    gx, gy = wavelength / device.pitch_mm[0], wavelength / device.pitch_mm[1]
+    prefactor = aperture[0] * aperture[1] / wavelength
+    total = 0.0 + 0.0j
+    for (i, j), term in terms.items():
+        total += term if states[i].scale == 1.0 and states[j].scale == 1.0 else states[i].scale * states[j].scale * term
+    return float(total.real) * gx * gy * prefactor * prefactor
+
+
+def _state_power(state: _State, aperture: tuple[float, float]) -> float:
+    """A state's power on its active apertures (``sum_n |c_n|^2 a_x a_y``)."""
+
+    return float(np.sum((state.values * np.conj(state.values)).real)) * aperture[0] * aperture[1]
+
+
+def _conserve_per_state(states: list[_State], terms: dict[tuple[int, int], complex], aperture: tuple[float, float]) -> None:
+    """Scale the states of one coherent field so that each state alone sends into the propagating directions the power on
+    its own active apertures (module docstring, power normalization): ``scale_s^2`` proportional to ``P_s / T_ss``, taken
+    relative to the smallest of these (that state keeps ``scale`` 1 exactly; the common factor is the field's ``kappa``)."""
+
+    factors = [_state_power(s, aperture) / terms[(i, i)].real for i, s in enumerate(states)]
+    reference = min(factors)
+    for s, factor in zip(states, factors):
+        s.scale = 1.0 if factor == reference else math.sqrt(factor / reference)
+
+
+def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray[Any], content: str, response: ModulatorResponseG | None,
+            roi: PixelRoi, frames: list[tuple[IncidentBeam, Array, Array, Array]], wavelength: float, k: float,
+            x: Array, y: Array) -> list[_Light]:
+    area = device.pitch_mm[0] * device.pitch_mm[1]
+    fill = device.fill_factor
+    aperture = (device.pitch_mm[0] * math.sqrt(fill), device.pitch_mm[1] * math.sqrt(fill))
+    values = crop(pattern, roi)
+    if device.mechanism == LCOS:
+        phase, amplitude = pattern_phases(content, values, response)
+        transmission = amplitude * np.exp(1j * phase)
+        axis_a = in_plane_axis(np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), device.modulated_angle_deg or 0.0)
+    else:
+        state = np.asarray(values) != 0
+        normal = np.array([0.0, 0.0, 1.0])
+        on_n, off_n, _axis = dmd_normals(normal, np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), device.tilt_axis_angle_deg,  # type: ignore[arg-type]
+                                         device.on_tilt_deg, device.off_tilt_deg)  # type: ignore[arg-type]
+    lights = []
+    for beam, d, a1, a2 in frames:
+        g, samples, radius_pitches = _incident(beam, d, a1, a2, x, y, k, device.pitch_mm)
+        intensity = (g * np.conj(g)).real
+        power = float(np.sum(intensity)) * area
+        alpha0, beta0 = float(d[0]), float(d[1])
+        polarization = "UNKNOWN" if not beam.polarization_known else "UNPOLARIZED" if beam.jones is None else "STATED"
+        light = _Light(beam=beam, direction=d, axes=(a1, a2), incident=g, power_on_array=power,
+                       phase_constant=complex(np.exp(-1j * k * (alpha0 * beam.position_mm[0] + beta0 * beam.position_mm[1]))),
+                       polarization=polarization, samples=samples, radius_pitches=radius_pitches)
+        light.directions["specular"] = [alpha0, beta0, -float(d[2])]
+        if device.mechanism == LCOS:
+            # the trace's decomposition (optics.modulator.modulated_basis): a_t, the field direction across the beam nearest
+            # the modulated axis, and b_t = d x a_t
+            basis_a, basis_b, along = modulated_basis(d[None, :], axis_a, BASIS_ZERO_TOLERANCE)
+            if not bool(along[0]):
+                raise ModulatorFieldError(BEAM_INVALID, f"beam {beam.label!r}: it runs along the modulated axis (grazing incidence)")
+            light.basis = (basis_a[0], basis_b[0])
+            if polarization != "STATED":  # (UNPOLARIZED: half in each; UNKNOWN: the same split as an estimate, its sums bounded)
+                ja = jb = complex(math.sqrt(0.5))
+            else:
+                jx, jy = complex(beam.jones[0]), complex(beam.jones[1])  # type: ignore[index]
+                jz = -(float(d[0]) * jx + float(d[1]) * jy) / float(d[2])  # (the field is transverse to d)
+                norm = math.sqrt(abs(jx) ** 2 + abs(jy) ** 2 + abs(jz) ** 2)
+                if norm == 0.0:
+                    raise ModulatorFieldError(BEAM_INVALID, f"beam {beam.label!r}: its Jones vector is zero")
+                ja = (jx * light.basis[0][0] + jy * light.basis[0][1] + jz * light.basis[0][2]) / norm
+                jb = (jx * light.basis[1][0] + jy * light.basis[1][1] + jz * light.basis[1][2]) / norm
+            candidates = [("field_a", ja * transmission * g), ("field_b", jb * g)]
+            for name, c in candidates:
+                light.fields.append(_Field(name, [_State(c, (alpha0, beta0))]))
+            weighted = float(np.sum(intensity * (amplitude * amplitude))) / float(np.sum(intensity)) if power > 0.0 else 0.0
+            if light.open_split:
+                light.fractions = {"modulated": None, "orthogonal": None}
+                light.fraction_bounds = {"modulated": [0.0, fill * weighted], "orthogonal": [0.0, fill]}
+            else:
+                light.fractions = {"modulated": fill * abs(ja) ** 2 * weighted, "orthogonal": fill * abs(jb) ** 2}
+        else:
+            outgoing = {"on": _reflect(d, on_n), "off": _reflect(d, off_n)}
+            light.directions.update({name: [float(o[0]), float(o[1]), float(o[2])] for name, o in outgoing.items()})
+            states = [_State(g * state, (float(outgoing["on"][0]), float(outgoing["on"][1]))),
+                      _State(g * ~state, (float(outgoing["off"][0]), float(outgoing["off"][1])))]
+            light.fields.append(_Field("field", states))
+            on = float(np.sum(intensity * state)) / float(np.sum(intensity)) if power > 0.0 else 0.0
+            light.fractions = {"on": fill * on, "off": fill * (1.0 - on)}
+        for f in light.fields:
+            f.power = float(np.sum(np.concatenate([(s.values * np.conj(s.values)).real.ravel() for s in f.states]))) * aperture[0] * aperture[1]
+            if f.power > 0.0:
+                f.states = [s for s in f.states if bool(np.any(s.values != 0.0))]
+                terms = _propagating_terms(f.states, (alpha0, beta0), device, aperture, wavelength, k)
+                if len(f.states) > 1:
+                    _conserve_per_state(f.states, terms, aperture)
+                f.kappa = f.power / _propagating_total(f.states, terms, device, aperture, wavelength)
+        light.fields = [f for f in light.fields if f.power > 0.0]
+        lights.append(light)
+    return lights
+
+
+def _weights(lights: list[_Light]) -> str:
+    """Each beam's share of the light on the array (its power times its fraction on the array); ``STATED`` when every
+    beam's power is stated, ``UPPER_BOUNDS`` when a bound stands in for one."""
+
+    basis = STATED
+    raw = []
+    for light in lights:
+        beam = light.beam
+        power = beam.power_w if beam.power_w is not None else beam.power_upper_w
+        if beam.power_w is None:
+            basis = UPPER_BOUNDS
+        if power is None:
+            if len(lights) > 1:
+                raise ModulatorFieldError(BEAM_POWER_UNKNOWN, f"beam {beam.label!r} states no power and no bound: several beams add "
+                                                              "in proportion to their powers")
+            power = 1.0
+        raw.append(power * light.power_on_array)
+    total = math.fsum(raw)
+    if total <= 0.0:
+        raise ModulatorFieldError(NO_LIGHT_ON_ARRAY, "no beam's power reaches the pixel array")
+    for light, value in zip(lights, raw):
+        light.weight = value / total
+    return basis
+
+
+def _normalization(lights: list[_Light], device: _Device) -> dict[str, Any]:
+    """How absolute values follow from relative ones (module docstring)."""
+
+    known = [light.beam.power_w for light in lights]
+    upper = [light.beam.power_w if light.beam.power_w is not None else light.beam.power_upper_w for light in lights]
+    reflectance = device.reflectance
+    reasons = []
+    if reflectance is None:
+        reasons.append(REFLECTANCE_NOT_STATED)
+    if any(p is None for p in known):
+        reasons.append(INCIDENT_POWER_UNKNOWN)
+    incident = None if any(p is None for p in known) else math.fsum(p * light.power_on_array for p, light in zip(known, lights))  # type: ignore[operator]
+    incident_upper = None if any(p is None for p in upper) else math.fsum(p * light.power_on_array for p, light in zip(upper, lights))  # type: ignore[operator]
+    if not reasons:
+        state, scale, upper_scale = KNOWN, incident * reflectance, None  # type: ignore[operator]
+    elif incident_upper is not None:
+        state, scale, upper_scale = BOUNDED, None, incident_upper * (1.0 if reflectance is None else reflectance)
+    else:
+        state, scale, upper_scale = UNAVAILABLE, None, None
+    return {"relative": "fraction of the power incident on the pixel array",
+            "density": "gamma |F|^2, each field's total over the propagating directions equal to its power on the active apertures",
+            "absolute_state": state, "absolute_reasons": reasons if state != KNOWN else [], "absolute_scale_W": scale,
+            "absolute_upper_scale_W": upper_scale, "reflectance": reflectance, "incident_power_on_array_W": incident,
+            "incident_power_on_array_upper_W": incident_upper}
+
+
+def _absolute(relative: float, normalization: dict[str, Any], bounds: list[float] | None = None) -> dict[str, Any]:
+    """The absolute power of a relative one; of one bounded over the polarization (``bounds``) its interval."""
+
+    if bounds is not None:
+        if normalization["absolute_state"] == KNOWN:
+            return {"absolute_lower_W": bounds[0] * normalization["absolute_scale_W"], "absolute_upper_W": bounds[1] * normalization["absolute_scale_W"]}
+        if normalization["absolute_state"] == BOUNDED:
+            return {"absolute_upper_W": bounds[1] * normalization["absolute_upper_scale_W"]}
+        return {}
+    if normalization["absolute_state"] == KNOWN:
+        return {"absolute_W": relative * normalization["absolute_scale_W"]}
+    if normalization["absolute_state"] == BOUNDED:
+        return {"absolute_upper_W": relative * normalization["absolute_upper_scale_W"]}
+    return {}
+
+
+def _maps(lights: list[_Light], alpha: Array, beta: Array, device: _Device, wavelength: float, k: float, x: Array, y: Array,
+          want_fields: bool) -> tuple[Array, dict[str, CArray], list[Array]]:
+    """The relative density ``rho`` on the grid ``[beta][alpha]``, when asked each beam's complex fields (module docstring),
+    and per LCOS beam of unknown polarization the difference of its modulated and orthogonal densities (``_spread``)."""
+
+    fill = device.fill_factor
+    aperture = (device.pitch_mm[0] * math.sqrt(fill), device.pitch_mm[1] * math.sqrt(fill))
+    prefactor = aperture[0] * aperture[1] / wavelength
+    gamma = np.sqrt(np.maximum(1.0 - (alpha * alpha)[None, :] - (beta * beta)[:, None], 0.0))
+    density = np.zeros((beta.size, alpha.size))
+    fields: dict[str, list[CArray]] = {}
+    spreads: list[Array] = []
+    for light in lights:
+        alpha0, beta0 = float(light.direction[0]), float(light.direction[1])
+        if light.open_split:
+            spreads.append(np.zeros((beta.size, alpha.size)))
+        for f in light.fields:
+            total = np.zeros((beta.size, alpha.size), dtype=np.complex128)
+            for s in f.states:
+                envelope = _envelope(beta, s.centre[1], aperture[1], wavelength)[:, None] * _envelope(alpha, s.centre[0], aperture[0], wavelength)[None, :]
+                term = envelope * _array_factor(s.values, x, y, alpha - alpha0, beta - beta0, k)
+                total += term if s.scale == 1.0 else s.scale * term
+            total *= prefactor * light.phase_constant
+            share = light.weight * f.kappa / light.power_on_array
+            part = share * gamma * (total * np.conj(total)).real
+            density += part
+            if light.open_split:
+                spreads[-1] += part if f.name == "field_a" else -part
+            if want_fields:
+                fields.setdefault(f.name, []).append(np.sqrt(share * gamma) * total)
+    names = [f.name for light in lights for f in light.fields]
+    stacked = {name: np.stack(fields[name]) if len(fields[name]) == len(lights) else _padded(fields[name], lights, name)
+               for name in dict.fromkeys(names)} if want_fields else {}
+    return density, stacked, spreads
+
+
+def _spread(spreads: list[Array], select: Any = None, scale: float = 1.0) -> float:
+    """How far a relative power summed over ``select`` of the grid (all of it when ``None``) can lie from its value, over
+    every polarization of the LCOS beams whose polarization is not known: the value takes each such beam as an equal split
+    (``0.5 (A + B)``, ``A`` / ``B`` the power it would put there all modulated / all orthogonal) and the beam's true share
+    lies between ``A`` and ``B``, so ``sum |0.5 A - 0.5 B|`` over the beams; ``scale`` is the bin's measure."""
+
+    return math.fsum(abs(float(np.sum(d if select is None else d[select]))) * scale for d in spreads)
+
+
+def _bounds(value: float, half_width: float) -> list[float]:
+    return [max(0.0, value - half_width), value + half_width]
+
+
+def _padded(present: list[CArray], lights: list[_Light], name: str) -> CArray:
+    """One field map per beam (axis 0): a beam without that field (no light in it) has zeros."""
+
+    shape = present[0].shape
+    out, index = [], 0
+    for light in lights:
+        if any(f.name == name for f in light.fields):
+            out.append(present[index])
+            index += 1
+        else:
+            out.append(np.zeros(shape, dtype=np.complex128))
+    return np.stack(out)
+
+
+def _grid(half: float, samples: int) -> Array:
+    return np.linspace(-half, half, samples)
+
+
+def _pair(value: Any) -> tuple[Any, Any]:
+    return (value[0], value[1]) if isinstance(value, tuple) else (value, value)
+
+
+def _check_points(count: int, what: str) -> None:
+    if count > MAX_GRID_POINTS:
+        raise ModulatorFieldError(GRID_TOO_LARGE, f"{what} needs {count} direction bins, more than {MAX_GRID_POINTS}: narrow the "
+                                                  "beam or the region it reaches, or ask for fewer orders")
+
+
+def _sine(alpha: Array, beta: Array) -> float:
+    return math.sqrt(float(np.max(alpha * alpha)) + float(np.max(beta * beta)))
+
+
+def _fourier_lens(output: FourierLensOutputV1, lights: list[_Light], reference: _Light, ctx: dict[str, Any], scalars: dict[str, Any],
+                  arrays: dict[str, NDArray[Any]], want_fields: bool) -> None:
+    f = output.focal_length_mm
+    half_u, half_v = _pair(output.half_extent_mm)
+    n_u, n_v = _pair(output.samples)
+    u, v = _grid(half_u, n_u), _grid(half_v, n_v)
+    alpha0, beta0 = float(reference.direction[0]), float(reference.direction[1])
+    density, fields, spreads = _maps(lights, alpha0 + u / f, beta0 + v / f, ctx["device"], ctx["wavelength"], ctx["k"], ctx["x"], ctx["y"], want_fields)
+    irradiance = density / (f * f)
+    du, dv = u[1] - u[0], v[1] - v[0]
+    arrays.update({"u_mm": u, "v_mm": v, "relative_irradiance_per_mm2": irradiance})
+    for name, value in fields.items():
+        arrays[name] = value * (-1j / f)
+    corners = ctx["corners"] - np.array(reference.beam.position_mm)[None, :]
+    pupil_sine = float(np.max(np.sqrt(np.sum(corners * corners, axis=1)))) / f
+    field_sine = math.sqrt(half_u * half_u + half_v * half_v) / f
+    marginal = pupil_sine + field_sine
+    grid_power = float(np.sum(irradiance) * du * dv)
+    scalars["grid"] = {"u_mm": [float(u[0]), float(u[-1])], "v_mm": [float(v[0]), float(v[-1])], "shape": [n_v, n_u],
+                       "step_mm": [float(du), float(dv)], "order": "row-major: rows are v ascending, columns u ascending",
+                       "focal_length_mm": f}
+    _grid_power(scalars, grid_power, spreads, du * dv / (f * f))
+    scalars["validity"].update({"pupil_sine": pupil_sine, "field_sine": field_sine, "marginal_ray_sine": marginal, "limit": SCALAR_SINE_LIMIT,
+                                "in_domain": marginal <= SCALAR_SINE_LIMIT, "reason": None if marginal <= SCALAR_SINE_LIMIT else NA_ABOVE_SCALAR_LIMIT,
+                                "output_marginal_sine": _sine(alpha0 + u / f, beta0 + v / f)})
+
+
+def _directions(output: DirectionsOutputV1, lights: list[_Light], reference: _Light, ctx: dict[str, Any], scalars: dict[str, Any],
+                arrays: dict[str, NDArray[Any]], want_fields: bool) -> None:
+    half_a, half_b = _pair(output.half_extent_sine)
+    n_a, n_b = _pair(output.samples)
+    sa, sb = _grid(half_a, n_a), _grid(half_b, n_b)
+    alpha0, beta0 = float(reference.direction[0]), float(reference.direction[1])
+    density, fields, spreads = _maps(lights, alpha0 + sa, beta0 + sb, ctx["device"], ctx["wavelength"], ctx["k"], ctx["x"], ctx["y"], want_fields)
+    da, db = sa[1] - sa[0], sb[1] - sb[0]
+    arrays.update({"alpha": alpha0 + sa, "beta": beta0 + sb, "relative_density": density, "relative_bin_power": density * (da * db)})
+    arrays.update(fields)
+    grid_power = float(np.sum(density) * da * db)
+    scalars["grid"] = {"alpha": [float(alpha0 + sa[0]), float(alpha0 + sa[-1])], "beta": [float(beta0 + sb[0]), float(beta0 + sb[-1])],
+                       "shape": [n_b, n_a], "step": [float(da), float(db)], "order": "row-major: rows are beta ascending, columns alpha ascending"}
+    _grid_power(scalars, grid_power, spreads, da * db)
+    scalars["validity"]["output_marginal_sine"] = _sine(alpha0 + sa, beta0 + sb)
+
+
+def _grid_power(scalars: dict[str, Any], grid_power: float, spreads: list[Array], bin_measure: float) -> None:
+    bounds = _bounds(grid_power, _spread(spreads, scale=bin_measure)) if spreads else None
+    scalars["grid_relative_power"] = grid_power
+    if bounds is not None:
+        scalars["grid_relative_power_bounds"] = bounds
+    scalars["grid_power"] = _absolute(grid_power, scalars["normalization"], bounds)
+
+
+def _orders(output: OrdersOutputV1, lights: list[_Light], reference: _Light, ctx: dict[str, Any], scalars: dict[str, Any]) -> None:
+    device: _Device = ctx["device"]
+    wavelength = ctx["wavelength"]
+    period_x, period_y = output.period_px
+    max_p, max_q = _pair(output.max_order)
+    roi: PixelRoi = ctx["roi"]
+    step_x, step_y = wavelength / (period_x * device.pitch_mm[0]), wavelength / (period_y * device.pitch_mm[1])
+    per_x = max(MIN_SAMPLES_PER_ORDER, math.ceil(roi.columns / period_x))
+    per_y = max(MIN_SAMPLES_PER_ORDER, math.ceil(roi.rows / period_y))
+    cells_x, cells_y = 2 * max_p + 1, 2 * max_q + 1
+    _check_points(cells_x * per_x * cells_y * per_y, "the order table")
+    sa = (np.arange(cells_x * per_x) + 0.5) * (step_x / per_x) - (max_p + 0.5) * step_x
+    sb = (np.arange(cells_y * per_y) + 0.5) * (step_y / per_y) - (max_q + 0.5) * step_y
+    alpha0, beta0 = float(reference.direction[0]), float(reference.direction[1])
+    density, _, spreads = _maps(lights, alpha0 + sa, beta0 + sb, device, wavelength, ctx["k"], ctx["x"], ctx["y"], False)
+    measure = (step_x / per_x) * (step_y / per_y)
+    cells = density.reshape(cells_y, per_y, cells_x, per_x).sum(axis=(1, 3)) * measure
+    # (per beam of unknown polarization, the difference of its modulated and orthogonal powers in each cell)
+    cell_spreads = [d.reshape(cells_y, per_y, cells_x, per_x).sum(axis=(1, 3)) * measure for d in spreads]
+    rows = []
+    for iq in range(cells_y):
+        for ip in range(cells_x):
+            p, q = ip - max_p, iq - max_q
+            alpha, beta = alpha0 + p * step_x, beta0 + q * step_y
+            gamma2 = 1.0 - alpha * alpha - beta * beta
+            power = float(cells[iq, ip])
+            row = {"p": p, "q": q, "alpha": alpha, "beta": beta, "gamma": math.sqrt(gamma2) if gamma2 > 0.0 else None,
+                   "propagating": gamma2 > 0.0, "relative_power": power}
+            bounds = _bounds(power, math.fsum(abs(float(c[iq, ip])) for c in cell_spreads)) if spreads else None
+            if bounds is not None:
+                row["relative_power_bounds"] = bounds
+            rows.append({**row, **_absolute(power, scalars["normalization"], bounds)})
+    table_power = float(np.sum(cells))
+    table_bounds = _bounds(table_power, math.fsum(abs(float(np.sum(c))) for c in cell_spreads)) if spreads else None
+    scalars["orders"] = rows
+    scalars["order_grid"] = {"period_px": [period_x, period_y], "max_order": [max_p, max_q], "step": [step_x, step_y],
+                             "samples_per_order": [per_x, per_y],
+                             "convention": "alpha_pq = alpha_0 + p lambda / (P_x pitch_x), beta_pq = beta_0 + q lambda / (P_y pitch_y); q > 0 toward +Y (rows run along -Y)"}
+    scalars["table_relative_power"] = table_power
+    if table_bounds is not None:
+        scalars["table_relative_power_bounds"] = table_bounds
+    scalars["table_power"] = _absolute(table_power, scalars["normalization"], table_bounds)
+    scalars["validity"]["output_marginal_sine"] = _sine(alpha0 + sa, beta0 + sb)
+
+
+def _collection(output: CollectionOutputV1, plane: CollectionPlane | None, lights: list[_Light], ctx: dict[str, Any], scalars: dict[str, Any]) -> None:
+    if plane is None:
+        raise ModulatorFieldError(COLLECTION_REQUIRED, f"a COLLECTION output needs observation plane {output.observation_id!r} in the device frame")
+    if not apertures.bounded(plane.aperture):
+        raise ModulatorFieldError(COLLECTION_INVALID, f"observation plane {output.observation_id!r} has no bounded active area to collect through")
+    device: _Device = ctx["device"]
+    wavelength, roi = ctx["wavelength"], ctx["roi"]
+    origin, normal = np.asarray(plane.origin_mm, dtype=np.float64), _unit(plane.normal)
+    u_axis = _unit(plane.u_axis)
+    v_axis = np.cross(normal, u_axis)
+    u_lo, u_hi, v_lo, v_hi = apertures.bounds(plane.aperture)
+    t = np.linspace(0.0, 1.0, COLLECTION_EDGE_POINTS)
+    edge_u = np.concatenate([u_lo + (u_hi - u_lo) * t, np.full(t.size, u_hi), u_hi - (u_hi - u_lo) * t, np.full(t.size, u_lo)])
+    edge_v = np.concatenate([np.full(t.size, v_lo), v_lo + (v_hi - v_lo) * t, np.full(t.size, v_hi), v_hi - (v_hi - v_lo) * t])
+    edge = origin[None, :] + edge_u[:, None] * u_axis[None, :] + edge_v[:, None] * v_axis[None, :]
+    lattice_a = wavelength / (roi.columns * device.pitch_mm[0])
+    lattice_b = wavelength / (roi.rows * device.pitch_mm[1])
+    collected, half_widths, bins, steps = [], [], 0, []
+    for light in lights:
+        start = np.array([light.beam.position_mm[0], light.beam.position_mm[1], 0.0])
+        towards = edge - start[None, :]
+        if bool(np.any(towards[:, 2] <= 0.0)):
+            raise ModulatorFieldError(COLLECTION_INVALID, f"observation plane {output.observation_id!r}'s active area does not lie wholly in front of the modulator")
+        directions = towards / np.sqrt(np.sum(towards * towards, axis=1))[:, None]
+        span_a = float(np.max(directions[:, 0]) - np.min(directions[:, 0]))
+        span_b = float(np.max(directions[:, 1]) - np.min(directions[:, 1]))
+        step_a = min(lattice_a, span_a / COLLECTION_MIN_BINS_ACROSS) if span_a > 0.0 else lattice_a
+        step_b = min(lattice_b, span_b / COLLECTION_MIN_BINS_ACROSS) if span_b > 0.0 else lattice_b
+        steps.append([step_a, step_b])
+        a_lo = float(np.min(directions[:, 0])) - COLLECTION_MARGIN_BINS * step_a
+        a_hi = float(np.max(directions[:, 0])) + COLLECTION_MARGIN_BINS * step_a
+        b_lo = float(np.min(directions[:, 1])) - COLLECTION_MARGIN_BINS * step_b
+        b_hi = float(np.max(directions[:, 1])) + COLLECTION_MARGIN_BINS * step_b
+        n_a, n_b = math.ceil((a_hi - a_lo) / step_a), math.ceil((b_hi - b_lo) / step_b)
+        _check_points(n_a * n_b, "the collection grid")
+        alpha = a_lo + (np.arange(n_a) + 0.5) * step_a
+        beta = b_lo + (np.arange(n_b) + 0.5) * step_b
+        gamma = np.sqrt(np.maximum(1.0 - (alpha * alpha)[None, :] - (beta * beta)[:, None], 0.0))
+        # a ray start + s o meets the plane at s = (origin - start) . normal / (o . normal)
+        o_dot_n = alpha[None, :] * normal[0] + beta[:, None] * normal[1] + gamma * normal[2]
+        reach = float(np.dot(origin - start, normal))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            s = np.where(o_dot_n != 0.0, reach / o_dot_n, -1.0)
+        hit = [start[i] + s * o for i, o in enumerate((np.broadcast_to(alpha[None, :], s.shape), np.broadcast_to(beta[:, None], s.shape), gamma))]
+        offset = [hit[i] - origin[i] for i in range(3)]
+        pu = offset[0] * u_axis[0] + offset[1] * u_axis[1] + offset[2] * u_axis[2]
+        pv = offset[0] * v_axis[0] + offset[1] * v_axis[1] + offset[2] * v_axis[2]
+        inside = (s > 0.0) & (gamma > 0.0) & apertures.inside(plane.aperture, pu, pv, 0.0)
+        density, _, spreads = _maps([light], alpha, beta, device, wavelength, ctx["k"], ctx["x"], ctx["y"], False)
+        collected.append(float(np.sum(density[inside])) * step_a * step_b)
+        half_widths.append(_spread(spreads, inside, step_a * step_b))
+        bins += n_a * n_b
+    power = math.fsum(collected)
+    bounds = _bounds(power, math.fsum(half_widths)) if any(light.open_split for light in lights) else None
+    far_field = _far_field(lights, plane, origin, normal, u_axis, v_axis, edge, wavelength)
+    scalars["collection"] = {"observation_id": output.observation_id, "relative_power": power, **_absolute(power, scalars["normalization"], bounds),
+                             "per_beam_relative_power": collected, "bins": bins, "step": steps,
+                             "method": "direction bins projected straight from each beam's hit point to the plane", "far_field": far_field}
+    if bounds is not None:
+        scalars["collection"]["relative_power_bounds"] = bounds
+    scalars["validity"].update({"collection_far_field_error": far_field["error_bound"], "collection_far_field_limit": COLLECTION_FAR_FIELD_MAX_ERROR,
+                                "collection_far_field": far_field["in_domain"],
+                                "collection_reason": None if far_field["in_domain"] else COLLECTION_NOT_FAR_FIELD})
+
+
+def _gaussian_spread_error(ratio: float) -> float:
+    """The most two centred 1-D Gaussian distributions whose variances differ by ``ratio`` differ by over any set (their total
+    variation distance): ``erf(c / sqrt(2)) - erf(c / (s sqrt(2)))`` with ``s = sqrt(ratio)`` (or its reciprocal, at least 1)
+    and ``c^2 = 2 s^2 ln s / (s^2 - 1)`` where their densities cross."""
+
+    s = math.sqrt(max(ratio, 1.0 / ratio))
+    if s == 1.0:
+        return 0.0
+    c = math.sqrt(2.0 * s * s * math.log(s) / (s * s - 1.0))
+    return math.erf(c / math.sqrt(2.0)) - math.erf(c / (s * math.sqrt(2.0)))
+
+
+def _far_field(lights: list[_Light], plane: CollectionPlane, origin: Array, normal: Array, u_axis: Array, v_axis: Array, edge: Array,
+               wavelength: float) -> dict[str, Any]:
+    """How far a ``COLLECTION``'s far-field projection may be from the light's propagation to the plane (module docstring,
+    collection): per beam and per axis, the squared radius the projection gives an outgoing Gaussian at the distance ``L``
+    against its true one, ``(z_R^2 + (z + L)^2) / L^2`` for ``q = z + i z_R`` there; the outgoing beam's ``q`` is the incident
+    one times ``m^2`` (``m = gamma_out / gamma_in``, the footprint's stretch), so over the plane's box (its distances ``L``
+    and the cosines ``gamma_out`` of the directions toward it) the ratio is ``1 + 2 z v + |q|^2 v^2`` for ``v = m^2 / L`` in
+    ``[m_lo^2 / L_max, m_hi^2 / L_min]``. Its extremes give the most a Gaussian's power through any area can differ
+    (``_gaussian_spread_error`` per axis, summed over the two); the bound is the largest over the beams, a fraction of the
+    light the device delivers."""
+
+    box = apertures.bounds(plane.aperture)
+    worst, details = 0.0, []
+    for light in lights:
+        start = np.array([light.beam.position_mm[0], light.beam.position_mm[1], 0.0])
+        towards = edge - start[None, :]
+        distances = np.sqrt(np.sum(towards * towards, axis=1))
+        cosines = towards[:, 2] / distances
+        reach = float(np.dot(origin - start, normal))
+        foot = start + reach * normal - origin  # (the plane's point nearest the hit point)
+        fu, fv = float(np.dot(foot, u_axis)), float(np.dot(foot, v_axis))
+        inside_box = box[0] <= fu <= box[1] and box[2] <= fv <= box[3]
+        l_min = abs(reach) if inside_box else float(np.min(distances))
+        l_max = float(np.max(distances))
+        cos_hi = float(np.max(cosines))
+        along = reach / float(normal[2]) if normal[2] != 0.0 else -1.0  # (the device normal from the hit point meets the plane there)
+        if along > 0.0:
+            hit = start + np.array([0.0, 0.0, along]) - origin
+            hu, hv = float(np.dot(hit, u_axis)), float(np.dot(hit, v_axis))
+            if box[0] <= hu <= box[1] and box[2] <= hv <= box[3]:
+                cos_hi = 1.0  # (the direction along the normal reaches the box: gamma_out up to 1)
+        cos_lo = float(np.min(cosines))
+        gamma_in = abs(float(light.direction[2]))
+        m2_lo, m2_hi = min(1.0, cos_lo * cos_lo / (gamma_in * gamma_in)), max(1.0, cos_hi * cos_hi / (gamma_in * gamma_in))
+        v_lo, v_hi = m2_lo / l_max, m2_hi / l_min
+        error, rayleigh = 0.0, 0.0
+        for w, radius in zip(light.beam.radius_mm, light.beam.curvature_radius_mm):
+            inverse = complex(0.0 if radius is None else 1.0 / radius, -wavelength / (math.pi * w * w))
+            q = 1.0 / inverse
+            z, z_r = q.real, q.imag
+            modulus2 = z * z + z_r * z_r
+            candidates = [v_lo, v_hi]
+            vertex = -z / modulus2
+            if v_lo < vertex < v_hi:
+                candidates.append(vertex)
+            ratios = [1.0 + 2.0 * z * v + modulus2 * v * v for v in candidates]
+            error += max(_gaussian_spread_error(r) for r in ratios)
+            rayleigh = max(rayleigh, z_r * m2_hi)
+        details.append({"distance_mm": [l_min, l_max], "outgoing_cosine": [cos_lo, cos_hi], "rayleigh_range_mm": rayleigh,
+                        "distance_over_rayleigh_range": l_min / rayleigh, "error_bound": error})
+        worst = max(worst, error)
+    return {"error_bound": worst, "limit": COLLECTION_FAR_FIELD_MAX_ERROR, "in_domain": worst <= COLLECTION_FAR_FIELD_MAX_ERROR,
+            "reason": None if worst <= COLLECTION_FAR_FIELD_MAX_ERROR else COLLECTION_NOT_FAR_FIELD, "beams": details}
+
+
+def _device_plane(lights: list[_Light], ctx: dict[str, Any], arrays: dict[str, NDArray[Any]]) -> None:
+    device: _Device = ctx["device"]
+    roi: PixelRoi = ctx["roi"]
+    arrays["columns"] = np.arange(roi.column0, roi.column0 + roi.columns)
+    arrays["rows"] = np.arange(roi.row0, roi.row0 + roi.rows)
+    arrays["x_mm"], arrays["y_mm"] = ctx["x"], ctx["y"]
+    polarized = all(light.polarization == "STATED" for light in lights)
+    components: dict[str, list[CArray]] = {}
+    for light in lights:
+        tilt = np.exp(1j * ctx["k"] * (light.direction[0] * ctx["x"][None, :] + light.direction[1] * ctx["y"][:, None])) * light.phase_constant
+        scale = math.sqrt(light.weight / light.power_on_array) if light.power_on_array > 0.0 else 0.0
+        by_name = {f.name: _sum_states(f) * tilt * scale for f in light.fields}
+        if device.mechanism == LCOS:
+            fa = by_name.get("field_a", np.zeros(tilt.shape, dtype=np.complex128))
+            fb = by_name.get("field_b", np.zeros(tilt.shape, dtype=np.complex128))
+            components.setdefault("field_a", []).append(fa)
+            components.setdefault("field_b", []).append(fb)
+            if polarized:  # (the x and y components of fa a_t + fb b_t)
+                basis_a, basis_b = light.basis  # type: ignore[misc]
+                components.setdefault("field_x", []).append(fa * basis_a[0] + fb * basis_b[0])
+                components.setdefault("field_y", []).append(fa * basis_a[1] + fb * basis_b[1])
+        else:
+            scalar = by_name.get("field", np.zeros(tilt.shape, dtype=np.complex128))
+            components.setdefault("field", []).append(scalar)
+            if polarized:
+                jx, jy = complex(light.beam.jones[0]), complex(light.beam.jones[1])  # type: ignore[index]
+                norm = math.sqrt(abs(jx) ** 2 + abs(jy) ** 2)
+                components.setdefault("field_x", []).append(scalar * (jx / norm))
+                components.setdefault("field_y", []).append(scalar * (jy / norm))
+    for name, maps in components.items():
+        arrays[name] = np.stack(maps)
+    if device.mechanism == DMD:
+        arrays["state"] = (np.asarray(ctx["values"]) != 0).astype(np.int8)
+    else:
+        arrays["phase_rad"], arrays["amplitude"] = ctx["phase"], ctx["amplitude"]
+
+
+def _sum_states(f: _Field) -> CArray:
+    """A field's pixel values over the region (its states lie on disjoint pixels)."""
+
+    total = np.zeros(f.states[0].values.shape, dtype=np.complex128)
+    for s in f.states:
+        total += s.values
+    return total
+
+
+def _state_scales(light: _Light) -> dict[str, float]:
+    """A DMD beam's per-state amplitude factors (``_conserve_per_state``): ``on`` and ``off`` where both states are lit."""
+
+    states = light.fields[0].states if light.fields else []
+    return {"on": states[0].scale, "off": states[1].scale} if len(states) == 2 else {}
+
+
+def _response_record(response: ModulatorResponseG | None) -> dict[str, Any] | None:
+    if response is None:
+        return None
+    record: dict[str, Any] = {"kind": response.kind, "wavelength_nm": response.wavelength_nm, "levels": response.levels, "data_kind": response.data_kind}
+    if response.kind == "linear":
+        record["stroke_rad"] = response.stroke_rad
+    else:
+        record["phase_rad"] = list(response.phase_rad)
+        record["amplitude"] = None if response.amplitude is None else list(response.amplitude)
+    return record
+
+
+def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG, pattern: Any, content: str, beams: Sequence[IncidentBeam],
+                    request: Any, *, collection: CollectionPlane | None = None) -> ModulatorFieldResult:
+    """The light ``device`` showing ``pattern`` (``content`` ``PHASE_RAD`` / ``LEVELS`` / ``BINARY``) returns from ``beams``,
+    as ``request`` asks (module docstring). Raises ``ModulatorFieldError`` when no field can be built."""
+
+    req = parse_request(request)
+    dev = device_of(device)
+    content = _content(content, dev)
+    wavelength_nm, chosen = _select(list(beams), req.wavelength_nm)
+    response = None
+    if content == "levels":
+        response = response_at(dev.responses, wavelength_nm)
+        if response is None:
+            stated = ", ".join(f"{r.wavelength_nm:g}" for r in dev.responses) or "none"
+            raise ModulatorFieldError(RESPONSE_MISSING, f"a LEVELS pattern needs the phase response at {wavelength_nm:g} nm; the device states {stated} nm")
+    values = _pattern(pattern, content, dev, response)
+    wavelength = wavelength_nm * NM_TO_MM
+    k = math.tau / wavelength
+    frames = [(beam, *_beam_frame(beam)) for beam in chosen]
+    roi = _roi(frames, dev, req.roi_beam_radii)
+    columns = np.arange(roi.column0, roi.column0 + roi.columns)
+    rows = np.arange(roi.row0, roi.row0 + roi.rows)
+    x, _ = pixel_centers(columns, np.zeros(columns.size), dev.pixel_count, dev.pitch_mm)
+    _, y = pixel_centers(np.zeros(rows.size), rows, dev.pixel_count, dev.pitch_mm)
+    lights = _lights(chosen, dev, values, content, response, roi, frames, wavelength, k, x, y)
+    weights = _weights(lights)
+    lights_with_light = [light for light in lights if light.fields]
+    reference = max(lights, key=lambda light: light.weight)
+    normalization = _normalization(lights, dev)
+    normalization["beam_weights"] = weights
+    roi_values = crop(values, roi)
+    half_x, half_y = roi.columns * dev.pitch_mm[0] * 0.5, roi.rows * dev.pitch_mm[1] * 0.5
+    centre_x, centre_y = float(np.mean(x)), float(np.mean(y))
+    corners = np.array([[centre_x - half_x, centre_y - half_y], [centre_x + half_x, centre_y - half_y],
+                        [centre_x - half_x, centre_y + half_y], [centre_x + half_x, centre_y + half_y]])
+    # (a beam of unknown polarization delivers between its all-modulated and all-orthogonal fractions; its value is their mean)
+    delivered = math.fsum(light.weight * (math.fsum(bound for pair in light.fraction_bounds.values() for bound in pair) * 0.5 if light.open_split
+                                          else math.fsum(light.fractions.values())) for light in lights)  # type: ignore[arg-type]
+    delivered_spread = math.fsum(light.weight * 0.5 * abs(light.fraction_bounds["modulated"][1] - light.fraction_bounds["orthogonal"][1])
+                                 for light in lights if light.open_split)
+    unknown = [light.beam.label for light in lights if light.open_split]
+    radius_pitches = min(min(light.radius_pitches) for light in lights)
+    scalars: dict[str, Any] = {
+        "analysis": MODULATOR_FIELD_ANALYSIS, "analysis_version": MODULATOR_FIELD_ANALYSIS_VERSION, "model_id": MODEL_ID,
+        "mechanism": dev.mechanism.upper(), "wavelength_nm": wavelength_nm, "output": req.output.kind,
+        "pattern": {"content": content.upper(), "kind": "ARRAY" if isinstance(values, np.ndarray) else "UNIFORM",
+                    "uniform_value": None if isinstance(values, np.ndarray) else values},
+        "response": _response_record(response),
+        "response_digest": None if response is None else hash_exact(_response_record(response)),
+        "roi": {"column0": roi.column0, "row0": roi.row0, "columns": roi.columns, "rows": roi.rows, "roi_beam_radii": req.roi_beam_radii,
+                "x_mm": [float(x[0]), float(x[-1])], "y_mm": [float(y[0]), float(y[-1])]},
+        "pixel_aperture_mm": [dev.pitch_mm[0] * math.sqrt(dev.fill_factor), dev.pitch_mm[1] * math.sqrt(dev.fill_factor)],
+        "fill_factor": dev.fill_factor, "composition": COMPOSITION, "reference_beam": lights.index(reference),
+        "reference_direction": reference.directions["specular"],
+        "beams": [{"label": light.beam.label, "weight": light.weight, "power_on_array_fraction": light.power_on_array,
+                   "directions": light.directions, "fractions": light.fractions,
+                   **({"fraction_bounds": light.fraction_bounds} if light.open_split else {}), "polarization": light.polarization,
+                   "radius_pitches": list(light.radius_pitches), "pixel_samples": list(light.samples),
+                   "propagating_renormalization": {f.name: f.kappa for f in light.fields},
+                   **({"state_scale": _state_scales(light)} if dev.mechanism == DMD else {})} for light in lights],
+        "delivered_relative_power": delivered, "normalization": normalization,
+        "validity": {"scalar_model": True, "pitch_over_wavelength": [dev.pitch_mm[0] / wavelength, dev.pitch_mm[1] / wavelength],
+                     "roi_half_widths_mm": [half_x, half_y],
+                     "beam_radius_pitches": radius_pitches, "beam_radius_min_pitches": BEAM_RADIUS_MIN_PITCHES,
+                     "beam_resolved": radius_pitches >= BEAM_RADIUS_MIN_PITCHES,
+                     "beam_reason": None if radius_pitches >= BEAM_RADIUS_MIN_PITCHES else BEAM_BELOW_PIXEL_SCALE},
+        "assumptions": list(ASSUMPTIONS),
+    }
+    if dev.mechanism == LCOS:
+        scalars["validity"]["polarization_unknown_beams"] = unknown
+    if unknown:
+        scalars["delivered_relative_power_bounds"] = _bounds(delivered, delivered_spread)
+    arrays: dict[str, NDArray[Any]] = {}
+    phase, amplitude = (pattern_phases(content, roi_values, response) if dev.mechanism == LCOS else (None, None))
+    ctx = {"device": dev, "wavelength": wavelength, "k": k, "x": x, "y": y, "roi": roi, "corners": corners, "values": roi_values,
+           "phase": phase, "amplitude": amplitude}
+    output = req.output
+    if not lights_with_light and not isinstance(output, DevicePlaneOutputV1):
+        raise ModulatorFieldError(NO_LIGHT_ON_ARRAY, "the modulator delivers no light from these beams")
+    if isinstance(output, FourierLensOutputV1):
+        _fourier_lens(output, lights, reference, ctx, scalars, arrays, req.include_complex_field)
+    elif isinstance(output, DirectionsOutputV1):
+        _directions(output, lights, reference, ctx, scalars, arrays, req.include_complex_field)
+    elif isinstance(output, OrdersOutputV1):
+        _orders(output, lights, reference, ctx, scalars)
+    elif isinstance(output, CollectionOutputV1):
+        _collection(output, collection, lights, ctx, scalars)
+    else:
+        _device_plane(lights, ctx, arrays)
+    return ModulatorFieldResult(scalars=scalars, arrays=arrays)
+
+
+__all__ = [
+    "ASSUMPTIONS", "BEAM_BELOW_PIXEL_SCALE", "BEAM_RADIUS_MIN_PITCHES", "BOUNDED", "COLLECTION_FAR_FIELD_MAX_ERROR",
+    "COLLECTION_FAR_FIELD_RAYLEIGH_RANGES", "COLLECTION_NOT_FAR_FIELD", "CollectionPlane", "INCIDENT_POWER_UNKNOWN", "IncidentBeam",
+    "KNOWN", "MODEL_ID", "MODULATOR_FIELD_ANALYSIS", "MODULATOR_FIELD_ANALYSIS_VERSION", "ModulatorFieldError", "ModulatorFieldResult",
+    "POLARIZATION_UNKNOWN", "REFLECTANCE_NOT_STATED", "UNAVAILABLE",
+    "device_of", "modulator_field", "parse_request",
+]

@@ -89,14 +89,17 @@ def test_the_vocabularies_are_what_this_test_was_written_for():
 
     assert set(INTERACTIONS) == {"refract", "mirror", "thin_lens", "tabulated_thin_lens", "beam_splitter", "polarizer", "retarder",
                                  "absorber", "aperture_stop", "neutral_density", "faraday_rotator", "diffraction_grating",
-                                 "complex_transmission"}
+                                 "complex_transmission", "modulator"}
     assert LOWERED == {"refract", "mirror", "thin_lens", "beam_splitter", "polarizer", "retarder", "absorber", "aperture_stop",
-                       "neutral_density", "faraday_rotator", "diffraction_grating", "complex_transmission", "observe"}
+                       "neutral_density", "faraday_rotator", "diffraction_grating", "complex_transmission", "modulator",
+                       "observe"}
     assert MODEL_KINDS == {"SURFACE_SEQUENCE", "SURFACE_SET", "POLARIZATION_ELEMENT", "NEUTRAL_DENSITY", "APERTURE_STOP",
                            "IDEAL_THIN_LENS", "TABULATED_THIN_LENS", "FARADAY_ROTATOR", "DIFFRACTION_GRATING", "COMPOUND", "FACET_SOLID",
-                           "NONLINEAR_CRYSTAL"}
-    assert CATALOG_KINDS == {"SURFACE_SEQUENCE", "SURFACE_SET", "POLARIZATION_ELEMENT", "NEUTRAL_DENSITY", "JOINED_BODIES"}
-    assert SURFACE_ROLES == {"REFRACT", "REFLECT", "SPLIT", "POLARIZATION_ELEMENT", "APERTURE_STOP", "THIN_LENS", "ATTENUATOR", "FARADAY_ROTATOR", "GRATING"}
+                           "NONLINEAR_CRYSTAL", "MODULATOR"}
+    assert CATALOG_KINDS == {"SURFACE_SEQUENCE", "SURFACE_SET", "POLARIZATION_ELEMENT", "NEUTRAL_DENSITY", "JOINED_BODIES",
+                             "MODULATOR"}
+    assert SURFACE_ROLES == {"REFRACT", "REFLECT", "SPLIT", "POLARIZATION_ELEMENT", "APERTURE_STOP", "THIN_LENS", "ATTENUATOR", "FARADAY_ROTATOR", "GRATING",
+                             "MODULATOR"}
 
 
 def test_every_engine_interaction_is_lowered():

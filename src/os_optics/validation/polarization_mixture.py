@@ -190,7 +190,7 @@ def mixture_metric(metric: str, unit: str, arrivals: Sequence[ArrivalResult], ob
     """A polarization metric (``POLARIZATION_METRICS``) of selected beams of which some are components of a partially
     polarized source: the value of the one route they lie on."""
     from ..errors import Status
-    from .metrics import MetricValue
+    from .metrics import MetricValue, beam_row
 
     def on(mix: PolarizationMixture, a: ArrivalResult) -> bool:
         return a.beam.path_id in mix.path_ids and a.crossing_index == mix.crossing_index
@@ -198,9 +198,12 @@ def mixture_metric(metric: str, unit: str, arrivals: Sequence[ArrivalResult], ob
     routes = [mix for mix in observation.polarization_mixtures if any(on(mix, a) for a in arrivals)]
     fully = [a for a in arrivals if a.polarization_component is None]
     if fully or len(routes) != 1:
+        # (several routes: each is a candidate of the selection, its beams listed -- READING_AMBIGUOUS for a reading)
+        candidates = () if len(routes) + len(fully) < 2 else (
+            *({"beams": [beam_row(a) for a in arrivals if on(mix, a)]} for mix in routes), *({"beams": [beam_row(a)]} for a in fully))
         return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.INVALID_INPUT.value,),
                            f"{len(routes) + len(fully)} routes of light match; select one with source_id / wavelength_nm / "
-                           "parameters['path_id'] (either polarization component's path id selects its route)")
+                           "parameters['path_id'] (either polarization component's path id selects its route)", candidates=candidates)
     mix = routes[0]
     if mix.quantity_state is QuantityState.UNKNOWN:
         return MetricValue(None, unit, Status.UNKNOWN, mix.issue_codes, mix.message or "")

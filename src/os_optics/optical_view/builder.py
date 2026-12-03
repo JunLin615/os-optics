@@ -82,6 +82,7 @@ from .._vendor.shared_contracts.optical_view import (
     ATTENUATOR_SURFACE_ID,
     FARADAY_ROTATOR_SURFACE_ID,
     GRATING_SURFACE_ID,
+    MODULATOR_SURFACE_ID,
     OpticFacetGroupV1,
     OpticFacetsV1,
     OpticGratingV1,
@@ -500,6 +501,9 @@ def _thin_shape(model: Any) -> dict[str, Any]:
     if getattr(model, "edge_half_widths_mm", None) is not None:
         hx, hy = _floats(model.edge_half_widths_mm)
         return {"shape": "BOX", "center_mm": (0.0, 0.0, z), "half_extents_mm": (hx, hy, 0.0)}
+    if model.model_kind == "MODULATOR":  # (no stated device face: the pixel array)
+        hx, hy = (float(pitch) * count / 2.0 for pitch, count in zip(model.pitch_mm, model.pixel_count))
+        return {"shape": "BOX", "center_mm": (0.0, 0.0, z), "half_extents_mm": (hx, hy, 0.0)}
     return {"shape": "CYLINDER", "diameter_mm": 2.0 * float(model.edge_radius_mm), "z_min_mm": z, "z_max_mm": z}
 
 
@@ -513,11 +517,13 @@ def optic_body(product: PublicOpticalProductV2, model: PublicModel, catalog: Pub
         coating = catalog.coating(surface.coating_id) if surface.coating_id is not None else None
         return None if coating is None else coating.kind
 
+    from ..local.compile import model_fidelity  # lazy: os_optics.local imports this package
+
     if isinstance(model, JoinedBodiesModelV1):
         return catalog_unit(product, model, coating_kind)
     common: dict[str, Any] = dict(
         **_design_shape(product), category=product.category, form=product.form, reference_axis=product.frame.reference_axis,
-        model_kind=model.model_kind, fidelity=model.fidelity,
+        model_kind=model.model_kind, fidelity=model_fidelity(model),
     )
     return _body(common, model, coating_kind)
 
@@ -548,14 +554,13 @@ def declared_body(element: Any, project: ProjectDocumentV2) -> OpticBodyGeometry
     of zero thickness at its plane when it has none) plus the model's surfaces, as for a catalog product, with ``basis``
     ``PROJECT_DECLARED_MODEL``."""
 
+    from ..local.compile import model_fidelity  # lazy: os_optics.local imports this package
+
     identity, model = element.identity, element.model
     shape = _shape_fields(identity.design_geometry) if identity.design_geometry is not None else _thin_shape(model)
     frame = identity.frame
-    fidelity = getattr(model, "fidelity", None)
-    if fidelity is None and model.model_kind in ("IDEAL_THIN_LENS", "TABULATED_THIN_LENS", "FARADAY_ROTATOR", "DIFFRACTION_GRATING"):
-        fidelity = ModelFidelity.IDEAL_THIN_ELEMENT
     common: dict[str, Any] = dict(**shape, reference_axis=frame.reference_axis if frame is not None else None, model_kind=model.model_kind,
-                                  fidelity=fidelity, basis=GeometryBasisV1.PROJECT_DECLARED_MODEL)
+                                  fidelity=model_fidelity(model), basis=GeometryBasisV1.PROJECT_DECLARED_MODEL)
     coatings = {c.coating_id: c for c in project.model_coatings or ()}
 
     def coating_kind(surface: Any):
@@ -634,6 +639,16 @@ def _attenuator_body(common: dict[str, Any], model: Any) -> OpticBodyGeometryV1:
     return OpticBodyGeometryV1(**common, **outline, surfaces=(plane,))
 
 
+def _modulator_body(common: dict[str, Any], model: Any) -> OpticBodyGeometryV1:
+    """A ``MODULATOR``: its ``modulator`` plane, the active face at z = 0, the pixel array as clear aperture inside the device
+    face (``edge_half_widths_mm``; absent, the array)."""
+
+    array = tuple(float(pitch) * count / 2.0 for pitch, count in zip(model.pitch_mm, model.pixel_count))
+    edge = array if model.edge_half_widths_mm is None else _floats(model.edge_half_widths_mm)
+    plane = OpticSurfaceV1(surface_id=MODULATOR_SURFACE_ID, role=OpticSurfaceRoleV1.MODULATOR, vertex_z_mm=0.0, clear_half_widths_mm=array)
+    return OpticBodyGeometryV1(**common, edge_half_widths_mm=edge, surfaces=(plane,))
+
+
 def _body(common: dict[str, Any], model: PublicModel, coating_kind: Callable[[Any], Any]) -> OpticBodyGeometryV1:
 
     if isinstance(model, SurfaceSequenceModelV1):
@@ -654,6 +669,8 @@ def _body(common: dict[str, Any], model: PublicModel, coating_kind: Callable[[An
         return OpticBodyGeometryV1(**common, surfaces=tuple(surfaces), solid=solid)
     if model.model_kind == "NEUTRAL_DENSITY":
         return _attenuator_body(common, model)
+    if model.model_kind == "MODULATOR":
+        return _modulator_body(common, model)
     if model.model_kind != "POLARIZATION_ELEMENT":
         raise KeyError(f"no OPTIC_BODY drawing of a {model.model_kind} model")
     plane = OpticSurfaceV1(surface_id=POLARIZATION_ELEMENT_SURFACE_ID, role=OpticSurfaceRoleV1.POLARIZATION_ELEMENT,

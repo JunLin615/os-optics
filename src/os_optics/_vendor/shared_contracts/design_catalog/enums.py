@@ -14,7 +14,8 @@ class OpticalCategory(StrEnum):
     """Design-stage optical element category.
 
     ``SOURCE`` and ``DETECTOR`` are never published products: a light source is a Project ``custom_part`` with an explicit emission model and an
-    observation plane is virtual design intent.
+    observation plane is virtual design intent. ``MODULATOR``: a spatial light modulator (catalog schema 3.7), published with a
+    ``MODULATOR`` model.
     """
 
     LENS = "LENS"
@@ -27,6 +28,7 @@ class OpticalCategory(StrEnum):
     PRISM = "PRISM"
     SOURCE = "SOURCE"
     DETECTOR = "DETECTOR"
+    MODULATOR = "MODULATOR"
 
 
 class OpticalForm(StrEnum):
@@ -82,6 +84,9 @@ class OpticalForm(StrEnum):
     GLAN_THOMPSON_PRISM = "GLAN_THOMPSON_PRISM"
     WOLLASTON_PRISM = "WOLLASTON_PRISM"
     ROCHON_PRISM = "ROCHON_PRISM"
+    # MODULATOR (catalog schema 3.7): a reflective liquid-crystal-on-silicon phase modulator, a digital micromirror device
+    LCOS_PHASE_MODULATOR = "LCOS_PHASE_MODULATOR"
+    DIGITAL_MICROMIRROR_DEVICE = "DIGITAL_MICROMIRROR_DEVICE"
 
 
 class FactStatus(StrEnum):

@@ -34,6 +34,9 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
                                          epilog="exit codes: 0 = VALID, 1 = INVALID, 64 = unreadable file, 65 = the Project cannot be lowered")
     solids.add_argument("project", help="path to a Project JSON file")
     solids.add_argument("--catalog", help="use this public optical catalog JSON instead of the release the Project pins / the active one")
+    solids.add_argument("--configuration", dest="configuration_id", metavar="ID",
+                        help="the configuration to check, of a Project that declares configurations (its bodies at that "
+                             "configuration's poses)")
     solids.add_argument("--edge-review-ratio", type=float, metavar="RATIO",
                         help="list EDGE_THICKNESS_IMPLAUSIBLE (INFO) when the glass of a Project's own lens model is thicker at its edge "
                              "than RATIO times its clear diameter (default 0.35); above 1.5 it is a warning for any model")
@@ -41,7 +44,8 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
 
 
 def _solids(args: argparse.Namespace) -> int:
-    from .local import LocalRunError, load_project, lower_project
+    from .local import LocalRunError, lower_project
+    from .local.configurations import configured_project
     from .optical_solids import EdgeThicknessBand, inspect_lowered
 
     ratio = getattr(args, "edge_review_ratio", None)
@@ -60,11 +64,15 @@ def _solids(args: argparse.Namespace) -> int:
         print(f"error: cannot read {args.project if not args.catalog else 'the input'}: {exc}", file=sys.stderr)
         return USAGE_ERROR
     try:
-        project = load_project(document)
-        lowered = lower_project(project, catalog, check_solids=False)
+        configuration_id = getattr(args, "configuration_id", None)
+        project = configured_project(document, configuration_id)
+        lowered = lower_project(project, catalog, check_solids=False, require_pattern_files=False)  # (no pattern array is read)
     except LocalRunError as exc:
         print(json.dumps(exc.as_dict(), indent=2, ensure_ascii=True))
         return LOCAL_INPUT_ERROR
     report = inspect_lowered(lowered, project, edge_band=None if ratio is None else EdgeThicknessBand(review_ratio=ratio))
-    print(json.dumps(report.as_dict(), indent=2, ensure_ascii=True))
+    doc = report.as_dict()
+    if configuration_id is not None:
+        doc["configuration_id"] = configuration_id
+    print(json.dumps(doc, indent=2, ensure_ascii=True))
     return 0 if report.valid else INVALID
