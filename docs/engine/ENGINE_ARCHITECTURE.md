@@ -73,7 +73,10 @@ src/os_optics/
     surfaces/          plane & sphere intersection, aperture, Snell/reflect/TIR, thin lens
     polarization/      Jones calculus, transverse-basis transport, Fresnel, elements
     gaussian/          q-parameter / ABCD (x,y independent), truncation, applicability
-    rays/              vectorized ray bundles, sequential-agnostic (non-sequential) tracer, pupil sampling
+    rays/              non-sequential scheduling, packets, trace records and virtual observations
+      propagation/     straight legs and gradient-index transport
+      footprint/       surface bounds, aperture clipping, central obstructions and pupil cells
+      interactions/    interfaces, thin elements, transmission, gratings, modulators, crystals and second harmonics
     interference/      two-beam analytic model
   layout/              footprint, keepout, beam envelope, moving envelope (Shapely, 2D/2.5D only)
   control/             actuators, sensors, Jacobian, Levenberg-Marquardt, recoverability, Monte Carlo
@@ -236,7 +239,7 @@ reuses them, and an evaluation over a state equals a fresh one of the same scope
 the table.
 
 Ray paths. `validate_with_ray_paths(request)` runs `validate` once with a
-read-only `TraceObserver` (`optics/rays/tracer.py`) attached to the tracer. The
+read-only `TraceObserver` from [the trace records](../../src/os_optics/optics/rays/records.py) attached to the tracer. The
 tracer calls it when a packet starts (source or branch point), after it is
 advanced to a surface, after each interaction and when its path ends; the
 observer copies positions, directions and alive masks and never writes back.

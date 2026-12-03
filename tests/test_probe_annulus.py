@@ -11,6 +11,7 @@ from os_optics._vendor.shared_contracts.design_catalog.material_physics import a
 from catalog_store_helpers import REAL_CATALOG, pinned_to_seed
 from os_optics.local import run_optical_project
 from os_optics.local.artifacts import verify_run_artifacts
+from os_optics.optics.rays.footprint.obstruction import edge_sign
 from os_optics.optics.rays.tracer import Tracer
 
 
@@ -31,7 +32,7 @@ def test_annular_project_probes_keep_opening_geometry_without_discarded_ray_indi
                 assert opening.ray_offsets.shape == (1, 2)
                 assert packet.gstate.valid
                 for axis in (packet.gstate.bx, packet.gstate.by):
-                    signs = self._edge_sign(packet, opening, axis, packet.d[0])
+                    signs = edge_sign(packet, opening, axis, packet.d[0])
                     checked.append(signs)
                     # The opening survives, but one reference ray cannot determine its map's orientation.
                     assert signs == (1.0, -1.0)

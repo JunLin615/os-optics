@@ -244,7 +244,8 @@ os-optics-kit skills list
 | Guide | English | 简体中文 |
 | --- | --- | --- |
 | Project website | [opensci-optics.com](https://opensci-optics.com/en/) | [opensci-optics.com](https://opensci-optics.com/) |
-| Agent entry guide | [AGENT_GUIDE.md](AGENT_GUIDE.md) | — |
+| Run a design with an agent | [AGENT_GUIDE.md](AGENT_GUIDE.md) | — |
+| Develop the engine | [Repository guide](AGENTS.md) | — |
 | Installation and upgrades | [Read](docs/en/installation.md) | [阅读](docs/zh-CN/installation.md) |
 | Your first optical design | [Read](docs/en/getting-started.md) | [阅读](docs/zh-CN/getting-started.md) |
 | Catalog and reproducible projects | [Read](docs/en/catalog.md) | [阅读](docs/zh-CN/catalog.md) |

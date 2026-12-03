@@ -43,6 +43,9 @@ dependencies = [
 protected = ["cryptography>=50.0.1,<51"]
 test = ["pytest>=8", "pytest-cov>=5", "cryptography>=50.0.1,<51"]
 
+[dependency-groups]
+lint = ["ruff==0.17.6", "diff-cover==11.0.5"]
+
 [project.urls]
 Homepage = "https://opensci-optics.com/"
 Documentation = "https://github.com/JunLin615/os-optics/blob/main/docs/engine/README.md"
@@ -79,6 +82,20 @@ packages = ["src/os_optics"]
 # The source distribution carries the package, its README (the PyPI description) and the licence.
 include = ["/src/os_optics", "/docs/engine/README.md", "/LICENSE"]
 exclude = ["__pycache__", "*.pyc", "*.pyo", ".DS_Store"]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["src/os_optics/_vendor"]
+force-exclude = true
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "W"]
+# Single-letter variables are conventional in the numerical code.
+ignore = ["E741"]
+
+[tool.ruff.lint.per-file-ignores]
+# This module exposes its imported models through a dynamically constructed __all__.
+"src/os_optics/contracts/__init__.py" = ["F401"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -278,7 +278,7 @@ computation as `q / |q|`, which may differ from the unit quaternion in its last 
   the beam (`|z| / z_R`, `FLAT_WAVEFRONT_PHASE_RAD`: a Rayleigh range below 1000 `|z|`), where the radius is stated. A beam
   focused on its detector (`z` a residue of 1e-11 mm) reads flat, not ±1e12 mm;
 * a chief ray does not cross an observation plane with an active area beyond the scene's reach along it
-  (`optics.rays.tracer.Tracer._off_area_far`, section 2): such a crossing lies off the area, and it is where a ray nearly
+  ([optics.rays.footprint.bounds.off_area_far](../../src/os_optics/optics/rays/footprint/bounds.py), section 2): such a crossing lies off the area, and it is where a ray nearly
   parallel to the plane meets it (1e14 mm on for a ray 2e-12 off parallel to a plane 200 mm away), so whether it exists
   would follow the last bit of the ray's direction against `parallel_dot_tol`;
 * queued packets, probe branches and scatter origins are taken strongest first by `optics.rays.scheduler.order_power`,
@@ -287,7 +287,7 @@ computation as `q / |q|`, which may differ from the unit quaternion in its last 
   a 50:50 split, symmetric ghosts) differ in their last bits by the poses' rounding; on the grid they tie, so where a budget
   binds the same beams are traced in every run. Only the order reads the grid: every booked power is the beam's own;
 * a polarizer splits the light it meets into the share along its axis, `|E·a|²`, and the rest, `|E|² - |E·a|²`, each
-  resolved to `power_ledger_fraction_resolution` of the beam's power (`optics.rays.tracer.Tracer._do_polarizer`), the
+  resolved to `power_ledger_fraction_resolution` of the beam's power ([optics.rays.interactions.thin_elements.ThinElements.polarizer](../../src/os_optics/optics/rays/interactions/thin_elements.py)), the
   resolution of a ledger entry taken as a small difference of two powers: within it of the whole power the light is along
   the axis, within it of 0 it is across. For light along (across) the axis the other
   share is 0 in exact arithmetic and a few 1e-19 W of rounding of a 1 mW beam that follows the poses' last bits; resolved,

@@ -1,7 +1,7 @@
 """The containment register (``docs/engine/audit/CONTAINMENT_REGISTER.md``) lists every place where a beam's power is marked as
 not the light's and every test that holds such a finding; this module keeps the register and the code in step.
 
-* Section 1 has one row for each method of ``optics/rays/tracer.py`` that adds a surface to ``_Packet.power_scope``.
+* Section 1 has one row for each function or method under ``optics/rays/`` that adds a surface to ``_Packet.power_scope``.
 * Section 2 has one row for each test function of the three containment modules.
 * A row with a withheld case states the physical reason, and the test's docstring carries the same row id
   (``Register row T-xx, withheld: ...``); a test whose row has no withheld case carries none.
@@ -19,7 +19,7 @@ from pathlib import Path
 ENGINE = Path(__file__).resolve().parents[1]
 REGISTER = ENGINE / "docs" / "engine" / "audit" / "CONTAINMENT_REGISTER.md"
 
-TRACER = ENGINE / "src" / "os_optics" / "optics" / "rays" / "tracer.py"
+RAYS = ENGINE / "src" / "os_optics" / "optics" / "rays"
 MODULES = ("test_closeout_containments.py", "test_out_of_scope_power_results.py", "test_out_of_scope_orders_and_conversions.py")
 STATES = {"computed", "qualified", "withheld", "control"}
 
@@ -40,14 +40,18 @@ def _rows(prefix: str) -> dict[str, list[str]]:
 
 
 def _scope_sites() -> set[str]:
-    """The methods of the tracer that assign ``<packet>.power_scope`` (a restore of a held state by tuple unpacking is not one)."""
-    tree = ast.parse(TRACER.read_text(encoding="utf-8"))
+    """Qualified names of packet scope writes, including module functions and class methods."""
     found: set[str] = set()
-    for cls in (node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)):
-        for method in (node for node in cls.body if isinstance(node, ast.FunctionDef)):
-            for node in ast.walk(method):
-                if isinstance(node, ast.Assign) and any(isinstance(t, ast.Attribute) and t.attr == "power_scope" for t in node.targets):
-                    found.add(f"{cls.name}.{method.name}")
+    for path in RAYS.rglob("*.py"):
+        module = ".".join(path.relative_to(RAYS).with_suffix("").parts)
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        scopes = [(module, tree.body)]
+        scopes.extend((f"{module}.{cls.name}", cls.body) for cls in tree.body if isinstance(cls, ast.ClassDef))
+        for owner, body in scopes:
+            for function in (node for node in body if isinstance(node, ast.FunctionDef)):
+                if any(isinstance(node, ast.Assign) and any(isinstance(target, ast.Attribute) and target.attr == "power_scope"
+                                                           for target in node.targets) for node in ast.walk(function)):
+                    found.add(f"{owner}.{function.name}")
     return found
 
 

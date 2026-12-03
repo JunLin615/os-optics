@@ -168,7 +168,7 @@ class SampleTracer(Tracer):
     #: a ray's own scatter at a scattering surface is booked (``SURFACE_SCATTER``) and not followed
     _follows_scatter = False
     #: an incoherent sampled ray carries no beam to convert: it passes a crystal that generates a second harmonic as a linear
-    #: crystal (``Tracer._second_harmonic`` is for Gaussian beams)
+    #: crystal (``SecondHarmonic.generate`` is for Gaussian beams)
     _converts_harmonics = False
 
     def __init__(self, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, *, recorder: TraceObserver | None = None,
@@ -188,7 +188,7 @@ class SampleTracer(Tracer):
         self._meeting: tuple[str, float] | None = None  # the surface being met and the index of the medium the light arrives from
         self._entered: dict[str, str | None] = {}  # path id -> the surface its current run through a medium began on
         self._flows: dict[tuple[str, str, int, float, str | None, str | None, str], float] = {}
-        self._unit_offsets[(0, 0)] = np.zeros((0, 2))  # (a ray has no pupil rings)
+        self.pupil_cells.unit_offsets[(0, 0)] = np.zeros((0, 2))  # (a ray has no pupil rings)
 
     # ------------------------------------------------------------------------------------------------- the run
     def run_samples(self, *, pupil_samples: EmitterSamples | None = None) -> SampledTrace:

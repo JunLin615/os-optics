@@ -64,6 +64,7 @@ from ..config import NumericalConfig
 from ..math.exact_trig import exp_float
 from ..math.vectors import correctly_rounded_sum, dot
 from ..optics.materials.library import MaterialLibrary
+from ..optics.rays.interactions.crystal import crystal_face
 from ..optics.rays.tracer import (
     SINK_BULK_SCATTER,
     SINK_INTERACTION_LIMIT,
@@ -359,7 +360,7 @@ class GhostTracer(Tracer):
             return None
         from_pos = float(dot(pk.d[0], h.normal[0])) < 0.0
         p_in = pk.chief_power()
-        if pk.crystal is not None or self._crystal_face(surf):
+        if pk.crystal is not None or crystal_face(self.scene, surf):
             return FaceBound(surf.surface_id, pk.path_id, p_in, 0.0, 0.0, None, False)  # (the chief ray's coefficients)
         med_to = surf.medium_neg if from_pos else surf.medium_pos
         n2, issue = self.library.evaluator(med_to).index(pk.wavelength_nm, location=f"surface:{surf.surface_id}")

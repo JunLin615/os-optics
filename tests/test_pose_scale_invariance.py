@@ -701,17 +701,14 @@ def test_the_share_beside_a_support_is_resolved_upward_to_the_ledger_resolution(
     a few units in the last place apart give one share, never below ``1 - inside`` (it bounds the light left out from above),
     and a whole beam inside gives none."""
 
-    from types import SimpleNamespace
+    from os_optics.optics.rays.footprint.clipping import beyond_share
 
-    from os_optics.optics.rays.tracer import Tracer
-
-    tracer = SimpleNamespace(cfg=DEFAULT_NUMERICAL_CONFIG)
     quantum = DEFAULT_NUMERICAL_CONFIG.power_ledger_fraction_resolution
     for inside in (0.9999999931137297, 0.9999992469161214, 0.9999999997784799, 0.75):
         near = float(np.nextafter(np.nextafter(inside, 2.0), 2.0))
-        share = Tracer._beyond_share(tracer, inside)
-        assert share == Tracer._beyond_share(tracer, near) and 1.0 - inside <= share < 1.0 - inside + quantum, inside
-    assert Tracer._beyond_share(tracer, 1.0) == 0.0
+        share = beyond_share(DEFAULT_NUMERICAL_CONFIG, inside)
+        assert share == beyond_share(DEFAULT_NUMERICAL_CONFIG, near) and 1.0 - inside <= share < 1.0 - inside + quantum, inside
+    assert beyond_share(DEFAULT_NUMERICAL_CONFIG, 1.0) == 0.0
 
 
 def test_an_orthogonal_pair_reports_its_phase_difference_on_the_stated_convention_whatever_its_overlap_noise():

@@ -11,6 +11,7 @@ from os_optics.optics.polarization.interface import interface_amplitudes, interf
 from os_optics.optics.polarization.jones import apply_interface, s_axis
 from os_optics.optics.polarization.phases import PhaseValues, coated_interface
 from os_optics.optics.rays import tracer as ray_tracer
+from os_optics.optics.rays.interactions import interfaces
 from os_optics.optics.surfaces.interaction import reflect_dir, refract
 from os_optics.scene.lower import lower_scene
 
@@ -78,7 +79,7 @@ def test_below_floor_reflections_do_not_evaluate_the_unused_pupil_rows(monkeypat
         widths.append(len(direction))
         return reflected_candidate(direction, *args)
 
-    monkeypatch.setattr(ray_tracer, "reflected_candidate", record)
+    monkeypatch.setattr(interfaces, "reflected_candidate", record)
     tracer = ray_tracer.Tracer(scene, library, cfg, follow_W={(scene.sources[0].source_id, 0): 0.1})
     assert tracer.include_pupil
     out = tracer.run()

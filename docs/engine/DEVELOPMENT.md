@@ -6,20 +6,44 @@ Repository-only notes for working on the package source. The package's reference
 
 ## Engineering documents (repository only)
 
-* `docs/engine/ENGINE_ARCHITECTURE.md` — layers, contracts (frozen, engine-side input snapshots), dependency decisions, state
-* `docs/engine/PHYSICS_SCOPE.md` — equations, assumptions, applicability, failure modes, independent references per module; P9 lists the metrics a run does not evaluate (generated)
-* `docs/engine/NUMERICAL_CONVENTIONS.md` — units, frames, every tolerance and its reason, determinism, hashing
-* `docs/engine/PYODIDE_COMPATIBILITY.md` — Pyodide policy and the automated tests
-* `docs/engine/KNOWN_LIMITATIONS.md` — the model limits and their validity ranges
+* [Engine architecture](ENGINE_ARCHITECTURE.md) covers the layers, public contracts and dependency decisions.
+  Its [evaluation state section](ENGINE_ARCHITECTURE.md#7-statefulness) describes reuse across calls.
+  The [plan tests](../../tests/test_evaluation_plan.py) check which computations run and the
+  [session tests](../../tests/test_local_evaluation_session.py) check what carries over between Projects.
+* [Physics scope](PHYSICS_SCOPE.md) covers equations, assumptions, failure modes and independent references.
+  Section P9 lists the metrics a run does not evaluate, generated from the scope registry.
+  See [known limitations](KNOWN_LIMITATIONS.md) for model validity ranges and
+  [numerical conventions](NUMERICAL_CONVENTIONS.md) for units, frames, tolerances and their rationale, determinism and hashing.
+* [Project composition](COMPOSITION.md), [native components](NATIVE_COMPONENTS.md) and
+  [prescription import](PRESCRIPTION_IMPORT.md) describe how designs enter the engine.
+* [Results and export](RESULTS_AND_EXPORT.md) defines observable quantities. [Geometric imaging](GEOMETRIC_IMAGE.md),
+  [linear optical networks](LINEAR_OPTICAL_NETWORK.md) and [interoperability](INTEROP.md) cover specialized outputs.
+* [Pyodide compatibility](PYODIDE_COMPATIBILITY.md) covers the browser runtime and its parity tests.
 
-Every low-level example request is an executable fixture (`tests/fixtures/requests/*.json`, built by
-`tests/fixture_scenes.py`).
+Every low-level example request is an [executable fixture](../../tests/fixtures/requests), built by
+[the fixture scenes](../../tests/fixture_scenes.py).
+
+## Tracing decisions and their tests
+
+Start from the observable result. The examples below use the environment in [Contributing](../../CONTRIBUTING.md#run-the-checks-locally).
+
+| Question | Follow in the implementation | Focused pytest target |
+| --- | --- | --- |
+| Why does a grating order have only an upper bound on its power? | Follow `response_shares → GratingShares.of → GratingInteractions.record_orders` in the [grating interaction](../../src/os_optics/optics/rays/interactions/grating.py). | [test_diffraction_grating.py](../../tests/test_diffraction_grating.py) · `test_missing_efficiency_books_the_parent_once_and_never_reads_zero_or_an_equal_split` |
+| Why does a refracting surface produce an extra path in a ghost trace? | [GhostTracer._do_refract](../../src/os_optics/results/ghost_trace.py) selects the ghost faces. Its call to the base tracer reaches [Interfaces.refract](../../src/os_optics/optics/rays/interactions/interfaces.py). | [test_ghosts.py](../../tests/test_ghosts.py) · `test_an_uncoated_plate_gives_the_fresnel_double_reflection` |
+| What fixes the order of observations at a crossing? | [observation_crossing](../../src/os_optics/optics/rays/decisions.py) orders the planes by kind and ID. [Observations.observation_event](../../src/os_optics/optics/rays/observations.py) samples the beam at those planes. | [test_tracer_decisions.py](../../tests/test_tracer_decisions.py) · `test_planes_of_one_crossing_are_ordered_by_kind_and_id_not_by_declaration` |
+
+For example, run `uv run --no-sync pytest tests/test_ghosts.py::test_an_uncoated_plate_gives_the_fresnel_double_reflection`.
+Changes to shared segment handling also reach [`SampleTracer`](../../src/os_optics/optics/rays/sampled.py) through
+overrides such as `_segment`. For broader verification, the [trace fixture checks](../../tests/test_trace_regression_fixtures.py)
+identify the decisions the stored scenes cover. The [snapshot tests](../../tests/test_fixtures_cli_freeze.py) compare a fresh
+run with the stored result. Use the [Pyodide parity checks](PYODIDE_COMPATIBILITY.md) for cross-runtime arithmetic.
 
 ## Working on the source
 
 ```bash
-uv sync --extra test                     # any supported Python (3.11+); 3.14 is the Pyodide line
-uv pip install build hatchling           # the install tests build the wheel with `python -m build --no-isolation`
+uv sync --locked --extra test            # any supported Python (3.11+); 3.14 is the Pyodide line
+uv pip install --require-hashes -r scripts/build-requirements.txt   # the install tests build the wheel
 uv run --no-sync pytest                  # native tests (golden physics, robustness, layout, control, determinism, hygiene)
 python tests/generate_fixtures.py        # regenerate fixtures / snapshots
 python benchmarks/bench_validation.py    # standard local-validation benchmark
@@ -116,10 +140,27 @@ reading historical timings.
 
 ## Working on the ray tracer
 
+A request enters `Tracer.run → _drain → _trace → _interact`. The kernel decides when to advance a packet, call an
+observer, reserve a child path or close its power account. Each physical component receives the inputs and operations
+it uses. A sampled trace can replace its active recorder or scheduler while using the same components.
+
+| Change | Implementation | Regression tests |
+| --- | --- | --- |
+| Packet state, branch copies and reported fields | [packet.py](../../src/os_optics/optics/rays/packet.py), [records.py](../../src/os_optics/optics/rays/records.py) | [Ray paths](../../tests/test_ray_paths.py) |
+| Queue order, budgets and power flows | [tracer.py](../../src/os_optics/optics/rays/tracer.py), [scheduler.py](../../src/os_optics/optics/rays/scheduler.py), [public power budget](../../src/os_optics/validation/power.py) | [Trace regression fixtures](../../tests/test_trace_regression_fixtures.py) |
+| Straight legs and GRIN transport | [straight.py](../../src/os_optics/optics/rays/propagation/straight.py), [grin.py](../../src/os_optics/optics/rays/propagation/grin.py) | [Straight intersections](../../tests/test_straight_leg_intersections.py), [GRIN end faces](../../tests/test_gradient_index_axial_faces.py) |
+| Footprint bounds, clear apertures and central obstructions | [bounds.py](../../src/os_optics/optics/rays/footprint/bounds.py), [clipping.py](../../src/os_optics/optics/rays/footprint/clipping.py), [obstruction.py](../../src/os_optics/optics/rays/footprint/obstruction.py), [pupil_cells.py](../../src/os_optics/optics/rays/footprint/pupil_cells.py) | [Batch share bounds](../../tests/test_tracer_batch_shares.py), [central obstruction](../../tests/test_central_obstruction.py), [geometric power](../../tests/test_geometric_power_basis.py) |
+| Virtual observations and partial crossings | [observations.py](../../src/os_optics/optics/rays/observations.py) | [Colocated observations](../../tests/test_colocated_observations.py), [partial crossings](../../tests/test_partial_plane_crossings.py) |
+| Refraction, mirrors, splitters and thin optics | [interfaces.py](../../src/os_optics/optics/rays/interactions/interfaces.py), [thin_elements.py](../../src/os_optics/optics/rays/interactions/thin_elements.py) | [Coatings](../../tests/test_coating_use.py), [tabulated thin lenses](../../tests/test_tabulated_thin_lens.py) |
+| Attenuation, complex transmission and diffraction | [transmission.py](../../src/os_optics/optics/rays/interactions/transmission.py), [grating.py](../../src/os_optics/optics/rays/interactions/grating.py) | [Transmission maps](../../tests/test_complex_transmission_sample.py), [gratings](../../tests/test_diffraction_grating.py) |
+| LCOS and DMD beams, branching and power bounds | [modulator interaction](../../src/os_optics/optics/rays/interactions/modulator.py), [pixel and pattern arithmetic](../../src/os_optics/optics/modulator.py) | [Modulator ray traces](../../tests/test_modulator_trace.py) |
+| Crystal faces and nonlinear conversion | [crystal.py](../../src/os_optics/optics/rays/interactions/crystal.py), [second_harmonic.py](../../src/os_optics/optics/rays/interactions/second_harmonic.py) | [Birefringent crystals](../../tests/test_birefringent_crystals.py), [second harmonics](../../tests/test_second_harmonic.py) |
+
+
 * **How much power can a diffraction order receive?** Start with
   `test_an_unpolarized_table_bounds_a_polarized_beam_without_giving_its_power` in the
   [grating tests](../../tests/test_diffraction_grating.py). In
-  [grating_orders.py](../../src/os_optics/optics/rays/grating_orders.py), `response_shares` interprets the efficiency
+  [grating.py](../../src/os_optics/optics/rays/interactions/grating.py), `response_shares` interprets the efficiency
   table for a single pass. An unpolarized mean of 20% lets either polarization receive up to 40% of the incident
   power. With 2 mW incident, the order therefore has unknown power and a 0.8 mW upper bound. A 70% mean reaches
   the 2 mW incident-power cap. `GratingShares.of` supplies the order's share and `OrderShare.upper_bound_W` gives
@@ -130,13 +171,12 @@ reading historical timings.
   [GRIN end-face tests](../../tests/test_gradient_index_axial_faces.py).
   [gradient.py](../../src/os_optics/optics/rays/gradient.py) computes the trajectory with `legs` and its intersection
   with the end face with `to_face`. Edit this module and its end-face tests for a change to the endpoint calculation.
-  In [tracer.py](../../src/os_optics/optics/rays/tracer.py), `Tracer._gradient_leg` advances the packet, records its
-  arrival, checks the interaction budget and calls `self._interact` for the face.
+  [GradientPropagation.advance](../../src/os_optics/optics/rays/propagation/grin.py) advances the packet, records
+  its arrival, checks the interaction budget and dispatches the face through the same kernel as a straight leg.
 
-Trace-wide changes to packet state, queue order, event recording or power accounting belong in `Tracer`.
-For diffraction, `_do_diffraction_grating` owns child creation, queueing and the parent ledger, and `_record_orders`
-publishes the result rows. For a bound on a beam's geometric intersection with a surface, the interval arithmetic
-shared by the tracer and `lower_share` lives in [share_bounds.py](../../src/os_optics/optics/rays/share_bounds.py).
+For a new grating branch, `GratingInteractions.diffract` reserves a child path, computes its order state and enqueues it.
+`record_orders` writes the pass to the result after the order loop. Shared arithmetic for bounds on geometric
+intersections lives in [share_bounds.py](../../src/os_optics/optics/rays/share_bounds.py).
 
 ## Value basis
 
