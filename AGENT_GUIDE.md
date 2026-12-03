@@ -90,10 +90,26 @@ os-optics-kit skills install --dest DIR
 os-optics-kit cases list
 ```
 
-`skills list` prints the skill index as compact JSON; each tool (summary, edit, sweep,
-compare, plot, report, sensitivity, tolerance, candidates, measurements) has a `SKILL.md`,
-plus skills for running and contributing cases. Source:
+The kit ships one agent skill, `optical-design`: `skills install --dest DIR` writes
+`DIR/optical-design/`, whose `SKILL.md` routes to a reference per tool (such as edit,
+sweep, compare, tolerance, candidates and modulator) and to worked workflows; `skills list` prints its index as compact JSON. Source:
 [JunLin615/os-optics-kit](https://github.com/JunLin615/os-optics-kit).
+
+## Starting prescriptions and spatial light modulators
+
+- A starting lens: [os-optics-lens](https://github.com/JunLin615/os-optics-lens) searches
+  native Projects offline (`python -m pip install os-optics-lens`, `os-optics-lens help
+  quickstart`); `os-optics-lens project ID --out P.json` writes one, then
+  `os-optics project check P.json`.
+- An SLM or DMD (engine 0.15.0, in development): native `modulator.lcos_phase` /
+  `modulator.dmd_tilt` (`os-optics native describe CLASS`) or a `MODULATOR` catalog product,
+  `os-optics results modulator RUN --device ID`, and `os-optics-kit modulator` for templates,
+  patterns, placement and analysis. A DMD (micromirrors) never needs os-optics-lc.
+- An LCOS whose phase response must come from liquid-crystal cell physics:
+  [os-optics-lc](https://github.com/JunLin615/os-optics-lc) (optional, not on PyPI) writes a
+  `MODULATOR` model or its `TABLE` phase responses (`data_kind` `INDEPENDENTLY_COMPUTED`)
+  for `os-optics-kit modulator place --model` or `pattern --response`. A known response is
+  stated in the model directly.
 
 ## Interpret before deciding
 

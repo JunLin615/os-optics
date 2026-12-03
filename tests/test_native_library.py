@@ -728,6 +728,27 @@ def _sweep() -> list[tuple[str, dict]]:
     return cases
 
 
+def test_the_lcos_phase_response_keys_described_are_those_the_contract_reads():
+    """``native describe modulator.lcos_phase`` names every field of a LINEAR and a TABLE phase response as the contract
+    spells it (``source``, not ``basis``), and a response written with those keys builds with its ``source`` kept."""
+    from os_optics._vendor.shared_contracts.design_catalog.modulator import LinearPhaseResponseV1, TabulatedPhaseResponseV1
+
+    text = next(p["description"] for p in describe_native_class("modulator.lcos_phase")["parameters"] if p["name"] == "phase_responses")
+    for model in (LinearPhaseResponseV1, TabulatedPhaseResponseV1):
+        assert all(f'"{field}"' in text for field in model.model_fields), (model.__name__, text)
+    assert '"basis"' not in text
+    responses = [{"kind": "LINEAR", "wavelength_nm": "532", "levels": 256, "stroke_rad": "6.5", "data_kind": "DATASHEET",
+                  "source": "fixture datasheet"},
+                 {"kind": "TABLE", "wavelength_nm": "633", "phase_rad": ["0", "3.1"], "amplitude": ["1", "0.9"],
+                  "data_kind": "INDEPENDENTLY_COMPUTED", "source": "fixture cell calculation"}]
+    build = build_native_model("modulator.lcos_phase", {**ALL_CLASSES["modulator.lcos_phase"], "phase_responses": responses})
+    built = build.as_dict()["optical_model"]["model"]["phase_responses"]
+    assert [r["source"] for r in built] == ["fixture datasheet", "fixture cell calculation"]
+    with pytest.raises(NativeComponentError, match="basis"):
+        build_native_model("modulator.lcos_phase", {**ALL_CLASSES["modulator.lcos_phase"],
+                                                    "phase_responses": [{**responses[1], "basis": "fixture"}]})
+
+
 def test_every_successful_native_build_is_a_valid_optical_solid():
     """A built native component is usable: over a sweep of every class's parameters, each request either is refused with a
     structured error or builds a model whose solid passes ``inspect_optical_solids`` (no OPTICAL_MODEL_INVALID, no INVALID

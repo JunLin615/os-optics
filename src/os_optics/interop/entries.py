@@ -212,6 +212,9 @@ ENTRIES: tuple[InteropEntryV1, ...] = (
             "Public element geometry and pose, source parameters, and the beam at a plane with its stated frame, phase and "
             "polarization-basis conventions (handoff export).",
             "In the scalar low-NA domain, the focal field of a thin pupil mask (os-optics results pupil-field).",
+            "An LCOS or DMD as a native component (modulator.lcos_phase, modulator.dmd_tilt) showing a stated pattern, and the "
+            "scalar Fraunhofer diffraction of a run's device (os-optics results modulator). os-optics-kit modulator writes device "
+            "templates and drive patterns; os-optics-lc (LCOS only) computes a phase response from the liquid-crystal cell.",
         ),
         tool_computes=("Vector and high-NA fields, propagation beyond a focal plane, gradients for inverse design.",),
         entry_points=(HANDOFF_PY, HANDOFF_CLI, CATALOG_SHOW, LOAD_RUN),

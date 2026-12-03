@@ -17,7 +17,9 @@
 
 ## 案例、工具与技能
 
-[os-optics-kit](https://github.com/JunLin615/os-optics-kit) 收录基于引擎的完整案例、可复用工具和 Agent 技能。使用 `python -m pip install os-optics-kit` 安装；`os-optics-kit cases list` 列出全部案例。
+[os-optics-kit](https://github.com/JunLin615/os-optics-kit) 收录基于引擎的完整案例、可复用工具和一个 Agent 技能 `optical-design`。使用 `python -m pip install os-optics-kit` 安装；`os-optics-kit cases list` 列出全部案例，`os-optics-kit skills install --dest SKILLS_DIR` 安装技能。其 `modulator` 工具生成 LCOS 与 DMD 模板、驱动图样与摆放，并读取运行结果中的焦面光环或衍射级。
+
+若要从现有镜头而不是空白 Project 起步，可检索原生 Project 处方库 [os-optics-lens](https://github.com/JunLin615/os-optics-lens)：`python -m pip install os-optics-lens`、`os-optics-lens help quickstart`，再用 `os-optics-lens project ID --out start.project.json` 和 `os-optics project check start.project.json`。[os-optics-lc](https://github.com/JunLin615/os-optics-lc) 是可选库，仅用于需要由液晶盒计算相位响应的 LCOS；DMD 或响应已知的 LCOS 只需引擎与工具包。
 
 | 案例 | 指南 |
 | --- | --- |

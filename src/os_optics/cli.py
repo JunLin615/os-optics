@@ -179,7 +179,13 @@ MAIN_DESCRIPTION = (
     "'os-optics <command> --help' for details; 'capabilities' prints what this runtime offers as JSON. Python: "
     "print(os_optics.local.__doc__). The public optical catalog "
     "is downloaded into a local store on first use (one line on stderr says so; 'catalog sync' does it now; 'catalog status', "
-    "'catalog import FILE' offline, 'catalog use VERSION'). 'doctor' checks this installation offline."
+    "'catalog import FILE' offline, 'catalog use VERSION'). 'doctor' checks this installation offline. "
+    "Companion packages, each optional: os-optics-kit (pip; worked cases, studies, LCOS and DMD modulator patterns with "
+    "'os-optics-kit modulator', and the optical-design agent skill: 'os-optics-kit skills install --dest DIR'); "
+    "os-optics-lens (pip; native starting Projects for lens design: 'os-optics-lens help quickstart', then "
+    "'os-optics-lens project ID --out P.json' and 'project check P.json'); os-optics-lc "
+    "(https://github.com/JunLin615/os-optics-lc; only to compute an LCOS phase response from its liquid-crystal cell; "
+    "a DMD never needs it)."
 )
 # Kinds of 'project example' (os_optics.local.example.EXAMPLE_KINDS; kept here so --help needs no import of the runtime).
 EXAMPLE_KIND_CHOICES = ("focus", "folded", "beam_expander", "relay_4f", "folded_expander", "dichroic_routing", "polarization",

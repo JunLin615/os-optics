@@ -26,7 +26,7 @@
   <a href="#视觉画廊">效果展示</a> ·
   <a href="#核心能力">核心能力</a> ·
   <a href="#科学计算生态联用interop">第三方库联用</a> ·
-  <a href="#双仓生态os-optics--os-optics-kit">双仓生态</a> ·
+  <a href="#生态引擎工具包处方库与液晶库">生态</a> ·
   <a href="#参与贡献与路线图">路线图</a>
 </p>
 
@@ -49,9 +49,11 @@ python -m pip install os-optics
 | 名称 | 位置 | 定位与内容 |
 | --- | --- | --- |
 | [`os-optics`](https://pypi.org/project/os-optics/) | PyPI | MIT 开源光学引擎：元件目录、物理仿真、结构化科学结果与 3D 视图 |
-| [`os-optics-kit`](https://pypi.org/project/os-optics-kit/) | PyPI | 社区工具箱：18 个可复现光学案例、Agent 技能、高并行扫描/公差分析、实时查看器与绘图 |
+| [`os-optics-kit`](https://pypi.org/project/os-optics-kit/) | PyPI | 社区工具箱：可复现光学案例、`optical-design` Agent 技能、高并行扫描/公差分析、实时查看器与绘图 |
 | [`os-optics`](https://github.com/JunLin615/os-optics) | GitHub | 本仓库：引擎源代码（`src/os_optics`）、测试套件、文档与公开路线图 |
-| [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | 社区生态仓：完整案例库、跨宿主 Agent Skills、工作流与社区贡献 |
+| [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | 社区生态仓：完整案例库、跨宿主 Agent 技能、工作流与社区贡献 |
+| [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | PyPI · GitHub | 光学处方库：离线检索可作为设计起点的原生 Project（`python -m pip install os-optics-lens`） |
+| [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub | 可选：LCOS 液晶盒物理，计算调制器的相位响应表 |
 
 ## 为什么选择 OS Optics
 
@@ -204,6 +206,7 @@ print(run.status.value, results.power_budget())
 | **高斯光束与偏振** | 像散高斯光束 `q` 参数追迹（束腰、光斑尺寸、发散角、瑞利长度、`M²`）；Jones 与 Stokes 偏振计算，支持部分偏振与非偏振光源、单轴双折射晶体、法拉第旋光器与二次谐波晶体平板。 |
 | **干涉、功率与损伤评估** | 完整功率收支账本与严格上下界；双光束干涉（条纹周期、可见度、相干余量）；逐面统计功率、峰值辐照度与脉冲能流，并与元件损伤阈值测试条件逐项核对。 |
 | **成像与波动光学分析** | 衍射与几何 PSF / MTF、包围能量、几何波前、四次反射界面鬼像及未枚举鬼像功率上界、相干光场与散斑传播、高数值孔径矢量焦场、线性光学谐振腔、线性光学网络导出。 |
+| **空间光调制器**（0.15.0，开发中） | LCOS 相位调制器与数字微镜器件（`modulator.lcos_phase`、`modulator.dmd_tilt` 或目录产品）显示像素图样；`results modulator` 以标量夫琅禾费衍射计算其射向理想透镜后焦面、各方向或各衍射级以及穿过观测面的光。 |
 | **高并行、评估与模块化** | 无状态纯计算内核支撑多进程与多智能体群并发探索；`project evaluate` / `EvaluationSession` 选择性评估；多配置并列对比；`workspace` 模块化组合；无头 3D/2D 剖面快照（`--section ALL`）与 SHA-256 可校验运行目录。 |
 
 ## 科学计算生态联用（Interop）
@@ -223,21 +226,28 @@ os-optics interop list
 os-optics interop show quantum-photonics
 ```
 
-## 双仓生态：`os-optics` + `os-optics-kit`
+## 生态：引擎、工具包、处方库与液晶库
 
-我们刻意将**引擎内核**与**社区工具生态**拆分为两个职责清晰的 MIT 开源仓库：
+引擎保持极轻依赖（`numpy`、`scipy`、`pydantic`、`shapely`）、确定性与无状态。三个 MIT 开源配套仓库建立在引擎之上，按任务选择：
 
-- **`os-optics`（本仓库）** —— 极轻依赖（`numpy`、`scipy`、`pydantic`、`shapely`），专注物理精度、无状态高并行、确定性回归与稳定 API。
-- **[`os-optics-kit`](https://github.com/JunLin615/os-optics-kit)** —— 基于引擎构建的高频生态仓：
-  - **18 个引擎可复现光学案例**（85 mm Sonnar、f/3.5 非球面镜头、3–5 µm 中红外成像、扩束系统、偏振控制、Hong-Ou-Mandel 量子干涉、超表面联用、平顶光束整形等）。
-  - **18 个跨宿主 Agent Skills**（`os-optics-kit skills install --dest ...`），适配 DeepSeek Harness、Claude Code、Codex、WorkBuddy 等主流智能体平台。
-  - **并行研究与演示工具**：支持断点续跑的多进程参数扫描（`--workers N`）、灵敏度排序、蒙特卡洛公差、本地实时只读查看器（`os-optics-kit view`）、科研绘图、ISO 12233 刃边 SFR 测量以及汇报级 3D 渲染/动画。
+| 包 | 用途 | 第一步 |
+| --- | --- | --- |
+| **`os-optics`（本仓库）** | 仿真与检查任何原生 Project：元件目录、光线与光束物理、结构化结果与 3D 查看器 | `os-optics project check project.json` |
+| **[`os-optics-kit`](https://github.com/JunLin615/os-optics-kit)** | 围绕设计的工作：引擎可复现案例、并行扫描、运行比较、灵敏度与公差、绘图与渲染、空间光调制器模板、图样与衍射级（LCOS 与 DMD），以及一个跨宿主 Agent 技能 `optical-design` | `os-optics-kit skills install --dest SKILLS_DIR` |
+| **[`os-optics-lens`](https://github.com/JunLin615/os-optics-lens)** | 设计起点：离线可检索的原生 Project 处方库（相机镜头、显微物镜、望远镜等），取出后在引擎中继续设计 | `os-optics-lens help quickstart` |
+| **[`os-optics-lc`](https://github.com/JunLin615/os-optics-lc)**（可选，未发布到 PyPI） | 仅当 LCOS 任务需要由液晶盒物理（指向矢、电光与偏振行为）计算器件相位响应时使用；它写出 `modulator.lcos_phase` 模型读取的驱动级到相位表 | 其 [README](https://github.com/JunLin615/os-optics-lc#readme) |
 
 ```bash
-python -m pip install os-optics-kit
+python -m pip install os-optics-kit os-optics-lens
+os-optics-kit skills install --dest SKILLS_DIR     # 安装到 SKILLS_DIR/optical-design
 os-optics-kit cases list
-os-optics-kit skills list
+os-optics-lens search --mode specification --filter design_type=camera_lens \
+  --where 'first_order.effective_focal_length_mm between_inclusive [17.1,18.9]'
+os-optics-lens project ID --out start.project.json
+os-optics project check start.project.json
 ```
+
+空间光调制器只需引擎与工具包：LCOS 相位调制器或 DMD 是原生 `modulator.lcos_phase` / `modulator.dmd_tilt` 元件（或目录产品），`os-optics results modulator` 计算它射向焦面的光或各衍射级，`os-optics-kit modulator` 生成器件模板、驱动图样与摆放。DMD 的衍射级计算与 `os-optics-lc` 无关：微镜中没有液晶。若 LCOS 的响应已知（规格书、实测或假定的相位行程），直接写入模型；`os-optics-lc` 用于由液晶盒计算这一响应。
 
 ## 文档导航
 
@@ -266,7 +276,7 @@ os-optics-kit skills list
 
 **特别欢迎社区参与的公开方向（Roadmap）：**
 
-- **表面与介质插件化扩展** —— 解耦追迹器与表面分发架构，扩展更多器件模型（如 DMD / SLM、衍射光学元件 DOE 等）。
+- **表面与介质插件化扩展** —— 解耦追迹器与表面分发架构，扩展更多器件模型（如衍射光学元件 DOE 等）。
 - **外部光学格式互通** —— 常见光学处方与工程格式的导入/导出适配（如 `.zmx` 处方导入、CAD 衔接工具）。
 - **内置优化与多智能体搜索工具** —— 基于 `EvaluationSession` 构建原生光学优化与多智能体并行探索工作流。
 - **开源案例与 Agent Skills 共创** —— 欢迎把你的设计案例或工具提交至 [os-optics-kit](https://github.com/JunLin615/os-optics-kit)（智能体可直接用 `os-optics-kit contrib case` 一键打包为规范 PR）。

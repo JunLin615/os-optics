@@ -66,7 +66,9 @@ Every class description also states:
   no product of that kind (stops, cuvettes, compound units, corner cubes, tabulated lenses). Classes added with this
   release name the forms the catalog publishes: `lens.axicon` -> `AXICON`, `prism.wedge` -> `WEDGE_PRISM`,
   `filter.variable_nd` -> `NEUTRAL_DENSITY_FILTER` (variable wheels among them), `mirror.hollow_roof` -> `RIGHT_ANGLE_PRISM`
-  (a solid prism used through its hypotenuse returns a beam the same way, by total internal reflection). It helps you find a catalog product to compare with your
+  (a solid prism used through its hypotenuse returns a beam the same way, by total internal reflection), `modulator.lcos_phase` ->
+  `MODULATOR` `LCOS_PHASE_MODULATOR` and `modulator.dmd_tilt` -> `MODULATOR` `DIGITAL_MICROMIRROR_DEVICE`, compared on the row's `pixel_count`
+  and `pitch_mm` (a catalog release without modulator products lists none). It helps you find a catalog product to compare with your
   parameters or to order instead; it does not claim that one is equivalent.
 
 ## Frames and placement
@@ -371,7 +373,8 @@ the pixels are not square), `fill_factor` (default `1`, an ideal device: state t
 (the drawn body behind the face). The model sits in a reflecting-face frame: its face is local `z = 0`, light arrives from `+Z`.
 
 * `modulator.lcos_phase`: `modulated_polarization_angle_deg` (default `0`, the liquid-crystal director from local `+X`), optional `phase_responses` (drive level to phase per wavelength: `LINEAR` `{wavelength_nm, levels, stroke_rad,
-  data_kind}` or `TABLE` `{wavelength_nm, phase_rad: [...], amplitude?: [...], data_kind}`) and optional `reflectance`. Example: an LCOS phase SLM, 1920 x 1200 pixels, 8 um: `{"pixel_count": [1920, 1200], "pitch_um": "8", "fill_factor": "0.95"}`.
+  data_kind, source?}` or `TABLE` `{wavelength_nm, phase_rad: [...], amplitude?: [...], data_kind, source?}`; `data_kind` `MEASURED`, `DATASHEET`,
+  `INDEPENDENTLY_COMPUTED` or `ASSUMED`, `source` where the response comes from) and optional `reflectance`. Example: an LCOS phase SLM, 1920 x 1200 pixels, 8 um: `{"pixel_count": [1920, 1200], "pitch_um": "8", "fill_factor": "0.95"}`.
 * `modulator.dmd_tilt`: `on_tilt_deg` (default `12`), `off_tilt_deg` (default `-12`), `tilt_axis_angle_deg` (default `45`, in the face from local `+X`) and optional `mirror_reflectance`. Example: a DMD, 1920 x 1080, 7.56 um, +/-12 deg:
   `{"pixel_count": [1920, 1080], "pitch_um": "7.56", "fill_factor": "0.92"}`.
 * The pattern is not part of the model: the component states it in `modulator_pattern`, a `UNIFORM` value or a `FILE` (a NumPy `.npy` array `[rows, columns]`, row 0 at local `+Y`, beside the Project and bound by its SHA-256). The `component_template` shows a uniform start pattern
@@ -383,6 +386,9 @@ the pixels are not square), `fill_factor` (default `1`, an ideal device: state t
   pattern's mean phase gradient (a blazed ramp of `P` pixels per 2 pi: `sin(theta) = lambda / (P x pitch)`). The pixel lattice and the pattern spread the light into diffraction orders the trace does not follow, so every DMD beam, the modulated LCOS beam,
   every beam of an LCOS whose `fill_factor` is below 1 and any power without a stated reflectance is an upper bound: the run ends `OUT_OF_MODEL_SCOPE` (`MODULATOR_POWER_BOUNDED`, reason
   `MODULATOR_DIFFRACTION_IN_ANALYSIS`). Only a uniform LCOS pattern on a `fill_factor` of 1 with a stated reflectance returns a known power. `results modulator` (RESULTS_AND_EXPORT) computes how the light divides among the orders.
+* Companion packages: [os-optics-kit](https://github.com/JunLin615/os-optics-kit) `modulator` writes device templates, drive patterns and placements and summarizes `results modulator`
+  (LCOS and DMD). An LCOS phase response computed from its liquid-crystal cell comes from the optional
+  [os-optics-lc](https://github.com/JunLin615/os-optics-lc) (`TABLE`, `data_kind` `INDEPENDENTLY_COMPUTED`); a DMD holds no liquid crystal and needs neither it nor a response.
 
 ### Compound units
 

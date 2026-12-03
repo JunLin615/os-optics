@@ -14,7 +14,7 @@ import pytest
 from os_optics._vendor.shared_contracts.design_catalog import OpticalCategory, OpticalForm
 from os_optics.cli import main as cli_main
 from os_optics.local import json_api
-from os_optics.local.json_api import SUMMARY_SPECIFICATIONS
+from os_optics.local.json_api import MODULATOR_SUMMARY_FIELDS, SUMMARY_SPECIFICATIONS
 from os_optics.native_library import native_components
 from os_optics.results import columns, load_run
 from os_optics.validation.descriptors import metric_descriptors
@@ -109,10 +109,12 @@ def test_native_classes_state_availability_and_catalog_equivalents():
         assert "ORDERABLE" not in json.dumps(described["availability"])
         for equivalent in described["catalog_equivalents"]:
             assert equivalent["category"] in categories and set(equivalent["forms"]) <= forms, class_id
-            assert set(equivalent["match"]) <= set(SUMMARY_SPECIFICATIONS), class_id
+            assert set(equivalent["match"]) <= {*SUMMARY_SPECIFICATIONS, *MODULATOR_SUMMARY_FIELDS}, class_id
             assert equivalent["query"].startswith(f"os-optics catalog list --category {equivalent['category']} --form ")
     assert classes["lens.achromat"]["catalog_equivalents"][0]["forms"] == ["ACHROMATIC_DOUBLET"]
     assert classes["aperture.circular"]["catalog_equivalents"] == []  # no catalog product of this kind
+    assert [(e["category"], e["forms"]) for e in classes["modulator.lcos_phase"]["catalog_equivalents"]] == [("MODULATOR", ["LCOS_PHASE_MODULATOR"])]
+    assert [(e["category"], e["forms"]) for e in classes["modulator.dmd_tilt"]["catalog_equivalents"]] == [("MODULATOR", ["DIGITAL_MICROMIRROR_DEVICE"])]
     assert json_api.native_components()["classes"] == native_components()
 
 
