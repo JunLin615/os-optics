@@ -41,7 +41,7 @@ Details: [results](docs/en/results.md).
 
 ## Plan the assembly, buy the parts
 
-The next release (0.15.0, in development; not yet on PyPI) plans the mounting locally
+Release 0.15.0 plans the mounting locally
 and buys parts as a BOM. No token and no network are needed until the quote:
 
 ```bash
@@ -106,8 +106,8 @@ sweep, compare, tolerance, candidates and modulator) and to worked workflows; `s
   `os-optics results modulator RUN --device ID`, and `os-optics-kit modulator` for templates,
   patterns, placement and analysis. A DMD (micromirrors) never needs os-optics-lc.
 - An LCOS whose phase response must come from liquid-crystal cell physics:
-  [os-optics-lc](https://github.com/JunLin615/os-optics-lc) (optional; from source:
-  `python -m pip install "git+https://github.com/JunLin615/os-optics-lc"`) writes a
+  [os-optics-lc](https://github.com/JunLin615/os-optics-lc) (optional:
+  `python -m pip install os-optics-lc`) writes a
   `MODULATOR` model or its `TABLE` phase responses (`data_kind` `INDEPENDENTLY_COMPUTED`)
   for `os-optics-kit modulator place --model` or `pattern --response`. A known response is
   stated in the model directly.

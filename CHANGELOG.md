@@ -3,7 +3,7 @@
 Earlier releases are summarized in `src/os_optics/_version.py` and on
 [PyPI](https://pypi.org/project/os-optics/#history).
 
-## Unreleased (0.15.0, not published)
+## 0.15.0
 
 ### Added
 
@@ -227,5 +227,6 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 
 ### Unchanged
 
-- Engine schema 1.12.0, numerical config 1.7.0 and every Project and Engine input hash.
+- Numerical config 1.7.0 and every Project hash. Engine input hashes do change: Engine schema 1.13.0 is part of the
+  lowered request, so a run saved with 0.14.0 reads as not current (`results freshness`) and should be run again.
 - The public optical catalog schemas.

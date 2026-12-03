@@ -68,8 +68,8 @@ The kit viewer is not a command in this Engine wheel.
 - [os-optics-lens](https://github.com/JunLin615/os-optics-lens) (`python -m pip install os-optics-lens`): an offline
   library of native Projects to start a lens design from: `os-optics-lens help quickstart`, then
   `os-optics-lens project ID --out start.project.json` and `os-optics project check start.project.json`.
-- [os-optics-lc](https://github.com/JunLin615/os-optics-lc) (optional; from source:
-  `python -m pip install "git+https://github.com/JunLin615/os-optics-lc"`): only for an
+- [os-optics-lc](https://github.com/JunLin615/os-optics-lc) (optional;
+  `python -m pip install os-optics-lc`): only for an
   LCOS whose phase response must be computed from its liquid-crystal cell; it writes the `TABLE` phase responses of a
   `modulator.lcos_phase` model. A DMD, or an LCOS whose response is known, needs only this engine and the kit.
 
