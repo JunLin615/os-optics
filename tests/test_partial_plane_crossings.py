@@ -775,7 +775,7 @@ def _curved_plane_violations(trials: int, seed: int, sag_share: float = 0.75) ->
     leg directions d (``_direction``) and a reach r. Each ray P + rho + t d (|rho| <= r: 8 rings x 48) is intersected
     with the surface along its whole line by the engine's own ``intersect``; with ``t_P`` the ray's crossing of the
     plane through P (``curved_plane``'s normal), the counts of rays (beyond 1e-7 mm) where
-    * C (``curved_plane``, side +1 / -1: a leg's end / start surface; ``_start_beyond``): the root that continues P's
+    * C (``curved_plane``, side +1 / -1: a leg's end / start surface; ``decisions.start_beyond``): the root that continues P's
       (nearest ``t_P``) lies after ``t_P + ahead`` or before ``t_P - back``;
     * M (``curved_plane(..., -1, every_hit=True)``: the surface a ray meets first, ``_taken_before``): the ray's first
       root after the leg start (just after the chief line's last root before P) lies before ``t_P - back`` -- on a sag
