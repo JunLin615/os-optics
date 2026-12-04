@@ -43,7 +43,6 @@
 **OS Optics** (`os-optics`) is a deterministic, local-first Python optical design and physical simulation engine released under the **MIT License**. Design multi-element imaging lenses, catadioptric telescopes, and 100-optic free-space benches; trace 3D rays, propagate Gaussian beams, analyze polarization, interference, PSF/MTF, ghosts, and cavities; and interoperate cleanly with Python diffraction, quantum photonics, and optimization libraries — directly from Python, the CLI, or coding agents such as **DeepSeek Harness, Claude Code, Codex, Cursor, and WorkBuddy**.
 
 ```bash
-# the quickstart, step by step
 python -m pip install os-optics
 ```
 
