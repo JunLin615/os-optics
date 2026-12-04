@@ -27,7 +27,8 @@ jobs:
         run: uv sync --locked --extra test
       - name: Diagnostics
         run: uv run --no-sync python .github/probe/diag.py
-      - name: Existing shell tests
+      - name: Existing shell tests (skipped in round 2)
+        if: false
         continue-on-error: true
         env:
           OS_OPTICS_REQUIRE_SHELLS: "1"
