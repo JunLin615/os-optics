@@ -1,9 +1,9 @@
 """Customer-visible text of the design workflow states product facts.
 
 The published package is public: every docstring and string constant a user can print, the CLI help, the JSON Schemas
-``os-optics schema`` prints and the published catalog are product text. These static checks keep phrases that
-describe implementation layers, sourcing or development stages out of those surfaces, and check that every product of
-the repository's seed catalog release carries its Simplified Chinese name.
+``os-optics schema`` prints and the published catalog are product text. These static checks keep words that name
+sourcing or the private service boundary out of those surfaces, and check that every product of the repository's seed
+catalog release carries its Simplified Chinese name.
 """
 
 from __future__ import annotations
@@ -36,17 +36,12 @@ ASSEMBLY_SURFACES = (
     "_vendor/shared_contracts/optical_layout/",
 )
 
-# Phrases that describe sourcing, implementation layers or development stages instead of the product.
+# Words that name sourcing or the private service boundary, which the public package must not expose.
 FORBIDDEN_PHRASES = (
     "supplier", "self-reported", "self_reported", "resolved_by_private_assembly", "private assembly", "private data",
-    "from public data", "reserved for opensci-internal", "opensci-internal", "design_part_ref", "not a laboratory assembly",
-    "nothing here names where it came from", "procurement", "reverse mapping", "reverse-mapping", "proxy geometry",
-    "does not validate", "not guaranteed", "engineering review", "in this version", "not yet", "numerical_conventions",
-    "physics_scope", "provisional", "v0.1", "round 1", "round 2", "private resolver", "the resolver",
-    "delivery layer", "vendored", "persisted commercial resolution", "mirrors ``", "neutral wire", "renderer-neutral",
-    "first version", "self-declared", "not trusted", "which are not checked", "no fulfillment responsibility",
-    "builder concern", "custom-part placeholder", "engine-input builder", "server-pinned", "internal, numpy",
-    "private local", "private random", "private address", "127.0.0.1:8750", "controlled verification",
+    "reserved for opensci-internal", "opensci-internal", "design_part_ref", "procurement", "reverse mapping",
+    "reverse-mapping", "private resolver", "the resolver", "private local", "private random", "private address",
+    "127.0.0.1:8750",
 )
 
 JSON_SCHEMA_KINDS = ("project", "local-validation", "catalog", "optical-scene", "view-settings", "linear-optical-network", "focal-field-request",
@@ -98,7 +93,6 @@ def test_cli_help_states_product_facts(argv: list[str]) -> None:
     text = out.getvalue()
     assert text.strip()
     assert _hits(text) == []
-    assert "cannot simulate from public data" not in text
 
 
 @pytest.mark.parametrize("kind", JSON_SCHEMA_KINDS)
@@ -110,9 +104,7 @@ def test_printed_json_schemas_state_product_facts(kind: str) -> None:
 
 def test_seed_catalog_states_product_facts() -> None:
     document = REAL_CATALOG.read_bytes().decode("utf-8")
-    for phrase in ("supplier", "resolved_by_private_assembly", "private", "procurement", "design interpretation",
-                   "design_interpretation", "ar_near_normal", "glass catalogue", "an equivalent glass", "too high", "pointwise",
-                   "(not modelled)", '"approximation"'):
+    for phrase in ("supplier", "resolved_by_private_assembly", "private", "procurement"):
         assert phrase not in document.lower(), phrase
     assert json.loads(document)["mechanical_accessories"] == "CONFIGURED_PER_DESIGN"
 

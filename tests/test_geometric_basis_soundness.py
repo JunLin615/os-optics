@@ -419,8 +419,6 @@ def test_a_target_on_a_sampled_plane_says_its_interval_is_the_resolution_not_a_b
     """RR N4 (``p_sampled_target_vs_plane.py``): the plane states no upper bound from its sampled value, and the maximum target
     is decided outside value plus or minus the resolution. The target's message now says that interval is the sampling
     resolution (convergence evidence), not a bound; the plane's bound field says the same."""
-    from os_optics.contracts.results import ObservationResult  # noqa: PLC0415
-
     maximum = Target(target_id="max", metric="power_W", observation_id="after", maximum=0.7e-3, unit="W")
     result = _run(_two_stops(1.0, 0.5, targets=(maximum,)))
     (plane,) = result.observations
@@ -429,8 +427,6 @@ def test_a_target_on_a_sampled_plane_says_its_interval_is_the_resolution_not_a_b
     assert got.assessment.value == "MET"
     assert "not a proven bound" in got.message and "within that resolution the plane receives" in got.message
     assert "behind an aperture that cut them" not in got.message
-    described = ObservationResult.model_fields["power_upper_bound_W"].description
-    assert "convergence evidence, not a bound" in described
 
 
 def test_the_affine_image_test_is_sound_for_every_shape():

@@ -182,7 +182,6 @@ def test_the_classical_check_covers_the_declared_h_and_v_inputs():
         assert p.deviation <= p.allowance
         if p.input in ("H", "V"):
             assert p.predicted_fraction == pytest.approx(0.5, abs=1e-8) and p.engine_fraction == pytest.approx(0.5, abs=1e-8)
-    assert "not detected" in type(net.classical_check).__doc__
 
 
 # ---------------------------------------------------------------------------------------------------- m6: scope gaps

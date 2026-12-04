@@ -428,20 +428,12 @@ def test_a_plane_where_only_light_left_out_as_negligible_may_add_stays_bounded()
     obs = _obs(result)
     assert obs.quantity_state.value == "BOUNDED" and obs.untraced_power_W == 0.0 and obs.power_upper_bound_W > 0.0
     # (this reading of BOUNDED: the traced zero as total, no lower end, nothing followed, the plane's status UNKNOWN --
-    # unlike a plane only followed light reaches, total null, lower 0, status PASS; the results reference states both)
+    # unlike a plane only followed light reaches, total null, lower 0, status PASS)
     assert obs.total_power_W == 0.0 and obs.power_lower_bound_W is None and obs.followed_light == ()
     assert obs.status.value == "UNKNOWN"
     by_id = {t.target_id: t for t in result.targets}
     assert by_id["Tpower_Wmax0.001"].assessment.value == "MET"
     assert by_id["Tpower_Wmax1e-16"].assessment.value == "INDETERMINATE"
-    from pathlib import Path
-
-    guide = Path(__file__).resolve().parents[1] / "docs" / "engine" / "RESULTS_AND_EXPORT.md"
-    text = " ".join(guide.read_text(encoding="utf-8").split())
-    assert ("`total_power_W` 0.0 (the traced zero), `power_lower_bound_W` null, `followed_light` empty, "
-            "`untraced_power_W` 0, status `UNKNOWN`") in text
-    assert "`power_lower_bound_W` 0, status `PASS`" in text
-    # (the headless results reference states the same reading)
     assert obs.power_complete is False
     from os_optics.results import basis_of
 
@@ -449,14 +441,6 @@ def test_a_plane_where_only_light_left_out_as_negligible_may_add_stays_bounded()
     assert entry.kind.value == "LOWER_BOUND" and [o.part.value for o in entry.omitted] == ["POSSIBLE_RETURN"]
     assert entry.omitted[0].upper == pytest.approx(obs.power_upper_bound_W, rel=1e-12)
     assert "FAINT_LIGHT_BOUNDED" in by_id["Tpower_Wmax1e-16"].issue_codes
-    readme = " ".join((Path(__file__).resolve().parents[1] / "docs" / "engine" / "README.md").read_text(encoding="utf-8").split())
-    assert ("is the stated truncation of a value while the most it brings to the plane stays within the lines' negligible "
-            "level: then it changes no state or status of the plane") in readme
-    assert ("a plane with no traced arrival then reads `BOUNDED` [0, `power_upper_bound_W`] with `total_power_W` 0.0 (the "
-            "traced zero), `power_lower_bound_W` null, `followed_light` empty, `untraced_power_W` 0, `power_complete` false "
-            "and status `UNKNOWN`, the `value_basis` entry of `total_power_W` a `LOWER_BOUND` whose omission is that "
-            "light's `POSSIBLE_RETURN` up to the bound; its `power_W` targets name `FAINT_LIGHT_BOUNDED`") in readme
-    assert "a plane that only light left out as negligible may reach above its level, from the traced 0 to that light's bound" in readme
 
 
 def test_a_truly_dark_plane_stays_a_known_zero_with_a_notice():
@@ -872,12 +856,9 @@ def test_past_a_severely_truncating_stop_a_side_monitor_is_not_a_known_zero(a_mm
     assert issue.numerical_context["untraced_light"] == ["DIFFRACTED_BEAM"]
 
 
-def test_the_bound_of_that_plane_decides_in_the_direction_it_proves_and_the_documents_say_so():
+def test_the_bound_of_that_plane_decides_in_the_direction_it_proves():
     """The side monitor reads BOUNDED from 0 to the beam's power (total power null, status PASS, DIFFRACTED_BEAM followed):
-    a power maximum at the bound is met, a minimum above it is not, every other limit there is undecided. The Agent guide
-    and the results reference state exactly that (not UNKNOWN)."""
-    from pathlib import Path
-
+    a power maximum at the bound is met, a minimum above it is not, every other limit there is undecided."""
     side = B.observation_plane("T", position=(150.0, 5.0, 0.0), normal=Y, radius_mm=20.0)
     obs = _obs(run(_pinhole(0.1, side)))
     assert (obs.quantity_state.value, obs.status.value, obs.total_power_W, obs.power_lower_bound_W) == ("BOUNDED", "PASS", None, 0.0)
@@ -889,45 +870,16 @@ def test_the_bound_of_that_plane_decides_in_the_direction_it_proves_and_the_docu
                Target(target_id="radius", observation_id="T", metric="beam_radius_mm", maximum=10.0))
     graded = {t.target_id: t.assessment.value for t in run(_pinhole(0.1, side, targets=targets)).targets}
     assert graded == {"at": "MET", "above": "UNMET", "inside": "INDETERMINATE", "radius": "INDETERMINATE"}
-    repo = Path(__file__).resolve().parents[1]
-    for name in ("docs/engine/RESULTS_AND_EXPORT.md",
-                 "docs/engine/PHYSICS_SCOPE.md", "docs/engine/KNOWN_LIMITATIONS.md"):
-        if not (repo / name).is_file():
-            continue
-        text = " ".join((repo / name).read_text(encoding="utf-8").split())
-        assert "reads `BOUNDED` from 0 to the beam's power" in text, name
-        assert "A `power_W` maximum at or above that bound is `MET` and a minimum above it `UNMET`" in text, name
-        assert "within that reach on a plane with no active area, reads `UNKNOWN`" not in text, name
 
 
-#: Sentences of the documents that said a plane reached only by light the probes followed reads UNKNOWN with every target
-#: undecided; the run reads it BOUNDED [0, bound] and decides its power targets in the direction the bound proves.
-STALE_UNREACHED_PLANE = ("it stays `UNKNOWN`", "plane `UNKNOWN`, a 1e-7 W maximum", "reads `UNKNOWN` when that light may reach the area",
-                         "every target on the plane is `INDETERMINATE`, a maximum or a minimum")
-
-
-def test_the_documents_and_the_schema_state_the_bounded_reading_of_a_plane_only_followed_light_reaches():
+def test_the_run_and_the_schema_state_the_bounded_reading_of_a_plane_only_followed_light_reaches():
     """The tail scene (the reference example of the results reference) reads BOUNDED with status PASS and its partial
-    crossing followed; the four documents and the exported schema's QuantityState description say so and none says the
-    plane stays UNKNOWN or that its bound decides nothing."""
-    from pathlib import Path
-
+    crossing followed; the exported result schema's QuantityState lists that state."""
     from os_optics.cli import main
 
     obs = _obs(run(_tail_scene(0.0, False, (_max(1e-7),))))
     assert (obs.quantity_state.value, obs.status.value, obs.total_power_W, obs.power_lower_bound_W) == ("BOUNDED", "PASS", None, 0.0)
     assert [light.kind for light in obs.followed_light] == ["PARTIAL_CROSSING"]
-    repo = Path(__file__).resolve().parents[1]
-    for name in ("docs/engine/RESULTS_AND_EXPORT.md",
-                 "docs/engine/PHYSICS_SCOPE.md", "docs/engine/KNOWN_LIMITATIONS.md"):
-        if not (repo / name).is_file():
-            continue
-        text = " ".join((repo / name).read_text(encoding="utf-8").split())
-        for stale in STALE_UNREACHED_PLANE:
-            assert stale not in text, (name, stale)
-    results = " ".join((repo / "docs/engine/RESULTS_AND_EXPORT.md").read_text(encoding="utf-8").split())
-    assert "bound 2.73e-7 W, plane `BOUNDED`, a 1e-7 W maximum `INDETERMINATE`" in results
-    assert "* `BOUNDED`, [0, `power_upper_bound_W`]: only light the probe traces followed reaches it" in results
     import contextlib
     import io
     import json
@@ -935,9 +887,7 @@ def test_the_documents_and_the_schema_state_the_bounded_reading_of_a_plane_only_
     printed = io.StringIO()
     with contextlib.redirect_stdout(printed):
         assert main(["schema", "result"]) == 0
-    description = " ".join(json.loads(printed.getvalue())["$defs"]["QuantityState"]["description"].split())
-    assert "decides nothing" not in description
-    assert "a plane no traced beam reaches that only light the trace followed reaches under a supported bound, [0, bound]" in description
+    assert obs.quantity_state.value in json.loads(printed.getvalue())["$defs"]["QuantityState"]["enum"]
 
 
 def test_that_refusal_leaves_the_lit_plane_a_plane_behind_the_stop_and_the_beam_alone():

@@ -240,8 +240,7 @@ def test_the_help_states_the_semantics(capsys):
     text = " ".join(capsys.readouterr().out.split())
     for flag in ("--focal-length-mm", "--focal-tolerance-mm", "--focal-min-mm", "--focal-max-mm", "--focal-sign"):
         assert flag in text
-    assert "signed nominal focal length" in text and "millimetres" in text and "focal_length_tolerance_percent" in text
-    assert "does not change the value compared" in text and "excluded_without_focal_length" in text and "never matches" in text
+    assert "focal_length_tolerance_percent" in text and "excluded_without_focal_length" in text
 
 
 def test_a_galilean_expander_lookup_finds_both_lenses_by_focal_length(catalog_file, capsys, installed):

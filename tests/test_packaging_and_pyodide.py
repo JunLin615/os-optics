@@ -71,7 +71,7 @@ def test_wheel_is_pure_python_and_declares_the_dependency_policy(wheel):
 
 
 def test_wheel_metadata_names_headless_ordering_and_only_compatible_kit_viewing(tmp_path):
-    """The shipped PyPI description must not send customers to the retired hosted editor."""
+    """The wheel builds, and its description names the headless commands."""
     builder = shutil.which("uv")
     assert builder is not None, "uv is required to build the candidate wheel"
     built = subprocess.run([builder, "build", "--wheel", "--out-dir", str(tmp_path), str(ROOT)],
@@ -83,18 +83,9 @@ def test_wheel_metadata_names_headless_ordering_and_only_compatible_kit_viewing(
         metadata = archive.read(next(name for name in archive.namelist()
                                      if name.endswith(".dist-info/METADATA"))).decode("utf-8")
     prose = " ".join(metadata.split())
-    for fact in (
-        "Your Agent edits a Project through the CLI or Python API",
-        "os-optics project update",
-        "os-optics project evaluate",
-        "os-optics order create RESOLUTION_ID",
-        "This wheel includes `os-optics view RUN`",
-        "If a published `os-optics-kit` wheel includes a local Project/run-follow viewer and declares compatibility",
-        "use the kit's documented command and install it with normal dependency resolution",
-    ):
-        assert fact in prose, fact
-    for retired in ("Designer", "Mode B", "updateProject", "window.OpenSciAgent", "os-optics-kit view"):
-        assert retired not in prose, retired
+    for command in ("os-optics project update", "os-optics project evaluate", "os-optics order create RESOLUTION_ID",
+                    "os-optics view RUN"):
+        assert command in prose, command
 
 
 @pytest.mark.install

@@ -58,10 +58,12 @@ needs from what it touches; the whole native suite is for an input most of the s
 
 ## Evaluation benchmark comparisons
 
-For every PR, CI compares GitHub's trial merge with its first parent. Open **Checks → candidate (build, check, clean
-install, quickstart) → Details → Summary** and find **Engine evaluation comparison**. The table shows the two commit
-SHAs, each pair's base and candidate elapsed times, percentage change and phase deltas. A regression or an invalid
-comparison fails the candidate check and blocks merging while the check is required by the branch rules.
+When a PR changes something evaluation time can depend on, such as a module `benchmarks/bench_evaluation.py` imports,
+the benchmarks, the dependencies or an input most results pass through, CI compares GitHub's trial merge with its first
+parent. Open **Checks → engine evaluation comparison → Details → Summary** and find **Engine evaluation comparison**.
+The table shows the two commit SHAs, each pair's base and candidate elapsed times, percentage change and phase deltas.
+A regression or an invalid comparison fails that job and with it `CI result`, which blocks merging. A manual CI run
+given a `base` commit compares that commit with the run's commit.
 
 CI checks that each wheel installs under its own lock. For timings it tries the trial merge's lock for both wheels,
 then the base lock if needed. This also supports a PR that drops a package still required by the base wheel. The
@@ -271,7 +273,8 @@ assembly validation and drawing of every fixture, schemas) is byte-identical acr
 The dependency floors (`numpy 2.3`, `scipy 1.16`, `pydantic 2.11.5`, `shapely 2.1`) pass the suite on 3.11
 (`pydantic < 2.11.5` changes the generated JSON Schemas, which the contract-freeze test detects). CI runs the suite on
 3.11 with exactly those floors and on 3.14 with the lock. When raising the minimum, change `requires-python`,
-`MIN_PYTHON`, the classifiers and the CI matrix together; before lowering it, repeat the comparison above.
+`MIN_PYTHON`, the classifiers and the CI legs (`LEGS` in `.github/scripts/ci_plan.py`, and the floor install in
+`ci.yml`) together; before lowering it, repeat the comparison above.
 
 `os-optics doctor` (`src/os_optics/cli_doctor.py`) is the customer-side check of an installation.
 

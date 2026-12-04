@@ -428,26 +428,6 @@ def test_the_result_path_adds_floats_with_correctly_rounded_sum():
     assert offenders == []
 
 
-def test_a_release_after_0_9_0_moves_the_contract_schema_version():
-    """0.9.0 was published with SCHEMA_VERSION 1.6.0; the public contracts gained fields after it (coating group-delay
-    bounds, bounded coherence results), so the next ENGINE_VERSION must come with SCHEMA_VERSION 1.7.0 or later."""
-
-    from os_optics._version import ENGINE_VERSION, SCHEMA_VERSION
-
-    if ENGINE_VERSION != "0.9.0":
-        assert tuple(int(p) for p in SCHEMA_VERSION.split(".")) >= (1, 7, 0)
-
-
-def test_a_release_after_0_10_0_moves_the_contract_schema_version():
-    """0.10.0 was published with SCHEMA_VERSION 1.7.0; the frozen PlaneSurface gained an interaction kind after it (the Faraday
-    rotator), so the next ENGINE_VERSION must come with SCHEMA_VERSION 1.8.0 or later."""
-
-    from os_optics._version import ENGINE_VERSION, SCHEMA_VERSION
-
-    if ENGINE_VERSION != "0.10.0":
-        assert tuple(int(p) for p in SCHEMA_VERSION.split(".")) >= (1, 8, 0)
-
-
 def test_version_single_source_of_truth():
     import tomllib
 

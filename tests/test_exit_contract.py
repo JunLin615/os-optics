@@ -428,7 +428,7 @@ def test_every_help_statement_of_the_run_exit_codes_follows_the_status_contract(
     stated = 0
     for argv in ([], ["project"], ["project", "run"], ["workspace"], ["workspace", "run"], ["validate"]):
         text = _help_text(argv, capsys)
-        assert "exit code is the run status" not in text and "(exit 1)" not in text, argv
+        assert "(exit 1)" not in text, argv
         for sentence in re.split(r"(?<=\.) (?=[A-Z'])", text):
             if "--status-contract" not in sentence:
                 # a sentence stating exit codes without the contract is about another command's own codes

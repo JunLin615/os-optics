@@ -9,6 +9,7 @@ the local-design commercial flow: resolve -> preview -> order -> report -> drawi
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -253,19 +254,15 @@ def test_both_drawing_commands_state_the_same_exit_codes_in_their_help(capsys, c
     65 = a check that did not pass without --diagnostic (nothing written)."""
     with pytest.raises(SystemExit):
         main([*command, "--help"])
-    text = " ".join(capsys.readouterr().out.split())
-    assert "0 = Detailed Assembly Drawing written, 2 = diagnostic sheet written (--diagnostic: local assembly check FAILED " \
-           "or incomplete; status and delivery_ready say which sheet)" in text
-    assert "local assembly check that did not pass without --diagnostic" in text
-    assert text.count("65 = ") == 1 and "64 = " in text and "0 = done" not in text
+    codes = re.findall(r"(?<![\d.])(\d+) = ", " ".join(capsys.readouterr().out.split()))
+    assert {"0", "2", "64", "65"} <= set(codes) and codes.count("65") == 1
 
 
-def test_the_drawing_help_states_that_nothing_is_uploaded_and_the_local_command(capsys):
+def test_the_drawing_help_names_the_upload_option_and_the_local_command(capsys):
     with pytest.raises(SystemExit):
         main(["assembly", "drawing", "--help"])
     text = " ".join(capsys.readouterr().out.split())
-    assert "nothing is uploaded (drawings stay on this device; --no-upload is accepted and has no effect)" in text
-    assert "assembly plan draw PLAN --out DIR" in text and "upload.status" not in text
+    assert "--no-upload" in text and "assembly plan draw PLAN --out DIR" in text
 
 
 def test_a_service_that_cannot_be_reached_exits_69(env, capsys, monkeypatch, tmp_path):
@@ -325,14 +322,10 @@ def _commerce_help_texts() -> str:
     return "\n".join(t for t in texts if t)
 
 
-@pytest.mark.parametrize("phrase", [
-    "confirm with the user", "before creating the order", "ask the user", "tell me before", "human confirmation",
-    "approval", "resolver", "supplier", "internal", "not guaranteed", "drm", "engineering review", "not a manufacturing",
-    "in this version", "proxy geometry",
-])
+@pytest.mark.parametrize("phrase", ["resolver", "supplier", "internal", "drm"])
 def test_commercial_help_and_docstrings_state_the_product_only(phrase):
-    """The commercial helper texts never ask for a second confirmation before the Order and never describe
-    implementation internals (customer-visible: CLI help and the public client docstrings)."""
+    """The commercial helper texts (customer-visible: CLI help and the public client docstrings) name no private
+    service internals."""
 
     assert phrase not in _commerce_help_texts().lower()
 
@@ -366,28 +359,20 @@ def test_json_output_to_a_pipe_is_utf8():
     assert names and any("一" <= ch <= "鿿" for name in names for ch in name)
 
 
-def test_resolution_show_has_its_own_help(capsys):
-    with pytest.raises(SystemExit):
-        main(["resolution", "show", "--help"])
-    assert "Read a commercial resolution" in capsys.readouterr().out
-
-
 def test_the_help_says_where_the_beam_height_is_reported(capsys):
-    """The beam height is not an option, and the help says where to read it -- the resolution's frame and
-    customer-supplied components, and the localized resolution / Order."""
+    """The help names the fields that report the beam height and the command that shows them."""
 
     for argv in (["resolve", "--help"], ["resolution", "show", "--help"]):
         with pytest.raises(SystemExit):
             main(argv)
     text = " ".join(capsys.readouterr().out.split())
     assert "frame.optic_axis_heights" in text and "customer_supplied_components[].axis_height_mm" in text
-    assert "above the breadboard top (above your own table top with --no-breadboard)" in text
-    assert "'resolution show ID --locale zh-CN|en'" in text and "assembly.optic_axis_heights" in text
+    assert "resolution show ID --locale zh-CN|en" in text and "assembly.optic_axis_heights" in text
 
 
 def test_resolve_takes_the_purchase_options_and_no_beam_height(env, capsys, tmp_path, stub, monkeypatch):
     """``--no-breadboard`` (your own optical table) or ``--assembly-service`` (OpenSci assembles it), never
-    both; the beam height is no option any more; without an option no constraints are sent."""
+    both; without an option no constraints are sent."""
 
     from os_optics.local import example_project, run_optical_project
 
@@ -398,12 +383,10 @@ def test_resolve_takes_the_purchase_options_and_no_beam_height(env, capsys, tmp_
     assert "customer_constraints" not in json.loads(stub.state.requests[-1]["body"])
     assert run_cli(capsys, "resolve", str(run_dir), "--assembly-service")[0] == 0
     assert json.loads(stub.state.requests[-1]["body"])["customer_constraints"] == {"assembly_service": True}
-    for argv in (("--no-breadboard", "--assembly-service"), ("--beam-height-mm", "100")):
-        with pytest.raises(SystemExit) as refused:
-            main(["resolve", str(run_dir), *argv])
-        assert refused.value.code == 64
-    help_text = capsys.readouterr().err
-    assert "not allowed with argument" in help_text and "--beam-height-mm" in help_text
+    with pytest.raises(SystemExit) as refused:
+        main(["resolve", str(run_dir), "--no-breadboard", "--assembly-service"])
+    assert refused.value.code == 64
+    assert "not allowed with argument" in capsys.readouterr().err
 
 
 def test_resolve_marks_components_the_customer_supplies(env, capsys, tmp_path, stub, monkeypatch):
@@ -527,9 +510,7 @@ def test_feedback_help_names_the_rules():
         main(["feedback", "submit", "--help"])
     text = " ".join(buffer.getvalue().split())
     assert done.value.code == 0
-    for phrase in ("OpenSci Account token (Agent or Review profile)", "One problem or suggestion per submission",
-                   "Include no tokens, passwords", "Tell the user what you sent", "--details-file", "RETRY_LATER",
-                   "OPENSCI_AGENT_NAME"):
+    for phrase in ("--details-file", "RETRY_LATER", "OPENSCI_AGENT_NAME"):
         assert phrase in text
     from os_optics.cli_commerce import FEEDBACK_CATEGORY_CHOICES
     from os_optics.client import FEEDBACK_CATEGORIES

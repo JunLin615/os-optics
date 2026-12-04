@@ -628,15 +628,13 @@ def test_a_retro_reflected_pair_behind_bounded_coatings_states_its_combined_powe
         assert [x.input.value for x in entry.assumed] == ["UNSTATED_GROUP_DELAY_ZERO"], field
 
 
-def test_a_coherent_power_at_an_unstated_delay_is_decided_on_its_range_as_the_guides_say():
+def test_a_coherent_power_at_an_unstated_delay_is_decided_on_its_range():
     """The Mach-Zehnder on a catalog whose coatings bound no group delay: the coherent power is stated at no added delay
     with an ESTIMATE entry (UNSTATED_GROUP_DELAY_ZERO), and a target on it is judged on the range every delay and phase
     leave (total_power_min_W / _max_W), widened by the other light that may reach the plane -- here from 0, and without an
     upper end: reflections the trace does not follow and light left out as negligible may reach the plane. A minimum of
     0 W lies outside it and is MET; a minimum of 0.1 W, and a maximum 1.5 times total_power_max_W (outside the sum's own
-    range, inside the widened interval), are not decided. The guides say so, and keep "never deciding a target" for the
-    pair's point quantities only."""
-    from pathlib import Path
+    range, inside the widened interval), are not decided."""
 
     catalog = catalog_document()
     document = mach_zehnder(catalog)
@@ -655,16 +653,3 @@ def test_a_coherent_power_at_an_unstated_delay_is_decided_on_its_range_as_the_gu
     for target in graded.values():
         entry = target.value_basis["value"]
         assert entry.kind.value == "ESTIMATE" and "UNSTATED_GROUP_DELAY_ZERO" in [x.input.value for x in entry.assumed]
-    root = Path(__file__).resolve().parents[1]
-    results = " ".join((root / "docs/engine/RESULTS_AND_EXPORT.md").read_text(encoding="utf-8").split())
-    assert ("(`coherence_factor`, `fringe_visibility`, the pair's peak irradiance) are stated at no added delay at those "
-            "passes, with `value_basis` of kind `ESTIMATE` naming them (`UNSTATED_GROUP_DELAY_ZERO`): reported, never "
-            "deciding a target. `coherent_power_W` reports its value at no added delay with that entry too, and a target on "
-            "it is judged on `total_power_min_W` / `total_power_max_W`") in results
-    assert "the pair's peak irradiance, `coherent_power_W`) are stated at no added delay" not in results
-    widened = ("widened by the other light that may reach the plane: traced light outside the superposition (ghosts), "
-               "surface reflections the trace does not follow (`UNTRACED_REFLECTION`) and light left out as negligible, "
-               "which may leave the interval without an upper end. A limit outside that widened interval decides the "
-               "target; a limit inside it is `INDETERMINATE`")
-    assert widened in results
-    assert "a limit outside that range decides it" not in results

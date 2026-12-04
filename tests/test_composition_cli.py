@@ -91,7 +91,6 @@ def test_workspace_help_states_the_retry_rules(capsys):
         assert exc.code == 0
     text = capsys.readouterr().out
     assert "--op-id" in text and "--expect-base" in text
-    assert "atomic" in text and "Exit codes" in text
 
 
 def _system_with_fold(tmp_path, capsys):

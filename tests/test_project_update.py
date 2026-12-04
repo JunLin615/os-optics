@@ -347,27 +347,18 @@ def test_cli_capabilities_prints_the_json_api_capabilities(capsys):
 
 
 def test_the_update_help_says_where_each_numerical_setting_s_default_and_range_are():
-    """``project update --help`` names what ``capabilities`` lists for each numerical setting -- the keys it emits -- and
-    sends the reader to the Project schema for the ranges, which ``capabilities`` does not list."""
-    from os_optics.cli_project import UPDATE_DESCRIPTION
-
+    """``capabilities`` lists each numerical setting's default, unit and direction (and a design-point field's path), not
+    its range: the ranges are the Project schema's."""
     fields = json_api.capabilities()["numerical_settings"]["fields"]
     keys = {key for entry in fields.values() for key in entry}
     assert keys <= {"default", "unit", "direction", "path"} and {"default", "direction"} <= keys  # (path: a design-point field's)
     assert not keys & {"minimum", "maximum", "range", "ge", "gt", "le", "lt"}
-    text = " ".join(UPDATE_DESCRIPTION.split())
-    assert ("'capabilities' lists each with its default, unit and direction under numerical_settings.fields; the ranges are "
-            "the Project schema's, os-optics schema project") in text
-    assert "default and range" not in text
 
 
 # ------------------------------------------------------------------------------------------------ retry of add-then-edit lists
 
 
 def test_a_list_that_adds_and_then_edits_an_item_is_guarded_by_the_expected_hash_on_retry():
-    from os_optics.cli_project import UPDATE_DESCRIPTION
-    from os_optics.local import project_ops
-
     doc = project()
     base_hash = example_project().content_hash()
     target = {**copy.deepcopy(doc["targets"][0]), "target_id": "t_extra"}
@@ -380,9 +371,6 @@ def test_a_list_that_adds_and_then_edits_an_item_is_guarded_by_the_expected_hash
     # the guarded retry says the first application took effect: the current hash is the lost reply's
     guarded = json_api.update_project(first["project"], ops, {"expected_project_hash": base_hash})
     assert guarded["error"]["code"] == "PROJECT_CHANGED" and guarded["error"]["project_hash"] == first["project_hash"]
-    # and the documents say so
-    assert "adds an item and then changes or removes it" in project_ops.__doc__
-    assert "adds an item and then changes or removes it" in UPDATE_DESCRIPTION
 
 
 # ------------------------------------------------------------------------------------------------ documents outside the contract

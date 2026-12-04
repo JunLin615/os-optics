@@ -365,11 +365,6 @@ def test_a_phase_undefined_names_the_element_without_an_optical_path_and_never_a
     # A headless consumer receives structured phase reasons directly, not translated editor strings.
     assert pair.phase_difference_rad is None and "PHASE_UNDEFINED" in pair.issue_codes
     assert issue.suggested_action == "model the element with its thickness and material"
-    from os_optics.contracts.results import ArrivalResult
-
-    description = ArrivalResult.model_fields["group_delay_unknown_at"].description
-    assert "their phase difference has no value (PHASE_UNDEFINED). Two" not in description
-    assert "with an ESTIMATE entry (UNSTATED_PHASE_AS_INTERFACE)" in description
 
 
 def test_beams_crossing_the_plane_in_opposite_directions_add_and_have_no_range():

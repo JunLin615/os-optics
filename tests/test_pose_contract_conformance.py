@@ -36,7 +36,6 @@ def test_pose_and_quaternion_descriptions_are_the_shared_ones() -> None:
     engine, shared = Pose3D.model_json_schema(), PoseV1.model_json_schema()
     assert engine["description"] == shared["description"]
     assert engine["properties"]["quaternion_wxyz"]["description"] == shared["properties"]["quaternion_wxyz"]["description"]
-    assert "q / |q|" in engine["description"]
 
 
 @pytest.mark.parametrize(

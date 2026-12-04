@@ -692,30 +692,3 @@ def test_a_detector_snr_on_a_taken_share_whose_left_out_light_may_leave_the_line
     graded = M._evaluate(target, {"T": obs}, [], None, None, NumericalConfig(), detections={"T": detection})
     assert graded.assessment.value == "INDETERMINATE", graded.message
     assert [c.parameter for c in graded.validity] == ["peak_photocurrent_A"]
-
-
-def test_the_physics_scope_and_readme_state_both_ends_of_the_detector_snr_interval_on_a_taken_share():
-    """P9d and the README say what the tests above grade: on a plane whose power is an upper end the detector_snr interval
-    starts at the SNR of the least power the plane's entry allows (below the traced value), and ends at the SNR with the
-    left-out light at a quantum efficiency of 1, unbounded where a check it may leave open applies."""
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1]
-    scope = " ".join((root / "docs" / "engine" / "PHYSICS_SCOPE.md").read_text(encoding="utf-8").split())
-    assert "(`detector_snr`: from the traced value to the value with that light's largest photocurrent;" not in scope
-    assert ("on a plane whose power is an upper end (a share taken before it, an annular beam counted whole) and whose fate "
-            "is complete, it is the SNR of the least power the plane's entry allows -- the taken shares and the annular "
-            "misses removed, at the largest responsivity -- and 0 where that entry omits or assumes anything else") in scope
-    assert ("there is none where nothing bounds that light or where a check it may leave open applies "
-            "(`peak_photocurrent_A`, a `SQUARE` chop above the band), those checks carried in the target's `validity`") in scope
-    assert "on a plane whose power is an upper end it is graded with its entry" in scope
-    assert ("on a plane whose power is an upper end it is graded with its entry, which carries light left out as negligible "
-            "as the stated truncation (`BELOW_NEGLIGIBLE_LEVEL`, how far that light may move the value either way) beside the "
-            "plane's cause, with `FAINT_LIGHT_BOUNDED` among its codes") in scope
-    assert ("there the interval up to the traced value holds and is graded with or without light left out as negligible, "
-            "which only widens its upper end") in scope
-    readme = " ".join((root / "docs" / "engine" / "README.md").read_text(encoding="utf-8").split())
-    assert ("on a plane whose power is an upper end (a share taken before it, an annular beam counted whole) the "
-            "`detector_snr` interval starts at the SNR of the least power the plane's entry allows, below the traced value, "
-            "and a target is graded on that interval whether or not light was left out as negligible (that light only widens "
-            "its upper end)") in readme

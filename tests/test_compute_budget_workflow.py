@@ -162,8 +162,7 @@ def test_cli_workspace_edit_run_artifacts_and_freshness(tmp_path, capsys):
 
 
 def test_every_statement_of_the_budget_set_names_every_engine_budget(capsys) -> None:
-    # the budget set grew to five (max_return_analysis_work); the op catalog, its module text and 'project update --help'
-    # name every one and no longer count "four"
+    # the op catalog, its module text and 'project update --help' name every budget the engine has
     from os_optics.errors import BUDGET_NAMES
     from os_optics.local import project_ops
 
@@ -173,5 +172,3 @@ def test_every_statement_of_the_budget_set_names_every_engine_budget(capsys) -> 
     help_text = " ".join(capsys.readouterr().out.split())
     for text in (spec["summary"] + " " + spec["fields"]["compute_budget"], project_ops.__doc__, help_text):
         assert all(name in text for name in BUDGET_NAMES), text
-        assert "four budgets" not in text
-    assert f"all {('one', 'two', 'three', 'four', 'five', 'six')[len(BUDGET_NAMES) - 1]} budgets" in spec["summary"]

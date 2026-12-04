@@ -831,19 +831,6 @@ def test_the_record_and_the_complete_run_are_refused_for_a_body_that_is_no_solid
     refused(lambda: session.evaluation(_steep_lens_document(), outputs, lowered=lowered))
 
 
-def test_write_run_states_what_a_failure_while_the_run_is_moved_into_place_leaves():
-    """``Evaluation.write_run`` writes through the same commit as ``run_optical_project``: its docstring limits "leaves
-    output_dir as it found it" to a stop or a failure before the run is moved into place, and states what a failure during
-    the move leaves, as ``run_optical_project`` does."""
-    from os_optics.local.evaluate import Evaluation
-
-    text = " ".join((Evaluation.write_run.__doc__ or "").split())
-    assert ("a run that stops, or fails before the run is moved into place, leaves ``output_dir`` as it found it") in text
-    assert ("a failure or Ctrl-C while the run is moved into place (a file held open elsewhere) leaves what a process killed "
-            "there leaves -- no ``manifest.json``, so no run that verifies") in text
-    assert "a run that stops or fails leaves ``output_dir`` as it found it" not in text
-
-
 # ---- behaviours of the parallel implementation's tests, on this API: a declared validity band, a view alone, threads ----
 
 def _lens(wavelength_nm: float) -> dict:

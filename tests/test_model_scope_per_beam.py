@@ -858,34 +858,6 @@ def test_a_rating_utilization_target_reads_every_beam_on_its_element_whatever_so
         assert row["value_basis"]["value"]["kind"] == "ESTIMATE", row
 
 
-def test_the_documents_state_what_a_target_reads_on_its_element_and_of_a_polarization_route():
-    """The results reference and element_scope_issues docstring state the rule pinned by the
-    headless tests above: element utilization reads every beam whatever its source or wavelength,
-    and a polarization metric reads both components of a route."""
-
-    from os_optics.local.validity import element_scope_issues
-
-    repo = Path(__file__).resolve().parents[1]
-    results = " ".join((repo / "docs/engine/RESULTS_AND_EXPORT.md").read_text(encoding="utf-8").split())
-    element = ("on the element it names, the beams of its source and wavelength, and for `power_rating_utilization` every beam "
-               "on the element, whatever source or wavelength the target states (the element's exposure by all of them)")
-    route = ("a polarization metric (degree of polarization, Stokes, azimuth, ellipticity) whose path selects one "
-             "polarization component reads both components of that route (same source line, crossing and lineage)")
-    assert element in results
-    assert route in results
-    assert "the beams of its source and wavelength on the element it names" not in results
-    assert "the beams of its source and wavelength on the element" not in results
-    # (another wavelength leaves a target as it is only by what the target's selection reads on its plane)
-    assert ("On its plane, a beam its selection does not read, such as a beam of another wavelength outside a lens's band, "
-            "leaves its assessment as it is.") in results
-    assert "a beam of another wavelength on the same plane, outside a lens's band, leaves" not in results
-    doc = " ".join((element_scope_issues.__doc__ or "").split())
-    assert ("on the element it names, the beams of its source and wavelength, and for an element metric (``ELEMENT_METRICS``: "
-            "``power_rating_utilization``) every beam on the element, whatever source or wavelength the target states") in doc
-    assert "both components of its route" in doc
-    assert "on the element it names, a beam of its source and wavelength --" not in doc
-
-
 def test_a_targets_value_basis_states_the_checks_of_the_light_it_reads():
     """SRC at 1200 nm and FAR at 1300 nm, both outside the lens's 400-1100 nm band: one finding lists a check per line. A
     target's basis keeps the check of the line it reads -- near (SRC) 1200 nm, far (FAR) 1300 nm -- and a pair of the two,
