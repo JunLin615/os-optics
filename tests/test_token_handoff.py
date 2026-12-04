@@ -7,8 +7,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
-import subprocess
 import sys
 import sysconfig
 from pathlib import Path
@@ -26,7 +24,7 @@ from os_optics.client.shell_words import (command_line, command_path, device_she
                                           quote_posix, quote_powershell, shells_text)
 from os_optics.deployment import default_account_origin
 from test_commerce_cli import token_file
-from shell_harness import child_env, require, run_text
+from shell_harness import POWERSHELL, POWERSHELLS, RUNNERS, child_env, printed_shell, require, run_text
 from test_bom_quote_cli import CHOSEN_LABEL, DEFAULT_LABEL, SECRETS, labelled_state, token_labels
 from test_commerce_client import AGENT, new_state
 
@@ -164,36 +162,37 @@ def test_quote_portable():
         printed_command(["x"], ["cmd"])
 
 
-def _shell(kind: str) -> list[str]:
-    """The command prefix that runs one command line in ``kind`` (``posix``: sh; ``powershell``: pwsh, else Windows
-    PowerShell). A shell that is not installed skips the test, but fails it on CI (ubuntu-latest has both)."""
-
-    exe = shutil.which("sh") if kind == "posix" else (shutil.which("pwsh") or shutil.which("powershell"))
-    if exe is None:
-        if os.environ.get("CI"):
-            pytest.fail(f"no {kind} shell on this CI runner")
-        pytest.skip(f"no {kind} shell installed")
-    return [exe, "-c"] if kind == "posix" else [exe, "-NoProfile", "-NonInteractive", "-Command"]
-
-
-def _run(kind: str, line: str, env: dict[str, str]) -> subprocess.CompletedProcess:
-    return subprocess.run([*_shell(kind), line], env=env, capture_output=True, text=True, encoding="utf-8",
-                          timeout=SHELL_TIMEOUT_S, stdin=subprocess.DEVNULL)
-
-
 SHELL_TIMEOUT_S = 180
 
 
-@pytest.mark.parametrize("kind", ["posix", "powershell"])
-def test_the_quoted_arguments_reach_a_program_unchanged(kind, tmp_path):
-    """Executed: each argument, quoted for the shell, arrives at the program exactly as written."""
-
+def _echo(tmp_path: Path) -> Path:
     echo = tmp_path / "echo args.py"
     echo.write_text("import json, sys\nsys.stdout.write(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
-    arguments = [a for a in SPECIAL if a or kind == "posix"]  # (Windows PowerShell 5.1 drops an empty native argument)
-    line = command_line([sys.executable, str(echo), *arguments], kind)
-    env = {**os.environ, "MSYS_NO_PATHCONV": "1", "MSYS2_ARG_CONV_EXCL": "*"}
-    done = _run(kind, ("& " if kind == "powershell" else "") + line, env)
+    return echo
+
+
+def _run(runner: str, text: str, cwd: Path, env: dict[str, str] | None = None):
+    """``text`` run as pasted in ``runner`` (``shell_harness``); a PowerShell text that starts with a quoted program
+    name gets the call operator a person adds to it."""
+
+    if runner in POWERSHELLS and text.startswith(("'", '"')):
+        text = "& " + text
+    return run_text(runner, text, cwd=cwd, env=env, timeout=SHELL_TIMEOUT_S)
+
+
+#: Path conversion of Git Bash turned off on purpose (``POSIX`` holds a POSIX path that plain Git Bash converts).
+NO_PATH_CONVERSION = {"MSYS_NO_PATHCONV": "1", "MSYS2_ARG_CONV_EXCL": "*"}
+
+
+@pytest.mark.parametrize("runner", RUNNERS)
+def test_the_quoted_arguments_reach_a_program_unchanged(runner, tmp_path):
+    """Executed: each argument, quoted for the shell, arrives at the program exactly as written."""
+
+    require(runner)
+    echo = _echo(tmp_path)
+    arguments = [a for a in SPECIAL if a or runner != POWERSHELL]  # (Windows PowerShell 5.1 drops an empty native argument)
+    line = command_line([sys.executable, str(echo), *arguments], printed_shell(runner))
+    done = _run(runner, line, tmp_path, NO_PATH_CONVERSION)
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == arguments
 
@@ -202,20 +201,43 @@ PORTABLE = ["C:/it's a dir/bom.json", "/tmp/it's here/b.json", "a b", "it's", "C
             "--schema-version", "http://127.0.0.1:9", "d\u00e9j\u00e0 vu/bom.json"]
 
 
-@pytest.mark.parametrize("kind", ["posix", "powershell"])
-def test_the_portable_text_reaches_a_program_unchanged_in_both_shells(kind, tmp_path):
+@pytest.mark.parametrize("runner", RUNNERS)
+def test_the_portable_text_reaches_a_program_unchanged_in_both_shells(runner, tmp_path):
     """Executed: the one text ``printed_command`` gives for both shells is read back unchanged by each of them."""
 
-    echo = tmp_path / "echo args.py"
-    echo.write_text("import json, sys\nsys.stdout.write(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
+    require(runner)
+    echo = _echo(tmp_path)
     assert all(quote_portable(argument) is not None for argument in PORTABLE)
     text, shells, _ = printed_command([sys.executable, str(echo), *PORTABLE], ["powershell", "posix"])
     if quote_portable(sys.executable) is None or quote_portable(str(echo)) is None:
         pytest.skip("the interpreter's path has no text both shells read the same")
     assert shells == ["powershell", "posix"]
-    done = _run(kind, ("& " if kind == "powershell" else "") + text, {**os.environ, "MSYS_NO_PATHCONV": "1", "MSYS2_ARG_CONV_EXCL": "*"})
+    done = _run(runner, text, tmp_path, NO_PATH_CONVERSION)
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == PORTABLE
+
+
+#: The arguments a command printed on Windows carries (absolute paths with /, UNC paths, API URLs, options), each of which
+#: plain Git Bash passes unchanged (measured on windows-latest, os-optics #127).
+WINDOWS_ARGUMENTS = ["C:/it's a dir/b.json", "C:/d$x/b.json", "C:/a;b", "//server/share/bom.json",
+                     "//server/share/it's here/b.json", "http://127.0.0.1:9/api/v1/", "https://x.test/a", "--opt=C:/x",
+                     "--schema-version", "2"]
+
+
+@pytest.mark.parametrize("runner", RUNNERS)
+def test_the_arguments_of_a_windows_command_reach_a_program_unchanged_in_plain_shells(runner, tmp_path):
+    """Executed in plain Git Bash (path conversion on, as a person has it) and both PowerShells: the one portable text of
+    a command with the arguments a Windows printed command carries passes each of them unchanged."""
+
+    require(runner)
+    program, echo = Path(sys.executable).as_posix(), _echo(tmp_path).as_posix()
+    text, shells, _ = printed_command([program, echo, *WINDOWS_ARGUMENTS], ["powershell", "posix"])
+    if quote_portable(program) is None or quote_portable(echo) is None:
+        pytest.skip("the interpreter's path has no text both shells read the same")
+    assert shells == ["powershell", "posix"]
+    done = _run(runner, text, tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == WINDOWS_ARGUMENTS
 
 
 def _quote_parser() -> argparse.ArgumentParser:
@@ -255,6 +277,24 @@ def test_resume_preserves_every_quote_option(env, tmp_path, capsys, monkeypatch)
     assert argv[-5:] == ["--api-url", "http://h:1", "--token-file", command_path(token), "--json"]
     assert [a for a in argv if a.startswith("--")] == list(NEXT_PRESERVED)
     assert "--token-file" not in handoff["resume_argv"]  # (the sign-in handoff happens only without one)
+
+
+
+def test_a_selection_value_without_a_powershell_text_is_refused_not_crashed(env, tmp_path, capsys, monkeypatch):
+    """A ``--token-file`` that holds '"' and a line break has no PowerShell text: on a device that prints for PowerShell
+    and sh the command is refused as for any missing token file, with nothing sent, instead of failing inside the
+    printing of its next command. One that holds '"' with its only space after it (as cmd.exe leaves
+    ``"C:\\tok\\" --json``) has a PowerShell text and is refused the same way."""
+
+    monkeypatch.setattr(shell_words, "device_shells", lambda: BOTH)
+    bom = tmp_path / "bom.json"
+    bom.write_text(json.dumps(BOM), encoding="utf-8")
+    with StubServer(new_state()) as stub:
+        for name in ('tok"\n--json', 'tok" --json'):
+            code = main(["order", "quote", str(bom), "--token-file", str(tmp_path / name), "--api-url", stub.url])
+            error = json.loads(capsys.readouterr().out)["error"]
+            assert code not in (0, 70) and error["code"] != "INTERNAL_ERROR", (name, error)
+        assert stub.state.requests == []
 
 
 def _shell_env(home, api_url: str, *, plain: bool = False) -> dict[str, str]:
@@ -311,9 +351,10 @@ def _handoff(capsys, argv: list[str], monkeypatch) -> dict:
     return handoff
 
 
-@pytest.mark.parametrize("kind", ["posix", "powershell"])
-def test_resume_command_executes_v1_with_spaces(kind, env, tmp_path, capsys, monkeypatch):
-    _shell(kind)
+@pytest.mark.parametrize("runner", RUNNERS)
+def test_resume_command_executes_v1_with_spaces(runner, env, tmp_path, capsys, monkeypatch):
+    require(runner)
+    shell = printed_shell(runner)
     folder = _hard_folder(tmp_path)
     bom = folder / "the bom.json"
     bom.write_text(json.dumps(BOM), encoding="utf-8")
@@ -324,7 +365,7 @@ def test_resume_command_executes_v1_with_spaces(kind, env, tmp_path, capsys, mon
         assert handoff["resume_argv"] == ["os-optics", "order", "quote", command_path(bom), "--schema-version", "1"]
         Path(handoff["token_file"]).parent.mkdir(parents=True)
         token_file(Path(handoff["token_file"]), AGENT)
-        done = _run(kind, handoff["resume_commands"][kind], _shell_env(env, b.url, plain=True))
+        done = _run(runner, handoff["resume_commands"][shell], tmp_path, _shell_env(env, b.url, plain=True))
         assert done.returncode == 0, done.stdout + done.stderr
         assert json.loads(done.stdout)["status"] == "ORDERABLE"
         sent = [r for r in b.state.requests if r["method"] == "POST"]
@@ -339,9 +380,58 @@ def test_resume_command_executes_v1_with_spaces(kind, env, tmp_path, capsys, mon
             "part-list-submit", canonical_json_bytes(purchase_bom_body(BOM, schema_version="1")))
 
 
-@pytest.mark.parametrize("kind", ["posix", "powershell"])
-def test_resume_command_executes_confirm_with_review_out_with_spaces(kind, env, tmp_path, capsys, monkeypatch):
-    _shell(kind)
+def _administrative_share(path: Path) -> Path:
+    """``path`` (on a local drive) named through the administrative share ``\\\\localhost\\<drive>$``, or skip -- fail
+    under ``OS_OPTICS_REQUIRE_SHELLS=1`` -- when this device does not reach it that way."""
+
+    drive, rest = os.path.splitdrive(str(path.resolve()))
+    unc = Path(f"\\\\localhost\\{drive[:1]}$" + rest) if drive.endswith(":") else None
+    if unc is None or not unc.is_file():
+        reason = f"{path} is not reachable through an administrative share on this device"
+        if os.environ.get("OS_OPTICS_REQUIRE_SHELLS") == "1":
+            pytest.fail(reason)
+        pytest.skip(reason)
+    return unc
+
+
+@pytest.mark.parametrize("runner", RUNNERS)
+def test_resume_command_executes_with_a_unc_bom(runner, env, tmp_path, capsys, monkeypatch):
+    """Executed (os-optics #128): a BOM named by a UNC path (``//server/share/...`` in the printed command) is quoted by the
+    command to resume with, run as printed in plain Git Bash and both PowerShells, with the same request as the BOM
+    read directly."""
+
+    if os.name != "nt":
+        pytest.skip("UNC paths are Windows paths")
+    require(runner)
+    shell = printed_shell(runner)
+    folder = tmp_path / "unc bom dir"
+    folder.mkdir()
+    local = folder / "the bom.json"
+    local.write_text(json.dumps(BOM), encoding="utf-8")
+    unc = _administrative_share(local)
+    with StubServer(new_state()) as a, StubServer(new_state()) as b, StubServer(new_state()) as c:
+        monkeypatch.setenv("OPENSCI_API_URL", a.url)
+        handoff = _handoff(capsys, ["order", "quote", str(unc)], monkeypatch)
+        assert a.state.requests == []  # nothing was sent
+        assert handoff["resume_argv"] == ["os-optics", "order", "quote", command_path(unc), "--schema-version", "2"]
+        assert handoff["resume_argv"][3].startswith("//localhost/")
+        Path(handoff["token_file"]).parent.mkdir(parents=True)
+        token_file(Path(handoff["token_file"]), AGENT)
+        done = _run(runner, handoff["resume_commands"][shell], tmp_path, _shell_env(env, b.url, plain=True))
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert json.loads(done.stdout)["status"] == "ORDERABLE"
+        sent = [r for r in b.state.requests if r["method"] == "POST"]
+        monkeypatch.setenv("OPENSCI_API_URL", c.url)
+        assert main(["order", "quote", str(local)]) == 0
+        capsys.readouterr()
+        direct = [r for r in c.state.requests if r["method"] == "POST"]
+        assert len(sent) == len(direct) == 1 and sent[0]["body"] == direct[0]["body"]
+
+
+@pytest.mark.parametrize("runner", RUNNERS)
+def test_resume_command_executes_confirm_with_review_out_with_spaces(runner, env, tmp_path, capsys, monkeypatch):
+    require(runner)
+    shell = printed_shell(runner)
     folder = _hard_folder(tmp_path)
     bom = folder / "the bom.json"
     bom.write_text(json.dumps({**BOM, "lines": [*BOM["lines"], {"opensci_sku": "OS-MECH-TR-40", "quantity": 1}]}),
@@ -364,7 +454,7 @@ def test_resume_command_executes_confirm_with_review_out_with_spaces(kind, env, 
                                           "--confirm", command_path(review), "--review-out", command_path(out)]
         Path(handoff["token_file"]).parent.mkdir(parents=True)
         token_file(Path(handoff["token_file"]), AGENT)
-        done = _run(kind, handoff["resume_commands"][kind], _shell_env(env, stub.url, plain=True))
+        done = _run(runner, handoff["resume_commands"][shell], tmp_path, _shell_env(env, stub.url, plain=True))
         answer = json.loads(done.stdout)
         assert answer["status"] == "CHANGES_REQUIRED" and answer["review"] == str(out), done.stderr
         sent = [r for r in stub.state.requests if r["method"] == "POST"]
@@ -375,11 +465,12 @@ def test_resume_command_executes_confirm_with_review_out_with_spaces(kind, env, 
         assert written["round"] == 2 and written["submitted"] == proposed
 
 
-@pytest.mark.parametrize("kind", ["posix", "powershell"])
-def test_next_command_executes_and_keeps_json(kind, env, tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize("runner", RUNNERS)
+def test_next_command_executes_and_keeps_json(runner, env, tmp_path, capsys, monkeypatch):
     """The ``next_command`` of a review, run in each shell as printed: it keeps ``--json`` and confirms the review."""
 
-    _shell(kind)
+    require(runner)
+    shell = printed_shell(runner)
     folder = _hard_folder(tmp_path)
     bom = folder / "the bom.json"
     bom.write_text(json.dumps({**BOM, "lines": [*BOM["lines"], {"opensci_sku": "OS-MECH-TR-40", "quantity": 1}]}),
@@ -398,7 +489,7 @@ def test_next_command_executes_and_keeps_json(kind, env, tmp_path, capsys, monke
         review = json.loads(Path(quote["review"]).read_text("utf-8"))
         stub.state.requests.clear()
         stub.state.bom_unavailable = set()
-        done = _run(kind, quote["next_commands"][kind], _shell_env(env, stub.url, plain=True))
+        done = _run(runner, quote["next_commands"][shell], tmp_path, _shell_env(env, stub.url, plain=True))
         assert done.returncode == 0, done.stdout + done.stderr
         answer = json.loads(done.stdout)
         assert answer["status"] == "ORDERABLE" and answer["confirmed"] is True and "response" in answer
@@ -406,22 +497,23 @@ def test_next_command_executes_and_keeps_json(kind, env, tmp_path, capsys, monke
         assert len(sent) == 1 and json.loads(sent[0]["body"]) == review["proposed_confirmation"]
 
 
-def _printed_for(answer: dict, kind: str) -> str:
-    """The text of ``answer``'s next command for ``kind``: as printed when the device prints one for that shell (on
-    Windows both), else -- PowerShell on Linux -- quoted from ``next_argv`` the same way."""
+def _printed_for(answer: dict, shell: str) -> str:
+    """The text of ``answer``'s next command for ``shell``: as printed when the device prints one for that shell (on
+    Windows both), else quoted from ``next_argv`` the same way."""
 
     assert answer["next_command"] == printed_command(answer["next_argv"])[0]
-    return answer["next_commands"].get(kind) or printed_command(answer["next_argv"], BOTH)[2][kind]
+    return answer["next_commands"].get(shell) or printed_command(answer["next_argv"], BOTH)[2][shell]
 
 
-@pytest.mark.parametrize("kind", ["posix", "powershell"])
-def test_the_order_command_executes_against_the_service_that_quoted(kind, env, tmp_path, monkeypatch):
+@pytest.mark.parametrize("runner", RUNNERS)
+def test_the_order_command_executes_against_the_service_that_quoted(runner, env, tmp_path, monkeypatch):
     """Executed in each shell, with files in a folder whose path has spaces: a quote sent to the service named with
     --api-url prints an ``order create`` command that, run as printed, orders the quote -- the returned resolution id --
     at that same service, directly and after a confirmation (whose printed command keeps --api-url too). The default
     service (OPENSCI_API_URL of the shell) receives no request."""
 
-    _shell(kind)
+    require(runner)
+    shell = printed_shell(runner)
     folder = _hard_folder(tmp_path)
     ready = folder / "the bom.json"
     ready.write_text(json.dumps(BOM), encoding="utf-8")
@@ -435,7 +527,7 @@ def test_the_order_command_executes_against_the_service_that_quoted(kind, env, t
         shell_env = _shell_env(env, default.url, plain=True)
 
         def run(line: str) -> tuple[int, dict]:
-            done = _run(kind, line, shell_env)
+            done = _run(runner, line, tmp_path, shell_env)
             assert done.stdout.strip(), done.stderr
             return done.returncode, json.loads(done.stdout)
 
@@ -444,20 +536,20 @@ def test_the_order_command_executes_against_the_service_that_quoted(kind, env, t
                     if r["method"] == "POST" and r["path"] == "/api/v1/orders"]
 
         code, quote = run(printed_command(["os-optics", "order", "quote", command_path(ready), "--api-url", url],
-                                          BOTH)[2][kind])
+                                          BOTH)[2][shell])
         assert code == 0 and quote["status"] == "ORDERABLE"
         assert quote["next_argv"] == ["os-optics", "order", "create", quote["resolution_id"], "--api-url", url]
-        code, placed = run(_printed_for(quote, kind))
+        code, placed = run(_printed_for(quote, shell))
         assert code == 0 and placed["order"]["integrity"]["commercial_resolution_id"] == quote["resolution_id"]
         assert ordered() == [quote["resolution_id"]]
         chosen.state.bom_unavailable = {"OS-MECH-TR-40"}
         code, review = run(printed_command(["os-optics", "order", "quote", command_path(changed), "--api-url", url],
-                                           BOTH)[2][kind])
+                                           BOTH)[2][shell])
         assert code == 1 and review["status"] == "CHANGES_REQUIRED" and review["next_argv"][-2:] == ["--api-url", url]
         chosen.state.bom_unavailable = set()
-        code, confirmed = run(_printed_for(review, kind))
+        code, confirmed = run(_printed_for(review, shell))
         assert code == 0 and confirmed["status"] == "ORDERABLE" and confirmed["confirmed"] is True
-        code, placed = run(_printed_for(confirmed, kind))
+        code, placed = run(_printed_for(confirmed, shell))
         assert code == 0 and placed["order"]["integrity"]["commercial_resolution_id"] == confirmed["resolution_id"]
         assert ordered() == [quote["resolution_id"], confirmed["resolution_id"]]
         assert default.state.requests == []
@@ -490,15 +582,16 @@ def test_a_missing_token_still_hands_off_without_the_token_file(env, tmp_path, c
         assert token_labels(chosen) == [("POST", "/api/v1/part-list-submissions", CHOSEN_LABEL)]
 
 
-@pytest.mark.parametrize("kind", ["posix", "powershell"])
-def test_continuations_with_a_token_file_execute_in_each_shell(kind, env, tmp_path):
+@pytest.mark.parametrize("runner", RUNNERS)
+def test_continuations_with_a_token_file_execute_in_each_shell(runner, env, tmp_path):
     """Executed in each shell (``shell_harness``), with the BOMs and the chosen token file in a folder whose path has a
     space and an apostrophe, while OPENSCI_API_URL and OPENSCI_TOKEN_FILE of the shell name another service and token:
     the quote given --api-url and --token-file, its printed order command, a changed quote, its printed confirmation,
     the confirmed order command, a refused ``order create`` of an already ordered quote (DESIGN_ALREADY_ORDERED) and the
     additional-order command its hint names -- every one at the chosen service with the chosen token."""
 
-    require(kind)
+    require(runner)
+    shell = printed_shell(runner)
     folder = _hard_folder(tmp_path)
     ready = folder / "the bom.json"
     ready.write_text(json.dumps(BOM), encoding="utf-8")
@@ -513,34 +606,34 @@ def test_continuations_with_a_token_file_execute_in_each_shell(kind, env, tmp_pa
         shell_env = child_env({"OPENSCI_TOKEN_FILE": str(default_file)}, base=_shell_env(env, default.url, plain=True))
 
         def run(line: str) -> tuple[int, dict]:
-            done = run_text(kind, line, cwd=tmp_path, env=shell_env)
+            done = _run(runner, line, tmp_path, shell_env)
             out, err = done.stdout, done.stderr
             assert not any(secret in out + err for secret in SECRETS)
             assert out.strip(), err
             return done.returncode, json.loads(out)
 
         def typed(argv: list[str]) -> str:  # (a command the person types: quoted for the shell)
-            return printed_command(argv, BOTH)[2][kind]
+            return printed_command(argv, BOTH)[2][shell]
 
         code, quote = run(typed(["os-optics", "order", "quote", command_path(ready), *selection]))
         rid = quote["resolution_id"]
         assert code == 0 and quote["status"] == "ORDERABLE" and quote["next_argv"][4:] == selection
-        code, placed = run(_printed_for(quote, kind))
+        code, placed = run(_printed_for(quote, shell))
         assert code == 0 and placed["order"]["integrity"]["commercial_resolution_id"] == rid
         chosen.state.bom_unavailable = {"OS-MECH-TR-40"}
         code, review = run(typed(["os-optics", "order", "quote", command_path(changed), *selection]))
         assert code == 1 and review["status"] == "CHANGES_REQUIRED" and review["next_argv"][-4:] == selection
         chosen.state.bom_unavailable = set()
-        code, confirmed = run(_printed_for(review, kind))
+        code, confirmed = run(_printed_for(review, shell))
         assert code == 0 and confirmed["status"] == "ORDERABLE" and confirmed["confirmed"] is True
-        code, placed = run(_printed_for(confirmed, kind))
+        code, placed = run(_printed_for(confirmed, shell))
         assert code == 0 and placed["order"]["integrity"]["commercial_resolution_id"] == confirmed["resolution_id"]
         chosen.state.already_ordered.add(rid)
         code, refused = run(typed(["os-optics", "order", "create", rid, *selection]))
         error = refused["error"]
         assert code == 67 and error["code"] == "DESIGN_ALREADY_ORDERED" and error["recovery"] == "CONFIRM_ADDITIONAL_ORDER"
         expected = ["os-optics", "order", "create", rid, "--additional-order", *selection]
-        hinted = printed_command(expected)[2][kind]
+        hinted = printed_command(expected)[2][shell]
         assert hinted in error["hint"], error["hint"]
         orders = len(chosen.state.orders)
         code, extra = run(hinted)

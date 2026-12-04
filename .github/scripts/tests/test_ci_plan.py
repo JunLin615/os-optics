@@ -35,7 +35,8 @@ line-length = 120
 """
 
 #: A miniature of the repository: a package with a shared core, a hub and a leaf module, tests that reach them
-#: directly, through a helper and through package re-exports, fixtures, docs and the CI files the rules read.
+#: directly, through a helper and through package re-exports, fixtures, docs and the CI files the rules read; and a
+#: printed-command module with its printers, the review output modules and a shell harness with tests that use it.
 REPO = {
     "pyproject.toml": PYPROJECT,
     "uv.lock": "version = 1\n",
@@ -84,6 +85,18 @@ REPO = {
                            "    assert all('print(' not in p.read_text() for p in SRC.rglob('*.py'))\n"),
     "tests/test_viewer_browser_pose.py": "from os_optics.viewer.page import PAGE\n\ndef test_pose():\n    pass\n",
     "tests/pyodide/run_parity.mjs": "await py.runPythonAsync('from os_optics.core import compute');\n",
+    "src/os_optics/client/__init__.py": "",
+    "src/os_optics/client/shell_words.py": "def command_line(words):\n    return ' '.join(words)\n",
+    "src/os_optics/client/credentials.py": "from . import shell_words\n\ndef handoff():\n    return shell_words\n",
+    "src/os_optics/client/bom_review.py": "def review():\n    return {}\n",
+    "src/os_optics/output_files.py": "def write(path, text):\n    return path\n",
+    "src/os_optics/recovery.py": ("from .client.shell_words import command_line\n\ndef recover():\n"
+                                  "    return command_line(['os-optics', 'plan'])\n"),
+    "tests/shell_harness.py": "def run_text(text):\n    return text\n",
+    "tests/test_shell_words.py": ("import shell_harness\nfrom os_optics.client.shell_words import command_line\n\n"
+                                  "def test_words():\n    assert shell_harness.run_text(command_line(['a']))\n"),
+    "tests/test_recovery.py": ("from shell_harness import run_text\nfrom os_optics.recovery import recover\n\n"
+                               "def test_recover():\n    assert run_text(recover())\n"),
 }
 
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
@@ -393,6 +406,93 @@ def test_the_workflow_and_the_planner_run_everything(repo):
     plan = change(repo, {".github/workflows/ci.yml": "jobs: {changed: 1}\n"})
     assert plan["selected"] == ALL_JOBS and modes(plan) == FULL
     assert plan["outputs"]["engine_markers"] == "not pyodide"
+    assert plan["outputs"]["windows"] == "true" and plan["outputs"]["windows_tests"] == WINDOWS_TESTS
+
+
+# ----------------------------------------------------------------------------------------------------- Windows job
+
+WINDOWS_TESTS = " ".join(ci_plan.WINDOWS_TESTS)
+
+
+def runs_windows(plan: dict) -> bool:
+    outputs = plan["outputs"]
+    assert (outputs["windows"] == "true") == ("windows" in plan["selected"])
+    if outputs["windows"] == "true":
+        assert outputs["windows_tests"].startswith(WINDOWS_TESTS)
+    else:
+        assert outputs["windows_tests"] == ""
+    return outputs["windows"] == "true"
+
+
+def test_the_printed_command_module_and_every_module_that_prints_with_it_run_the_windows_job(repo):
+    assert runs_windows(change(repo, {"src/os_optics/client/shell_words.py": "def command_line(words):\n    return 1\n"}))
+    assert runs_windows(change(repo, {"src/os_optics/recovery.py": REPO["src/os_optics/recovery.py"] + "# more\n"}))
+    assert runs_windows(change(repo, {"src/os_optics/client/credentials.py": "from . import shell_words\n# more\n"}))
+    # a new printer is found by its import, and so is a printer that is removed
+    added = change(repo, {"src/os_optics/orders.py": "from os_optics.client.shell_words import command_line\n"})
+    assert runs_windows(added)
+    assert runs_windows(change(repo, {"src/os_optics/orders.py": None}))
+
+
+def test_the_review_output_modules_run_the_windows_job(repo):
+    assert runs_windows(change(repo, {"src/os_optics/client/bom_review.py": "def review():\n    return []\n"}))
+    assert runs_windows(change(repo, {"src/os_optics/output_files.py": "def write(path, text):\n    return text\n"}))
+
+
+def test_the_shell_harness_and_the_tests_that_use_it_run_the_windows_job(repo):
+    assert runs_windows(change(repo, {"tests/shell_harness.py": "def run_text(text):\n    return text or 1\n"}))
+    assert runs_windows(change(repo, {"tests/test_recovery.py": REPO["tests/test_recovery.py"] + "# more\n"}))
+    assert runs_windows(change(repo, {"tests/test_shell_words.py": REPO["tests/test_shell_words.py"] + "# more\n"}))
+    # a test the Windows job runs by name, without the harness
+    assert runs_windows(change(repo, {"tests/test_bom_quote_cli.py": "def test_quote():\n    pass\n"}))
+
+
+def test_a_changed_harness_test_runs_on_windows_and_helpers_of_the_windows_tests_run_the_job(repo):
+    # a test that runs commands through the harness is run there too, not only the fixed list
+    plan = change(repo, {"tests/test_recovery.py": REPO["tests/test_recovery.py"] + "# more\n"})
+    assert runs_windows(plan) and plan["outputs"]["windows_tests"] == WINDOWS_TESTS + " tests/test_recovery.py"
+    listed = change(repo, {"tests/test_shell_words.py": REPO["tests/test_shell_words.py"] + "# more\n"})
+    assert listed["outputs"]["windows_tests"] == WINDOWS_TESTS
+    # a helper module the Windows tests import, and the conftest pytest loads for them
+    write(repo, {"tests/stub_server.py": "def serve():\n    return 1\n",
+                 "tests/test_shell_words.py": "import shell_harness\nfrom stub_server import serve\n\n"
+                                              "def test_words():\n    assert serve()\n"})
+    commit(repo)
+    assert runs_windows(change(repo, {"tests/stub_server.py": "def serve():\n    return 2\n"}))
+    assert runs_windows(change(repo, {"tests/conftest.py": REPO["tests/conftest.py"] + "# more\n"}))
+    # a helper only other tests import does not
+    assert not runs_windows(change(repo, {"tests/helpers.py": REPO["tests/helpers.py"] + "# more\n"}))
+
+
+def test_a_printer_that_stops_using_the_printed_command_module_runs_the_windows_job(repo):
+    assert runs_windows(change(repo, {"src/os_optics/recovery.py": "def recover():\n    return 'os-optics plan'\n"}))
+
+
+def test_other_changes_do_not_run_the_windows_job(repo):
+    leaf = change(repo, {"src/os_optics/leaf.py": "def leaf():\n    return 2\n"})
+    assert not runs_windows(leaf) and leaf["outputs"]["engine"] == "true"
+    core = change(repo, {"src/os_optics/core.py": REPO["src/os_optics/core.py"] + "# more\n"})
+    assert not runs_windows(core) and modes(core) == FULL  # even a module that runs both legs in full
+    shared = change(repo, {"src/os_optics/config.py": "TOLERANCE = 1e-10\n"})
+    assert not runs_windows(shared) and modes(shared) == FULL
+    assert not runs_windows(change(repo, {"tests/test_leaf.py": REPO["tests/test_leaf.py"] + "# more\n"}))
+    assert not runs_windows(change(repo, {"uv.lock": "version = 2\n"}))
+    assert not runs_windows(change(repo, {"pyproject.toml": PYPROJECT.replace('["numpy>=2"]', '["numpy>=2.1"]')}))
+    assert not runs_windows(change(repo, {"pyproject.toml": "[project\n"}))  # does not parse: everything else
+    prose = change(repo, {"CONTRIBUTING.md": "# Contributing\n\nShells on Windows.\n"})
+    assert not runs_windows(prose) and prose["selected"] == ["plan"]
+    heading = change(repo, {"CONTRIBUTING.md": "# Contributing on Windows\n\nShells on Windows.\n"})
+    assert not runs_windows(heading) and heading["selected"] == ["plan", "docs"]
+
+
+def test_the_windows_tests_name_test_files_and_tests_of_this_repository():
+    # the Windows job refuses an entry of another form, and pytest fails on a file or test that does not exist
+    root = SCRIPT.parents[2]
+    for entry in ci_plan.WINDOWS_TESTS:
+        path, _, name = entry.partition("::")
+        assert ci_plan.TEST_FILE.match(path), entry
+        text = (root / path).read_text(encoding="utf-8")
+        assert not name or f"def {name}(" in text, entry
 
 
 def test_the_lock_runs_every_job_that_installs_from_it(repo):
@@ -442,7 +542,8 @@ def test_the_github_outputs_are_written(repo, tmp_path_factory):
                                                         "GITHUB_STEP_SUMMARY": str(out / "s")})
     outputs = dict(line.split("=", 1) for line in (out / "o").read_text(encoding="utf-8").splitlines())
     assert set(outputs) == {"selected", "public_catalog", "engine", "pyodide", "browser", "repository", "candidate",
-                            "evaluation", "docs", "engine_matrix", "engine_tests", "engine_markers"}
+                            "evaluation", "windows", "docs", "engine_matrix", "engine_tests", "engine_markers",
+                            "windows_tests"}
     assert json.loads(outputs["selected"]) == ["plan", "public-catalog", "engine", "repository"]
     assert outputs["engine"] == "true" and outputs["docs"] == "false"
     assert (out / "s").read_text(encoding="utf-8").strip()
@@ -653,6 +754,16 @@ def test_verify_refuses_a_job_without_a_result():
     results = json.dumps({"plan": {"result": "success"}, "engine": {"result": None}, "docs": {}})
     ok, _ = ci_plan.verify(SELECTED, results)
     assert not ok
+
+
+def test_verify_requires_the_windows_job_only_when_it_was_selected():
+    others = {"plan": "success", "engine": "success", "docs": "success"}
+    with_windows = json.dumps(["plan", "engine", "windows", "docs"])
+    assert ci_plan.verify(with_windows, needs(**others, windows="success"))[0]
+    for result in ("skipped", "failure", "cancelled"):
+        assert not ci_plan.verify(with_windows, needs(**others, windows=result))[0]
+    assert ci_plan.verify(SELECTED, needs(**others, windows="skipped"))[0]
+    assert not ci_plan.verify(SELECTED, needs(**others, windows="success"))[0]
 
 
 def test_verify_command_exit_status(tmp_path):

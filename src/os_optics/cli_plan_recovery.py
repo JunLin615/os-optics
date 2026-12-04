@@ -425,8 +425,9 @@ def next_payload(argvs: Sequence[Sequence[str]], note: str | None = None) -> dic
                 command_line(argv, POWERSHELL)
             except ValueError:
                 shells = [POSIX]
-                notes.append(f"No PowerShell text exists for command {index}: an argument after one that holds '\"' holds "
-                             "'%', '|' or a line break. Run these texts in Git Bash (sh), or run next_argv without a shell.")
+                notes.append(f"No PowerShell text exists for command {index}: an argument that holds '\"' (or ends with a "
+                             "backslash) also holds a line break, or the program name holds '\"'. Run these texts in Git "
+                             "Bash (sh), or run next_argv without a shell.")
                 break
     texts, for_shells, by_shell = printed_commands(commands, shells)
     payload: dict[str, Any] = {"next": texts, "next_argv": commands, "next_shells": for_shells, "next_commands": by_shell}
