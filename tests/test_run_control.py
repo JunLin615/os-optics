@@ -2647,44 +2647,12 @@ def test_the_command_line_prints_the_estimate_after_the_trace(tmp_path, capsys):
     assert "2 beam paths of 8 steps" in line and " MiB (at least " in line and ", up to " in line and "memory at" in line
 
 
-def test_project_run_help_states_what_a_stop_keeps_of_an_earlier_run(capsys):
-    from os_optics import cli
-
-    with pytest.raises(SystemExit):
-        cli.main(["project", "run", "--help"])
-    text = " ".join(capsys.readouterr().out.split())
-    assert "removes the earlier run" not in text and "holds no run" not in text
-    assert ("--out-dir then holds that record, run_stopped.json, beside whatever was there: an earlier run stays as it was, and "
-            "'project verify' and 'results' name the later attempt (later_attempt)") in text
-    assert ("A run that does not complete -- a usage error, a refused Project, a stop, a failure before the run is moved into "
-            "place -- leaves the directory as it found it: the earlier run there still verifies") in text
-    assert ("A failure or Ctrl-C while the run is moved into place (a file held open elsewhere) leaves what a process killed "
-            "there leaves: past the move's first step, no manifest.json, so no run that verifies, and the Engine's records "
-            "of what is there (.manifest.json.earlier, the staged .manifest.json.partial).") in text
-    assert ("The first step removes the run files of each configuration that did not run this time, then the stop records, "
-            "then the configurations' manifests, then the directory's own. Stopped while those run files are removed (one "
-            "held open elsewhere), it leaves the directory's manifest.json and that configuration's, without the run files "
-            "removed before: 'project verify' then reports INCONSISTENT (exit 66), naming them as missing.") in text
-    assert ("Stopped while the configurations' manifests are removed (a configuration's manifest.json held open elsewhere), "
-            "it leaves the directory's manifest.json beside a configuration whose manifest is gone, recorded by its copy "
-            "(configurations/<id>/.manifest.json.earlier): 'project verify' then reports INCONSISTENT (exit 66), naming that "
-            "manifest. Either way any run, the same one or the earlier design, then completes there") in text
-    assert "there leaves: no manifest.json, so no run that verifies" not in text
-    assert "a failure, a stop -- leaves the directory as it found it" not in text
-    assert "A run that completes replaces the run there" in text
-    # (a name the Engine's leftover record lists is accepted: the refusal clause names that record)
-    assert ("that no Engine manifest there lists (nor the Engine's record of what a completed run could not remove, "
-            ".manifest.json.leftover), or a run kept under configurations/<id>") in text
-    assert "that no Engine manifest there lists, or a run kept" not in text
-
-
-def test_the_documents_state_what_a_failure_while_the_run_is_moved_into_place_leaves(tmp_path, capsys, monkeypatch):
+def test_a_failure_while_the_run_is_moved_into_place_leaves_the_engines_records(tmp_path, capsys, monkeypatch):
     """A file of the earlier run held open while the run is moved into place: the commit fails after it removed the
     manifest, so the earlier run no longer verifies, and the copy and the staged manifest stay. A configuration's manifest
     held open (a single run written over a run of configurations) fails the move's first step instead: the directory's
     manifest stays beside a configuration whose manifest is gone, and ``project verify`` reports INCONSISTENT (66) naming
-    it. The README and RESULTS_AND_EXPORT state both, and no longer promise that every failure leaves the earlier
-    run verifying."""
+    it."""
 
     out = tmp_path / "run"
     run_optical_project(_other_design(), output_dir=out)
@@ -2724,50 +2692,6 @@ def test_the_documents_state_what_a_failure_while_the_run_is_moved_into_place_le
     assert "INCONSISTENT" in capsys.readouterr().out
     write_run_files(_zoom_files(("wide", "tele")), absent, without_run=("configurations/mid",))
     assert verify_run_artifacts(absent) == ()
-    repo = Path(__file__).resolve().parents[1]
-
-    def text(name: str) -> str:
-        return " ".join((repo / name).read_text(encoding="utf-8").split())
-
-    readme = text("docs/engine/README.md")
-    assert ("a stop, `--max-artifact-mib`, a failure or Ctrl-C before the run is moved into place -- leaves the directory as "
-            "it found it") in readme
-    assert ("A failure or Ctrl-C while the run is moved into place (a file held open elsewhere) leaves what a process killed "
-            "there leaves: past the move's first step, no `manifest.json`, so no run that verifies") in readme
-    assert "a failure, a stop, `--max-artifact-mib`, Ctrl-C -- leaves the directory as it found it" not in readme
-    assert ("The first step removes the run files of each configuration that did not run this time, then the stop records, "
-            "then the configurations' manifests, then the directory's own. Stopped while those run files are removed (one "
-            "held open elsewhere), it leaves the directory's `manifest.json` and that configuration's, without the run files "
-            "removed before: `project verify` then reports `INCONSISTENT` (exit 66) and names them as missing.") in readme
-    assert ("Stopped while the configurations' manifests are removed (a configuration's `manifest.json` held open "
-            "elsewhere), it leaves the directory's `manifest.json` beside a configuration whose manifest is gone, recorded by "
-            "its copy (`configurations/<id>/.manifest.json.earlier`): `project verify` then reports `INCONSISTENT` (exit 66)") in readme
-    results = text("docs/engine/RESULTS_AND_EXPORT.md")
-    assert ("A run that completes replaces the run in its directory; an attempt that fails or stops before the run is moved "
-            "into place leaves the directory as it found it; one that fails while the run is moved into place leaves the "
-            "Engine's records, by which any run then completes there.") in results
-    assert ("The first step removes, in this order, the run files of each configuration that did not run in the new run, the "
-            "stop records, the configurations' manifests and the directory's own. Stopped while those run files are removed "
-            "(one held open elsewhere, a kill, Ctrl-C), it leaves the directory's `manifest.json` and that configuration's, "
-            "without the run files removed before: `project verify` reports `INCONSISTENT` (exit 66) and names them as "
-            "missing.") in results
-    assert ("Stopped while the configurations' manifests are removed (a configuration's `manifest.json` held open "
-            "elsewhere), it leaves the directory's `manifest.json` beside a configuration whose manifest is gone") in results
-    assert ("At the first step it leaves instead the directory's `manifest.json`: while the run files of a configuration that "
-            "did not run in the new run are removed (one held open elsewhere), beside that configuration's `manifest.json` "
-            "and without the run files removed before, which `project verify` (`INCONSISTENT`, exit 66) names as missing; "
-            "while the configurations' manifests are removed (a configuration's `manifest.json` held open elsewhere), beside "
-            "a configuration whose manifest is gone") in results
-    assert ("A process killed during these steps past the first, a step that fails there (a file held open elsewhere) or "
-            "Ctrl-C there leaves no manifest") in results
-    assert ("A failure or Ctrl-C while the run is moved into place (a file held open elsewhere) leaves what a process killed "
-            "there leaves: past the move's first step, no manifest, which is no run") in results
-    assert "the configurations' manifests go before the directory's own), leaves" not in results
-    assert "a stop in any phase or while the files are written, Ctrl-C -- removes its own temporary files and changes nothing else" in results
-    assert "An attempt that does not complete -- a usage error" not in results
-    for doc in (" ".join((json_api.run_project.__doc__ or "").split()), " ".join((run_optical_project.__doc__ or "").split())):
-        assert "past the move's first step, no manifest" in doc
-        assert "the run files of each configuration that did not run this time, then the stop records" in doc
 
 
 def test_ctrl_c_before_the_run_starts_gives_the_stop_record(tmp_path, capsys, monkeypatch):

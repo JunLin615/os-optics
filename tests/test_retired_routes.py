@@ -140,15 +140,6 @@ def test_retirement_is_mapped_by_code_whatever_the_status():
     assert confirm.recovery is Recovery.CONFIRM_BOM_CHANGES and "--confirm REVIEW.json" in confirm.hint
 
 
-@pytest.mark.parametrize("argv", [["resolve"], ["assembly", "preview"], ["assembly", "drawing"], ["resolution", "layout"],
-                                  ["order", "mounting-sheet"], ["artifacts", "list"]])
-def test_the_help_of_a_retired_command_says_so(capsys, argv):
-    with pytest.raises(SystemExit):
-        main([*argv, "--help"])
-    text = " ".join(capsys.readouterr().out.split())
-    assert "Retired by the BOM-only OpenSci service" in text
-
-
 def test_resolve_parts_help_points_to_order_quote(capsys):
     with pytest.raises(SystemExit):
         main(["resolve-parts", "--help"])

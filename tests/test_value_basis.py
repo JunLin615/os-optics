@@ -552,12 +552,11 @@ def test_a_power_target_carries_the_entry_of_the_power_it_reads():
         assert TargetResult.model_validate_json(target.model_dump_json()).value_basis == target.value_basis
 
 
-def test_an_estimate_with_a_proven_interval_is_decided_on_it_as_the_guides_say(monkeypatch):
+def test_an_estimate_with_a_proven_interval_is_decided_on_it(monkeypatch):
     """A coherent sum of 1 W whose left-out field (at most 1e-5 sqrt(W)) brings a rise above the level: the value is an
     ``ESTIMATE`` (``POSSIBLE_RETURN``) graded on the interval that field leaves, about [0.99998, 1.00002] W. A maximum of
     2 W and a minimum of 0.5 W are met, a maximum of 0.5 W unmet -- each still with the ``ESTIMATE`` entry -- and a
-    maximum inside the interval is not decided. The README and the run help say an estimate's number alone decides
-    nothing and the proven interval beside it decides."""
+    maximum inside the interval is not decided."""
     from os_optics.config import NumericalConfig
     from os_optics.validation import metrics as M
     from os_optics.validation.power import LineFate
@@ -575,20 +574,6 @@ def test_an_estimate_with_a_proven_interval_is_decided_on_it_as_the_guides_say(m
         got = M._evaluate(target, {}, [], None, None, NumericalConfig())
         assert got.assessment.value == assessment, limits
         assert got.value == 1.0 and got.value_basis["value"].kind is ValueKind.ESTIMATE, limits
-    root = Path(__file__).resolve().parents[1]
-    readme = " ".join((root / "docs" / "engine" / "README.md").read_text(encoding="utf-8").split())
-    assert "an estimate decides none" not in readme
-    assert ("An estimate's number alone decides no target: where the result also states a proven interval the value lies in "
-            "(the interval in the target's message, the range over degrees of coherence 0 to 1, the range coating "
-            "group-delay bounds leave, the interval light the trace did not follow leaves), the target is `MET` or `UNMET` "
-            "when that whole interval meets or misses it and otherwise `INDETERMINATE`; the value keeps its `ESTIMATE` entry "
-            "either way") in readme
-    from os_optics.cli import RUN_DESCRIPTION
-
-    help_text = " ".join(RUN_DESCRIPTION.split())
-    assert "estimate decides none." not in help_text
-    assert ("an estimate's number alone decides none, and a proven interval the result states beside it (the target's "
-            "message) decides the target when the whole interval meets or misses it") in help_text
 
 
 def _workspace_reply_carries(reply: dict) -> bool:

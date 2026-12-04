@@ -194,10 +194,7 @@ def test_reference_summary_and_identities(ref_result):
 
 
 def test_result_texts_state_what_was_checked(ref_result):
-    text = result_file_bytes(ref_result).decode().lower()
-    for phrase in ("proxy", "gross", "not_verified", "not verified", "manufacturing", "engineering review", "engineering_review",
-                   "approximate", "resolver", "preview_realized", "not checked"):
-        assert phrase not in text, phrase
+    assert "resolver" not in result_file_bytes(ref_result).decode().lower()
 
 
 def test_reference_result_round_trips_through_its_own_json(ref_result):

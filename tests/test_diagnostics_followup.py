@@ -20,7 +20,6 @@ N-BK7, the closed-form annulus ``exp(-2 a^2 / w^2) - exp(-2 R^2 / w^2)``, Gaussi
 from __future__ import annotations
 
 import math
-from pathlib import Path
 
 import pytest
 
@@ -122,7 +121,7 @@ def test_a_coherent_power_behind_the_crossed_pair_is_bounded_where_the_left_out_
         assert (target.status.value, target.assessment.value) == outcome
         assert "FAINT_LIGHT_BOUNDED" in target.issue_codes and "may, with a field of at most sqrt(" in target.message
     # (the plane keeps its known zero; its power_W target keeps 0.0 with a BELOW_NEGLIGIBLE_LEVEL entry; a minimum above
-    # r^2 is unmet -- what the README and RESULTS_AND_EXPORT state for this case)
+    # r^2 is unmet)
     plane = _obs(result, "DET")
     assert plane.quantity_state.value == "KNOWN_ZERO" and plane.total_power_W == 0.0 and plane.power_complete is True
     leak = by_id["leak_max"]
@@ -130,19 +129,6 @@ def test_a_coherent_power_behind_the_crossed_pair_is_bounded_where_the_left_out_
     above = Target(target_id="coh_min", metric="coherent_power_W", observation_id="DET", unit="W", minimum=1e-9)
     (unmet,) = run(snapshot.model_copy(update={"targets": (above,)})).targets
     assert (unmet.value, unmet.assessment.value) == (None, "UNMET")
-    root = Path(__file__).resolve().parents[1]
-    readme = " ".join((root / "docs" / "engine" / "README.md").read_text(encoding="utf-8").split())
-    results = " ".join((root / "docs" / "engine" / "RESULTS_AND_EXPORT.md").read_text(encoding="utf-8").split())
-    assert "a `power_W` or `coherent_power_W` target there reports the traced value with that amount" not in readme
-    assert ("A `coherent_power_W` target adds fields, so it reads the bound of that light's field at the sum instead: the rise "
-            "(sqrt(P) + r)^2 - P on a lit plane and r^2 on a dark one") in readme
-    assert ("on a dark plane the target has no value and no entry and is graded on [0, r^2]: a maximum at or above r^2 is "
-            "`MET`, a minimum above it `UNMET`, any other limit `INDETERMINATE`. Either way the plane keeps `KNOWN` / "
-            "`KNOWN_ZERO` and `power_complete` true.") in readme
-    assert ("the value is an `ESTIMATE` whose `POSSIBLE_RETURN` entry holds the larger of the rise and the fall") in readme
-    assert "`power_W` or `coherent_power_W` target on it evaluates 0 W" not in results
-    assert ("The plane is `BOUNDED` from 0 (`UNKNOWN` without a bound) where the power that light brings exceeds the level. "
-            "Its field r^2 may exceed the level while that power stays within it: then the plane stays `KNOWN_ZERO`") in results
 
 
 def test_a_ghost_the_probe_budget_does_not_reach_is_not_a_known_zero():

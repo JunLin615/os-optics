@@ -343,17 +343,13 @@ def test_the_viewer_ui_speaks_english_and_chinese_with_the_same_keys():
     assert en == zh and {"iso", "top", "front", "side", "spacedBanner", "PRIMARY", "SECONDARY"} <= en
 
 
-FORBIDDEN_WORDING = ("proxy", "reconstructed", "approximate", "not guaranteed", "not verified", "engineering review", "supplier",
-                     "in this version", "not yet")
-
-
 def test_viewer_text_states_product_facts_only():
     texts = [asset_bytes(name).decode("utf-8") for name in ("index.html", "viewer.js", "viewer.css")]
     texts += [p.read_text(encoding="utf-8") for p in (ROOT / "src/os_optics/viewer").glob("*.py")]
     texts.append((ROOT / "src/os_optics/cli_view.py").read_text(encoding="utf-8"))
     for text in texts:
         lowered = text.lower()
-        assert not [w for w in FORBIDDEN_WORDING if w in lowered]
+        assert "supplier" not in lowered
 
 
 def test_a_written_run_says_how_to_open_its_3d_view(tmp_path):

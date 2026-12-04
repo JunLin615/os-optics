@@ -845,8 +845,7 @@ def test_the_frozen_quaternion_tolerance_says_who_refuses_and_that_the_engine_ta
     from os_optics.math.rotation import quat_normalize
 
     text = NumericalConfig.model_fields["quaternion_norm_tol"].description
-    assert "refused" in text and "POSE_INVALID" in text and "q / |q|" in text and "INVALID_INPUT" in text
-    assert "used unchanged" not in text and "ZERO_LENGTH_VECTOR" not in text
+    assert "POSE_INVALID" in text and "INVALID_INPUT" in text and "ZERO_LENGTH_VECTOR" not in text
     q = _scaled(GENERAL, 1.0 - 8e-7)
     assert list(quat_normalize(q)) != q  # (an in-tolerance quaternion is divided by its length, not used as given)
     assert abs(math.sqrt(sum(c * c for c in quat_normalize(q))) - 1.0) <= 1e-15

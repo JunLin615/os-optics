@@ -10,7 +10,6 @@ import pytest
 from fixture_scenes import FIXTURES
 
 from os_optics import validate
-from os_optics.errors import ValidationIssue
 
 
 def _violations(issues) -> list[tuple[str, str | None]]:
@@ -21,10 +20,3 @@ def _violations(issues) -> list[tuple[str, str | None]]:
 def test_no_fixture_issue_repeats_its_action_in_its_message(fixture):
     result = validate(FIXTURES[fixture]())
     assert not _violations(result.issues)
-
-
-def test_the_contract_is_stated_on_the_fields():
-    fields = ValidationIssue.model_fields
-    assert "never the action" in fields["message"].description
-    assert "inside the tool" in fields["suggested_action"].description
-

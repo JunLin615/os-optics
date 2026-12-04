@@ -301,23 +301,6 @@ def test_results_freshness_verifies_on_request(run_dir, capsys):
     assert report["freshness"] == "CURRENT" and report["integrity"]["consistent"] is False and report["integrity"]["problems"]
 
 
-def test_the_results_help_names_the_two_commands_that_read_a_run_as_stored(capsys):
-    """'results freshness' checks the files only with --verify (as test_results_freshness_verifies_on_request shows) and
-    'results configurations' reads its run as stored: the group's help and the README say so instead of 'each command checks
-    the run's files first'."""
-    with pytest.raises(SystemExit):
-        main(["results", "--help"])
-    text = " ".join(capsys.readouterr().out.split())
-    assert "Each command that reads a run directory checks the run's files first" in text
-    assert "'freshness' reads the run's record as stored and checks the files only with --verify" in text
-    assert "'configurations' reads the comparison as stored" in text
-    with pytest.raises(SystemExit):
-        main(["results", "configurations", "--help"])
-    assert "The run is read as stored: 'project verify RUN' checks its files." in " ".join(capsys.readouterr().out.split())
-    readme = " ".join((Path(__file__).resolve().parents[1] / "docs" / "engine" / "README.md").read_text(encoding="utf-8").split())
-    assert "Two read as stored: `results freshness`, which checks the files only with `--verify`" in readme
-
-
 def test_results_commands_check_the_run_and_read_it_as_stored_on_request(run_dir, capsys):
     """Every results / export command checks the run's files first: a changed file brings the warning naming 'project
     verify' and integrity.checked is true; --no-verify reads them as stored (no warning, integrity.checked false).

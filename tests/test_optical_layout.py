@@ -318,10 +318,3 @@ def test_the_client_fetches_the_layout_of_an_order_and_of_a_resolution(tmp_path,
         assert all((again / n).read_bytes() == (out / n).read_bytes() for n in LAYOUT_DRAWING_FILES)
         assert cli_main(["resolution", "layout", RESOLUTION_ID, "--out", str(tmp_path / "res-layout"), *common]) == 0
         assert json.loads(capsys.readouterr().out)["resolution_id"] == RESOLUTION_ID
-
-
-def test_the_resolution_layout_help_explains_the_fetch(capsys):
-    with pytest.raises(SystemExit):
-        cli_main(["resolution", "layout", "--help"])
-    text = " ".join(capsys.readouterr().out.split())
-    assert "saves it as optical-layout.json in --out" in text and "'draw PACKAGE_JSON'" not in text

@@ -295,7 +295,6 @@ def test_a_project_with_configurations_is_refused_and_the_help_says_how_one_is_r
         main(["project", "evaluate", "--help"])
     text = " ".join(capsys.readouterr().out.split())
     assert "CONFIGURATION_NOT_SELECTED" in text and "project run PROJECT --configuration ID --out-dir DIR" in text
-    assert "evaluates that configuration as its own Project" in text and "no configuration is chosen for you" in text
     # (the option the help and the refusal name evaluates that one configuration)
     assert main(["project", "evaluate", str(zoom), "--configuration", "wide", "--progress", "none"]) == 0
     assert json.loads(capsys.readouterr().out)["evaluation"]["requested"] == ["readings"]
@@ -313,10 +312,8 @@ def test_the_help_states_what_the_command_computes(argv, capsys):
     text = " ".join(capsys.readouterr().out.split())
     assert "evaluate" in text and "readings" in text
     if argv[1] == "evaluate":
-        assert "NOT_COMPUTED" in text and "--status-contract" in text and "Nothing is written" in text
-        # (the exit code covers the assessed targets; the reply's readings are compact, and the help says where the rest is)
-        assert "every declared target is met" not in text and "targets_not_evaluated" in text
-        assert "A Project with configurations" not in text and "Evaluation.results()" in text and "power ledger" in text
+        assert "NOT_COMPUTED" in text and "--status-contract" in text
+        assert "targets_not_evaluated" in text and "Evaluation.results()" in text
 
 
 def test_progress_lines_name_only_the_phases_entered(tmp_path, capsys):

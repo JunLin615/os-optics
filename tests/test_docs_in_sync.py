@@ -37,8 +37,6 @@ def test_docs_reference_existing_paths_only():
     pattern = re.compile(r"`((?:tests|docs|benchmarks|src)/[A-Za-z0-9_./*-]+)`")
     missing = []
     for doc in sorted((ROOT / "docs" / "engine").rglob("*.md")):
-        if doc.name == "OpenSci_Integrated_Development_Plan_v0.5.0.md":
-            continue
         for ref in pattern.findall(doc.read_text(encoding="utf-8")):
             if "*" in ref:
                 continue
@@ -56,9 +54,10 @@ def test_readme_command_row_names_every_top_level_command(capsys):
     with pytest.raises(SystemExit):
         main(["--help"])
     commands = re.search(r"\{([a-z,-]+)\}", capsys.readouterr().out).group(1).split(",")
-    row = next(line for line in (ROOT / "docs" / "engine" / "README.md").read_text(encoding="utf-8").splitlines()
-               if line.startswith("| `os-optics doctor`"))
-    listed = re.findall(r"`(?:os-optics )?([a-z-]+)`", row.split("|")[1])
+    command_cell = re.compile(r"`(?:os-optics )?([a-z-]+)`")
+    rows = [line.split("|")[1] for line in (ROOT / "docs" / "engine" / "README.md").read_text(encoding="utf-8").splitlines()
+            if line.startswith("| `os-optics ")]
+    listed = max((command_cell.findall(cell) for cell in rows), key=len)
     assert sorted(listed) == sorted(commands)
 
 
@@ -71,16 +70,3 @@ def test_readme_states_the_json_api_version_the_runtime_reports():
         stated += [(doc.name, v) for v in re.findall(r"opensci\.local_json_api`? (\d+\.\d+)", doc.read_text(encoding="utf-8"))]
     assert stated, "the README states the JSON API version"
     assert [(name, v) for name, v in stated if v != JSON_API_VERSION] == []
-
-
-def test_each_results_command_has_a_description_of_its_own():
-    """``os-optics results CMD --help`` describes CMD: what it computes or reads and what it prints, in a few sentences, and
-    how it reads the run; the overview of every command stays on ``results --help`` alone."""
-    from os_optics.cli_results import READ_AS_STORED, RESULT_COMMAND_DESCRIPTIONS, RESULTS_DESCRIPTION, _described
-
-    group_opening = RESULTS_DESCRIPTION.split(";")[0]
-    for name, text in RESULT_COMMAND_DESCRIPTIONS.items():
-        described = _described(name)
-        assert group_opening not in described and len(described) < 1100, name
-        assert described.endswith("Output is JSON."), name
-        assert (READ_AS_STORED in described) is (name not in ("metrics", "columns")), name

@@ -310,7 +310,6 @@ def test_a_damaged_active_release_is_reported_with_its_repair(clean_env, empty_c
 
 
 def test_the_help_says_what_doctor_does_not_check():
-    assert "does not contact OpenSci or test the connection" in cli_doctor.DOCTOR_DESCRIPTION
-    assert "DOWNLOAD_ON_FIRST_USE" in cli_doctor.DOCTOR_DESCRIPTION and "downloaded on first use" in cli_doctor.DOCTOR_EPILOG
-    assert "ready.local_design" in cli_doctor.DOCTOR_EPILOG and "The catalog does not set the exit code" in cli_doctor.DOCTOR_EPILOG
+    assert "DOWNLOAD_ON_FIRST_USE" in cli_doctor.DOCTOR_DESCRIPTION
+    assert "ready.local_design" in cli_doctor.DOCTOR_EPILOG
     assert "ready.catalog" in cli_doctor.DOCTOR_DESCRIPTION

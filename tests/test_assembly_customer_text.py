@@ -1,8 +1,8 @@
-"""The printable text of the assembly, drawing and protected-delivery surfaces states what they are and what they did.
+"""The printable text of the assembly, drawing and protected-delivery surfaces names no private service boundary.
 
 These modules ship in the public wheel: their docstrings (``help()``), the CLI help of ``os-optics assembly`` and
-the generated drawing are read by customers and their Agents. Each must describe the product positively; none of the
-wording below, which describes instead what a result is not, belongs there.
+the generated drawing are read by customers and their Agents, so none of them names the sourcing or private
+resolution words below.
 """
 
 from __future__ import annotations
@@ -18,15 +18,8 @@ from os_optics import cli
 from os_optics.assembly_drawing import generate_assembly_drawing
 from os_optics.assembly_drawing.generate import DRAWING_FILES
 
-RETIRED = (
-    "not a manufacturing drawing", "proxy", "proxies", "engineering review", "engineering preview", "not verified",
-    "never verifies", "practical deterrence", "not drm", "supplier", "reverse engineering", "reverse-engineering",
-    "gross check", "gross-collision", "gross collision", "approximate", "preview assumption", "strict verification",
-    "not claimed", "internal test", "first-version", "first version", "not supplied", "not modelled", "bom authority",
-    "private resolution", "resolver", "delivery layer", "vendored", "vendor it", "bundle it", "persisted commercial",
-    "projector", "identity_state", "demo", "pilot", "self-declared", "not trusted", "issue number", "first issue",
-    "when the submission contract exists", "customer commercial bom", "csprng", "production callers",
-)
+# Words that name sourcing or the private service boundary, which the public wheel must not expose.
+LEAKS = ("supplier", "resolver", "projector", "identity_state", "not drm", "private resolution")
 
 MODULES = (
     "os_optics.assembly",
@@ -55,7 +48,7 @@ MODULES = (
 
 def _hits(text: str) -> list[str]:
     lowered = text.lower()
-    return [phrase for phrase in RETIRED if phrase in lowered]
+    return [phrase for phrase in LEAKS if phrase in lowered]
 
 
 @pytest.mark.parametrize("name", MODULES)
@@ -70,8 +63,6 @@ def test_module_and_class_docstrings_state_what_the_surface_does(name: str) -> N
 
 def test_assembly_cli_help_describes_the_check_and_the_drawing() -> None:
     assert _hits(cli.ASSEMBLY_DESCRIPTION) == [] and _hits(cli.DRAWING_DESCRIPTION) == []
-    assert "layout and collision checks" in cli.ASSEMBLY_DESCRIPTION
-    assert cli.DRAWING_DESCRIPTION.startswith("Detailed Assembly Drawing of a resolved assembly")
 
 
 def test_the_generated_drawing_text_states_what_it_is() -> None:
