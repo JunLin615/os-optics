@@ -29,7 +29,7 @@ def test_quote_portable_has_no_text_for_a_double_quote():
 
 
 #: The form of an argument that holds '"' in a PowerShell text (shell_words module docstring).
-PICKED = "$(if ($PSNativeCommandArgumentPassing -in 'Standard', 'Windows') {"
+PICKED = "$(if ((Get-Variable PSNativeCommandArgumentPassing -ValueOnly -ErrorAction Ignore) -in 'Standard', 'Windows') {"
 
 
 def test_command_line_powershell_picks_a_double_quote_argument_by_the_passing_mode():
@@ -47,6 +47,10 @@ def test_command_line_powershell_picks_a_double_quote_argument_by_the_passing_mo
         command_line([*EDIT, bad], "posix")  # posix has a text
     with pytest.raises(ValueError):
         command_line(['C:/a"b/x.exe', "y"], "powershell")
+    # a command with no PowerShell text is printed for the shells that have one
+    assert printed_command(["os-optics", "order", "quote", "--token-file", 'C:/tok" --json'], ["powershell", "posix"]) == (
+        "os-optics order quote --token-file 'C:/tok\" --json'", ["posix"],
+        {"posix": "os-optics order quote --token-file 'C:/tok\" --json'"})
     texts, shells, by_shell = printed_commands([["os-optics", "show", "p"], EDIT], ["powershell", "posix"])
     assert shells == ["powershell"] and texts == by_shell["powershell"] and len(by_shell["posix"]) == 2
     assert by_shell["powershell"][0] == by_shell["posix"][0] == "os-optics show p"
@@ -86,8 +90,10 @@ def test_a_payload_without_powershell_text_falls_back_to_posix(monkeypatch):
 #: Arguments that hold '"' (JSON and others) with backslashes, %, |, $, a backtick, an apostrophe and escaped quotes.
 HARD = ['{"op":"x"}', '{"path": "C:\\\\dir\\\\", "x": "a%PATH%b|c$HOME `d` it\'s"}', '{"q": "say \\"hi\\" \\\\"}',
         '{"a": "b c"}', 'a"b', '"']
-#: The native argument passing modes a person can set in PowerShell 7 (its default on Windows is 'Windows').
-PASSING = ["", "$PSNativeCommandArgumentPassing = 'Legacy'\n", "$PSNativeCommandArgumentPassing = 'Standard'\n"]
+#: A person's own settings: strict mode (an unset variable is an error), and in PowerShell 7 the native argument passing
+#: modes (its default on Windows is 'Windows').
+STRICT = "Set-StrictMode -Version Latest\n"
+PASSING = ["", STRICT, "$PSNativeCommandArgumentPassing = 'Legacy'\n", "$PSNativeCommandArgumentPassing = 'Standard'\n"]
 
 
 @pytest.mark.parametrize("runner", shell_harness.RUNNERS)
@@ -99,7 +105,8 @@ def test_a_json_argument_reaches_a_program_unchanged(runner, tmp_path):
     text = command_line([Path(sys.executable).as_posix(), echo.as_posix(), *sent], shell_harness.printed_shell(runner))
     if runner in shell_harness.POWERSHELLS and text.startswith("'"):
         text = "& " + text
-    for preference in PASSING if runner == shell_harness.PWSH else [""]:  # (a person's own setting, in PowerShell 7)
+    settings = {shell_harness.PWSH: PASSING, shell_harness.POWERSHELL: ["", STRICT]}.get(runner, [""])
+    for preference in settings:  # (a person's own settings)
         done = shell_harness.run_text(runner, preference + text, cwd=tmp_path)
         assert done.returncode == 0, (preference, done.stderr)
         assert json.loads(done.stdout) == sent, preference

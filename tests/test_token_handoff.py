@@ -279,6 +279,22 @@ def test_resume_preserves_every_quote_option(env, tmp_path, capsys, monkeypatch)
     assert "--token-file" not in handoff["resume_argv"]  # (the sign-in handoff happens only without one)
 
 
+
+def test_a_selection_value_without_a_powershell_text_is_refused_not_crashed(env, tmp_path, capsys, monkeypatch):
+    """A ``--token-file`` that holds '"' with its only space after it (as cmd.exe leaves ``"C:\\tok\\" --json``) has
+    no PowerShell text: on a device that prints for PowerShell and sh the command is refused as for any missing token
+    file, with nothing sent, instead of failing inside the printing of its next command."""
+
+    monkeypatch.setattr(shell_words, "device_shells", lambda: BOTH)
+    bom = tmp_path / "bom.json"
+    bom.write_text(json.dumps(BOM), encoding="utf-8")
+    with StubServer(new_state()) as stub:
+        code = main(["order", "quote", str(bom), "--token-file", str(tmp_path / 'tok" --json'), "--api-url", stub.url])
+        error = json.loads(capsys.readouterr().out)["error"]
+        assert code not in (0, 70) and error["code"] != "INTERNAL_ERROR", error
+        assert stub.state.requests == []
+
+
 def _shell_env(home, api_url: str, *, plain: bool = False) -> dict[str, str]:
     """The environment of a shell that runs ``os-optics``; ``plain``: as a person's Git Bash has it on Windows, without
     the variables that turn off MSYS path conversion."""
