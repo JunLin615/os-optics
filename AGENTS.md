@@ -51,9 +51,9 @@ Editor settings live in [.editorconfig](.editorconfig). Dependency constraints a
 When a change affects a public interface, model assumption or result, update the
 [engineering reference for that area](docs/engine/DEVELOPMENT.md#engineering-documents-repository-only)
 in the same PR. For user-visible commands, update the affected English and Chinese guides.
-`uv run --no-sync python scripts/check_docs.py` checks links, anchors, language pairs, the README index
-and stale names. Guides describe the source on `main` without release status or copied version pins;
-see [documentation follows the source](CONTRIBUTING.md#documentation-follows-the-source).
+`uv run --no-sync python scripts/check_docs.py` checks links, anchors and language pairs. Guides describe
+the source on `main` without release status or copied version pins; see
+[documentation follows the source](CONTRIBUTING.md#documentation-follows-the-source).
 
 In the [pull request](CONTRIBUTING.md#pull-requests), link the issue and record the checks you ran and their
 results. See [where to record a change](CONTRIBUTING.md#where-to-record-a-change) for proposals, lessons
