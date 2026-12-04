@@ -6,8 +6,8 @@ fail() {
     exit 2
 }
 
-# The first parent is the exact base included in GitHub's trial-merge commit.
-base=$(git rev-parse HEAD^1)
+# The first parent is the exact base included in GitHub's trial-merge commit; EVALUATION_BASE overrides it.
+base=$(git rev-parse --verify "${EVALUATION_BASE:-HEAD^1}^{commit}")
 candidate=$(git rev-parse HEAD)
 printf '## Engine evaluation comparison\n\n- Base: `%s`\n- Trial merge: `%s`\n\n' \
     "$base" "$candidate" >> "$GITHUB_STEP_SUMMARY"

@@ -1,17 +1,25 @@
 name: CI
 
-# The Engine's checks on GitHub-hosted runners: the native suite on the oldest supported Python at the declared
-# dependency floors and on the newest with uv.lock (sharded), the Pyodide runtime, the viewer in a real browser, the
-# repository tooling, and the candidate distributions built from this commit, checked, installed into a clean
-# environment and run through the documented quickstart.
+# The Engine's checks on GitHub-hosted runners. `plan` (.github/scripts/ci_plan.py) compares this commit with its base
+# and selects the jobs whose inputs changed, and for each native-suite leg the whole suite or only the affected test
+# files; no base (a manual run without one) selects everything. `CI result` is the one result the branch rules read: it
+# passes only when every selected job succeeded and every other job was skipped. Policy:
+# CONTRIBUTING.md#choose-the-checks.
 #
-# Every job runs on ubuntu-latest. Pull-request code never receives a write token or secrets: no privileged pull-request trigger,
-# read-only contents permission, actions pinned by full commit SHA.
+# Every job runs on ubuntu-latest. Pull-request code never receives a write token or secrets: no privileged
+# pull-request trigger, read-only contents permission, actions pinned by full commit SHA, and changed paths reach shell
+# steps only through environment variables.
 on:
   pull_request:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      base:
+        description: "Select jobs as for a change from this commit or ref to the dispatched head (empty: run all)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -29,12 +37,70 @@ env:
   PYTHONUNBUFFERED: "1"
 
 jobs:
+  plan:
+    # The base: a pull request's merge commit's first parent, a push's previous main, a dispatch's `base` input.
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      selected: ${{ steps.plan.outputs.selected }}
+      public_catalog: ${{ steps.plan.outputs.public_catalog }}
+      engine: ${{ steps.plan.outputs.engine }}
+      pyodide: ${{ steps.plan.outputs.pyodide }}
+      browser: ${{ steps.plan.outputs.browser }}
+      repository: ${{ steps.plan.outputs.repository }}
+      candidate: ${{ steps.plan.outputs.candidate }}
+      evaluation: ${{ steps.plan.outputs.evaluation }}
+      docs: ${{ steps.plan.outputs.docs }}
+      engine_matrix: ${{ steps.plan.outputs.engine_matrix }}
+      engine_tests: ${{ steps.plan.outputs.engine_tests }}
+      engine_markers: ${{ steps.plan.outputs.engine_markers }}
+      base: ${{ steps.plan.outputs.base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Select the jobs for this change
+        id: plan
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+          DISPATCH_BASE: ${{ inputs.base }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) PLAN_BASE=$(git rev-parse --verify --quiet 'HEAD^1' || true) ;;
+            push) PLAN_BASE=$EVENT_BEFORE ;;
+            *)
+              PLAN_BASE=$DISPATCH_BASE
+              if [[ "$PLAN_BASE" == -* ]]; then
+                echo "::error::the base input is not a commit or ref: $PLAN_BASE"
+                exit 1
+              fi
+              if [ -n "$PLAN_BASE" ]; then
+                # a branch or tag named as base is not in this shallow checkout: fetch it and plan from its commit
+                if ! sha=$(git rev-parse --verify --quiet --end-of-options "$PLAN_BASE^{commit}"); then
+                  sha=""
+                  if git fetch --no-tags --depth=1 --end-of-options origin "$PLAN_BASE"; then
+                    sha=$(git rev-parse --verify --quiet 'FETCH_HEAD^{commit}' || true)
+                  fi
+                fi
+                PLAN_BASE=${sha:-$PLAN_BASE}
+                # the evaluation job compares against this same commit
+                echo "base=$sha" >> "$GITHUB_OUTPUT"
+              fi
+              ;;
+          esac
+          export PLAN_BASE
+          python3 .github/scripts/ci_plan.py plan
+
   public-catalog:
     # The pinned public catalog release, fetched once per run. Restored from the actions cache; on a miss downloaded from
     # the public catalog service with retries, each attempt time-limited, its SHA-256 and size checked, and saved to the
     # cache. Uploaded as this run's artifact: the engine, Pyodide and browser jobs download it from there and point
     # OS_OPTICS_TEST_PUBLIC_CATALOG at it, so no other job contacts the catalog service for it.
     name: public catalog release
+    needs: plan
+    if: needs.plan.outputs.public_catalog == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -69,19 +135,19 @@ jobs:
     # The supported Python range is >=3.11 (requires-python): the suite runs on the oldest supported version and on
     # 3.14 (the Pyodide line). "3.11-lowest" installs exactly the declared dependency floors (numpy 2.3 / scipy 1.16 /
     # pydantic 2.11.5 / shapely 2.1) so the lower bounds in pyproject.toml stay truthful; 3.14 uses uv.lock.
-    # Each leg runs as shards: .github/scripts/ci_pytest_shard.py splits the selected tests by file, balanced by
-    # .github/ci-shard-weights/engine.json (seconds per test file), so the shards of a leg run every selected test
-    # exactly once. Keep `shard` = 1..`total`.
+    # The legs are ci_plan.LEGS; plan gives each leg's entries (python, shard, total, scope): `full` runs the whole
+    # suite in 10 shards, `focused` runs only plan's engine_tests (with plan's engine_markers) in as many shards as
+    # their measured seconds need. Each leg runs as shards: .github/scripts/ci_pytest_shard.py splits the selected
+    # tests by file, balanced by .github/ci-shard-weights/engine.json (seconds per test file), so the shards of a leg
+    # run every selected test exactly once.
     name: engine (Python ${{ matrix.python }}, shard ${{ matrix.shard }}/${{ matrix.total }})
-    needs: public-catalog
+    needs: [plan, public-catalog]
+    if: needs.plan.outputs.engine == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      matrix:
-        python: ["3.11-lowest", "3.14"]
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-        total: [10]
+      matrix: ${{ fromJSON(needs.plan.outputs.engine_matrix) }}
     env:
       UV_PYTHON: ${{ startsWith(matrix.python, '3.11') && '3.11' || matrix.python }}
       OS_OPTICS_TEST_PUBLIC_CATALOG: ${{ github.workspace }}/.cache/public-catalog/public_optical_catalog.2026-10-28.1.json
@@ -124,18 +190,41 @@ jobs:
       - name: The pinned public catalog release is the one pinned (SHA-256 and size; no download)
         run: uv run --no-sync python tests/catalog_store_helpers.py
       - name: Test this shard (unit, golden, determinism, install, hygiene, local workflow + optical view; no pyodide)
-        # --durations lists the shard's slowest tests, so growth shows before it reaches the timeout.
+        # --durations lists the shard's slowest tests, so growth shows before it reaches the timeout. A full leg runs
+        # every test but the pyodide ones; a focused leg runs plan's test files with plan's markers.
         timeout-minutes: 30
-        run: >-
-          uv run --no-sync python .github/scripts/ci_pytest_shard.py
-          --shard="${{ matrix.shard }}/${{ matrix.total }}" --weights=.github/ci-shard-weights/engine.json
-          -- -m "not pyodide" --durations=15
+        env:
+          SHARD: ${{ matrix.shard }}/${{ matrix.total }}
+          SCOPE: ${{ matrix.scope }}
+          ENGINE_TESTS: ${{ needs.plan.outputs.engine_tests }}
+          ENGINE_MARKERS: ${{ needs.plan.outputs.engine_markers }}
+        run: |
+          markers="not pyodide"
+          files=()
+          if [ "$SCOPE" = focused ]; then
+            markers=${ENGINE_MARKERS:-not pyodide}
+            read -r -a files <<< "$ENGINE_TESTS"
+            if [ "${#files[@]}" -eq 0 ]; then
+              echo "::error::plan selected a focused leg without test files"
+              exit 1
+            fi
+            for file in "${files[@]}"; do
+              if ! [[ "$file" =~ ^tests/test_[A-Za-z0-9_]+\.py$ ]]; then
+                echo "::error::not a test file path: $file"
+                exit 1
+              fi
+            done
+          fi
+          uv run --no-sync python .github/scripts/ci_pytest_shard.py \
+            --shard="$SHARD" --weights=.github/ci-shard-weights/engine.json \
+            -- -m "$markers" --durations=15 "${files[@]}"
 
   engine-pyodide:
     # The browser runtime: a real Pyodide (the pinned npm package; its Python packages come from the Pyodide CDN on a
     # cold cache) installs the wheel built from this commit and must give the native results. Required.
     name: engine (pyodide, shard ${{ matrix.shard }}/${{ matrix.total }})
-    needs: public-catalog
+    needs: [plan, public-catalog]
+    if: needs.plan.outputs.pyodide == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -193,7 +282,8 @@ jobs:
     # playwright is not an Engine dependency: this job installs a pinned playwright into its own environment and runs
     # them with --require, so a missing playwright or Chromium, or a skipped test, fails the job.
     name: engine (viewer in a real browser)
-    needs: public-catalog
+    needs: [plan, public-catalog]
+    if: needs.plan.outputs.browser == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -230,6 +320,8 @@ jobs:
     # The repository tooling: the shard script, the release guards (a tag that does not name this version and a commit
     # off main are refused) and the build-identity helpers.
     name: repository tooling
+    needs: plan
+    if: needs.plan.outputs.repository == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -245,8 +337,11 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: false
       - name: Lint changed Python lines
+        # Against the pull-request base, the push base, or the commit plan resolved a dispatch's `base` input to (else
+        # the parent commit).
         env:
-          LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+          LINT_BASE: >-
+            ${{ github.event.pull_request.base.sha || github.event.before || needs.plan.outputs.base || 'HEAD^' }}
         run: uv run --locked --isolated --only-group lint diff-quality --violations=ruff.check --fail-under=100 --compare-branch "$LINT_BASE"
       - name: Install the test runner
         run: python -m pip install "pytest==9.1.1"
@@ -266,6 +361,8 @@ jobs:
     # environment and run through the documented quickstart and the local assembly plan journey. The artifact carries the
     # wheel, the sdist and identity.json (commit, tree, version, Engine build id, SHA-256 and size of each file).
     name: candidate (build, check, clean install, quickstart)
+    needs: plan
+    if: needs.plan.outputs.candidate == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -335,12 +432,83 @@ jobs:
           path: ${{ runner.temp }}/quickstart/logs/
           if-no-files-found: ignore
           retention-days: 14
+
+  evaluation:
+    # The evaluation timings of this commit's wheel against the base's (.github/scripts/ci_evaluation_comparison.sh,
+    # benchmarks/bench_evaluation.py --compare): a gated regression fails the job. Pull requests (base: the merge
+    # commit's first parent) and dispatches with a `base` input only.
+    name: engine evaluation comparison
+    needs: plan
+    if: needs.plan.outputs.evaluation == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install the pinned build tools
+        run: python -m pip install --require-hashes -r scripts/build-requirements.txt
+      - name: Build
+        run: python scripts/build_dist.py --outdir dist
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        if: github.event_name == 'pull_request'
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: false
+      - name: The dispatch base (the commit plan resolved the `base` input to)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          PLAN_BASE: ${{ needs.plan.outputs.base }}
+        run: |
+          if ! [[ "$PLAN_BASE" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
+            echo "::error::plan gave no base commit for this dispatch: '$PLAN_BASE'"
+            exit 1
+          fi
+          if ! git cat-file -e "$PLAN_BASE^{commit}" 2> /dev/null; then
+            git fetch --no-tags --depth=1 origin "$PLAN_BASE"
+          fi
+          echo "EVALUATION_BASE=$PLAN_BASE" >> "$GITHUB_ENV"
       - name: Engine evaluation comparison
-        if: github.event_name == 'pull_request'
         shell: bash
         run: bash .github/scripts/ci_evaluation_comparison.sh
+
+  docs:
+    # scripts/check_docs.py (standard library only, offline): links and anchors, language pairs, the README index and
+    # stale names in every Markdown, YAML and JSON file.
+    name: docs
+    needs: plan
+    if: needs.plan.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Check links, language pairs, README index and stale names
+        run: python scripts/check_docs.py
+
+  result:
+    # The one result the branch rules read. always(): a skipped required check counts as passing, so this job must run
+    # even when plan or a selected job failed; ci_plan.py verify then requires success of every job plan selected and a
+    # skip of every other job.
+    name: CI result
+    needs: [plan, public-catalog, engine, engine-pyodide, engine-browser, repository, candidate, evaluation, docs]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Every selected job succeeded and every other job was skipped
+        env:
+          SELECTED: ${{ needs.plan.outputs.selected }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 .github/scripts/ci_plan.py verify

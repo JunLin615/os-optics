@@ -3,6 +3,7 @@ by CI on its oldest version, and an unsupported interpreter gets an actionable m
 
 from __future__ import annotations
 
+import ast
 import re
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from os_optics._version import MIN_PYTHON
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
+PLANNER = ROOT / ".github" / "scripts" / "ci_plan.py"
 NEWEST_TESTED = (3, 14)  # the Pyodide line
 
 
@@ -33,13 +35,14 @@ def test_this_interpreter_is_supported():
     assert sys.version_info >= MIN_PYTHON
 
 
-@pytest.mark.skipif(not CI.is_file(), reason="repository checkout only")
+@pytest.mark.skipif(not (CI.is_file() and PLANNER.is_file()), reason="repository checkout only")
 def test_ci_runs_the_engine_suite_on_the_oldest_and_newest_supported_python():
+    # The Engine legs are the CI planner's ``LEGS``; ci.yml's engine job installs the oldest at the declared floors.
+    legs = next(ast.literal_eval(node.value) for node in ast.parse(PLANNER.read_text(encoding="utf-8")).body
+                if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == ["LEGS"])
     text = CI.read_text(encoding="utf-8")
     job = text[text.index("\n  engine:\n"):]
     job = job[: job.index("\n\n  ", 1)]
-    matrix = re.search(r"python: \[([^\]]*)\]", job).group(1)
-    legs = [leg.strip().strip('"') for leg in matrix.split(",")]
     oldest = "{}.{}".format(*MIN_PYTHON)
     assert f"{oldest}-lowest" in legs and "{}.{}".format(*NEWEST_TESTED) in legs
     assert f"startsWith(matrix.python, '{oldest}')" in job
