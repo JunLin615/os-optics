@@ -972,3 +972,7 @@ def test_monitors_close_to_a_catalog_off_axis_paraboloid_read_the_beam(gap: floa
     result = oap_run(gap)
     assert result.status.value == "PASS"
     assert one_arrival(result.result, "T1").power_out_of_scope_at == () and one_arrival(result.result, "T2").power_out_of_scope_at == ()
+
+
+def test_validation_a_selected_job_that_fails_fails_the_ci_result():
+    assert False, "deliberate failure (throwaway validation branch)"
