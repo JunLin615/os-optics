@@ -194,7 +194,7 @@ that cross on a plane: targets on the fringe period, the intensity balance, the 
 length), `two_color_dichroic` (one source of two
 spectral lines whose lines a dichroic mirror sends to two detectors) and `dichroic_combiner` (two lasers combined onto
 one beam by a dichroic mirror, one meeting its coated face and the other its back face). Each is built from the active
-catalog release by query.
+catalog release by query, as shown below.
 
 The same from Python:
 
