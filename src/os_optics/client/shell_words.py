@@ -21,22 +21,28 @@ is then the text for the device's first shell (``powershell`` on Windows), and `
 * ``posix``: an argument made only of ``[A-Za-z0-9_@%+=:,./-]`` stays bare; any other one, the empty one included, is
   written in single quotes, each ``'`` as ``'"'"'``.
 * ``powershell``: an argument made only of ``[A-Za-z0-9_+=:./\\-]`` stays bare; any other one is written in single
-  quotes, with each of the quote characters PowerShell reads as a single quote doubled. An argument that holds an ASCII
-  ``"`` (a JSON ``--op``) reaches a native program differently in each PowerShell: Windows PowerShell 5.1, and
-  PowerShell 7 with ``$PSNativeCommandArgumentPassing = 'Legacy'``, pass its quotes unescaped, while PowerShell 7.3 and
-  later in its default ``'Windows'`` mode, or in ``'Standard'``, escape them itself. Its text therefore picks the
-  argument by that variable: ``$(if ((Get-Variable PSNativeCommandArgumentPassing -ValueOnly -ErrorAction Ignore) -in
-  'Standard', 'Windows') {RAW} else {LEGACY})``, where ``RAW`` is the argument in single quotes and ``LEGACY`` the
-  single-quoted Windows command-line form (``subprocess.list2cmdline``) without the outer double quotes PowerShell adds
-  itself to an argument with a space or tab; ``Get-Variable`` reads the variable where ``Set-StrictMode`` would refuse
-  it unset. The other arguments keep their own text. This is verified in Windows PowerShell 5.1 and PowerShell 7 in
-  ``'Windows'``, ``'Standard'`` and ``'Legacy'`` modes and under ``Set-StrictMode -Version Latest``, with a bare program
-  and with ``& 'quoted path'`` (5.1 has no such variable, so it takes ``LEGACY``). Such an argument has no PowerShell text (``ValueError``) when it ends with a backslash
-  (PowerShell 7 in ``'Legacy'`` doubles it), holds CR or LF (a printed command is one line), or has spaces or tabs only
-  after an odd number of ``"`` (whether PowerShell then adds the outer double quotes itself depends on how it counts
-  an escaped ``\"``, which is not verified); a program name that holds ``"`` has none either.
+  quotes, with each of the quote characters PowerShell reads as a single quote doubled. An argument other than the
+  program name that holds an ASCII ``"`` (a JSON ``--op``), or that ends with a backslash and has a space, reaches a
+  native program differently in each PowerShell. PowerShell 7.3 and later in its default ``'Windows'`` mode, or in
+  ``'Standard'``, escapes it itself. In ``'Legacy'`` mode PowerShell 7 adds double quotes around it when it has a space
+  outside double quotes, counting only a ``"`` that no backslash precedes, and then doubles its trailing backslashes;
+  it escapes nothing else. Windows PowerShell 5.1 adds double quotes when a space follows an even number of ``"``,
+  counting every ``"``, and escapes nothing. Its text therefore picks the argument by the edition and that variable:
+  ``$(if ((Get-Variable PSNativeCommandArgumentPassing -ValueOnly -ErrorAction Ignore) -in 'Standard', 'Windows') {RAW}
+  elseif ($PSVersionTable.PSVersion.Major -ge 6) {LEGACY7} else {LEGACY5})``. ``RAW`` is the argument in single
+  quotes. ``LEGACY7`` writes each ``"`` as ``\\"`` with the backslashes before it doubled, so that PowerShell 7 adds
+  the outer double quotes whenever the argument has a space. ``LEGACY5`` is the same for an argument without a space;
+  with a space it writes each ``"`` as ``""`` (a literal ``"`` inside double quotes) and doubles the trailing
+  backslashes, so that 5.1 always adds the outer double quotes. Where the two legacy forms are the same, the text is
+  ``$(if (...) {RAW} else {LEGACY})``. ``Get-Variable`` reads the variable where ``Set-StrictMode`` would refuse it
+  unset. The other arguments keep their own text. This is verified by running the printed text in Windows PowerShell
+  5.1, which has no such variable, and in PowerShell 7 in ``'Windows'``, ``'Standard'`` and ``'Legacy'`` modes. It
+  is also run under ``Set-StrictMode -Version Latest``, with a bare program and with ``& 'quoted path'``. PowerShell 6
+  to 7.2 is not verified. Such an argument has no PowerShell text (``ValueError``) when it holds CR or LF (a printed
+  command is one line); a program name that holds ``"`` has none either.
 
-An argument that holds an ASCII ``"`` therefore never has a portable text (``quote_portable`` is None).
+An argument that holds an ASCII ``"``, or that ends with a backslash and has a space, therefore never has a portable
+text (``quote_portable`` is None).
 
 ``printed_commands`` renders a list of commands (the plan commands' ``next``, ``next_argv``, ``next_shells`` and
 ``next_commands``, ``{shell: [text, ...]}``, one text per command): a shell for which some command has no text is left
@@ -47,7 +53,7 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
+import unicodedata
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -106,7 +112,7 @@ def quote_portable(argument: str) -> str | None:
     """One argument as both POSIX ``sh`` and PowerShell read it back unchanged, or None when no text does (module
     docstring)."""
 
-    if '"' in argument:
+    if _needs_passing_mode(argument):
         return None
     if _PORTABLE_BARE.fullmatch(argument):
         return argument
@@ -122,6 +128,8 @@ _ESCAPING_MODES = "'Standard', 'Windows'"
 #: The value of ``$PSNativeCommandArgumentPassing``, or nothing where it is not set (Windows PowerShell 5.1), read so that
 #: ``Set-StrictMode`` does not refuse an unset variable.
 _PASSING_MODE = "(Get-Variable PSNativeCommandArgumentPassing -ValueOnly -ErrorAction Ignore)"
+#: The major version of the PowerShell that runs the text: 5 (Windows PowerShell 5.1) or 7.
+_EDITION = "$PSVersionTable.PSVersion.Major"
 
 
 def _powershell_literal(text: str) -> str:
@@ -130,20 +138,53 @@ def _powershell_literal(text: str) -> str:
     return "'" + _POWERSHELL_QUOTES.sub(lambda match: match.group(0) * 2, text) + "'"
 
 
-def _powershell_double_quote_argument(argument: str) -> str:
-    """The PowerShell text of an argument that holds ``"``: the one for the shell's argument passing mode (module
-    docstring); ``ValueError`` when it has none."""
+def _dotnet_space(char: str) -> bool:
+    """Whether .NET's ``char.IsWhiteSpace`` (by which PowerShell decides to add double quotes) holds for ``char``."""
 
-    if argument.endswith("\\") or "\r" in argument or "\n" in argument:
-        raise ValueError("no PowerShell text: an argument that holds '\"' ends with a backslash or holds a line break")
-    blanks = [argument[:index].count('"') % 2 for index, char in enumerate(argument) if char in " \t"]
-    if blanks and 0 not in blanks:
-        raise ValueError("no PowerShell text: every space of an argument that holds '\"' is after an odd number of '\"'")
-    legacy = subprocess.list2cmdline([argument])
-    if blanks and legacy.startswith('"') and legacy.endswith('"'):
-        legacy = legacy[1:-1]
-    return (f"$(if ({_PASSING_MODE} -in {_ESCAPING_MODES}) {{{_powershell_literal(argument)}}} "
-            f"else {{{_powershell_literal(legacy)}}})")
+    return char in "\t\n\v\f\r\x85" or unicodedata.category(char) in ("Zs", "Zl", "Zp")
+
+
+def _escaped(argument: str, double_quote: str) -> str:
+    """``argument`` for the Windows command line (the parsing of the C runtime and ``CommandLineToArgvW``): each ``"``
+    as ``double_quote`` with the backslashes before it doubled; the trailing backslashes stay as they are."""
+
+    out, slashes = [], 0
+    for char in argument:
+        if char == "\\":
+            slashes += 1
+            continue
+        out.append("\\" * (2 * slashes) + double_quote if char == '"' else "\\" * slashes + char)
+        slashes = 0
+    return "".join(out) + "\\" * slashes
+
+
+def _needs_passing_mode(argument: str) -> bool:
+    """Whether an argument (not the program name) needs the text that picks it by the PowerShell edition and its
+    argument passing mode: it holds ``"``, or it ends with a backslash and has a space (module docstring)."""
+
+    return '"' in argument or (argument.endswith("\\") and any(_dotnet_space(char) for char in argument))
+
+
+def _powershell_passing_argument(argument: str) -> str:
+    """The PowerShell text of an argument that ``_needs_passing_mode``: the argument for each PowerShell edition and
+    argument passing mode (module docstring); ``ValueError`` when it holds a line break."""
+
+    if "\r" in argument or "\n" in argument:
+        raise ValueError("no PowerShell text: an argument that holds '\"' or ends with a backslash holds a line break")
+    raw = _powershell_literal(argument)
+    # PowerShell 7 in 'Legacy' adds the outer double quotes (and doubles the trailing backslashes) when the argument
+    # has a space outside double quotes, counting only a '"' that no backslash precedes: every escaped '\"' is ignored.
+    legacy_7 = _escaped(argument, '\\"')
+    # Windows PowerShell 5.1 counts every '"' and doubles nothing: with each '"' as '""' inside the outer double quotes
+    # it adds whenever the argument has a space, and the trailing backslashes doubled.
+    if any(_dotnet_space(char) for char in argument):
+        legacy_5 = _escaped(argument, '""') + "\\" * (len(argument) - len(argument.rstrip("\\")))
+    else:
+        legacy_5 = legacy_7
+    if legacy_5 == legacy_7:
+        return f"$(if ({_PASSING_MODE} -in {_ESCAPING_MODES}) {{{raw}}} else {{{_powershell_literal(legacy_7)}}})"
+    return (f"$(if ({_PASSING_MODE} -in {_ESCAPING_MODES}) {{{raw}}} "
+            f"elseif ({_EDITION} -ge 6) {{{_powershell_literal(legacy_7)}}} else {{{_powershell_literal(legacy_5)}}})")
 
 
 def command_line(argv: Sequence[str], shell: str | None = None) -> str:
@@ -159,8 +200,8 @@ def command_line(argv: Sequence[str], shell: str | None = None) -> str:
         return " ".join(quote_posix(argument) for argument in arguments)
     if arguments and '"' in arguments[0]:
         raise ValueError("no PowerShell text: the program name holds '\"'")
-    return " ".join(_powershell_double_quote_argument(argument) if '"' in argument else quote_powershell(argument)
-                    for argument in arguments)
+    return " ".join(_powershell_passing_argument(argument) if index and _needs_passing_mode(argument)
+                    else quote_powershell(argument) for index, argument in enumerate(arguments))
 
 
 def printed_command(argv: Sequence[str], shells: Sequence[str] | None = None) -> tuple[str, list[str], dict[str, str]]:

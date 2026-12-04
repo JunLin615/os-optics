@@ -281,17 +281,19 @@ def test_resume_preserves_every_quote_option(env, tmp_path, capsys, monkeypatch)
 
 
 def test_a_selection_value_without_a_powershell_text_is_refused_not_crashed(env, tmp_path, capsys, monkeypatch):
-    """A ``--token-file`` that holds '"' with its only space after it (as cmd.exe leaves ``"C:\\tok\\" --json``) has
-    no PowerShell text: on a device that prints for PowerShell and sh the command is refused as for any missing token
-    file, with nothing sent, instead of failing inside the printing of its next command."""
+    """A ``--token-file`` that holds '"' and a line break has no PowerShell text: on a device that prints for PowerShell
+    and sh the command is refused as for any missing token file, with nothing sent, instead of failing inside the
+    printing of its next command. One that holds '"' with its only space after it (as cmd.exe leaves
+    ``"C:\\tok\\" --json``) has a PowerShell text and is refused the same way."""
 
     monkeypatch.setattr(shell_words, "device_shells", lambda: BOTH)
     bom = tmp_path / "bom.json"
     bom.write_text(json.dumps(BOM), encoding="utf-8")
     with StubServer(new_state()) as stub:
-        code = main(["order", "quote", str(bom), "--token-file", str(tmp_path / 'tok" --json'), "--api-url", stub.url])
-        error = json.loads(capsys.readouterr().out)["error"]
-        assert code not in (0, 70) and error["code"] != "INTERNAL_ERROR", error
+        for name in ('tok"\n--json', 'tok" --json'):
+            code = main(["order", "quote", str(bom), "--token-file", str(tmp_path / name), "--api-url", stub.url])
+            error = json.loads(capsys.readouterr().out)["error"]
+            assert code not in (0, 70) and error["code"] != "INTERNAL_ERROR", (name, error)
         assert stub.state.requests == []
 
 

@@ -35,22 +35,30 @@ PICKED = "$(if ((Get-Variable PSNativeCommandArgumentPassing -ValueOnly -ErrorAc
 def test_command_line_powershell_picks_a_double_quote_argument_by_the_passing_mode():
     text = command_line([*EDIT, "100%", "a|b"], "powershell")
     assert text.startswith("os-optics assembly plan edit 'C:/it''s a dir/p 4' --expect-base d --require-check --op " + PICKED)
-    assert text.count(PICKED) == 2 and f"{{'{SUPPLY}'}} else {{" in text and f"{{'{CHAIN}'}} else {{" in text
+    assert text.count(PICKED) == 2 and f"{{'{SUPPLY}'}} elseif (" in text and f"{{'{CHAIN}'}} elseif (" in text
     assert "--%" not in text and text.endswith(" '100%' 'a|b'")  # ('%' and '|' after a JSON argument have a text now)
     assert command_line(EDIT, "posix") == (
         "os-optics assembly plan edit 'C:/it'\"'\"'s a dir/p 4' --expect-base d --require-check "
         f"--op '{SUPPLY}' --op '{CHAIN}'")
-    assert command_line(["os-optics", "--op", "it's \"x\""], "powershell").endswith("{'it''s \"x\"'} else {'it''s \\\"x\\\"'})")
-    for bad in ('{"a": 1}\n', 'cr\r"', 'a "b\\', '"\\', '{"name":"a b"}'):
+    assert command_line(["os-optics", "--op", 'a"b'], "powershell").endswith("{'a\"b'} else {'a\\\"b'})")
+    assert command_line(["os-optics", "--op", "it's \"x\""], "powershell").endswith(
+        "{'it''s \"x\"'} elseif ($PSVersionTable.PSVersion.Major -ge 6) {'it''s \\\"x\\\"'} else {'it''s \"\"x\"\"'})")
+    for bad in ('{"a": 1}\n', 'cr\r"', 'a b\nc\\'):
         with pytest.raises(ValueError):
             command_line([*EDIT, bad], "powershell")
         command_line([*EDIT, bad], "posix")  # posix has a text
+    # a space only inside a JSON string, or a trailing backslash: a text for each edition (5.1 counts an escaped '"')
+    for good in ('{"name":"a b"}', 'a "b\\', '"\\', 'C:\\my dir\\'):
+        assert command_line(["os-optics", good], "powershell").startswith("os-optics " + PICKED)
+        assert quote_portable(good) is None
+    assert command_line(["os-optics", "a\\b\\"], "powershell") == "os-optics a\\b\\"  # no space: as before
     with pytest.raises(ValueError):
         command_line(['C:/a"b/x.exe', "y"], "powershell")
     # a command with no PowerShell text is printed for the shells that have one
-    assert printed_command(["os-optics", "order", "quote", "--token-file", 'C:/tok" --json'], ["powershell", "posix"]) == (
-        "os-optics order quote --token-file 'C:/tok\" --json'", ["posix"],
-        {"posix": "os-optics order quote --token-file 'C:/tok\" --json'"})
+    assert printed_command(["os-optics", "order", "quote", "--token-file", 'C:/tok"\n--json'], ["powershell", "posix"]) == (
+        "os-optics order quote --token-file 'C:/tok\"\n--json'", ["posix"],
+        {"posix": "os-optics order quote --token-file 'C:/tok\"\n--json'"})
+    assert printed_command(["os-optics", "--token-file", 'C:/tok" --json'], ["powershell", "posix"])[1] == ["powershell"]
     texts, shells, by_shell = printed_commands([["os-optics", "show", "p"], EDIT], ["powershell", "posix"])
     assert shells == ["powershell"] and texts == by_shell["powershell"] and len(by_shell["posix"]) == 2
     assert by_shell["powershell"][0] == by_shell["posix"][0] == "os-optics show p"
@@ -64,7 +72,7 @@ def test_a_payload_without_powershell_text_falls_back_to_posix(monkeypatch):
     monkeypatch.setattr(cli_plan_recovery, "device_shells", lambda: ("powershell", "posix"))
     argvs = [["os-optics", "assembly", "plan", "show", "C:/p"],
              ["os-optics", "assembly", "plan", "derive", "C:/x.json", "--out", "o", "--mechanical", "C:/x%y/m.json",
-              '--customer-owned=a"b\\'],
+              '--customer-owned=a"b\rc'],
              ["os-optics", "assembly", "plan", "check", "C:/p"]]
     payload = cli_plan_recovery.next_payload(argvs)
     assert payload["next_shells"] == ["posix"] and payload["next_commands"] == {"posix": payload["next"]}
@@ -76,7 +84,7 @@ def test_a_payload_without_powershell_text_falls_back_to_posix(monkeypatch):
     assert shells == ["posix"] and list(by_shell) == ["posix"] and texts == by_shell["posix"]
     multi_line = [argvs[0], [*argvs[1][:-1], '--customer-owned=a"b\nc'], argvs[2]]
     assert cli_plan_recovery.next_payload(multi_line)["next_shells"] == ["posix"]
-    # controls: without the trailing backslash PowerShell has a text ('%' included), and a payload without '"' is portable
+    # controls: without the line break PowerShell has a text ('%' included), and a payload without '"' is portable
     plain = [argvs[0], [*argvs[1][:-1], '--customer-owned=a"b'], argvs[2]]
     payload = cli_plan_recovery.next_payload(plain, "a note")
     assert payload["next_shells"] == ["powershell"] and list(payload["next_commands"]) == ["powershell", "posix"]
@@ -87,9 +95,12 @@ def test_a_payload_without_powershell_text_falls_back_to_posix(monkeypatch):
     assert portable["next_commands"]["powershell"] == portable["next_commands"]["posix"] == portable["next"]
 
 
-#: Arguments that hold '"' (JSON and others) with backslashes, %, |, $, a backtick, an apostrophe and escaped quotes.
+#: Arguments that hold '"' (JSON and others) with backslashes, %, |, $, a backtick, an apostrophe, escaped quotes and
+#: spaces only inside a JSON string (os-optics #194 review), and arguments with a space that end with backslashes.
 HARD = ['{"op":"x"}', '{"path": "C:\\\\dir\\\\", "x": "a%PATH%b|c$HOME `d` it\'s"}', '{"q": "say \\"hi\\" \\\\"}',
-        '{"a": "b c"}', 'a"b', '"']
+        '{"a": "b c"}', 'a"b', '"',
+        '{"name":"wide field"}', '{"t":"a\tb"}', '"q r"', 'a"b c', 'a\\"b c', 'x "y z" w\\', 'C:\\my dir\\', 'a b\\\\',
+        '{"path":"C:\\\\my dir\\\\"}\\']
 #: A person's own settings: strict mode (an unset variable is an error), and in PowerShell 7 the native argument passing
 #: modes (its default on Windows is 'Windows').
 STRICT = "Set-StrictMode -Version Latest\n"
