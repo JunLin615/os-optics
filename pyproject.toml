@@ -25,6 +25,7 @@ classifiers = [
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
   "Topic :: Scientific/Engineering :: Physics",
+  "Topic :: Scientific/Engineering :: Physics",
   "Typing :: Typed",
 ]
 # Dependency policy: lower bound = oldest tested version (the whole suite passes with exactly these floors on Python 3.11),
