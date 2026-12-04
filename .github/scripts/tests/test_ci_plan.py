@@ -251,8 +251,14 @@ def test_wrapped_and_continued_commands_run_their_check(repo):
     assert continued["focused"] == ["tests/test_cli_run.py"]
     wrapped = change(repo, {"docs/en/guide.md": "# Guide\n\nRun `uv run --no-sync os-optics project run p.json`.\n"})
     assert wrapped["focused"] == ["tests/test_cli_run.py"]
-    pyodide = change(repo, {"docs/en/guide.md": "# Guide\n\n```bash\npytest -m pyodide\n```\n"})
-    assert "engine-pyodide" in pyodide["selected"]
+    # a step named in guidance is not an example: ``pip install`` without a target, a marker run of the suite
+    named = change(repo, {"docs/en/guide.md": "# Guide\n\nRun `pip install` and `pytest -m pyodide`.\n"})
+    assert named["selected"] == ["plan"]
+    # another package's install line is not what the candidate installs; this package with an extra is
+    other = change(repo, {"docs/en/guide.md": "# Guide\n\nRun `python -m pip install os-optics-lc`.\n"})
+    assert other["selected"] == ["plan"]
+    extra = change(repo, {"docs/en/guide.md": '# Guide\n\nRun `python -m pip install "os-optics[protected]"`.\n'})
+    assert extra["selected"] == ["plan", "candidate"]
 
 
 

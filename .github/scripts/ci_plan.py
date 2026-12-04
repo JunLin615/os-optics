@@ -1144,7 +1144,11 @@ class _Planner:
             start = 2 if words[0] == "uv" else 1
             words = next((words[i:] for i in range(start, len(words)) if words[i] in COMMAND_PROGRAMS), words)
         if "install" in words and words[0] in {"pip", "pip3", "pipx", "uv", "uvx", "python", "python3", "py"}:
-            sel.add(path, f"install command `{shown}`: candidate clean install", "candidate")
+            # the candidate installs this package: ``pip install`` alone names a step, and another package (the kit,
+            # os-optics-lc) is not what the candidate builds
+            targets = [w.strip("\"'") for w in words[words.index("install") + 1:] if not w.startswith("-")]
+            if any(re.fullmatch(r"os[-_]optics(\[[^\]]*\])?([<>=!~].*)?", t) or t.endswith(".whl") for t in targets):
+                sel.add(path, f"install command `{shown}`: candidate clean install", "candidate")
             return
         if words[0] in {"python", "python3", "py"} and words[1:3] == ["-m", "os_optics"]:
             words = ["os-optics", *words[3:]]
@@ -1159,8 +1163,6 @@ class _Planner:
                 sel.add(path, f"`{shown}` runs {name}: {SCRIPT_JOBS[name]}", SCRIPT_JOBS[name])
             elif name.endswith(".py") and name in self.index.paths and not name.startswith("tests/"):
                 self._module(path, node_of(name), why=f"`{shown}` runs {name}, reached by")
-        if "pyodide" in words and "-m" in words:
-            sel.add(path, f"`{shown}`: Pyodide", "engine-pyodide")
 
     def _cli_command(self, path: str, sub: list[str], shown: str) -> None:
         """The tests that run ``os-optics`` with these subcommand words (an argument list ``"project", "run"``), and the
