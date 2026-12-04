@@ -53,7 +53,6 @@ from __future__ import annotations
 
 import os
 import re
-import unicodedata
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -141,7 +140,7 @@ def _powershell_literal(text: str) -> str:
 def _dotnet_space(char: str) -> bool:
     """Whether .NET's ``char.IsWhiteSpace`` (by which PowerShell decides to add double quotes) holds for ``char``."""
 
-    return char in "\t\n\v\f\r\x85" or unicodedata.category(char) in ("Zs", "Zl", "Zp")
+    return char.isspace() and char not in "\x1c\x1d\x1e\x1f"  # (Python's isspace() also holds for these four)
 
 
 def _escaped(argument: str, double_quote: str) -> str:
