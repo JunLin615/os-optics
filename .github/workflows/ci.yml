@@ -481,8 +481,9 @@ jobs:
     # The printed commands, the executed-shell harness and the review output on Windows (os-optics #127): the tests in
     # plan's windows_tests (ci_plan.WINDOWS_TESTS) run the commands the CLI prints in Git Bash in a plain environment,
     # Windows PowerShell 5.1 and PowerShell 7, and read back the review output it writes, with
-    # OS_OPTICS_REQUIRE_SHELLS=1 so a missing shell fails instead of skipping. The test step runs in pwsh, not Git Bash, so no MSYS setting reaches the environment
-    # the tests start shells from; nothing sets PYTHONUTF8 or MSYS variables, as on a person's ordinary Windows machine.
+    # OS_OPTICS_REQUIRE_SHELLS=1 so a missing shell fails instead of skipping. The test step runs in pwsh, not Git Bash,
+    # so no MSYS setting reaches the environment the tests start shells from; nothing sets PYTHONUTF8 or MSYS variables,
+    # as on a person's ordinary Windows machine.
     name: engine (Windows shells)
     needs: plan
     if: needs.plan.outputs.windows == 'true'
