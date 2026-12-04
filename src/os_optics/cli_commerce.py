@@ -1084,7 +1084,8 @@ def _order_quote(args: argparse.Namespace) -> int:
 
     from .client import LocalInputError, OpenSciApiError, OpenSciConfigurationError, Recovery
     from .client.bom_review import (CHANGES_REQUIRED, CONFIRMATION_BOM_MISMATCH, IS_DIRECTORY, ORDERABLE,
-                                    PARENT_MISSING, PARENT_NOT_A_DIRECTORY, REVIEW_OUT_COLLISION, REVIEW_OUT_UNWRITABLE,
+                                    PARENT_MISSING, PARENT_NOT_A_DIRECTORY, READ_ONLY, REVIEW_OUT_COLLISION,
+                                    REVIEW_OUT_UNWRITABLE,
                                     SAME_AS_BOM, SAME_AS_REVIEW, TOO_MANY_ROUNDS, bom_request_digest, changed_lines,
                                     check_confirmation_binding,
                                     check_review_binding, confirmation_body, next_earlier_decisions, purchase_bom_body, review_document,
@@ -1136,7 +1137,8 @@ def _order_quote(args: argparse.Namespace) -> int:
     unwritable = review_out_unwritable(review_out)
     if unwritable is not None:
         why = {PARENT_MISSING: f"its directory {unwritable['directory']} does not exist",
-               PARENT_NOT_A_DIRECTORY: f"{unwritable['directory']} is not a directory"}.get(
+               PARENT_NOT_A_DIRECTORY: f"{unwritable['directory']} is not a directory",
+               READ_ONLY: "the file there is read-only and cannot be replaced"}.get(
             unwritable["reason"], f"the file cannot be created there ({unwritable.get('error')})")
         return _local_refusal(LocalInputError(
             REVIEW_OUT_UNWRITABLE, f"the review file cannot be written to {review_out}: {why}; name another --review-out "

@@ -2148,9 +2148,16 @@ looked up or anything is sent:
   a symbolic or hard link), or a directory: `REVIEW_OUT_COLLISION`, exit 64. The review file is written to a
   temporary name beside it first (`.<name>.partial`); an input under that name is refused the same way
   (`details.staged_path`);
-- a `--review-out` that cannot be created: its directory is missing (`PARENT_MISSING`) or is not a directory
-  (`PARENT_NOT_A_DIRECTORY`), or the file system cannot create the name there (`NOT_CREATABLE`, checked by creating
-  and removing the temporary name): `REVIEW_OUT_UNWRITABLE`, exit 64.
+- a `--review-out` that cannot be written: its directory is missing (`PARENT_MISSING`) or is not a directory
+  (`PARENT_NOT_A_DIRECTORY`); on Windows an existing file there is read-only, so it cannot be replaced (`READ_ONLY`;
+  elsewhere a read-only file is replaced); or the file system cannot create the name there (`NOT_CREATABLE`, with
+  `details.error`). On Windows a name it cannot hold as a file is refused by the name alone, before anything is
+  created: a path in the device namespace (`\\.\NUL`; `DEVICE_NAMESPACE`), an alternate data stream (`bom.json:rev`;
+  `ALTERNATE_DATA_STREAM`) and a reserved name (`os.path.isreserved`: `NUL`, `CON`, `aux.review.json`, `COM1` to `COM9`
+  and `LPT1` to `LPT9` with any extension, a name ending in a dot or space, a character such as `?`;
+  `RESERVED_NAME`). Every other name is checked by creating and removing the temporary name; a temporary file that
+  an earlier attempt left is removed first, and one that cannot be removed is `NOT_CREATABLE` too. All of these are
+  `REVIEW_OUT_UNWRITABLE`, exit 64, and nothing is sent.
 
 If the review file still cannot be written after the request was sent, the command prints the answer -- with the
 `resolution_id` of a stored quote -- and `review_error` (`REVIEW_NOT_WRITTEN`), and exits 73. Run the same command
