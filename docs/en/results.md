@@ -29,9 +29,6 @@ os-optics project verify run
 
 ## Interpret the result
 
-These compact controls are available in 0.13.0; install the matching package as
-described in [version matching](installation.md#match-the-documentation-to-the-installed-version).
-
 When a quantity lies outside a component model's declared wavelength, angle or beam
 domain, the targets that depend on it are assessed `INDETERMINATE` and carry the
 model-scope issue code in `applicability_issue_codes`. The quantity keeps its value,

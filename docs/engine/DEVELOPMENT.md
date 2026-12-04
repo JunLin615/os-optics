@@ -292,8 +292,8 @@ size of each file); CI and the release workflow use it.
 the 0.852612768013 mW plate and a thin complex-transmission sample; the 32-line source, a continuous
 spectrum and the static approximation) on an installed `os-optics`, against closed-form references, and
 that Projects using none of the newer fields keep the hashes the published 0.12.0 gives them. Run it the same way
-(`python -I scripts/release_parity.py --expect-version <V> --out parity.json`) against the candidate wheel and sdist
-before publication and against the PyPI release after it; `tests/test_release_parity_script.py` runs it on the sources.
+(`python -I scripts/release_parity.py --expect-version <V> --out parity.json`) against an installed wheel, sdist or
+PyPI release; `tests/test_release_parity_script.py` runs it on the sources.
 
 ## Catalog and versions
 

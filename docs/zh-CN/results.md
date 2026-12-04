@@ -29,9 +29,6 @@ os-optics project verify run
 
 ## 理解结果
 
-以下精简控制接口对应 0.13.0；请按
-[版本匹配说明](installation.md#让文档与安装版本一致)安装匹配的软件包。
-
 当某个科学量超出元件模型声明的波长、角度或光束范围时，依赖它的目标判定为 `INDETERMINATE`，
 并在 `applicability_issue_codes` 中给出适用范围问题代码。该科学量仍保留数值、单位和上下界：
 数值可读，但判定明确表示它不能说明声明范围外的结果有效。需要 `MET` 或 `UNMET` 判定时，

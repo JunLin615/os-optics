@@ -7,12 +7,12 @@ OS Optics simulates optical designs locally: PyPI `os-optics`, command `os-optic
 ## Install and check
 
 ```bash
-python -m pip install "os-optics==0.15.0"
+python -m pip install os-optics
 os-optics doctor
 os-optics catalog sync
 ```
 
-Python 3.11+. This guide describes 0.15.0, recorded in [engine-baseline.json](engine-baseline.json).
+Python 3.11+.
 `os-optics <command> --help` and `os-optics capabilities` describe every command.
 
 The `protected` extra is optional: it adds only `cryptography`, for opening encrypted commercial
@@ -41,8 +41,8 @@ Details: [results](docs/en/results.md).
 
 ## Plan the assembly, buy the parts
 
-Release 0.15.0 plans the mounting locally
-and buys parts as a BOM. No token and no network are needed until the quote:
+The engine plans the mounting locally;
+you buy the parts as a BOM. No token and no network are needed until the quote:
 
 ```bash
 os-optics assembly plan derive project.json --out plan

@@ -6,16 +6,24 @@ OS Optics runs on Windows, macOS, and Linux with **Python 3.11 or newer**. Choos
 
 ## Match the documentation to the installed version
 
-This documentation describes os-optics **0.15.0**, the release recorded in
-[engine-baseline.json](../../engine-baseline.json). Install that exact version in a fresh
-environment:
+The guides on `main` describe the source on `main`. The guides of a release are in its tag among the
+[repository tags](https://github.com/JunLin615/os-optics/tags); the
+[PyPI project page](https://pypi.org/project/os-optics/) lists the published releases.
+`os-optics doctor` reports the installed version.
+
+Install the current release:
 
 ```bash
-python -m pip install "os-optics==0.15.0"
+python -m pip install os-optics
 ```
 
-`os-optics doctor` reports the installed version. Each case in
-[os-optics-kit](https://github.com/JunLin615/os-optics-kit) states the engine release it
+Behaviour that is on `main` but not yet in a release needs a source installation:
+
+```bash
+python -m pip install "os-optics @ git+https://github.com/JunLin615/os-optics@main"
+```
+
+Each case in [os-optics-kit](https://github.com/JunLin615/os-optics-kit) states the engine release it
 was verified with.
 
 ## Python environment
@@ -99,8 +107,6 @@ engine input (engine schema 1.13.0). `os-optics project verify` still reports an
 directory `CONSISTENT`; run each Project again with 0.15.0 for a current run. Scripts that read the exit
 code of `project run` follow the [exit codes](results.md#exit-codes) of 0.15.0.
 
-Run `os-optics doctor` to see the installed version. To pin the documented version, install `"os-optics==0.15.0"`.
-
 Tools, cases and agent skills are a separate package. `python -m pip install os-optics-kit` installs them into the same environment; the package declares the os-optics releases it supports.
 
 ## Opening encrypted commercial deliveries
@@ -109,8 +115,8 @@ The `protected` extra installs `cryptography`, which opens the AES-256-GCM envel
 encrypted Assembly Preview or Assembly Detail delivery of a commercial resolution:
 
 ```bash
-python -m pip install "os-optics[protected]==0.15.0"
-uv tool install "os-optics[protected]==0.15.0"      # for a uv tool installation
+python -m pip install "os-optics[protected]"
+uv tool install "os-optics[protected]"      # for a uv tool installation
 ```
 
 Local design and simulation, the catalog, the 3D view, Local Validation and the local assembly check and drawing work
