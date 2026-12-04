@@ -33,7 +33,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 JOBS = ("plan", "public-catalog", "engine", "engine-pyodide", "engine-browser", "repository", "candidate",
-        "evaluation", "docs")
+        "evaluation", "windows", "docs")
 #: The Engine legs: the oldest supported Python at the declared dependency floors, and 3.14 with uv.lock.
 LEGS = ("3.11-lowest", "3.14")
 FULL_SHARDS = 10
@@ -70,6 +70,17 @@ TOP_DIRS = {"src", "tests", "scripts", "benchmarks", "docs", ".github"}
 CONSUMER_DIRS = ("src/", "tests/", "scripts/", "benchmarks/", "docs/")
 #: The real-browser test files when scripts/run_browser_tests.py does not name them.
 BROWSER_TESTS = ("tests/test_viewer_browser_pose.py",)
+#: What the Windows job runs (Git Bash, Windows PowerShell 5.1 and PowerShell 7 on a Windows runner): the printed
+#: commands, the executed-shell harness and the review output.
+WINDOWS_TESTS = ("tests/test_shell_harness.py", "tests/test_shell_words.py", "tests/test_token_handoff.py",
+                 "tests/test_plan_recovery_commands.py::test_printed_recovery_runs_verbatim_in_shells",
+                 "tests/test_bom_quote_cli.py")
+#: The printed-command module: it and the package modules that import it directly select the Windows job.
+SHELL_WORDS = "src/os_optics/client/shell_words.py"
+#: The modules that write the review output the Windows tests read back.
+REVIEW_OUTPUT = ("src/os_optics/client/bom_review.py", "src/os_optics/output_files.py")
+#: The executed-shell harness: it and the test files that import it select the Windows job.
+SHELL_HARNESS = "tests/shell_harness.py"
 FENCE = re.compile(r"^\s*(```|~~~)")
 SCANS = re.compile(r"\.(?:r?glob|iterdir|walk)\(|\bos\.walk\(")
 #: A test that builds the wheel (``python -m build --wheel``, ``scripts/build_dist.py``) reads every file it packages.
@@ -786,12 +797,13 @@ class Plan:
         focused = any(self.legs[leg]["mode"] == "focused" for leg in LEGS)
         flags = {"public_catalog": "public-catalog", "engine": "engine", "pyodide": "engine-pyodide",
                  "browser": "engine-browser", "repository": "repository", "candidate": "candidate",
-                 "evaluation": "evaluation", "docs": "docs"}
+                 "evaluation": "evaluation", "windows": "windows", "docs": "docs"}
         result = {"selected": json.dumps(self.selected, separators=(",", ":"))}
         result.update({key: "true" if job in self.selected else "false" for key, job in flags.items()})
         result["engine_matrix"] = json.dumps({"include": include}, separators=(",", ":"))
         result["engine_tests"] = " ".join(self.focused) if focused else ""
         result["engine_markers"] = self.markers
+        result["windows_tests"] = " ".join(WINDOWS_TESTS) if "windows" in self.selected else ""
         return result
 
     def as_json(self) -> dict:
@@ -1026,6 +1038,7 @@ class _Planner:
         for status, path in self.changes:
             self.sel.reasons.setdefault(path, [])
             self._rule(status, path)
+            self._windows(status, path)
         return self._finish()
 
     def _rule(self, status: str, path: str) -> None:
@@ -1061,6 +1074,38 @@ class _Planner:
             self._module(path, node_of(path), why="importers of the deleted module" if deleted else "imported by")
         else:
             self._other(path)
+
+    def _windows(self, status: str, path: str) -> None:
+        """The Windows job: the printed-command module and the package modules that import it, the review output
+        modules, the shell harness and the test files that import it, and the test files it runs. Nothing else."""
+        if not path.endswith(".py"):
+            return
+        if path == SHELL_WORDS:
+            reason = "the printed-command module: Windows shells"
+        elif path in REVIEW_OUTPUT:
+            reason = "writes the review output: Windows shells"
+        elif path == SHELL_HARNESS:
+            reason = "the executed-shell harness: Windows shells"
+        elif path in {test.split("::", 1)[0] for test in WINDOWS_TESTS}:
+            reason = "a test the Windows job runs: Windows shells"
+        elif path.startswith("src/") and node_of(SHELL_WORDS) in self._direct_imports(status, path):
+            reason = "prints commands (imports shell_words): Windows shells"
+        elif TEST_FILE.match(path) and SHELL_HARNESS in self._direct_imports(status, path):
+            reason = "runs commands through the shell harness: Windows shells"
+        else:
+            return
+        self.sel.add(path, reason, "windows")
+
+    def _direct_imports(self, status: str, path: str) -> set[str]:
+        """What a file imports itself: at the head, or for a deleted file, at the base."""
+        index = self.index
+        if status != "D":
+            return index.edges.get(node_of(path), set())
+        text = self.tree.read_base(path)
+        if text is None:
+            return set()
+        source, readers = index._read(path, text), set()
+        return source.imports.union(*(index._resolve(package, name, readers) for package, name in source.names))
 
     def _other(self, path: str) -> None:
         sel, name = self.sel, path.rsplit("/", 1)[-1]

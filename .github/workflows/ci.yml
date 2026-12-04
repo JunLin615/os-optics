@@ -6,9 +6,9 @@ name: CI
 # passes only when every selected job succeeded and every other job was skipped. Policy:
 # CONTRIBUTING.md#choose-the-checks.
 #
-# Every job runs on ubuntu-latest. Pull-request code never receives a write token or secrets: no privileged
-# pull-request trigger, read-only contents permission, actions pinned by full commit SHA, and changed paths reach shell
-# steps only through environment variables.
+# Every job but `windows` (windows-latest) runs on ubuntu-latest. Pull-request code never receives a write token or
+# secrets: no privileged pull-request trigger, read-only contents permission, actions pinned by full commit SHA, and
+# changed paths reach shell steps only through environment variables.
 on:
   pull_request:
   push:
@@ -51,10 +51,12 @@ jobs:
       repository: ${{ steps.plan.outputs.repository }}
       candidate: ${{ steps.plan.outputs.candidate }}
       evaluation: ${{ steps.plan.outputs.evaluation }}
+      windows: ${{ steps.plan.outputs.windows }}
       docs: ${{ steps.plan.outputs.docs }}
       engine_matrix: ${{ steps.plan.outputs.engine_matrix }}
       engine_tests: ${{ steps.plan.outputs.engine_tests }}
       engine_markers: ${{ steps.plan.outputs.engine_markers }}
+      windows_tests: ${{ steps.plan.outputs.windows_tests }}
       base: ${{ steps.plan.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -475,6 +477,56 @@ jobs:
         shell: bash
         run: bash .github/scripts/ci_evaluation_comparison.sh
 
+  windows:
+    # The printed commands, the executed-shell harness and the review output on Windows (os-optics #127): the tests in
+    # plan's windows_tests (ci_plan.WINDOWS_TESTS) run the commands the CLI prints in Git Bash in a plain environment,
+    # Windows PowerShell 5.1 and PowerShell 7, and read back the review output it writes, with
+    # OS_OPTICS_REQUIRE_SHELLS=1 so a missing shell fails instead of skipping. The test step runs in pwsh, not Git Bash, so no MSYS setting reaches the environment
+    # the tests start shells from; nothing sets PYTHONUTF8 or MSYS variables, as on a person's ordinary Windows machine.
+    name: engine (Windows shells)
+    needs: plan
+    if: needs.plan.outputs.windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: |
+            uv.lock
+            pyproject.toml
+      - name: Install
+        env:
+          UV_PYTHON: "3.14"
+        run: uv sync --locked --extra test
+      - name: Printed commands in Git Bash, Windows PowerShell 5.1 and PowerShell 7 (executed, never skipped)
+        timeout-minutes: 20
+        shell: pwsh
+        env:
+          OS_OPTICS_REQUIRE_SHELLS: "1"
+          WINDOWS_TESTS: ${{ needs.plan.outputs.windows_tests }}
+        run: |
+          $tests = @($env:WINDOWS_TESTS -split '\s+' | Where-Object { $_ })
+          if ($tests.Count -eq 0) {
+            Write-Output "::error::plan selected the Windows job without tests"
+            exit 1
+          }
+          foreach ($test in $tests) {
+            if ($test -cnotmatch '^tests/test_[A-Za-z0-9_]+\.py(::[A-Za-z0-9_]+)?$') {
+              Write-Output "::error::not a test file or test path: $test"
+              exit 1
+            }
+          }
+          uv run --no-sync python -m pytest -p no:cacheprovider -rs --durations=15 @tests
+          exit $LASTEXITCODE
+
   docs:
     # scripts/check_docs.py (standard library only, offline): links and anchors, language pairs, the README index and
     # stale names in every Markdown, YAML and JSON file.
@@ -498,7 +550,8 @@ jobs:
     # even when plan or a selected job failed; ci_plan.py verify then requires success of every job plan selected and a
     # skip of every other job.
     name: CI result
-    needs: [plan, public-catalog, engine, engine-pyodide, engine-browser, repository, candidate, evaluation, docs]
+    needs: [plan, public-catalog, engine, engine-pyodide, engine-browser, repository, candidate, evaluation, windows,
+            docs]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
