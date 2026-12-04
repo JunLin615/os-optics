@@ -53,6 +53,9 @@ pytest -m pyodide                        # real Pyodide install + native/Pyodide
 pytest -m install                        # build the wheel, install into a clean venv, run the local design workflow
 ```
 
+The pytest commands above run whole suites. [Choose the checks](../../CONTRIBUTING.md#choose-the-checks) a change
+needs from what it touches; the whole native suite is for an input most of the suite shares.
+
 ## Evaluation benchmark comparisons
 
 For every PR, CI compares GitHub's trial merge with its first parent. Open **Checks → candidate (build, check, clean
@@ -99,8 +102,7 @@ diagnostic. Phase times include nested phases and the report identifies which ph
 
 In comparison JSON, `pairs` contains the worker metadata, raw samples, phase samples and execution records.
 `rows` carries the gate status, per-pair medians, ratios and phase deltas. `fixture_sha256` identifies the common input
-and `errors` explains incomplete or incomparable runs. Issue #62 can reuse the complete and readings ratios and
-apply its own +2% acceptance criterion.
+and `errors` explains incomplete or incomparable runs.
 
 ### Stop latency
 
@@ -122,9 +124,8 @@ the schedule event SHA can precede the checkout. Successful runs upload `evaluat
 `evaluation-benchmark-<SHA>` artifact for up to 90 days, subject to repository retention. The PR check uses the paired
 fixture comparison described above.
 
-For the first baseline, find the first successful scheduled run after the workflow lands. Download the report and
-keep its run URL, measured SHA and JSON together outside Actions before retention expires. For later reports, query the
-artifact name to find the associated run IDs, then download the chosen result:
+To keep a report beyond retention, download it and keep its run URL, measured SHA and JSON together outside Actions.
+To find a report, query the artifact name for the associated run IDs, then download the chosen result:
 
 ```bash
 repo=JunLin615/os-optics

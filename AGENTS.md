@@ -36,10 +36,11 @@ uv run --no-sync os-optics --help
 uv run --no-sync pytest tests/test_evaluation_plan.py
 ```
 
-Use the [local checks](CONTRIBUTING.md#run-the-checks-locally) for changed-line Ruff, the native suite,
-wheel installation and Pyodide parity. [Benchmarks](benchmarks) exercise performance.
-The [workflows](.github/workflows) show which checks run on PRs, on main and at release;
-[releases](CONTRIBUTING.md#releases) describes what a release involves.
+Use the [local checks](CONTRIBUTING.md#run-the-checks-locally) for changed-line Ruff, the native suite, wheel
+installation and Pyodide parity. [Choose the checks](CONTRIBUTING.md#choose-the-checks) from what the change
+touches and what reads it; ordinary prose is finished by the agent's own text review.
+[Benchmarks](benchmarks) exercise performance. The [workflows](.github/workflows) show which checks run on
+PRs, on main and at release; [releases](CONTRIBUTING.md#releases) describes what a release involves.
 
 Editor settings live in [.editorconfig](.editorconfig). Dependency constraints and Ruff rules live in
 [pyproject.toml](pyproject.toml). When you change a dependency, run `uv lock` and include the updated
@@ -50,8 +51,8 @@ Editor settings live in [.editorconfig](.editorconfig). Dependency constraints a
 When a change affects a public interface, model assumption or result, update the
 [engineering reference for that area](docs/engine/DEVELOPMENT.md#engineering-documents-repository-only)
 in the same PR. For user-visible commands, update the affected English and Chinese guides.
-Run `uv run --no-sync python scripts/check_docs.py` to check links, anchors, language pairs, the README
-index and stale names. Guides describe the source on `main` without release status or copied version pins;
+`uv run --no-sync python scripts/check_docs.py` checks links, anchors, language pairs, the README index
+and stale names. Guides describe the source on `main` without release status or copied version pins;
 see [documentation follows the source](CONTRIBUTING.md#documentation-follows-the-source).
 
 In the [pull request](CONTRIBUTING.md#pull-requests), link the issue and record the checks you ran and their
