@@ -54,7 +54,7 @@ pytest -m install                        # build the wheel, install into a clean
 ```
 
 The pytest commands above run whole suites. [Choose the checks](../../CONTRIBUTING.md#choose-the-checks) a change
-needs from what it touches; the whole native suite is for a broad change such as the shared numerical core.
+needs from what it touches; the whole native suite is for an input most of the suite shares.
 
 ## Evaluation benchmark comparisons
 

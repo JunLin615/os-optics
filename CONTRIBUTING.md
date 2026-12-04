@@ -78,34 +78,37 @@ For example:
 
 ## Choose the checks
 
-A change needs the existing checks that exercise the inputs it touches and the code or readers that consume them.
-The full suite needs a concrete broad change, named in the last row below. Use results a check already produced
-for the same inputs, such as the pull request's own CI run, instead of running it again.
+A change runs the existing checks that exercise what it changes and what reads it. The whole suite is for an input
+that most of the suite demonstrably shares. Reuse results a check already produced for the same inputs, such as the
+pull request's own CI run, instead of running it again.
 
 | The change touches | Checks that apply |
 | --- | --- |
-| Ordinary prose in Markdown that changes no command, code block or install example a reader copies | The implementing agent reviews the text diff itself. `python scripts/check_docs.py` checks links, anchors, language pairs and the README index offline in under a second. Under `docs/engine`, `tests/test_docs_in_sync.py` reads named paths, commands, the JSON API version and the generated tables, and `tests/test_containment_register.py` reads the register. The change needs no CI result or sign-off; see below for what the workflows still run. |
-| A quickstart, install example or other copyable command in the READMEs, [docs/en](docs/en), [docs/zh-CN](docs/zh-CN) or the [agent guide](AGENT_GUIDE.md) | The candidate check: build with `scripts/build_dist.py`, then run `scripts/check_quickstart.py` on the wheel ([below](#run-the-checks-locally)). It runs the first Python block of `README.md` and its own copy of the quickstart commands, so a change to those steps updates that copy. Run a command no check covers against a wheel built from the branch and record the result in the pull request. The Python examples in [docs/engine/README.md](docs/engine/README.md) and [COMPOSITION.md](docs/engine/COMPOSITION.md) run in `tests/test_readme_examples.py` and `tests/test_composition.py`. |
-| Repository tools: `scripts/`, `.github/scripts/`, `.github/workflows/` | The `repository tooling` job (changed-line Ruff, `pytest .github/scripts/tests scripts/tests`) and whatever runs the changed tool: `check_docs.py` in `docs`; `build_dist.py`, `check_dist.py`, `check_quickstart.py`, `local_assembly_smoke.py` and the evaluation comparison in `candidate`; `run_browser_tests.py` in the browser job; the shard script and its weights in the engine shards; the test of a script that has one, such as `tests/test_release_parity_script.py`. A changed `ci.yml` or `docs.yml` runs on its own pull request; `release.yml` and the benchmark workflow never run on a pull request. |
-| Shared test inputs: `tests/fixtures/`, `tests/conftest.py`, `tests/catalog_store_helpers.py`, `tests/pyodide/`, `benchmarks/` | The tests that read them and the jobs that consume them: the request fixtures in Pyodide parity, the fixture catalogs and `benchmarks/bench_evaluation.py` in `candidate`, the Pyodide lock in the Pyodide jobs. `conftest.py` and the catalog helper reach every engine job. |
-| An engine module with focused tests | Those tests (see the [tracing guide](docs/engine/DEVELOPMENT.md#tracing-decisions-and-their-tests) and the [ray tracer map](docs/engine/DEVELOPMENT.md#working-on-the-ray-tracer)) and the tests of its callers, such as the CLI tests for a CLI change. Add `pytest -m install` when packaging, entry points or installed behavior change. |
+| Ordinary prose that runs nothing: no command, code block or install example a reader copies | None. The implementing agent reviews its own text diff, and that finishes the change: no approval, sign-off, required command or CI result. `python scripts/check_docs.py` is available to check links and anchors. |
+| A copyable command or code example | The check that runs that example. The Python examples in [docs/engine/README.md](docs/engine/README.md) and [COMPOSITION.md](docs/engine/COMPOSITION.md) run in `tests/test_readme_examples.py` and `tests/test_composition.py`. Run the Python example in `README.md`, or a CLI example, from the checkout (`uv run --no-sync python`, `uv run --no-sync os-optics …`) or through the test of that command. `scripts/check_quickstart.py` keeps its own copy of the quickstart steps, which a change to those steps keeps in step. Install a wheel built with `scripts/build_dist.py` into a clean environment only for an example about installation, such as `pip install`, `uv tool install` or an extra. |
+| Repository tools: `scripts/`, `.github/scripts/`, `.github/workflows/` | The `repository tooling` job (changed-line Ruff, `pytest .github/scripts/tests scripts/tests`) and whatever runs the changed tool: `check_docs.py` in `docs`; `build_dist.py`, `check_dist.py`, `check_quickstart.py` and `local_assembly_smoke.py` in `candidate`; `run_browser_tests.py` in the browser job; the shard script and its weights in the engine shards; the test of a script that has one, such as `tests/test_release_parity_script.py`. A changed `ci.yml` or `docs.yml` runs on its own pull request; `release.yml` and the benchmark workflow never run on a pull request. |
+| Tests and shared test inputs | The changed tests, and the jobs that read a changed input: the request fixtures in Pyodide parity, the fixture catalogs in the `candidate` assembly smoke, `benchmarks/bench_evaluation.py` in `tests/test_bench_evaluation.py` and the evaluation comparison, `tests/pyodide/` in the Pyodide jobs. `tests/conftest.py` and `tests/catalog_store_helpers.py` reach every engine test. |
+| One engine module, including one file under a broad directory such as `optics/` or `evaluation/` | Its tests (see the [tracing guide](docs/engine/DEVELOPMENT.md#tracing-decisions-and-their-tests) and the [ray tracer map](docs/engine/DEVELOPMENT.md#working-on-the-ray-tracer)) and the tests of its callers, such as the CLI tests for a CLI change. Add `pytest -m install` when packaging, entry points or installed behavior change, and the evaluation comparison when evaluation time can move. |
 | The viewer (`src/os_optics/viewer`, `src/os_optics/optical_view`, the bundled three.js) or code that runs in Pyodide | The viewer and optical view tests, `scripts/run_browser_tests.py --require` for the page, and `pytest -m pyodide` for what the [parity harness](docs/engine/PYODIDE_COMPATIBILITY.md) runs: the JSON API, evaluation, assembly and the optical view payload. |
-| The shared numerical core (for example `config.py`, `math`, `scene`, `optics`, `layout`, `control`, `validation`, `evaluation`, `contracts`, `manifest` and the vendored contracts in `_vendor`), the dependencies (`pyproject.toml`, `uv.lock`, `scripts/*requirements*.txt`) or the supported Python range | The full native suite on both CI legs (declared floors on 3.11, the lock on 3.14), Pyodide parity, and the candidate check with its evaluation comparison. |
+| Dependencies | Runtime constraints in `pyproject.toml` or `uv.lock`: the native suite on each CI leg whose resolved versions change (the declared floors on 3.11, the lock on 3.14), and Pyodide parity when the range of a package Pyodide ships changes. The build and check pins in `scripts/*requirements*.txt`: the `candidate` build and checks, `pytest -m install` (it builds with those pins) and the build-pin test in `repository tooling`. The lint group: `repository tooling`. |
+| An input most results pass through, shown by what imports it, such as the tolerances in `config.py`, canonical hashing in `manifest`, the tracer path every packet takes, the contract models, or the supported Python range | The full native suite on both CI legs, Pyodide parity, and the evaluation comparison when evaluation time can move. |
 
 The workflows do not select jobs by changed paths yet. Every pull request runs all of [ci.yml](.github/workflows/ci.yml)
-and [docs.yml](.github/workflows/docs.yml), and merging into `main` waits for all of their jobs, even for prose. The
-table above decides which of those results a change needs and which checks its author runs locally; don't repeat
-locally the jobs a change does not select. Design records under [openspec](openspec) describe checks as they were
-designed; this section decides which ones a change needs.
+and [docs.yml](.github/workflows/docs.yml), and the branch rules for `main` wait for all of their jobs, even for prose.
+That is the deployed workflow, not a selection: an author does not run or repeat jobs the table does not select.
+Design records under [openspec](openspec) describe checks as they were designed; this section decides which ones a
+change needs.
 
-**What a check asserts.** A check covers what a program or a reader relies on: computed results, executable examples,
-links and anchors, the language-pair structure, the four-name index and install command on the first screen of both
-READMEs, tables generated from code, the names of options, codes and commands that exist, and leak guards. Don't add
-checks that lock prose wording, the order of sections, retired names or hosts, or a past migration or owner
-instruction. Existing checks of that kind are retired but still present in the code, for example the sentence
-assertions on `docs/engine` prose and on help text in `tests/`, and the stale-name and retired-host lists in
-`check_docs.py`. When one fails on a text change, delete that assertion in the same pull request, run its test file,
-and keep the new text.
+**What a check asserts.** A blocking check covers behavior a program or a reader relies on: computed results,
+installed behavior, executable examples, valid links and anchors, a page for each supported language, tables generated
+from code, the names of options, codes and commands that exist, and leak guards. Editorial choices guide authors: the
+[repository charter](https://github.com/JunLin615/os-optics/issues/1) places the four-name index on the README's first
+screen, but the position of content within a page, identical heading depth between translations, prose wording,
+section order and retired names need no blocking test. The editorial-only checks that exist today are, in
+`check_docs.py`, the README first-screen, heading-depth and protected-extra placement checks and the stale-name and
+retired-host lists, and, in `tests/`, the assertions that compare the wording of `docs/engine` prose or help text (not
+the commands, options or codes they name). They are retired when the change-aware workflows are implemented. Until
+then they still run, and a prose change that trips one adjusts its text to pass.
 
 **Job time.** When a CI job takes more than 15 minutes including setup, find where the time goes. Remove obsolete or
 duplicated work first, then narrow the job to the inputs it checks, then split it by measured cost (the engine shards
