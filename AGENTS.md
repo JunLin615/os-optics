@@ -38,7 +38,8 @@ uv run --no-sync pytest tests/test_evaluation_plan.py
 
 Use the [local checks](CONTRIBUTING.md#run-the-checks-locally) for changed-line Ruff, the native suite,
 wheel installation and Pyodide parity. [Benchmarks](benchmarks) exercise performance.
-The [workflows](.github/workflows) show which checks run on PRs, on main and at release.
+The [workflows](.github/workflows) show which checks run on PRs, on main and at release;
+[releases](CONTRIBUTING.md#releases) describes what a release involves.
 
 Editor settings live in [.editorconfig](.editorconfig). Dependency constraints and Ruff rules live in
 [pyproject.toml](pyproject.toml). When you change a dependency, run `uv lock` and include the updated
