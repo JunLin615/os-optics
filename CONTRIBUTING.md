@@ -84,7 +84,7 @@ pull request's own CI run, instead of running it again.
 
 | The change touches | Checks that apply |
 | --- | --- |
-| Ordinary prose that runs nothing: no command, code block or install example a reader copies | None. The implementing agent reviews its own text diff, and that finishes the change: no approval, sign-off or required command. CI runs only `plan`, `docs` (`python scripts/check_docs.py`: links, anchors and language pairs) and `CI result` for it. |
+| Ordinary prose that runs nothing: no command, code block or install example a reader copies | None. The implementing agent reviews its own text diff, and that finishes the change: no approval, sign-off, required command or CI result. `python scripts/check_docs.py` is available to check links and anchors. |
 | A copyable command or code example | The check that runs that example. The Python examples in [docs/engine/README.md](docs/engine/README.md) and [COMPOSITION.md](docs/engine/COMPOSITION.md) run in `tests/test_readme_examples.py` and `tests/test_composition.py`. Run the Python example in `README.md`, or a CLI example, from the checkout (`uv run --no-sync python`, `uv run --no-sync os-optics …`) or through the test of that command. `scripts/check_quickstart.py` keeps its own copy of the quickstart steps, which a change to those steps keeps in step. Install a wheel built with `scripts/build_dist.py` into a clean environment only for an example about installation, such as `pip install`, `uv tool install` or an extra. |
 | Repository tools: `scripts/`, `.github/scripts/`, `.github/workflows/` | The `repository tooling` job (changed-line Ruff, `pytest .github/scripts/tests scripts/tests`) and whatever runs the changed tool: `check_docs.py` in `docs`; `build_dist.py`, `check_dist.py`, `check_quickstart.py` and `local_assembly_smoke.py` in `candidate`; `run_browser_tests.py` in the browser job; `ci_evaluation_comparison.sh` in `engine evaluation comparison`; the shard script and its weights in the engine shards; the test of a script that has one, such as `tests/test_release_parity_script.py`. [ci.yml](.github/workflows/ci.yml) and its planner `.github/scripts/ci_plan.py` define and select every job, so a change to either runs all of them. `release.yml` and the benchmark workflow never run on a pull request. |
 | Tests and shared test inputs | The changed tests, and the jobs that read a changed input: the request fixtures in Pyodide parity, the fixture catalogs in the `candidate` assembly smoke, `benchmarks/bench_evaluation.py` in `tests/test_bench_evaluation.py` and the evaluation comparison, `tests/pyodide/` in the Pyodide jobs. `tests/conftest.py` and `tests/catalog_store_helpers.py` reach every engine test. |
@@ -93,15 +93,17 @@ pull request's own CI run, instead of running it again.
 | Dependencies | Runtime constraints in `pyproject.toml` or `uv.lock`: the native suite on each CI leg whose resolved versions change (3.11 takes the declared floors of numpy, scipy, pydantic and shapely and the rest from the lock, so a lock change reaches both; 3.14 takes the lock), and Pyodide parity when the range of a package Pyodide ships changes. The build and check pins in `scripts/*requirements*.txt`: the `candidate` build and checks, `pytest -m install` (it builds with those pins) and the build-pin test in `repository tooling`. The lint group: `repository tooling`. |
 | An input most results pass through, shown by what imports it, such as the tolerances in `config.py`, canonical hashing in `manifest`, the tracer path every packet takes, the contract models, or the supported Python range | The full native suite on both CI legs, Pyodide parity, and the evaluation comparison when evaluation time can move. |
 
-[ci.yml](.github/workflows/ci.yml) encodes this table. Its `plan` job reads the paths the change adds, modifies, deletes
-or renames and selects the jobs that check them and what reads them: a changed module selects the tests whose imports
-reach it, a data file the code that names it, and a file no code names and no distribution holds only the link check. An
-engine leg runs the selected test files in shards sized by their measured time, or the whole suite when they take half
-of its time. The run summary lists the selected jobs, the engine legs and the reason for each path. `CI result` checks
-that every selected job succeeded and every other job was skipped; it is the one check the branch rules for `main` wait
-for. Ordinary prose outside `docs/engine` runs only `plan`, `docs` and `CI result`. A push to `main` runs the selection
-for the pushed commits. A manual run (`workflow_dispatch`) runs every job, or, given a `base` commit, the selection for
-the change from that commit.
+[ci.yml](.github/workflows/ci.yml) encodes this table. Its `plan` job reads what the change adds, modifies, deletes or
+renames and selects the jobs that check it and what reads it: a changed module selects the tests whose imports reach it,
+a data file the code that names it, and a file no code names and no distribution holds nothing but the link check. In
+Markdown, prose selects nothing; a changed heading, link or page selects the link check, a changed table, code span or
+code block the tests that read the page, and a new or changed command the check that runs it (an install command the
+candidate's clean install, an `os-optics` command the tests and quickstart that run that subcommand). An engine leg runs
+the selected test files in shards sized by their measured time, or the whole suite when they take half of its time. The
+run summary lists the selected jobs, the engine legs and the reason for each path. `CI result` checks that every
+selected job succeeded and every other job was skipped; it is the one check the branch rules for `main` wait for, and
+for ordinary prose it follows `plan` alone. A push to `main` runs the selection for the pushed commits. A manual run
+(`workflow_dispatch`) runs every job, or, given a `base` commit, the selection for the change from that commit.
 Design records under [openspec](openspec) describe checks as they were designed; this section decides which ones a
 change needs.
 

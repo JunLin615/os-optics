@@ -52,7 +52,17 @@ SHARED_CORE = ("src/os_optics/config.py", "src/os_optics/manifest/", "src/os_opt
                "src/os_optics/__init__.py", "src/os_optics/_version.py", "src/os_optics/optics/rays/tracer.py",
                "tests/conftest.py", "tests/catalog_store_helpers.py")
 SHARED_CORE_IN_WHEEL_IDENTITY = ("src/os_optics/__init__.py", "src/os_optics/_version.py")
-USER_GUIDES = ("README.md", "README.zh-CN.md", "AGENT_GUIDE.md", "docs/en/", "docs/zh-CN/")
+#: The scripts a job runs, so a changed script, or a documented command that runs it, selects that job.
+SCRIPT_JOBS = {"scripts/check_docs.py": "docs", "scripts/build_dist.py": "candidate", "scripts/check_dist.py": "candidate",
+               "scripts/release_guard.py": "candidate", "scripts/check_quickstart.py": "candidate",
+               "scripts/local_assembly_smoke.py": "candidate", "scripts/run_browser_tests.py": "engine-browser"}
+#: ``[project]`` keys an index displays: they change no installed file, entry point or dependency.
+DESCRIPTIVE_METADATA = {"project.description", "project.classifiers", "project.keywords", "project.authors",
+                        "project.urls", "project.readme", "project.license"}
+#: ``scripts/check_quickstart.py`` runs the first Python block of this page in the clean install.
+QUICKSTART_PAGE = "README.md"
+#: Programs whose command lines a page can ask a reader to copy.
+COMMAND_PROGRAMS = {"os-optics", "pip", "pip3", "pipx", "python", "python3", "py", "pytest", "uv", "uvx"}
 #: Basenames too common to identify a file alone: a consumer must also name the file's directory.
 GENERIC_NAMES = {"__init__.py", "README.md", "package.json", "package-lock.json", "index.html", "LICENSE",
                  "LICENSE.txt", "MANIFEST.json", "catalog.json", "config.yaml", "config.yml"}
@@ -670,7 +680,8 @@ class Index:
             found |= self.readers_of_dir(directory)
         for source_path, source in self.sources.items():
             if source_path.startswith(CONSUMER_DIRS) and name in source.text and pattern.search(source.text):
-                if name not in GENERIC_NAMES or f"{parent}/{name}" in source.text:
+                # a generic name counts with its directory; at the root, only as a bare path (above)
+                if name not in GENERIC_NAMES or (parent and f"{parent}/{name}" in source.text):
                     found.add(node_of(source_path))
         found.discard(node_of(path))
         return found
@@ -835,6 +846,88 @@ def fenced_blocks(text: str | None) -> list[str]:
     return blocks
 
 
+MD_HEADING = re.compile(r"^\s{0,3}#{1,6}\s")
+#: A link target: inline (``](target)``), an HTML attribute, or a bare or autolinked URL (check_dist.py reads the
+#: repositories a shipped page names).
+MD_LINK = re.compile(r"\]\(\s*<?([^)\s>]+)|(?:href|src)=[\"']([^\"']+)|(https?://[^\s)>\]\"'`]+)")
+#: A code span, with a version number that follows it (``opensci.local_json_api`` 1.9: a test checks the version).
+MD_CODE = re.compile(r"(`+)(.+?)\1((?:\s+v?\d+(?:\.\d+)+)?)")
+#: An HTML comment, or a generated region from its BEGIN marker through its END marker (a test regenerates it).
+MD_COMMENT = re.compile(r"<!--\s*BEGIN\b.*?<!--\s*END\b.*?-->|<!--.*?-->", re.S)
+
+
+@dataclass
+class MarkdownParts:
+    """What a program can read in a Markdown page, apart from its prose: headings (anchors), link targets, table rows,
+    HTML comments and generated regions, inline code spans and fenced blocks (language, text)."""
+    headings: list[str] = field(default_factory=list)
+    links: list[str] = field(default_factory=list)
+    tables: list[str] = field(default_factory=list)
+    comments: list[str] = field(default_factory=list)
+    spans: list[str] = field(default_factory=list)
+    blocks: list[tuple[str, str]] = field(default_factory=list)
+
+
+def markdown_parts(text: str | None) -> MarkdownParts:
+    parts, block, language = MarkdownParts(), None, ""
+    for line in (text or "").splitlines():
+        if FENCE.match(line):
+            if block is None:
+                block, language = [], line.strip().lstrip("`~").strip().split(" ")[0].lower()
+            else:
+                parts.blocks.append((language, "\n".join(block)))
+                block = None
+            continue
+        if block is not None:
+            block.append(line)
+            continue
+        if MD_HEADING.match(line):
+            parts.headings.append(line.strip())
+        if line.lstrip().startswith("|"):
+            parts.tables.append(line.strip())
+        parts.links += ["".join(target) for target in MD_LINK.findall(line)]
+        parts.spans += [code.strip() + version for _, code, version in MD_CODE.findall(line)]
+    if block is not None:
+        parts.blocks.append((language, "\n".join(block)))
+    parts.comments = MD_COMMENT.findall(text or "")
+    return parts
+
+
+def _new(head: list, base: list) -> list:
+    """The entries of ``head`` that ``base`` does not hold (as many times)."""
+    left = list(base)
+    out = []
+    for item in head:
+        if item in left:
+            left.remove(item)
+        else:
+            out.append(item)
+    return out
+
+
+def command_lines(text: str) -> list[list[str]]:
+    """The command lines in ``text`` a reader would copy: a continued line (``\\``, PowerShell's backtick, cmd's ``^``)
+    is joined to the next, a prompt (``$``, ``>``, ``PS>``) is dropped, a line that does not start with one of
+    ``COMMAND_PROGRAMS`` is not a command."""
+    commands = []
+    for raw in re.sub(r"[\\`^][ \t]*\r?\n", " ", text).splitlines():
+        line = re.sub(r"^\s*(?:\$|>|PS>|PS [^>]*>)\s*", "", raw).strip()
+        words = line.split()
+        if words and words[0] in COMMAND_PROGRAMS:
+            commands.append(words)
+    return commands
+
+
+def _first_python(parts: MarkdownParts) -> str | None:
+    """The first Python block: the one ``scripts/check_quickstart.py`` runs."""
+    return next((text for language, text in parts.blocks if language == "python"), None)
+
+
+def _commands(parts: MarkdownParts) -> list[list[str]]:
+    return [c for span in parts.spans for c in command_lines(span)] + \
+        [c for _, text in parts.blocks for c in command_lines(text)]
+
+
 def _flatten_toml(data: Mapping, prefix: str = "") -> dict[str, object]:
     flat = {}
     for key, value in data.items():
@@ -948,7 +1041,7 @@ class _Planner:
         if path.startswith(".github/"):  # 1. (ci.yml and this planner select everything: plan_changes)
             self._github(path)
         elif path.endswith(".md"):
-            self._markdown(path)
+            self._markdown(path, status)
         elif path == "uv.lock":  # every job that runs ``uv sync --locked``; the oldest leg then lowers the floors only
             sel.add(path, "lock: both legs full, Pyodide (its native side), browser, evaluation, lint environment",
                     "engine-pyodide", "engine-browser", "evaluation", "repository", full=LEGS)
@@ -1003,20 +1096,88 @@ class _Planner:
         else:
             sel.add(path, "repository configuration", "repository")
 
-    def _markdown(self, path: str) -> None:
+    def _markdown(self, path: str, status: str) -> None:
+        """Markdown runs nothing for prose. What a program reads in it selects the check that reads it: changed headings
+        or link targets (and an added or removed page) the link check; changed tables, generated-region markers, code
+        spans or blocks the tests that read this page; a changed command or Python example the check that runs it."""
         sel = self.sel
-        sel.add(path, "Markdown: links and anchors", "docs")
-        if path.startswith("docs/engine/"):
+        base = markdown_parts(None if status == "A" else self.tree.read_base(path))
+        head = markdown_parts(None if status == "D" else self.tree.read_head(path))
+        if status in ("A", "D") or base.headings != head.headings or sorted(base.links) != sorted(head.links):
+            sel.add(path, "a page, heading or link target changed: links and anchors", "docs")
+        if path.startswith("src/"):  # package data: what the package reads, prose included
+            sel.add(path, "package data: candidate", "candidate")
             self._file(path, fallback_full=False, why="read by")
-            if path == "docs/engine/README.md":
-                sel.add(path, "PyPI long description: candidate", "candidate")
-        elif _under(path, USER_GUIDES):
-            if fenced_blocks(self.tree.read_base(path)) != fenced_blocks(self.tree.read_head(path)):
-                sel.add(path, "code blocks of a user guide changed: candidate quickstart", "candidate")
-        elif path.startswith(("src/", "tests/")):
-            self._file(path, fallback_full=False, why="read by")
-            if path.startswith("src/"):
-                sel.add(path, "package data: candidate", "candidate")
+        markup = sorted(base.tables) != sorted(head.tables) or base.comments != head.comments
+        code = sorted(base.spans) != sorted(head.spans) or sorted(base.blocks) != sorted(head.blocks)
+        if status == "D" or markup or code:  # what a test checks in a page: paths, names, versions, tables, examples
+            self._page_readers(path)
+        if status == "D":
+            return
+        if path == "docs/engine/README.md" and (markup or base.headings != head.headings
+                                                or sorted(base.links) != sorted(head.links)):
+            sel.add(path, "the PyPI description's structure changed: candidate (twine --strict)", "candidate")
+        if path == QUICKSTART_PAGE and _first_python(base) != _first_python(head):
+            sel.add(path, "the Python example check_quickstart.py runs in the clean install: candidate", "candidate")
+        before = _commands(base)
+        if status == "A":  # a page moved here: the commands of a page deleted in the same change are not new
+            before += [c for s, p in self.changes if s == "D" and p.endswith(".md")
+                       for c in _commands(markdown_parts(self.tree.read_base(p)))]
+        for words in _new(_commands(head), before):  # a command line that is new or changed
+            self._command(path, words)
+        if not sel.reasons.get(path):
+            sel.add(path, "prose only: nothing to run")
+
+    def _page_readers(self, path: str) -> None:
+        """The tests that read a page by name. Scripts that name a page are their jobs' business (check_docs.py,
+        check_quickstart.py and check_dist.py have rules of their own), and a package docstring is not a reader."""
+        readers = sorted(c for c in self.index.consumers(path) if self.index.node_paths.get(c, c).startswith("tests/"))
+        if readers:
+            shown = ", ".join(self.index.node_paths.get(c, c) for c in readers[:3])
+            self._modules(path, readers, f"read by {shown}" + (f" and {len(readers) - 3} more" if len(readers) > 3
+                                                                else ""))
+
+    def _command(self, path: str, words: list[str]) -> None:
+        """A documented command line: the existing check that runs it."""
+        sel, shown = self.sel, " ".join(words)[:80]
+        if words[:2] == ["uv", "run"] or words[0] == "uvx":  # ``uv run [options] <program>``: the program's command
+            start = 2 if words[0] == "uv" else 1
+            words = next((words[i:] for i in range(start, len(words)) if words[i] in COMMAND_PROGRAMS), words)
+        if "install" in words and words[0] in {"pip", "pip3", "pipx", "uv", "uvx", "python", "python3", "py"}:
+            sel.add(path, f"install command `{shown}`: candidate clean install", "candidate")
+            return
+        if words[0] in {"python", "python3", "py"} and words[1:3] == ["-m", "os_optics"]:
+            words = ["os-optics", *words[3:]]
+        if words[0] == "os-optics":
+            self._cli_command(path, [w for w in words[1:3] if re.fullmatch(r"[a-z][a-z0-9-]*", w)], shown)
+            return
+        for word in words:
+            name = word.split("::", 1)[0]
+            if TEST_FILE.match(name) and name in self.index.paths:
+                sel.add(path, f"`{shown}` runs {name}", focused=[name])
+            elif name in SCRIPT_JOBS:
+                sel.add(path, f"`{shown}` runs {name}: {SCRIPT_JOBS[name]}", SCRIPT_JOBS[name])
+            elif name.endswith(".py") and name in self.index.paths and not name.startswith("tests/"):
+                self._module(path, node_of(name), why=f"`{shown}` runs {name}, reached by")
+        if "pyodide" in words and "-m" in words:
+            sel.add(path, f"`{shown}`: Pyodide", "engine-pyodide")
+
+    def _cli_command(self, path: str, sub: list[str], shown: str) -> None:
+        """The tests that run ``os-optics`` with these subcommand words (an argument list ``"project", "run"``), and the
+        candidate when the clean-install quickstart runs it."""
+        if not sub:
+            return
+        quoted = r"\s*,\s*".join(rf"[\"']{re.escape(w)}[\"']" for w in sub)
+        pattern = re.compile(quoted + (r"\s*[,\])]" if len(sub) == 1 else ""))
+        runners = sorted(p for p, src in self.index.sources.items() if pattern.search(src.text)
+                         and (TEST_FILE.match(p) or p in SCRIPT_JOBS))
+        tests = [p for p in runners if TEST_FILE.match(p)]
+        if tests:
+            self.sel.add(path, f"`{shown}`: {len(tests)} test file(s) run it", focused=tests)
+        for script in (p for p in runners if p in SCRIPT_JOBS):
+            self.sel.add(path, f"`{shown}`: run by {script}", SCRIPT_JOBS[script])
+        if not runners:
+            self.sel.add(path, f"`{shown}`: no check runs it (run it from the checkout)")
 
     def _pyproject(self, path: str) -> None:
         sel = self.sel
@@ -1035,8 +1196,9 @@ class _Planner:
             elif key == "project.requires-python":
                 sel.add(path, f"{key}: both legs full, Pyodide, candidate, evaluation", "engine-pyodide", "candidate",
                         "evaluation", full=LEGS)
-            elif key == "project.classifiers":
-                sel.add(path, f"{key}: both legs full, Pyodide, candidate", "engine-pyodide", "candidate", full=LEGS)
+            elif key in DESCRIPTIVE_METADATA:  # what an index shows: the built metadata and what reads the file
+                sel.add(path, f"{key}: descriptive metadata: candidate", "candidate")
+                self._file(path, fallback_full=False, why="read by")
             elif key == "project.optional-dependencies":
                 sel.add(path, f"{key}: both legs full, candidate", "candidate", full=LEGS)
             elif key.startswith("tool.pytest"):  # every job that runs pytest on the suite reads it
@@ -1060,12 +1222,8 @@ class _Planner:
         if "requirements" in name and path.count("/") == 1:
             sel.add(path, "pinned build or check tools: candidate", "candidate")
             self._install_tests(path, "pinned build tools")
-        specific = {"scripts/check_docs.py": "docs", "scripts/build_dist.py": "candidate",
-                    "scripts/check_dist.py": "candidate", "scripts/release_guard.py": "candidate",
-                    "scripts/check_quickstart.py": "candidate", "scripts/local_assembly_smoke.py": "candidate",
-                    "scripts/run_browser_tests.py": "engine-browser"}
-        if path in specific:
-            sel.add(path, f"run by {specific[path]}", specific[path])
+        if path in SCRIPT_JOBS:
+            sel.add(path, f"run by {SCRIPT_JOBS[path]}", SCRIPT_JOBS[path])
         if path.startswith("scripts/viewer-bundle/"):
             sel.add(path, "viewer bundle input: browser", "engine-browser")
             readers = {s for s, src in self.index.sources.items() if "viewer-bundle" in src.text}

@@ -151,25 +151,122 @@ NO_ENGINE = {"3.11-lowest": "none", "3.14": "none"}
 # ------------------------------------------------------------------------------------------------------- selections
 
 
-def test_prose_only_markdown_runs_only_docs(repo):
+def test_prose_only_markdown_runs_nothing(repo):
     plan = change(repo, {"CONTRIBUTING.md": "# Contributing\n\nOther prose.\n",
-                         "README.md": REPO["README.md"].replace("Prose.", "Better prose.")})
-    assert plan["selected"] == ["plan", "docs"]
+                         "README.md": REPO["README.md"].replace("Prose.", "Better prose."),
+                         "docs/engine/GUIDE.md": "# Guide\n\nOther prose.\n"})
+    assert plan["selected"] == ["plan"]
     assert modes(plan) == NO_ENGINE and plan["outputs"]["engine_matrix"] == '{"include":[]}'
 
 
-def test_a_changed_code_block_of_a_user_guide_runs_the_candidate(repo):
+def test_prose_beside_an_unchanged_example_in_an_engine_page_runs_nothing(repo):
+    page = "# Reference\n\nProse.\n\n```python\nfrom os_optics.leaf import leaf\n```\n\n| a | b |\n"
+    write(repo, {"docs/engine/README.md": page})
+    commit(repo)
+    plan = change(repo, {"docs/engine/README.md": page.replace("Prose.", "Clearer prose about `leaf`.")})
+    assert plan["selected"] == ["plan", "public-catalog", "engine"]  # a new code span is a name a test may check
+    plan = change(repo, {"docs/engine/README.md": page.replace("Prose.", "Even clearer prose about `leaf`.")})
+    assert plan["selected"] == ["plan"]
+
+
+def test_what_a_program_reads_in_an_engine_page_runs_the_tests_that_read_it(repo):
+    table = change(repo, {"docs/engine/GUIDE.md": "# Guide\n\nProse.\n\n| tolerance | 1e-9 |\n"})
+    assert modes(table) == FOCUSED and table["focused"] == ["tests/test_docs.py"]
+    assert "docs" not in table["selected"]
+    readme = change(repo, {"docs/engine/README.md": "# Engine reference\n\nSee `tests/test_mid.py`.\n"})
+    assert "candidate" not in readme["selected"] and readme["focused"] == ["tests/test_docs.py"]
+    # a table in the PyPI description: twine --strict renders it in the candidate
+    table = change(repo, {"docs/engine/README.md": "# Engine reference\n\n| a | b |\n"})
+    assert "candidate" in table["selected"]
+
+
+def test_headings_links_and_pages_run_the_link_check(repo):
+    heading = change(repo, {"CONTRIBUTING.md": "# Contributing to the engine\n\nProse.\n"})
+    assert heading["selected"] == ["plan", "docs"]
+    link = change(repo, {"CONTRIBUTING.md": "# Contributing to the engine\n\nSee [the guide](README.md).\n"})
+    assert link["selected"] == ["plan", "docs"]
+    added = change(repo, {"docs/en/new.md": "# New\n\nProse.\n"})
+    assert added["selected"] == ["plan", "docs"]
+
+
+def test_a_changed_python_example_runs_the_check_that_runs_it(repo):
     plan = change(repo, {"README.md": REPO["README.md"].replace("import os_optics", "import os_optics as o")})
-    assert plan["selected"] == ["plan", "candidate", "docs"]
+    assert plan["selected"] == ["plan", "candidate"]  # check_quickstart.py runs README.md's Python block
+    readme = (repo / "README.md").read_text(encoding="utf-8")
+    output = change(repo, {"README.md": readme + "\n```text\nresult: 1\n```\n"})
+    assert output["selected"] == ["plan"]  # printed output is not a command
 
 
-def test_an_engine_reference_page_runs_the_tests_that_read_it_and_the_docs(repo):
-    plan = change(repo, {"docs/engine/GUIDE.md": "# Guide\n\nOther prose.\n"})
-    assert plan["selected"] == ["plan", "public-catalog", "engine", "docs"]
-    assert modes(plan) == FOCUSED and plan["focused"] == ["tests/test_docs.py"]
-    readme = change(repo, {"docs/engine/README.md": "# Engine reference\n\nChanged.\n"})
-    assert "candidate" in readme["selected"] and readme["focused"] == ["tests/test_docs.py"]
+def test_a_changed_command_runs_its_check_in_a_block_or_inline(repo):
+    write(repo, {"tests/test_cli_run.py": ("from os_optics.cli import main\n\ndef test_run():\n"
+                                           "    assert main(['project', 'run', 'p.json']) is None\n")})
+    commit(repo)
+    block = change(repo, {"docs/en/guide.md": "# Guide\n\n```bash\n$ os-optics project run p.json --out-dir r\n```\n"})
+    assert block["focused"] == ["tests/test_cli_run.py"] and "candidate" not in block["selected"]
+    inline = change(repo, {"docs/en/guide.md": "# Guide\n\nRun `os-optics project run p.json` first.\n"})
+    assert inline["focused"] == ["tests/test_cli_run.py"]
+    install = change(repo, {"docs/en/guide.md": "# Guide\n\nRun `uv tool install os-optics` first.\n"})
+    assert install["selected"] == ["plan", "candidate"]
+    script = change(repo, {"docs/en/guide.md": "# Guide\n\nRun `python scripts/check_docs.py` first.\n"})
+    assert script["selected"] == ["plan", "docs"]
+    unknown = change(repo, {"docs/en/guide.md": "# Guide\n\nRun `os-optics catalog list` first.\n"})
+    assert unknown["selected"] == ["plan"]
 
+
+
+def test_a_version_or_a_generated_region_a_test_reads_runs_that_test(repo):
+    page = ("# Guide\n\nThe `json_api` 1.2 answers.\n\n<!-- BEGIN TABLE (generated) -->\n\n| a | b |\n\n"
+            "<!-- END TABLE -->\n")
+    write(repo, {"docs/engine/GUIDE.md": page})
+    commit(repo)
+    page = page.replace("1.2", "1.3")
+    version = change(repo, {"docs/engine/GUIDE.md": page})
+    assert version["focused"] == ["tests/test_docs.py"]
+    region = change(repo, {"docs/engine/GUIDE.md": page.replace("| a | b |\n\n", "| a | b |\nNote.\n")})
+    assert region["focused"] == ["tests/test_docs.py"]
+
+
+def test_a_removed_example_and_a_deleted_page_run_their_readers(repo):
+    readme = change(repo, {"README.md": REPO["README.md"].replace("```python", "```text")})
+    assert readme["selected"] == ["plan", "candidate"]  # check_quickstart.py finds no Python example now
+    deleted = change(repo, {"docs/engine/GUIDE.md": None})
+    assert deleted["focused"] == ["tests/test_docs.py"] and "docs" in deleted["selected"]
+
+
+def test_a_renamed_page_runs_only_the_link_check(repo):
+    write(repo, {"tests/test_cli_run.py": ("from os_optics.cli import main\n\ndef test_run():\n"
+                                           "    assert main(['project', 'run', 'p.json']) is None\n"),
+                 "docs/en/guide.md": "# Guide\n\n```bash\nos-optics project run p.json\n```\n"})
+    commit(repo)
+    plan = change(repo, rename=("docs/en/guide.md", "docs/en/start.md"))
+    assert plan["selected"] == ["plan", "docs"]
+
+
+def test_wrapped_and_continued_commands_run_their_check(repo):
+    write(repo, {"tests/test_cli_run.py": ("from os_optics.cli import main\n\ndef test_run():\n"
+                                           "    assert main(['project', 'run', 'p.json']) is None\n"),
+                 "docs/en/guide.md": "# Guide\n\n```bash\nos-optics project run p.json \\\n  --out-dir r\n```\n"})
+    commit(repo)
+    continued = change(repo, {"docs/en/guide.md": "# Guide\n\n```bash\nos-optics project run p.json \\\n  --out-dir s\n```\n"})
+    assert continued["focused"] == ["tests/test_cli_run.py"]
+    wrapped = change(repo, {"docs/en/guide.md": "# Guide\n\nRun `uv run --no-sync os-optics project run p.json`.\n"})
+    assert wrapped["focused"] == ["tests/test_cli_run.py"]
+    pyodide = change(repo, {"docs/en/guide.md": "# Guide\n\n```bash\npytest -m pyodide\n```\n"})
+    assert "engine-pyodide" in pyodide["selected"]
+
+
+
+def test_prose_in_package_data_runs_the_candidate_and_the_tests_of_its_reader(repo):
+    write(repo, {"src/os_optics/leaf.py": 'HELP = "help.md"\n\ndef leaf():\n    return 1\n',
+                 "src/os_optics/help.md": "# Help\n\nProse.\n"})
+    commit(repo)
+    plan = change(repo, {"src/os_optics/help.md": "# Help\n\nOther prose.\n"})
+    assert "candidate" in plan["selected"] and "tests/test_leaf.py" in plan["focused"]
+
+def test_a_url_in_the_pypi_description_runs_the_candidate(repo):
+    readme = REPO["docs/engine/README.md"] + "\nSource: https://github.com/example/other\n"
+    plan = change(repo, {"docs/engine/README.md": readme})
+    assert "candidate" in plan["selected"]  # check_dist.py reads the repositories a shipped page names
 
 def test_a_leaf_module_runs_the_tests_that_import_it_on_both_legs(repo):
     plan = change(repo, {"src/os_optics/leaf.py": "def leaf():\n    return 1  # same\n"})
@@ -271,7 +368,7 @@ def test_a_file_outside_the_package_and_the_tests_runs_what_names_it(repo):
 def test_a_document_named_in_a_package_docstring_does_not_run_the_package_s_tests(repo):
     write(repo, {"src/os_optics/config.py": '"""Tolerances; see docs/engine/GUIDE.md."""\nTOLERANCE = 1e-9\n'})
     commit(repo)
-    plan = change(repo, {"docs/engine/GUIDE.md": "# Guide\n\nOther prose.\n"})
+    plan = change(repo, {"docs/engine/GUIDE.md": "# Guide\n\nProse.\n\n| tolerance | 1e-9 |\n"})
     assert plan["focused"] == ["tests/test_docs.py"]
     assert "engine-pyodide" not in plan["selected"]
 
@@ -306,12 +403,18 @@ def test_pyproject_dependencies_and_metadata_select_differently(repo):
     assert modes(dependencies) == FULL
     assert {"engine-pyodide", "candidate", "evaluation"} <= set(dependencies["selected"])
     described = bumped.replace("a small engine", "a smaller engine")
-    metadata = change(repo, {"pyproject.toml": described})
+    shown = change(repo, {"pyproject.toml": described})  # what an index shows: the built metadata only
+    assert shown["selected"] == ["plan", "candidate"]
+    classified = change(repo, {"pyproject.toml": described.replace(
+        'requires-python', 'classifiers = ["Programming Language :: Python :: 3.14"]\nrequires-python')})
+    assert classified["selected"] == ["plan", "candidate"] and "engine-pyodide" not in classified["selected"]
+    entry = described.replace('os-optics = "os_optics.cli:main"', 'os-optics = "os_optics.cli:run"')
+    metadata = change(repo, {"pyproject.toml": entry})
     assert modes(metadata) == FOCUSED and "candidate" in metadata["selected"]
     assert set(metadata["focused"]) == {"tests/test_install.py", "tests/test_packaging_and_pyodide.py"}
     assert metadata["engine_markers"] == "not pyodide"
     assert "evaluation" not in metadata["selected"] and "engine-pyodide" not in metadata["selected"]
-    ruff = change(repo, {"pyproject.toml": described.replace("line-length = 120", "line-length = 100")})
+    ruff = change(repo, {"pyproject.toml": entry.replace("line-length = 120", "line-length = 100")})
     assert ruff["selected"] == ["plan", "repository"]
 
 
