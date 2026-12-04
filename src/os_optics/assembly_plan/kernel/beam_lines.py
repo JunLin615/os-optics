@@ -37,7 +37,6 @@ the Optical Simulation View and every assembly presentation nest and list the be
 letters of its geometric branch (``beam-2a``: the branch of ``beam-2`` its first splitter spawned).
 """
 
-# (validation) a comment in one engine module
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
