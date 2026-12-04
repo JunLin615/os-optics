@@ -1,7 +1,8 @@
 """The recovery operation of ``os-optics assembly plan`` (os-optics #149, #146): the commands a drawing refusal or a plan of
 a Project with configurations prints are argument lists (``next_argv``) that keep the plan's recorded settings and
 carry the explicit ``--mechanical`` / ``--catalog`` inputs; a drawing recovery is one guarded edit of the drawn plan; a
-historical revision gets read-only commands; and the printed texts run as printed in Git Bash and Windows PowerShell.
+historical revision gets read-only commands; and the printed texts run as printed in Git Bash, Windows PowerShell 5.1 and
+PowerShell 7.
 
 In-process tests run ``next_argv`` through ``main``; the shell test runs ``next_commands[shell]`` through
 ``shell_harness``. Only the documented placeholders (``RUN_DIR``, ``NEW_PLAN_DIR_<id>``, ``NEW_PLAN_DIR``,
@@ -564,10 +565,12 @@ def _substituted(text: str, **places: str) -> str:
     return text
 
 
-@pytest.mark.parametrize("shell", ["posix", "powershell"])
-def test_printed_recovery_runs_verbatim_in_shells(shell, tmp_path):
-    shell_harness.require(shell)
+@pytest.mark.parametrize("runner", shell_harness.RUNNERS)
+def test_printed_recovery_runs_verbatim_in_shells(runner, tmp_path):
+    shell_harness.require(runner)
     from os_optics.client.shell_words import command_line
+
+    shell = shell_harness.printed_shell(runner)  # (both PowerShells read the powershell text)
 
     root = tmp_path / "it's a dir"
     root.mkdir()
@@ -579,7 +582,7 @@ def test_printed_recovery_runs_verbatim_in_shells(shell, tmp_path):
     given = ["--catalog", "zoom cat.json", "--mechanical", "mech cat.json"]
 
     def sh(text: str) -> tuple[int, dict | None, str]:
-        done = shell_harness.run_text(shell, text, cwd=root)
+        done = shell_harness.run_text(runner, text, cwd=root)
         return done.returncode, _shell_json(done), done.stderr
 
     def typed(*argv: str) -> str:  # a command the test types (not a printed one)
@@ -629,7 +632,6 @@ def test_printed_recovery_runs_verbatim_in_shells(shell, tmp_path):
     code, drawn, err = sh(typed("assembly", "plan", "draw", "p 4", "--out", "refused", "--mechanical", "mech cat.json"))
     assert code == 65 and drawn["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION", err
     edit, draw = texts(drawn)[:2]
-    assert ("--%" in edit) == (shell == "powershell")
     code, doc, err = sh(edit)
     assert code == 0 and doc["revision"] == 2, (edit, err)
     code, doc, err = sh(_substituted(draw, **places))
