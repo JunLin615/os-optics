@@ -78,7 +78,7 @@ For example:
 
 ## Choose the checks
 
-A change runs the existing checks that exercise what it changes and what reads it. The whole suite is for an input
+A change runs the existing checks that exercise what it changes and what reads it. The full suite is for an input
 that most of the suite demonstrably shares. Reuse results a check already produced for the same inputs, such as the
 pull request's own CI run, instead of running it again.
 
