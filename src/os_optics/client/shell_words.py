@@ -22,13 +22,18 @@ is then the text for the device's first shell (``powershell`` on Windows), and `
   written in single quotes, each ``'`` as ``'"'"'``.
 * ``powershell``: an argument made only of ``[A-Za-z0-9_+=:./\\-]`` stays bare; any other one is written in single
   quotes, with each of the quote characters PowerShell reads as a single quote doubled. An argument that holds an ASCII
-  ``"`` (a JSON ``--op``) reaches a native program without its quotes when Windows PowerShell 5.1 passes it, so the
-  text stops parsing before it: the stop-parsing token ``--%`` follows the arguments before it, and that argument and
-  every later one are written with the Windows command-line rules (``subprocess.list2cmdline``), which the program reads
-  back unchanged. After ``--%`` PowerShell still expands ``%NAME%`` and ends the command at ``|`` or a line break, so an
-  argument there that holds ``%``, ``|``, CR or LF has no PowerShell text (``ValueError``). This text is for Windows
-  PowerShell, the only device where ``device_shells`` offers ``powershell``; the behaviour of ``--%`` under PowerShell
-  7.3 and later is not verified.
+  ``"`` (a JSON ``--op``) reaches a native program differently in each PowerShell: Windows PowerShell 5.1, and
+  PowerShell 7 with ``$PSNativeCommandArgumentPassing = 'Legacy'``, pass its quotes unescaped, while PowerShell 7.3 and
+  later in its default ``'Windows'`` mode, or in ``'Standard'``, escape them itself. Its text therefore picks the
+  argument by that variable: ``$(if ($PSNativeCommandArgumentPassing -in 'Standard', 'Windows') {RAW} else
+  {LEGACY})``, where ``RAW`` is the argument in single quotes and ``LEGACY`` the single-quoted Windows command-line form
+  (``subprocess.list2cmdline``) without the outer double quotes PowerShell adds itself to an argument with a space or
+  tab. The other arguments keep their own text. This is verified in Windows PowerShell 5.1 and PowerShell 7 in
+  ``'Windows'`` and ``'Standard'`` modes, with a bare program and with ``& 'quoted path'`` (5.1 has no such variable,
+  so it takes ``LEGACY``). Such an argument has no PowerShell text (``ValueError``) when it ends with a backslash
+  (PowerShell 7 in ``'Legacy'`` doubles it), holds CR or LF (a printed command is one line), or has spaces or tabs only
+  after an odd number of ``"`` (whether PowerShell then adds the outer double quotes itself depends on how it counts
+  an escaped ``\"``, which is not verified); a program name that holds ``"`` has none either.
 
 An argument that holds an ASCII ``"`` therefore never has a portable text (``quote_portable`` is None).
 
@@ -93,7 +98,7 @@ def quote_powershell(argument: str) -> str:
 
     if _POWERSHELL_BARE.fullmatch(argument):
         return argument
-    return "'" + _POWERSHELL_QUOTES.sub(lambda match: match.group(0) * 2, argument) + "'"
+    return _powershell_literal(argument)
 
 
 def quote_portable(argument: str) -> str | None:
@@ -111,15 +116,36 @@ def quote_portable(argument: str) -> str | None:
     return None
 
 
-#: The characters PowerShell still reads after the stop-parsing token ``--%``.
-_AFTER_STOP_PARSING = re.compile("[%|\r\n]")
-STOP_PARSING = "--%"
+#: The native argument passing modes in which PowerShell escapes an argument's ``"`` itself (PowerShell 7.3 and later).
+_ESCAPING_MODES = "'Standard', 'Windows'"
+
+
+def _powershell_literal(text: str) -> str:
+    """``text`` in PowerShell single quotes."""
+
+    return "'" + _POWERSHELL_QUOTES.sub(lambda match: match.group(0) * 2, text) + "'"
+
+
+def _powershell_double_quote_argument(argument: str) -> str:
+    """The PowerShell text of an argument that holds ``"``: the one for the shell's argument passing mode (module
+    docstring); ``ValueError`` when it has none."""
+
+    if argument.endswith("\\") or "\r" in argument or "\n" in argument:
+        raise ValueError("no PowerShell text: an argument that holds '\"' ends with a backslash or holds a line break")
+    blanks = [argument[:index].count('"') % 2 for index, char in enumerate(argument) if char in " \t"]
+    if blanks and 0 not in blanks:
+        raise ValueError("no PowerShell text: every space of an argument that holds '\"' is after an odd number of '\"'")
+    legacy = subprocess.list2cmdline([argument])
+    if blanks and legacy.startswith('"') and legacy.endswith('"'):
+        legacy = legacy[1:-1]
+    return (f"$(if ($PSNativeCommandArgumentPassing -in {_ESCAPING_MODES}) {{{_powershell_literal(argument)}}} "
+            f"else {{{_powershell_literal(legacy)}}})")
 
 
 def command_line(argv: Sequence[str], shell: str | None = None) -> str:
-    """``argv`` as one command line of ``shell`` (default: ``device_shell()``). ``powershell``: from the first argument
-    that holds ``"`` on, the text continues after ``--%`` (module docstring); ``ValueError`` when an argument there holds
-    ``%``, ``|``, CR or LF."""
+    """``argv`` as one command line of ``shell`` (default: ``device_shell()``). ``powershell``: an argument that holds
+    ``"`` is written for the shell's argument passing mode (module docstring); ``ValueError`` when such an argument or
+    the program name has no PowerShell text."""
 
     shell = shell or device_shell()
     if shell not in SHELLS:
@@ -127,15 +153,10 @@ def command_line(argv: Sequence[str], shell: str | None = None) -> str:
     arguments = [str(argument) for argument in argv]
     if shell == POSIX:
         return " ".join(quote_posix(argument) for argument in arguments)
-    words = []
-    for index, argument in enumerate(arguments):
-        if '"' in argument:
-            rest = arguments[index:]
-            if any(_AFTER_STOP_PARSING.search(word) for word in rest):
-                raise ValueError("no PowerShell text: an argument after one that holds '\"' holds '%', '|' or a line break")
-            return " ".join([*words, STOP_PARSING, subprocess.list2cmdline(rest)])
-        words.append(quote_powershell(argument))
-    return " ".join(words)
+    if arguments and '"' in arguments[0]:
+        raise ValueError("no PowerShell text: the program name holds '\"'")
+    return " ".join(_powershell_double_quote_argument(argument) if '"' in argument else quote_powershell(argument)
+                    for argument in arguments)
 
 
 def printed_command(argv: Sequence[str], shells: Sequence[str] | None = None) -> tuple[str, list[str], dict[str, str]]:

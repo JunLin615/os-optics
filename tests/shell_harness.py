@@ -1,19 +1,23 @@
 """Run a printed command text in a real shell of this device, as a person who pastes it does (executed verbatim).
 
+The runners (``RUNNERS``) and the printed text each one reads (``printed_shell``):
+
 * ``posix``: Git Bash on Windows (``usr/bin/bash.exe`` under the Git root found from ``git``; never
   ``System32\\bash.exe``, which is WSL), ``sh`` elsewhere. The text goes to ``bash --noprofile --norc -s`` / ``sh -s`` on
-  standard input (UTF-8, ending in a newline), so no Windows command-line layer re-parses it.
-* ``powershell``: Windows PowerShell 5.1 (``powershell.exe``), Windows only. The text goes in
-  ``-EncodedCommand`` (UTF-16LE, base64), followed by an exit statement on its own line (``--%`` takes the rest of its
-  line), which exits 127 when the program was not found (``$LASTEXITCODE`` is then ``$null``).
+  standard input (UTF-8, ending in a newline), so no Windows command-line layer re-parses it. Reads the ``posix`` text.
+* ``powershell``: Windows PowerShell 5.1 (``powershell.exe``), Windows only. Reads the ``powershell`` text.
+* ``pwsh``: PowerShell 7 (``pwsh.exe``), Windows only. Reads the ``powershell`` text too.
+
+A PowerShell text goes in ``-EncodedCommand`` (UTF-16LE, base64), followed by an exit statement on its own line, which
+exits 127 when the program was not found (``$LASTEXITCODE`` is then ``$null``).
 
 The child environment drops ``MSYS_NO_PATHCONV`` and ``MSYS2_ARG_CONV_EXCL`` (a person's Git Bash converts paths),
 ``PYTHONPATH``, ``PYTHONHOME``, ``OPENSCI_TOKEN``, ``OPENSCI_TOKEN_FILE`` and ``OS_OPTICS_MECHANICAL_CATALOG`` unless the
 caller sets them on purpose, and puts the running interpreter's directory (its console scripts) first on ``PATH``.
 
-``require(shell)`` gives the shell's command or skips: with ``OS_OPTICS_REQUIRE_SHELLS=1`` a missing Git Bash or Windows
-PowerShell on Windows fails the test instead; on CI (``CI`` set) a missing posix shell fails; elsewhere it skips with
-the reason. ``powershell`` is skipped on every other OS (no device there is offered PowerShell text).
+``require(runner)`` gives the runner's command or skips: with ``OS_OPTICS_REQUIRE_SHELLS=1`` a missing Git Bash, Windows
+PowerShell or PowerShell 7 on Windows fails the test instead; on CI (``CI`` set) a missing posix shell fails; elsewhere
+it skips with the reason. Both PowerShells are skipped on every other OS (no device there is offered PowerShell text).
 """
 
 from __future__ import annotations
@@ -30,7 +34,14 @@ import pytest
 
 POSIX = "posix"
 POWERSHELL = "powershell"
+PWSH = "pwsh"
+#: The printed texts: one for ``posix``, one for ``powershell``.
 SHELLS = (POSIX, POWERSHELL)
+#: The shells that run a printed text: Git Bash / sh, Windows PowerShell 5.1 and PowerShell 7.
+RUNNERS = (POSIX, POWERSHELL, PWSH)
+POWERSHELLS = (POWERSHELL, PWSH)
+#: How a skip or failure names each runner.
+RUNNER_NAMES = {POSIX: "posix", POWERSHELL: "Windows PowerShell", PWSH: "PowerShell 7 (pwsh)"}
 #: Removed from the child environment unless the caller's ``env`` sets them.
 SCRUBBED = ("MSYS_NO_PATHCONV", "MSYS2_ARG_CONV_EXCL", "PYTHONPATH", "PYTHONHOME", "OPENSCI_TOKEN", "OPENSCI_TOKEN_FILE",
             "OS_OPTICS_MECHANICAL_CATALOG")
@@ -57,8 +68,16 @@ def git_bash(git: str | os.PathLike[str] | None = None) -> Path | None:
     return None
 
 
+def printed_shell(runner: str) -> str:
+    """The printed text ``runner`` reads: ``powershell`` for both PowerShells, ``posix`` for ``posix``."""
+
+    if runner not in RUNNERS:
+        raise ValueError(f"runner is one of {', '.join(RUNNERS)}")
+    return POWERSHELL if runner in POWERSHELLS else POSIX
+
+
 def shell_command(shell: str) -> list[str] | None:
-    """The command that reads a text in ``shell`` (None when it is not on this device)."""
+    """The command that reads a text in the runner ``shell`` (None when it is not on this device)."""
 
     if shell == POSIX:
         if os.name == "nt":
@@ -66,23 +85,24 @@ def shell_command(shell: str) -> list[str] | None:
             return None if bash is None else [str(bash), "--noprofile", "--norc", "-s"]
         sh = shutil.which("sh")
         return None if sh is None else [sh, "-s"]
-    if shell == POWERSHELL:
+    if shell in POWERSHELLS:
         if os.name != "nt":
             return None
-        exe = shutil.which("powershell.exe") or shutil.which("powershell")
+        exe = shutil.which(shell + ".exe") or shutil.which(shell)
         return None if exe is None else [exe, "-NoProfile", "-NonInteractive"]
-    raise ValueError(f"shell is one of {', '.join(SHELLS)}")
+    raise ValueError(f"shell is one of {', '.join(RUNNERS)}")
 
 
 def require(shell: str) -> list[str]:
     """``shell_command(shell)``, or skip (fail under ``OS_OPTICS_REQUIRE_SHELLS=1`` and, for posix, on CI)."""
 
-    if shell == POWERSHELL and os.name != "nt":
+    if shell in POWERSHELLS and os.name != "nt":
         pytest.skip("PowerShell text is printed on Windows only")
     command = shell_command(shell)
     if command is not None:
         return command
-    reason = f"no {'Git Bash' if shell == POSIX and os.name == 'nt' else shell} shell on this device"
+    name = "Git Bash" if shell == POSIX and os.name == "nt" else RUNNER_NAMES[shell]
+    reason = f"no {name} shell on this device"
     if os.environ.get("OS_OPTICS_REQUIRE_SHELLS") == "1" or (shell == POSIX and os.environ.get("CI")):
         pytest.fail(reason + " (shell runs are required here)")
     pytest.skip(reason)
@@ -103,8 +123,8 @@ def child_env(env: Mapping[str, str] | None = None, *, base: Mapping[str, str] |
 
 def run_text(shell: str, text: str, *, cwd: str | os.PathLike[str], env: Mapping[str, str] | None = None,
              timeout: float = 1800) -> subprocess.CompletedProcess:
-    """Run ``text`` (one or more command lines) in ``shell`` with ``cwd``; the completed process (stdout and stderr as
-    UTF-8 text)."""
+    """Run ``text`` (one or more command lines) in the runner ``shell`` with ``cwd``; the completed process (stdout and
+    stderr as UTF-8 text)."""
 
     command = require(shell)
     if shell == POSIX:
@@ -122,5 +142,5 @@ def _decoded(done: subprocess.CompletedProcess) -> tuple[int, str, str]:
     return done.returncode, done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace")
 
 
-__all__ = ["POSIX", "POWERSHELL", "POWERSHELL_EXIT", "SCRUBBED", "SHELLS", "child_env", "git_bash", "require", "run_text",
-           "shell_command"]
+__all__ = ["POSIX", "POWERSHELL", "POWERSHELLS", "POWERSHELL_EXIT", "PWSH", "RUNNERS", "RUNNER_NAMES", "SCRUBBED", "SHELLS",
+           "child_env", "git_bash", "printed_shell", "require", "run_text", "shell_command"]

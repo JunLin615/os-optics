@@ -1,6 +1,9 @@
-"""The executed-shell harness (``shell_harness``) finds Git Bash from each Git layout and never takes WSL's bash."""
+"""The executed-shell harness (``shell_harness``) finds Git Bash from each Git layout and never takes WSL's bash, and each
+PowerShell runner is the edition it names."""
 
 from __future__ import annotations
+
+import json
 
 import pytest
 import shell_harness
@@ -31,3 +34,30 @@ def test_the_child_environment_drops_the_path_conversion_switches(monkeypatch):
     env = shell_harness.child_env({"OPENSCI_TOKEN_FILE": "kept on purpose"})
     assert not {"MSYS_NO_PATHCONV", "MSYS2_ARG_CONV_EXCL", "OPENSCI_TOKEN"} & set(env)
     assert env["OPENSCI_TOKEN_FILE"] == "kept on purpose"
+
+
+#: Prints the edition, the version and the native argument passing mode as JSON; no native program runs, so the text
+#: sets the exit code itself (the harness exits 127 when ``$LASTEXITCODE`` is ``$null``).
+EDITION = ("$info = @{edition = [string]$PSVersionTable.PSEdition; major = $PSVersionTable.PSVersion.Major; "
+           "minor = $PSVersionTable.PSVersion.Minor; passing = [string]$PSNativeCommandArgumentPassing}\n"
+           "Write-Output (ConvertTo-Json -Compress $info)\n"
+           "$global:LASTEXITCODE = 0")
+
+
+@pytest.mark.parametrize("runner", shell_harness.POWERSHELLS)
+def test_each_powershell_runner_is_the_edition_it_names(runner, tmp_path):
+    shell_harness.require(runner)
+    done = shell_harness.run_text(runner, EDITION, cwd=tmp_path)
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    info = json.loads(done.stdout.strip().splitlines()[-1])
+    if runner == shell_harness.POWERSHELL:
+        assert (info["edition"], info["major"]) == ("Desktop", 5), info
+    else:
+        assert info["edition"] == "Core" and (info["major"], info["minor"]) >= (7, 3), info
+        assert info["passing"] in ("Windows", "Standard"), info
+
+
+def test_each_runner_reads_its_printed_text():
+    assert [shell_harness.printed_shell(r) for r in shell_harness.RUNNERS] == ["posix", "powershell", "powershell"]
+    with pytest.raises(ValueError):
+        shell_harness.printed_shell("cmd")
