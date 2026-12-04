@@ -50,9 +50,10 @@ submitted line, in request order) (``details.reason`` ``REVIEW_INCONSISTENT``), 
 confirmation body that is not the BOM's lines with every recorded decision and its own applied (the same code and
 reason), so the body that is sent is always the named BOM changed only by recorded decisions. ``review_out_problem`` refuses a review output path that is one of the command's input files, or
 whose temporary name (``.<name>.partial`` beside it, which the writer replaces) is one, whatever its spelling
-(``REVIEW_OUT_COLLISION``); ``review_out_unwritable`` refuses one that cannot be created: its directory is missing or is
-not a directory, or the temporary name cannot be created there (``REVIEW_OUT_UNWRITABLE``, probed by creating and
-removing that name exclusively).
+(``REVIEW_OUT_COLLISION``); ``review_out_unwritable`` refuses one that cannot be written: its directory is missing or is
+not a directory, on Windows a name the file system cannot hold as a file (a device name, a stream) or an existing file
+that is read-only, or the temporary name cannot be created there (``REVIEW_OUT_UNWRITABLE``, probed by removing a
+temporary file an earlier attempt left, then creating and removing that name exclusively).
 
 Version ``1`` (``--schema-version 1``, for a service before BOM-only ordering) is the earlier part-list body: line ids
 are filled in (``L1..Ln``) when no line states one, ``mechanical_supply`` is ``NONE``, and a line with a ``purpose``
@@ -116,10 +117,22 @@ IS_DIRECTORY = "IS_DIRECTORY"
 PARENT_MISSING = "PARENT_MISSING"
 PARENT_NOT_A_DIRECTORY = "PARENT_NOT_A_DIRECTORY"
 NOT_CREATABLE = "NOT_CREATABLE"
+READ_ONLY = "READ_ONLY"
+#: The ``error`` of a Windows ``NOT_CREATABLE`` refused by its name before any file is touched: a name in the device
+#: namespace (``\\.\``), an NTFS alternate data stream (``NAME:STREAM``), or a name Windows reserves
+#: (``os.path.isreserved``: a device name such as ``NUL`` or ``CON`` with any extension, a name ending in a dot or space,
+#: a character a file name cannot hold).
+DEVICE_NAMESPACE = "DEVICE_NAMESPACE"
+ALTERNATE_DATA_STREAM = "ALTERNATE_DATA_STREAM"
+RESERVED_NAME = "RESERVED_NAME"
 FIRST_ROUND = 1
 #: The permissions of the temporary file ``review_out_unwritable`` creates and removes at once (readable by its owner only).
 PROBE_FILE_MODE = 0o600
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+#: The reserved-name rules of ``ntpath.isreserved`` (Python 3.13), for the Pythons before it.
+_WINDOWS_RESERVED_CHARACTERS = frozenset({chr(code) for code in range(32)} | set('"*:<>?|/\\'))
+_WINDOWS_DEVICE_NAMES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+                                  | {f"{port}{digit}" for port in ("COM", "LPT") for digit in "123456789\xb9\xb2\xb3"})
 
 
 def _invalid(message: str, **details: Any) -> LocalInputError:
@@ -553,34 +566,70 @@ def review_out_problem(out: str | Path, inputs: Mapping[str, str | Path]) -> dic
     target = Path(out)
     if os.path.isdir(target):
         return {"review_out": str(out), "reason": IS_DIRECTORY}
-    staged = staged_path(target)
-    for written, extra in ((target, {}), (staged, {"staged_path": str(staged)})):
+    written: list[tuple[Path, dict[str, str]]] = [(target, {})]
+    if target.name:  # (a path without a final name, such as the Windows device namespace's //./NUL, has no temporary one)
+        staged = staged_path(target)
+        written.append((staged, {"staged_path": str(staged)}))
+    for path_written, extra in written:
         for reason, path in inputs.items():
-            if _same_file(written, path):
+            if _same_file(path_written, path):
                 return {"review_out": str(out), "reason": reason, "input": str(path), **extra}
     return None
 
 
+def _windows_reserved_name(name: str) -> bool:
+    """Whether Windows reserves the file name ``name`` (``ntpath.isreserved`` of Python 3.13 for one name)."""
+
+    if name[-1:] in (".", " "):
+        return name not in (".", "..")
+    if _WINDOWS_RESERVED_CHARACTERS.intersection(name):
+        return True
+    return name.partition(".")[0].rstrip(" ").upper() in _WINDOWS_DEVICE_NAMES
+
+
+def _windows_name_error(out: str | Path, target: Path) -> str | None:
+    """Why Windows cannot hold the final name of ``out`` as a file, or None (only on Windows)."""
+
+    if os.name != "nt":
+        return None
+    if os.fspath(out).replace("/", "\\").startswith("\\\\.\\"):
+        return DEVICE_NAMESPACE
+    if ":" in target.name:  # (``Path.name`` holds no drive)
+        return ALTERNATE_DATA_STREAM
+    if getattr(os.path, "isreserved", _windows_reserved_name)(target.name):
+        return RESERVED_NAME
+    return None
+
+
 def review_out_unwritable(out: str | Path) -> dict[str, Any] | None:
-    """Why the review file cannot be created at ``out``, or None: its directory does not exist (``PARENT_MISSING``) or
-    is not a directory (``PARENT_NOT_A_DIRECTORY``), or its temporary name cannot be created there (``NOT_CREATABLE``,
-    ``details.error``: a name the file system cannot hold, a directory that cannot be written). The probe creates the
-    temporary name exclusively and removes it at once; a temporary file an earlier attempt left is not touched (the
-    writer replaces it). Call it after ``review_out_problem``, which makes sure that name is no input."""
+    """Why the review file cannot be written to ``out``, or None. On Windows, a final name the file system cannot hold
+    as a file, refused before anything is touched (``NOT_CREATABLE``, ``details.error`` ``DEVICE_NAMESPACE``,
+    ``ALTERNATE_DATA_STREAM`` or ``RESERVED_NAME``); its directory does not exist (``PARENT_MISSING``) or is not a
+    directory (``PARENT_NOT_A_DIRECTORY``); on Windows, an existing file at ``out`` that is read-only, which cannot be
+    replaced there (``READ_ONLY``; elsewhere a read-only file is replaced); or its temporary name cannot be created there
+    (``NOT_CREATABLE``, ``details.error``: a name the file system cannot hold, a directory that cannot be written, a
+    temporary file an earlier attempt left that cannot be removed). The probe removes such a leftover, then creates the
+    temporary name exclusively and removes it at once. Call it after ``review_out_problem``, which makes sure that name
+    is no input."""
 
     target = Path(out)
     parent = target.parent
     details: dict[str, Any] = {"review_out": str(out), "directory": str(parent)}
+    name_error = _windows_name_error(out, target)
+    if name_error is not None:
+        return {**details, "reason": NOT_CREATABLE, "error": name_error}
     if not os.path.lexists(parent):
         return {**details, "reason": PARENT_MISSING}
     if not os.path.isdir(parent):
         return {**details, "reason": PARENT_NOT_A_DIRECTORY}
+    if os.name == "nt" and os.path.lexists(target) and not os.access(target, os.W_OK):
+        return {**details, "reason": READ_ONLY}
     staged = staged_path(target)
     if os.path.isdir(staged):
         return {**details, "reason": NOT_CREATABLE, "staged_path": str(staged), "error": "IsADirectoryError"}
-    if os.path.lexists(staged):
-        return None
     try:
+        if os.path.lexists(staged):
+            os.unlink(staged)  # (left by an earlier attempt; the writer would delete it too)
         os.close(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, PROBE_FILE_MODE))
     except (OSError, ValueError) as exc:
         return {**details, "reason": NOT_CREATABLE, "staged_path": str(staged), "error": type(exc).__name__}

@@ -5,9 +5,11 @@ confirmed -- against the stand-in Commercial API (``commerce_stub``, BOM-only fa
 from __future__ import annotations
 
 import json
+import ntpath
 import os
+import stat
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +20,8 @@ from os_optics.assembly_plan.schemas import BomReviewV1
 from os_optics.cli import main
 from os_optics.cli_commerce import TOKEN_FILE_WITHHELD, _selection_argv
 from os_optics.client import RECOVERY_HINTS, OpenSciClient, Recovery, canonical_json_bytes, idempotency_key_for
-from os_optics.client.bom_review import bom_request_digest, confirmation_problems, purchase_bom_body
+from os_optics.client.bom_review import (_windows_reserved_name, bom_request_digest, confirmation_problems,
+                                        purchase_bom_body)
 from os_optics.client.errors import CONFIRM_BOM_HINT
 from os_optics.client.shell_words import command_path, printed_command
 from test_commerce_cli import token_file
@@ -651,6 +654,111 @@ def test_review_out_that_cannot_be_created_is_refused_before_sending(env, capsys
     stub.state.requests.clear()
     code, refused = cli(capsys, "order", "quote", str(bom), "--confirm", str(first), "--review-out", out)
     assert code == 64 and refused["error"]["code"] == "REVIEW_OUT_UNWRITABLE" and stub.state.requests == []
+
+
+#: --review-out names that pass the probe of the temporary name but whose write would fail after the quote was sent:
+#: kind -> (why it is Windows only, or None; details.reason; details.error, or None).
+WRITE_WOULD_FAIL = {
+    "device-nul": ("only Windows reserves device names", "NOT_CREATABLE", "RESERVED_NAME"),
+    "device-con": ("only Windows reserves device names", "NOT_CREATABLE", "RESERVED_NAME"),
+    "device-nul-with-extension": ("only Windows reserves device names", "NOT_CREATABLE", "RESERVED_NAME"),
+    "device-aux-with-two-extensions": ("only Windows reserves device names", "NOT_CREATABLE", "RESERVED_NAME"),
+    "device-com-superscript-one": ("only Windows reserves device names", "NOT_CREATABLE", "RESERVED_NAME"),
+    "device-namespace": ("only Windows has the device namespace \\\\.\\", "NOT_CREATABLE", "DEVICE_NAMESPACE"),
+    "stream-on-the-bom": ("only Windows (NTFS) has alternate data streams", "NOT_CREATABLE", "ALTERNATE_DATA_STREAM"),
+    "stream-on-another-name": ("only Windows (NTFS) has alternate data streams", "NOT_CREATABLE",
+                               "ALTERNATE_DATA_STREAM"),
+    "read-only-review-file": ("only Windows refuses to replace a read-only file", "READ_ONLY", None),
+    "leftover-that-cannot-be-removed": (None, "NOT_CREATABLE", "PermissionError"),
+}
+
+
+def _files(folder: Path) -> dict[str, bytes | None]:
+    """Every name under ``folder`` with its bytes (None for a directory)."""
+
+    return {path.relative_to(folder).as_posix(): None if path.is_dir() else path.read_bytes()
+            for path in folder.rglob("*")}
+
+
+def _write_would_fail(kind: str, tmp_path: Path, restore: list[Callable[[], None]]) -> str:
+    """The --review-out of ``kind`` (relative to ``tmp_path``, the current directory); ``restore`` gets what undoes the
+    permissions it changed."""
+
+    windows_only = WRITE_WOULD_FAIL[kind][0]
+    if windows_only and os.name != "nt":
+        pytest.skip(windows_only)
+    names = {"device-nul": "NUL", "device-con": "CON", "device-nul-with-extension": "nul.json",
+             "device-aux-with-two-extensions": "aux.review.json", "device-com-superscript-one": "com\xb9.json",
+             "stream-on-the-bom": "bom.json:rev", "stream-on-another-name": "other.json:rev"}
+    if kind in names:
+        return names[kind] if kind.startswith("stream") else str(tmp_path / names[kind])
+    if kind == "device-namespace":
+        return "\\\\.\\NUL"
+    if kind == "read-only-review-file":
+        review = tmp_path / "r.json"
+        review.write_text("an earlier review the person keeps", encoding="utf-8")
+        os.chmod(review, stat.S_IREAD)
+        restore.append(lambda: os.chmod(review, stat.S_IREAD | stat.S_IWRITE))
+        return str(review)
+    assert kind == "leftover-that-cannot-be-removed"
+    if os.name == "nt":  # a read-only leftover: Windows does not delete it
+        leftover = tmp_path / ".r.json.partial"
+        leftover.write_text("left by an attempt that was stopped", encoding="utf-8")
+        os.chmod(leftover, stat.S_IREAD)
+        restore.append(lambda: os.chmod(leftover, stat.S_IREAD | stat.S_IWRITE))
+        return str(tmp_path / "r.json")
+    if os.geteuid() == 0:
+        pytest.skip("root removes files from a read-only directory: permissions do not apply")
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    (locked / ".r.json.partial").write_text("left by an attempt that was stopped", encoding="utf-8")
+    locked.chmod(0o555)  # the leftover cannot be removed, nor a new name created
+    restore.append(lambda: locked.chmod(0o755))
+    return str(locked / "r.json")
+
+
+@pytest.mark.parametrize("kind", list(WRITE_WOULD_FAIL))
+def test_review_out_whose_write_would_fail_is_refused_before_sending(env, capsys, stub, tmp_path, monkeypatch, kind):
+    """A final name the probe of the temporary name accepts, but the write after the quote would fail on (Windows
+    device and stream names, a read-only review file, a leftover temporary file that cannot be removed), is refused
+    before anything is sent, and the probe leaves no file behind."""
+
+    monkeypatch.chdir(tmp_path)
+    restore: list[Callable[[], None]] = []
+    try:
+        stub.state.bom_unavailable = {POST}  # the service would answer CHANGES_REQUIRED
+        bom = write_bom(tmp_path / "bom.json", THREE)
+        out = _write_would_fail(kind, tmp_path, restore)
+        _, reason, error = WRITE_WOULD_FAIL[kind]
+        before = _files(tmp_path)
+        code, refused = cli(capsys, "order", "quote", str(bom), "--review-out", out)
+        assert code == 64 and refused["error"]["code"] == "REVIEW_OUT_UNWRITABLE", refused
+        details = refused["error"]["details"]
+        assert details["reason"] == reason and details.get("error") == error, details
+        if kind.startswith("leftover"):
+            assert Path(details["staged_path"]).name == ".r.json.partial"
+        assert stub.state.requests == [] and _files(tmp_path) == before
+        assert not (tmp_path / ".bom.json").exists() and not (tmp_path / ".other.json").exists()
+        # the same with --confirm: nothing is sent either
+        _, first = quoted_with_changes(capsys, stub, bom, THREE)
+        stub.state.requests.clear()
+        before = _files(tmp_path)
+        code, refused = cli(capsys, "order", "quote", str(bom), "--confirm", str(first), "--review-out", out)
+        assert code == 64 and refused["error"]["code"] == "REVIEW_OUT_UNWRITABLE", refused
+        assert refused["error"]["details"]["reason"] == reason
+        assert stub.state.requests == [] and _files(tmp_path) == before
+    finally:
+        for undo in restore:
+            undo()
+
+
+@pytest.mark.skipif(not hasattr(ntpath, "isreserved"), reason="ntpath.isreserved is new in Python 3.13")
+def test_the_reserved_names_refused_before_python_3_13_are_those_of_ntpath_isreserved():
+    names = ["NUL", "nul.json", "CON", "con", "aux.review.json", "PRN.txt", "Com1", "lpt9.txt", "COM\xb9", "lpt\xb3.x",
+             "CONIN$", "conout$.json", "nul .json", "COM0", "COM10", "LPT", "NULL", "nul_x.json", " con", "r.json.",
+             "r.json ", ".", "..", "what?.json", "a<b", "a|b", "a*b", 'a"b', "tab\there", "bom.json:rev", "bom.json",
+             "bom.review.json", ".bom.review.json.partial"]
+    assert {name: _windows_reserved_name(name) for name in names} == {name: ntpath.isreserved(name) for name in names}
 
 
 def test_the_probe_leaves_nothing_behind_and_a_leftover_temporary_file_is_replaced(env, capsys, stub, tmp_path, monkeypatch):
