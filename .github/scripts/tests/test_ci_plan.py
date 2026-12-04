@@ -417,7 +417,10 @@ WINDOWS_TESTS = " ".join(ci_plan.WINDOWS_TESTS)
 def runs_windows(plan: dict) -> bool:
     outputs = plan["outputs"]
     assert (outputs["windows"] == "true") == ("windows" in plan["selected"])
-    assert outputs["windows_tests"] == (WINDOWS_TESTS if outputs["windows"] == "true" else "")
+    if outputs["windows"] == "true":
+        assert outputs["windows_tests"].startswith(WINDOWS_TESTS)
+    else:
+        assert outputs["windows_tests"] == ""
     return outputs["windows"] == "true"
 
 
@@ -442,6 +445,27 @@ def test_the_shell_harness_and_the_tests_that_use_it_run_the_windows_job(repo):
     assert runs_windows(change(repo, {"tests/test_shell_words.py": REPO["tests/test_shell_words.py"] + "# more\n"}))
     # a test the Windows job runs by name, without the harness
     assert runs_windows(change(repo, {"tests/test_bom_quote_cli.py": "def test_quote():\n    pass\n"}))
+
+
+def test_a_changed_harness_test_runs_on_windows_and_helpers_of_the_windows_tests_run_the_job(repo):
+    # a test that runs commands through the harness is run there too, not only the fixed list
+    plan = change(repo, {"tests/test_recovery.py": REPO["tests/test_recovery.py"] + "# more\n"})
+    assert runs_windows(plan) and plan["outputs"]["windows_tests"] == WINDOWS_TESTS + " tests/test_recovery.py"
+    listed = change(repo, {"tests/test_shell_words.py": REPO["tests/test_shell_words.py"] + "# more\n"})
+    assert listed["outputs"]["windows_tests"] == WINDOWS_TESTS
+    # a helper module the Windows tests import, and the conftest pytest loads for them
+    write(repo, {"tests/stub_server.py": "def serve():\n    return 1\n",
+                 "tests/test_shell_words.py": "import shell_harness\nfrom stub_server import serve\n\n"
+                                              "def test_words():\n    assert serve()\n"})
+    commit(repo)
+    assert runs_windows(change(repo, {"tests/stub_server.py": "def serve():\n    return 2\n"}))
+    assert runs_windows(change(repo, {"tests/conftest.py": REPO["tests/conftest.py"] + "# more\n"}))
+    # a helper only other tests import does not
+    assert not runs_windows(change(repo, {"tests/helpers.py": REPO["tests/helpers.py"] + "# more\n"}))
+
+
+def test_a_printer_that_stops_using_the_printed_command_module_runs_the_windows_job(repo):
+    assert runs_windows(change(repo, {"src/os_optics/recovery.py": "def recover():\n    return 'os-optics plan'\n"}))
 
 
 def test_other_changes_do_not_run_the_windows_job(repo):

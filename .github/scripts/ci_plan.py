@@ -761,6 +761,7 @@ class Selection:
     focused: set[str] = field(default_factory=set)
     install: bool = False
     reasons: dict[str, list[str]] = field(default_factory=dict)
+    windows_tests: set[str] = field(default_factory=set)  # changed harness tests beyond WINDOWS_TESTS
 
     def add(self, path: str, reason: str, *jobs: str, full: Iterable[str] = (), focused: Iterable[str] = (),
             install: bool = False) -> None:
@@ -788,6 +789,7 @@ class Plan:
     markers: str
     reasons: list[tuple[str, str]]
     everything: bool = False
+    windows_tests: list[str] = field(default_factory=lambda: list(WINDOWS_TESTS))
 
     def outputs(self) -> dict[str, str]:
         include = []
@@ -803,7 +805,7 @@ class Plan:
         result["engine_matrix"] = json.dumps({"include": include}, separators=(",", ":"))
         result["engine_tests"] = " ".join(self.focused) if focused else ""
         result["engine_markers"] = self.markers
-        result["windows_tests"] = " ".join(WINDOWS_TESTS) if "windows" in self.selected else ""
+        result["windows_tests"] = " ".join(self.windows_tests) if "windows" in self.selected else ""
         return result
 
     def as_json(self) -> dict:
@@ -957,6 +959,7 @@ class _Planner:
         self.tree, self.event, self.base_given = tree, event, base_given
         self.index = Index(tree, [path for status, path in self.changes if status == "D"])
         self.sel = Selection()
+        self._helpers: set[str] | None = None
 
     # -- shared pieces
 
@@ -1091,21 +1094,37 @@ class _Planner:
         elif path.startswith("src/") and node_of(SHELL_WORDS) in self._direct_imports(status, path):
             reason = "prints commands (imports shell_words): Windows shells"
         elif TEST_FILE.match(path) and SHELL_HARNESS in self._direct_imports(status, path):
-            reason = "runs commands through the shell harness: Windows shells"
+            reason = "runs commands through the shell harness: Windows shells (and runs there)"
+            if status != "D":
+                self.sel.windows_tests.add(path)
+        elif path in self._windows_helpers():
+            reason = "a helper the Windows tests import: Windows shells"
         else:
             return
         self.sel.add(path, reason, "windows")
 
+    def _windows_helpers(self) -> set[str]:
+        """The modules under ``tests/`` that are not test files and that the Windows tests import (directly or through
+        other modules), and ``tests/conftest.py``, which pytest loads for them."""
+        if self._helpers is None:
+            index = self.index
+            files = {test.split("::", 1)[0] for test in WINDOWS_TESTS} | {SHELL_HARNESS}
+            reached = index.closure(node_of(path) for path in files if path in index.paths)
+            paths = {index.node_paths.get(node, node) for node in reached}
+            self._helpers = {path for path in paths if path.startswith("tests/") and path.endswith(".py")
+                             and not TEST_FILE.match(path)} | {"tests/conftest.py"}
+        return self._helpers
+
     def _direct_imports(self, status: str, path: str) -> set[str]:
-        """What a file imports itself: at the head, or for a deleted file, at the base."""
+        """What a file imports itself, at the head and at the base: a modified file that stops importing a module
+        still selects what that module selected."""
         index = self.index
-        if status != "D":
-            return index.edges.get(node_of(path), set())
-        text = self.tree.read_base(path)
-        if text is None:
-            return set()
-        source, readers = index._read(path, text), set()
-        return source.imports.union(*(index._resolve(package, name, readers) for package, name in source.names))
+        imports = set() if status == "D" else set(index.edges.get(node_of(path), set()))
+        text = None if status == "A" else self.tree.read_base(path)
+        if text is not None:
+            source, readers = index._read(path, text), set()
+            imports |= source.imports.union(*(index._resolve(package, name, readers) for package, name in source.names))
+        return imports
 
     def _other(self, path: str) -> None:
         sel, name = self.sel, path.rsplit("/", 1)[-1]
@@ -1355,8 +1374,10 @@ class _Planner:
         markers = "not pyodide" if install else "not pyodide and not install"
         reasons = [(path, "; ".join(why) if why else "no job") for path, why in sel.reasons.items()]
         focused_out = focused if any(legs[leg]["mode"] == "focused" for leg in LEGS) else []
+        covered = {test.split("::", 1)[0] for test in WINDOWS_TESTS}
+        windows = [*WINDOWS_TESTS, *sorted(t for t in sel.windows_tests if t in index.paths and t not in covered)]
         return Plan([job for job in JOBS if job in jobs], legs, focused_out, self._seconds(focused_out),
-                    index.suite_seconds, markers, reasons)
+                    index.suite_seconds, markers, reasons, windows_tests=windows)
 
 
 def plan_changes(changes: Sequence[tuple[str, str]], tree: Tree, event: str = "pull_request",
