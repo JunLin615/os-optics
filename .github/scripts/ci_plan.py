@@ -830,12 +830,13 @@ class Plan:
         return "\n".join(lines + rows) + "\n"
 
 
-def _evaluation_allowed(event: str, base_given: bool) -> bool:
-    return event == "pull_request" or (event == "workflow_dispatch" and base_given)
+def _evaluation_allowed(event: str) -> bool:
+    # Pull requests only: the comparison times the trial merge against its first parent.
+    return event == "pull_request"
 
 
-def plan_everything(reason: str, event: str = "pull_request", base_given: bool = False) -> Plan:
-    jobs = set(JOBS) - (set() if _evaluation_allowed(event, base_given) else {"evaluation"})
+def plan_everything(reason: str, event: str = "pull_request") -> Plan:
+    jobs = set(JOBS) - (set() if _evaluation_allowed(event) else {"evaluation"})
     legs = {leg: {"mode": "full", "shards": FULL_SHARDS} for leg in LEGS}
     return Plan([job for job in JOBS if job in jobs], legs, [], 0.0, 0.0, "not pyodide", [("*", reason)], True)
 
@@ -954,9 +955,9 @@ def _flatten_toml(data: Mapping, prefix: str = "") -> dict[str, object]:
 
 
 class _Planner:
-    def __init__(self, changes: Sequence[tuple[str, str]], tree: Tree, event: str, base_given: bool):
+    def __init__(self, changes: Sequence[tuple[str, str]], tree: Tree, event: str):
         self.changes = [(status, path) for status, path in changes]
-        self.tree, self.event, self.base_given = tree, event, base_given
+        self.tree, self.event = tree, event
         self.index = Index(tree, [path for status, path in self.changes if status == "D"])
         self.sel = Selection()
         self._helpers: set[str] | None = None
@@ -1346,7 +1347,7 @@ class _Planner:
     def _finish(self) -> Plan:
         sel, index = self.sel, self.index
         jobs = set(sel.jobs)
-        if not _evaluation_allowed(self.event, self.base_given):
+        if not _evaluation_allowed(self.event):
             jobs.discard("evaluation")
         install = sel.install or bool(sel.full_legs)
         excluded = set(index.browser_tests) | index.pyodide_only | (set() if install else index.install_only)
@@ -1380,14 +1381,13 @@ class _Planner:
                     index.suite_seconds, markers, reasons, windows_tests=windows)
 
 
-def plan_changes(changes: Sequence[tuple[str, str]], tree: Tree, event: str = "pull_request",
-                 base_given: bool = True) -> Plan:
+def plan_changes(changes: Sequence[tuple[str, str]], tree: Tree, event: str = "pull_request") -> Plan:
     """The plan for ``(status, path)`` changes of ``tree`` (status ``A``/``M``/``D``; a rename as ``D`` old + ``A``
     new)."""
-    planner = _Planner(changes, tree, event, base_given)
+    planner = _Planner(changes, tree, event)
     for status, path in planner.changes:
         if path in (".github/workflows/ci.yml", ".github/scripts/ci_plan.py"):
-            plan = plan_everything(f"{path}: defines or plans every CI job", event, base_given)
+            plan = plan_everything(f"{path}: defines or plans every CI job", event)
             plan.reasons = [(path, "defines or plans every CI job: everything")]
             return plan
     return planner.run()
@@ -1470,16 +1470,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"cannot resolve the head commit {args.head!r}", file=sys.stderr)
         return 2
     if args.all:
-        plan = plan_everything("--all: everything", event, bool(base))
+        plan = plan_everything("--all: everything", event)
     elif not base or ZERO.match(base):
-        plan = plan_everything("no base commit: everything", event, False)
+        plan = plan_everything("no base commit: everything", event)
     elif (resolved := resolve(base)) is None:
-        plan = plan_everything(f"base {base} cannot be resolved: everything", event, False)
+        plan = plan_everything(f"base {base} cannot be resolved: everything", event)
     else:
         try:
-            plan = plan_changes(git_changes(resolved, head), git_tree(resolved, head), event, True)
+            plan = plan_changes(git_changes(resolved, head), git_tree(resolved, head), event)
         except subprocess.CalledProcessError as error:  # the diff or a blob of the commits cannot be read
-            plan = plan_everything(f"git failed ({' '.join(map(str, error.cmd[:3]))}): everything", event, True)
+            plan = plan_everything(f"git failed ({' '.join(map(str, error.cmd[:3]))}): everything", event)
     _write(os.environ.get("GITHUB_OUTPUT"), github_outputs(plan.outputs()))
     _write(os.environ.get("GITHUB_STEP_SUMMARY"), plan.summary())
     print(json.dumps(plan.as_json(), indent=1) if args.json else plan.summary())
