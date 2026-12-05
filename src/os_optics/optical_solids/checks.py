@@ -771,8 +771,7 @@ def _sampled_contact(a: PlacedBody, b: PlacedBody) -> Contact | None:
     best: Contact | None = None
     for src, dst in ((a, b), (b, a)):
         heap: list[tuple[float, int, Patch, float, float]] = []
-        near = [(n, patch, u, v, local) for n, (patch, u, v, w) in enumerate(src.samples) if dst.near_box(local := dst.to_local(w))]
-        for (n, patch, u, v, _local), d in zip(near, dst.body.depths([item[4] for item in near]), strict=True):
+        for n, patch, u, v, d in _sample_depths(src, dst):
             if d == -math.inf:
                 continue
             item = (d, n, patch, u, v)
@@ -794,6 +793,21 @@ def _sampled_contact(a: PlacedBody, b: PlacedBody) -> Contact | None:
                 where_dst = _deepest_piece(dst, point)
                 best = Contact(d, point, patch.where if src is a else where_dst, where_dst if src is a else patch.where)
     return best
+
+
+def _sample_depths(src: PlacedBody, dst: PlacedBody):
+    """``(n, patch, u, v, depth in dst)`` of each sample of ``src`` near ``dst``'s box: one point at a time, or measured
+    together when ``dst`` has a facet solid (its depths are array operations over the facets)."""
+
+    if not any(isinstance(piece, Facets) for piece in dst.body.pieces):
+        for n, (patch, u, v, w) in enumerate(src.samples):
+            local = dst.to_local(w)
+            if dst.near_box(local):
+                yield n, patch, u, v, dst.body.depth(local)
+        return
+    near = [(n, patch, u, v, local) for n, (patch, u, v, w) in enumerate(src.samples) if dst.near_box(local := dst.to_local(w))]
+    for (n, patch, u, v, _local), d in zip(near, dst.body.depths([item[4] for item in near]), strict=True):
+        yield n, patch, u, v, d
 
 
 def _deepest_piece(placed: PlacedBody, world: Vec3) -> str:

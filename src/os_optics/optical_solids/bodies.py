@@ -29,7 +29,6 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from functools import cached_property
 from decimal import Decimal
 from typing import Any
 
@@ -452,27 +451,34 @@ class Facets:
     medium: str
     allowance_mm: float = 0.0
     approximation: str = "FACETED_EXACT"
+    #: Derived once from the facets when the body is built (the arrays every depth query reads).
+    corners: Any = field(init=False, repr=False)
+    low: Any = field(init=False, repr=False)
+    high: Any = field(init=False, repr=False)
+    _boxes: tuple[Any, Any] = field(init=False, repr=False)
+    _edges: tuple[Any, ...] = field(init=False, repr=False)
+    _pseudonormals: tuple[Any, Any, Any] = field(init=False, repr=False)
 
-    @cached_property
-    def corners(self) -> Any:
+    def __post_init__(self) -> None:
+        for name, make in (("corners", self._make_corners), ("low", self._make_low), ("high", self._make_high),
+                           ("_boxes", self._make_boxes), ("_edges", self._make_edges), ("_pseudonormals", self._make_pseudonormals)):
+            object.__setattr__(self, name, make())
+
+    def _make_corners(self) -> Any:
         """``T x 3 x 3``: each facet's corners."""
 
         return self.vertices[self.triangles]
 
-    @cached_property
-    def low(self) -> Any:
+    def _make_low(self) -> Any:
         return self.vertices.min(axis=0)
 
-    @cached_property
-    def high(self) -> Any:
+    def _make_high(self) -> Any:
         return self.vertices.max(axis=0)
 
-    @cached_property
-    def _boxes(self) -> tuple[Any, Any]:
+    def _make_boxes(self) -> tuple[Any, Any]:
         return self.corners.min(axis=1), self.corners.max(axis=1)
 
-    @cached_property
-    def _edges(self) -> tuple[Any, Any, Any, Any, Any, Any]:
+    def _make_edges(self) -> tuple[Any, Any, Any, Any, Any, Any]:
         """Each facet's corners ``a``, edge vectors ``b - a``, ``c - a``, the Gram terms ``e0.e0``, ``e0.e1``, ``e1.e1``
         and its (unnormalized) normal."""
 
@@ -482,8 +488,7 @@ class Facets:
         e0, e1 = b - a, c - a
         return a, e0, e1, _rows_dot(e0, e0), _rows_dot(e0, e1), _rows_dot(e1, e1), np.cross(e0, e1)  # type: ignore[return-value]
 
-    @cached_property
-    def _pseudonormals(self) -> tuple[Any, Any, Any]:
+    def _make_pseudonormals(self) -> tuple[Any, Any, Any]:
         """``(facet, edge, corner)``: each facet's unit normal (``T x 3``), the pseudonormal of each facet's edge ``k`` from
         corner ``k`` to corner ``k + 1`` (``T x 3 x 3``) and of each vertex (``V x 3``)."""
 
