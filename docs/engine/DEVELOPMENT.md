@@ -62,8 +62,7 @@ When a PR changes something evaluation time can depend on, such as a module `ben
 the benchmarks, the dependencies or an input most results pass through, CI compares GitHub's trial merge with its first
 parent. Open **Checks → engine evaluation comparison → Details → Summary** and find **Engine evaluation comparison**.
 The table shows the two commit SHAs, each pair's base and candidate elapsed times, percentage change and phase deltas.
-A regression or an invalid comparison fails that job and with it `CI result`, which blocks merging. A manual CI run
-given a `base` commit compares that commit with the run's commit.
+A regression or an invalid comparison fails that job and with it `CI result`, which blocks merging.
 
 CI checks that each wheel installs under its own lock. For timings it tries the trial merge's lock for both wheels,
 then the base lock if needed. This also supports a PR that drops a package still required by the base wheel. The
@@ -118,28 +117,14 @@ all registered phases, including `return_analysis`, `write` and `reply`.
   and `received_at` gives the kind of check. `latency_ms` measures through the API return of caller `RUN_STOPPED`.
 - Missing coverage or an unsuccessful stop is reported as an error and the benchmark exits 1. Latency is descriptive.
 
-### Scheduled main reports
+### Full reports
 
-The **Engine evaluation benchmark** workflow runs the full suite daily at 03:23 UTC, checking out `main` when its job
-starts. The run summary shows the measured SHA, artifact and run ID. Use the measured SHA to identify a report, since
-the schedule event SHA can precede the checkout. Successful runs upload `evaluation-benchmark-<SHA>.json` in the
-`evaluation-benchmark-<SHA>` artifact for up to 90 days, subject to repository retention. The PR check uses the paired
-fixture comparison described above.
-
-To keep a report beyond retention, download it and keep its run URL, measured SHA and JSON together outside Actions.
-To find a report, query the artifact name for the associated run IDs, then download the chosen result:
+No workflow measures `main` on a schedule; a PR gets the paired comparison described above. To record a full report
+of a checkout, run the whole suite with the stop exercises and keep the JSON with the commit it measured:
 
 ```bash
-repo=JunLin615/os-optics
-sha=FULL_MEASURED_SHA
-artifact="evaluation-benchmark-$sha"
-gh api --method GET --paginate "repos/$repo/actions/artifacts" -f name="$artifact" \
-    --jq '.artifacts[] | select(.expired == false) | .workflow_run.id'
-gh run download RUN_ID --repo "$repo" --name "$artifact"
+uv run --no-sync python benchmarks/bench_evaluation.py --analyses --exercise-stops --json evaluation-benchmark.json
 ```
-
-Verify that the downloaded report's `commit_sha` matches its filename, and use its environment and input hashes when
-reading historical timings.
 
 ## Working on the ray tracer
 

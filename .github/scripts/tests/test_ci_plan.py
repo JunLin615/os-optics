@@ -320,9 +320,10 @@ def test_a_shared_core_file_runs_both_legs_in_full_with_pyodide_and_evaluation(r
     assert modes(version) == FULL and "candidate" in version["selected"]
 
 
-def test_a_push_never_runs_the_evaluation_comparison(repo):
-    plan = change(repo, {"src/os_optics/config.py": "TOLERANCE = 1e-10\n"}, event="push")
-    assert modes(plan) == FULL and "evaluation" not in plan["selected"]
+def test_only_a_pull_request_runs_the_evaluation_comparison(repo):
+    for number, event in enumerate(("push", "workflow_dispatch", "schedule")):
+        plan = change(repo, {"src/os_optics/config.py": f"TOLERANCE = 1e-1{number}\n"}, event=event)
+        assert modes(plan) == FULL and "evaluation" not in plan["selected"]
 
 
 def test_a_renamed_module_runs_the_importers_of_its_old_name_the_docs_and_the_candidate(repo):

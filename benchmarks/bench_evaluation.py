@@ -825,21 +825,6 @@ def write_report(args: argparse.Namespace, report: dict, text: str) -> None:
     print(text)
 
 
-def scheduled_metadata(args: argparse.Namespace, fixtures: list[str]) -> dict:
-    inputs = {name: digest((HERE / name / "project.json").read_bytes()) for name in fixtures}
-    if args.analyses and "coherent_field" in args.analyses_fixtures.split(","):
-        inputs["coherent_field"] = digest(json.dumps(coherent_field_project(), sort_keys=True).encode())
-    inputs["candidates"] = digest(Path(args.candidates).read_bytes())
-    inputs["configurations"] = digest(CONFIGURED.read_bytes())
-    inputs["harness"] = digest(Path(__file__).read_bytes())
-    return {"commit_sha": os.environ["BENCHMARK_COMMIT_SHA"], "event_sha": os.environ.get("GITHUB_SHA"),
-            "run_id": os.environ.get("GITHUB_RUN_ID"), "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
-            "environment": {**runtime_metadata(), "runner_image_os": os.environ.get("ImageOS"),
-                            "runner_image_version": os.environ.get("ImageVersion"),
-                            "threads": {name: os.environ.get(name) for name in THREAD_ENV}},
-            "input_sha256": inputs}
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--repeats", type=int, default=5)
@@ -906,8 +891,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.exercise_stops:
         report["stops"] = exercise_stops()
         text += "\n" + stops_markdown(report["stops"])
-    if "BENCHMARK_COMMIT_SHA" in os.environ:
-        report.update(scheduled_metadata(args, fixtures))
     write_report(args, report, text)
     return 1 if report.get("stops", {}).get("errors") else 0
 

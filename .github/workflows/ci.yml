@@ -2,9 +2,14 @@ name: CI
 
 # The Engine's checks on GitHub-hosted runners. `plan` (.github/scripts/ci_plan.py) compares this commit with its base
 # and selects the jobs whose inputs changed, and for each native-suite leg the whole suite or only the affected test
-# files; no base (a manual run without one) selects everything. `CI result` is the one result the branch rules read: it
-# passes only when every selected job succeeded and every other job was skipped. Policy:
+# files; no usable base (such as a zero `before`) selects everything. `CI result` is the one result the branch rules
+# read: it passes only when every selected job succeeded and every other job was skipped. Policy:
 # CONTRIBUTING.md#choose-the-checks.
+#
+# Triggers: a pull request runs on its head (GitHub's trial merge) each time it is opened, updated or reopened. A push
+# to main runs once per merge: the main ruleset accepts changes only as a pull request's merge commit, with no bypass,
+# so the push's `before` is the merge's first parent. Nothing else starts this workflow: no schedule, manual run or
+# topic-branch push. Releases are release.yml.
 #
 # Every job but `windows` (windows-latest) runs on ubuntu-latest. Pull-request code never receives a write token or
 # secrets: no privileged pull-request trigger, read-only contents permission, actions pinned by full commit SHA, and
@@ -13,19 +18,14 @@ on:
   pull_request:
   push:
     branches: [main]
-  workflow_dispatch:
-    inputs:
-      base:
-        description: "Select jobs as for a change from this commit or ref to the dispatched head (empty: run all)"
-        required: false
-        type: string
-        default: ""
 
 permissions:
   contents: read
 
+# A pull request's runs share one group, and a new head cancels the run of the old one. Each push to main has its own
+# group: a push plans only from its own `before`, so a cancelled or replaced run would leave a merge unchecked.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -38,7 +38,8 @@ env:
 
 jobs:
   plan:
-    # The base: a pull request's merge commit's first parent, a push's previous main, a dispatch's `base` input.
+    # The base: a pull request's merge commit's first parent, or a push's `before` (the merge's first parent). Any
+    # other event fails here; the triggers above start none.
     name: plan
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -57,7 +58,6 @@ jobs:
       engine_tests: ${{ steps.plan.outputs.engine_tests }}
       engine_markers: ${{ steps.plan.outputs.engine_markers }}
       windows_tests: ${{ steps.plan.outputs.windows_tests }}
-      base: ${{ steps.plan.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,29 +67,13 @@ jobs:
         id: plan
         env:
           EVENT_BEFORE: ${{ github.event.before }}
-          DISPATCH_BASE: ${{ inputs.base }}
         run: |
           case "$GITHUB_EVENT_NAME" in
             pull_request) PLAN_BASE=$(git rev-parse --verify --quiet 'HEAD^1' || true) ;;
             push) PLAN_BASE=$EVENT_BEFORE ;;
             *)
-              PLAN_BASE=$DISPATCH_BASE
-              if [[ "$PLAN_BASE" == -* ]]; then
-                echo "::error::the base input is not a commit or ref: $PLAN_BASE"
-                exit 1
-              fi
-              if [ -n "$PLAN_BASE" ]; then
-                # a branch or tag named as base is not in this shallow checkout: fetch it and plan from its commit
-                if ! sha=$(git rev-parse --verify --quiet --end-of-options "$PLAN_BASE^{commit}"); then
-                  sha=""
-                  if git fetch --no-tags --depth=1 --end-of-options origin "$PLAN_BASE"; then
-                    sha=$(git rev-parse --verify --quiet 'FETCH_HEAD^{commit}' || true)
-                  fi
-                fi
-                PLAN_BASE=${sha:-$PLAN_BASE}
-                # the evaluation job compares against this same commit
-                echo "base=$sha" >> "$GITHUB_OUTPUT"
-              fi
+              echo "::error::CI runs only for pull requests and pushes to main, not for $GITHUB_EVENT_NAME"
+              exit 1
               ;;
           esac
           export PLAN_BASE
@@ -339,11 +323,10 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: false
       - name: Lint changed Python lines
-        # Against the pull-request base, the push base, or the commit plan resolved a dispatch's `base` input to (else
-        # the parent commit).
+        # Against the pull-request base or the push base (else the parent commit).
         env:
           LINT_BASE: >-
-            ${{ github.event.pull_request.base.sha || github.event.before || needs.plan.outputs.base || 'HEAD^' }}
+            ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
         run: uv run --locked --isolated --only-group lint diff-quality --violations=ruff.check --fail-under=100 --compare-branch "$LINT_BASE"
       - name: Install the test runner
         run: python -m pip install "pytest==9.1.1"
@@ -437,8 +420,8 @@ jobs:
 
   evaluation:
     # The evaluation timings of this commit's wheel against the base's (.github/scripts/ci_evaluation_comparison.sh,
-    # benchmarks/bench_evaluation.py --compare): a gated regression fails the job. Pull requests (base: the merge
-    # commit's first parent) and dispatches with a `base` input only.
+    # benchmarks/bench_evaluation.py --compare): a gated regression fails the job. Pull requests only (base: the merge
+    # commit's first parent).
     name: engine evaluation comparison
     needs: plan
     if: needs.plan.outputs.evaluation == 'true'
@@ -460,19 +443,6 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: false
-      - name: The dispatch base (the commit plan resolved the `base` input to)
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          PLAN_BASE: ${{ needs.plan.outputs.base }}
-        run: |
-          if ! [[ "$PLAN_BASE" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
-            echo "::error::plan gave no base commit for this dispatch: '$PLAN_BASE'"
-            exit 1
-          fi
-          if ! git cat-file -e "$PLAN_BASE^{commit}" 2> /dev/null; then
-            git fetch --no-tags --depth=1 origin "$PLAN_BASE"
-          fi
-          echo "EVALUATION_BASE=$PLAN_BASE" >> "$GITHUB_ENV"
       - name: Engine evaluation comparison
         shell: bash
         run: bash .github/scripts/ci_evaluation_comparison.sh
