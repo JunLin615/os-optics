@@ -430,8 +430,17 @@ behind it. Section letters are kept so that references to them stay valid.
   recovered, and no Gaussian beam is stated behind them. Facets are coplanar within 4 sqrt(3) times the coordinates' rounding (at
   least 1e-10 mm, at most 1e-4 of the part's size): a face whose corners are given coarser than that (two decimals on a 10 mm part)
   splits into several, whose shared edges divide a beam; a real bend smaller than that tolerance is traced flat (stated by
-  `FACET_FACE_FITTED` above 1e-5 of the part's size). A face's outline has at most 1024 corners (more: traced facet by facet). An
+  `FACET_FACE_FITTED` above 1e-5 of the part's size). A face around holes (the annular face of a ring mount, a tube or a plate
+  with bores) is one face with its holes as openings: a beam whose chief ray passes a hole keeps its power, and the part of it on
+  the face around the hole is light beside the element, not taken out of the beam (a mount's bore does not vignette the beam;
+  the planes behind it read a power bounded below by 0, `POWER_TAKEN_BEFORE_PLANE`). A face's outlines have at most 1024 corners
+  together; a face with more, or whose hole touches its outline or another hole, is traced facet by facet. An
   open sheet between two media, a crystal on a side of the facets, more than 1024 planar faces and closed facets whose shells
-  cross, overlap or touch (two parts in contact) are refused (`FACET_SURFACE_NOT_TRACED`). The return-light analysis examines every pair of faces of a solid within its work limit: from about
+  cross, overlap or touch (two parts in contact) are refused (`FACET_SURFACE_NOT_TRACED`). The optical-solid check takes the
+  facets themselves as a facet solid's body. Tessellated facets are known only within their stated chord deviation of the
+  part's true surface, so two bodies sharing no more than the chord deviations of their tessellated facets touch
+  (`OPTICAL_BODIES_TOUCH`, reason `WITHIN_CHORD_DEVIATION`): a true interference that small is not refused, and a contact
+  of a facet solid with another body is never refused as light crossing between them (the check does not read which facets
+  light crosses). The return-light analysis examines every pair of faces of a solid within its work limit: from about
   60 faces it reaches the default limit and the power upper bounds that read it are withheld (`RETURN_ANALYSIS_BUDGET`). Diffraction at facet edges is not modelled; no CAD file
   format (STL, STEP, OBJ) is read: the facets are stated as vertices and triangles.

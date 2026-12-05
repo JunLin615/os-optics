@@ -21,9 +21,12 @@ on the planes of every patch whose outline it is on, in the least-squares sense)
 along one line, so neighbouring patches share their edges exactly and no ray passes between them; at a vertex where four
 or more fitted planes meet, the outlines meet within the planes' deviations.
 
-A patch whose outline is not one simple polygon (a patch around a hole, a patch touching itself at a corner), or has more
-than ``MAX_FACET_OUTLINE_CORNERS`` corners, is traced triangle by triangle. Every outline corner is a mesh vertex (moved
-onto the planes it lies on).
+A patch around holes (the annular face of a ring, a tube or a plate with bores) is one plane surface too: its clear
+aperture is its outer outline less its holes (inner outlines), when every outline is a simple polygon, the holes lie inside
+the outer outline and apart from each other and no two outlines cross or touch. A patch whose outlines are not such a
+region (a patch touching itself at a corner, an outline crossing another after the corners moved), or that has more than
+``MAX_FACET_OUTLINE_CORNERS`` outline corners in all, is traced triangle by triangle. Every outline corner is a mesh vertex
+(moved onto the planes it lies on).
 
 Pure Python floats (correctly rounded IEEE operations, no fused multiply-add): the same patches, planes and outlines in
 every runtime.
@@ -54,7 +57,7 @@ COPLANAR_MAX_FRACTION = 1e-4
 #: A face fitted to facets whose corners lie farther from its plane than this fraction of the mesh's extent is stated in a
 #: notice (``FACET_FACE_FITTED``): a bend of the part that small is traced flat.
 FITTED_FACE_NOTICE_FRACTION = 1e-5
-#: The most corners a patch's outline keeps (more: the patch is traced triangle by triangle).
+#: The most corners a patch's outlines keep, its holes' included (more: the patch is traced triangle by triangle).
 MAX_FACET_OUTLINE_CORNERS = 1024
 #: The base of the decimals coordinates are written in, and the significand bits of a single-precision (float32) number.
 _DECIMAL_BASE = 10.0
@@ -69,7 +72,8 @@ class Patch:
     """One planar patch: its triangles (mesh indices, ascending), its plane (``origin``: its outline's first corner, on the
     plane; ``normal``: unit, toward the positive side, ``u_axis``: unit, in the plane; ``v = normal x u``), its outline:
     the mesh vertices ``loop`` in order and their ``(u, v)`` coordinates ``polygon`` (counter-clockwise), and
-    ``deviation_mm``: the farthest any of its triangles' corners lies from the plane (0 for one triangle)."""
+    ``deviation_mm``: the farthest any of its triangles' corners lies from the plane (0 for one triangle). ``holes`` and
+    ``hole_polygons``: the same for each hole of a patch around holes (each counter-clockwise, in the patch's frame)."""
 
     triangles: tuple[int, ...]
     group: int
@@ -79,6 +83,8 @@ class Patch:
     loop: tuple[int, ...]
     polygon: tuple[tuple[float, float], ...]
     deviation_mm: float = 0.0
+    holes: tuple[tuple[int, ...], ...] = ()
+    hole_polygons: tuple[tuple[tuple[float, float], ...], ...] = ()
 
     @property
     def first(self) -> int:
@@ -174,9 +180,10 @@ def _frame(points: Sequence[Sequence[float]], normal: Vec) -> tuple[Vec, Vec, tu
     return origin, u_axis, tuple(polygon)  # type: ignore[return-value]
 
 
-def _outline(members: Sequence[int], triangles: Sequence[Sequence[int]]) -> list[int] | None:
-    """The boundary of a set of triangles as one loop of mesh vertices, in the triangles' sense, or ``None`` when it is not
-    one loop (a hole, two pieces, a corner the boundary passes twice)."""
+def _outlines(members: Sequence[int], triangles: Sequence[Sequence[int]]) -> list[list[int]] | None:
+    """The boundary of a set of triangles as loops of mesh vertices, in the triangles' sense (each loop from its least
+    vertex, the loops by their least vertex), or ``None`` when a vertex starts two boundary edges (the boundary passes a
+    corner twice)."""
     directed = {(t[i], t[(i + 1) % 3]) for k in members for t in (triangles[k],) for i in range(3)}
     successor: dict[int, int] = {}
     for a, b in directed:
@@ -185,18 +192,22 @@ def _outline(members: Sequence[int], triangles: Sequence[Sequence[int]]) -> list
         if a in successor:
             return None
         successor[a] = b
-    if not successor:  # pragma: no cover - a finite set of triangles has a boundary
-        return None
-    start = min(successor)
-    loop = [start]
-    while True:
-        nxt = successor[loop[-1]]
-        if nxt == start:
-            break
-        if len(loop) > len(successor):  # pragma: no cover - a vertex with one successor each closes its loop
-            return None
-        loop.append(nxt)
-    return loop if len(loop) == len(successor) else None
+    loops = []
+    left = set(successor)
+    while left:
+        start = min(left)
+        loop = [start]
+        left.discard(start)
+        while True:
+            nxt = successor[loop[-1]]
+            if nxt == start:
+                break
+            if nxt not in left:  # pragma: no cover - a vertex with one successor each closes its loop
+                return None
+            loop.append(nxt)
+            left.discard(nxt)
+        loops.append(loop)
+    return loops
 
 
 def _straight(points: Sequence[tuple[float, float]]) -> list[int]:
@@ -230,6 +241,34 @@ def _segments_meet(a, b, c, d) -> bool:
             or (o3 == 0 and _on_segment(c, d, a)) or (o4 == 0 and _on_segment(c, d, b)))
 
 
+def _meeting_edges(rings: Sequence[Sequence[tuple[float, float]]], within: bool) -> tuple[tuple[int, int], tuple[int, int]] | None:
+    """The first two edges ``(ring, edge)`` that cross or touch, found by a sweep along ``u`` (only edges whose ``u`` and
+    ``v`` ranges overlap are compared): edges of one ring (``within``; neighbours sharing their corner apart) or of two
+    different rings (otherwise)."""
+    boxes = []
+    for r, points in enumerate(rings):
+        n = len(points)
+        for i in range(n):
+            (ax, ay), (bx, by) = points[i], points[(i + 1) % n]
+            boxes.append((min(ax, bx), max(ax, bx), min(ay, by), max(ay, by), r, i))
+    boxes.sort()
+    for k, (_u_lo, u_hi, v_lo, v_hi, r, i) in enumerate(boxes):
+        for other_lo, _other_hi, other_v_lo, other_v_hi, s, j in boxes[k + 1:]:
+            if other_lo > u_hi:
+                break
+            if other_v_lo > v_hi or other_v_hi < v_lo or (r == s) != within:
+                continue
+            points, others = rings[r], rings[s]
+            if within:
+                n = len(points)
+                a, b = (i, j) if i < j else (j, i)
+                if b == a + 1 or (a == 0 and b == n - 1):
+                    continue  # neighbours share a corner
+            if _segments_meet(points[i], points[(i + 1) % len(points)], others[j], others[(j + 1) % len(others)]):
+                return ((r, i), (s, j)) if (r, i) < (s, j) else ((s, j), (r, i))
+    return None
+
+
 def outline_problem(points: Sequence[tuple[float, float]]) -> str | None:
     """Why ``points`` is not a simple counter-clockwise polygon of at most ``MAX_FACET_OUTLINE_CORNERS`` corners (``None``:
     it is one): the checks of ``shared_contracts.common.polygons.polygon_problem`` without its limit of
@@ -242,28 +281,56 @@ def outline_problem(points: Sequence[tuple[float, float]]) -> str | None:
         return f"a facet outline has at most {MAX_FACET_OUTLINE_CORNERS} corners, got {n}"
     if len(set(points)) != n:
         return "a polygon's corners are distinct"
-    boxes = []
-    for i in range(n):
-        (ax, ay), (bx, by) = points[i], points[(i + 1) % n]
-        boxes.append((min(ax, bx), max(ax, bx), min(ay, by), max(ay, by), i))
-    boxes.sort()
-    for k, (u_lo, u_hi, v_lo, v_hi, i) in enumerate(boxes):
-        for other_lo, _other_hi, other_v_lo, other_v_hi, j in boxes[k + 1:]:
-            if other_lo > u_hi:
-                break
-            if other_v_lo > v_hi or other_v_hi < v_lo:
-                continue
-            a, b = (i, j) if i < j else (j, i)
-            if b == a + 1 or (a == 0 and b == n - 1):
-                continue  # neighbours share a corner
-            if _segments_meet(points[a], points[(a + 1) % n], points[b], points[(b + 1) % n]):
-                return f"a polygon's edges do not cross or touch: edges {a} and {b} meet"
+    met = _meeting_edges((points,), True)
+    if met is not None:
+        (_r, a), (_s, b) = met
+        return f"a polygon's edges do not cross or touch: edges {a} and {b} meet"
     for i in range(n):
         a, b, c = points[i - 1], points[i], points[(i + 1) % n]
         if _orientation(a, b, c) == 0 and not _on_segment(a, c, b):
             return f"a polygon's edges do not fold back on themselves (at corner {i})"
     if not signed_area_twice(points) > 0:
         return "a polygon's corners run counter-clockwise (positive area): reverse their order"
+    return None
+
+
+def _contains(points: Sequence[tuple[float, float]], p: tuple[float, float]) -> bool:
+    """Whether ``p`` lies inside the simple polygon ``points`` (crossings of the ray from ``p`` toward ``+u``; a point on
+    the boundary is not decided)."""
+    inside = False
+    n = len(points)
+    for i in range(n):
+        (ax, ay), (bx, by) = points[i], points[(i + 1) % n]
+        if (ay > p[1]) != (by > p[1]) and p[0] < ax + (bx - ax) * (p[1] - ay) / (by - ay):
+            inside = not inside
+    return inside
+
+
+def face_problem(outline: Sequence[tuple[float, float]], holes: Sequence[Sequence[tuple[float, float]]] = ()) -> str | None:
+    """Why ``outline`` less ``holes`` is not a face the trace takes as one plane (``None``: it is one): every outline a
+    simple counter-clockwise polygon (``outline_problem``), at most ``MAX_FACET_OUTLINE_CORNERS`` corners in all, no edge
+    of one outline crossing or touching an edge of another, every hole inside ``outline`` and outside the other holes."""
+    problem = outline_problem(outline)
+    if problem is not None or not holes:
+        return problem
+    corners = len(outline) + sum(len(hole) for hole in holes)
+    if corners > MAX_FACET_OUTLINE_CORNERS:
+        return f"a facet face has at most {MAX_FACET_OUTLINE_CORNERS} outline corners, its holes' included, got {corners}"
+    for k, hole in enumerate(holes):
+        problem = outline_problem(hole)
+        if problem is not None:
+            return f"hole {k}: {problem}"
+    rings = (outline, *holes)
+    met = _meeting_edges(rings, False)
+    if met is not None:
+        (r, _i), (s, _j) = met
+        return f"a face's outlines do not cross or touch: {'the outline' if r == 0 else f'hole {r - 1}'} meets hole {s - 1}"
+    for k, hole in enumerate(holes):
+        if not _contains(outline, hole[0]):
+            return f"hole {k} lies outside the face's outline"
+        for j, other in enumerate(holes):
+            if j != k and _contains(other, hole[0]):
+                return f"hole {k} lies inside hole {j}"
     return None
 
 
@@ -427,26 +494,26 @@ def planar_patches(vertices: Sequence[Sequence[float]], triangles: Sequence[Sequ
         n = normals[k]
         return _Plane([k], group_of[k], n, _dot(n, vertices[triangles[k][0]]), False, 0.0)
 
-    # outlines; a patch with no single outline loop is traced triangle by triangle
-    pieces: list[tuple[_Plane, list[int]]] = []
+    # outlines; a patch whose outlines are not one face (``face_problem``) is traced triangle by triangle
+    pieces: list[tuple[_Plane, list[list[int]]]] = []
     for plane in planes:
-        loop = _outline(plane.members, triangles) if len(plane.members) > 1 else list(triangles[plane.members[0]])
-        if loop is None or (plane.fitted and _patch(plane, loop, vertices, {}) is None):
+        loops = _outlines(plane.members, triangles) if len(plane.members) > 1 else [list(triangles[plane.members[0]])]
+        if loops is None or (plane.fitted and _patch(plane, loops, vertices, {}) is None):
             # (decided before the corners move, so that the triangles' own planes take part in moving them)
-            pieces.extend((single(k), list(triangles[k])) for k in plane.members)
+            pieces.extend((single(k), [list(triangles[k])]) for k in plane.members)
         else:
-            pieces.append((plane, loop))
+            pieces.append((plane, loops))
     corners = _snapped(vertices, pieces) if any(p.fitted for p, _ in pieces) else {}
 
     patches: list[Patch] = []
-    for plane, loop in pieces:
-        patch = _patch(plane, loop, vertices, corners)
+    for plane, loops in pieces:
+        patch = _patch(plane, loops, vertices, corners)
         if patch is not None:
             patches.append(patch)
             continue
-        # (not one simple polygon: the patch's triangles one by one)
+        # (not one face: the patch's triangles one by one)
         for k in plane.members:
-            one = _patch(single(k), list(triangles[k]), vertices, corners)
+            one = _patch(single(k), [list(triangles[k])], vertices, corners)
             if one is None:  # pragma: no cover - a valid (non-degenerate) facet is a simple triangle
                 raise ValueError(f"facet {k} has no simple outline")
             patches.append(one)
@@ -454,13 +521,13 @@ def planar_patches(vertices: Sequence[Sequence[float]], triangles: Sequence[Sequ
     return patches
 
 
-def _snapped(vertices, pieces: list[tuple[_Plane, list[int]]]) -> dict[int, Vec]:
-    """Every outline vertex of a fitted patch moved onto the planes of the patches whose outlines it is on (``_snap``),
-    where some of them miss it by more than ``COPLANAR_FLOOR_MM``."""
+def _snapped(vertices, pieces: list[tuple[_Plane, list[list[int]]]]) -> dict[int, Vec]:
+    """Every outline vertex of a fitted patch (its holes' included) moved onto the planes of the patches whose outlines it
+    is on (``_snap``), where some of them miss it by more than ``COPLANAR_FLOOR_MM``."""
     on: dict[int, list[tuple[Vec, float]]] = {}
     fitted: set[int] = set()
-    for plane, loop in pieces:
-        for i in loop:
+    for plane, loops in pieces:
+        for i in (i for loop in loops for i in loop):
             on.setdefault(i, []).append((plane.normal, plane.offset))
             if plane.fitted:
                 fitted.add(i)
@@ -472,9 +539,9 @@ def _snapped(vertices, pieces: list[tuple[_Plane, list[int]]]) -> dict[int, Vec]
     return out
 
 
-def _patch(plane: _Plane, loop: list[int], vertices, corners: dict[int, Vec]) -> Patch | None:
-    """The patch of ``plane`` with its outline ``loop`` (``None``: the outline is not a simple polygon of at most
-    ``MAX_FACET_OUTLINE_CORNERS`` corners)."""
+def _ring(plane: _Plane, loop: list[int], vertices, corners: dict[int, Vec]) -> tuple[list[Vec], list[int]]:
+    """An outline's corners in space (moved and projected onto a fitted plane) and its mesh vertices, straight corners left
+    out of an outline of more than three."""
     normal = plane.normal
     if not plane.fitted and not any(i in corners for i in loop):
         points = [vertices[i] for i in loop]
@@ -482,15 +549,37 @@ def _patch(plane: _Plane, loop: list[int], vertices, corners: dict[int, Vec]) ->
         points = [_project(corners.get(i, vertices[i]), normal, plane.offset) for i in loop]
     if len(loop) > 3:
         keep = _straight(_frame(points, normal)[2])
-        if len(keep) < 3:
-            return None
         points, loop = [points[k] for k in keep], [loop[k] for k in keep]
-    origin, u_axis, polygon = _frame(points, normal)
-    if outline_problem(polygon) is not None:
+    return points, loop
+
+
+def _patch(plane: _Plane, loops: list[list[int]], vertices, corners: dict[int, Vec]) -> Patch | None:
+    """The patch of ``plane`` with its outlines ``loops`` in the triangles' sense: the one running counter-clockwise is its
+    outline, those running clockwise its holes (``None``: not a face, ``face_problem``)."""
+    normal = plane.normal
+    rings = [_ring(plane, loop, vertices, corners) for loop in loops]
+    if any(len(loop) < 3 for _points, loop in rings):
         return None
-    return Patch(tuple(plane.members), plane.group, origin, normal, u_axis, tuple(loop), polygon, plane.deviation)
+    if len(rings) > 1:
+        origin, u_axis, _polygon = _frame(rings[0][0], normal)
+        v_axis = _cross(normal, u_axis)
+        areas = [signed_area_twice([(_dot(_sub(p, origin), u_axis), _dot(_sub(p, origin), v_axis)) for p in points]) for points, _loop in rings]
+        outer = [k for k, area in enumerate(areas) if area > 0.0]
+        if len(outer) != 1:
+            return None
+        rings.insert(0, rings.pop(outer[0]))
+    (points, loop), inner = rings[0], rings[1:]
+    origin, u_axis, polygon = _frame(points, normal)
+    v_axis = _cross(normal, u_axis)
+    # (a hole runs clockwise in the triangles' sense: turned counter-clockwise from the same first corner)
+    holes = tuple((hole_loop[0], *hole_loop[:0:-1]) for _p, hole_loop in inner)
+    hole_polygons = tuple(tuple((_dot(_sub(p, origin), u_axis), _dot(_sub(p, origin), v_axis)) for p in (hole_points[0], *hole_points[:0:-1]))
+                          for hole_points, _l in inner)
+    if face_problem(polygon, hole_polygons) is not None:
+        return None
+    return Patch(tuple(plane.members), plane.group, origin, normal, u_axis, tuple(loop), polygon, plane.deviation, holes, hole_polygons)
 
 
 __all__ = ["COPLANAR_FLOOR_MM", "COPLANAR_MAX_FRACTION", "COPLANAR_QUANTA", "COPLANAR_TOL_MM", "FITTED_FACE_NOTICE_FRACTION",
-           "MAX_FACET_OUTLINE_CORNERS", "MAX_POLYGON_VERTICES", "Patch", "coordinate_quantum", "coplanar_tolerance", "mesh_extent",
-           "outline_problem", "planar_patches", "triangle_normal"]
+           "MAX_FACET_OUTLINE_CORNERS", "MAX_POLYGON_VERTICES", "Patch", "coordinate_quantum", "coplanar_tolerance", "face_problem",
+           "mesh_extent", "outline_problem", "planar_patches", "triangle_normal"]

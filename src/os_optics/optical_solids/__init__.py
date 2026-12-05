@@ -29,8 +29,12 @@ solids of revolution on one axis (lens trains: the largest axial overlap of thei
 pair is searched on sampled boundary points of both bodies (points well outside the other body's box skipped) and
 refined on the deepest ones. The bodies are optical solids only
 (``bodies``): the glass between surfaces, a surface set's solid, the physical design body of a thin coated element (behind
-a mirror's coated face), an aperture stop's stated plate minus its opening --
-never mounts, posts or boards (lab mechanics stay in ``layout`` / ``assembly``, for a lab assembly only).
+a mirror's coated face), an aperture stop's stated plate minus its opening, a facet solid's closed facets themselves (a
+``FACET_SOLID``, convex or not: a lens may sit inside a ring mount, tube or cell of facets) -- never mounts, posts or boards
+of the lab layout (lab mechanics stay in ``layout`` / ``assembly``, for a lab assembly only). Tessellated facets
+(``TESSELLATED_FROM_CAD``) lie within their stated ``max_chord_deviation_mm`` of the part's true surface: two bodies that
+share no more than the chord deviations of their tessellated facets (summed) touch (``OPTICAL_BODIES_TOUCH`` INFO,
+``reason`` ``WITHIN_CHORD_DEVIATION``, the shared depth and the allowance); deeper they overlap.
 
 Per compound unit: ``MEMBER_OUTSIDE_ENVELOPE`` (error, ``checks.envelope_issues``) when a member reaches outside the
 unit's declared envelope; ``OPTICAL_BODIES_OVERLAP`` (error, ``checks.intrusion_issues``, ``other_region``
@@ -73,7 +77,7 @@ from .checks import (
     intrusion_issues,
     pair_issues,
 )
-from .report import ERROR, ERROR_CODES, INFO, WARNING, OpticalSolidsReport, SolidIssue
+from .report import ERROR, ERROR_CODES, INFO, WARNING, WITHIN_CHORD_DEVIATION, OpticalSolidsReport, SolidIssue
 
 Vec3 = tuple[float, float, float]
 Quat = tuple[float, float, float, float]
@@ -212,6 +216,7 @@ __all__ = [
     "INFO",
     "TOLERANCE_MM",
     "WARNING",
+    "WITHIN_CHORD_DEVIATION",
     "OpticalBody",
     "OpticalSolidsReport",
     "PlacedBody",

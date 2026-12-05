@@ -22,6 +22,10 @@ ZONE_CLEAR_APERTURE = "CLEAR_APERTURE"
 ZONE_OUTSIDE_CLEAR_APERTURE = "OUTSIDE_CLEAR_APERTURE"
 ZONE_UNIT_ENVELOPE = "UNIT_ENVELOPE"
 ZONES = (ZONE_CLEAR_APERTURE, ZONE_OUTSIDE_CLEAR_APERTURE, ZONE_UNIT_ENVELOPE)
+#: ``SolidIssue.reason`` of an ``OPTICAL_BODIES_TOUCH`` whose bodies share volume no deeper than the chord deviation their
+#: tessellated facets state (``max_chord_deviation_mm``; the two bodies' summed): the facets are known only within that
+#: distance of the part's true surface, so the parts touch (a lens seated in a tessellated bore).
+WITHIN_CHORD_DEVIATION = "WITHIN_CHORD_DEVIATION"
 REPORT_SCHEMA = "opensci.optical_solids_report"
 REPORT_VERSION = "1.0"
 
@@ -38,7 +42,8 @@ class SolidIssue:
     (``position_mm``) or in the element frame (``local_position_mm``), and the measured value (``value_mm``: an overlap
     depth, a thickness, a profile's domain radius) against ``limit_mm`` where one applies. ``zone`` (one of ``ZONES``), on
     the ``SAG_DOMAIN_INSIDE_OUTLINE``, ``SURFACES_INTERSECT`` and envelope ERROR findings: whether the finding lies inside
-    a clear aperture, between the clear apertures and the outline, or against a unit envelope."""
+    a clear aperture, between the clear apertures and the outline, or against a unit envelope. ``reason``: why a finding
+    is milder than its measure alone would make it (``WITHIN_CHORD_DEVIATION``)."""
 
     code: str
     severity: str
@@ -56,6 +61,7 @@ class SolidIssue:
     value_mm: float | None = None
     limit_mm: float | None = None
     zone: str | None = None
+    reason: str | None = None
 
     @property
     def location(self) -> str:

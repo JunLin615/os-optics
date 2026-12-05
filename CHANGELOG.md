@@ -3,6 +3,26 @@
 Earlier releases are summarized in `src/os_optics/_version.py` and on
 [PyPI](https://pypi.org/project/os-optics/#history).
 
+## Unreleased
+
+### Changed
+
+- **Facet solids around optics** (os-optics#92). The optical-solid check (`project check`, `project solids`, every run)
+  takes a `FACET_SOLID`'s closed facets as its body, convex or not, instead of the box around them: a lens may sit inside
+  a ring mount, tube or cell of facets. The depth of a shared point is its exact signed distance from the facets. Two
+  bodies that share no more than the chord deviation their tessellated facets state (`max_chord_deviation_mm`, summed
+  over both bodies) touch: `OPTICAL_BODIES_TOUCH` (INFO) with `reason` `WITHIN_CHORD_DEVIATION`, the shared depth
+  (`value_mm`) and the allowance (`limit_mm`); deeper they overlap (`OPTICAL_BODIES_OVERLAP`, the allowance in
+  `limit_mm`). `FACETED_EXACT` facets keep the 1e-6 mm tolerance. The design geometry (the layout's reservation) is still
+  the box. Measured on one core: a lens in a 5000-facet ring 0.9 s, in a 40000-facet ring 4.9 s.
+- **Faces around holes** (os-optics#92). A planar face of facets around holes (the annular face of a ring mount, a tube,
+  a pinhole holder) is traced as one plane whose clear aperture is its outline less its holes, instead of facet by
+  facet: a beam on the annulus no longer divides at the facets' edges (`FACET_EDGE_DIVIDES_BEAM`, `OUT_OF_MODEL_SCOPE`)
+  and such a part has fewer traced faces (`max_mesh_patches`). Light passes the holes as any surface's holes. A face
+  whose hole touches its outline or another hole, or whose outlines have more than 1024 corners together, is still
+  traced facet by facet. Faces, and so the traced faces' ids (`<instance>/facets.t<k>`), change for such parts; runs
+  of them must be run again.
+
 ## 0.15.0
 
 ### Added

@@ -1463,7 +1463,8 @@ os-optics catalog material CDGM:F5                                              
   sampled map) sits in an `APERTURE_STOP`'s opening (`sample`): rays take its optical path and phase gradient, the beam its
   Gaussian-weighted transmittance. Triangle-facet surfaces (`MeshSurface` in an Engine request, `FACET_SOLID` in a
   Project) are traced facet by facet: coplanar edge-connected facets of one interaction form one planar face whose clear
-  aperture is its outline (up to 1024 corners: a round face of a tessellated window or rod is one face), so a polyhedral
+  aperture is its outline, less its holes for a face around holes (up to 1024 corners: a round face of a tessellated window
+  or rod, and the annular face of a ring mount, is one face), so a polyhedral
   part (a prism, a corner cube, a penta prism with mirrored faces) is traced exactly. Rounded or single-precision CAD
   coordinates keep a flat face whole: facets are coplanar when their corners lie within a tolerance read from the
   coordinates: 4 sqrt(3) times their rounding (half a unit of the last decimal given, or half the single-precision
@@ -1628,8 +1629,9 @@ the 3D view as its real body. A Project made only of declared models needs no ca
     within a tolerance read from the coordinates as given: 4 sqrt(3) times their rounding (half a unit of the last decimal
     of `vertices_mm`), at least 1e-10 mm and at most 1e-4 of the part's size; a face is traced as the plane fitted to its
     corners, and the run summary's `element_models` row states the tolerance (`facets.coplanar_tolerance_mm`) and the
-    largest distance of a corner from its face's plane (`facets.max_face_deviation_mm`). A face's outline has up to 1024
-    corners (more: its facets are traced one by one). A face whose corners lie farther from its plane than 1e-5 of the part's
+    largest distance of a corner from its face's plane (`facets.max_face_deviation_mm`). A face around holes (the annular
+    face of a ring mount or a tube) is one face with its holes as openings; a face's outlines have up to 1024 corners
+    together (more: its facets are traced one by one). A face whose corners lie farther from its plane than 1e-5 of the part's
     size is stated in a notice (`FACET_FACE_FITTED`): a bend that small is traced flat. As a member of a `COMPOUND` unit the part
     has the faces it has placed directly (the member pose moves the faces found from `vertices_mm` as written). Several separate
     shells, a hollow solid (its cavity's triangles counter-clockwise seen from the cavity) and a solid in a cavity are traced;
@@ -1642,9 +1644,9 @@ the 3D view as its real body. A Project made only of declared models needs no ca
     reflection, so the return-light analysis of the light left out of the trace examines every pair of faces within its
     work limit (`compute_budget.max_return_analysis_work`, 4,000,000 units by default for the whole run, about 15 s on a
     desktop CPU); a part of many faces reaches it and the planes' power upper bounds are withheld (`RETURN_ANALYSIS_BUDGET`).
-    One beam through a rod of 50 / 191 / 284 faces runs in 4 / 15 / 18 s (native, one thread). Its body in the views is
-    its facets; its design geometry, when not stated, is
-    the box around them.
+    One beam through a rod of 50 / 191 / 284 faces runs in 4 / 15 / 18 s (native, one thread). Its body in the views and
+    in the optical-solid check is its facets (a lens may sit inside a ring mount of facets); its design geometry, when not
+    stated, is the box around them (the layout's reservation).
   * `NONLINEAR_CRYSTAL`: a rectangular slab (`length_mm`, `width_mm`, `height_mm`; entrance face at z = 0, light along +Z) of a
     declared uniaxial crystal (`medium`, a material with `birefringence`; its optic axis in `optic_axes`) that generates the
     second harmonic. State `d_eff_pm_per_V`, or `d_tensor_pm_per_V` (contracted 3 x 6, crystal frame: Z the optic axis, X
@@ -1823,7 +1825,9 @@ print(run.status.value, run.catalog_version, [e["optical_model_id"] for e in run
   project.json` prints the full report, knife edges, touching bodies and edge-thickness findings included: glass thicker
   at its edge than 1.5 clear diameters is a warning, and a lens of your own above 0.35 of its clear diameter is listed
   with its ratio as an INFO finding (`--edge-review-ratio` sets another review ratio). These are checks of the optics themselves; no mount, post
-  or breadboard is needed.
+  or breadboard is needed. A `FACET_SOLID` (a part of your own, such as a ring mount or a cell exported from CAD) is checked
+  as its facets, so a lens may sit inside it; two bodies sharing no more than the chord deviation of tessellated facets
+  touch (`OPTICAL_BODIES_TOUCH`, reason `WITHIN_CHORD_DEVIATION`).
 * **Look inside.** `os-optics view run --section ALL --snapshot shots` draws the 2D layout of a lens: one exact
   true-scale section through every element on the axis, with each surface's profile, the glass between them,
   clear-aperture marks, the stop, the image plane and the run's rays, framed on the optics. `--section OBJ` does the same

@@ -15,8 +15,9 @@ from typing import Any
 
 from ..optical_view.surface_mesh import Circle, Polygon
 from .bodies import UNIT_ENVELOPE, envelope_body
-from .bodies import AIR, SURROUNDINGS, Convex, OpticalBody, Patch, Plate, Slab, Vec3, design_solid, material_name, outline_point
-from .report import ERROR, INFO, WARNING, ZONE_CLEAR_APERTURE, ZONE_OUTSIDE_CLEAR_APERTURE, ZONE_UNIT_ENVELOPE, SolidIssue
+from .bodies import AIR, SURROUNDINGS, Convex, Facets, OpticalBody, Patch, Plate, Slab, Vec3, design_solid, material_name, outline_point
+from .report import (ERROR, INFO, WARNING, WITHIN_CHORD_DEVIATION, ZONE_CLEAR_APERTURE, ZONE_OUTSIDE_CLEAR_APERTURE, ZONE_UNIT_ENVELOPE,
+                     SolidIssue)
 
 #: Two bodies closer than this (mm) touch; deeper they overlap. Two surfaces of one element closer than this meet.
 TOLERANCE_MM = 1e-6
@@ -756,12 +757,10 @@ def _samples(placed: PlacedBody) -> list[tuple[Patch, float, float, Vec3]]:
     out = []
     for piece in placed.body.pieces:
         for patch in piece.patches():
-            nu, nv = patch.grid
-            for i in range(nu + 1):
-                for j in range(nv + 1):
-                    p = patch.point(i / nu, j / nv)
-                    if p is not None:
-                        out.append((patch, i / nu, j / nv, placed.to_world(p)))
+            for u, v in patch.parameters():
+                p = patch.point(u, v)
+                if p is not None:
+                    out.append((patch, u, v, placed.to_world(p)))
     return out
 
 
@@ -772,11 +771,8 @@ def _sampled_contact(a: PlacedBody, b: PlacedBody) -> Contact | None:
     best: Contact | None = None
     for src, dst in ((a, b), (b, a)):
         heap: list[tuple[float, int, Patch, float, float]] = []
-        for n, (patch, u, v, w) in enumerate(src.samples):
-            local = dst.to_local(w)
-            if not dst.near_box(local):
-                continue
-            d = dst.body.depth(local)
+        near = [(n, patch, u, v, local) for n, (patch, u, v, w) in enumerate(src.samples) if dst.near_box(local := dst.to_local(w))]
+        for (n, patch, u, v, _local), d in zip(near, dst.body.depths([item[4] for item in near]), strict=True):
             if d == -math.inf:
                 continue
             item = (d, n, patch, u, v)
@@ -812,6 +808,8 @@ def _deepest_piece(placed: PlacedBody, world: Vec3) -> str:
         return {"MODEL_BODY": "body", UNIT_ENVELOPE: "envelope"}.get(piece.source, "design body")
     if isinstance(piece, Plate):
         return "stop plate"
+    if isinstance(piece, Facets):
+        return "facets"
     return piece.surface_id
 
 
@@ -868,16 +866,30 @@ def pair_issues(a: PlacedBody, b: PlacedBody) -> list[SolidIssue]:
     if found is None or found.depth < -TOLERANCE_MM:
         return []
     position = _rv(found.position)
-    if found.depth > TOLERANCE_MM:
+    at = ", ".join(f"{v:g}" for v in _rv(position, 4))
+    # (tessellated facets lie within their chord deviation of the part's true surface: sharing no more is a contact)
+    allowance = a.body.allowance_mm + b.body.allowance_mm
+    tessellated = " and ".join(body.label for body in (a.body, b.body) if body.allowance_mm > 0.0)
+    if found.depth > TOLERANCE_MM + allowance:
+        beyond = (f", more than the {_r(allowance, 6):g} mm the tessellated facets of {tessellated} may lie from the part's true surface"
+                  if allowance > 0.0 else "")
         return [SolidIssue(
             "OPTICAL_BODIES_OVERLAP", ERROR,
-            f"{a.body.label} and {b.body.label} overlap by {_r(found.depth, 4):g} mm at ({', '.join(f'{v:g}' for v in _rv(position, 4))}) mm "
-            f"({a.body.label}: {found.where_a}; {b.body.label}: {found.where_b}): two optical bodies cannot share volume",
+            f"{a.body.label} and {b.body.label} overlap by {_r(found.depth, 4):g} mm at ({at}) mm "
+            f"({a.body.label}: {found.where_a}; {b.body.label}: {found.where_b}){beyond}: two optical bodies cannot share volume",
             a.body.instance_id, a.body.member_id, other_instance_id=b.body.instance_id, other_member_id=b.body.member_id,
-            position_mm=position, value_mm=_r(found.depth))]
+            position_mm=position, value_mm=_r(found.depth), limit_mm=_r(allowance) if allowance > 0.0 else None)]
+    if found.depth > TOLERANCE_MM:
+        return [SolidIssue(
+            "OPTICAL_BODIES_TOUCH", INFO,
+            f"{a.body.label} and {b.body.label} touch at ({at}) mm: their facets share up to {_r(found.depth, 6):g} mm, within the "
+            f"{_r(allowance, 6):g} mm the tessellated facets of {tessellated} may lie from the part's true surface "
+            "(max_chord_deviation_mm)", a.body.instance_id, a.body.member_id, other_instance_id=b.body.instance_id,
+            other_member_id=b.body.member_id, position_mm=position, value_mm=_r(found.depth), limit_mm=_r(allowance),
+            reason=WITHIN_CHORD_DEVIATION)]
     return [SolidIssue(
         "OPTICAL_BODIES_TOUCH", INFO,
-        f"{a.body.label} and {b.body.label} touch at ({', '.join(f'{v:g}' for v in _rv(position, 4))}) mm",
+        f"{a.body.label} and {b.body.label} touch at ({at}) mm",
         a.body.instance_id, a.body.member_id, other_instance_id=b.body.instance_id, other_member_id=b.body.member_id,
         position_mm=position, value_mm=_r(found.depth))]
 
@@ -899,7 +911,7 @@ def intrusion_issues(instance_id: str, envelope: Any, position_mm: Vec3, quatern
     issues = []
     for other in others:
         found = contact(other, hull)
-        if found is None or found.depth <= TOLERANCE_MM:
+        if found is None or found.depth <= TOLERANCE_MM + other.body.allowance_mm:
             continue
         position = _rv(found.position)
         issues.append(SolidIssue(

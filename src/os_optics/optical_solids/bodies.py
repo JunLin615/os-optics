@@ -15,11 +15,13 @@ A body is what light physically travels in or meets, built from the element's op
 * ``Plate``: an aperture stop with a stated body: that body minus the opening (light passes there), plus the central
   obstruction disc;
 * ``Sheet``: a surface with nothing modelled behind it and no design geometry (zero thickness): it has no interior,
-  but another body can still cut it.
+  but another body can still cut it;
+* ``Facets``: a facet solid's closed triangle mesh (``FACET_SOLID``), convex or not (a ring mount, a tube, a cell around a
+  lens): the solid itself, not a box around it.
 
 Every piece offers ``depth(p)``: the signed distance of an element-frame point inside it (positive inside, to first
-order along the surface normals), and ``patches()``: its boundary as parametrized patches ``(u, v) in [0, 1]^2 ->
-point`` that the overlap search samples and refines.
+order along the surface normals; a facet solid's exactly), and ``patches()``: its boundary as parametrized patches ``(u, v)
+in [0, 1]^2 -> point`` that the overlap search samples and refines.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from decimal import Decimal
 from typing import Any
 
@@ -62,6 +65,12 @@ RIM_INSET = 1e-9
 VERTICAL_REACH_MM = 1e6
 #: Share of a stop sheet's radial parameter that samples its central obstruction (the rest samples the plate).
 OBSTRUCTION_SHARE = 0.25
+#: A facet solid's boundary search: the step of a facet's patch, and the ``(u, v)`` of its corners and edge midpoints.
+FACET_GRID = (2, 2)
+FACET_CORNERS = ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0))
+FACET_EDGE_MIDPOINTS = ((0.5, 0.0), (1.0, 0.5), (0.5, 1.0))
+#: Point-facet pairs a facet solid's depths are computed for at once (bounds the arrays: about 6 MB each).
+FACET_PAIRS_PER_PASS = 1 << 18
 
 
 def _f(value: Any) -> float:
@@ -163,11 +172,21 @@ def outline_point(outline: Circle | Polygon, u: float, v: float) -> tuple[float,
 @dataclass(frozen=True)
 class Patch:
     """A boundary patch of a piece: ``point(u, v)`` for ``(u, v)`` in the unit square (``None`` where it is not on the
-    piece), sampled on a ``grid`` x ``grid`` lattice by the overlap search."""
+    piece), sampled on a ``grid`` x ``grid`` lattice by the overlap search, or at ``samples`` when given (a facet's points
+    its neighbours do not sample already)."""
 
     point: Callable[[float, float], Vec3 | None]
     grid: tuple[int, int]
     where: str  # a surface id or a face description, for messages
+    samples: tuple[tuple[float, float], ...] | None = None
+
+    def parameters(self) -> list[tuple[float, float]]:
+        """The ``(u, v)`` the overlap search samples."""
+
+        if self.samples is not None:
+            return list(self.samples)
+        nu, nv = self.grid
+        return [(i / nu, j / nv) for i in range(nu + 1) for j in range(nv + 1)]
 
 
 @dataclass(frozen=True)
@@ -414,7 +433,187 @@ class Sheet:
         return self.xy_reach
 
 
-Piece = Slab | Convex | Plate | Sheet
+@dataclass(frozen=True, eq=False)
+class Facets:
+    """A facet solid (``FACET_SOLID``): the closed triangle mesh of ``vertices`` (``V x 3``, element frame) and ``triangles``
+    (``T x 3`` vertex indices, counter-clockwise seen from outside) filled with ``medium``. ``allowance_mm``: how far the
+    facets may lie from the part's true surface (a ``TESSELLATED_FROM_CAD`` part's ``max_chord_deviation_mm``; 0 for
+    ``FACETED_EXACT`` facets).
+
+    ``depth`` is the exact signed distance: the distance to the nearest facet, its sign from the pseudonormal of the
+    nearest point's feature (the facet's normal inside it, the sum of the two facets' normals on an edge, the sum of the
+    facets' normals weighted by their angles at a corner: Baerentzen and Aanaes, exact for a closed surface of one
+    orientation, whatever its shape). The nearest facet is searched among the facets whose boxes lie no farther than the
+    nearest facet's distance to the facet of nearest box. Numpy arrays over the facets; ``depths`` measures many points
+    together."""
+
+    vertices: Any
+    triangles: Any
+    medium: str
+    allowance_mm: float = 0.0
+    approximation: str = "FACETED_EXACT"
+
+    @cached_property
+    def corners(self) -> Any:
+        """``T x 3 x 3``: each facet's corners."""
+
+        return self.vertices[self.triangles]
+
+    @cached_property
+    def low(self) -> Any:
+        return self.vertices.min(axis=0)
+
+    @cached_property
+    def high(self) -> Any:
+        return self.vertices.max(axis=0)
+
+    @cached_property
+    def _boxes(self) -> tuple[Any, Any]:
+        return self.corners.min(axis=1), self.corners.max(axis=1)
+
+    @cached_property
+    def _edges(self) -> tuple[Any, Any, Any, Any, Any, Any]:
+        """Each facet's corners ``a``, edge vectors ``b - a``, ``c - a``, the Gram terms ``e0.e0``, ``e0.e1``, ``e1.e1``
+        and its (unnormalized) normal."""
+
+        import numpy as np
+
+        a, b, c = (self.corners[:, k, :] for k in range(3))
+        e0, e1 = b - a, c - a
+        return a, e0, e1, _rows_dot(e0, e0), _rows_dot(e0, e1), _rows_dot(e1, e1), np.cross(e0, e1)  # type: ignore[return-value]
+
+    @cached_property
+    def _pseudonormals(self) -> tuple[Any, Any, Any]:
+        """``(facet, edge, corner)``: each facet's unit normal (``T x 3``), the pseudonormal of each facet's edge ``k`` from
+        corner ``k`` to corner ``k + 1`` (``T x 3 x 3``) and of each vertex (``V x 3``)."""
+
+        import numpy as np
+
+        normal = self._edges[6]
+        unit = normal / np.sqrt(_rows_dot(normal, normal))[:, None]
+        corners, triangles = self.corners, self.triangles
+        at_vertex = np.zeros_like(self.vertices)
+        for k in range(3):
+            u, v = corners[:, (k + 1) % 3] - corners[:, k], corners[:, (k + 2) % 3] - corners[:, k]
+            cross = np.cross(u, v)
+            np.add.at(at_vertex, triangles[:, k], np.arctan2(np.sqrt(_rows_dot(cross, cross)), _rows_dot(u, v))[:, None] * unit)
+        count = len(triangles)
+        keys = (triangles * len(self.vertices) + np.roll(triangles, -1, axis=1)).ravel()  # (the directed edge k -> k + 1)
+        reverse = (np.roll(triangles, -1, axis=1) * len(self.vertices) + triangles).ravel()
+        order = np.argsort(keys, kind="stable")
+        found = order[np.clip(np.searchsorted(keys[order], reverse), 0, len(keys) - 1)]
+        twin = np.where(keys[found] == reverse, found // 3, np.arange(3 * count) // 3)  # (a closed surface has every twin)
+        on_edge = (unit[np.arange(3 * count) // 3] + unit[twin]).reshape(count, 3, 3)
+        return unit, on_edge, at_vertex
+
+    def depth(self, p: Vec3) -> float:
+        return self.depths([p])[0]
+
+    def depths(self, points) -> list[float]:
+        """``depth`` of each point (a sequence of element-frame points)."""
+
+        import numpy as np
+
+        pts = np.asarray(points, dtype=float).reshape(-1, 3)
+        out = np.empty(len(pts))
+        low, high = self._boxes
+        step = max(1, FACET_PAIRS_PER_PASS // len(self.triangles))
+        for start in range(0, len(pts), step):
+            chunk = pts[start:start + step]
+            p = chunk[:, None, :]
+            gap = np.maximum(low[None] - p, 0.0) + np.maximum(p - high[None], 0.0)
+            box = _rows_dot(gap, gap)  # (squared lower bounds of the distance to each facet)
+            seed = box.argmin(axis=1)
+            candidates = box <= self._closest(chunk, seed)[0][:, None]
+            candidates[np.arange(len(chunk)), seed] = True  # (its box bound may round above its distance)
+            pi, fi = np.nonzero(candidates)
+            squared, closest, normal = self._closest(chunk[pi], fi)
+            order = np.lexsort((fi, squared, pi))  # (per point its nearest facet; equal distances: the lower facet index)
+            nearest = order[np.r_[True, pi[order][1:] != pi[order][:-1]]]
+            outside = _rows_dot(chunk - closest[nearest], normal[nearest]) >= 0.0
+            distance = np.sqrt(squared[nearest])
+            out[start:start + step] = np.where(outside, -distance, distance)
+        return [float(d) for d in out]
+
+    def _closest(self, points, facets) -> tuple[Any, Any, Any]:
+        """For each point and facet (paired arrays): the squared distance, the nearest point of the facet and the
+        pseudonormal there. Element-wise operations only (no fused or reordered sums: the same bits in every runtime)."""
+
+        import numpy as np
+
+        a, e0, e1, d00, d01, d11, normal = (x[facets] for x in self._edges)
+        unit, on_edge, at_vertex = self._pseudonormals
+        w = points - a
+        d20, d21 = _rows_dot(w, e0), _rows_dot(w, e1)
+        denominator = d00 * d11 - d01 * d01
+        s, t = (d11 * d20 - d01 * d21) / denominator, (d00 * d21 - d01 * d20) / denominator
+        inside = (s >= 0.0) & (t >= 0.0) & (s + t <= 1.0)
+        height = _rows_dot(w, normal)
+        best = np.full(len(facets), np.inf)
+        closest = a + s[:, None] * e0 + t[:, None] * e1
+        pseudo = unit[facets]
+        corner = self.triangles[facets]
+        starts, vectors = (a, a + e0, a + e1), (e0, e1 - e0, -e1)
+        for k in range(3):
+            fraction = np.clip(_rows_dot(points - starts[k], vectors[k]) / _rows_dot(vectors[k], vectors[k]), 0.0, 1.0)
+            point = starts[k] + fraction[:, None] * vectors[k]
+            r = points - point
+            squared = _rows_dot(r, r)
+            take = ~inside & (squared < best)
+            best = np.where(take, squared, best)
+            closest = np.where(take[:, None], point, closest)
+            feature = np.where((fraction == 0.0)[:, None], at_vertex[corner[:, k]],
+                               np.where((fraction == 1.0)[:, None], at_vertex[corner[:, (k + 1) % 3]], on_edge[facets, k]))
+            pseudo = np.where(take[:, None], feature, pseudo)
+        squared = np.where(inside, height * height / _rows_dot(normal, normal), best)
+        return squared, closest, pseudo
+
+    def patches(self) -> list[Patch]:
+        """One patch per facet (``u`` from its first corner to the opposite edge, ``v`` along that edge), sampled at its
+        centroid and at the corners and edge midpoints no earlier facet samples."""
+
+        out = []
+        seen: set[Any] = set()
+        for k, (corners, (a, b, c)) in enumerate(zip(self.triangles.tolist(), self.corners.tolist(), strict=True)):
+            def point(u: float, v: float, a=a, b=b, c=c) -> Vec3:
+                return tuple(a[i] + u * (b[i] - a[i]) + u * v * (c[i] - b[i]) for i in range(3))  # type: ignore[return-value]
+            samples = [(2.0 / 3.0, 0.5)]
+            for key, uv in zip(corners, FACET_CORNERS, strict=True):
+                if key not in seen:
+                    seen.add(key)
+                    samples.append(uv)
+            for e, uv in enumerate(FACET_EDGE_MIDPOINTS):
+                key = frozenset((corners[e], corners[(e + 1) % 3]))
+                if key not in seen:
+                    seen.add(key)
+                    samples.append(uv)
+            out.append(Patch(point, FACET_GRID, f"facet {k}", tuple(samples)))
+        return out
+
+    def reach_xy(self) -> float:
+        import numpy as np
+
+        xy = self.vertices[:, :2]
+        return float(np.sqrt((xy * xy).sum(axis=-1)).max())
+
+
+def _rows_dot(x, y):
+    """Row-wise dot products of ``... x 3`` arrays (element-wise products and sums, in order)."""
+
+    return x[..., 0] * y[..., 0] + x[..., 1] * y[..., 1] + x[..., 2] * y[..., 2]
+
+
+def facet_solid(model: Any) -> Facets:
+    """A ``FacetSolidModelV1`` as its facet solid."""
+
+    import numpy as np
+
+    chord = getattr(model, "max_chord_deviation_mm", None)
+    return Facets(np.array(model.vertex_floats(), dtype=float), np.array(model.triangles, dtype=np.intp), model.medium,
+                  0.0 if chord is None else _f(chord), model.approximation)
+
+
+Piece = Slab | Convex | Plate | Sheet | Facets
 
 
 def _perimeter_point(outline: Circle | Polygon, u: float) -> tuple[float, float]:
@@ -472,8 +671,24 @@ class OpticalBody:
 
         return bool(self.pieces) and all(isinstance(p, (Slab, Convex, Plate)) and p.rotational for p in self.pieces)
 
+    @property
+    def allowance_mm(self) -> float:
+        """How far the body's boundary may lie from the part's true surface: its tessellated facets' chord deviation (0 for
+        every other body)."""
+
+        return max((p.allowance_mm for p in self.pieces if isinstance(p, Facets)), default=0.0)
+
     def depth(self, p: Vec3) -> float:
         return max((piece.depth(p) for piece in self.pieces), default=NEG_INF)
+
+    def depths(self, points: list[Vec3]) -> list[float]:
+        """``depth`` of each point (a facet solid's points measured together)."""
+
+        best = [NEG_INF] * len(points)
+        for piece in self.pieces:
+            values = piece.depths(points) if isinstance(piece, Facets) else [piece.depth(p) for p in points]
+            best = [max(x, y) for x, y in zip(best, values, strict=True)]
+        return best
 
     def traced_surface_at(self, p: Vec3, tolerance: float) -> str | None:
         """The id of a surface light is traced through (or reflected at) whose clear aperture holds the element-frame point
@@ -651,15 +866,13 @@ def _radius_bound(pieces: tuple[Piece, ...]) -> tuple[float, tuple[Vec3, Vec3] |
     for piece in pieces:
         xy = max(xy, piece.reach_xy())
         for patch in piece.patches():
-            nu, nv = patch.grid
-            for i in range(nu + 1):
-                for j in range(nv + 1):
-                    p = patch.point(i / nu, j / nv)
-                    if p is not None:
-                        xy = max(xy, math.sqrt(p[0] * p[0] + p[1] * p[1]))
-                        z = max(z, abs(p[2]))
-                        for k in range(3):
-                            lo[k], hi[k] = min(lo[k], p[k]), max(hi[k], p[k])
+            for u, v in patch.parameters():
+                p = patch.point(u, v)
+                if p is not None:
+                    xy = max(xy, math.sqrt(p[0] * p[0] + p[1] * p[1]))
+                    z = max(z, abs(p[2]))
+                    for k in range(3):
+                        lo[k], hi[k] = min(lo[k], p[k]), max(hi[k], p[k])
     box = None if lo[0] > hi[0] else ((lo[0], lo[1], lo[2]), (hi[0], hi[1], hi[2]))
     return math.sqrt(xy * xy + z * z) * REACH_MARGIN + REACH_ALLOWANCE_MM, box
 
@@ -798,6 +1011,13 @@ def body_of(element: Any, *, member_id: str | None = None, design_geometry: Any 
             if design is not None:
                 pieces.append(Convex(design, None, "DESIGN_GEOMETRY"))
         body = OpticalBody(name, member_id, kind, tuple(pieces), posed=tuple(model.surfaces), solid=solid, engine_surfaces=engine)
+    elif kind == "FACET_SOLID":  # the facets themselves (its design geometry, a box around them, is for the layout)
+        import numpy as np
+
+        facets = facet_solid(model)
+        reach = float(np.sqrt(_rows_dot(facets.vertices, facets.vertices)).max())
+        return OpticalBody(name, member_id, kind, (facets,), engine_surfaces=engine, radius=reach * REACH_MARGIN + REACH_ALLOWANCE_MM,
+                           box=(tuple(float(v) for v in facets.low), tuple(float(v) for v in facets.high)))  # type: ignore[arg-type]
     else:  # a thin element (a polarization element's plane, a stop, an ideal thin lens): its design plate (a stop's open
         # where light passes), else its plane
         design = design_solid(design_geometry)

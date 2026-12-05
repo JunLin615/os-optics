@@ -55,7 +55,7 @@ def _closed(result) -> None:
 # ------------------------------------------------------------------------------------------------ decomposition
 
 
-def test_coplanar_facets_merge_into_one_outline_and_a_ring_face_stays_triangles():
+def test_coplanar_facets_merge_into_one_outline_and_a_face_around_a_hole_keeps_its_hole():
     cube_v, cube_t, faces = convex_solid(
         [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)],
         [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]])
@@ -65,13 +65,19 @@ def test_coplanar_facets_merge_into_one_outline_and_a_ring_face_stays_triangles(
         xs = [u for u, _ in p.polygon]
         ys = [v for _, v in p.polygon]
         assert len(p.polygon) == 4 and max(xs) - min(xs) == pytest.approx(1.0, abs=1e-15) and max(ys) - min(ys) == pytest.approx(1.0, abs=1e-15)
-    # a square plate with a square hole (a frame) fanned into 8 coplanar triangles: one patch around a hole is no simple
-    # polygon, so it is traced triangle by triangle
+    # a square plate with a square hole (a frame) fanned into 8 coplanar triangles: one patch, its outline the outer square
+    # and its hole the inner one, both counter-clockwise
     outer = [(0, 0, 0), (3, 0, 0), (3, 3, 0), (0, 3, 0)]
     inner = [(1, 1, 0), (2, 1, 0), (2, 2, 0), (1, 2, 0)]
     frame = tuple((a, b, c) for a, b, c in ((0, 1, 5), (0, 5, 4), (1, 2, 6), (1, 6, 5), (2, 3, 7), (2, 7, 6), (3, 0, 4), (3, 4, 7)))
-    sheet = planar_patches(tuple(map(tuple, outer + inner)), frame)
-    assert [p.triangles for p in sheet] == [(k,) for k in range(8)]
+    (sheet,) = planar_patches(tuple(map(tuple, outer + inner)), frame)
+    assert sheet.triangles == tuple(range(8)) and sheet.loop == (0, 1, 2, 3) and sheet.holes == ((4, 5, 6, 7),)
+    assert sheet.polygon == ((0.0, 0.0), (3.0, 0.0), (3.0, 3.0), (0.0, 3.0))
+    assert sheet.hole_polygons == (((1.0, 1.0), (2.0, 1.0), (2.0, 2.0), (1.0, 2.0)),)
+    # a face whose hole touches its outline at a corner (the face touches itself there) is traced triangle by triangle
+    notch = [(0, 0, 0), (3, 0, 0), (3, 3, 0), (0, 3, 0), (2, 1, 0), (1, 2, 0)]
+    pinched = ((0, 1, 4), (1, 2, 4), (4, 2, 5), (2, 3, 5), (3, 0, 5))
+    assert [p.triangles for p in planar_patches(tuple(map(tuple, notch)), pinched)] == [(k,) for k in range(5)]
 
 
 # ------------------------------------------------------------------------------------------------ triangular prism
