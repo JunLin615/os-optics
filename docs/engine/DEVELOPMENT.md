@@ -120,10 +120,11 @@ all registered phases, including `return_analysis`, `write` and `reply`.
 ### Full reports
 
 No workflow measures `main` on a schedule; a PR gets the paired comparison described above. To record a full report
-of a checkout, run the whole suite with the stop exercises and keep the JSON with the commit it measured:
+of a checkout, run the whole suite with the stop exercises; the file name records the measured commit:
 
 ```bash
-uv run --no-sync python benchmarks/bench_evaluation.py --analyses --exercise-stops --json evaluation-benchmark.json
+uv run --no-sync python benchmarks/bench_evaluation.py --analyses --exercise-stops \
+    --json "evaluation-benchmark-$(git rev-parse HEAD).json"
 ```
 
 ## Working on the ray tracer
