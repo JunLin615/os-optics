@@ -2,9 +2,10 @@
 stored in single precision (float32), round faces of many corners, and solids of many faces. References: a flat face of
 rounded coordinates is one planar patch whose plane lies within the coordinates' rounding of every corner, and a beam
 through it transmits the Fresnel share of two flat faces, ``(4 n / (n + 1)^2)^2``, as through the unrounded part; a round
-face of more than 64 corners is one patch; neighbouring patches share their outline corners (no gap at an edge); the
-return-light screen of a solid of many faces costs work in proportion to the faces it considers and its notices name a
-bounded number of pairs."""
+face of more than 64 corners is one patch; the annular face of a ring is one patch with its bore as a hole, a beam on it is
+absorbed whole and a beam through the bore passes whole; neighbouring patches share their outline corners (no gap at an
+edge); the return-light screen of a solid of many faces costs work in proportion to the faces it considers and its notices
+name a bounded number of pairs."""
 
 from __future__ import annotations
 
@@ -17,16 +18,16 @@ import pytest
 
 from os_optics import validate
 from os_optics import builders as B
-from os_optics.contracts import FacetApproximation
+from os_optics.contracts import FacetApproximation, MeshFacetGroup
 from os_optics.contracts.materials import ConstantIndexMaterial
-from os_optics.contracts.optics import CircularAperture, PlaneSurface, RefractInteraction
+from os_optics.contracts.optics import AbsorberInteraction, CircularAperture, PlaneSurface, RefractInteraction
 from os_optics.optics.surfaces.facets import (COPLANAR_FLOOR_MM, COPLANAR_MAX_FRACTION, COPLANAR_QUANTA, FITTED_FACE_NOTICE_FRACTION,
-                                              MAX_FACET_OUTLINE_CORNERS, coordinate_quantum, coplanar_tolerance, mesh_extent,
-                                              outline_problem, planar_patches)
+                                              MAX_FACET_OUTLINE_CORNERS, coordinate_quantum, coplanar_tolerance, face_problem,
+                                              mesh_extent, outline_problem, planar_patches)
 from os_optics._vendor.shared_contracts.common.polygons import polygon_problem
 from os_optics.validation.exposures import NAMED_RETURNS
 
-from facet_helpers import GLASS, N_GLASS, convex_solid, extruded, part, request, solid, unit
+from facet_helpers import GLASS, N_GLASS, convex_solid, extruded, part, request, ring, solid, unit
 
 # These CAD-geometry references assume a test-only ideal glass with zero bulk absorption.
 IDEAL_GLASS = ConstantIndexMaterial(material_id=GLASS, refractive_index=N_GLASS, valid_wavelength_nm=(400.0, 1100.0),
@@ -65,19 +66,21 @@ def _rotated_cube(rounding):
     return points, convex_solid([tuple(p) for p in points], CUBE_FACES)
 
 
-def _corner_3d(patch, k: int) -> np.ndarray:
+def _corner_3d(patch, corner) -> np.ndarray:
     u = np.array(patch.u_axis)
     v = np.cross(np.array(patch.normal), u)
-    pu, pv = patch.polygon[k]
+    pu, pv = corner
     return np.array(patch.origin) + pu * u + pv * v
 
 
 def _shared_corners_agree(patches) -> float:
-    """The largest distance between the 3D positions one outline vertex has in the patches whose outlines hold it."""
+    """The largest distance between the 3D positions one outline vertex (of an outline or a hole) has in the patches whose
+    outlines hold it."""
     seen: dict[int, list[np.ndarray]] = {}
     for patch in patches:
-        for k, vertex in enumerate(patch.loop):
-            seen.setdefault(vertex, []).append(_corner_3d(patch, k))
+        for loop, polygon in ((patch.loop, patch.polygon), *zip(patch.holes, patch.hole_polygons)):
+            for vertex, corner in zip(loop, polygon):
+                seen.setdefault(vertex, []).append(_corner_3d(patch, corner))
     return max(float(np.linalg.norm(p - q)) for points in seen.values() for p, q in itertools.combinations(points, 2))
 
 
@@ -246,6 +249,55 @@ def test_a_round_cap_of_many_corners_is_one_patch_and_passes_a_beam_whole(sides)
     assert result.power_budget.conserved
 
 
+def _ring_mount(sides: int, inner: float = 5.0, outer: float = 10.0, *, turned: bool = False):
+    """An opaque ring mount as CAD exports it: a 2 mm plate of absorbing facets with a round bore along z (``turned``: turned
+    17 deg about (1, 2, 3)), coordinates rounded to 6 decimals, the facets within their chord deviation of the round walls."""
+    vertices, triangles = ring(sides, inner, outer, -1.0, 1.0)
+    turn = _rotation((1.0, 2.0, 3.0), math.radians(17.0)) if turned else np.eye(3)
+    vertices = tuple(tuple(float(c) for c in p) for p in np.round(np.array(vertices) @ turn.T, 6))
+    approx = FacetApproximation(kind="TESSELLATED_FROM_CAD", source="ring mount", max_chord_deviation_mm=outer * (1.0 - math.cos(math.pi / sides)))
+    black = MeshFacetGroup(triangles=tuple(range(len(triangles))), interaction=AbsorberInteraction())
+    return solid("ring", vertices, triangles, groups=(black,), approximation=approx)
+
+
+def _polygon_area(points) -> float:
+    return 0.5 * sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))
+
+
+@pytest.mark.parametrize(("sides", "turned"), [(64, False), (64, True), (200, True)])
+def test_an_annular_face_is_one_patch_with_its_bore_as_a_hole(sides, turned):
+    mount = _ring_mount(sides, turned=turned)
+    patches = planar_patches(mount.vertices_mm, mount.triangles, mount.facet_group_of())
+    faces = [p for p in patches if p.hole_polygons]
+    # the two annular faces, each one patch; the walls one patch per side
+    assert len(patches) == 2 * sides + 2 and len(faces) == 2
+    # the areas of the regular polygons of circumradius 10 and 5, within the corners' rounding to 6 decimals (5e-7 mm)
+    regular = 0.5 * sides * math.sin(2.0 * math.pi / sides)
+    for face in faces:
+        assert len(face.triangles) == 2 * sides and len(face.polygon) == sides and [len(h) for h in face.hole_polygons] == [sides]
+        assert _polygon_area(list(face.polygon)) == pytest.approx(regular * 100.0, abs=2 * math.pi * 10.0 * 5e-7)
+        assert _polygon_area(list(face.hole_polygons[0])) == pytest.approx(regular * 25.0, abs=2 * math.pi * 5.0 * 5e-7)  # (counter-clockwise)
+    # the bore's walls and the faces around it share their corners (turned: planes fitted to the rounded corners, the corners
+    # moved onto them): no gap at the bore
+    assert _shared_corners_agree(patches) <= 2.0 * COPLANAR_FLOOR_MM
+
+
+def test_a_beam_on_an_annular_face_is_absorbed_whole_and_a_beam_through_its_bore_passes_whole():
+    """The annulus is one face: a beam inside it, across the facets it is tessellated into, meets no facet edge."""
+    mount = _ring_mount(64)
+    plane = _plane("o", (0.0, 0.0, -30.0), (0, 0, -1))
+    for at in ((7.5, 0.0), (0.0, -7.0), (6.5 * math.cos(1.0), 6.5 * math.sin(1.0))):
+        result = validate(request(_laser((at[0], at[1], 1.0), (0, 0, -1)), part("M", mount), observations=[plane]))
+        assert [p.termination for p in result.paths] == ["ABSORBED"] and result.status.value != "OUT_OF_MODEL_SCOPE"
+        assert [(e.kind, e.power_W) for e in result.power_budget.entries] == [("ABSORBED", pytest.approx(1e-3, rel=1e-12))]
+        assert not [i for i in result.issues if i.code.value == "FACET_EDGE_DIVIDES_BEAM"]
+    # along the axis through the bore (radius 5 mm, beam radius 0.3 mm): every watt reaches the plane
+    result = validate(request(_laser((0.0, 0.0, 1.0), (0, 0, -1)), part("M", mount), observations=[plane]))
+    (arrival,) = result.observations[0].arrivals
+    assert arrival.beam.power_W == pytest.approx(1e-3, rel=1e-12) and arrival.lineage == ()
+    assert [p.termination for p in result.paths] == ["ESCAPED"] and result.power_budget.conserved
+
+
 def test_a_facet_outline_is_checked_as_a_polygon_beyond_64_corners_and_up_to_its_limit():
     def ring(n, r=5.0):
         return [(r * math.cos(2 * math.pi * k / n), r * math.sin(2 * math.pi * k / n)) for k in range(n)]
@@ -263,6 +315,24 @@ def test_a_facet_outline_is_checked_as_a_polygon_beyond_64_corners_and_up_to_its
     start = time.perf_counter()
     outline_problem(ring(MAX_FACET_OUTLINE_CORNERS))
     assert time.perf_counter() - start < 2.0  # (the sweep compares neighbouring edges only: about 10 ms)
+
+
+def test_a_face_with_holes_is_one_region_only_when_its_holes_lie_inside_and_apart():
+    def square(cx, cy, h):
+        return [(cx - h, cy - h), (cx + h, cy - h), (cx + h, cy + h), (cx - h, cy + h)]
+
+    def circle(n, r):
+        return [(r * math.cos(2 * math.pi * k / n), r * math.sin(2 * math.pi * k / n)) for k in range(n)]
+    outer = square(0, 0, 10)
+    assert face_problem(outer, [square(0, 0, 2), square(5, 5, 1)]) is None
+    refused = {"outside": [square(20, 0, 1)], "crossing the outline": [square(9, 0, 2)], "touching the outline": [square(8, 0, 2)],
+               "nested": [square(0, 0, 3), square(0, 0, 1)], "overlapping": [square(0, 0, 2), square(3, 0, 2)],
+               "clockwise": [square(0, 0, 2)[::-1]]}
+    for name, holes in refused.items():
+        assert face_problem(outer, holes) is not None, name
+    # the corner limit counts the outline's and the holes' corners together
+    assert face_problem(circle(512, 10.0), [circle(512, 5.0)]) is None
+    assert face_problem(circle(512, 10.0), [circle(MAX_FACET_OUTLINE_CORNERS - 511, 5.0)]) is not None
 
 
 # ------------------------------------------------------------------------------------------------ facet edge, no Gaussian

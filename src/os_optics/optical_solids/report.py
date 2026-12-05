@@ -22,6 +22,19 @@ ZONE_CLEAR_APERTURE = "CLEAR_APERTURE"
 ZONE_OUTSIDE_CLEAR_APERTURE = "OUTSIDE_CLEAR_APERTURE"
 ZONE_UNIT_ENVELOPE = "UNIT_ENVELOPE"
 ZONES = (ZONE_CLEAR_APERTURE, ZONE_OUTSIDE_CLEAR_APERTURE, ZONE_UNIT_ENVELOPE)
+#: A finding the check cannot decide from the bodies it has (never an ERROR, so it does not refuse the run; it certifies
+#: neither a contact nor a clearance): two bodies, or a body and a compound unit's envelope, whose measured shared depth
+#: (``value_mm``; positive: the facets share volume, negative: a gap between them) lies within the chord deviation of
+#: tessellated facets (``limit_mm``, ``max_chord_deviation_mm`` summed over the two bodies) of the tolerance. The facets
+#: lie within that distance of the parts' true surfaces, so the true shared depth lies anywhere from ``value_mm -
+#: limit_mm`` to ``value_mm + limit_mm``: a WARNING where that range reaches beyond ``TOLERANCE_MM`` (the parts may
+#: overlap, touch or be clear; against an envelope: may intrude), an INFO between two bodies where it does not (no
+#: overlap, but contact or clearance is open).
+UNDETERMINED_CONTACT = "OPTICAL_BODIES_CONTACT_UNDETERMINED"
+#: ``SolidIssue.reason`` of an ``OPTICAL_BODIES_CONTACT_UNDETERMINED``: the measured shared depth or gap lies within the
+#: chord deviation tessellated facets state (``max_chord_deviation_mm``), the bound on how far they lie from the part's
+#: true surface (a lens seated in a tessellated bore).
+WITHIN_CHORD_DEVIATION = "WITHIN_CHORD_DEVIATION"
 REPORT_SCHEMA = "opensci.optical_solids_report"
 REPORT_VERSION = "1.0"
 
@@ -29,16 +42,17 @@ REPORT_VERSION = "1.0"
 @dataclass(frozen=True)
 class SolidIssue:
     """One finding: a stable ``code`` (the ERROR ones are ``local.errors.LocalRunErrorCode`` values; ``KNIFE_EDGE``,
-    ``EDGE_THICKNESS_IMPLAUSIBLE`` (a warning, or INFO in a declared model's review band) and ``EDGE_FAR_BEYOND_CLEAR_APERTURE``
-    are report-only findings,
+    ``EDGE_THICKNESS_IMPLAUSIBLE`` (a warning, or INFO in a declared model's review band), ``EDGE_FAR_BEYOND_CLEAR_APERTURE``
+    and ``OPTICAL_BODIES_CONTACT_UNDETERMINED`` (``UNDETERMINED_CONTACT``) are report-only findings,
     ``OPTICAL_BODIES_TOUCH`` an ERROR only on traced surfaces), its
     ``severity``, a factual ``message`` and where: the component ``instance_id`` (and compound ``member_id``), the
     ``surface_id`` (and ``other_surface_id``) it concerns, the other body of a pair (``other_region`` ``UNIT_ENVELOPE``: the
     other component's compound-unit envelope), the position in the design frame
     (``position_mm``) or in the element frame (``local_position_mm``), and the measured value (``value_mm``: an overlap
     depth, a thickness, a profile's domain radius) against ``limit_mm`` where one applies. ``zone`` (one of ``ZONES``), on
-    the ``SAG_DOMAIN_INSIDE_OUTLINE``, ``SURFACES_INTERSECT`` and envelope ERROR findings: whether the finding lies inside
-    a clear aperture, between the clear apertures and the outline, or against a unit envelope."""
+    the ``SAG_DOMAIN_INSIDE_OUTLINE``, ``SURFACES_INTERSECT`` and envelope findings: whether the finding lies inside
+    a clear aperture, between the clear apertures and the outline, or against a unit envelope. ``reason``: why a finding
+    is not decided by its measure alone (``WITHIN_CHORD_DEVIATION``: within the stated error of tessellated facets)."""
 
     code: str
     severity: str
@@ -56,6 +70,7 @@ class SolidIssue:
     value_mm: float | None = None
     limit_mm: float | None = None
     zone: str | None = None
+    reason: str | None = None
 
     @property
     def location(self) -> str:

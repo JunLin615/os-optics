@@ -1297,8 +1297,9 @@ class MeshSurface(_OmitAbsent, StrictModel):
 
     Facet surfaces are validated (indices, degenerate facets, a manifold sheet with one orientation, watertight when closed,
     ``MESH_MAX_VERTICES`` / ``MESH_MAX_TRIANGLES``) and traced facet by facet: the edge-connected facets of one group that
-    lie in one plane form a planar patch, traced as a plane whose clear aperture is the patch's outline (exact for a
-    ``FACETED_EXACT`` part: a prism, a corner cube, a polyhedral window). A ``TESSELLATED_FROM_CAD`` surface is traced as its
+    lie in one plane form a planar patch, traced as a plane whose clear aperture is the patch's outline, less its holes for
+    a patch around holes (the annular face of a ring or a tube; exact for a ``FACETED_EXACT`` part: a prism, a corner cube,
+    a polyhedral window). A ``TESSELLATED_FROM_CAD`` surface is traced as its
     facets (rays meet and leave the facets, not the curved surface they approximate within ``max_chord_deviation_mm``); its
     flat facets carry no curvature, so a beam's Gaussian state is not defined behind one
     (``GAUSSIAN_UNDEFINED_AFTER_FACETS``). The part of a beam that falls beyond a patch's edge onto a neighbouring facet is

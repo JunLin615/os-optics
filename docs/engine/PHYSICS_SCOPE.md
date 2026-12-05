@@ -3175,9 +3175,13 @@ small is traced flat. A Project run states the tolerance and the largest deviati
 nearest it on the planes of every patch whose outline holds it (least squares; three planes meet in one point, two along a line, so
 neighbouring outlines share their corners exactly and meet with no gap a ray could pass through; where four or more fitted planes meet at a
 vertex, within their deviations). Each patch is traced as an exact plane (normal from the winding, toward the positive side) whose clear
-aperture is the patch's outline, a simple counter-clockwise polygon of mesh vertices (straight corners dropped); a patch whose outline is not
-one simple polygon of at most `MAX_FACET_OUTLINE_CORNERS` = 1024 corners (a face around a hole, a face touching itself at a corner) is
-traced triangle by triangle. (The simplicity check compares only edges whose extents overlap: about 10 ms for a 1024-corner outline.) Patch ids are
+aperture is the patch's outline, a simple counter-clockwise polygon of mesh vertices (straight corners dropped); a patch around holes (the
+annular face of a ring mount, a tube or a plate with bores: its boundary is one loop running counter-clockwise and one clockwise loop per
+hole) has its outline less its holes, each hole a simple polygon of mesh vertices inside the outline and apart from the other holes, and
+light passes a hole as it passes any surface's hole (`facets.face_problem`). A patch whose outlines are not such a region (a face touching
+itself at a corner, outlines that cross or touch after their corners moved) or have more than `MAX_FACET_OUTLINE_CORNERS` = 1024 corners
+together is traced triangle by triangle. (The simplicity check compares only edges whose extents overlap: about 10 ms for a 1024-corner
+outline.) Patch ids are
 `<component>/<surface>.t<k>`, `k` the patch's first triangle. Every plane interaction applies unchanged: Snell refraction and total internal
 reflection with Fresnel (or coating) power and Jones phases, mirrors, absorbers, the Gaussian beam through a plane, the power ledger. A ray
 meeting an edge or a corner exactly meets one of the faces that share it (the nearest crossing; equal distances: the lower scene index);
@@ -3227,7 +3231,11 @@ a 12-facet block equal to the window of two analytic planes (position 1e-12 mm, 
 1e-14, Gaussian radii and waist distances 1e-12); a beam on a prism's ridge at 1.2, 0.5 and 0 beam radii: the share beyond the edge
 `erfc(sqrt(2) d / w) / 2` (relative 1e-6); a 48-sided tessellated rod: exit direction by Snell at the two facets found by an independent 2D
 intersection (1e-12), no Gaussian state behind; the open-sheet and patch-count refusals; the power ledger closed in every case.
-`tests/test_facet_cad_meshes.py`: a 10 mm cube turned 17 deg about (1, 2, 3) with its corners rounded to 12, 9, 8, 6, 5, 4 and 3 decimals,
+`tests/test_facet_cad_meshes.py`: the annular faces of a 64- and a 200-sided ring mount (rounded to 6 decimals, axial and turned 17 deg
+about (1, 2, 3)) are one face each with the bore as its hole, of the areas of the regular polygons (within the rounding), their hole corners
+shared with the bore's walls (2e-10 mm); a beam on the annulus is absorbed whole with no facet edge, and a beam through the bore reaches the
+plane whole (1e-12); a face with holes outside, crossing, touching, nested or overlapping, a clockwise hole and more than 1024 corners in all
+are not one face. `tests/test_facet_cad_meshes.py`: a 10 mm cube turned 17 deg about (1, 2, 3) with its corners rounded to 12, 9, 8, 6, 5, 4 and 3 decimals,
 stored as float32 or kept: six faces of four corners, every corner within the face's deviation of its plane and within `2 sqrt(3) q`,
 neighbouring faces sharing their corners (1e-12 mm fitted, 2e-10 mm exact); a beam through two faces transmits `(4n/(n+1)^2)^2` (1e-12)
 with its Gaussian state, no facet edge; rays through every corner and edge midpoint into the solid refract exactly twice; a 96-sided rod

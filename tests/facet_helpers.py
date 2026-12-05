@@ -51,6 +51,25 @@ def extruded(polygon_xz, half_length_y: float):
     return convex_solid(vertices, faces)
 
 
+def ring(sides: int, inner: float, outer: float, z0: float, z1: float, *, decimals: int | None = None):
+    """``(vertices, triangles)`` of a ring (a round plate with a round bore along z, from ``z0`` to ``z1``): ``sides``
+    corners on each circle, the first on +x (rounded to ``decimals`` when given); facets counter-clockwise seen from
+    outside: the outer wall, the bore's wall (facing the axis) and the two annular faces."""
+
+    def corner(r: float, k: int, z: float) -> tuple[float, float, float]:
+        point = (r * math.cos(2 * math.pi * k / sides), r * math.sin(2 * math.pi * k / sides), z)
+        return tuple(round(x, decimals) + 0.0 for x in point) if decimals is not None else point  # type: ignore[return-value]
+
+    vertices = [corner(r, k, z) for r, z in ((outer, z0), (outer, z1), (inner, z0), (inner, z1)) for k in range(sides)]
+    ob, ot, ib, it = ((lambda i, s=s: s * sides + i % sides) for s in range(4))
+    triangles = []
+    for i in range(sides):
+        j = i + 1
+        triangles += [(ob(i), ob(j), ot(j)), (ob(i), ot(j), ot(i)), (ib(i), it(j), ib(j)), (ib(i), it(i), it(j)),
+                      (it(i), ot(i), ot(j)), (it(i), ot(j), it(j)), (ib(i), ob(j), ob(i)), (ib(i), ib(j), ob(j))]
+    return tuple(vertices), tuple(triangles)
+
+
 def solid(surface_id: str, vertices, triangles, *, medium: str = GLASS, groups=None, approximation=EXACT) -> MeshSurface:
     return MeshSurface(surface_id=surface_id, vertices_mm=vertices, triangles=triangles, approximation=approximation, closed=True,
                        medium_positive="air", medium_negative=medium, interaction=RefractInteraction(), facet_groups=groups)

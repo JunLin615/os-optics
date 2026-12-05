@@ -53,7 +53,7 @@ from ..optics.fields.source_fields import (
     illumination_weights,
     realization_phase,
 )
-from ..optics.surfaces.facets import FITTED_FACE_NOTICE_FRACTION, coplanar_tolerance, mesh_extent, outline_problem, planar_patches
+from ..optics.surfaces.facets import FITTED_FACE_NOTICE_FRACTION, coplanar_tolerance, face_problem, mesh_extent, planar_patches
 from .model import (ApertureG, EmitterG, FacetG, FreeformG, GradientFaceG, GradientG, InteractionG, ModulatorG, ModulatorPatternG, NonlinearG,
                     ScatterG, Scene, SourceG, SurfaceG)
 
@@ -330,7 +330,8 @@ def _fitted_face_notice(owner: str, surf: co.MeshSurface, vertices, patches, loc
 def _lower_mesh(owner: str, surf: co.MeshSurface, pose: Pose, cfg: NumericalConfig, library: MaterialLibrary,
                 notices: list | None = None) -> list[SurfaceG]:
     """A facet surface as its planar patches (``optics/surfaces/facets.py``): one plane per patch, ``<surface id>.t<k>`` (``k``
-    the patch's first triangle), its clear aperture the patch's outline, its interaction the patch's facet group's. The
+    the patch's first triangle), its clear aperture the patch's outline less its holes, its interaction the patch's facet
+    group's. The
     patches are found from the vertices as written and then moved by the surface's ``placement`` (if any) and ``pose``."""
     loc = f"component:{owner}/surface:{surf.surface_id}"
     library.evaluator(surf.medium_positive, location=loc)
@@ -371,13 +372,14 @@ def _lower_mesh(owner: str, surf: co.MeshSurface, pose: Pose, cfg: NumericalConf
     chord = surf.approximation.max_chord_deviation_mm
     out: list[SurfaceG] = []
     for patch in patches:
-        problem = outline_problem(patch.polygon)
+        problem = face_problem(patch.polygon, patch.hole_polygons)
         if problem is not None:  # pragma: no cover - a valid (non-degenerate) facet is a simple triangle
             raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, f"facet {patch.first} has no simple outline ({problem})", location=loc)
         normal = matvec(pose.rotation, np.array(patch.normal, dtype=np.float64))
         u_axis = matvec(pose.rotation, np.array(patch.u_axis, dtype=np.float64))
         v_axis = np.cross(normal, u_axis)
-        ap = ApertureG("polygon", 0.0, 0.0, 0.0, 0.0, vertices=patch.polygon)
+        ap = ApertureG("polygon", 0.0, 0.0, 0.0, 0.0, vertices=patch.polygon,
+                       holes=tuple(ApertureG("polygon", vertices=hole) for hole in patch.hole_polygons))
         facet = FacetG(f"{owner}/{surf.surface_id}", surf.approximation.kind, chord, surf.closed, patch.triangles)
         out.append(SurfaceG(f"{owner}/{surf.surface_id}.t{patch.first}", owner, "plane", pose.apply_points(np.array(patch.origin)),
                             normal, u_axis, v_axis, np.zeros(3), 0.0, np.zeros(3), ap, 0.0, surf.medium_positive,

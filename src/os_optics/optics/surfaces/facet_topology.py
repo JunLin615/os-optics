@@ -289,9 +289,10 @@ def _named(members: Sequence[int]) -> str:
 def solid_problem(vertices: Sequence[Sequence[float]], triangles: Sequence[Sequence[int]],
                   faces: Sequence[Sequence[int]] = ()) -> str | None:
     """Why a closed facet surface (``mesh_problem`` holds for it) does not bound a solid the trace can follow, or ``None``
-    (module docstring). ``faces``: groups of facets known to tile one simple polygon, facing one way (the planar patches of
-    more than one facet with an outline, ``facets.planar_patches``): the facets of one such face do not overlap (each
-    point inside the outline is covered as often as the outline winds around it: once), so they are not compared."""
+    (module docstring). ``faces``: groups of facets known to tile one simple polygon, or one less holes inside it, facing
+    one way (the planar patches of more than one facet with an outline, ``facets.planar_patches``): the facets of one such
+    face do not overlap (each point of the face is covered as often as its outlines wind around it: once), so they are not
+    compared."""
     points = [(float(v[0]), float(v[1]), float(v[2])) for v in vertices]
     contact = CONTACT_FRACTION * mesh_extent(points)
     pinch = _pinched_corner(triangles)
