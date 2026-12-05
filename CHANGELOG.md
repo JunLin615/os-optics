@@ -9,11 +9,16 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 
 - **Facet solids around optics** (os-optics#92). The optical-solid check (`project check`, `project solids`, every run)
   takes a `FACET_SOLID`'s closed facets as its body, convex or not, instead of the box around them: a lens may sit inside
-  a ring mount, tube or cell of facets. The depth of a shared point is its exact signed distance from the facets. Two
-  bodies that share no more than the chord deviation their tessellated facets state (`max_chord_deviation_mm`, summed
-  over both bodies) touch: `OPTICAL_BODIES_TOUCH` (INFO) with `reason` `WITHIN_CHORD_DEVIATION`, the shared depth
-  (`value_mm`) and the allowance (`limit_mm`); deeper they overlap (`OPTICAL_BODIES_OVERLAP`, the allowance in
-  `limit_mm`). `FACETED_EXACT` facets keep the 1e-6 mm tolerance. The design geometry (the layout's reservation) is still
+  a ring mount, tube or cell of facets. The depth of a shared point is its exact signed distance from the facets.
+  Tessellated facets lie up to their stated chord deviation (`max_chord_deviation_mm`) from the part's true surface, so
+  the true parts share the facets' measured depth give or take the deviations of both bodies (summed: the allowance).
+  Measured deeper than the 1e-6 mm tolerance plus the allowance, the parts overlap and the Project is refused
+  (`OPTICAL_BODIES_OVERLAP`, the allowance in `limit_mm`). A measured overlap, contact or gap within the allowance of the
+  tolerance cannot be decided from the facets: `OPTICAL_BODIES_CONTACT_UNDETERMINED` with `reason`
+  `WITHIN_CHORD_DEVIATION`, the measured depth (`value_mm`, negative for a gap) and the allowance (`limit_mm`), a
+  WARNING while the true parts may overlap (an INFO when they cannot, but may touch or be clear). It does not refuse the
+  run, and it certifies neither a contact nor a clearance. A tessellated part at a compound unit's envelope (a body entering it,
+  a member reaching outside it, `MEMBER_OUTSIDE_ENVELOPE`) is decided the same way. `FACETED_EXACT` facets keep the tolerance alone. The design geometry (the layout's reservation) is still
   the box. Measured on one core: a lens in a 5000-facet ring 0.9 s, in a 40000-facet ring 4.9 s.
 - **Faces around holes** (os-optics#92). A planar face of facets around holes (the annular face of a ring mount, a tube,
   a pinhole holder) is traced as one plane whose clear aperture is its outline less its holes, instead of facet by

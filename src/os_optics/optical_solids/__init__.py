@@ -32,14 +32,22 @@ refined on the deepest ones. The bodies are optical solids only
 a mirror's coated face), an aperture stop's stated plate minus its opening, a facet solid's closed facets themselves (a
 ``FACET_SOLID``, convex or not: a lens may sit inside a ring mount, tube or cell of facets) -- never mounts, posts or boards
 of the lab layout (lab mechanics stay in ``layout`` / ``assembly``, for a lab assembly only). Tessellated facets
-(``TESSELLATED_FROM_CAD``) lie within their stated ``max_chord_deviation_mm`` of the part's true surface: two bodies that
-share no more than the chord deviations of their tessellated facets (summed) touch (``OPTICAL_BODIES_TOUCH`` INFO,
-``reason`` ``WITHIN_CHORD_DEVIATION``, the shared depth and the allowance); deeper they overlap.
+(``TESSELLATED_FROM_CAD``) lie within their stated ``max_chord_deviation_mm`` of the part's true surface, so the parts' true
+shared depth lies within the chord deviations of both bodies' tessellated facets (summed: the allowance) of the facets'
+measured one. Measured deeper than the tolerance plus the allowance, the parts overlap (``OPTICAL_BODIES_OVERLAP``, the
+allowance in ``limit_mm``); a measured depth, contact or gap within the allowance of the tolerance is not determined
+(``OPTICAL_BODIES_CONTACT_UNDETERMINED``, ``reason`` ``WITHIN_CHORD_DEVIATION``, the measured depth in ``value_mm``, negative
+for a gap, and the allowance in ``limit_mm``): a WARNING while the parts may overlap, an INFO when they cannot but may touch
+or be clear. Neither refuses the run, and neither is a contact or a clearance: the facets cannot tell them apart. Exact
+bodies (``FACETED_EXACT`` facets included) keep the tolerance alone.
 
 Per compound unit: ``MEMBER_OUTSIDE_ENVELOPE`` (error, ``checks.envelope_issues``) when a member reaches outside the
 unit's declared envelope; ``OPTICAL_BODIES_OVERLAP`` (error, ``checks.intrusion_issues``, ``other_region``
 ``UNIT_ENVELOPE``) when another component's body lies inside it: the envelope is the unit's whole boundary (a telescope's
-tube), only its members occupy it; touching it is allowed.
+tube), only its members occupy it; touching it is allowed. A tessellated body whose measured depth in the envelope lies
+within its chord deviation of the tolerance may or may not intrude, and a tessellated member whose measured distance
+outside it lies so may or may not reach outside: ``OPTICAL_BODIES_CONTACT_UNDETERMINED`` (WARNING, ``value_mm`` the
+measured depth in the envelope or distance outside it, ``limit_mm`` the deviation).
 
 Entry point (the lowering calls it for every compiled element before building the Engine request)::
 
@@ -77,7 +85,7 @@ from .checks import (
     intrusion_issues,
     pair_issues,
 )
-from .report import ERROR, ERROR_CODES, INFO, WARNING, WITHIN_CHORD_DEVIATION, OpticalSolidsReport, SolidIssue
+from .report import ERROR, ERROR_CODES, INFO, UNDETERMINED_CONTACT, WARNING, WITHIN_CHORD_DEVIATION, OpticalSolidsReport, SolidIssue
 
 Vec3 = tuple[float, float, float]
 Quat = tuple[float, float, float, float]
@@ -215,6 +223,7 @@ __all__ = [
     "EdgeThicknessBand",
     "INFO",
     "TOLERANCE_MM",
+    "UNDETERMINED_CONTACT",
     "WARNING",
     "WITHIN_CHORD_DEVIATION",
     "OpticalBody",

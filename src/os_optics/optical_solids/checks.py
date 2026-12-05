@@ -16,8 +16,8 @@ from typing import Any
 from ..optical_view.surface_mesh import Circle, Polygon
 from .bodies import UNIT_ENVELOPE, envelope_body
 from .bodies import AIR, SURROUNDINGS, Convex, Facets, OpticalBody, Patch, Plate, Slab, Vec3, design_solid, material_name, outline_point
-from .report import (ERROR, INFO, WARNING, WITHIN_CHORD_DEVIATION, ZONE_CLEAR_APERTURE, ZONE_OUTSIDE_CLEAR_APERTURE, ZONE_UNIT_ENVELOPE,
-                     SolidIssue)
+from .report import (ERROR, INFO, UNDETERMINED_CONTACT, WARNING, WITHIN_CHORD_DEVIATION, ZONE_CLEAR_APERTURE, ZONE_OUTSIDE_CLEAR_APERTURE,
+                     ZONE_UNIT_ENVELOPE, SolidIssue)
 
 #: Two bodies closer than this (mm) touch; deeper they overlap. Two surfaces of one element closer than this meet.
 TOLERANCE_MM = 1e-6
@@ -118,14 +118,15 @@ class PlacedBody:
             self.memo["samples"] = _samples(self)
         return self.memo["samples"]
 
-    def near_box(self, local: Vec3) -> bool:
-        """Whether an element-frame point lies within the body's sampled box grown by ``BOX_MARGIN`` of its diagonal."""
+    def near_box(self, local: Vec3, slack_mm: float = 0.0) -> bool:
+        """Whether an element-frame point lies within the body's sampled box grown by ``BOX_MARGIN`` of its diagonal (and by
+        ``slack_mm``: the chord deviation of tessellated facets, within which a gap is not determined)."""
 
         box = self.body.box
         if box is None:
             return True
         lo, hi = box
-        grow = BOX_MARGIN * math.sqrt(sum((h - l) ** 2 for l, h in zip(lo, hi))) + BOX_ALLOWANCE_MM
+        grow = BOX_MARGIN * math.sqrt(sum((h - l) ** 2 for l, h in zip(lo, hi))) + BOX_ALLOWANCE_MM + slack_mm
         return all(lo[k] - grow <= local[k] <= hi[k] + grow for k in range(3))
 
     def to_world(self, p: Vec3) -> Vec3:
@@ -769,9 +770,10 @@ def _sampled_contact(a: PlacedBody, b: PlacedBody) -> Contact | None:
     candidates are refined on their boundary patch (pattern search) until the step is below 1e-9 of the patch."""
 
     best: Contact | None = None
+    slack = a.body.allowance_mm + b.body.allowance_mm
     for src, dst in ((a, b), (b, a)):
         heap: list[tuple[float, int, Patch, float, float]] = []
-        for n, patch, u, v, d in _sample_depths(src, dst):
+        for n, patch, u, v, d in _sample_depths(src, dst, slack):
             if d == -math.inf:
                 continue
             item = (d, n, patch, u, v)
@@ -795,17 +797,17 @@ def _sampled_contact(a: PlacedBody, b: PlacedBody) -> Contact | None:
     return best
 
 
-def _sample_depths(src: PlacedBody, dst: PlacedBody):
+def _sample_depths(src: PlacedBody, dst: PlacedBody, slack: float = 0.0):
     """``(n, patch, u, v, depth in dst)`` of each sample of ``src`` near ``dst``'s box: one point at a time, or measured
     together when ``dst`` has a facet solid (its depths are array operations over the facets)."""
 
     if not any(isinstance(piece, Facets) for piece in dst.body.pieces):
         for n, (patch, u, v, w) in enumerate(src.samples):
             local = dst.to_local(w)
-            if dst.near_box(local):
+            if dst.near_box(local, slack):
                 yield n, patch, u, v, dst.body.depth(local)
         return
-    near = [(n, patch, u, v, local) for n, (patch, u, v, w) in enumerate(src.samples) if dst.near_box(local := dst.to_local(w))]
+    near = [(n, patch, u, v, local) for n, (patch, u, v, w) in enumerate(src.samples) if dst.near_box(local := dst.to_local(w), slack)]
     for (n, patch, u, v, _local), d in zip(near, dst.body.depths([item[4] for item in near]), strict=True):
         yield n, patch, u, v, d
 
@@ -828,10 +830,11 @@ def _deepest_piece(placed: PlacedBody, world: Vec3) -> str:
 
 
 def contact(a: PlacedBody, b: PlacedBody) -> Contact | None:
-    """The deepest shared point of two placed bodies (``None`` when they are clearly apart)."""
+    """The deepest shared point of two placed bodies (``None`` when they are clearly apart: farther than the tolerance and
+    the chord deviations of their tessellated facets)."""
 
     gap = math.sqrt(sum((p - q) ** 2 for p, q in zip(a.position_mm, b.position_mm)))
-    if gap > a.body.radius + b.body.radius + TOLERANCE_MM:
+    if gap > a.body.radius + b.body.radius + TOLERANCE_MM + a.body.allowance_mm + b.body.allowance_mm:
         return None
     sign = _coaxial(a, b)
     if sign and a.body.rotational and b.body.rotational:
@@ -877,12 +880,14 @@ def pair_issues(a: PlacedBody, b: PlacedBody) -> list[SolidIssue]:
                 f"or separate them by more than {TOLERANCE_MM:g} mm", a.body.instance_id, a.body.member_id, surface_id=sa,
                 other_instance_id=b.body.instance_id, other_member_id=b.body.member_id, other_surface_id=sb, position_mm=where,
                 value_mm=0.0)]
-    if found is None or found.depth < -TOLERANCE_MM:
+    # (tessellated facets lie within their chord deviation of the part's true surface: the parts' true shared depth lies
+    # within the summed deviation of the facets' measured one; where that range reaches both sides of the tolerance the
+    # check cannot tell an overlap from a contact or a clearance)
+    allowance = a.body.allowance_mm + b.body.allowance_mm
+    if found is None or found.depth < -(TOLERANCE_MM + allowance):
         return []
     position = _rv(found.position)
     at = ", ".join(f"{v:g}" for v in _rv(position, 4))
-    # (tessellated facets lie within their chord deviation of the part's true surface: sharing no more is a contact)
-    allowance = a.body.allowance_mm + b.body.allowance_mm
     tessellated = " and ".join(body.label for body in (a.body, b.body) if body.allowance_mm > 0.0)
     if found.depth > TOLERANCE_MM + allowance:
         beyond = (f", more than the {_r(allowance, 6):g} mm the tessellated facets of {tessellated} may lie from the part's true surface"
@@ -893,19 +898,34 @@ def pair_issues(a: PlacedBody, b: PlacedBody) -> list[SolidIssue]:
             f"({a.body.label}: {found.where_a}; {b.body.label}: {found.where_b}){beyond}: two optical bodies cannot share volume",
             a.body.instance_id, a.body.member_id, other_instance_id=b.body.instance_id, other_member_id=b.body.member_id,
             position_mm=position, value_mm=_r(found.depth), limit_mm=_r(allowance) if allowance > 0.0 else None)]
-    if found.depth > TOLERANCE_MM:
+    if allowance > 0.0:
+        overlap_possible = found.depth + allowance > TOLERANCE_MM
         return [SolidIssue(
-            "OPTICAL_BODIES_TOUCH", INFO,
-            f"{a.body.label} and {b.body.label} touch at ({at}) mm: their facets share up to {_r(found.depth, 6):g} mm, within the "
-            f"{_r(allowance, 6):g} mm the tessellated facets of {tessellated} may lie from the part's true surface "
-            "(max_chord_deviation_mm)", a.body.instance_id, a.body.member_id, other_instance_id=b.body.instance_id,
-            other_member_id=b.body.member_id, position_mm=position, value_mm=_r(found.depth), limit_mm=_r(allowance),
-            reason=WITHIN_CHORD_DEVIATION)]
+            UNDETERMINED_CONTACT, WARNING if overlap_possible else INFO,
+            f"{a.body.label} and {b.body.label}: overlap, contact or clearance not determined at ({at}) mm -- "
+            f"{_measured(found.depth)}, and the tessellated facets of {tessellated} may lie up to {_r(allowance, 6):g} mm "
+            f"(max_chord_deviation_mm, summed) from the parts' true surfaces, so the parts share between "
+            f"{_r(found.depth - allowance, 6):g} and {_r(found.depth + allowance, 6):g} mm (positive: overlap; negative: a gap)"
+            + (": they may overlap, touch or be clear. State facets closer to the true surface (a smaller "
+               "max_chord_deviation_mm), check the parts' true geometry, or separate them by more than the deviation"
+               if overlap_possible else ": they do not overlap, but whether they touch or are clear is not determined"),
+            a.body.instance_id, a.body.member_id, other_instance_id=b.body.instance_id, other_member_id=b.body.member_id,
+            position_mm=position, value_mm=_r(found.depth), limit_mm=_r(allowance), reason=WITHIN_CHORD_DEVIATION)]
     return [SolidIssue(
         "OPTICAL_BODIES_TOUCH", INFO,
         f"{a.body.label} and {b.body.label} touch at ({at}) mm",
         a.body.instance_id, a.body.member_id, other_instance_id=b.body.instance_id, other_member_id=b.body.member_id,
         position_mm=position, value_mm=_r(found.depth))]
+
+
+def _measured(depth: float) -> str:
+    """The facets' measured shared depth in words (a gap when negative)."""
+
+    if depth > TOLERANCE_MM:
+        return f"their facets share {_r(depth, 6):g} mm"
+    if depth < -TOLERANCE_MM:
+        return f"their facets are {_r(-depth, 6):g} mm apart"
+    return "their facets touch"
 
 
 # ------------------------------------------------------------------------------------------------ envelopes
@@ -925,9 +945,25 @@ def intrusion_issues(instance_id: str, envelope: Any, position_mm: Vec3, quatern
     issues = []
     for other in others:
         found = contact(other, hull)
-        if found is None or found.depth <= TOLERANCE_MM + other.body.allowance_mm:
+        allowance = other.body.allowance_mm
+        # (touching the envelope is allowed: an intrusion is determined when the true depth, within the facets' chord
+        # deviation of the measured one, is beyond the tolerance -- or within it -- whatever the facets' error)
+        if found is None or found.depth + allowance <= TOLERANCE_MM:
             continue
         position = _rv(found.position)
+        if found.depth <= TOLERANCE_MM + allowance:
+            issues.append(SolidIssue(
+                UNDETERMINED_CONTACT, WARNING,
+                f"whether {other.body.label} lies inside the envelope of compound unit {instance_id} is not determined at "
+                f"({', '.join(f'{v:g}' for v in _rv(position, 4))}) mm -- its facets "
+                + (f"reach {_r(found.depth, 6):g} mm into it" if found.depth > 0.0 else f"stay {_r(-found.depth, 6):g} mm outside it")
+                + f", and may lie up to {_r(allowance, 6):g} mm (max_chord_deviation_mm) from the part's true surface, so the part "
+                f"reaches between {_r(found.depth - allowance, 6):g} and {_r(found.depth + allowance, 6):g} mm into the envelope "
+                f"(negative: outside it). State facets closer to the true surface, check the part's true geometry, or place "
+                f"{other.body.instance_id} farther from the unit", other.body.instance_id, other.body.member_id,
+                other_instance_id=instance_id, other_region=UNIT_ENVELOPE, position_mm=position, value_mm=_r(found.depth),
+                limit_mm=_r(allowance), zone=ZONE_UNIT_ENVELOPE, reason=WITHIN_CHORD_DEVIATION))
+            continue
         issues.append(SolidIssue(
             "OPTICAL_BODIES_OVERLAP", ERROR,
             f"{other.body.label} lies {_r(found.depth, 4):g} mm inside the envelope of compound unit {instance_id} at "
@@ -935,7 +971,7 @@ def intrusion_issues(instance_id: str, envelope: Any, position_mm: Vec3, quatern
             f"whole boundary and only its members may occupy it -- place {other.body.instance_id} outside the unit (before its entrance "
             f"or past its exit along its axis) or make it a member", other.body.instance_id, other.body.member_id,
             other_instance_id=instance_id, other_region=UNIT_ENVELOPE, position_mm=position, value_mm=_r(found.depth),
-            zone=ZONE_UNIT_ENVELOPE))
+            limit_mm=_r(allowance) if allowance > 0.0 else None, zone=ZONE_UNIT_ENVELOPE))
     return issues
 
 
@@ -943,7 +979,8 @@ def envelope_issues(instance_id: str, envelope: Any, position_mm: Vec3, quaterni
                     members: Sequence[PlacedBody]) -> list[SolidIssue]:
     """Every member body of a compound unit lies inside the unit's ``envelope`` (a design geometry in the unit frame, the
     unit placed at ``position_mm`` / ``quaternion_wxyz``): the largest distance of a member's boundary outside it, found
-    by sampling and refinement."""
+    by sampling and refinement. A tessellated member whose measured distance lies within its chord deviation of the
+    tolerance may or may not reach outside: ``OPTICAL_BODIES_CONTACT_UNDETERMINED`` (WARNING), as ``intrusion_issues``."""
 
     solid = design_solid(envelope)
     if solid is None:
@@ -966,12 +1003,29 @@ def envelope_issues(instance_id: str, envelope: Any, position_mm: Vec3, quaterni
             return None if p is None else -hull.depth(unit.to_local(member.to_world(p)))
 
         uu, vv, value = _climb(out, best_u, best_v, 1.0 / max(best_patch.grid))
-        if value > TOLERANCE_MM:
-            p = best_patch.point(uu, vv)
-            position = _rv(member.to_world(p))  # type: ignore[arg-type]
+        # (the member's true surface lies within its facets' chord deviation of the measured one: decided beyond it)
+        allowance = member.body.allowance_mm
+        if value + allowance <= TOLERANCE_MM:
+            continue
+        p = best_patch.point(uu, vv)
+        position = _rv(member.to_world(p))  # type: ignore[arg-type]
+        at = ", ".join(f"{c:g}" for c in _rv(position, 4))
+        if value <= TOLERANCE_MM + allowance:
             issues.append(SolidIssue(
-                "MEMBER_OUTSIDE_ENVELOPE", ERROR,
-                f"member {member.body.member_id} reaches {_r(value, 4):g} mm outside the envelope of {instance_id} at "
-                f"({', '.join(f'{c:g}' for c in _rv(position, 4))}) mm", instance_id, member.body.member_id, position_mm=position,
-                value_mm=_r(value), zone=ZONE_UNIT_ENVELOPE))
+                UNDETERMINED_CONTACT, WARNING,
+                f"whether member {member.body.member_id} reaches outside the envelope of {instance_id} is not determined at ({at}) mm "
+                f"-- its facets " + (f"reach {_r(value, 6):g} mm outside it" if value > 0.0 else f"stay {_r(-value, 6):g} mm inside it")
+                + f", and may lie up to {_r(allowance, 6):g} mm (max_chord_deviation_mm) from the part's true surface, so the part "
+                f"reaches between {_r(value - allowance, 6):g} and {_r(value + allowance, 6):g} mm outside the envelope (negative: "
+                "inside it). State facets closer to the true surface, check the part's true geometry, or keep the member farther "
+                "inside the envelope", instance_id, member.body.member_id, other_region=UNIT_ENVELOPE, position_mm=position,
+                value_mm=_r(value), limit_mm=_r(allowance), zone=ZONE_UNIT_ENVELOPE, reason=WITHIN_CHORD_DEVIATION))
+            continue
+        beyond = (f", more than the {_r(allowance, 6):g} mm its tessellated facets may lie from the part's true surface"
+                  if allowance > 0.0 else "")
+        issues.append(SolidIssue(
+            "MEMBER_OUTSIDE_ENVELOPE", ERROR,
+            f"member {member.body.member_id} reaches {_r(value, 4):g} mm outside the envelope of {instance_id} at ({at}) mm{beyond}",
+            instance_id, member.body.member_id, position_mm=position, value_mm=_r(value),
+            limit_mm=_r(allowance) if allowance > 0.0 else None, zone=ZONE_UNIT_ENVELOPE))
     return issues

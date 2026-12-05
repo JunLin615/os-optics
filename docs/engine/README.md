@@ -1826,8 +1826,10 @@ print(run.status.value, run.catalog_version, [e["optical_model_id"] for e in run
   at its edge than 1.5 clear diameters is a warning, and a lens of your own above 0.35 of its clear diameter is listed
   with its ratio as an INFO finding (`--edge-review-ratio` sets another review ratio). These are checks of the optics themselves; no mount, post
   or breadboard is needed. A `FACET_SOLID` (a part of your own, such as a ring mount or a cell exported from CAD) is checked
-  as its facets, so a lens may sit inside it; two bodies sharing no more than the chord deviation of tessellated facets
-  touch (`OPTICAL_BODIES_TOUCH`, reason `WITHIN_CHORD_DEVIATION`).
+  as its facets, so a lens may sit inside it. Tessellated facets lie up to their chord deviation from the true part, so a
+  measured overlap, contact or gap within that deviation is not decided: `OPTICAL_BODIES_CONTACT_UNDETERMINED` (reason
+  `WITHIN_CHORD_DEVIATION`, a WARNING while the parts may overlap) names the measured depth and the deviation; the run
+  goes on, and neither a contact nor a clearance is confirmed. A deeper overlap is refused.
 * **Look inside.** `os-optics view run --section ALL --snapshot shots` draws the 2D layout of a lens: one exact
   true-scale section through every element on the axis, with each surface's profile, the glass between them,
   clear-aperture marks, the stop, the image plane and the run's rays, framed on the optics. `--section OBJ` does the same
