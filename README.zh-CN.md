@@ -272,6 +272,7 @@ os-optics project check start.project.json
 - **使用交流、光学设计讨论与经验分享**：[GitHub Discussions](https://github.com/JunLin615/os-optics/discussions)
 - **Bug 反馈与功能建议**：[GitHub Issues](https://github.com/JunLin615/os-optics/issues/new/choose)
 - **代码贡献与本地测试**：见 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [docs/engine/DEVELOPMENT.md](docs/engine/DEVELOPMENT.md)
+- **社区行为准则**：见 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 - **安全漏洞披露**：请通过仓库顶部的 **Security** 标签页私密上报
 
 **特别欢迎社区参与的公开方向（Roadmap）：**
@@ -282,6 +283,19 @@ os-optics project check start.project.json
 - **开源案例与 Agent Skills 共创** —— 欢迎把你的设计案例或工具提交至 [os-optics-kit](https://github.com/JunLin615/os-optics-kit)（智能体可直接用 `os-optics-kit contrib case` 一键打包为规范 PR）。
 
 如果 OS Optics 帮到了你的科研、工程设计或 Agent 工作流，欢迎点一颗 **Star** 支持我们，让更多光学与开源开发者发现这个项目！
+
+## 引用 OS Optics
+
+如果你在科研论文、学位论文或技术报告中使用了 OS Optics，欢迎引用本仓库（详见 [CITATION.cff](CITATION.cff)，或直接点击 GitHub 页面右侧的 **Cite this repository** 按钮复制引用）：
+
+```bibtex
+@software{os_optics,
+  title   = {OS Optics: Open-Source Python Optical Design and 3D Physical Simulation Engine},
+  author  = {{OpenSci / JunLin615 and contributors}},
+  url     = {https://github.com/JunLin615/os-optics},
+  license = {MIT}
+}
+```
 
 ## 许可
 

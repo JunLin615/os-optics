@@ -272,6 +272,7 @@ Contributions and discussions are welcome in English or Chinese!
 - **Questions, ideas & optical design discussions:** [GitHub Discussions](https://github.com/JunLin615/os-optics/discussions)
 - **Bug reports & feature requests:** [GitHub Issues](https://github.com/JunLin615/os-optics/issues/new/choose)
 - **Pull requests & local test suite:** see [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/engine/DEVELOPMENT.md](docs/engine/DEVELOPMENT.md)
+- **Community standards:** see [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 - **Security reports:** report privately via the repository's **Security** tab
 
 **Key areas where community issues & PRs are especially welcome:**
@@ -282,6 +283,19 @@ Contributions and discussions are welcome in English or Chinese!
 - **Worked optical cases & agent skills** — Contribute reproducible designs and skills directly to [os-optics-kit](https://github.com/JunLin615/os-optics-kit) (your agent can package a finished design as a PR with `os-optics-kit contrib case`).
 
 If OS Optics helps your research, engineering, or agent workflow, please consider **starring the repository** — it helps more optical engineers and open-source contributors discover the project.
+
+## Citing OS Optics
+
+If you use OS Optics in academic research, publications, or technical reports, please cite this repository (see [CITATION.cff](CITATION.cff) or use GitHub's **Cite this repository** button):
+
+```bibtex
+@software{os_optics,
+  title   = {OS Optics: Open-Source Python Optical Design and 3D Physical Simulation Engine},
+  author  = {{OpenSci / JunLin615 and contributors}},
+  url     = {https://github.com/JunLin615/os-optics},
+  license = {MIT}
+}
+```
 
 ## License
 
