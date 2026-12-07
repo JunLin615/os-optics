@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use OS Optics in your research or engineering work, please cite this repository."
+title: "OS Optics"
+type: software
+abstract: "Deterministic, local-first Python optical design and 3D physical simulation engine for multi-element imaging lenses, free-space/quantum optical benches, and coding-agent workflows."
+authors:
+  - name: "OpenSci / JunLin615 and contributors"
+repository-code: "https://github.com/JunLin615/os-optics"
+url: "https://opensci-optics.com/"
+license: MIT
+keywords:
+  - optics
+  - optical-design
+  - lens-design
+  - ray-tracing
+  - gaussian-beam
+  - photonics
+  - quantum-optics
+  - python
