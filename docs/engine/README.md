@@ -954,6 +954,14 @@ print(round(solution["beam_size_magnification"], 2))                            
 From a shell: `os-optics project paraxial project.json --components L1 L2 --wavelength-nm 780 --solve afocal`, or
 `--components L1 --wavelength-nm 780 --solve collimate --source SRC`, or `--components M1 M2 --wavelength-nm 633` for a mirror pair. Run the Project afterwards for the traced beams.
 
+In a candidate loop that evaluates each candidate with an `EvaluationSession`, `session.paraxial_analysis(project, request)`
+analyses it with the session's catalog, model kind and compiled elements: after `session.evaluate` of the same Project it
+compiles no element again, and the reply equals `paraxial_analysis`'s. It counts as one lowering in
+`session.statistics()` (`prepared`, `compiled_elements`, `reused_elements`) and leaves the Engine's products in place.
+Outside a session, `paraxial_analysis(..., compiled=cache)` takes a dictionary the caller keeps across analyses, as
+`lower_project` does, and `model_kind=` selects the model of a product that publishes several. The analysis lowers the
+Project without the optical-solid check, so a design whose bodies overlap is still analysed.
+
 ## Optical cavities: stability, eigenmode and resonances
 
 `cavity_analysis` (`os-optics project cavity`) describes a linear (standing-wave) cavity of placed components, listed once

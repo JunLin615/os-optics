@@ -37,8 +37,9 @@ products of the Engine's capabilities. A candidate that differs physically (a po
 prescription, a material) invalidates the Engine's products. A moved element, a changed source, plane or budget reuse
 the catalog and the compiled elements; a changed prescription, material or coating of a declared model compiles the
 declared elements again, and the session then holds those in place of the earlier ones (the compiled elements it keeps
-do not grow over a candidate loop). A changed target threshold reuses every product. One evaluation at a time per
-session.
+do not grow over a candidate loop). A changed target threshold reuses every product. ``session.paraxial_analysis``
+lowers with the same catalogs and compiled elements and leaves the Engine's products in place. One evaluation (or
+analysis) at a time per session.
 
 A Local Validation record is made only of an evaluation that ran every capability the request enables, the
 optical-solid check and the model scope, for every declared target (what ``record`` requires; the view is not part of
@@ -260,6 +261,23 @@ class EvaluationSession:
                                          **self._pattern_sources(project))
         self._count_lowering(known, lowered)
         return lowered
+
+    def paraxial_analysis(self, project: Any, request: Mapping[str, Any]) -> dict[str, Any]:
+        """``os_optics.local.paraxial_analysis(project, request)`` with this session's catalog, catalogs, model kind and
+        compiled elements: the reply equals the function's with the same catalog and model kind, and the analysis of the
+        Project the session evaluated last compiles none of its elements again. It is counted as a lowering
+        (``statistics``: ``prepared``, ``compiled_elements`` / ``reused_elements``) and leaves the session holding the
+        compiled elements of the Project it analysed (the configured Project for a request that names ``configuration_id``),
+        as an evaluation does; the Engine's products are not touched. Raises as ``paraxial_analysis`` does."""
+
+        from .paraxial import _analysed
+
+        document = load_project(project)
+        catalog = stages.project_catalog(document, self.catalog, self._catalogs)  # (the object the session's elements compile from)
+        known = set(self._compiled)
+        reply, lowered = _analysed(document, request, catalog=catalog, model_kind=self.model_kind, compiled=self._compiled)
+        self._count_lowering(known, lowered)
+        return reply
 
     # ------------------------------------------------------------------------------------------------------ internals
     def _count_lowering(self, known: set[Any], lowered: Any) -> None:

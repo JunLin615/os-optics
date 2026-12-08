@@ -432,3 +432,24 @@ def test_a_project_source_beyond_the_first_entrance_vertex_is_set_aside_unless_t
     assert [p["code"] for p in info.value.problems] == ["PARAXIAL_ORDER_INVALID"]
     lit = paraxial_analysis(_expander(PCX_F50, PCX_F100, 160.0), request, catalog=cat)
     assert lit["light_direction"]["rule"] == "PROJECT_SOURCE" and lit["light_direction"]["notes"] == []
+
+
+def test_a_compiled_dictionary_serves_every_lowering_of_the_analysis_and_leaves_the_reply_as_it_was(monkeypatch):
+    """os-optics#200: ``compiled`` is the caller's dictionary of compiled elements (``lower_project``'s). A source set aside
+    lowers the Project a second time (the layout with the assumed direction): that lowering reads the dictionary too."""
+    from os_optics.local import load_public_catalog, lowering
+
+    cat = load_public_catalog(catalog_document())  # (one catalog object: a compiled product is held by the object it compiled from)
+    doc = _expander(PCX_F50, PCX_F100, 160.0)
+    doc["components"][0]["nominal_pose"]["position_mm"] = [80.0, 0.0, 0.0]  # (the source set aside, as above)
+    request = {"components": ["L1", "L2"], "wavelength_nm": 780}
+    reply = paraxial_analysis(doc, request, catalog=cat)
+    compiles = []
+    compile_element = lowering.compile_element
+    monkeypatch.setattr(lowering, "compile_element", lambda *args, **kwargs: compiles.append(1) or compile_element(*args, **kwargs))
+    cache: dict = {}
+    assert paraxial_analysis(doc, request, catalog=cat, compiled=cache) == reply
+    assert len(compiles) == 2 and len(cache) == 2  # (two lenses, compiled once for both lowerings)
+    held = dict(cache)
+    assert paraxial_analysis(doc, request, catalog=cat, compiled=cache) == reply and len(compiles) == 2
+    assert cache.keys() == held.keys() and all(cache[key] is held[key] for key in held)
