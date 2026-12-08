@@ -821,14 +821,22 @@ def _unplaced_models(project: ProjectDocumentV2) -> list[ProjectOpticalModelV1]:
     return [m for m in project.optical_models or () if m.model_id not in placed]
 
 
-def solid_check(elements: Any, project: Any, *, refuse: bool = True) -> Any:
+def solid_check(elements: Any, project: Any, *, refuse: bool = True, compiled: Any = None) -> Any:
     """The optical-solid check of compiled ``elements`` at the nominal poses of ``project``'s components (the capability
     ``solid_check``): the ``os_optics.optical_solids`` report, refused (``LocalRunError`` carrying the whole report) when
-    ``refuse`` and a finding is an ERROR."""
+    ``refuse`` and a finding is an ERROR. ``compiled``: a ``CompiledElementCache`` whose inspected bodies the check takes
+    and keeps (``CompiledElementCache.inspected``; the report is the same); anything else is not read."""
 
     from ..optical_solids import inspect_elements
 
-    solids = inspect_elements(elements, {c.instance_id: c.nominal_pose for c in project.components})
+    poses = {c.instance_id: c.nominal_pose for c in project.components}
+    if isinstance(compiled, CompiledElementCache):
+        try:
+            solids = inspect_elements(elements, poses, memo=compiled.inspected)
+        finally:
+            compiled.end_inspection()
+    else:
+        solids = inspect_elements(elements, poses)
     if refuse and not solids.valid:
         # each finding's structured fields travel with its problem, and the whole report with the refusal
         raise LocalRunError(solids.local_run_problems(), optical_solids=solids.as_dict())
@@ -1243,7 +1251,7 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
 
     solids = None
     if elements and not problems and inspect_solids:
-        solids = solid_check(elements, project, refuse=check_solids)
+        solids = solid_check(elements, project, refuse=check_solids, compiled=store)
 
     if problems:
         raise LocalRunError(problems)

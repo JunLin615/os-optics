@@ -602,7 +602,10 @@ the elements compiled for it. The session keeps the compiled elements of earlier
 used first out: `EvaluationSession(compiled_cache_size=N)` sets it (default: twice the most one lowering used, at least
 32; `0` keeps none), and `session.statistics()` counts `compiled_elements` / `reused_elements` (components),
 `compiled_members` / `reused_members` (members of compound units), `evicted_elements`, `held_elements` and the bound
-`compiled_cache_size`. A changed target threshold reuses every product and evaluates the targets again. A catalog file given to the session
+`compiled_cache_size`. The optical-solid check (`solid_check`) of a session keeps each body it inspected within the same
+bound and takes an unchanged one from there (`inspected_bodies` / `reused_bodies`, `evicted_bodies`, `held_bodies`); the
+checks between bodies and against unit envelopes depend on the poses and run every time, and the report is the one made
+without the session. A changed target threshold reuses every product and evaluates the targets again. A catalog file given to the session
 (`EvaluationSession(catalog="catalog.json")`) is read at each evaluation and known by its content: the file edited on disk
 is used by the next evaluation. `ev.scope` / `ev.describe_scope()` state
 what the caller asked for and what ran (requested, executed, added, not computed with what each produces, the targets not

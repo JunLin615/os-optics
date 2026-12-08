@@ -13,6 +13,12 @@ the bound is twice the most entries one lowering used, and at least ``AUTOMATIC_
 lowering compiles every element). ``counts()``: what was compiled and reused (components and compound members apart),
 evicted and held. One lowering at a time: the store is not thread-safe.
 
+The optical-solid check of a lowering made with the store (``lowering.solid_check``) keeps each placed body with its own
+findings here too (``inspected``), by a digest of exactly what that body and those findings are computed from
+(``optical_solids.body_key``: the element's model, surfaces and solid, its instance and member, never its pose), within
+the same bound, least recently used first out: an unchanged lens element is not inspected again. The checks between
+bodies and against unit envelopes depend on the poses and always run.
+
 A plain dictionary given as ``compiled=`` keeps the rule it always had (``_LatestLowering``): it holds the entries of the
 latest lowering made with it, and an entry the lowering did not use is dropped.
 """
@@ -29,7 +35,7 @@ AUTOMATIC_MINIMUM = 32
 
 #: The counters of ``CompiledElementCache.counts`` (also in ``EvaluationSession.statistics``).
 COUNT_NAMES = ("compiled_elements", "reused_elements", "compiled_members", "reused_members", "evicted_elements",
-               "held_elements", "compiled_cache_size")
+               "held_elements", "compiled_cache_size", "inspected_bodies", "reused_bodies", "evicted_bodies", "held_bodies")
 
 
 class Held:
@@ -71,7 +77,8 @@ class CompiledElementCache(Mapping[tuple, Any]):
         self._used: set[tuple] = set()
         self._most_in_use = 0
         self._counts = {"compiled_elements": 0, "reused_elements": 0, "compiled_members": 0, "reused_members": 0,
-                        "evicted_elements": 0}
+                        "evicted_elements": 0, "inspected_bodies": 0, "reused_bodies": 0, "evicted_bodies": 0}
+        self._bodies: OrderedDict[str, Any] = OrderedDict()  # (inspected optical bodies by optical_solids.body_key)
         #: Compilations not kept because they read something their key does not name (the key-completeness guard; a test
         #: holds it at zero for every model kind the suite compiles).
         self.unguarded = 0
@@ -133,13 +140,39 @@ class CompiledElementCache(Mapping[tuple, Any]):
             self._entries.popitem(last=False)
             self._counts["evicted_elements"] += 1
 
+    def inspected(self, key: str, make: Callable[[], Any]) -> Any:
+        """The inspected optical body held under ``key`` (an ``optical_solids.body_key``; now the most recently used;
+        counted reused), else ``make()``'s (counted inspected), held while the bound is positive (``optical_solids.BodyMemo``)."""
+
+        found = self._bodies.get(key)
+        if found is not None:
+            self._bodies.move_to_end(key)
+            self._counts["reused_bodies"] += 1
+            return found
+        found = make()
+        self._counts["inspected_bodies"] += 1
+        if self.max_entries != 0:
+            self._bodies[key] = found
+        return found
+
+    def end_inspection(self) -> None:
+        """An optical-solid check ended: the least recently used bodies are evicted down to the bound."""
+
+        bound = self.bound
+        while len(self._bodies) > bound:
+            self._bodies.popitem(last=False)
+            self._counts["evicted_bodies"] += 1
+
     def counts(self) -> dict[str, int]:
         """``compiled_elements`` / ``reused_elements``: component elements compiled, and taken from the store;
         ``compiled_members`` / ``reused_members``: the same for compound members (a unit taken from the store takes its
         members with it and looks up none); ``evicted_elements``: entries of either kind evicted by the bound;
-        ``held_elements``: entries held now; ``compiled_cache_size``: the bound now."""
+        ``held_elements``: entries held now; ``compiled_cache_size``: the bound now; ``inspected_bodies`` /
+        ``reused_bodies`` / ``evicted_bodies`` / ``held_bodies``: the optical bodies of the solid checks (module docstring)
+        inspected, taken from the store, evicted and held now."""
 
-        return {**self._counts, "held_elements": len(self._entries), "compiled_cache_size": self.bound}
+        return {**self._counts, "held_elements": len(self._entries), "compiled_cache_size": self.bound,
+                "held_bodies": len(self._bodies)}
 
 
 class _LatestLowering:

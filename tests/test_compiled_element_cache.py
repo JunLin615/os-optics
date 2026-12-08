@@ -394,6 +394,9 @@ def test_a_cache_on_and_a_cache_off_evaluation_are_byte_for_byte_equal(tmp_path)
     assert stats["compiled_cache_size"] == stats["held_elements"] == stats["reused_elements"] == stats["reused_members"] == 0
     assert stats["compiled_elements"] == len(walk) and stats["compiled_members"] == MEMBERS * len(walk)
     assert on.statistics()["reused_elements"] == 3  # (base, +h and the moved lens)
+    # (the optical-solid check of each candidate -- part of complete -- takes the unchanged bodies from the session)
+    assert stats["held_bodies"] == stats["reused_bodies"] == 0 and stats["inspected_bodies"] == MEMBERS * len(walk)
+    assert on.statistics()["reused_bodies"] > 0 and on.statistics()["inspected_bodies"] < MEMBERS * len(walk)
 
 
 def test_negative_zero_member_poses_are_not_shared():
@@ -504,3 +507,144 @@ def test_a_paraxial_analysis_through_the_session_compiles_only_the_edited_member
     before = _counts(session)
     session.evaluate(plus, outputs=("readings",))
     assert _delta(before, _counts(session))["reused_elements"] == 1
+
+
+# ------------------------------------------------------------------------------------------------ kept optical bodies
+
+#: Two even-aspheric singlets and a third element, imported as one ``COMPOUND`` unit (the shape of an imported asphere
+#: prescription such as the Kit's aspheric-lens case).
+ASPHERES = """#! format = csv-surface-table/1
+#! name = Three aspheric elements (test fixture)
+#! units = mm
+[surfaces]
+surface,type,comment,radius,thickness,material,semi_diameter,mech_semi_diameter,conic,a4,a6,a8,cylinder_axis,stop
+OBJ,STANDARD,object at infinity,inf,inf,,,,,,,,,
+1,EVENASPH,front asphere,30,5,N-BK7,8,9,-0.5,-1e-06,-2e-09,,,yes
+2,STANDARD,rear,-200,3,,8,9,,,,,,
+3,EVENASPH,second asphere,40,4.5,N-BK7,8,9,-1,2e-06,,,,
+4,STANDARD,flat,inf,2,,8,9,,,,,,
+5,STANDARD,third,60,4,N-BK7,8,9,,,,,,
+6,EVENASPH,rear asphere,-90,40,,8,9,2,3e-06,,,,
+IMA,STANDARD,image plane,,,,,,,,,,,
+
+[materials]
+name,kind,b1,b2,b3,c1,c2,c3,min_nm,max_nm,display_name
+N-BK7,SELLMEIER,1.03961212,0.231792344,1.01046945,0.00600069867,0.0200179144,103.560653,300,2500,N-BK7 (fixture Sellmeier)
+"""
+
+
+def _aspheres() -> dict:
+    import importlib.util
+    import sys
+
+    from os_optics.prescription import import_prescription
+
+    spec = importlib.util.spec_from_file_location("lens_prescription_gallery_for_e201", ROOT / "scripts" / "lens_prescription_gallery.py")
+    gallery = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = gallery
+    spec.loader.exec_module(gallery)
+    return gallery.project_compound({"ok": True, **import_prescription(ASPHERES, model_id="AS", glass_source="inline").as_dict()})
+
+
+def _failing() -> dict:
+    """The double Gauss with its first element edged so wide that its surfaces cross beyond the clear aperture, and its
+    second element moved into it."""
+
+    out = _edited(_double_gauss(), MODEL, "/edge_radius_mm", lambda _value: "18")
+    return _member_moved(out, "L2", -3.8)
+
+
+def _report(lowered: typing.Any) -> str:
+    return json.dumps(lowered.solids.as_dict(), sort_keys=True)
+
+
+WALKS = {
+    "double_gauss": (_double_gauss, MODEL, "/surfaces/1/radius_mm"),
+    "aspheric": (_aspheres, "AS-L2", "/surfaces/0/radius_mm"),
+    "failing_solids": (_failing, "lens-L3", "/surfaces/0/radius_mm"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(WALKS))
+def test_a_kept_optical_body_gives_the_report_made_without_it(case):
+    """The optical-solid check of a walk through one store: each body that did not change is taken from the store, and
+    every report -- findings, gap facts, pairs -- is byte for byte the one checked without it; a refusal is the same."""
+
+    make, model_id, pointer = WALKS[case]
+    base = make()
+    walk = [base, _scaled(base, 1.001, model_id, pointer), _scaled(base, 0.999, model_id, pointer), base,
+            _moved(base, next(c["instance_id"] for c in base["components"] if c.get("optical_model_id")), 0.25)]
+    cache = CompiledElementCache()
+    deltas = []
+    for candidate in walk:
+        before = cache.counts()
+        kept = lower_project(candidate, check_solids=False, compiled=cache)
+        after = cache.counts()
+        deltas.append((after["inspected_bodies"] - before["inspected_bodies"], after["reused_bodies"] - before["reused_bodies"]))
+        fresh = lower_project(candidate, check_solids=False)
+        assert _report(kept) == _report(fresh) and repr(kept.solids) == repr(fresh.solids)
+        assert _same_request(kept, fresh)
+        assert len(cache._bodies) <= cache.bound
+    bodies = deltas[0][0]
+    assert bodies >= 3 and deltas == [(bodies, 0), (1, bodies - 1), (1, bodies - 1), (0, bodies), (0, bodies)]
+    valid = lower_project(base, check_solids=False).solids.valid
+    assert valid is (case != "failing_solids")
+    if not valid:  # (the codes the failing design is refused with: a crossing in one body and two bodies sharing volume)
+        codes = {i.code for i in lower_project(base, check_solids=False).solids.errors}
+        assert {"SURFACES_INTERSECT", "OPTICAL_BODIES_OVERLAP"} <= codes
+        with pytest.raises(LocalRunError) as kept_refusal:
+            lower_project(base, compiled=cache)
+        with pytest.raises(LocalRunError) as fresh_refusal:
+            lower_project(base)
+        assert [(p.code, p.message, p.location, p.details) for p in kept_refusal.value.problems] == [
+            (p.code, p.message, p.location, p.details) for p in fresh_refusal.value.problems]
+        assert kept_refusal.value.optical_solids == fresh_refusal.value.optical_solids
+
+
+def test_kept_optical_bodies_stay_within_the_bound():
+    base = _double_gauss()
+    cache = CompiledElementCache(4)
+    for step in range(8):
+        candidate = _scaled(base, 1.0 + 1e-4 * (step + 1), ["lens-L1", "lens-L2", "lens-L3", "lens-L4"][step % 4], "/surfaces/0/radius_mm")
+        kept = lower_project(candidate, check_solids=False, compiled=cache)
+        assert _report(kept) == _report(lower_project(candidate, check_solids=False))
+        assert cache.counts()["held_bodies"] == len(cache._bodies) <= 4 and len(cache) <= 4
+    assert cache.counts()["evicted_bodies"] > 0
+    none = CompiledElementCache(0)
+    for _repeat in range(2):
+        lower_project(base, check_solids=False, compiled=none)
+    assert none.counts()["held_bodies"] == none.counts()["reused_bodies"] == 0 and none.counts()["inspected_bodies"] == 2 * MEMBERS
+
+
+class _Reads:
+    """An element whose attribute reads are recorded."""
+
+    def __init__(self, element: typing.Any) -> None:
+        object.__setattr__(self, "_element", element)
+        object.__setattr__(self, "reads", set())
+
+    def __getattr__(self, name: str) -> typing.Any:
+        self.reads.add(name)
+        return getattr(self._element, name)
+
+
+def test_an_optical_body_reads_only_what_its_key_names():
+    """``body_of`` reads of an element only what ``optical_solids.body_key`` writes into its key (its model, instance id,
+    surfaces, solid and identity), for every model kind; and every placed body of those Projects has a key (it may be kept)."""
+
+    from os_optics.local import load_project
+    from os_optics.optical_solids import DEFAULT_EDGE_BAND, body_key, body_of, placed_elements
+
+    named = {"model", "instance_id", "surfaces", "solid", "identity"}
+    kinds = set()
+    for name, document in _kind_projects():
+        project = lower_project(document, inspect_solids=False, require_pattern_files=False)
+        poses = {c.instance_id: c.nominal_pose for c in load_project(document).components}
+        placed, _units = placed_elements(project.elements, poses)
+        for item in placed:
+            probe = _Reads(item.element)
+            body_of(probe, member_id=item.member_id, design_geometry=item.design_geometry, instance_id=item.instance_id)  # type: ignore[arg-type]
+            assert probe.reads <= named, (name, probe.reads - named)
+            assert body_key(item, DEFAULT_EDGE_BAND) is not None, name
+            kinds.add(item.element.model.model_kind)
+    assert len(kinds) >= 10

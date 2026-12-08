@@ -623,12 +623,12 @@ def prepare_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: st
     return public_catalog, lowered
 
 
-def checked_solids(document: ProjectDocumentV2, lowered: Any, *, refuse: bool = True) -> Any:
+def checked_solids(document: ProjectDocumentV2, lowered: Any, *, refuse: bool = True, compiled: Any = None) -> Any:
     """The capability ``solid_check`` of an already lowered Project (phase ``lower``): ``lowered`` with its optical-solid
-    report, refused as ``lower_project`` refuses it when ``refuse``."""
+    report, refused as ``lower_project`` refuses it when ``refuse`` (``compiled``: as ``solid_check``'s)."""
 
     with phase("lower"):
-        return replace(lowered, solids=solid_check(lowered.elements, document, refuse=refuse))
+        return replace(lowered, solids=solid_check(lowered.elements, document, refuse=refuse, compiled=compiled))
 
 
 def require_valid_solids(lowered: Any) -> None:

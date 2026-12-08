@@ -240,7 +240,9 @@ class EvaluationSession:
         ``reused_elements`` (component elements compiled, and taken from the session instead); ``compiled_members`` /
         ``reused_members`` (the same for the members of the compound units it compiled: a unit taken from the session
         takes its members with it); ``evicted_elements`` (compiled elements and members dropped for the bound);
-        ``held_elements`` (held now) and ``compiled_cache_size`` (the bound now); ``catalogs`` (loaded); ``executions``
+        ``held_elements`` (held now) and ``compiled_cache_size`` (the bound now); ``inspected_bodies`` / ``reused_bodies`` /
+        ``evicted_bodies`` / ``held_bodies`` (the optical bodies of the solid checks, kept in the same bound:
+        ``CompiledElementCache``); ``catalogs`` (loaded); ``executions``
         per capability (Engine and local; a capability whose product was reused did not execute); ``invalidations`` of
         the Engine's products by reason; ``retained``: the Engine capabilities whose products the session holds."""
 
@@ -356,7 +358,7 @@ class EvaluationSession:
             plan = plan_evaluation(names, exclude=excluded_names, targets=target_ids, request=lowered.request, level=LOCAL,
                                    what="outputs", readings=reading_metrics)
             if solids and lowered.solids is None:
-                lowered = stages.checked_solids(document, lowered, refuse=records)
+                lowered = stages.checked_solids(document, lowered, refuse=records, compiled=self._compiled)
                 did(SOLID_CHECK)
         else:
             document = load_project(project)
