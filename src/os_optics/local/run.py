@@ -608,8 +608,9 @@ def prepare_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: st
     (``LoweredProject.simulated_parts``) and checks the catalog pin itself; that it equals ``resolve_simulated_parts`` --
     the function the server recomputes at intake -- is a property of the lowering, held by a test over the reference
     Projects, not checked again in every run. ``lowered``: the Project already lowered with the same ``catalogs``
-    (``lowered_project``, before this phase: the configurations of a Project). ``engine_state``: the ``EvaluationState``
-    of the evaluation that follows, whose Engine build a sample's excitation trace uses (``lower_project``)."""
+    (``lowered_project``, before this phase: the configurations of a Project; ``lowering.reposed_lowering``, whose optical
+    solids are checked here when ``solids``). ``engine_state``: the ``EvaluationState`` of the evaluation that follows,
+    whose Engine build a sample's excitation trace uses (``lower_project``)."""
 
     with phase("lower"):
         public_catalog = project_catalog(document, catalog, catalogs)  # a Project without catalog components needs none
@@ -619,6 +620,9 @@ def prepare_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: st
             lowered = lower_project(document, public_catalog, model_kind=model_kind, inspect_solids=solids, compiled=compiled,
                                     engine_state=engine_state, check_solids=refuse_solids, pattern_files=pattern_files,
                                     pattern_dir=pattern_dir)
+        elif solids and lowered.solids is None and lowered.elements:
+            # (a lowering made without the check -- a reposed one -- is checked as lower_project checks it)
+            lowered = replace(lowered, solids=solid_check(lowered.elements, document, refuse=refuse_solids))
         checkpoint()  # (every component lowered and every optical body checked: checkpoints inside lower_project)
     return public_catalog, lowered
 

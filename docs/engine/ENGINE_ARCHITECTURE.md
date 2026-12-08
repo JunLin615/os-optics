@@ -91,8 +91,9 @@ src/os_optics/
                        element compiler: catalog products through a catalog resolver, Project-declared models through a
                        Project resolver, compound units flattened into one component), declared.py (catalog -> declared
                        model copies), model validity guards, LocalValidationRecordV1, run_optical_project (the stages of
-                       run.py composed by evaluate.py: EvaluationSession, selective evaluation), run
-                       directory (artifacts.py),
+                       run.py composed by evaluate.py: EvaluationSession, selective evaluation), parametric.py
+                       (ParametricSession: candidates that differ in a few numbers; a pose-only candidate lowered by
+                       moving poses, lowering.reposed_lowering), run directory (artifacts.py),
                        json_api.py (JSON-in/JSON-out entry points for non-Python hosts, e.g. a browser's Pyodide worker),
                        prepared.py (the JSON API's prepared evaluation handles: EvaluationSession objects kept by handle,
                        bounded, least recently used evicted),

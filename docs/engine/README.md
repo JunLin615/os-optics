@@ -635,6 +635,47 @@ read it, its numerical controls and phases (for a preset: the capabilities it ru
 `json_api.evaluate_project(document, outputs, exclude, targets, view_settings)`, `json_api.evaluation_capabilities(capability_id)` (a
 capability, analysis, export or preset id) and `capabilities()["evaluation"]`.
 
+Parametric candidates: an optimizer's candidates differ from one Project in a few numbers. `ParametricSession(project,
+variables, outputs, targets, catalog)` resolves each variable once -- an address of a number the Project holds
+(`os_optics.local.project_address`: list items by their id, such as
+`optical_models/objective/model/surfaces/S1/radius_mm`; a declared model is written at `optical_models/<id>/model/...`)
+or `{"pose_of": ID, "axis": "x" | "y" | "z"}` for the position of a component or an observation plane (`"of":
+"component"` or `"observation"` when the id names both) -- and `ps.evaluate(values)` evaluates the candidate
+`{name: number}` in its `EvaluationSession` (`ps.session`). The evaluation equals
+`EvaluationSession().evaluate(ps.edited_payload(values), outputs, exclude, targets)`: the same Project, Engine input hash
+and values, bit for bit. A decimal-string member is written as the canonical decimal of `float(value)`, a number as the
+float. A candidate whose other numbers equal those of the candidate before it moves only positions: its lowering is the
+earlier one with the poses moved (`statistics()["reposed"]`; nothing is parsed, lowered or compiled, and `prepared` does
+not grow), its optical solids checked again when the outputs ask for the check. A Project whose lowering reads more of a
+pose -- a fluorescence or Raman sample, a plane that states detection, material budget selections, a `FILE` modulator
+pattern -- and any candidate after the session's catalog or model kind changed are lowered in full instead, as is every
+candidate that changes another number (a prescription, a material, a source, a target, a budget, a quaternion). A
+Project that declares configurations is refused (`ParametricError` `CONFIGURATIONS_UNSUPPORTED`; evaluate
+`project.configured(id)`), and so are a variable that is no writable number and a value that is not a finite real number
+(`VARIABLE_INVALID`, `DUPLICATE_ADDRESS`, `VARIABLE_UNKNOWN`, `VARIABLE_MISSING`, `VALUE_INVALID`; an address that names
+nothing raises `AddressError`). `ps.evaluate_batch(candidates, return_exceptions=False)` evaluates candidates one after
+another and returns them in input order, each equal to its own evaluation; candidates that share their other numbers are
+evaluated together, and with `return_exceptions=True` a candidate its evaluation refuses holds that `LocalRunError` in
+its place.
+
+```python
+from os_optics.local import EvaluationSession, ParametricSession, example_project
+
+ps = ParametricSession(example_project(), variables={
+    "plane_x": {"pose_of": "focal_plane", "axis": "x"},
+    "lens_x": "components/L1/nominal_pose/position_mm/0",
+    "spot_max": "targets/spot_radius/maximum",
+}, outputs=("requirements",))
+x0 = ps.nominal()                                       # {'plane_x': 101.552, 'lens_x': 0.0, 'spot_max': 0.05}
+ev = ps.evaluate({**x0, "plane_x": x0["plane_x"] + 0.5})   # an Evaluation, as EvaluationSession.evaluate returns
+print(ev.requirements()["unmet"])                       # the targets the moved plane misses
+probes = ps.evaluate_batch([{**x0, "lens_x": dx} for dx in (-0.1, 0.1)])   # in input order
+reference = EvaluationSession().evaluate(ps.edited_payload({**x0, "lens_x": 0.1}), outputs=("requirements",))
+print(probes[1].engine_input_hash == reference.engine_input_hash)          # True
+print(ps.statistics()["prepared"], ps.statistics()["reposed"])            # 1 2: the lens moved without lowering again
+print(ps.statistics()["candidates"])                    # {'evaluated': 3, 'lowered': 1, 'reposed': 2, 'identical': 0}
+```
+
 The 3D view of a design without a complete run: `outputs=("view",)` traces the beams and builds the Optical Simulation
 View of what was traced -- no record, plane bounds or targets -- in the run's scene contract, its `engine_run` naming that
 evaluation's result (`ev.optical_view`; `os_optics.optical_view.scene_glb_bytes(ev.optical_view)` for the glTF binary). The JSON reply carries it

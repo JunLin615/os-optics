@@ -59,13 +59,13 @@ An identical candidate -- an equal Project document (the same JSON text) or the 
 parsed again, and reads the ray paths and model-scope findings of the evaluation before it again (listed in
 ``Evaluation.reused``, not executed or counted again) when nothing they are made from changed: the same trace recorder
 unchanged since, the same Engine input hash, the same compiled element objects and an equal result. They are shared,
-read-only objects.
+read-only objects. ``ParametricSession`` (``local/parametric.py``) evaluates candidates that differ in a few numbers.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -197,6 +197,7 @@ class EvaluationSession:
         self._parsed: _Parsed | None = None
         self._derived: _Derived | None = None
         self._hashed: tuple[ProjectDocumentV2, str] | None = None
+        self._counts["reposed"] = 0
 
     # ------------------------------------------------------------------------------------------------------ public
     def evaluate(self, project: Any, outputs: Iterable[str] | str = (READINGS,), exclude: Iterable[str] | str = (),
@@ -222,28 +223,16 @@ class EvaluationSession:
         Raises ``LocalRunError`` for a Project that cannot be simulated as given and ``EvaluationPlanError`` for a
         selection that cannot be planned."""
 
-        monitor = monitor if monitor is not None else active_monitor()
-        facts: dict[str, Any] = {}
-        try:
-            with monitored(monitor):
-                self._origin_dir = project_directory(project)  # (a configured Project is a document: keep its file's dir)
-                project = _configured(project, configuration_id)
-                return self.evaluation(project, outputs, exclude, targets, view_settings=view_settings, facts=facts,
-                                       configuration_id=configuration_id, readings=readings)
-        except RunStopped as stopped:
-            raise stop_run(stopped, facts.get("document"), monitor, engine_input_hash=facts.get("engine_input_hash")) from None
-        except KeyboardInterrupt:
-            if monitor is None or not hasattr(monitor, "stopped_by_interrupt"):
-                raise
-            raise stop_run(monitor.stopped_by_interrupt(), facts.get("document"), monitor,
-                           engine_input_hash=facts.get("engine_input_hash")) from None
-        finally:
-            self._origin_dir = None
+        # (a configured Project is a document: keep its file's directory)
+        return self._monitored(monitor, project_directory(project), lambda facts: self.evaluation(
+            _configured(project, configuration_id), outputs, exclude, targets, view_settings=view_settings, facts=facts,
+            configuration_id=configuration_id, readings=readings))
 
     def statistics(self) -> dict[str, Any]:
         """What the session did: ``evaluations``; ``prepared`` (Projects lowered); ``compiled_elements`` /
         ``reused_elements`` (elements compiled, and taken from the session instead: the session holds the compiled
-        elements of the latest Project it lowered); ``catalogs`` (loaded); ``executions``
+        elements of the latest Project it lowered); ``reposed`` (candidates of a ``ParametricSession`` lowered by moving
+        poses of a lowering it made before: nothing lowered, compiled or taken); ``catalogs`` (loaded); ``executions``
         per capability (Engine and local; a capability whose product was reused did not execute); ``invalidations`` of
         the Engine's products by reason; ``retained``: the Engine capabilities whose products the session holds."""
 
@@ -292,6 +281,27 @@ class EvaluationSession:
         return reply
 
     # ------------------------------------------------------------------------------------------------------ internals
+    def _monitored(self, monitor: Any, origin_dir: Path | None, call: Callable[[dict[str, Any]], Evaluation]) -> Evaluation:
+        """``call(facts)`` under ``monitor`` (default: the active one), with ``origin_dir`` the directory ``FILE`` patterns
+        are read from when the session names none: a stop raises ``RunStopped`` with its record (``stop_run``: the
+        Project and the Engine input hash ``facts`` holds by then), as ``evaluate`` states."""
+
+        monitor = monitor if monitor is not None else active_monitor()
+        facts: dict[str, Any] = {}
+        try:
+            with monitored(monitor):
+                self._origin_dir = origin_dir
+                return call(facts)
+        except RunStopped as stopped:
+            raise stop_run(stopped, facts.get("document"), monitor, engine_input_hash=facts.get("engine_input_hash")) from None
+        except KeyboardInterrupt:
+            if monitor is None or not hasattr(monitor, "stopped_by_interrupt"):
+                raise
+            raise stop_run(monitor.stopped_by_interrupt(), facts.get("document"), monitor,
+                           engine_input_hash=facts.get("engine_input_hash")) from None
+        finally:
+            self._origin_dir = None
+
     def _document(self, project: Any) -> ProjectDocumentV2:
         """``load_project(project)``; a JSON document (a ``dict`` of plain JSON values) equal to the one parsed last is not
         parsed again: the session answers with the ``ProjectDocumentV2`` it parsed from it. Equal means the same JSON text
@@ -337,6 +347,9 @@ class EvaluationSession:
         except (TypeError, ValueError):  # (a value no equality decides: made again)
             same = False
         return held if same else None
+
+    def _count_reposed(self) -> None:
+        self._counts["reposed"] += 1
 
     def _count_lowering(self, known: set[Any], lowered: Any) -> None:
         """Count one lowering: its elements compiled (those the session did not hold: ``known`` are the keys it held
@@ -418,7 +431,7 @@ class EvaluationSession:
             facts["document"] = document  # (a run stopped from here on states this Project's observations and targets)
             if lowered is not None:
                 catalog, lowered = stages.prepare_project(document, self.catalog, model_kind=self.model_kind, solids=solids,
-                                                          catalogs=self._catalogs, lowered=lowered)
+                                                          catalogs=self._catalogs, lowered=lowered, refuse_solids=records)
             else:
                 known = set(self._compiled)
                 catalog, lowered = stages.prepare_project(document, self.catalog, model_kind=self.model_kind, solids=solids,

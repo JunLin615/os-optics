@@ -12,6 +12,13 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   compiles no element, keeps every element and Engine product the session holds, and counts as a lowering in
   `statistics()`. `paraxial_analysis` takes `compiled=` (a dictionary the caller keeps, as `lower_project` does) and
   `model_kind=`. The reply is unchanged. The JSON API and `project paraxial` are unchanged.
+- **Parametric candidates** (os-optics#203). `os_optics.local.ParametricSession(project, variables, outputs, targets,
+  catalog)` evaluates candidates of one Project that differ in a few numbers, each variable an address of a number the
+  Project holds or `{"pose_of": ID, "axis": "x" | "y" | "z"}`. `evaluate(values)` equals `EvaluationSession.evaluate` of
+  the edited Project (`edited_payload(values)`): the same Engine input hash and values, bit for bit. A candidate that
+  moves only positions is lowered by moving the poses of the candidate before it (`lowering.reposed_lowering`): nothing
+  parsed, lowered or compiled (`statistics()["reposed"]`). `evaluate_batch(candidates, return_exceptions=False)` returns
+  the candidates' evaluations in input order. A Project with configurations is refused.
 
 ### Changed
 
