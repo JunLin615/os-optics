@@ -331,14 +331,8 @@ def _intersect_sag(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> Hit
     (``t = inf``). On a two-variable surface a ray that grazes it between two samples is split at its closest approach
     (``_split_grazing_roots``), and a ray whose bracket does not converge is counted (``SolverStats``) and reported
     (``SAG_INTERSECTION_NOT_CONVERGED``), not taken for a real miss."""
-    rel = o - s.origin
-    shift = -dot(rel, d)
-    p = rel + shift[:, None] * d
-    a0, b0, z0 = dot(p, s.u_axis), dot(p, s.v_axis), dot(p, s.normal)
-    da, db, dz = dot(d, s.u_axis), dot(d, s.v_axis), dot(d, s.normal)
+    shift, (a0, b0, z0), (da, db, dz), tau_min, support = _sag_frame(s, o, d, cfg)
     tol = cfg.aperture_edge_tol_mm
-    support = support_of(s)
-    tau_min = cfg.ray_min_advance_mm - shift
     if s.freeform is not None or s.coefficients or s.linear != 0.0:
         tau = _sag_polynomial_root(s, (a0, b0, z0), (da, db, dz), tau_min, support, cfg)
     else:
@@ -359,6 +353,84 @@ def _intersect_sag(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> Hit
     # a miss keeps a finite unit normal (the axis), never used for physics
     normals = np.where(hit[:, None], sg.local_normals(s, a, b), s.normal)
     return Hits(t, point, normals, inside, a, b)
+
+
+def _sag_frame(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> tuple[Array, tuple[Array, Array, Array],
+                                                                             tuple[Array, Array, Array], Array, ApertureG]:
+    """The rays in a sag surface's frame (``_intersect_sag``): ``shift`` (each ray's parameter at its closest approach to the
+    vertex), the local point ``p = (a0, b0, z0)`` there and direction ``(da, db, dz)``, the least admissible local parameter
+    ``tau_min`` (``t > ray_min_advance_mm``) and the support."""
+    rel = o - s.origin
+    shift = -dot(rel, d)
+    p = rel + shift[:, None] * d
+    a0, b0, z0 = dot(p, s.u_axis), dot(p, s.v_axis), dot(p, s.normal)
+    da, db, dz = dot(d, s.u_axis), dot(d, s.v_axis), dot(d, s.normal)
+    support = support_of(s)
+    tau_min = cfg.ray_min_advance_mm - shift
+    return shift, (a0, b0, z0), (da, db, dz), tau_min, support
+
+
+def _sag_window(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, Array, Array], tau_min: Array,
+                support: ApertureG, cfg: NumericalConfig) -> tuple[Array, Array, NDArray[np.bool_]]:
+    """``(start, leave, has)``: per ray, the local parameter window ``_sag_polynomial_root`` searches -- the ray's crossing
+    of the support's bounding box (transverse bounds widened by ``aperture_edge_tol_mm``, the sag's range over it,
+    ``sag.sag_bounds``, likewise) from ``tau_min`` on -- and whether it is a non-empty finite one."""
+    a0, b0, z0 = p
+    da, db, dz = d
+    tol = cfg.aperture_edge_tol_mm
+    u_lo, u_hi, v_lo, v_hi = apertures.bounds(support)
+    a_lo, a_hi = u_lo - tol, u_hi + tol
+    b_lo, b_hi = v_lo - tol, v_hi + tol
+    a_far, b_far = max(abs(a_lo), abs(a_hi)), max(abs(b_lo), abs(b_hi))
+    z_lo, z_hi = sg.sag_bounds(s, a_far if s.cylindrical else float(np.sqrt(a_far * a_far + b_far * b_far)))
+    enter, leave = np.full(a0.shape, -np.inf), np.full(a0.shape, np.inf)
+    for x0, dx, lo, hi in ((a0, da, a_lo, a_hi), (b0, db, b_lo, b_hi), (z0, dz, z_lo - tol, z_hi + tol)):
+        e, lv = _slab(x0, dx, lo, hi)
+        enter, leave = np.maximum(enter, e), np.minimum(leave, lv)
+    start = np.maximum(enter, tau_min)
+    has = np.isfinite(start) & np.isfinite(leave) & (start < leave)
+    return start, leave, has
+
+
+def sag_entry_times(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> Array:
+    """Per ray, a lower bound of ``intersect(s, o, d, cfg).t`` for a sag surface solved by sampling -- even-asphere or
+    axicon terms, not a two-variable shape (``s.geometry == "sag"``, ``s.freeform is None`` and ``s.coefficients or
+    s.linear != 0.0``): the ray's entry ``shift + start`` into the window ``_sag_polynomial_root`` searches
+    (``_sag_window``); ``inf`` where that window is empty, where ``intersect`` returns ``inf`` too. The tracer uses it to
+    leave a surface no ray can meet first uncomputed (``Tracer._other_times``).
+
+    Why it bounds the intersection from below, for every row, bit for bit (``t`` below is what ``intersect`` returns):
+
+    * Both see the same window: ``_intersect_sag`` and this function form it with the same ``_sag_frame`` and
+      ``_sag_window`` from the same ``o``, ``d`` and ``cfg``, so ``shift``, ``start`` and ``has`` have the same bits.
+    * Where ``has`` is False (an empty window; a ray that misses the support's box; a non-finite row -- a retired ray's
+      ``inf`` or NaN position or direction makes ``start`` or ``leave`` non-finite), ``_sag_polynomial_root`` marks no sign
+      change in the row (``change`` requires ``has``), so its root is ``inf`` and ``t`` is ``inf``: the bound ``inf`` is
+      exact there.
+    * Where ``has`` is True, every root ``_sag_polynomial_root`` returns lies in ``[start, leave]``: its samples are
+      ``start + span * frac`` with ``span = fl(leave - start) >= 0`` and ``frac >= 0``, so each is ``>= start``
+      (rounding to nearest is monotone and ``start`` is a float, so ``fl(start + x) >= start`` for ``x >= 0``); where
+      ``span`` overflows, the NaN or infinite samples have no finite ``F`` and so end no bracket.
+      ``_refine_sag_root`` starts at a bracket end or at the secant clipped into the bracket (``np.clip``; a NaN secant
+      is replaced by a midpoint on the first step and is never returned, as only ``done`` rows are) and every later
+      ``tau`` is the previous one (an exact zero), a Newton step strictly above the current lower end ``lo`` or the
+      midpoint ``0.5 * (lo + hi)``; ``lo`` and ``hi`` are the bracket's ends or earlier finite ``tau``. By induction all
+      are ``>= start``: the midpoint of two such values is ``>= fl(0.5 * fl(start + start)) = start`` (both roundings
+      monotone, ``start + start`` and its half exact), or, where ``start + start`` overflows to ``-inf``, any finite
+      midpoint is above ``start`` and an infinite one is never accepted. Only a finite root above ``tau_min`` inside
+      the support is accepted (a hole of the aperture is not part of the support); a rejected one only moves the search
+      to a later bracket of the same window. So the root is ``>= start``, or ``inf``.
+    * ``t = shift + tau``, and ``x -> fl(shift + x)`` is non-decreasing, so ``t >= fl(shift + start)``, this bound. With
+      ``shift`` infinite both are that same infinity (``tau`` is finite); a NaN ``shift`` makes ``start`` NaN, so
+      ``has`` is False. Where the result could be NaN no other way arises: a caller that tests ``bound > x`` reads a NaN
+      bound as no evidence.
+
+    Rays that start inside the window (on or just behind the surface, inside a lens) get ``start = tau_min``, the bound
+    ``fl(shift + tau_min)``, about ``ray_min_advance_mm``: as low as any admissible ``t``. Nothing here assumes the ray
+    meets the surface ahead, in front or within the clear aperture."""
+    shift, p, d_local, tau_min, support = _sag_frame(s, o, d, cfg)
+    start, _leave, has = _sag_window(s, p, d_local, tau_min, support, cfg)
+    return np.where(has, shift + start, np.inf)
 
 
 def _slab(x0: Array, dx: Array, lo: float, hi: float) -> tuple[Array, Array]:
@@ -386,17 +458,7 @@ def _sag_polynomial_root(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Ar
     a0, b0, z0 = p
     da, db, dz = d
     tol = cfg.aperture_edge_tol_mm
-    u_lo, u_hi, v_lo, v_hi = apertures.bounds(support)
-    a_lo, a_hi = u_lo - tol, u_hi + tol
-    b_lo, b_hi = v_lo - tol, v_hi + tol
-    a_far, b_far = max(abs(a_lo), abs(a_hi)), max(abs(b_lo), abs(b_hi))
-    z_lo, z_hi = sg.sag_bounds(s, a_far if s.cylindrical else float(np.sqrt(a_far * a_far + b_far * b_far)))
-    enter, leave = np.full(a0.shape, -np.inf), np.full(a0.shape, np.inf)
-    for x0, dx, lo, hi in ((a0, da, a_lo, a_hi), (b0, db, b_lo, b_hi), (z0, dz, z_lo - tol, z_hi + tol)):
-        e, lv = _slab(x0, dx, lo, hi)
-        enter, leave = np.maximum(enter, e), np.minimum(leave, lv)
-    start = np.maximum(enter, tau_min)
-    has = np.isfinite(start) & np.isfinite(leave) & (start < leave)
+    start, leave, has = _sag_window(s, p, d, tau_min, support, cfg)
     count = cfg.sag_bracket_samples
     frac = np.linspace(0.0, 1.0, count)
     start = np.where(has, start, 0.0)
