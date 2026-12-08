@@ -20,8 +20,9 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   `max_paths` / `max_trace_steps`, as before and byte for byte, when the Project declares a power rating or a target
   that reads that light's bound (`power_W`, `coherent_power_W`, the detector metrics, the two-beam irradiance and
   visibility metrics, `power_rating_utilization`). Otherwise each limit is at most the default (512 paths, 2048 steps),
-  so a larger `compute_budget` no longer raises it: the kit's aspheric-lens case (8192 / 200000, spot-size targets)
-  spends REPRO_TIME in `untraced_light` instead of 217 s on a shared Linux host. Light the probes leave is recorded as
+  so a larger `compute_budget` no longer raises it: on the kit's aspheric-lens case (8192 / 200000, spot-size targets)
+  `untraced_light` takes about 11 times its `readings` evaluation instead of about 380 times (shared Linux host; 217 s
+  before). Light the probes leave is recorded as
   before: a `MAX_PATHS` notice, which now states the probes' allowance, the stop in
   `outcome.execution.budgets.exhausted_by_phase.untraced_light` under the run limit the allowance comes from, a
   `BUDGET` part in each plane's `value_basis`, and `MAX_PATHS` on the targets it leaves undecided. Where the probes stop
