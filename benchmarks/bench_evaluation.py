@@ -25,6 +25,17 @@ Fixtures (``benchmarks/evaluation/``, catalog-free Project documents):
   copies of its catalog parts: branch paths and ghost probes.
 * ``emitter``: an extended Lambertian emitter (an LED die) imaged by a declared biconvex N-BK7 lens onto an absorbing
   plane: secondary rays and a sampled reading.
+* ``aspheric_lens`` (on request only: ``--fixtures aspheric_lens``; not in the default set or the CI comparison): the
+  five-element f/3.5 lens with four even-asphere faces of os-optics-kit ``cases/aspheric-lens/project.json`` at kit commit
+  f96b500 (same owner, MIT licence; copied byte for byte, SHA-256 ``3a21f175...97c22c8``), nine field x wavelength
+  Gaussian sources and one image plane, with the case's raised compute budget (8192 paths, 200000 steps). It is the
+  profile of issue #202: ten uncoated faces make a ghost cascade far beyond any budget, so its untraced-light probes run
+  to their budget. It declares spot sizes and no power rating, so that is their allowance, at most the Engine default
+  (``validation.untraced.probe_budget``: 2048 steps, whatever the run's budget); before it they followed 8192 probe paths
+  (51895 steps, minutes), as they still do with a power target on its image plane. Its complete evaluation is
+  ``COMPLETED`` with ``max_trace_steps`` listed under ``untraced_light``; the phase list reports ``untraced_light``
+  against ``readings``. Three of its nine targets are UNMET, so ``os-optics project run`` exits 1 on it: name it after a
+  default fixture, or with ``--cold-runs 0`` (the fresh processes run on the first fixture).
 * ``candidates.json``: two candidate loops of 11 designs on ``double_gauss``: ``pose``, the lens moved along the axis in
   0.1 mm steps (each candidate reuses the compiled elements), and ``prescription``, the first radius of the first element
   varied in 0.1 mm steps (each candidate compiles the declared elements again).
@@ -97,6 +108,8 @@ from os_optics.run_monitor import RunMonitor
 
 HERE = Path(__file__).resolve().parent / "evaluation"
 FIXTURES = ("double_gauss", "double_gauss_field", "branching", "emitter")
+#: Fixtures measured when named (``--fixtures``), not by default: an evaluation of seconds per sample.
+ON_REQUEST_FIXTURES = ("aspheric_lens",)
 STOP_FIXTURES = ("branching", "emitter", "double_gauss_field")
 SCOPES = ("complete", "readings", "run_optical_project")
 PAIR_ORDERS = (("base", "head"), ("head", "base"), ("base", "head"))
@@ -808,10 +821,14 @@ def markdown(report: dict) -> str:
               "| fixture | command | seconds |", "|---|---|---|"]
     for row in report["fresh_processes"]:
         lines.append(f"| {row['fixture']} | `{row['command']}` | {fmt(row['seconds'])} |")
-    lines += ["", "Phases of a complete evaluation (median s):", ""]
+    lines += ["", "Phases of a complete evaluation (median s; untraced_light: its probe traces, against the readings "
+              "evaluation's median):", ""]
     for row in report["fixtures"]:
         phases = row["complete"]["phases"]
-        lines.append(f"- {row['fixture']}: " + ", ".join(f"{p} {v['median']:.3f}" for p, v in sorted(phases.items(), key=lambda kv: -kv[1]["median"])))
+        probes = (f" (untraced_light / readings {phases['untraced_light']['median'] / row['readings']['seconds']['median']:.1f})"
+                  if "untraced_light" in phases and row["readings"]["seconds"]["median"] > 0.0 else "")
+        lines.append(f"- {row['fixture']}: " + ", ".join(f"{p} {v['median']:.3f}" for p, v in sorted(phases.items(), key=lambda kv: -kv[1]["median"]))
+                     + probes)
     lines += ["", "Executions per capability, one complete evaluation: "
               + "; ".join(f"{row['fixture']}: {json.dumps(row['complete']['executions'], sort_keys=True)}" for row in report["fixtures"])]
     return "\n".join(lines) + "\n"
@@ -855,7 +872,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.compare:
         if args.analyses or args.analyses_only or args.before or args.exercise_stops:
             parser.error("--compare benchmarks fixture evaluations only")
-        if len(fixtures) != len(set(fixtures)) or set(fixtures) - set(FIXTURES):
+        if len(fixtures) != len(set(fixtures)) or set(fixtures) - set(FIXTURES + ON_REQUEST_FIXTURES):
             parser.error("--compare requires distinct named evaluation fixtures")
         report = compare(args.compare, fixtures, args.repeats)
         write_report(args, report, comparison_markdown(report))

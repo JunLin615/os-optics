@@ -86,7 +86,7 @@ from .exposures import (POWER_RATING_UTILIZATION, build_exposure_report, closed_
                         named_returns, pair_facts, rated_surfaces, spectral_factor, unbounded_pairs, closed_return_facts,
                         SCENE_WIDE)
 from .detection import detection_result
-from .metrics import PAIR_METRICS, MetricValue, assess_targets, measure_targets
+from .metrics import PAIR_METRICS, UNTRACED_BOUND_METRICS, MetricValue, assess_targets, measure_targets
 from .pair_selection import plane_pairs, same_wavelength_pair_count
 from .outcome import quantity_state_of, result_outcome
 from .power import PARTIAL_CROSSING_PLACEMENT, build_power_budget
@@ -483,6 +483,15 @@ def _rated(ev: _Evaluation) -> bool:
     return bool(ev.product(BEAM_TRACE).watch) or any(c.power_ratings for c in ev.project.components)
 
 
+def _probes_run_budget(ev: _Evaluation) -> bool:
+    """Whether the probe passes trace on the run's budget rather than the probes' allowance (``untraced.probe_budget``):
+    the design states a power rating, or the Project declares an assessable target whose metric reads the untraced
+    light's bound (``metrics.UNTRACED_BOUND_METRICS``). Which requirements the Project declares, never a target selection
+    or threshold: the probes' product is the same for every selection of the targets, and a parameter of the untraced
+    light's node, so a retained one made on the other budget is not reused (``PHYSICS_NODES``)."""
+    return _rated(ev) or any(t.not_assessable is None and t.metric in UNTRACED_BOUND_METRICS for t in ev.project.targets)
+
+
 def _untraced_light_node(ev: _Evaluation) -> _Untraced:
     lowered: _Lowered = ev.product(SCENE)
     trace = ev.product(SECONDARY_RAYS).trace
@@ -492,10 +501,12 @@ def _untraced_light_node(ev: _Evaluation) -> _Untraced:
     # (Which planes and ratings the Project has, never which bounds a target sets: changing a target's threshold must not
     # change what the run computes -- the probes, the untraced bound and the result hash. Every observation reports power,
     # including when the user declares no optional target; adding or removing a requirement must not change whether
-    # missing light is followed.)
+    # missing light is followed. How far it is followed -- the probes' budget -- depends on whether the Project declares a
+    # requirement that reads its bound, ``_probes_run_budget``: never on a threshold.)
     wants_bounded_power = bool(ev.project.observations)
     with phase("untraced_light", unit="probe paths"):
-        probes = (follow_untraced(trace, lowered.scene, lowered.library, ev.cfg, watch=ev.product(BEAM_TRACE).watch)
+        probes = (follow_untraced(trace, lowered.scene, lowered.library, ev.cfg, watch=ev.product(BEAM_TRACE).watch,
+                                  run_budget=_probes_run_budget(ev))
                   if ev.physics.follow_untraced and (_rated(ev) or wants_bounded_power) else None)
     # (the pass's own budget, over every line it followed: the planes and the surfaces both read it)
     issues = probe_budget_issues(probes, ev.cfg, {(i.source_id, i.spectral_index) for i in trace.inputs}) if probes is not None else []
@@ -554,7 +565,7 @@ def _plane_bounds_node(ev: _Evaluation) -> _Bounds:
     with phase("bounds"):
         followed: dict = {}
         reach, reach_issues = plane_reach(trace, scene, lowered.library, readings.kept, readings.rejected, obs_ids, cfg, probes, gains,
-                                          diffraction_roots(project, scene, _media(ev)), followed)
+                                          diffraction_roots(project, scene, _media(ev)), followed, run_budget=_probes_run_budget(ev))
         reach = sampled_reach(reach, secondary.sampled, trace, obs_ids, cfg)
         reach = scattered_reach(reach, secondary.scattered, obs_ids, cfg)
         unknown_harmonics = tuple(sorted({c.harmonic_wavelength_nm for c in trace.nonlinear_conversions
@@ -631,7 +642,7 @@ PHYSICS_NODES: tuple[tuple[str, Callable[[_Evaluation], Any], Callable[[_Evaluat
     (SECONDARY_RAYS, lambda ev: (ev.physics.secondary_rays,), _secondary_rays_node),
     (PLANE_READINGS, _no_parameters, _plane_readings_node),
     (POWER_LEDGER, _no_parameters, _power_ledger_node),
-    (UNTRACED_LIGHT, lambda ev: (ev.physics.follow_untraced,), _untraced_light_node),
+    (UNTRACED_LIGHT, lambda ev: (ev.physics.follow_untraced, _probes_run_budget(ev)), _untraced_light_node),
     (PLANE_BOUNDS, _no_parameters, _plane_bounds_node),
     (SURFACE_EXPOSURES, _exposure_parameters, _surface_exposures_node),
     (BEAM_PAIRS, _pair_selections, _beam_pairs_node),
@@ -746,6 +757,7 @@ def _exposures(trace, scene, library, cfg, project, watch, surface_hits, power_b
         # (that light has no upper bound), and no pass follows
         passes += 1
         lines = set(exposure.deeper_levels)
+        # (on the run's budget: a design with power ratings, ``_probes_run_budget``)
         deeper = follow_untraced(trace, scene, library, cfg, watch=watch, levels=exposure.deeper_levels)
         issues.extend(probe_budget_issues(deeper, cfg, lines))
         if deeper.budget_reached:
@@ -1466,7 +1478,8 @@ def _assembled(request: ValidationRequest, plan: EvaluationPlan, ev: _Evaluation
     if bounds is not None:
         # a plane no traced beam reaches: dark (0 W), or not known when light was not followed; targets play no part
         assert trace is not None
-        obs_results, issues = grade_unlit_planes(obs_results, issues, power_budget, cfg, reach, partial_surfaces(trace))
+        obs_results, issues = grade_unlit_planes(obs_results, issues, power_budget, cfg, reach, partial_surfaces(trace),
+                                                 probes_run_budget=_probes_run_budget(ev))
     elif ev.runs(PLANE_READINGS):
         assert trace is not None
         wavelengths = {line.wavelength_nm for line in trace.inputs}

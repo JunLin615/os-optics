@@ -15,6 +15,23 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 
 ### Changed
 
+- **The probes of untraced light keep the default budget unless a power requirement reads them** (os-optics#202). The
+  probe pass that follows ghost reflections, coating transmissions and clipped light traces on the Project's
+  `max_paths` / `max_trace_steps`, as before and byte for byte, when the Project declares a power rating or a target
+  that reads that light's bound (`power_W`, `coherent_power_W`, the detector metrics, the two-beam irradiance and
+  visibility metrics, `power_rating_utilization`). Otherwise each limit is at most the default (512 paths, 2048 steps),
+  so a larger `compute_budget` no longer raises it: on the kit's aspheric-lens case (8192 / 200000, spot-size targets)
+  `untraced_light` takes about 11 times its `readings` evaluation instead of about 380 times (shared Linux host; 217 s
+  before). Light the probes leave is recorded as
+  before: a `MAX_PATHS` notice, which now states the probes' allowance, the stop in
+  `outcome.execution.budgets.exhausted_by_phase.untraced_light` under the run limit the allowance comes from, a
+  `BUDGET` part in each plane's `value_basis`, and `MAX_PATHS` on the targets it leaves undecided. Where the probes stop
+  at the default without such a requirement, the notice and a dark plane's `suggested_action` say that a larger budget
+  follows no more of that light, and point to declaring the power target or to `os-optics results ghosts`. This also
+  changes the notice of such a run at exactly the default budget (snapshot `trace_freeform_surfaces`). A beam or
+  two-beam geometry target on a plane where it selects no traced beam reads only whether untraced light may arrive, so
+  without a power target there it may stay undecided where a raised budget finished the cascade.
+
 - **Facet solids around optics** (os-optics#92). The optical-solid check (`project check`, `project solids`, every run)
   takes a `FACET_SOLID`'s closed facets as its body, convex or not, instead of the box around them: a lens may sit inside
   a ring mount, tube or cell of facets. The depth of a shared point is its exact signed distance from the facets.
