@@ -36,21 +36,22 @@ a component's ``nominal_pose/position_mm/i`` or a plane's ``pose/position_mm/i``
 materials, sources, targets, budgets, the poses of a compound model's members). Rotations are no pose variables: a
 quaternion component is a ``VALUE``.
 
-Values are real numbers in the unit of the addressed member (conversions are the caller's); a decimal-string member is
-written as ``canonical_decimal(float(value))`` -- what the Project stores for ``float(value)`` or its ``repr`` -- and a
-number member as ``float(value)``. A Project that declares configurations is refused (``CONFIGURATIONS_UNSUPPORTED``):
-evaluate its configured Project (``configured(id)``) instead.
+Values are numbers (``int``, ``float``, ``Decimal``, a NumPy integer or float) in the unit of the addressed member
+(conversions are the caller's); a decimal-string member is written as ``canonical_decimal(float(value))`` -- what the
+Project stores for ``float(value)`` or its ``repr`` -- and a number member as ``float(value)``. A Project that declares
+configurations is refused (``CONFIGURATIONS_UNSUPPORTED``): evaluate its configured Project (``configured(id)``) instead.
 """
 
 from __future__ import annotations
 
 import math
-import numbers
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from .._vendor.shared_contracts.common.decimal_string import canonical_decimal, read_decimal
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
@@ -314,7 +315,7 @@ class ParametricSession:
         written = []
         for variable in self._order:
             value = values[variable.name]
-            if isinstance(value, bool) or not isinstance(value, (numbers.Real, Decimal)):
+            if isinstance(value, bool) or not isinstance(value, (int, float, Decimal, np.integer, np.floating)):
                 raise ParametricError(VALUE_INVALID, f"{variable.name} is a real number, not {value!r}", variable=variable.name)
             number = float(value)
             if not math.isfinite(number):

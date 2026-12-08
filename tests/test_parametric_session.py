@@ -9,7 +9,9 @@ import copy
 import json
 import random
 from dataclasses import fields
+from decimal import Decimal
 
+import numpy as np
 import pytest
 
 from os_optics.local import (EXAMPLE_KINDS, AddressError, EvaluationSession, LocalRunError, ParametricError, ParametricSession,
@@ -308,6 +310,12 @@ def test_variables_are_resolved_once_and_refused_with_their_code():
             ps.evaluate(values)
         assert caught.value.code == code and caught.value.as_dict()["code"] == code
     assert ps.statistics()["candidates"]["evaluated"] == 0 and ps.statistics()["evaluations"] == 0
+    as_float = ps.edited_payload({**x0, "r": 25.5, "tol": 0.25})
+    assert ps.edited_payload({**x0, "r": np.float64(25.5), "tol": Decimal("0.25")}) == as_float
+    assert ps.edited_payload({**x0, "r": np.int64(26)}) == ps.edited_payload({**x0, "r": 26.0})
+    with pytest.raises(ParametricError) as numpy_bool:
+        ps.edited_payload({**x0, "r": np.bool_(True)})
+    assert numpy_bool.value.code == "VALUE_INVALID"
 
 
 @pytest.mark.parametrize("value", [3.1e-06, -0.0, 1e-300, 31.3825470238, 25.8, -40.0, 1e22])
