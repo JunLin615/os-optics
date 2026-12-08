@@ -837,8 +837,9 @@ def _lay_out(project: Any, ids: Sequence[str], wavelength_nm: float, axis: str |
     the last stretch of the axis (back from the last mirror) is the return pass, so it is not checked for crossings. ``set_aside``:
     notes of Project sources the request did not name that do not decide the light's direction; given, the direction is assumed."""
 
-    lowered = lower_project(project, catalog, check_solids=False, require_source=source_id is not None,
-                            require_pattern_files=False)  # (a paraxial layout reads no pattern array)
+    # (a paraxial layout reads no pattern array, and no optical-solid report: the elements' prescriptions alone)
+    lowered = lower_project(project, catalog, check_solids=False, inspect_solids=False, require_source=source_id is not None,
+                            require_pattern_files=False)
     document = load_project(project)
     components = {c.instance_id: c for c in document.components}
     compiled = {e.instance_id: e for e in lowered.elements}
