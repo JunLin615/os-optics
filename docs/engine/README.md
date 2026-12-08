@@ -576,8 +576,8 @@ listed in `outcome.execution.budgets.exhausted_by_phase` under `untraced_light`;
 keep that budget when a Project raises its own and declares no power rating and no target that reads their bound (their
 allowance is then the run's budget, each limit at most the Engine default): on the five-element aspheric lens of
 `benchmarks/evaluation/aspheric_lens` (nine lines, spot-size targets, compute budget 8192 paths and 200000 steps;
-`bench_evaluation.py --fixtures aspheric_lens --cold-runs 0`) the probe traces take about 15 times its `readings`
-evaluation, where on the run's budget they took about 380 times (issue #202; both on one shared Linux host). A power
+`bench_evaluation.py --fixtures aspheric_lens --cold-runs 0`) the probe traces take about 11-15 times its `readings`
+evaluation (two runs on a shared Linux host), where on the run's budget they took about 380 times (issue #202). A power
 target on its image plane would keep the run's budget for them, and that time. Each design of a candidate loop in one session takes about a seventieth of its
 `run_optical_project` run when the lens moves along the axis (0.014); when a radius of its first element changes, each
 design compiles that element alone again (the other members of the lens are taken from the session). Basis of these ratios: medians of five
@@ -613,7 +613,11 @@ used first out: `EvaluationSession(compiled_cache_size=N)` sets it (default: twi
 `compiled_cache_size`. The optical-solid check (`solid_check`) of a session keeps each body it inspected within the same
 bound and takes an unchanged one from there (`inspected_bodies` / `reused_bodies`, `evicted_bodies`, `held_bodies`); the
 checks between bodies and against unit envelopes depend on the poses and run every time, and the report is the one made
-without the session. A changed target threshold reuses every product and evaluates the targets again. An identical
+without the session. A changed target threshold reuses every product and evaluates the targets again. Declaring or
+removing a requirement that reads the bound of the untraced light (a power rating, or a `power_W`, `coherent_power_W`,
+detector or two-beam irradiance target) can change the probes' budget of a Project whose compute budget is above the
+Engine default, and then the probe traces, the plane bounds and the exposures run again; at or below the default they are
+reused. An identical
 candidate -- an equal Project document, or the same `ProjectDocumentV2` -- is not parsed again, and reads the ray paths
 and model-scope findings of the evaluation before it instead of making them again when its lowering holds the same
 compiled element objects (they are listed in `ev.reused`, not in `ev.executed`, and not counted in
@@ -674,8 +678,9 @@ Project that declares configurations is refused (`ParametricError` `CONFIGURATIO
 (`VARIABLE_INVALID`, `DUPLICATE_ADDRESS`, `VARIABLE_UNKNOWN`, `VARIABLE_MISSING`, `VALUE_INVALID`; an address that names
 nothing raises `AddressError`). `ps.evaluate_batch(candidates, return_exceptions=False)` evaluates candidates one after
 another and returns them in input order, each equal to its own evaluation; candidates that share their other numbers are
-evaluated together, and with `return_exceptions=True` a candidate its evaluation refuses holds that `LocalRunError` in
-its place.
+evaluated together, and with `return_exceptions=True` a candidate its evaluation refuses holds that `LocalRunError` or
+`EvaluationPlanError` in its place. `ps.variables` maps each name to its resolved `ParametricVariable` (canonical
+`address`, `kind` `VALUE` or `POSE_POSITION`, the base Project's value as `nominal`).
 
 ```python
 from os_optics.local import EvaluationSession, ParametricSession, example_project

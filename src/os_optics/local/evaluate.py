@@ -40,7 +40,11 @@ pose, a source, a plane, a budget, a prescription, a material) invalidates the E
 changed source, plane or budget reuse the catalog and the compiled elements; a changed prescription, material or coating
 compiles again only the elements and members that use it (a unit holding a changed member is assembled again from its
 members), and a candidate seen before -- the base point of a finite-difference step -- reuses its elements while they
-are held. A changed target threshold reuses every product. ``session.paraxial_analysis`` lowers with the same catalogs
+are held. A changed target threshold reuses every product. Declaring or removing a requirement that reads the bound
+of the light the trace does not follow (a power rating, or a target such as ``power_W``: ``metrics.UNTRACED_BOUND_METRICS``)
+can change the probes' budget of a Project whose compute budget is above the Engine default (``untraced.probe_budget``),
+and then the probe traces, the plane bounds and the exposures run again; at or below the default, and for a changed
+threshold, they are reused. ``session.paraxial_analysis`` lowers with the same catalogs
 and compiled elements and leaves the Engine's products in place. One evaluation (or analysis) at a time per session.
 
 A Local Validation record is made only of an evaluation that ran every capability the request enables, the
