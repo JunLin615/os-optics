@@ -40,6 +40,7 @@ from os_optics.optics.rays.tracer import Tracer
 from os_optics.validation import pipeline, untraced
 from os_optics.validation.metrics import METRIC_REQUIRES, UNTRACED_BOUND_METRICS
 
+from fixture_scenes import FIXTURES
 from helpers import run
 from test_coherent_exposure import _cw_rating
 
@@ -253,6 +254,67 @@ def test_a_state_makes_the_probes_again_when_a_power_requirement_is_declared(sma
         assert "beam_trace" in state.last_reused or request is a and state.executions["beam_trace"] == 1
     assert state.invalidations == {"parameters": 3}
     assert state.executions["beam_trace"] == 1 and state.executions["untraced_light"] == 4
+
+
+@pytest.mark.parametrize("budget", [SMALL, (4, 30)])
+@pytest.mark.parametrize("dark", [False, True])
+def test_a_state_keeps_the_probes_when_a_power_requirement_leaves_their_budget(small_default, budget, dark):
+    """(d) at or below the Engine default: the run's budget and the allowance are the same budget, so declaring or removing
+    the power maximum traces the same probes. One state over A (no power target), B (a power maximum), A, B: each
+    evaluation equals a fresh one byte for byte, and the probes, the plane bounds and the exposures are made once. At the
+    default (the allowance's cap, reached) A's notice and the action of A's dark plane (``dark``: only ghost light may
+    reach it) point past the run budget and B's do not: advice given where the result is assembled, from what the Project
+    declares now."""
+    cfg = NumericalConfig(max_paths=budget[0], max_trace_steps=budget[1])
+    a, b = ((_request(_dark_stack(), cfg), _request(_dark_stack(power=True), cfg)) if dark else
+            (_request(_stack(), cfg), _request(_stack(power_max_W=1.0e-6), cfg)))
+    fresh = {id(request): validate(request) for request in (a, b)}
+    assert fresh[id(a)].observations == fresh[id(b)].observations  # (the same probes bound the plane)
+    at_cap = budget == SMALL
+    capped = untraced.probe_budget_capped_action()
+    expected_action = {id(a): capped if at_cap else OLD_ACTION, id(b): OLD_ACTION}
+    state = EvaluationState()
+    for request in (a, b, a, b):
+        result = evaluate(request, state=state)
+        expected = fresh[id(request)]
+        assert result.manifest.result_hash == expected.manifest.result_hash
+        assert result.model_dump_json(exclude={"manifest"}) == expected.model_dump_json(exclude={"manifest"})
+        assert _probe_notice(result).suggested_action == expected_action[id(request)]
+        if dark:
+            issue = next(i for i in result.issues if i.code.value == "OBSERVATION_NOT_REACHED")
+            assert issue.suggested_action.startswith(capped) is (request is a and at_cap)
+    assert state.invalidations == {}
+    assert all(state.executions[c] == 1 for c in ("untraced_light", "plane_bounds", "surface_exposures"))
+    assert state.last_executed == ("requirements",)
+
+
+@pytest.mark.parametrize("budget, probes_made", [((512, 2048), False), ((64, 500), False), ((4096, 8192), True)])
+def test_removing_the_targets_makes_the_probes_again_only_when_it_changes_their_budget(budget, probes_made):
+    """The scenario of ``test_evaluation_reuse.py``: ``interference_405_500`` (an exposure-time and a visibility target,
+    which read the untraced bound) and the same Project without targets, in one state, at the Engine's real default. At or
+    below it the probes' budget is the run's either way: only the beam pairs and the requirements run again. Above it the
+    targets kept the run's budget for the probes and their removal leaves the allowance: the probes, and what read them,
+    are made again. Either way the result equals a fresh one byte for byte."""
+    request = FIXTURES["interference_405_500"]()
+    assert any(t.metric in UNTRACED_BOUND_METRICS for t in request.project.targets)
+    numerical = request.configuration.numerical.model_copy(update={"max_paths": budget[0], "max_trace_steps": budget[1]})
+    request = request.model_copy(update={"configuration": request.configuration.model_copy(update={"numerical": numerical})})
+    untargeted = request.model_copy(update={"project": request.project.model_copy(update={"targets": ()})})
+    state = EvaluationState()
+    for current in (request, untargeted, request):
+        result = evaluate(current, state=state)
+        fresh = validate(current)
+        assert result.manifest.result_hash == fresh.manifest.result_hash
+        assert result.model_dump_json(exclude={"manifest"}) == fresh.model_dump_json(exclude={"manifest"})
+    expected = (("untraced_light", "plane_bounds", "surface_exposures", "beam_pairs", "requirements") if probes_made else
+                ("beam_pairs", "requirements"))
+    assert state.last_executed == expected
+    made = 3 if probes_made else 1
+    assert all(state.executions[c] == made for c in ("untraced_light", "plane_bounds", "surface_exposures"))
+    assert state.executions["beam_trace"] == 1 and state.executions["beam_pairs"] == 3
+    # (each change of the pair selection drops the beam pairs; above the default each change of the probes' budget drops
+    # the probes and what read them too)
+    assert state.invalidations == {"parameters": 4 if probes_made else 2}
 
 
 def test_a_limit_the_allowance_does_not_lower_keeps_its_name(small_default, passes):

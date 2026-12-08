@@ -110,7 +110,7 @@ from .scattered_light import scatter_issues, scattered_reach, scattered_sources,
 from ..optics.interference.source_coherence import source_coherence
 from ..optics.interference.spectrum import source_spectra
 from .untraced import (FAINT_POWER, STORED_KINDS, PlaneReach, Probes, follow_untraced, merge_reach, partial_surfaces, plane_reach, probe_budget_issues,
-                       surface_reach)
+                       probe_budget, probe_budget_advice, surface_reach)
 from .window_bound import surface_room
 from .polarization_mixture import with_polarization_mixtures
 from ..optics.polarization.partial import GROUP_MARK, component_pair
@@ -487,9 +487,17 @@ def _probes_run_budget(ev: _Evaluation) -> bool:
     """Whether the probe passes trace on the run's budget rather than the probes' allowance (``untraced.probe_budget``):
     the design states a power rating, or the Project declares an assessable target whose metric reads the untraced
     light's bound (``metrics.UNTRACED_BOUND_METRICS``). Which requirements the Project declares, never a target selection
-    or threshold: the probes' product is the same for every selection of the targets, and a parameter of the untraced
-    light's node, so a retained one made on the other budget is not reused (``PHYSICS_NODES``)."""
+    or threshold. The probes' product depends on it only through the budget it gives them (``_probe_allowance``); the
+    advice of a pass stopped at the allowance's cap is given where the result is assembled (``_physics_issues``)."""
     return _rated(ev) or any(t.not_assessable is None and t.metric in UNTRACED_BOUND_METRICS for t in ev.project.targets)
+
+
+def _probe_allowance(ev: _Evaluation) -> tuple[int, int]:
+    """The (paths, steps) the probe passes trace on (``untraced.probe_budget``): a parameter of the untraced light's node
+    (``PHYSICS_NODES``). A retained pass made on another budget is made again, with what read it (the plane bounds, the
+    exposures); one made on the same budget is reused, whichever rule gave it -- at or below the Engine default the run's
+    budget and the allowance are the same, and so are the probes."""
+    return probe_budget(ev.cfg, _probes_run_budget(ev))
 
 
 def _untraced_light_node(ev: _Evaluation) -> _Untraced:
@@ -502,7 +510,8 @@ def _untraced_light_node(ev: _Evaluation) -> _Untraced:
     # change what the run computes -- the probes, the untraced bound and the result hash. Every observation reports power,
     # including when the user declares no optional target; adding or removing a requirement must not change whether
     # missing light is followed. How far it is followed -- the probes' budget -- depends on whether the Project declares a
-    # requirement that reads its bound, ``_probes_run_budget``: never on a threshold.)
+    # requirement that reads its bound, ``_probes_run_budget``, and then only where the run's budget is above the Engine
+    # default (``_probe_allowance``): never on a threshold.)
     wants_bounded_power = bool(ev.project.observations)
     with phase("untraced_light", unit="probe paths"):
         probes = (follow_untraced(trace, lowered.scene, lowered.library, ev.cfg, watch=ev.product(BEAM_TRACE).watch,
@@ -642,7 +651,7 @@ PHYSICS_NODES: tuple[tuple[str, Callable[[_Evaluation], Any], Callable[[_Evaluat
     (SECONDARY_RAYS, lambda ev: (ev.physics.secondary_rays,), _secondary_rays_node),
     (PLANE_READINGS, _no_parameters, _plane_readings_node),
     (POWER_LEDGER, _no_parameters, _power_ledger_node),
-    (UNTRACED_LIGHT, lambda ev: (ev.physics.follow_untraced, _probes_run_budget(ev)), _untraced_light_node),
+    (UNTRACED_LIGHT, lambda ev: (ev.physics.follow_untraced, _probe_allowance(ev)), _untraced_light_node),
     (PLANE_BOUNDS, _no_parameters, _plane_bounds_node),
     (SURFACE_EXPOSURES, _exposure_parameters, _surface_exposures_node),
     (BEAM_PAIRS, _pair_selections, _beam_pairs_node),
@@ -670,7 +679,8 @@ def _last_reader(ev: _Evaluation) -> str | None:
 def _physics_issues(ev: _Evaluation) -> list[ValidationIssue]:
     """The issues of the physics capabilities the evaluation ran, capability by capability in execution order (the order a
     result lists them in, whichever evaluation ran each one), with the return-light analysis' work issue after its last
-    reader."""
+    reader. A probe pass's budget notice that stopped at the allowance's cap gets its advice here, from what the Project
+    declares now (``untraced.probe_budget_advice``): a retained pass on the same budget serves either rule."""
     reader = _last_reader(ev)
     issues: list[ValidationIssue] = []
     for capability in PHYSICS_CAPABILITIES:
@@ -679,6 +689,8 @@ def _physics_issues(ev: _Evaluation) -> list[ValidationIssue]:
             issues.extend(product.issues)
             if capability == reader:
                 issues.extend(product.return_work)
+    if ev.runs(UNTRACED_LIGHT):
+        issues = probe_budget_advice(issues, ev.cfg, _probes_run_budget(ev))
     return issues
 
 

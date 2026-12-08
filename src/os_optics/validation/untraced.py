@@ -212,9 +212,6 @@ class Probes:
     affected_source_ids: tuple[str, ...] = ()
     #: the pass's (paths, steps) where ``probe_budget`` lowered the run's budget for it (None: the run's own budget)
     own_budget: tuple[int, int] | None = None
-    #: the pass ran on the probes' allowance (``probe_budget``: no declared power rating or target read its bound), at
-    #: most the Engine default, whether or not that lowered the run's budget
-    capped: bool = False
 
 
 #: The probe pass's trace budget when the run's is larger and nothing declared reads its bound: the Engine's default
@@ -267,6 +264,30 @@ def probe_budget_capped_action() -> str:
             "max_trace_steps), or trace the reflections of the surfaces involved")
 
 
+#: The advice of a probe pass's ``MAX_PATHS`` notice: a larger run budget follows more of the light it left.
+PROBE_BUDGET_ACTION = "raise max_paths / max_trace_steps, or trace the reflections of the surfaces involved"
+
+
+def probe_budget_advice(issues: list[ValidationIssue], cfg: NumericalConfig, run_budget: bool) -> list[ValidationIssue]:
+    """``issues`` with the advice of each probe pass's ``MAX_PATHS`` notice (location ``untraced_light``) that stopped at
+    the allowance's cap (``run_budget`` false -- the probes traced on ``probe_budget``'s allowance -- and
+    ``probe_budget_raisable`` false for the limits it names): a larger run budget follows no more of that light, so the
+    notice says what does (``probe_budget_capped_action``). Every other notice keeps ``PROBE_BUDGET_ACTION``, byte for byte.
+
+    Which advice applies depends on whether the Project declares a requirement that reads the untraced bound, not only on
+    the budget the probes traced on: at or below the Engine default both rules trace the same probes. The probe pass is
+    therefore kept by the budget it traced on (``validation/pipeline.py``: the untraced light's node), and the advice is
+    given here, where the result is assembled, over the issues of the pass (and of the plane bounds' own pass) as made.
+    A design with a power rating traces every pass on the run's budget (``run_budget`` true), the exposures' deeper
+    passes included: nothing is changed."""
+    if run_budget:
+        return issues
+    return [issue.model_copy(update={"suggested_action": probe_budget_capped_action()})
+            if issue.code is ErrorCode.MAX_PATHS and issue.location == "untraced_light"
+            and not probe_budget_raisable(cfg, issue.numerical_context.get("budget") or ()) else issue
+            for issue in issues]
+
+
 def follow_untraced(trace: TraceOutput, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig,
                     lines: set[LineKey] | None = None, watch: frozenset[str] = frozenset(),
                     levels: dict[LineKey, float] | None = None, *, run_budget: bool = True) -> Probes:
@@ -315,7 +336,7 @@ def follow_untraced(trace: TraceOutput, scene: Scene, library: MaterialLibrary, 
         exhausted = tuple(own.get(name, name) for name in exhausted)
     return Probes(results, limit, left, dict(levels or {}), budget, root,
                   exhausted, probe.schedule.affected_path_ids, probe.schedule.affected_source_ids,
-                  (paths, steps) if lowered else None, not run_budget)
+                  (paths, steps) if lowered else None)
 
 
 def probe_budget_issues(probes: Probes, cfg: NumericalConfig,
@@ -345,13 +366,8 @@ def probe_budget_issues(probes: Probes, cfg: NumericalConfig,
             own = {MAX_PROBE_PATHS: paths, MAX_PROBE_STEPS: steps}
             shown = (f", the probes' allowance without a power rating or a target that reads their bound; the run's is "
                      f"{cfg.max_paths} paths and {cfg.max_trace_steps} steps")
-        # (a pass on the run's budget, or one a run's own limit below the Engine default stopped, keeps its advice as it
-        # was, byte for byte; one that stopped at the allowance's cap -- the default, at or below the run's -- says that a
-        # larger run budget follows no more, and what does)
-        if not probes.capped or probe_budget_raisable(cfg, probes.exhausted):
-            action = "raise max_paths / max_trace_steps, or trace the reflections of the surfaces involved"
-        else:
-            action = probe_budget_capped_action()
+        # (the advice of a pass on the run's budget; one that stopped at the allowance's cap says otherwise, decided where
+        # the result is assembled: ``probe_budget_advice``)
         issues.append(make_issue(
             ErrorCode.MAX_PATHS, Status.NOT_APPLICABLE,
             f"the trace budget for following untraced light (ghost reflections, coating transmissions, clipped light, "
@@ -360,7 +376,7 @@ def probe_budget_issues(probes: Probes, cfg: NumericalConfig,
             "could arrive", location="untraced_light", phase="untraced_light", budget=list(probes.exhausted), untraced_branches=skipped,
             affected_path_ids=list(probes.affected_path_ids), affected_source_ids=list(probes.affected_source_ids),
             untraced_power_W=budget_W, max_paths=cfg.max_paths, max_trace_steps=cfg.max_trace_steps, **own,
-            suggested_action=action))
+            suggested_action=PROBE_BUDGET_ACTION))
     for _, outcome in selected:
         for flow in outcome.flows:
             if flow.kind != SINK_INTERACTION_LIMIT:
