@@ -40,6 +40,7 @@ BENCH = _benchmark()
 SMALL_CANDIDATES = {
     "pose": {"base": "emitter", "component": "LENS", "axis": 0, "offsets_mm": [0.0, 0.1], "what": "the lens moved"},
     "prescription": {"base": "emitter", "model": "L", "surface": "S1", "radii_mm": ["60", "61"], "what": "a radius varied"},
+    "identical": {"base": "emitter", "component": "LENS", "axis": 0, "offsets_mm": [0.0, 0.0], "what": "the design twice"},
 }
 
 
@@ -73,6 +74,13 @@ def test_the_whole_benchmark_runs_on_small_inputs_and_writes_its_report(tmp_path
     assert pose["compiled_elements_held"] == prescription["compiled_elements_held"] == [held, held]
     assert pose["statistics"]["compiled_elements"] == held and pose["statistics"]["reused_elements"] == held
     assert prescription["statistics"]["compiled_elements"] == 2 * held and prescription["statistics"]["reused_elements"] == 0
+    identical = report["candidates"]["identical"]
+    assert identical["candidates"] == 2 and identical["each_equals_its_run"] and identical["parametric_equals_session"]
+    assert identical["statistics"]["executions"]["ray_paths"] == identical["statistics"]["executions"]["model_scope"] == 1
+    assert identical["first_candidate_s"]["n"] == identical["later_candidate_s"]["n"] == 1 and identical["later_per_first"] > 0
+    assert identical["parametric_paths"] == {"evaluated": 2, "lowered": 1, "reposed": 0, "identical": 1}
+    assert pose["parametric_paths"] == {"evaluated": 2, "lowered": 1, "reposed": 1, "identical": 0}
+    assert prescription["parametric_paths"] == {"evaluated": 2, "lowered": 2, "reposed": 0, "identical": 0}
 
     assert report["configurations"]["files_equal"]
     (analyses,) = report["analyses"]
