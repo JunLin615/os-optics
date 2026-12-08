@@ -79,6 +79,15 @@ JSON 摘要在 `exit_contract` 中注明所用规则。无法修改命令行的�
 `RETURN_ANALYSIS_BUDGET`：依赖该分析的上界保持 `UNKNOWN`，运行为 `PARTIAL`，因此在
 `requirements` 下退出码为 3，在 `aggregate` 下为 2。提高该限额即可得到这些上界。
 
+追迹未跟随光（未镀膜表面的鬼像反射、膜层透射、被裁切的光）的探测追迹，在 Project 声明了功率额定值，
+或声明了读取该光上界的目标（`power_W`、`coherent_power_W`、探测器指标、双光束辐照度或条纹可见度指标、
+`power_rating_utilization`）时，使用 Project 的 `max_paths` 和 `max_trace_steps`。否则每项限额最多为默认值
+（512 条路径、2048 步），调大 `compute_budget` 不会扩大它。探测追迹停止时，运行仍为 `COMPLETED`，
+`MAX_PATHS` 提示会说明探测预算，每个观测面的 `value_basis` 带有 `BUDGET` 部分。
+`outcome.execution.budgets.exhausted_by_phase.untraced_light` 会写出探测预算所来自的 Project 限额，即
+`max_paths` 或 `max_trace_steps`。要进一步跟随鬼像光，请声明与之相关的功率目标，或使用
+`os-optics results ghosts`。
+
 有效请求若声明了追迹模型之外的内容，会以状态 `OUT_OF_MODEL_SCOPE` 被拒绝：在 `requirements` 和
 `aggregate` 下退出码为 3，在 `execution` 下为 1。对于不是有效请求的输入，`validate` 在任何规则下都以 1 退出。
 

@@ -262,8 +262,10 @@ The Project stores its computation settings in `compute_budget`. The defaults ar
 512 paths, 2,048 total trace steps, 256 interference pairs per observation and 4,000,000 work units of return-light
 analysis for the whole run. Increase the relevant budget for a longer optical chain, more source lines or branching paths,
 or more pair calculations. Free propagation and observation planes do not consume physical interactions; they do consume
-trace steps. The primary trace and auxiliary light probes each use the stated path and step allowances; the execution
-result identifies which phase exhausted its budget. The return-light analysis bounds the light the trace leaves out as
+trace steps. The primary trace uses the stated path and step allowances. The auxiliary light probes use them too where the
+Project states a power rating or a target that reads their bound (a power, detector or two-beam irradiance target);
+otherwise each limit is at most the default (512 paths, 2,048 steps), so a larger budget does not extend them. The
+execution result identifies which phase exhausted its budget, and the probes' notice states their allowance. The return-light analysis bounds the light the trace leaves out as
 negligible where surfaces facing each other, or a closed path of three or more surfaces, may return it; it runs only for
 a wavelength whose left-out light a power or exposure upper bound reads, and its cost grows with the reflecting surfaces
 of the scene (about 4 µs per unit). `max_return_analysis_work` bounds the analysis of the whole run: the wavelengths
@@ -570,9 +572,15 @@ arrival at each observation plane with its traced power and the model-scope find
 without the probe traces of light the beam trace does not follow, which take most of a complete run of a multi-element
 lens: on a six-element double Gauss objective lit on axis, with one image plane, a `readings` evaluation takes about a
 fortieth of the time of the complete one (0.023), whose probe traces stop at the default compute budget (`max_trace_steps`,
-listed in `outcome.execution.budgets.exhausted_by_phase` under `untraced_light`; the execution is `COMPLETED`). Each design of a candidate loop in one session takes about a seventieth of its
-`run_optical_project` run when the lens moves along the axis (0.014), and about a fortieth (0.023) when a radius of its
-first element changes, since each such design compiles the lens again. Basis of these ratios: medians of five
+listed in `outcome.execution.budgets.exhausted_by_phase` under `untraced_light`; the execution is `COMPLETED`). The probes
+keep that budget when a Project raises its own and declares no power rating and no target that reads their bound (their
+allowance is then the run's budget, each limit at most the Engine default): on the five-element aspheric lens of
+`benchmarks/evaluation/aspheric_lens` (nine lines, spot-size targets, compute budget 8192 paths and 200000 steps;
+`bench_evaluation.py --fixtures aspheric_lens --cold-runs 0`) the probe traces take about 11-15 times its `readings`
+evaluation (two runs on a shared Linux host), where on the run's budget they took about 380 times (issue #202). A power
+target on its image plane would keep the run's budget for them, and that time. Each design of a candidate loop in one session takes about a seventieth of its
+`run_optical_project` run when the lens moves along the axis (0.014); when a radius of its first element changes, each
+design compiles that element alone again (the other members of the lens are taken from the session). Basis of these ratios: medians of five
 evaluations, each in a fresh session, of `uv run --no-sync python benchmarks/bench_evaluation.py --fixtures double_gauss`
 (fixture `benchmarks/evaluation/double_gauss/project.json` and its `candidates.json`, the default compute budget); the
 ratios, not the seconds, carry over to another machine. `complete` is the run.
@@ -596,9 +604,25 @@ print(session.statistics()["executions"]["beam_trace"])        # 1
 ```
 
 A candidate loop keeps one session: a moved element invalidates the Engine's products and reuses the compiled elements; a
-changed prescription or material of a declared model compiles the declared elements again, and the session holds the
-compiled elements of the latest Project it lowered, so they do not accumulate over the loop; a
-changed target threshold reuses every product and evaluates the targets again. A catalog file given to the session
+changed prescription, material or coating of a declared model compiles again only the elements -- and the members of a
+`COMPOUND` unit -- whose model names it, and a candidate seen before (the base point of a finite-difference step) reuses
+the elements compiled for it. The session keeps the compiled elements of earlier candidates up to a bound, least recently
+used first out: `EvaluationSession(compiled_cache_size=N)` sets it (default: twice the most one lowering used, at least
+32; `0` keeps none), and `session.statistics()` counts `compiled_elements` / `reused_elements` (components),
+`compiled_members` / `reused_members` (members of compound units), `evicted_elements`, `held_elements` and the bound
+`compiled_cache_size`. The optical-solid check (`solid_check`) of a session keeps each body it inspected within the same
+bound and takes an unchanged one from there (`inspected_bodies` / `reused_bodies`, `evicted_bodies`, `held_bodies`); the
+checks between bodies and against unit envelopes depend on the poses and run every time, and the report is the one made
+without the session. A changed target threshold reuses every product and evaluates the targets again. Declaring or
+removing a requirement that reads the bound of the untraced light (a power rating, or a `power_W`, `coherent_power_W`,
+detector or two-beam irradiance target) can change the probes' budget of a Project whose compute budget is above the
+Engine default, and then the probe traces, the plane bounds and the exposures run again; at or below the default they are
+reused. An identical
+candidate -- an equal Project document, or the same `ProjectDocumentV2` -- is not parsed again, and reads the ray paths
+and model-scope findings of the evaluation before it instead of making them again when its lowering holds the same
+compiled element objects (they are listed in `ev.reused`, not in `ev.executed`, and not counted in
+`statistics()["executions"]`; with `compiled_cache_size=0` every lowering compiles its elements anew, so they are made
+again); its outputs are those of a fresh evaluation. A catalog file given to the session
 (`EvaluationSession(catalog="catalog.json")`) is read at each evaluation and known by its content: the file edited on disk
 is used by the next evaluation. `ev.scope` / `ev.describe_scope()` state
 what the caller asked for and what ran (requested, executed, added, not computed with what each produces, the targets not
@@ -631,6 +655,50 @@ none), and
 read it, its numerical controls and phases (for a preset: the capabilities it runs and those it leaves out). JSON hosts:
 `json_api.evaluate_project(document, outputs, exclude, targets, view_settings)`, `json_api.evaluation_capabilities(capability_id)` (a
 capability, analysis, export or preset id) and `capabilities()["evaluation"]`.
+
+Parametric candidates: an optimizer's candidates differ from one Project in a few numbers. `ParametricSession(project,
+variables, outputs, targets, catalog)` resolves each variable once -- an address of a number the Project holds
+(`os_optics.local.project_address`: list items by their id, such as
+`optical_models/objective/model/surfaces/S1/radius_mm`; a declared model is written at `optical_models/<id>/model/...`)
+or `{"pose_of": ID, "axis": "x" | "y" | "z"}` for the position of a component or an observation plane (`"of":
+"component"` or `"observation"` when the id names both) -- and `ps.evaluate(values)` evaluates the candidate
+`{name: number}` in its `EvaluationSession` (`ps.session`). The evaluation equals
+`EvaluationSession().evaluate(ps.edited_payload(values), outputs, exclude, targets)`: the same Project, Engine input hash
+and values, bit for bit. A decimal-string member is written as the canonical decimal of `float(value)`, an integer
+member (a count or a seed) as the `int` of an integral value (a value with a fraction is `VALUE_INVALID`), any other
+number as the float. A candidate whose other numbers equal those of the candidate before it moves only positions: its lowering is the
+earlier one with the poses moved (`statistics()["reposed"]`; nothing is parsed, lowered or compiled, and `prepared` does
+not grow), its optical solids checked again when the outputs ask for the check (each body the session holds is taken
+from it, so only the checks between bodies and against unit envelopes run again). A Project whose lowering reads more of a
+pose -- a fluorescence or Raman sample, a plane that states detection, material budget selections, a `FILE` modulator
+pattern -- and any candidate after the session's catalog or model kind changed are lowered in full instead, as is every
+candidate that changes another number (a prescription, a material, a source, a target, a budget, a quaternion). A
+Project that declares configurations is refused (`ParametricError` `CONFIGURATIONS_UNSUPPORTED`; evaluate
+`project.configured(id)`), and so are a variable that is no writable number and a value that is not a finite real number
+(`VARIABLE_INVALID`, `DUPLICATE_ADDRESS`, `VARIABLE_UNKNOWN`, `VARIABLE_MISSING`, `VALUE_INVALID`; an address that names
+nothing raises `AddressError`). `ps.evaluate_batch(candidates, return_exceptions=False)` evaluates candidates one after
+another and returns them in input order, each equal to its own evaluation; candidates that share their other numbers are
+evaluated together, and with `return_exceptions=True` a candidate its evaluation refuses holds that `LocalRunError` or
+`EvaluationPlanError` in its place. `ps.variables` maps each name to its resolved `ParametricVariable` (canonical
+`address`, `kind` `VALUE` or `POSE_POSITION`, the base Project's value as `nominal`).
+
+```python
+from os_optics.local import EvaluationSession, ParametricSession, example_project
+
+ps = ParametricSession(example_project(), variables={
+    "plane_x": {"pose_of": "focal_plane", "axis": "x"},
+    "lens_x": "components/L1/nominal_pose/position_mm/0",
+    "spot_max": "targets/spot_radius/maximum",
+}, outputs=("requirements",))
+x0 = ps.nominal()                                       # {'plane_x': 101.552, 'lens_x': 0.0, 'spot_max': 0.05}
+ev = ps.evaluate({**x0, "plane_x": x0["plane_x"] + 0.5})   # an Evaluation, as EvaluationSession.evaluate returns
+print(ev.requirements()["unmet"])                       # the targets the moved plane misses
+probes = ps.evaluate_batch([{**x0, "lens_x": dx} for dx in (-0.1, 0.1)])   # in input order
+reference = EvaluationSession().evaluate(ps.edited_payload({**x0, "lens_x": 0.1}), outputs=("requirements",))
+print(probes[1].engine_input_hash == reference.engine_input_hash)          # True
+print(ps.statistics()["prepared"], ps.statistics()["reposed"])            # 1 2: the lens moved without lowering again
+print(ps.statistics()["candidates"])                    # {'evaluated': 3, 'lowered': 1, 'reposed': 2, 'identical': 0}
+```
 
 The 3D view of a design without a complete run: `outputs=("view",)` traces the beams and builds the Optical Simulation
 View of what was traced -- no record, plane bounds or targets -- in the run's scene contract, its `engine_run` naming that
@@ -958,8 +1026,9 @@ In a candidate loop that evaluates each candidate with an `EvaluationSession`, `
 analyses it with the session's catalog, model kind and compiled elements: after `session.evaluate` of the same Project it
 compiles no element again, and the reply equals `paraxial_analysis`'s. It counts as one lowering in
 `session.statistics()` (`prepared`, `compiled_elements`, `reused_elements`) and leaves the Engine's products in place.
-Outside a session, `paraxial_analysis(..., compiled=cache)` takes a dictionary the caller keeps across analyses, as
-`lower_project` does, and `model_kind=` selects the model of a product that publishes several. The analysis lowers the
+Outside a session, `paraxial_analysis(..., compiled=cache)` takes the compiled elements the caller keeps across analyses,
+as `lower_project` does: a `CompiledElementCache` (bounded, as a session's) or a dictionary, which holds those of the
+latest analysis; and `model_kind=` selects the model of a product that publishes several. The analysis lowers the
 Project without the optical-solid check, so a design whose bodies overlap is still analysed.
 
 ## Optical cavities: stability, eigenmode and resonances
@@ -2407,7 +2476,9 @@ valid request keeps its code under every contract: `validate` exits 1 (a structu
 request that states something outside the traced model (an open facet sheet between two media) is refused with status `OUT_OF_MODEL_SCOPE` and
 termination `OUT_OF_MODEL_SCOPE`: exit 3 under `requirements` and `aggregate`, 1 under `execution`. The execution is
 `PARTIAL` only when the primary trace exhausted a budget. An auxiliary analysis that reached its budget -- the probes of
-untraced light, the pair listing, a return-light analysis that reached `max_return_analysis_work`
+untraced light (without a power rating or a target that reads their bound, the run's `max_paths` / `max_trace_steps`,
+each at most the Engine default: a stop at that allowance is listed under the run limit it is taken from, and the notice
+states its value), the pair listing, a return-light analysis that reached `max_return_analysis_work`
 (`RETURN_ANALYSIS_BUDGET`) -- reports a notice, is listed in `outcome.execution.budgets.exhausted_by_phase` and leaves
 the execution `COMPLETED`: the exit code is then the targets' under `requirements`, and the quantities that lost a bound
 say so themselves (a plane's `power_upper_bound_W` null, a rating status `UNKNOWN`).

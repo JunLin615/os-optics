@@ -263,6 +263,7 @@
  "tests/test_prescription_import.py": 2.7,
  "tests/test_prescription_vacuum_gap.py": 1.7,
  "tests/test_probe_annulus.py": 0.4,
+ "tests/test_probe_budget.py": 23.8,
  "tests/test_project_configurations.py": 17.2,
  "tests/test_project_crystals.py": 5.5,
  "tests/test_project_layout.py": 2.4,

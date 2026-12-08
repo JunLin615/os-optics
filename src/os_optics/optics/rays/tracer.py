@@ -19,7 +19,9 @@ budget (``max_paths``, ``max_trace_steps``, ``max_interactions_per_path``) still
 decided by the ``TraceScheduler`` (``scheduler.py``); the tracer books the power the budget leaves untraced. Which
 surfaces a crossing holds, what part of the beam crosses a plane its chief ray does not, which surfaces take part of
 the beam before a plane, and what a plane reads of a crossing are decided by pure functions over explicit inputs
-(``decisions.py``); the tracer applies what they return.
+(``decisions.py``); the tracer applies what they return. Each step reads every surface's ray parameters (``times``); a sag
+surface whose lower bound (``geometry.sag_entry_times``) puts it beyond every live ray's nearest physical surface is left
+uncomputed for the step, which changes no result (``Tracer._cull_far_surfaces``, ``_trace``).
 
 A diffraction grating (``optics/surfaces/grating.py``) ends the packet that meets it and starts one branch per order it
 follows. Where its response does not give an order's power, the incident power goes to ``UNMODELLED_RESPONSE`` once and the
@@ -83,6 +85,7 @@ from ..polarization import uniaxial
 from ..polarization.partial import source_components
 from ..polarization.uniaxial import Crystal
 from ..surfaces import Hits, PlaneBatch, SphereBatch, intersect
+from ..surfaces.geometry import sag_entry_times
 from .computation import path_lengths_after
 from .decisions import PartialCrossing, SceneIndex, crossing_group
 from .envelope import PARALLEL_PLATE_TOL, Spread, add_spread, plate_spread
@@ -249,6 +252,11 @@ class Tracer:
     #: ``_leg_end`` skips an observation plane no live pupil ray reaches first and whose Gaussian share is certainly at or
     #: below the line's negligible level (``decisions.beyond_reach``); False checks every plane in full (the same results, slower)
     _prefilter_leg_ends = True
+    #: ``_trace`` leaves a sag surface's row of a step's ray parameters ``inf`` when, for every live ray, a lower bound of its
+    #: parameter there (``geometry.sag_entry_times``) lies more than ``ray_min_advance_mm`` beyond the ray's nearest exactly
+    #: computed physical surface: no ray meets it first (``_other_times``), and the crossing reuses the hits it computed
+    #: (``Obstruction.hits``); False computes every surface for every ray and the crossing's hits again (the same results, slower)
+    _cull_far_surfaces = True
     #: Whether light entering a crystal that generates a second harmonic generates it (``SecondHarmonic.generate``): for the beams of a
     #: run; a probe's light and an extended emitter's sampled rays pass the crystal unconverted
     _converts_harmonics = True
@@ -296,6 +304,15 @@ class Tracer:
         self._plane_ids = [i for i, s in enumerate(scene.surfaces) if s.geometry == "plane"]
         self._sphere_ids = [i for i, s in enumerate(scene.surfaces) if s.geometry == "sphere"]
         self._other_ids = [i for i, s in enumerate(scene.surfaces) if s.geometry not in ("plane", "sphere")]
+        # the physical surfaces (``_other_times``: the nearest one per ray bounds which surfaces a ray can meet first)
+        self._physical = np.array([s.interaction.kind != "observe" for s in scene.surfaces], dtype=bool)
+        # the sag surfaces ``_other_times`` may leave uncomputed: those solved by sampling (even-asphere or axicon terms;
+        # ``geometry.sag_entry_times`` bounds them), not a two-variable shape (its solves count in the solver statistics),
+        # not a rated surface (``FootprintBounds.beside`` reads its row) and not one with holes (``obstruction.filled_chief``)
+        holed = {i for i, s in enumerate(scene.surfaces) if s.interaction.kind != "observe" and s.aperture.holes}
+        self._cullable = frozenset(i for i in self._other_ids if scene.surfaces[i].freeform is None
+                                   and (scene.surfaces[i].coefficients or scene.surfaces[i].linear != 0.0)
+                                   and i not in self._watch and i not in holed)
         # observation planes, physical surfaces and the surfaces that stop or turn a ray (every physical surface and the
         # absorbing planes; a transparent observation plane is virtual: it never changes, stops or retires a ray), with the
         # observation planes' frames and active areas: the scene as the decisions see it (``decisions.py``)
@@ -766,12 +783,26 @@ class Tracer:
         return child
 
     def _trace(self, pk: _Packet) -> None:
+        """Trace one packet step by step until its path ends.
+
+        Each step builds ``times``, the ray parameters per surface (rows) and ray (columns). A sag surface's row is exact,
+        or ``inf`` where ``_other_times`` left it out: then every live ray's exact parameter there is ``inf`` or more than
+        ``ray_min_advance_mm`` beyond the ray's nearest physical surface. The readers of ``times`` read the same with or
+        without that: the chief ray's nearest surface and the surfaces within ``ray_min_advance_mm`` of it
+        (``crossing_group``, ``next_surface``), each ray's first surface that stops or turns it with only observation planes
+        left out (``first_blocking`` in ``stays``, the leg ends, observation events and the escape), observation-plane
+        rows, rated surfaces' rows and an obstructed packet's rows (never left out). ``Obstruction.obstruct`` leaves out the
+        physical surface it stops at, so it gets the table completed first (``_complete_times``). A new reader of ``times``
+        must keep to this, or complete the table."""
         cfg, scene = self.cfg, self.scene
         surfaces = scene.surfaces
         # Keep the unfiltered distances while observation-only steps leave the rays on the same leg.
         plane_times: Array | None = None
         sphere_times: Array | None = None
         sag_times: dict[int, Array] = {}
+        # (on the same leg too: the sag surfaces' hits and entry bounds ``_other_times`` computed)
+        sag_hits: dict[int, tuple[Array, Array, Hits]] = {}
+        sag_entries: dict[int, Array] = {}
         while True:
             if pk.pending_observers and self.observations.pending_crossings(pk):
                 return
@@ -793,14 +824,7 @@ class Tracer:
                 if sphere_times is None:
                     sphere_times = self._spheres.times(pk.o, pk.d, cfg)
                 times[self._sphere_ids] = sphere_times
-            for si in self._other_ids:
-                distances = sag_times.get(si)
-                if distances is None:
-                    surface = surfaces[si]
-                    distances = intersect(surface, pk.o, pk.d, cfg).t
-                    if surface.freeform is None:  # freeform solves contribute to the recorded solver statistics
-                        sag_times[si] = distances
-                times[si] = distances
+            culled = self._other_times(pk, times, sag_times, sag_hits, sag_entries) if self._other_ids else []
             times[:, ~pk.alive] = np.inf
             if pk.leg_crossed:  # (planes the chief ray crossed on this leg: no ray meets them again before the leg ends)
                 times[list(pk.leg_crossed)] = np.inf
@@ -838,12 +862,15 @@ class Tracer:
                 continue
             # A physical surface closes the straight leg, including the path through a central obstruction.
             plane_times = sphere_times = None
-            if sag_times:
+            known = {i: sag_hits[i][2] for i in crossing if i in sag_hits and sag_hits[i][0] is pk.o and sag_hits[i][1] is pk.d}
+            if sag_times or sag_entries:
                 sag_times.clear()
+                sag_hits.clear()
+                sag_entries.clear()
             coincident = len(crossing) > 1
             chief_s = crossing[0]
             surf = surfaces[chief_s]
-            hits = [self.obstruction.hits(pk, i) for i in crossing]
+            hits = [self.obstruction.hits(pk, i, known.get(i)) for i in crossing]
             h = hits[0]
             # every ray advances to the physical surface; coincident planes sample it on the way
             crossing_times = hits[-1].t
@@ -854,6 +881,8 @@ class Tracer:
             self._leg_end(pk, times, (*pk.leg_crossed, *crossing[:-1]), (lead_hit.point[0], lead_hit.normal[0], float(lead_hit.t[0])),
                           surfaces[lead].surface_id, lead)
             if not coincident and not pk.chief_obstructed and self.obstruction.obstructs(pk, surf, h):
+                if culled:
+                    self._complete_times(pk, times, culled)
                 if self.obstruction.obstruct(pk, surf, h, times, chief_s):
                     return
                 continue
@@ -932,6 +961,85 @@ class Tracer:
                 if physical:  # observation planes are virtual: they never use the per-path interaction budget
                     pk.passes_owner = None
                     pk.interactions += 1
+
+    def _other_times(self, pk: _Packet, times: Array, sag_times: dict[int, Array], sag_hits: dict[int, tuple[Array, Array, Hits]],
+                     sag_entries: dict[int, Array]) -> list[int]:
+        """Fill the rows of ``times`` of the surfaces that are neither planes nor spheres (``_other_ids``: sag surfaces) for
+        this step, from the rows already computed on this leg (``sag_times``; the rays have not moved) or by ``intersect``.
+        Returns the surfaces whose rows it left ``inf`` (``_cull_far_surfaces``), which ``_complete_times`` computes.
+
+        A surface ``_cullable`` holds is left out when, for every live ray, its lower bound there (``sag_entry_times``, kept
+        in ``sag_entries`` for the leg) is ``inf`` (then so is the exact parameter) or exceeds ``U + ray_min_advance_mm``:
+        ``U`` is the ray's least parameter over the physical surfaces whose rows are exact so far -- planes, spheres, the
+        other sag surfaces, then each surface computed here, nearest chief-ray bound first --, leaving out those of an
+        element the packet passes beside (``_trace`` sets their rows ``inf``). The exact parameter of every live ray there
+        is then ``inf`` or more than ``ray_min_advance_mm`` beyond the ray's nearest physical surface: never the ray's first
+        surface that stops or turns it, never the chief ray's next physical surface nor within ``ray_min_advance_mm`` of it
+        (the coincidence window, ``decisions.coincident_crossing``) -- all ``_trace`` reads of it but in
+        ``Obstruction.obstruct`` (``_trace``). The rule is checked again at every step, so nothing rests on which rays live
+        on later steps of the leg. A NaN bound leaves out nothing; with no live ray every row is ``inf`` anyway. An
+        obstructed packet (``chief_obstructed``: ``filled_chief`` and ``annulus_diverges`` read the rows of every surface)
+        computes every row.
+
+        The exact rows and hits of every sag surface but a two-variable one (whose solves count in the solver statistics,
+        ``SolverStats``) are kept for the leg: the crossing reuses the hits of the surface it meets (``Obstruction.hits``),
+        computed by the same ``intersect`` from the same ray arrays."""
+        cfg, surfaces = self.cfg, self.scene.surfaces
+        cull = self._cull_far_surfaces and bool(self._cullable) and not pk.chief_obstructed
+        pending: list[int] = []
+        for si in self._other_ids:
+            distances = sag_times.get(si)
+            if distances is None:
+                if cull and si in self._cullable:
+                    pending.append(si)
+                    continue
+                surface = surfaces[si]
+                hits = intersect(surface, pk.o, pk.d, cfg)
+                distances = hits.t
+                if surface.freeform is None:  # freeform solves contribute to the recorded solver statistics
+                    sag_times[si] = distances
+                    if self._cull_far_surfaces:
+                        sag_hits[si] = (pk.o, pk.d, hits)
+            times[si] = distances
+        if not pending:
+            return []
+        exact = self._physical if pk.passes_owner is None else self._physical & (self._owners != pk.passes_owner)
+        # (the rows not filled yet are still ``inf``: the least over the physical rows is that over the exact ones)
+        nearest = np.min(times[exact], axis=0) if bool(exact.any()) else np.full(pk.o.shape[0], np.inf)
+        for si in pending:
+            if si not in sag_entries:
+                sag_entries[si] = sag_entry_times(surfaces[si], pk.o, pk.d, cfg)
+
+        def chief_entry(si: int) -> tuple[float, int]:
+            first = float(sag_entries[si][0])
+            return (first if first == first else -math.inf, si)
+
+        culled: list[int] = []
+        alive = pk.alive
+        for si in sorted(pending, key=chief_entry):
+            entry = sag_entries[si]
+            if bool(np.all(((entry == np.inf) | (entry > nearest + cfg.ray_min_advance_mm))[alive])):
+                culled.append(si)  # (its row stays ``inf``)
+                continue
+            hits = intersect(surfaces[si], pk.o, pk.d, cfg)
+            times[si] = sag_times[si] = hits.t
+            sag_hits[si] = (pk.o, pk.d, hits)
+            if exact[si]:
+                nearest = np.minimum(nearest, hits.t)
+        return culled
+
+    def _complete_times(self, pk: _Packet, times: Array, culled: list[int]) -> None:
+        """Put the exact rows of the surfaces ``_other_times`` left out this step into ``times`` (masked as ``_trace`` masks
+        every row: ``inf`` for retired rays; an element the packet passes beside keeps ``inf``), and form the step's
+        blocking view of it again (``StraightPropagation.set_blocking``): the table every reader sees with
+        ``_cull_far_surfaces`` False. The rays have not moved or retired since the step's table was built."""
+        surfaces = self.scene.surfaces
+        for si in culled:
+            if pk.passes_owner is not None and surfaces[si].owner_id == pk.passes_owner:
+                continue
+            times[si] = intersect(surfaces[si], pk.o, pk.d, self.cfg).t
+            times[si, ~pk.alive] = np.inf
+        self.straight.set_blocking(pk, times)
 
     def _settle_surface_event(self, pk: _Packet, surf: SurfaceG, h: Hits, arriving_d: Array, arriving_W: float, terminated: str | None,
                               marked: list[ArrivalRecord]) -> None:

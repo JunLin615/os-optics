@@ -3,8 +3,9 @@
 A host that is not a Python program cannot hold a Python object between two calls of the JSON API. ``json_api.prepare_evaluation(document)`` lowers a Project in a new
 ``EvaluationSession`` and returns a handle naming it; ``json_api.evaluate_prepared(handle, ...)`` evaluates through that
 session -- the Project it was prepared with, or a candidate ``document`` -- so a candidate loop reuses what the session
-keeps (the catalogs, the compiled elements of the latest Project, the Engine build id, the Engine's products of the
-latest physical identity: ``os_optics.local.evaluate``). A reply equals the reply of ``json_api.evaluate_project`` for the
+keeps (the catalogs, a bounded ``CompiledElementCache`` of compiled elements and inspected optical bodies within
+``compiled_cache_size``, the Engine build id, the Engine's products of the latest physical identity:
+``os_optics.local.evaluate``). A reply equals the reply of ``json_api.evaluate_project`` for the
 same document and selection.
 
 The handles live in this module's state, in the memory of the process; a restarted host holds none. Their number is bounded: ``max_handles`` (default

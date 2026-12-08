@@ -586,7 +586,7 @@ def _is_catalog_path(catalog: Any) -> bool:
 
 
 def lowered_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: str | None, check_solids: bool = True,
-                    catalogs: dict[Any, Any] | None = None, compiled: dict[Any, Any] | None = None,
+                    catalogs: dict[Any, Any] | None = None, compiled: Any = None,
                     engine_state: Any = None, pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Any = None) -> Any:
     """The Project lowered to its Engine request against its catalog (``project_catalog``) with the capability
     ``solid_check`` (refused on an ERROR finding when ``check_solids``): ``lower_project`` with the caller's ``catalogs``,
@@ -599,7 +599,7 @@ def lowered_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: st
 
 
 def prepare_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: str | None, solids: bool = True,
-                    catalogs: dict[Any, Any] | None = None, compiled: dict[Any, Any] | None = None,
+                    catalogs: dict[Any, Any] | None = None, compiled: Any = None,
                     lowered: Any = None, engine_state: Any = None, refuse_solids: bool = True,
                     pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Any = None) -> tuple[Any, Any]:
     """Phase ``lower``: the catalog read and the Project lowered to its Engine request (with the capability
@@ -608,8 +608,9 @@ def prepare_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: st
     (``LoweredProject.simulated_parts``) and checks the catalog pin itself; that it equals ``resolve_simulated_parts`` --
     the function the server recomputes at intake -- is a property of the lowering, held by a test over the reference
     Projects, not checked again in every run. ``lowered``: the Project already lowered with the same ``catalogs``
-    (``lowered_project``, before this phase: the configurations of a Project). ``engine_state``: the ``EvaluationState``
-    of the evaluation that follows, whose Engine build a sample's excitation trace uses (``lower_project``)."""
+    (``lowered_project``, before this phase: the configurations of a Project; ``lowering.reposed_lowering``, whose optical
+    solids are checked here when ``solids``). ``engine_state``: the ``EvaluationState`` of the evaluation that follows,
+    whose Engine build a sample's excitation trace uses (``lower_project``)."""
 
     with phase("lower"):
         public_catalog = project_catalog(document, catalog, catalogs)  # a Project without catalog components needs none
@@ -619,16 +620,20 @@ def prepare_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: st
             lowered = lower_project(document, public_catalog, model_kind=model_kind, inspect_solids=solids, compiled=compiled,
                                     engine_state=engine_state, check_solids=refuse_solids, pattern_files=pattern_files,
                                     pattern_dir=pattern_dir)
+        elif solids and lowered.solids is None and lowered.elements:
+            # (a lowering made without the check -- a reposed one -- is checked as lower_project checks it, with the
+            # inspected bodies of ``compiled`` when it is a CompiledElementCache: only the pairs and envelopes run again)
+            lowered = replace(lowered, solids=solid_check(lowered.elements, document, refuse=refuse_solids, compiled=compiled))
         checkpoint()  # (every component lowered and every optical body checked: checkpoints inside lower_project)
     return public_catalog, lowered
 
 
-def checked_solids(document: ProjectDocumentV2, lowered: Any, *, refuse: bool = True) -> Any:
+def checked_solids(document: ProjectDocumentV2, lowered: Any, *, refuse: bool = True, compiled: Any = None) -> Any:
     """The capability ``solid_check`` of an already lowered Project (phase ``lower``): ``lowered`` with its optical-solid
-    report, refused as ``lower_project`` refuses it when ``refuse``."""
+    report, refused as ``lower_project`` refuses it when ``refuse`` (``compiled``: as ``solid_check``'s)."""
 
     with phase("lower"):
-        return replace(lowered, solids=solid_check(lowered.elements, document, refuse=refuse))
+        return replace(lowered, solids=solid_check(lowered.elements, document, refuse=refuse, compiled=compiled))
 
 
 def require_valid_solids(lowered: Any) -> None:
@@ -684,7 +689,14 @@ def traced_evaluation(request: ValidationRequest, *, capabilities: Any = ("compl
         raise fail(LocalRunErrorCode.PROJECT_INVALID, str(QuadratureRuleTooLarge(nodes)))
     if recorder is None or not ray_paths:
         return result, None
-    return recorded_ray_paths(request, result, recorder)
+    return result, ray_paths_of(request, result, recorder)
+
+
+def ray_paths_of(request: ValidationRequest, result: ValidationResult, recorder: Any) -> RayPathTrace:
+    """The capability ``ray_paths`` of an evaluation of ``request`` that gave ``result`` (phase ``ray_paths``): the chief
+    and pupil rays of the beam trace ``recorder`` observed (``recorded_ray_paths``)."""
+
+    return recorded_ray_paths(request, result, recorder)[1]
 
 
 def scope_findings(lowered: Any, result: ValidationResult, ray_paths: RayPathTrace) -> tuple[ModelScopeIssue, ...]:

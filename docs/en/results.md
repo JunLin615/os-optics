@@ -87,6 +87,17 @@ A run whose return-light analysis reaches `max_return_analysis_work` in the Proj
 stay `UNKNOWN` and the run is `PARTIAL`, so it exits 3 under `requirements` and 2 under
 `aggregate`. Raise the limit to obtain those bounds.
 
+The probe traces that follow untraced light (ghost reflections of uncoated faces, coating
+transmissions, clipped light) use the Project's `max_paths` and `max_trace_steps` when the
+Project declares a power rating or a target that reads that light's bound: `power_W`,
+`coherent_power_W`, a detector metric, a two-beam irradiance or visibility metric, or
+`power_rating_utilization`. Otherwise each limit is at most the default (512 paths, 2048 steps),
+and a larger `compute_budget` does not extend them. When they stop, the run stays `COMPLETED`, a
+`MAX_PATHS` notice states the probe budget, and each plane's `value_basis` carries a `BUDGET`
+part. `outcome.execution.budgets.exhausted_by_phase.untraced_light` names the Project limit that
+the probe budget comes from, `max_paths` or `max_trace_steps`. To follow ghost light further,
+declare the power target it matters for, or use `os-optics results ghosts`.
+
 A valid request that states something outside the traced model is refused with status
 `OUT_OF_MODEL_SCOPE`: exit 3 under `requirements` and `aggregate`, 1 under `execution`.
 `validate` exits 1 for input that is not a valid request, under every contract.

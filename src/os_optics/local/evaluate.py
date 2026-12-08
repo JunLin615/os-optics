@@ -30,16 +30,22 @@ either is refused while they run.
 asked for, with the local capabilities and what was added, is ``ev.scope`` / ``ev.describe_scope()`` (and the
 ``evaluation`` of a JSON reply).
 
-A session keeps, for the evaluations made through it: the catalogs it loaded, the compiled elements of the latest
-Project it lowered (by what each compiles from: product, catalog release, model kind, or declared model with the
-Project's models, materials and coatings; never its pose), the Engine build id and one ``EvaluationState`` holding the
-products of the Engine's capabilities. A candidate that differs physically (a pose, a source, a plane, a budget, a
-prescription, a material) invalidates the Engine's products. A moved element, a changed source, plane or budget reuse
-the catalog and the compiled elements; a changed prescription, material or coating of a declared model compiles the
-declared elements again, and the session then holds those in place of the earlier ones (the compiled elements it keeps
-do not grow over a candidate loop). A changed target threshold reuses every product. ``session.paraxial_analysis``
-lowers with the same catalogs and compiled elements and leaves the Engine's products in place. One evaluation (or
-analysis) at a time per session.
+A session keeps, for the evaluations made through it: the catalogs it loaded, the compiled elements of the Projects it
+lowered (a ``CompiledElementCache``: up to ``compiled_cache_size`` of them, automatic by default, least recently used
+first out), the Engine build id and one ``EvaluationState`` holding the products of the Engine's capabilities. A
+compiled element is kept by what it compiles from, never its pose: a catalog product by product, catalog release and
+model kind; a declared element, and each member of a ``COMPOUND`` unit apart, by its own model and the materials,
+coatings and member models that model names, never by the rest of the Project. A candidate that differs physically (a
+pose, a source, a plane, a budget, a prescription, a material) invalidates the Engine's products. A moved element, a
+changed source, plane or budget reuse the catalog and the compiled elements; a changed prescription, material or coating
+compiles again only the elements and members that use it (a unit holding a changed member is assembled again from its
+members), and a candidate seen before -- the base point of a finite-difference step -- reuses its elements while they
+are held. A changed target threshold reuses every product. Declaring or removing a requirement that reads the bound
+of the light the trace does not follow (a power rating, or a target such as ``power_W``: ``metrics.UNTRACED_BOUND_METRICS``)
+can change the probes' budget of a Project whose compute budget is above the Engine default (``untraced.probe_budget``),
+and then the probe traces, the plane bounds and the exposures run again; at or below the default, and for a changed
+threshold, they are reused. ``session.paraxial_analysis`` lowers with the same catalogs
+and compiled elements and leaves the Engine's products in place. One evaluation (or analysis) at a time per session.
 
 A Local Validation record is made only of an evaluation that ran every capability the request enables, the
 optical-solid check and the model scope, for every declared target (what ``record`` requires; the view is not part of
@@ -54,11 +60,19 @@ without the exclusion, or call ``run_optical_project``. ``record`` requested wit
 same way, and so is ``record`` with a selection of targets that leaves a declared target out
 (``TARGET_SELECTION_INCOMPLETE``). An evaluation writes nothing: the run directory (``run_files``) is written by
 ``write_run`` alone.
+
+An identical candidate -- an equal Project document (the same JSON text) or the same ``ProjectDocumentV2`` -- is not
+parsed again, and reads the ray paths and model-scope findings of the evaluation before it again (listed in
+``Evaluation.reused``, not executed or counted again) when nothing they are made from changed: the same trace recorder
+unchanged since, the same Engine input hash, the same compiled element objects (those the session's
+``CompiledElementCache`` hands back; with ``compiled_cache_size=0`` every lowering compiles new ones, and they are made
+again) and an equal result. They are shared, read-only objects. ``ParametricSession`` (``local/parametric.py``) evaluates candidates that differ in a few numbers.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+import json
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -106,6 +120,7 @@ from ..run_control import RunStopped, active_monitor, begin_attempt, end_attempt
 from ..validation.ray_paths import RAY_DATA_FULL, RAY_DATA_LEVELS, RayPathTrace, ray_path_recorder, ray_paths_document
 from .artifacts import recorded_status
 from .catalog import load_project
+from .compiled_cache import CompiledElementCache
 from .readings import parse_readings, read_quantities
 from .patterns import project_directory
 from . import run as stages  # (the capabilities of a local run, one function each)
@@ -167,11 +182,16 @@ class EvaluationSession:
     model of catalog products that publish several; ``runtime_kind``: the runtime the Local Validation record of a
     complete run names (default: detected). ``pattern_files`` (``{file name: bytes}``) and ``pattern_dir``: where the
     ``FILE`` modulator patterns of the Projects it evaluates are read from (``local/patterns.py``); without ``pattern_dir``,
-    the directory of a Project given as a file path.
+    the directory of a Project given as a file path. ``compiled_cache_size``: how many compiled elements (components and
+    compound members) the session keeps between lowerings, least recently used first out (``CompiledElementCache``):
+    ``None``, automatic -- twice the most one lowering used, at least 32; ``0`` keeps none, so every lowering compiles every
+    element (``ValueError`` for a negative or non-integer size).
     """
 
     def __init__(self, catalog: Any = None, model_kind: str | None = None, runtime_kind: LocalRuntimeKindV1 | str | None = None,
-                 *, pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Path | str | None = None) -> None:
+                 *, pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Path | str | None = None,
+                 compiled_cache_size: int | None = None) -> None:
+        self._compiled = CompiledElementCache(compiled_cache_size)  # (first: a bad size is refused before anything else)
         self.catalog = catalog
         self.model_kind = model_kind
         self.runtime_kind = runtime_kind
@@ -180,11 +200,16 @@ class EvaluationSession:
         self._origin_dir: Path | None = None
         self.state = EvaluationState()
         self._catalogs: dict[Any, Any] = {}
-        self._compiled: dict[Any, Any] = {}
         self._recorder: Any = None
         self._recorded_request: ValidationRequest | None = None
-        self._counts: dict[str, int] = {"evaluations": 0, "prepared": 0, "compiled_elements": 0, "reused_elements": 0}
+        self._counts: dict[str, int] = {"evaluations": 0, "prepared": 0}
         self._local_executions: dict[str, int] = {}
+        # (#203: what an identical candidate reads again instead of making it: the latest Project document parsed, the
+        # ray paths and model-scope findings of the latest evaluation, and the hash of the latest Project identified)
+        self._parsed: _Parsed | None = None
+        self._derived: _Derived | None = None
+        self._hashed: tuple[ProjectDocumentV2, str] | None = None
+        self._counts["reposed"] = 0
 
     # ------------------------------------------------------------------------------------------------------ public
     def evaluate(self, project: Any, outputs: Iterable[str] | str = (READINGS,), exclude: Iterable[str] | str = (),
@@ -210,33 +235,25 @@ class EvaluationSession:
         Raises ``LocalRunError`` for a Project that cannot be simulated as given and ``EvaluationPlanError`` for a
         selection that cannot be planned."""
 
-        monitor = monitor if monitor is not None else active_monitor()
-        facts: dict[str, Any] = {}
-        try:
-            with monitored(monitor):
-                self._origin_dir = project_directory(project)  # (a configured Project is a document: keep its file's dir)
-                project = _configured(project, configuration_id)
-                return self.evaluation(project, outputs, exclude, targets, view_settings=view_settings, facts=facts,
-                                       configuration_id=configuration_id, readings=readings)
-        except RunStopped as stopped:
-            raise stop_run(stopped, facts.get("document"), monitor, engine_input_hash=facts.get("engine_input_hash")) from None
-        except KeyboardInterrupt:
-            if monitor is None or not hasattr(monitor, "stopped_by_interrupt"):
-                raise
-            raise stop_run(monitor.stopped_by_interrupt(), facts.get("document"), monitor,
-                           engine_input_hash=facts.get("engine_input_hash")) from None
-        finally:
-            self._origin_dir = None
+        # (a configured Project is a document: keep its file's directory)
+        return self._monitored(monitor, project_directory(project), lambda facts: self.evaluation(
+            _configured(project, configuration_id), outputs, exclude, targets, view_settings=view_settings, facts=facts,
+            configuration_id=configuration_id, readings=readings))
 
     def statistics(self) -> dict[str, Any]:
         """What the session did: ``evaluations``; ``prepared`` (Projects lowered); ``compiled_elements`` /
-        ``reused_elements`` (elements compiled, and taken from the session instead: the session holds the compiled
-        elements of the latest Project it lowered); ``catalogs`` (loaded); ``executions``
+        ``reused_elements`` (component elements compiled, and taken from the session instead); ``compiled_members`` /
+        ``reused_members`` (the same for the members of the compound units it compiled: a unit taken from the session
+        takes its members with it); ``evicted_elements`` (compiled elements and members dropped for the bound);
+        ``held_elements`` (held now) and ``compiled_cache_size`` (the bound now); ``inspected_bodies`` / ``reused_bodies`` /
+        ``evicted_bodies`` / ``held_bodies`` (the optical bodies of the solid checks, kept in the same bound:
+        ``CompiledElementCache``); ``reposed`` (candidates of a ``ParametricSession`` lowered by moving poses of a lowering
+        it made before: nothing lowered, compiled or taken); ``catalogs`` (loaded); ``executions``
         per capability (Engine and local; a capability whose product was reused did not execute); ``invalidations`` of
         the Engine's products by reason; ``retained``: the Engine capabilities whose products the session holds."""
 
         executions = {**self.state.executions, **self._local_executions}
-        return {**self._counts, "catalogs": len(self._catalogs),
+        return {**self._counts, **self._compiled.counts(), "catalogs": len(self._catalogs),
                 "executions": {c: executions[c] for c in (*CAPABILITY_BY_ID, *EXPORT_BY_ID) if c in executions},
                 "invalidations": dict(sorted(self.state.invalidations.items())), "retained": list(self.state.retained),
                 "engine_build_id": self.state.build_id}
@@ -255,39 +272,103 @@ class EvaluationSession:
         phase: a lowering made before the evaluations that use it (``evaluation(..., lowered=...)``) -- every configuration
         of a Project is lowered before any is traced (``local/configurations.py``)."""
 
-        known = set(self._compiled)
         lowered = stages.lowered_project(load_project(project), self.catalog, model_kind=self.model_kind, check_solids=check_solids,
                                          catalogs=self._catalogs, compiled=self._compiled, engine_state=self.state,
                                          **self._pattern_sources(project))
-        self._count_lowering(known, lowered)
+        self._count_lowering()
         return lowered
 
     def paraxial_analysis(self, project: Any, request: Mapping[str, Any]) -> dict[str, Any]:
         """``os_optics.local.paraxial_analysis(project, request)`` with this session's catalog, catalogs, model kind and
         compiled elements: the reply equals the function's with the same catalog and model kind, and the analysis of the
         Project the session evaluated last compiles none of its elements again. It is counted as a lowering
-        (``statistics``: ``prepared``, ``compiled_elements`` / ``reused_elements``) and leaves the session holding the
-        compiled elements of the Project it analysed (the configured Project for a request that names ``configuration_id``),
-        as an evaluation does; the Engine's products are not touched. Raises as ``paraxial_analysis`` does."""
+        (``statistics``: ``prepared``, ``compiled_elements`` / ``reused_elements``) and adds the elements it compiles to the
+        session's compiled elements (those of the configured Project for a request that names ``configuration_id``), as an
+        evaluation does; the Engine's products are not touched. Raises as ``paraxial_analysis`` does."""
 
         from .paraxial import _analysed
 
         document = load_project(project)
         catalog = stages.project_catalog(document, self.catalog, self._catalogs)  # (the object the session's elements compile from)
-        known = set(self._compiled)
-        reply, lowered = _analysed(document, request, catalog=catalog, model_kind=self.model_kind, compiled=self._compiled)
-        self._count_lowering(known, lowered)
+        reply, _lowered = _analysed(document, request, catalog=catalog, model_kind=self.model_kind, compiled=self._compiled)
+        self._count_lowering()
         return reply
 
     # ------------------------------------------------------------------------------------------------------ internals
-    def _count_lowering(self, known: set[Any], lowered: Any) -> None:
-        """Count one lowering: its elements compiled (those the session did not hold: ``known`` are the keys it held
-        before) and those taken from the session. By key, since a lowering drops the elements it did not use."""
+    def _monitored(self, monitor: Any, origin_dir: Path | None, call: Callable[[dict[str, Any]], Evaluation]) -> Evaluation:
+        """``call(facts)`` under ``monitor`` (default: the active one), with ``origin_dir`` the directory ``FILE`` patterns
+        are read from when the session names none: a stop raises ``RunStopped`` with its record (``stop_run``: the
+        Project and the Engine input hash ``facts`` holds by then), as ``evaluate`` states."""
 
-        compiled = sum(1 for key in self._compiled if key not in known)
+        monitor = monitor if monitor is not None else active_monitor()
+        facts: dict[str, Any] = {}
+        try:
+            with monitored(monitor):
+                self._origin_dir = origin_dir
+                return call(facts)
+        except RunStopped as stopped:
+            raise stop_run(stopped, facts.get("document"), monitor, engine_input_hash=facts.get("engine_input_hash")) from None
+        except KeyboardInterrupt:
+            if monitor is None or not hasattr(monitor, "stopped_by_interrupt"):
+                raise
+            raise stop_run(monitor.stopped_by_interrupt(), facts.get("document"), monitor,
+                           engine_input_hash=facts.get("engine_input_hash")) from None
+        finally:
+            self._origin_dir = None
+
+    def _document(self, project: Any) -> ProjectDocumentV2:
+        """``load_project(project)``; a JSON document (a ``dict`` of plain JSON values) equal to the one parsed last is not
+        parsed again: the session answers with the ``ProjectDocumentV2`` it parsed from it. Equal means the same JSON text
+        (``1`` and ``1.0``, ``0.0`` and ``-0.0`` differ) of values of exactly the JSON types; a document mutated in place
+        since gives another text and is parsed again. A model passes through; a path, text or bytes is read each time."""
+
+        if type(project) is not dict:
+            return load_project(project)
+        try:
+            text = json.dumps(project, allow_nan=True)  # (refuses a cycle, and a value of no JSON type)
+        except (TypeError, ValueError, RecursionError):
+            return load_project(project)
+        if not _plain_json(project):  # (a subclass of a JSON type writes the same text: parsed each time)
+            return load_project(project)
+        held = self._parsed
+        if held is not None and held.text == text:
+            return held.document
+        document = load_project(project)  # (a refusal raises and is not kept)
+        self._parsed = _Parsed(text, document)
+        return document
+
+    def _project_hash(self, document: ProjectDocumentV2) -> str:
+        """``document.content_hash()``, computed once for the latest Project identified (a model is immutable)."""
+
+        held = self._hashed
+        if held is None or held[0] is not document:
+            held = self._hashed = (document, document.content_hash())
+        return held[1]
+
+    def _held_derived(self, lowered: Any, result: ValidationResult, recorder: Any) -> _Derived | None:
+        """The ray paths and model-scope findings the session read last, when they are those of this evaluation: the same
+        recorder unchanged since (``epoch``), the same Engine input (hash), the same compiled element objects (their
+        validity envelopes are no part of the request) and an equal result -- everything ``recorded_ray_paths`` and
+        ``model_scope_issues`` read. ``None`` otherwise."""
+
+        held = self._derived
+        if (held is None or recorder is None or held.recorder is not recorder or held.epoch != recorder.epoch
+                or held.engine_input_hash != lowered.engine_input_hash or len(held.elements) != len(lowered.elements)
+                or any(a is not b for a, b in zip(held.elements, lowered.elements))):
+            return None
+        try:
+            same = held.result == result
+        except (TypeError, ValueError):  # (a value no equality decides: made again)
+            same = False
+        return held if same else None
+
+    def _count_reposed(self) -> None:
+        self._counts["reposed"] += 1
+
+    def _count_lowering(self) -> None:
+        """Count one lowering (the elements it compiled and reused are counted by the session's ``CompiledElementCache``)."""
+
         self._counts["prepared"] += 1
-        self._counts["compiled_elements"] += compiled
-        self._counts["reused_elements"] += len(lowered.elements) - compiled
 
     def _pattern_sources(self, project: Any) -> dict[str, Any]:
         """Where the ``FILE`` modulator patterns of ``project`` are read from: the session's files, and its pattern directory
@@ -353,20 +434,20 @@ class EvaluationSession:
             plan = plan_evaluation(names, exclude=excluded_names, targets=target_ids, request=lowered.request, level=LOCAL,
                                    what="outputs", readings=reading_metrics)
             if solids and lowered.solids is None:
-                lowered = stages.checked_solids(document, lowered, refuse=records)
+                lowered = stages.checked_solids(document, lowered, refuse=records, compiled=self._compiled)
                 did(SOLID_CHECK)
         else:
-            document = load_project(project)
+            document = self._document(project)
             facts["document"] = document  # (a run stopped from here on states this Project's observations and targets)
             if lowered is not None:
                 catalog, lowered = stages.prepare_project(document, self.catalog, model_kind=self.model_kind, solids=solids,
-                                                          catalogs=self._catalogs, lowered=lowered)
+                                                          catalogs=self._catalogs, compiled=self._compiled, lowered=lowered,
+                                                          refuse_solids=records)
             else:
-                known = set(self._compiled)
                 catalog, lowered = stages.prepare_project(document, self.catalog, model_kind=self.model_kind, solids=solids,
                                                           catalogs=self._catalogs, compiled=self._compiled, engine_state=self.state,
                                                           refuse_solids=records, **self._pattern_sources(project))
-                self._count_lowering(known, lowered)
+                self._count_lowering()
             if solids:
                 did(SOLID_CHECK)
         if records:
@@ -384,11 +465,19 @@ class EvaluationSession:
         engine = tuple(c for c in plan.executed if CAPABILITY_BY_ID[c].level == ENGINE)
         engine_excluded = tuple(c for c in plan.excluded if c in PRESETS or CAPABILITY_BY_ID[c].level == ENGINE)
         recorder = self._recorder_for(request) if plan.runs(BEAM_TRACE) else None
-        result, ray_paths = stages.traced_evaluation(request, capabilities=engine, exclude=engine_excluded, targets=target_ids,
-                                                     state=self.state, recorder=recorder, ray_paths=plan.runs(RAY_PATHS),
-                                                     patterns=lowered.patterns)
-        if ray_paths is not None:
-            did(RAY_PATHS)
+        result, _ = stages.traced_evaluation(request, capabilities=engine, exclude=engine_excluded, targets=target_ids,
+                                             state=self.state, recorder=recorder, ray_paths=False, patterns=lowered.patterns)
+        # (the ray paths and model-scope findings of an identical evaluation are read again, not made again: _held_derived)
+        held = self._held_derived(lowered, result, recorder)
+        read_again: list[str] = []
+        ray_paths: RayPathTrace | None = None
+        if recorder is not None and plan.runs(RAY_PATHS):
+            if held is not None and held.ray_paths is not None:
+                ray_paths = held.ray_paths
+                read_again.append(RAY_PATHS)
+            else:
+                ray_paths = stages.ray_paths_of(request, result, recorder)
+                did(RAY_PATHS)
         stages.require_complete(request, result)
         if plan.runs(PLANE_BOUNDS):
             # (a sample's emission rests on the excitation this run delivers: the check reads the planes' completed power,
@@ -397,8 +486,19 @@ class EvaluationSession:
         scope_issues: tuple[ModelScopeIssue, ...] | None = None
         if plan.runs(MODEL_SCOPE):
             assert ray_paths is not None
-            scope_issues = stages.scope_findings(lowered, result, ray_paths)
-            did(MODEL_SCOPE)
+            if held is not None and held.scope is not None and held.ray_paths is ray_paths:
+                scope_issues = held.scope
+                read_again.append(MODEL_SCOPE)
+            else:
+                scope_issues = stages.scope_findings(lowered, result, ray_paths)
+                did(MODEL_SCOPE)
+        if ray_paths is not None:
+            assert recorder is not None
+            kept_scope = scope_issues
+            if kept_scope is None and held is not None and held.ray_paths is ray_paths:
+                kept_scope = held.scope  # (findings read before, for an evaluation of the same that asks for them again)
+            self._derived = _Derived(recorder, recorder.epoch, lowered.engine_input_hash, lowered.elements, result, ray_paths,
+                                     kept_scope)
         record = None
         if plan.runs(RECORD):
             assert scope_issues is not None
@@ -428,9 +528,54 @@ class EvaluationSession:
             session=self, project=document, catalog=catalog, lowered=lowered, scope=plan, result=result, ray_paths=ray_paths,
             model_scope_issues=scope_issues, local_validation=record, optical_view=scene, targets=target_ids,
             view_settings=view_settings, material_budgets=budgets,
-            executed=(*self.state.last_executed, *ran), reused=tuple(self.state.last_reused),
+            executed=(*self.state.last_executed, *ran), reused=(*self.state.last_reused, *read_again),
             configuration_id=prepared.configuration_id if prepared is not None else configuration_id,
             reading_requests=asked, readings=answers)
+
+
+@dataclass(frozen=True)
+class _Parsed:
+    """The Project document an ``EvaluationSession`` parsed last: its JSON text and the ``ProjectDocumentV2`` parsed."""
+
+    text: str
+    document: ProjectDocumentV2
+
+
+@dataclass(frozen=True)
+class _Derived:
+    """The ray paths and model-scope findings an ``EvaluationSession`` read last, with what they were read from: the
+    recorder and its ``epoch``, the Engine input hash, the compiled elements and the result (``_held_derived``)."""
+
+    recorder: Any
+    epoch: int
+    engine_input_hash: str
+    elements: tuple[Any, ...]
+    result: ValidationResult
+    ray_paths: RayPathTrace
+    scope: tuple[ModelScopeIssue, ...] | None
+
+
+_JSON_SCALARS = (str, int, float, bool, type(None))
+
+
+def _plain_json(document: dict[str, Any]) -> bool:
+    """Whether ``document`` holds JSON values of exactly the JSON types (``dict`` with ``str`` keys, ``list``, ``str``,
+    ``int``, ``float``, ``bool``, ``None``): two such documents with the same JSON text are equal, value and type."""
+
+    stack: list[Any] = [document]
+    while stack:
+        node = stack.pop()
+        kind = type(node)
+        if kind is dict:
+            for key, value in node.items():
+                if type(key) is not str:
+                    return False
+                stack.append(value)
+        elif kind is list:
+            stack.extend(node)
+        elif kind not in _JSON_SCALARS:
+            return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -509,14 +654,15 @@ class Evaluation:
         """What the numbers belong to: Engine version and build, the Engine input hash, the hash of the design's physical
         inputs (targets excluded), the result and trace hashes, the Project hash (of the Project evaluated: a
         configuration's ``configured(id)``) and the catalog release; ``configuration_id`` for the evaluation of one
-        configuration of a Project (absent otherwise)."""
+        configuration of a Project (absent otherwise). Computed when read, a new dictionary each time; the session hashes
+        the Project of its latest evaluation once."""
 
         m = self.result.manifest
         return {"engine_version": m.engine_version if m else None, "engine_build_id": m.engine_build_id if m else None,
                 "engine_input_hash": self.engine_input_hash,
                 "design_projection_hash": m.design_projection_hash if m else None,
                 "result_hash": m.result_hash if m else None, "trace_hash": m.trace_hash if m else None,
-                "project_hash": self.project.content_hash(), "catalog_version": self.catalog_version,
+                "project_hash": self.session._project_hash(self.project), "catalog_version": self.catalog_version,
                 **({} if self.configuration_id is None else {"configuration_id": self.configuration_id})}
 
     def not_computed(self) -> list[dict[str, Any]]:
@@ -581,8 +727,9 @@ class Evaluation:
     def extend(self, outputs: Iterable[str] | str = (), *, monitor: Any = None) -> Evaluation:
         """The evaluation of what this one computed and ``outputs``, over the same session: the Engine products this one
         left in the session are reused (the beam trace, the secondary rays and the probe traces are not made again); the
-        ray-path record and the model-scope findings are made again from the retained trace for the new result, and are
-        listed in ``executed`` and counted in ``statistics()["executions"]`` each time. The result equals a fresh
+        ray-path record and the model-scope findings are made again from the retained trace when the result changes
+        (listed in ``executed`` and counted in ``statistics()["executions"]``), and read again when it does not (an
+        extension that adds only the view: listed in ``reused``). The result equals a fresh
         evaluation of the same scope. It evaluates the targets this one selected, except when ``outputs`` bring in the
         record (``record``, ``complete``): the record is made of every declared target, so the selection is dropped and
         every declared target is evaluated. The exclusions this evaluation was made with (``exclude=``) still apply:

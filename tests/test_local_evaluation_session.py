@@ -413,14 +413,14 @@ def test_another_catalog_object_compiles_its_elements_again():
     assert other_key != key and recompiled is not compiled
 
 
-def test_a_session_holds_the_compiled_elements_of_the_latest_project_it_lowered():
-    """A loop of changed prescriptions does not grow what the session keeps; a candidate that only moves an element still
-    reuses the compiled elements, and the counters count each compiled element once."""
+def test_a_session_keeps_earlier_candidates_within_its_bound():
+    """A loop of changed prescriptions keeps the elements of the earlier candidates (within the session's bound, os-optics#201):
+    a candidate that only moves an element reuses the compiled elements, the first prescription again compiles nothing, and
+    the counters count each compiled element once."""
     document = declared_project(example_project().payload(), catalog_document())
     session = EvaluationSession()
     session.evaluate(document)
-    elements = len(session._compiled)
-    assert elements == 1 and session.statistics()["compiled_elements"] == 1
+    assert len(session._compiled) == 1 and session.statistics()["compiled_elements"] == 1
     candidate = document
     for step in range(1, 6):
         candidate = copy.deepcopy(document)
@@ -428,17 +428,24 @@ def test_a_session_holds_the_compiled_elements_of_the_latest_project_it_lowered(
         surface["radius_mm"] = repr(float(surface["radius_mm"]) * (1.0 + 1e-4 * step))
         evaluation = session.evaluate(candidate)
         stats = session.statistics()
-        assert len(session._compiled) == elements  # (the earlier prescription's elements are dropped)
-        assert stats["compiled_elements"] == elements * (step + 1) and stats["reused_elements"] == 0
+        assert len(session._compiled) == stats["held_elements"] == step + 1  # (the earlier prescriptions' elements are kept)
+        assert stats["compiled_elements"] == step + 1 and stats["reused_elements"] == 0 and stats["evicted_elements"] == 0
     assert evaluation.result.manifest.result_hash == evaluate_project(candidate).result.manifest.result_hash
     # (a pose is no part of a compiled element: the moved candidate compiles nothing)
     moved = session.evaluate(_moved(candidate, "L1", 1.0))
     stats = session.statistics()
-    assert stats["compiled_elements"] == 6 and stats["reused_elements"] == 1 and len(session._compiled) == elements
+    assert stats["compiled_elements"] == 6 and stats["reused_elements"] == 1 and len(session._compiled) == 6
     assert moved.result.manifest.result_hash == evaluate_project(_moved(candidate, "L1", 1.0)).result.manifest.result_hash
-    # (the first prescription again: the session holds the latest Project's elements, so it is compiled again)
-    session.evaluate(document)
-    assert session.statistics()["compiled_elements"] == 7 and len(session._compiled) == elements
+    # (the first prescription again: its element is still held)
+    again = session.evaluate(document)
+    stats = session.statistics()
+    assert stats["compiled_elements"] == 6 and stats["reused_elements"] == 2 and stats["compiled_cache_size"] == 32
+    assert again.result.manifest.result_hash == evaluate_project(document).result.manifest.result_hash
+    # (a session that keeps none compiles every candidate)
+    none = EvaluationSession(compiled_cache_size=0)
+    for _repeat in range(2):
+        none.evaluate(document)
+    assert none.statistics()["compiled_elements"] == 2 and none.statistics()["held_elements"] == 0
 
 
 @pytest.mark.parametrize("declared", (False, True), ids=("catalog_products", "declared_models"))
@@ -949,3 +956,162 @@ def test_a_cancelled_evaluation_in_one_thread_leaves_another_threads_evaluation_
             cancelled.result()
         result = healthy.result()
     assert result.result.manifest.result_hash == evaluate_project(document, ("readings",)).result.manifest.result_hash
+
+
+# ---------------------------------------------------------------------------------------------- an identical candidate
+# (os-optics#203 step 1: what an identical candidate reads again instead of making it, with every output unchanged)
+
+
+def _stated(evaluation) -> dict:
+    """Everything an evaluation states, as text."""
+
+    return {"result": json.dumps(evaluation.result.model_dump(mode="json")), "requirements": json.dumps(evaluation.requirements()),
+            "scope": json.dumps([i.as_dict() for i in evaluation.model_scope_issues]), "ray_paths": evaluation.ray_paths,
+            "identity": evaluation.identity, "status": evaluation.status, "engine_input_hash": evaluation.engine_input_hash}
+
+
+def test_an_identical_candidate_reuses_the_ray_paths_and_model_scope_with_outputs_unchanged():
+    document, catalog = _window_document(), catalog_document()
+    outputs = ("readings", "requirements")
+    session = EvaluationSession(catalog=catalog)
+    first = session.evaluate(copy.deepcopy(document), outputs=outputs)
+    again = session.evaluate(copy.deepcopy(document), outputs=outputs)
+    assert [i.code for i in again.model_scope_issues] == ["BEAM_PARTIALLY_INTERCEPTED"]
+    assert {"ray_paths", "model_scope"} <= set(again.reused) and not {"ray_paths", "model_scope"} & set(again.executed)
+    assert again.reused[-2:] == ("ray_paths", "model_scope")  # (after the Engine products read again)
+    executions = session.statistics()["executions"]
+    assert executions["ray_paths"] == executions["model_scope"] == 1 and executions["requirements"] == 2
+    fresh = evaluate_project(document, outputs=outputs, catalog=catalog)
+    assert _stated(again) == _stated(first) == _stated(fresh)
+
+
+def test_the_ray_paths_and_model_scope_are_made_again_when_the_result_changes():
+    document, catalog = _window_document(), catalog_document()
+    outputs = ("readings", "requirements")
+    session = EvaluationSession(catalog=catalog)
+    session.evaluate(document, outputs=outputs)
+    stricter = copy.deepcopy(document)
+    stricter["targets"][0]["maximum"] = 0.5
+    moved = _moved(document, "W", 0.5)
+    for candidate in (stricter, moved, document):
+        before = dict(session.statistics()["executions"])
+        evaluation = session.evaluate(candidate, outputs=outputs)
+        after = session.statistics()["executions"]
+        assert after["ray_paths"] == before["ray_paths"] + 1 and after["model_scope"] == before["model_scope"] + 1
+        assert not {"ray_paths", "model_scope"} & set(evaluation.reused)
+        assert _stated(evaluation) == _stated(evaluate_project(candidate, outputs=outputs, catalog=catalog))
+    readings = session.evaluate(document, outputs=("readings",))
+    bounds = readings.extend(outputs=("plane_bounds",))  # (another result: the planes' bounds)
+    assert {"ray_paths", "model_scope"} <= set(bounds.executed)
+    assert _stated(bounds) == _stated(evaluate_project(document, outputs=("readings", "plane_bounds"), catalog=catalog))
+    view = bounds.extend(outputs=("view",))  # (the same result: the view alone is added)
+    assert {"ray_paths", "model_scope"} <= set(view.reused) and "view" in view.executed
+    reference = evaluate_project(document, outputs=("readings", "plane_bounds", "view"), catalog=catalog)
+    assert view.optical_view.content_hash() == reference.optical_view.content_hash()
+    assert _stated(view) == _stated(reference)
+
+
+def test_a_recorder_that_observed_another_trace_is_read_again():
+    from os_optics.validation.ray_paths import ray_path_recorder
+
+    document = example_project_of_kind("two_beam_interference")
+    session = EvaluationSession()
+    session.evaluate(document)
+    session.state.build_id = "0.0.0+another-build"  # (the Engine rebinds its state: traced again, into a new recorder)
+    rebuilt = session.evaluate(document)
+    assert "ray_paths" in rebuilt.executed and "ray_paths" not in rebuilt.reused
+    fresh = EvaluationSession().evaluate(document)
+    assert rebuilt.ray_paths == fresh.ray_paths and [i.as_dict() for i in rebuilt.model_scope_issues] == [
+        i.as_dict() for i in fresh.model_scope_issues]
+    # (a trace a monitor stopped, continued by the next evaluation into the same recorder: its record changed, read again)
+    stopped = EvaluationSession()
+    stopped.evaluate(document)
+    stopped.state.build_id = "0.0.0+another-build"
+    with pytest.raises(RunStopped):
+        stopped.evaluate(document, monitor=_Phases(stop_in="trace"))
+    epoch = stopped._recorder.epoch
+    continued = stopped.evaluate(document)
+    assert stopped._recorder.epoch != epoch and "ray_paths" in continued.executed
+    assert continued.ray_paths == fresh.ray_paths
+    # (every hook that changes the record counts it)
+    recorder = ray_path_recorder()
+    changes = (recorder.beam_trace_started, recorder.beam_trace_finished, recorder.secondary_rays_started,
+               recorder.secondary_rays_finished, lambda: recorder.sampled_finished(None), lambda: recorder.scattered_finished(None))
+    for change in changes:
+        epoch = recorder.epoch
+        change()
+        assert recorder.epoch == epoch + 1
+
+
+def test_a_packet_and_a_finished_path_change_the_recorder_epoch():
+    from types import SimpleNamespace
+
+    from os_optics.validation.ray_paths import ray_path_recorder
+
+    recorder = ray_path_recorder()
+    alive = __import__("numpy").ones(1, dtype=bool)
+    origin = __import__("numpy").zeros((1, 3))
+    packet = SimpleNamespace(path_id="P", src=SimpleNamespace(owner_id="SRC", points_per_ring=1, ring_count=0), pupil_total=0,
+                             o=origin, opl=origin[:, 0], opl_undefined=False, alive=alive, d=origin, jones=None,
+                             reference_promoted=False, chief_obstructed=False)
+    epoch = recorder.epoch
+    recorder.packet_started(packet, None)
+    assert recorder.epoch == epoch + 1
+    recorder.path_finished(packet, SimpleNamespace(path_id="P"))
+    assert recorder.epoch == epoch + 2 and len(recorder.beam) == 1
+
+
+def test_an_equal_project_document_is_parsed_once_and_a_changed_one_again(monkeypatch):
+    from decimal import Decimal
+
+    import os_optics.local.evaluate as evaluate_module
+
+    parsed: list[object] = []
+    real = evaluate_module.load_project
+    monkeypatch.setattr(evaluate_module, "load_project", lambda source: parsed.append(source) or real(source))
+    document = example_project().payload()
+    session = EvaluationSession()
+    first = session.evaluate(copy.deepcopy(document))
+    again = session.evaluate(copy.deepcopy(document))
+    assert len(parsed) == 1 and again.project is first.project
+    mutated = copy.deepcopy(document)
+    session.evaluate(mutated)
+    mutated["observations"][0]["pose"]["position_mm"][0] += 1.0  # (the same dict, changed in place since)
+    moved = session.evaluate(mutated)
+    assert len(parsed) == 2 and moved.engine_input_hash == evaluate_project(mutated).engine_input_hash != first.engine_input_hash
+    integer = copy.deepcopy(document)
+    integer["observations"][0]["pose"]["position_mm"][1] = 0  # (0 where 0.0 is written)
+    negative = copy.deepcopy(document)
+    negative["observations"][0]["pose"]["position_mm"][1] = -0.0
+    tupled = copy.deepcopy(document)
+    tupled["observations"][0]["pose"]["position_mm"] = tuple(tupled["observations"][0]["pose"]["position_mm"])
+    decimal = copy.deepcopy(document)
+    decimal["components"][0]["source_model"]["wavelength_nm"] = Decimal("780")
+
+    class Text(str):
+        """A str subclass: the same JSON text as the plain id."""
+
+    subclassed = copy.deepcopy(document)
+    subclassed["observations"][0]["observation_id"] = Text(subclassed["observations"][0]["observation_id"])
+    session.evaluate(document)
+    for candidate in (integer, negative, tupled, decimal, subclassed, subclassed, document):
+        count = len(parsed)
+        evaluation = session.evaluate(candidate)
+        assert len(parsed) == count + 1
+        assert json.dumps(evaluation.project.payload()) == json.dumps(load_project(candidate).payload())
+    assert json.dumps(session.evaluate(negative).project.payload()) != json.dumps(session.evaluate(document).project.payload())
+
+
+def test_the_identity_hashes_a_project_once(monkeypatch):
+    from os_optics.local import ProjectDocumentV2
+
+    hashed: list[object] = []
+    real = ProjectDocumentV2.content_hash
+    monkeypatch.setattr(ProjectDocumentV2, "content_hash", lambda self: hashed.append(self) or real(self))
+    document = example_project().payload()
+    session = EvaluationSession()
+    first = session.evaluate(copy.deepcopy(document))
+    again = session.evaluate(copy.deepcopy(document))
+    identities = [first.identity, again.identity, again.identity]
+    assert len(hashed) == 1 and identities[0] == identities[1] == identities[2] and identities[1] is not identities[2]
+    assert identities[0]["project_hash"] == real(load_project(document))

@@ -553,10 +553,11 @@ class Obstruction:
         pk.passes_owner = None
         return False
 
-    def hits(self, pk: _Packet, si: int) -> Hits:
-        """``intersect`` of the packet's rays with surface ``si``; an obstructed packet's reference axis that crosses a hole
-        there takes the surface without its holes (``filled_chief``)."""
-        hits = intersect(self.scene.surfaces[si], pk.o, pk.d, self.cfg)
+    def hits(self, pk: _Packet, si: int, known: Hits | None = None) -> Hits:
+        """``intersect`` of the packet's rays with surface ``si`` (``known``: that result, already computed from the same ray
+        arrays, ``Tracer._other_times``); an obstructed packet's reference axis that crosses a hole there takes the surface
+        without its holes (``filled_chief``)."""
+        hits = intersect(self.scene.surfaces[si], pk.o, pk.d, self.cfg) if known is None else known
         filled = self.filled.get(si)
         if filled is None or not pk.chief_obstructed or bool(np.isfinite(hits.t[0])):
             return hits

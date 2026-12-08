@@ -12,8 +12,56 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   compiles no element, keeps every element and Engine product the session holds, and counts as a lowering in
   `statistics()`. `paraxial_analysis` takes `compiled=` (a dictionary the caller keeps, as `lower_project` does) and
   `model_kind=`. The reply is unchanged. The JSON API and `project paraxial` are unchanged.
+- **Parametric candidates** (os-optics#203). `os_optics.local.ParametricSession(project, variables, outputs, targets,
+  catalog)` evaluates candidates of one Project that differ in a few numbers, each variable an address of a number the
+  Project holds or `{"pose_of": ID, "axis": "x" | "y" | "z"}`. `evaluate(values)` equals `EvaluationSession.evaluate` of
+  the edited Project (`edited_payload(values)`): the same Engine input hash and values, bit for bit. A candidate that
+  moves only positions is lowered by moving the poses of the candidate before it (`lowering.reposed_lowering`): nothing
+  parsed, lowered or compiled (`statistics()["reposed"]`). `evaluate_batch(candidates, return_exceptions=False)` returns
+  the candidates' evaluations in input order. A Project with configurations is refused.
 
 ### Changed
+
+- **The probes of untraced light keep the default budget unless a power requirement reads them** (os-optics#202). The
+  probe pass that follows ghost reflections, coating transmissions and clipped light traces on the Project's
+  `max_paths` / `max_trace_steps`, as before and byte for byte, when the Project declares a power rating or a target
+  that reads that light's bound (`power_W`, `coherent_power_W`, the detector metrics, the two-beam irradiance and
+  visibility metrics, `power_rating_utilization`). Otherwise each limit is at most the default (512 paths, 2048 steps),
+  so a larger `compute_budget` no longer raises it: on the kit's aspheric-lens case (8192 / 200000, spot-size targets)
+  `untraced_light` takes about 11-15 times its `readings` evaluation (two runs on a shared Linux host) instead of about
+  380 times (217 s before). Light the probes leave is recorded as
+  before: a `MAX_PATHS` notice, which now states the probes' allowance, the stop in
+  `outcome.execution.budgets.exhausted_by_phase.untraced_light` under the run limit the allowance comes from, a
+  `BUDGET` part in each plane's `value_basis`, and `MAX_PATHS` on the targets it leaves undecided. Where the probes stop
+  at the default without such a requirement, the notice and a dark plane's `suggested_action` say that a larger budget
+  follows no more of that light, and point to declaring the power target or to `os-optics results ghosts`. This also
+  changes the notice of such a run at exactly the default budget (snapshot `trace_freeform_surfaces`). A beam or
+  two-beam geometry target on a plane where it selects no traced beam reads only whether untraced light may arrive, so
+  without a power target there it may stay undecided where a raised budget finished the cascade.
+- **An identical candidate in a session** (os-optics#203). An `EvaluationSession` does not parse an equal Project
+  document again, hashes the Project of `Evaluation.identity` once, and reads the ray paths and model-scope findings of an
+  identical evaluation again instead of making them: they are listed in `Evaluation.reused` and no longer in `executed`,
+  and `statistics()["executions"]` no longer counts them for such an evaluation. Every output is unchanged. On the kit's
+  aspheric lens (`requirements`, a new equal document and `identity` read per call), an identical candidate took 21-24 ms
+  instead of 80-160 ms (medians of 30 calls in interleaved processes on a shared 16-core host at load 28-37).
+- **Compiled elements kept by what they compile from** (os-optics#201). A declared element, and each member of a
+  `COMPOUND` unit, is kept under a digest of its own model and the materials, coatings and member models it names, with
+  the design point and the environment; editing one model compiles again only the member that places it. An
+  `EvaluationSession` keeps the compiled elements in a bounded least-recently-used cache
+  (`EvaluationSession(compiled_cache_size=...)`, `os_optics.local.CompiledElementCache`; default the larger of 32 and
+  twice the most entries one lowering used; 0 keeps nothing) instead of those of the latest Project only, so a
+  central-difference loop (base, +h, -h, base, ...) compiles each element state once. The optical-solid check takes each
+  element's own body and findings from the same cache; the checks between bodies and against unit envelopes always run.
+  `statistics()` adds `compiled_members`, `reused_members`, `evicted_elements`, `held_elements`,
+  `compiled_cache_size`, `inspected_bodies`, `reused_bodies`, `evicted_bodies` and `held_bodies`; `compiled_elements`
+  and `reused_elements` keep counting components. A plain dictionary passed as `compiled=` keeps the latest-lowering
+  rule. Requests, Engine input hashes and results are unchanged.
+- **Far aspheric surfaces left out of a trace step** (os-optics#203). At each trace step the tracer skips the root
+  search of an even-asphere (sag) surface when a lower bound of every live ray's intersection time with it lies beyond
+  that ray's nearest exactly computed surface, and reuses the crossing surface's hits instead of intersecting it again.
+  Watched, holed and freeform surfaces are never skipped. Results are bit for bit those of the full search
+  (`Tracer._cull_far_surfaces = False` restores it). On the kit's aspheric lens a probe evaluation took about 40 % less
+  time; spherical lenses are unchanged.
 
 - **Facet solids around optics** (os-optics#92). The optical-solid check (`project check`, `project solids`, every run)
   takes a `FACET_SOLID`'s closed facets as its body, convex or not, instead of the box around them: a lens may sit inside
