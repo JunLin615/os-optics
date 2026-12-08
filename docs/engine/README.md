@@ -579,8 +579,8 @@ allowance is then the run's budget, each limit at most the Engine default): on t
 `bench_evaluation.py --fixtures aspheric_lens --cold-runs 0`) the probe traces take about 15 times its `readings`
 evaluation, where on the run's budget they took about 380 times (issue #202; both on one shared Linux host). A power
 target on its image plane would keep the run's budget for them, and that time. Each design of a candidate loop in one session takes about a seventieth of its
-`run_optical_project` run when the lens moves along the axis (0.014), and about a fortieth (0.023) when a radius of its
-first element changes, since each such design compiles the lens again. Basis of these ratios: medians of five
+`run_optical_project` run when the lens moves along the axis (0.014); when a radius of its first element changes, each
+design compiles that element alone again (the other members of the lens are taken from the session). Basis of these ratios: medians of five
 evaluations, each in a fresh session, of `uv run --no-sync python benchmarks/bench_evaluation.py --fixtures double_gauss`
 (fixture `benchmarks/evaluation/double_gauss/project.json` and its `candidates.json`, the default compute budget); the
 ratios, not the seconds, carry over to another machine. `complete` is the run.
@@ -604,9 +604,16 @@ print(session.statistics()["executions"]["beam_trace"])        # 1
 ```
 
 A candidate loop keeps one session: a moved element invalidates the Engine's products and reuses the compiled elements; a
-changed prescription or material of a declared model compiles the declared elements again, and the session holds the
-compiled elements of the latest Project it lowered, so they do not accumulate over the loop; a
-changed target threshold reuses every product and evaluates the targets again. A catalog file given to the session
+changed prescription, material or coating of a declared model compiles again only the elements -- and the members of a
+`COMPOUND` unit -- whose model names it, and a candidate seen before (the base point of a finite-difference step) reuses
+the elements compiled for it. The session keeps the compiled elements of earlier candidates up to a bound, least recently
+used first out: `EvaluationSession(compiled_cache_size=N)` sets it (default: twice the most one lowering used, at least
+32; `0` keeps none), and `session.statistics()` counts `compiled_elements` / `reused_elements` (components),
+`compiled_members` / `reused_members` (members of compound units), `evicted_elements`, `held_elements` and the bound
+`compiled_cache_size`. The optical-solid check (`solid_check`) of a session keeps each body it inspected within the same
+bound and takes an unchanged one from there (`inspected_bodies` / `reused_bodies`, `evicted_bodies`, `held_bodies`); the
+checks between bodies and against unit envelopes depend on the poses and run every time, and the report is the one made
+without the session. A changed target threshold reuses every product and evaluates the targets again. A catalog file given to the session
 (`EvaluationSession(catalog="catalog.json")`) is read at each evaluation and known by its content: the file edited on disk
 is used by the next evaluation. `ev.scope` / `ev.describe_scope()` state
 what the caller asked for and what ran (requested, executed, added, not computed with what each produces, the targets not
@@ -966,8 +973,9 @@ In a candidate loop that evaluates each candidate with an `EvaluationSession`, `
 analyses it with the session's catalog, model kind and compiled elements: after `session.evaluate` of the same Project it
 compiles no element again, and the reply equals `paraxial_analysis`'s. It counts as one lowering in
 `session.statistics()` (`prepared`, `compiled_elements`, `reused_elements`) and leaves the Engine's products in place.
-Outside a session, `paraxial_analysis(..., compiled=cache)` takes a dictionary the caller keeps across analyses, as
-`lower_project` does, and `model_kind=` selects the model of a product that publishes several. The analysis lowers the
+Outside a session, `paraxial_analysis(..., compiled=cache)` takes the compiled elements the caller keeps across analyses,
+as `lower_project` does: a `CompiledElementCache` (bounded, as a session's) or a dictionary, which holds those of the
+latest analysis; and `model_kind=` selects the model of a product that publishes several. The analysis lowers the
 Project without the optical-solid check, so a design whose bodies overlap is still analysed.
 
 ## Optical cavities: stability, eigenmode and resonances

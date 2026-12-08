@@ -70,7 +70,8 @@ def test_the_whole_benchmark_runs_on_small_inputs_and_writes_its_report(tmp_path
         assert loop["run_optical_project_execution"] == ["COMPLETED"]  # (the runs the session loop is divided by)
     held = pose["compiled_elements_held"][0]
     assert held > 0
-    assert pose["compiled_elements_held"] == prescription["compiled_elements_held"] == [held, held]
+    # (the prescription loop keeps the first candidate's elements with the second's: os-optics#201)
+    assert pose["compiled_elements_held"] == [held, held] and prescription["compiled_elements_held"] == [held, 2 * held]
     assert pose["statistics"]["compiled_elements"] == held and pose["statistics"]["reused_elements"] == held
     assert prescription["statistics"]["compiled_elements"] == 2 * held and prescription["statistics"]["reused_elements"] == 0
 

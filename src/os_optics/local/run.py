@@ -586,7 +586,7 @@ def _is_catalog_path(catalog: Any) -> bool:
 
 
 def lowered_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: str | None, check_solids: bool = True,
-                    catalogs: dict[Any, Any] | None = None, compiled: dict[Any, Any] | None = None,
+                    catalogs: dict[Any, Any] | None = None, compiled: Any = None,
                     engine_state: Any = None, pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Any = None) -> Any:
     """The Project lowered to its Engine request against its catalog (``project_catalog``) with the capability
     ``solid_check`` (refused on an ERROR finding when ``check_solids``): ``lower_project`` with the caller's ``catalogs``,
@@ -599,7 +599,7 @@ def lowered_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: st
 
 
 def prepare_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: str | None, solids: bool = True,
-                    catalogs: dict[Any, Any] | None = None, compiled: dict[Any, Any] | None = None,
+                    catalogs: dict[Any, Any] | None = None, compiled: Any = None,
                     lowered: Any = None, engine_state: Any = None, refuse_solids: bool = True,
                     pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Any = None) -> tuple[Any, Any]:
     """Phase ``lower``: the catalog read and the Project lowered to its Engine request (with the capability
@@ -623,12 +623,12 @@ def prepare_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: st
     return public_catalog, lowered
 
 
-def checked_solids(document: ProjectDocumentV2, lowered: Any, *, refuse: bool = True) -> Any:
+def checked_solids(document: ProjectDocumentV2, lowered: Any, *, refuse: bool = True, compiled: Any = None) -> Any:
     """The capability ``solid_check`` of an already lowered Project (phase ``lower``): ``lowered`` with its optical-solid
-    report, refused as ``lower_project`` refuses it when ``refuse``."""
+    report, refused as ``lower_project`` refuses it when ``refuse`` (``compiled``: as ``solid_check``'s)."""
 
     with phase("lower"):
-        return replace(lowered, solids=solid_check(lowered.elements, document, refuse=refuse))
+        return replace(lowered, solids=solid_check(lowered.elements, document, refuse=refuse, compiled=compiled))
 
 
 def require_valid_solids(lowered: Any) -> None:

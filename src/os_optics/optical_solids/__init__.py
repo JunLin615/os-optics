@@ -63,15 +63,25 @@ Entry point (the lowering calls it for every compiled element before building th
 ``element`` is a compiled element (``.instance_id``, ``.model``, ``.surfaces``, ``.solid``); a compound member is the
 compiled member placed at its design-frame pose with its ``member_id``, ``instance_id`` its unit's component.
 ``inspect_lowered(lowered, project)`` does this for a ``LoweredProject``.
+
+A body and its own findings are a function of the element alone, never of its pose: ``inspect_optical_solids(...,
+memo=...)`` takes them from a memo the caller keeps across checks, by ``body_key`` (an exact digest of everything
+``body_of`` and ``element_issues`` read), and still checks every pair and envelope; the report is the one made without
+it (a session's ``CompiledElementCache`` is such a memo).
 """
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from pydantic import BaseModel
+
+from ..optical_view.solids import Solid
 from ..run_control import checkpoint
 from .bodies import OpticalBody, body_of, design_solid
 from .checks import (
@@ -115,17 +125,55 @@ class UnitEnvelope:
     quaternion_wxyz: Quat
 
 
+#: The body of one placed element with its own checks: ``(body, element_issues findings, gap facts)``.
+InspectedBody = tuple[OpticalBody, tuple[SolidIssue, ...], list[dict[str, Any]]]
+#: A memo of inspected bodies a caller keeps across checks: ``memo(key, make)`` is the value held under ``key`` (a
+#: ``body_key``), else ``make()``'s, which it may hold (``local.compiled_cache.CompiledElementCache.inspected``).
+BodyMemo = Callable[[str, Callable[[], InspectedBody]], InspectedBody]
+
+
+def body_key(item: PlacedElement, edge_band: EdgeThicknessBand = DEFAULT_EDGE_BAND) -> str | None:
+    """The digest of everything ``body_of`` and ``element_issues`` read for ``item``: the element's ``model``,
+    ``instance_id``, ``surfaces``, ``solid`` and whether its identity is a catalog product's, the item's member id, instance
+    id and design geometry, and ``edge_band`` -- written exactly (``repr``: every field of each contract model and solid,
+    floats as their shortest round-trip text, ``-0.0`` kept), never the pose. Equal keys read equal inputs, so they give
+    equal bodies and findings. ``None`` (the body is not memoized) when a part is not a contract model or a ``Solid``."""
+
+    element = item.element
+    model, solid, design = getattr(element, "model", None), getattr(element, "solid", None), item.design_geometry
+    surfaces = tuple(getattr(element, "surfaces", ()) or ())
+    if (not isinstance(model, BaseModel) or not all(isinstance(s, BaseModel) for s in surfaces)
+            or not (solid is None or type(solid) is Solid) or not (design is None or isinstance(design, BaseModel))
+            or type(edge_band) is not EdgeThicknessBand):
+        return None
+    catalog = bool(getattr(getattr(element, "identity", None), "is_catalog", False))
+    text = repr((model, item.instance_id or element.instance_id, item.member_id, surfaces, solid, catalog, design, edge_band))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _inspected(item: PlacedElement, edge_band: EdgeThicknessBand) -> InspectedBody:
+    body = body_of(item.element, member_id=item.member_id, design_geometry=item.design_geometry, instance_id=item.instance_id)
+    found, gaps = element_issues(body, edge_band)
+    return body, tuple(found), gaps
+
+
 def inspect_optical_solids(placed: Sequence[PlacedElement], *, units: Sequence[UnitEnvelope] = (),
-                           edge_band: EdgeThicknessBand = DEFAULT_EDGE_BAND) -> OpticalSolidsReport:
+                           edge_band: EdgeThicknessBand = DEFAULT_EDGE_BAND, memo: BodyMemo | None = None) -> OpticalSolidsReport:
     """Every element check, every pair of placed bodies (members of one unit included) and every unit envelope.
-    ``edge_band``: when an edge thickness is reported as implausible."""
+    ``edge_band``: when an edge thickness is reported as implausible. ``memo``: inspected bodies kept across checks
+    (``BodyMemo``): a body and its own findings are taken from it by ``body_key`` (the pairs and envelopes, which depend on
+    the poses, are always checked); the report is the one made without it."""
 
     issues: list[SolidIssue] = []
     elements: list[dict[str, Any]] = []
     bodies: list[PlacedBody] = []
     for item in placed:
-        body = body_of(item.element, member_id=item.member_id, design_geometry=item.design_geometry, instance_id=item.instance_id)
-        found, gaps = element_issues(body, edge_band)
+        key = None if memo is None else body_key(item, edge_band)
+        if key is None or memo is None:
+            body, found, gaps = _inspected(item, edge_band)
+        else:
+            body, found, gaps = memo(key, lambda item=item: _inspected(item, edge_band))  # type: ignore[misc]
+            gaps = copy.deepcopy(gaps)  # (the report's own: a held body's facts never leave the memo)
         issues += found
         entry: dict[str, Any] = {"instance_id": body.instance_id, "model_kind": body.model_kind}
         if body.member_id is not None:
@@ -199,11 +247,13 @@ def placed_elements(elements: Sequence[Any], poses: dict[str, Any]) -> tuple[lis
     return placed, units
 
 
-def inspect_elements(elements: Sequence[Any], poses: dict[str, Any], *, edge_band: EdgeThicknessBand = DEFAULT_EDGE_BAND) -> OpticalSolidsReport:
-    """``inspect_optical_solids`` of compiled elements (catalog products, declared models, compound units) at ``poses``."""
+def inspect_elements(elements: Sequence[Any], poses: dict[str, Any], *, edge_band: EdgeThicknessBand = DEFAULT_EDGE_BAND,
+                     memo: BodyMemo | None = None) -> OpticalSolidsReport:
+    """``inspect_optical_solids`` of compiled elements (catalog products, declared models, compound units) at ``poses``
+    (``memo``: as there)."""
 
     placed, units = placed_elements(elements, poses)
-    return inspect_optical_solids(placed, units=units, edge_band=edge_band)
+    return inspect_optical_solids(placed, units=units, edge_band=edge_band, memo=memo)
 
 
 def inspect_lowered(lowered: Any, project: Any, *, edge_band: EdgeThicknessBand | None = None) -> OpticalSolidsReport:
@@ -226,12 +276,15 @@ __all__ = [
     "UNDETERMINED_CONTACT",
     "WARNING",
     "WITHIN_CHORD_DEVIATION",
+    "BodyMemo",
+    "InspectedBody",
     "OpticalBody",
     "OpticalSolidsReport",
     "PlacedBody",
     "PlacedElement",
     "SolidIssue",
     "UnitEnvelope",
+    "body_key",
     "body_of",
     "contact",
     "design_solid",

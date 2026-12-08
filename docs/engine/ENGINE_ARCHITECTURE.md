@@ -182,8 +182,9 @@ caches or mutable globals in the Engine. `engine_build_id` is recomputed per cal
 installed package's `.py` source bytes (read-only) and is used only for
 the manifest; it cannot influence physics. Reuse across calls is an explicit object the
 caller holds: an `EvaluationState` (below) keeps each capability's product and the build
-id; a local `EvaluationSession` keeps that state, the catalogs it loaded and the compiled
-elements of the latest Project it lowered. The local workflow's catalog store memoizes the parsed releases it reads
+id; a local `EvaluationSession` keeps that state, the catalogs it loaded and a bounded, least-recently-used store of
+compiled elements keyed by what each compiles from, with the optical bodies its solid checks inspected
+(`local/compiled_cache.py`). The local workflow's catalog store memoizes the parsed releases it reads
 (`local/catalog.py`, at most four) and holds the releases a host installs in memory.
 
 Composable evaluation. An evaluation is a plan over named capabilities, one constant
