@@ -15,6 +15,19 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 
 ### Changed
 
+- **The probes of untraced light keep the default budget** (os-optics#202). The probe pass that follows ghost
+  reflections, coating transmissions and clipped light traces on the Project's `max_paths` / `max_trace_steps`, each at
+  most the default (512 paths, 2048 steps). A larger `compute_budget` no longer raises it: the kit's aspheric-lens case
+  (8192 / 200000) spends about 11 s instead of 217 s in `untraced_light` on a shared Linux host. Light the probes leave is
+  recorded as before (a `MAX_PATHS` notice, which now states the probes' budget, a `BUDGET` part in each plane's
+  `value_basis`, `MAX_PATHS` on the targets and exposures it leaves undecided). Results change in three ways. A probe
+  limit below the run's is not listed in `outcome.execution.budgets` (the run's limit was not reached), so `exhausted`
+  can be empty while the notice reports the probes' stop. Where the probes stop at the default, the notice and a dark
+  plane's `suggested_action` say that a larger budget follows no more of that light and point to
+  `os-optics results ghosts`; this changes the notice of a run at exactly the default budget. A power target or rating
+  that a raised budget decided through a tighter upper bound may now stay `INDETERMINATE`, and no budget setting
+  changes that.
+
 - **Facet solids around optics** (os-optics#92). The optical-solid check (`project check`, `project solids`, every run)
   takes a `FACET_SOLID`'s closed facets as its body, convex or not, instead of the box around them: a lens may sit inside
   a ring mount, tube or cell of facets. The depth of a shared point is its exact signed distance from the facets.

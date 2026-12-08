@@ -31,8 +31,10 @@ def budget_usage(issues, cfg: NumericalConfig, analyses: tuple[ReturnAnalysisRec
     ``numerical_context.budget`` names the limit that was reached, so the two remain distinguishable without a
     second issue code: the code stays ``MAX_PATHS`` for readers that know it. A probe pass (phase ``untraced_light``)
     whose own budget is lower than the run's (``untraced.probe_budget``) names ``max_probe_paths`` / ``max_probe_steps``
-    there, with their values; it is recorded here under the run budget it is taken from (``max_paths`` /
-    ``max_trace_steps``), the result contract's vocabulary, and ``limits`` states the run's settings. The return-light analysis budget
+    there, with their values. Those are no budget of the run and not in the result contract's vocabulary: they are not
+    recorded here (the run's limit was not reached; ``limits`` states the run's settings), and a notice that names only
+    them adds nothing. The light they left is recorded on the quantities it leaves open (a ``BUDGET`` part with code
+    ``MAX_PATHS``). The return-light analysis budget
     (``max_return_analysis_work``) reports itself through ``RETURN_ANALYSIS_BUDGET`` (phase ``return_analysis``) where a
     bound read what it withheld; ``analyses`` records every wavelength the analysis ran for (``return_analysis``: its
     screen's answer, work and storage), whether or not it withheld anything.
@@ -46,12 +48,15 @@ def budget_usage(issues, cfg: NumericalConfig, analyses: tuple[ReturnAnalysisRec
     phases: dict[str, set[str]] = {}
     for context in _context(issues, ErrorCode.MAX_PATHS):
         phase = context.get("phase", "primary")
+        named = context.get("budget") or ()
+        # (a probe pass's own limit, lower than the run's, is no run budget: its notice states the probes' values,
+        # ``validation/untraced.py``)
+        run_named = [name for name in named if name not in PROBE_BUDGET_OF]
+        if named and not run_named:
+            continue
         sources.update(context.get("affected_source_ids", ()))
         paths.extend(p for p in context.get("affected_path_ids", ()) if p not in paths)
-        for name in context.get("budget") or ():
-            # (a probe pass's own limit, lower than the run's, is recorded as the run budget it is taken from: its notice
-            # states the probes' values, ``validation/untraced.py``)
-            name = PROBE_BUDGET_OF.get(name, name) if isinstance(name, str) else name
+        for name in run_named:
             if isinstance(name, str) and name in ("max_paths", "max_trace_steps") and name not in exhausted:
                 exhausted.append(name)
             if name in ("max_paths", "max_trace_steps"):

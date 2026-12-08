@@ -216,7 +216,8 @@ class Probes:
 PROBE_DEFAULT_PATHS: int = NumericalConfig.model_fields[MAX_PATHS].default
 PROBE_DEFAULT_STEPS: int = NumericalConfig.model_fields[MAX_TRACE_STEPS].default
 #: The names of the probe pass's own limits, where they are lower than the run's (issues, ``Probes.exhausted``), and the
-#: run budget each one is taken from: ``outcome.execution.budgets`` records the run budget's name (``validation/outcome.py``).
+#: run budget each one is taken from. They are no budget of the run: ``outcome.execution.budgets`` does not list them
+#: (``validation/outcome.py``; the result contract's ``BudgetNameV1`` has no such names), the notice states their values.
 MAX_PROBE_PATHS = "max_probe_paths"
 MAX_PROBE_STEPS = "max_probe_steps"
 PROBE_BUDGET_OF = {MAX_PROBE_PATHS: MAX_PATHS, MAX_PROBE_STEPS: MAX_TRACE_STEPS}
@@ -230,6 +231,26 @@ def probe_budget(cfg: NumericalConfig) -> tuple[int, int]:
     Light the probe budget leaves unfollowed is booked as today (``PROBE_BUDGET``; a ``MAX_PATHS`` notice); the ghost
     analysis (``results.ghosts``) follows ghosts with a budget of its own."""
     return min(cfg.max_paths, PROBE_DEFAULT_PATHS), min(cfg.max_trace_steps, PROBE_DEFAULT_STEPS)
+
+
+def probe_budget_raisable(cfg: NumericalConfig, exhausted) -> bool:
+    """Whether a larger run budget lets a probe pass that stopped on the limits ``exhausted`` (``Probes.exhausted``, or
+    the ``budget`` of its ``MAX_PATHS`` notice) follow more of its light: one of them is the run's own limit, below the
+    Engine default (``probe_budget``). A limit at the default (the run's at or above it, ``max_probe_*`` where the run's
+    is above) is the probes' cap: no run budget raises it. Without a named limit: whether the run's budget is below the
+    default in either."""
+    below = {MAX_PATHS: cfg.max_paths < PROBE_DEFAULT_PATHS, MAX_TRACE_STEPS: cfg.max_trace_steps < PROBE_DEFAULT_STEPS}
+    names = tuple(exhausted)
+    return any(below.get(name, False) for name in names) if names else any(below.values())
+
+
+def probe_budget_capped_action() -> str:
+    """What to do about light a probe pass at its cap left unfollowed (``probe_budget_raisable`` false): a larger run budget
+    follows no more of it."""
+    return (f"the probes' budget is the run's max_paths / max_trace_steps, each at most the Engine default "
+            f"({PROBE_DEFAULT_PATHS} paths and {PROBE_DEFAULT_STEPS} steps): a run budget above it follows no more of this "
+            "light; analyse the ghosts with 'os-optics results ghosts' (its own max_paths / max_trace_steps), or trace the "
+            "reflections of the surfaces involved")
 
 
 def follow_untraced(trace: TraceOutput, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig,
@@ -308,15 +329,12 @@ def probe_budget_issues(probes: Probes, cfg: NumericalConfig,
         if probes.own_budget is not None:
             own = {MAX_PROBE_PATHS: paths, MAX_PROBE_STEPS: steps}
             shown = f", the probes' own budget; the run's is {cfg.max_paths} paths and {cfg.max_trace_steps} steps"
-        # (a pass on the run's own budget keeps its notice as it was, byte for byte; one on the probes' own budget says
-        # that a run budget above the Engine default follows no more of this light)
-        if probes.own_budget is None:
+        # (a pass a run's own limit below the Engine default stopped keeps its advice as it was, byte for byte; one that
+        # stopped at the probes' cap -- the default, at or below the run's -- says that a larger run budget follows no more)
+        if probe_budget_raisable(cfg, probes.exhausted):
             action = "raise max_paths / max_trace_steps, or trace the reflections of the surfaces involved"
         else:
-            action = (f"the probes' budget is the run's max_paths / max_trace_steps, each at most the Engine default "
-                      f"({PROBE_DEFAULT_PATHS} paths and {PROBE_DEFAULT_STEPS} steps): a run budget above it follows no more of "
-                      "this light; analyse the ghosts with 'os-optics results ghosts' (its own max_paths / max_trace_steps), "
-                      "or trace the reflections of the surfaces involved")
+            action = probe_budget_capped_action()
         issues.append(make_issue(
             ErrorCode.MAX_PATHS, Status.NOT_APPLICABLE,
             f"the trace budget for following untraced light (ghost reflections, coating transmissions, clipped light, "

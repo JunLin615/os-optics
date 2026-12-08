@@ -4,10 +4,14 @@ The probe pass follows the light the beam trace does not follow (ghost reflectio
 transmissions, clipped light) strongest first, ghosts of ghosts down to the negligible level of its line. With uncoated
 optics that cascade grows by several branches per order and ends at the trace budget, whatever its size: a run that raised
 ``max_paths`` / ``max_trace_steps`` for its beam trace (the kit's aspheric-lens case: 8192 / 200000) used to pay for up to
-that many probes too, minutes for an upper bound a few per cent tighter. The probes now trace on the run's budget, each
-limit at most the Engine's default; light the probe budget leaves unfollowed is booked as before (a ``MAX_PATHS`` notice at
-``untraced_light``, a ``BUDGET`` part with code ``MAX_PATHS`` in each plane's ``value_basis``, ``MAX_PATHS`` on the targets
-and exposures it leaves undecided), and a run at or below the default budget is unchanged byte for byte (the snapshots of
+that many probes too, minutes for an upper bound a few per cent tighter on that case (its targets are spot sizes; a power
+target a raised budget used to decide may now stay undecided, with no budget that decides it). The probes now trace on the
+run's budget, each limit at most the Engine's default; light the probe budget leaves unfollowed is booked as before (a
+``MAX_PATHS`` notice at ``untraced_light``, a ``BUDGET`` part with code ``MAX_PATHS`` in each plane's ``value_basis``,
+``MAX_PATHS`` on the targets and exposures it leaves undecided). ``outcome.execution.budgets`` lists the run's limits the
+probes reached; a limit of their own below the run's (``max_probe_*``) is no run budget and is not listed there. Where the
+probes stop at their cap (the default, at or below the run's limit) the advice no longer says to raise the run's budget; a
+run below the default budget whose own limit stopped them keeps its record byte for byte (the snapshots of
 ``test_fixtures_cli_freeze.py``).
 
 The mechanism tests lower the Engine default the probes are held to (``PROBE_DEFAULT_*``) so a small window stack exercises
@@ -99,7 +103,7 @@ def test_the_probe_budget_is_the_run_budget_at_most_the_engine_default():
 def test_a_raised_run_budget_leaves_the_probes_at_their_own(small_default, passes):
     """The run at a raised budget follows exactly the untraced light of a run whose budget is the probes' (the same
     strongest-first order, stopped at the same count), so every plane, target and exposure is the same; only the
-    budget's record names the probes' own limits."""
+    budget's record differs: the probes' own limits are named in the notice, not listed as the run's."""
     first = _stack()
     probe = NumericalConfig(max_paths=SMALL[0], max_trace_steps=SMALL[1])
     raised = run(first, numerical=RAISED)
@@ -118,12 +122,14 @@ def test_a_raised_run_budget_leaves_the_probes_at_their_own(small_default, passe
     assert raised.targets == reference.targets
     assert raised.power_budget == reference.power_budget
 
-    # the record: the run's limits, the probes' phase with the run budget it is taken from, and a COMPLETED execution
+    # the record: the run's limits, none of them reached (the probes' own are no run budget), and a COMPLETED execution;
+    # the run at the probes' budget reached its own limits, and lists them
     budgets = raised.outcome.execution.budgets
     assert budgets.limits["max_paths"] == RAISED.max_paths and budgets.limits["max_trace_steps"] == RAISED.max_trace_steps
     assert "max_probe_paths" not in budgets.limits and "max_probe_steps" not in budgets.limits
-    assert budgets.exhausted_by_phase == reference.outcome.execution.budgets.exhausted_by_phase
-    assert set(budgets.exhausted_by_phase) == {"untraced_light"}
+    assert budgets.exhausted == () and budgets.exhausted_by_phase == {}
+    assert budgets.affected_path_ids == () and budgets.affected_source_ids == ()
+    assert set(reference.outcome.execution.budgets.exhausted_by_phase) == {"untraced_light"}
     assert raised.outcome.execution.outcome.value == "COMPLETED"
     ResultOutcomeV1.model_validate(raised.outcome.model_dump(mode="json"))  # (the result contract's vocabulary)
 
@@ -135,6 +141,9 @@ def test_a_raised_run_budget_leaves_the_probes_at_their_own(small_default, passe
     assert set(ctx["budget"]) <= {"max_probe_paths", "max_probe_steps"} and ctx["budget"]
     assert f"{SMALL[0]} paths and {SMALL[1]} steps, the probes' own budget" in notice.message
     assert "os-optics results ghosts" in notice.suggested_action and "raise max_paths" not in notice.suggested_action
+    # (at exactly the probes' cap the run's limits are the probes', reached: raising them follows no more either)
+    assert plain.suggested_action == notice.suggested_action == untraced.probe_budget_capped_action()
+    assert f"({SMALL[0]} paths and {SMALL[1]} steps)" in notice.suggested_action
     assert ctx["untraced_branches"] == plain.numerical_context["untraced_branches"] > 0
     assert ctx["untraced_power_W"] == plain.numerical_context["untraced_power_W"] > 0.0
     assert notice.status.value == "NOT_APPLICABLE"
@@ -167,12 +176,58 @@ def test_a_limit_the_probe_budget_does_not_lower_keeps_its_name(small_default, p
     the run's."""
     result = run(_stack(), numerical=NumericalConfig(max_paths=4096, max_trace_steps=30))
     assert passes and all((p_limit, s_limit) == (SMALL[0], 30) for p_limit, s_limit, _, _ in passes)
-    ctx = _probe_notice(result).numerical_context
+    notice = _probe_notice(result)
+    ctx = notice.numerical_context
     assert (ctx["max_probe_paths"], ctx["max_probe_steps"]) == (SMALL[0], 30)
     assert ctx["budget"] and set(ctx["budget"]) <= {"max_probe_paths", "max_trace_steps"}
-    recorded = {"max_probe_paths": "max_paths"}
-    assert set(result.outcome.execution.budgets.exhausted_by_phase["untraced_light"]) == {
-        recorded.get(name, name) for name in ctx["budget"]}
+    # (the run's own step limit, below the default, is listed when the probes reached it, and raising it follows more;
+    # the probes' own path limit is not)
+    reached = "max_trace_steps" in ctx["budget"]
+    assert result.outcome.execution.budgets.exhausted_by_phase == ({"untraced_light": ("max_trace_steps",)} if reached else {})
+    assert notice.suggested_action == (OLD_ACTION if reached else untraced.probe_budget_capped_action())
+
+
+def test_the_advice_says_what_a_larger_run_budget_does_for_the_probes(small_default):
+    """``probe_budget_raisable``: only a run's own limit below the Engine default, reached by the probes, is worth raising."""
+    below, at, above = (NumericalConfig(max_paths=4, max_trace_steps=30), NumericalConfig(max_paths=SMALL[0], max_trace_steps=SMALL[1]),
+                        NumericalConfig(max_paths=4096, max_trace_steps=16384))
+    assert untraced.probe_budget_raisable(below, ("max_paths",)) and untraced.probe_budget_raisable(below, ("max_trace_steps",))
+    assert not untraced.probe_budget_raisable(at, ("max_paths", "max_trace_steps"))
+    assert not untraced.probe_budget_raisable(above, ("max_probe_paths", "max_probe_steps"))
+    mixed = NumericalConfig(max_paths=4096, max_trace_steps=30)
+    assert untraced.probe_budget_raisable(mixed, ("max_probe_paths", "max_trace_steps"))
+    assert not untraced.probe_budget_raisable(mixed, ("max_probe_paths",))
+
+
+def _dark_stack() -> ProjectSnapshot:
+    """Six uncoated windows and a plane behind the source, facing back: only ghost light (untraced reflections followed by
+    the probes) can reach it; the probe cascade outlasts any budget."""
+    src = B.laser("SRC", wavelength_nm=532.0, power_W=1e-3, waist_radius_mm=0.8, position=(-50.0, 0.0, 0.0),
+                  direction=(1.0, 0.0, 0.0))
+    windows = [B.window(f"W{k}", thickness_mm=2.0, clear_radius_mm=12.7, material="N-BK7", position=(10.0 * k, 0.0, 0.0))
+               for k in range(6)]
+    back = B.observation_plane("back", position=(-60.0, 0.0, 0.0), normal=(-1.0, 0.0, 0.0), radius_mm=10.0, absorbing=False)
+    return ProjectSnapshot(components=(src, *windows), observations=(back,))
+
+
+@pytest.mark.parametrize("budget", [(4096, 16384), SMALL, (4, 30)])
+def test_a_dark_plane_says_what_a_larger_run_budget_does_for_its_light(small_default, budget):
+    """The ``OBSERVATION_NOT_REACHED`` action of a plane the probes' unfollowed light may reach offers a larger max_paths
+    only where that follows more of it (a run limit below the probes' cap); at the cap it points to the ghost analysis."""
+    cfg = NumericalConfig(max_paths=budget[0], max_trace_steps=budget[1])
+    result = run(_dark_stack(), numerical=cfg)
+    (plane,) = result.observations
+    assert plane.status.value == "UNKNOWN"
+    issue = next(i for i in result.issues if i.code.value == "OBSERVATION_NOT_REACHED")
+    assert "UNTRACED_LIGHT_BUDGET" in issue.numerical_context["untraced_light"]
+    raisable = untraced.probe_budget_raisable(cfg, _probe_notice(result).numerical_context["budget"])
+    assert raisable == (budget == (4, 30))
+    if raisable:
+        assert untraced.probe_budget_capped_action() not in issue.suggested_action
+        assert "a larger max_paths or max_interactions_per_path" in issue.suggested_action
+    else:
+        assert issue.suggested_action.startswith(untraced.probe_budget_capped_action())
+        assert "max_paths or" not in issue.suggested_action and "os-optics results ghosts" in issue.suggested_action
 
 
 @pytest.mark.parametrize("budget", [(4, 10), (64, 500)])
@@ -228,11 +283,14 @@ def test_the_aspheric_lens_probe_pass_is_bounded_at_the_case_budget(passes):
 
     result = evaluation.result
     budgets = result.outcome.execution.budgets
-    assert budgets.exhausted_by_phase == {"untraced_light": ("max_trace_steps",)}
+    # (the probes reached their own step limit, not the run's 200000: no run budget is listed)
+    assert budgets.exhausted == () and budgets.exhausted_by_phase == {}
+    assert default.result.outcome.execution.budgets.exhausted_by_phase == {"untraced_light": ("max_trace_steps",)}
     assert result.outcome.execution.outcome.value == "COMPLETED"
     notice = _probe_notice(result)
     assert notice.numerical_context["budget"] == ["max_probe_steps"]
     assert notice.numerical_context["max_probe_steps"] == defaults.max_trace_steps
+    assert notice.suggested_action == _probe_notice(default.result).suggested_action == untraced.probe_budget_capped_action()
 
     (plane,) = result.observations
     (part,) = _budget_part(plane)
@@ -251,7 +309,7 @@ def test_the_aspheric_lens_probe_pass_is_bounded_at_the_case_budget(passes):
 
     # the complete run's record holds the outcome in the result contract's vocabulary
     record = evaluation.run().local_validation
-    assert record.simulation.outcome.execution.budgets.exhausted_by_phase == {"untraced_light": ("max_trace_steps",)}
+    assert record.simulation.outcome.execution.budgets.exhausted_by_phase == {}
 
 
 def test_the_benchmark_fixture_is_the_kit_case():

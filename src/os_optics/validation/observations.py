@@ -51,7 +51,7 @@ from ..math.vectors import correctly_rounded_sum, dot, matvec
 from ..optics.gaussian.truncation import transmission_fraction
 from ..optics.rays.sampled import SampledTrace
 from ..optics.interference.source_coherence import SourceCoherence
-from ..optics.rays.tracer import REFLECTION_EVENTS, SINK_ESCAPED, ArrivalRecord
+from ..optics.rays.tracer import REFLECTION_EVENTS, SINK_ESCAPED, SINK_PATH_LIMIT, ArrivalRecord
 from ..optics.rays.tracer import ZERO_POWER as ZERO_POWER_TERMINATION
 from ..optics.surfaces.geometry import aperture_miss_distance
 from ..scene.model import ApertureG, Scene, SurfaceG
@@ -61,7 +61,8 @@ from .power import DIFFRACTED_BEAM_ACTION, PARTIAL_CROSSING_ACTION, LineFate, le
 from .sampled_light import sampled_at_plane
 from .scattered_light import scattered_at_plane
 from .superposition import superpositions
-from .untraced import DIFFRACTED_BEAM, PlaneReach, faint_once_sum, faint_power_sum, hazards, return_causes, withheld_by_work
+from .untraced import (DIFFRACTED_BEAM, PROBE_BUDGET, PlaneReach, faint_once_sum, faint_power_sum, hazards, return_causes, withheld_by_work,
+                       probe_budget_capped_action, probe_budget_raisable)
 
 Array = NDArray[np.float64]
 
@@ -923,6 +924,11 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
                                                f"not followed ({fate.describe()}): whether light reaches it is not known")
         graded[obs.observation_id] = status
         out_obs.append(obs.model_copy(update={"status": status, "message": message}))
+    # (the probe passes' budget notices: where every one stopped at the probes' cap, a larger run budget follows no more of
+    # the light they left -- ``untraced.probe_budget_raisable``)
+    probe_notices = [i for i in issues if i.code is ErrorCode.MAX_PATHS and i.location == "untraced_light"]
+    probe_capped = bool(probe_notices) and not any(
+        probe_budget_raisable(cfg, i.numerical_context.get("budget") or ()) for i in probe_notices)
     out_issues = []
     for issue in issues:
         oid = issue.location.removeprefix("observation:") if issue.location else None
@@ -938,11 +944,18 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
             names = sorted({s for s in before if s})
             context.update(partial_before_surface_id=names[0] if names else None, partial_before_surface_ids=names)
             partial = _partial_text(next(o for o in out_obs if o.observation_id == oid), fate, before)
-        follow = ("let the trace follow that light (a larger max_paths or max_interactions_per_path, the issue that ended a "
+        # (light the probes left at their cap: a larger max_paths follows no more of it, so it is offered only for the
+        # run's own trace budget's light)
+        capped = probe_capped and PROBE_BUDGET in fate.unknown_W
+        larger = ("a larger max_paths or max_interactions_per_path" if not capped or SINK_PATH_LIMIT in fate.unknown_W else
+                  "a larger max_interactions_per_path")
+        follow = (f"let the trace follow that light ({larger}, the issue that ended a "
                   "path out of model scope, or a traced reflection / a beam that passes the aperture whole), then read "
                   "this plane again" + (f"; if light should reach it: {issue.suggested_action}" if issue.suggested_action else ""))
-        if DIFFRACTED_BEAM in fate.unknown_W:
-            follow = DIFFRACTED_BEAM_ACTION if len(fate.unknown_W) == 1 else f"{DIFFRACTED_BEAM_ACTION}; for the other light: {follow}"
+        own = [action for kind, action in ((DIFFRACTED_BEAM, DIFFRACTED_BEAM_ACTION), (PROBE_BUDGET, probe_budget_capped_action()))
+               if kind in fate.unknown_W and (kind != PROBE_BUDGET or capped)]
+        if own:
+            follow = "; ".join(own) if len(fate.unknown_W) == len(own) else f"{'; '.join(own)}; for the other light: {follow}"
         plane = next(o for o in out_obs if o.observation_id == oid)
         if fate.complete and plane.power_sampling_resolution_W is not None:
             status = Status.NOT_APPLICABLE  # (a notice: the plane's sampled 0 W and its resolution carry the fact)
