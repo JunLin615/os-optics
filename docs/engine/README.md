@@ -262,9 +262,10 @@ The Project stores its computation settings in `compute_budget`. The defaults ar
 512 paths, 2,048 total trace steps, 256 interference pairs per observation and 4,000,000 work units of return-light
 analysis for the whole run. Increase the relevant budget for a longer optical chain, more source lines or branching paths,
 or more pair calculations. Free propagation and observation planes do not consume physical interactions; they do consume
-trace steps. The primary trace uses the stated path and step allowances; the auxiliary light probes use them too, each at
-most the default (512 paths, 2,048 steps), so a larger budget does not extend them. The execution result identifies which
-phase exhausted the run's budget, and the probes' notice states their own. The return-light analysis bounds the light the trace leaves out as
+trace steps. The primary trace uses the stated path and step allowances. The auxiliary light probes use them too where the
+Project states a power rating or a target that reads their bound (a power, detector or two-beam irradiance target);
+otherwise each limit is at most the default (512 paths, 2,048 steps), so a larger budget does not extend them. The
+execution result identifies which phase exhausted its budget, and the probes' notice states their allowance. The return-light analysis bounds the light the trace leaves out as
 negligible where surfaces facing each other, or a closed path of three or more surfaces, may return it; it runs only for
 a wavelength whose left-out light a power or exposure upper bound reads, and its cost grows with the reflecting surfaces
 of the scene (about 4 µs per unit). `max_return_analysis_work` bounds the analysis of the whole run: the wavelengths
@@ -572,10 +573,12 @@ without the probe traces of light the beam trace does not follow, which take mos
 lens: on a six-element double Gauss objective lit on axis, with one image plane, a `readings` evaluation takes about a
 fortieth of the time of the complete one (0.023), whose probe traces stop at the default compute budget (`max_trace_steps`,
 listed in `outcome.execution.budgets.exhausted_by_phase` under `untraced_light`; the execution is `COMPLETED`). The probes
-keep that budget when a Project raises its own (their budget is the run's, each limit at most the Engine default): on the
-five-element aspheric lens of `benchmarks/evaluation/aspheric_lens` (nine lines, compute budget 8192 paths and 200000 steps;
+keep that budget when a Project raises its own and declares no power rating and no target that reads their bound (their
+allowance is then the run's budget, each limit at most the Engine default): on the five-element aspheric lens of
+`benchmarks/evaluation/aspheric_lens` (nine lines, spot-size targets, compute budget 8192 paths and 200000 steps;
 `bench_evaluation.py --fixtures aspheric_lens --cold-runs 0`) the probe traces take about 15 times its `readings`
-evaluation, where on the run's budget they took about 380 times (issue #202; both on one shared Linux host). Each design of a candidate loop in one session takes about a seventieth of its
+evaluation, where on the run's budget they took about 380 times (issue #202; both on one shared Linux host). A power
+target on its image plane would keep the run's budget for them, and that time. Each design of a candidate loop in one session takes about a seventieth of its
 `run_optical_project` run when the lens moves along the axis (0.014), and about a fortieth (0.023) when a radius of its
 first element changes, since each such design compiles the lens again. Basis of these ratios: medians of five
 evaluations, each in a fresh session, of `uv run --no-sync python benchmarks/bench_evaluation.py --fixtures double_gauss`
@@ -2412,8 +2415,9 @@ valid request keeps its code under every contract: `validate` exits 1 (a structu
 request that states something outside the traced model (an open facet sheet between two media) is refused with status `OUT_OF_MODEL_SCOPE` and
 termination `OUT_OF_MODEL_SCOPE`: exit 3 under `requirements` and `aggregate`, 1 under `execution`. The execution is
 `PARTIAL` only when the primary trace exhausted a budget. An auxiliary analysis that reached its budget -- the probes of
-untraced light (their own budget: the run's `max_paths` / `max_trace_steps`, each at most the Engine default; a probe
-limit below the run's is named only in the notice, not in `budgets`), the pair listing, a return-light analysis that reached `max_return_analysis_work`
+untraced light (without a power rating or a target that reads their bound, the run's `max_paths` / `max_trace_steps`,
+each at most the Engine default: a stop at that allowance is listed under the run limit it is taken from, and the notice
+states its value), the pair listing, a return-light analysis that reached `max_return_analysis_work`
 (`RETURN_ANALYSIS_BUDGET`) -- reports a notice, is listed in `outcome.execution.budgets.exhausted_by_phase` and leaves
 the execution `COMPLETED`: the exit code is then the targets' under `requirements`, and the quantities that lost a bound
 say so themselves (a plane's `power_upper_bound_W` null, a rating status `UNKNOWN`).

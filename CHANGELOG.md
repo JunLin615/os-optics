@@ -15,18 +15,21 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 
 ### Changed
 
-- **The probes of untraced light keep the default budget** (os-optics#202). The probe pass that follows ghost
-  reflections, coating transmissions and clipped light traces on the Project's `max_paths` / `max_trace_steps`, each at
-  most the default (512 paths, 2048 steps). A larger `compute_budget` no longer raises it: the kit's aspheric-lens case
-  (8192 / 200000) spends about 11 s instead of 217 s in `untraced_light` on a shared Linux host. Light the probes leave is
-  recorded as before (a `MAX_PATHS` notice, which now states the probes' budget, a `BUDGET` part in each plane's
-  `value_basis`, `MAX_PATHS` on the targets and exposures it leaves undecided). Results change in three ways. A probe
-  limit below the run's is not listed in `outcome.execution.budgets` (the run's limit was not reached), so `exhausted`
-  can be empty while the notice reports the probes' stop. Where the probes stop at the default, the notice and a dark
-  plane's `suggested_action` say that a larger budget follows no more of that light and point to
-  `os-optics results ghosts`; this changes the notice of a run at exactly the default budget. A power target or rating
-  that a raised budget decided through a tighter upper bound may now stay `INDETERMINATE`, and no budget setting
-  changes that.
+- **The probes of untraced light keep the default budget unless a power requirement reads them** (os-optics#202). The
+  probe pass that follows ghost reflections, coating transmissions and clipped light traces on the Project's
+  `max_paths` / `max_trace_steps`, as before and byte for byte, when the Project declares a power rating or a target
+  that reads that light's bound (`power_W`, `coherent_power_W`, the detector metrics, the two-beam irradiance and
+  visibility metrics, `power_rating_utilization`). Otherwise each limit is at most the default (512 paths, 2048 steps),
+  so a larger `compute_budget` no longer raises it: the kit's aspheric-lens case (8192 / 200000, spot-size targets)
+  spends REPRO_TIME in `untraced_light` instead of 217 s on a shared Linux host. Light the probes leave is recorded as
+  before: a `MAX_PATHS` notice, which now states the probes' allowance, the stop in
+  `outcome.execution.budgets.exhausted_by_phase.untraced_light` under the run limit the allowance comes from, a
+  `BUDGET` part in each plane's `value_basis`, and `MAX_PATHS` on the targets it leaves undecided. Where the probes stop
+  at the default without such a requirement, the notice and a dark plane's `suggested_action` say that a larger budget
+  follows no more of that light, and point to declaring the power target or to `os-optics results ghosts`. This also
+  changes the notice of such a run at exactly the default budget (snapshot `trace_freeform_surfaces`). A beam or
+  two-beam geometry target on a plane where it selects no traced beam reads only whether untraced light may arrive, so
+  without a power target there it may stay undecided where a raised budget finished the cascade.
 
 - **Facet solids around optics** (os-optics#92). The optical-solid check (`project check`, `project solids`, every run)
   takes a `FACET_SOLID`'s closed facets as its body, convex or not, instead of the box around them: a lens may sit inside

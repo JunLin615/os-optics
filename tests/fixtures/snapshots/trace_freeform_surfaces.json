@@ -371,7 +371,7 @@
     "untraced_power_W": 8.999217225934918e-07
    },
    "status": "NOT_APPLICABLE",
-   "suggested_action": "the probes' budget is the run's max_paths / max_trace_steps, each at most the Engine default (512 paths and 2048 steps): a run budget above it follows no more of this light; analyse the ghosts with 'os-optics results ghosts' (its own max_paths / max_trace_steps), or trace the reflections of the surfaces involved"
+   "suggested_action": "without a power rating or a target that reads this light's bound, the probes' budget is the run's max_paths / max_trace_steps, each at most the Engine default (512 paths and 2048 steps): a run budget above it follows no more of this light; declare the requirement it matters for (a power_W, coherent_power_W, detector or two-beam irradiance target on the plane, or a power rating), which keeps the run's budget for the probes, or analyse the ghosts with 'os-optics results ghosts' (its own max_paths / max_trace_steps), or trace the reflections of the surfaces involved"
   }
  ],
  "layout": null,
@@ -543,7 +543,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "1167d6ddd21bfcf05bc7bb39e4b2fbabf3d080d037a96e28673b33baf6399fb9",
   "random_seed": null,
-  "result_hash": "7cdc834b20e5375f3d8115b7b37f88e1c862eed4c9758451149ffc3e704686d0",
+  "result_hash": "992fa4d6421513b9ce14c459e2d070ad70c0de1081aca88004ad198a0d16a93b",
   "trace_hash": "2a0074b8d822870861cc8f309cb58b1c684c8bb29f8077dffbf039f87c8e7600",
   "warnings": []
  },

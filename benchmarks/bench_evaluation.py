@@ -30,8 +30,9 @@ Fixtures (``benchmarks/evaluation/``, catalog-free Project documents):
   f96b500 (same owner, MIT licence; copied byte for byte, SHA-256 ``3a21f175...97c22c8``), nine field x wavelength
   Gaussian sources and one image plane, with the case's raised compute budget (8192 paths, 200000 steps). It is the
   profile of issue #202: ten uncoated faces make a ghost cascade far beyond any budget, so its untraced-light probes run
-  to their own budget, at most the Engine default (``validation.untraced.probe_budget``: 2048 steps, whatever the run's
-  budget); before that bound they followed 8192 probe paths (51895 steps, minutes). Its complete evaluation is
+  to their budget. It declares spot sizes and no power rating, so that is their allowance, at most the Engine default
+  (``validation.untraced.probe_budget``: 2048 steps, whatever the run's budget); before it they followed 8192 probe paths
+  (51895 steps, minutes), as they still do with a power target on its image plane. Its complete evaluation is
   ``COMPLETED`` with ``max_trace_steps`` listed under ``untraced_light``; the phase list reports ``untraced_light``
   against ``readings``. Three of its nine targets are UNMET, so ``os-optics project run`` exits 1 on it: name it after a
   default fixture, or with ``--cold-runs 0`` (the fresh processes run on the first fixture).

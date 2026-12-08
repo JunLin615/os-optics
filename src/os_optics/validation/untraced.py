@@ -36,9 +36,11 @@ and strongest first, down to the negligible level of its line (below). The probe
 arrival (its received power), or beside the plane's active area with a non-negligible Gaussian tail on it; probe light
 whose fate the probe does not know (its trace budget, interaction limit, a path ended out of model scope, light at the
 power floor, a branch the budget did not reach -- then also a ``MAX_PATHS`` issue) may reach every plane. The probes'
-trace budget is their own (``probe_budget``): the run's ``max_paths`` / ``max_trace_steps``, each at most the Engine's
-default, so a run that raises its budget for its beam trace does not raise the probes' with it (a ghost cascade of
-uncoated optics grows by several branches per order and ends at the budget, whatever its size). Light at the
+trace budget (``probe_budget``) is the run's ``max_paths`` / ``max_trace_steps`` where the Project declares a power rating
+or a target whose assessment reads the untraced light's bound (``metrics.UNTRACED_BOUND_METRICS``), and otherwise the
+run's, each at most the Engine's default: a run that raises its budget for its beam trace does not raise the probes'
+with it unless a declared requirement reads what they bound (a ghost cascade of uncoated optics grows by several
+branches per order and ends at the budget, whatever its size). Light at the
 interaction limit may be stored in a cavity: it is never left out as negligible, whatever its power
 (``STORED_KINDS``). A branch of light that passes beside an element (beyond its support) does not meet that element's
 surfaces on its way past.
@@ -210,57 +212,70 @@ class Probes:
     affected_source_ids: tuple[str, ...] = ()
     #: the pass's (paths, steps) where ``probe_budget`` lowered the run's budget for it (None: the run's own budget)
     own_budget: tuple[int, int] | None = None
+    #: the pass ran on the probes' allowance (``probe_budget``: no declared power rating or target read its bound), at
+    #: most the Engine default, whether or not that lowered the run's budget
+    capped: bool = False
 
 
-#: The probe pass's trace budget when the run's is larger: the Engine's default trace budget (``NumericalConfig``).
+#: The probe pass's trace budget when the run's is larger and nothing declared reads its bound: the Engine's default
+#: trace budget (``NumericalConfig``).
 PROBE_DEFAULT_PATHS: int = NumericalConfig.model_fields[MAX_PATHS].default
 PROBE_DEFAULT_STEPS: int = NumericalConfig.model_fields[MAX_TRACE_STEPS].default
 #: The names of the probe pass's own limits, where they are lower than the run's (issues, ``Probes.exhausted``), and the
-#: run budget each one is taken from. They are no budget of the run: ``outcome.execution.budgets`` does not list them
-#: (``validation/outcome.py``; the result contract's ``BudgetNameV1`` has no such names), the notice states their values.
+#: run budget each one is taken from: ``outcome.execution.budgets`` records a stop at one under the run budget's name
+#: (``validation/outcome.py``; the result contract's ``BudgetNameV1`` has no other names), the notice states its value.
 MAX_PROBE_PATHS = "max_probe_paths"
 MAX_PROBE_STEPS = "max_probe_steps"
 PROBE_BUDGET_OF = {MAX_PROBE_PATHS: MAX_PATHS, MAX_PROBE_STEPS: MAX_TRACE_STEPS}
 
 
-def probe_budget(cfg: NumericalConfig) -> tuple[int, int]:
-    """The (paths, steps) of a probe pass: the run's ``max_paths`` / ``max_trace_steps``, each at most the Engine's default
+def probe_budget(cfg: NumericalConfig, run_budget: bool = False) -> tuple[int, int]:
+    """The (paths, steps) of a probe pass. ``run_budget`` (the Project declares a power rating or a target whose
+    assessment reads the untraced light's bound: ``validation/pipeline.py``): the run's ``max_paths`` /
+    ``max_trace_steps``. Otherwise the probes' allowance: each of them at most the Engine's default
     (``PROBE_DEFAULT_PATHS`` / ``PROBE_DEFAULT_STEPS``). The probes follow ghosts of ghosts strongest first down to the
     negligible level; with uncoated optics that cascade grows by several branches per order and ends at the budget, so a
-    run that raises its budget for its beam trace would otherwise pay for many more probes and only tighten an upper bound.
-    Light the probe budget leaves unfollowed is booked as today (``PROBE_BUDGET``; a ``MAX_PATHS`` notice); the ghost
-    analysis (``results.ghosts``) follows ghosts with a budget of its own."""
+    run that raises its budget for its beam trace would otherwise pay for many more probes to tighten bounds nothing it
+    declares reads. Light the probe budget leaves unfollowed is booked as before (``PROBE_BUDGET``; a ``MAX_PATHS``
+    notice); the ghost analysis (``results.ghosts``) follows ghosts with a budget of its own."""
+    if run_budget:
+        return cfg.max_paths, cfg.max_trace_steps
     return min(cfg.max_paths, PROBE_DEFAULT_PATHS), min(cfg.max_trace_steps, PROBE_DEFAULT_STEPS)
 
 
 def probe_budget_raisable(cfg: NumericalConfig, exhausted) -> bool:
-    """Whether a larger run budget lets a probe pass that stopped on the limits ``exhausted`` (``Probes.exhausted``, or
-    the ``budget`` of its ``MAX_PATHS`` notice) follow more of its light: one of them is the run's own limit, below the
-    Engine default (``probe_budget``). A limit at the default (the run's at or above it, ``max_probe_*`` where the run's
-    is above) is the probes' cap: no run budget raises it. Without a named limit: whether the run's budget is below the
-    default in either."""
+    """Whether a larger run budget lets a probe pass on the probes' allowance (``probe_budget`` without ``run_budget``)
+    that stopped on the limits ``exhausted`` (``Probes.exhausted``, or the ``budget`` of its ``MAX_PATHS`` notice) follow
+    more of its light: one of them is the run's own limit, below the Engine default. A limit at the default (the run's at
+    or above it, ``max_probe_*`` where the run's is above) is the allowance's cap: no run budget raises it. Without a named
+    limit: whether the run's budget is below the default in either. (A pass on the run's budget always follows more with a
+    larger one.)"""
     below = {MAX_PATHS: cfg.max_paths < PROBE_DEFAULT_PATHS, MAX_TRACE_STEPS: cfg.max_trace_steps < PROBE_DEFAULT_STEPS}
     names = tuple(exhausted)
     return any(below.get(name, False) for name in names) if names else any(below.values())
 
 
 def probe_budget_capped_action() -> str:
-    """What to do about light a probe pass at its cap left unfollowed (``probe_budget_raisable`` false): a larger run budget
-    follows no more of it."""
-    return (f"the probes' budget is the run's max_paths / max_trace_steps, each at most the Engine default "
-            f"({PROBE_DEFAULT_PATHS} paths and {PROBE_DEFAULT_STEPS} steps): a run budget above it follows no more of this "
-            "light; analyse the ghosts with 'os-optics results ghosts' (its own max_paths / max_trace_steps), or trace the "
-            "reflections of the surfaces involved")
+    """What to do about light a probe pass at the allowance's cap left unfollowed (``probe_budget_raisable`` false): a
+    larger run budget follows no more of it; declaring the requirement that reads it keeps the run's budget for the
+    probes."""
+    return (f"without a power rating or a target that reads this light's bound, the probes' budget is the run's max_paths / "
+            f"max_trace_steps, each at most the Engine default ({PROBE_DEFAULT_PATHS} paths and {PROBE_DEFAULT_STEPS} steps): "
+            "a run budget above it follows no more of this light; declare the requirement it matters for (a power_W, "
+            "coherent_power_W, detector or two-beam irradiance target on the plane, or a power rating), which keeps the run's "
+            "budget for the probes, or analyse the ghosts with 'os-optics results ghosts' (its own max_paths / "
+            "max_trace_steps), or trace the reflections of the surfaces involved")
 
 
 def follow_untraced(trace: TraceOutput, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig,
                     lines: set[LineKey] | None = None, watch: frozenset[str] = frozenset(),
-                    levels: dict[LineKey, float] | None = None) -> Probes:
+                    levels: dict[LineKey, float] | None = None, *, run_budget: bool = True) -> Probes:
     """Probe traces of the untraced branches of ``lines`` (every line when ``None``), strongest first over all roots;
     ``watch``: surfaces whose near misses the probes record too (``Tracer``). ``levels``: a deeper pass for the exposures
     over the lines it names -- their untraced branches and the branches the trace left out as negligible
     (``TraceOutput.faint_branches``) above the line's level, followed down to it (``Tracer(follow_W=levels)``); the left-out
-    branches at or below it stay left out."""
+    branches at or below it stay left out. ``run_budget``: the pass traces on the run's budget; ``False``: on the probes'
+    allowance (``probe_budget``)."""
     left: dict[LineKey, float] = {}
     root: dict[LineKey, float] = {}
     if levels is None:
@@ -280,7 +295,7 @@ def follow_untraced(trace: TraceOutput, scene: Scene, library: MaterialLibrary, 
     if not branches:
         return Probes(left_out_W=left, levels=dict(levels or {}), left_out_root=root)
     probe = Tracer(scene, library, cfg, include_pupil=False, watch=watch, follow_W=levels, bounding=True)
-    paths, steps = probe_budget(cfg)
+    paths, steps = probe_budget(cfg, run_budget)
     lowered = (paths, steps) != (cfg.max_paths, cfg.max_trace_steps)
     if lowered:  # (the probes' own budget: the same scheduler, ordering grid and interaction limit, smaller counts)
         probe.schedule = TraceScheduler(paths, steps, cfg.max_interactions_per_path, probe.order_quantum_W)
@@ -300,7 +315,7 @@ def follow_untraced(trace: TraceOutput, scene: Scene, library: MaterialLibrary, 
         exhausted = tuple(own.get(name, name) for name in exhausted)
     return Probes(results, limit, left, dict(levels or {}), budget, root,
                   exhausted, probe.schedule.affected_path_ids, probe.schedule.affected_source_ids,
-                  (paths, steps) if lowered else None)
+                  (paths, steps) if lowered else None, not run_budget)
 
 
 def probe_budget_issues(probes: Probes, cfg: NumericalConfig,
@@ -328,10 +343,12 @@ def probe_budget_issues(probes: Probes, cfg: NumericalConfig,
         shown = ""
         if probes.own_budget is not None:
             own = {MAX_PROBE_PATHS: paths, MAX_PROBE_STEPS: steps}
-            shown = f", the probes' own budget; the run's is {cfg.max_paths} paths and {cfg.max_trace_steps} steps"
-        # (a pass a run's own limit below the Engine default stopped keeps its advice as it was, byte for byte; one that
-        # stopped at the probes' cap -- the default, at or below the run's -- says that a larger run budget follows no more)
-        if probe_budget_raisable(cfg, probes.exhausted):
+            shown = (f", the probes' allowance without a power rating or a target that reads their bound; the run's is "
+                     f"{cfg.max_paths} paths and {cfg.max_trace_steps} steps")
+        # (a pass on the run's budget, or one a run's own limit below the Engine default stopped, keeps its advice as it
+        # was, byte for byte; one that stopped at the allowance's cap -- the default, at or below the run's -- says that a
+        # larger run budget follows no more, and what does)
+        if not probes.capped or probe_budget_raisable(cfg, probes.exhausted):
             action = "raise max_paths / max_trace_steps, or trace the reflections of the surfaces involved"
         else:
             action = probe_budget_capped_action()
@@ -381,7 +398,8 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
                 cfg: NumericalConfig, probes: Probes | None = None,
                 gains: Mapping[float, ReturnGains] | None = None,
                 limit: Callable[[str, LineKey], float] | None = None,
-                followed: dict[str, list[FollowedLight]] | None = None) -> tuple[PlaneReach, list[ValidationIssue]]:
+                followed: dict[str, list[FollowedLight]] | None = None, *,
+                run_budget: bool = True) -> tuple[PlaneReach, list[ValidationIssue]]:
     """For every observation plane and every source line no counted beam of which reaches it: the power that may still
     reach it, per hazard kind (only kinds above the line's negligible level). A line absent from a plane's map is a known
     zero there as far as this light is concerned (the ledger's unknown-fate sinks are checked separately). Also returns a
@@ -395,7 +413,8 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
     the factors of the surfaces facing each other that may return it across a plane, ``validation/resonance.py``), and the
     most field it may add to a beam irradiance anywhere on the plane (``IRRADIANCE_ROOT``; ``limit``: (plane surface id, line) -> the
     square root of the diffraction limit of 1 W of that line there, W/mm^2). Without it only the lines dark somewhere are
-    probed. Light of a probe at the interaction limit is never left out (it may be stored in a cavity).
+    probed (on the run's budget, or with ``run_budget`` false on the probes' allowance: ``probe_budget``). Light of a
+    probe at the interaction limit is never left out (it may be stored in a cavity).
 
     ``followed`` (a dict to fill): observation id -> the contributions of followed light on that plane, one per probe
     crossing, tail and partial crossing whose kind is above the line's negligible level there
@@ -415,7 +434,7 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
     every = probes is not None
     relevant = set(inputs) if every else needed
     if probes is None:  # probe traces of the untraced branches of lines that are dark somewhere
-        probes = follow_untraced(trace, scene, library, cfg, needed) if needed else Probes()
+        probes = follow_untraced(trace, scene, library, cfg, needed, run_budget=run_budget) if needed else Probes()
     arriving: dict[tuple[str, LineKey], dict[str, float]] = {}  # (plane, line) -> kind -> power arriving
     roots: dict[tuple[str, LineKey], dict[str, float]] = {}  # (plane, line) -> kind -> sum of sqrt(power) of its arrivals
     unfollowed: dict[LineKey, dict[str, float]] = {}  # line -> kind -> probe power of unknown fate (any plane)

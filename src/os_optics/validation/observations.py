@@ -848,10 +848,13 @@ def _beyond_the_reach(obs: ObservationResult, budget: PowerBudget, cfg: Numerica
 
 def grade_unlit_planes(observations: list[ObservationResult], issues: list[ValidationIssue], budget: PowerBudget | None,
                        cfg: NumericalConfig, reach: PlaneReach | None = None,
-                       partial_before: dict[str, tuple[str | None, ...]] | None = None,
-                       ) -> tuple[list[ObservationResult], list[ValidationIssue]]:
+                       partial_before: dict[str, tuple[str | None, ...]] | None = None, *,
+                       probes_run_budget: bool = True) -> tuple[list[ObservationResult], list[ValidationIssue]]:
     """Grade each plane that no traced beam reaches (the ``OBSERVATION_NOT_REACHED`` / ``ZERO_POWER`` issue built with it).
-    The grade, the message and the issue are functions of the physics only (the target's result says what it decides).
+    The grade, the message and the issue are functions of the physics only (the target's result says what it decides),
+    with the probes' budget (``probes_run_budget``: they traced on the run's budget; false: on their allowance, which a
+    declared power requirement lifts -- ``untraced.probe_budget``; the action for light left at the allowance's cap says
+    so).
 
     * Launched power of unknown fate (trace budget, interaction limit, a path ended out of model scope, a line not launched,
       light at the power floor) may reach the plane: whether light reaches it is not known -- ``UNKNOWN``. Its power stays
@@ -924,10 +927,11 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
                                                f"not followed ({fate.describe()}): whether light reaches it is not known")
         graded[obs.observation_id] = status
         out_obs.append(obs.model_copy(update={"status": status, "message": message}))
-    # (the probe passes' budget notices: where every one stopped at the probes' cap, a larger run budget follows no more of
-    # the light they left -- ``untraced.probe_budget_raisable``)
+    # (the probe passes' budget notices: where the probes traced on their allowance (``probes_run_budget`` false:
+    # ``untraced.probe_budget``) and every one stopped at its cap, a larger run budget follows no more of the light they
+    # left -- ``untraced.probe_budget_raisable``)
     probe_notices = [i for i in issues if i.code is ErrorCode.MAX_PATHS and i.location == "untraced_light"]
-    probe_capped = bool(probe_notices) and not any(
+    probe_capped = not probes_run_budget and bool(probe_notices) and not any(
         probe_budget_raisable(cfg, i.numerical_context.get("budget") or ()) for i in probe_notices)
     out_issues = []
     for issue in issues:
