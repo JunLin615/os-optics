@@ -3662,7 +3662,8 @@ corner, put their `erf` integral over the array on it (1e-6), never more than th
   meets -- refracted, reflected, split, absorbed, clipped like any traced beam -- with the pupil rays of two whole rings
   of the beam it leaves (its Gaussian state checked against them where it meets a surface; where a traced beam's power
   that passes is not computed it goes on with its whole power, an upper bound), within its own trace budget
-  (`max_paths`, `max_trace_steps` for all probes together). The probe's own untraced light (a ghost of
+  (the run's `max_paths` / `max_trace_steps`, each at most the Engine default of 512 paths and 2048 steps, for all probes
+  together: a budget raised for the beam trace does not raise it; KNOWN_LIMITATIONS). The probe's own untraced light (a ghost of
   the ghost, and so on) is followed the same way, recursively and strongest first, to every order above the negligible
   level; a branch at or below it is not followed. The branch reaches the plane when its probe (or a descendant) arrives
   there (what the plane receives from it) or crosses it beside the active area with a non-negligible Gaussian tail on

@@ -302,7 +302,10 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   (PHYSICS_SCOPE P10: an untraced Fresnel reflection or coating transmission, the
   part of a beam booked `CLIPPED` that passes the opening, light passing beside an element, a beam's tail on an active
   area it is not counted on), each followed through the optics by a probe trace (with its own ghosts, to every order above
-  `negligible_power_fraction` x the line power): `untraced_power_W` then includes the
+  `negligible_power_fraction` x the line power, within the probes' own budget: the run's `max_paths` / `max_trace_steps`,
+  each at most the Engine default, KNOWN_LIMITATIONS; the light it leaves unfollowed is a `BUDGET` part (code
+  `MAX_PATHS`) of the plane power's `value_basis`, and the limit is listed under `outcome.execution.budgets.exhausted_by_phase.untraced_light`
+  by the run budget's name, its `MAX_PATHS` notice stating the probes' values): `untraced_power_W` then includes the
   power of that light where it arrives at the plane, on a plane the line's traced beams reach too (a lens ghost beside
   the main beam), and `power_upper_bound_W` is the traced light plus that light and the light left out as negligible --
   the upper end of a `power_W` target's interval on a plane whose traced value is the model's (a sampled value takes no

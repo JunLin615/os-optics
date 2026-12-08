@@ -35,7 +35,10 @@ rays (its bounds alone decide). Its own untraced light (a ghost of the ghost, ..
 and strongest first, down to the negligible level of its line (below). The probe reaches a plane when it crosses it as an
 arrival (its received power), or beside the plane's active area with a non-negligible Gaussian tail on it; probe light
 whose fate the probe does not know (its trace budget, interaction limit, a path ended out of model scope, light at the
-power floor, a branch the budget did not reach -- then also a ``MAX_PATHS`` issue) may reach every plane. Light at the
+power floor, a branch the budget did not reach -- then also a ``MAX_PATHS`` issue) may reach every plane. The probes'
+trace budget is their own (``probe_budget``): the run's ``max_paths`` / ``max_trace_steps``, each at most the Engine's
+default, so a run that raises its budget for its beam trace does not raise the probes' with it (a ghost cascade of
+uncoated optics grows by several branches per order and ends at the budget, whatever its size). Light at the
 interaction limit may be stored in a cavity: it is never left out as negligible, whatever its power
 (``STORED_KINDS``). A branch of light that passes beside an element (beyond its support) does not meet that element's
 surfaces on its way past.
@@ -76,6 +79,7 @@ from ..optics.rays.tracer import (
     Tracer,
     TraceOutput,
 )
+from ..optics.rays.scheduler import MAX_PATHS, MAX_TRACE_STEPS, TraceScheduler
 from ..optics.rays.hits import SurfaceHit
 from ..scene.model import Scene
 from .resonance import ReturnGains
@@ -204,6 +208,28 @@ class Probes:
     exhausted: tuple[str, ...] = ()
     affected_path_ids: tuple[str, ...] = ()
     affected_source_ids: tuple[str, ...] = ()
+    #: the pass's (paths, steps) where ``probe_budget`` lowered the run's budget for it (None: the run's own budget)
+    own_budget: tuple[int, int] | None = None
+
+
+#: The probe pass's trace budget when the run's is larger: the Engine's default trace budget (``NumericalConfig``).
+PROBE_DEFAULT_PATHS: int = NumericalConfig.model_fields[MAX_PATHS].default
+PROBE_DEFAULT_STEPS: int = NumericalConfig.model_fields[MAX_TRACE_STEPS].default
+#: The names of the probe pass's own limits, where they are lower than the run's (issues, ``Probes.exhausted``), and the
+#: run budget each one is taken from: ``outcome.execution.budgets`` records the run budget's name (``validation/outcome.py``).
+MAX_PROBE_PATHS = "max_probe_paths"
+MAX_PROBE_STEPS = "max_probe_steps"
+PROBE_BUDGET_OF = {MAX_PROBE_PATHS: MAX_PATHS, MAX_PROBE_STEPS: MAX_TRACE_STEPS}
+
+
+def probe_budget(cfg: NumericalConfig) -> tuple[int, int]:
+    """The (paths, steps) of a probe pass: the run's ``max_paths`` / ``max_trace_steps``, each at most the Engine's default
+    (``PROBE_DEFAULT_PATHS`` / ``PROBE_DEFAULT_STEPS``). The probes follow ghosts of ghosts strongest first down to the
+    negligible level; with uncoated optics that cascade grows by several branches per order and ends at the budget, so a
+    run that raises its budget for its beam trace would otherwise pay for many more probes and only tighten an upper bound.
+    Light the probe budget leaves unfollowed is booked as today (``PROBE_BUDGET``; a ``MAX_PATHS`` notice); the ghost
+    analysis (``results.ghosts``) follows ghosts with a budget of its own."""
+    return min(cfg.max_paths, PROBE_DEFAULT_PATHS), min(cfg.max_trace_steps, PROBE_DEFAULT_STEPS)
 
 
 def follow_untraced(trace: TraceOutput, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig,
@@ -233,6 +259,10 @@ def follow_untraced(trace: TraceOutput, scene: Scene, library: MaterialLibrary, 
     if not branches:
         return Probes(left_out_W=left, levels=dict(levels or {}), left_out_root=root)
     probe = Tracer(scene, library, cfg, include_pupil=False, watch=watch, follow_W=levels, bounding=True)
+    paths, steps = probe_budget(cfg)
+    lowered = (paths, steps) != (cfg.max_paths, cfg.max_trace_steps)
+    if lowered:  # (the probes' own budget: the same scheduler, ordering grid and interaction limit, smaller counts)
+        probe.schedule = TraceScheduler(paths, steps, cfg.max_interactions_per_path, probe.order_quantum_W)
     results = tuple(zip(branches, probe.trace_probes(branches)))
     limit: dict[LineKey, float] = {}
     for flow in probe.out.power_flows:
@@ -242,8 +272,14 @@ def follow_untraced(trace: TraceOutput, scene: Scene, library: MaterialLibrary, 
         left[key] = left.get(key, 0.0) + power
         root[key] = root.get(key, 0.0) + probe.out.left_out_root.get(key, math.sqrt(power))
     budget = bool(limit) or any(not outcome.traced or outcome.not_followed for _, outcome in results)
+    exhausted = probe.schedule.exhausted
+    if lowered:  # (a limit the probe budget lowered is named as the probes' own)
+        own = {MAX_PATHS: MAX_PROBE_PATHS if paths < cfg.max_paths else MAX_PATHS,
+               MAX_TRACE_STEPS: MAX_PROBE_STEPS if steps < cfg.max_trace_steps else MAX_TRACE_STEPS}
+        exhausted = tuple(own.get(name, name) for name in exhausted)
     return Probes(results, limit, left, dict(levels or {}), budget, root,
-                  probe.schedule.exhausted, probe.schedule.affected_path_ids, probe.schedule.affected_source_ids)
+                  exhausted, probe.schedule.affected_path_ids, probe.schedule.affected_source_ids,
+                  (paths, steps) if lowered else None)
 
 
 def probe_budget_issues(probes: Probes, cfg: NumericalConfig,
@@ -266,15 +302,30 @@ def probe_budget_issues(probes: Probes, cfg: NumericalConfig,
     issues: list[ValidationIssue] = []
     if budget_W > 0.0:
         # (a notice: an auxiliary analysis ran out of its budget; the planes and surfaces that lost a bound say so)
+        paths, steps = probes.own_budget or (cfg.max_paths, cfg.max_trace_steps)
+        own: dict[str, int] = {}
+        shown = ""
+        if probes.own_budget is not None:
+            own = {MAX_PROBE_PATHS: paths, MAX_PROBE_STEPS: steps}
+            shown = f", the probes' own budget; the run's is {cfg.max_paths} paths and {cfg.max_trace_steps} steps"
+        # (a pass on the run's own budget keeps its notice as it was, byte for byte; one on the probes' own budget says
+        # that a run budget above the Engine default follows no more of this light)
+        if probes.own_budget is None:
+            action = "raise max_paths / max_trace_steps, or trace the reflections of the surfaces involved"
+        else:
+            action = (f"the probes' budget is the run's max_paths / max_trace_steps, each at most the Engine default "
+                      f"({PROBE_DEFAULT_PATHS} paths and {PROBE_DEFAULT_STEPS} steps): a run budget above it follows no more of "
+                      "this light; analyse the ghosts with 'os-optics results ghosts' (its own max_paths / max_trace_steps), "
+                      "or trace the reflections of the surfaces involved")
         issues.append(make_issue(
             ErrorCode.MAX_PATHS, Status.NOT_APPLICABLE,
             f"the trace budget for following untraced light (ghost reflections, coating transmissions, clipped light, "
-            f"{cfg.max_paths} paths and {cfg.max_trace_steps} steps) was reached: {skipped} untraced branches and "
+            f"{paths} paths and {steps} steps{shown}) was reached: {skipped} untraced branches and "
             f"{budget_W:.4g} W were not followed, so a plane no traced beam reaches is not known to be dark where that light "
             "could arrive", location="untraced_light", phase="untraced_light", budget=list(probes.exhausted), untraced_branches=skipped,
             affected_path_ids=list(probes.affected_path_ids), affected_source_ids=list(probes.affected_source_ids),
-            untraced_power_W=budget_W, max_paths=cfg.max_paths, max_trace_steps=cfg.max_trace_steps,
-            suggested_action="raise max_paths / max_trace_steps, or trace the reflections of the surfaces involved"))
+            untraced_power_W=budget_W, max_paths=cfg.max_paths, max_trace_steps=cfg.max_trace_steps, **own,
+            suggested_action=action))
     for _, outcome in selected:
         for flow in outcome.flows:
             if flow.kind != SINK_INTERACTION_LIMIT:

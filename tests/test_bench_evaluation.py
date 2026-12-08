@@ -252,7 +252,7 @@ def test_the_field_of_a_readings_evaluation_equals_the_complete_run_s():
         assert BENCH._comparable(readings.results().field("P", request)) == BENCH._comparable(complete.field("P", request))
 
 
-@pytest.mark.parametrize("name", BENCH.FIXTURES)
+@pytest.mark.parametrize("name", BENCH.FIXTURES + BENCH.ON_REQUEST_FIXTURES)
 def test_every_fixture_evaluates_its_readings_without_the_plane_bounds(name):
     session = EvaluationSession()
     evaluation = session.evaluate(BENCH.document(name), outputs=("readings",))
