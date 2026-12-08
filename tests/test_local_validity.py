@@ -714,6 +714,14 @@ def test_a_compiled_element_is_never_reused_under_other_tolerances():
         second.elements[0].envelopes[1].coating.kind) == 5.0
     assert second.design_point.source("design_point_angle_beamsplitter_deg") == "PROJECT"
     assert len(cache) == 1  # the latest lowering's element only
+    # (a session's bounded cache keeps both: the third lowering takes the first one's element, never the second's)
+    from os_optics.local import CompiledElementCache  # noqa: PLC0415
+
+    kept = CompiledElementCache()
+    hashes = [lower_project(project, catalog, compiled=kept).engine_input_hash
+              for project in (_splitter_fold(4.0), _splitter_fold(4.0, {"single_angle_deg": {"beamsplitter": 5}}), _splitter_fold(4.0))]
+    assert hashes == [first.engine_input_hash, second.engine_input_hash, first.engine_input_hash]
+    assert len(kept) == 2 and kept.counts()["compiled_elements"] == 2 and kept.counts()["reused_elements"] == 1
 
 
 def test_the_check_before_the_run_reads_the_projects_wavelength_tolerance():

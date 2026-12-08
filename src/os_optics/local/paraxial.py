@@ -832,7 +832,7 @@ def _light_record(rule: str, direction: Vector, sources: Sequence[Any], notes: S
 
 def _lay_out(project: Any, ids: Sequence[str], wavelength_nm: float, axis: str | None, *, source_id: str | None, catalog: Any,  # noqa: C901 - one flat check list
              cavity: bool = False, tolerance: CoaxialTolerance = CoaxialTolerance(), set_aside: Sequence[Mapping[str, Any]] | None = None,
-             cache: dict[Any, Any] | None = None, model_kind: str | None = None) -> _Layout:
+             cache: Any = None, model_kind: str | None = None) -> _Layout:
     """Place the components on the optical axis (module docstring). ``cavity``: the components are a linear cavity listed from one
     end mirror to the other (``os_optics.local.cavity``): the light starts at the first mirror, met on its reflecting side, and
     the last stretch of the axis (back from the last mirror) is the return pass, so it is not checked for crossings. ``set_aside``:
@@ -973,12 +973,13 @@ def _lay_out(project: Any, ids: Sequence[str], wavelength_nm: float, axis: str |
 
 
 def paraxial_analysis(project: Any, request: Mapping[str, Any], *, catalog: Any = None, model_kind: str | None = None,
-                      compiled: dict[Any, Any] | None = None) -> dict[str, Any]:
+                      compiled: Any = None) -> dict[str, Any]:
     """The paraxial analysis of placed components (module docstring). ``project``: a Project (as ``load_project`` takes it);
     ``catalog``: a catalog release instead of the one the Project pins; ``model_kind``: the simulation model of catalog
-    products that publish several (``lower_project``). ``compiled``: a dictionary of compiled elements the caller keeps
-    across lowerings (``lower_project``'s): the Project's elements it holds are reused, and it is left holding the elements
-    of this Project alone (a catalog product is held by the catalog object it compiled from: a ``catalog`` given as a
+    products that publish several (``lower_project``). ``compiled``: compiled elements the caller keeps across lowerings
+    (``lower_project``'s): the Project's elements it holds are reused; a ``CompiledElementCache`` keeps them within its
+    bound with those of earlier Projects, and a plain dictionary is left holding the elements of this Project alone (a
+    catalog product is held by the catalog object it compiled from: a ``catalog`` given as a
     document or a path is loaded anew by each call, so only a loaded catalog or the pinned release reuses products). The
     reply does not depend on it. ``EvaluationSession.paraxial_analysis`` passes its session's.
     Raises ``ParaxialError`` for a request it cannot answer and ``LocalRunError`` for a Project the runtime cannot lower."""
@@ -987,7 +988,7 @@ def paraxial_analysis(project: Any, request: Mapping[str, Any], *, catalog: Any 
 
 
 def _analysed(project: Any, request: Mapping[str, Any], *, catalog: Any = None, model_kind: str | None = None,
-             compiled: dict[Any, Any] | None = None) -> tuple[dict[str, Any], Any]:
+             compiled: Any = None) -> tuple[dict[str, Any], Any]:
     """``(paraxial_analysis reply, the LoweredProject it placed the components of)``: the lowering for a caller that
     counts what it compiled (``EvaluationSession.paraxial_analysis``)."""
 

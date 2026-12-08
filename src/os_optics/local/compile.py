@@ -696,6 +696,12 @@ class ModelResolver:
 
         return ()
 
+    def declared_member(self, instance_id: str, declared: ProjectOpticalModelV1, *, where: str, member_id: str) -> CompiledElement:
+        """A ``COMPOUND`` unit's member (one array cell ``member_id``) compiled: ``compile_declared`` with this resolver. A
+        lowering that keeps compiled elements takes it from its store instead (``lowering._CachingResolver``)."""
+
+        return compile_declared(instance_id, declared, self, where=where, member_id=member_id)
+
 
 class CatalogResolver(ModelResolver):
     """Media and coatings of a catalog product: the catalog's own (``catalog:<MATERIAL_ID>``)."""
@@ -2185,7 +2191,7 @@ def _compound(instance_id: str, identity: ElementIdentity, model: CompoundModelV
         cells = ((member.member_id, member.pose),) if member.array is None else _array_cells(member)
         for cell_id, pose in cells:
             try:
-                compiled = compile_declared(instance_id, declared, resolver, where=member_where, member_id=cell_id)
+                compiled = resolver.declared_member(instance_id, declared, where=member_where, member_id=cell_id)
             except LocalRunError as exc:
                 problems.extend(exc.problems)
                 break

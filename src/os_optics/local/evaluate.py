@@ -30,16 +30,18 @@ either is refused while they run.
 asked for, with the local capabilities and what was added, is ``ev.scope`` / ``ev.describe_scope()`` (and the
 ``evaluation`` of a JSON reply).
 
-A session keeps, for the evaluations made through it: the catalogs it loaded, the compiled elements of the latest
-Project it lowered (by what each compiles from: product, catalog release, model kind, or declared model with the
-Project's models, materials and coatings; never its pose), the Engine build id and one ``EvaluationState`` holding the
-products of the Engine's capabilities. A candidate that differs physically (a pose, a source, a plane, a budget, a
-prescription, a material) invalidates the Engine's products. A moved element, a changed source, plane or budget reuse
-the catalog and the compiled elements; a changed prescription, material or coating of a declared model compiles the
-declared elements again, and the session then holds those in place of the earlier ones (the compiled elements it keeps
-do not grow over a candidate loop). A changed target threshold reuses every product. ``session.paraxial_analysis``
-lowers with the same catalogs and compiled elements and leaves the Engine's products in place. One evaluation (or
-analysis) at a time per session.
+A session keeps, for the evaluations made through it: the catalogs it loaded, the compiled elements of the Projects it
+lowered (a ``CompiledElementCache``: up to ``compiled_cache_size`` of them, automatic by default, least recently used
+first out), the Engine build id and one ``EvaluationState`` holding the products of the Engine's capabilities. A
+compiled element is kept by what it compiles from, never its pose: a catalog product by product, catalog release and
+model kind; a declared element, and each member of a ``COMPOUND`` unit apart, by its own model and the materials,
+coatings and member models that model names, never by the rest of the Project. A candidate that differs physically (a
+pose, a source, a plane, a budget, a prescription, a material) invalidates the Engine's products. A moved element, a
+changed source, plane or budget reuse the catalog and the compiled elements; a changed prescription, material or coating
+compiles again only the elements and members that use it (a unit holding a changed member is assembled again from its
+members), and a candidate seen before -- the base point of a finite-difference step -- reuses its elements while they
+are held. A changed target threshold reuses every product. ``session.paraxial_analysis`` lowers with the same catalogs
+and compiled elements and leaves the Engine's products in place. One evaluation (or analysis) at a time per session.
 
 A Local Validation record is made only of an evaluation that ran every capability the request enables, the
 optical-solid check and the model scope, for every declared target (what ``record`` requires; the view is not part of
@@ -106,6 +108,7 @@ from ..run_control import RunStopped, active_monitor, begin_attempt, end_attempt
 from ..validation.ray_paths import RAY_DATA_FULL, RAY_DATA_LEVELS, RayPathTrace, ray_path_recorder, ray_paths_document
 from .artifacts import recorded_status
 from .catalog import load_project
+from .compiled_cache import CompiledElementCache
 from .readings import parse_readings, read_quantities
 from .patterns import project_directory
 from . import run as stages  # (the capabilities of a local run, one function each)
@@ -167,11 +170,16 @@ class EvaluationSession:
     model of catalog products that publish several; ``runtime_kind``: the runtime the Local Validation record of a
     complete run names (default: detected). ``pattern_files`` (``{file name: bytes}``) and ``pattern_dir``: where the
     ``FILE`` modulator patterns of the Projects it evaluates are read from (``local/patterns.py``); without ``pattern_dir``,
-    the directory of a Project given as a file path.
+    the directory of a Project given as a file path. ``compiled_cache_size``: how many compiled elements (components and
+    compound members) the session keeps between lowerings, least recently used first out (``CompiledElementCache``):
+    ``None``, automatic -- twice the most one lowering used, at least 32; ``0`` keeps none, so every lowering compiles every
+    element (``ValueError`` for a negative or non-integer size).
     """
 
     def __init__(self, catalog: Any = None, model_kind: str | None = None, runtime_kind: LocalRuntimeKindV1 | str | None = None,
-                 *, pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Path | str | None = None) -> None:
+                 *, pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Path | str | None = None,
+                 compiled_cache_size: int | None = None) -> None:
+        self._compiled = CompiledElementCache(compiled_cache_size)  # (first: a bad size is refused before anything else)
         self.catalog = catalog
         self.model_kind = model_kind
         self.runtime_kind = runtime_kind
@@ -180,10 +188,9 @@ class EvaluationSession:
         self._origin_dir: Path | None = None
         self.state = EvaluationState()
         self._catalogs: dict[Any, Any] = {}
-        self._compiled: dict[Any, Any] = {}
         self._recorder: Any = None
         self._recorded_request: ValidationRequest | None = None
-        self._counts: dict[str, int] = {"evaluations": 0, "prepared": 0, "compiled_elements": 0, "reused_elements": 0}
+        self._counts: dict[str, int] = {"evaluations": 0, "prepared": 0}
         self._local_executions: dict[str, int] = {}
 
     # ------------------------------------------------------------------------------------------------------ public
@@ -230,13 +237,15 @@ class EvaluationSession:
 
     def statistics(self) -> dict[str, Any]:
         """What the session did: ``evaluations``; ``prepared`` (Projects lowered); ``compiled_elements`` /
-        ``reused_elements`` (elements compiled, and taken from the session instead: the session holds the compiled
-        elements of the latest Project it lowered); ``catalogs`` (loaded); ``executions``
+        ``reused_elements`` (component elements compiled, and taken from the session instead); ``compiled_members`` /
+        ``reused_members`` (the same for the members of the compound units it compiled: a unit taken from the session
+        takes its members with it); ``evicted_elements`` (compiled elements and members dropped for the bound);
+        ``held_elements`` (held now) and ``compiled_cache_size`` (the bound now); ``catalogs`` (loaded); ``executions``
         per capability (Engine and local; a capability whose product was reused did not execute); ``invalidations`` of
         the Engine's products by reason; ``retained``: the Engine capabilities whose products the session holds."""
 
         executions = {**self.state.executions, **self._local_executions}
-        return {**self._counts, "catalogs": len(self._catalogs),
+        return {**self._counts, **self._compiled.counts(), "catalogs": len(self._catalogs),
                 "executions": {c: executions[c] for c in (*CAPABILITY_BY_ID, *EXPORT_BY_ID) if c in executions},
                 "invalidations": dict(sorted(self.state.invalidations.items())), "retained": list(self.state.retained),
                 "engine_build_id": self.state.build_id}
@@ -255,39 +264,33 @@ class EvaluationSession:
         phase: a lowering made before the evaluations that use it (``evaluation(..., lowered=...)``) -- every configuration
         of a Project is lowered before any is traced (``local/configurations.py``)."""
 
-        known = set(self._compiled)
         lowered = stages.lowered_project(load_project(project), self.catalog, model_kind=self.model_kind, check_solids=check_solids,
                                          catalogs=self._catalogs, compiled=self._compiled, engine_state=self.state,
                                          **self._pattern_sources(project))
-        self._count_lowering(known, lowered)
+        self._count_lowering()
         return lowered
 
     def paraxial_analysis(self, project: Any, request: Mapping[str, Any]) -> dict[str, Any]:
         """``os_optics.local.paraxial_analysis(project, request)`` with this session's catalog, catalogs, model kind and
         compiled elements: the reply equals the function's with the same catalog and model kind, and the analysis of the
         Project the session evaluated last compiles none of its elements again. It is counted as a lowering
-        (``statistics``: ``prepared``, ``compiled_elements`` / ``reused_elements``) and leaves the session holding the
-        compiled elements of the Project it analysed (the configured Project for a request that names ``configuration_id``),
-        as an evaluation does; the Engine's products are not touched. Raises as ``paraxial_analysis`` does."""
+        (``statistics``: ``prepared``, ``compiled_elements`` / ``reused_elements``) and adds the elements it compiles to the
+        session's compiled elements (those of the configured Project for a request that names ``configuration_id``), as an
+        evaluation does; the Engine's products are not touched. Raises as ``paraxial_analysis`` does."""
 
         from .paraxial import _analysed
 
         document = load_project(project)
         catalog = stages.project_catalog(document, self.catalog, self._catalogs)  # (the object the session's elements compile from)
-        known = set(self._compiled)
-        reply, lowered = _analysed(document, request, catalog=catalog, model_kind=self.model_kind, compiled=self._compiled)
-        self._count_lowering(known, lowered)
+        reply, _lowered = _analysed(document, request, catalog=catalog, model_kind=self.model_kind, compiled=self._compiled)
+        self._count_lowering()
         return reply
 
     # ------------------------------------------------------------------------------------------------------ internals
-    def _count_lowering(self, known: set[Any], lowered: Any) -> None:
-        """Count one lowering: its elements compiled (those the session did not hold: ``known`` are the keys it held
-        before) and those taken from the session. By key, since a lowering drops the elements it did not use."""
+    def _count_lowering(self) -> None:
+        """Count one lowering (the elements it compiled and reused are counted by the session's ``CompiledElementCache``)."""
 
-        compiled = sum(1 for key in self._compiled if key not in known)
         self._counts["prepared"] += 1
-        self._counts["compiled_elements"] += compiled
-        self._counts["reused_elements"] += len(lowered.elements) - compiled
 
     def _pattern_sources(self, project: Any) -> dict[str, Any]:
         """Where the ``FILE`` modulator patterns of ``project`` are read from: the session's files, and its pattern directory
@@ -362,11 +365,10 @@ class EvaluationSession:
                 catalog, lowered = stages.prepare_project(document, self.catalog, model_kind=self.model_kind, solids=solids,
                                                           catalogs=self._catalogs, lowered=lowered)
             else:
-                known = set(self._compiled)
                 catalog, lowered = stages.prepare_project(document, self.catalog, model_kind=self.model_kind, solids=solids,
                                                           catalogs=self._catalogs, compiled=self._compiled, engine_state=self.state,
                                                           refuse_solids=records, **self._pattern_sources(project))
-                self._count_lowering(known, lowered)
+                self._count_lowering()
             if solids:
                 did(SOLID_CHECK)
         if records:

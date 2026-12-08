@@ -105,7 +105,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from typing import Any
 
 from pydantic import ValidationError
@@ -153,6 +153,7 @@ from ..config import NumericalConfig
 from ..contracts.project import Observation, ProjectSnapshot, Target, TargetNotAssessable
 from ..contracts.request import EngineConfiguration, ValidationRequest
 from ..manifest import hash_exact
+from ..manifest.canonical import canonical_json, sha256_hex
 from ..run_control import checkpoint
 from ..validation.alignment import ALIGNMENT_METRICS
 from ..validation.exposures import ELEMENT_METRICS
@@ -166,6 +167,7 @@ from ..validation.scope import out_of_scope_metric
 from ..validation.target_parameters import parameter_problems as _parameter_problems
 from .catalog import _validation_message, load_project, load_public_catalog, pinned_catalog_version
 from .sample_emission import bare_component, complete_request, is_sample
+from .compiled_cache import CompiledElementCache, Held, element_store
 from .compile import (
     environment_air,
     APERTURE_STOP,
@@ -833,29 +835,115 @@ def solid_check(elements: Any, project: Any, *, refuse: bool = True) -> Any:
     return solids
 
 
-def _declared_context(project: Any) -> str:
-    """The digest of what a declared model compiles from beside itself: the Project's models, materials and coatings."""
+def _exact_digest(value: Any) -> str:
+    """SHA-256 of canonical JSON with every float exactly as given (``hash_exact`` folds ``-0.0`` into ``0.0``; a compiled
+    element keeps the sign of a zero, so its key must too)."""
 
-    return hash_exact({"optical_models": [m.model_dump(mode="json") for m in project.optical_models or ()],
-                       "model_materials": [m.model_dump(mode="json") for m in project.model_materials or ()],
-                       "model_coatings": [c.model_dump(mode="json") for c in project.model_coatings or ()]})
+    return sha256_hex(canonical_json(value))
 
 
-def _compiled(cache: dict[Any, Any] | None, key: tuple[Any, ...], compile_: Any) -> Any:
-    """``compile_()``, or the element ``cache`` holds under ``key`` (a compiled element depends on its model, materials,
-    coatings, catalog release and model kind, never on its pose)."""
+class _CachingResolver(ProjectResolver):
+    """The Project's resolver for one lowering that keeps compiled elements in ``store`` (a ``CompiledElementCache``, or a
+    caller's dictionary: ``compiled_cache.element_store``), a ``COMPOUND`` unit's members too (``declared_member``). A copy
+    made for one compilation (``recording``) records every material, coating and model it is asked for, and so do its
+    enclosing compilations' copies (a member compiled inside a unit)."""
 
-    if cache is None:
-        return compile_()
-    element = cache.get(key)
-    if element is None:
-        element = cache[key] = compile_()
-    return element
+    def __init__(self, project: Any, design_point: DesignPointTolerances, store: Any, environment_digest: str) -> None:
+        super().__init__(project, design_point)
+        self.store = store
+        self.environment_digest = environment_digest
+        self._digests: dict[tuple[str, str], str | None] = {}  # (the digest of each named object, once per lowering)
+        self._inputs: dict[str, tuple[str, frozenset[tuple[str, str]]]] = {}  # (per model id, once per lowering)
+        self.reads: set[tuple[str, str]] | None = None
+        self.parent: _CachingResolver | None = None
+
+    def _note(self, kind: str, name: str) -> None:
+        resolver: _CachingResolver | None = self
+        while resolver is not None and resolver.reads is not None:
+            resolver.reads.add((kind, name))
+            resolver = resolver.parent
+
+    def material(self, material_id: str) -> Any:
+        self._note("material", material_id)
+        return super().material(material_id)
+
+    def coating(self, coating_id: str) -> Any:
+        self._note("coating", coating_id)
+        return super().coating(coating_id)
+
+    def model(self, model_id: str) -> Any:
+        self._note("model", model_id)
+        return super().model(model_id)
+
+    def recording(self) -> _CachingResolver:
+        """A copy for one compilation (sharing the store and the digests) that records what it is asked for, inside the
+        compilation that asked for it, if any."""
+
+        copy = object.__new__(_CachingResolver)
+        copy.__dict__.update(self.__dict__)
+        copy.reads, copy.parent = set(), (self if self.reads is not None else None)
+        return copy
+
+    def _digest(self, kind: str, name: str) -> str | None:
+        key = (kind, name)
+        if key not in self._digests:
+            found = {"material": ProjectResolver.material, "coating": ProjectResolver.coating, "model": ProjectResolver.model}[kind](self, name)
+            self._digests[key] = None if found is None else _exact_digest(found.model_dump(mode="json"))
+        return self._digests[key]
+
+    def inputs(self, declared: ProjectOpticalModelV1) -> tuple[str, frozenset[tuple[str, str]]]:
+        """``(digest, names)`` of what compiling ``declared`` reads: the materials and coatings it names
+        (``material_ids()``, ``coating_ids()``) and, for a ``COMPOUND`` unit, its member models with theirs; the digest
+        covers the model itself and each named object as declared (``None`` where the Project declares none)."""
+
+        found = self._inputs.get(declared.model_id)
+        if found is None:
+            names: set[tuple[str, str]] = set()
+            pending, seen = [declared], set()
+            while pending:
+                model = pending.pop()
+                if model.model_id in seen:
+                    continue
+                seen.add(model.model_id)
+                names.update(("material", m) for m in model.material_ids())
+                names.update(("coating", c) for c in model.coating_ids())
+                if isinstance(model.model, CompoundModelV1):
+                    for member in model.model.members:
+                        names.add(("model", member.model_id))
+                        child = ProjectResolver.model(self, member.model_id)
+                        if child is not None:
+                            pending.append(child)
+            digest = _exact_digest({"model": declared.model_dump(mode="json"),
+                                    "reads": {f"{kind}:{name}": self._digest(kind, name) for kind, name in sorted(names)}})
+            found = self._inputs[declared.model_id] = (digest, frozenset(names))
+        return found
+
+    def declared_member(self, instance_id: str, declared: ProjectOpticalModelV1, *, where: str, member_id: str) -> CompiledElement:
+        return _declared_element(self, instance_id, declared, where=where, member_id=member_id)
+
+
+def _declared_element(resolver: _CachingResolver, instance_id: str, declared: ProjectOpticalModelV1, *, where: str,
+                      member_id: str | None = None) -> CompiledElement:
+    """``compile_declared`` of ``declared`` for the component ``instance_id`` (a unit's member ``member_id``), or the
+    element the lowering's store holds under what that compilation reads (``_CachingResolver.inputs``), its instance and
+    member, the design point and the environment. A compilation that reads anything else is not kept (the key would not
+    name it): it is compiled again by the next lowering."""
+
+    digest, names = resolver.inputs(declared)
+    key = ("declared", instance_id, member_id, where, digest, resolver.design_point, resolver.environment_digest)
+
+    def compile_() -> tuple[CompiledElement, bool]:
+        recording = resolver.recording()
+        element = compile_declared(instance_id, declared, recording, where=where, member_id=member_id)
+        assert recording.reads is not None
+        return element, recording.reads <= names
+
+    return resolver.store.element(key, compile_, member=member_id is not None)
 
 
 def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None = None, check_solids: bool = True,
                   require_source: bool = True, inspect_solids: bool = True,
-                  compiled: dict[Any, Any] | None = None, engine_state: Any = None,
+                  compiled: CompiledElementCache | MutableMapping[Any, Any] | None = None, engine_state: Any = None,
                   pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Any = None,
                   require_pattern_files: bool = True) -> LoweredProject:
     """Lower ``project`` against ``catalog`` (default: the release the Project's components pin, else the active
@@ -876,11 +964,15 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
     reports the findings in ``LoweredProject.solids`` without refusing (``json_api.inspect_optical_solids``).
     ``require_source=False`` also lowers a Project without a light source (a paraxial analysis that uses none).
     ``inspect_solids=False`` leaves the check out (``LoweredProject.solids`` is ``None``): an evaluation that does not
-    request the capability ``solid_check`` (``os_optics.local.EvaluationSession``). ``compiled``: a dictionary the caller
-    keeps across lowerings, holding the compiled elements of the latest Project lowered with it, by what they compile
-    from (the product, catalog release and model kind, or the declared model with the Project's models, materials and
-    coatings), the environment and the design-point tolerances. A lowering compiles missing elements and drops unused cache
-    entries. Moving an element without changing these inputs reuses its compilation. ``engine_state``:
+    request the capability ``solid_check`` (``os_optics.local.EvaluationSession``). ``compiled``: compiled elements the
+    caller keeps across lowerings (``compiled_cache.py``), by what each compiles from -- a catalog product by the product,
+    the catalog object and release and the model kind; a declared model, and each member of a ``COMPOUND`` unit apart, by
+    its own model and the materials, coatings and member models it names (never the rest of the Project) -- with the
+    environment and the design-point tolerances, never its pose. A ``CompiledElementCache`` keeps the elements of earlier
+    lowerings too, up to its bound, least recently used first out; a plain dictionary holds those of the latest lowering
+    made with it (an entry the lowering did not use is dropped). A changed prescription, material or coating compiles again
+    only the elements and members that read it; a moved element, or a candidate seen before, reuses its compilation while
+    it is held. ``engine_state``:
     the ``EvaluationState`` of the evaluations that follow (an ``EvaluationSession``'s), through which the excitation
     trace of a ``FLUORESCENCE`` / ``RAMAN`` sample identifies the Engine build (``sample_emission.complete_request``).
 
@@ -908,7 +1000,7 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
         catalog = load_public_catalog(catalog, catalog_version=pinned_catalog_version(project) if catalog is None else None)
     environment = project.effective_environment
     air = environment_air(environment)
-    environment_key = (environment.temperature_c, environment.pressure_pa)
+    environment_digest = _exact_digest(environment.model_dump(mode="json"))
     problems: list[LocalRunProblem] = []
     # (the Engine configuration first: the design-point tolerances in it are what every element compiles under)
     stated_settings = tuple(check_numerical_settings(project.numerical_settings))
@@ -918,125 +1010,135 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
         problems.append(LocalRunProblem(LocalRunErrorCode.ENGINE_INPUT_INVALID, _validation_message(exc)))
         configuration = pure_optical_engine_configuration()
     design_point = DesignPointTolerances.of(configuration.numerical, stated_settings)
-    resolver = ProjectResolver(project, design_point)
+    store = element_store(compiled)
+    resolver = ProjectResolver(project, design_point) if store is None else _CachingResolver(project, design_point, store, environment_digest)
 
     sources: dict[str, Any] = {}
     instruments: dict[str, OpticalComponentInstanceV1] = {}
     elements: list[CompiledElement] = []
     ratings: dict[str, tuple[PowerRating, ...]] = {}
-    context: str | None = None  # (the declared models' compile context, when a cache keeps compiled elements)
-    used: set[Any] = set()  # (the keys of the caller's compiled elements this lowering reads or writes)
-    for component in project.components:
-        checkpoint()  # (a monitored run: one component lowered -- os_optics.run_control; nothing else changes)
-        where = f"component {component.instance_id}"
-        element_like = component.optical_role is not OpticalRoleV1.SOURCE and (component.product is not None or component.optical_model_id is not None)
-        misapplied = [] if element_like else [p.semantic_key for p in component.selected_parameters if p.semantic_key in POSITION_UNITS]
-        if misapplied:  # (a position parameter is simulation input: on a component that has no such position it is refused)
-            problems.append(LocalRunProblem(
-                LocalRunErrorCode.SELECTED_PARAMETERS_UNSUPPORTED,
-                f"selected parameter {', '.join(repr(key) for key in misapplied)} positions a variable attenuator; this component "
-                "is not one (an attenuator's position is the selected parameter its model names in position_parameter)",
-                where,
-            ))
-        if component.optical_role is OpticalRoleV1.SOURCE:
-            if component.product is not None:
-                problems.append(LocalRunProblem(LocalRunErrorCode.SOURCE_PRODUCT_UNSUPPORTED, "catalog source products are not published; describe the source with a custom_part and source_model", where))
-            elif component.source_model is None:
-                problems.append(LocalRunProblem(LocalRunErrorCode.SOURCE_MODEL_MISSING, "a source needs an explicit source_model (GAUSSIAN_BEAM: wavelength, power, waist, M^2, polarization; EXTENDED_EMITTER: wavelength, power, emitting surface, angular law, sampling; SAMPLED_INTENSITY: wavelength, power, intensity map, angular law, sampling; SAMPLED_FIELD: wavelength, grid, amplitude, phase, polarization, ray sampling; SPECKLE: wavelength, power, illumination, phase screen, grid, polarization, ray sampling)", where))
-            else:
-                sources[component.instance_id] = component.source_model
-            continue
-        if component.product is None:
-            if component.optical_role in TERMINAL_INSTRUMENT_ROLES:
-                if any(o.device_instance_id == component.instance_id and o.absorbing for o in project.observations):
-                    instruments[component.instance_id] = component
+    if store is not None:
+        store.begin_lowering()
+    completed = False
+    try:
+        for component in project.components:
+            checkpoint()  # (a monitored run: one component lowered -- os_optics.run_control; nothing else changes)
+            where = f"component {component.instance_id}"
+            element_like = component.optical_role is not OpticalRoleV1.SOURCE and (component.product is not None or component.optical_model_id is not None)
+            misapplied = [] if element_like else [p.semantic_key for p in component.selected_parameters if p.semantic_key in POSITION_UNITS]
+            if misapplied:  # (a position parameter is simulation input: on a component that has no such position it is refused)
+                problems.append(LocalRunProblem(
+                    LocalRunErrorCode.SELECTED_PARAMETERS_UNSUPPORTED,
+                    f"selected parameter {', '.join(repr(key) for key in misapplied)} positions a variable attenuator; this component "
+                    "is not one (an attenuator's position is the selected parameter its model names in position_parameter)",
+                    where,
+                ))
+            if component.optical_role is OpticalRoleV1.SOURCE:
+                if component.product is not None:
+                    problems.append(LocalRunProblem(LocalRunErrorCode.SOURCE_PRODUCT_UNSUPPORTED, "catalog source products are not published; describe the source with a custom_part and source_model", where))
+                elif component.source_model is None:
+                    problems.append(LocalRunProblem(LocalRunErrorCode.SOURCE_MODEL_MISSING, "a source needs an explicit source_model (GAUSSIAN_BEAM: wavelength, power, waist, M^2, polarization; EXTENDED_EMITTER: wavelength, power, emitting surface, angular law, sampling; SAMPLED_INTENSITY: wavelength, power, intensity map, angular law, sampling; SAMPLED_FIELD: wavelength, grid, amplitude, phase, polarization, ray sampling; SPECKLE: wavelength, power, illumination, phase screen, grid, polarization, ray sampling)", where))
                 else:
+                    sources[component.instance_id] = component.source_model
+                continue
+            if component.product is None:
+                if component.optical_role in TERMINAL_INSTRUMENT_ROLES:
+                    if any(o.device_instance_id == component.instance_id and o.absorbing for o in project.observations):
+                        instruments[component.instance_id] = component
+                    else:
+                        problems.append(LocalRunProblem(
+                            LocalRunErrorCode.CUSTOM_PART_UNSUPPORTED,
+                            f"a custom {component.optical_role.value} has no public simulation model: attach an absorbing observation "
+                            "plane to it (device_instance_id, absorbing = true) as its sensitive or absorbing face",
+                            where,
+                        ))
+                    continue
+                if component.optical_model_id is None:
                     problems.append(LocalRunProblem(
                         LocalRunErrorCode.CUSTOM_PART_UNSUPPORTED,
-                        f"a custom {component.optical_role.value} has no public simulation model: attach an absorbing observation "
-                        "plane to it (device_instance_id, absorbing = true) as its sensitive or absorbing face",
+                        f"a custom {component.optical_role.value} needs its optical model: declare it in the Project's optical_models "
+                        "(with its model_materials / model_coatings) and name it with optical_model_id",
                         where,
                     ))
+                    continue
+                declared = project.optical_model(component.optical_model_id)
+                assert declared is not None  # ProjectDocumentV2 resolves every optical_model_id
+                allowed = declared_model_roles(declared.model)
+                if component.optical_role not in allowed:
+                    problems.append(LocalRunProblem(
+                        LocalRunErrorCode.OPTICAL_MODEL_ROLE_MISMATCH,
+                        f"model {declared.model_id} is a {declared.model.model_kind} model; it may play optical_role "
+                        f"{', '.join(sorted(r.value for r in allowed))}, not {component.optical_role.value}",
+                        where,
+                    ))
+                    continue
+                try:
+                    if isinstance(resolver, _CachingResolver):
+                        compiled_element = _declared_element(resolver, component.instance_id, declared, where=where)
+                    else:
+                        compiled_element = compile_declared(component.instance_id, declared, resolver, where=where)
+                    element, position_problems = _positioned(component, compiled_element, where)
+                    problems.extend(position_problems)
+                    elements.append(element)
+                    ratings[component.instance_id] = _element_ratings(element, project)
+                except LocalRunError as exc:
+                    problems.extend(exc.problems)
+                except ValidationError as exc:
+                    problems.append(LocalRunProblem(LocalRunErrorCode.ENGINE_INPUT_INVALID, _validation_message(exc), where))
                 continue
-            if component.optical_model_id is None:
+            ref = component.product
+            if ref.catalog_version is not None and ref.catalog_version != catalog.catalog_version:
                 problems.append(LocalRunProblem(
-                    LocalRunErrorCode.CUSTOM_PART_UNSUPPORTED,
-                    f"a custom {component.optical_role.value} needs its optical model: declare it in the Project's optical_models "
-                    "(with its model_materials / model_coatings) and name it with optical_model_id",
+                    LocalRunErrorCode.CATALOG_VERSION_MISMATCH,
+                    f"designed against public catalog {ref.catalog_version}, but the runtime catalog is {catalog.catalog_version}",
                     where,
                 ))
                 continue
-            declared = project.optical_model(component.optical_model_id)
-            assert declared is not None  # ProjectDocumentV2 resolves every optical_model_id
-            allowed = declared_model_roles(declared.model)
-            if component.optical_role not in allowed:
+            product = catalog.get(ref.optical_sku)
+            if product is None:
+                problems.append(LocalRunProblem(LocalRunErrorCode.OPTICAL_SKU_NOT_PUBLISHED, f"{ref.optical_sku} is not published in public catalog {catalog.catalog_version}", where))
+                continue
+            if component.optical_role.value not in product.design_roles:
+                allowed = ", ".join(sorted(product.design_roles)) or "none"
                 problems.append(LocalRunProblem(
-                    LocalRunErrorCode.OPTICAL_MODEL_ROLE_MISMATCH,
-                    f"model {declared.model_id} is a {declared.model.model_kind} model; it may play optical_role "
-                    f"{', '.join(sorted(r.value for r in allowed))}, not {component.optical_role.value}",
+                    LocalRunErrorCode.PRODUCT_ROLE_MISMATCH,
+                    f"{ref.optical_sku} is a {product.category.value} product ({product.form.value}); it may play optical_role {allowed}, "
+                    f"not {component.optical_role.value}",
                     where,
                 ))
                 continue
             try:
-                if compiled is not None and context is None:
-                    context = _declared_context(project)
-                key = ("declared", component.instance_id, declared.model_id, context, design_point, environment_key)
-                used.add(key)
-                element, position_problems = _positioned(component, _compiled(compiled, key, lambda: compile_declared(
-                    component.instance_id, declared, resolver, where=where)), where)
+                def compile_product() -> tuple[CompiledElement, bool]:
+                    return compile_element(component.instance_id, product, catalog, model_kind=model_kind, environment=environment,
+                                           design_point=design_point), True
+
+                if store is None:
+                    compiled_element = compile_product()[0]
+                else:
+                    # (the release by its version and by the object the key holds alive: no other object can take its id)
+                    key = ("product", component.instance_id, ref.optical_sku, catalog.catalog_version, Held(catalog), model_kind,
+                           design_point, environment_digest)
+                    compiled_element = store.element(key, compile_product)
+                element, position_problems = _positioned(component, compiled_element, where)
                 problems.extend(position_problems)
                 elements.append(element)
-                ratings[component.instance_id] = _element_ratings(element, project)
+                ratings[component.instance_id] = _element_ratings(element, project, product)
             except LocalRunError as exc:
                 problems.extend(exc.problems)
             except ValidationError as exc:
                 problems.append(LocalRunProblem(LocalRunErrorCode.ENGINE_INPUT_INVALID, _validation_message(exc), where))
-            continue
-        ref = component.product
-        if ref.catalog_version is not None and ref.catalog_version != catalog.catalog_version:
-            problems.append(LocalRunProblem(
-                LocalRunErrorCode.CATALOG_VERSION_MISMATCH,
-                f"designed against public catalog {ref.catalog_version}, but the runtime catalog is {catalog.catalog_version}",
-                where,
-            ))
-            continue
-        product = catalog.get(ref.optical_sku)
-        if product is None:
-            problems.append(LocalRunProblem(LocalRunErrorCode.OPTICAL_SKU_NOT_PUBLISHED, f"{ref.optical_sku} is not published in public catalog {catalog.catalog_version}", where))
-            continue
-        if component.optical_role.value not in product.design_roles:
-            allowed = ", ".join(sorted(product.design_roles)) or "none"
-            problems.append(LocalRunProblem(
-                LocalRunErrorCode.PRODUCT_ROLE_MISMATCH,
-                f"{ref.optical_sku} is a {product.category.value} product ({product.form.value}); it may play optical_role {allowed}, "
-                f"not {component.optical_role.value}",
-                where,
-            ))
-            continue
-        try:
-            # (the release by its version and the object the caller's cache keeps alive with it)
-            key = ("product", component.instance_id, ref.optical_sku, catalog.catalog_version, id(catalog), model_kind, design_point, environment_key)
-            used.add(key)
-            element, position_problems = _positioned(component, _compiled(compiled, key, lambda: compile_element(
-                component.instance_id, product, catalog, model_kind=model_kind, environment=environment, design_point=design_point)), where)
-            problems.extend(position_problems)
-            elements.append(element)
-            ratings[component.instance_id] = _element_ratings(element, project, product)
-        except LocalRunError as exc:
-            problems.extend(exc.problems)
-        except ValidationError as exc:
-            problems.append(LocalRunProblem(LocalRunErrorCode.ENGINE_INPUT_INVALID, _validation_message(exc), where))
-    if compiled is not None:
-        # (the dictionary holds the compiled elements of the latest lowering: what this Project does not use is dropped)
-        for key in [key for key in compiled if key not in used]:
-            del compiled[key]
+        completed = True
+    finally:
+        if store is not None:
+            store.end_lowering(completed)  # (a stored element of a stopped lowering is valid; the bound holds)
 
     # a declared model that no component places (directly or as a unit's member) is still checked, exactly as a component
     # would compile it, so a Project never carries an unusable model that check_project passed
+    plain = ProjectResolver(project, design_point)
     for declared in _unplaced_models(project):
         checkpoint()
         try:
-            compile_declared(declared.model_id, declared, resolver, where=f"optical model {declared.model_id}")
+            compile_declared(declared.model_id, declared, plain, where=f"optical model {declared.model_id}")
         except LocalRunError as exc:
             problems.extend(exc.problems)
 

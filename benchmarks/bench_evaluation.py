@@ -27,7 +27,7 @@ Fixtures (``benchmarks/evaluation/``, catalog-free Project documents):
   plane: secondary rays and a sampled reading.
 * ``candidates.json``: two candidate loops of 11 designs on ``double_gauss``: ``pose``, the lens moved along the axis in
   0.1 mm steps (each candidate reuses the compiled elements), and ``prescription``, the first radius of the first element
-  varied in 0.1 mm steps (each candidate compiles the declared elements again).
+  varied in 0.1 mm steps (each candidate compiles that element's member and assembles the lens unit again).
 
 Per fixture it reports: the single-evaluation latency of ``complete`` (``EvaluationSession.evaluate``, and
 ``run_optical_project``) with its execution outcome (``COMPLETED``, or ``PARTIAL`` with the budget it reached) and of

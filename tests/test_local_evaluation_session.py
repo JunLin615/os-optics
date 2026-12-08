@@ -413,14 +413,14 @@ def test_another_catalog_object_compiles_its_elements_again():
     assert other_key != key and recompiled is not compiled
 
 
-def test_a_session_holds_the_compiled_elements_of_the_latest_project_it_lowered():
-    """A loop of changed prescriptions does not grow what the session keeps; a candidate that only moves an element still
-    reuses the compiled elements, and the counters count each compiled element once."""
+def test_a_session_keeps_earlier_candidates_within_its_bound():
+    """A loop of changed prescriptions keeps the elements of the earlier candidates (within the session's bound, os-optics#201):
+    a candidate that only moves an element reuses the compiled elements, the first prescription again compiles nothing, and
+    the counters count each compiled element once."""
     document = declared_project(example_project().payload(), catalog_document())
     session = EvaluationSession()
     session.evaluate(document)
-    elements = len(session._compiled)
-    assert elements == 1 and session.statistics()["compiled_elements"] == 1
+    assert len(session._compiled) == 1 and session.statistics()["compiled_elements"] == 1
     candidate = document
     for step in range(1, 6):
         candidate = copy.deepcopy(document)
@@ -428,17 +428,24 @@ def test_a_session_holds_the_compiled_elements_of_the_latest_project_it_lowered(
         surface["radius_mm"] = repr(float(surface["radius_mm"]) * (1.0 + 1e-4 * step))
         evaluation = session.evaluate(candidate)
         stats = session.statistics()
-        assert len(session._compiled) == elements  # (the earlier prescription's elements are dropped)
-        assert stats["compiled_elements"] == elements * (step + 1) and stats["reused_elements"] == 0
+        assert len(session._compiled) == stats["held_elements"] == step + 1  # (the earlier prescriptions' elements are kept)
+        assert stats["compiled_elements"] == step + 1 and stats["reused_elements"] == 0 and stats["evicted_elements"] == 0
     assert evaluation.result.manifest.result_hash == evaluate_project(candidate).result.manifest.result_hash
     # (a pose is no part of a compiled element: the moved candidate compiles nothing)
     moved = session.evaluate(_moved(candidate, "L1", 1.0))
     stats = session.statistics()
-    assert stats["compiled_elements"] == 6 and stats["reused_elements"] == 1 and len(session._compiled) == elements
+    assert stats["compiled_elements"] == 6 and stats["reused_elements"] == 1 and len(session._compiled) == 6
     assert moved.result.manifest.result_hash == evaluate_project(_moved(candidate, "L1", 1.0)).result.manifest.result_hash
-    # (the first prescription again: the session holds the latest Project's elements, so it is compiled again)
-    session.evaluate(document)
-    assert session.statistics()["compiled_elements"] == 7 and len(session._compiled) == elements
+    # (the first prescription again: its element is still held)
+    again = session.evaluate(document)
+    stats = session.statistics()
+    assert stats["compiled_elements"] == 6 and stats["reused_elements"] == 2 and stats["compiled_cache_size"] == 32
+    assert again.result.manifest.result_hash == evaluate_project(document).result.manifest.result_hash
+    # (a session that keeps none compiles every candidate)
+    none = EvaluationSession(compiled_cache_size=0)
+    for _repeat in range(2):
+        none.evaluate(document)
+    assert none.statistics()["compiled_elements"] == 2 and none.statistics()["held_elements"] == 0
 
 
 @pytest.mark.parametrize("declared", (False, True), ids=("catalog_products", "declared_models"))

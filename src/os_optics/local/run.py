@@ -586,7 +586,7 @@ def _is_catalog_path(catalog: Any) -> bool:
 
 
 def lowered_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: str | None, check_solids: bool = True,
-                    catalogs: dict[Any, Any] | None = None, compiled: dict[Any, Any] | None = None,
+                    catalogs: dict[Any, Any] | None = None, compiled: Any = None,
                     engine_state: Any = None, pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Any = None) -> Any:
     """The Project lowered to its Engine request against its catalog (``project_catalog``) with the capability
     ``solid_check`` (refused on an ERROR finding when ``check_solids``): ``lower_project`` with the caller's ``catalogs``,
@@ -599,7 +599,7 @@ def lowered_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: st
 
 
 def prepare_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: str | None, solids: bool = True,
-                    catalogs: dict[Any, Any] | None = None, compiled: dict[Any, Any] | None = None,
+                    catalogs: dict[Any, Any] | None = None, compiled: Any = None,
                     lowered: Any = None, engine_state: Any = None, refuse_solids: bool = True,
                     pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Any = None) -> tuple[Any, Any]:
     """Phase ``lower``: the catalog read and the Project lowered to its Engine request (with the capability
