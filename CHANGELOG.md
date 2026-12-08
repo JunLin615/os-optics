@@ -44,6 +44,24 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   and `statistics()["executions"]` no longer counts them for such an evaluation. Every output is unchanged. On the kit's
   aspheric lens (`requirements`, a new equal document and `identity` read per call), an identical candidate took 21-24 ms
   instead of 80-160 ms (medians of 30 calls in interleaved processes on a shared 16-core host at load 28-37).
+- **Compiled elements kept by what they compile from** (os-optics#201). A declared element, and each member of a
+  `COMPOUND` unit, is kept under a digest of its own model and the materials, coatings and member models it names, with
+  the design point and the environment; editing one model compiles again only the member that places it. An
+  `EvaluationSession` keeps the compiled elements in a bounded least-recently-used cache
+  (`EvaluationSession(compiled_cache_size=...)`, `os_optics.local.CompiledElementCache`; default the larger of 32 and
+  twice the most entries one lowering used; 0 keeps nothing) instead of those of the latest Project only, so a
+  central-difference loop (base, +h, -h, base, ...) compiles each element state once. The optical-solid check takes each
+  element's own body and findings from the same cache; the checks between bodies and against unit envelopes always run.
+  `statistics()` adds `compiled_members`, `reused_members`, `evicted_elements`, `held_elements`,
+  `compiled_cache_size`, `inspected_bodies`, `reused_bodies`, `evicted_bodies` and `held_bodies`; `compiled_elements`
+  and `reused_elements` keep counting components. A plain dictionary passed as `compiled=` keeps the latest-lowering
+  rule. Requests, Engine input hashes and results are unchanged.
+- **Far aspheric surfaces left out of a trace step** (os-optics#203). At each trace step the tracer skips the root
+  search of an even-asphere (sag) surface when a lower bound of every live ray's intersection time with it lies beyond
+  that ray's nearest exactly computed surface, and reuses the crossing surface's hits instead of intersecting it again.
+  Watched, holed and freeform surfaces are never skipped. Results are bit for bit those of the full search
+  (`Tracer._cull_far_surfaces = False` restores it). On the kit's aspheric lens a probe evaluation took about 40 % less
+  time; spherical lenses are unchanged.
 
 - **Facet solids around optics** (os-optics#92). The optical-solid check (`project check`, `project solids`, every run)
   takes a `FACET_SOLID`'s closed facets as its body, convex or not, instead of the box around them: a lens may sit inside
