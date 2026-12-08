@@ -104,6 +104,23 @@ def test_a_turned_element_uses_the_reversed_prescription():
     assert reply["system"]["vertex_gaps_mm"] == pytest.approx([156.4 - 5.3])
 
 
+def test_the_analysis_lowers_the_project_without_the_optical_solid_check_it_does_not_read(monkeypatch):
+    # (os-optics#200: the layout reads the compiled elements and the air, never LoweredProject.solids)
+    from os_optics.local import lowering
+
+    calls = []
+    check = lowering.solid_check
+    monkeypatch.setattr(lowering, "solid_check", lambda *args, **kwargs: calls.append(1) or check(*args, **kwargs))
+    doc, catalog = _expander(PCX_F50, PCX_F100, 160.0), catalog_document()
+    lowering.lower_project(doc, catalog)  # (the patched check is the one a lowering calls)
+    assert len(calls) == 1
+    calls.clear()
+    reply = paraxial_analysis(doc, {"components": ["L1", "L2"], "wavelength_nm": 633}, catalog=catalog)
+    assert calls == []
+    assert reply["system"]["efl_mm"] == pytest.approx(-1 / (lens_matrix(PCX_F100, 633.0) @ free(160.0 - 5.3) @ lens_matrix(PCX_F50, 633.0))[1, 0],
+                                                      rel=1e-12)
+
+
 # ------------------------------------------------------------------------------------------------ afocal
 
 

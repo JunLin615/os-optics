@@ -27,6 +27,10 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   whose hole touches its outline or another hole, or whose outlines have more than 1024 corners together, is still
   traced facet by facet. Faces, and so the traced faces' ids (`<instance>/facets.t<k>`), change for such parts; runs
   of them must be run again.
+- **Paraxial placement without the optical-solid check** (os-optics#200). The paraxial and cavity analyses
+  (`paraxial_analysis`, `cavity_analysis`, `project paraxial`, `project cavity`) lower the Project without the
+  optical-solid check, whose report they never read; they never refused a Project for it. Their results are unchanged.
+  On the kit's five-element aspheric lens, a paraxial analysis takes 76 ms instead of 416 ms.
 
 ## 0.15.0
 
