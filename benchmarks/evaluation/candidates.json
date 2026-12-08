@@ -36,5 +36,24 @@
    "27.58"
   ],
   "what": "the double Gauss objective with the first radius of its first element varied in 0.1 mm steps: 11 designs"
+ },
+ "identical": {
+  "base": "double_gauss",
+  "component": "LENS",
+  "axis": 0,
+  "offsets_mm": [
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  "what": "the double Gauss objective evaluated unchanged 11 times: after the first, identical candidates"
  }
 }

@@ -201,7 +201,11 @@ class _RayPathRecorder:
     a recorder never holds the rays of two traces. A beam trace that started and did not finish (a monitor stopped it)
     leaves the record open (``beam_open``) until the evaluation that continues it is given the recorder and finishes the
     trace (``beam_trace_finished``), and so do secondary rays that started and did not finish (``secondary_open``,
-    ``secondary_rays_finished``); ``recorded_ray_paths`` answers ``NOT_TRACED`` for an open record."""
+    ``secondary_rays_finished``); ``recorded_ray_paths`` answers ``NOT_TRACED`` for an open record.
+
+    ``epoch`` counts the changes of the record (a trace or secondary rays started or finished, a packet started or a path
+    finished, sampled or scattered rays kept): a caller that read the record when it was ``epoch`` knows that the record
+    is unchanged while ``epoch`` stays (``EvaluationSession`` keeps the ray paths and model-scope findings it read)."""
 
     def __init__(self, keep_fields: bool = False) -> None:
         self.keep_fields = keep_fields
@@ -214,6 +218,7 @@ class _RayPathRecorder:
         # (a tracer driven directly, without beam_trace_started, records a whole trace: the record is not open)
         self.beam_open = False
         self.secondary_open = False
+        self.epoch = 0
 
     @property
     def finished(self) -> list[tuple[OpticalPath, _Recording]]:
@@ -222,6 +227,7 @@ class _RayPathRecorder:
 
     def beam_trace_started(self) -> None:
         """A beam trace starts: what an earlier trace left here (its paths, and the secondary rays traced from it) is dropped."""
+        self.epoch += 1
         self._live.clear()
         self.beam.clear()
         self.secondary.clear()
@@ -233,10 +239,12 @@ class _RayPathRecorder:
 
     def beam_trace_finished(self) -> None:
         """The beam trace that started last finished: its record is whole."""
+        self.epoch += 1
         self.beam_open = False
 
     def secondary_rays_started(self) -> None:
         """The secondary rays of the observed beam trace start: what an earlier pass of them left here is dropped."""
+        self.epoch += 1
         self._live.clear()
         self.secondary.clear()
         self.sampled = None
@@ -246,16 +254,20 @@ class _RayPathRecorder:
 
     def secondary_rays_finished(self) -> None:
         """The secondary rays that started last finished: their record is whole."""
+        self.epoch += 1
         self.secondary_open = False
 
     def sampled_finished(self, sampled: SampledTrace) -> None:
+        self.epoch += 1
         self.sampled = sampled
 
     def scattered_finished(self, scattered: ScatterTrace) -> None:
         """The rays of the light the surfaces scattered are traced (``scatter_trace.ScatterTrace``). Read only."""
+        self.epoch += 1
         self.scattered = scattered
 
     def packet_started(self, pk: _Packet, surface_id: str | None) -> None:
+        self.epoch += 1
         rec = _Recording(pk.src.owner_id, pk.src.points_per_ring, pk.pupil_total, pk.src.ring_count, keep_fields=self.keep_fields)
         rec.start(surface_id, pk)
         self._live[pk.path_id] = rec
@@ -285,6 +297,7 @@ class _RayPathRecorder:
         """Nothing to record: a branch's ray paths start at its ``packet_started``."""
 
     def path_finished(self, pk: _Packet, path: OpticalPath) -> None:
+        self.epoch += 1
         rec = self._live.pop(pk.path_id, None)
         if rec is not None:
             rec.close_step(pk.alive, pk.d)

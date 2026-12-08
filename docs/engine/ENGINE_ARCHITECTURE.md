@@ -91,8 +91,9 @@ src/os_optics/
                        element compiler: catalog products through a catalog resolver, Project-declared models through a
                        Project resolver, compound units flattened into one component), declared.py (catalog -> declared
                        model copies), model validity guards, LocalValidationRecordV1, run_optical_project (the stages of
-                       run.py composed by evaluate.py: EvaluationSession, selective evaluation), run
-                       directory (artifacts.py),
+                       run.py composed by evaluate.py: EvaluationSession, selective evaluation), parametric.py
+                       (ParametricSession: candidates that differ in a few numbers; a pose-only candidate lowered by
+                       moving poses, lowering.reposed_lowering), run directory (artifacts.py),
                        json_api.py (JSON-in/JSON-out entry points for non-Python hosts, e.g. a browser's Pyodide worker),
                        prepared.py (the JSON API's prepared evaluation handles: EvaluationSession objects kept by handle,
                        bounded, least recently used evicted),
@@ -184,7 +185,8 @@ the manifest; it cannot influence physics. Reuse across calls is an explicit obj
 caller holds: an `EvaluationState` (below) keeps each capability's product and the build
 id; a local `EvaluationSession` keeps that state, the catalogs it loaded and a bounded, least-recently-used store of
 compiled elements keyed by what each compiles from, with the optical bodies its solid checks inspected
-(`local/compiled_cache.py`). The local workflow's catalog store memoizes the parsed releases it reads
+(`local/compiled_cache.py`), and for an identical candidate the latest Project document it parsed and the ray paths and
+model-scope findings it read last. The local workflow's catalog store memoizes the parsed releases it reads
 (`local/catalog.py`, at most four) and holds the releases a host installs in memory.
 
 Composable evaluation. An evaluation is a plan over named capabilities, one constant
@@ -235,7 +237,10 @@ run is the same composition one level up: `run_optical_project(project)` is
 the stages its plan names and enters no other phase. An `EvaluationState` binds its
 products to the physical identity (build, the design's physical inputs, numerical
 configuration, schema version): another identity drops them, a changed target threshold
-reuses them, and an evaluation over a state equals a fresh one of the same scope.
+reuses them, and an evaluation over a state equals a fresh one of the same scope. A session
+reads the ray paths and model-scope findings of an identical evaluation again (the same
+recorder unchanged since, Engine input hash, compiled element objects and result) instead
+of making them again.
 `os-optics project evaluate --describe` and `json_api.evaluation_capabilities` publish
 the table.
 

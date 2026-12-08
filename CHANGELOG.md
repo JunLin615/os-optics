@@ -12,6 +12,13 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   compiles no element, keeps every element and Engine product the session holds, and counts as a lowering in
   `statistics()`. `paraxial_analysis` takes `compiled=` (a dictionary the caller keeps, as `lower_project` does) and
   `model_kind=`. The reply is unchanged. The JSON API and `project paraxial` are unchanged.
+- **Parametric candidates** (os-optics#203). `os_optics.local.ParametricSession(project, variables, outputs, targets,
+  catalog)` evaluates candidates of one Project that differ in a few numbers, each variable an address of a number the
+  Project holds or `{"pose_of": ID, "axis": "x" | "y" | "z"}`. `evaluate(values)` equals `EvaluationSession.evaluate` of
+  the edited Project (`edited_payload(values)`): the same Engine input hash and values, bit for bit. A candidate that
+  moves only positions is lowered by moving the poses of the candidate before it (`lowering.reposed_lowering`): nothing
+  parsed, lowered or compiled (`statistics()["reposed"]`). `evaluate_batch(candidates, return_exceptions=False)` returns
+  the candidates' evaluations in input order. A Project with configurations is refused.
 
 ### Changed
 
@@ -31,6 +38,12 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   changes the notice of such a run at exactly the default budget (snapshot `trace_freeform_surfaces`). A beam or
   two-beam geometry target on a plane where it selects no traced beam reads only whether untraced light may arrive, so
   without a power target there it may stay undecided where a raised budget finished the cascade.
+- **An identical candidate in a session** (os-optics#203). An `EvaluationSession` does not parse an equal Project
+  document again, hashes the Project of `Evaluation.identity` once, and reads the ray paths and model-scope findings of an
+  identical evaluation again instead of making them: they are listed in `Evaluation.reused` and no longer in `executed`,
+  and `statistics()["executions"]` no longer counts them for such an evaluation. Every output is unchanged. On the kit's
+  aspheric lens (`requirements`, a new equal document and `identity` read per call), an identical candidate took 21-24 ms
+  instead of 80-160 ms (medians of 30 calls in interleaved processes on a shared 16-core host at load 28-37).
 
 - **Facet solids around optics** (os-optics#92). The optical-solid check (`project check`, `project solids`, every run)
   takes a `FACET_SOLID`'s closed facets as its body, convex or not, instead of the box around them: a lens may sit inside

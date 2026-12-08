@@ -103,9 +103,9 @@ apply to Engine requests with mechanical envelopes and actuators, which a pure-o
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Iterable, Mapping, MutableMapping
 from typing import Any
 
 from pydantic import ValidationError
@@ -990,6 +990,10 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
     ``require_pattern_files=False``: a pattern file found nowhere is not refused -- the Engine input hash binds it by its
     SHA-256 alone (a Project's identity: ``composition.validation.current_identity``, run freshness); the request then
     cannot be traced without the file.
+
+    A component's ``nominal_pose`` and an observation's ``pose`` enter the lowering only through ``_pose`` (the request's
+    component and plane poses) and the optical-solid check; nothing compiled reads them. ``reposed_lowering`` relies on
+    this (a test lowers every reference design both ways).
     """
 
     if pattern_dir is None:
@@ -1301,3 +1305,56 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
         patterns=pattern_store,
         pattern_files=pattern_bytes,
     )
+
+
+#: Why a pose-only candidate is not lowered by ``reposed_lowering`` (``repose_refusal``): what else a lowering derives from
+#: the poses or reads anew.
+REPOSE_SAMPLES = ("a FLUORESCENCE / RAMAN sample's emission is derived from an excitation trace of the Project, which "
+                  "depends on the poses")
+REPOSE_DETECTION = "an observation plane states detection, which the lowering completes with the request"
+REPOSE_MATERIAL_BUDGETS = "the Project selects material budgets, which are checked against the lowered request"
+REPOSE_PATTERN_FILES = "a modulator pattern is a FILE, whose bytes every lowering reads again"
+REPOSE_CONFIGURATIONS = "the Project declares configurations, each lowered as a Project of its own"
+
+
+def repose_refusal(document: ProjectDocumentV2, lowered: LoweredProject) -> str | None:
+    """Why a Project that differs from ``document`` only in component nominal positions and observation positions cannot
+    be lowered from ``lowered`` (a lowering of ``document``) by ``reposed_lowering``; ``None`` when it can. The reasons are
+    the ``REPOSE_*`` texts: samples, plane detection, material budget selections, ``FILE`` modulator patterns and
+    configurations."""
+
+    if document.configurations:
+        return REPOSE_CONFIGURATIONS
+    if any(is_sample(component.source_model) for component in document.components):
+        return REPOSE_SAMPLES
+    if any(observation.detection is not None for observation in document.observations):
+        return REPOSE_DETECTION
+    if document.material_budget_selections:
+        return REPOSE_MATERIAL_BUDGETS
+    if lowered.pattern_files:
+        return REPOSE_PATTERN_FILES
+    return None
+
+
+def reposed_lowering(lowered: LoweredProject, document: ProjectDocumentV2, *, components: Iterable[str] = (),
+                     observations: Iterable[str] = ()) -> LoweredProject:
+    """``lowered`` -- a lowering of a Project that equals ``document`` except for the nominal poses of ``components`` and
+    the poses of ``observations`` (ids), and that ``repose_refusal`` accepts -- with those poses: the request, its Engine
+    input hash and everything else ``lower_project(document)`` returns, without compiling or checking anything (a pose
+    enters the lowering only through the request's poses and the optical-solid check, ``lower_project``). Its optical
+    solids are not checked (``solids`` is ``None``): ``run.prepare_project`` checks them when the evaluation asks for the
+    check (with the session's ``CompiledElementCache``: the bodies it holds are not inspected again)."""
+
+    moved_components, moved_planes = set(components), set(observations)
+    request = lowered.request
+    if moved_components or moved_planes:
+        placed = {c.instance_id: c for c in document.components if c.instance_id in moved_components}
+        planes = {o.observation_id: o for o in document.observations if o.observation_id in moved_planes}
+        snapshot = request.project.model_copy(update={
+            "components": tuple(c.model_copy(update={"pose": _pose(placed[c.instance_id].nominal_pose)})
+                                if c.instance_id in placed else c for c in request.project.components),
+            "observations": tuple(o.model_copy(update={"pose": _pose(planes[o.observation_id].pose)})
+                                  if o.observation_id in planes else o for o in request.project.observations)})
+        request = request.model_copy(update={"project": snapshot})
+        return replace(lowered, request=request, engine_input_hash=hash_exact(request.model_dump(mode="json")), solids=None)
+    return replace(lowered, solids=None)

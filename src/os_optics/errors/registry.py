@@ -127,6 +127,7 @@ EXCEPTIONS: tuple[Raised, ...] = (
     Raised("os_optics.local.freshness:RunNotReadable", "run directory", A),
     Raised("os_optics.local.submission:RunDirectoryInconsistentError", "run directory", A),
     Raised("os_optics.local.submission:ConfigurationsNotSubmittableError", "run directory", A),
+    Raised("os_optics.local.parametric:ParametricError", "parametric candidates", A),  # its codes: module constants
     # ----- analyses
     Raised("os_optics.local.paraxial:ParaxialError", "paraxial analysis", A, PARAXIAL),
     Raised("os_optics.local.cavity:CavityError", "cavity analysis", A, CAVITY),

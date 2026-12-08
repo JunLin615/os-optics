@@ -613,7 +613,12 @@ used first out: `EvaluationSession(compiled_cache_size=N)` sets it (default: twi
 `compiled_cache_size`. The optical-solid check (`solid_check`) of a session keeps each body it inspected within the same
 bound and takes an unchanged one from there (`inspected_bodies` / `reused_bodies`, `evicted_bodies`, `held_bodies`); the
 checks between bodies and against unit envelopes depend on the poses and run every time, and the report is the one made
-without the session. A changed target threshold reuses every product and evaluates the targets again. A catalog file given to the session
+without the session. A changed target threshold reuses every product and evaluates the targets again. An identical
+candidate -- an equal Project document, or the same `ProjectDocumentV2` -- is not parsed again, and reads the ray paths
+and model-scope findings of the evaluation before it instead of making them again when its lowering holds the same
+compiled element objects (they are listed in `ev.reused`, not in `ev.executed`, and not counted in
+`statistics()["executions"]`; with `compiled_cache_size=0` every lowering compiles its elements anew, so they are made
+again); its outputs are those of a fresh evaluation. A catalog file given to the session
 (`EvaluationSession(catalog="catalog.json")`) is read at each evaluation and known by its content: the file edited on disk
 is used by the next evaluation. `ev.scope` / `ev.describe_scope()` state
 what the caller asked for and what ran (requested, executed, added, not computed with what each produces, the targets not
@@ -646,6 +651,49 @@ none), and
 read it, its numerical controls and phases (for a preset: the capabilities it runs and those it leaves out). JSON hosts:
 `json_api.evaluate_project(document, outputs, exclude, targets, view_settings)`, `json_api.evaluation_capabilities(capability_id)` (a
 capability, analysis, export or preset id) and `capabilities()["evaluation"]`.
+
+Parametric candidates: an optimizer's candidates differ from one Project in a few numbers. `ParametricSession(project,
+variables, outputs, targets, catalog)` resolves each variable once -- an address of a number the Project holds
+(`os_optics.local.project_address`: list items by their id, such as
+`optical_models/objective/model/surfaces/S1/radius_mm`; a declared model is written at `optical_models/<id>/model/...`)
+or `{"pose_of": ID, "axis": "x" | "y" | "z"}` for the position of a component or an observation plane (`"of":
+"component"` or `"observation"` when the id names both) -- and `ps.evaluate(values)` evaluates the candidate
+`{name: number}` in its `EvaluationSession` (`ps.session`). The evaluation equals
+`EvaluationSession().evaluate(ps.edited_payload(values), outputs, exclude, targets)`: the same Project, Engine input hash
+and values, bit for bit. A decimal-string member is written as the canonical decimal of `float(value)`, an integer
+member (a count or a seed) as the `int` of an integral value (a value with a fraction is `VALUE_INVALID`), any other
+number as the float. A candidate whose other numbers equal those of the candidate before it moves only positions: its lowering is the
+earlier one with the poses moved (`statistics()["reposed"]`; nothing is parsed, lowered or compiled, and `prepared` does
+not grow), its optical solids checked again when the outputs ask for the check (each body the session holds is taken
+from it, so only the checks between bodies and against unit envelopes run again). A Project whose lowering reads more of a
+pose -- a fluorescence or Raman sample, a plane that states detection, material budget selections, a `FILE` modulator
+pattern -- and any candidate after the session's catalog or model kind changed are lowered in full instead, as is every
+candidate that changes another number (a prescription, a material, a source, a target, a budget, a quaternion). A
+Project that declares configurations is refused (`ParametricError` `CONFIGURATIONS_UNSUPPORTED`; evaluate
+`project.configured(id)`), and so are a variable that is no writable number and a value that is not a finite real number
+(`VARIABLE_INVALID`, `DUPLICATE_ADDRESS`, `VARIABLE_UNKNOWN`, `VARIABLE_MISSING`, `VALUE_INVALID`; an address that names
+nothing raises `AddressError`). `ps.evaluate_batch(candidates, return_exceptions=False)` evaluates candidates one after
+another and returns them in input order, each equal to its own evaluation; candidates that share their other numbers are
+evaluated together, and with `return_exceptions=True` a candidate its evaluation refuses holds that `LocalRunError` in
+its place.
+
+```python
+from os_optics.local import EvaluationSession, ParametricSession, example_project
+
+ps = ParametricSession(example_project(), variables={
+    "plane_x": {"pose_of": "focal_plane", "axis": "x"},
+    "lens_x": "components/L1/nominal_pose/position_mm/0",
+    "spot_max": "targets/spot_radius/maximum",
+}, outputs=("requirements",))
+x0 = ps.nominal()                                       # {'plane_x': 101.552, 'lens_x': 0.0, 'spot_max': 0.05}
+ev = ps.evaluate({**x0, "plane_x": x0["plane_x"] + 0.5})   # an Evaluation, as EvaluationSession.evaluate returns
+print(ev.requirements()["unmet"])                       # the targets the moved plane misses
+probes = ps.evaluate_batch([{**x0, "lens_x": dx} for dx in (-0.1, 0.1)])   # in input order
+reference = EvaluationSession().evaluate(ps.edited_payload({**x0, "lens_x": 0.1}), outputs=("requirements",))
+print(probes[1].engine_input_hash == reference.engine_input_hash)          # True
+print(ps.statistics()["prepared"], ps.statistics()["reposed"])            # 1 2: the lens moved without lowering again
+print(ps.statistics()["candidates"])                    # {'evaluated': 3, 'lowered': 1, 'reposed': 2, 'identical': 0}
+```
 
 The 3D view of a design without a complete run: `outputs=("view",)` traces the beams and builds the Optical Simulation
 View of what was traced -- no record, plane bounds or targets -- in the run's scene contract, its `engine_run` naming that

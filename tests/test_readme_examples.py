@@ -131,6 +131,9 @@ def test_readme_python_block_runs(index, monkeypatch, capsys, tmp_path):
         lines = out.splitlines()
         assert lines[0].split()[1].isdigit() and lines[0].endswith(" products")  # catalog version, product count
         assert lines[2].startswith("UNKNOWN [('expanded_waist', 'PASS', ") and lines[3].startswith("UNKNOWN ")
+    elif "ParametricSession" in BLOCKS[index]:  # a moved plane; two lens positions lowered once, equal to a fresh evaluation
+        lines = out.splitlines()
+        assert lines == ["['focus_position']", "True", "1 2", "{'evaluated': 3, 'lowered': 1, 'reposed': 2, 'identical': 0}"]
     elif "EvaluationSession" in BLOCKS[index]:  # a selective evaluation, its refusal of what it did not compute, its extension
         lines = out.splitlines()
         assert lines[0] == "('scene', 'beam_trace', 'secondary_rays', 'plane_readings', 'requirements', 'ray_paths', 'model_scope')"

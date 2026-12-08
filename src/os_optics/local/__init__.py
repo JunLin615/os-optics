@@ -55,6 +55,10 @@ Quick start::
     # the ids: capabilities()["evaluation"]; 'os-optics project evaluate project.json --outputs readings' in a shell
     # EvaluationSession(compiled_cache_size=N) bounds the compiled elements it keeps (default automatic, 0 none); outside a
     # session, lower_project / paraxial_analysis(..., compiled=CompiledElementCache()) keep them the same way
+    from os_optics.local import ParametricSession    # candidates that differ in a few numbers (an optimizer's loop)
+    ps = ParametricSession(project, {"x": {"pose_of": "focal_plane", "axis": "x"}}, outputs=["requirements"])
+    ps.evaluate({"x": 101.6})                              # == EvaluationSession().evaluate(ps.edited_payload(...)); a
+                                                           # position moved without lowering again (local.parametric)
 
 Catalog releases: a component's ``product.catalog_version`` pins the release it was designed against, and a run
 uses exactly that release. ``update_project_catalog(project)`` re-pins the components whose product is unchanged in the
@@ -350,6 +354,7 @@ from .record import detect_runtime_kind, local_validation_record
 from .run import LocalOpticalRun, run_optical_project
 from .evaluate import Evaluation, EvaluationSession, evaluate_project
 from .compiled_cache import CompiledElementCache
+from .parametric import ParametricError, ParametricSession, ParametricVariable
 from .configurations import (
     ConfigurationRun,
     ConfiguredProjectRun,
@@ -407,6 +412,9 @@ __all__ = [
     "LoweredProject",
     "ModelResolver",
     "ModelScopeIssue",
+    "ParametricError",
+    "ParametricSession",
+    "ParametricVariable",
     "ParaxialError",
     "ObservationV1",
     "OpticalCategory",

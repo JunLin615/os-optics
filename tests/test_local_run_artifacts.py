@@ -154,8 +154,7 @@ def test_scene_and_local_validation_come_from_the_same_engine_run(reference):
 def test_rays_of_another_run_are_an_error_never_a_scene(monkeypatch):
     """If the Engine execution handed the view rays of a different request, the run refuses to draw them."""
     other = run_optical_project(_document(power=lambda d: d["components"][0]["source_model"].update(power_w=0.002)))
-    real = local_run.traced_evaluation
-    monkeypatch.setattr(local_run, "traced_evaluation", lambda request, **kw: (real(request, **kw)[0], other.ray_paths))
+    monkeypatch.setattr(local_run, "ray_paths_of", lambda request, result, recorder: other.ray_paths)
     with pytest.raises(LocalRunError) as err:
         run_optical_project(example_project())
     assert err.value.codes == (LocalRunErrorCode.OPTICAL_VIEW_BINDING_FAILED,)

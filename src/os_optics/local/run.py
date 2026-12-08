@@ -608,8 +608,9 @@ def prepare_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: st
     (``LoweredProject.simulated_parts``) and checks the catalog pin itself; that it equals ``resolve_simulated_parts`` --
     the function the server recomputes at intake -- is a property of the lowering, held by a test over the reference
     Projects, not checked again in every run. ``lowered``: the Project already lowered with the same ``catalogs``
-    (``lowered_project``, before this phase: the configurations of a Project). ``engine_state``: the ``EvaluationState``
-    of the evaluation that follows, whose Engine build a sample's excitation trace uses (``lower_project``)."""
+    (``lowered_project``, before this phase: the configurations of a Project; ``lowering.reposed_lowering``, whose optical
+    solids are checked here when ``solids``). ``engine_state``: the ``EvaluationState`` of the evaluation that follows,
+    whose Engine build a sample's excitation trace uses (``lower_project``)."""
 
     with phase("lower"):
         public_catalog = project_catalog(document, catalog, catalogs)  # a Project without catalog components needs none
@@ -619,6 +620,10 @@ def prepare_project(document: ProjectDocumentV2, catalog: Any, *, model_kind: st
             lowered = lower_project(document, public_catalog, model_kind=model_kind, inspect_solids=solids, compiled=compiled,
                                     engine_state=engine_state, check_solids=refuse_solids, pattern_files=pattern_files,
                                     pattern_dir=pattern_dir)
+        elif solids and lowered.solids is None and lowered.elements:
+            # (a lowering made without the check -- a reposed one -- is checked as lower_project checks it, with the
+            # inspected bodies of ``compiled`` when it is a CompiledElementCache: only the pairs and envelopes run again)
+            lowered = replace(lowered, solids=solid_check(lowered.elements, document, refuse=refuse_solids, compiled=compiled))
         checkpoint()  # (every component lowered and every optical body checked: checkpoints inside lower_project)
     return public_catalog, lowered
 
@@ -684,7 +689,14 @@ def traced_evaluation(request: ValidationRequest, *, capabilities: Any = ("compl
         raise fail(LocalRunErrorCode.PROJECT_INVALID, str(QuadratureRuleTooLarge(nodes)))
     if recorder is None or not ray_paths:
         return result, None
-    return recorded_ray_paths(request, result, recorder)
+    return result, ray_paths_of(request, result, recorder)
+
+
+def ray_paths_of(request: ValidationRequest, result: ValidationResult, recorder: Any) -> RayPathTrace:
+    """The capability ``ray_paths`` of an evaluation of ``request`` that gave ``result`` (phase ``ray_paths``): the chief
+    and pupil rays of the beam trace ``recorder`` observed (``recorded_ray_paths``)."""
+
+    return recorded_ray_paths(request, result, recorder)[1]
 
 
 def scope_findings(lowered: Any, result: ValidationResult, ray_paths: RayPathTrace) -> tuple[ModelScopeIssue, ...]:

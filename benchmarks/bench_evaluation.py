@@ -36,9 +36,11 @@ Fixtures (``benchmarks/evaluation/``, catalog-free Project documents):
   ``COMPLETED`` with ``max_trace_steps`` listed under ``untraced_light``; the phase list reports ``untraced_light``
   against ``readings``. Three of its nine targets are UNMET, so ``os-optics project run`` exits 1 on it: name it after a
   default fixture, or with ``--cold-runs 0`` (the fresh processes run on the first fixture).
-* ``candidates.json``: two candidate loops of 11 designs on ``double_gauss``: ``pose``, the lens moved along the axis in
-  0.1 mm steps (each candidate reuses the compiled elements), and ``prescription``, the first radius of the first element
-  varied in 0.1 mm steps (each candidate compiles that element's member and assembles the lens unit again).
+* ``candidates.json``: three candidate loops of 11 designs on ``double_gauss``: ``pose``, the lens moved along the axis in
+  0.1 mm steps (each candidate reuses the compiled elements), ``prescription``, the first radius of the first element
+  varied in 0.1 mm steps (each candidate compiles that element's member and assembles the lens unit again), and
+  ``identical``, the design itself 11 times (after the first, each candidate reads the Engine products, the ray paths and
+  the model-scope findings again).
 
 Per fixture it reports: the single-evaluation latency of ``complete`` (``EvaluationSession.evaluate``, and
 ``run_optical_project``) with its execution outcome (``COMPLETED``, or ``PARTIAL`` with the budget it reached) and of
@@ -49,8 +51,11 @@ identification (a hash of the package sources, once per session) is reported on 
 sizes of the complete run's files and the time to write them (``LocalOpticalRun.write_artifacts`` into a new directory,
 timed apart from the evaluation), and a follow-up analysis: ``readings`` then ``extend`` to ``plane_bounds`` against a
 fresh complete evaluation. For each candidate set: the loop in one session (evaluations per second, executions,
-invalidations and the compiled elements the session holds after each candidate) against the same loop through
-``run_optical_project``, with the execution outcome of those runs. Fresh processes, timed by this process
+invalidations and the compiled elements the session holds after each candidate; the first candidate's seconds and the
+later candidates' each) against the same loop through ``run_optical_project``, with the execution outcome of those runs,
+and the same loop through a ``ParametricSession`` whose one variable is the moved position or the varied radius
+(its later candidates' seconds and the paths they took: lowered, reposed, identical; each candidate's result equals the
+session loop's). Fresh processes, timed by this process
 (``--cold-runs`` times): ``python -m os_optics --version``, ``os-optics project run`` (``--out-dir``, ``--pupil-rays NONE``, ``--ray-data summary``: the issue's
 command) and ``os-optics project evaluate`` (``--outputs readings``) on the first fixture (``double_gauss``).
 Configurations: a Project with three configurations run in one session (``run_configured_project``) against the same
@@ -99,7 +104,7 @@ import tracemalloc
 from pathlib import Path
 
 from os_optics import __version__
-from os_optics.local import EvaluationSession, run_optical_project
+from os_optics.local import EvaluationSession, ParametricSession, run_optical_project
 from os_optics.local.artifacts import run_artifact_files
 from os_optics.manifest import engine_build_id
 from os_optics.results import load_run
@@ -599,24 +604,56 @@ def candidate_documents(spec: dict) -> list[dict]:
     return candidates
 
 
+def parametric_loop(spec: dict) -> tuple[ParametricSession, list[dict]]:
+    """A ``ParametricSession`` on the base of a candidate set, with the one variable the set varies, and the values of its
+    candidates (``candidate_documents``' order)."""
+
+    base = document(spec["base"])
+    if "offsets_mm" in spec:
+        position = next(c for c in base["components"] if c["instance_id"] == spec["component"])["nominal_pose"]["position_mm"]
+        variable = {"pose_of": spec["component"], "axis": "xyz"[spec["axis"]]}
+        values = [{"v": position[spec["axis"]] + offset} for offset in spec["offsets_mm"]]
+    else:
+        variable = f"optical_models/{spec['model']}/model/surfaces/{spec['surface']}/radius_mm"
+        values = [{"v": float(radius)} for radius in spec["radii_mm"]]
+    return ParametricSession(base, {"v": variable}, outputs=("readings",)), values
+
+
 def bench_candidates(name: str, spec: dict, repeats: int) -> dict:
     """The candidate set ``name`` (``spec``: one entry of ``candidates.json``) evaluated with ``readings`` in one session,
-    ``repeats`` times, against the same designs through ``run_optical_project``."""
+    ``repeats`` times, against the same designs through ``run_optical_project`` and through a ``ParametricSession``."""
 
     candidates = candidate_documents(spec)
     loops = []
     session = None
     evaluations: list = []
     held: list[int] = []
+    first: list[float] = []
+    later: list[float] = []
     for _ in range(repeats):
         session = EvaluationSession()
         evaluations, held = [], []
         t0 = time.perf_counter()
         for candidate in candidates:
+            t1 = time.perf_counter()
             evaluations.append(session.evaluate(candidate, outputs=("readings",)))
+            (later if evaluations[1:] else first).append(time.perf_counter() - t1)
             held.append(len(session._compiled))  # (the compiled elements the session holds; a count, read between candidates)
         loops.append(time.perf_counter() - t0)
     assert session is not None
+    parametric_first: list[float] = []
+    parametric_later: list[float] = []
+    parametric = None
+    for _ in range(repeats):
+        parametric, values = parametric_loop(spec)
+        for index, candidate in enumerate(values):
+            t1 = time.perf_counter()
+            evaluation = parametric.evaluate(candidate)
+            (parametric_later if index else parametric_first).append(time.perf_counter() - t1)
+            mine, theirs = evaluation.result.model_dump(mode="json"), evaluations[index].result.model_dump(mode="json")
+            if evaluation.engine_input_hash != evaluations[index].engine_input_hash or mine != theirs:
+                raise MismatchError(f"{name} candidate {index}: the ParametricSession evaluation differs from the session's")
+    assert parametric is not None
     runs = []
     t0 = time.perf_counter()
     for candidate in candidates:
@@ -632,7 +669,11 @@ def bench_candidates(name: str, spec: dict, repeats: int) -> dict:
             "run_optical_project_loop_s": through_runs, "run_optical_project_execution": outcomes,
             "run_optical_project_evaluations_per_s": len(candidates) / through_runs,
             "session_per_run_optical_project": statistics.median(per) / (through_runs / len(candidates)),
-            "compiled_elements_held": held, "each_equals_its_run": True, "statistics": session.statistics()}
+            "compiled_elements_held": held, "each_equals_its_run": True, "statistics": session.statistics(),
+            "first_candidate_s": spread(first), "later_candidate_s": spread(later),
+            "later_per_first": statistics.median(later) / statistics.median(first),
+            "parametric_later_candidate_s": spread(parametric_later), "parametric_first_candidate_s": spread(parametric_first),
+            "parametric_paths": parametric.statistics()["candidates"], "parametric_equals_session": True}
 
 
 #: The analyses measured per fixture: (label, query, plane, request).
@@ -813,6 +854,16 @@ def markdown(report: dict) -> str:
                      f"{', '.join(c['run_optical_project_execution'])} | "
                      f"{c['run_optical_project_evaluations_per_s']:.2f} | {c['session_per_run_optical_project']:.3f} | "
                      f"{c['compiled_elements_held'][0]} / {c['compiled_elements_held'][-1]} |")
+    lines.append("")
+    lines += ["", "Per candidate (s; the first candidate, then each later one; a ParametricSession over the same designs, its "
+              "variable the moved position or the varied radius, each result equal to the session loop's):", "",
+              "| set | first | later, each | later / first | ParametricSession first | ParametricSession later, each | "
+              "ParametricSession paths |", "|---|---|---|---|---|---|---|"]
+    for c in report["candidates"].values():
+        paths = c["parametric_paths"]
+        lines.append(f"| {c['set']} | {fmt(c['first_candidate_s'])} | {fmt(c['later_candidate_s'])} | {c['later_per_first']:.3f} | "
+                     f"{fmt(c['parametric_first_candidate_s'])} | {fmt(c['parametric_later_candidate_s'])} | "
+                     f"lowered {paths['lowered']}, reposed {paths['reposed']}, identical {paths['identical']} |")
     lines.append("")
     for c in report["candidates"].values():
         lines.append(f"Session statistics after the {c['set']} loop: `{json.dumps(c['statistics'], sort_keys=True)}`")
