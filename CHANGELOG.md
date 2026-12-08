@@ -5,6 +5,14 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 
 ## Unreleased
 
+### Added
+
+- **Paraxial analysis in a session** (os-optics#200). `EvaluationSession.paraxial_analysis(project, request)` analyses a
+  Project with the session's catalog, model kind and compiled elements. After an evaluation of the same Project it
+  compiles no element, keeps every element and Engine product the session holds, and counts as a lowering in
+  `statistics()`. `paraxial_analysis` takes `compiled=` (a dictionary the caller keeps, as `lower_project` does) and
+  `model_kind=`. The reply is unchanged. The JSON API and `project paraxial` are unchanged.
+
 ### Changed
 
 - **Facet solids around optics** (os-optics#92). The optical-solid check (`project check`, `project solids`, every run)

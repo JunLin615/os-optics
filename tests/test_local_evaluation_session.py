@@ -441,6 +441,52 @@ def test_a_session_holds_the_compiled_elements_of_the_latest_project_it_lowered(
     assert session.statistics()["compiled_elements"] == 7 and len(session._compiled) == elements
 
 
+@pytest.mark.parametrize("declared", (False, True), ids=("catalog_products", "declared_models"))
+def test_a_paraxial_analysis_through_the_session_reuses_its_compiled_elements_and_equals_the_function(declared):
+    """os-optics#200: the analysis lowers the Project with the session's catalogs and compiled elements, so after an
+    evaluation of the same Project it compiles nothing, keeps every element the session holds and leaves the Engine's
+    products alone; its reply equals ``paraxial_analysis``'s."""
+    from os_optics.local import paraxial_analysis
+
+    document = example_project_of_kind("beam_expander").payload()
+    if declared:
+        document = declared_project(document, catalog_document())
+    request = {"components": ["L1", "L2"], "wavelength_nm": 780, "solve": "afocal"}
+    expected = paraxial_analysis(document, request)
+    session = EvaluationSession()
+    session.evaluate(document)
+    held, before = dict(session._compiled), session.statistics()
+    assert before["compiled_elements"] == len(held) == 2 and before["reused_elements"] == 0
+    for _call in range(2):
+        assert session.paraxial_analysis(document, request) == expected
+    stats = session.statistics()
+    assert stats["compiled_elements"] == 2 and stats["reused_elements"] == 4 and stats["prepared"] == before["prepared"] + 2
+    assert session._compiled.keys() == held.keys() and all(session._compiled[key] is held[key] for key in held)
+    again = session.evaluate(document)
+    stats = session.statistics()
+    assert "beam_trace" in again.reused and stats["invalidations"] == {} and stats["executions"]["beam_trace"] == 1
+    assert stats["compiled_elements"] == 2 and stats["reused_elements"] == 6
+    # (an analysis first: it compiles the elements the evaluation then takes from the session)
+    first = EvaluationSession()
+    assert first.paraxial_analysis(document, request) == expected and first.statistics()["compiled_elements"] == 2
+    first.evaluate(document)
+    assert first.statistics()["compiled_elements"] == 2 and first.statistics()["reused_elements"] == 2
+    assert first.paraxial_analysis(document, request) == expected and first.statistics()["compiled_elements"] == 2
+
+
+def test_a_paraxial_analysis_with_a_compiled_dictionary_equals_one_without():
+    from os_optics.local import paraxial_analysis
+
+    document = example_project_of_kind("beam_expander").payload()
+    request = {"components": ["L1", "L2"], "wavelength_nm": 780, "solve": "collimate", "source_id": "SRC"}
+    cache: dict = {}
+    expected = paraxial_analysis(document, request)
+    assert paraxial_analysis(document, request, compiled=cache) == expected and len(cache) == 2
+    held = dict(cache)
+    assert paraxial_analysis(document, request, compiled=cache) == expected
+    assert cache.keys() == held.keys() and all(cache[key] is held[key] for key in held)
+
+
 def test_a_catalog_assigned_to_the_session_is_read_by_its_next_evaluation():
     base = catalog_document()
     other = copy.deepcopy(base)  # (the same release label, another lens radius)

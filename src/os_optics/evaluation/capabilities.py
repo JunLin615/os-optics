@@ -321,7 +321,8 @@ ANALYSES: tuple[Capability, ...] = (
                controls=("gaussian_scope_divergence_rad", "gaussian_max_w_over_radius", "negligible_power_fraction"),
                method="Round-trip ray-transfer matrix of the cavity."),
     Capability("paraxial", LOCAL, ANALYSIS, "The first-order properties of a design's axis and its afocal and collimation "
-               "solves.", entry_point="os_optics.local.paraxial_analysis(project, request, catalog=None)",
+               "solves.", entry_point="os_optics.local.paraxial_analysis(project, request, catalog=None, model_kind=None, compiled=None), "
+               "or os_optics.local.EvaluationSession.paraxial_analysis(project, request)",
                command="os-optics project paraxial PROJECT --components A B --wavelength-nm W [--solve afocal|collimate]",
                method="Paraxial ray-transfer matrices."),
 )
