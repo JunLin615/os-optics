@@ -643,8 +643,9 @@ or `{"pose_of": ID, "axis": "x" | "y" | "z"}` for the position of a component or
 "component"` or `"observation"` when the id names both) -- and `ps.evaluate(values)` evaluates the candidate
 `{name: number}` in its `EvaluationSession` (`ps.session`). The evaluation equals
 `EvaluationSession().evaluate(ps.edited_payload(values), outputs, exclude, targets)`: the same Project, Engine input hash
-and values, bit for bit. A decimal-string member is written as the canonical decimal of `float(value)`, a number as the
-float. A candidate whose other numbers equal those of the candidate before it moves only positions: its lowering is the
+and values, bit for bit. A decimal-string member is written as the canonical decimal of `float(value)`, an integer
+member (a count or a seed) as the `int` of an integral value (a value with a fraction is `VALUE_INVALID`), any other
+number as the float. A candidate whose other numbers equal those of the candidate before it moves only positions: its lowering is the
 earlier one with the poses moved (`statistics()["reposed"]`; nothing is parsed, lowered or compiled, and `prepared` does
 not grow), its optical solids checked again when the outputs ask for the check. A Project whose lowering reads more of a
 pose -- a fluorescence or Raman sample, a plane that states detection, material budget selections, a `FILE` modulator

@@ -38,7 +38,9 @@ quaternion component is a ``VALUE``.
 
 Values are numbers (``int``, ``float``, ``Decimal``, a NumPy integer or float) in the unit of the addressed member
 (conversions are the caller's); a decimal-string member is written as ``canonical_decimal(float(value))`` -- what the
-Project stores for ``float(value)`` or its ``repr`` -- and a number member as ``float(value)``. A Project that declares
+Project stores for ``float(value)`` or its ``repr`` --, an integer member (a count, a seed: a member the Project types
+``int``) as ``int(value)`` when ``value`` is integral (an ``int``, or a float or ``Decimal`` without a fraction; any other
+value is ``VALUE_INVALID``), and any other number member as ``float(value)``. A Project that declares
 configurations is refused (``CONFIGURATIONS_UNSUPPORTED``): evaluate its configured Project (``configured(id)``) instead.
 """
 
@@ -87,7 +89,7 @@ class ParametricError(ValueError):
     """A variable or a candidate refused before anything runs: ``code`` -- ``VARIABLE_INVALID`` (not a number the Project
     holds, read-only, an unknown or ambiguous ``pose_of`` id, an axis other than x / y / z), ``DUPLICATE_ADDRESS``,
     ``CONFIGURATIONS_UNSUPPORTED``, ``VARIABLE_UNKNOWN``, ``VARIABLE_MISSING``, ``VALUE_INVALID`` (not a finite real
-    number, or a boolean), ``SESSION_ARGUMENTS`` (a session given with arguments of its own) --, ``message`` and
+    number, a boolean, or a number with a fraction for an integer member), ``SESSION_ARGUMENTS`` (a session given with arguments of its own) --, ``message`` and
     ``context``. An address that names nothing raises the ``AddressError`` of ``project_address`` itself."""
 
     def __init__(self, code: str, message: str, **context: Any) -> None:
@@ -104,8 +106,8 @@ class ParametricError(ValueError):
 class ParametricVariable:
     """One resolved variable: its ``name``, canonical ``address`` (``project_address.format_address``), ``kind``
     (``POSE_POSITION`` / ``VALUE``), for a position its ``holder`` (``component`` / ``observation``), ``holder_id`` and
-    ``axis`` (0, 1, 2), whether the member holds a decimal string (``decimal``) and the base Project's value as a float
-    (``nominal``)."""
+    ``axis`` (0, 1, 2), whether the member holds a decimal string (``decimal``) or an integer (``integer``) and the base
+    Project's value as a float (``nominal``)."""
 
     name: str
     address: str
@@ -115,6 +117,7 @@ class ParametricVariable:
     axis: int | None
     decimal: bool
     nominal: float
+    integer: bool = False
 
 
 @dataclass(frozen=True)
@@ -276,7 +279,8 @@ class ParametricSession:
         holder = {"components": "component", "observations": "observation"}[segments[0]] if pose else None
         return ParametricVariable(name=name, address=text, kind=POSE_POSITION if pose else VALUE, holder=holder,
                                   holder_id=segments[1] if pose else None, axis=int(segments[4]) if pose else None,
-                                  decimal=decimal, nominal=float(read_decimal(value)) if decimal else float(value))
+                                  decimal=decimal, nominal=float(read_decimal(value)) if decimal else float(value),
+                                  integer=isinstance(value, int))
 
     def _pose_address(self, name: str, spec: Mapping[str, Any]) -> str:
         unknown = sorted(str(k) for k in spec if k not in POSE_KEYS)
@@ -317,6 +321,9 @@ class ParametricSession:
             value = values[variable.name]
             if isinstance(value, bool) or not isinstance(value, (int, float, Decimal, np.integer, np.floating)):
                 raise ParametricError(VALUE_INVALID, f"{variable.name} is a real number, not {value!r}", variable=variable.name)
+            if variable.integer:
+                written.append(_integral(variable, value))
+                continue
             number = float(value)
             if not math.isfinite(number):
                 raise ParametricError(VALUE_INVALID, f"{variable.name} is a finite number, not {value!r}", variable=variable.name)
@@ -404,3 +411,18 @@ class ParametricSession:
 
 
 __all__ = ["POSE_POSITION", "VALUE", "ParametricError", "ParametricSession", "ParametricVariable"]
+
+
+def _integral(variable: ParametricVariable, value: Any) -> int:
+    """The ``int`` an integer member is written as: ``value`` itself, or a float or ``Decimal`` without a fraction."""
+
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, Decimal):
+        integral = value.is_finite() and value == value.to_integral_value()
+    else:
+        integral = math.isfinite(float(value)) and float(value).is_integer()
+    if not integral:
+        raise ParametricError(VALUE_INVALID, f"{variable.name} is an integer member: an integral number, not {value!r}",
+                              variable=variable.name)
+    return int(value)

@@ -318,6 +318,33 @@ def test_variables_are_resolved_once_and_refused_with_their_code():
     assert numpy_bool.value.code == "VALUE_INVALID"
 
 
+def test_an_integer_member_is_written_as_an_int_and_refuses_a_fraction():
+    """An integer member (a count the Project types ``int``) is written as the ``int`` of an integral value, so its nominal
+    value and every integral candidate evaluate as ``EvaluationSession`` evaluates the Project holding that int; a value
+    with a fraction is ``VALUE_INVALID`` before anything runs."""
+
+    document = example_project().payload()
+    document["compute_budget"] = {"pupil_ring_count": 3}
+    ps = ParametricSession(document, {"n": "compute_budget/pupil_ring_count"}, outputs=("readings",))
+    assert ps.variables["n"].integer and not ps.variables["n"].decimal and ps.nominal() == {"n": 3.0}
+    for value in (4, 4.0, np.int64(4), np.float32(4.0), Decimal("4.000")):
+        budget = ps.edited_payload({"n": value})["compute_budget"]
+        assert budget == {"pupil_ring_count": 4} and type(budget["pupil_ring_count"]) is int
+    for value in (4.5, Decimal("4.5"), float("inf"), float("nan"), Decimal("NaN"), True):
+        with pytest.raises(ParametricError) as caught:
+            ps.edited_payload({"n": value})
+        assert caught.value.code == "VALUE_INVALID"
+    with pytest.raises(ParametricError) as refused:
+        ps.evaluate_batch([{"n": 4}, {"n": 3.5}])
+    assert refused.value.code == "VALUE_INVALID" and ps.statistics()["evaluations"] == 0
+    for values in (ps.nominal(), {"n": 4}):
+        edited = set_value(load_project(document).payload(), "compute_budget/pupil_ring_count", int(values["n"]))
+        reference = EvaluationSession().evaluate(edited, outputs=("readings",))
+        assert _fingerprint(ps.evaluate(values)) == _fingerprint(reference)
+    # A float member holding a whole number stays a float member.
+    assert not ParametricSession(document, {"x": {"pose_of": "SRC", "axis": "x"}}).variables["x"].integer
+
+
 @pytest.mark.parametrize("value", [3.1e-06, -0.0, 1e-300, 31.3825470238, 25.8, -40.0, 1e22])
 def test_a_decimal_member_is_written_as_the_document_holds_it(value):
     """A decimal-string member is written as the canonical decimal of the float: what the Project stores for the float and
