@@ -15,6 +15,13 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 
 ### Changed
 
+- **An identical candidate in a session** (os-optics#203). An `EvaluationSession` does not parse an equal Project
+  document again, hashes the Project of `Evaluation.identity` once, and reads the ray paths and model-scope findings of an
+  identical evaluation again instead of making them: they are listed in `Evaluation.reused` and no longer in `executed`,
+  and `statistics()["executions"]` no longer counts them for such an evaluation. Every output is unchanged. On the kit's
+  aspheric lens (`requirements`, a new equal document and `identity` read per call), an identical candidate took 21-24 ms
+  instead of 80-160 ms (medians of 30 calls in interleaved processes on a shared 16-core host at load 28-37).
+
 - **Facet solids around optics** (os-optics#92). The optical-solid check (`project check`, `project solids`, every run)
   takes a `FACET_SOLID`'s closed facets as its body, convex or not, instead of the box around them: a lens may sit inside
   a ring mount, tube or cell of facets. The depth of a shared point is its exact signed distance from the facets.

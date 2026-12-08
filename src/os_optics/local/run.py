@@ -684,7 +684,14 @@ def traced_evaluation(request: ValidationRequest, *, capabilities: Any = ("compl
         raise fail(LocalRunErrorCode.PROJECT_INVALID, str(QuadratureRuleTooLarge(nodes)))
     if recorder is None or not ray_paths:
         return result, None
-    return recorded_ray_paths(request, result, recorder)
+    return result, ray_paths_of(request, result, recorder)
+
+
+def ray_paths_of(request: ValidationRequest, result: ValidationResult, recorder: Any) -> RayPathTrace:
+    """The capability ``ray_paths`` of an evaluation of ``request`` that gave ``result`` (phase ``ray_paths``): the chief
+    and pupil rays of the beam trace ``recorder`` observed (``recorded_ray_paths``)."""
+
+    return recorded_ray_paths(request, result, recorder)[1]
 
 
 def scope_findings(lowered: Any, result: ValidationResult, ray_paths: RayPathTrace) -> tuple[ModelScopeIssue, ...]:

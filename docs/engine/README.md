@@ -598,7 +598,10 @@ print(session.statistics()["executions"]["beam_trace"])        # 1
 A candidate loop keeps one session: a moved element invalidates the Engine's products and reuses the compiled elements; a
 changed prescription or material of a declared model compiles the declared elements again, and the session holds the
 compiled elements of the latest Project it lowered, so they do not accumulate over the loop; a
-changed target threshold reuses every product and evaluates the targets again. A catalog file given to the session
+changed target threshold reuses every product and evaluates the targets again. An identical candidate -- an equal Project
+document, or the same `ProjectDocumentV2` -- is not parsed again, and reads the ray paths and model-scope findings of the
+evaluation before it instead of making them again (they are listed in `ev.reused`, not in `ev.executed`, and not counted
+in `statistics()["executions"]`); its outputs are those of a fresh evaluation. A catalog file given to the session
 (`EvaluationSession(catalog="catalog.json")`) is read at each evaluation and known by its content: the file edited on disk
 is used by the next evaluation. `ev.scope` / `ev.describe_scope()` state
 what the caller asked for and what ran (requested, executed, added, not computed with what each produces, the targets not

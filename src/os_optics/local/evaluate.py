@@ -54,10 +54,17 @@ without the exclusion, or call ``run_optical_project``. ``record`` requested wit
 same way, and so is ``record`` with a selection of targets that leaves a declared target out
 (``TARGET_SELECTION_INCOMPLETE``). An evaluation writes nothing: the run directory (``run_files``) is written by
 ``write_run`` alone.
+
+An identical candidate -- an equal Project document (the same JSON text) or the same ``ProjectDocumentV2`` -- is not
+parsed again, and reads the ray paths and model-scope findings of the evaluation before it again (listed in
+``Evaluation.reused``, not executed or counted again) when nothing they are made from changed: the same trace recorder
+unchanged since, the same Engine input hash, the same compiled element objects and an equal result. They are shared,
+read-only objects.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -185,6 +192,11 @@ class EvaluationSession:
         self._recorded_request: ValidationRequest | None = None
         self._counts: dict[str, int] = {"evaluations": 0, "prepared": 0, "compiled_elements": 0, "reused_elements": 0}
         self._local_executions: dict[str, int] = {}
+        # (#203: what an identical candidate reads again instead of making it: the latest Project document parsed, the
+        # ray paths and model-scope findings of the latest evaluation, and the hash of the latest Project identified)
+        self._parsed: _Parsed | None = None
+        self._derived: _Derived | None = None
+        self._hashed: tuple[ProjectDocumentV2, str] | None = None
 
     # ------------------------------------------------------------------------------------------------------ public
     def evaluate(self, project: Any, outputs: Iterable[str] | str = (READINGS,), exclude: Iterable[str] | str = (),
@@ -280,6 +292,52 @@ class EvaluationSession:
         return reply
 
     # ------------------------------------------------------------------------------------------------------ internals
+    def _document(self, project: Any) -> ProjectDocumentV2:
+        """``load_project(project)``; a JSON document (a ``dict`` of plain JSON values) equal to the one parsed last is not
+        parsed again: the session answers with the ``ProjectDocumentV2`` it parsed from it. Equal means the same JSON text
+        (``1`` and ``1.0``, ``0.0`` and ``-0.0`` differ) of values of exactly the JSON types; a document mutated in place
+        since gives another text and is parsed again. A model passes through; a path, text or bytes is read each time."""
+
+        if type(project) is not dict:
+            return load_project(project)
+        try:
+            text = json.dumps(project, allow_nan=True)  # (refuses a cycle, and a value of no JSON type)
+        except (TypeError, ValueError, RecursionError):
+            return load_project(project)
+        if not _plain_json(project):  # (a subclass of a JSON type writes the same text: parsed each time)
+            return load_project(project)
+        held = self._parsed
+        if held is not None and held.text == text:
+            return held.document
+        document = load_project(project)  # (a refusal raises and is not kept)
+        self._parsed = _Parsed(text, document)
+        return document
+
+    def _project_hash(self, document: ProjectDocumentV2) -> str:
+        """``document.content_hash()``, computed once for the latest Project identified (a model is immutable)."""
+
+        held = self._hashed
+        if held is None or held[0] is not document:
+            held = self._hashed = (document, document.content_hash())
+        return held[1]
+
+    def _held_derived(self, lowered: Any, result: ValidationResult, recorder: Any) -> _Derived | None:
+        """The ray paths and model-scope findings the session read last, when they are those of this evaluation: the same
+        recorder unchanged since (``epoch``), the same Engine input (hash), the same compiled element objects (their
+        validity envelopes are no part of the request) and an equal result -- everything ``recorded_ray_paths`` and
+        ``model_scope_issues`` read. ``None`` otherwise."""
+
+        held = self._derived
+        if (held is None or recorder is None or held.recorder is not recorder or held.epoch != recorder.epoch
+                or held.engine_input_hash != lowered.engine_input_hash or len(held.elements) != len(lowered.elements)
+                or any(a is not b for a, b in zip(held.elements, lowered.elements))):
+            return None
+        try:
+            same = held.result == result
+        except (TypeError, ValueError):  # (a value no equality decides: made again)
+            same = False
+        return held if same else None
+
     def _count_lowering(self, known: set[Any], lowered: Any) -> None:
         """Count one lowering: its elements compiled (those the session did not hold: ``known`` are the keys it held
         before) and those taken from the session. By key, since a lowering drops the elements it did not use."""
@@ -356,7 +414,7 @@ class EvaluationSession:
                 lowered = stages.checked_solids(document, lowered, refuse=records)
                 did(SOLID_CHECK)
         else:
-            document = load_project(project)
+            document = self._document(project)
             facts["document"] = document  # (a run stopped from here on states this Project's observations and targets)
             if lowered is not None:
                 catalog, lowered = stages.prepare_project(document, self.catalog, model_kind=self.model_kind, solids=solids,
@@ -384,11 +442,19 @@ class EvaluationSession:
         engine = tuple(c for c in plan.executed if CAPABILITY_BY_ID[c].level == ENGINE)
         engine_excluded = tuple(c for c in plan.excluded if c in PRESETS or CAPABILITY_BY_ID[c].level == ENGINE)
         recorder = self._recorder_for(request) if plan.runs(BEAM_TRACE) else None
-        result, ray_paths = stages.traced_evaluation(request, capabilities=engine, exclude=engine_excluded, targets=target_ids,
-                                                     state=self.state, recorder=recorder, ray_paths=plan.runs(RAY_PATHS),
-                                                     patterns=lowered.patterns)
-        if ray_paths is not None:
-            did(RAY_PATHS)
+        result, _ = stages.traced_evaluation(request, capabilities=engine, exclude=engine_excluded, targets=target_ids,
+                                             state=self.state, recorder=recorder, ray_paths=False, patterns=lowered.patterns)
+        # (the ray paths and model-scope findings of an identical evaluation are read again, not made again: _held_derived)
+        held = self._held_derived(lowered, result, recorder)
+        read_again: list[str] = []
+        ray_paths: RayPathTrace | None = None
+        if recorder is not None and plan.runs(RAY_PATHS):
+            if held is not None and held.ray_paths is not None:
+                ray_paths = held.ray_paths
+                read_again.append(RAY_PATHS)
+            else:
+                ray_paths = stages.ray_paths_of(request, result, recorder)
+                did(RAY_PATHS)
         stages.require_complete(request, result)
         if plan.runs(PLANE_BOUNDS):
             # (a sample's emission rests on the excitation this run delivers: the check reads the planes' completed power,
@@ -397,8 +463,19 @@ class EvaluationSession:
         scope_issues: tuple[ModelScopeIssue, ...] | None = None
         if plan.runs(MODEL_SCOPE):
             assert ray_paths is not None
-            scope_issues = stages.scope_findings(lowered, result, ray_paths)
-            did(MODEL_SCOPE)
+            if held is not None and held.scope is not None and held.ray_paths is ray_paths:
+                scope_issues = held.scope
+                read_again.append(MODEL_SCOPE)
+            else:
+                scope_issues = stages.scope_findings(lowered, result, ray_paths)
+                did(MODEL_SCOPE)
+        if ray_paths is not None:
+            assert recorder is not None
+            kept_scope = scope_issues
+            if kept_scope is None and held is not None and held.ray_paths is ray_paths:
+                kept_scope = held.scope  # (findings read before, for an evaluation of the same that asks for them again)
+            self._derived = _Derived(recorder, recorder.epoch, lowered.engine_input_hash, lowered.elements, result, ray_paths,
+                                     kept_scope)
         record = None
         if plan.runs(RECORD):
             assert scope_issues is not None
@@ -428,9 +505,54 @@ class EvaluationSession:
             session=self, project=document, catalog=catalog, lowered=lowered, scope=plan, result=result, ray_paths=ray_paths,
             model_scope_issues=scope_issues, local_validation=record, optical_view=scene, targets=target_ids,
             view_settings=view_settings, material_budgets=budgets,
-            executed=(*self.state.last_executed, *ran), reused=tuple(self.state.last_reused),
+            executed=(*self.state.last_executed, *ran), reused=(*self.state.last_reused, *read_again),
             configuration_id=prepared.configuration_id if prepared is not None else configuration_id,
             reading_requests=asked, readings=answers)
+
+
+@dataclass(frozen=True)
+class _Parsed:
+    """The Project document an ``EvaluationSession`` parsed last: its JSON text and the ``ProjectDocumentV2`` parsed."""
+
+    text: str
+    document: ProjectDocumentV2
+
+
+@dataclass(frozen=True)
+class _Derived:
+    """The ray paths and model-scope findings an ``EvaluationSession`` read last, with what they were read from: the
+    recorder and its ``epoch``, the Engine input hash, the compiled elements and the result (``_held_derived``)."""
+
+    recorder: Any
+    epoch: int
+    engine_input_hash: str
+    elements: tuple[Any, ...]
+    result: ValidationResult
+    ray_paths: RayPathTrace
+    scope: tuple[ModelScopeIssue, ...] | None
+
+
+_JSON_SCALARS = (str, int, float, bool, type(None))
+
+
+def _plain_json(document: dict[str, Any]) -> bool:
+    """Whether ``document`` holds JSON values of exactly the JSON types (``dict`` with ``str`` keys, ``list``, ``str``,
+    ``int``, ``float``, ``bool``, ``None``): two such documents with the same JSON text are equal, value and type."""
+
+    stack: list[Any] = [document]
+    while stack:
+        node = stack.pop()
+        kind = type(node)
+        if kind is dict:
+            for key, value in node.items():
+                if type(key) is not str:
+                    return False
+                stack.append(value)
+        elif kind is list:
+            stack.extend(node)
+        elif kind not in _JSON_SCALARS:
+            return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -509,14 +631,15 @@ class Evaluation:
         """What the numbers belong to: Engine version and build, the Engine input hash, the hash of the design's physical
         inputs (targets excluded), the result and trace hashes, the Project hash (of the Project evaluated: a
         configuration's ``configured(id)``) and the catalog release; ``configuration_id`` for the evaluation of one
-        configuration of a Project (absent otherwise)."""
+        configuration of a Project (absent otherwise). Computed when read, a new dictionary each time; the session hashes
+        the Project of its latest evaluation once."""
 
         m = self.result.manifest
         return {"engine_version": m.engine_version if m else None, "engine_build_id": m.engine_build_id if m else None,
                 "engine_input_hash": self.engine_input_hash,
                 "design_projection_hash": m.design_projection_hash if m else None,
                 "result_hash": m.result_hash if m else None, "trace_hash": m.trace_hash if m else None,
-                "project_hash": self.project.content_hash(), "catalog_version": self.catalog_version,
+                "project_hash": self.session._project_hash(self.project), "catalog_version": self.catalog_version,
                 **({} if self.configuration_id is None else {"configuration_id": self.configuration_id})}
 
     def not_computed(self) -> list[dict[str, Any]]:
@@ -581,8 +704,9 @@ class Evaluation:
     def extend(self, outputs: Iterable[str] | str = (), *, monitor: Any = None) -> Evaluation:
         """The evaluation of what this one computed and ``outputs``, over the same session: the Engine products this one
         left in the session are reused (the beam trace, the secondary rays and the probe traces are not made again); the
-        ray-path record and the model-scope findings are made again from the retained trace for the new result, and are
-        listed in ``executed`` and counted in ``statistics()["executions"]`` each time. The result equals a fresh
+        ray-path record and the model-scope findings are made again from the retained trace when the result changes
+        (listed in ``executed`` and counted in ``statistics()["executions"]``), and read again when it does not (an
+        extension that adds only the view: listed in ``reused``). The result equals a fresh
         evaluation of the same scope. It evaluates the targets this one selected, except when ``outputs`` bring in the
         record (``record``, ``complete``): the record is made of every declared target, so the selection is dropped and
         every declared target is evaluated. The exclusions this evaluation was made with (``exclude=``) still apply:
