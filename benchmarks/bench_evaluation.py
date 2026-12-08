@@ -102,14 +102,18 @@ import tempfile
 import time
 import tracemalloc
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from os_optics import __version__
-from os_optics.local import EvaluationSession, ParametricSession, run_optical_project
+from os_optics.local import EvaluationSession, run_optical_project
 from os_optics.local.artifacts import run_artifact_files
 from os_optics.manifest import engine_build_id
 from os_optics.results import load_run
 from os_optics.run_control import RUN_PHASES, STOP_CALLER, monitored
 from os_optics.run_monitor import RunMonitor
+
+if TYPE_CHECKING:  # the comparison's workers import this script into the base Engine, which may predate it
+    from os_optics.local import ParametricSession
 
 HERE = Path(__file__).resolve().parent / "evaluation"
 FIXTURES = ("double_gauss", "double_gauss_field", "branching", "emitter")
@@ -607,6 +611,8 @@ def candidate_documents(spec: dict) -> list[dict]:
 def parametric_loop(spec: dict) -> tuple[ParametricSession, list[dict]]:
     """A ``ParametricSession`` on the base of a candidate set, with the one variable the set varies, and the values of its
     candidates (``candidate_documents``' order)."""
+
+    from os_optics.local import ParametricSession  # here, not at the top: see the TYPE_CHECKING import
 
     base = document(spec["base"])
     if "offsets_mm" in spec:
