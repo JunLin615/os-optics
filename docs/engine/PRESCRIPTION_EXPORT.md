@@ -105,7 +105,8 @@ written as `0.5875618`.
   `GLAS ___BLANK 1 0 nd vd ...` (`MODEL_GLASS`, DEGRADED).
   - The target approximates the dispersion from n_d and V_d.
   - This engine's `.zmx` reader reads a model glass as a constant index, so the read-back reports the index difference.
-- **A constant (dispersionless) index** has no model-glass form: `MODEL_GLASS_CONSTANT`, REFUSED.
+- **A constant (dispersionless) index**, or any index that is the same at the F and C lines (V_d undefined), has no
+  model-glass form: `MODEL_GLASS_CONSTANT`, REFUSED.
 
 A glass is never renamed to a near match, and an unknown material is never given a catalogue name.
 

@@ -109,9 +109,14 @@ class _Writer:
             self.add(C.MODEL_GLASS_CONSTANT, REFUSED, "a constant (dispersionless) index has no model-glass form in a .zmx file; it is "
                      "not approximated", mid, "dispersion")
             return ""
+        if material.nd is not None and material.vd is None:
+            self.add(C.MODEL_GLASS_CONSTANT, REFUSED, f"the index is the same at the F and C lines (n_d {_w(material.nd)}): with no "
+                     "dispersion V_d is undefined, so the material has no model-glass form in a .zmx file; it is not approximated",
+                     mid, "dispersion")
+            return ""
         if material.nd is None or material.vd is None:
-            self.add(C.MATERIAL_UNREPRESENTABLE, REFUSED, "the material's band does not hold the d, F and C lines: it has no catalogue "
-                     "n_d / V_d and no catalog designation to write", mid, "valid_band_nm")
+            self.add(C.MATERIAL_UNREPRESENTABLE, REFUSED, "the material's band does not hold the d, F and C lines: it has no n_d / V_d "
+                     "for the file's glass record (a catalog designation is written with them)", mid, "valid_band_nm")
             return ""
         nd, vd = _w(material.nd), _w(material.vd)
         record = self.identity(material) if self.glass == "name" and material.catalog_material_id else None

@@ -267,6 +267,34 @@ def test_a_constant_index_glass_has_no_model_glass_form(projects):
     assert table.ok  # the table itself states the material; only the .zmx glass record has no form for it
 
 
+FLAT_GLASS_SINGLET = """RDM
+DIM M
+EPD 2
+WL 550
+PRV
+  PWL 400 700
+  'FLAT' 1.5 1.5
+END
+SO 0 INF
+S 20 3 'FLAT'
+STO
+CIR 2
+S -20 18
+CIR 2
+SI 0 0
+GO
+"""
+
+
+def test_a_glass_without_dispersion_has_no_model_glass_form(tmp_path):
+    source = tmp_path / "flat.seq"
+    source.write_text(FLAT_GLASS_SINGLET, encoding="utf-8")
+    project = read_prescription_project(source)
+    entries = _refused(export_prescription(project, read_back=False), "MODEL_GLASS_CONSTANT")
+    assert entries[0]["where"] == "FLAT" and "same at the F and C lines" in entries[0]["detail"]
+    assert export_prescription(project, format="surface-table-json").ok  # the table states the material as it is
+
+
 def test_two_image_planes_are_ambiguous(projects):
     p0, catalog = projects["5000548a"]
 
