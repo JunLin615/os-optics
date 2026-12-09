@@ -557,3 +557,12 @@ def test_the_cli_refuses_a_catalog_it_cannot_use(projects, tmp_path, capsys):
     out = tmp_path / "lens.zmx"
     assert main(["project", "export-prescription", str(project), "--out", str(out), "--catalog", str(broken)]) == 64
     assert not out.exists() and "cannot be used" in capsys.readouterr().err
+
+
+def test_input_that_cannot_be_exported_is_refused(projects):
+    p0, catalog = projects["5000548a"]
+    _refused(export_prescription(p0, format="oslo-len", catalog=catalog), "FORMAT_UNSUPPORTED")
+    _refused(export_prescription(p0, glass="nearest", catalog=catalog), "OPTIONS_INVALID")
+    _refused(export_prescription({"schema": "opensci.project"}, catalog=catalog), "PROJECT_INVALID")
+    no_optics = _edited(p0, lambda d: d.update(components=[c for c in d["components"] if c["instance_id"].startswith("SRC")]))
+    _refused(export_prescription(no_optics, catalog=catalog), "NO_OPTICS")

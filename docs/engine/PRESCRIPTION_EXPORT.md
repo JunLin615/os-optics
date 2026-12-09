@@ -166,6 +166,10 @@ These are refused with the code shown, and no file is written:
 | `SOURCE_UNSUPPORTED`, `OBSERVATION_AMBIGUOUS` | A source that is not a Gaussian beam; more than one observation plane |
 | `READBACK_FAILED` | The engine's reader refuses the written text |
 
+Input that cannot be exported at all is refused the same way: `OPTIONS_INVALID` (an unknown option or value),
+`FORMAT_UNSUPPORTED`, `PROJECT_INVALID` (not a valid Project document) and `NO_OPTICS` (no `SURFACE_SEQUENCE` element on
+the axis). `CONFIGURATION_SELECTED` (EXACT) records the configuration a Project with several was exported in.
+
 These are written with a `DEGRADED` entry:
 
 | Code | What happens |
