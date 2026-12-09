@@ -193,8 +193,13 @@ and imports Z as P1. The test requires the following:
 - traced image intercepts agree to 1e-9 mm;
 - export(P1) is Z byte for byte.
 
-`Keck_f13.zmx` (two mirrors) is refused (`REFLECTION_UNSUPPORTED`, `NON_COAXIAL_POSE`). Each refusal code above has a
-negative case in the same file.
+`Keck_f13.zmx` (two mirrors) is refused (`REFLECTION_UNSUPPORTED`, `NON_COAXIAL_POSE`). The same file has a negative
+case, each checking the code and where it points, for these codes: the configuration codes, `NON_COAXIAL_POSE`,
+`ORDER_UNPROVEN`, `COMPOUND_UNSUPPORTED`, `SURFACE_TYPE_UNREPRESENTABLE`, `APERTURE_UNREPRESENTABLE`,
+`VACUUM_GAP_UNSUPPORTED`, `GRIN_UNSUPPORTED`, `MODEL_GLASS_CONSTANT`, `STOP_UNDETERMINED`, `APERTURE_UNDEFINED`,
+`FIELDS_UNDETERMINED` and `OBSERVATION_AMBIGUOUS`. These codes have no test Project yet: `MODEL_KIND_UNSUPPORTED`,
+`PRODUCT_UNSUPPORTED`, `MATERIAL_UNREPRESENTABLE`, `WAVELENGTHS_UNDETERMINED`, `SOURCE_UNSUPPORTED` and
+`READBACK_FAILED`.
 
 **Independent readers (manual).** Optiland 0.6.3 (`load_zemax_file`) opened the three exported fixtures with the export's stop surface. Its entrance pupil agrees within 1e-8 mm on `5000548a` and the zoom state, and within 4.5e-4 mm on `US04384765-1`; its EFL agrees within 5e-5 relative. That reader takes its indices from its own glass data, so the first-order values are not expected to agree exactly. RayOptics 0.9.10 opened the exported `5000548a` with EFL 16.320880, BFL 6.822254 and entrance pupil 17.714149 mm, which equal the engine's. It stops at the same glass lookup error on `US04384765-1` as on the original file. These readers are not test dependencies. To
 repeat the check, install a reader of your choice in a separate environment and open the written file. To check in a

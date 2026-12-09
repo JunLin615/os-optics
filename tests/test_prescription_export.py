@@ -276,6 +276,39 @@ def test_two_image_planes_are_ambiguous(projects):
     _refused(export_prescription(_edited(p0, second), catalog=catalog), "OBSERVATION_AMBIGUOUS")
 
 
+def _no_aperture(d):
+    d.pop("system_aperture")
+
+
+def _no_field_probes(d):
+    d["components"] = [c for c in d["components"] if not c["instance_id"].startswith("SRC")]
+
+
+def _pupil_imaging_no_surface(d):
+    d["system_aperture"]["entrance_pupil_z_mm"] += 3.0
+
+
+def _evacuated_gap(d):
+    _model(d, "prescription-L4")["media"] = ["VACUUM"]
+
+
+def _obstructed_stop(d):
+    next(m for m in d["optical_models"] if m["model"]["model_kind"] == "APERTURE_STOP")["model"]["obstruction_radius_mm"] = "1"
+
+
+@pytest.mark.parametrize(("name", "edit", "code", "where", "field"), [
+    ("5000548a", _no_aperture, "APERTURE_UNDEFINED", "system_aperture", None),
+    ("5000548a", _no_field_probes, "FIELDS_UNDETERMINED", "fields", None),
+    ("5000548a", _pupil_imaging_no_surface, "STOP_UNDETERMINED", "system_aperture", "entrance_pupil_z_mm"),
+    ("5000548a", _evacuated_gap, "VACUUM_GAP_UNSUPPORTED", "L4/S1", "media"),
+    ("US04384765-1", _obstructed_stop, "APERTURE_UNREPRESENTABLE", "STOP", "obstruction_radius_mm"),
+])
+def test_what_a_zmx_file_cannot_state_is_refused_by_name(projects, name, edit, code, where, field):
+    p0, catalog = projects[name]
+    entries = _refused(export_prescription(_edited(p0, edit), catalog=catalog), code)
+    assert any(e["code"] == code and e["where"] == where and e["field"] == field for e in entries), entries
+
+
 def test_model_glasses_are_degraded_and_the_read_back_says_how(projects):
     p0, catalog = projects["5000548a"]
     exported = export_prescription(p0, glass="model", catalog=catalog)
