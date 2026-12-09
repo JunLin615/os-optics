@@ -15,7 +15,9 @@ os-optics project export-prescription telescope.project.json --format surface-ta
 The command prints a short result and writes the report with `--report`. Exit code 0 means the file was written; the
 report's `status` is `EXACT` or `DEGRADED`. Exit code 65 means the export was refused: the report is printed and no
 file is written. Exit code 64 is a usage error, a file that cannot be read or written, or a `--catalog` file that is not a usable
-catalog. The `.zmx` file is written before the report, so a report on disk never states a write that failed. A refused
+catalog. It is also returned, before anything is read or written, when `--out` and `--report` name one file, or when
+an output names the Project or the catalog. A different spelling of the same path, a symlink or a hard link counts as
+the same file. The `.zmx` file is written before the report, so a report on disk never states a write that failed. A refused
 export leaves an existing `--out` file as it was. `--glass model` writes every
 glass as a model glass; `--catalog FILE` uses that public optical catalog; `--no-read-back` skips the
 [read-back](#verification).
@@ -55,7 +57,8 @@ position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or
   Spherical, conic and even aspheric profiles are supported. EVENASPH holds A4 to A16. An `r^2` term counts when it is
   written as the rotationally symmetric XY polynomial that an import makes of it.
 - An `APERTURE_STOP` model may have a circular opening in a round plate.
-- Field sources must be Gaussian beams.
+- Field sources must be Gaussian beams pointing toward +Z. A source that points backward or across the axis is
+  refused (`FIELDS_UNDETERMINED`), for a finite object as for one at infinity, whether or not the read-back runs.
 - There may be one observation plane on the axis facing +Z: the image. A plane attached to a component
   (`device_instance_id`) is placed through that component's pose.
 - The Project must declare a system aperture with one of the four [kinds](SYSTEM_APERTURE.md).
@@ -86,7 +89,7 @@ position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or
 | Aperture plate | A plane surface: `DIAM` opening, `MEMA` plate radius, and `CLAP` when it is not the stop |
 | Stop | `STOP` on the surface the system aperture names (`FLOAT_BY_STOP`). For the other kinds, it goes on the one surface whose paraxial image through the surfaces before it is the Project's entrance pupil (within 1e-9 mm), using the trace's own indices at the primary wavelength (`STOP_LOCATED`). |
 | System aperture | `ENPD`, `FNUM`, `OBNA` or `FLOA` |
-| Field sources, finite object | `FTYP 1`: object heights from the source positions; the object distance from the shared source plane |
+| Field sources, finite object | `FTYP 1`: object heights from the source positions; the object distance from the shared source plane. The direction of each source is not written: the reader aims the chief ray at the entrance pupil centre. |
 | Field sources, object at infinity | `FTYP 0`: angles from each source's rotation, with tan θx and tan θy per axis. The angle is written as the shortest decimal whose import rebuilds that rotation exactly. |
 | Spectrum (vacuum wavelengths, powers) | `WAVM` air wavelengths in µm with weights relative to the strongest line, `PWAV` the system aperture's primary wavelength. A primary line of zero weight is kept with weight 0. |
 | Environment | `ENVD` temperature in C, pressure in atm |
@@ -181,6 +184,7 @@ These are written with a `DEGRADED` entry:
 | --- | --- |
 | `EDGE_AS_OPAQUE_RIM` | Native elements block light between the clear aperture and the glass outline. The file states `DIAM` and `MEMA`, which a sequential program need not apply as apertures. |
 | `FIELD_WEIGHTS_UNKNOWN` | The Project carries no field weights, so the target applies its default. |
+| `FIELD_AIM_NOT_EXPORTED` | A field probe is not aimed along the field's chief ray through the stop's paraxial entrance pupil centre, within 1e-9. For a finite object this is its direction; for an object at infinity, its launch point. The file states only the field point, and the target aims the chief ray at the pupil centre, so natively the probe samples another ray of that field. An import aims each probe this way. |
 | `COATING_NOT_EXPORTED` | A coated surface is bare (Fresnel) in the file. |
 | `PUPIL_CLIPPED` | Natively the optics clip the declared entrance pupil: a stop or clear aperture is narrower than the beam. The export traces the pupil rim at the primary wavelength from an on-axis field (`trace_system_pupil`), names the surface where the rays end and states from what share of the pupil radius they are clipped. The file's target fills the declared pupil, because its semi-diameters do not clip. `US04384765-1.zmx` has fixed semi-diameters, and its last lens clips its F/0.6 beam from 96% of the pupil radius. A paraxial image of the stop is not used for this check: behind strongly aberrated optics it misjudges the stop. |
 | `MATERIAL_DETAIL_NOT_EXPORTED` | Absorption, spectral loss or thermo-optic data under a model glass, or scattering under any glass, which the glass record does not hold |

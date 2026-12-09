@@ -158,10 +158,39 @@ def _import(args: argparse.Namespace) -> int:
     return 0
 
 
+def _same_file(a: str, b: str) -> bool:
+    """Whether two paths name one file: the same resolved path (``..``, symlinks), or one existing file (hard links)."""
+
+    first, second = Path(a), Path(b)
+    if first.resolve() == second.resolve():
+        return True
+    try:
+        return first.samefile(second)
+    except OSError:  # either does not exist yet
+        return False
+
+
+def _colliding(args: argparse.Namespace) -> str | None:
+    """The first pair of paths that would make one file overwrite another (an output over an input or both outputs on one
+    file), or ``None``."""
+
+    outputs = [("--out", args.out)] + ([("--report", args.report)] if args.report else [])
+    others = outputs[1:] + [("PROJECT", args.project)] + ([("--catalog", args.catalog)] if args.catalog else [])
+    for i, (name, path) in enumerate(outputs):
+        for other, other_path in (others if i == 0 else others[1:]):
+            if _same_file(path, other_path):
+                return f"{name} and {other} name the same file ({path})"
+    return None
+
+
 def _export(args: argparse.Namespace) -> int:
     from .local import load_public_catalog
     from .prescription.export import export_prescription_json
 
+    collision = _colliding(args)
+    if collision is not None:  # refused before anything is read or written: no output overwrites another or an input
+        print(f"error: {collision}; give each output its own path", file=sys.stderr)
+        return USAGE_ERROR
     try:
         document = json.loads(Path(args.project).read_text(encoding="utf-8"))
         catalog_bytes = Path(args.catalog).read_bytes() if args.catalog else None

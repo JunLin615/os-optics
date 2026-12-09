@@ -699,3 +699,55 @@ def test_a_huge_wavelength_is_refused_not_raised(projects):
 
     exported = export_prescription(_edited(p0, huge), catalog=catalog)
     assert exported.text is None and exported.report["status"] == "REFUSED"
+
+
+def _aimed(quaternion):
+    def edit(d):
+        for component in d["components"]:
+            if component.get("source_model"):
+                component["nominal_pose"]["quaternion_wxyz"] = quaternion
+    return edit
+
+
+@pytest.mark.parametrize("read_back", [False, True])
+@pytest.mark.parametrize("quaternion", [[0.0, 0.0, 1.0, 0.0], [math.sqrt(0.5), 0.0, math.sqrt(0.5), 0.0]])  # -Z, +X
+def test_a_finite_field_source_not_pointing_forward_is_refused(projects, read_back, quaternion):
+    p0, catalog = projects["5000548a"]  # a finite object: the file states only the object heights
+    exported = export_prescription(_edited(p0, _aimed(quaternion)), catalog=catalog, read_back=read_back)
+    entries = _refused(exported, "FIELDS_UNDETERMINED")
+    assert exported.text is None and entries[0]["where"] == "SRC1, SRC2" and entries[0]["field"] == "nominal_pose"
+
+
+@pytest.mark.parametrize("read_back", [False, True])
+def test_a_field_probe_aimed_off_the_pupil_centre_is_reported(projects, read_back):
+    p0, catalog = projects["5000548a"]  # SRC2 (height 0.5 mm) pointed along +Z instead of at the entrance pupil centre
+    exported = export_prescription(_edited(p0, _aimed([1.0, 0.0, 0.0, 0.0])), catalog=catalog, read_back=read_back)
+    aims = [e for e in exported.report["entries"] if e["code"] == "FIELD_AIM_NOT_EXPORTED"]
+    assert exported.ok and [(e["status"], e["where"]) for e in aims] == [("DEGRADED", "SRC2")]
+
+
+@pytest.mark.parametrize("collide", ["report", "alias", "project", "catalog", "hard link"])
+def test_the_cli_refuses_outputs_that_would_overwrite_each_other_or_an_input(projects, tmp_path, capsys, collide):
+    p0, _ = projects["5000548a"]
+    project, catalog = tmp_path / "lens.project.json", tmp_path / "glasses.json"
+    project.write_text(json.dumps(p0.payload()), encoding="utf-8")
+    catalog.write_bytes(MICROSCOPE.read_bytes())
+    out, report = tmp_path / "lens.zmx", tmp_path / "report.json"
+    if collide == "report":
+        report = out
+    elif collide == "alias":
+        (tmp_path / "sub").mkdir()
+        report = tmp_path / "sub" / ".." / "lens.zmx"
+    elif collide == "project":
+        out = project
+    elif collide == "catalog":
+        report = catalog
+    else:
+        out.write_text("old", encoding="utf-8")
+        (tmp_path / "linked.json").hardlink_to(out)
+        report = tmp_path / "linked.json"
+    before = {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+    assert main(["project", "export-prescription", str(project), "--out", str(out), "--report", str(report),
+                 "--catalog", str(catalog)]) == 64
+    assert "name the same file" in capsys.readouterr().err
+    assert {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()} == before

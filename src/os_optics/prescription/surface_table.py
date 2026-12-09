@@ -59,6 +59,9 @@ PUPIL_MATCH_TOLERANCE = 1e-9
 #: Normalized entrance-pupil rim points traced through the optics, and the radial steps that locate where clipping starts.
 PUPIL_RIM = ((0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0))
 PUPIL_STEPS = 100
+#: A field probe agrees with the aim the file implies (the chief ray through the entrance pupil centre) within this
+#: tolerance: slopes (finite object) and launch positions in mm (object at infinity), relative and absolute.
+AIM_TOLERANCE = 1e-9
 #: The most significant digits tried for a recovered field angle (binary64 holds 17).
 MAX_ANGLE_DIGITS = 17
 _EXACT = Context(prec=200, rounding=ROUND_HALF_EVEN)
@@ -245,6 +248,13 @@ def _coaxial(pose) -> bool:
     x, y, _ = pose.position_mm
     w, qx, qy, qz = (float(q) for q in pose.quaternion_wxyz)
     return x == 0 and y == 0 and (qx, qy, qz) == (0.0, 0.0, 0.0) and abs(w) == 1.0
+
+
+def _direction(quaternion) -> tuple[float, float, float]:
+    """Local +Z of a pose rotated by ``quaternion`` (w, x, y, z): a source's emission direction."""
+
+    w, x, y, z = (float(q) for q in quaternion)
+    return 2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)
 
 
 def _field_names(model, allowed: set[str]) -> list[str]:
@@ -679,9 +689,35 @@ class _Extraction:
             index = len(waves) - 1
         return tuple(waves), tuple(weights), index
 
-    def fields(self, sources, aperture, first_z: Decimal, front_z: Decimal) -> tuple[str | None, tuple, tuple[str, ...], bool | None, Decimal | None]:
+    def aim_pupil(self, surfaces: list[TableSurface], stop: int | None, primary_nm: float | None) -> float | None:
+        """The z of the stop's paraxial entrance pupil at the primary wavelength, which the file's field points are aimed at
+        (``None`` at infinity or without a stop or primary wavelength, where the fields are refused or undetermined)."""
+
+        if stop is None or primary_nm is None:
+            return None
+        try:
+            pupil = self.pupils(surfaces, primary_nm)[stop]
+        except ValueError as exc:
+            self.refuse(C.STOP_UNDETERMINED, f"the entrance pupil of the stop cannot be computed: {exc}", "system_aperture")
+            return None
+        return None if pupil is None else pupil[0]
+
+    def aim(self, source, expected: tuple[float, float], stated: tuple[float, float], what: str) -> None:
+        """A probe's direction (finite object) or launch point (object at infinity) is not written: the file's reader aims
+        each field's chief ray at the entrance pupil centre. A probe aimed otherwise samples another ray natively."""
+
+        if all(math.isclose(e, a, rel_tol=AIM_TOLERANCE, abs_tol=AIM_TOLERANCE) for e, a in zip(expected, stated)):
+            return
+        self.add(C.FIELD_AIM_NOT_EXPORTED, DEGRADED, f"the field source's {what} is ({stated[0]!r}, {stated[1]!r}), while the "
+                 f"file states only its field point and the target aims its chief ray at the entrance pupil centre "
+                 f"({expected[0]!r}, {expected[1]!r}): natively the probe samples another ray of that field", source.instance_id,
+                 "nominal_pose")
+
+    def fields(self, sources, aperture, first_z: Decimal, front_z: Decimal,
+               pupil_z: float | None = None) -> tuple[str | None, tuple, tuple[str, ...], bool | None, Decimal | None]:
         """(field type, points, source ids, object at infinity, object distance). ``front_z``: the least z of the first
-        element; every field source must start before it, since the file's object space precedes the first surface."""
+        element; every field source must start before it, since the file's object space precedes the first surface.
+        ``pupil_z``: the entrance pupil the file aims each field's chief ray at (``None`` at infinity)."""
 
         from .illumination import _slope
 
@@ -701,6 +737,12 @@ class _Extraction:
                         f"after the front of the first element (z = {float(front_z):.12g} mm): the file's object space lies before its first "
                         "surface, so the light would skip optics it meets natively", ", ".join(inside), "nominal_pose")
             return None, (), ids, None, None
+        backward = [s.instance_id for s in probes if _direction(s.nominal_pose.quaternion_wxyz)[2] <= 0]
+        if backward:
+            self.refuse(C.FIELDS_UNDETERMINED, f"the field source{'s' if len(backward) > 1 else ''} {', '.join(backward)} "
+                        f"do{'' if len(backward) > 1 else 'es'} not point toward +Z: the file's fields propagate toward its first "
+                        "surface", ", ".join(backward), "nominal_pose")
+            return None, (), ids, None, None
         if aperture.object_conjugate == "FINITE":
             planes = {_d(s.nominal_pose.position_mm[2]) for s in probes}
             if len(planes) != 1:
@@ -709,14 +751,20 @@ class _Extraction:
                 return None, (), ids, None, None
             plane = planes.pop()
             points = tuple((_d(s.nominal_pose.position_mm[0]), _d(s.nominal_pose.position_mm[1])) for s in probes)
+            for source in probes:
+                dx, dy, dz = _direction(source.nominal_pose.quaternion_wxyz)
+                x, y, z = (float(v) for v in source.nominal_pose.position_mm)
+                reach = None if pupil_z is None else pupil_z - z
+                expected = (0.0, 0.0) if not reach else (-x / reach, -y / reach)
+                self.aim(source, expected, (dx / dz, dy / dz), "direction (slopes dx/dz, dy/dz)")
             return "height", points, ids, False, _EXACT.subtract(first_z, plane)
         points = []
         for source in probes:
-            w, x, y, z = (float(q) for q in source.nominal_pose.quaternion_wxyz)
-            direction = (2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y))
-            if direction[2] <= 0:
-                self.refuse(C.FIELDS_UNDETERMINED, "the field source does not point toward +Z", source.instance_id, "nominal_pose")
-                return None, (), ids, None, None
+            direction = _direction(source.nominal_pose.quaternion_wxyz)
+            if pupil_z is not None:
+                x, y, z = (float(v) for v in source.nominal_pose.position_mm)
+                slopes = (direction[0] / direction[2], direction[1] / direction[2])
+                self.aim(source, ((z - pupil_z) * slopes[0], (z - pupil_z) * slopes[1]), (x, y), "launch point (x, y) in mm")
             angles = [math.degrees(math.atan(direction[k] / direction[2])) for k in (0, 1)]
             written = self.field_angles(angles, source.nominal_pose.quaternion_wxyz, _slope)
             if written is None:
@@ -829,7 +877,10 @@ class _Extraction:
         except ValueError as exc:
             self.refuse(C.ORDER_UNPROVEN, f"the extent of the end elements along the axis is not defined: {exc}", "components")
             return None
-        field_type, points, field_ids, at_infinity, object_distance = self.fields(sources, aperture, surfaces[0].z_mm, front_z)
+        pupil_z = self.aim_pupil(surfaces, stop, primary)
+        if any(e.status == REFUSED for e in self.entries):
+            return None
+        field_type, points, field_ids, at_infinity, object_distance = self.fields(sources, aperture, surfaces[0].z_mm, front_z, pupil_z)
         if any(e.status == REFUSED for e in self.entries):
             return None
         image_id, image_distance, image_semi = self.image(surfaces[-1].z_mm, back_z)
