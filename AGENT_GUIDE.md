@@ -133,8 +133,8 @@ whenever it answers, including an unmet target.
 
 Saved results retain their identities after edits. Freshness reasons identify
 physical, target or computation-budget changes. Inspect older results as historical
-evidence and rerun when the task needs the edited design. A run made by 0.14.0 reads
-`HISTORICAL` (`ENGINE_CHANGED`) in `results freshness`; run the Project again with 0.15.0. Hash checks establish
+evidence and rerun when the task needs the edited design. A run made by 0.15.0 reads
+`CURRENT` under 0.16.0 (`engine_build_matches` false); rerun it when untraced light matters. Hash checks establish
 artifact consistency; analytical or experimental checks establish other claims.
 Purchasing eligibility is reported by the commercial operation separately.
 

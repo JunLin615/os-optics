@@ -101,11 +101,12 @@ Up to 0.9.0 the package was published as `opensci-engine` (command `opensci-engi
 Then use the `os-optics` command and `import os_optics`. A `uv tool` installation under the
 earlier name installs the new one with `uv tool install os-optics`, then uses `os-optics`.
 
-Projects need no change for 0.15.0. Runs made with 0.14.0 remain readable: they report
-`HISTORICAL` in `os-optics results freshness` (reason `ENGINE_CHANGED`), because 0.15.0 changes every
-engine input (engine schema 1.13.0). `os-optics project verify` still reports an unchanged 0.14.0 run
-directory `CONSISTENT`; run each Project again with 0.15.0 for a current run. Scripts that read the exit
-code of `project run` follow the [exit codes](results.md#exit-codes) of 0.15.0.
+Projects need no change for 0.16.0, and every engine input is unchanged: a run made with 0.15.0 reports
+`CURRENT` in `os-optics results freshness` (`engine_build_matches` false) and `CONSISTENT` in
+`os-optics project verify`. Run a Project again with 0.16.0 when its untraced light (ghosts, coating
+transmissions, clipped light) or a faceted part with holes matters: 0.16.0 traces untraced light only up to
+the default budget unless a power target reads it, and may leave such a target `UNKNOWN` (`MAX_PATHS`).
+Runs made with 0.14.0 report `HISTORICAL` (reason `ENGINE_CHANGED`); run them again.
 
 Tools, cases and agent skills are a separate package. `python -m pip install os-optics-kit` installs them into the same environment; the package declares the os-optics releases it supports.
 
@@ -132,6 +133,6 @@ without it. `os-optics doctor` reports `protected_extra.installed`; opening a de
 | `DOWNLOAD_ON_FIRST_USE` in doctor | Run `os-optics catalog sync` or start a catalog-based design |
 | Catalog download fails | Check connectivity with `os-optics catalog check`; offline catalog import is described in the [catalog guide](catalog.md) |
 | Service requests a newer engine | Upgrade, update the project's catalog, and rerun the design before submitting it |
-| `results freshness` reports a 0.14.0 run `HISTORICAL` | Run the Project again with 0.15.0 |
+| `results freshness` reports a 0.14.0 run `HISTORICAL` | Run the Project again |
 
 Next: [Run your first optical design](getting-started.md).

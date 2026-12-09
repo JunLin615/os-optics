@@ -3,7 +3,13 @@
 Earlier releases are summarized in `src/os_optics/_version.py` and on
 [PyPI](https://pypi.org/project/os-optics/#history).
 
-## Unreleased
+## 0.16.0
+
+Upgrade note: the probes of untraced light (ghost reflections, coating transmissions, clipped light) now trace at most
+the default budget (512 paths, 2048 steps) unless the Project declares a power rating or a target that reads that
+light's bound. A Project that raised `compute_budget` to finish that cascade, with only geometry targets, can therefore
+leave targets `UNKNOWN` (`MAX_PATHS`) that 0.15.0 decided: declare the power target, or inspect the light with
+`os-optics results ghosts`. See "Changed" below.
 
 ### Added
 
@@ -87,6 +93,12 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   (`paraxial_analysis`, `cavity_analysis`, `project paraxial`, `project cavity`) lower the Project without the
   optical-solid check, whose report they never read; they never refused a Project for it. Their results are unchanged.
   On the kit's five-element aspheric lens, a paraxial analysis takes 76 ms instead of 416 ms.
+
+### Unchanged
+
+- Engine schema 1.13.0, numerical config 1.7.0, json_api 1.9, and every Project and Engine input hash. A run saved with
+  0.15.0 reads `CURRENT` in `results freshness` (`engine_build_matches` false) and `CONSISTENT` in `project verify`.
+  Run it again with 0.16.0 where the untraced-light probes or a faceted part with holes (above) take part.
 
 ## 0.15.0
 
