@@ -67,6 +67,8 @@ _SURFACE_FIELDS = {"surface_id", "vertex_z_mm", "radius_mm", "conic", "aspheric_
 _SEQUENCE_FIELDS = {"model_kind", "model_version", "fidelity", "surfaces", "media", "edge_radius_mm", "valid_band_nm",
                     "approximations", "status"}
 _STOP_FIELDS = {"model_kind", "model_version", "opening_radius_mm", "edge_radius_mm", "plane_z_mm", "status"}
+#: Material data a glass table does not hold beside the index (written by name, the target's catalogue may hold them).
+_MATERIAL_LOSS_FIELDS = ("absorption_coefficient_per_mm", "scattering_coefficient_per_mm", "anisotropy_g", "bulk_loss", "thermo_optic")
 _MATERIAL_FIELDS_REFUSED = {"gradient": C.GRIN_UNSUPPORTED, "axial_gradient": C.GRIN_UNSUPPORTED,
                             "birefringence": C.MATERIAL_UNREPRESENTABLE}
 
@@ -98,13 +100,17 @@ class TableMaterial:
     source_edition: str | None = None
     nd: Decimal | None = None
     vd: Decimal | None = None
+    #: the Project material's data beyond its index (bulk absorption, scattering, spectral loss, thermo-optic data)
+    loss_fields: tuple[str, ...] = ()
+    #: the Project material as declared (``ProjectModelMaterialV1`` payload): the table states it in full
+    definition: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         return {"material_id": self.material_id, "display_name": self.display_name, "dispersion_kind": self.dispersion_kind,
                 "catalog": None if self.catalog_material_id is None else {
                     "material_id": self.catalog_material_id, "catalog_version": self.catalog_version,
                     "source_edition": self.source_edition},
-                "nd": _s(self.nd), "vd": _s(self.vd)}
+                "nd": _s(self.nd), "vd": _s(self.vd), "loss_fields": list(self.loss_fields), "definition": self.definition}
 
 
 @dataclass(frozen=True)
@@ -193,6 +199,7 @@ class SurfaceTable:
             surface.pop("z_mm")
         for material in data["materials"]:
             material.pop("display_name")
+            material.pop("definition")  # (the read-back compares the indices it gives, and the loss fields it holds)
         data["fields"].pop("sources")
         data["image"].pop("observation_id")
         return data
@@ -240,13 +247,30 @@ def _r2_term(sag) -> Decimal | None:
     """The ``r^2`` coefficient of an additive XY polynomial that is exactly ``a (x^2 + y^2)`` with a unit normalization
     radius (how an import states a .zmx ``EVENASPH`` ``r^2`` term); ``None`` for any other shape."""
 
-    form = sag.form if hasattr(sag, "form") else sag
-    if getattr(form, "kind", None) != "XY_POLYNOMIAL" or Decimal(str(form.normalization_radius_mm)) != 1:
+    if getattr(sag, "kind", None) != "XY_POLYNOMIAL" or Decimal(str(sag.normalization_radius_mm)) != 1:
         return None
-    terms = {(t.x_power, t.y_power): Decimal(str(t.value_mm)) for t in form.terms}
+    terms = {(t.x_power, t.y_power): Decimal(str(t.value_mm)) for t in sag.terms}
     if set(terms) != {(2, 0), (0, 2)} or terms[(2, 0)] != terms[(0, 2)] or not terms[(2, 0)]:
         return None
     return terms[(2, 0)]
+
+
+#: Radii (fractions of the outline) at which an end surface's sag is sampled to bound the element along the axis.
+EXTENT_SAMPLES = 64
+
+
+def _extent(element: "_Element", front: bool) -> Decimal:
+    """The least (``front``) or greatest z (Project frame) of an end element's outer face over its outline: a plate's plane,
+    or the face's vertex plus its sag sampled from the axis to the mechanical semi-diameter. ``ValueError`` when the sag
+    is not defined there."""
+
+    if element.kind == "STOP":
+        return element.order_z
+    index = 0 if front else len(element.model.surfaces) - 1
+    surface = element.surfaces[index]
+    edge = surface.mechanical_semi_diameter_mm or surface.clear_semi_diameter_mm
+    sags = [element.model.held_sag_at(index, edge * k / EXTENT_SAMPLES) for k in range(EXTENT_SAMPLES + 1)]
+    return surface.z_mm + (min(sags) if front else max(sags))
 
 
 class _Extraction:
@@ -458,7 +482,9 @@ class _Extraction:
                 except (ValueError, ArithmeticError):
                     nd = None
             copied = material.copied_from
+            losses = tuple(name for name in _MATERIAL_LOSS_FIELDS if getattr(material, name, None) not in (None, 0, "0"))
             result.append(TableMaterial(material_id=material_id, display_name=material.display_name, dispersion_kind=material.dispersion.kind,
+                                        loss_fields=losses, definition=material.model_dump(mode="json", exclude_none=True),
                                         catalog_material_id=copied.material_id if copied else None,
                                         catalog_version=copied.catalog_version if copied else None,
                                         source_edition=copied.source_edition if copied else None, nd=nd, vd=vd))
@@ -493,8 +519,8 @@ class _Extraction:
         except ValueError as exc:
             self.refuse(C.STOP_UNDETERMINED, f"the entrance pupil of each surface cannot be computed: {exc}", "system_aperture")
             return None
-        matches = [i for i, z in enumerate(pupils) if z is not None and math.isclose(z, float(target), rel_tol=PUPIL_MATCH_TOLERANCE,
-                                                                                    abs_tol=PUPIL_MATCH_TOLERANCE)]
+        matches = [i for i, pupil in enumerate(pupils) if pupil is not None and math.isclose(
+            pupil[0], float(target), rel_tol=PUPIL_MATCH_TOLERANCE, abs_tol=PUPIL_MATCH_TOLERANCE)]
         apertures = [i for i in matches if surfaces[i].kind == "APERTURE"]
         if apertures:
             matches = apertures
@@ -504,14 +530,52 @@ class _Extraction:
                         "there; a sequential file needs one stop surface", "system_aperture", "entrance_pupil_z_mm")
             return None
         i = matches[0]
+        self.stop_fill(surfaces[i], pupils[i][1], primary_nm)
         self.add(C.STOP_LOCATED, EXACT, f"the stop is {surfaces[i].where}: its paraxial image through the surfaces before it is "
                  f"the Project's entrance pupil (z = {target} mm, within {PUPIL_MATCH_TOLERANCE:g} mm)", surfaces[i].where,
                  "entrance_pupil_z_mm")
         return i
 
-    def pupils(self, surfaces: list[TableSurface], primary_nm: float) -> list[float | None]:
-        """The paraxial entrance pupil z (Project frame) of each surface taken as the stop, at the primary wavelength: the
-        stop plane imaged back through the surfaces before it with the trace's own indices (``illumination._stop_transfer``)."""
+    def stop_fill(self, stop: TableSurface, magnification: float, primary_nm: float) -> None:
+        """The declared entrance pupil must fit the stop's opening: natively a smaller opening stops the beam down, while the
+        file's system aperture (ENPD, FNUM, OBNA) and a stop semi-diameter (which does not clip) would not."""
+
+        from ..local.system_aperture import system_aperture_analysis
+
+        probe = next((c.instance_id for c in self.project.components
+                      if c.source_model is not None and c.source_model.model_kind == "GAUSSIAN_BEAM"), None)
+        if probe is None:
+            return  # no field: the fields are refused or undetermined on their own
+        try:
+            declared = system_aperture_analysis(self.project, source_id=probe, catalog=None)["entrance_pupil_radius_mm"]
+        except ValueError as exc:
+            self.refuse(C.APERTURE_UNDEFINED, f"the system aperture's entrance pupil cannot be resolved: {exc}", "system_aperture")
+            return
+        opening = float(stop.clear_semi_diameter_mm) * magnification
+        if declared > opening * (1 + PUPIL_MATCH_TOLERANCE) + PUPIL_MATCH_TOLERANCE:
+            self.add(C.STOP_CLIPS_PUPIL, DEGRADED, f"the declared entrance pupil (radius {declared:.9g} mm at {primary_nm} nm) is larger "
+                     f"than the image of the stop's opening ({opening:.9g} mm): natively the stop passes {opening / declared:.4%} of the "
+                     "pupil radius, while the file's target fills the declared pupil (a stop semi-diameter does not clip)",
+                     stop.where, "clear_radius_mm")
+
+    def float_order(self, ordered: list[_Element], stop_element: str) -> None:
+        """A floating aperture is projected through the optics before the stop in the Project's component order (the
+        engine's ``stop_pupil``), not in z order: the two must agree up to the stop, or the file (whose order is z) states
+        another entrance pupil than the Project traces."""
+
+        powered = [e.instance_id for e in ordered if e.kind == "SEQUENCE" or e.instance_id == stop_element]
+        proven = powered[:powered.index(stop_element) + 1]
+        listed = [c.instance_id for c in self.project.components if c.instance_id in set(powered)][:len(proven)]
+        if listed != proven:
+            self.refuse(C.STOP_UNDETERMINED, f"the floating aperture is projected through the components in their listed order "
+                        f"({', '.join(listed)}), which is not their order along the axis up to the stop ({', '.join(proven)}): the "
+                        "Project's entrance pupil is not the one a sequential file states; list the components in axial order",
+                        "system_aperture", "stop_surface_id")
+
+    def pupils(self, surfaces: list[TableSurface], primary_nm: float) -> list[tuple[float, float] | None]:
+        """The paraxial entrance pupil (z in the Project frame, magnification of a radius) of each surface taken as the stop,
+        at the primary wavelength: the stop plane imaged back through the surfaces before it with the trace's own indices
+        (``illumination._stop_transfer``); ``None`` when it lies at infinity."""
 
         from ..config import DEFAULT_NUMERICAL_CONFIG
         from ..local.compile import PROJECT_MATERIAL_PREFIX, engine_material, environment_air, surrounding_index
@@ -544,7 +608,7 @@ class _Extraction:
                     b /= indices[i + 1]
                     a -= b * (indices[i + 1] - indices[i]) * curvature
                     b *= indices[i]
-            result.append(float(surfaces[0].z_mm) + b / a if a else None)
+            result.append((float(surfaces[0].z_mm) + b / a, 1.0 / abs(a)) if a else None)
         return result
 
     # --- sources: fields and spectrum
@@ -587,8 +651,9 @@ class _Extraction:
             index = len(waves) - 1
         return tuple(waves), tuple(weights), index
 
-    def fields(self, sources, aperture, first_z: Decimal) -> tuple[str | None, tuple, tuple[str, ...], bool | None, Decimal | None]:
-        """(field type, points, source ids, object at infinity, object distance)."""
+    def fields(self, sources, aperture, first_z: Decimal, front_z: Decimal) -> tuple[str | None, tuple, tuple[str, ...], bool | None, Decimal | None]:
+        """(field type, points, source ids, object at infinity, object distance). ``front_z``: the least z of the first
+        element; every field source must start before it, since the file's object space precedes the first surface."""
 
         from .illumination import _slope
 
@@ -602,6 +667,12 @@ class _Extraction:
                      "conjugate and the fields are not known", "system_aperture")
             return None, (), (), None, None
         ids = tuple(s.instance_id for s in probes)
+        inside = [s.instance_id for s in probes if _d(s.nominal_pose.position_mm[2]) > front_z]
+        if inside:
+            self.refuse(C.ORDER_UNPROVEN, f"the field source{'s' if len(inside) > 1 else ''} {', '.join(inside)} start{'' if len(inside) > 1 else 's'} "
+                        f"after the front of the first element (z = {float(front_z):.12g} mm): the file's object space lies before its first "
+                        "surface, so the light would skip optics it meets natively", ", ".join(inside), "nominal_pose")
+            return None, (), ids, None, None
         if aperture.object_conjugate == "FINITE":
             planes = {_d(s.nominal_pose.position_mm[2]) for s in probes}
             if len(planes) != 1:
@@ -645,7 +716,10 @@ class _Extraction:
 
     # --- image
 
-    def image(self, last_z: Decimal) -> tuple[str | None, Decimal | None, Decimal | None]:
+    def image(self, last_z: Decimal, back_z: Decimal) -> tuple[str | None, Decimal | None, Decimal | None]:
+        """(observation id, distance from the last vertex, semi-diameter). ``back_z``: the greatest z of the last element;
+        the image plane must lie after it, since the file's image surface follows its last surface."""
+
         observations = list(self.project.observations or ())
         if not observations:
             self.add(C.IMAGE_NOT_STATED, DEGRADED, "the Project has no observation plane: the table states no image plane",
@@ -658,8 +732,17 @@ class _Extraction:
             return None, None, None
         observation = observations[0]
         oid = observation.observation_id
-        if not _coaxial(observation.pose):
-            self.refuse(C.NON_COAXIAL_POSE, "the observation plane is not on the Project's Z axis facing +Z", oid, "pose")
+        pose = self.project.observation_design_pose(observation)  # an attached plane is placed in its component's frame
+        if not _coaxial(pose):
+            self.refuse(C.NON_COAXIAL_POSE, "the observation plane is not on the Project's Z axis facing +Z"
+                        + (f" (placed through component {observation.device_instance_id})" if observation.device_instance_id else ""),
+                        oid, "pose")
+            return None, None, None
+        plane = _d(pose.position_mm[2])
+        if plane < back_z:
+            self.refuse(C.ORDER_UNPROVEN, f"the observation plane (z = {_s(plane)} mm) lies before the back of the last element "
+                        f"(z = {float(back_z):.12g} mm): the file's image surface follows its last surface, so the optics after the plane "
+                        "would be traced before it", oid, "pose")
             return None, None, None
         semi = None
         aperture = observation.aperture
@@ -676,7 +759,7 @@ class _Extraction:
         if extras:
             self.add(C.IMAGE_DETAIL_NOT_EXPORTED, DEGRADED, f"the observation states {', '.join(extras)}, which an image surface does "
                      "not hold", oid, extras[0])
-        return oid, _EXACT.subtract(_d(observation.pose.position_mm[2]), last_z), semi
+        return oid, _EXACT.subtract(plane, last_z), semi
 
     # --- whole table
 
@@ -709,12 +792,19 @@ class _Extraction:
         waves, weights, primary_index = self.spectrum(sources, aperture)
         primary = float(waves[primary_index]) if primary_index is not None else None
         stop = self.locate_stop(surfaces, aperture, primary)
+        if stop is not None and aperture is not None and aperture.kind == "FLOAT_BY_STOP":
+            self.float_order(ordered, surfaces[stop].element)
         if any(e.status == REFUSED for e in self.entries):
             return None
-        field_type, points, field_ids, at_infinity, object_distance = self.fields(sources, aperture, surfaces[0].z_mm)
+        try:
+            front_z, back_z = _extent(ordered[0], True), _extent(ordered[-1], False)
+        except ValueError as exc:
+            self.refuse(C.ORDER_UNPROVEN, f"the extent of the end elements along the axis is not defined: {exc}", "components")
+            return None
+        field_type, points, field_ids, at_infinity, object_distance = self.fields(sources, aperture, surfaces[0].z_mm, front_z)
         if any(e.status == REFUSED for e in self.entries):
             return None
-        image_id, image_distance, image_semi = self.image(surfaces[-1].z_mm)
+        image_id, image_distance, image_semi = self.image(surfaces[-1].z_mm, back_z)
         if any(e.status == REFUSED for e in self.entries):
             return None
         table_surfaces = []

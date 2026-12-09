@@ -14,7 +14,9 @@ os-optics project export-prescription telescope.project.json --format surface-ta
 
 The command prints a short result and writes the report with `--report`. Exit code 0 means the file was written; the
 report's `status` is `EXACT` or `DEGRADED`. Exit code 65 means the export was refused: the report is printed and no
-file is written. Exit code 64 is a usage error or a file that cannot be read or written. `--glass model` writes every
+file is written. Exit code 64 is a usage error, a file that cannot be read or written, or a `--catalog` file that is not a usable
+catalog. The `.zmx` file is written before the report, so a report on disk never states a write that failed. A refused
+export leaves an existing `--out` file as it was. `--glass model` writes every
 glass as a model glass; `--catalog FILE` uses that public optical catalog; `--no-read-back` skips the
 [read-back](#verification).
 
@@ -54,7 +56,8 @@ position `x = y = 0` and the identity rotation.
   written as the rotationally symmetric XY polynomial that an import makes of it.
 - An `APERTURE_STOP` model may have a circular opening in a round plate.
 - Field sources must be Gaussian beams.
-- There may be one observation plane on the axis facing +Z: the image.
+- There may be one observation plane on the axis facing +Z: the image. A plane attached to a component
+  (`device_instance_id`) is placed through that component's pose.
 - The Project must declare a system aperture with one of the four [kinds](SYSTEM_APERTURE.md).
 
 **Surface order.** The export proves the sequential order instead of sorting vertices by z.
@@ -65,12 +68,17 @@ position `x = y = 0` and the identity rotation.
 - A stop that a file placed inside the sag of the next element therefore keeps its place and its negative spacing.
   For example, `US04384765-1.zmx` has its stop 0.024 mm past the vertex of the following lens.
 - A plate that crosses an element at its opening radius has no sequential place: `ORDER_UNPROVEN`.
+- Every field source must start before the first element, and the image plane must lie after the last one. Each end
+  element is bounded by its face's sag, sampled from the axis to its mechanical edge. A source or image plane inside
+  the train would let light skip optics it meets natively: `ORDER_UNPROVEN`.
+- The engine projects a `FLOAT_BY_STOP` stop through the components in their listed order. That order must be the
+  axial order up to the stop, or the file would state a different entrance pupil: `STOP_UNDETERMINED`.
 
 **Mapping to `.zmx`.**
 
 | Project | `.zmx` |
 | --- | --- |
-| Surface radius | `CURV`. This is 1 / radius with the fewest digits (at least 28) whose reciprocal is the radius again. |
+| Surface radius | `CURV`. This is 1 / radius with the fewest digits (at least 28) whose reciprocal is the radius again; every digit is written. |
 | Conic, A4 .. A16 (`r^2`) | `CONI`; `TYPE EVENASPH` with `PARM 1..8` |
 | Vertex positions (component pose + `vertex_z_mm`) | `DISZ`: the exact signed difference between consecutive vertices. A pose is read as the shortest decimal of its binary64 value. |
 | Medium after a surface | `GLAS`; see [glass](#glass) |
@@ -99,16 +107,24 @@ written as `0.5875618`.
 - **`--glass name`, the default.** A material that is the public catalog's copy of a glass is written by its
   designation, with its catalogue in `GCAT`: `GLAS LAC7 0 0 1.6515987832 58.40390691 ...` (`GLASS_CATALOG_NAME`).
   - This applies only when the catalog in use publishes that glass with the same physics as the Project's copy.
+  - The designation must single the glass out. If another record of a catalogue that `GCAT` lists answers to the same
+    name (`F5` in both CDGM and SCHOTT), the glass is written as a model glass and the entry says why. The designation
+    and its catalogue tag must also each be one token of the record.
   - n_d and V_d are relative to air at 20 C and 101325 Pa, on the d, F and C air lines. They are stated for reference;
     the target supplies the dispersion from its own catalogue.
 - **A material without catalog provenance**, and every material under `--glass model`, is written as a model glass
   `GLAS ___BLANK 1 0 nd vd ...` (`MODEL_GLASS`, DEGRADED).
   - The target approximates the dispersion from n_d and V_d.
   - This engine's `.zmx` reader reads a model glass as a constant index, so the read-back reports the index difference.
+    It also reads that n_d as an absolute index, although the format states it relative to air. Even at the d line,
+    the reported difference is therefore about n (n_air - 1), 4e-4 for a typical glass.
 - **A constant (dispersionless) index**, or any index that is the same at the F and C lines (V_d undefined), has no
   model-glass form: `MODEL_GLASS_CONSTANT`, REFUSED.
 
-A glass is never renamed to a near match, and an unknown material is never given a catalogue name.
+A glass is never renamed to a near match, and an unknown material is never given a catalogue name. A material's
+bulk absorption, spectral loss and thermo-optic data reach the target only with a catalogue name, which carries the
+glass's own data. Scattering never does. Data the file loses is listed as `MATERIAL_DETAIL_NOT_EXPORTED` (DEGRADED).
+The surface table JSON states each material in full (`definition`).
 
 ## The report
 
@@ -145,8 +161,8 @@ These are refused with the code shown, and no file is written:
 | `SURFACE_TYPE_UNREPRESENTABLE` | Zernike, XY-polynomial, biconic and toroidal sag; cylinders; axicons; non-circular or decentred apertures; holes; scatter; more than A16 |
 | `APERTURE_UNREPRESENTABLE` | A non-circular, decentred or obstructed aperture, or a sample in an opening |
 | `VACUUM_GAP_UNSUPPORTED`, `GRIN_UNSUPPORTED`, `MATERIAL_UNREPRESENTABLE`, `MODEL_GLASS_CONSTANT` | An evacuated gap inside an element; a gradient index; birefringence; a material without n_d / V_d or with a constant index (as a `.zmx` glass) |
-| `ORDER_UNPROVEN` | Elements that overlap on the axis; a plate that crosses an element |
-| `STOP_UNDETERMINED`, `APERTURE_UNDEFINED`, `FIELDS_UNDETERMINED`, `WAVELENGTHS_UNDETERMINED` | No surface images to the Project's entrance pupil, or no system aperture, fields or wavelengths, all of which a `.zmx` file states |
+| `ORDER_UNPROVEN` | Elements that overlap on the axis; a plate that crosses an element; a field source after the front of the first element; an image plane before the back of the last element |
+| `STOP_UNDETERMINED`, `APERTURE_UNDEFINED`, `FIELDS_UNDETERMINED`, `WAVELENGTHS_UNDETERMINED` | No surface images to the Project's entrance pupil, a floating stop projected through components listed out of axial order, or no system aperture, fields or wavelengths, all of which a `.zmx` file states. With no field source, the system aperture's primary wavelength is written alone (`WAVELENGTHS_UNDETERMINED`, DEGRADED). |
 | `SOURCE_UNSUPPORTED`, `OBSERVATION_AMBIGUOUS` | A source that is not a Gaussian beam; more than one observation plane |
 | `READBACK_FAILED` | The engine's reader refuses the written text |
 
@@ -157,6 +173,8 @@ These are written with a `DEGRADED` entry:
 | `EDGE_AS_OPAQUE_RIM` | Native elements block light between the clear aperture and the glass outline. The file states `DIAM` and `MEMA`, which a sequential program need not apply as apertures. |
 | `FIELD_WEIGHTS_UNKNOWN` | The Project carries no field weights, so the target applies its default. |
 | `COATING_NOT_EXPORTED` | A coated surface is bare (Fresnel) in the file. |
+| `STOP_CLIPS_PUPIL` | The declared entrance pupil is larger than the image of the stop's opening. Natively the stop narrows the beam, and the entry states what share of the pupil radius it passes. The file's target fills the declared pupil, because a stop semi-diameter does not clip. |
+| `MATERIAL_DETAIL_NOT_EXPORTED` | Absorption, spectral loss or thermo-optic data under a model glass, or scattering under any glass, which the glass record does not hold |
 | `MODEL_GLASS` | See [glass](#glass). |
 | `FIELD_ANGLE_ROUNDED`, `WAVELENGTH_AIR_ROUNDED`, `ENVIRONMENT_ROUNDED` | The value is written at binary64 or 28-digit precision. |
 | `IMAGE_NOT_STATED`, `IMAGE_DETAIL_NOT_EXPORTED` | There is no image plane, and the image is written at infinity as for an afocal system. Or the observation's detector, acceptance or non-circular aperture is not written. |

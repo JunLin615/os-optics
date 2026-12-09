@@ -169,21 +169,27 @@ def _export(args: argparse.Namespace) -> int:
         print(f"error: cannot read an input file: {exc}", file=sys.stderr)
         return USAGE_ERROR
 
+    named = None
+    if catalog_bytes is not None:  # a catalog the caller names must load: a glass is never renamed for a broken file
+        try:
+            named = load_public_catalog(catalog_bytes)
+        except ValueError as exc:
+            print(f"error: the catalog {args.catalog} cannot be used: {exc}", file=sys.stderr)
+            return USAGE_ERROR
+
     def catalog():
-        if catalog_bytes is not None:
-            return load_public_catalog(catalog_bytes)
-        return load_public_catalog()
+        return named if named is not None else load_public_catalog()
 
     options = {"format": args.format, "glass": args.glass, "read_back": not args.no_read_back}
     if args.configuration:
         options["configuration_id"] = args.configuration
     result = export_prescription_json(document, options, catalog=catalog)
     report = result.get("report")
-    try:
-        if report is not None and args.report:
-            Path(args.report).write_text(json.dumps(report, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
+    try:  # the file first: a report on disk never states a write that failed
         if result.get("text") is not None:
             Path(args.out).write_text(result["text"], encoding="utf-8", newline="")
+        if report is not None and args.report:
+            Path(args.report).write_text(json.dumps(report, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
     except OSError as exc:
         print(f"error: cannot write the output: {exc}", file=sys.stderr)
         return USAGE_ERROR

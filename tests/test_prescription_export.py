@@ -75,7 +75,9 @@ def test_fixture_round_trip_reproduces_the_project(projects, tmp_path, name, con
     report = exported.report
     assert report["status"] == "DEGRADED" and not report["refused"]
     degraded = {e["code"] for e in report["entries"] if e["status"] == "DEGRADED"}
-    assert degraded == {"FIELD_WEIGHTS_UNKNOWN", "EDGE_AS_OPAQUE_RIM"}  # nothing else is approximated for these files
+    # nothing else is approximated for these files; 5000548a's stop surface (its clear radius as imported) passes 98.9 %
+    # of the pupil radius its OBNA declares, which its file does not clip either
+    assert degraded == {"FIELD_WEIGHTS_UNKNOWN", "EDGE_AS_OPAQUE_RIM"} | ({"STOP_CLIPS_PUPIL"} if name == "5000548a" else set())
     assert report["read_back"]["opened"] and report["read_back"]["surface_table_equal"]
     assert report["read_back"]["max_index_difference"] == 0
     assert report["read_back"]["source_pose_max_difference"] <= 1e-12
@@ -415,3 +417,143 @@ def test_a_project_off_the_origin_reports_the_frame_shift(projects):
     assert codes["FRAME_ORIGIN"]["status"] == "DEGRADED" and "shifted by -10 mm" in codes["FRAME_ORIGIN"]["detail"]
     assert exported.report["read_back"]["surface_table_equal"]  # the optics are unchanged
     assert exported.text == export_prescription(p0, catalog=catalog).text
+
+
+# --- review findings: each was a wrong file, a crash or a silent loss before it was fixed
+
+
+def test_an_r2_term_round_trips_as_evenasph_parm_1(projects, microscope, tmp_path):
+    p0, catalog = projects["5000548a"]
+    lines = export_prescription(p0, catalog=catalog).text.split("\r\n")
+    at = lines.index("  COMM L1/S1")
+    lines[at + 1] = "  TYPE EVENASPH"
+    lines[at + 3:at + 3] = ["  PARM 1 0.001", "  PARM 2 0.00001"]
+    p1 = _reopen("\r\n".join(lines), microscope, tmp_path, "r2.zmx")
+    exported = export_prescription(p1, catalog=catalog)
+    assert exported.ok and exported.report["read_back"]["surface_table_equal"], exported.report["entries"]
+    assert "  PARM 1 0.001" in exported.text and "  PARM 2 0.00001" in exported.text
+
+
+def test_optics_after_the_image_plane_have_no_sequential_place(projects):
+    p0, catalog = projects["5000548a"]
+    data = _edited(p0, lambda d: d["observations"][0]["pose"]["position_mm"].__setitem__(2, 5.0))  # between L2 and L3
+    entries = _refused(export_prescription(data, catalog=catalog, read_back=False), "ORDER_UNPROVEN")
+    assert entries[0]["where"] == "image" and "before the back of the last element" in entries[0]["detail"]
+
+
+@pytest.mark.parametrize(("name", "z"), [("5000548a", 1.5), ("US04384765-1", 5.0)])  # a finite and an infinite object
+def test_field_sources_inside_the_lens_are_refused(projects, name, z):
+    p0, catalog = projects[name]
+
+    def inside(d):
+        for component in d["components"]:
+            if component["instance_id"].startswith("SRC"):
+                component["nominal_pose"]["position_mm"][2] = z
+
+    entries = _refused(export_prescription(_edited(p0, inside), catalog=catalog, read_back=False), "ORDER_UNPROVEN")
+    assert entries[0]["where"] == "SRC1, SRC2"
+
+
+def test_an_image_plane_attached_to_a_component_is_placed_through_it(projects):
+    p0, catalog = projects["5000548a"]
+
+    def attached(d):
+        d["observations"][0]["device_instance_id"] = "L4"
+        d["observations"][0]["pose"]["position_mm"][2] -= _component(d, "L4")["nominal_pose"]["position_mm"][2]
+
+    exported = export_prescription(_edited(p0, attached), catalog=catalog)
+    assert exported.ok
+    assert exported.text.split("\r\n")[exported.text.split("\r\n").index("SURF 9") - 3] == "  DISZ 170"
+
+
+def test_a_floating_stop_needs_the_components_listed_in_axial_order(projects):
+    p0, catalog = projects["US04384765-1"]
+
+    def floating(d, listed_first: bool):
+        aperture = d["system_aperture"]
+        d["system_aperture"] = {"kind": "FLOAT_BY_STOP", "object_conjugate": aperture["object_conjugate"],
+                                "stop_surface_id": "STOP/stop", "primary_wavelength_nm": aperture["primary_wavelength_nm"]}
+        if listed_first:
+            stop = _component(d, "STOP")
+            d["components"].remove(stop)
+            d["components"].insert(0, stop)
+
+    assert export_prescription(_edited(p0, lambda d: floating(d, False)), catalog=catalog).ok
+    entries = _refused(export_prescription(_edited(p0, lambda d: floating(d, True)), catalog=catalog), "STOP_UNDETERMINED")
+    assert "listed order (STOP, L1, L2, L3)" in entries[0]["detail"]
+
+
+def test_a_stop_narrower_than_the_declared_pupil_is_reported(projects):
+    p0, catalog = projects["US04384765-1"]
+    exported = export_prescription(_edited(p0, lambda d: d["system_aperture"].__setitem__("value", 0.3)), catalog=catalog)
+    entry = next(e for e in exported.report["entries"] if e["code"] == "STOP_CLIPS_PUPIL")
+    assert entry["status"] == "DEGRADED" and entry["where"] == "STOP/stop" and "passes 52." in entry["detail"]
+
+
+def _catalog_file(tmp_path: Path, edit) -> Path:
+    data = json.loads(MICROSCOPE.read_text(encoding="utf-8"))
+    edit(data)
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def test_a_glass_name_another_listed_catalogue_holds_is_a_model_glass(projects, tmp_path):
+    p0, _ = projects["5000548a"]
+
+    def twin(data):  # INFRARED also publishes a glass called LAC7, and the file lists INFRARED for its CaF2
+        record = copy.deepcopy(next(m for m in data["materials"] if m["material_id"] == "INFRARED_CAF2"))
+        record["material_id"] = "INFRARED_LAC7"
+        record["identity"]["designation"] = "LAC7"
+        data["materials"].append(record)
+
+    exported = export_prescription(p0, catalog=load_public_catalog(_catalog_file(tmp_path, twin)), read_back=False)
+    lac7 = next(e for e in exported.report["entries"] if e["where"] == "HOYA_LAC7")
+    assert lac7["code"] == "MODEL_GLASS" and "also names INFRARED_LAC7" in lac7["detail"]
+    assert "GCAT INFRARED\r\n" in exported.text and "GLAS CAF2 0 0" in exported.text
+
+
+def test_a_designation_the_format_cannot_hold_is_a_model_glass(projects, tmp_path):
+    p0, _ = projects["5000548a"]
+
+    def spaced(data):
+        next(m for m in data["materials"] if m["material_id"] == "HOYA_LAC7")["identity"]["designation"] = "LAC 7"
+
+    exported = export_prescription(p0, catalog=load_public_catalog(_catalog_file(tmp_path, spaced)), read_back=False)
+    lac7 = next(e for e in exported.report["entries"] if e["where"] == "HOYA_LAC7")
+    assert lac7["code"] == "MODEL_GLASS" and "not a single token" in lac7["detail"]
+
+
+def test_material_data_the_glass_record_cannot_hold_is_reported(projects):
+    p0, catalog = projects["5000548a"]
+
+    def scattering(d):
+        material = next(m for m in d["model_materials"] if m["material_id"] == "HOYA_LAC7")
+        material.update({"scattering_coefficient_per_mm": "0.5", "anisotropy_g": "0.3"})
+
+    exported = export_prescription(_edited(p0, scattering), catalog=catalog)
+    entry = next(e for e in exported.report["entries"] if e["code"] == "MATERIAL_DETAIL_NOT_EXPORTED")
+    assert entry["status"] == "DEGRADED" and entry["where"] == "HOYA_LAC7" and entry["field"] == "scattering_coefficient_per_mm"
+
+
+def test_one_entry_per_finding(projects):
+    p0, catalog = projects["5000548a"]
+    report = export_prescription(_edited(p0, _no_aperture), catalog=catalog).report
+    codes = [e["code"] for e in report["entries"]]
+    assert codes.count("APERTURE_UNDEFINED") == codes.count("FIELDS_UNDETERMINED") == 1
+    assert all(e["status"] == "REFUSED" for e in report["entries"] if e["code"] in ("APERTURE_UNDEFINED", "FIELDS_UNDETERMINED"))
+
+
+def test_a_vacuum_wavelength_beyond_the_reader_quantum_is_reported():
+    assert air_wavelength_um(Decimal("587.721865"), Decimal(20), Decimal(0)) == (Decimal("0.587721865"), True)
+    assert air_wavelength_um(Decimal("587.7218651234"), Decimal(20), Decimal(0))[1] is False
+
+
+def test_the_cli_refuses_a_catalog_it_cannot_use(projects, tmp_path, capsys):
+    p0, _ = projects["5000548a"]
+    project, broken = tmp_path / "lens.project.json", tmp_path / "broken.json"
+    project.write_text(json.dumps(p0.payload()), encoding="utf-8")
+    broken.write_text('{"not": "a catalog"}', encoding="utf-8")
+    out = tmp_path / "lens.zmx"
+    assert main(["project", "export-prescription", str(project), "--out", str(out), "--catalog", str(broken)]) == 64
+    assert not out.exists() and "cannot be used" in capsys.readouterr().err

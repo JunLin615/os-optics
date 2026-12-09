@@ -22,7 +22,8 @@ Conversions, each checked against the reader so the read-back is exact:
   wavelength (``WAVELENGTH_AIR_ROUNDED`` when none up to 20 digits is).
 * Glass: ``name`` (default) writes a catalog copy as its designation with its catalogue in ``GCAT``
   (``GLAS <designation> 0 0 <nd> <vd> ...``); the target looks the designation up in its own catalogue
-  (``GLASS_CATALOG_NAME``). A material without catalog provenance, and every material under ``model``, is written as a
+  (``GLASS_CATALOG_NAME``). A designation is written only when no other record of the listed catalogues answers to it
+  and both it and its catalogue tag are single tokens; otherwise the glass is a model glass that says why. A material without catalog provenance, and every material under ``model``, is written as a
   model glass from its catalogue n_d / V_d (``MODEL_GLASS``, DEGRADED: the target approximates the dispersion from n_d and
   V_d, and this engine's reader reads a model glass as a constant index). A material of constant index has no model-glass
   form (``MODEL_GLASS_CONSTANT``, REFUSED).
@@ -30,10 +31,10 @@ Conversions, each checked against the reader so the read-back is exact:
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from decimal import Context, Decimal, Inexact, ROUND_HALF_EVEN, localcontext
-from typing import Any, Callable
+from typing import Callable
 
-from .._vendor.shared_contracts.common.decimal_string import decimal_to_string
 from .._vendor.shared_contracts.design_catalog.material_physics import STANDARD_PRESSURE_PA, air_index_exact
 from .export_report import DEGRADED, EXACT, REFUSED, ExportCode as C, ExportEntry
 from .ir import CONVERSION_DIGITS, NM_PER_UM, VACUUM_WAVELENGTH_QUANTUM_NM, air_to_vacuum_nm, reciprocal
@@ -50,7 +51,23 @@ NEWLINE = "\r\n"
 
 
 def _w(value: Decimal) -> str:
-    return decimal_to_string(value + 0)
+    """The decimal in fixed-point notation with every digit kept (no context rounding; ``-0`` is written ``0``)."""
+    if not value:
+        return "0"
+    text = format(value, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+@dataclass(frozen=True)
+class GlassName:
+    """How a catalog copy is named in the file: its ``designation`` in catalogue ``tag``, and for every catalogue tag of
+    the catalog the published records that answer to that designation (``holders``), so the writer can prove the name
+    resolves to this glass under the file's ``GCAT`` list."""
+
+    designation: str
+    tag: str
+    material_id: str
+    holders: dict[str, frozenset[str]]
 
 
 def curvature_text(radius: Decimal) -> str:
@@ -68,8 +85,8 @@ def curvature_text(radius: Decimal) -> str:
 def air_wavelength_um(vacuum_nm: Decimal, temperature_c: Decimal, pressure_pa: Decimal) -> tuple[Decimal, bool]:
     """The air wavelength (um) the reader converts back to ``vacuum_nm`` exactly, and whether one was found."""
 
-    if pressure_pa == 0:
-        return vacuum_nm / NM_PER_UM, True
+    if pressure_pa == 0:  # vacuum: the wavelength is written as it is, and the reader quantizes it as any other
+        return vacuum_nm / NM_PER_UM, vacuum_nm.quantize(VACUUM_WAVELENGTH_QUANTUM_NM) == vacuum_nm
     with localcontext(_AIR):
         air_nm = vacuum_nm / air_index_exact(vacuum_nm, temperature_c, pressure_pa)
     for digits in range(7, MAX_DIGITS + 1):
@@ -86,8 +103,12 @@ def pressure_atm(pressure_pa: Decimal) -> tuple[Decimal, bool]:
     return value, not context.flags[Inexact]
 
 
+#: Material data no catalogue name carries.
+_UNNAMED_LOSSES = ("scattering_coefficient_per_mm", "anisotropy_g")
+
+
 class _Writer:
-    def __init__(self, table: SurfaceTable, glass: str, identity: Callable[[str], Any] | None) -> None:
+    def __init__(self, table: SurfaceTable, glass: str, identity: Callable[[TableMaterial], GlassName | str | None]) -> None:
         self.table = table
         self.glass = glass
         self.identity = identity
@@ -100,41 +121,75 @@ class _Writer:
         self.entries.append(ExportEntry(code, status, detail, where, field))
 
     def materials(self) -> None:
-        for material in self.table.materials:
-            self.glasses[material.material_id] = self.material(material)
+        named: dict[str, GlassName] = {}
+        reasons: dict[str, str] = {}
+        valid = [m for m in self.table.materials if self.representable(m)]
+        for material in valid:
+            if self.glass == "model":
+                reasons[material.material_id] = "the glass mode is 'model'"
+                continue
+            if not material.catalog_material_id:
+                reasons[material.material_id] = "the material is not a public catalog copy"
+                continue
+            found = self.identity(material)
+            if isinstance(found, GlassName):
+                named[material.material_id] = found
+            else:
+                reasons[material.material_id] = found or f"the catalog here does not publish {material.catalog_material_id} with the Project's data"
+        # The target resolves a designation through the GCAT catalogues: a name another listed catalogue also holds may
+        # open that catalogue's glass. Such a glass is written as a model glass; the remaining names are then unique.
+        while True:
+            tags = list(dict.fromkeys(n.tag for n in named.values()))
+            clashes = {mid: sorted({other for tag in tags for other in n.holders.get(tag, ())} - {n.material_id})
+                       for mid, n in named.items()}
+            clashes = {mid: others for mid, others in clashes.items() if others}
+            if not clashes:
+                break
+            for mid, others in clashes.items():
+                n = named.pop(mid)
+                reasons[mid] = (f"its designation {n.designation} also names {', '.join(others)} in a catalogue the file lists "
+                                f"(GCAT {' '.join(tags)}), so the name would not single it out")
+        self.catalogues = list(dict.fromkeys(n.tag for n in named.values()))
+        for material in valid:
+            mid = material.material_id
+            nd, vd = _w(material.nd), _w(material.vd)
+            if mid in named:
+                n = named[mid]
+                self.add(C.GLASS_CATALOG_NAME, EXACT, f"written as {n.tag} {n.designation}: the Project's material is the public "
+                         f"catalog's copy of that glass ({material.catalog_material_id}, catalog {material.catalog_version}, source "
+                         f"edition {material.source_edition}), and no other record of the listed catalogues answers to the name; "
+                         f"the target supplies its dispersion from its own {n.tag} catalogue (n_d {nd}, V_d {vd} here)",
+                         mid, "material_id")
+                self.glasses[mid] = f"{n.designation} 0 0 {nd} {vd} 0 0 0 0 0 0"
+            else:
+                self.add(C.MODEL_GLASS, DEGRADED, f"written as a model glass n_d {nd}, V_d {vd} ({reasons[mid]}): the target "
+                         "approximates the dispersion from n_d and V_d, and this engine's .zmx reader reads a model glass as a "
+                         "constant index", mid, "dispersion")
+                self.glasses[mid] = f"___BLANK 1 0 {nd} {vd} 0 0 0 0 0 0"
+            # A catalogue name carries the glass's own absorption and thermal data (the copy is identical in them); no
+            # catalogue holds a Project's scattering, and a model glass holds none of them.
+            lost = [f for f in material.loss_fields if mid not in named or f in _UNNAMED_LOSSES]
+            if lost:
+                self.add(C.MATERIAL_DETAIL_NOT_EXPORTED, DEGRADED, f"the material states {', '.join(lost)}, which the file's glass record "
+                         "does not hold: the target traces it without them (transmitted power and, for thermo-optic data, the index "
+                         "away from 20 C may differ)", mid, lost[0])
 
-    def material(self, material: TableMaterial) -> str:
+    def representable(self, material: TableMaterial) -> bool:
         mid = material.material_id
         if material.dispersion_kind == "CONSTANT_INDEX":
             self.add(C.MODEL_GLASS_CONSTANT, REFUSED, "a constant (dispersionless) index has no model-glass form in a .zmx file; it is "
                      "not approximated", mid, "dispersion")
-            return ""
+            return False
         if material.nd is not None and material.vd is None:
             self.add(C.MODEL_GLASS_CONSTANT, REFUSED, f"the index is the same at the F and C lines (n_d {_w(material.nd)}): with no "
                      "dispersion V_d is undefined, so the material has no model-glass form in a .zmx file; it is not approximated",
                      mid, "dispersion")
-            return ""
+            return False
         if material.nd is None or material.vd is None:
             self.add(C.MATERIAL_UNREPRESENTABLE, REFUSED, "the material's band does not hold the d, F and C lines: it has no n_d / V_d "
                      "for the file's glass record (a catalog designation is written with them)", mid, "valid_band_nm")
-            return ""
-        nd, vd = _w(material.nd), _w(material.vd)
-        record = self.identity(material) if self.glass == "name" and material.catalog_material_id else None
-        if record is not None:
-            designation, tag = record
-            if tag not in self.catalogues:
-                self.catalogues.append(tag)
-            self.add(C.GLASS_CATALOG_NAME, EXACT, f"written as {tag} {designation}: the Project's material is the public catalog's "
-                     f"copy of that glass ({material.catalog_material_id}, catalog {material.catalog_version}, source edition "
-                     f"{material.source_edition}); the target supplies its dispersion from its own {tag} catalogue "
-                     f"(n_d {nd}, V_d {vd} here)", mid, "material_id")
-            return f"{designation} 0 0 {nd} {vd} 0 0 0 0 0 0"
-        why = ("the glass mode is 'model'" if self.glass == "model" else
-               "the material is not a public catalog copy" if not material.catalog_material_id else
-               f"the catalog here does not publish {material.catalog_material_id} with the Project's data")
-        self.add(C.MODEL_GLASS, DEGRADED, f"written as a model glass n_d {nd}, V_d {vd} ({why}): the target approximates the "
-                 "dispersion from n_d and V_d, and this engine's .zmx reader reads a model glass as a constant index", mid, "dispersion")
-        return f"___BLANK 1 0 {nd} {vd} 0 0 0 0 0 0"
+            return False
+        return True
 
     def header(self) -> None:
         t = self.table
@@ -252,10 +307,10 @@ class _Writer:
 
 
 def write_zmx(table: SurfaceTable, *, glass: str = "name",
-              identity: Callable[[TableMaterial], tuple[str, str] | None] | None = None) -> tuple[str | None, list[ExportEntry]]:
+              identity: Callable[[TableMaterial], GlassName | str | None] | None = None) -> tuple[str | None, list[ExportEntry]]:
     """The ``.zmx`` text of ``table`` (module docstring) and the writer's report entries; ``None`` when an entry is
-    ``REFUSED``. ``identity(material) -> (designation, catalogue tag)`` names a catalog copy (``None``: the catalog
-    here does not publish it with the Project's data)."""
+    ``REFUSED``. ``identity(material)`` names a catalog copy (``GlassName``), or says why it is not named (a reason, or
+    ``None``: the catalog here does not publish it with the Project's data); it is called only under ``glass="name"``."""
 
     if glass not in GLASS_MODES:
         raise ValueError(f"glass must be one of {', '.join(GLASS_MODES)}")
@@ -263,4 +318,4 @@ def write_zmx(table: SurfaceTable, *, glass: str = "name",
     return writer.write(), writer.entries
 
 
-__all__ = ["FORMAT_ID", "GLASS_MODES", "air_wavelength_um", "curvature_text", "write_zmx"]
+__all__ = ["FORMAT_ID", "GLASS_MODES", "GlassName", "air_wavelength_um", "curvature_text", "write_zmx"]

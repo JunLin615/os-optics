@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -30,7 +31,7 @@ from .errors import PrescriptionImportError
 from .export_report import DEGRADED, REFUSED, ExportCode as C, ExportEntry, worst
 from .glass import CatalogSource, _Catalog
 from .surface_table import SurfaceTable, TableMaterial, extract_surface_table, load
-from .zmx_writer import FORMAT_ID as ZEMAX_ZMX, GLASS_MODES, write_zmx
+from .zmx_writer import FORMAT_ID as ZEMAX_ZMX, GLASS_MODES, GlassName, write_zmx
 
 SURFACE_TABLE_JSON = "surface-table-json/1"
 #: Prescription formats the export writes.
@@ -78,23 +79,46 @@ def _differences(a: Any, b: Any, path: str = "") -> list[str]:
     return [] if a == b else [f"{path}: {a!r} -> {b!r}"]
 
 
+#: A designation or catalogue tag the file can hold: one token of the format's whitespace-separated records.
+_TOKEN = re.compile(r"[!-~]+")
+
+
 def _catalog_identity(catalog: _Catalog, project) -> Any:
     from ..catalog_copy import copy_catalog_material, physics_difference
 
     materials = {m.material_id: m for m in project.model_materials or ()}
+    holders: dict[str, dict[str, set[str]]] = {}  # catalogue tag -> upper-case name -> material ids
 
-    def identity(material: TableMaterial) -> tuple[str, str] | None:
+    def index(published) -> dict[str, dict[str, set[str]]]:
+        if not holders:
+            for record in published.materials:
+                identity = record.identity
+                if identity is None:
+                    continue
+                for tag in {*(identity.catalogue_tags or ()), identity.manufacturer} - {None}:
+                    for name in (identity.designation, *(identity.aliases or ())):
+                        holders.setdefault(tag.upper(), {}).setdefault(name.upper(), set()).add(record.material_id)
+        return holders
+
+    def identity(material: TableMaterial) -> GlassName | str | None:
         published = catalog.get()
-        if published is None or material.catalog_material_id is None:
-            return None
+        if published is None:
+            return f"no catalog names it: {catalog.reason or 'no public optical catalog is available'}"
         record = next((m for m in published.materials if m.material_id == material.catalog_material_id), None)
         if record is None or record.identity is None:
             return None
         copy = copy_catalog_material(record, published.catalog_version)
         if physics_difference(materials[material.material_id], copy) is not None:
             return None
-        tags = record.identity.catalogue_tags or (record.identity.manufacturer,)
-        return record.identity.designation, tags[0]
+        tags = [t for t in (*(record.identity.catalogue_tags or ()), record.identity.manufacturer) if t]
+        designation = record.identity.designation
+        if not tags or not _TOKEN.fullmatch(tags[0]) or not designation or not _TOKEN.fullmatch(designation):
+            return (f"its designation {designation!r} or catalogue {tags[0] if tags else None!r} is not a single token of the "
+                    "format's glass and GCAT records")
+        names = index(published)
+        return GlassName(designation, tags[0], record.material_id,
+                         {tag: frozenset(by_name.get(designation.upper(), ())) for tag, by_name in names.items()
+                          if designation.upper() in by_name})
 
     return identity
 
@@ -200,8 +224,20 @@ class _ReadBack:
         self.differ("system data", listed)
 
 
+def _merged(entries: list[ExportEntry]) -> list[ExportEntry]:
+    """One entry per finding: the extraction and the writer can state the same code, the table as a fact and the writer
+    as what the file then does. A ``REFUSED`` entry supersedes a ``DEGRADED`` one of the same code; of entries of the same
+    code, status and place, the later (the writer's, which names the consequence in the file) is kept."""
+
+    refused = {e.code for e in entries if e.status == REFUSED}
+    kept = [e for e in entries if not (e.status == DEGRADED and e.code in refused)]
+    last = {(e.code, e.status, e.where): index for index, e in enumerate(kept)}
+    return [e for index, e in enumerate(kept) if last[(e.code, e.status, e.where)] == index]
+
+
 def _report(format_id: str, configuration_id: str | None, entries: list[ExportEntry], table: SurfaceTable | None, written: bool,
             read_back: dict[str, Any] | None) -> dict[str, Any]:
+    entries = _merged(entries)
     return {
         "format": format_id,
         "status": worst(entries),
