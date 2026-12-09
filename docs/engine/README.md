@@ -1888,6 +1888,12 @@ print(run.status.value, run.catalog_version, [e["optical_model_id"] for e in run
   `--into` sets it on the Project and refuses a Project whose environment differs. Without them the Project's own
   environment applies (air at 20 C and 101325 Pa unless it states another). A `[materials]` law states its own convention
   (`index_reference` `VACUUM` or `AIR`, the glass catalogues' air wavelengths and relative index).
+* **Export a lens prescription.** `os-optics project export-prescription objective.json --out objective.zmx --report
+  objective.export.json` writes a coaxial Project's optics as a sequential `.zmx` (a documented subset of the text format)
+  or as its ordered surface table (`--format surface-table-json`), with `--configuration ID` for one zoom state. The
+  report states each feature as `EXACT`, `DEGRADED` (with the consequence) or `REFUSED` (no file is written) under a
+  stable code, and the written `.zmx` is reopened with the engine's reader to list every difference. See
+  [Exporting a lens prescription](PRESCRIPTION_EXPORT.md) for the supported subset, the mapping and the refusal list.
 * **Build a supplier-independent component.** `os-optics native list` lists the component classes (stops, slits,
   annular apertures, central obstructions, ideal thin lenses, singlets designed for a focal length, cemented achromats,
   axicons, wedge prisms, windows, layered plates (a cuvette), mirrors, hollow roof mirrors and corner-cube

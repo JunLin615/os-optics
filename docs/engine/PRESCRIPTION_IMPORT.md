@@ -1,6 +1,7 @@
 # Importing a lens prescription
 
 Open a sequential optical design as an editable Project, or import a CSV surface table as a compound unit for an existing Project.
+To write a Project back out as a sequential file, see [exporting a lens prescription](PRESCRIPTION_EXPORT.md).
 
 ## Open a prescription file
 

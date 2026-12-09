@@ -62,7 +62,7 @@ python -m pip install os-optics
 - **原生高并行，天然契合多智能体群（Agent Swarm）工作流** —— 计算核心完全无状态、无 I/O、无全局锁、无 GUI 或许可证席位限制。你可以同时拉起数十个工作进程、容器或**多智能体群**，并行探索多种镜头拓扑、材料组合与参数分支，通过统一的规范 JSON、确定性退出码与 SHA-256 结果哈希客观对比并快速收敛最优方案。
 - **内置跨学科联用契约，无缝融入 Python 衍射、量子与优化生态** —— 核心保持极轻依赖，同时通过内置的 `os-optics interop` 标准契约充当科学计算中枢：横截面光束交接直连 **LightPipes / prysm / POPPY / Diffractio** 衍射传播；含损耗与逐路径群延迟的线性光学网络直连 **Perceval / Piquasso / QuTiP** 量子光子学与冷原子模拟；表格化虚拟元件支持 **grcwa / meent** 超表面；优化与公差无缝对接 **SciPy / Optuna / SALib**。
 - **确定性物理 + 诚实数值依据（`value_basis`）** —— 每个数值都标明它是模型值（`MODEL`）、严格证明的上下界（`LOWER_BOUND` / `UPPER_BOUND`），还是超限估计值（`ESTIMATE`）。超出模型范围的目标会明确标记为 `INDETERMINATE`，绝不把近似结果伪装成 `PASS`。
-- **真实元件目录 + 自由定制处方** —— 一键同步 3,000+ 款离线版本化光学元件目录（`OS-OPT-*`），同时在同一引擎中支持自定义透镜、偶次非球面、自由曲面（Zernike / XY 多项式 / 双锥面）、双折射晶体和 CSV 镜头处方导入。
+- **真实元件目录 + 自由定制处方** —— 一键同步 3,000+ 款离线版本化光学元件目录（`OS-OPT-*`），同时在同一引擎中支持自定义透镜、偶次非球面、自由曲面（Zernike / XY 多项式 / 双锥面）、双折射晶体和 CSV 镜头处方导入。[打开顺序处方文件为 Project](docs/engine/PRESCRIPTION_IMPORT.md)，或[将同轴 Project 导出为 `.zmx` 子集](docs/engine/PRESCRIPTION_EXPORT.md)，并附报告说明文件保留了什么。
 - **Agent 原生 CLI 与内存级高速评估会话** —— 全部命令使用结构化 JSON 与自描述 Schema（`os-optics capabilities`、`os-optics schema`）；提供选择性内存评估接口（`os-optics project evaluate` / `EvaluationSession`），在设计迭代与优化循环中自动复用已编译元件与目录数据。
 - **极轻纯 Python 内核** —— 仅依赖 `numpy`、`scipy`、`pydantic`、`shapely`，支持 Windows / macOS / Linux（Python 3.11+），无需编译器、GPU、许可证服务器或注册账号。
 

@@ -68,6 +68,10 @@ file's bytes. ``check_project``, ``run_project``, ``evaluate_project`` and ``pre
 ``"project"`` and ``"project_hash"``); a prescription that cannot be imported gives ``{"ok": False, "error": {"code":
 "PRESCRIPTION_IMPORT_INVALID", "problems": [{"code", "message", "location"}]}}`` (``os_optics.prescription.api``).
 
+``export_prescription(document, options=None)`` writes a coaxial Project's optics as a sequential prescription (formats:
+``capabilities()["prescription_write_formats"]``) -> ``{"ok", "format", "text", "report"}``; the report says per feature
+``EXACT`` / ``DEGRADED`` / ``REFUSED`` with a stable code, and a refused artifact has no text (``os_optics.prescription.export``).
+
 ``linear_optical_network(document, options=None)``: the Project's optics as an ``opensci-linear-optical-network/v1``
 document (``os_optics.network``; ``json_schema("linear-optical-network")``) -> ``{"ok": True, "network", "contract_hash"}``.
 ``document`` is a Project (or an Engine request); ``options`` ``{"wavelength_nm", "source_ids", "observation_ids",
@@ -355,6 +359,7 @@ from ..contracts.results import ValidationResult
 from ..manifest import engine_build_id, quantize
 from ..prescription import PRESCRIPTION_FORMATS
 from ..prescription.api import import_prescription_json
+from ..prescription.export import WRITE_FORMATS as PRESCRIPTION_WRITE_FORMATS, export_prescription_json
 from ..results import EXPORT_KINDS, FORMATS, NPZ_KINDS, ResultsError, results_from_files
 from ..results.detector import DetectorError
 from ..results.detector import detector_response as _detector_response
@@ -662,6 +667,7 @@ def capabilities() -> dict[str, Any]:
         "schema_kinds": sorted([*SCHEMA_MODELS, ASSEMBLY_SCHEMA_KIND, *DRAWING_SCHEMA_KINDS, NETWORK_SCHEMA_KIND, *_plan_schema_kinds()]),
         "drawing_locales": list(DRAWING_LOCALES),
         "prescription_formats": list(PRESCRIPTION_FORMATS),
+        "prescription_write_formats": list(PRESCRIPTION_WRITE_FORMATS),
         "native_component_classes": native_class_ids(),
         "native_field_models": [model["model_id"] for model in native_field_models()],
         "field_analyses": {"pupil_field": {"call": API_METHODS["pupil_field"].signature(), "schema_kind": "pupil-field-request", "scalar_sine_limit": SCALAR_SINE_LIMIT},
@@ -2869,6 +2875,16 @@ def import_prescription(text: Any, options: Any = None) -> dict[str, Any]:
     Glasses and coatings the file does not define are copied from the active public optical catalog."""
 
     return import_prescription_json(text, options, catalog=load_public_catalog)
+
+
+@api_method("modelling")
+def export_prescription(document: Any, options: Any = None) -> dict[str, Any]:
+    """Export a coaxial Project's optics as a sequential prescription (``os_optics.prescription.export``): ``{"ok",
+    "format", "text", "report"}``; the report states per feature EXACT / DEGRADED / REFUSED with a stable code, and a
+    refused artifact has no text. Options: ``format`` (``zemax-zmx/1`` or ``surface-table-json/1``), ``configuration_id``,
+    ``glass`` (``name`` or ``model``), ``read_back``. Glass names are looked up in the active public optical catalog."""
+
+    return export_prescription_json(document, options, catalog=load_public_catalog)
 
 
 NATIVE_COMPONENT_INVALID = "NATIVE_COMPONENT_INVALID"

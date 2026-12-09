@@ -1,4 +1,5 @@
-"""``os-optics project import-prescription``: a lens prescription file -> Project-native optical models.
+"""``os-optics project import-prescription``: a lens prescription file -> Project-native optical models;
+``os-optics project export-prescription``: a coaxial Project -> a sequential prescription file and its export report.
 
 Prints the import as JSON (``os_optics.prescription.api``): the ``COMPOUND`` unit and its member models, the
 materials and coatings they use, the suggested component and the import report. With ``--into PROJECT.json`` the import
@@ -17,6 +18,7 @@ from .prescription import PRESCRIPTION_FORMATS, DEFAULT_MODEL_ID
 
 USAGE_ERROR = 64
 IMPORT_REFUSED = 65
+EXPORT_REFUSED = 65
 DESCRIPTION = (
     "Import a sequential lens prescription (a CSV surface table, format csv-surface-table/1) as Project-native optical models: one "
     "COMPOUND unit whose members are the physical elements (SURFACE_SEQUENCE) and aperture stops (APERTURE_STOP), with the "
@@ -49,6 +51,40 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
     command.add_argument("--pose", help="with --into: the component's pose, 'x,y,z' (mm) or 'x,y,z,w,qx,qy,qz' (position and unit quaternion)")
     command.add_argument("--out", help="with --into: write the updated Project here (default: include it in the printed result)")
     command.set_defaults(handler=_import)
+    register_export(project_commands)
+
+
+EXPORT_DESCRIPTION = (
+    "Write a coaxial Project's optics as a sequential prescription file: zmx (zemax-zmx/1, a documented subset of the .zmx "
+    "text format) or surface-table-json (the ordered surface table, opensci.surface_table version 1). The report says, per "
+    "feature, EXACT, DEGRADED (a valid approximation and its consequence) or REFUSED (the file would change the optics: "
+    "nothing is written), with a stable code. A .zmx file is opened again with the engine's own reader and every difference "
+    "is reported."
+)
+
+
+def register_export(project_commands: argparse._SubParsersAction) -> None:
+    """Add ``os-optics project export-prescription``."""
+
+    from .prescription.export import FORMAT_ALIASES
+    from .prescription.zmx_writer import GLASS_MODES
+
+    command = project_commands.add_parser(
+        "export-prescription", help="write a coaxial Project's optics as a sequential prescription (.zmx subset, surface table JSON)",
+        description=EXPORT_DESCRIPTION,
+        epilog="exit codes: 0 = written (the report may say DEGRADED), 65 = refused (the report on stdout, no file written), "
+               "64 = usage error / unreadable or unwritable file")
+    command.add_argument("project", help="the Project JSON file")
+    command.add_argument("--format", default="zmx", choices=[*FORMAT_ALIASES, *FORMAT_ALIASES.values()], help="the file format")
+    command.add_argument("--out", required=True, help="the prescription file to write (e.g. lens.zmx)")
+    command.add_argument("--configuration", help="the configuration to export (required when the Project declares configurations)")
+    command.add_argument("--glass", default="name", choices=list(GLASS_MODES),
+                         help="name: a public catalog glass is written as its designation (default); model: every glass as a model "
+                              "glass (n_d, V_d)")
+    command.add_argument("--report", help="also write the export report JSON here")
+    command.add_argument("--catalog", help="use this public optical catalog JSON instead of the active release")
+    command.add_argument("--no-read-back", action="store_true", help="do not reopen the written .zmx text with the engine's reader")
+    command.set_defaults(handler=_export)
 
 
 def _out(doc: object) -> None:
@@ -119,4 +155,76 @@ def _import(args: argparse.Namespace) -> int:
             return USAGE_ERROR
         result = {**{k: v for k, v in result.items() if k != "project"}, "project_written": args.out}
     _out(result)
+    return 0
+
+
+def _same_file(a: str, b: str) -> bool:
+    """Whether two paths name one file: the same resolved path (``..``, symlinks), or one existing file (hard links)."""
+
+    first, second = Path(a), Path(b)
+    if first.resolve() == second.resolve():
+        return True
+    try:
+        return first.samefile(second)
+    except OSError:  # either does not exist yet
+        return False
+
+
+def _colliding(args: argparse.Namespace) -> str | None:
+    """The first pair of paths that would make one file overwrite another (an output over an input or both outputs on one
+    file), or ``None``."""
+
+    outputs = [("--out", args.out)] + ([("--report", args.report)] if args.report else [])
+    others = outputs[1:] + [("PROJECT", args.project)] + ([("--catalog", args.catalog)] if args.catalog else [])
+    for i, (name, path) in enumerate(outputs):
+        for other, other_path in (others if i == 0 else others[1:]):
+            if _same_file(path, other_path):
+                return f"{name} and {other} name the same file ({path})"
+    return None
+
+
+def _export(args: argparse.Namespace) -> int:
+    from .local import load_public_catalog
+    from .prescription.export import export_prescription_json
+
+    collision = _colliding(args)
+    if collision is not None:  # refused before anything is read or written: no output overwrites another or an input
+        print(f"error: {collision}; give each output its own path", file=sys.stderr)
+        return USAGE_ERROR
+    try:
+        document = json.loads(Path(args.project).read_text(encoding="utf-8"))
+        catalog_bytes = Path(args.catalog).read_bytes() if args.catalog else None
+    except (OSError, ValueError) as exc:
+        print(f"error: cannot read an input file: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+
+    named = None
+    if catalog_bytes is not None:  # a catalog the caller names must load: a glass is never renamed for a broken file
+        try:
+            named = load_public_catalog(catalog_bytes)
+        except ValueError as exc:
+            print(f"error: the catalog {args.catalog} cannot be used: {exc}", file=sys.stderr)
+            return USAGE_ERROR
+
+    def catalog():
+        return named if named is not None else load_public_catalog()
+
+    options = {"format": args.format, "glass": args.glass, "read_back": not args.no_read_back}
+    if args.configuration:
+        options["configuration_id"] = args.configuration
+    result = export_prescription_json(document, options, catalog=catalog)
+    report = result.get("report")
+    try:  # the file first: a report on disk never states a write that failed
+        if result.get("text") is not None:
+            Path(args.out).write_text(result["text"], encoding="utf-8", newline="")
+        if report is not None and args.report:
+            Path(args.report).write_text(json.dumps(report, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
+    except OSError as exc:
+        print(f"error: cannot write the output: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+    if not result["ok"]:
+        _out({k: v for k, v in result.items() if k != "text"})
+        return EXPORT_REFUSED
+    _out({"ok": True, "format": result["format"], "written": args.out, "status": report["status"],
+          "report": args.report or report})
     return 0

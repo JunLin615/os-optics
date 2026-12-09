@@ -745,7 +745,7 @@ def _register_command_modules(sub: argparse._SubParsersAction, *, assembly: argp
     cli_catalog.register(catalog)  # catalog status|check|sync|verify|import|use
     cli_catalog.register_project(project)  # project update-catalog
     cli_solids.register_project(project)  # project solids
-    cli_prescription.register_project(project)  # project import-prescription
+    cli_prescription.register_project(project)  # project import-prescription|export-prescription
     cli_network.register_project(project)  # project network
     cli_paraxial.register_project(project)  # project paraxial|cavity
     cli_evaluate.register_project(project)  # project evaluate

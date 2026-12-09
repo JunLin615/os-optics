@@ -3,6 +3,10 @@
 ``read_prescription_project(path, *, catalog=None)`` opens a supported file as a standalone Project with
 editable elements, field probes, and the prescribed image plane or configuration states.
 
+``export_prescription(project, format="zemax-zmx/1", ...)`` writes a coaxial Project's optics back out as a sequential
+prescription with a report of what the file holds (``export.py``; formats ``WRITE_FORMATS``), from the ordered surface
+table ``extract_surface_table(project)`` reads (``surface_table.py``).
+
 ``import_prescription(text, format="csv-surface-table/1", ...)`` reads the text with the format's adapter into the
 format-neutral IR (``ir.Prescription``), resolves its glasses and coatings (``glass.py``) and lowers it (``lowering.py``)
 into one ``COMPOUND`` optical model whose members are the prescription's physical elements (``SURFACE_SEQUENCE``) and
@@ -50,6 +54,8 @@ from .errors import (
 from .glass import GLASS_SOURCES, UNKNOWN_GLASS, CatalogSource, _Catalog, resolve_materials
 from .ir import MM_PER_UNIT, UNIT_SPELLINGS, WAVELENGTHS_AIR, Prescription
 from .lowering import lower_prescription
+from .export import WRITE_FORMATS, PrescriptionExport, export_prescription
+from .surface_table import SurfaceTable, extract_surface_table
 
 #: Prescription formats the import reads.
 PRESCRIPTION_FORMATS = (CSV_SURFACE_TABLE,)
@@ -402,6 +408,11 @@ from .project import read_prescription_project
 
 __all__ = [
     "read_prescription_project",
+    "WRITE_FORMATS",
+    "PrescriptionExport",
+    "SurfaceTable",
+    "export_prescription",
+    "extract_surface_table",
     "CSV_SURFACE_TABLE",
     "DEFAULT_MODEL_ID",
     "PRESCRIPTION_FORMATS",

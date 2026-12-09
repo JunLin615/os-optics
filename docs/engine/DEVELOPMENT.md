@@ -15,7 +15,8 @@ Repository-only notes for working on the package source. The package's reference
   See [known limitations](KNOWN_LIMITATIONS.md) for model validity ranges and
   [numerical conventions](NUMERICAL_CONVENTIONS.md) for units, frames, tolerances and their rationale, determinism and hashing.
 * [Project composition](COMPOSITION.md), [native components](NATIVE_COMPONENTS.md) and
-  [prescription import](PRESCRIPTION_IMPORT.md) describe how designs enter the engine.
+  [prescription import](PRESCRIPTION_IMPORT.md) describe how designs enter the engine;
+  [prescription export](PRESCRIPTION_EXPORT.md) describes how a coaxial Project leaves it as a sequential file.
 * [Results and export](RESULTS_AND_EXPORT.md) defines observable quantities. [Geometric imaging](GEOMETRIC_IMAGE.md),
   [linear optical networks](LINEAR_OPTICAL_NETWORK.md) and [interoperability](INTEROP.md) cover specialized outputs.
 * [Pyodide compatibility](PYODIDE_COMPATIBILITY.md) covers the browser runtime and its parity tests.
