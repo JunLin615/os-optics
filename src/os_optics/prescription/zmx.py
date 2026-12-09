@@ -36,6 +36,10 @@ _LEGACY_ALIASES = {"XFLD": "XFLN", "YFLD": "YFLN", "FWGT": "FWGN"}
 # nonzero value is reported as a warning instead of being refused the way a nonzero VDXN/VCXN is.
 _LEGACY_VIGNETTING = {"ZVDX", "ZVDY", "ZVCX", "ZVCY"}
 _SURFACE = set("SURF TYPE CURV DISZ GLAS DIAM MEMA CONI PARM CLAP FLAP COAT STOP".split())
+#: ``GLAS`` names the reader does not look up as a catalogue designation: media (AIR, MIRROR, the reserved VACUUM), the
+#: unnamed model glass (``___``) and an explicit material id (``ID:``). A writer must not state a glass by such a name.
+RESERVED_GLASS_NAMES = frozenset({"AIR", "MIRROR", "VACUUM"})
+RESERVED_GLASS_PREFIXES = ("___", "ID:")
 
 
 @dataclass(frozen=True)

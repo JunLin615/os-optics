@@ -56,10 +56,12 @@ ND_QUANTUM = Decimal("1E-10")
 VD_QUANTUM = Decimal("1E-8")
 #: A located stop's entrance pupil agrees with the Project's within this tolerance (mm, relative and absolute).
 PUPIL_MATCH_TOLERANCE = 1e-9
+#: Normalized entrance-pupil rim points traced through the optics, and the radial steps that locate where clipping starts.
+PUPIL_RIM = ((0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0))
+PUPIL_STEPS = 100
 #: The most significant digits tried for a recovered field angle (binary64 holds 17).
 MAX_ANGLE_DIGITS = 17
 _EXACT = Context(prec=200, rounding=ROUND_HALF_EVEN)
-_IDENTITY = (1.0, 0.0, 0.0, 0.0)
 
 # Fields of the native models the table states; any other field that is set is refused by name.
 _SURFACE_FIELDS = {"surface_id", "vertex_z_mm", "radius_mm", "conic", "aspheric_coefficients", "clear_radius_mm", "edge_radius_mm",
@@ -104,6 +106,9 @@ class TableMaterial:
     loss_fields: tuple[str, ...] = ()
     #: the Project material as declared (``ProjectModelMaterialV1`` payload): the table states it in full
     definition: dict[str, Any] = field(default_factory=dict)
+    #: the index was computed at the F and C lines and is the same at both (no ``V_d``); ``False`` where the band does not
+    #: hold them
+    dispersionless: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {"material_id": self.material_id, "display_name": self.display_name, "dispersion_kind": self.dispersion_kind,
@@ -235,8 +240,11 @@ class _Element:
 
 
 def _coaxial(pose) -> bool:
+    """On the axis and unrotated: ``q`` and ``-q`` are the same rotation, so ``w = -1`` is the identity too."""
+
     x, y, _ = pose.position_mm
-    return x == 0 and y == 0 and tuple(float(q) for q in pose.quaternion_wxyz) == _IDENTITY
+    w, qx, qy, qz = (float(q) for q in pose.quaternion_wxyz)
+    return x == 0 and y == 0 and (qx, qy, qz) == (0.0, 0.0, 0.0) and abs(w) == 1.0
 
 
 def _field_names(model, allowed: set[str]) -> list[str]:
@@ -277,6 +285,7 @@ class _Extraction:
     def __init__(self, project: ProjectDocumentV2, configuration_id: str | None, entries: list[ExportEntry]) -> None:
         self.project = project
         self.configuration_id = configuration_id
+        self.unwritten: set[str] = set()  # components without optics, which the file leaves out
         self.entries = entries
         self.models = {m.model_id: m for m in project.optical_models or ()}
         self.materials = {m.material_id: m for m in project.model_materials or ()}
@@ -309,6 +318,7 @@ class _Extraction:
                 else:
                     self.add(C.COMPONENT_NOT_OPTICAL, DEGRADED, "the component has no optical model or product: it is not part of "
                              "the prescription and is not written", cid)
+                    self.unwritten.add(cid)
                 continue
             model = self.models.get(component.optical_model_id)
             if model is None:
@@ -468,6 +478,7 @@ class _Extraction:
                                 material_id, name)
                     ok = False
             nd = vd = None
+            dispersionless = False
             try:
                 lines = [design_index(material, material.dispersion, air_to_vacuum_nm(line, STANDARD_TEMPERATURE_C, STANDARD_PRESSURE_PA))
                          for line in (D_LINE_AIR_NM, F_LINE_AIR_NM, C_LINE_AIR_NM)]
@@ -475,6 +486,8 @@ class _Extraction:
                 if lines[1] != lines[2]:
                     with localcontext(_EXACT):
                         vd = ((lines[0] - 1) / (lines[1] - lines[2])).quantize(VD_QUANTUM)
+                else:
+                    dispersionless = True
             except (ValueError, ArithmeticError):
                 try:
                     nd = design_index(material, material.dispersion,
@@ -487,7 +500,8 @@ class _Extraction:
                                         loss_fields=losses, definition=material.model_dump(mode="json", exclude_none=True),
                                         catalog_material_id=copied.material_id if copied else None,
                                         catalog_version=copied.catalog_version if copied else None,
-                                        source_edition=copied.source_edition if copied else None, nd=nd, vd=vd))
+                                        source_edition=copied.source_edition if copied else None, nd=nd, vd=vd,
+                                        dispersionless=dispersionless))
         return tuple(result) if ok else None
 
     # --- stop
@@ -530,33 +544,47 @@ class _Extraction:
                         "there; a sequential file needs one stop surface", "system_aperture", "entrance_pupil_z_mm")
             return None
         i = matches[0]
-        self.stop_fill(surfaces[i], pupils[i][1], primary_nm)
+        self.pupil_fill(primary_nm)
         self.add(C.STOP_LOCATED, EXACT, f"the stop is {surfaces[i].where}: its paraxial image through the surfaces before it is "
                  f"the Project's entrance pupil (z = {target} mm, within {PUPIL_MATCH_TOLERANCE:g} mm)", surfaces[i].where,
                  "entrance_pupil_z_mm")
         return i
 
-    def stop_fill(self, stop: TableSurface, magnification: float, primary_nm: float) -> None:
-        """The declared entrance pupil must fit the stop's opening: natively a smaller opening stops the beam down, while the
-        file's system aperture (ENPD, FNUM, OBNA) and a stop semi-diameter (which does not clip) would not."""
+    def pupil_fill(self, primary_nm: float | None) -> None:
+        """The declared entrance pupil must pass the optics: natively a stop or clear aperture narrower than the beam clips it,
+        while the file's system aperture (ENPD, FNUM, OBNA) fills the declared pupil and its semi-diameters do not clip.
+        Decided by the native trace at the primary wavelength (``trace_system_pupil``) from an on-axis field where there is
+        one: a paraxial image of the stop's opening misjudges a stop behind strongly aberrated optics."""
 
-        from ..local.system_aperture import system_aperture_analysis
+        from ..local.system_aperture import trace_system_pupil
 
-        probe = next((c.instance_id for c in self.project.components
-                      if c.source_model is not None and c.source_model.model_kind == "GAUSSIAN_BEAM"), None)
-        if probe is None:
+        sources = [c for c in self.project.components if c.source_model is not None and c.source_model.model_kind == "GAUSSIAN_BEAM"]
+        if not sources:
             return  # no field: the fields are refused or undetermined on their own
+        probe = next((c for c in sources if _coaxial(c.nominal_pose)), sources[0]).instance_id
+        optics = self.project.model_copy(update={"components": [c for c in self.project.components if c.instance_id not in self.unwritten]})
+
+        def clipped_at(coordinates) -> list[str | None]:
+            traced = trace_system_pupil(optics, source_id=probe, pupil_coordinates=coordinates, wavelength_nm=primary_nm, catalog=None)
+            return [next((p.get("termination_surface_id") or "?" for p in r["paths"] if p["termination"] == "CLIPPED"), None)
+                    for r in traced["rays"] if r["wavelength_nm"] == traced["primary_wavelength_nm"]]
+
         try:
-            declared = system_aperture_analysis(self.project, source_id=probe, catalog=None)["entrance_pupil_radius_mm"]
+            rim = clipped_at(PUPIL_RIM)
+            if not any(rim):
+                return
+            dx, dy = next(point for point, at in zip(PUPIL_RIM, rim) if at)
+            ladder = [k / PUPIL_STEPS for k in range(1, PUPIL_STEPS + 1)]
+            steps = clipped_at([(dx * k, dy * k) for k in ladder])
         except ValueError as exc:
-            self.refuse(C.APERTURE_UNDEFINED, f"the system aperture's entrance pupil cannot be resolved: {exc}", "system_aperture")
+            self.refuse(C.APERTURE_UNDEFINED, f"the declared entrance pupil cannot be traced through the optics: {exc}", "system_aperture")
             return
-        opening = float(stop.clear_semi_diameter_mm) * magnification
-        if declared > opening * (1 + PUPIL_MATCH_TOLERANCE) + PUPIL_MATCH_TOLERANCE:
-            self.add(C.STOP_CLIPS_PUPIL, DEGRADED, f"the declared entrance pupil (radius {declared:.9g} mm at {primary_nm} nm) is larger "
-                     f"than the image of the stop's opening ({opening:.9g} mm): natively the stop passes {opening / declared:.4%} of the "
-                     "pupil radius, while the file's target fills the declared pupil (a stop semi-diameter does not clip)",
-                     stop.where, "clear_radius_mm")
+        first = next((i for i, at in enumerate(steps) if at), len(steps) - 1)
+        wavelength = "the primary wavelength" if primary_nm is None else f"{primary_nm:g} nm"
+        surface = steps[first] or next(at for at in rim if at)
+        self.add(C.PUPIL_CLIPPED, DEGRADED, f"natively the declared entrance pupil is clipped: traced from {probe} at {wavelength}, "
+                 f"rays from {ladder[first]:.0%} of the pupil radius outward (along ({dx:g}, {dy:g})) end at {surface}, while the "
+                 "file's target fills the declared pupil (its semi-diameters do not clip)", surface, "clear_radius_mm")
 
     def float_order(self, ordered: list[_Element], stop_element: str) -> None:
         """A floating aperture is projected through the optics before the stop in the Project's component order (the
@@ -747,7 +775,7 @@ class _Extraction:
         semi = None
         aperture = observation.aperture
         if aperture is not None:
-            if getattr(aperture, "shape", None) == "circle" and not getattr(aperture, "center_offset_mm", None) \
+            if getattr(aperture, "shape", None) == "circle" and not any(getattr(aperture, "center_offset_mm", None) or ()) \
                     and not getattr(aperture, "obstruction_radius_mm", None):
                 semi = _d(aperture.radius_mm)
             else:

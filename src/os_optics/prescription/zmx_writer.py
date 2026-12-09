@@ -32,7 +32,7 @@ Conversions, each checked against the reader so the read-back is exact:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Context, Decimal, Inexact, ROUND_HALF_EVEN, localcontext
+from decimal import Context, Decimal, Inexact, InvalidOperation, ROUND_HALF_EVEN, localcontext
 from typing import Callable
 
 from .._vendor.shared_contracts.design_catalog.material_physics import STANDARD_PRESSURE_PA, air_index_exact
@@ -85,13 +85,19 @@ def curvature_text(radius: Decimal) -> str:
 def air_wavelength_um(vacuum_nm: Decimal, temperature_c: Decimal, pressure_pa: Decimal) -> tuple[Decimal, bool]:
     """The air wavelength (um) the reader converts back to ``vacuum_nm`` exactly, and whether one was found."""
 
+    def on_quantum(value: Decimal) -> bool:  # a value too large for the quantum's digits is not on it
+        try:
+            return value.quantize(VACUUM_WAVELENGTH_QUANTUM_NM) == vacuum_nm
+        except InvalidOperation:
+            return False
+
     if pressure_pa == 0:  # vacuum: the wavelength is written as it is, and the reader quantizes it as any other
-        return vacuum_nm / NM_PER_UM, vacuum_nm.quantize(VACUUM_WAVELENGTH_QUANTUM_NM) == vacuum_nm
+        return vacuum_nm / NM_PER_UM, on_quantum(vacuum_nm)
     with localcontext(_AIR):
         air_nm = vacuum_nm / air_index_exact(vacuum_nm, temperature_c, pressure_pa)
     for digits in range(7, MAX_DIGITS + 1):
         candidate = Context(prec=digits, rounding=ROUND_HALF_EVEN).plus(air_nm / NM_PER_UM)
-        if air_to_vacuum_nm(candidate * NM_PER_UM, temperature_c, pressure_pa).quantize(VACUUM_WAVELENGTH_QUANTUM_NM) == vacuum_nm:
+        if on_quantum(air_to_vacuum_nm(candidate * NM_PER_UM, temperature_c, pressure_pa)):
             return candidate, True
     return Context(prec=MAX_DIGITS).plus(air_nm / NM_PER_UM), False
 
@@ -180,7 +186,7 @@ class _Writer:
             self.add(C.MODEL_GLASS_CONSTANT, REFUSED, "a constant (dispersionless) index has no model-glass form in a .zmx file; it is "
                      "not approximated", mid, "dispersion")
             return False
-        if material.nd is not None and material.vd is None:
+        if material.nd is not None and material.vd is None and material.dispersionless:
             self.add(C.MODEL_GLASS_CONSTANT, REFUSED, f"the index is the same at the F and C lines (n_d {_w(material.nd)}): with no "
                      "dispersion V_d is undefined, so the material has no model-glass form in a .zmx file; it is not approximated",
                      mid, "dispersion")

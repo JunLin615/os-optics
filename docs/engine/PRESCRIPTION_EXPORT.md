@@ -49,7 +49,7 @@ The export unit is a whole Project in one configuration. A Project that declares
 `--configuration`; the file holds that state only.
 
 **Supported subset.** Every optic must be a component with a declared optical model on the Project's Z axis:
-position `x = y = 0` and the identity rotation.
+position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or its equal, `[-1, 0, 0, 0]`).
 
 - A `SURFACE_SEQUENCE` model may have transmitting surfaces, glass media, and Project air between elements.
   Spherical, conic and even aspheric profiles are supported. EVENASPH holds A4 to A16. An `r^2` term counts when it is
@@ -99,7 +99,7 @@ The Project holds vacuum wavelengths; a `.zmx` file states wavelengths in air at
 Each line is written as `l_air = l_vac / n_air(l_vac)`, using the Project's air model (`EDLEN_1953_OPTICSTUDIO`) at the
 Project's environment. The value has the fewest digits for which the reader's conversion (`air_to_vacuum_nm`, quantized
 to 1e-6 nm) gives the Project's vacuum wavelength back (`WAVELENGTH_AIR_CONVERTED`, which lists each line).
-`WAVELENGTH_AIR_ROUNDED` appears if no value up to 40 digits converts back. The d line, 587.721865 nm in vacuum, is
+`WAVELENGTH_AIR_ROUNDED` appears if no value up to 40 digits converts back, or the wavelength is too large to quantize. The d line, 587.721865 nm in vacuum, is
 written as `0.5875618`.
 
 ### Glass
@@ -107,9 +107,13 @@ written as `0.5875618`.
 - **`--glass name`, the default.** A material that is the public catalog's copy of a glass is written by its
   designation, with its catalogue in `GCAT`: `GLAS LAC7 0 0 1.6515987832 58.40390691 ...` (`GLASS_CATALOG_NAME`).
   - This applies only when the catalog in use publishes that glass with the same physics as the Project's copy.
-  - The designation must single the glass out. If another record of a catalogue that `GCAT` lists answers to the same
-    name (`F5` in both CDGM and SCHOTT), the glass is written as a model glass and the entry says why. The designation
-    and its catalogue tag must also each be one token of the record.
+  - The designation must single the glass out. A record answers to a name through its designation, its aliases or its
+    stable material id, as the reader resolves names. If another record of a catalogue that `GCAT` lists answers to the
+    same name (`F5` in both CDGM and SCHOTT), the glass is written as a model glass and the entry says why. Catalogue
+    tags and manufacturers are compared without case, and `GCAT` states them in capitals.
+  - The designation and its catalogue tag must each be one token of the record. The designation must not be a word the
+    reader takes as something other than a catalogue name: `AIR`, `MIRROR`, `VACUUM`, a name beginning `___` (a model
+    glass) or `ID:` (a material id). Such a glass is written as a model glass, and the entry says why.
   - n_d and V_d are relative to air at 20 C and 101325 Pa, on the d, F and C air lines. They are stated for reference;
     the target supplies the dispersion from its own catalogue.
 - **A material without catalog provenance**, and every material under `--glass model`, is written as a model glass
@@ -119,7 +123,8 @@ written as `0.5875618`.
     It also reads that n_d as an absolute index, although the format states it relative to air. Even at the d line,
     the reported difference is therefore about n (n_air - 1), 4e-4 for a typical glass.
 - **A constant (dispersionless) index**, or any index that is the same at the F and C lines (V_d undefined), has no
-  model-glass form: `MODEL_GLASS_CONSTANT`, REFUSED.
+  model-glass form: `MODEL_GLASS_CONSTANT`, REFUSED. A material whose band does not reach the F or C line has no V_d
+  either, but for a different reason, and is refused as `MATERIAL_UNREPRESENTABLE`.
 
 A glass is never renamed to a near match, and an unknown material is never given a catalogue name. A material's
 bulk absorption, spectral loss and thermo-optic data reach the target only with a catalogue name, which carries the
@@ -177,7 +182,7 @@ These are written with a `DEGRADED` entry:
 | `EDGE_AS_OPAQUE_RIM` | Native elements block light between the clear aperture and the glass outline. The file states `DIAM` and `MEMA`, which a sequential program need not apply as apertures. |
 | `FIELD_WEIGHTS_UNKNOWN` | The Project carries no field weights, so the target applies its default. |
 | `COATING_NOT_EXPORTED` | A coated surface is bare (Fresnel) in the file. |
-| `STOP_CLIPS_PUPIL` | The declared entrance pupil is larger than the image of the stop's opening. Natively the stop narrows the beam, and the entry states what share of the pupil radius it passes. The file's target fills the declared pupil, because a stop semi-diameter does not clip. |
+| `PUPIL_CLIPPED` | Natively the optics clip the declared entrance pupil: a stop or clear aperture is narrower than the beam. The export traces the pupil rim at the primary wavelength from an on-axis field (`trace_system_pupil`), names the surface where the rays end and states from what share of the pupil radius they are clipped. The file's target fills the declared pupil, because its semi-diameters do not clip. `US04384765-1.zmx` has fixed semi-diameters, and its last lens clips its F/0.6 beam from 96% of the pupil radius. A paraxial image of the stop is not used for this check: behind strongly aberrated optics it misjudges the stop. |
 | `MATERIAL_DETAIL_NOT_EXPORTED` | Absorption, spectral loss or thermo-optic data under a model glass, or scattering under any glass, which the glass record does not hold |
 | `MODEL_GLASS` | See [glass](#glass). |
 | `FIELD_ANGLE_ROUNDED`, `WAVELENGTH_AIR_ROUNDED`, `ENVIRONMENT_ROUNDED` | The value is written at binary64 or 28-digit precision. |
@@ -220,8 +225,8 @@ and imports Z as P1. The test requires the following:
 case, each checking the code and where it points, for these codes: the configuration codes, `NON_COAXIAL_POSE`,
 `ORDER_UNPROVEN`, `COMPOUND_UNSUPPORTED`, `SURFACE_TYPE_UNREPRESENTABLE`, `APERTURE_UNREPRESENTABLE`,
 `VACUUM_GAP_UNSUPPORTED`, `GRIN_UNSUPPORTED`, `MODEL_GLASS_CONSTANT`, `STOP_UNDETERMINED`, `APERTURE_UNDEFINED`,
-`FIELDS_UNDETERMINED` and `OBSERVATION_AMBIGUOUS`. These codes have no test Project yet: `MODEL_KIND_UNSUPPORTED`,
-`PRODUCT_UNSUPPORTED`, `MATERIAL_UNREPRESENTABLE`, `WAVELENGTHS_UNDETERMINED`, `SOURCE_UNSUPPORTED` and
+`FIELDS_UNDETERMINED`, `OBSERVATION_AMBIGUOUS` and `MATERIAL_UNREPRESENTABLE`. These codes have no test Project yet:
+`MODEL_KIND_UNSUPPORTED`, `PRODUCT_UNSUPPORTED`, `WAVELENGTHS_UNDETERMINED`, `SOURCE_UNSUPPORTED` and
 `READBACK_FAILED`.
 
 **Independent readers (manual).** Optiland 0.6.3 (`load_zemax_file`) opened the three exported fixtures with the export's stop surface. Its entrance pupil agrees within 1e-8 mm on `5000548a` and the zoom state `config-2`, and within 4.5e-4 mm on `US04384765-1`; its EFL agrees within 5e-5 relative. That reader takes its indices from its own glass data, so the first-order values are not expected to agree exactly. RayOptics 0.9.10 opened the exported `5000548a` with EFL 16.320880, BFL 6.822254 and entrance pupil 17.714149 mm, which equal the engine's. It stops at the same glass lookup error on `US04384765-1` as on the original file. These readers are not test dependencies. To

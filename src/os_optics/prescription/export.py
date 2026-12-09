@@ -31,6 +31,7 @@ from .errors import PrescriptionImportError
 from .export_report import DEGRADED, REFUSED, ExportCode as C, ExportEntry, worst
 from .glass import CatalogSource, _Catalog
 from .surface_table import SurfaceTable, TableMaterial, extract_surface_table, load
+from .zmx import RESERVED_GLASS_NAMES, RESERVED_GLASS_PREFIXES
 from .zmx_writer import FORMAT_ID as ZEMAX_ZMX, GLASS_MODES, GlassName, write_zmx
 
 SURFACE_TABLE_JSON = "surface-table-json/1"
@@ -96,7 +97,7 @@ def _catalog_identity(catalog: _Catalog, project) -> Any:
                 if identity is None:
                     continue
                 for tag in {*(identity.catalogue_tags or ()), identity.manufacturer} - {None}:
-                    for name in (identity.designation, *(identity.aliases or ())):
+                    for name in (record.material_id, identity.designation, *(identity.aliases or ())):  # the reader's names
                         holders.setdefault(tag.upper(), {}).setdefault(name.upper(), set()).add(record.material_id)
         return holders
 
@@ -115,8 +116,11 @@ def _catalog_identity(catalog: _Catalog, project) -> Any:
         if not tags or not _TOKEN.fullmatch(tags[0]) or not designation or not _TOKEN.fullmatch(designation):
             return (f"its designation {designation!r} or catalogue {tags[0] if tags else None!r} is not a single token of the "
                     "format's glass and GCAT records")
+        if designation.upper() in RESERVED_GLASS_NAMES or designation.upper().startswith(RESERVED_GLASS_PREFIXES):
+            return (f"its designation {designation!r} is a word the format's reader takes as a medium, a model glass or a "
+                    "material id, not as a catalogue name")
         names = index(published)
-        return GlassName(designation, tags[0], record.material_id,
+        return GlassName(designation, tags[0].upper(), record.material_id,
                          {tag: frozenset(by_name.get(designation.upper(), ())) for tag, by_name in names.items()
                           if designation.upper() in by_name})
 
@@ -227,12 +231,12 @@ class _ReadBack:
 def _merged(entries: list[ExportEntry]) -> list[ExportEntry]:
     """One entry per finding: the extraction and the writer can state the same code, the table as a fact and the writer
     as what the file then does. A ``REFUSED`` entry supersedes a ``DEGRADED`` one of the same code; of entries of the same
-    code, status and place, the later (the writer's, which names the consequence in the file) is kept."""
+    code, status, place and field, the later (the writer's, which names the consequence in the file) is kept."""
 
     refused = {e.code for e in entries if e.status == REFUSED}
     kept = [e for e in entries if not (e.status == DEGRADED and e.code in refused)]
-    last = {(e.code, e.status, e.where): index for index, e in enumerate(kept)}
-    return [e for index, e in enumerate(kept) if last[(e.code, e.status, e.where)] == index]
+    last = {(e.code, e.status, e.where, e.field): index for index, e in enumerate(kept)}
+    return [e for index, e in enumerate(kept) if last[(e.code, e.status, e.where, e.field)] == index]
 
 
 def _report(format_id: str, configuration_id: str | None, entries: list[ExportEntry], table: SurfaceTable | None, written: bool,

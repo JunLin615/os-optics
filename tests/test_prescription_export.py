@@ -75,9 +75,10 @@ def test_fixture_round_trip_reproduces_the_project(projects, tmp_path, name, con
     report = exported.report
     assert report["status"] == "DEGRADED" and not report["refused"]
     degraded = {e["code"] for e in report["entries"] if e["status"] == "DEGRADED"}
-    # nothing else is approximated for these files; 5000548a's stop surface (its clear radius as imported) passes 98.9 %
-    # of the pupil radius its OBNA declares, which its file does not clip either
-    assert degraded == {"FIELD_WEIGHTS_UNKNOWN", "EDGE_AS_OPAQUE_RIM"} | ({"STOP_CLIPS_PUPIL"} if name == "5000548a" else set())
+    # nothing else is approximated for these files. US04384765-1's fixed semi-diameters (DIAM solve 1) are clear apertures
+    # natively, and its last lens clips the F/0.6 beam from 96 % of the pupil radius outward, which the file's target does
+    # not; 5000548a's stop surface is paraxially 98.9 % of its OBNA pupil, but the native trace passes the whole pupil
+    assert degraded == {"FIELD_WEIGHTS_UNKNOWN", "EDGE_AS_OPAQUE_RIM"} | ({"PUPIL_CLIPPED"} if name == "US04384765-1" else set())
     assert report["read_back"]["opened"] and report["read_back"]["surface_table_equal"]
     assert report["read_back"]["max_index_difference"] == 0
     assert report["read_back"]["source_pose_max_difference"] <= 1e-12
@@ -483,11 +484,20 @@ def test_a_floating_stop_needs_the_components_listed_in_axial_order(projects):
     assert "listed order (STOP, L1, L2, L3)" in entries[0]["detail"]
 
 
-def test_a_stop_narrower_than_the_declared_pupil_is_reported(projects):
+def _narrow_stop(d):
+    next(m for m in d["optical_models"] if m["model"]["model_kind"] == "APERTURE_STOP")["model"]["opening_radius_mm"] = "3.0"
+
+
+@pytest.mark.parametrize(("edit", "where", "share"), [
+    (_narrow_stop, "STOP/stop", "96%"),  # the stop's opening is narrower than the declared beam
+    (lambda d: d["system_aperture"].__setitem__("value", 0.3), "L6/S2", "48%"),  # F/0.3: a lens's clear aperture clips first
+])
+def test_a_pupil_the_optics_clip_natively_is_reported(projects, edit, where, share):
     p0, catalog = projects["US04384765-1"]
-    exported = export_prescription(_edited(p0, lambda d: d["system_aperture"].__setitem__("value", 0.3)), catalog=catalog)
-    entry = next(e for e in exported.report["entries"] if e["code"] == "STOP_CLIPS_PUPIL")
-    assert entry["status"] == "DEGRADED" and entry["where"] == "STOP/stop" and "passes 52." in entry["detail"]
+    exported = export_prescription(_edited(p0, edit), catalog=catalog)
+    entry = next(e for e in exported.report["entries"] if e["code"] == "PUPIL_CLIPPED")
+    assert exported.ok and entry["status"] == "DEGRADED" and entry["where"] == where
+    assert f"rays from {share} of the pupil radius outward" in entry["detail"]
 
 
 def _catalog_file(tmp_path: Path, edit) -> Path:
@@ -566,3 +576,126 @@ def test_input_that_cannot_be_exported_is_refused(projects):
     _refused(export_prescription({"schema": "opensci.project"}, catalog=catalog), "PROJECT_INVALID")
     no_optics = _edited(p0, lambda d: d.update(components=[c for c in d["components"] if c["instance_id"].startswith("SRC")]))
     _refused(export_prescription(no_optics, catalog=catalog), "NO_OPTICS")
+
+
+def test_an_identity_rotation_with_w_minus_one_is_coaxial(projects):
+    p0, catalog = projects["5000548a"]
+    attached = _edited(p0, lambda d: d["observations"][0].update(device_instance_id="L3", pose={
+        "position_mm": [0, 0, 170], "quaternion_wxyz": [1, 0, 0, 0]}))
+
+    def flipped(d):  # -q is the same rotation as q
+        _component(d, "L1")["nominal_pose"]["quaternion_wxyz"] = [-1, 0, 0, 0]
+        d["observations"][0]["pose"]["quaternion_wxyz"] = [-1, 0, 0, 0]
+
+    base, flipped_export = (export_prescription(d, catalog=catalog, read_back=False) for d in (attached, _edited_dict(attached, flipped)))
+    assert base.ok and flipped_export.ok and flipped_export.text == base.text
+
+
+def _edited_dict(data: dict, edit) -> dict:
+    data = copy.deepcopy(data)
+    edit(data)
+    return data
+
+
+def test_each_unwritten_image_detail_is_its_own_entry(projects):
+    p0, catalog = projects["US04384765-1"]
+    report = export_prescription(_edited(p0, lambda d: d["observations"][0].update(
+        aperture={"shape": "rectangle", "half_width_mm": 2, "half_height_mm": 1}, absorbing=True)), catalog=catalog).report
+    fields = sorted(e["field"] for e in report["entries"] if e["code"] == "IMAGE_DETAIL_NOT_EXPORTED")
+    assert fields == ["absorbing", "aperture"]
+
+
+def test_a_centred_circular_image_aperture_is_written(projects, tmp_path):
+    p0, catalog = projects["US04384765-1"]
+    exported = export_prescription(_edited(p0, lambda d: d["observations"][0].update(aperture={"shape": "circle", "radius_mm": 2})),
+                                   catalog=catalog)
+    assert exported.ok and exported.report["surface_table"]["image"]["semi_diameter_mm"] == "2"
+    assert not [e for e in exported.report["entries"] if e["code"] == "IMAGE_DETAIL_NOT_EXPORTED"]
+    image = exported.text.split("SURF ")[-1]
+    assert "DIAM 2 " in image
+
+
+def test_a_dispersive_glass_whose_band_misses_f_or_c_is_not_called_constant(projects):
+    p0, catalog = projects["US04384765-1"]
+
+    def tabulated(d):  # a measured table over 520-700 nm holds d and C but not F; the field is traced at d alone
+        for component in d["components"]:
+            if component.get("source_model"):
+                component["source_model"].pop("spectral_lines", None)
+                component["source_model"].update(wavelength_nm=D_LINE, power_w=0.001)
+        d["system_aperture"] = {"kind": "FLOAT_BY_STOP", "object_conjugate": "INFINITE", "stop_surface_id": "STOP/stop",
+                                "primary_wavelength_nm": D_LINE}
+        material = next(m for m in d["model_materials"] if m["material_id"] == "SCHOTT_BAF52")
+        for key in ("copied_from", "index_reference", "identity"):
+            material.pop(key, None)
+        material["dispersion"] = {"kind": "TABULATED", "origin": "SOURCE_TABLE", "wavelength_nm": ["520", "560", "600", "640", "700"],
+                                  "refractive_index": ["1.6150", "1.6120", "1.6098", "1.6081", "1.6062"]}
+        material["valid_band_nm"] = {"min_nm": "520", "max_nm": "700", "status": "SPECIFIED"}
+        for model in d["optical_models"]:
+            if "valid_band_nm" in model["model"]:
+                model["model"]["valid_band_nm"] = {"min_nm": "520", "max_nm": "700", "status": "SPECIFIED"}
+
+    entries = _refused(export_prescription(_edited(p0, tabulated), catalog=catalog), "MATERIAL_UNREPRESENTABLE")
+    assert entries[0]["where"] == "SCHOTT_BAF52"
+
+
+def test_a_name_clash_is_found_whatever_the_maker_case(projects, tmp_path):
+    p0, _ = projects["5000548a"]
+
+    def mixed_case(data):  # HOYA spelled "Hoya" with no catalogue tags, and a second Hoya record answering to LAC7
+        for record in data["materials"]:
+            if (record.get("identity") or {}).get("manufacturer") == "HOYA":
+                record["identity"].update(manufacturer="Hoya", catalogue_tags=[])
+        twin = copy.deepcopy(next(m for m in data["materials"] if m["material_id"] == "INFRARED_CAF2"))
+        twin["material_id"] = "HOYA_LAC7_OLD"
+        twin["identity"] = {"designation": "LAC7", "manufacturer": "Hoya", "source_edition": "2010-01-01"}
+        data["materials"].append(twin)
+
+    exported = export_prescription(p0, catalog=load_public_catalog(_catalog_file(tmp_path, mixed_case)), read_back=False)
+    lac7 = next(e for e in exported.report["entries"] if e["where"] == "HOYA_LAC7")
+    assert lac7["code"] == "MODEL_GLASS" and "also names HOYA_LAC7_OLD" in lac7["detail"]
+    assert "GCAT" in exported.text and " Hoya" not in exported.text.split("GCAT", 1)[1].split("\r\n", 1)[0]
+
+
+def test_a_material_id_the_reader_would_match_is_a_clash(projects, tmp_path):
+    p0, _ = projects["5000548a"]
+
+    def by_id(data):  # an INFRARED record (a listed catalogue) whose stable id is LAC7: the reader matches ids as names
+        record = copy.deepcopy(next(m for m in data["materials"] if m["material_id"] == "INFRARED_CAF2"))
+        record["material_id"] = "LAC7"
+        record["identity"]["designation"] = "CAF2-OLD"
+        data["materials"].append(record)
+
+    exported = export_prescription(p0, catalog=load_public_catalog(_catalog_file(tmp_path, by_id)), read_back=False)
+    lac7 = next(e for e in exported.report["entries"] if e["where"] == "HOYA_LAC7")
+    assert lac7["code"] == "MODEL_GLASS" and "also names LAC7" in lac7["detail"] and "GLAS LAC7 " not in exported.text
+
+
+@pytest.mark.parametrize("designation", ["AIR", "MIRROR", "VACUUM", "___LAC7", "ID:LAC7"])
+def test_a_designation_the_reader_reserves_is_a_model_glass(projects, tmp_path, designation):
+    p0, _ = projects["5000548a"]
+
+    def reserved(data):
+        next(m for m in data["materials"] if m["material_id"] == "HOYA_LAC7")["identity"]["designation"] = designation
+
+    exported = export_prescription(p0, catalog=load_public_catalog(_catalog_file(tmp_path, reserved)), read_back=False)
+    lac7 = next(e for e in exported.report["entries"] if e["where"] == "HOYA_LAC7")
+    assert lac7["code"] == "MODEL_GLASS" and "the format's reader takes as" in lac7["detail"]
+    assert f"GLAS {designation} " not in exported.text
+
+
+@pytest.mark.parametrize("pressure", [Decimal(0), Decimal(101325)])
+def test_a_wavelength_too_large_for_the_quantum_is_not_exact(pressure):
+    assert air_wavelength_um(Decimal("1E30"), Decimal(20), pressure)[1] is False
+
+
+def test_a_huge_wavelength_is_refused_not_raised(projects):
+    p0, catalog = projects["5000548a"]
+
+    def huge(d):
+        for component in d["components"]:
+            for line in (component.get("source_model") or {}).get("spectral_lines") or ():
+                line["wavelength_nm"] = 1e30
+
+    exported = export_prescription(_edited(p0, huge), catalog=catalog)
+    assert exported.text is None and exported.report["status"] == "REFUSED"
