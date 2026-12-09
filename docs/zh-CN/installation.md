@@ -99,10 +99,11 @@ uv tool upgrade os-optics
 之后使用 `os-optics` 命令和 `import os_optics`。以该名称通过 `uv tool` 安装的环境运行
 `uv tool install os-optics`，之后使用 `os-optics`。
 
-升级到 0.15.0 时，Project 文件无需修改。0.14.0 生成的运行仍可读取：`os-optics results freshness`
-报告其为 `HISTORICAL`（原因 `ENGINE_CHANGED`），因为 0.15.0 改变了每个引擎输入（引擎 schema 1.13.0）。
-未被改动的 0.14.0 运行目录在 `os-optics project verify` 中仍为 `CONSISTENT`；用 0.15.0 重新运行各 Project，
-即可得到当前的运行。读取 `project run` 退出码的脚本请按 0.15.0 的[退出码](results.md#退出码)处理。
+升级到 0.16.0 时，Project 文件无需修改，引擎输入也全部不变：0.15.0 生成的运行在 `os-optics results freshness`
+中为 `CURRENT`（`engine_build_matches` 为 false），在 `os-optics project verify` 中为 `CONSISTENT`。
+若 Project 的未追迹光（鬼像、镀膜透射、被截光）或带孔的面片零件很重要，请用 0.16.0 重新运行：除非有功率目标读取，
+0.16.0 只按默认预算追迹未追迹光，此类目标可能为 `UNKNOWN`（`MAX_PATHS`）。0.14.0 生成的运行为
+`HISTORICAL`（原因 `ENGINE_CHANGED`），请重新运行。
 
 工具、案例和 Agent 技能是独立的软件包。`python -m pip install os-optics-kit` 将它们安装到同一环境中；该软件包声明了它支持的 os-optics 版本。
 
@@ -127,6 +128,6 @@ uv tool install "os-optics[protected]"      # 使用 uv 工具安装时
 | doctor 显示 `DOWNLOAD_ON_FIRST_USE` | 运行 `os-optics catalog sync`，或开始使用目录创建设计 |
 | 目录下载失败 | 用 `os-optics catalog check` 检查连接；离线导入方式见[目录指南](catalog.md) |
 | 服务要求更新引擎 | 升级软件包、更新项目目录版本，重新运行设计后再提交 |
-| `results freshness` 将 0.14.0 的运行报告为 `HISTORICAL` | 用 0.15.0 重新运行该 Project |
+| `results freshness` 将 0.14.0 的运行报告为 `HISTORICAL` | 重新运行该 Project |
 
 下一步：[运行第一个光学设计](getting-started.md)。

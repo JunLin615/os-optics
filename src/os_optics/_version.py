@@ -214,7 +214,7 @@
 # tables, spectral bulk loss and Schott dn/dT; and a native Project operates in its stated environment (air at a
 # temperature and pressure, default 20 C and 101325 Pa; VACUUM gaps), so a native Project's Engine input states its air and
 # every native Engine input hash moves (Engine schema 1.12.0, materials model 1.1).
-# 0.15.0 (in development; source only, nothing published) adds native sequential prescription import
+# 0.15.0 adds native sequential prescription import
 # (`os_optics.prescription.read_prescription_project` opens a centered sequential .zmx, .len or .seq file, its zoom
 # positions as native configurations, as a validated native Project) with operational system aperture declarations
 # (`system_aperture` of a Project or configuration, `trace_system_pupil`, `os-optics project pupil`), and local assembly
@@ -228,7 +228,14 @@
 # confirmation, the Account handoff without a token, the retired design-ordering routes answered with the local command,
 # and no drawing upload. json_api 1.9 (the assembly plan methods and `mechanical_catalog`); the Engine schema (1.12.0) and
 # every Project and Engine input hash are unchanged (a Project without a `system_aperture` keeps its payload and hash).
-__version__ = "0.15.0"
+# 0.16.0 adds parametric candidates (`os_optics.local.ParametricSession`) and `EvaluationSession.paraxial_analysis`, keeps
+# compiled elements by what they compile from in a bounded session cache, reuses an identical candidate's ray paths, skips
+# far even-asphere surfaces in a trace step (bit for bit), checks optics against the facets of a FACET_SOLID and traces a
+# planar facet face around holes as one plane. The probes of untraced light keep the default budget (512 paths, 2048
+# steps) unless a power requirement reads them, so a larger `compute_budget` no longer raises them and such light can stay
+# undecided (MAX_PATHS). The Engine schema (1.13.0), numerical config (1.7.0), json_api (1.9) and every Project and
+# Engine input hash are unchanged.
+__version__ = "0.16.0"
 ENGINE_VERSION = __version__
 
 # The PyPI distribution this package is published as (``importlib.metadata.distribution(DISTRIBUTION_NAME)``; the import
@@ -270,7 +277,7 @@ SCHEMA_VERSION = "1.13.0"
 # both to that release's values. A published version's contracts never change in place, so tests/generate_fixtures.py
 # --freeze --unreleased (re-recording the contract baseline within an unpublished SCHEMA_VERSION) refuses when __version__
 # or SCHEMA_VERSION is not past them (tests/test_fixtures_cli_freeze.py).
-LAST_PUBLISHED_VERSION = "0.15.0"
+LAST_PUBLISHED_VERSION = "0.16.0"
 LAST_PUBLISHED_SCHEMA_VERSION = "1.13.0"
 MANIFEST_VERSION = "1.0.0"
 # The version of the NumericalConfig defaults. Like SCHEMA_VERSION it moves once per release: the first change of a default
