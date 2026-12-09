@@ -167,7 +167,8 @@ class _ReadBack:
         listed = []
         for a_id, b_id in zip(self.table.field_sources, table.field_sources):
             a, b = ours[a_id].nominal_pose, theirs[b_id].nominal_pose
-            values_a = [*a.position_mm, *a.quaternion_wxyz]
+            # (a reopened Project's origin is the file's first surface: compare in that frame)
+            values_a = [a.position_mm[0], a.position_mm[1], float(a.position_mm[2]) - float(self.table.origin_z_mm), *a.quaternion_wxyz]
             values_b = [*b.position_mm, *b.quaternion_wxyz]
             delta = max(abs(float(x) - float(y)) for x, y in zip(values_a, values_b))
             worst_delta = max(worst_delta, delta)
@@ -189,6 +190,8 @@ class _ReadBack:
             da.pop("stop_surface_id", None)
             db.pop("stop_surface_id", None)  # (component ids are renamed; the stop's place is in the surface table)
             listed += _differences(da, db, "system_aperture")
+            if za is not None:
+                za -= float(self.table.origin_z_mm)
             if (za is None) != (zb is None) or za is not None and not math.isclose(za, zb, rel_tol=PUPIL_TOLERANCE, abs_tol=PUPIL_TOLERANCE):
                 listed.append(f"system_aperture.entrance_pupil_z_mm: {za} -> {zb}")
         ea, eb = self.project.effective_environment, reopened.effective_environment

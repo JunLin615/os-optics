@@ -186,9 +186,11 @@ class SurfaceTable:
 
         data = self.as_dict()
         data.pop("provenance")
+        data.pop("origin_z_mm")  # (the frame: a file starts at its first surface; the thicknesses carry the geometry)
         for surface in data["surfaces"]:
             surface.pop("element")
             surface.pop("element_surface")
+            surface.pop("z_mm")
         for material in data["materials"]:
             material.pop("display_name")
         data["fields"].pop("sources")
@@ -721,8 +723,9 @@ class _Extraction:
             material = mediums[i]
             table_surfaces.append(TableSurface(**{**surface.__dict__, "thickness_mm": thickness, "material": material, "stop": i == stop}))
         if surfaces[0].z_mm != 0:
-            self.add(C.FRAME_ORIGIN, EXACT, f"the first surface's vertex is at z = {_s(surfaces[0].z_mm)} mm in the Project frame "
-                     "(origin_z_mm)", surfaces[0].where, "nominal_pose")
+            self.add(C.FRAME_ORIGIN, DEGRADED, f"the first surface's vertex is at z = {_s(surfaces[0].z_mm)} mm in the Project frame "
+                     "(origin_z_mm); a sequential file starts at its first surface, so a Project reopened from it has every position "
+                     f"shifted by {_s(-surfaces[0].z_mm)} mm (the optics are unchanged)", surfaces[0].where, "nominal_pose")
         environment = project.effective_environment
         if aperture is not None:
             aperture_value = None if aperture.value is None else _d(aperture.value)

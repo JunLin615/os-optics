@@ -333,3 +333,24 @@ def test_cli_writes_the_file_and_the_report(projects, tmp_path, capsys):
     assert main(["project", "export-prescription", str(project), "--out", str(refused_out), "--catalog", str(MICROSCOPE)]) == 65
     assert not refused_out.exists()
     assert "NON_COAXIAL_POSE" in json.loads(capsys.readouterr().out)["report"]["refused"]
+
+
+def test_a_project_off_the_origin_reports_the_frame_shift(projects):
+    p0, catalog = projects["5000548a"]
+
+    def moved(z: float) -> float:
+        return float(Decimal(repr(z)) + 10)  # the same decimal positions, 10 mm further along the axis
+
+    def shift(d):
+        for component in d["components"]:
+            component["nominal_pose"]["position_mm"][2] = moved(component["nominal_pose"]["position_mm"][2])
+        for observation in d["observations"]:
+            observation["pose"]["position_mm"][2] = moved(observation["pose"]["position_mm"][2])
+        d["system_aperture"]["entrance_pupil_z_mm"] = moved(d["system_aperture"]["entrance_pupil_z_mm"])
+
+    exported = export_prescription(_edited(p0, shift), catalog=catalog)
+    assert exported.ok
+    codes = {e["code"]: e for e in exported.report["entries"]}
+    assert codes["FRAME_ORIGIN"]["status"] == "DEGRADED" and "shifted by -10 mm" in codes["FRAME_ORIGIN"]["detail"]
+    assert exported.report["read_back"]["surface_table_equal"]  # the optics are unchanged
+    assert exported.text == export_prescription(p0, catalog=catalog).text
