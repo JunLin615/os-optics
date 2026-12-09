@@ -76,6 +76,7 @@ CATALOG = "os_optics.catalog.errors:CatalogErrorCode"
 COMPOSITION = "os_optics.composition.errors:CompositionErrorCode"
 NATIVE = "os_optics.native_library.errors:NativeErrorCode"
 PRESCRIPTION = "os_optics.prescription.errors:PrescriptionErrorCode"
+EXPORT = "os_optics.prescription.export_report:ExportCode"
 DRAWING = "os_optics.assembly_drawing.errors:DrawingErrorCode"
 LAYOUT = "os_optics.optical_layout.generate:OpticalLayoutErrorCode"
 MESH = "os_optics.assembly.mesh:MeshErrorCode"
@@ -97,6 +98,9 @@ VOCABULARIES: tuple[Vocabulary, ...] = (
     Vocabulary("os_optics.composition.errors:CompositionWarningCode", "workspace edit", (B,)),
     Vocabulary(NATIVE, "native component library", (A,)),
     Vocabulary(PRESCRIPTION, "prescription import", (A,)),
+    # an export report's entries name each finding at its component, surface or field (B); a REFUSED entry withholds the
+    # whole file, so no partial prescription is written (A)
+    Vocabulary(EXPORT, "prescription export", (A, B)),
     Vocabulary(DRAWING, "assembly drawing", (A,)),
     Vocabulary(LAYOUT, "optical layout drawing", (A,)),
     Vocabulary(MESH, "assembly mesh", (A,)),
@@ -204,8 +208,10 @@ ALIASES: dict[str, tuple[str, ...]] = {
     "CATALOG_NOT_AVAILABLE": (CATALOG, LOCAL_RUN),
     "ENGINE_UPGRADE_REQUIRED": (CATALOG, LOCAL_RUN),
     "ENGINE_INPUT_INVALID": (LOCAL_RUN, NETWORK),
-    "PROJECT_INVALID": (LOCAL_RUN, PRESCRIPTION),
-    "OPTIONS_INVALID": (NETWORK, PRESCRIPTION),
+    "PROJECT_INVALID": (LOCAL_RUN, PRESCRIPTION, EXPORT),
+    "OPTIONS_INVALID": (NETWORK, PRESCRIPTION, EXPORT),
+    "FORMAT_UNSUPPORTED": (PRESCRIPTION, EXPORT),
+    "CONFIGURATION_UNKNOWN": (LOCAL_RUN, EXPORT),
     "INPUT_INVALID": (DRAWING, LAYOUT),
     "LAYOUT_DOES_NOT_FIT": (DRAWING, LAYOUT),
     "BASE_CHANGED": (COMPOSITION, PLAN),
