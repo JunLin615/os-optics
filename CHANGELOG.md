@@ -328,5 +328,5 @@ leave targets `UNKNOWN` (`MAX_PATHS`) that 0.15.0 decided: declare the power tar
 
 - Numerical config 1.7.0 and every Project hash. Engine input hashes do change: Engine schema 1.13.0 is part of the
   lowered request, so a run saved with 0.14.0 reads as not current (`results freshness`) and should be run again.
-- Every catalog document that publishes no modulator: catalog schema 3.7 adds the `MODULATOR` category, its
-  forms and the `MODULATOR` model kind only, so such a document keeps `schema_version = "3.6"` and every field.
+- Existing valid catalog documents using schemas 3.0 through 3.6 remain valid as written.
+  Publishing a `MODULATOR` product requires schema 3.7.
