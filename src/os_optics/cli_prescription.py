@@ -77,7 +77,7 @@ def register_export(project_commands: argparse._SubParsersAction) -> None:
         epilog="exit codes: 0 = written (the report may say DEGRADED), 65 = refused (the report on stdout, no file written), "
                "64 = usage error / unreadable or unwritable file")
     command.add_argument("project", help="the Project JSON file")
-    command.add_argument("--format", default="zmx", choices=[*FORMAT_ALIASES, *FORMAT_ALIASES.values()], help="the file format")
+    command.add_argument("--format", default="zmx", choices=list(dict.fromkeys([*FORMAT_ALIASES, *FORMAT_ALIASES.values()])), help="the file format")
     command.add_argument("--out", required=True, help="the prescription file to write (e.g. lens.zmx, lens.seq, lens.csv)")
     command.add_argument("--configuration", help="the configuration to export (required when the Project declares configurations)")
     command.add_argument("--glass", default="name", choices=list(GLASS_MODES),
