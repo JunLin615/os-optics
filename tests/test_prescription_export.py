@@ -370,7 +370,7 @@ def test_coatings_and_extra_components_are_reported(projects):
 
 
 def test_capabilities_and_json_api(projects):
-    assert json_api.capabilities()["prescription_write_formats"] == list(WRITE_FORMATS) == ["zemax-zmx/1", "surface-table-json/1", "csv-surface-table/1"]
+    assert json_api.capabilities()["prescription_write_formats"] == list(WRITE_FORMATS) == ["zemax-zmx/1", "surface-table-json/1", "codev-seq/1", "csv-surface-table/1"]
     p0, _ = projects["5000548a"]
     refused = json_api.export_prescription(p0.payload(), {"format": "zmx", "colour": "red"})
     assert refused["ok"] is False and refused["error"]["code"] == "PRESCRIPTION_EXPORT_INVALID"

@@ -5,12 +5,12 @@ the Project's ``SurfaceTable`` (``surface_table.py``), writes it in the target f
 the text (``None`` when the report refuses the artifact) and the report.
 
 Formats (``WRITE_FORMATS``, one ``Writer`` each in ``WRITERS``): ``zemax-zmx/1`` (``zmx_writer.py``),
-``surface-table-json/1`` (the table itself, ``opensci.surface_table`` version 1, deterministic JSON) and
-``csv-surface-table/1`` (``csv_writer.py``, the engine's own CSV surface table). ``FORMAT_ALIASES`` maps the short names
-(``zmx``, ``csv``, ...) to them.
+``surface-table-json/1`` (the table itself, ``opensci.surface_table`` version 1, deterministic JSON), ``codev-seq/1``
+(``seq_writer.py``, a documented CODE V ``.seq`` subset) and ``csv-surface-table/1`` (``csv_writer.py``, the engine's own
+CSV surface table). ``FORMAT_ALIASES`` maps the short names (``zmx``, ``seq``, ``csv``, ...) to them.
 
 Read-back: a prescription text is opened again with the engine's own reader of its format (``Writer.read``: ``zmx.py``,
-``csv_table.py``) and import (the same catalog), and the reopened Project's surface table, materials (index at
+``seq.py``, ``csv_table.py``) and import (the same catalog), and the reopened Project's surface table, materials (index at
 every table wavelength), field sources, system aperture, image plane and environment are compared with the exported
 Project's -- each as far as the format states it (``Writer.not_stated``: a CSV surface table states no fields, spectrum
 or system aperture, which its writer reports). Every difference is a ``READBACK_DIFFERS`` entry; a text the reader
@@ -39,11 +39,13 @@ from .errors import PrescriptionImportError
 from .export_report import DEGRADED, REFUSED, ExportCode as C, ExportEntry, worst
 from .glass import CatalogSource, _Catalog
 from .ir import Prescription
+from .seq import read_seq
 from .surface_table import SurfaceTable, TableMaterial, extract_surface_table, load
 from .zmx import RESERVED_GLASS_NAMES, RESERVED_GLASS_PREFIXES, read_zmx
 from .zmx_writer import FORMAT_ID as ZEMAX_ZMX, GLASS_MODES, GlassName, write_zmx
 
 SURFACE_TABLE_JSON = "surface-table-json/1"
+CODEV_SEQ = "codev-seq/1"
 #: Read-back agreement of the field-source poses (mm and quaternion components) and of the system aperture's pupil (mm).
 POSE_TOLERANCE = 1e-12
 PUPIL_TOLERANCE = 1e-9
@@ -414,6 +416,12 @@ def _write_table(table: SurfaceTable, glass: str, catalog: _Catalog | None, docu
     return json.dumps(table.as_dict(), indent=2, ensure_ascii=True) + "\n", []
 
 
+def _write_seq(table: SurfaceTable, glass: str, catalog: _Catalog | None, document: Any) -> tuple[str | None, list[ExportEntry]]:
+    from .seq_writer import write_seq
+
+    return write_seq(table, glass=glass, identity=_catalog_identity(catalog, document), document=document)  # type: ignore[arg-type]
+
+
 def _write_csv(table: SurfaceTable, glass: str, catalog: _Catalog | None, document: Any) -> tuple[str | None, list[ExportEntry]]:
     from .csv_writer import write_csv
 
@@ -424,6 +432,9 @@ def _write_csv(table: SurfaceTable, glass: str, catalog: _Catalog | None, docume
 WRITERS: dict[str, Writer] = {w.format_id: w for w in (
     Writer(ZEMAX_ZMX, ("zmx",), _write_zmx, read_zmx, READER, ".zmx"),
     Writer(SURFACE_TABLE_JSON, ("surface-table-json",), _write_table),
+    Writer(CODEV_SEQ, ("seq", "codev-seq"), _write_seq, read_seq,
+           "the engine's own .seq reader and import (os_optics.prescription.seq), not an independent program", ".seq",
+           not_stated=("image.semi_diameter_mm",)),
     Writer(CSV_SURFACE_TABLE, ("csv", "csv-surface-table"), _write_csv, read_csv_surface_table,
            "the engine's own csv-surface-table/1 reader and import (os_optics.prescription.csv_table), not an independent program",
            "csv-surface-table/1", system_data=False, not_stated=("wavelengths", "fields", "aperture.kind", "aperture.value",
@@ -436,5 +447,5 @@ WRITE_FORMATS = tuple(WRITERS)
 FORMAT_ALIASES = {alias: w.format_id for w in WRITERS.values() for alias in w.aliases}
 
 
-__all__ = ["CSV_SURFACE_TABLE", "EXPORT_OPTION_KEYS", "FORMAT_ALIASES", "SURFACE_TABLE_JSON", "WRITERS", "WRITE_FORMATS",
+__all__ = ["CODEV_SEQ", "CSV_SURFACE_TABLE", "EXPORT_OPTION_KEYS", "FORMAT_ALIASES", "SURFACE_TABLE_JSON", "WRITERS", "WRITE_FORMATS",
            "ZEMAX_ZMX", "CatalogNames", "PrescriptionExport", "Writer", "export_prescription", "export_prescription_json"]

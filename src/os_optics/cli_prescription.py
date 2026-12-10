@@ -56,10 +56,12 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
 
 EXPORT_DESCRIPTION = (
     "Write a coaxial Project's optics as a sequential prescription file: zmx (zemax-zmx/1, a documented subset of the .zmx "
-    "text format) or surface-table-json (the ordered surface table, opensci.surface_table version 1). The report says, per "
-    "feature, EXACT, DEGRADED (a valid approximation and its consequence) or REFUSED (the file would change the optics: "
-    "nothing is written), with a stable code. A .zmx file is opened again with the engine's own reader and every difference "
-    "is reported."
+    "text format), seq (codev-seq/1, a documented subset of the CODE V-style .seq text format), csv (csv-surface-table/1, "
+    "the engine's own CSV surface table, which states the optics without fields, wavelengths or system aperture) or "
+    "surface-table-json (the ordered surface table, opensci.surface_table version 1). The report says, per feature, EXACT, "
+    "DEGRADED (a valid approximation and its consequence) or REFUSED (the file would change the optics: nothing is "
+    "written), with a stable code. A .zmx, .seq or .csv file is opened again with the engine's own reader for that format "
+    "(not an independent program) and every difference is reported."
 )
 
 
@@ -70,20 +72,21 @@ def register_export(project_commands: argparse._SubParsersAction) -> None:
     from .prescription.zmx_writer import GLASS_MODES
 
     command = project_commands.add_parser(
-        "export-prescription", help="write a coaxial Project's optics as a sequential prescription (.zmx subset, surface table JSON)",
+        "export-prescription", help="write a coaxial Project's optics as a sequential prescription (.zmx or .seq subset, CSV or JSON surface table)",
         description=EXPORT_DESCRIPTION,
         epilog="exit codes: 0 = written (the report may say DEGRADED), 65 = refused (the report on stdout, no file written), "
                "64 = usage error / unreadable or unwritable file")
     command.add_argument("project", help="the Project JSON file")
     command.add_argument("--format", default="zmx", choices=[*FORMAT_ALIASES, *FORMAT_ALIASES.values()], help="the file format")
-    command.add_argument("--out", required=True, help="the prescription file to write (e.g. lens.zmx)")
+    command.add_argument("--out", required=True, help="the prescription file to write (e.g. lens.zmx, lens.seq, lens.csv)")
     command.add_argument("--configuration", help="the configuration to export (required when the Project declares configurations)")
     command.add_argument("--glass", default="name", choices=list(GLASS_MODES),
-                         help="name: a public catalog glass is written as its designation (default); model: every glass as a model "
-                              "glass (n_d, V_d)")
+                         help="name: a public catalog glass is written as its catalogue name (default); model: every glass as the "
+                              "format's own glass form (.zmx: a model glass n_d, V_d; .seq: a private index table; .csv: a "
+                              "[materials] law)")
     command.add_argument("--report", help="also write the export report JSON here")
     command.add_argument("--catalog", help="use this public optical catalog JSON instead of the active release")
-    command.add_argument("--no-read-back", action="store_true", help="do not reopen the written .zmx text with the engine's reader")
+    command.add_argument("--no-read-back", action="store_true", help="do not reopen the written text with the engine's reader for the format")
     command.set_defaults(handler=_export)
 
 
