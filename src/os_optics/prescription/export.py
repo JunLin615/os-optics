@@ -5,10 +5,12 @@ the Project's ``SurfaceTable`` (``surface_table.py``), writes it in the target f
 the text (``None`` when the report refuses the artifact) and the report.
 
 Formats (``WRITE_FORMATS``, one ``Writer`` each in ``WRITERS``): ``zemax-zmx/1`` (``zmx_writer.py``),
-``surface-table-json/1`` (the table itself, ``opensci.surface_table`` version 1, deterministic JSON). ``FORMAT_ALIASES``
-maps the short names (``zmx``, ``surface-table-json``) to them.
+``surface-table-json/1`` (the table itself, ``opensci.surface_table`` version 1, deterministic JSON) and
+``csv-surface-table/1`` (``csv_writer.py``, the engine's own CSV surface table). ``FORMAT_ALIASES`` maps the short names
+(``zmx``, ``csv``, ...) to them.
 
-Read-back: a prescription text is opened again with the engine's own reader of its format (``Writer.read``: ``zmx.py``) and import (the same catalog), and the reopened Project's surface table, materials (index at
+Read-back: a prescription text is opened again with the engine's own reader of its format (``Writer.read``: ``zmx.py``,
+``csv_table.py``) and import (the same catalog), and the reopened Project's surface table, materials (index at
 every table wavelength), field sources, system aperture, image plane and environment are compared with the exported
 Project's -- each as far as the format states it (``Writer.not_stated``: a CSV surface table states no fields, spectrum
 or system aperture, which its writer reports). Every difference is a ``READBACK_DIFFERS`` entry; a text the reader
@@ -32,6 +34,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from .._vendor.shared_contracts.design_catalog import PublicOpticalCatalogV2
+from .csv_table import FORMAT_ID as CSV_SURFACE_TABLE, read_csv_surface_table
 from .errors import PrescriptionImportError
 from .export_report import DEGRADED, REFUSED, ExportCode as C, ExportEntry, worst
 from .glass import CatalogSource, _Catalog
@@ -411,10 +414,21 @@ def _write_table(table: SurfaceTable, glass: str, catalog: _Catalog | None, docu
     return json.dumps(table.as_dict(), indent=2, ensure_ascii=True) + "\n", []
 
 
+def _write_csv(table: SurfaceTable, glass: str, catalog: _Catalog | None, document: Any) -> tuple[str | None, list[ExportEntry]]:
+    from .csv_writer import write_csv
+
+    return write_csv(table, glass=glass, names=CatalogNames(catalog, document), document=document)  # type: ignore[arg-type]
+
+
 #: The writers, by format id.
 WRITERS: dict[str, Writer] = {w.format_id: w for w in (
     Writer(ZEMAX_ZMX, ("zmx",), _write_zmx, read_zmx, READER, ".zmx"),
     Writer(SURFACE_TABLE_JSON, ("surface-table-json",), _write_table),
+    Writer(CSV_SURFACE_TABLE, ("csv", "csv-surface-table"), _write_csv, read_csv_surface_table,
+           "the engine's own csv-surface-table/1 reader and import (os_optics.prescription.csv_table), not an independent program",
+           "csv-surface-table/1", system_data=False, not_stated=("wavelengths", "fields", "aperture.kind", "aperture.value",
+                                                                 "image.semi_diameter_mm"),
+           replaces=frozenset({C.COATING_NOT_EXPORTED, C.FIELD_AIM_NOT_EXPORTED, C.FIELD_ANGLE_ROUNDED, C.PUPIL_CLIPPED})),
 )}
 #: Prescription formats the export writes.
 WRITE_FORMATS = tuple(WRITERS)
@@ -422,5 +436,5 @@ WRITE_FORMATS = tuple(WRITERS)
 FORMAT_ALIASES = {alias: w.format_id for w in WRITERS.values() for alias in w.aliases}
 
 
-__all__ = ["EXPORT_OPTION_KEYS", "FORMAT_ALIASES", "SURFACE_TABLE_JSON", "WRITERS", "WRITE_FORMATS",
+__all__ = ["CSV_SURFACE_TABLE", "EXPORT_OPTION_KEYS", "FORMAT_ALIASES", "SURFACE_TABLE_JSON", "WRITERS", "WRITE_FORMATS",
            "ZEMAX_ZMX", "CatalogNames", "PrescriptionExport", "Writer", "export_prescription", "export_prescription_json"]
