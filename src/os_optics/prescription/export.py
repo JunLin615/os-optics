@@ -27,7 +27,7 @@ import json
 import math
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
 
@@ -419,7 +419,21 @@ def _write_table(table: SurfaceTable, glass: str, catalog: _Catalog | None, docu
 def _write_seq(table: SurfaceTable, glass: str, catalog: _Catalog | None, document: Any) -> tuple[str | None, list[ExportEntry]]:
     from .seq_writer import write_seq
 
-    return write_seq(table, glass=glass, identity=_catalog_identity(catalog, document), document=document)  # type: ignore[arg-type]
+    names, identity = CatalogNames(catalog, document), _catalog_identity(catalog, document)  # type: ignore[arg-type]
+
+    def maker_identity(material: TableMaterial) -> GlassName | str | None:
+        """The .zmx naming, under the glass's manufacturer rather than its first catalogue tag when the manufacturer holds
+        it alone under the designation (``DESIGNATION_MAKER``, the form .seq files name catalogue glasses in)."""
+
+        found = identity(material)
+        if isinstance(found, GlassName):
+            record = names.record(material)
+            maker = record[1].identity.manufacturer if isinstance(record, tuple) and record[1].identity is not None else None
+            if maker and found.holders.get(maker.upper()) == {found.material_id}:
+                return replace(found, tag=maker.upper())
+        return found
+
+    return write_seq(table, glass=glass, identity=maker_identity, document=document)
 
 
 def _write_csv(table: SurfaceTable, glass: str, catalog: _Catalog | None, document: Any) -> tuple[str | None, list[ExportEntry]]:

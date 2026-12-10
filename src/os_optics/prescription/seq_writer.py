@@ -19,14 +19,15 @@ Conversions, each checked against the reader:
   digits whose conversion back (``air_to_vacuum_nm``, quantized to 1e-6 nm) is the table's vacuum wavelength
   (``WAVELENGTH_AIR_ROUNDED`` when none up to 40 digits is). The format has no other temperature or pressure: a Project in
   another environment is refused (``ENVIRONMENT_UNREPRESENTABLE``).
-* Glass: ``name`` (default) writes a public catalog copy as ``DESIGNATION_TAG`` (its designation and catalogue tag, as the
-  reader splits a glass name on its last ``_``), when the tag holds only that record under the designation
-  (``GLASS_CATALOG_NAME``). Every other material, and every material under ``model``, is a private glass (``PRV``): the
-  table of indices relative to standard air at air wavelengths that the reader rebuilds as a PCHIP table
-  (``PRIVATE_GLASS``). A material that already is such a table on one shared grid is written verbatim (EXACT); any other
-  law is sampled on one grid holding the design wavelengths (where the index is exact) and its band's ends, and the
-  report states the largest index difference between the nodes and the band the file states (DEGRADED). No absorption,
-  scattering or thermo-optic data are written (``MATERIAL_DETAIL_NOT_EXPORTED``).
+* Glass: ``name`` (default) writes a public catalog copy as ``DESIGNATION_MAKER`` (its designation and its manufacturer,
+  or its first catalogue tag when the manufacturer does not single it out; the reader splits a glass name at its last
+  ``_``), when that maker holds only that record under the designation (``GLASS_CATALOG_NAME``). Every other material,
+  and every material under ``model``, is a private glass (``PRV``): the table of indices relative to standard air at air
+  wavelengths that the reader rebuilds as a PCHIP table (``PRIVATE_GLASS``). A material that already is such a table on
+  one shared grid is written verbatim (EXACT); any other law is sampled on one grid holding the design wavelengths (where
+  the index agrees to the reader's 28 significant digits) and its band's ends, and the report states the largest index
+  difference between the nodes and the band the file states (DEGRADED). No absorption, scattering or thermo-optic data
+  are written (``MATERIAL_DETAIL_NOT_EXPORTED``).
 
 Refused (no text): no system aperture, stop, wavelength or field (as for ``.zmx``); no image plane (``IMAGE_NOT_STATED``:
 the last thickness places the image); a spacing or object distance that is not positive (``SPACING_UNREPRESENTABLE``);
@@ -214,7 +215,7 @@ class _SeqWriter:
                         self.glasses[mid] = token
                         self.add(C.GLASS_CATALOG_NAME, EXACT, f"written as {token}: the Project's material is the public catalog's "
                                  f"copy of that glass ({material.catalog_material_id}, catalog {material.catalog_version}, source "
-                                 f"edition {material.source_edition}), and catalogue {found.tag} holds no other record under "
+                                 f"edition {material.source_edition}), and {found.tag} holds no other record under "
                                  f"{found.designation}; the target supplies the dispersion from its own catalogue", mid, "material_id")
                         lost = [f for f in material.loss_fields if f in ("scattering_coefficient_per_mm", "anisotropy_g")]
                         if lost:

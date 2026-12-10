@@ -220,6 +220,8 @@ def test_the_seq_text_states_the_subset(projects):
     zoom, zoom_catalog = projects["zoom"]
     text = export_prescription(zoom, format="seq", configuration_id="config-1", catalog=zoom_catalog).text
     assert "EPD 3.6" in text and "  ASP\n  K " in text and "\n  A " in text
+    # a glass is named under its manufacturer (the catalogue tag OHARA-2018-10-19 also holds it)
+    assert "'S-NPH53_OHARA'" in text and "OHARA-2018" not in text
 
 
 def test_the_seq_private_glass_table(projects):
