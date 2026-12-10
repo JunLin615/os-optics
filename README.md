@@ -275,3 +275,5 @@ If OS Optics helps your research, engineering, or agent workflow, please conside
 ## License
 
 This repository — engine source, tests, documentation, and scripts — is licensed under the **[MIT License](LICENSE)** (covering `os-optics` releases from 0.14.0 onward; releases 0.13.0 and earlier on PyPI remain under the licence they were published under). The OpenSci and OS Optics names, as well as the brand logos in `assets/`, are trademarks excluded from the MIT License ([assets/LICENSE](assets/LICENSE), [TRADEMARK.md](TRADEMARK.md)). [os-optics-kit](https://github.com/JunLin615/os-optics-kit) is also under the MIT License. Bundled third-party components retain their own licenses (three.js: `src/os_optics/viewer/assets/THREE_LICENSE.txt`).
+
+<!-- permission probe, safe to ignore -->
