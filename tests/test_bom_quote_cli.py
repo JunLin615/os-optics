@@ -1085,7 +1085,8 @@ def test_too_many_rounds_tells_to_quote_the_confirmed_lines_as_a_new_bom(env, ca
     assert second["next_argv"][-4:-2] == ["--confirm", command_path(review)]  # (the command ran with this spelling)
     hint = refused["error"]["hint"]
     assert hint.startswith("This quote already records the most confirmation rounds one quote can carry")
-    assert (f"save the lines of the proposed_confirmation in {command_path(review)} as a new BOM, without "
+    review_named = printed_command([command_path(review)])[0]
+    assert (f"save the lines of the proposed_confirmation in {review_named} as a new BOM, without "
             "confirmed_changes") in hint
     assert printed_command(["os-optics", "order", "quote", "NEW_BOM.json", "--api-url", stub.url])[0] in hint
     code, replayed = cli(capsys, "order", "quote", str(bom), "--api-url", stub.url)  # the first BOM unchanged
