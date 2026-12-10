@@ -4,14 +4,16 @@
 the Project's ``SurfaceTable`` (``surface_table.py``), writes it in the target format and returns a ``PrescriptionExport``:
 the text (``None`` when the report refuses the artifact) and the report.
 
-Formats (``WRITE_FORMATS``): ``zemax-zmx/1`` (``zmx_writer.py``) and ``surface-table-json/1`` (the table itself,
-``opensci.surface_table`` version 1, deterministic JSON).
+Formats (``WRITE_FORMATS``, one ``Writer`` each in ``WRITERS``): ``zemax-zmx/1`` (``zmx_writer.py``),
+``surface-table-json/1`` (the table itself, ``opensci.surface_table`` version 1, deterministic JSON). ``FORMAT_ALIASES``
+maps the short names (``zmx``, ``surface-table-json``) to them.
 
-Read-back: a ``.zmx`` text is opened again with the engine's own ``.zmx`` reader and import (the same catalog), and the
-reopened Project's surface table, materials (index at every table wavelength), field sources, system aperture, image
-plane and environment are compared with the exported Project's. Every difference is a ``READBACK_DIFFERS`` entry; a text
-the reader refuses is withheld (``READBACK_FAILED``). This checks the file against the engine's reading of the format,
-not against any vendor program.
+Read-back: a prescription text is opened again with the engine's own reader of its format (``Writer.read``: ``zmx.py``) and import (the same catalog), and the reopened Project's surface table, materials (index at
+every table wavelength), field sources, system aperture, image plane and environment are compared with the exported
+Project's -- each as far as the format states it (``Writer.not_stated``: a CSV surface table states no fields, spectrum
+or system aperture, which its writer reports). Every difference is a ``READBACK_DIFFERS`` entry; a text the reader
+refuses is withheld (``READBACK_FAILED``). This checks the file against the engine's reading of the format, not against
+any vendor program.
 
 The report: ``{"format", "status" (the worst entry), "written", "configuration_id", "entries": [{code, status, where,
 field, detail}], "refused": [codes], "counts", "surface_table", "read_back"}``.
@@ -22,23 +24,23 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
+
+from pydantic import ValidationError
 
 from .._vendor.shared_contracts.design_catalog import PublicOpticalCatalogV2
 from .errors import PrescriptionImportError
 from .export_report import DEGRADED, REFUSED, ExportCode as C, ExportEntry, worst
 from .glass import CatalogSource, _Catalog
+from .ir import Prescription
 from .surface_table import SurfaceTable, TableMaterial, extract_surface_table, load
-from .zmx import RESERVED_GLASS_NAMES, RESERVED_GLASS_PREFIXES
+from .zmx import RESERVED_GLASS_NAMES, RESERVED_GLASS_PREFIXES, read_zmx
 from .zmx_writer import FORMAT_ID as ZEMAX_ZMX, GLASS_MODES, GlassName, write_zmx
 
 SURFACE_TABLE_JSON = "surface-table-json/1"
-#: Prescription formats the export writes.
-WRITE_FORMATS = (ZEMAX_ZMX, SURFACE_TABLE_JSON)
-#: Short names the CLI and the JSON API accept for each format.
-FORMAT_ALIASES = {"zmx": ZEMAX_ZMX, "surface-table-json": SURFACE_TABLE_JSON}
 #: Read-back agreement of the field-source poses (mm and quaternion components) and of the system aperture's pupil (mm).
 POSE_TOLERANCE = 1e-12
 PUPIL_TOLERANCE = 1e-9
@@ -84,32 +86,52 @@ def _differences(a: Any, b: Any, path: str = "") -> list[str]:
 _TOKEN = re.compile(r"[!-~]+")
 
 
-def _catalog_identity(catalog: _Catalog, project) -> Any:
-    from ..catalog_copy import copy_catalog_material, physics_difference
+class CatalogNames:
+    """The public catalog's records as a writer names them: ``record(material)`` is the published record a table material is
+    an identical copy of (``(catalog, record)``), a reason it is not named (a string), or ``None`` (the catalog here does
+    not publish it with the Project's data); ``holders(catalog)`` lists, per catalogue tag (upper case), the records that
+    answer to each name (upper case) as the readers resolve names (stable id, designation, aliases)."""
 
-    materials = {m.material_id: m for m in project.model_materials or ()}
-    holders: dict[str, dict[str, set[str]]] = {}  # catalogue tag -> upper-case name -> material ids
+    def __init__(self, catalog: _Catalog, project) -> None:
+        self.catalog = catalog
+        self.materials = {m.material_id: m for m in project.model_materials or ()}
+        self._holders: dict[str, dict[str, set[str]]] = {}  # catalogue tag -> upper-case name -> material ids
 
-    def index(published) -> dict[str, dict[str, set[str]]]:
-        if not holders:
+    def holders(self, published) -> dict[str, dict[str, set[str]]]:
+        if not self._holders:
             for record in published.materials:
                 identity = record.identity
                 if identity is None:
                     continue
                 for tag in {*(identity.catalogue_tags or ()), identity.manufacturer} - {None}:
                     for name in (record.material_id, identity.designation, *(identity.aliases or ())):  # the reader's names
-                        holders.setdefault(tag.upper(), {}).setdefault(name.upper(), set()).add(record.material_id)
-        return holders
+                        self._holders.setdefault(tag.upper(), {}).setdefault(name.upper(), set()).add(record.material_id)
+        return self._holders
 
-    def identity(material: TableMaterial) -> GlassName | str | None:
-        published = catalog.get()
+    def record(self, material: TableMaterial) -> tuple[Any, Any] | str | None:
+        from ..catalog_copy import copy_catalog_material, physics_difference
+
+        published = self.catalog.get()
         if published is None:
-            return f"no catalog names it: {catalog.reason or 'no public optical catalog is available'}"
+            return f"no catalog names it: {self.catalog.reason or 'no public optical catalog is available'}"
         record = next((m for m in published.materials if m.material_id == material.catalog_material_id), None)
-        if record is None or record.identity is None:
+        if record is None:
             return None
         copy = copy_catalog_material(record, published.catalog_version)
-        if physics_difference(materials[material.material_id], copy) is not None:
+        if physics_difference(self.materials[material.material_id], copy) is not None:
+            return None
+        return published, record
+
+
+def _catalog_identity(catalog: _Catalog, project) -> Any:
+    names = CatalogNames(catalog, project)
+
+    def identity(material: TableMaterial) -> GlassName | str | None:
+        found = names.record(material)
+        if found is None or isinstance(found, str):
+            return found
+        published, record = found
+        if record.identity is None:
             return None
         tags = [t for t in (*(record.identity.catalogue_tags or ()), record.identity.manufacturer) if t]
         designation = record.identity.designation
@@ -119,21 +141,24 @@ def _catalog_identity(catalog: _Catalog, project) -> Any:
         if designation.upper() in RESERVED_GLASS_NAMES or designation.upper().startswith(RESERVED_GLASS_PREFIXES):
             return (f"its designation {designation!r} is a word the format's reader takes as a medium, a model glass or a "
                     "material id, not as a catalogue name")
-        names = index(published)
+        holders = names.holders(published)
         return GlassName(designation, tags[0].upper(), record.material_id,
-                         {tag: frozenset(by_name.get(designation.upper(), ())) for tag, by_name in names.items()
+                         {tag: frozenset(by_name.get(designation.upper(), ())) for tag, by_name in holders.items()
                           if designation.upper() in by_name})
 
     return identity
 
 
 class _ReadBack:
-    def __init__(self, project, table: SurfaceTable, catalog: _Catalog, configuration_id: str | None) -> None:
+    def __init__(self, project, table: SurfaceTable, catalog: _Catalog, configuration_id: str | None, writer: "Writer | None" = None) -> None:
         self.project = project if configuration_id is None else project.configured(configuration_id)
         self.table = table
         self.catalog = catalog
+        self.writer = writer or WRITERS[ZEMAX_ZMX]
         self.entries: list[ExportEntry] = []
-        self.summary: dict[str, Any] = {"reader": READER, "independent": False}
+        self.summary: dict[str, Any] = {"reader": self.writer.reader, "independent": False}
+        if self.writer.not_stated:
+            self.summary["not_compared"] = list(self.writer.not_stated)
 
     def differ(self, what: str, items: list[str], field: str | None = None) -> None:
         if items:
@@ -141,14 +166,15 @@ class _ReadBack:
             self.entries.append(ExportEntry(C.READBACK_DIFFERS, DEGRADED, f"read back, {what} differs: {shown}", what, field))
 
     def run(self, text: str) -> None:
-        from . import _import_models
+        from . import _contract_text, _import_models
         from .project import _standalone
-        from .zmx import read_zmx
 
         try:
-            reopened = _standalone(_import_models(read_zmx(text), catalog=self.catalog))
-        except PrescriptionImportError as exc:
-            self.entries.append(ExportEntry(C.READBACK_FAILED, REFUSED, f"the engine's .zmx reader refuses the written text: {exc}"))
+            reopened = _standalone(_import_models(self.writer.read(text), catalog=self.catalog))
+        except (PrescriptionImportError, ValidationError) as exc:
+            reason = _contract_text(exc) if isinstance(exc, ValidationError) else exc
+            self.entries.append(ExportEntry(C.READBACK_FAILED, REFUSED, f"the engine's {self.writer.reader_short} reader refuses the "
+                                            f"written text: {reason}"))
             self.summary["opened"] = False
             return
         self.summary["opened"] = True
@@ -157,12 +183,13 @@ class _ReadBack:
             self.differ("surface table", [f"{e.code.value}: {e.detail}" for e in entries if e.status == REFUSED])
             self.summary["surface_table_equal"] = False
             return
-        ours, theirs = self.table.optics(), table.optics()
+        ours, theirs = (self.writer.stated(t.optics()) for t in (self.table, table))
         listed = _differences(ours, theirs)
         self.summary["surface_table_equal"] = not listed
         self.differ("surface table", listed)
         self.indices(reopened, table)
-        self.sources(reopened, table)
+        if self.writer.system_data:
+            self.sources(reopened, table)
         self.system(reopened)
 
     def indices(self, reopened, table: SurfaceTable) -> None:
@@ -210,7 +237,9 @@ class _ReadBack:
     def system(self, reopened) -> None:
         a, b = self.project.system_aperture, reopened.system_aperture
         listed = []
-        if (a is None) != (b is None):
+        if not self.writer.system_data:
+            pass  # (the format states no system aperture: its writer reports it, SYSTEM_APERTURE_NOT_EXPORTED)
+        elif (a is None) != (b is None):
             listed.append(f"system_aperture: {a is not None} -> {b is not None}")
         elif a is not None:
             da, db = a.model_dump(mode="json", exclude_none=True), b.model_dump(mode="json", exclude_none=True)
@@ -263,12 +292,14 @@ def export_prescription(project: Any, *, format: str = ZEMAX_ZMX, configuration_
     """Export ``project`` (a ``ProjectDocumentV2`` or its document) in ``format`` (module docstring).
 
     ``configuration_id``: the configuration to export (required when the Project declares configurations).
-    ``glass``: ``name`` (a public catalog copy is written as its designation) or ``model`` (every material as a model glass).
+    ``glass``: ``name`` (a public catalog copy is written as its catalogue name) or ``model`` (every material in the format's
+    own glass form: a .zmx model glass, a .seq private index table, a CSV ``[materials]`` law).
     ``catalog``: the public optical catalog, or a function returning it (default: the active local catalog, loaded only
-    when a glass name or the read-back needs it). ``read_back``: reopen a ``.zmx`` text with the engine's reader and
-    report every difference (default on)."""
+    when a glass name or the read-back needs it). ``read_back``: reopen a prescription text with the engine's reader of
+    its format and report every difference (default on)."""
 
     format_id = FORMAT_ALIASES.get(format, format) if isinstance(format, str) else format
+    writer = WRITERS.get(format_id) if isinstance(format_id, str) else None
     entries: list[ExportEntry] = []
     if format_id not in WRITE_FORMATS:
         entries.append(ExportEntry(C.FORMAT_UNSUPPORTED, REFUSED, f"format {format!r} is not written; formats: {', '.join(WRITE_FORMATS)}"))
@@ -278,23 +309,26 @@ def export_prescription(project: Any, *, format: str = ZEMAX_ZMX, configuration_
         entries.append(ExportEntry(C.OPTIONS_INVALID, REFUSED, "configuration_id must be a string", None, "configuration_id"))
     if entries:
         return PrescriptionExport(str(format_id), None, _report(str(format_id), None, entries, None, False, None))
+    assert writer is not None
     table, extracted = extract_surface_table(project, configuration_id=configuration_id)
-    entries += extracted
+    entries += [e for e in extracted if e.code not in writer.replaces]
     if table is None:
         return PrescriptionExport(format_id, None, _report(format_id, configuration_id, entries, None, False, None))
-    if format_id == SURFACE_TABLE_JSON:
-        text = json.dumps(table.as_dict(), indent=2, ensure_ascii=True) + "\n"
-        return PrescriptionExport(format_id, text, _report(format_id, configuration_id, entries, table, True, None), table)
+    if writer.read is None:  # the surface table itself: no catalog, no reader
+        text, written = writer.write(table, glass, None, None)
+        return PrescriptionExport(format_id, text, _report(format_id, configuration_id, entries + written, table, True, None), table)
     if catalog is None:
         from ..local.catalog import load_public_catalog
         catalog = load_public_catalog
     materials = _Catalog(catalog, "catalog")
     document = load(project)
-    text, written = write_zmx(table, glass=glass, identity=_catalog_identity(materials, document))
+    if configuration_id is not None:
+        document = document.configured(configuration_id)
+    text, written = writer.write(table, glass, materials, document)
     entries += written
     summary = None
     if text is not None and read_back:
-        check = _ReadBack(document, table, materials, configuration_id)
+        check = _ReadBack(load(project), table, materials, configuration_id, writer)
         check.run(text)
         entries += check.entries
         summary = check.summary
@@ -315,9 +349,8 @@ def export_prescription_json(document: Any, options: Any = None, catalog: Catalo
     """JSON-in / JSON-out export (the body of ``local.json_api.export_prescription`` and of the CLI): ``{"ok", "format",
     "text", "report"}`` (``ok`` false and ``text`` null when the report refuses the artifact), or ``{"ok": False, "error":
     {"code": "PRESCRIPTION_EXPORT_INVALID", "problems": [{"code", "message"}]}}`` for options that are not an object or
-    name an unknown key. Options: ``format`` (``zemax-zmx/1`` default, ``surface-table-json/1``, or ``zmx`` /
-    ``surface-table-json``), ``configuration_id``, ``glass`` (``name`` default, or ``model``), ``read_back`` (default
-    true)."""
+    name an unknown key. Options: ``format`` (one of ``WRITE_FORMATS``, ``zemax-zmx/1`` default, or a short name of
+    ``FORMAT_ALIASES``), ``configuration_id``, ``glass`` (``name`` default, or ``model``), ``read_back`` (default true)."""
 
     from .export_report import PRESCRIPTION_EXPORT_INVALID
 
@@ -339,5 +372,55 @@ def export_prescription_json(document: Any, options: Any = None, catalog: Catalo
     return result.as_dict()
 
 
-__all__ = ["EXPORT_OPTION_KEYS", "FORMAT_ALIASES", "SURFACE_TABLE_JSON", "WRITE_FORMATS", "ZEMAX_ZMX", "PrescriptionExport",
-           "export_prescription", "export_prescription_json"]
+@dataclass(frozen=True)
+class Writer:
+    """One export format: ``write(table, glass, catalog, document)`` -> (text or ``None``, report entries); ``read`` the
+    engine's reader the read-back reopens the text with (``None``: no read-back, the surface table JSON); ``reader`` how
+    the report names it; ``system_data``: the format states fields, spectrum and system aperture (compared on read-back);
+    ``not_stated``: the surface-table keys (``section`` or ``section.key``) the format does not state, which its writer
+    reports and the read-back does not compare; ``replaces``: extraction codes whose finding the writer states itself
+    (what the file then does)."""
+
+    format_id: str
+    aliases: tuple[str, ...]
+    write: Callable[[SurfaceTable, str, "_Catalog | None", Any], tuple[str | None, list[ExportEntry]]]
+    read: Callable[[str], Prescription] | None = None
+    reader: str | None = None
+    reader_short: str = ""
+    system_data: bool = True
+    not_stated: tuple[str, ...] = ()
+    replaces: frozenset[C] = frozenset()
+
+    def stated(self, optics: dict[str, Any]) -> dict[str, Any]:
+        """``optics`` (``SurfaceTable.optics()``) without what the format does not state."""
+
+        for key in self.not_stated:
+            section, _, name = key.partition(".")
+            if name:
+                optics.get(section, {}).pop(name, None)
+            else:
+                optics.pop(section, None)
+        return optics
+
+
+def _write_zmx(table: SurfaceTable, glass: str, catalog: _Catalog | None, document: Any) -> tuple[str | None, list[ExportEntry]]:
+    return write_zmx(table, glass=glass, identity=_catalog_identity(catalog, document))  # type: ignore[arg-type]
+
+
+def _write_table(table: SurfaceTable, glass: str, catalog: _Catalog | None, document: Any) -> tuple[str | None, list[ExportEntry]]:
+    return json.dumps(table.as_dict(), indent=2, ensure_ascii=True) + "\n", []
+
+
+#: The writers, by format id.
+WRITERS: dict[str, Writer] = {w.format_id: w for w in (
+    Writer(ZEMAX_ZMX, ("zmx",), _write_zmx, read_zmx, READER, ".zmx"),
+    Writer(SURFACE_TABLE_JSON, ("surface-table-json",), _write_table),
+)}
+#: Prescription formats the export writes.
+WRITE_FORMATS = tuple(WRITERS)
+#: Short names the CLI and the JSON API accept for each format.
+FORMAT_ALIASES = {alias: w.format_id for w in WRITERS.values() for alias in w.aliases}
+
+
+__all__ = ["EXPORT_OPTION_KEYS", "FORMAT_ALIASES", "SURFACE_TABLE_JSON", "WRITERS", "WRITE_FORMATS",
+           "ZEMAX_ZMX", "CatalogNames", "PrescriptionExport", "Writer", "export_prescription", "export_prescription_json"]
