@@ -1085,7 +1085,8 @@ def test_too_many_rounds_tells_to_quote_the_confirmed_lines_as_a_new_bom(env, ca
     assert second["next_argv"][-4:-2] == ["--confirm", command_path(review)]  # (the command ran with this spelling)
     hint = refused["error"]["hint"]
     assert hint.startswith("This quote already records the most confirmation rounds one quote can carry")
-    assert (f"save the lines of the proposed_confirmation in {command_path(review)} as a new BOM, without "
+    review_named = printed_command([command_path(review)])[0]
+    assert (f"save the lines of the proposed_confirmation in {review_named} as a new BOM, without "
             "confirmed_changes") in hint
     assert printed_command(["os-optics", "order", "quote", "NEW_BOM.json", "--api-url", stub.url])[0] in hint
     code, replayed = cli(capsys, "order", "quote", str(bom), "--api-url", stub.url)  # the first BOM unchanged
@@ -1096,6 +1097,37 @@ def test_too_many_rounds_tells_to_quote_the_confirmed_lines_as_a_new_bom(env, ca
     code, again = cli(capsys, "order", "quote", str(new_bom), "--api-url", stub.url)
     assert code == 0 and again["status"] == "ORDERABLE" and again["confirmed"] is False
     assert stub.state.bom_rounds[again["resolution_id"]] == 0
+
+
+def test_too_many_rounds_hint_quotes_the_review_and_bom_paths(env, capsys, stub, tmp_path):
+    """The ``TOO_MANY_ROUNDS`` hint names the review and BOM files in the quoted form every other printed command uses,
+    so a path with a space can be copied into sh and PowerShell: both sentences of the hint hold the quoted form
+    ``next_command`` would print, never the raw path."""
+
+    stub.state.max_confirmation_rounds = 1
+    folder = tmp_path / "my boms"  # (a space: the raw spelling would split at it)
+    folder.mkdir()
+    bom = write_bom(folder / "bom.json", THREE)
+    stub.state.bom_unavailable = {POST}
+    code, first = cli(capsys, "order", "quote", str(bom), "--api-url", stub.url)
+    assert code == 1
+    stub.state.bom_unavailable = {MOUNT}
+    code, second = cli(capsys, *first["next_argv"][1:])
+    assert code == 1 and second["round"] == 2
+    code, refused = cli(capsys, *second["next_argv"][1:])
+    assert code == 67 and refused["error"]["code"] == "BOM_CONFIRMATION_INVALID"
+    review = second["review"]
+    hint = refused["error"]["hint"]
+    review_named = printed_command([command_path(review)])[0]
+    bom_named = printed_command([command_path(bom)])[0]
+    assert review_named != command_path(review) and bom_named != command_path(bom)  # (both are quoted here)
+    assert (f"save the lines of the proposed_confirmation in {review_named} as a new BOM, without confirmed_changes"
+            in hint)
+    assert f"Quoting {bom_named} unchanged can replay its first quote." in hint
+    # the raw spelling is never named on its own (a shell would split it at the space)
+    assert f"in {command_path(review)} as a new BOM" not in hint
+    assert f"Quoting {command_path(bom)} unchanged" not in hint
+    assert printed_command(["os-optics", "order", "quote", "NEW_BOM.json", "--api-url", stub.url])[0] in hint
 
 
 # ---- an ABOVE_LIMIT replacement stays within the reviewed limit (DESIGN_F F4) -----------------------------------------

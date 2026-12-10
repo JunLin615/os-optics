@@ -1176,12 +1176,17 @@ def _order_quote(args: argparse.Namespace) -> int:
         if exc.code == BOM_CONFIRMATION_INVALID and any(isinstance(problem, dict) and problem.get("reason") ==
                                                         TOO_MANY_ROUNDS for problem in problems):
             new_quote = printed_command(["os-optics", "order", "quote", "NEW_BOM.json", *selection.argv])[0]
-            source = (f"the lines of the proposed_confirmation in {args.confirm}" if args.confirm
-                      else f"the lines of {args.bom}")
+            # The hint names the review and BOM files in the quoted form every other printed command uses, so a path
+            # with a space, an apostrophe or a backslash can be copied into sh and PowerShell (``command_path`` alone
+            # does not quote).
+            confirm_named = printed_command([command_path(args.confirm)])[0] if args.confirm else None
+            bom_named = printed_command([command_path(bom)])[0]
+            source = (f"the lines of the proposed_confirmation in {confirm_named}" if confirm_named
+                      else f"the lines of {bom_named}")
             exc.local_hint = ("This quote already records the most confirmation rounds one quote can carry "
                               f"(details.problems: max_rounds): save {source} as a new BOM, without confirmed_changes, "
                               f"and quote it ({new_quote}); the new quote starts with no confirmation rounds."
-                              + (f" Quoting {args.bom} unchanged can replay its first quote." if args.confirm else ""))
+                              + (f" Quoting {bom_named} unchanged can replay its first quote." if args.confirm else ""))
             exc.local_hint = _with_withheld(exc.local_hint, selection)
         elif exc.code == BOM_CONFIRMATION_INVALID:
             exc.local_hint = _with_withheld("The confirmed changes do not match the reviewed lines (details.problems): run "
