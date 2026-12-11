@@ -24,10 +24,14 @@ Conversions, each checked against the reader:
   ``_``), when that maker holds only that record under the designation (``GLASS_CATALOG_NAME``). Every other material,
   and every material under ``model``, is a private glass (``PRV``): the table of indices relative to standard air at air
   wavelengths that the reader rebuilds as a PCHIP table (``PRIVATE_GLASS``). A material that already is such a table on
-  one shared grid is written verbatim (EXACT); any other law is sampled on one grid holding the design wavelengths (where
-  the index agrees to the reader's 28 significant digits) and its band's ends, and the report states the largest index
-  difference between the nodes and the band the file states (DEGRADED). No absorption, scattering or thermo-optic data
-  are written (``MATERIAL_DETAIL_NOT_EXPORTED``).
+  one shared grid is written verbatim (EXACT); any other law is sampled on one grid holding the design wavelengths and
+  every node of a tabulated source law inside the file's band (where the index agrees to the reader's 28 significant
+  digits: a table node that does not is refused), the band's ends and nodes evenly spaced in wavenumber (DEGRADED). The
+  report states the largest index difference *observed* between the law and the reread table at a stated set of
+  comparison wavelengths (the nodes, the midpoints between neighbouring nodes and ``CHECK_POINTS`` wavelengths evenly
+  spaced in wavenumber): an observation at those wavelengths, not a bound over the band, since a feature of the law
+  narrower than their spacing can lie between them. No absorption, scattering or thermo-optic data are written
+  (``MATERIAL_DETAIL_NOT_EXPORTED``).
 
 Refused (no text): no system aperture, stop, wavelength or field (as for ``.zmx``); no image plane (``IMAGE_NOT_STATED``:
 the last thickness places the image); a spacing or object distance that is not positive (``SPACING_UNREPRESENTABLE``);
@@ -58,9 +62,11 @@ from .zmx_writer import GLASS_MODES, GlassName, _w, air_wavelength_um
 FORMAT_ID = "codev-seq/1"
 #: ``A`` .. ``H``: the ``r^4`` .. ``r^18`` coefficients.
 ASPHERE_LETTERS = "ABCDEFGH"
-#: The wavelengths a sampled private glass is tabulated at (the design wavelengths and the band's ends included).
+#: The wavelengths a sampled private glass is tabulated at (the design wavelengths and the band's ends included), before
+#: the nodes of tabulated source laws, which are added to them (``_source_nodes``).
 PRIVATE_NODES = 41
-#: The wavelengths (evenly spaced in wavenumber over the band) where a sampled glass's index difference is measured.
+#: The wavelengths evenly spaced in wavenumber over the band where a sampled glass's index difference is observed, beside
+#: the table's nodes and the midpoints between neighbouring nodes. An observation there is not a bound between them.
 CHECK_POINTS = 240
 #: Words the format's reader takes as a medium or a command inside a private catalog, not as a private glass's name.
 RESERVED_PRIVATE_NAMES = frozenset({"AIR", "REFL", "MIRROR", "PWL", "END"})
@@ -70,8 +76,15 @@ NEWLINE = "\n"
 OBJECT_AT_INFINITY = "1e13"
 #: The significant digits the reader keeps of a private glass's wavelengths and indices (``decimal_to_string``).
 _DIGITS = Context(prec=28)
-#: The largest index difference at a design wavelength a sampled private glass may have (the reader's rounding only).
+_UP = Context(prec=2, rounding=ROUND_CEILING)
+#: The largest index difference a sampled private glass may have at a design wavelength or at a node of a tabulated source
+#: law (the reader's rounding to 28 significant digits only); a larger one is refused.
 DESIGN_INDEX_TOLERANCE = Decimal("1e-20")
+#: The most fixed-point steps from a tabulated law's air wavelength to its vacuum one (n_air varies by about 1e-8 per nm,
+#: so each step gains about five digits: the 40-digit working precision is reached in fewer).
+_AIR_STEPS = 20
+#: The most source-table nodes a refusal or a report lists by wavelength.
+LISTED_NODES = 5
 #: How far (air nm) the table's end nodes lie outside the band's ends.
 END_MARGIN_NM = Decimal("1e-9")
 
@@ -101,6 +114,43 @@ def _law_nm(vacuum_nm: Decimal) -> Decimal:
 
     with localcontext(WORK_CONTEXT):
         return vacuum_nm / STANDARD_REFERENCE_AIR.index_exact(vacuum_nm)
+
+
+def _source_nodes(material) -> list[Decimal]:
+    """The vacuum wavelengths of the nodes of a tabulated law (none for another law): its own wavelengths, or the vacuum
+    wavelengths they stand for when its ``index_reference`` takes air wavelengths (``absolute_index``'s law wavelength is
+    ``vacuum / n_air(vacuum)``, solved here by fixed-point iteration to the working precision)."""
+
+    from ..native_library.materials import WORK_CONTEXT
+
+    if material.dispersion.kind != "TABULATED":
+        return []
+    knots = [Decimal(w) for w in material.dispersion.wavelength_nm]
+    reference = material.index_reference
+    if reference is None or not reference.air_wavelength:
+        return knots
+    found = []
+    with localcontext(WORK_CONTEXT):
+        for knot in knots:
+            vacuum = knot
+            for _ in range(_AIR_STEPS):
+                step = knot * reference.reference_air.index_exact(vacuum)
+                if step == vacuum:
+                    break
+                vacuum = step
+            found.append(vacuum)
+    return found
+
+
+def _up(value: Decimal) -> str:
+    """``value`` to two significant digits, rounded up (a stated observation is never below the observed value)."""
+
+    return f"{float(_UP.plus(value)):.2g}"
+
+
+def _listed(waves: list[Decimal]) -> str:
+    shown = ", ".join(_w(w) for w in waves[:LISTED_NODES])
+    return shown + (f" and {len(waves) - LISTED_NODES} more" if len(waves) > LISTED_NODES else "")
 
 
 def _wavenumber_grid(low: Decimal, high: Decimal, count: int) -> list[Decimal]:
@@ -259,11 +309,15 @@ class _SeqWriter:
         waves = self.table.wavelengths_vacuum_nm
         if verbatim is not None:
             nodes, rows = verbatim
+            nodes_vacuum = _source_nodes(originals[0])  # (the shared grid's vacuum wavelengths)
+            moved: set[Decimal] = set()
         else:
             grid = self.grid(originals)
             if grid is None:
                 return
             nodes, targets = grid
+            nodes_vacuum = targets
+            moved = {targets[0], targets[-1]}  # (written END_MARGIN_NM outside: compared and reported, not required exact)
             rows = []
             for original in originals:
                 values = []
@@ -306,25 +360,49 @@ class _SeqWriter:
                     if material.loss_fields:
                         self.lost(material, list(material.loss_fields))
                     continue
-            at_design = max(abs(design_index(original, original.dispersion, w) - design_index(rebuilt, rebuilt.dispersion, w))
-                            for w in waves)
+            def delta(w: Decimal, original=original, rebuilt=rebuilt) -> Decimal:
+                return abs(design_index(original, original.dispersion, w) - design_index(rebuilt, rebuilt.dispersion, w))
+
+            at_design = max(delta(w) for w in waves)
             if at_design > DESIGN_INDEX_TOLERANCE:
                 self.add(C.MATERIAL_UNREPRESENTABLE, REFUSED, f"the private glass table does not reproduce the index of {mid} at the "
                          f"design wavelengths (it differs by {float(at_design):.2g})", mid, "dispersion")
                 continue
             o_low, o_high = Decimal(original.valid_band_nm.min_nm), Decimal(original.valid_band_nm.max_nm)
-            worst = Decimal(0)
-            for w in _wavenumber_grid(max(low, o_low), min(high, o_high), CHECK_POINTS):
-                w = min(max(w, max(low, o_low)), min(high, o_high))
-                worst = max(worst, abs(design_index(original, original.dispersion, w) - design_index(rebuilt, rebuilt.dispersion, w)))
+            b_low, b_high = max(low, o_low), min(high, o_high)
+            # Every node of a tabulated source law inside the file's band is a node of the file: the index there must be the
+            # law's to the reader's rounding, or a measured feature (a narrow peak between other nodes) would be lost. (The
+            # file's two end nodes lie END_MARGIN_NM outside their wavelength: there the difference is reported below.)
+            own = sorted(w for w in set(_source_nodes(original)) if b_low <= w <= b_high)
+            lost = [(w, d) for w, d in ((w, delta(w)) for w in own if w not in moved) if d > DESIGN_INDEX_TOLERANCE]
+            if lost:
+                self.add(C.MATERIAL_UNREPRESENTABLE, REFUSED, f"the private glass table does not reproduce the index of {mid} at "
+                         f"{len(lost)} node(s) of its own table ({_listed([w for w, _ in sorted(lost, key=lambda item: -item[1])])} nm, vacuum, "
+                         f"the largest differences first; it differs by up to "
+                         f"{_up(max(d for _, d in lost))} there): the file would lose that part of the measured table",
+                         mid, "dispersion")
+                continue
+            at_own = max((delta(w) for w in own), default=Decimal(0))
+            inside = sorted({w for w in nodes_vacuum if b_low <= w <= b_high})
+            middles = [(a + b) / 2 for a, b in zip(inside, inside[1:])]
+            spaced = [min(max(w, b_low), b_high) for w in _wavenumber_grid(b_low, b_high, CHECK_POINTS)]
+            compared = sorted({*waves, *own, *inside, *middles, *spaced})
+            worst, worst_at = max(((delta(w), w) for w in compared), key=lambda item: item[0])
             band = "" if (low, high) == (o_low, o_high) else (
                 f"; the file's table covers {_w(low)}-{_w(high)} nm (vacuum) where the material's band is {_w(o_low)}-{_w(o_high)} nm"
                 + (" (beyond it by at most 0.001 nm, where the index is the law's continuation)" if low < o_low or high > o_high else ""))
+            kept = (f", each of the {len(own)} nodes of its own table inside the file's band (where the index is the table's to "
+                    f"{_up(at_own)}{'; the end nodes lie 1e-9 nm outside the band' if moved & set(own) else ''})" if own else "")
             self.add(C.PRIVATE_GLASS, DEGRADED, f"written as private glass {mid} ({reason}): its {original.dispersion.kind} law is "
-                     f"sampled as indices relative to standard air at {len(nodes)} air wavelengths (PRV), the design "
-                     f"wavelengths among them (where the index is the law's to {float(at_design):.2g}: the reader keeps 28 significant "
-                     f"digits); between the nodes the reader interpolates the table (PCHIP), within {float(worst):.2g} of the "
-                     f"law over the band{band}; the file states nothing outside it", mid, "dispersion")
+                     f"sampled as indices relative to standard air at {len(nodes)} air wavelengths (PRV): the design wavelengths "
+                     f"(where the index is the law's to {float(at_design):.2g}: the reader keeps 28 significant digits){kept}, the "
+                     f"band's ends and wavelengths evenly spaced in wavenumber; between the nodes the reader interpolates the table "
+                     f"(PCHIP). The largest index difference observed between the law and the table the reader rebuilds is "
+                     f"{_up(worst)} (at {_w(worst_at.quantize(BAND_QUANTUM_NM))} nm, vacuum), compared at {len(compared)} wavelengths: the "
+                     f"{len(inside)} nodes, the {len(middles)} midpoints between neighbouring nodes and {CHECK_POINTS} wavelengths "
+                     f"evenly spaced in wavenumber over {_w(b_low)}-{_w(b_high)} nm (vacuum). It is an observation at those "
+                     f"wavelengths, not a bound over the band: a feature of the law narrower than their spacing can lie between "
+                     f"them{band}; the file states nothing outside its band", mid, "dispersion")
             self.glasses[mid] = mid
             if material.loss_fields:
                 self.lost(material, list(material.loss_fields))
@@ -348,7 +426,9 @@ class _SeqWriter:
 
     def grid(self, originals) -> tuple[list[Decimal], list[Decimal]] | None:
         """The air-wavelength nodes and the vacuum wavelengths they stand for: the design wavelengths (exact nodes), the
-        ends of the band the private materials share, and nodes evenly spaced in wavenumber between."""
+        ends of the band the private materials share, every node of a tabulated private material's own table between them
+        (exact nodes, so a narrow measured feature is kept), and nodes evenly spaced in wavenumber between (at least
+        0.001 nm from the others)."""
 
         waves = sorted(set(self.table.wavelengths_vacuum_nm))
         low = max(Decimal(m.valid_band_nm.min_nm) for m in originals)
@@ -371,12 +451,18 @@ class _SeqWriter:
             hi = high.quantize(BAND_QUANTUM_NM, rounding=ROUND_CEILING)
             hi += BAND_QUANTUM_NM if waves[-1] >= hi else 0
         targets = sorted({lo, hi, *waves})
-        for w in _wavenumber_grid(lo, hi, PRIVATE_NODES - len(targets) + 2)[1:-1]:
+        spaced = _wavenumber_grid(lo, hi, PRIVATE_NODES - len(targets) + 2)[1:-1]
+        targets = sorted({*targets, *(w for m in originals for w in _source_nodes(m) if lo <= w <= hi)})
+        for w in spaced:
             w = w.quantize(BAND_QUANTUM_NM)
             if all(abs(w - t) >= BAND_QUANTUM_NM for t in targets):
                 targets.append(w)
         targets.sort()
         nodes = [_DIGITS.plus(_law_nm(t)) for t in targets]
+        # Two wavelengths the reader's 28 digits do not tell apart are one node (the first kept): the comparison of each
+        # material at its own table's nodes then finds what is lost.
+        kept = [k for k in range(len(nodes)) if k == 0 or nodes[k] != nodes[k - 1]]
+        nodes, targets = [nodes[k] for k in kept], [targets[k] for k in kept]
         # The end nodes sit END_MARGIN_NM outside their grid wavelength, so the band the reader rounds inward keeps it and
         # the band's ends stay inside the table in floating point too.
         nodes[0], nodes[-1] = nodes[0] - END_MARGIN_NM, nodes[-1] + END_MARGIN_NM

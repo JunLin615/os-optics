@@ -240,7 +240,8 @@ class _CsvWriter:
         self.material_rows.append(row)
         self.media[mid] = mid
         self.add(C.MATERIAL_DEFINED_IN_FILE, EXACT, f"defined in [materials] as its {dispersion.kind} law ({reason}): the reader "
-                 f"rebuilds the same index, band and bulk absorption{'; its catalog provenance (copied_from) is not written' if material.catalog_material_id else ''}",
+                 f"rebuilds the same law (its parameters and index convention compared value for value, not sampled at wavelengths), "
+                 f"band and bulk absorption{'; its catalog provenance (copied_from) is not written' if material.catalog_material_id else ''}",
                  mid, "dispersion")
         self.losses(material, _NO_COLUMN)
 
