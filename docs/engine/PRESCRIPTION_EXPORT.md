@@ -173,12 +173,16 @@ needed, `SO`, one `S` row per surface with its modifiers, `SI 0 0` and `GO`.
   one `PRV` block with one `PWL` grid (`PRIVATE_GLASS`). The reader rebuilds each row as a table of indices relative to
   standard air at air wavelengths, interpolated with PCHIP.
   - A material that already is such a table on the shared grid, like the `E48` glass of `asphere.seq`, is written node
-    for node: `PRIVATE_GLASS`, EXACT.
+    for node: `PRIVATE_GLASS`, EXACT. When the reader would rebuild it with another band, it is still written node for
+    node, as DEGRADED, and the entry states both bands and the observed difference.
   - Any other law is sampled: `PRIVATE_GLASS`, DEGRADED. The grid holds the design wavelengths, the ends of the band the
     private glasses share, and nodes evenly spaced in wavenumber between, 41 in all. A tabulated law (a measured or
     source table that is not on the shared grid already) also puts every node of its own table inside that band on the
     grid, at the vacuum wavelength the node stands for. A narrow measured feature, such as a peak between two nodes
-    0.001 nm away, is then a feature of the file too. The other nodes keep at least 0.001 nm from these.
+    0.001 nm away, is then a feature of the file too. The other nodes keep at least 0.001 nm from these. Two
+    wavelengths the reader cannot tell apart are one node: the engine holds a table's wavelengths as binary floats, so
+    nodes with the same float, such as a design wavelength and a table node 1e-25 nm from it, are merged. The node kept
+    is a band end, else a design wavelength, else the first, and the comparison below still covers both wavelengths.
     The reader keeps 28 significant digits, so at a design wavelength and at a node of the material's own table the index
     agrees to about 1e-28. The read-back lists the design-wavelength difference. A difference above 1e-20 at either is
     refused (`MATERIAL_UNREPRESENTABLE`), naming the nodes with the largest differences first. The exceptions are the
@@ -187,8 +191,9 @@ needed, `SO`, one `S` row per surface with its modifiers, `SI 0 0` and `GO`.
     difference it *observed* between the law and the table the reader rebuilds, rounded up to two digits, and where. It
     also states the comparison wavelengths, for example 319 for each glass of `5000548a` under `--glass model`: the 41
     nodes, the 40 midpoints between neighbouring nodes and 240 wavelengths evenly spaced in wavenumber over the band.
-    That number is an observation at those wavelengths, not a bound over the band: a feature of the law narrower than
-    their spacing can lie between them and is not seen. The band is rounded to the reader's 0.001 nm steps; when a
+    That number is an observation at those wavelengths, not a bound over the band. Between them the difference can be
+    larger and is not seen: a feature of the law narrower than their spacing, or the interpolation's error peaking
+    between two of them. The band is rounded to the reader's 0.001 nm steps; when a
     design wavelength sits at its end, it is widened by at most 0.001 nm. Outside it the file states nothing.
   - A material id the reader takes as a word or a number (`AIR`, `REFL`, `MIRROR`, `PWL`, `END`) cannot name a private
     glass, and a band that does not hold the design wavelengths cannot be tabulated: `MATERIAL_UNREPRESENTABLE`.
@@ -373,11 +378,14 @@ requires the following:
 - the surface tables are equal for what the format states (for `.seq` with sampled private glasses, apart from the
   materials' dispersion kind and n_d / V_d, which agree within 1e-6);
 - every material's index at every design wavelength is equal; for a sampled private glass, within 1e-20;
-- a glass tabulated with a narrow +0.05 peak between nodes 0.001 nm apart (`HOYA_LAC7` of `5000548a` as a vacuum table
-  or as an air table, under `--glass model`) keeps the peak: an independent import of the text gives the index at each
-  of its nodes within 1e-20. A dense sample around the peak and over the band differs by no more than the entry states.
-  With the glass's own nodes forced off the grid, the export is refused, and the entry names 575.123 nm and states a
-  difference of at least 0.05;
+- a glass tabulated with a narrow +0.05 peak between nodes 0.001 nm apart (`HOYA_LAC7` of `5000548a` as a vacuum table,
+  or as an air table in standard air or in air at 25 C, under `--glass model`) keeps the peak: an independent import of
+  the text gives the index at each of its nodes within 1e-20. For these node sets a dense sample around the peak and
+  over the band differs by no more than the entry states; with other node sets it can differ by more, which the entry
+  allows, since it states an observation and not a bound. With the glass's own nodes forced off the grid, the export is
+  refused, and the entry names 575.123 nm and states a difference of at least 0.05;
+- a table node that stands for a vacuum wavelength within 1e-20 nm of a design wavelength, so that their air nodes are
+  the same binary float, becomes one node of the file with it, and the text reads back with the index at every design wavelength within 1e-20;
 - for `5000548a` under `--glass model`, each stated observation is at least the largest difference of an independent
   read-back over 2001 wavelengths. This holds for this design; the entry claims no bound between its comparison
   wavelengths;

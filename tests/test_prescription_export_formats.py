@@ -12,7 +12,7 @@ import copy
 import json
 import math
 import re
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 
 import pytest
@@ -265,8 +265,9 @@ def _seq_material(document, text: str, catalog, tmp_path: Path, material_id: str
 def _peaked_lac7(project, law: str) -> dict:
     """5000548a with HOYA_LAC7 as a table of its own indices plus a narrow +0.05 peak at 575.123 nm between two ordinary
     nodes 0.001 nm away (os-optics PR #210 review): a vacuum law (absolute indices at vacuum wavelengths, no
-    index_reference) or an air law (indices relative to standard air at air wavelengths, not on a grid the .seq file
-    can copy, since INFRARED_CAF2 stays a Sellmeier law)."""
+    index_reference) or an air law (indices relative to air at air wavelengths, not on a grid the .seq file can copy,
+    since INFRARED_CAF2 stays a Sellmeier law): in standard air (``air``) or in air at 25 C (``air25``, whose nodes at
+    the design wavelengths stand for vacuum wavelengths 1e-25 nm from them: one float, so one node of the file)."""
 
     lac7 = next(m for m in project.model_materials if m.material_id == "HOYA_LAC7")
     table, _ = extract_surface_table(project)
@@ -275,13 +276,24 @@ def _peaked_lac7(project, law: str) -> dict:
         peak = PEAK_NM
     else:  # (the air values of the design wavelengths and of the peak's: the stop and pupil stay, the peak is at 575.123)
         air = lac7.index_reference.reference_air
+        if law == "air25":
+            air = air.model_copy(update={"temperature_c": "25"})
         peak = +(PEAK_NM / air.index_exact(PEAK_NM))
         nodes = {Decimal("449.99"), Decimal("700.01"), *(+(w / air.index_exact(w)) for w in (*table.wavelengths_vacuum_nm, *PEAK_NODES))}
     nodes = sorted(nodes | {Decimal(w) for w in range(460, 700, 10)})
     if law == "vacuum":
         values = [absolute_index(lac7, lac7.dispersion, w) for w in nodes]
-    else:
+    elif law == "air":
         values = [dispersion_index(lac7.dispersion, w) for w in nodes]
+    else:  # (the glass's own absolute index at the vacuum wavelength each 25 C air node stands for, relative to that air)
+        values = []
+        with localcontext() as context:
+            context.prec = 40
+            for w in nodes:
+                vacuum = w
+                for _ in range(20):
+                    vacuum = w * air.index_exact(vacuum)
+                values.append(absolute_index(lac7, lac7.dispersion, vacuum) / air.index_exact(vacuum))
     values = [v + (Decimal("0.05") if w == peak else 0) for w, v in zip(nodes, values)]
 
     def edit(d):
@@ -289,6 +301,9 @@ def _peaked_lac7(project, law: str) -> dict:
         m.pop("copied_from")
         if law == "vacuum":
             m.pop("index_reference")
+        elif law == "air25":
+            m["index_reference"]["reference_air"]["temperature_c"] = "25"
+            m["index_reference"]["source_band_nm"] = [str(nodes[0]), str(nodes[-1])]
         m["dispersion"] = {"kind": "TABULATED", "wavelength_nm": [str(w) for w in nodes], "origin": "SOURCE_TABLE",
                            "refractive_index": [str(+v) for v in values]}
         m["valid_band_nm"] = {"min_nm": "450.125", "max_nm": "700.189", "status": "SPECIFIED"}
@@ -296,7 +311,7 @@ def _peaked_lac7(project, law: str) -> dict:
     return _edited(project, edit)
 
 
-@pytest.mark.parametrize("law", ["vacuum", "air"])
+@pytest.mark.parametrize("law", ["vacuum", "air", "air25"])
 def test_seq_keeps_a_narrow_peak_of_a_tabulated_glass(projects, tmp_path, law):
     p0, catalog = projects["5000548a"]
     peaked = _peaked_lac7(p0, law)
@@ -315,6 +330,38 @@ def test_seq_keeps_a_narrow_peak_of_a_tabulated_glass(projects, tmp_path, law):
     dense += [Decimal("450.125") + (Decimal("700.189") - Decimal("450.125")) * k / 500 for k in range(501)]
     worst = max(abs(design_index(before, before.dispersion, w) - design_index(after, after.dispersion, w)) for w in dense)
     assert float(worst) <= _observed(entry)
+
+
+def test_seq_merges_nodes_the_reader_cannot_tell_apart(projects, tmp_path):
+    """HOYA_LAC7 of 5000548a as a standard-air table whose nodes include the design wavelengths' air values rounded to
+    1e-20 nm: each such node stands for a vacuum wavelength within 1e-20 nm of a design wavelength, so the two give air
+    nodes that differ in the 28th digit but are one binary float. The file holds one node there (os-optics PR #210
+    review: two nodes failed the read-back's strictly increasing wavelengths), and the index stays the law's at every
+    design wavelength (and so at the node beside it) on an independent read-back."""
+
+    p0, catalog = projects["5000548a"]
+    lac7 = next(m for m in p0.model_materials if m.material_id == "HOYA_LAC7")
+    table, _ = extract_surface_table(p0)
+    air = lac7.index_reference.reference_air
+    knots = sorted({Decimal("449.99"), Decimal("520"), Decimal("620"), Decimal("700.01"),
+                    *((w / air.index_exact(w)).quantize(Decimal("1e-20")) for w in table.wavelengths_vacuum_nm)})
+
+    def edit(d):
+        m = next(m for m in d["model_materials"] if m["material_id"] == "HOYA_LAC7")
+        m.pop("copied_from")
+        m["dispersion"] = {"kind": "TABULATED", "wavelength_nm": [str(w) for w in knots], "origin": "SOURCE_TABLE",
+                           "refractive_index": [str(+dispersion_index(lac7.dispersion, w)) for w in knots]}
+        m["index_reference"]["source_band_nm"] = [str(knots[0]), str(knots[-1])]
+
+    edited = _edited(p0, edit)
+    exported = export_prescription(edited, format="seq", glass="model", catalog=catalog)
+    assert exported.ok, exported.report["entries"]
+    pwl = exported.text.split("PWL", 1)[1].split("'", 1)[0].replace("&", " ").split()
+    floats = [float(w) for w in pwl]
+    assert all(a < b for a, b in zip(floats, floats[1:]))
+    before, after = _seq_material(edited, exported.text, catalog, tmp_path, "HOYA_LAC7")
+    for w in table.wavelengths_vacuum_nm:
+        assert abs(design_index(before, before.dispersion, w) - design_index(after, after.dispersion, w)) < Decimal("1e-20"), w
 
 
 def test_seq_refuses_a_private_glass_that_would_lose_a_table_node(projects, monkeypatch):
