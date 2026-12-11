@@ -175,11 +175,21 @@ needed, `SO`, one `S` row per surface with its modifiers, `SI 0 0` and `GO`.
   - A material that already is such a table on the shared grid, like the `E48` glass of `asphere.seq`, is written node
     for node: `PRIVATE_GLASS`, EXACT.
   - Any other law is sampled: `PRIVATE_GLASS`, DEGRADED. The grid holds the design wavelengths, the ends of the band the
-    private glasses share, and nodes evenly spaced in wavenumber between, 41 in all. The reader keeps 28 significant
-    digits, so at a design wavelength the index agrees to about 1e-28 and the read-back lists that difference. Between
-    the nodes the entry states the largest index difference over the band, for example 1.5e-5 for a three-term Sellmeier
-    glass over 320-2500 nm. The band is rounded to the reader's 0.001 nm steps; when a design wavelength sits at its
-    end, it is widened by at most 0.001 nm. Outside it the file states nothing.
+    private glasses share, and nodes evenly spaced in wavenumber between, 41 in all. A tabulated law (a measured or
+    source table that is not on the shared grid already) also puts every node of its own table inside that band on the
+    grid, at the vacuum wavelength the node stands for. A narrow measured feature, such as a peak between two nodes
+    0.001 nm away, is then a feature of the file too. The other nodes keep at least 0.001 nm from these.
+    The reader keeps 28 significant digits, so at a design wavelength and at a node of the material's own table the index
+    agrees to about 1e-28. The read-back lists the design-wavelength difference. A difference above 1e-20 at either is
+    refused (`MATERIAL_UNREPRESENTABLE`), naming the nodes with the largest differences first. The exceptions are the
+    band's two end nodes, which the file places 1e-9 nm outside the band: there the difference is stated, not refused.
+  - Between the nodes the reader interpolates its own table, which is not the law. The entry states the largest index
+    difference it *observed* between the law and the table the reader rebuilds, rounded up to two digits, and where. It
+    also states the comparison wavelengths, for example 319 for each glass of `5000548a` under `--glass model`: the 41
+    nodes, the 40 midpoints between neighbouring nodes and 240 wavelengths evenly spaced in wavenumber over the band.
+    That number is an observation at those wavelengths, not a bound over the band: a feature of the law narrower than
+    their spacing can lie between them and is not seen. The band is rounded to the reader's 0.001 nm steps; when a
+    design wavelength sits at its end, it is widened by at most 0.001 nm. Outside it the file states nothing.
   - A material id the reader takes as a word or a number (`AIR`, `REFL`, `MIRROR`, `PWL`, `END`) cannot name a private
     glass, and a band that does not hold the design wavelengths cannot be tabulated: `MATERIAL_UNREPRESENTABLE`.
 - A private glass carries no absorption, spectral loss, thermo-optic data or scattering, and a catalogue name carries
@@ -363,6 +373,14 @@ requires the following:
 - the surface tables are equal for what the format states (for `.seq` with sampled private glasses, apart from the
   materials' dispersion kind and n_d / V_d, which agree within 1e-6);
 - every material's index at every design wavelength is equal; for a sampled private glass, within 1e-20;
+- a glass tabulated with a narrow +0.05 peak between nodes 0.001 nm apart (`HOYA_LAC7` of `5000548a` as a vacuum table
+  or as an air table, under `--glass model`) keeps the peak: an independent import of the text gives the index at each
+  of its nodes within 1e-20. A dense sample around the peak and over the band differs by no more than the entry states.
+  With the glass's own nodes forced off the grid, the export is refused, and the entry names 575.123 nm and states a
+  difference of at least 0.05;
+- for `5000548a` under `--glass model`, each stated observation is at least the largest difference of an independent
+  read-back over 2001 wavelengths. This holds for this design; the entry claims no bound between its comparison
+  wavelengths;
 - the stop, the system aperture and its entrance pupil (`.seq`) are the same;
 - the paraxial EFL, BFL and FFD at the primary wavelength agree to 1e-10 relative;
 - traced image intercepts agree to 1e-9 mm (`5000548a`, `asphere.seq`, `double_gauss_6` and `lens_even_asphere`);

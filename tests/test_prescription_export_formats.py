@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
 from decimal import Decimal
 from pathlib import Path
 
@@ -19,11 +20,12 @@ import pytest
 from os_optics.local import load_public_catalog
 from os_optics.local.paraxial import paraxial_analysis
 from os_optics.local.system_aperture import trace_system_pupil
-from os_optics.native_library.materials import design_index
+from os_optics.native_library.materials import absolute_index, design_index, dispersion_index
 from os_optics.prescription import WRITE_FORMATS, export_prescription, extract_surface_table, import_prescription, read_prescription_project
 from os_optics.prescription.csv_table import read_csv_surface_table
 from os_optics.prescription.project import _standalone
 from os_optics.prescription.seq import read_seq
+from os_optics.prescription.surface_table import load
 
 FIXTURES = Path(__file__).parent / "fixtures"
 ZMX = FIXTURES / "zmx"
@@ -233,8 +235,123 @@ def test_the_seq_private_glass_table(projects):
     lens, _ = projects["lens_biconvex"]
     exported = export_prescription(lens, format="seq", catalog=None)
     entry = next(e for e in exported.report["entries"] if e["code"] == "PRIVATE_GLASS")
-    assert entry["status"] == "DEGRADED" and "PCHIP" in entry["detail"] and "within" in entry["detail"]
-    assert "28 significant digits" in entry["detail"]
+    assert entry["status"] == "DEGRADED" and "PCHIP" in entry["detail"] and "28 significant digits" in entry["detail"]
+    # an observed difference at stated wavelengths, never a bound over the band
+    assert "largest index difference observed" in entry["detail"] and "not a bound over the band" in entry["detail"]
+    assert "compared at 319 wavelengths: the 41 nodes, the 40 midpoints between neighbouring nodes and 240 wavelengths" in entry["detail"]
+    assert "within" not in entry["detail"]
+
+
+# --- a sampled private glass: what the report states is observed, and a tabulated glass keeps its own nodes
+
+PEAK_NM = Decimal("575.123")
+PEAK_NODES = (Decimal("575.122"), PEAK_NM, Decimal("575.124"))
+
+
+def _observed(entry: dict) -> float:
+    """The largest index difference a PRIVATE_GLASS entry states it observed."""
+
+    return float(re.search(r"rebuilds is ([0-9.e+-]+) \(at", entry["detail"]).group(1))
+
+
+def _seq_material(document, text: str, catalog, tmp_path: Path, material_id: str):
+    """The material ``material_id`` before export and after an independent read-back of the .seq text (the import path)."""
+
+    reopened = _reopen("seq", text, catalog, tmp_path)
+    before = next(m for m in load(document).model_materials if m.material_id == material_id)
+    return before, next(m for m in reopened.model_materials if m.material_id == material_id)
+
+
+def _peaked_lac7(project, law: str) -> dict:
+    """5000548a with HOYA_LAC7 as a table of its own indices plus a narrow +0.05 peak at 575.123 nm between two ordinary
+    nodes 0.001 nm away (os-optics PR #210 review): a vacuum law (absolute indices at vacuum wavelengths, no
+    index_reference) or an air law (indices relative to standard air at air wavelengths, not on a grid the .seq file
+    can copy, since INFRARED_CAF2 stays a Sellmeier law)."""
+
+    lac7 = next(m for m in project.model_materials if m.material_id == "HOYA_LAC7")
+    table, _ = extract_surface_table(project)
+    if law == "vacuum":
+        nodes = {Decimal("450.125"), Decimal("700.189"), *table.wavelengths_vacuum_nm, *PEAK_NODES}
+        peak = PEAK_NM
+    else:  # (the air values of the design wavelengths and of the peak's: the stop and pupil stay, the peak is at 575.123)
+        air = lac7.index_reference.reference_air
+        peak = +(PEAK_NM / air.index_exact(PEAK_NM))
+        nodes = {Decimal("449.99"), Decimal("700.01"), *(+(w / air.index_exact(w)) for w in (*table.wavelengths_vacuum_nm, *PEAK_NODES))}
+    nodes = sorted(nodes | {Decimal(w) for w in range(460, 700, 10)})
+    if law == "vacuum":
+        values = [absolute_index(lac7, lac7.dispersion, w) for w in nodes]
+    else:
+        values = [dispersion_index(lac7.dispersion, w) for w in nodes]
+    values = [v + (Decimal("0.05") if w == peak else 0) for w, v in zip(nodes, values)]
+
+    def edit(d):
+        m = next(m for m in d["model_materials"] if m["material_id"] == "HOYA_LAC7")
+        m.pop("copied_from")
+        if law == "vacuum":
+            m.pop("index_reference")
+        m["dispersion"] = {"kind": "TABULATED", "wavelength_nm": [str(w) for w in nodes], "origin": "SOURCE_TABLE",
+                           "refractive_index": [str(+v) for v in values]}
+        m["valid_band_nm"] = {"min_nm": "450.125", "max_nm": "700.189", "status": "SPECIFIED"}
+
+    return _edited(project, edit)
+
+
+@pytest.mark.parametrize("law", ["vacuum", "air"])
+def test_seq_keeps_a_narrow_peak_of_a_tabulated_glass(projects, tmp_path, law):
+    p0, catalog = projects["5000548a"]
+    peaked = _peaked_lac7(p0, law)
+    exported = export_prescription(peaked, format="seq", glass="model", catalog=catalog)
+    assert exported.ok, exported.report["entries"]
+    entry = _entry(exported, "PRIVATE_GLASS", "DEGRADED")
+    assert entry["where"] == "HOYA_LAC7" and "nodes of its own table inside the file's band" in entry["detail"]
+    assert "not a bound over the band" in entry["detail"]
+    # Independent of the writer's own numbers: reopen the text with the import and evaluate both materials.
+    before, after = _seq_material(peaked, exported.text, catalog, tmp_path, "HOYA_LAC7")
+    for w in PEAK_NODES:
+        assert abs(design_index(before, before.dispersion, w) - design_index(after, after.dispersion, w)) < Decimal("1e-20"), w
+    assert design_index(after, after.dispersion, PEAK_NM) - design_index(after, after.dispersion, PEAK_NODES[0]) > Decimal("0.049")
+    # a dense sample around the peak and over the band: the stated observation is not below it here
+    dense = [Decimal("575.12") + Decimal("0.0001") * k for k in range(51)]
+    dense += [Decimal("450.125") + (Decimal("700.189") - Decimal("450.125")) * k / 500 for k in range(501)]
+    worst = max(abs(design_index(before, before.dispersion, w) - design_index(after, after.dispersion, w)) for w in dense)
+    assert float(worst) <= _observed(entry)
+
+
+def test_seq_refuses_a_private_glass_that_would_lose_a_table_node(projects, monkeypatch):
+    """Without its own nodes in the grid (the writer's safeguard, forced here) the peak would be lost: refused, naming
+    the node and a difference at least the 0.05 the file would lose -- never a small number."""
+
+    from os_optics.prescription import seq_writer
+
+    p0, catalog = projects["5000548a"]
+    grid = seq_writer._SeqWriter.grid
+
+    def grid_without_source_nodes(self, originals):
+        with monkeypatch.context() as patch:
+            patch.setattr(seq_writer, "_source_nodes", lambda material: [])
+            return grid(self, originals)
+
+    monkeypatch.setattr(seq_writer._SeqWriter, "grid", grid_without_source_nodes)
+    entries = _refused(export_prescription(_peaked_lac7(p0, "vacuum"), format="seq", glass="model", catalog=catalog),
+                       "MATERIAL_UNREPRESENTABLE")
+    assert entries[0]["where"] == "HOYA_LAC7" and "575.123" in entries[0]["detail"]
+    stated = float(re.search(r"differs by up to ([0-9.e+-]+) there", entries[0]["detail"]).group(1))
+    assert stated >= 0.05
+
+
+def test_seq_private_glass_observation_against_a_dense_sample(projects, tmp_path):
+    """The unmodified 5000548a under --glass model: each stated observation (rounded up) is not below the largest
+    difference of an independent read-back over 2001 wavelengths evenly spaced in wavenumber. (This holds for this design;
+    the entry itself claims no bound between its comparison wavelengths.)"""
+
+    p0, catalog = projects["5000548a"]
+    exported = export_prescription(p0, format="seq", glass="model", catalog=catalog)
+    low, high = Decimal("450.125"), Decimal("700.189")
+    dense = [min(max(1 / (1 / high + (1 / low - 1 / high) * k / 2000), low), high) for k in range(2001)]
+    for entry in (e for e in exported.report["entries"] if e["code"] == "PRIVATE_GLASS"):
+        before, after = _seq_material(p0, exported.text, catalog, tmp_path, entry["where"])
+        worst = max(abs(design_index(before, before.dispersion, w) - design_index(after, after.dispersion, w)) for w in dense)
+        assert 0 < float(worst) <= _observed(entry), entry["where"]
 
 
 def test_the_csv_text_states_the_subset(projects):
