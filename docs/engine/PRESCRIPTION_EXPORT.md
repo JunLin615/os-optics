@@ -9,6 +9,8 @@ that says, feature by feature, what the file holds. This is the reverse of
 ```sh
 os-optics project export-prescription telescope.project.json --out telescope.zmx --report telescope.export.json
 os-optics project export-prescription zoom.project.json --configuration config-2 --out zoom-2.zmx
+os-optics project export-prescription telescope.project.json --format seq --out telescope.seq
+os-optics project export-prescription telescope.project.json --format csv --out telescope.csv
 os-optics project export-prescription telescope.project.json --format surface-table-json --out telescope.table.json
 ```
 
@@ -17,10 +19,10 @@ report's `status` is `EXACT` or `DEGRADED`. Exit code 65 means the export was re
 file is written. Exit code 64 is a usage error, a file that cannot be read or written, or a `--catalog` file that is not a usable
 catalog. It is also returned, before anything is read or written, when `--out` and `--report` name one file, or when
 an output names the Project or the catalog. A different spelling of the same path, a symlink or a hard link counts as
-the same file. The `.zmx` file is written before the report, so a report on disk never states a write that failed. A refused
-export leaves an existing `--out` file as it was. `--glass model` writes every
-glass as a model glass; `--catalog FILE` uses that public optical catalog; `--no-read-back` skips the
-[read-back](#verification).
+the same file. The prescription file is written before the report, so a report on disk never states a write that failed. A refused
+export leaves an existing `--out` file as it was. `--glass model` writes every glass in the format's own glass form
+(a [`.zmx` model glass](#glass), a [`.seq` private glass](#seq-glass), a [CSV `[materials]` law](#csv-materials));
+`--catalog FILE` uses that public optical catalog; `--no-read-back` skips the [read-back](#verification).
 
 ```python
 from os_optics.prescription import export_prescription, extract_surface_table
@@ -40,10 +42,14 @@ the formats.
 | Format | Writes |
 | --- | --- |
 | `zemax-zmx/1` (`zmx`) | A sequential `.zmx` text prescription: the subset of the text format below, written from its publicly documented structure. It is ASCII with CRLF line ends. |
+| `codev-seq/1` (`seq`, `codev-seq`) | A sequential CODE V-style `.seq` text: the [subset below](#writing-seq), the commands the engine's own [`.seq` reader](../SEQ_IMPORT.md) reads. It is ASCII with LF line ends. |
+| `csv-surface-table/1` (`csv`, `csv-surface-table`) | The engine's own [CSV surface table](PRESCRIPTION_IMPORT.md): the optics without fields, spectrum or system aperture ([below](#writing-a-csv-surface-table)). It is ASCII with LF line ends. |
 | `surface-table-json/1` (`surface-table-json`) | The ordered surface table itself (`opensci.surface_table`, version 1), as deterministic JSON. |
 
-The export states no compatibility with any vendor program. It writes the records the engine's own
-[`.zmx` reader](PRESCRIPTION_IMPORT.md#reading-zmx) reads, and the read-back proves that reader opens them.
+The export states no compatibility with any vendor program. Each text format holds only what the engine's own reader of
+that format reads ([`.zmx`](PRESCRIPTION_IMPORT.md#reading-zmx), [`.seq`](../SEQ_IMPORT.md),
+[CSV](PRESCRIPTION_IMPORT.md)), and the read-back proves that reader opens it. The rules below (what is exported, the
+surface order, the stop and the fields) hold for every format; the mapping, glass and refusals differ by format.
 
 ## What is exported
 
@@ -77,7 +83,7 @@ position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or
 - The engine projects a `FLOAT_BY_STOP` stop through the components in their listed order. That order must be the
   axial order up to the stop, or the file would state a different entrance pupil: `STOP_UNDETERMINED`.
 
-**Mapping to `.zmx`.**
+**Mapping to `.zmx`.** The [`.seq`](#writing-seq) and [CSV](#writing-a-csv-surface-table) mappings are below.
 
 | Project | `.zmx` |
 | --- | --- |
@@ -134,6 +140,133 @@ bulk absorption, spectral loss and thermo-optic data reach the target only with 
 glass's own data. Scattering never does. Data the file loses is listed as `MATERIAL_DETAIL_NOT_EXPORTED` (DEGRADED).
 The surface table JSON states each material in full (`definition`).
 
+## Writing `.seq`
+
+`codev-seq/1` writes the commands the engine's [`.seq` reader](../SEQ_IMPORT.md) reads, in this order: `RDM`, `LEN`,
+`TITLE`, `DIM M`, the pupil command, `WL`, `WTW`, `REF`, `TEM 20`, the fields, a `PRV` block when a private glass is
+needed, `SO`, one `S` row per surface with its modifiers, `SI 0 0` and `GO`.
+
+| Project | `.seq` |
+| --- | --- |
+| Surface radius | The `S` row's first value in radius mode (`RDM`): the table's radius with every digit; `0` for a plane |
+| Vertex positions | The `S` row's thickness: the exact signed difference to the next vertex, as for `DISZ`. The last thickness places the image. |
+| Medium after a surface | The `S` row's glass; see [`.seq` glass](#seq-glass) |
+| Conic, A4 .. A18 | `CON` (a conic alone) or `ASP`, with `K` and `A` .. `H`; every stated term is written, zeros included |
+| `clear_radius_mm`, the surface's edge | `CIR` (clear semi-diameter), `CIR EDG` (mechanical semi-diameter) on every surface |
+| Stop | `STO`, on the surface found as for `.zmx` (`STOP_LOCATED`) |
+| System aperture | `EPD`, `NAO` or `FNO`. `FLOAT_BY_STOP` writes no pupil command: the reader floats the aperture with the `STO` surface. |
+| Field sources | `XOB` / `YOB` object heights for a finite object, `XAN` / `YAN` angles for an object at infinity, found as for `.zmx`. No `WTF` is written. |
+| Spectrum | `WL` air wavelengths in nm at 20 C and 101325 Pa, with the fewest digits that convert back exactly ([wavelengths](#wavelengths)); `WTW` weights; `REF` the primary line |
+| Environment | `TEM 20`. The format has no other temperature or pressure. |
+| Object | `SO 0 distance`; `SO 0 1e13` for an object at infinity (the reader reads 1e10 or more as infinite) |
+| Image plane | The last `S` thickness, then `SI 0 0` |
+| Component and surface ids | `SLB "component/surface"` |
+
+### `.seq` glass
+
+- **`--glass name`, the default.** A public catalog copy is written as `DESIGNATION_MAKER`, for example `LAC7_HOYA`,
+  which the reader splits at its last `_` (`GLASS_CATALOG_NAME`). The maker is the glass's manufacturer, or its first
+  catalogue tag when the manufacturer does not single it out. The rules of [`.zmx` glass](#glass) apply, and that maker
+  or catalogue must hold no other record under the designation. The designation is the catalogue's own spelling
+  (`S-NPH53_OHARA`); a program whose catalogue spells it otherwise must map it.
+- **Every other material, and every material under `--glass model`,** is a private glass named by its material id, in
+  one `PRV` block with one `PWL` grid (`PRIVATE_GLASS`). The reader rebuilds each row as a table of indices relative to
+  standard air at air wavelengths, interpolated with PCHIP.
+  - A material that already is such a table on the shared grid, like the `E48` glass of `asphere.seq`, is written node
+    for node: `PRIVATE_GLASS`, EXACT. When the reader would rebuild it with another band, it is still written node for
+    node, as DEGRADED, and the entry states both bands and the observed difference.
+  - Any other law is sampled: `PRIVATE_GLASS`, DEGRADED. The grid holds the design wavelengths, the ends of the band the
+    private glasses share, and nodes evenly spaced in wavenumber between, 41 in all. A tabulated law (a measured or
+    source table that is not on the shared grid already) also puts every node of its own table inside that band on the
+    grid, at the vacuum wavelength the node stands for. A narrow measured feature, such as a peak between two nodes
+    0.001 nm away, is then a feature of the file too. The other nodes keep at least 0.001 nm from these. Two
+    wavelengths the reader cannot tell apart are one node: the engine holds a table's wavelengths as binary floats, so
+    nodes with the same float, such as a design wavelength and a table node 1e-25 nm from it, are merged. The node kept
+    is a band end, else a design wavelength, else the first, and the comparison below still covers both wavelengths.
+    The reader keeps 28 significant digits, so at a design wavelength and at a node of the material's own table the index
+    agrees to about 1e-28. The read-back lists the design-wavelength difference. A difference above 1e-20 at either is
+    refused (`MATERIAL_UNREPRESENTABLE`), naming the nodes with the largest differences first. The exceptions are the
+    band's two end nodes, which the file places 1e-9 nm outside the band: there the difference is stated, not refused.
+  - Between the nodes the reader interpolates its own table, which is not the law. The entry states the largest index
+    difference it *observed* between the law and the table the reader rebuilds, rounded up to two digits, and where. It
+    also states the comparison wavelengths, for example 319 for each glass of `5000548a` under `--glass model`: the 41
+    nodes, the 40 midpoints between neighbouring nodes and 240 wavelengths evenly spaced in wavenumber over the band.
+    That number is an observation at those wavelengths, not a bound over the band. Between them the difference can be
+    larger and is not seen: a feature of the law narrower than their spacing, or the interpolation's error peaking
+    between two of them. The band is rounded to the reader's 0.001 nm steps; when a
+    design wavelength sits at its end, it is widened by at most 0.001 nm. Outside it the file states nothing.
+  - A material id the reader takes as a word or a number (`AIR`, `REFL`, `MIRROR`, `PWL`, `END`) cannot name a private
+    glass, and a band that does not hold the design wavelengths cannot be tabulated: `MATERIAL_UNREPRESENTABLE`.
+- A private glass carries no absorption, spectral loss, thermo-optic data or scattering, and a catalogue name carries
+  no scattering: `MATERIAL_DETAIL_NOT_EXPORTED`. Coatings are not written (`COATING_NOT_EXPORTED`).
+
+### `.seq` refusals and degradations
+
+Beside the [general refusals](#not-exported), these are refused and no file is written:
+
+| Code | Feature |
+| --- | --- |
+| `SPACING_UNREPRESENTABLE` | A spacing between surfaces, or an object distance, that is not positive. `US04384765-1.zmx`, whose stop lies 0.024 mm past the next vertex, is refused. |
+| `ENVIRONMENT_UNREPRESENTABLE` | A Project environment other than 20 C and 101325 Pa |
+| `WAVELENGTH_UNREPRESENTABLE` | A wavelength whose air value lies outside the reader's 180-100000 nm |
+| `IMAGE_NOT_STATED` | No image plane: the last thickness must place one, so an afocal system has no form |
+| `SURFACE_TYPE_UNREPRESENTABLE` | An `r^2` term, more than eight aspheric terms (beyond `H`), a conic or polynomial on a plane, a surface with air on both sides that is not the stop |
+| `APERTURE_UNREPRESENTABLE` | An aperture plate that is not the stop |
+| `MATERIAL_UNREPRESENTABLE` | Glass in image space; a private glass the format cannot name or tabulate |
+
+These are written with a `DEGRADED` entry: `PRIVATE_GLASS` (a sampled law), `IMAGE_DETAIL_NOT_EXPORTED` (`SI` takes no
+aperture, so the image plane's aperture is not written and not compared), `EDGE_AS_OPAQUE_RIM` (`CIR` and `CIR EDG`),
+`FIELD_WEIGHTS_UNKNOWN`, `COATING_NOT_EXPORTED`, `MATERIAL_DETAIL_NOT_EXPORTED`, `WAVELENGTH_AIR_ROUNDED` and the
+general ones.
+
+## Writing a CSV surface table
+
+`csv-surface-table/1` writes the engine's own [CSV surface table](PRESCRIPTION_IMPORT.md), so a Project round-trips
+through it exactly. The format states the optics only.
+
+| Project | CSV |
+| --- | --- |
+| Units, wavelength convention, environment | `#! units = mm`, `#! wavelengths_in = VACUUM`, `#! temperature_c`, `#! pressure_pa` |
+| The elements' valid band | `#! wavelength_min_nm` / `#! wavelength_max_nm`, when every element states the same band (`VALID_BAND_NOT_EXPORTED` otherwise: the reopened models take the band their materials share) |
+| Object | The `OBJ` row's thickness: the object distance, or `inf` |
+| Surfaces | One row per surface in encounter order: `radius` (blank for a plane), the signed `thickness` to the next vertex, `material`, `semi_diameter` (clear), `mech_semi_diameter` (the surface's edge), `conic`, `a4` .. `a18`, `stop` |
+| An `r^2` term | `type` `XY_POLY` with `norm_radius` 1 and `sag_terms` `X2Y0=c; X0Y2=c`, the form an import makes of it |
+| Image plane | The last thickness (`inf` with no image plane, `IMAGE_NOT_STATED`), then the `IMA` row |
+| Coatings | The `coating` column; see [CSV materials](#csv-materials) |
+| Component and surface ids | `comment` `component/surface` |
+| Fields, spectrum, system aperture | Not written: `FIELDS_NOT_EXPORTED`, `WAVELENGTHS_NOT_EXPORTED`, `SYSTEM_APERTURE_NOT_EXPORTED` (DEGRADED). A Project opened from the file has one on-axis probe at 550 nm (or the nearest wavelength of its band) and an aperture that floats with the stop. |
+
+The format's `semi_diameter` and `mech_semi_diameter` mean the native rule (light outside the clear aperture is blocked
+by the element's rim), so no `EDGE_AS_OPAQUE_RIM` entry is needed.
+
+### CSV materials
+
+- **`--glass name`, the default.** A public catalog copy is written as `ID:<stable id>` (`GLASS_CATALOG_NAME`), which
+  the reader copies again from the catalog by that id alone. The catalog in use must publish it with the Project's
+  physics.
+- **Every other material, and every material under `--glass model`,** is a `[materials]` row
+  (`MATERIAL_DEFINED_IN_FILE`, EXACT): a three-term Sellmeier law or a constant index, with `index_reference` `VACUUM`
+  or `AIR` (the glass catalogues' standard air), its band and bulk absorption. The writer reads its own row back with
+  the format's reader and requires the same law, band, absorption and index convention. A catalog copy defined this way
+  loses its provenance (`copied_from`), which the read-back lists.
+- Any other law (power series, tabulated, Herzberger, temperature-dependent, a Sellmeier law of another number of
+  terms), another index convention, or a material id the reader takes as a mirror or a vacuum gap is refused:
+  `MATERIAL_UNREPRESENTABLE`. Spectral loss, thermo-optic data and scattering have no column:
+  `MATERIAL_DETAIL_NOT_EXPORTED`.
+- A coating is written by its id when the catalog publishes it unchanged (`COATING_CATALOG_NAME`), or as `[coatings]`
+  rows when the reader rebuilds the same coating from them (`COATING_DEFINED_IN_FILE`: a tabulated spectrum or
+  angle-resolved table with its phases). Under `--glass model` the definition is tried first. Otherwise the surface is
+  bare in the file (`COATING_NOT_EXPORTED`).
+
+### CSV refusals and degradations
+
+Beside the [general refusals](#not-exported), `SPACING_UNREPRESENTABLE` (a spacing or object distance that is not
+positive), `SURFACE_TYPE_UNREPRESENTABLE` (more than A18; a surface with air on both sides that is not the stop),
+`APERTURE_UNREPRESENTABLE` (an aperture plate that is not the stop) and `MATERIAL_UNREPRESENTABLE` are refused. These
+are written with a `DEGRADED` entry: `FIELDS_NOT_EXPORTED`, `WAVELENGTHS_NOT_EXPORTED`, `SYSTEM_APERTURE_NOT_EXPORTED`,
+`IMAGE_DETAIL_NOT_EXPORTED` (the `IMA` row has no aperture), `IMAGE_NOT_STATED`, `VALID_BAND_NOT_EXPORTED`,
+`COATING_NOT_EXPORTED` and `MATERIAL_DETAIL_NOT_EXPORTED`.
+
 ## The report
 
 ```json
@@ -157,7 +290,8 @@ manufacturing outputs read.
 
 ### Not exported
 
-These are refused with the code shown, and no file is written:
+These are refused with the code shown, and no file is written. Each text format adds its own: see
+[`.seq`](#seq-refusals-and-degradations) and [CSV](#csv-refusals-and-degradations).
 
 | Code | Feature |
 | --- | --- |
@@ -200,8 +334,11 @@ These are written with a `DEGRADED` entry:
 
 ## Verification
 
-**Read-back, on by default.** The written `.zmx` text is opened again with the engine's own reader and import, using the
-same catalog. The reopened Project is then compared with the exported one:
+**Read-back, on by default.** The written text is opened again with the engine's own reader of its format and import,
+using the same catalog (`read_back.reader` names it). A text the reader refuses is withheld (`READBACK_FAILED`). The
+reopened Project is then compared with the exported one, as far as the format states it (`read_back.not_compared` lists
+the rest: for a CSV surface table the spectrum, fields, system aperture and image aperture; for `.seq` the image
+aperture):
 
 - its surface table, with decimal strings compared exactly;
 - every material's index at every table wavelength;
@@ -233,6 +370,51 @@ case, each checking the code and where it points, for these codes: the configura
 `MODEL_KIND_UNSUPPORTED`, `PRODUCT_UNSUPPORTED`, `WAVELENGTHS_UNDETERMINED`, `SOURCE_UNSUPPORTED` and
 `READBACK_FAILED`.
 
-**Independent readers (manual).** Optiland 0.6.3 (`load_zemax_file`) opened the three exported fixtures with the export's stop surface. Its entrance pupil agrees within 1e-8 mm on `5000548a` and the zoom state `config-2`, and within 4.5e-4 mm on `US04384765-1`; its EFL agrees within 5e-5 relative. That reader takes its indices from its own glass data, so the first-order values are not expected to agree exactly. RayOptics 0.9.10 opened the exported `5000548a` with EFL 16.320880, BFL 6.822254 and entrance pupil 17.714149 mm, which equal the engine's. It stops at the same glass lookup error on `US04384765-1` as on the original file. These readers are not test dependencies. To
+**Round trip of `.seq` and CSV.** [`tests/test_prescription_export_formats.py`](../../tests/test_prescription_export_formats.py)
+exports `5000548a.zmx`, the three zoom states, `seq/asphere.seq`, `len/kingslake.len` and every CSV fixture that imports
+alone (`lens_cylindrical` is refused, as not coaxial) in both formats, imports each text with the format's reader, and
+requires the following:
+
+- the surface tables are equal for what the format states (for `.seq` with sampled private glasses, apart from the
+  materials' dispersion kind and n_d / V_d, which agree within 1e-6);
+- every material's index at every design wavelength is equal; for a sampled private glass, within 1e-20;
+- a glass tabulated with a narrow +0.05 peak between nodes 0.001 nm apart (`HOYA_LAC7` of `5000548a` as a vacuum table,
+  or as an air table in standard air or in air at 25 C, under `--glass model`) keeps the peak: an independent import of
+  the text gives the index at each of its nodes within 1e-20. For these node sets a dense sample around the peak and
+  over the band differs by no more than the entry states; with other node sets it can differ by more, which the entry
+  allows, since it states an observation and not a bound. With the glass's own nodes forced off the grid, the export is
+  refused, and the entry names 575.123 nm and states a difference of at least 0.05;
+- a table node that stands for a vacuum wavelength within 1e-20 nm of a design wavelength, so that their air nodes are
+  the same binary float, becomes one node of the file with it, and the text reads back with the index at every design wavelength within 1e-20;
+- for `5000548a` under `--glass model`, each stated observation is at least the largest difference of an independent
+  read-back over 2001 wavelengths. This holds for this design; the entry claims no bound between its comparison
+  wavelengths;
+- the stop, the system aperture and its entrance pupil (`.seq`) are the same;
+- the paraxial EFL, BFL and FFD at the primary wavelength agree to 1e-10 relative;
+- traced image intercepts agree to 1e-9 mm (`5000548a`, `asphere.seq`, `double_gauss_6` and `lens_even_asphere`);
+- export(P1) is Z byte for byte.
+
+`.seq` is exact for `5000548a`, the zoom states and `asphere.seq`; `kingslake.len` and the CSV fixtures are written with
+sampled private glasses. The CSV round trip is exact for every case it writes; `asphere.seq` is refused there (a
+tabulated glass has no `[materials]` form). `US04384765-1.zmx` is refused by both (`SPACING_UNREPRESENTABLE`) and
+`Keck_f13.zmx` by both (`REFLECTION_UNSUPPORTED`). Each new code has a negative case: `SPACING_UNREPRESENTABLE`,
+`ENVIRONMENT_UNREPRESENTABLE`, `WAVELENGTH_UNREPRESENTABLE`, `IMAGE_NOT_STATED` (refused by `.seq`),
+`MATERIAL_UNREPRESENTABLE` (a reserved private glass name; a power series in a CSV), `PRIVATE_GLASS` (EXACT and
+DEGRADED), `MATERIAL_DEFINED_IN_FILE`, `COATING_CATALOG_NAME`, `COATING_DEFINED_IN_FILE`, `FIELDS_NOT_EXPORTED`,
+`WAVELENGTHS_NOT_EXPORTED`, `SYSTEM_APERTURE_NOT_EXPORTED` and `VALID_BAND_NOT_EXPORTED`.
+
+**Independent readers of `.seq` (manual).** The exported `5000548a.seq` opened in RayOptics 0.9.10 with EFL
+16.32088006, BFL 6.82225415, front focal distance 11.26468955 and entrance pupil 17.71414914 mm, within 1.1e-10 mm of
+the engine's; its radii and thicknesses are the file's. Optiland 0.6.3 (`load_codev_file`) gave EFL 16.32088007, front
+focal distance 11.26468956 and entrance pupil 17.71414914 mm (within 1e-8), with indices from its own glass data. On the
+zoom state `config-2`, Optiland read the same radii and entrance pupil (33.08110918 mm, within 4e-10) and an EFL of
+27.82235 mm against the engine's 27.82101 (5e-5 relative: its OHARA, HOYA and ZEON data are not the fixture
+catalog's). RayOptics stops at a glass it does not find in that file, in its glass-substitution code. Optiland does
+not read `PRV` blocks. RayOptics reads them but splits a glass name at `_` (as `NAME_CATALOG`) before it looks for a private
+glass, so `HOYA_LAC7` is not found; with the names rewritten without `_` for this check only, it read the sampled
+private glasses of `5000548a` (`--glass model`) with the same EFL, BFL and pupil within 1.1e-10 mm. `US04384765-1` has
+no `.seq` file to open.
+
+**Independent readers of `.zmx` (manual).** Optiland 0.6.3 (`load_zemax_file`) opened the three exported fixtures with the export's stop surface. Its entrance pupil agrees within 1e-8 mm on `5000548a` and the zoom state `config-2`, and within 4.5e-4 mm on `US04384765-1`; its EFL agrees within 5e-5 relative. That reader takes its indices from its own glass data, so the first-order values are not expected to agree exactly. RayOptics 0.9.10 opened the exported `5000548a` with EFL 16.320880, BFL 6.822254 and entrance pupil 17.714149 mm, which equal the engine's. It stops at the same glass lookup error on `US04384765-1` as on the original file. These readers are not test dependencies. To
 repeat the check, install a reader of your choice in a separate environment and open the written file. To check in a
 vendor program, open the file under your own license; the repository holds no vendor files or catalogues.

@@ -2881,8 +2881,8 @@ def import_prescription(text: Any, options: Any = None) -> dict[str, Any]:
 def export_prescription(document: Any, options: Any = None) -> dict[str, Any]:
     """Export a coaxial Project's optics as a sequential prescription (``os_optics.prescription.export``): ``{"ok",
     "format", "text", "report"}``; the report states per feature EXACT / DEGRADED / REFUSED with a stable code, and a
-    refused artifact has no text. Options: ``format`` (``zemax-zmx/1`` or ``surface-table-json/1``), ``configuration_id``,
-    ``glass`` (``name`` or ``model``), ``read_back``. Glass names are looked up in the active public optical catalog."""
+    refused artifact has no text. Options: ``format`` (``zemax-zmx/1``, ``surface-table-json/1``, ``codev-seq/1`` or
+    ``csv-surface-table/1``, or a short name), ``configuration_id``, ``glass`` (``name`` or ``model``), ``read_back``. Glass names are looked up in the active public optical catalog."""
 
     return export_prescription_json(document, options, catalog=load_public_catalog)
 

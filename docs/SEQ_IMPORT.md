@@ -8,6 +8,8 @@ from os_optics.prescription import read_prescription_project
 project = read_prescription_project("lens.seq")
 ```
 
+To write a coaxial Project as a `.seq` file of these commands, see [writing `.seq`](engine/PRESCRIPTION_EXPORT.md#writing-seq).
+
 ## Supported commands
 
 | Commands | Meaning |
