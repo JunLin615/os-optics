@@ -52,7 +52,7 @@ python -m pip install os-optics
 | [`os-optics-kit`](https://pypi.org/project/os-optics-kit/) | PyPI | 社区工具箱：可复现光学案例、`optical-design` Agent 技能、高并行扫描/公差分析、实时查看器与绘图 |
 | [`os-optics`](https://github.com/JunLin615/os-optics) | GitHub | 本仓库：引擎源代码（`src/os_optics`）、测试套件、文档与公开路线图 |
 | [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | 社区生态仓：完整案例库、跨宿主 Agent 技能、工作流与社区贡献 |
-| [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | PyPI · GitHub | 光学处方库：离线检索可作为设计起点的原生 Project（`python -m pip install os-optics-lens`） |
+| [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | [PyPI](https://pypi.org/project/os-optics-lens/) · GitHub | 光学处方库：离线检索可作为设计起点的原生 Project（`python -m pip install os-optics-lens`） |
 | [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | PyPI · GitHub | 可选：LCOS 液晶盒物理，计算调制器的相位响应表 |
 
 ## 为什么选择 OS Optics

@@ -52,7 +52,7 @@ python -m pip install os-optics
 | [`os-optics-kit`](https://pypi.org/project/os-optics-kit/) | PyPI | Community toolkit: reproducible cases, the `optical-design` agent skill, parallel sweeps, tolerance, live viewer & plots |
 | [`os-optics`](https://github.com/JunLin615/os-optics) | GitHub | This repository: engine source (`src/os_optics`), tests, documentation & roadmap |
 | [`os-optics-kit`](https://github.com/JunLin615/os-optics-kit) | GitHub | Community hub: worked cases, the vendor-neutral agent skill, workflows & contributions |
-| [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | PyPI · GitHub | Prescription library: offline search for native starting Projects (`python -m pip install os-optics-lens`) |
+| [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | [PyPI](https://pypi.org/project/os-optics-lens/) · GitHub | Prescription library: offline search for native starting Projects (`python -m pip install os-optics-lens`) |
 | [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | PyPI · GitHub | Optional: LCOS liquid-crystal cell physics that computes a modulator's phase-response table |
 
 ## Why OS Optics

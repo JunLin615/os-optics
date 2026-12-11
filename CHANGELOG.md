@@ -286,7 +286,9 @@ leave targets `UNKNOWN` (`MAX_PATHS`) that 0.15.0 decided: declare the power tar
 - **Native sequential prescription import:** `os_optics.prescription.read_prescription_project(path, catalog=...)`
   opens a centered sequential `.zmx`, `.len` or `.seq` file as a validated native Project with editable elements, field
   probes and the prescribed image plane; the zoom positions of a multi-configuration file become native
-  configurations. See [Importing a lens prescription](docs/engine/PRESCRIPTION_IMPORT.md).
+  configurations. A prescription's own tabulated glass table becomes a native Project material whose
+  `TabulatedDispersionV1.origin` is `SOURCE_TABLE` (`SourceTableIndexMaterial`); `PublicMaterialV1` refuses that
+  origin, so a catalog material never states it. See [Importing a lens prescription](docs/engine/PRESCRIPTION_IMPORT.md).
 - **Any Project value by its stable-id address** (#169): an address is a `/`-separated path whose list segments are
   the items' ids (`optical_models/<model_id>/model/surfaces/<surface_id>/radius_mm`, `.../members/<member_id>/pose`,
   `components/<instance_id>/nominal_pose/position_mm/0`, `observations/<id>/...`, `targets/<id>/...`,
@@ -326,4 +328,5 @@ leave targets `UNKNOWN` (`MAX_PATHS`) that 0.15.0 decided: declare the power tar
 
 - Numerical config 1.7.0 and every Project hash. Engine input hashes do change: Engine schema 1.13.0 is part of the
   lowered request, so a run saved with 0.14.0 reads as not current (`results freshness`) and should be run again.
-- The public optical catalog schemas.
+- Existing valid catalog documents using schemas 3.0 through 3.6 remain valid as written.
+  Publishing a `MODULATOR` product requires schema 3.7.
