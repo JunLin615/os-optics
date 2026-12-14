@@ -235,7 +235,13 @@
 # steps) unless a power requirement reads them, so a larger `compute_budget` no longer raises them and such light can stay
 # undecided (MAX_PATHS). The Engine schema (1.13.0), numerical config (1.7.0), json_api (1.9) and every Project and
 # Engine input hash are unchanged.
-__version__ = "0.16.0"
+# 0.17.0 adds prescription export: `os_optics.prescription.export_prescription` / `extract_surface_table`,
+# `project export-prescription` and `local.json_api.export_prescription` write a coaxial Project's optics as a sequential
+# .zmx subset (zemax-zmx/1), a CODE V .seq subset (codev-seq/1), the engine's CSV surface table (csv-surface-table/1) or
+# a JSON surface table, with a per-feature EXACT / DEGRADED / REFUSED report and a read-back; and quotes the review and
+# BOM paths of the TOO_MANY_ROUNDS hint. The Engine schema (1.13.0), numerical config (1.7.0) and every Project and
+# Engine input hash are unchanged.
+__version__ = "0.17.0"
 ENGINE_VERSION = __version__
 
 # The PyPI distribution this package is published as (``importlib.metadata.distribution(DISTRIBUTION_NAME)``; the import
@@ -277,7 +283,7 @@ SCHEMA_VERSION = "1.13.0"
 # both to that release's values. A published version's contracts never change in place, so tests/generate_fixtures.py
 # --freeze --unreleased (re-recording the contract baseline within an unpublished SCHEMA_VERSION) refuses when __version__
 # or SCHEMA_VERSION is not past them (tests/test_fixtures_cli_freeze.py).
-LAST_PUBLISHED_VERSION = "0.16.0"
+LAST_PUBLISHED_VERSION = "0.17.0"
 LAST_PUBLISHED_SCHEMA_VERSION = "1.13.0"
 MANIFEST_VERSION = "1.0.0"
 # The version of the NumericalConfig defaults. Like SCHEMA_VERSION it moves once per release: the first change of a default
