@@ -99,7 +99,11 @@ uv tool upgrade os-optics
 之后使用 `os-optics` 命令和 `import os_optics`。以该名称通过 `uv tool` 安装的环境运行
 `uv tool install os-optics`，之后使用 `os-optics`。
 
-升级到 0.16.0 时，Project 文件无需修改，引擎输入也全部不变：0.15.0 生成的运行在 `os-optics results freshness`
+升级到 0.17.0 时，Project 文件无需修改，引擎输入也全部不变：0.16.0 生成的运行在 `os-optics results freshness`
+中为 `CURRENT`（`engine_build_matches` 为 false），在 `os-optics project verify` 中为 `CONSISTENT`。
+0.17.0 新增处方导出（`os-optics project export-prescription`）。
+
+从 0.15.0 升级时：0.15.0 生成的运行在 `os-optics results freshness`
 中为 `CURRENT`（`engine_build_matches` 为 false），在 `os-optics project verify` 中为 `CONSISTENT`。
 若 Project 的未追迹光（鬼像、镀膜透射、被截光）或带孔的面片零件很重要，请用 0.16.0 重新运行：除非有功率目标读取，
 0.16.0 只按默认预算追迹未追迹光，此类目标可能为 `UNKNOWN`（`MAX_PATHS`）。0.14.0 生成的运行为

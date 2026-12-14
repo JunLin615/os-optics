@@ -101,7 +101,11 @@ Up to 0.9.0 the package was published as `opensci-engine` (command `opensci-engi
 Then use the `os-optics` command and `import os_optics`. A `uv tool` installation under the
 earlier name installs the new one with `uv tool install os-optics`, then uses `os-optics`.
 
-Projects need no change for 0.16.0, and every engine input is unchanged: a run made with 0.15.0 reports
+Projects need no change for 0.17.0, and every engine input is unchanged: a run made with 0.16.0 reports
+`CURRENT` in `os-optics results freshness` (`engine_build_matches` false) and `CONSISTENT` in
+`os-optics project verify`. 0.17.0 adds prescription export (`os-optics project export-prescription`).
+
+For an upgrade from 0.15.0: a run made with 0.15.0 reports
 `CURRENT` in `os-optics results freshness` (`engine_build_matches` false) and `CONSISTENT` in
 `os-optics project verify`. Run a Project again with 0.16.0 when its untraced light (ghosts, coating
 transmissions, clipped light) or a faceted part with holes matters: 0.16.0 traces untraced light only up to

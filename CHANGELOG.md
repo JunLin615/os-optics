@@ -3,6 +3,34 @@
 Earlier releases are summarized in `src/os_optics/_version.py` and on
 [PyPI](https://pypi.org/project/os-optics/#history).
 
+## 0.17.0
+
+Projects need no change: the Engine schema (1.13.0), numerical config (1.7.0) and every Project and Engine input hash
+are unchanged. A run saved with 0.16.0 reads `CURRENT` in `results freshness` (`engine_build_matches` false) and
+`CONSISTENT` in `project verify`.
+
+### Added
+
+- **Prescription export** (#199, #204). `os-optics project export-prescription PROJECT --out FILE [--format
+  zmx|seq|csv|surface-table-json] [--configuration ID] [--glass name|model] [--catalog FILE] [--report FILE]
+  [--no-read-back]`, `os_optics.prescription.export_prescription(project, format=...)` and the JSON API's
+  `export_prescription(document, options)` write a coaxial Project's optics as a sequential prescription: a `.zmx`
+  subset (`zemax-zmx/1`), a documented CODE V `.seq` subset (`codev-seq/1`, catalogue glasses named by their
+  manufacturer, a prescription's tabulated glass kept as private-glass nodes), the engine's own CSV surface table
+  (`csv-surface-table/1`) or a JSON surface table. Each export has a report that says per feature `EXACT`, `DEGRADED`
+  or `REFUSED` with a stable code (vocabulary `os_optics.prescription.export_report:ExportCode`); a refused export
+  writes no file, and by default the written text is read back and compared. A Project off the axis origin is reported
+  as a frame shift; backward field sources, a glass with no dispersion (`MODEL_GLASS_CONSTANT`) and outputs that name
+  the Project, the catalog or each other are refused. `os_optics.prescription.extract_surface_table(project)` returns
+  the ordered surface table alone, and `capabilities()["prescription_write_formats"]` lists the formats. Guide:
+  [Exporting a lens prescription](docs/engine/PRESCRIPTION_EXPORT.md).
+
+### Fixed
+
+- `order quote`: the `TOO_MANY_ROUNDS` recovery hint quotes the review and BOM paths, so a path with a space, an
+  apostrophe or a backslash can be copied into sh and PowerShell (#214).
+- `--format` choices of the CLI list each export format name once.
+
 ## 0.16.0
 
 Upgrade note: the probes of untraced light (ghost reflections, coating transmissions, clipped light) now trace at most
