@@ -12,13 +12,14 @@ and ``merge_into_project`` sets it (refusing a Project whose environment differs
 from __future__ import annotations
 
 import math
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal, localcontext
 
 import pytest
 
 import material_catalog36 as M
 from os_optics.local import json_api
 from os_optics.prescription import PrescriptionImportError, import_prescription, merge_into_project
+from os_optics.prescription.csv_table import read_csv_surface_table
 from test_material_resolution_import import base_project
 
 CATALOG = M.catalog()
@@ -102,6 +103,18 @@ def test_air_design_band_includes_its_f_and_c_lines_and_stops_there(wavelength_n
         assert quantity["state"] == "KNOWN" and not reply["model_scope_issues"]
     else:
         assert quantity["state"] == "OUT_OF_MODEL_SCOPE" and quantity["reason"] == "MODEL_WAVELENGTH_OUTSIDE_BAND"
+
+
+@pytest.mark.parametrize("precision, rounding", [(28, ROUND_CEILING), (28, ROUND_FLOOR), (8, ROUND_HALF_EVEN)])
+def test_air_endpoints_are_independent_of_the_callers_decimal_context(precision, rounding):
+    with localcontext(prec=precision, rounding=rounding):
+        parsed = read_csv_surface_table(rx(*AIR_F_C))
+        result = imported(rx(*AIR_F_C))
+    assert parsed.band_nm == (Decimal("486.266176"), Decimal("656.450687"))
+    band = result.report["wavelength_band_nm"]
+    assert (band["min_nm"], band["max_nm"]) == ("486.266176", "656.450687")
+    (model_band,) = [m.model.valid_band_nm for m in result.optical_models if m.model.model_kind == "SURFACE_SEQUENCE"]
+    assert (model_band.min_nm, model_band.max_nm) == (band["min_nm"], band["max_nm"])
 
 
 def test_air_material_limits_still_narrow_the_design_band():

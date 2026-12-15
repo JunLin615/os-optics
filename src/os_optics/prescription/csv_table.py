@@ -16,7 +16,7 @@ The format:
     system temperature and pressure); each is converted once to the vacuum wavelength with the shared air model
     (``material_physics.air_index_exact``: Edlen 1953 scaled as OpticStudio does). The design band's endpoints and coating
     wavelengths use the same 1e-6 nm grid. At zero pressure air is vacuum and nothing changes. The air formula is evaluated from
-    200 nm to 100 um only. A ``[materials]`` law states its own convention (its ``index_reference`` column), not this one;
+    180 nm to 100 um only. A ``[materials]`` law states its own convention (its ``index_reference`` column), not this one;
   - ``temperature_c`` (above -273.15) and ``pressure_pa`` or ``pressure_atm`` (one of them; 0 or more; 1 atm =
     101325 Pa): the reference environment -- the air outside the elements and in every air gap, and the temperature of
     the materials. Absent: the file states no environment (the Project's own applies: air at 20 C and 101325 Pa unless it
@@ -120,6 +120,7 @@ from .ir import (
     SellmeierDefinition,
     power_to_mm,
     reciprocal,
+    rounded_vacuum_nm,
     to_mm,
 )
 
@@ -528,7 +529,7 @@ class _Reader:
                               f"range {low}-{high} nm; give it as a vacuum wavelength (wavelengths_in = VACUUM)", where)
             return None
         vacuum = air_to_vacuum_nm(value, environment.temperature_c, environment.pressure_pa)
-        return vacuum.quantize(VACUUM_WAVELENGTH_QUANTUM_NM)
+        return rounded_vacuum_nm(vacuum)
 
     def edge_limits(self) -> EdgeLimits | None:
         values: dict[str, Decimal] = {}

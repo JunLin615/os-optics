@@ -448,7 +448,8 @@ even when rounding would make it indistinguishable from an endpoint.
 
 With `#! wavelengths_in = AIR`, the [CSV reader](../../src/os_optics/prescription/csv_table.py) converts the two
 design limits and coating wavelengths to vacuum at the file's temperature and pressure. It rounds each to the
-nearest 0.000001 nm so that a spectral line at either endpoint lies inside the band. At 20 °C and 101325 Pa,
+nearest 0.000001 nm with ties to even, independent of the caller's decimal context. This keeps a spectral
+line at either endpoint inside the band. At 20 °C and 101325 Pa,
 the F and C lines at 486.1327 and 656.2725 nm in air give the inclusive vacuum band 486.266176–656.450687 nm.
 Zero pressure leaves the wavelengths unchanged. A band supplied as an import option is already in vacuum.
 

@@ -107,6 +107,12 @@ def air_to_vacuum_nm(air_nm: Decimal, temperature_c: Decimal, pressure_pa: Decim
     return vacuum
 
 
+def rounded_vacuum_nm(vacuum_nm: Decimal) -> Decimal:
+    """Round a converted spectral line with the air model's precision and rounding, independent of the caller."""
+
+    return _AIR_CONTEXT.copy().quantize(vacuum_nm, VACUUM_WAVELENGTH_QUANTUM_NM)
+
+
 def reciprocal(value: Decimal) -> tuple[Decimal, bool]:
     """``1 / value`` and whether it is exact (else rounded to ``CONVERSION_DIGITS`` significant digits)."""
 
@@ -396,6 +402,7 @@ __all__ = [
     "VACUUM_WAVELENGTH_QUANTUM_NM",
     "ReferenceEnvironment",
     "air_to_vacuum_nm",
+    "rounded_vacuum_nm",
     "CoatingDefinition",
     "CoatingNode",
     "CoatingRef",
