@@ -189,6 +189,9 @@ results = load_run("run-python")
 print(run.status.value, results.power_budget())
 ```
 
+运行[聚焦示例](examples/evaluate_focus.py)，看看如何在修改目标后复用光束追迹结果、读取三维场景并保存完整运行记录。
+示例还演示了如何在 JSON 接口中复用已准备好的句柄。
+
 ### 4. 直接交给你的 AI Coding Agent（或智能体群）
 
 将下面这段话发给 **DeepSeek Harness、Claude Code、Codex、Cursor、WorkBuddy** 或任何能运行 Python 的智能体：
