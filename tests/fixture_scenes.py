@@ -488,10 +488,12 @@ def trace_modulator_beams() -> ValidationRequest:
     dmd = ModulatorInteraction(mechanism="dmd_binary_tilt", pixel_count=(1920, 1080), pitch_mm=(0.00756, 0.00756), fill_factor=0.92,
                                pattern=ModulatorPattern(content="binary", uniform_value=1.0), on_tilt_deg=12.0, off_tilt_deg=-12.0,
                                tilt_axis_angle_deg=45.0)
+    # Pin S1's 45 deg Jones vector to the stored request. sin(pi/4) can differ by one ULP across platforms.
+    linear_45 = JonesVector(ex=(0.7071067811865476, 0.0), ey=(0.7071067811865475, 0.0))
     proj = ProjectSnapshot(
         name="Modulator beams: a uniform LCOS retarder and an all-on DMD",
         components=(B.laser("S1", wavelength_nm=532.0, waist_radius_mm=0.5, position=(-18.0, 0.0, 24.0), direction=(0.6, 0.0, -0.8),
-                            polarization=JonesVector.linear(45.0)),
+                            polarization=linear_45),
                     B.laser("S2", wavelength_nm=532.0, waist_radius_mm=0.5, position=(200.0, 0.0, 30.0), direction=(0.0, 0.0, -1.0)),
                     device("LCOS", 0.0, lcos), device("DMD", 200.0, dmd)),
         observations=(Observation(observation_id="D", pose=Pose3D(position_mm=(0.0, 0.0, 60.0)), aperture=CircularAperture(radius_mm=400.0),
