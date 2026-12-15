@@ -161,12 +161,19 @@ os-optics results metrics --name waist_distance_x_mm
 os-optics project example --kind focus > focus.json
 os-optics project run focus.json --out-dir run-focus
 os-optics results imaging run-focus --monitor focal_plane
+os-optics results imaging run-focus --monitor focal_plane --format text
 os-optics results ghosts run-focus --monitor focal_plane
 ```
 
-`results imaging` 给出像面上每个视场的点扩散函数、MTF 和环围能量；`results ghosts` 列出透镜和窗口
-表面反射形成的鬼像，并给出未列出鬼像光功率的上界。每条命令输出一个 `opensci.analysis_result`
-文档：各物理量及其状态、区间和收敛依据，所用模型及其有效性检查，以及完整性说明。
+`results imaging` 给出像面上每个视场的点扩散函数、MTF 和环围能量。`results ghosts` 列出透镜和窗口
+表面反射形成的鬼像，并给出未列出鬼像光功率的上界。两条命令默认都输出 `opensci.analysis_result`
+JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效性检查及完整性说明。
+
+要查看 50 或 100 线对/毫米处的 MTF，可在 `results imaging` 后加 `--format text`。
+每个通过 `values_ref` 引用数组的物理量占一行，显示状态和采样点数。MTF 曲线还显示频率范围，
+以及可读取的 `@50` 和 `@100` 数值。命令优先使用对应的采样值，必要时在相邻采样点之间线性插值。
+超出频率范围或缺少所需采样值时会跳过该频率。若几何 MTF 标有 `OUT_OF_MODEL_SCOPE` 和 `ESTIMATE`，
+同一行会保留原因和阅读建议。使用 `--format json` 可查看全部采样值和标量。
 
 自动搜索光瞳时，如果部分光线被挡，发射盘外缘仍有光线到达像面，分析会增大发射半径。
 若网格仍无法包住光瞳，该视场会返回 `PUPIL_UNDERSAMPLED`。可增大

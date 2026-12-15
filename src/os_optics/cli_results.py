@@ -1,6 +1,6 @@
 """``os-optics results ...`` and ``os-optics export ...``: the scientific results of a run directory from the shell
-(``os_optics.results``). ``register(subparsers)`` adds both commands; every command prints JSON (``export`` prints
-the exported file, or a short JSON summary with ``--out``)."""
+(``os_optics.results``). ``results`` prints JSON by default and ``imaging --format text`` summarizes curves.
+``export`` prints the exported file, or a short JSON summary with ``--out``."""
 
 from __future__ import annotations
 
@@ -28,13 +28,12 @@ RESULTS_DESCRIPTION = (
     "a run directory checks the run's files first, as 'project verify' does, and names a run that does not verify on "
     "standard error; --no-verify reads them as stored. 'freshness' reads the run's record as stored and checks the files "
     "only with --verify; 'configurations' reads the comparison as stored (check it with 'project verify'). Output is "
-    "JSON. Python: "
+    "JSON by default. 'imaging --format text' summarizes the curves. Python: "
     "os_optics.results.load_run(RUN). Positions are design-frame millimetres; u / v are observation-plane coordinates "
     "(see 'describe')."
 )
 #: How a command of 'results' reads its run (the closing sentence of each command's description).
-READ_AS_STORED = ("The run's files are checked first, as 'project verify' does (--no-verify reads them as stored). "
-                  "Output is JSON.")
+READ_AS_STORED = "The run's files are checked first, as 'project verify' does (--no-verify reads them as stored)."
 #: The description of each command of 'results' that has no description of its own elsewhere: what it computes or reads
 #: and what it prints (``_described``).
 RESULT_COMMAND_DESCRIPTIONS = {
@@ -146,7 +145,10 @@ def _described(name: str) -> str:
     """The description of the 'results' command ``name``: what it prints, then how it reads the run."""
 
     text = RESULT_COMMAND_DESCRIPTIONS[name]
-    return text if text.endswith("Output is JSON.") else f"{text} {READ_AS_STORED}"
+    if text.endswith("Output is JSON."):
+        return text
+    output = "Output is JSON by default. Use --format text for a curve summary." if name == "imaging" else "Output is JSON."
+    return f"{text} {READ_AS_STORED} {output}"
 RESULTS_EPILOG = (
     "exit codes: 0 = answered (pupil-field: also status PARTIAL, a document whose focal quantities are UNAVAILABLE with their "
     "reason), 2 = the requested wavefront / irradiance / field cannot be computed from this run (JSON with status "
@@ -351,10 +353,13 @@ def _pupil_field(args: argparse.Namespace) -> int:
 ANALYSIS_REFUSED = 1
 
 
-def _analysis_exit(doc: Any) -> int:
-    """Print an analysis document; 0 when it ran to its end, 2 when a budget stopped it early (``execution.complete``)."""
+def _analysis_exit(doc: Any, *, text: str | None = None) -> int:
+    """Print the analysis document or its summary. Exit 0 on completion and 2 when a budget stopped it early."""
 
-    _json_out(doc.model_dump(mode="json", by_alias=True))
+    if text is None:
+        _json_out(doc.model_dump(mode="json", by_alias=True))
+    else:
+        print(text)
     return 0 if doc.execution.complete else NOT_EVALUATED
 
 
@@ -517,6 +522,10 @@ def _imaging(args: argparse.Namespace) -> int:
         return _error(exc.code, exc.message)
     except UNEXPECTED_STRUCTURE as exc:
         return _failed(exc, results, args.run_dir)
+    if args.format == "text":
+        from .cli_imaging import imaging_summary
+
+        return _analysis_exit(doc, text=imaging_summary(doc))
     return _analysis_exit(doc)
 
 
@@ -990,6 +999,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     image.add_argument("run_dir", help=RUN_HELP)
     image.add_argument("--monitor", required=True, help="the image plane (an observation plane id)")
     image.add_argument("--request", help="the request JSON file ('os-optics schema imaging-request' prints its schema); omitted: every field with the defaults")
+    image.add_argument("--format", choices=("json", "text"), default="json",
+                       help="full JSON document (default) or one text line per array quantity, with MTF at 50 and 100 cycles/mm where available")
     image.set_defaults(handler=_imaging)
     radiometry = sub.add_parser(
         "radiometry", help="integrate direct relative illumination at image radii or over annuli",

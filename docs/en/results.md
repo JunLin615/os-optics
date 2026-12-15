@@ -180,14 +180,22 @@ Exports include monitors, arrivals, rays, paths, segments, power budgets, superp
 os-optics project example --kind focus > focus.json
 os-optics project run focus.json --out-dir run-focus
 os-optics results imaging run-focus --monitor focal_plane
+os-optics results imaging run-focus --monitor focal_plane --format text
 os-optics results ghosts run-focus --monitor focal_plane
 ```
 
 `results imaging` gives the point spread function, MTF and encircled energy of every field
-at an image plane; `results ghosts` lists the ghost images formed by reflections at lens and
-window faces, with a bound on the light of the ghosts not listed. Each prints an
-`opensci.analysis_result` document: quantities with their state, interval and convergence
-evidence, the models used with their validity checks, and a completeness statement.
+at an image plane. `results ghosts` lists the ghost images formed by reflections at lens and
+window faces, with a bound on the light of the ghosts not listed. Both commands default to an
+`opensci.analysis_result` JSON document with each quantity's state, interval and convergence
+evidence, model validity checks and a completeness statement.
+
+To read the MTF at 50 or 100 cycles/mm, use `results imaging` with `--format text`.
+Each quantity with a `values_ref` gets one line with its state and point count. MTF lines show
+the frequency range and `@50` and `@100` values where available. The command uses exact samples
+or linearly interpolates between adjacent samples. It skips frequencies outside the range
+and gaps with missing values. A geometric MTF marked `OUT_OF_MODEL_SCOPE` and `ESTIMATE`
+keeps its reason and guidance on the same line. Use `--format json` for all samples and scalar quantities.
 
 During an automatic pupil search, if some rays are blocked but others at the launch disc's rim still
 reach the image plane, the analysis expands the disc. If the grid still cannot enclose the pupil,
