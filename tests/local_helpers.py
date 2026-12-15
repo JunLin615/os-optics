@@ -73,9 +73,10 @@ def bounded_catalog_document(*, unbounded_kinds: tuple[str, ...] = ()) -> dict:
 
 
 def with_lossless_bulk(catalog: dict) -> dict:
-    """Copy a catalog for tests that prescribe unit transmission where the glass loss is unstated."""
+    """Copy a catalog with unit transmission where glass loss is unstated. Bulk loss requires at least schema 3.6."""
     document = copy.deepcopy(catalog)
-    document["schema_version"] = "3.6"
+    if tuple(map(int, document.get("schema_version", "0").split("."))) < (3, 6):
+        document["schema_version"] = "3.6"
     for material in document["materials"]:
         if material.get("bulk_loss") is not None:
             continue
