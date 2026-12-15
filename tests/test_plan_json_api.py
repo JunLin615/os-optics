@@ -30,9 +30,12 @@ def test_the_plan_methods_are_registered_assembly_methods():
 def test_derive_check_edit_bom_preview_and_drawing():
     cat, project, mechanical = _inputs()
     derived = json_api.derive_assembly_plan(project, mechanical, catalog=cat)
-    assert derived["ok"] and derived["plan"]["revision"] == 1 and derived["status"]["state"] == "READY_WITH_WARNINGS"
-    assert derived["layout_validation"]["status"] == "WARNING"
+    assert derived["ok"] and derived["plan"]["revision"] == 1 and derived["status"]["state"] == "READY"
+    assert derived["layout_validation"]["status"] == "PASS"
+    assert all(f["severity"] == "INFO" for f in derived["findings"])
     plan = derived["plan"]
+    lens = next(i for i in plan["items"] if i.get("design_instance_id") == "L1")
+    assert (lens["supply"], lens["mounting"]) == ("OPENSCI", "CHAIN")
     checked = json_api.check_assembly_plan(plan, derived["project"], mechanical, catalog=cat)
     assert checked["ok"] and checked["status"] == derived["status"] and checked["findings"] == derived["findings"]
     edited = json_api.apply_assembly_plan_ops(plan, project, [{"op": "set_purchase", "item_id": "pst-1", "selected": True,
@@ -47,6 +50,26 @@ def test_derive_check_edit_bom_preview_and_drawing():
     assert preview["ok"] and preview["manifest"]["schema_version"] == "3.1" and "manifest.json" in preview["files"]
     drawing = json_api.assembly_plan_drawing(plan, project, mechanical, {"locale": "zh-CN"}, catalog=cat)
     assert drawing["ok"] and drawing["status"]["delivery_ready"] and "assembly_drawing.svg" in drawing["files"]
+    assert drawing["status"]["drawing_status"] == "DETAILED_ASSEMBLY_DRAWING" and drawing["status"]["validation_status"] == "PASS"
+
+
+def test_a_solid_xy_mount_still_obstructs_the_focus_beam():
+    """Close the bore with the original 8 mm plate. The warning must identify the mount and the blocked length."""
+
+    cat, project, mechanical = _inputs()
+    (document,) = mechanical
+    mount = next(i for i in document["identities"] if i["opensci_sku"] == "OS-MECH-TEST-LENS-MOUNT-XY-D25")
+    mount["visual"] = [p for p in mount["visual"] if p["kind"] == "CYLINDER"]
+    mount["visual"].append({"kind": "BOX", "finish": "BODY", "min_mm": [-4, -22, 0], "max_mm": [4, 22, 42],
+                            "inner_radius_mm": 0.0})
+    blocked = [seal_mechanical_document(document)]
+    derived = json_api.derive_assembly_plan(project, blocked, catalog=cat)
+    assert derived["ok"] and derived["status"]["state"] == "READY_WITH_WARNINGS"
+    (warning,) = [f for f in derived["findings"] if f["severity"] != "INFO"]
+    assert (warning["code"], warning["severity"], warning["item_ids"]) == ("BEAM_AXIS_OBSTRUCTED", "WARNING", ["mnt-1"])
+    assert warning["details"]["metrics"] == [{"name": "AXIS_LENGTH_IN_PART_MM", "value": 8.0}]
+    checked = json_api.check_assembly_plan(derived["plan"], derived["project"], blocked, catalog=cat)
+    assert checked["ok"] and checked["findings"] == derived["findings"]
 
 
 def test_the_plan_methods_refuse_bad_inputs():
