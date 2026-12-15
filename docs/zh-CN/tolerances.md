@@ -36,6 +36,10 @@ os-optics results targets run-trial
 `position_mm`、`quaternion_wxyz`（Hamilton 主动旋转）或两者。追加相对倾角时，从名义姿态应用一次 `transform`。
 连续绕局部坐标轴旋转时，每一步都使用上一步旋转后的坐标轴。表面的 `aperture_center_mm` 只平移通光孔径。
 
+要让观察面相对所附着的元件移动，在 `selector.ids` 中只选观察面，并将 `frame.component`
+设为该面的 `device_instance_id`。平移和倾角均为零时，观察面的局部姿态原样保留。
+如果同时选中元件，观察面会随元件一起移动，局部姿态保持不变。
+
 ## 修改光学处方
 
 [测试用物镜](../../tests/test_tolerance_perturbations.py)声明了一个有五个面的 `SURFACE_SEQUENCE`。

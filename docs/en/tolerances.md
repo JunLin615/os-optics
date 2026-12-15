@@ -37,6 +37,11 @@ the design frame, `quaternion_wxyz` (active Hamilton rotation), or both. For a r
 apply `transform` once to the nominal pose. Successive local turns use the axes left by the
 previous turn. A surface's `aperture_center_mm` shifts only its clear aperture.
 
+To move an attached observation plane relative to its component, select only the plane in
+`selector.ids` and set `frame.component` to its `device_instance_id`. Zero displacement and
+zero tilt preserve its exact local pose. If you also select the component, the plane follows
+it and keeps the same local pose.
+
 ## Change a prescription
 
 The [tested objective](../../tests/test_tolerance_perturbations.py) has a declared `SURFACE_SEQUENCE`

@@ -97,6 +97,43 @@ def test_explicit_zero_turn_preserves_translation_and_reports_the_identity_rotat
     assert explicit["result"]["rotation_quaternion_wxyz"] == [1, 0, 0, 0]
 
 
+def _attached_focus():
+    doc = _objective()
+    doc["observations"][0].update(device_instance_id="OBJ", pose={"position_mm": [0, 0, 70], "quaternion_wxyz": [-1, 0, 0, 0]})
+    return doc
+
+
+@pytest.mark.parametrize("tilt", [False, True], ids=["translation", "tilt"])
+def test_attached_plane_preserves_its_local_pose_only_at_zero_error(tilt):
+    def ops(delta):
+        motion = {"rotation": {"axis": [0, 1, 0], "angle_deg": delta}} if tilt else {"translation_mm": [delta, 0, 0]}
+        return [{"op": "transform", "selector": {"ids": ["focus"]}, "frame": FRAME, **motion}]
+
+    doc = _attached_focus()
+    out = _perturb(doc, ops, 0.02, "position_u_mm")
+    angle = math.radians(0.02)
+    expected = [70 * math.sin(angle), 0, 70 * math.cos(angle)] if tilt else [0.02, 0, 70]
+    assert out["observations"][0]["pose"]["position_mm"] == pytest.approx(expected)
+    assert out["components"][1]["nominal_pose"] == doc["components"][1]["nominal_pose"]
+
+
+def test_attached_plane_reports_its_original_pose_at_zero_and_follows_a_moved_host():
+    doc = _attached_focus()
+    local = doc["observations"][0]["pose"]
+    request = {"selector": {"ids": ["focus"]}, "frame": FRAME, "rotation": {"quaternion_wxyz": [1, 0, 0, 0]}}
+    zero = json_api.workspace_transform(doc, request)
+    (affected,) = zero["result"]["affected"]
+    assert affected["before"] == affected["after"]
+    assert affected["attached_to"] == "OBJ" and affected["local_pose"] == local
+    shift = {**request, "translation_mm": [0.02, 0, 0]}
+    moved = json_api.workspace_transform(doc, shift)
+    assert moved["result"]["affected"][0]["local_pose"]["position_mm"] == [0.02, 0, 70]
+    together = json_api.workspace_transform(doc, {**shift, "selector": {"ids": ["OBJ", "focus"]}})
+    assert together["result"]["followers"] == [{"observation_id": "focus", "device_instance_id": "OBJ", "selected": True}]
+    assert together["workspace"]["project"]["observations"][0]["pose"] == local
+    assert together["workspace"]["project"]["components"][1]["nominal_pose"]["position_mm"] == [10, 0.02, 0]
+
+
 def _shift(doc, addresses, offset):
     values = [Decimal(json_api.read_project_value(doc, path)["value"]) for path in addresses]
 

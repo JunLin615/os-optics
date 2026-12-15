@@ -569,12 +569,12 @@ def _do_transform(ws: OpticalWorkspaceV1, request: dict[str, Any], _module: Any,
         elif device in moved_components:
             followers.append({"observation_id": oid, "device_instance_id": device, "selected": True})
         else:
-            dev_p, dev_q = pose_tuple(components[device]["nominal_pose"])
             design_before = _object_pose(project, "OBSERVATION", oid)
             world = rigid.pose(*pose_tuple(design_before))
-            inv_p, inv_q = rot.inverse_pose(dev_p, dev_q)
-            new_local = rot.compose_pose(inv_p, inv_q, *world)
-            obs["pose"] = pose_dict(*new_local)
+            # At zero motion a round trip through the design frame can flip the stored quaternion sign or round a coordinate.
+            if rigid.q is not None or d != (0.0, 0.0, 0.0):
+                inv_p, inv_q = rot.inverse_pose(*pose_tuple(components[device]["nominal_pose"]))
+                obs["pose"] = pose_dict(*rot.compose_pose(inv_p, inv_q, *world))
             affected.append({"kind": "OBSERVATION", "id": oid, "before": design_before, "after": pose_dict(*world),
                              "attached_to": device, "local_pose": obs["pose"]})
     # a plane attached to a moved device moves with it (it is stated in the device's frame) even when not selected
