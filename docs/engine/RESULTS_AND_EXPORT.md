@@ -1357,6 +1357,11 @@ kind `modulator` (`device`, `request`: a JSON object, as in Pyodide) analyse the
 `MODULATOR`: an LCOS phase modulator or a digital micromirror device, declared or a catalog product) returns from its pixels. The method, its
 power normalization and its validation are in `PHYSICS_SCOPE.md`, P10n; the request schema is `os-optics schema modulator-field-request`.
 
+In both the run summary and `manifest.json`, the `element_models` row for a `MODULATOR` reports `fidelity` as
+`IDEAL_THIN_ELEMENT`. The [run](../../src/os_optics/local/run.py), catalog listing and 3D view use the same
+[`model_fidelity` rule](../../src/os_optics/local/compile.py). The [run tests](../../tests/test_modulator_run.py)
+and [catalog switch tests](../../tests/test_modulator_system.py) cover both declared and catalog devices.
+
 **What the run supplies.** The device is resolved by its instance id from the run itself: the run's Engine request (`engine_request.json`) is lowered
 again with the run's pattern files (the `.npy` files the run copied beside it, by SHA-256), and the component's `modulator` face gives the pixel
 grid, pitch, fill factor, the phase response (LCOS) or mirror tilts (DMD), the reflectance when stated, the pose (device +X, +Y and the face normal

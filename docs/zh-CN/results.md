@@ -27,6 +27,9 @@ os-optics project verify run
 
 `output` 是扩束示例中的观测平面标识。自己的项目可以通过 `results describe` 查看可用观测平面。
 
+运行摘要和 `manifest.json` 的 `element_models` 列出各元件的光学模型。无论空间光调制器（`MODULATOR`）采用目录模型还是
+项目中声明的模型，其 `fidelity` 均为 `IDEAL_THIN_ELEMENT`（理想薄元件）。
+
 ## 理解结果
 
 当某个科学量超出元件模型声明的波长、角度或光束范围时，依赖它的目标判定为 `INDETERMINATE`，

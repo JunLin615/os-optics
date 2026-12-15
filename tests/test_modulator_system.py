@@ -99,9 +99,10 @@ def test_vortex_rerun_from_the_saved_project_is_identical(slm):
 def test_slm_catalog_switch_keeps_the_physics_and_names_the_product(slm):
     switch = slm["catalog_switch"]
     assert switch["analysis_equal"] and switch["power_budget_equal"]
-    assert switch["declared"]["element_model"] == {"instance_id": "M", "model_kind": "MODULATOR", "optical_model_id": "slm"}
+    model = {"instance_id": "M", "model_kind": "MODULATOR", "fidelity": "IDEAL_THIN_ELEMENT"}
+    assert switch["declared"]["element_model"] == {**model, "optical_model_id": "slm"}
     assert switch["declared"]["simulated_parts"] == []
-    assert switch["catalog"]["element_model"] == {"instance_id": "M", "model_kind": "MODULATOR", "optical_sku": EVIDENCE.SLM_SKU}
+    assert switch["catalog"]["element_model"] == {**model, "optical_sku": EVIDENCE.SLM_SKU}
     assert [(p["instance_id"], p["optical_sku"], p["catalog_version"]) for p in switch["catalog"]["simulated_parts"]] == [
         ("M", EVIDENCE.SLM_SKU, EVIDENCE.CATALOG_VERSION)]
 

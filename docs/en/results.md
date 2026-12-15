@@ -27,6 +27,9 @@ os-optics project verify run
 
 `output` is the observation-plane identifier in the beam-expander example. Use `results describe` to discover the planes available in your own run.
 
+The run summary and `manifest.json` list each optical model under `element_models`. For a spatial light modulator
+(`MODULATOR`), `fidelity` is `IDEAL_THIN_ELEMENT` whether the model comes from the catalog or the Project.
+
 ## Interpret the result
 
 When a quantity lies outside a component model's declared wavelength, angle or beam
