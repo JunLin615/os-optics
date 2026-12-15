@@ -12,10 +12,11 @@ DERIVE). Steps:
 3. ``--from`` an earlier plan: items are matched by design instance (an optic's chain hardware by its links): their ids,
    supply, purchase and pins are kept; pinned hardware is kept by the search (``ChainPins``), a pinned board is the only
    board.
-4. The board candidates: a customer table (one board of its grid), else the catalog's boards within
-   ``max_board_size_mm``. Without a CHAIN optic nothing is searched: the anchors keep their design poses (no yaw) on the
-   smallest candidate that holds the XY span of every component origin with the edge margin (none: the smallest
-   candidate), centred on that span, design z = 0 at the beam height.
+4. The board candidates are a customer table (one board of its grid) or the catalog's boards within
+   ``max_board_size_mm``. Without a CHAIN optic the anchors keep their relative poses (no yaw), with design z = 0 at
+   the beam height. Size and centre the board on the XY span of the non-source origins, using all origins for a
+   source-only plan. Choose the smallest candidate that fits this span with both edge margins, or the smallest
+   candidate if none fits.
 5. ``kernel.resolve_assembly`` under the work budget (``DeriveBudgetV1``; a time limit is polled through ``run_control``,
    so the kernel itself reads no clock). A realization becomes the plan; each requested DOF it does not deliver is a
    ``DOF_NOT_DELIVERED`` finding (the blocking component of a layout fallback named).
