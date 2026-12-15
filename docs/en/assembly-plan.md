@@ -55,13 +55,19 @@ The printed commands come in three forms: `next` (texts for your default shell),
 | `runs/<hash>.json` | the Local Validation record of each bound optics run |
 | `history.jsonl` | the journal: one line per derive, edit or rebind, with its op id |
 
-`os-optics assembly plan show PLAN` checks the whole directory first and exits 66 when a file was changed or is missing. `--items` lists every item with its supply, purchase, chain, board hole and adjustment ranges; `--revision N` shows an earlier revision; `--json` prints the revision document. `history PLAN` prints the journal.
+`os-optics assembly plan show PLAN` checks the whole directory first. `--items` lists every item with its supply, purchase, chain, board hole and adjustment ranges. `--revision N` shows an earlier revision and `--json` prints the revision document. `history PLAN` prints the journal.
+
+An interrupted write can leave `plan.json` missing or behind the journal. If only this copy differs, opening the plan
+checks it again under the write lock and restores the copy. The command reports the restored revision on stderr.
+If the copy cannot be written, exit 66 includes recovery instructions. Once all writers have stopped, copy the
+revision named by the last journal entry (for example `revisions/r0002.json`) to `plan.json`. If the journal,
+revisions or bound Projects fail verification, the command exits 66 without attempting this repair.
 
 Every item has a stable id (`opt-1`, `mnt-1`, `pst-1`, `hld-1`, `brd-1`, `cmp-1`, `env-1`). An id is never reused: an edit that replaces a part keeps its id, and a removed part's id is retired.
 
 ## Check a plan
 
-Each revision records the check made when it was written. `os-optics assembly plan check PLAN` checks it again with this Engine and the catalogs you have now; nothing is written (`--out FILE` saves the result). The check covers:
+Each revision records the check made when it was written. `os-optics assembly plan check PLAN` checks it again with this Engine and the catalogs you have now. It leaves revisions unchanged. Use `--out FILE` to save the result. The check covers:
 
 - the interfaces of each chain: the optic in its mount (shape, size, thickness range, clear aperture for a transmissive optic), the mount's thread on the post, the post diameter in the holder, the insertion depth and the height it closes, the holder's thread in the board;
 - the layout: every holder on a board hole within its fork slot, no hole shared, nothing inside a declared envelope;

@@ -93,11 +93,39 @@ def test_refusals_and_inconsistent_directories(tmp_path, project_file):
     code, doc, _ = run("assembly", "plan", "derive", str(project_file), "--out", str(tmp_path / "other"),
                        mechanical=[str(tmp_path / "missing.json")])
     assert code == 64 and doc["error"]["details"]["mechanical_code"] == "MECHANICAL_FILE_UNREADABLE"
-    (plan / "plan.json").write_text("{}")
+    (plan / "revisions" / "r0001.json").write_text("{}")
     code, doc, _ = run("assembly", "plan", "show", str(plan))
     assert code == 66 and doc["error"]["code"] == "PLAN_DIR_INCONSISTENT"
     code, _, _ = run("assembly", "plan", "show", str(tmp_path / "nowhere"))
     assert code == 66
+
+
+def test_show_recovers_a_write_interrupted_after_the_journal(tmp_path, project_file, monkeypatch):
+    from os_optics.assembly_plan import directory
+
+    plan = tmp_path / "plan"
+    run("assembly", "plan", "derive", str(project_file), "--out", str(plan))
+    copy = plan / "plan.json"
+    old = copy.read_bytes()
+    replace = directory._replace
+
+    def interrupt(path, data):
+        if path == copy:
+            raise PermissionError("head copy unavailable")
+        replace(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(directory, "_replace", interrupt)
+        op = json.dumps({"op": "pin", "item_id": "mnt-1", "pinned": True})
+        assert run("assembly", "plan", "edit", str(plan), "--op", op)[0] != 0
+        code, doc, _ = run("assembly", "plan", "show", str(plan))
+        assert code == 66 and doc["error"]["code"] == "PLAN_DIR_INCONSISTENT"
+        assert "revisions/r0002.json" in doc["error"]["details"]["recovery"]
+        assert copy.read_bytes() == old and not (plan / "plan.lock").exists()
+    code, doc, err = run("assembly", "plan", "show", str(plan), "--json")
+    assert code == 0 and doc["revision"] == 2 and "restored plan.json" in err
+    assert copy.read_bytes() == (plan / "revisions" / "r0002.json").read_bytes()
+    assert "restored" not in run("assembly", "plan", "show", str(plan))[2]
 
 
 def test_user_hardware_makes_the_plan_incomplete_and_preview_refused(tmp_path, project_file):

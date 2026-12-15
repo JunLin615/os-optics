@@ -2092,8 +2092,11 @@ for your own optical table, `--customer-owned INSTANCE_ID` for an optic you alre
 source or a part that is not an OpenSci product keeps its design position as your own component, with space reserved
 around it. When no hardware fits, the plan is still written and its findings say what did not fit and why. The plan
 directory keeps every revision (`revisions/r0001.json` ...), the Projects they bind, the journal (`history.jsonl`) and
-`plan.json`, a copy of the head; `show` verifies the whole directory first (exit 66 when a file was changed or is
-missing), `history` prints the journal, and every item keeps its id (`opt-1`, `mnt-1`, `pst-1`, `hld-1`, `brd-1`,
+`plan.json`, a copy of the head. When only that copy is stale or missing, `open_plan` verifies again under the write
+lock, restores the copy and sets `OpenPlan.recovered_revision`. A normal open leaves that field at `None`.
+Use `open_plan(path, verify=False).verify()` for a read-only inspection. The `show` command reports a repair
+on stderr. Damage to the journal, a revision or a bound Project still gives exit 66.
+`history` prints the journal, and every item keeps its id (`opt-1`, `mnt-1`, `pst-1`, `hld-1`, `brd-1`,
 `cmp-1`, `env-1`) across revisions.
 
 `edit` applies operations as one new revision or writes nothing: `move_optic`, `adjust` (within a declared range),

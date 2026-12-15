@@ -321,6 +321,7 @@ class OpenPlan:
     directory: PlanDirectory
     catalog: Any = None
     mechanical: Any = None
+    recovered_revision: int | None = None
 
     @property
     def path(self) -> Path:
@@ -459,7 +460,9 @@ class OpenPlan:
 
 
 def open_plan(plan_dir: str | Path, *, catalog: Any = None, mechanical: Any = None, verify: bool = True) -> OpenPlan:
-    """A plan directory, verified (``PLAN_DIR_INCONSISTENT`` with the problems when it is not consistent). ``catalog`` /
+    """A verified plan directory. If only the head copy is missing or stale, the opener restores it under the
+    write lock and reports its number in ``recovered_revision``. Other inconsistencies give ``PLAN_DIR_INCONSISTENT``.
+    Use ``open_plan(path, verify=False).verify()`` to inspect without repairing. ``catalog`` /
     ``mechanical``: the optical catalog and mechanical documents its calls use when they name none (default: the
     releases the plan binds, from the local store and the plan's own copies)."""
 
@@ -467,9 +470,8 @@ def open_plan(plan_dir: str | Path, *, catalog: Any = None, mechanical: Any = No
     if not directory.is_plan():
         raise AssemblyPlanError(AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT, f"{plan_dir} is not a plan directory (no history.jsonl)",
                                 {"plan_dir": str(plan_dir)}, ["history.jsonl: missing"])
-    if verify:
-        directory.require_consistent()
-    return OpenPlan(directory=directory, catalog=catalog, mechanical=mechanical)
+    recovered = directory.require_consistent() if verify else None
+    return OpenPlan(directory=directory, catalog=catalog, mechanical=mechanical, recovered_revision=recovered)
 
 
 def op_validation_error(exc: ValidationError) -> AssemblyPlanError:

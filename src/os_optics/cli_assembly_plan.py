@@ -146,7 +146,10 @@ def _catalog(args: argparse.Namespace) -> Any:
 def _open(args: argparse.Namespace) -> Any:
     from .assembly_plan import open_plan
 
-    return open_plan(args.plan_dir, catalog=_catalog(args))
+    plan = open_plan(args.plan_dir, catalog=_catalog(args))
+    if plan.recovered_revision is not None:
+        _note(f"restored plan.json from the journal's head revision {plan.recovered_revision}")
+    return plan
 
 
 # ------------------------------------------------------------------------------------------------ commands

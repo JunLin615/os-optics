@@ -19,7 +19,8 @@ ignored and overwritten by the next write.
 Reader rule (``verify``): every revision up to the head validates (its plan digest included), each names its
 predecessor's digest, every bound Project and USER document is present with its hash, the journal lines are contiguous
 and name existing revisions, and ``plan.json`` holds the head revision's bytes; anything else is
-``PLAN_DIR_INCONSISTENT`` with the problems listed. pathlib only: no ``os``, no clock.
+``PLAN_DIR_INCONSISTENT`` with the problems listed. A verified open repairs a missing or stale head copy only after
+checking the entire directory again under the writer lock. pathlib only: no ``os``, no clock.
 """
 
 from __future__ import annotations
@@ -193,13 +194,21 @@ class PlanDirectory:
     # ------------------------------------------------------------------------------------------- verification
 
     def verify(self) -> list[str]:
-        """Every inconsistency of the directory (module docstring); empty when it is consistent."""
+        """Every inconsistency of the directory, without repairing anything."""
+
+        problems, stale = self._inspect()
+        if stale is not None:
+            problems.append(f"{PLAN_FILE} is not the head revision {stale.revision}")
+        return problems
+
+    def _inspect(self) -> tuple[list[str], AssemblyPlanRevisionV1 | None]:
+        """Keep a bad convenience copy separate from any problem with the authoritative files."""
 
         problems: list[str] = []
         try:
             lines = self._history()
         except AssemblyPlanError as exc:
-            return exc.problems
+            return exc.problems, None
         head = lines[-1].result_revision
         for seq, line in enumerate(lines, start=1):
             if line.seq != seq:
@@ -234,18 +243,52 @@ class PlanDirectory:
                 problems.append(f"{HISTORY_FILE}: line {line.seq} names a digest revision {line.result_revision} does not have")
         head_revision = revisions.get(head)
         if head_revision is not None:
+            path = self.path / PLAN_FILE
+            if path.is_symlink() or (path.exists() and not path.is_file()):
+                return [*problems, f"{PLAN_FILE} is not a regular file"], None
             try:
-                current = (self.path / PLAN_FILE).read_bytes()
-            except OSError:
+                current = path.read_bytes()
+            except FileNotFoundError:
                 current = b""
+            except OSError as exc:
+                return [*problems, f"{PLAN_FILE}: {exc.strerror or exc}"], None
             if current != revision_bytes(head_revision):
-                problems.append(f"{PLAN_FILE} is not the head revision {head}")
-        return problems
+                return problems, head_revision
+        return problems, None
 
-    def require_consistent(self) -> None:
-        problems = self.verify()
+    def _verified_head_to_restore(self) -> AssemblyPlanRevisionV1 | None:
+        problems, stale = self._inspect()
         if problems:
             raise _inconsistent("the plan directory is inconsistent", problems, self.path)
+        return stale
+
+    def require_consistent(self) -> int | None:
+        """Restore only the head copy, returning the revision restored. A healthy open takes no lock."""
+
+        stale = self._verified_head_to_restore()
+        if stale is None:
+            return None
+        number = stale.revision
+        try:
+            with self.locked():
+                # Another writer might have advanced or fixed the head since the unlocked inspection.
+                current = self._verified_head_to_restore()
+                if current is None:
+                    return None
+                number = current.revision
+                temporary = self.path / f".{PLAN_FILE}.partial"
+                if temporary.is_symlink() or (temporary.exists() and
+                                              (not temporary.is_file() or temporary.stat().st_nlink != 1)):
+                    raise OSError(f"cannot safely replace {temporary.name}")
+                _replace(self.path / PLAN_FILE, revision_bytes(current))
+                return number
+        except OSError as exc:
+            error = _inconsistent(f"cannot restore {PLAN_FILE}", [str(exc)], self.path)
+            error.details["recovery"] = (
+                f"With no writer using this plan, check the last entry in {HISTORY_FILE} and copy its head revision "
+                f"({REVISIONS_DIR}/{revision_file_name(number)}) to {PLAN_FILE}."
+            )
+            raise error from None
 
     # ------------------------------------------------------------------------------------------- writing
 
