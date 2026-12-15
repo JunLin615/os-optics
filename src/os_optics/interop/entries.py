@@ -74,9 +74,10 @@ ENTRIES: tuple[InteropEntryV1, ...] = (
                              reference="Sobol indices of the independent ABCD model",
                              outcome="WITHIN_TOLERANCE: total-order indices within 1e-14 of the reference model"),
         ),
-        scenario="Search component positions or parameters for a target (focus position, collimation, beam size, coupling power), "
-                 "compare candidate components, or propagate assembly errors to a distribution of results, each evaluation being a "
-                 "full OpenSci run.",
+        scenario="Use os-optics-kit for ready-made tolerance sweeps and sensitivity rankings. "
+                 "For a custom study, use SciPy or Optuna to optimize component positions and parameters "
+                 "for a target such as focus position, beam size or coupling power. Use SALib to measure "
+                 "global sensitivity to assembly errors. Each evaluation is a full OpenSci run.",
         tools=(
             _tool("SciPy", "RECOMMENDED", "https://docs.scipy.org/doc/scipy/reference/optimize.html",
                   "deterministic local and global optimizers (minimize_scalar, minimize, least_squares, differential_evolution)",
