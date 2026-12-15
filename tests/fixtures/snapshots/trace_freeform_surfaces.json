@@ -345,6 +345,7 @@
    "message": "twisted astigmatism is outside the x/y-independent Gaussian model",
    "numerical_context": {
     "failed_alignment": "SURFACE_PRINCIPAL_DIRECTIONS_VS_INCIDENCE_PLANE",
+    "failed_alignment_surface_id": "Z/back",
     "path_id": "L#0"
    },
    "status": "OUT_OF_MODEL_SCOPE",
@@ -544,7 +545,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "1167d6ddd21bfcf05bc7bb39e4b2fbabf3d080d037a96e28673b33baf6399fb9",
   "random_seed": null,
-  "result_hash": "ac55b5f3b1f96a71eee72d04d00cd0a3fcff1de777154854f675bd491ac2b65d",
+  "result_hash": "3b28b2609d09e18de0d485ddf5fd355a0bd5afc80603388a1afc53bfe776a4ba",
   "trace_hash": "2a0074b8d822870861cc8f309cb58b1c684c8bb29f8077dffbf039f87c8e7600",
   "warnings": []
  },

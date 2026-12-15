@@ -98,10 +98,13 @@ def _twist(result, location, path, alignment, command="results imaging"):
     code = ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM
     (issue,) = _issues(result, code)
     assert issue.location == location
-    assert "failed_alignment" in issue_fact_keys(code)
+    assert {"failed_alignment", "failed_alignment_surface_id"} <= set(issue_fact_keys(code))
     assert issue.numerical_context["path_id"] == path
     assert issue.numerical_context["failed_alignment"] == alignment
+    assert issue.numerical_context["failed_alignment_surface_id"] == location.removeprefix("surface:")
     assert command in issue.suggested_action
+    if command != "results grating-orders":
+        assert "results grating-orders" not in issue.suggested_action
 
 
 @pytest.mark.parametrize("radius", [None, 200.0])
@@ -111,6 +114,92 @@ def test_astigmatic_axes_turned_30_degrees_from_a_fold_plane(radius):
 
     result = run(_rotated_source_project(30.0, 0.3, 0.6, radius))
     _twist(result, "surface:M/face", "L#0", "BEAM_AXES_VS_INCIDENCE_PLANE")
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_a_power_refusal_at_a_later_stop_identifies_the_original_misalignment(split):
+    """A fold invalidates the Gaussian state. A later stop cuts all samples used for geometric power."""
+    from test_golden_astigmatism import _rotated_source_project
+
+    project = _rotated_source_project(30.0, 0.3, 0.6, 200.0)
+    source, fold = project.components
+    if split:
+        axis = 1 / math.sqrt(2)
+        fold = B.npbs("BS", position=(50, 0, 20), normal=(-axis, axis, 0))
+    stop = B.aperture_stop("STOP", position=(50, 20, 20), axis=(0, 1, 0), radius_mm=0.02)
+    result = run(project.model_copy(update={"components": (source, fold, stop)}))
+    code = ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM
+    first, later = _issues(result, code)
+    surface, path = ("BS/coating", "L#0.0") if split else ("M/face", "L#0")
+    assert first.location == f"surface:{surface}" and later.location == "surface:STOP/stop"
+    for issue in (first, later):
+        facts = issue.numerical_context
+        assert set(issue_fact_keys(code)) <= set(facts)
+        assert facts["failed_alignment"] == "BEAM_AXES_VS_INCIDENCE_PLANE"
+        assert facts["failed_alignment_surface_id"] == surface and facts["path_id"] == path
+        assert "results rays" in issue.suggested_action
+    assert later.numerical_context["pupil_rays_cut"] == 96
+    assert later.numerical_context["power_upper_bound_W"] == pytest.approx(0.0005 if split else 0.001)
+    assert "power_upper_bound_W" in later.suggested_action
+
+
+def test_a_reflected_branch_inherits_the_first_loss_of_alignment():
+    from test_golden_astigmatism import _rotated_source_project
+
+    project = _rotated_source_project(30.0, 0.3, 0.6, 200.0)
+    axis = 1 / math.sqrt(2)
+    split = B.npbs("BS", position=(50, 20, 20), normal=(axis, -axis, 0))
+    mirror = B.mirror("M2", position=(80, 20, 20), normal=(-axis, axis, 0))
+    result = run(project.model_copy(update={"components": (*project.components, split, mirror)}))
+    issues = _issues(result, ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM)
+    assert {i.numerical_context["path_id"] for i in issues} == {"L#0", "L#0.0"}
+    assert {i.location for i in issues} == {"surface:M/face"}
+
+
+def test_a_dmd_mirror_reports_a_projection_failure_and_an_existing_ray_path(tmp_path, capsys):
+    from test_modulator_run import DMD_PARAMETERS, native_project
+
+    project = native_project("modulator.dmd_tilt", DMD_PARAMETERS, {"kind": "UNIFORM", "content": "BINARY", "value": "1"})
+    project["components"][0]["source_model"]["waist_radius_y_mm"] = 0.6
+    result = run_optical_project(project, catalog=None, output_dir=tmp_path).result
+    _twist(result, "surface:M/modulator", "SRC#0", "PROJECTION_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES", "results rays")
+    assert cli(["results", "rays", str(tmp_path), "--path", "SRC#0"]) == 0
+    assert any(r["observation_id"] == "OUT" and r["chief"] for r in json.loads(capsys.readouterr().out))
+
+
+def test_a_crystal_projection_is_lost_at_the_extraordinary_branch_entrance():
+    from test_birefringent_crystals import displacer, out_plane, project, source
+
+    material, body = displacer((1, 1, 1))
+    result = run(project([material], [source(waist_radius_y_mm=0.6), body], out_plane()))
+    _twist(result, "surface:X/front", "L#0.0", "PROJECTION_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES", "results rays")
+
+
+def test_a_diagonal_phase_ramp_on_a_transmission_map_projects_the_beam():
+    from os_optics.contracts import ComplexTransmissionInteraction, LinearPhaseRamp
+    from test_complex_transmission_sample import _scene
+
+    ramp = LinearPhaseRamp(gradient_rad_per_mm=(50.0, 50.0))
+    sample = _scene(ComplexTransmissionInteraction(phase_terms=(ramp,)))
+    src = B.laser("S", wavelength_nm=633.0, waist_radius_mm=1.0, waist_radius_y_mm=0.6, position=(0, 0, -100), direction=(0, 0, 1))
+    result = run(sample.model_copy(update={"components": (src, sample.components[1])}))
+    _twist(result, "surface:SAMPLE/t", "S#0", "PROJECTION_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES", "results rays")
+
+
+def test_a_diagonal_phase_ramp_on_a_modulator_projects_the_beam():
+    from os_optics import EngineConfiguration, ValidationRequest, evaluate
+    from os_optics.contracts import EngineeringComponentSnapshot, JonesVector, ModulatorPattern
+    from test_modulator_trace import DIGEST, _blaze, face, lcos, plane
+
+    surface = face(lcos(pattern=ModulatorPattern(content="phase_rad", sha256=DIGEST)))
+    src = B.laser("S", wavelength_nm=532.0, waist_radius_mm=0.3, waist_radius_y_mm=0.4, position=(0, 0, 30),
+                  direction=(0, 0, -1), up=(0, 1, 0), polarization=JonesVector.linear(180.0))
+    device = EngineeringComponentSnapshot(instance_id="SLM", role="other_optical", surfaces=(surface,))
+    project = ProjectSnapshot(components=(src, device), observations=(plane("D", 60.0, absorbing=True),))
+    request = ValidationRequest(project=project, configuration=EngineConfiguration(run_layout=False, run_control=False))
+    ramp = (_blaze("x", 1.0) + _blaze("y", 1.0)) % (2 * math.pi)
+    result = evaluate(request, patterns={DIGEST: ramp})
+    _twist(result, "surface:SLM/modulator", "S#0", "PROJECTION_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES", "results rays")
 
 
 def test_principal_directions_are_checked_against_different_axes_at_normal_and_oblique_incidence():

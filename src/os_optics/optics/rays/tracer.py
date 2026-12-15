@@ -802,6 +802,10 @@ class Tracer:
         must keep to this, or complete the table."""
         cfg, scene = self.cfg, self.scene
         surfaces = scene.surfaces
+        # A reflected or extraordinary branch can lose alignment at birth. Report it before a later aperture
+        # reuses its reason. A branch of an already invalid beam keeps the original surface.
+        if pk.branch_surface_id is not None and pk.gstate.failed_alignment is not None and not self.bounding:
+            self._report_gaussian_state(pk, self._surface_by_id[pk.branch_surface_id])
         # Keep the unfiltered distances while observation-only steps leave the rays on the same leg.
         plane_times: Array | None = None
         sphere_times: Array | None = None
@@ -1294,8 +1298,10 @@ class Tracer:
             reason, Status.OUT_OF_MODEL_SCOPE,
             f"the power of beam {pk.path_id} behind {surf.surface_id} is not computed, at most {power:.4g} W: {why}",
             location=f"surface:{surf.surface_id}", path_id=pk.path_id, power_upper_bound_W=power, untraced_power_W=power,
-            reason_code=reason.value, **ctx,
-            suggested_action="enlarge the clear apertures so the beam passes whole, or read the power at a plane before this surface"))
+            reason_code=reason.value, **pk.gstate.alignment_facts(surf.surface_id), **ctx,
+            suggested_action="Read numerical_context.power_upper_bound_W as a bound. For geometry at monitor crossings, "
+                             "use 'os-optics results rays RUN --path PATH_ID' on a saved run with full ray data. "
+                             "The transmitted power remains unknown."))
         self._power_not_computed(pk, surf, TRUNCATED_NOT_FOLLOWED)
         return None
 
@@ -1316,10 +1322,11 @@ class Tracer:
             key = (pk.path_id, g.reason.value)
             if key not in self.power.gaussian_reported:
                 self.power.gaussian_reported.add(key)
-                details = {}
+                details = g.alignment_facts(surf.surface_id)
                 if g.failed_alignment is not None:
-                    details = {"failed_alignment": g.failed_alignment.value, "suggested_action": g.failed_alignment.suggested_action}
-                self._issue(make_issue(g.reason, g.status, g.reason_text, location=f"surface:{surf.surface_id}",
+                    pk.gstate = g.located(surf.surface_id)
+                    details["suggested_action"] = g.failed_alignment.suggested_action
+                self._issue(make_issue(g.reason, g.status, g.reason_text, location=f"surface:{g.failed_alignment_at or surf.surface_id}",
                                        path_id=key[0], **details))
 
     # Extension points shared by sampled, ghost and imaging traces.

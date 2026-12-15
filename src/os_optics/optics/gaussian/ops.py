@@ -311,13 +311,15 @@ def apply_curved_or_flat_interface(
     return check_divergence(out, cfg)
 
 
-def apply_grating(state: GState, d_in: Array, d_out: Array, normal: Array, n1: float, n2: float, cfg: NumericalConfig) -> GState:
+def apply_grating(state: GState, d_in: Array, d_out: Array, normal: Array, n1: float, n2: float, cfg: NumericalConfig,
+                  *, diffraction_order: bool = True) -> GState:
     """One order of a plane grating (``optics/surfaces/grating.py``). The grating adds a constant tangential wavevector, so a
     transverse offset ``x`` maps by ``M``: along ``d_in`` onto the plane, then across ``d_out``; and with the plane's points
     and tangential wavevector offsets preserved, slopes map by ``(n1 / n2) M^-T``: no focusing, ``q' = (n2 / n1) s^2 q`` along
     each singular direction of ``M``, ``s`` its stretch. In the plane of incidence ``s = cos(exit) / cos(incidence)``, and across
     it 1, as for a flat refraction; in a conical mount the singular directions are neither. An astigmatic beam must have its
-    axes on them (else ``GAUSSIAN_TWISTED_ASTIGMATISM``); a round beam is rotated onto them."""
+    axes on them (else ``GAUSSIAN_TWISTED_ASTIGMATISM``); a round beam is rotated onto them. Crystals, modulators and
+    transmission maps share this projection with ``diffraction_order=False``. Only a grating records orders."""
 
     if not state.valid:
         return state
@@ -334,7 +336,8 @@ def apply_grating(state: GState, d_in: Array, d_out: Array, normal: Array, n1: f
     xx, yy, xy = float(dot(mx, mx)), float(dot(my, my)), float(dot(mx, my))
     if abs(xy) > cfg.gaussian_astig_align_tol * math.sqrt(xx * yy):
         if not _is_round(state, cfg):
-            return state.twisted(GaussianAlignment.GRATING_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES)
+            return state.twisted(GaussianAlignment.GRATING_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES if diffraction_order else
+                                 GaussianAlignment.PROJECTION_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES)
         c, s = cos_sin(np.array(0.5 * float(atan2(np.array(2.0 * xy), np.array(xx - yy)))))
         c, s = float(c), float(s)
         bx, by = c * bx + s * by, c * by - s * bx

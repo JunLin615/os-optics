@@ -1080,9 +1080,13 @@ launches none.
    and [gradient-index transfer](../../src/os_optics/optics/rays/propagation/grin.py) keep the failed check
    on the [beam state](../../src/os_optics/optics/gaussian/state.py). The
    [tracer](../../src/os_optics/optics/rays/tracer.py) reports it as `numerical_context.failed_alignment`
-   beside `path_id`. [GaussianAlignment and ISSUE_FACTS](../../src/os_optics/errors/issue_facts.py)
+   beside `path_id`. The first surface stays in `failed_alignment_surface_id` when the beam branches or a later
+   aperture reuses the code where it loses the geometric power measurement. At that aperture `location` identifies
+   the aperture and `power_upper_bound_W` bounds the transmitted power.
+   [GaussianAlignment and ISSUE_FACTS](../../src/os_optics/errors/issue_facts.py)
    distinguish beam axes versus the incidence plane, surface principal directions versus the beam axes or
-   the incidence plane, an unresolved principal direction, the grating's anamorphic axes, and rod transfer
+   the incidence plane, an unresolved principal direction, the grating's anamorphic axes, the analogous
+   projection at crystal faces, modulators and transmission maps, and rod transfer
    coupling in the beam frame or after the meridional retry. The [issue tests](../../tests/test_issue_facts.py)
    exercise the geometric routes in `suggested_action` on saved runs. Those routes leave Gaussian quantities
    unavailable.

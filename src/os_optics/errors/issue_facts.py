@@ -38,6 +38,7 @@ class GaussianAlignment(StrEnum):
     SURFACE_PRINCIPAL_DIRECTIONS_VS_INCIDENCE_PLANE = "SURFACE_PRINCIPAL_DIRECTIONS_VS_INCIDENCE_PLANE"
     SURFACE_PRINCIPAL_DIRECTION_UNRESOLVED = "SURFACE_PRINCIPAL_DIRECTION_UNRESOLVED"
     GRATING_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES = "GRATING_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES"
+    PROJECTION_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES = "PROJECTION_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES"
     GRIN_TRANSFER_COUPLES_BEAM_AXES = "GRIN_TRANSFER_COUPLES_BEAM_AXES"
     GRIN_TRANSFER_COUPLES_MERIDIONAL_AXES = "GRIN_TRANSFER_COUPLES_MERIDIONAL_AXES"
 
@@ -49,6 +50,9 @@ class GaussianAlignment(StrEnum):
         if self is self.GRATING_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES:
             return ("Use 'os-optics results grating-orders RUN' on the saved run to inspect the ray-traced order "
                     "directions. The Gaussian state remains unavailable.")
+        if self is self.PROJECTION_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES:
+            return ("Save the run with --out-dir RUN --ray-data full. Inspect the projected rays at monitor crossings "
+                    "with 'os-optics results rays RUN --path PATH_ID'.")
         return ("For tilt or decenter studies, save the run with --out-dir RUN --ray-data full. Use "
                 "'os-optics results rays RUN --path PATH_ID' for this path's monitor crossings. "
                 "'os-optics results imaging RUN --monitor ID' may select another path. Check the path and "
@@ -62,6 +66,7 @@ ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
     ErrorCode.GAUSSIAN_SEVERE_TRUNCATION: _TRUNCATION,
     ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM: (
         IssueFact("failed_alignment", None, "GaussianAlignment identifying the failed axis alignment or coupling check"),
+        IssueFact("failed_alignment_surface_id", None, "surface where the alignment first failed on this path or its parent"),
     ),
     ErrorCode.RETARDER_OBLIQUE_INCIDENCE: (
         IssueFact("aoi_deg", "deg", "angle of incidence on the polarizing element"),
