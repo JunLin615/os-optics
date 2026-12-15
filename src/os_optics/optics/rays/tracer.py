@@ -1316,7 +1316,11 @@ class Tracer:
             key = (pk.path_id, g.reason.value)
             if key not in self.power.gaussian_reported:
                 self.power.gaussian_reported.add(key)
-                self._issue(make_issue(g.reason, g.status, g.reason_text, location=f"surface:{surf.surface_id}", path_id=key[0]))
+                details = {}
+                if g.failed_alignment is not None:
+                    details = {"failed_alignment": g.failed_alignment.value, "suggested_action": g.failed_alignment.suggested_action}
+                self._issue(make_issue(g.reason, g.status, g.reason_text, location=f"surface:{surf.surface_id}",
+                                       path_id=key[0], **details))
 
     # Extension points shared by sampled, ghost and imaging traces.
     def _extinction(self, pk: _Packet, medium: str | None = None, wavelength_nm: float | None = None) -> float:

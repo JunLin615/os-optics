@@ -342,12 +342,13 @@
    "affected_targets": [],
    "code": "GAUSSIAN_TWISTED_ASTIGMATISM",
    "location": "surface:Z/back",
-   "message": "the surface's principal curvature directions are not aligned with the beam's astigmatic axes or the plane of incidence: twisted astigmatism is outside the x/y-independent model",
+   "message": "twisted astigmatism is outside the x/y-independent Gaussian model",
    "numerical_context": {
+    "failed_alignment": "SURFACE_PRINCIPAL_DIRECTIONS_VS_INCIDENCE_PLANE",
     "path_id": "L#0"
    },
    "status": "OUT_OF_MODEL_SCOPE",
-   "suggested_action": null
+   "suggested_action": "For tilt or decenter studies, save the run with --out-dir RUN --ray-data full. Use 'os-optics results rays RUN --path PATH_ID' for this path's monitor crossings. 'os-optics results imaging RUN --monitor ID' may select another path. Check the path and the state of the ray-traced geometric_spot_rms_radius."
   },
   {
    "affected_targets": [],
@@ -543,7 +544,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "1167d6ddd21bfcf05bc7bb39e4b2fbabf3d080d037a96e28673b33baf6399fb9",
   "random_seed": null,
-  "result_hash": "992fa4d6421513b9ce14c459e2d070ad70c0de1081aca88004ad198a0d16a93b",
+  "result_hash": "ac55b5f3b1f96a71eee72d04d00cd0a3fcff1de777154854f675bd491ac2b65d",
   "trace_hash": "2a0074b8d822870861cc8f309cb58b1c684c8bb29f8077dffbf039f87c8e7600",
   "warnings": []
  },

@@ -15,6 +15,7 @@ from ...config import DEFAULT_NUMERICAL_CONFIG, NumericalConfig
 from ...contracts.basis import WHOLE_RECORD, ValidityCheck, ValueBasis
 from ...contracts.optics import GaussianBeamState
 from ...errors import ErrorCode, Status
+from ...errors.issue_facts import GaussianAlignment
 from ...errors.status import ValueKind
 from ...units import NM_TO_MM
 
@@ -74,6 +75,7 @@ class GState:
     # With a limit set by the caller (not the Engine default): the checks the state passed, the largest value observed per
     # setting (``to_contract`` states them with a valid state: the validity holds under those settings).
     passed: tuple[Limit, ...] = ()
+    failed_alignment: GaussianAlignment | None = None
 
     # --- derived quantities (mm, rad) ------------------------------------------------------------
     def _lam_mm(self) -> float:
@@ -125,10 +127,20 @@ class GState:
     def with_(self, **changes: object) -> GState:
         return replace(self, **changes)  # type: ignore[arg-type]
 
-    def invalidated(self, code: ErrorCode, text: str, status: Status = Status.OUT_OF_MODEL_SCOPE) -> GState:
+    def invalidated(self, code: ErrorCode, text: str, status: Status = Status.OUT_OF_MODEL_SCOPE, *,
+                    failed_alignment: GaussianAlignment | None = None) -> GState:
         """No first-order state exists from here on (twisted astigmatism, a surface without usable curvature, an
         anisotropic medium, a profile that is not a beam's)."""
-        return replace(self, valid=False, status=status, reason=code, reason_text=text, limit=None, passed=())
+        return replace(self, valid=False, status=status, reason=code, reason_text=text, limit=None, passed=(),
+                       failed_alignment=failed_alignment)
+
+    def twisted(self, alignment: GaussianAlignment) -> GState:
+        """Keep the first refusal while the packet continues along its geometric path."""
+        if not self.valid:
+            return self
+        return self.invalidated(ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM,
+                                "twisted astigmatism is outside the x/y-independent Gaussian model",
+                                failed_alignment=alignment)
 
     def limited(self, limit: Limit, text: str) -> GState:
         """An accuracy limit of the first-order model is exceeded: the state leaves the model's scope with the limit's code and

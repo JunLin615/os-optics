@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 
 from .codes import ErrorCode
 
@@ -29,11 +30,39 @@ class IssueFact:
     meaning: str
 
 
+class GaussianAlignment(StrEnum):
+    """The axes that could not be separated at the first loss of the Gaussian state."""
+
+    BEAM_AXES_VS_INCIDENCE_PLANE = "BEAM_AXES_VS_INCIDENCE_PLANE"
+    SURFACE_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES = "SURFACE_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES"
+    SURFACE_PRINCIPAL_DIRECTIONS_VS_INCIDENCE_PLANE = "SURFACE_PRINCIPAL_DIRECTIONS_VS_INCIDENCE_PLANE"
+    SURFACE_PRINCIPAL_DIRECTION_UNRESOLVED = "SURFACE_PRINCIPAL_DIRECTION_UNRESOLVED"
+    GRATING_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES = "GRATING_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES"
+    GRIN_TRANSFER_COUPLES_BEAM_AXES = "GRIN_TRANSFER_COUPLES_BEAM_AXES"
+    GRIN_TRANSFER_COUPLES_MERIDIONAL_AXES = "GRIN_TRANSFER_COUPLES_MERIDIONAL_AXES"
+
+    @property
+    def suggested_action(self) -> str:
+        if self in (self.GRIN_TRANSFER_COUPLES_BEAM_AXES, self.GRIN_TRANSFER_COUPLES_MERIDIONAL_AXES):
+            return ("The Gaussian model has no alternative for this rod's coupled axes. For geometry at monitor crossings, "
+                    "use 'os-optics results rays RUN --path PATH_ID' on a saved run with full ray data.")
+        if self is self.GRATING_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES:
+            return ("Use 'os-optics results grating-orders RUN' on the saved run to inspect the ray-traced order "
+                    "directions. The Gaussian state remains unavailable.")
+        return ("For tilt or decenter studies, save the run with --out-dir RUN --ray-data full. Use "
+                "'os-optics results rays RUN --path PATH_ID' for this path's monitor crossings. "
+                "'os-optics results imaging RUN --monitor ID' may select another path. Check the path and "
+                "the state of the ray-traced geometric_spot_rms_radius.")
+
+
 _TRUNCATION = (IssueFact("loss_fraction", None, "share of the beam's power the aperture takes"),)
 
 ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
     ErrorCode.GAUSSIAN_TRUNCATION: _TRUNCATION,
     ErrorCode.GAUSSIAN_SEVERE_TRUNCATION: _TRUNCATION,
+    ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM: (
+        IssueFact("failed_alignment", None, "GaussianAlignment identifying the failed axis alignment or coupling check"),
+    ),
     ErrorCode.RETARDER_OBLIQUE_INCIDENCE: (
         IssueFact("aoi_deg", "deg", "angle of incidence on the polarizing element"),
         IssueFact("warn_deg", "deg", "angle above which the thin-element polarization model is reported (retarder_warn_aoi_deg)"),
