@@ -125,7 +125,9 @@ The preview package (manifest `3.1`) is bound to the plan revision and its desig
 
 `draw` exits 65 with `DRAWING_NOTHING_TO_DIMENSION` when it cannot produce any dimensions. In `error.details`, `code` is `DETAIL_NOTHING_TO_DIMENSION`. The `reason` is `NO_MOUNTED_PART` if the scene contains only the board, or `NO_DIMENSIONABLE_FEATURE` if other parts are present but none of the drawing rules apply.
 
-`board_item_id` identifies the board and `scene_parts` lists the part IDs. `anchor_items` lists up to 64 plan items outside the scene in item ID order. Each entry gives `item_id`, `role`, `design_instance_id`, `supply` and `supply_reason`. `anchor_items_total` counts them all. `mountable` lists each optic the current mechanical catalog can mount, with its `item_id` and any required supply changes in `ops`. Both `mountable` and `remedy` consider all items, even those beyond the first 64.
+`board_item_id` identifies the board and `scene_parts` lists the part IDs. `anchor_items` lists up to 64 plan items outside the scene in item ID order. Each entry gives `item_id`, `role`, `design_instance_id`, `supply` and `supply_reason`. `anchor_items_total` counts them all.
+
+`mountable` lists each optic that OpenSci offers to mount and that the current mechanical catalog can hold in its design orientation. Each entry gives its `item_id` and any required supply changes in `ops`. A product supplied unmounted stays off this list even if you own it or change its mounting in the plan. Both `mountable` and `remedy` consider all items, even those beyond the first 64.
 
 | `error.details.remedy` | What you can do |
 | --- | --- |

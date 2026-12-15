@@ -2136,6 +2136,11 @@ or `NO_DIMENSIONABLE_FEATURE` when other parts are present. `anchor_items` lists
 The [detail tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_plan_detail_drawing.py) cover both
 reasons and an optic beyond the list limit.
 
+Where the context resolves optical products, `mountable` applies the
+[same product eligibility rule as derive](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/optics.py)
+before checking mechanical fit. A [supply or mounting edit](https://github.com/JunLin615/os-optics/blob/main/tests/test_plan_json_api.py)
+can leave a product without its original supply reason. The catalog still determines whether OpenSci offers mounting.
+
 `remedy` is `SET_SUPPLY_OPENSCI` when any `mountable` entry needs a supply change, or `REDERIVE` when all the
 mountable optics already come from OpenSci. With no mountable optics, a `COMPONENT` with reason `NOT_IN_CATALOG`
 suggests a possible Project change (`REPLACE_WITH_CATALOG_OPTIC`). Otherwise `remedy` is JSON `null`.

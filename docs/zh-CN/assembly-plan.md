@@ -125,7 +125,9 @@ os-optics assembly plan draw plan --out drawing             # 你的设计的装
 
 没有可标注的尺寸时，`draw` 返回 `DRAWING_NOTHING_TO_DIMENSION`，退出码为 65。`error.details` 中的 `code` 为 `DETAIL_NOTHING_TO_DIMENSION`，`reason` 说明原因。`NO_MOUNTED_PART` 表示场景里只有面包板，`NO_DIMENSIONABLE_FEATURE` 表示场景里还有其他零件，但没有特征符合尺寸标注规则。
 
-`board_item_id` 指明面包板，`scene_parts` 列出场景内的零件 ID。`anchor_items` 按项目 ID 排序，最多列出 64 个未作为场景零件的项目。每项包含 `item_id`、`role`、`design_instance_id`、`supply` 和 `supply_reason`。`anchor_items_total` 给出总数。`mountable` 列出当前机械目录能安装的光学元件，每项包含 `item_id` 和变更供货方所需的操作 `ops`。`mountable` 和 `remedy` 的判断覆盖全部项目，包括排在前 64 个之后的项目。
+`board_item_id` 指明面包板，`scene_parts` 列出场景内的零件 ID。`anchor_items` 按项目 ID 排序，最多列出 64 个未作为场景零件的项目。每项包含 `item_id`、`role`、`design_instance_id`、`supply` 和 `supply_reason`。`anchor_items_total` 给出总数。
+
+`mountable` 列出 OpenSci 提供安装服务且当前机械目录能按设计朝向安装的光学元件。每项包含 `item_id` 和变更供货方所需的操作 `ops`。对于只供货、不提供安装的产品，即使你自备该元件或在方案中修改了安装方式，它也不会列入其中。`mountable` 和 `remedy` 的判断覆盖全部项目，包括排在前 64 个之后的项目。
 
 | `error.details.remedy` | 可以采取的操作 |
 | --- | --- |

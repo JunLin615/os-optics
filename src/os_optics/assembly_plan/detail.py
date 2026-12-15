@@ -208,13 +208,22 @@ DEMOTION_CODES = frozenset({"UNSUPPORTED_OPTIC_ORIENTATION", "MOUNT_NOT_FOUND"})
 
 def _mountable(item: Any, context: Any, revision: AssemblyPlanRevisionV1) -> dict[str, Any] | None:
     """``{"item_id", "ops"}`` when a re-derive (``derive --from``) with the context's mechanical catalog would mount the
-    ANCHOR catalog optic ``item`` after ``ops``: an optic you own of a catalog product with known mechanics takes
+    ANCHOR catalog optic ``item`` after ``ops``: an optic you own of an eligible product with known mechanics takes
     ``set_supply OPENSCI``; an OpenSci-supplied one placed as an anchor takes no op. None for every other item, and for
     an optic the derivation would place as an anchor again (``_demoted_again``)."""
 
     if (item.role is not ItemRoleV1.OPTIC or item.mounting is not MountingV1.ANCHOR
             or item.identity.kind is not ItemIdentityKindV1.OS_OPT):
         return None
+    # An edit or customer ownership can hide OPENSCI_SUPPLIED_UNMOUNTED. Use the same product rule as classify
+    # when the context resolves products. Plain projection inputs carry mechanics only.
+    product_of = getattr(context, "product", None)
+    if product_of is not None:
+        from .optics import mounted_by_opensci
+
+        product = product_of(item.identity.opensci_sku)
+        if product is None or not mounted_by_opensci(product):
+            return None
     optic_mechanics = getattr(context, "optic_mechanics", None)
     mechanics = None if optic_mechanics is None else optic_mechanics(item)
     if mechanics is None:
