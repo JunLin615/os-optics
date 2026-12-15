@@ -64,7 +64,7 @@ combination are three different statements; the catalog keeps them apart.
 
 | Entry | Workflow | Status |
 |---|---|---|
-| `optimization-tolerance` | os-optics-kit for tolerance sweeps and sensitivity rankings. SciPy, Optuna or BoTorch for custom optimization and SALib for global sensitivity analysis. | verified example |
+| `optimization-tolerance` | [Map tolerances to Project edits](../en/tolerances.md) and check zero offsets before using os-optics-kit for tolerance sweeps and sensitivity rankings. SciPy, Optuna or BoTorch for custom optimization and SALib for global sensitivity analysis. | verified example |
 | `scalar-diffraction-imaging` | LightPipes / prysm / POPPY (Diffractio): diffraction, PSF, spatial filtering from the handoff export | verified example |
 | `vector-doe-inverse-design` | Diffractio, TorchOptics, Chromatix: DOE / SLM, vector focusing, inverse design (an LCOS or DMD pattern's own diffraction: native `modulator.*` and `os-optics results modulator`; patterns: `os-optics-kit modulator`; an LCOS cell's phase response: os-optics-lc) | guidance |
 | `cavity-interferometer` | Finesse 3: cavities and interferometers | guidance |

@@ -538,12 +538,14 @@ def _do_transform(ws: OpticalWorkspaceV1, request: dict[str, Any], _module: Any,
         raise refuse(_E.REQUEST_INVALID, "a transform gives translation_mm and / or rotation")
     frame_name, (frame_p, frame_q) = _frame(ws, request.get("frame"))
     framed = not rot.is_identity(frame_q)
-    q_design = None
-    if q_local is not None:
-        q_design = rot.normalize_quaternion(rot.multiply(rot.multiply(frame_q, q_local), rot.conjugate(frame_q))) if framed else q_local
+    q_design = q_local
+    if framed and q_local is not None and not rot.is_identity(q_local):
+        q_design = rot.normalize_quaternion(rot.multiply(rot.multiply(frame_q, q_local), rot.conjugate(frame_q)))
     d = (0.0, 0.0, 0.0) if translation is None else (rot.rotate(frame_q, translation) if framed else translation)
     pivot = _pivot(ws, request.get("pivot", "frame_origin"), selection, frame_p, frame_q)
-    rigid = _Rigid(q_design, pivot, d)
+    # Report an explicit identity rotation, but avoid pivot arithmetic and re-normalizing the nominal quaternion.
+    # Either can change the Project hash at zero tilt.
+    rigid = _Rigid(None if q_design == rot.IDENTITY else q_design, pivot, d)
     project = ws.project
     payload = ws.payload()
     components = {c["instance_id"]: c for c in payload["project"].get("components", [])}
