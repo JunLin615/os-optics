@@ -100,6 +100,7 @@ def test_a_drawing_with_nothing_to_dimension_is_refused_with_its_own_code():
     assert drawing["ok"] is False and drawing["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION"
     details = drawing["error"]["details"]
     assert details["code"] == "DETAIL_NOTHING_TO_DIMENSION" and details["reason"] == "NO_MOUNTED_PART"
+    assert details["remedy"] == "SET_SUPPLY_OPENSCI"
     assert details["mountable"][0] == {"item_id": "opt-1", "ops": [{"op": "set_supply", "item_id": "opt-1", "supply": "OPENSCI"}]}
     assert "next" not in drawing["error"] and "findings" not in details
     # the ops are plan ops as they stand: apply_assembly_plan_ops takes them unchanged

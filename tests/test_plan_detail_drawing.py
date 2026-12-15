@@ -7,6 +7,7 @@ build-time output text gate and the output verifier (tests/conftest.py). Synthet
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 
 import pytest
 
@@ -19,7 +20,8 @@ from os_optics.assembly_drawing.generate import drawing_output_files, unrelated_
 from os_optics.assembly_plan import findings as f
 from os_optics.assembly_plan.contract import (AssemblyPlanError, AssemblyPlanErrorCode, FindingBasisV1, FindingCheckV1,
                                               FindingSourceV1, PlanFindingCodeV1)
-from os_optics.assembly_plan.detail import assembly_detail_dimensions, project_plan_detail, setting_bases_of
+from os_optics.assembly_plan.detail import (ANCHOR_ITEMS_LIMIT, NOTHING_TO_DIMENSION_MESSAGE, assembly_detail_dimensions,
+                                           project_plan_detail, setting_bases_of)
 from os_optics.assembly_plan.drawing import EXIT_DIAGNOSTIC, EXIT_DRAWING, PREVIEW_ARCHIVE_NAME, blocking_findings, plan_drawing
 from os_optics.assembly_plan.projection import project_plan
 
@@ -77,7 +79,7 @@ def test_a_package_of_another_revision_or_basis_is_refused(reference):
     assert caught.value.details["code"] == "DETAIL_PROVENANCE_MISMATCH"
 
 
-def _anchor_only() -> tuple:
+def _anchor_content() -> dict:
     """The reference revision with its lens customer-owned and placed as an anchor: the scene holds only the board."""
 
     data = fx.content()
@@ -89,7 +91,11 @@ def _anchor_only() -> tuple:
     lens["placement"] = {"pose_in_lab": lens["placement"]["pose_in_lab"], "assembly_order": 1}
     data["items"] = [i for i in data["items"] if i["item_id"] not in ("mnt-1", "pst-1", "hld-1")]
     data["links"] = []
-    rev = fx.revision(data)
+    return data
+
+
+def _anchor_only() -> tuple:
+    rev = fx.revision(_anchor_content())
     return rev, fx.context(rev)
 
 
@@ -106,6 +112,7 @@ def test_a_customer_owned_anchor_optic_names_its_catalog_model():
     assert error.code is AssemblyPlanErrorCode.DRAWING_NOTHING_TO_DIMENSION
     details = error.details
     assert details["code"] == "DETAIL_NOTHING_TO_DIMENSION" and details["reason"] == "NO_MOUNTED_PART"
+    assert details["remedy"] == "SET_SUPPLY_OPENSCI"
     assert details["scene_parts"] == ["brd-1"] and details["board_item_id"] == "brd-1"
     lens = next(a for a in details["anchor_items"] if a["item_id"] == "opt-1")
     assert lens == {"item_id": "opt-1", "role": "OPTIC", "design_instance_id": "L1", "supply": "CUSTOMER_OWNED",
@@ -114,6 +121,44 @@ def test_a_customer_owned_anchor_optic_names_its_catalog_model():
     assert [a["item_id"] for a in details["anchor_items"]] == sorted(a["item_id"] for a in details["anchor_items"])
     assert details["mountable"] == [{"item_id": "opt-1", "ops": [{"op": "set_supply", "item_id": "opt-1", "supply": "OPENSCI"}]}]
     assert "findings" not in details and error.as_dict()["code"] == "DRAWING_NOTHING_TO_DIMENSION"
+
+
+def test_a_scene_with_a_holder_but_no_dimensionable_feature(reference):
+    rev, ctx, package = reference
+    # Synthetic scene: a board and a holder without a fixation hole or a post.
+    parts = (package.scene.part("brd-1"), package.scene.part("hld-1"))
+    scene = package.scene.model_copy(update={"parts": parts, "fixations": (), "settings": ()})
+    assert assembly_detail_dimensions(scene) == ()
+    with pytest.raises(AssemblyPlanError) as caught:
+        project_plan_detail(replace(package, scene=scene), rev, ctx)
+    error = caught.value
+    assert error.code is AssemblyPlanErrorCode.DRAWING_NOTHING_TO_DIMENSION
+    assert error.details["reason"] == "NO_DIMENSIONABLE_FEATURE"
+    assert error.details["scene_parts"] == ["brd-1", "hld-1"]
+    assert error.message != NOTHING_TO_DIMENSION_MESSAGE
+    assert error.details["remedy"] is None
+
+
+def test_only_the_anchor_list_is_truncated():
+    data = fx.with_declared_envelope(_anchor_content())
+    envelope = fx.item(data, "env-1")
+    data["items"].extend({**envelope, "item_id": f"env-{i}"} for i in range(2, 65))
+    data["items"].sort(key=lambda item: item["item_id"])
+    data["id_counters"]["env"] = 64
+    rev = fx.revision(data)
+    ctx = fx.context(rev)
+    with pytest.raises(AssemblyPlanError) as caught:
+        project_plan_detail(project_plan(rev, ctx).package, rev, ctx)
+    assert caught.value.code is AssemblyPlanErrorCode.DRAWING_NOTHING_TO_DIMENSION
+    details = caught.value.details
+    ids = sorted(item.item_id for item in rev.items if item.is_anchor)
+    assert details["anchor_items_total"] == len(ids) == 66
+    assert ANCHOR_ITEMS_LIMIT == 64
+    assert [item["item_id"] for item in details["anchor_items"]] == ids[:ANCHOR_ITEMS_LIMIT]
+    # The mountable optic sorts after the 64 listed anchors.
+    assert ids[-1] == "opt-1"
+    assert [item["item_id"] for item in details["mountable"]] == ["opt-1"]
+    assert details["remedy"] == "SET_SUPPLY_OPENSCI"
 
 
 def test_an_anchor_optic_the_derivation_could_not_mount_is_not_mountable():

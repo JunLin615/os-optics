@@ -121,7 +121,22 @@ os-optics view plan --finding f-1a2b3c4d5e6f                # 聚焦某个发现
 os-optics assembly plan draw plan --out drawing             # 你的设计的装配图（SVG 和 PDF）
 ```
 
-预览包（清单 `3.1`）绑定到方案修订版及其设计 BOM。包含你自己的 `USER-MECH` 硬件的方案暂时没有预览包，但方案检查仍然运行。布局检查通过时 `draw` 写出详细装配图（schema `4.2`）。方案有方案级错误或未知发现项时拒绝绘图（`PLAN_HAS_FINDINGS`，并列出这些发现项）；加 `--diagnostic` 时对未通过的布局检查写出诊断图（退出码 2）。如果方案中没有任何光学元件由 OpenSci 硬件安装在面包板上，图纸就没有可标注的尺寸：每个光学元件和组件都是你自己的或未安装的，导入的处方就是这种情况。`draw` 以 `DRAWING_NOTHING_TO_DIMENSION` 拒绝这样的方案，并列出这些项目。对于机械目录中有安装座能够夹持的目录光学元件（`mountable`），它打印一条针对所绘修订版的编辑命令，让 OpenSci 供货并在方案自己的面包板上、在它们原来的位置安装它们，然后是绘图命令。面包板、你的客户光学平台、记录的推导设置和绑定的光学运行都保持不变。`--expect-base` 把编辑绑定到所绘的修订版：如果方案此后有变化，编辑会被拒绝（`BASE_CHANGED`），不写入任何内容；重新绘图即可得到当前的命令。该编辑无法应用时，命令改为用记录的设置把所绘的 Project 推导到单独的方案 `NEW_PLAN_DIR`，你绘制的方案不变。绘制较早的修订版（`--revision N`）时只打印针对修订版 N 的只读命令和绘制最新修订版的命令，不打印编辑；没有安装座能够夹持（`MOUNT_NOT_FOUND`）或朝向不受支持的光学元件不会给出这样的命令。`preview`、`view` 和 `bom --design` 仍然可以展示这样的方案。图纸从不上传。`--locale zh-CN` 以简体中文绘图。
+预览包（清单 `3.1`）绑定到方案修订版及其设计 BOM。包含你自己的 `USER-MECH` 硬件的方案暂时没有预览包，但方案检查仍然运行。布局检查通过时 `draw` 写出详细装配图（schema `4.2`）。方案有方案级错误或未知发现项时拒绝绘图（`PLAN_HAS_FINDINGS`，并列出这些发现项）；加 `--diagnostic` 时对未通过的布局检查写出诊断图（退出码 2）。
+
+没有可标注的尺寸时，`draw` 返回 `DRAWING_NOTHING_TO_DIMENSION`，退出码为 65。`error.details` 中的 `code` 为 `DETAIL_NOTHING_TO_DIMENSION`，`reason` 说明原因。`NO_MOUNTED_PART` 表示场景里只有面包板，`NO_DIMENSIONABLE_FEATURE` 表示场景里还有其他零件，但没有特征符合尺寸标注规则。
+
+`board_item_id` 指明面包板，`scene_parts` 列出场景内的零件 ID。`anchor_items` 按项目 ID 排序，最多列出 64 个未作为场景零件的项目。每项包含 `item_id`、`role`、`design_instance_id`、`supply` 和 `supply_reason`。`anchor_items_total` 给出总数。`mountable` 列出当前机械目录能安装的光学元件，每项包含 `item_id` 和变更供货方所需的操作 `ops`。`mountable` 和 `remedy` 的判断覆盖全部项目，包括排在前 64 个之后的项目。
+
+| `error.details.remedy` | 可以采取的操作 |
+| --- | --- |
+| `SET_SUPPLY_OPENSCI` | 至少有一个可安装的光学元件由你自备。安装前，用 `mountable` 中的 `set_supply` 操作将这些元件改为由 OpenSci 供货。 |
+| `REDERIVE` | 可安装的光学元件均已由 OpenSci 供货。用当前机械目录重新推导方案即可安装，无需更改供货方。 |
+| `REPLACE_WITH_CATALOG_OPTIC` | 当前机械目录无法安装已有的光学元件。如果设计允许，可以把 Project 中的非目录组件换成可安装的目录光学元件，重新推导方案，并在使用前检查新的光学设计。 |
+| `null` | 根据当前项目和机械目录，暂时没有可推荐的操作。 |
+
+如果 `mountable` 列出了光学元件，命令行工具会先在内存中检查编辑方案是否可行。可行时，输出会依次给出 `edit` 和 `draw` 命令。编辑时，`set_supply` 按需修改供货方，`set_mounting` 用 `CHAIN` 将元件安装在原位。面包板、客户光学平台、记录的推导设置和绑定的光学运行都保持不变。`--require-check` 检查编辑结果，`--expect-base` 把编辑绑定到所绘的修订版。如果方案此后有变化，编辑会以 `BASE_CHANGED` 停止，不写入任何内容。重新运行 `draw` 即可得到当前的命令。
+
+如果无法应用编辑，输出的命令会用原有设置把所绘的 Project 推导到单独的方案 `NEW_PLAN_DIR`，保留原方案。绘制较早的修订版（`--revision N`）时，只打印针对修订版 N 的只读命令和绘制最新修订版的命令。找不到匹配的安装座（`MOUNT_NOT_FOUND`）或朝向不受支持的光学元件不会得到安装命令。`preview`、`view` 和 `bom --design` 仍然可以展示该方案。图纸从不上传。`--locale zh-CN` 以简体中文绘图。
 
 ## 物料清单
 
