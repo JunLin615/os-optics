@@ -183,6 +183,7 @@ viewer.setCameraPose(JSON.parse(saved))
 You can pass the saved pose to another viewer when it is ready. The pose includes `projection`, eye `position`,
 `target`, `up`, `near`, `far`, `zoom`, the selected `view` and orthographic bounds where applicable.
 On resize, `auto_frame` preserves the region to fit. A value of `null` keeps the manual camera.
+If the new window dimensions prevent a valid fit, the viewer keeps the last valid camera.
 `setCameraPose` draws the restored view immediately and returns `true`. Invalid poses return `false` without changing the view.
 
 ## Export tables

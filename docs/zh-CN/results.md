@@ -162,6 +162,7 @@ viewer.setCameraPose(JSON.parse(saved))
 另一个查看器加载完成后，也可以用保存的姿态恢复视角。姿态包括投影方式 `projection`、相机位置 `position`、
 目标点 `target`、向上方向 `up`、近远裁剪距离 `near` 和 `far`、缩放倍数 `zoom`、选中的预设 `view`，以及正交投影的边界。
 窗口大小改变时，查看器按 `auto_frame` 中保存的区域重新取景。值为 `null` 时保留手动调整的视角。
+如果新的窗口尺寸导致取景计算无效，查看器会保留上一次有效的视角。
 `setCameraPose` 会立即绘制恢复的视图并返回 `true`。若姿态无效，则返回 `false`，当前视图保持不变。
 
 ## 导出表格

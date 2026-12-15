@@ -186,6 +186,9 @@ def test_public_camera_pose_preserves_manual_views_and_tracks_reader_changes(bro
         assert matrix[10] == pytest.approx(-(pose["far"] + pose["near"]) / (pose["far"] - pose["near"]))
         _resize(page, WINDOWS[2])
         assert page.evaluate(GET_POSE)["position"] == pytest.approx(pose["position"], abs=POSE_TOLERANCE)
+        # OrbitControls limits the polar angle of an orbit. A saved eye near the pole must still round-trip.
+        pose.update(position=[1e-4, 0, 1000], target=[0, 0, 0], up=[0, 0, 1], far=2000)
+        _assert_restored(page, pose)
         page.evaluate("() => window.__opensciViewer.setView('iso')")
         assert page.evaluate(GET_POSE)["zoom"] == 1
         page.evaluate("() => window.__opensciViewer.setView('plane_zx')")
@@ -235,7 +238,10 @@ def test_public_camera_pose_is_detached_and_invalid_input_is_atomic(browser, pag
             {zoom: Number.MIN_VALUE}, {zoom: Number.MAX_VALUE}, {near: 1e-310},
             {projection: "orthographic", left: -1e308, right: 1e308, bottom: -2, top: 2},
             {auto_frame: true}, {auto_frame: {...f, aim: [1]}}, {auto_frame: {...f, dir: f.up}},
-            {auto_frame: {...f, min: [10, 0, 0], max: [0, 1, 1]}}];
+            {auto_frame: {...f, min: [10, 0, 0], max: [0, 1, 1]}},
+            {auto_frame: {...f, min: [-1e154, 0, 0], max: [1e154, 1, 1]}},
+            {auto_frame: {...f, aim: [1e154, 0, 0]}},
+            {auto_frame: {...f, aim: null, min: [1e18, 1e18, 1e18], max: [1e18, 1e18, 1e18]}}];
           bad.forEach((change, i) => {
             const candidate = change && Object.keys(change).length ? {...p, zoom: 3, ...change} : change;
             if (v.setCameraPose(candidate) !== false || JSON.stringify(v.getCameraPose()) !== before) failures.push(i);
@@ -243,6 +249,31 @@ def test_public_camera_pose_is_detached_and_invalid_input_is_atomic(browser, pag
           return failures;
         }""")
         assert problems == [] and not errors
+    finally:
+        context.close()
+
+
+def test_an_unsafe_refit_on_resize_preserves_the_last_renderable_camera(browser, page_url):
+    context, page, errors = _open(browser, page_url, WINDOWS[0], 1)
+    try:
+        result = page.evaluate("""() => {
+          const v = window.__opensciViewer, pose = v.getCameraPose(), stage = document.getElementById("stage");
+          // At this aspect the fit is representable, but a very narrow viewport puts the eye outside WebGL's range.
+          pose.auto_frame = {dir: [0, 0, 1], up: [0, 1, 0], aim: null, min: [-3e35, 0, 0], max: [3e35, 1, 1]};
+          if (!v.setCameraPose(pose)) return "initial pose rejected";
+          v.resize();
+          const before = JSON.stringify(v.getCameraPose()), projection = v.camera.projectionMatrix.clone();
+          if (v.getCameraPose().position[2] < 1e35) return "initial fit skipped";
+          stage.style.width = "1px";
+          v.resize();
+          if (v.width !== 1) return "stage did not resize";
+          if (JSON.stringify(v.getCameraPose()) !== before || !projection.equals(v.camera.projectionMatrix)) return "camera changed";
+          if (!v.camera.matrixWorld.elements.every(Number.isFinite)) return "invalid world transform";
+          stage.style.width = "";
+          v.resize();
+          return v.setCameraPose(v.getCameraPose());
+        }""")
+        assert result is True and not errors
     finally:
         context.close()
 

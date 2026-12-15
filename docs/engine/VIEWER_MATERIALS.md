@@ -120,8 +120,10 @@ on, a drag across the beam turns the view about the beam, like rolling a rod und
 Once `window.__opensciViewer` is available on the local or self-contained page, call `getCameraPose()` on that
 object to capture the current camera, including changes from the controls. The result is a detached JSON object.
 Call `setCameraPose(pose)` on the destination viewer to draw the saved view immediately. It returns `true` on
-success. Invalid input returns `false` and leaves the current view unchanged. The viewer copies the input and
-checks that the projection and its inverse are finite before switching cameras.
+success. Invalid input returns `false` and leaves the current view unchanged. Before switching cameras the viewer
+copies the input, tries the saved fit at the current aspect ratio and checks both the requested and fitted views.
+The eye must remain distinct from the target after rounding, and the camera transforms and projection matrices
+must be finite at WebGL precision.
 
 | Field | Meaning |
 | --- | --- |
@@ -134,7 +136,8 @@ checks that the projection and its inverse are finite before switching cameras.
 
 On resize an auto-framed camera fits the saved box again, even if the new scene has different bounds. A manual camera
 keeps the eye, target and zoom. Its orthographic bounds keep their centre and height while their width follows the
-new aspect ratio. To change the eye or target by hand, set `auto_frame` and `view` to `null` in the saved object.
+new aspect ratio. If the new aspect ratio would produce an invalid camera, the viewer keeps the last valid camera
+and retries on the next resize. To change the eye or target by hand, set `auto_frame` and `view` to `null` in the saved object.
 
 The [viewer implementation](../../src/os_optics/viewer/assets/viewer.js) and
 [Chromium tests](../../tests/test_viewer_browser_pose.py) cover both projections, transfers between pages, resize
