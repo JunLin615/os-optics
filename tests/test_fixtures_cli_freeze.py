@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from os_optics import SCHEMA_VERSION, ValidationRequest, validate, validate_json
+from os_optics import SCHEMA_VERSION, NumericalConfig, ValidationRequest, validate, validate_json
 from os_optics.compare import compare_results
-from os_optics.manifest import hash_exact
+from os_optics.manifest import hash_exact, hash_quantized
 
 from fixture_scenes import FIXTURES
-from generate_fixtures import FREEZE_FILE, REQ_DIR, SNAP_DIR, canonical_request_text, freeze_hashes, snapshot_text
+from generate_fixtures import FREEZE_FILE, REQ_DIR, SNAP_DIR, canonical_request_text, freeze_hashes, snapshot_text, write_snapshot
 from identity_mask import IDENTITY_BOUND_MANIFEST_HASHES, IDENTITY_MANIFEST_FIELDS, IDENTITY_MASK, mask_request_identity, masked_input_hash, masked_project_hash
 
 NAMES = sorted(FIXTURES)
@@ -133,6 +134,74 @@ def test_exact_snapshot_comparison_sees_the_last_bit():
     assert _exact_differences({**stored, "a": [1.0, {"b": 0.3}]}, stored) == ["a[1].b: 0.3 != 0.30000000000000004"]
     assert _exact_differences({**stored, "n": 1.0}, stored) == ["n: type float != int"]
     assert _exact_differences({**stored, "flag": 1}, stored) == ["flag: type int != bool"]
+
+
+@pytest.mark.parametrize("freeze", [False, True])
+def test_regeneration_preserves_control_roundoff(tmp_path: Path, monkeypatch, freeze):
+    """Inject the two one-ULP differences seen on Linux, irrespective of the host running this test."""
+    import generate_fixtures
+
+    name = "control_recoverability"
+    monkeypatch.setattr(generate_fixtures, "FIXTURES", {name: FIXTURES[name]})
+    monkeypatch.setattr(generate_fixtures, "REQ_DIR", tmp_path / "requests")
+    monkeypatch.setattr(generate_fixtures, "SNAP_DIR", tmp_path)
+    monkeypatch.setattr(generate_fixtures, "FREEZE_FILE", tmp_path / "contract_freeze.json")
+    monkeypatch.setattr(generate_fixtures, "LAST_PUBLISHED_VERSION", "0.0.0")
+    monkeypatch.setattr(generate_fixtures, "LAST_PUBLISHED_SCHEMA_VERSION", "0.0.0")
+    monkeypatch.setattr(sys, "argv", ["generate_fixtures.py"] + (["--freeze", "--unreleased"] if freeze else []))
+    path = tmp_path / f"{name}.json"
+    fresh = snapshot_text(FIXTURES[name]())
+    stored = json.loads(fresh)
+    cases = stored["control"]["recoverability_cases"]
+    for i, axis in enumerate(("M/yaw", "M/pitch")):
+        state = cases[i]["run"]["final_state"]
+        state[axis] = math.nextafter(state[axis], -math.inf)
+    baseline = (json.dumps(stored, indent=1, sort_keys=True) + "\n").encode()
+    assert baseline != fresh.encode()
+    path.write_bytes(baseline)
+    generate_fixtures.main()
+    assert path.read_bytes() == baseline
+    assert generate_fixtures.FREEZE_FILE.exists() == freeze
+
+
+def test_control_roundoff_can_cross_a_result_hash_boundary(tmp_path: Path):
+    cfg = NumericalConfig()
+
+    def snapshot(value):
+        body = {"control": {"x": value}, "manifest": None}
+        digest = hash_quantized(body, cfg.hash_float_sig_digits, cfg.hash_float_abs_floor)
+        return json.dumps({**body, "manifest": {"result_hash": digest}})
+
+    floor = cfg.hash_float_abs_floor
+    stored, fresh = snapshot(math.nextafter(floor, 0.0)), snapshot(floor)
+    assert json.loads(stored)["manifest"] != json.loads(fresh)["manifest"]
+    path = tmp_path / "snapshot.json"
+    path.write_bytes(stored.encode())
+    write_snapshot(path, fresh)
+    assert path.read_bytes() == stored.encode()
+
+
+def test_snapshot_writer_records_real_changes(tmp_path: Path):
+    """Do not hide a control regression or even one bit outside control behind tolerated LAPACK drift."""
+    path = tmp_path / "control_recoverability.json"
+    baseline = (SNAP_DIR / path.name).read_bytes()
+    fresh = json.loads(baseline)
+    state = fresh["control"]["recoverability_cases"][0]["run"]["final_state"]
+    state["M/yaw"] = math.nextafter(state["M/yaw"], math.inf)
+
+    def check_recording():
+        path.write_bytes(baseline)
+        text = json.dumps(fresh, indent=1, sort_keys=True) + "\n"
+        write_snapshot(path, text)
+        assert path.read_bytes() == text.encode()
+
+    observation = fresh["observations"][0]
+    power = observation["total_power_W"]
+    observation["total_power_W"] = math.nextafter(power, math.inf)
+    check_recording()
+    observation["total_power_W"] = power
+    state["M/yaw"] += 1e-5
+    check_recording()
 
 
 @pytest.mark.parametrize("name", NAMES)

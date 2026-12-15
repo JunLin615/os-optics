@@ -30,6 +30,7 @@ sys.path.insert(0, str(HERE))
 
 from os_optics import SCHEMA_VERSION, __version__, validate  # noqa: E402
 from os_optics._version import LAST_PUBLISHED_SCHEMA_VERSION, LAST_PUBLISHED_VERSION  # noqa: E402
+from os_optics.compare import compare_results  # noqa: E402
 from os_optics.contracts import ValidationRequest  # noqa: E402
 from fixture_scenes import FIXTURES  # noqa: E402
 from identity_mask import mask_result_identity, request_without_identity  # noqa: E402
@@ -46,6 +47,33 @@ def canonical_request_text(request: ValidationRequest) -> str:
 def snapshot_text(request: ValidationRequest) -> str:
     result = json.loads(validate(request).model_dump_json())
     return json.dumps(mask_result_identity(result, request), indent=1, sort_keys=True) + "\n"
+
+
+def _only_control_drift(path: Path, text: str) -> bool:
+    """LAPACK may change the last bits of control. Keep a complete recording only if everything else agrees."""
+    fresh = json.loads(text)
+    if fresh.get("control") is None or not path.is_file():
+        return False
+    try:
+        stored = json.loads(path.read_bytes())
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return False  # Regeneration also repairs a truncated snapshot.
+    if not isinstance(stored, dict) or not isinstance(stored.get("control"), dict):
+        return False
+    if compare_results({"control": fresh["control"]}, {"control": stored["control"]}):
+        return False
+    # As in test_result_matches_stored_snapshot_exactly, a control value crossing a quantization boundary
+    # can move result_hash. Compare the rest as JSON so even a type change from 1 to 1.0 is recorded.
+    manifest = stored.get("manifest")
+    if fresh["control"] != stored["control"] and isinstance(manifest, dict) and "result_hash" in manifest:
+        manifest["result_hash"] = fresh["manifest"]["result_hash"]
+    stored["control"] = fresh["control"]
+    return json.dumps(fresh, sort_keys=True) == json.dumps(stored, sort_keys=True)
+
+
+def write_snapshot(path: Path, text: str) -> None:
+    if not _only_control_drift(path, text):
+        path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def frozen_models() -> dict[str, type]:
@@ -135,7 +163,7 @@ def main() -> None:
     for name, factory in FIXTURES.items():
         request = factory()
         (REQ_DIR / f"{name}.json").write_text(canonical_request_text(request), encoding="utf-8", newline="\n")
-        (SNAP_DIR / f"{name}.json").write_text(snapshot_text(request), encoding="utf-8", newline="\n")
+        write_snapshot(SNAP_DIR / f"{name}.json", snapshot_text(request))
         print("wrote", name)
     if "--freeze" in sys.argv:
         write_freeze_baseline(unreleased="--unreleased" in sys.argv)
