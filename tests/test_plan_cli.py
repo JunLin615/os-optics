@@ -128,6 +128,18 @@ def test_show_recovers_a_write_interrupted_after_the_journal(tmp_path, project_f
     assert "restored" not in run("assembly", "plan", "show", str(plan))[2]
 
 
+def test_rederive_reports_repair_even_when_the_output_is_refused(tmp_path, project_file):
+    source = tmp_path / "source"
+    run("assembly", "plan", "derive", str(project_file), "--out", str(source))
+    out = tmp_path / "out"
+    for expected in (0, 65):
+        (source / "plan.json").unlink()
+        code, _, err = run("assembly", "plan", "derive", str(project_file), "--from", str(source), "--out", str(out))
+        assert code == expected
+        assert "restored plan.json" in err and "revision 1" in err
+        assert (source / "plan.json").read_bytes() == (source / "revisions" / "r0001.json").read_bytes()
+
+
 def test_user_hardware_makes_the_plan_incomplete_and_preview_refused(tmp_path, project_file):
     plan = tmp_path / "plan"
     run("assembly", "plan", "derive", str(project_file), "--out", str(plan), mechanical=USER_MECHANICAL)

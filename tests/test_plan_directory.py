@@ -187,6 +187,27 @@ def test_a_recovery_never_overwrites_a_newer_writer_or_an_unsafe_staging_path(tm
     assert copy.read_bytes() == revision_bytes(opened.head)
 
 
+def test_repair_checks_the_journal_parent_and_copies_verified_bytes(tmp_path):
+    plan = derive(tmp_path)
+    plan.edit([{"op": "pin", "item_id": "mnt-1", "pinned": True}])
+    journal = plan.path / "history.jsonl"
+    history = journal.read_bytes()
+    first, last = map(json.loads, history.splitlines())
+    last["base_digest"] = "a" * 64
+    journal.write_text(json.dumps(first) + "\n" + json.dumps(last) + "\n")
+    copy = plan.path / "plan.json"
+    copy.unlink()
+    with pytest.raises(ap.AssemblyPlanError) as caught:
+        ap.open_plan(plan.path)
+    assert caught.value.code is AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT
+    assert not copy.exists()
+    journal.write_bytes(history)
+    head = plan.directory.revision_file(2)
+    head.write_bytes(head.read_bytes() + b"\n")
+    assert ap.open_plan(plan.path).verify() == []
+    assert copy.read_bytes() == head.read_bytes()
+
+
 def test_recovery_rechecks_the_journal_after_taking_the_lock(tmp_path, monkeypatch):
     from os_optics.assembly_plan.directory import PlanLock
 

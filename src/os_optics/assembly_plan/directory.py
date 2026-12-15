@@ -143,9 +143,13 @@ class PlanDirectory:
         return self._load_revision(number)
 
     def _load_revision(self, number: int) -> AssemblyPlanRevisionV1:
+        return self._read_revision(number)[0]
+
+    def _read_revision(self, number: int) -> tuple[AssemblyPlanRevisionV1, bytes]:
         path = self.revision_file(number)
         try:
-            revision = AssemblyPlanRevisionV1.model_validate(json.loads(path.read_bytes()))
+            data = path.read_bytes()
+            revision = AssemblyPlanRevisionV1.model_validate(json.loads(data))
         except OSError as exc:
             raise _inconsistent(f"revision {number} cannot be read", [f"{REVISIONS_DIR}/{path.name}: {exc.strerror or exc}"],
                                 self.path) from None
@@ -155,7 +159,7 @@ class PlanDirectory:
         if revision.revision != number:
             raise _inconsistent(f"revision file {path.name} holds revision {revision.revision}",
                                 [f"{REVISIONS_DIR}/{path.name}: revision {revision.revision}"], self.path)
-        return revision
+        return revision, data
 
     def project(self, project_hash: str) -> ProjectDocumentV2:
         path = self.path / PROJECTS_DIR / f"{project_hash}.json"
@@ -198,10 +202,10 @@ class PlanDirectory:
 
         problems, stale = self._inspect()
         if stale is not None:
-            problems.append(f"{PLAN_FILE} is not the head revision {stale.revision}")
+            problems.append(f"{PLAN_FILE} is not the head revision {stale[0]}")
         return problems
 
-    def _inspect(self) -> tuple[list[str], AssemblyPlanRevisionV1 | None]:
+    def _inspect(self) -> tuple[list[str], tuple[int, bytes] | None]:
         """Keep a bad convenience copy separate from any problem with the authoritative files."""
 
         problems: list[str] = []
@@ -217,14 +221,17 @@ class PlanDirectory:
                 problems.append(f"{HISTORY_FILE}: line {seq} names revision {line.result_revision} above the head {head}")
         parent: str | None = None
         revisions: dict[int, AssemblyPlanRevisionV1] = {}
+        head_bytes: bytes | None = None
         for number in range(1, head + 1):
             try:
-                revision = self._load_revision(number)
+                revision, data = self._read_revision(number)
             except AssemblyPlanError as exc:
                 problems += exc.problems
                 parent = None
                 continue
             revisions[number] = revision
+            if number == head:
+                head_bytes = data
             if number > 1 and parent is not None and revision.parent_digest != parent:
                 problems.append(f"revision {number}: parent_digest is not revision {number - 1}'s digest")
             parent = revision.content_digest
@@ -241,8 +248,16 @@ class PlanDirectory:
             revision = revisions.get(line.result_revision)
             if revision is not None and revision.content_digest != line.result_digest:
                 problems.append(f"{HISTORY_FILE}: line {line.seq} names a digest revision {line.result_revision} does not have")
-        head_revision = revisions.get(head)
-        if head_revision is not None:
+            if revision is not None:
+                expected_base = revision.revision - 1 if revision.revision > 1 else None
+                if (line.base_revision, line.base_digest) != (expected_base, revision.parent_digest):
+                    problems.append(f"{HISTORY_FILE}: line {line.seq} does not name the revision's parent")
+                if (line.result.base_digest != line.base_digest or line.result.revision != line.result_revision
+                        or line.result.content_digest != line.result_digest or line.result.plan_id != revision.plan_id
+                        or line.project_hash != revision.bindings.project.project_hash.digest
+                        or line.result.project_hash != line.project_hash or line.result.op_id != line.op_id):
+                    problems.append(f"{HISTORY_FILE}: line {line.seq} has an inconsistent result")
+        if head_bytes is not None:
             path = self.path / PLAN_FILE
             if path.is_symlink() or (path.exists() and not path.is_file()):
                 return [*problems, f"{PLAN_FILE} is not a regular file"], None
@@ -252,11 +267,11 @@ class PlanDirectory:
                 current = b""
             except OSError as exc:
                 return [*problems, f"{PLAN_FILE}: {exc.strerror or exc}"], None
-            if current != revision_bytes(head_revision):
-                return problems, head_revision
+            if current != head_bytes:
+                return problems, (head, head_bytes)
         return problems, None
 
-    def _verified_head_to_restore(self) -> AssemblyPlanRevisionV1 | None:
+    def _verified_head_to_restore(self) -> tuple[int, bytes] | None:
         problems, stale = self._inspect()
         if problems:
             raise _inconsistent("the plan directory is inconsistent", problems, self.path)
@@ -268,19 +283,19 @@ class PlanDirectory:
         stale = self._verified_head_to_restore()
         if stale is None:
             return None
-        number = stale.revision
+        number = stale[0]
         try:
             with self.locked():
                 # Another writer might have advanced or fixed the head since the unlocked inspection.
                 current = self._verified_head_to_restore()
                 if current is None:
                     return None
-                number = current.revision
+                number, data = current
                 temporary = self.path / f".{PLAN_FILE}.partial"
                 if temporary.is_symlink() or (temporary.exists() and
                                               (not temporary.is_file() or temporary.stat().st_nlink != 1)):
                     raise OSError(f"cannot safely replace {temporary.name}")
-                _replace(self.path / PLAN_FILE, revision_bytes(current))
+                _replace(self.path / PLAN_FILE, data)
                 return number
         except OSError as exc:
             error = _inconsistent(f"cannot restore {PLAN_FILE}", [str(exc)], self.path)

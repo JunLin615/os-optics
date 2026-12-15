@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -243,7 +243,7 @@ def _line(lines: list[HistoryLineV1], kind: PlanOriginV1, op_id: str, request_di
 
 def derive_plan(project: Any, *, out_dir: str | Path | None = None, run: Any = None, from_plan: str | Path | None = None,
                 mechanical: Any = None, catalog: Any = None, options: DeriveOptionsV1 | Mapping[str, Any] | None = None,
-                plan_id: str | None = None, op_id: str | None = None) -> PlanResult:
+                plan_id: str | None = None, op_id: str | None = None, on_recovery: Callable[[int], None] | None = None) -> PlanResult:
     """Derive a plan of ``project`` (DESIGN 2.3) and write it: revision 1 of a new plan directory ``out_dir`` (absent or
     empty, else ``PLAN_DIR_NOT_EMPTY``), or with ``from_plan`` a REDERIVE revision of that plan (ids, supply, purchase and
     pins kept; into ``from_plan`` itself when ``out_dir`` is None or the same directory). Without a directory the plan is
@@ -252,7 +252,7 @@ def derive_plan(project: Any, *, out_dir: str | Path | None = None, run: Any = N
     from .derive import derive_plan_content
 
     document = _load_project(project)
-    base_dir = None if from_plan is None else open_plan(from_plan)
+    base_dir = None if from_plan is None else open_plan(from_plan, on_recovery=on_recovery)
     base = None if base_dir is None else base_dir.head
     target = Path(out_dir) if out_dir is not None else (None if base_dir is None else base_dir.path)
     rederive = base_dir is not None and target is not None and target.resolve() == base_dir.path.resolve()
@@ -459,9 +459,11 @@ class OpenPlan:
         return PlanResult(revision=revision, project=context.project, result=result, plan_dir=self.path, check=check)
 
 
-def open_plan(plan_dir: str | Path, *, catalog: Any = None, mechanical: Any = None, verify: bool = True) -> OpenPlan:
+def open_plan(plan_dir: str | Path, *, catalog: Any = None, mechanical: Any = None, verify: bool = True,
+              on_recovery: Callable[[int], None] | None = None) -> OpenPlan:
     """A verified plan directory. If only the head copy is missing or stale, the opener restores it under the
-    write lock and reports its number in ``recovered_revision``. Other inconsistencies give ``PLAN_DIR_INCONSISTENT``.
+    write lock and reports its number in ``recovered_revision`` and to the optional ``on_recovery`` callback.
+    Other inconsistencies give ``PLAN_DIR_INCONSISTENT``.
     Use ``open_plan(path, verify=False).verify()`` to inspect without repairing. ``catalog`` /
     ``mechanical``: the optical catalog and mechanical documents its calls use when they name none (default: the
     releases the plan binds, from the local store and the plan's own copies)."""
@@ -471,6 +473,8 @@ def open_plan(plan_dir: str | Path, *, catalog: Any = None, mechanical: Any = No
         raise AssemblyPlanError(AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT, f"{plan_dir} is not a plan directory (no history.jsonl)",
                                 {"plan_dir": str(plan_dir)}, ["history.jsonl: missing"])
     recovered = directory.require_consistent() if verify else None
+    if recovered is not None and on_recovery is not None:
+        on_recovery(recovered)
     return OpenPlan(directory=directory, catalog=catalog, mechanical=mechanical, recovered_revision=recovered)
 
 
@@ -511,11 +515,12 @@ def apply_plan_ops(revision: AssemblyPlanRevisionV1, project: ProjectDocumentV2,
 
 
 def open_plan_view(plan_dir: str | Path, *, revision: int | None = None,
-                   mechanical: Any = ()) -> tuple[AssemblyPlanRevisionV1, PlanContext, tuple[Any, ...]]:
+                   mechanical: Any = (), on_recovery: Callable[[int], None] | None = None
+                   ) -> tuple[AssemblyPlanRevisionV1, PlanContext, tuple[Any, ...]]:
     """``(revision, context, findings)`` of a plan directory for the viewer (``os-optics view PLAN_DIR``): the revision
     (default the head), its projection context and its findings recomputed with this Engine."""
 
-    plan = open_plan(plan_dir)
+    plan = open_plan(plan_dir, on_recovery=on_recovery)
     target = plan.revision(revision)
     context = plan.context(target, mechanical=mechanical or None)
     carried = [f for f in target.findings if f.source.value == "DERIVE"]

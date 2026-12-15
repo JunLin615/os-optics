@@ -143,13 +143,14 @@ def _catalog(args: argparse.Namespace) -> Any:
     return data
 
 
+def report_plan_recovery(number: int) -> None:
+    _note(f"restored plan.json from the journal's head revision {number}")
+
+
 def _open(args: argparse.Namespace) -> Any:
     from .assembly_plan import open_plan
 
-    plan = open_plan(args.plan_dir, catalog=_catalog(args))
-    if plan.recovered_revision is not None:
-        _note(f"restored plan.json from the journal's head revision {plan.recovered_revision}")
-    return plan
+    return open_plan(args.plan_dir, catalog=_catalog(args), on_recovery=report_plan_recovery)
 
 
 # ------------------------------------------------------------------------------------------------ commands
@@ -188,7 +189,7 @@ def _derive(args: argparse.Namespace) -> int:
     inputs = inputs_of(args)
     try:
         result = derive_plan(data, out_dir=out, run=args.run, from_plan=args.from_plan, mechanical=args.mechanical or None,
-                             catalog=_catalog(args), options=options, plan_id=args.plan_id)
+                             catalog=_catalog(args), options=options, plan_id=args.plan_id, on_recovery=report_plan_recovery)
     except AssemblyPlanError as exc:
         if exc.code is AssemblyPlanErrorCode.RUN_HAS_CONFIGURATIONS:
             own = list(dict.fromkeys(args.customer_owned or ()))
