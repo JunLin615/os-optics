@@ -114,6 +114,11 @@
   each `OPL += n·t`) is a few of those; a 10 m path at 200 nm reaches about 10⁻⁷ rad. Digits below 1e-6 rad
   (λ/6·10⁶ of optical path) are not determined by the path and are not reported. Quantities computed from the phase
   (a collinear pair's combined power `P_a + P_b + 2√(P_a P_b)·… cos Δφ`, coherent superposition) use the unrounded value.
+* At a dark port the pair and the plane report 0 W for a negative coherent sum or one at most `1e-12` times the sum
+  of the received powers and the magnitudes of the terms being added. For a pair with cross term `C` this scale is
+  `P_a + P_b + |C|`. Its lower endpoint uses the largest allowed cross-term magnitude. The
+  `PAIR_CANCELLATION_RESIDUE` rule allows a recorded `combined_power_collinear_W` or
+  `combined_power_collinear_min_W` within that relative tolerance of zero to change only to 0 W.
 
 ## 3. Tolerances (all in `NumericalConfig`, each with a stated reason)
 

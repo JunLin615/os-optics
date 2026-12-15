@@ -268,6 +268,26 @@ def _record(path_id: str, power_W: float, uv: tuple[float, float], radius_mm: fl
         plane_normal=normal, plane_u=e1, plane_v=e2, group_opl_mm=group_mm, delays=delays)
 
 
+@pytest.mark.parametrize("gdd_mm2", [0.0, 1e-8])
+@pytest.mark.parametrize("offset_rad", [0.0, 8e-9, 3e-6])
+def test_dark_pair_cancellation_uses_the_detected_powers(gdd_mm2, offset_rad):
+    """The raw sum at opposite phase reads +3.39e-21 W and at 8 nrad from it reads -1.69e-21 W.
+
+    At 3 microradians from the minimum, 4.5e-17 W is resolved on the detected powers. Scaling the rule by the
+    incident powers would lose it. A small dispersion difference also exercises a complex degree of coherence.
+    """
+    a = _record("a", 1e-3, (0.0, 0.0), 1.0, 0.0, ("A/S1:reflect:+@45.000000<=100.0fs",), 100.0, 100.0)
+    b = _record("b", 1e-3, (0.0, 0.0), 1.0, 0.0, (), 100.0, 100.0)
+    a.detected_power_W = 5e-6
+    b.detected_power_W = math.nextafter(a.detected_power_W, 0.0)
+    a.jones[0] = -complex(math.cos(offset_rad), math.sin(offset_rad))
+    a.gdd_mm2 = gdd_mm2
+    pair, _ = analyse_pair(a, b, NumericalConfig())
+    assert pair.combined_power_collinear_min_W == 0.0
+    expected = 0.0 if offset_rad < 2e-6 else 4 * a.detected_power_W * math.sin(offset_rad / 2) ** 2
+    assert pair.combined_power_collinear_W == pytest.approx(expected, rel=1e-3, abs=0)
+
+
 def _numerical_range(a: dict, b: dict, gamma: float) -> tuple[float, float, float]:
     """``(Pa + Pb, least, largest)`` power through the plane of two partly coherent Gaussian beams over every phase, by direct summation
     of their intensities and fields on a grid (``2 gamma Re[exp(i phi) e_a* . e_b Sum sqrt(I_a I_b)] dA``)."""
