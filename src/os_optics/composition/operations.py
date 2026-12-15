@@ -33,6 +33,7 @@ import copy
 from collections.abc import Callable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
+from math import isfinite
 from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
@@ -476,6 +477,20 @@ def _frame(ws: OpticalWorkspaceV1, value: Any) -> tuple[dict[str, Any], tuple[ro
     raise refuse(_E.FRAME_INVALID, "frame is 'design', {group: id}, {component: id} or {instance: key}", "frame")
 
 
+def parse_axis_angle(axis: Any, angle_deg: Any) -> rot.Quaternion:
+    """Validate a rotation's axis and angle for both rigid transforms and absolute Project poses."""
+
+    try:
+        direction = _vector(axis, "rotation.axis", _E.ROTATION_INVALID)
+        if not isinstance(angle_deg, (int, float)) or isinstance(angle_deg, bool) or not isfinite(angle_deg):
+            raise refuse(_E.ROTATION_INVALID, "rotation.angle_deg is a finite number", "rotation")
+    except OverflowError:
+        raise refuse(_E.ROTATION_INVALID, "rotation.axis and rotation.angle_deg require finite values", "rotation") from None
+    if direction == (0.0, 0.0, 0.0):
+        raise refuse(_E.ROTATION_INVALID, "rotation.axis must not be the zero vector", "rotation")
+    return rot.axis_angle_quaternion(direction, float(angle_deg))
+
+
 def _rotation(value: Any) -> rot.Quaternion | None:
     if value is None:
         return None
@@ -491,13 +506,7 @@ def _rotation(value: Any) -> rot.Quaternion | None:
             raise refuse(_E.ROTATION_INVALID, "rotation.quaternion_wxyz is a non-zero quaternion (its length does not matter)",
                          "rotation") from None
     if set(value) == {"axis", "angle_deg"}:
-        axis = _vector(value["axis"], "rotation.axis", _E.ROTATION_INVALID)
-        angle = value["angle_deg"]
-        if not isinstance(angle, (int, float)) or isinstance(angle, bool) or angle != angle or abs(angle) == float("inf"):
-            raise refuse(_E.ROTATION_INVALID, "rotation.angle_deg is a finite number", "rotation")
-        if axis == (0.0, 0.0, 0.0):
-            raise refuse(_E.ROTATION_INVALID, "rotation.axis must not be the zero vector", "rotation")
-        return rot.axis_angle_quaternion(axis, float(angle))
+        return parse_axis_angle(value["axis"], value["angle_deg"])
     raise refuse(_E.ROTATION_INVALID, "rotation is {quaternion_wxyz} or {axis, angle_deg}", "rotation")
 
 
@@ -1806,6 +1815,7 @@ __all__ = [
     "history",
     "import_layout",
     "kept_definitions",
+    "parse_axis_angle",
     "prune_to_project",
     "replace_instance",
     "select",

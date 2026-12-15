@@ -140,6 +140,40 @@ def test_set_component_pose_sets_position_and_or_quaternion_and_validates_vector
     refused(doc, [{"op": "set_component_pose", "instance_id": "NOPE", "position_mm": [0, 0, 0]}], "NOT_FOUND", message='component "NOPE" does not exist')
 
 
+def test_pose_rotation_accepts_a_scaled_axis_with_a_position_and_preserves_the_observation_frame():
+    doc = reference()
+    doc["observations"][0]["device_instance_id"] = "L1"
+    before = copy.deepcopy(doc)
+    op = {"op": "set_observation_pose", "observation_id": "focal_plane", "position_mm": [1, 2, 3],
+          "rotation": {"axis": [0, 0, 5], "angle_deg": -90}}
+    observation = apply_project_ops(doc, [op])["observations"][0]
+    assert observation["device_instance_id"] == "L1"
+    assert observation["pose"] == {"position_mm": [1, 2, 3], "quaternion_wxyz": [Q[0], 0, 0, -Q[0]]}
+    assert doc == before
+
+
+@pytest.mark.parametrize("op", [
+    {"op": "set_component_pose", "instance_id": "L1"},
+    {"op": "set_observation_pose", "observation_id": "focal_plane"},
+])
+@pytest.mark.parametrize("rotation", [
+    None, [], {}, {"angle_deg": 1}, {"axis": [1, 0, 0]}, {"axis": [0, 0, 0], "angle_deg": 0},
+    {"axis": [1, 2], "angle_deg": 1}, {"axis": [1, 0, 0, 0], "angle_deg": 1},
+    {"axis": [True, 0, 0], "angle_deg": 1}, {"axis": [1, float("nan"), 0], "angle_deg": 1},
+    {"axis": [1, 0, 0], "angle_deg": True}, {"axis": [1, 0, 0], "angle_deg": float("inf")},
+    {"axis": [10**400, 0, 0], "angle_deg": 1}, {"axis": [1, 0, 0], "angle_deg": 10**400},
+    {"axis": [1, 0, 0], "angle_deg": "10"}, {"axis": [1, 0, 0], "angle_deg": 10, "extra": 1},
+])
+def test_pose_rejects_an_invalid_rotation_even_with_a_valid_position(op, rotation):
+    refused(reference(), [{**op, "position_mm": [1, 2, 3], "rotation": rotation}], "BAD_ARGUMENT", message="rotation")
+
+
+def test_pose_rejects_two_orientations_even_when_they_agree():
+    op = {"op": "set_component_pose", "instance_id": "L1", "quaternion_wxyz": Q,
+          "rotation": {"axis": [0, 1, 0], "angle_deg": 90}}
+    refused(reference(), [op], "BAD_ARGUMENT", message="rotation.*quaternion_wxyz")
+
+
 def test_set_source_model_merges_null_removes_and_non_sources_are_refused():
     doc = reference()
     out = apply_project_ops(doc, [{"op": "set_source_model", "instance_id": "SRC", "changes": {"wavelength_nm": 850, "waist_radius_y_mm": 0.8}},
