@@ -19,8 +19,10 @@ import pytest
 from os_optics.local import load_public_catalog, run_optical_project
 
 from catalog_store_helpers import REAL_CATALOG
+from local_helpers import catalog_document, with_lossless_bulk
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "optical_simulation_probe.py"
+MODULATOR_FILE = Path(__file__).parent / "fixtures" / "catalog" / "test_modulators.v3_7.json"
 
 
 def _load_probe():
@@ -33,6 +35,7 @@ def _load_probe():
 
 PROBE = _load_probe()
 CATALOG = load_public_catalog(REAL_CATALOG)
+MODULATORS = load_public_catalog(MODULATOR_FILE)
 ONE_PER_FORM = {}
 for _product in CATALOG.products:
     ONE_PER_FORM.setdefault((_product.category.value, _product.form.value), _product)
@@ -50,6 +53,87 @@ def test_the_probe_design_of_every_form_runs_in_scope(key):
     if key[1] == "AXICON":  # a Gaussian probe beam behind a cone is outside the Gaussian model by definition
         expected.update(run_status="OUT_OF_MODEL_SCOPE", documented_scope=[PROBE.AXICON_GAUSSIAN_SCOPE])
     assert PROBE.probe_one(product, CATALOG) == expected
+
+
+def test_lossless_bulk_raises_only_older_schemas_and_preserves_the_input():
+    for document, expected in ((catalog_document(), "3.6"), (json.loads(MODULATOR_FILE.read_bytes()), "3.7")):
+        before = json.dumps(document)
+        lossless = with_lossless_bulk(document)
+        assert json.dumps(document) == before
+        assert lossless["schema_version"] == expected
+        assert load_public_catalog(lossless).schema_version == expected
+        assert all(m["bulk_loss"]["internal_transmittance"] == ["1", "1"] for m in lossless["materials"])
+
+
+def test_a_mixed_catalog_keeps_the_probe_results_for_every_ordinary_product():
+    document = catalog_document()
+    original = load_public_catalog(document)
+    document["schema_version"] = "3.7"
+    document["categories_offered"] = sorted([*document["categories_offered"], "MODULATOR"])
+    document["products"].extend(json.loads(MODULATOR_FILE.read_bytes())["products"])
+    document["products"].sort(key=lambda p: p["optical_sku"])
+    mixed = load_public_catalog(document)
+    assert load_public_catalog(with_lossless_bulk(document)).schema_version == "3.7"
+    assert {p.optical_sku: PROBE.probe_one(p, mixed) for p in mixed.products if p.category.value != "MODULATOR"} == {
+        p.optical_sku: PROBE.probe_one(p, original) for p in original.products}
+
+
+@pytest.mark.parametrize(("mechanism", "wavelength_nm", "content", "value", "fraction"), [
+    ("LCOS_PHASE", 635.0, "PHASE_RAD", "0", 0.9555),
+    ("DMD_BINARY_TILT", 550.0, "BINARY", "1", 0.92 * 0.88),
+])
+def test_uniform_modulators_return_a_centred_beam_with_bounded_power(mechanism, wavelength_nm, content, value, fraction):
+    product = next(p for p in MODULATORS.products if p.simulation_models[0].mechanism == mechanism)
+    document = PROBE.probe_project(product, MODULATORS)
+    source, device = document["components"]
+    assert source["source_model"]["wavelength_nm"] == wavelength_nm
+    assert device["modulator_pattern"] == {"kind": "UNIFORM", "content": content, "value": value}
+    run = run_optical_project(document, catalog=MODULATORS)
+    (arrival,) = run.result.observations[0].arrivals
+    assert arrival.uv_mm == pytest.approx((0.0, 0.0), abs=1e-9) and arrival.pupil_rays_arrived > 0
+    assert arrival.beam.power_W is None and arrival.power_upper_bound_W == pytest.approx(1e-3 * fraction, rel=1e-9)
+    assert PROBE.probe_one(product, MODULATORS) == {
+        "status": "IN_SCOPE", "run_status": "OUT_OF_MODEL_SCOPE", "wavelengths": 1,
+        "power_evidence": "MODULATOR_POWER_BOUNDED", "documented_scope": ["MODULATOR_DIFFRACTION_IN_ANALYSIS"]}
+
+
+def test_a_modulator_beam_that_misses_the_plane_stays_out_of_scope(monkeypatch):
+    product = MODULATORS.products[0]
+    document = PROBE.probe_project(product, MODULATORS)
+    document["observations"][0]["pose"]["position_mm"][2] += 500.0
+    monkeypatch.setattr(PROBE, "probe_project", lambda *_: document)
+    assert PROBE.probe_one(product, MODULATORS)["status"] == "OUT_OF_SCOPE"
+
+
+def test_modulator_diffraction_never_excuses_other_scope_findings_or_products():
+    product = MODULATORS.products[0]
+    run = run_optical_project(PROBE.probe_project(product, MODULATORS), catalog=MODULATORS)
+    assert PROBE._modulator_scope_only(product, run, run.status.value, [], [])
+    assert not PROBE._modulator_scope_only(product, run, run.status.value, ["MODEL_WAVELENGTH_OUTSIDE_BAND"], [])
+    assert not PROBE._modulator_scope_only(ONE_PER_FORM[("LENS", "PLANO_CONVEX_LENS")], run, run.status.value, [], [])
+
+
+def test_unstated_reflectance_alone_does_not_qualify_as_lattice_diffraction():
+    document = json.loads(MODULATOR_FILE.read_bytes())
+    lcos = next(p for p in document["products"] if p["form"] == "LCOS_PHASE_MODULATOR")
+    lcos["simulation_models"][0]["fill_factor"] = "1"
+    catalog = load_public_catalog(document)
+    product = next(p for p in catalog.products if p.optical_sku == lcos["optical_sku"])
+    assert PROBE.probe_one(product, catalog)["status"] == "OUT_OF_SCOPE"
+
+
+def test_resuming_retries_modulator_crashes_from_older_probes(tmp_path, capsys):
+    out = tmp_path / "probe.json"
+    args = ["--out", str(out), "--catalog", str(MODULATOR_FILE)]
+    assert PROBE.main(args) == 0
+    before = json.loads(out.read_bytes())
+    assert {row["status"] for row in before["optics"].values()} == {"IN_SCOPE"}
+    stale = json.loads(out.read_bytes())
+    stale["optics"][MODULATORS.products[0].optical_sku] = {"status": "CRASH", "codes": ["AttributeError"]}
+    out.write_text(json.dumps(stale), encoding="utf-8")
+    assert PROBE.main(args) == 0
+    assert "resuming: 1 of 2 already probed" in capsys.readouterr().out
+    assert json.loads(out.read_bytes()) == before
 
 
 def test_a_seed_lens_with_unstated_bulk_loss_has_a_ray_but_no_known_power():

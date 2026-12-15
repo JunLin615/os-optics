@@ -12,6 +12,8 @@ Optical Simulation View a user gets:
   element on a beam along design +X; so a filter is run in its pass and its blocking bands, a dichroic in both; a
   coating tabulated as a spectrum (a typical curve) is run at its node of highest transmittance and, when another, its
   node of highest reflectance inside the model band;
+* a spatial light modulator at normal incidence at the centre of its product's working band. An LCOS shows a
+  uniform phase of zero radians. A DMD shows all mirrors on, with the observation plane on the tilted return beam;
 * a transmissive product on the beam axis (its local +Z along +X); a face-normal product (mirror, splitter, dichroic)
   turned so the chief ray meets its coated face at 45 deg, or at the middle of its coating's angle range if 45 deg is
   outside it; a polarization element at normal incidence; a product placed by its ports (cube, prism, off-axis
@@ -36,9 +38,13 @@ has a traced ray but no known delivered power. In that case the run may be UNKNO
 Other unknown statuses remain UNKNOWN. An axicon is ``IN_SCOPE`` with run status ``OUT_OF_MODEL_SCOPE``
 and ``documented_scope`` ``["GAUSSIAN_UNDEFINED_AFTER_AXICON"]`` when that is its run's only issue (raised at its own
 surfaces) and the same ray and power conditions hold: the probe's sources are Gaussian beams, and a Gaussian beam behind
-a cone is outside the Gaussian model by definition (rays, powers and polarization are traced). Anything else is recorded with
+a cone is outside the Gaussian model by definition (rays, powers and polarization are traced). A modulator counts as
+exercised when its reflected beam reaches the plane and the only scope findings are power bounds due to diffraction
+at that device. Its run stays ``OUT_OF_MODEL_SCOPE``, with ``power_evidence`` ``MODULATOR_POWER_BOUNDED`` and
+``documented_scope`` ``["MODULATOR_DIFFRACTION_IN_ANALYSIS"]``. Anything else is recorded with
 the codes that explain it (local-run error codes, Engine issue codes, model-scope codes). Results are checkpointed to
-``--out`` every 100 products and a rerun with the same catalog digest and Engine build resumes where it stopped.
+``--out`` every 100 products and a rerun with the same catalog digest and Engine build resumes where it stopped,
+retrying any modulator probe that crashed.
 
 The probe file is release QA data of one catalog release (it records the catalog's SHA-256 and the Engine build that
 probed it); it is not bound to any Engine artifact, so an Engine release does not require re-probing an unchanged catalog.
@@ -58,6 +64,7 @@ from typing import Any
 
 from os_optics.local import LocalRunError, load_public_catalog, run_optical_project
 from os_optics.manifest import engine_build_id
+from os_optics.optics.rays.tracer import MODULATOR_DIFFRACTION_IN_ANALYSIS, MODULATOR_POWER_BOUNDED
 
 SOURCE_DISTANCE_MM = 100.0
 OBSERVATION_DISTANCE_MM = 20.0
@@ -178,7 +185,8 @@ def _wavelengths(product, catalog) -> list[float]:
     other coating of the element; the model's design wavelength or band centre for an element without coatings."""
 
     model = product.simulation_models[0]
-    low, high = Decimal(model.valid_band_nm.min_nm), Decimal(model.valid_band_nm.max_nm)
+    model_band = product.specifications.working_band_nm if model.model_kind == "MODULATOR" else model.valid_band_nm
+    low, high = Decimal(model_band.min_nm), Decimal(model_band.max_nm)
     coatings = [catalog.coating(s.coating_id) for s in getattr(model, "surfaces", ()) or () if s.coating_id]
     found: list[float] = []
     spectrum = coatings[0].spectrum if coatings else None
@@ -202,6 +210,8 @@ def _wavelengths(product, catalog) -> list[float]:
 
 def _probe_aoi(product, catalog) -> float:
     model = product.simulation_models[0]
+    if model.model_kind == "MODULATOR":
+        return 0.0
     ranges = [catalog.coating(s.coating_id).valid_aoi_deg for s in model.surfaces if s.coating_id and s.traced != "TRANSMITTED"]
     if not ranges:
         return PREFERRED_AOI_DEG
@@ -242,6 +252,18 @@ def probe_project(product, catalog) -> dict[str, Any]:
         outgoing.append((1.0, 0.0, 0.0))
     components.append({"instance_id": "E1", "optical_role": role, "product": {"optical_sku": product.optical_sku, "catalog_version": catalog.catalog_version},
                        "nominal_pose": {"position_mm": position, "quaternion_wxyz": pose}})
+    model = product.simulation_models[0]
+    if model.model_kind == "MODULATOR":
+        if model.mechanism == "LCOS_PHASE":
+            # A phase in radians needs no drive-level calibration at the band centre.
+            components[-1]["modulator_pattern"] = {"kind": "UNIFORM", "content": "PHASE_RAD", "value": "0"}
+        else:
+            components[-1]["modulator_pattern"] = {"kind": "UNIFORM", "content": "BINARY", "value": "1"}
+            # At normal incidence local (X, Y, Z) point along design (-Y, Z, -X). The reflected beam turns
+            # through twice the on-state tilt about the in-plane axis, measured from local X toward local Y.
+            turn = math.radians(2 * float(model.on_tilt_deg))
+            axis = math.radians(float(model.tilt_axis_angle_deg))
+            outgoing[0] = (-math.cos(turn), -math.sin(turn) * math.sin(axis), -math.sin(turn) * math.cos(axis))
     ported = product.frame.has_ports
     depth = _z_max(product.design_geometry) if not (product.frame.is_reflector or ported) else 0.0
     observations = []
@@ -274,6 +296,22 @@ def _axicon_scope_only(product, run, status: str, scope: list[str], unexercised:
         for i in failing)
 
 
+def _modulator_scope_only(product, run, status: str, scope: list[str], unexercised: list[str]) -> bool:
+    """Only the probed device's diffraction may limit a beam that reached the plane with bounded power."""
+
+    if product.simulation_models[0].model_kind != "MODULATOR" or status != "OUT_OF_MODEL_SCOPE" or scope or unexercised:
+        return False
+    arrivals = [a for o in run.result.observations for a in o.arrivals]
+    if not arrivals or any(a.beam.power_W is not None or a.power_upper_bound_W is None or a.power_upper_bound_W <= 0 for a in arrivals):
+        return False
+    failing = [i for i in run.result.issues if i.status.value not in ("PASS", "WARNING", "NOT_APPLICABLE")]
+    return bool(failing) and all(
+        i.code.value == i.status.value == "OUT_OF_MODEL_SCOPE" and i.location == "surface:E1/modulator"
+        and i.numerical_context.get("cause") == MODULATOR_POWER_BOUNDED
+        and i.numerical_context.get("reason") == MODULATOR_DIFFRACTION_IN_ANALYSIS
+        for i in failing)
+
+
 def probe_one(product, catalog) -> dict[str, Any]:
     try:
         run = run_optical_project(probe_project(product, catalog), catalog=catalog)
@@ -303,6 +341,9 @@ def probe_one(product, catalog) -> dict[str, Any]:
     if _axicon_scope_only(product, run, status, scope, unexercised):
         return {"status": "IN_SCOPE", "run_status": status, "wavelengths": len(sources), "documented_scope": engine_codes,
                 **power_evidence}
+    if _modulator_scope_only(product, run, status, scope, unexercised):
+        return {"status": "IN_SCOPE", "run_status": status, "wavelengths": len(sources),
+                "power_evidence": MODULATOR_POWER_BOUNDED, "documented_scope": [MODULATOR_DIFFRACTION_IN_ANALYSIS]}
     return {"status": "OUT_OF_SCOPE" if status == "OUT_OF_MODEL_SCOPE" or scope else status, "run_status": status, "codes": scope + engine_codes}
 
 
@@ -320,6 +361,10 @@ def main(argv: list[str] | None = None) -> int:
         previous = json.loads(args.out.read_text(encoding="utf-8"))
         if previous.get("catalog_sha256") == digest and previous.get("engine_build_id") == build:
             done = previous.get("optics", {})
+            # The Engine build ID excludes this script. Older probes recorded a crash for every modulator.
+            for product in catalog.products:
+                if product.category.value == "MODULATOR" and done.get(product.optical_sku, {}).get("status") == "CRASH":
+                    del done[product.optical_sku]
             print(f"resuming: {len(done)} of {len(catalog.products)} already probed", flush=True)
     start = time.time()
 
