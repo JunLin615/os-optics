@@ -18,6 +18,8 @@ os-optics assembly plan derive project.json --out plan
 
 选项：`--max-board-size-mm X Y` 限制面包板尺寸，`--beam-height-mm H` 设定设计平面的高度，`--customer-table X Y` 把方案放到你自己的光学平台上，`--customer-owned INSTANCE_ID` 标记你已有的光学元件，`--run RUN_DIR` 绑定一次光学运行，`--from PLAN` 从已有方案重新推导，保留其条目 ID、供应方、采购选择和已固定的硬件。`--mechanical FILE`（可重复）或 `OS_OPTICS_MECHANICAL_CATALOG` 使用你指定的机械文档，包括你自己的 `USER-MECH-*` 硬件。
 
+没有需要 OpenSci 安装的光学元件时，`--beam-height-mm` 必须在机械目录规定的范围内，两个端点均可取。超出范围时，`derive` 返回 `PROJECT_REJECTED` 并列出允许的高度范围，不写入新修订。
+
 方案把 Project 的设计 +Z 轴放在实验室高度方向：设计 z = 0 位于面包板顶面以上 `--beam-height-mm` 处。没有可由 OpenSci 安装的光学元件时，`derive` 让每个零件留在设计位置，并选择能容纳所有设计原点 XY 范围的最小允许面包板；`--max-board-size-mm` 限制这一选择。你自己放置的零件按其原点与面包板比对：低于面包板顶面是错误（`PLACEMENT_BELOW_BOARD`），超出面包板是警告（`PLACEMENT_OUTSIDE_BOARD`；光源可以放在面包板旁边），高于面包板硬件能达到的最高光束高度是警告（`PLACEMENT_ABOVE_HEIGHT_RANGE`）。`details.changes` 列出能消除各发现项的改动：
 
 - `PROJECT_POSE`：在 Project 中转动或移动设计，然后重新推导。对于沿 +Z 排列的导入透镜组：`os-optics project update project.json --ops turn.json -o project.json`，其中 `turn.json` 为 `[{"op": "transform", "selector": {"ids": ["SRC1", "L1", "L2"]}, "rotation": {"axis": [0, 1, 0], "angle_deg": 90}, "pivot": "selection_centroid"}]`（列出所有部件），然后运行 `os-optics assembly plan derive project.json --from plan`；

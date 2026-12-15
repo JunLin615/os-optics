@@ -380,6 +380,25 @@ def test_json_api_derive_keck_reports_placement_codes(projects):
 # ------------------------------------------------------------------------------------------------ the anchor-only board
 
 
+@pytest.mark.parametrize("height", [5, 900])
+def test_anchor_only_refuses_a_beam_height_outside_the_policy(tmp_path, height):
+    focus, plan = tmp_path / "focus.json", tmp_path / "plan"
+    focus.write_text(json.dumps(h.project("focus").payload()), encoding="utf-8")
+    code, doc, _ = run("assembly", "plan", "derive", str(focus), "--out", str(plan), "--catalog", str(h.OPTICAL_FIXTURE),
+                       "--customer-owned", "L1", "--beam-height-mm", str(height))
+    assert code == 65 and doc["error"]["code"] == "PROJECT_REJECTED"
+    assert "25 to 400 mm" in doc["error"]["message"]
+    assert doc["error"]["details"] == {"reason": "OUTSIDE_SUPPORTED_RANGE", "requested_beam_height_mm": height,
+                                       "supported_beam_height_mm": [25, 400]}
+    assert not plan.exists()
+
+
+@pytest.mark.parametrize("height", [25, 400])
+def test_anchor_only_accepts_both_beam_height_limits(tmp_path, height):
+    revision = derive(h.project("focus"), tmp_path / "plan", customer_owned=("L1",), beam_height_mm=height).revision
+    assert revision.frame.translation_mm[2] == height
+
+
 def test_anchor_only_board_holds_the_design_origins(tmp_path, projects):
     focus = h.project("focus")
     held = derive(focus, tmp_path / "held", customer_owned=("L1",)).revision

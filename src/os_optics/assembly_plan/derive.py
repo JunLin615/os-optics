@@ -734,7 +734,18 @@ class _Builder:
         XY span of every component origin with the edge margin on both sides; when none holds it, the smallest allowed
         board (the plan's placement findings then name what lies off it)."""
 
-        lift = self.options.beam_height_mm if self.options.beam_height_mm is not None else self.kcatalog.policy.preferred_beam_height_mm
+        policy = self.kcatalog.policy
+        lift = self.options.beam_height_mm
+        if lift is None:
+            lift = policy.preferred_beam_height_mm
+        elif not policy.min_beam_height_mm <= lift <= policy.max_beam_height_mm:
+            raise AssemblyPlanError(
+                AssemblyPlanErrorCode.PROJECT_REJECTED,
+                f"--beam-height-mm {lift:g} is outside the mechanical policy range "
+                f"of {policy.min_beam_height_mm:g} to {policy.max_beam_height_mm:g} mm",
+                {"reason": "OUTSIDE_SUPPORTED_RANGE", "requested_beam_height_mm": lift,
+                 "supported_beam_height_mm": [policy.min_beam_height_mm, policy.max_beam_height_mm]},
+            )
         points = [tuple(c.nominal_pose.position_mm) for c in self.project.components]
         footprint = None if not points else (round(max(p[0] for p in points) - min(p[0] for p in points), SETTING_DECIMALS),
                                              round(max(p[1] for p in points) - min(p[1] for p in points), SETTING_DECIMALS))
