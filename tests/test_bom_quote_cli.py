@@ -623,6 +623,31 @@ def test_review_out_whose_temporary_name_is_an_input_is_refused_before_sending(e
         assert (tmp_path / ".out.json.partial").read_bytes() == original
 
 
+def test_quote_help_explains_the_default_review_location_and_replay(capsys):
+    with pytest.raises(SystemExit) as help_exit:
+        main(["order", "quote", "--help"])
+    assert help_exit.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    for name in ("BOM.review.json", "ORDERABLE", "--review-out", "REVIEW_OUT_UNWRITABLE", "REVIEW_NOT_WRITTEN",
+                 "resolution_id", "earlier_decisions", "CONFIRMATION_NOT_POSSIBLE"):
+        assert name in help_text
+
+
+def test_orderable_bom_needs_a_writable_review_location_before_sending(env, capsys, stub, tmp_path):
+    bom = write_bom(tmp_path / "bom.json", TWO_LINES)
+    original = bom.read_bytes()
+    # Block the default write probe on every platform, including as root.
+    (tmp_path / ".bom.review.json.partial").mkdir()
+    code, refused = cli(capsys, "order", "quote", str(bom))
+    assert code == 64 and refused["error"]["code"] == "REVIEW_OUT_UNWRITABLE"
+    assert refused["error"]["details"]["review_out"] == str(tmp_path / "bom.review.json")
+    assert stub.state.requests == [] and bom.read_bytes() == original
+    alternate = tmp_path / "alternate.json"
+    code, quote = cli(capsys, "order", "quote", str(bom), "--review-out", str(alternate))
+    assert code == 0 and quote["status"] == "ORDERABLE" and len(posts(stub)) == 1
+    assert not alternate.exists()
+
+
 def _unwritable(kind: str, tmp_path: Path) -> str:
     if kind == "missing-directory":
         return str(tmp_path / "missing_dir" / "r.json")
@@ -991,6 +1016,34 @@ def test_check_confirmation_binding_replays_every_recorded_decision():
         assert refused.value.code == "CONFIRMATION_BOM_MISMATCH" and refused.value.details["reason"] == "REVIEW_INCONSISTENT"
 
 
+@pytest.mark.parametrize("round_number", [1, 2, 3, 4])
+def test_review_without_earlier_decisions_needs_a_new_quote_from_round_three(env, capsys, stub, tmp_path, round_number):
+    lines = [*FOUR, {"line_id": "L5", "opensci_sku": "OS-OPT-MIRROR", "quantity": 1}]
+    bom, review = quoted_with_changes(capsys, stub, tmp_path / "my bom.json", lines)
+    for sku in (MOUNT, "OS-MECH-PH-40", "OS-OPT-MIRROR")[:round_number - 1]:
+        stub.state.bom_unavailable = {sku}
+        code, quote = cli(capsys, "order", "quote", str(bom), "--confirm", str(review))
+        assert code == 1
+        review = Path(quote["review"])
+    old = edit_review(review, tmp_path / "old.json", lambda doc: doc.pop("earlier_decisions"))
+    inputs = {path: path.read_bytes() for path in (bom, old)}
+    stub.state.requests.clear()
+    stub.state.bom_unavailable = set()
+    selection = ["--api-url", stub.url, "--token-file", command_path(tmp_path / "agent-token")]
+    code, result = cli(capsys, "order", "quote", str(bom), "--confirm", str(old), *selection)
+    assert {path: path.read_bytes() for path in inputs} == inputs
+    if round_number < 3:
+        assert code == 0 and result["status"] == "ORDERABLE" and len(posts(stub)) == 1
+        return
+    error = result["error"]
+    assert code == 65 and error["code"] == "CONFIRMATION_NOT_POSSIBLE"
+    assert error["details"]["fields"] == ["earlier_decisions"] and error["details"]["round"] == round_number
+    assert "quote the BOM again" in error["message"] and "edited" not in error["message"]
+    requote = printed_command(["os-optics", "order", "quote", command_path(bom), *selection])[0]
+    assert requote in error["hint"] and "another BOM" not in error["hint"]
+    assert stub.state.requests == []
+
+
 def test_later_review_with_tampered_earlier_decisions_is_refused(env, capsys, stub, tmp_path):
     bom, first = quoted_with_changes(capsys, stub, tmp_path / "bom.json", FOUR)
     stub.state.bom_unavailable = {MOUNT}
@@ -1003,16 +1056,21 @@ def test_later_review_with_tampered_earlier_decisions_is_refused(env, capsys, st
     def forgotten(document):  # the removal of L3 in the first confirmation is no longer recorded
         document["earlier_decisions"] = [[]]
 
-    def dropped(document):
-        del document["earlier_decisions"]
+    def truncated(document):
+        document["earlier_decisions"] = []
+
+    def malformed(document):
+        document["earlier_decisions"] = None
 
     def unknown_line(document):
         document["earlier_decisions"] = [[{"line_id": "L9", "decision": "REMOVED"}]]
 
-    for edit in (forgotten, dropped, unknown_line):
+    for edit in (forgotten, truncated, malformed, unknown_line):
         code, refused = cli(capsys, "order", "quote", str(bom), "--confirm",
                             str(edit_review(third, tmp_path / f"{edit.__name__}.json", edit)))
-        assert code == 65 and refused["error"]["details"]["reason"] == "REVIEW_INCONSISTENT", edit.__name__
+        assert code == 65 and refused["error"]["code"] == "CONFIRMATION_BOM_MISMATCH", edit.__name__
+        assert refused["error"]["details"]["reason"] == "REVIEW_INCONSISTENT"
+        assert "another BOM" not in refused["error"]["hint"]
     assert len(stub.state.requests) == sent
 
 

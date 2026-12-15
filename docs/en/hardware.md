@@ -55,13 +55,16 @@ Quote it:
 os-optics order quote bom.json
 ```
 
-The quote reviews every line. The result is one of these:
+By default, the command writes `bom.review.json` beside `bom.json`. Before sending the request, it checks that the location is writable even when the quote will be `ORDERABLE` and no review file will be needed. If the folder is read-only, use `--review-out FILE` to choose a writable location in an existing folder. A missing folder or an unwritable file stops the command before it sends anything (`REVIEW_OUT_UNWRITABLE`, exit 64). The review file cannot overwrite the BOM or the file you confirm (`REVIEW_OUT_COLLISION`, exit 64).
+
+OpenSci reviews each line and returns one of three results.
 
 - **Every line can be supplied** (`ORDERABLE`, exit 0). The output prints the prices and the next command, `os-optics order create RESOLUTION_ID`. When you quoted with `--api-url`, the next command repeats it, so the order goes to the same service.
 - **Some lines cannot be supplied as listed** (`CHANGES_REQUIRED`, exit 1). A line may not be an orderable OpenSci product, may be temporarily unavailable, or may ask for more units than one line allows. The output lists those lines and writes `bom.review.json`. That file proposes to keep the other lines and to remove the changed ones. You can edit its decisions: for example, a smaller quantity for a line above the limit (at most that limit), or another part number. Then send it with `os-optics order quote bom.json --confirm bom.review.json`. The quote cannot be ordered until its changes are confirmed. A decision with a field of the wrong type, such as a `line_id` that is not text, is refused before anything is sent (`PART_LIST_INVALID`, exit 65).
   - The review file records the BOM it was written for. `--confirm` needs that same BOM: a review of another BOM, or a BOM file that does not exist, is refused before anything is sent (`CONFIRMATION_BOM_MISMATCH`, `INPUT_FILE_UNREADABLE`).
   - If supply changes again before you confirm, the answer is a new review, `bom.review-2.json`. Confirm it the same way, with the same BOM: `os-optics order quote bom.json --confirm bom.review-2.json`.
-  - The review file is never written over the BOM or the file you confirm (`REVIEW_OUT_COLLISION`; nothing is sent). A `--review-out` in a folder that does not exist, or that cannot be created, is refused too (`REVIEW_OUT_UNWRITABLE`; nothing is sent).
+  - From round 3 onward, a review needs the history of earlier decisions (`earlier_decisions`). If that field is missing, the command stops before sending anything (`CONFIRMATION_NOT_POSSIBLE`, exit 65). Run `os-optics order quote bom.json` again without `--confirm` and use the new review.
+  - If OpenSci stored the quote but the command could not write its review (`REVIEW_NOT_WRITTEN`, exit 73), the command prints the quote's `resolution_id`. Repeat the same command with another `--review-out FILE` to replay that quote and save the review.
 - **No line can be supplied** (`BOM_NOT_ORDERABLE`, exit 67). The review file is written, nothing is stored, and you change the BOM before quoting again.
 
 `--schema-version 1` sends the earlier part-list form to a service that does not quote BOMs yet. That form has no `purpose` and no confirmation.
