@@ -1291,18 +1291,20 @@ def json_api_calls() -> dict[str, list]:
 
 
 #: The selective-evaluation calls that are refusals (``evaluation_calls``).
-EVALUATION_REFUSED = {"evaluate_excluded_refused", "evaluate_unknown_target_refused"}
+EVALUATION_REFUSED = {"evaluate_excluded_refused", "evaluate_unknown_target_refused", "scene_glb_refused"}
 
 
 def evaluation_calls() -> dict[str, list]:
     """Selective evaluations of a Project (``evaluate_project``) as a JSON host makes them: the default readings, the
     requirements of the example Project, one selected target of two, a source outside a declared lens's published band
-    (its target undecided, the model-scope finding), the scene of a view alone with every pupil ray, and two refusals (an
-    exclusion a requested capability needs, an unknown target). Native and browser replies are compared byte for byte, the
-    readings, targets, findings, identity hashes and scene included."""
+    (its target undecided, the model-scope finding), a view with every pupil ray and the GLBs of both the default and
+    full views. Also refuse an exclusion a requested capability needs, an unknown target and an invalid scene."""
     from os_optics.local import json_api
 
     focus = json_api.example_project_document()["project"]
+    all_rays = {"pupil_ray_selection": "ALL"}
+    default_scene = json_api.evaluate_project(focus, ["view"])["optical_scene"]
+    full_scene = json_api.evaluate_project(focus, ["view"], view_settings=all_rays)["optical_scene"]
     lens = json.loads((Path(__file__).resolve().parent / "fixtures" / "ideal_lens_band.project.json").read_text(encoding="utf-8"))
     lens["components"][0]["source_model"]["wavelength_nm"] = 1200
     lens["targets"] = [{"target_id": "spot", "metric": "spot_rms_mm", "observation_id": "early", "maximum": 1.0, "unit": "mm"}]
@@ -1311,7 +1313,10 @@ def evaluation_calls() -> dict[str, list]:
         "evaluate_requirements": ["evaluate_project", [focus, ["readings", "requirements"]]],
         "evaluate_one_target": ["evaluate_project", [focus, None, None, ["spot_radius"]]],
         "evaluate_out_of_band": ["evaluate_project", [lens, ["readings", "requirements"]]],
-        "evaluate_view": ["evaluate_project", [focus, ["view"], None, None, {"pupil_ray_selection": "ALL"}]],
+        "evaluate_view": ["evaluate_project", [focus, ["view"], None, None, all_rays]],
+        "scene_glb": ["optical_scene_glb", [default_scene]],
+        "scene_glb_all": ["optical_scene_glb", [full_scene]],
+        "scene_glb_refused": ["optical_scene_glb", [{"schema": "opensci.optical_simulation_scene"}]],
         "evaluate_excluded_refused": ["evaluate_project", [focus, ["record"], ["untraced_light"]]],
         "evaluate_unknown_target_refused": ["evaluate_project", [focus, None, None, ["nope"]]],
     }
@@ -2469,6 +2474,8 @@ def test_the_browser_reports_the_open_phase_range_and_the_stated_phase_value(pyo
 def test_the_other_json_api_entry_points_in_pyodide_are_identical_to_native(pyodide_run):
     """Prescription import, the native component library, exact sections, catalog_model and the
     optical-solid inspection give the same reply in the browser runtime as in native Python (byte-identical JSON)."""
+    import base64
+
     from os_optics.local import json_api
 
     assert json_api.install_catalog(REAL_CATALOG.read_bytes())["ok"] is True
@@ -2481,7 +2488,13 @@ def test_the_other_json_api_entry_points_in_pyodide_are_identical_to_native(pyod
         raise TypeError(type(value).__name__)
 
     for name, (function, args) in calls.items():
-        native = json.loads(json.dumps(getattr(json_api, function)(*args), default=digest))
+        reply = getattr(json_api, function)(*args)
+        if function == "optical_scene_glb" and reply["ok"]:
+            glb = reply["files"]["optical_scene.glb"]
+            assert glb.startswith(b"glTF")
+            assert browser[name] == {"ok": True, "files": {"optical_scene.glb": base64.b64encode(glb).decode("ascii")}}, name
+            continue
+        native = json.loads(json.dumps(reply, default=digest))
         if name.startswith("field_"):
             _close(browser[name], native, name)
         else:
@@ -2520,6 +2533,8 @@ def test_the_other_json_api_entry_points_in_pyodide_are_identical_to_native(pyod
     assert [i["code"] for i in browser["evaluate_out_of_band"]["model_scope_issues"]] == ["MODEL_WAVELENGTH_OUTSIDE_BAND"]
     view = browser["evaluate_view"]
     assert view["optical_scene"]["engine_run"]["result_hash"]["digest"] == view["identity"]["result_hash"] and not view["evaluation"]["complete"]
+    assert browser["scene_glb"]["files"] != browser["scene_glb_all"]["files"]
+    assert browser["scene_glb_refused"]["error"]["code"] == "INPUT_INVALID"
     assert browser["evaluate_excluded_refused"]["error"]["code"] == "EXCLUDED_CAPABILITY_REQUIRED"
     assert browser["evaluate_unknown_target_refused"]["error"]["code"] == "UNKNOWN_TARGET"
 
