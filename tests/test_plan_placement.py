@@ -380,14 +380,15 @@ def test_json_api_derive_keck_reports_placement_codes(projects):
 # ------------------------------------------------------------------------------------------------ the anchor-only board
 
 
-@pytest.mark.parametrize("height", [5, 900])
+@pytest.mark.parametrize("height", [5, 24.999999, 400.000001, 900])
 def test_anchor_only_refuses_a_beam_height_outside_the_policy(tmp_path, height):
     focus, plan = tmp_path / "focus.json", tmp_path / "plan"
     focus.write_text(json.dumps(h.project("focus").payload()), encoding="utf-8")
     code, doc, _ = run("assembly", "plan", "derive", str(focus), "--out", str(plan), "--catalog", str(h.OPTICAL_FIXTURE),
                        "--customer-owned", "L1", "--beam-height-mm", str(height))
     assert code == 65 and doc["error"]["code"] == "PROJECT_REJECTED"
-    assert "25 to 400 mm" in doc["error"]["message"]
+    assert f"--beam-height-mm {float(height)} " in doc["error"]["message"]
+    assert "25.0 to 400.0 mm" in doc["error"]["message"]
     assert doc["error"]["details"] == {"reason": "OUTSIDE_SUPPORTED_RANGE", "requested_beam_height_mm": height,
                                        "supported_beam_height_mm": [25, 400]}
     assert not plan.exists()

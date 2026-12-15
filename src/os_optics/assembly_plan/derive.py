@@ -741,8 +741,8 @@ class _Builder:
         elif not policy.min_beam_height_mm <= lift <= policy.max_beam_height_mm:
             raise AssemblyPlanError(
                 AssemblyPlanErrorCode.PROJECT_REJECTED,
-                f"--beam-height-mm {lift:g} is outside the mechanical policy range "
-                f"of {policy.min_beam_height_mm:g} to {policy.max_beam_height_mm:g} mm",
+                f"--beam-height-mm {lift} is outside the mechanical policy range "
+                f"of {policy.min_beam_height_mm} to {policy.max_beam_height_mm} mm",
                 {"reason": "OUTSIDE_SUPPORTED_RANGE", "requested_beam_height_mm": lift,
                  "supported_beam_height_mm": [policy.min_beam_height_mm, policy.max_beam_height_mm]},
             )
