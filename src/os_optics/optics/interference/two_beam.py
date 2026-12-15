@@ -51,6 +51,10 @@ from .spectrum import PAIR_MAX_INTERVALS
 
 Array = NDArray[np.float64]
 
+#: Allow for independent rounding of the complex rotation, projection, envelope factors and coherence magnitude.
+#: Measure it on the sum of magnitudes, since a dark endpoint can be much smaller than either summand.
+PAIR_ENDPOINT_ULPS = 16
+
 
 def _s_matrix_plane(g: GState, u: Array, v: Array) -> Array:
     wx, wy = g.radius("x"), g.radius("y")
@@ -487,6 +491,7 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
             pa = a.detected_power_W if a.detected_power_W is not None else (0.0 if a.within_acceptance is False else a.power_W)
             pb = b.detected_power_W if b.detected_power_W is not None else (0.0 if b.within_acceptance is False else b.power_W)
             received = pa + pb
+            term = None
             if counter_propagating:
                 fields["combined_power_collinear_W"] = received
             elif not opd_open or not open_ids:
@@ -524,9 +529,20 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
                 g_max = fields.get("coherence_factor_max", share if unstated else gamma)
                 largest = 2.0 * math.sqrt(pa * pb) * eta_pol * g_max * eta_sp
             if largest is not None:
+                # A projection cannot exceed the magnitude. Enclose a last-bit overshoot at the reached end only,
+                # before rounding a possible cancellation to zero. A larger discrepancy invalidates the projection.
+                low_term, high_term = -largest, largest
+                if term is not None and abs(term) > largest:
+                    if abs(term) - largest <= PAIR_ENDPOINT_ULPS * math.ulp(received + largest):
+                        low_term, high_term = min(low_term, term), max(high_term, term)
+                    else:
+                        issue(ErrorCode.NUMERICAL_FAILURE, Status.FAIL,
+                              "the projected interference term exceeds its maximum magnitude beyond rounding",
+                              cross_term_W=term, maximum_magnitude_W=largest)
+                        fields.pop("combined_power_collinear_W")
                 # The lower endpoint can have the same cancellation residue as the value at the traced phase.
-                fields.update(combined_power_collinear_min_W=cancelled_power_W(received - largest, received + largest),
-                              combined_power_collinear_max_W=received + largest)
+                fields.update(combined_power_collinear_min_W=cancelled_power_W(received + low_term, received - low_term),
+                              combined_power_collinear_max_W=received + high_term)
     elif counter_propagating:
         # (the power through the plane of beams crossing it in opposite directions has no cross term, whatever their
         # coherence: their powers add)

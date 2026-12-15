@@ -20,7 +20,8 @@ from os_optics.errors import Status
 from os_optics.local import example_project_of_kind, json_api, run_optical_project
 from os_optics.local.artifacts import run_artifact_files
 from os_optics.optics.gaussian.state import GState
-from os_optics.optics.interference import analyse_pair
+from os_optics.optics.interference import analyse_pair, two_beam
+from os_optics.optics.interference.coherence import complex_degree_of_coherence
 from os_optics.optics.rays.tracer import ArrivalRecord
 from os_optics.results import columns, load_run
 from os_optics.results.tables import monitor_row
@@ -286,6 +287,39 @@ def test_dark_pair_cancellation_uses_the_detected_powers(gdd_mm2, offset_rad):
     assert pair.combined_power_collinear_min_W == 0.0
     expected = 0.0 if offset_rad < 2e-6 else 4 * a.detected_power_W * math.sin(offset_rad / 2) ** 2
     assert pair.combined_power_collinear_W == pytest.approx(expected, rel=1e-3, abs=0)
+
+
+def _dispersed_pair(gdd_mm2, sign):
+    # The second line leaves its coherence length open. Align the first field with an extremum of the complex term.
+    a = _record("a", 1e-3, (0.0, 0.0), 1.0, 0.0, (), 100.0, 0.01)
+    b = _record("b", 1e-3, (0.0, 0.0), 1.0, 0.0, (), 100.0, None)
+    b.source_id = "SRC2"
+    a.gdd_mm2 = gdd_mm2
+    gamma = complex_degree_of_coherence(0.0, gdd_mm2, 0.01)
+    shift = math.atan2(gamma.imag, gamma.real)
+    a.jones[0] = sign * complex(math.cos(shift), -math.sin(shift))
+    return analyse_pair(a, b, NumericalConfig())[0]
+
+
+@pytest.mark.parametrize("gdd_mm2, sign", [(6 * 1e-8, -1.0), (16 * 1e-8, 1.0)])
+def test_complex_cross_term_at_an_extremum_stays_in_the_recorded_range(gdd_mm2, sign):
+    pair = _dispersed_pair(gdd_mm2, sign)
+    lo, value, hi = pair.combined_power_collinear_min_W, pair.combined_power_collinear_W, pair.combined_power_collinear_max_W
+    assert 0.0 < lo <= value <= hi
+    # PAIR_ENDPOINT_ROUNDING widens only the reached end by at most rounding of the added powers.
+    reach = 2e-3 * pair.coherence_factor
+    assert 0.0 <= (2e-3 - reach) - lo <= 16 * math.ulp(hi)
+    assert 0.0 <= hi - (2e-3 + reach) <= 16 * math.ulp(hi)
+    assert (hi == 2e-3 + reach) if sign < 0 else (lo == 2e-3 - reach)
+
+
+@pytest.mark.parametrize("sign", [-1.0, 1.0])
+def test_a_materially_impossible_projection_is_not_folded_into_the_range(monkeypatch, sign):
+    monkeypatch.setattr(two_beam, "in_phase", lambda *_: sign * 1.01)
+    pair = _dispersed_pair(6 * 1e-8, sign)
+    assert pair.status is Status.FAIL and "NUMERICAL_FAILURE" in pair.issue_codes
+    assert pair.combined_power_collinear_W is None
+    assert "combined_power_collinear_W" not in (pair.value_basis or {})
 
 
 def _numerical_range(a: dict, b: dict, gamma: float) -> tuple[float, float, float]:
