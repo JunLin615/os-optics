@@ -59,6 +59,15 @@ READ_POSE = """() => {
           camera_up: c.up.toArray()};
 }"""
 SET_CAMERA = "(o) => { window.__opensciViewer.setCamera(o); window.__opensciViewer.renderNow(); }"
+GET_POSE = "() => window.__opensciViewer.getCameraPose()"
+RESTORE_POSE = """pose => {
+  const v = window.__opensciViewer, frame = v.renderer.info.render.frame;
+  if (!v.setCameraPose(pose)) throw new Error("Pose rejected");
+  const c = v.camera;
+  return {drawn: v.renderer.info.render.frame > frame, controls: v.controls.object === c && v.controlsUp.equals(c.up),
+          active: Array.from(document.querySelectorAll("#views .active, #planes .active"), b => b.dataset.view),
+          projection: c.projectionMatrix.elements.slice()};
+}"""
 
 
 @pytest.fixture(scope="module")
@@ -108,6 +117,134 @@ def _open(browser, url: str, size: tuple[int, int], ratio: int):
     page.goto(url)
     page.wait_for_function("window.__opensciViewer !== undefined", timeout=PAGE_TIMEOUT_MS)
     return context, page, errors
+
+
+def _assert_restored(page, pose):
+    state = page.evaluate(RESTORE_POSE, pose)
+    assert state["drawn"] and state["controls"]
+    assert state["active"] == ([pose["view"]] if pose["view"] else [])
+    restored, actual = page.evaluate(GET_POSE), page.evaluate(READ_POSE)
+    assert actual["kind"] == ("OrthographicCamera" if pose["projection"] == "orthographic" else "PerspectiveCamera")
+    assert restored.keys() == pose.keys()
+    for key, value in pose.items():
+        if key in ("projection", "view", "auto_frame"):
+            assert restored[key] == value
+        else:
+            assert restored[key] == pytest.approx(value, abs=POSE_TOLERANCE)
+    for key in ("position", "target", "up"):
+        assert actual["camera_up" if key == "up" else key] == pytest.approx(pose[key], abs=POSE_TOLERANCE)
+    return state["projection"]
+
+
+def _resize(page, size):
+    previous = page.evaluate("() => window.__opensciViewer.width")
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    page.wait_for_function("previous => window.__opensciViewer.width !== previous", arg=previous)
+
+
+def test_public_camera_pose_carries_presets_and_the_original_fit_between_pages(browser, page_url):
+    context, page, errors = _open(browser, page_url, WINDOWS[0], 1)
+    try:
+        other = context.new_page()
+        other.on("pageerror", lambda exc: errors.append(str(exc)))
+        other.goto(page_url)
+        other.wait_for_function("window.__opensciViewer !== undefined", timeout=PAGE_TIMEOUT_MS)
+        for name, projection in (("plane_xy", "orthographic"), ("beam_axis", "perspective")):
+            page.evaluate("name => window.__opensciViewer.setView(name)", name)
+            pose = page.evaluate(GET_POSE)
+            assert pose["projection"] == projection and pose["view"] == name
+            assert pose["auto_frame"]["aim"] == (pose["target"] if name == "beam_axis" else None)
+            _assert_restored(other, pose)
+        # A fit to just L2 must stay on that box after resize, even on a page with a different initial view.
+        original = page.evaluate(GET_POSE)["auto_frame"]
+        page.evaluate(SET_CAMERA, {"angle_to_axis_deg": 75, "roll_deg": 18, "projection": "orthographic", "focus": ["L2"]})
+        pose = page.evaluate(GET_POSE)
+        assert pose["view"] is None and pose["auto_frame"]["min"] != original["min"]
+        _assert_restored(other, pose)
+        for tab in (page, other):
+            _resize(tab, WINDOWS[2])
+        resized, expected = other.evaluate(GET_POSE), page.evaluate(GET_POSE)
+        assert resized["auto_frame"] == pose["auto_frame"]
+        assert resized["target"] == pytest.approx(pose["target"])
+        assert resized["right"] != pytest.approx(pose["right"])
+        for key in ("left", "right", "top", "bottom", "position"):
+            assert resized[key] == pytest.approx(expected[key], abs=POSE_TOLERANCE)
+        assert not errors
+    finally:
+        context.close()
+
+
+def test_public_camera_pose_preserves_manual_views_and_tracks_reader_changes(browser, page_url):
+    context, page, errors = _open(browser, page_url, WINDOWS[0], 1)
+    try:
+        page.evaluate(SET_CAMERA, {"angle_to_axis_deg": 56, "elevation_deg": 24, "roll_deg": 31, "distance_mm": 450})
+        pose = page.evaluate(GET_POSE)
+        assert pose["auto_frame"] is None and pose["view"] is None
+        pose.update(zoom=1.5, near=0.75, far=900.0, target=[12, 4, -3])
+        page.evaluate("() => window.__opensciViewer.setView('plane_yz')")
+        matrix = _assert_restored(page, pose)
+        assert matrix[10] == pytest.approx(-(pose["far"] + pose["near"]) / (pose["far"] - pose["near"]))
+        _resize(page, WINDOWS[2])
+        assert page.evaluate(GET_POSE)["position"] == pytest.approx(pose["position"], abs=POSE_TOLERANCE)
+        page.evaluate("() => window.__opensciViewer.setView('iso')")
+        assert page.evaluate(GET_POSE)["zoom"] == 1
+        page.evaluate("() => window.__opensciViewer.setView('plane_zx')")
+        canvas = page.locator("#stage canvas").first
+        canvas.hover()
+        page.mouse.wheel(0, -120)
+        page.wait_for_function("window.__opensciViewer.getCameraPose().auto_frame === null")
+        manual = page.evaluate(GET_POSE)
+        assert manual["zoom"] != 1
+        manual.update(view=None, left=-75, right=95, top=43, bottom=-28)
+        page.evaluate("() => window.__opensciViewer.setView('iso')")
+        matrix = _assert_restored(page, manual)
+        assert matrix[0] == pytest.approx(2 * manual["zoom"] / 170)
+        _resize(page, WINDOWS[0])
+        resized = page.evaluate(GET_POSE)
+        assert resized["auto_frame"] is None and resized["zoom"] == manual["zoom"]
+        assert (resized["top"], resized["bottom"]) == (43, -28)
+        assert (resized["left"] + resized["right"]) / 2 == pytest.approx(10)
+        assert resized["position"] == pytest.approx(manual["position"], abs=POSE_TOLERANCE)
+        assert not errors
+    finally:
+        context.close()
+
+
+def test_public_camera_pose_is_detached_and_invalid_input_is_atomic(browser, page_url):
+    context, page, errors = _open(browser, page_url, WINDOWS[1], 1)
+    try:
+        problems = page.evaluate("""() => {
+          const v = window.__opensciViewer, failures = [];
+          v.setView("beam_axis");
+          const saved = JSON.stringify(v.getCameraPose()), copy = v.getCameraPose();
+          copy.position[0] += 100;
+          copy.auto_frame.min[1] += 50;
+          if (JSON.stringify(v.getCameraPose()) !== saved) failures.push("getter shares data");
+          const input = JSON.parse(saved);
+          if (!v.setCameraPose(input)) failures.push("JSON round-trip");
+          const before = JSON.stringify(v.getCameraPose());
+          input.target[0] += 100;
+          input.auto_frame.aim[2] += 50;
+          if (JSON.stringify(v.getCameraPose()) !== before) failures.push("setter shares data");
+          const p = JSON.parse(before), f = p.auto_frame;
+          const bad = [null, {}, {projection: "flat"}, {projection: "orthographic"},
+            {projection: "orthographic", left: 1, right: 1, bottom: -2, top: 2},
+            {position: p.target}, {target: [1, 2]}, {position: [0, NaN, 0]}, {up: [0, 0, 0]},
+            {up: [0, 0, 1], position: [0, 0, 1], target: [0, 0, 0]},
+            {near: 0}, {far: p.near}, {zoom: "1"}, {zoom: Infinity}, {view: "bogus"},
+            {zoom: Number.MIN_VALUE}, {zoom: Number.MAX_VALUE}, {near: 1e-310},
+            {projection: "orthographic", left: -1e308, right: 1e308, bottom: -2, top: 2},
+            {auto_frame: true}, {auto_frame: {...f, aim: [1]}}, {auto_frame: {...f, dir: f.up}},
+            {auto_frame: {...f, min: [10, 0, 0], max: [0, 1, 1]}}];
+          bad.forEach((change, i) => {
+            const candidate = change && Object.keys(change).length ? {...p, zoom: 3, ...change} : change;
+            if (v.setCameraPose(candidate) !== false || JSON.stringify(v.getCameraPose()) !== before) failures.push(i);
+          });
+          return failures;
+        }""")
+        assert problems == [] and not errors
+    finally:
+        context.close()
 
 
 def _closed_form(angle: float, elevation: float, roll: float) -> tuple[list[float], list[float]]:

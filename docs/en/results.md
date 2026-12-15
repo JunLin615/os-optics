@@ -168,6 +168,23 @@ os-optics view run --snapshot shots
 
 The browser viewer includes camera presets, selectable components, beam visibility controls, and English/Chinese labels. It follows the system's light or dark appearance, 3D scene included; add `?theme=light` or `?theme=dark` to the page address to choose one. On the light scene each beam keeps its wavelength's colour, darkened only as far as it needs to stay readable. **Save PNG** and `--snapshot` always draw the run's own figure colours, whichever theme the page shows. Snapshots include orthographic PNG views, `scene_summary.json`, and a legend.
 
+### Save and restore a camera view
+
+Once the page has loaded, run this JavaScript in the viewer to save the current view, switch to the top view and
+restore the original one.
+
+```js
+const viewer = window.__opensciViewer
+const saved = JSON.stringify(viewer.getCameraPose())
+viewer.setView("top")
+viewer.setCameraPose(JSON.parse(saved))
+```
+
+You can pass the saved pose to another viewer when it is ready. The pose includes `projection`, eye `position`,
+`target`, `up`, `near`, `far`, `zoom`, the selected `view` and orthographic bounds where applicable.
+On resize, `auto_frame` preserves the region to fit. A value of `null` keeps the manual camera.
+`setCameraPose` draws the restored view immediately and returns `true`. Invalid poses return `false` without changing the view.
+
 ## Export tables
 
 ```bash

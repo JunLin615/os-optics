@@ -115,6 +115,31 @@ second up the screen. They are views of the whole system, not cuts: `--section` 
 In the page, **Roll -15°** and **Roll +15°** turn the picture about the view direction; dragging then rotates about the new screen up. With **Turn about beam**
 on, a drag across the beam turns the view about the beam, like rolling a rod under your hand, and a drag along it does nothing, for a beam along any axis.
 
+## Camera pose
+
+Once `window.__opensciViewer` is available on the local or self-contained page, call `getCameraPose()` on that
+object to capture the current camera, including changes from the controls. The result is a detached JSON object.
+Call `setCameraPose(pose)` on the destination viewer to draw the saved view immediately. It returns `true` on
+success. Invalid input returns `false` and leaves the current view unchanged. The viewer copies the input and
+checks that the projection and its inverse are finite before switching cameras.
+
+| Field | Meaning |
+| --- | --- |
+| `projection` | `"perspective"` or `"orthographic"` |
+| `position`, `target`, `up` | Eye and orbit centre in world millimetres, and the camera's up direction. Each is an array of three finite numbers. The eye and target must differ. The up vector must be nonzero and independent of the viewing direction. |
+| `near`, `far`, `zoom` | Finite clipping distances in millimetres with `0 < near < far`, and a finite positive zoom factor. |
+| `left`, `right`, `bottom`, `top` | Orthographic bounds before zoom, in millimetres. Required for orthographic views with `left < right` and `bottom < top`. |
+| `view` | Highlighted preset name or `null`. Restoring the highlight does not rerun the preset. |
+| `auto_frame` | `null` for manual framing. Otherwise `min` and `max` bound the saved world box in millimetres, `dir` points from the target to the eye, `up` is an independent up direction and `aim` is the explicit target or `null` for the box centre. Each vector has three finite components with `min <= max` on each axis of the box. |
+
+On resize an auto-framed camera fits the saved box again, even if the new scene has different bounds. A manual camera
+keeps the eye, target and zoom. Its orthographic bounds keep their centre and height while their width follows the
+new aspect ratio. To change the eye or target by hand, set `auto_frame` and `view` to `null` in the saved object.
+
+The [viewer implementation](../../src/os_optics/viewer/assets/viewer.js) and
+[Chromium tests](../../tests/test_viewer_browser_pose.py) cover both projections, transfers between pages, resize
+behaviour and invalid inputs.
+
 ## Checks
 
 `tests/test_viewer_materials.py` checks the equations against their closed forms, the index and thickness in the GLB against the prescription's own numbers,

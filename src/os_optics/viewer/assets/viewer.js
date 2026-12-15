@@ -713,8 +713,8 @@
       this.camera.bottom = -half;
       this.camera.left = -half * aspect;
       this.camera.right = half * aspect;
-      this.camera.zoom = 1;
     }
+    this.camera.zoom = 1;  // a fresh fit supersedes any zoom restored with a manual pose
     this.camera.up.copy(up);
     if (!up.equals(this.controlsUp) || this.controls.object !== this.camera) this.makeControls();
     this.controls.target.copy(center);
@@ -729,19 +729,25 @@
     this.requestRender();
   };
 
+  Viewer.prototype.markView = function (name) {
+    this.currentView = name;
+    document.querySelectorAll("#views button, #planes button").forEach(function (b) { b.classList.toggle("active", b.dataset.view === name); });
+  };
+
   Viewer.prototype.setView = function (name) {
     var p = this.doc.camera_presets[name];
     if (!p) return;
-    this.currentView = name;
+    this.markView(name);
     this.useCamera(p.projection === "orthographic" ? this.orthographic : this.perspective);
     this.frame(new T.Vector3().fromArray(p.view_direction).normalize(), new T.Vector3().fromArray(p.up), this.focusBox,
       name === "beam_axis" ? new T.Vector3().fromArray(p.target_mm) : null);
-    document.querySelectorAll("#views button, #planes button").forEach(function (b) { b.classList.toggle("active", b.dataset.view === name); });
   };
 
   // ------------------------------------------------------------------------------------------------ scripted camera
   //
   // The page's scripting surface is window.__opensciViewer (set once the page has loaded):
+  //   getCameraPose()                 a detached JSON snapshot, including the box to refit on resize, if any
+  //   setCameraPose(pose)             restore and draw immediately, returning false without changes for an invalid pose
   //   setCamera({angle_to_axis_deg, elevation_deg, roll_deg, distance_mm, focus: [ids], projection}) -> {dir, up}
   //   setView(preset)                 one of the document's camera_presets (iso, top, front, ...)
   //   frame(dir, up, box, aim)        THREE.Vector3 view direction (target to eye) and screen up, a THREE.Box3 to fit,
@@ -781,8 +787,7 @@
     var o = options || {};
     var pose = this.cameraFromAngles(+o.angle_to_axis_deg, +(o.elevation_deg || 0), +(o.roll_deg || 0));
     var box = (o.focus && o.focus.length && this.partsBox(o.focus)) || this.focusBox;
-    this.currentView = null;
-    document.querySelectorAll("#views button, #planes button").forEach(function (b) { b.classList.remove("active"); });
+    this.markView(null);
     this.useCamera(o.projection === "orthographic" ? this.orthographic : this.perspective);
     this.frame(pose.dir, pose.up, box);
     var distance = +o.distance_mm;
@@ -796,6 +801,89 @@
       this.requestRender();
     }
     return pose;
+  };
+
+  Viewer.prototype.getCameraPose = function () {
+    var c = this.camera, f = this.autoFrame;
+    var pose = {
+      projection: c.isOrthographicCamera ? "orthographic" : "perspective",
+      position: c.position.toArray(), target: this.controls.target.toArray(), up: c.up.toArray(),
+      near: c.near, far: c.far, zoom: c.zoom, view: this.currentView,
+      auto_frame: f ? {
+        dir: f.dir.toArray(), up: f.up.toArray(), min: f.box.min.toArray(), max: f.box.max.toArray(),
+        aim: f.aim ? f.aim.toArray() : null
+      } : null
+    };
+    if (c.isOrthographicCamera) {
+      pose.left = c.left;
+      pose.right = c.right;
+      pose.top = c.top;
+      pose.bottom = c.bottom;
+    }
+    return pose;
+  };
+
+  function poseVector(v) {
+    if (!Array.isArray(v) || v.length !== 3 || !Number.isFinite(v[0]) || !Number.isFinite(v[1]) || !Number.isFinite(v[2])) return null;
+    var vector = new T.Vector3().fromArray(v);
+    return Number.isFinite(vector.lengthSq()) ? vector : null;
+  }
+
+  function validAxes(dir, up) {
+    // The viewing direction and the orbit axis must span a plane.
+    return dir && up && Number.isFinite(dir.lengthSq()) &&
+      dir.clone().normalize().cross(up.clone().normalize()).lengthSq() > Number.EPSILON;
+  }
+
+  function applyProjection(c, pose) {
+    c.near = pose.near;
+    c.far = pose.far;
+    c.zoom = pose.zoom;
+    if (c.isOrthographicCamera) {
+      c.left = pose.left;
+      c.right = pose.right;
+      c.bottom = pose.bottom;
+      c.top = pose.top;
+    }
+    c.updateProjectionMatrix();
+  }
+
+  Viewer.prototype.setCameraPose = function (pose) {
+    if (!pose || (pose.projection !== "perspective" && pose.projection !== "orthographic")) return false;
+    var ortho = pose.projection === "orthographic";
+    var eye = poseVector(pose.position), target = poseVector(pose.target), up = poseVector(pose.up);
+    if (!eye || !target || !validAxes(eye.clone().sub(target), up)) return false;
+    if (![pose.near, pose.far, pose.zoom].every(Number.isFinite) || pose.near <= 0 || pose.far <= pose.near || pose.zoom <= 0) return false;
+    if (ortho && (![pose.left, pose.right, pose.bottom, pose.top].every(Number.isFinite) ||
+        pose.left >= pose.right || pose.bottom >= pose.top)) return false;
+    if (pose.view != null && (typeof pose.view !== "string" || !Object.prototype.hasOwnProperty.call(this.doc.camera_presets, pose.view))) return false;
+    var f = pose.auto_frame, frame = null;
+    if (f != null) {
+      var dir = poseVector(f.dir), frameUp = poseVector(f.up), min = poseVector(f.min), max = poseVector(f.max), aim = poseVector(f.aim);
+      if (!validAxes(dir, frameUp) || !min || !max || min.x > max.x || min.y > max.y || min.z > max.z || (f.aim != null && !aim)) return false;
+      frame = { dir: dir, up: frameUp, box: new T.Box3(min, max), aim: aim };
+    }
+
+    var c = ortho ? this.orthographic : this.perspective;
+    // Even finite values can overflow the projection or its inverse. Check before changing either live camera.
+    var trial = ortho ? new T.OrthographicCamera() : new T.PerspectiveCamera(c.fov, c.aspect);
+    applyProjection(trial, pose);
+    var determinant = trial.projectionMatrix.determinant();
+    if (!Number.isFinite(determinant) || determinant === 0 || !trial.projectionMatrix.elements.every(Number.isFinite) ||
+        !trial.projectionMatrixInverse.elements.every(Number.isFinite)) return false;
+
+    // Apply the saved eye now and refit only on resize.
+    this.useCamera(c);
+    c.up.copy(up);
+    if (!up.equals(this.controlsUp) || this.controls.object !== c) this.makeControls();
+    this.controls.target.copy(target);
+    c.position.copy(eye);
+    applyProjection(c, pose);
+    this.controls.update();
+    this.autoFrame = frame;
+    this.markView(pose.view || null);
+    this.renderNow();
+    return true;
   };
 
   // #camera=ANGLE,ELEVATION[,ROLL[,DISTANCE_MM]]&focus=ID+ID&projection=orthographic; true when it set the camera.
@@ -848,8 +936,7 @@
   // After the camera's up has been changed by hand: new controls for it (see makeControls), and the view is the user's now.
   Viewer.prototype.afterTurn = function () {
     this.autoFrame = null;
-    this.currentView = null;
-    document.querySelectorAll("#views button, #planes button").forEach(function (b) { b.classList.remove("active"); });
+    this.markView(null);
     this.makeControls();
     this.controls.update();
     this.requestRender();
@@ -1406,10 +1493,12 @@
     this.lineMaterials.forEach(function (m) { m.resolution.set(w, h); });
     this.perspective.aspect = w / h;
     this.perspective.updateProjectionMatrix();
-    if (this.orthographic.top > 0 && !this.autoFrame) {  // keep the scale, follow the aspect
-      this.orthographic.left = -this.orthographic.top * w / h;
-      this.orthographic.right = this.orthographic.top * w / h;
-      this.orthographic.updateProjectionMatrix();
+    if (this.camera.isOrthographicCamera && !this.autoFrame) {  // keep the centre and vertical scale, follow the aspect
+      var middle = (this.camera.left + this.camera.right) / 2;
+      var half = (this.camera.top - this.camera.bottom) / 2 * w / h;
+      this.camera.left = middle - half;
+      this.camera.right = middle + half;
+      this.camera.updateProjectionMatrix();
     }
     if (this.autoFrame) {
       var f = this.autoFrame;
