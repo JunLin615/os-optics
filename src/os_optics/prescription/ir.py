@@ -85,7 +85,7 @@ def power_to_mm(value: Decimal, unit: str, exponent: int) -> tuple[Decimal, bool
     return result, not context.flags[Inexact]
 
 
-#: Air wavelengths are converted to vacuum wavelengths on this grid (nm); a band is rounded inward to ``BAND_QUANTUM_NM``.
+#: Air wavelengths, including the endpoints of a design band, are converted to vacuum on this grid (nm).
 VACUUM_WAVELENGTH_QUANTUM_NM = Decimal("0.000001")
 #: The arithmetic of the air-to-vacuum conversion (the air model's own: 34 digits).
 _AIR_CONTEXT = Context(prec=34, rounding=ROUND_HALF_EVEN)
