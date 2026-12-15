@@ -22,7 +22,7 @@ import derive_helpers as h
 import pytest
 import shell_harness
 from mechanical_fixture import fixture_document
-from plan_helpers import MECHANICAL, catalog
+from plan_helpers import BOARD_150, MECHANICAL, catalog
 from test_imported_project_plans import mirror_mount_only  # noqa: F401  (a fixture)
 
 from os_optics import assembly_plan as ap
@@ -39,7 +39,6 @@ ZOOM = FIXTURES / "zmx" / "zoom" / "US20130335830_Example01P.zmx"
 ZOOM_CATALOG = (FIXTURES / "zmx" / "zoom" / "catalog.json").as_posix()
 PLAN = ["os-optics", "assembly", "plan"]
 TABLE = "OS-CUSTOMER-OPTICAL-TABLE"
-BOARD_300X150 = "OS-MECH-TEST-BREADBOARD-300X150-M6G25"
 LENS = "OS-OPT-TEST-LENS-PCX-F100"
 BREADBOARDS = {i["opensci_sku"] for i in fixture_document()["identities"] if i["kind"] == "BREADBOARD"}
 TABLE_FLAGS = ["--customer-table", "600", "600", "--table-pitch-mm", "25", "--table-edge-offset-mm", "12.5", "--table-thread", "M6"]
@@ -181,7 +180,7 @@ def test_drawing_recovery_on_a_catalog_board_still_mounts_the_optic(tmp_path, mo
     monkeypatch.chdir(tmp_path)
     plan = derive_focus(tmp_path, "catalog-board", "--customer-owned", "L1")
     before = shown(plan)
-    assert board(before)["identity"]["opensci_sku"] == BOARD_300X150
+    assert board(before)["identity"]["opensci_sku"] == BOARD_150
     code, drawn = run(*PLAN[1:], "draw", plan, "--out", str(tmp_path / "refused"), *mech())
     assert code == 65 and drawn["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION"
     for argv in drawn["next_argv"]:
@@ -189,10 +188,22 @@ def test_drawing_recovery_on_a_catalog_board_still_mounts_the_optic(tmp_path, mo
         assert code == 0, (argv, doc)
     after = shown(plan)
     assert after["status"]["state"] == "READY"
-    assert board(after)["identity"]["opensci_sku"] == BOARD_300X150 and board(after)["placement"] == board(before)["placement"]
+    assert board(after)["identity"]["opensci_sku"] == BOARD_150 and board(after)["placement"] == board(before)["placement"]
     assert item(after, "opt-1")["mounting"] == "CHAIN"
     code, skus = purchase_skus(plan)
-    assert code == 0 and BOARD_300X150 in skus and LENS in skus and chain_skus(plan) <= set(skus)
+    assert code == 0 and BOARD_150 in skus and LENS in skus and chain_skus(plan) <= set(skus)
+
+
+def test_drawing_fallback_keeps_the_focus_board_when_the_lens_becomes_mounted(tmp_path):
+    plan = derive_focus(tmp_path, "focus-board", "--customer-owned", "L1")
+    head = ap.open_plan(plan, mechanical=MECHANICAL).head
+    fallback = recovery_argvs(plan, head=head, project=None, inputs=CommandInputs(mechanical=tuple(MECHANICAL)),
+                              mountable=[{"item_id": "opt-1", "ops": [SUPPLY]}], pre_applied=PreApplied(False), run_record=None)
+    assert is_command(fallback.argvs[0], "derive")
+    new_plan = (tmp_path / "mounted").as_posix()
+    code, derived = run(*filled(fallback.argvs[0], NEW_PLAN_DIR=new_plan))
+    assert code == 0 and derived["board"] == board(shown(plan))["identity"]["opensci_sku"] == BOARD_150
+    assert item(shown(new_plan), "opt-1")["mounting"] == "CHAIN"
 
 
 def test_drawing_a_historical_revision_offers_read_only_commands(tmp_path, monkeypatch):

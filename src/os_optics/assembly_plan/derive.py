@@ -770,9 +770,8 @@ class _PlanBuilder(ChainBuilder):
                 self.add_anchor(c)
 
     def anchors_only(self, request: Any) -> None:
-        """No CHAIN optic: the anchors at their design poses (no yaw), centred on the smallest allowed board that holds the
-        XY span of every component origin with the edge margin on both sides; when none holds it, the smallest allowed
-        board (the plan's placement findings then name what lies off it)."""
+        """Centre the non-source origins on the smallest allowed board that holds their XY span with both edge margins.
+        A source-only plan uses all origins. If no board fits, use the smallest allowed one and report placement findings."""
 
         policy = self.kcatalog.policy
         lift = self.options.beam_height_mm
@@ -786,7 +785,10 @@ class _PlanBuilder(ChainBuilder):
                 {"reason": "OUTSIDE_SUPPORTED_RANGE", "requested_beam_height_mm": lift,
                  "supported_beam_height_mm": [policy.min_beam_height_mm, policy.max_beam_height_mm]},
             )
-        points = [tuple(c.nominal_pose.position_mm) for c in self.project.components]
+        # The same light sources exempt from PLACEMENT_OUTSIDE_BOARD can stand beside the board.
+        non_sources = [c for c in self.project.components
+                       if self.classified[c.instance_id].supply_reason is not SupplyReasonV1.CUSTOMER_LIGHT_SOURCE]
+        points = [tuple(c.nominal_pose.position_mm) for c in non_sources or self.project.components]
         footprint = None if not points else (round(max(p[0] for p in points) - min(p[0] for p in points), SETTING_DECIMALS),
                                              round(max(p[1] for p in points) - min(p[1] for p in points), SETTING_DECIMALS))
         board, fits = self._smallest_board(footprint)

@@ -2113,8 +2113,9 @@ hardware.
 
 A plan puts the Project's design +Z axis along lab height. Design items the plan does not mount are checked against the
 board by their origins (`PLACEMENT_BELOW_BOARD`, an error; `PLACEMENT_OUTSIDE_BOARD` and `PLACEMENT_ABOVE_HEIGHT_RANGE`,
-warnings, whose `details.changes` name what can clear them), and a plan with no optic to mount gets the smallest allowed
-board that holds every design origin. On that path an explicit `--beam-height-mm` outside the mechanical policy's
+warnings, whose `details.changes` name what can clear them). Light sources may stand beside the board. With no optic
+to mount, `derive` sizes and centres the board on the XY span of the non-source origins, using all origins only when
+every part is a light source. On the anchor-only path, an explicit `--beam-height-mm` outside the mechanical policy's
 inclusive range is refused before writing a revision (`PROJECT_REJECTED`, with the requested and supported heights).
 The plan of a Project with configurations mounts its base geometry and says so
 (`CONFIGURATION_NOT_SELECTED`); `run-optics` refuses it, and the derive prints the commands that plan one configuration
