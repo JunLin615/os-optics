@@ -90,6 +90,19 @@ The backdrop is a dark gradient in the Optical Simulation View, where glass show
 Experimental Lab Assembly, whose parts show by their class colours. A beam colour with less than 3 : 1 contrast against the dark backdrop
 (a blue or a violet) gets a light casing under its line; its colour and the legend stay as they are.
 
+These are the view document's own looks (`shading.backdrop`, `glass_edge`, the beams' `rgb` and `casing`): `--snapshot` draws them, and
+so does the page's **Save PNG** whatever the page's theme. The page itself follows a light or a dark theme, 3D scene included: the
+theme a host sets on `<html data-os-optics-theme="light|dark">` (changed in place: a `MutationObserver`), else `?theme=light|dark` in
+the address, else the system's `prefers-color-scheme`. The dark stage is the Optical Simulation View's backdrop and glass outline; the
+light stage is the assembly's. On the dark stage a beam colour below 3 : 1 against the backdrop gets the casing as above; on the light
+stage each beam colour is deepened, its hue and saturation kept and its value lowered only as far as 3 : 1 against the backdrop needs,
+then rounded down to display steps (the colours from about 469 to 623 nm scale to 0.58-0.68 of their value; the reds from 624 nm,
+the blues, the violets and the NIR and UV false colours already stand out and stay). The legend swatches use the drawn colour, with the casing where a swatch
+stands out less than 3 : 1 against its panel. A switch changes uniforms and colours only: the camera, the selection, the hidden
+layers and the compiled shaders stay. The page sets `window.__opensciViewer.themeSupport = 1` and, once its scene shows a theme,
+`<html data-os-optics-theme-applied="light|dark">`; `viewer.js` holds the stage numbers, and `tests/test_viewer.py` holds them to
+`shading.py`.
+
 ## Views
 
 `iso` shows a straight optical layout from the near side: 14 degrees off square-on and 12 degrees up, which is about 76 degrees off the axis, with
@@ -107,4 +120,6 @@ on, a drag across the beam turns the view about the beam, like rolling a rod und
 `tests/test_viewer_materials.py` checks the equations against their closed forms, the index and thickness in the GLB against the prescription's own numbers,
 and the presets for beams along many axes. `tests/test_viewer.py` checks the packaged, self-contained viewer page and local server;
 `tests/test_viewer_browser_pose.py` exercises its real browser camera against the independent Python snapshot pose across
-window sizes and pixel ratios. `scripts/viewer-bundle/package-lock.json` pins the standalone page's vendored three.js build input.
+window sizes and pixel ratios; `tests/test_viewer_browser_theme.py` checks the rendered pixels of both themes (panels, stage, beam
+hue and contrast, glass outlines, legend) on a six-wavelength lens system in English and Chinese, the in-place switch, and that
+Save PNG writes identical pixels in both themes. `scripts/viewer-bundle/package-lock.json` pins the standalone page's vendored three.js build input.

@@ -3,6 +3,19 @@
 Earlier releases are summarized in `src/os_optics/_version.py` and on
 [PyPI](https://pypi.org/project/os-optics/#history).
 
+## Unreleased
+
+### Added
+
+- **Light and dark viewer page.** The `os-optics view` page follows a light or a dark theme, its 3D scene included: the theme
+  a host sets on `<html data-os-optics-theme="light|dark">` (followed in place, without a reload, a camera reset or a shader
+  rebuild), else `?theme=light|dark` in the address, else the system's preference. On the light scene each beam keeps its
+  wavelength's hue, deepened only as far as 3 : 1 contrast needs; the dark scene is the previous look, with the light casing
+  under blue and violet beams. Panels, labels, legend swatches and the axis triad follow. The page reports
+  `window.__opensciViewer.themeSupport === 1` and `<html data-os-optics-theme-applied>`. **Save PNG** keeps writing the
+  run's own figure (pixel for pixel the 0.17.0 picture in either theme); `--snapshot`, the scene documents and the
+  calculations are unchanged. Reference: [viewer materials](docs/engine/VIEWER_MATERIALS.md).
+
 ## 0.17.0
 
 Projects need no change: the Engine schema (1.13.0), numerical config (1.7.0) and every Project and Engine input hash

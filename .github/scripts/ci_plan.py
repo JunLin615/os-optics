@@ -69,7 +69,7 @@ GENERIC_NAMES = {"__init__.py", "README.md", "package.json", "package-lock.json"
 TOP_DIRS = {"src", "tests", "scripts", "benchmarks", "docs", ".github"}
 CONSUMER_DIRS = ("src/", "tests/", "scripts/", "benchmarks/", "docs/")
 #: The real-browser test files when scripts/run_browser_tests.py does not name them.
-BROWSER_TESTS = ("tests/test_viewer_browser_pose.py",)
+BROWSER_TESTS = ("tests/test_viewer_browser_pose.py", "tests/test_viewer_browser_theme.py")
 #: What the Windows job runs (Git Bash, Windows PowerShell 5.1 and PowerShell 7 on a Windows runner): the printed
 #: commands, the executed-shell harness and the review output.
 WINDOWS_TESTS = ("tests/test_shell_harness.py", "tests/test_shell_words.py", "tests/test_token_handoff.py",
