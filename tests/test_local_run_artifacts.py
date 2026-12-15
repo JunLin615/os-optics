@@ -28,7 +28,9 @@ from os_optics.local import (
     LocalRunError,
     LocalRunErrorCode,
     LocalValidationStatusV1,
+    apply_project_ops,
     example_project,
+    example_project_of_kind,
     load_public_catalog,
     run_optical_project as _run_optical_project,
     verify_run_artifacts,
@@ -387,6 +389,47 @@ def test_cli_project_run_writes_the_run_directory(tmp_path, capsys, reference):
         assert (out / name).read_bytes() == (reference.artifacts.directory / name).read_bytes(), name
     assert main(["project", "verify", str(out)]) == 0
     assert json.loads(capsys.readouterr().out) == {"run_dir": str(out), "status": "CONSISTENT", "problems": []}
+
+
+@pytest.mark.parametrize(("kind", "status", "targets", "exit_code"), [
+    ("focus", "FAIL", {"focus_position": "FAIL", "spot_radius": "PASS"}, 1),
+    ("two_beam_interference", "OUT_OF_MODEL_SCOPE", {
+        "fringe_period": "PASS", "intensity_balance": "OUT_OF_MODEL_SCOPE", "polarization_overlap": "PASS",
+        "coherence_length": "PASS"}, 2),
+])
+def test_cli_and_manifest_explain_status_beside_passing_targets(kind, status, targets, exit_code, tmp_path, capsys):
+    document = example_project_of_kind(kind).payload()
+    if kind == "focus":
+        document["components"][0]["source_model"]["wavelength_nm"] = 550.0
+    else:
+        document = apply_project_ops(document, [{"op": "transform", "selector": {"ids": ["M1"]},
+                                                 "rotation": {"axis": [0, 1, 0], "angle_deg": 0.002}}])
+    args = ["project", "run", _write_project(tmp_path, document), "--catalog", str(_artifact_catalog_file(tmp_path))]
+    assert main([*args, "--status-contract", "requirements"]) == exit_code
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["status"] == summary["diagnostic_summary"] == status
+    assert {t["target_id"]: t["status"] for t in summary["targets"]} == targets
+    note = summary["status_note"]
+    assert note.strip() and len(note.splitlines()) == 1
+
+    out = tmp_path / "run"
+    assert main([*args, "--status-contract", "execution", "--out-dir", str(out)]) == 0
+    written = json.loads(capsys.readouterr().out)
+    manifest = json.loads((out / MANIFEST_FILE).read_bytes())
+    assert written["status_note"] == manifest["status_note"] == note
+    assert written["status"] == manifest["status"]["validation_status"] == status
+    assert written["engine_status"] == manifest["status"]["simulation_status"] == status
+    assert {t["target_id"]: t["status"] for t in manifest["status"]["targets"]} == targets
+    assert verify_run_artifacts(out) == ()
+
+
+def test_a_manifest_without_the_status_note_still_verifies(reference, tmp_path):
+    directory = _copy_run(reference, tmp_path)
+    path = directory / MANIFEST_FILE
+    manifest = json.loads(path.read_bytes())
+    del manifest["status_note"]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert verify_run_artifacts(directory) == ()
 
 
 def test_cli_verify_reports_an_inconsistent_directory(tmp_path, capsys, reference):

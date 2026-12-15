@@ -157,6 +157,10 @@ RUN_NOTICE = (
     "Local pure-optical run: every file below comes from one os-optics execution on this device. The 3D file is "
     "the Optical Simulation View of the design (optical elements, Engine-traced beams, observation planes)."
 )
+RUN_STATUS_NOTE = (
+    "Status summarizes the worst diagnostic severity across targets, physics issues and enabled stages. "
+    "It gives no design verdict. See each target's assessment."
+)
 
 
 @dataclass(frozen=True)
@@ -311,6 +315,7 @@ def _manifest(run: LocalOpticalRun, files: Mapping[str, tuple[int, str]]) -> dic
         "schema_version": RUN_MANIFEST_VERSION,
         "notice": RUN_NOTICE,
         "status": recorded_status(record, run.model_scope_issues),
+        "status_note": RUN_STATUS_NOTE,
         "project": record.project.model_dump(mode="json", by_alias=True, exclude_none=True),
         "catalog_version": run.catalog_version,
         "simulated_parts": [part.model_dump(mode="json", exclude_none=True) for part in run.simulated_parts],
