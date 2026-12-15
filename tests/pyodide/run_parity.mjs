@@ -217,14 +217,19 @@ def network_cases(cases_json):
 if (jsonApiCalls) {
   pyodide.runPython(`
 def json_api_calls(calls_json):
-    import hashlib
+    import base64, hashlib
     from os_optics.local import json_api
     # (a reply's bytes -- a layout's GLB -- are compared by their SHA-256)
     def digest(value):
         if isinstance(value, (bytes, bytearray)):
             return {"sha256": hashlib.sha256(bytes(value)).hexdigest(), "bytes": len(value)}
         raise TypeError(type(value).__name__)
-    return json.dumps({name: getattr(json_api, function)(*args) for name, (function, args) in json.loads(calls_json).items()}, default=digest)
+    def call(function, args):
+        reply = getattr(json_api, function)(*args)
+        if function == "optical_scene_glb" and reply["ok"]:
+            reply["files"] = {k: base64.b64encode(v).decode("ascii") for k, v in reply["files"].items()}
+        return reply
+    return json.dumps({name: call(function, args) for name, (function, args) in json.loads(calls_json).items()}, default=digest)
 `);
   const calls = fs.readFileSync(jsonApiCalls, "utf-8");
   fs.writeFileSync(path.join(outDir, "_json_api_calls.json"), pyodide.globals.get("json_api_calls")(calls), "utf-8");
