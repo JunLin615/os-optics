@@ -128,6 +128,19 @@ def test_show_recovers_a_write_interrupted_after_the_journal(tmp_path, project_f
     assert "restored" not in run("assembly", "plan", "show", str(plan))[2]
 
 
+def test_view_opens_a_real_plan_and_reports_a_missing_copy(tmp_path, project_file):
+    plan = tmp_path / "plan"
+    assert run("assembly", "plan", "derive", str(project_file), "--out", str(plan))[0] == 0
+    for name in ("healthy", "missing"):
+        if name == "missing":
+            (plan / "plan.json").unlink()
+        html = tmp_path / f"{name}.html"
+        code, doc, err = run("view", str(plan), "--write-html", str(html))
+        assert code == 0 and html.is_file(), (doc, err)
+        assert ("restored plan.json" in err) == (name == "missing")
+        assert (plan / "plan.json").read_bytes() == (plan / "revisions" / "r0001.json").read_bytes()
+
+
 def test_rederive_reports_repair_even_when_the_output_is_refused(tmp_path, project_file):
     source = tmp_path / "source"
     run("assembly", "plan", "derive", str(project_file), "--out", str(source))
