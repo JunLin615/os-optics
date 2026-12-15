@@ -17,6 +17,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -26,8 +27,8 @@ from os_optics.results import load_run
 SCRIPT = Path(__file__).resolve().parents[1] / "benchmarks" / "bench_evaluation.py"
 
 
-def _benchmark():
-    spec = importlib.util.spec_from_file_location("bench_evaluation", SCRIPT)
+def _benchmark(script=SCRIPT):
+    spec = importlib.util.spec_from_file_location(script.stem, script)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -35,6 +36,7 @@ def _benchmark():
 
 
 BENCH = _benchmark()
+BATCH = _benchmark(SCRIPT.with_name("bench_evaluation_batch.py"))
 
 #: Two-design candidate sets on the emitter fixture (a declared biconvex lens ``L`` placed as component ``LENS``).
 SMALL_CANDIDATES = {
@@ -96,6 +98,66 @@ def test_the_whole_benchmark_runs_on_small_inputs_and_writes_its_report(tmp_path
     assert "\n\nConfigurations (" in text and "\n\nAnalyses on the results" in text
     assert "| run_optical_project execution |" in text and "| analysis complete |" in text
     assert "The complete evaluation held: coherent_field COMPLETED." in text
+
+
+def test_batch_distributions_cover_both_design_sizes_and_the_same_candidates_in_both_orders(tmp_path, monkeypatch):
+    candidates = tmp_path / "candidates.json"
+    candidates.write_text(json.dumps(SMALL_CANDIDATES), encoding="utf-8")
+    monkeypatch.setattr(BENCH, "CANDIDATES", candidates)
+    report_json, report_md = tmp_path / "batch.json", tmp_path / "batch.md"
+    assert BATCH.main(["--sizes", "6", "--repeats", "2", "--json", str(report_json), "--markdown", str(report_md)]) == 0
+    report = json.loads(report_json.read_bytes())
+    assert report["orders"] == [["serial", "batch"], ["batch", "serial"]]
+    pose, prescription, identical, single, double = report["rows"]
+    assert [row["distinct_inputs"] for row in report["rows"]] == [2, 2, 1, 6, 6]
+    assert pose["batch"]["paths"]["reposed"] == 1 and prescription["batch"]["paths"]["lowered"] == 2
+    assert identical["batch"]["paths"]["identical"] == 1
+    assert [(row["sources"], row["components"]) for row in (single, double)] == [(1, 2), (2, 3)]
+    for row in (single, double):
+        assert row["batch"]["paths"] == {"evaluated": 6, "lowered": 3, "reposed": 3, "identical": 0}
+        assert row["serial"]["paths"]["lowered"] == 6
+        assert f"| mixed | {row['fixture']} | {row['sources']} | 6 |" in report_md.read_text(encoding="utf-8")
+    for row in report["rows"]:
+        n = row["candidates"]
+        assert len(row["ordered_results_sha256"]) == len(row["input_sha256"]) == 64
+        for mode in ("batch", "serial"):
+            samples = row[mode]
+            assert len(samples["seconds"]) == len(samples["cpu_seconds"]) == 2
+            assert samples["wall_seconds"] == BENCH.spread(samples["seconds"])
+            assert samples["seconds_per_candidate"] == BENCH.spread([s / n for s in samples["seconds"]])
+            assert samples["candidates_per_s"] == BENCH.spread([n / s for s in samples["seconds"]])
+        paired = zip(row["batch"]["seconds"], row["serial"]["seconds"], strict=True)
+        assert row["batch_per_serial"] == BENCH.spread([b / s for b, s in paired])
+
+
+@pytest.mark.parametrize("problem", ["reordered", "missing", "changed_result", "partial"])
+def test_batch_benchmark_rejects_an_incorrect_or_incomplete_sample(problem, tmp_path, monkeypatch):
+    candidates = tmp_path / "candidates.json"
+    candidates.write_text(json.dumps({"pose": SMALL_CANDIDATES["pose"]}), encoding="utf-8")
+    monkeypatch.setattr(BENCH, "CANDIDATES", candidates)
+    original = BATCH.ParametricSession.evaluate_batch
+
+    def broken(session, values):
+        results = original(session, values)
+        if problem == "changed_result":
+            results[0] = SimpleNamespace(engine_input_hash=results[0].engine_input_hash, result=results[1].result)
+            return results
+        if problem == "partial":
+            monkeypatch.setattr(BENCH, "execution", lambda ev: {"outcome": "PARTIAL", "exhausted": ["max_paths"]})
+            return results
+        return results[::-1] if problem == "reordered" else results[:-1]
+
+    monkeypatch.setattr(BATCH.ParametricSession, "evaluate_batch", broken)
+    output = tmp_path / "report.json"
+    assert BATCH.main(["--sizes", "6", "--repeats", "1", "--json", str(output)]) == 1
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("args", [["--sizes", "3"], ["--sizes", "7"], ["--sizes", "6", "6"], ["--repeats", "0"]])
+def test_batch_grid_requires_whole_distinct_sweeps_and_positive_repeat_count(args):
+    with pytest.raises(SystemExit) as error:
+        BATCH.main(args)
+    assert error.value.code == 2
 
 
 def test_a_fresh_process_that_exits_otherwise_than_its_command_finishes_stops_the_benchmark():
