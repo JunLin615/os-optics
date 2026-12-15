@@ -117,6 +117,15 @@ def test_air_endpoints_are_independent_of_the_callers_decimal_context(precision,
     assert (model_band.min_nm, model_band.max_nm) == (band["min_nm"], band["max_nm"])
 
 
+def test_csv_reader_keeps_fractional_atmospheres_at_low_caller_precision():
+    text = rx("wavelengths_in = AIR", "pressure_atm = 0.8001",
+              "wavelength_min_nm = 486.1327", "wavelength_max_nm = 656.2725")
+    with localcontext(prec=8):
+        parsed = read_csv_surface_table(text)
+    assert parsed.environment.pressure_pa == Decimal("81070.1325")
+    assert parsed.band_nm == (Decimal("486.239495"), Decimal("656.415068"))
+
+
 def test_air_material_limits_still_narrow_the_design_band():
     """The same F and C wavelengths as limits of a material law must still be rounded inward to 0.001 nm."""
 

@@ -96,6 +96,7 @@ from .._vendor.shared_contracts.design_catalog.material_physics import (
     STANDARD_PRESSURE_PA,
     STANDARD_TEMPERATURE_C,
 )
+from .._vendor.shared_contracts.design_catalog.optical_catalog import DECIMAL_CONTEXT
 from .ir import (
     LAW_AIR,
     LAW_VACUUM,
@@ -500,7 +501,7 @@ class _Reader:
             if value is None or value < 0:
                 self.problems.add(E.DIRECTIVE_INVALID, f"{given[0]} must be a number, 0 (vacuum) or more, got {raw!r}", where)
             else:
-                pressure = value * STANDARD_PRESSURE_PA if given[0] == "pressure_atm" else value
+                pressure = DECIMAL_CONTEXT.copy().multiply(value, STANDARD_PRESSURE_PA) if given[0] == "pressure_atm" else value
                 stated.append(given[0])
         if not stated and wavelengths_in != WAVELENGTHS_AIR:
             return None
