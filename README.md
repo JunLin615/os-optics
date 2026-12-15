@@ -189,6 +189,9 @@ results = load_run("run-python")
 print(run.status.value, results.power_budget())
 ```
 
+Run [the focus example](examples/evaluate_focus.py) to change a target without tracing the beam again,
+inspect the 3D scene and save a complete run. It also shows how to reuse a prepared JSON handle.
+
 ### 4. Drive it with your Coding Agent (or Agent Swarm)
 
 Paste this into **DeepSeek Harness, Claude Code, Codex, Cursor, WorkBuddy**, or any agent that can run Python:
