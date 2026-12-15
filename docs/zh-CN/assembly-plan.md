@@ -14,7 +14,9 @@ os-optics project example --kind focus > project.json
 os-optics assembly plan derive project.json --out plan
 ```
 
-`derive` 在设计高度为每个目录光学元件选择镜架、立杆和杆座，并把杆座转向能容纳整个布局的最小面包板上最近的空闲孔。光源以及其他非 OpenSci 产品的零件作为你自己的部件留在设计位置，并在其周围预留空间。没有合适的硬件时仍然写出方案：发现项说明哪里不合适以及原因。
+`derive` 在设计高度为每个目录光学元件选择镜架、立杆和杆座，并把杆座转向能容纳整个布局的最小面包板上最近的空闲孔。你自备的部件保留设计位置。对于已知外形的光学元件，方案会预留空间。没有合适的硬件时仍会写出方案，并在发现项中说明原因。
+
+如果按支架布局选出的面包板容不下自备部件的原点，`derive` 会沿用同一套支架，把光源以外所有元件的原点都计入占地范围，重新尝试选孔和选板。它可以改用其他固定孔或更大的允许面包板。光源可以留在板外。若在你的约束和搜索预算内仍无法放下这些部件，方案会保留原布局，并对每个仍在板外的非光源部件报告 `PLACEMENT_OUTSIDE_BOARD` 警告。
 
 选项：`--max-board-size-mm X Y` 限制面包板尺寸，`--beam-height-mm H` 设定设计平面的高度，`--customer-table X Y` 把方案放到你自己的光学平台上，`--customer-owned INSTANCE_ID` 标记你已有的光学元件，`--run RUN_DIR` 绑定一次光学运行，`--from PLAN` 从已有方案重新推导，保留其条目 ID、供应方、采购选择和已固定的硬件。`--mechanical FILE`（可重复）或 `OS_OPTICS_MECHANICAL_CATALOG` 使用你指定的机械文档，包括你自己的 `USER-MECH-*` 硬件。
 

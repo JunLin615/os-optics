@@ -52,6 +52,8 @@ Customer-supplied components (``ExternalRequest``) are external design anchors: 
 starts the nominal beam; a customer-supplied optical component of known category is visited by it like an OpenSci optic,
 and its known envelope is RESERVED: every OpenSci body keeps the inter-chain clearance from it and from the column below it
 down to the board top (the customer's own support), and the reserved space must lie on the board like any body.
+If a non-source anchor's origin still lies outside the board, try the same hardware again with all non-source
+origins in the footprint. Keep the first layout when the retry cannot fit them within the board and work limits.
 
 Observation planes (``ObservationRequest``, the Project's virtual ``ObservationV1``) are design intent, not hardware:
 they are nominal beam-path endpoints for the beam trace and are reported in the lab frame, but they never occupy the
@@ -1183,6 +1185,8 @@ class _Search:
     diagnose: bool = True
     #: whether the first layout found ends the search (a diagnosis asking only whether a moved design is laid out)
     first_layout: bool = False
+    #: Additional design origins to fit on the board when an anchor missed the first layout.
+    fit_origins: tuple[Vec3, ...] = ()
     #: whether layout fallbacks are diagnosed later, in full, if the realization keeps them (``resolve_assembly``'s
     #: ``pending_fallbacks``, kept in ``pending``: id of a cause -> what its diagnosis needs)
     full_fallbacks: bool = False
@@ -1235,22 +1239,26 @@ def _try_layout(
 
     margin = policy.board_edge_margin_mm
     # the fixed (fork-independent) extent of the design, relative
-    search.charge(len(plans) + len(reserved or {}))
+    search.charge(len(plans) + len(reserved or {}) + len(search.fit_origins))
     rel_bodies = dict(reserved or {})
     for plan in plans:
         rel_bodies.update(_chain_bodies(plan, (0.0, 0.0), None))
     boxes = [b for bs in rel_bodies.values() for b in bs]
-    (x0, y0), (x1, y1) = plan_bounds(boxes)
+    (x0, y0), (x1, y1) = plan_bounds(boxes, origins=(rotate(yaw, p) for p in search.fit_origins))
     if (x1 - x0) + 2 * margin > board.size_x_mm + _EPS or (y1 - y0) + 2 * margin > board.size_y_mm + _EPS:
         return None, {"reason": "FOOTPRINT_EXCEEDS_BOARD", "footprint_mm": [round(x1 - x0, 3), round(y1 - y0, 3)]}, None
     last_reason: dict[str, Any] = {"reason": "NO_TRANSLATION"}
     conflict: dict[str, Any] | None = None
     sigs = tuple(_plan_sig(plan) for plan in plans)
-    memo = ("translations", board.identity, yaw, lift, sigs)
+    memo = ("translations", board.identity, yaw, lift, sigs, (x0, y0, x1, y1))
     if memo not in search.prepared:
         search.prepared[memo] = _translation_candidates(plans, board, ((x0, y0), (x1, y1)), search.charge,
                                                         limit=search.catalog.policy.max_translations)
     for t in search.prepared[memo]:
+        # A grid-aligned translation can move an origin beyond the margin even when the span fits.
+        if search.fit_origins and (x0 + t[0] < margin - _EPS or x1 + t[0] > board.size_x_mm - margin + _EPS or
+                                   y0 + t[1] < margin - _EPS or y1 + t[1] > board.size_y_mm - margin + _EPS):
+            continue
         layout, reason = _layout_at(search, plans, board, yaw, lift, t, beam_segments, policy, reserved, sigs)
         if layout is not None:
             return layout, {}, None
@@ -1610,7 +1618,8 @@ def _layout_at(
         search.note(failure)
         return None, failure
     boxes = [b for bs in state.placed.values() for b in bs]
-    (x0, y0), (x1, y1) = plan_bounds(boxes)
+    origins = (add(rotate(yaw, p), (t[0], t[1], lift)) for p in search.fit_origins)
+    (x0, y0), (x1, y1) = plan_bounds(boxes, origins=origins)
     return _Layout(board, t, dict(state.fixations), dict(state.placed), ((x0, y0), (x1, y1))), {}
 
 
@@ -1823,7 +1832,8 @@ def _resolve(request: AssemblyResolutionRequestV2, catalog: KernelCatalog, budge
     if found is not None and first_layout:
         return found
     if found is not None and not any(d.not_delivered_reason in _LAYOUT_LOSSES for d in found.dofs):
-        return _on_the_smallest_board(first, found, request, catalog, budget)
+        found = _on_the_smallest_board(first, found, request, catalog, budget)
+        return _on_anchor_board(first, found, request)
     # the complete search -- the same, with earlier chains' fixations revisited (``_DepthFirst``)
     search = _Search(budget, catalog, externals=externals, limit=request.max_board_size_mm, request=request,
                      plans=first.plans, conflicts=first.conflicts, lifts=first.lifts, invariant=first.invariant,
@@ -1837,9 +1847,43 @@ def _resolve(request: AssemblyResolutionRequestV2, catalog: KernelCatalog, budge
         raise _budget_refusal(search, search.optics, search.failures) from None
     except AssemblyResolutionRefusal:
         if found is not None:
-            return found
+            return _on_anchor_board(first, found, request)
         raise
-    return complete if found is None or _preferred(complete, found) else found
+    if found is None or _preferred(complete, found):
+        return _on_anchor_board(search, complete, request)
+    return _on_anchor_board(first, found, request)
+
+
+def _holds_origins(board: KBoard, origins: Iterable[Vec3], shift: tuple[float, float] = (0.0, 0.0)) -> bool:
+    return all(-_EPS <= x + shift[0] <= board.size_x_mm + _EPS and -_EPS <= y + shift[1] <= board.size_y_mm + _EPS
+               for x, y, _ in origins)
+
+
+def _on_anchor_board(search: _Search, found: AssemblyRealizationV2, request: AssemblyResolutionRequestV2) -> AssemblyRealizationV2:
+    """Retry only a layout missing a non-source origin. Keep the chosen hardware and every delivered DOF.
+
+    A known envelope usually puts the anchor on the board already, but a custom component can lack an envelope
+    and a product's design origin can lie outside its envelope. Fitting a point reserves no extra collision volume.
+    """
+
+    if not search.diagnose or search.first_layout:
+        return found
+    anchors = [e for e in request.externals if e.role != "source"]
+    if _holds_origins(found.board.board, (found.external_lab_poses[e.instance_id].position for e in anchors)):
+        return found
+    origins = tuple(o.position_design for o in (*request.optics, *anchors))
+    retry = replace(search, fit_origins=origins, share=None, backtracking=True)
+    chosen = [(optic, search.rankings[i][0][search.pointers[i]][1]) for i, optic in enumerate(search.optics)]
+    try:
+        fitted = _realize(retry, request, search.catalog, search.prepared["yaw"], chosen, search.rankings, search.pointers,
+                          search.paths, search.fallbacks)
+    except (_BudgetExhausted, _ChainFailure):
+        return found
+
+    def delivered(r: AssemblyRealizationV2) -> set[tuple[str, str]]:
+        return {(d.instance_id, d.axis) for d in r.dofs if d.status != "NOT_DELIVERED"}
+
+    return fitted if delivered(found) <= delivered(fitted) else found
 
 
 def _preferred(candidate: AssemblyRealizationV2, current: AssemblyRealizationV2) -> bool:
@@ -4050,6 +4094,8 @@ def _realize(
             if search.smaller_than is not None and _board_rank(board) >= _board_rank(search.smaller_than):
                 break
             within = _within_limit(board, request.max_board_size_mm)
+            if search.fit_origins and not within:
+                continue  # the optional refit needs no diagnosis of boards the customer excluded
             orientations = [yaw] if board.size_x_mm == board.size_y_mm else [yaw, turned]
             for index, orientation in enumerate(orientations):
                 if orientation not in variants:

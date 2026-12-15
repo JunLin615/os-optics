@@ -26,7 +26,8 @@ DERIVE). Steps:
    kernel's design yaw, centred on the smallest board that holds its footprint (none within the limit: the largest
    allowed and ``BOARD_TOO_SMALL``), each holder on the nearest free hole its slot reaches (``NO_FIXING_HOLE`` when
    none); a chain no hardware reaches keeps unresolved hardware (``HEIGHT_NOT_REACHABLE`` / ``MOUNT_NOT_FOUND`` /
-   ``BEAM_CLIPPED_AT_INCIDENCE``).
+   ``BEAM_CLIPPED_AT_INCIDENCE``). If a non-source origin falls outside the candidate board, retry with all
+   non-source origins in the footprint before choosing the fixing holes.
 
 Without a time limit the outcome depends on the inputs only: the same Project, catalogs and options give the same
 content (and plan digest) on every run.
@@ -852,15 +853,21 @@ class _PlanBuilder(ChainBuilder):
                                         incidence_offset_mm=0.0 if incidence is None else incidence.offset_mm)
             chosen.append((optic, placed))
         boxes = [b for _, p in chosen if p.resolved for bs in chain_bodies(p.mount, p.post, p.holder, p.poses).values() for b in bs]  # type: ignore[arg-type]
-        if boxes:
-            (x0, y0), (x1, y1) = plan_bounds(boxes)
-        else:
-            # A draw recovery can request a mounting height no chain reaches. No hardware stands on the board.
-            points = [snap_vec(rotate(self.yaw, p)) for p in self._board_origins()]
-            x0, y0, x1, y1 = (min(p[0] for p in points), min(p[1] for p in points), max(p[0] for p in points), max(p[1] for p in points))
-        footprint = (round(x1 - x0, SETTING_DECIMALS), round(y1 - y0, SETTING_DECIMALS))
-        board, fits = self._smallest_board(footprint)
-        shift = (round(board.size_x_mm / 2.0 - (x0 + x1) / 2.0, SETTING_DECIMALS), round(board.size_y_mm / 2.0 - (y0 + y1) / 2.0, SETTING_DECIMALS))
+        points = [snap_vec(rotate(self.yaw, p)) for p in self._board_origins()]
+
+        def fit(origins: Iterable[Vec3]) -> tuple[KBoard, bool, tuple[float, float], tuple[float, float]]:
+            (x0, y0), (x1, y1) = plan_bounds(boxes, origins=origins)
+            size = (round(x1 - x0, SETTING_DECIMALS), round(y1 - y0, SETTING_DECIMALS))
+            candidate, holds = self._smallest_board(size)
+            x, y, _ = self._centre(candidate, [(x0, y0, 0.0), (x1, y1, 0.0)], lift)
+            return candidate, holds, size, (x, y)
+
+        board, fits, footprint, shift = fit(()) if boxes else fit(points)
+        if boxes and not kernel._holds_origins(board, points, shift):
+            # Keep the supports on the allowed board if the anchors cannot fit. Placement reports the missing origins.
+            larger = fit(points)
+            if larger[1]:
+                board, fits, footprint, shift = larger
         self.translation = (shift[0], shift[1], lift)
         self._board(board)
         occupied: set[tuple[int, int]] = set()
