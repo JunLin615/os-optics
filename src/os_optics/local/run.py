@@ -19,7 +19,7 @@ from .._vendor.shared_contracts.optical_design import (
     SimulatedPartV1,
     check_local_validation_binding,
 )
-from .._vendor.shared_contracts.design_catalog import ModelFidelity, SimulationApproximation
+from .._vendor.shared_contracts.design_catalog import SimulationApproximation
 from .._vendor.shared_contracts.optical_design.optical_model import DERIVED_APPROXIMATIONS
 from .._vendor.shared_contracts.optical_view import OpticalSimulationSceneV1, OpticalViewSettingsV1
 from ..contracts.outcome import ExecutionRecord, RequirementRecord, ResultOutcome, RunStop, StoppedRun
@@ -36,7 +36,7 @@ from .catalog import _raw, _validation_message, load_project, load_public_catalo
 from .errors import LocalRunError, LocalRunErrorCode, LocalRunProblem, fail
 from ..optics.gaussian.truncation import QuadratureRuleTooLarge
 from ..optics.surfaces.facets import coplanar_tolerance, planar_patches
-from .compile import DIFFRACTION_GRATING, FACET_SOLID, FARADAY_ROTATOR, IDEAL_THIN_LENS, TABULATED_THIN_LENS, engine_supported_metrics
+from .compile import DIFFRACTION_GRATING, FACET_SOLID, FARADAY_ROTATOR, TABULATED_THIN_LENS, engine_supported_metrics, model_fidelity
 from .lowering import inputs_not_simulated, lower_project, solid_check
 from .sample_emission import check_excitation
 from .record import local_validation_record, target_row_bases
@@ -207,12 +207,11 @@ def requirements_coverage(requirements: dict[str, Any] | None, scope: Any) -> di
 
 def _model_row(element: Any) -> dict[str, Any]:
     row: dict[str, Any] = {"model_kind": element.stated_kind}
-    fidelity = getattr(element.model, "fidelity", None)
+    fidelity = model_fidelity(element.model)
     if fidelity is not None:
         row["fidelity"] = fidelity.value
+    if hasattr(element.model, "approximations"):
         row["approximations"] = _approximations(element)
-    elif element.model_kind in (IDEAL_THIN_LENS, TABULATED_THIN_LENS, FARADAY_ROTATOR, DIFFRACTION_GRATING):
-        row["fidelity"] = ModelFidelity.IDEAL_THIN_ELEMENT.value
     if element.model_kind == TABULATED_THIN_LENS:  # a response model: where its table comes from stays with the run
         row["response"] = tabulated_response_summary(element.model)
     if element.model_kind == FARADAY_ROTATOR:
@@ -323,12 +322,12 @@ def grating_response_summary(model: Any) -> dict[str, Any]:
 
 
 def element_models(lowered: Any) -> tuple[dict[str, Any], ...]:
-    """What each element's simulation is, in Project order: a catalog product's optical SKU, model kind, fidelity and the
-    named approximations of its published model (for example a coated plane whose substrate is not modelled); a declared
-    model's ``optical_model_id`` and model kind (with its fidelity and approximations when the model states them; an ideal
-    or tabulated thin lens, a Faraday rotator and a diffraction grating are ``IDEAL_THIN_ELEMENT``; a tabulated thin lens adds
-    its ``response``: ``tabulated_response_summary``, a Faraday rotator its own: ``faraday_response_summary``, a grating its own:
-    ``grating_response_summary``), ``ideal_reflectors`` (the ids of its reflecting surfaces that state no coating: each is an
+    """Each element in Project order carries a catalog product's optical SKU or a declared model's ``optical_model_id``,
+    the model kind, the fidelity given by ``model_fidelity`` when available, and named approximations for models that
+    state them. A tabulated thin lens, Faraday rotator or diffraction grating adds its ``response`` (see
+    ``tabulated_response_summary``, ``faraday_response_summary`` and ``grating_response_summary``).
+
+    Other fields include ``ideal_reflectors`` (the ids of its reflecting surfaces that state no coating: each is an
     ideal reflector, R = 1 with reflection phases pi for s and 0 for p, so the light behind it carries no coating loss),
     ``notes`` for what the model states that the results do not apply (``model_notes``:
     a variable neutral density wheel's linearity), and for a ``COMPOUND`` unit its ``members`` (``member_id``,

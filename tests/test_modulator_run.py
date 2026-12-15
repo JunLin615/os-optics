@@ -112,6 +112,9 @@ def test_a_native_modulator_component_runs_as_added_with_its_start_pattern():
     base = scene(catalog_device(DMD, None))
     base["components"] = [c for c in base["components"] if c["instance_id"] != "M"]
     run = run_optical_project(add_to_project(base, built, instance_id="M"))
+    (row,) = run.summary()["element_models"]
+    (device,) = [e for e in run.optical_view.elements if e.element_id == "M"]
+    assert row["fidelity"] == device.geometry.fidelity.value == "IDEAL_THIN_ELEMENT"
     # (it runs: its only finding is the mirror lattice's diffraction, which bounds the power of the beam it sends on)
     scope = [i for i in run.result.issues if i.code == "OUT_OF_MODEL_SCOPE"]
     assert run.engine_input_hash and scope
@@ -180,6 +183,8 @@ def test_a_run_copies_its_pattern_lists_it_verifies_and_reruns_current(tmp_path)
     run = run_optical_project(path, catalog=MODULATOR_CATALOG.read_bytes(), output_dir=out)
     assert (out / "mirrors.npy").read_bytes() == data and run.pattern_files == {"mirrors.npy": data}
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    (row,) = manifest["element_models"]
+    assert row["fidelity"] == "IDEAL_THIN_ELEMENT"
     (entry,) = [f for f in manifest["files"] if f["name"] == "mirrors.npy"]
     assert entry["role"] == "modulator_pattern/mirrors.npy" and entry["sha256"] == hashlib.sha256(data).hexdigest()
     assert verify_run_artifacts(out) == ()
@@ -192,6 +197,7 @@ def test_a_run_copies_its_pattern_lists_it_verifies_and_reruns_current(tmp_path)
     assert arrival.beam.power_W is None and arrival.power_upper_bound_W == pytest.approx(0.001 * 0.92 * 0.88, rel=1e-9)
 
     loaded = load_run(out, verify=True)
+    assert loaded.describe()["element_models"] == run.summary()["element_models"] == manifest["element_models"]
     assert loaded.integrity_problems == () and set(loaded.patterns) == {hashlib.sha256(data).hexdigest()}
     assert run_freshness(path, out, catalog=MODULATOR_CATALOG.read_bytes())["freshness"] == "CURRENT"
     # reopened from the run directory, the Project finds its pattern there and reruns to the same identity
