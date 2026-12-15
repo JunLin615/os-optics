@@ -110,6 +110,7 @@ src/os_optics/
   assembly/            local assembly layout / gross-collision check of a verified Assembly Preview Package (stage six):
                        GLB -> closed welded meshes, winding-number ray-column overlap, interface engagement zones,
                        AssemblyLocalValidationV1 (pure Python floats, no NumPy: bit-identical native / Pyodide)
+  assembly_plan/       local assembly plans, including chain placement, derivation, edits and checks
   _vendor/             the vendored contract bundle shared with the OpenSci service (design, catalog, optical
                        view, assembly preview package + local validation result, catalog release manifest); no catalog data
   cli.py               `os-optics catalog|project|assembly|schema|validate|compare`
@@ -117,6 +118,14 @@ src/os_optics/
   cli_network.py       `os-optics project network PROJECT` (the network JSON on stdout or --out)
   cli_evaluate.py      `os-optics project evaluate PROJECT [--outputs ...]` / `--describe [ID]` (json_api.evaluate_project)
 ```
+
+In `assembly_plan/`, [chain.py](../../src/os_optics/assembly_plan/chain.py) places an optic and its supports.
+Both derivation and [edits](../../src/os_optics/assembly_plan/ops.py) use
+[`derive.ChainBuilder`](../../src/os_optics/assembly_plan/derive.py) to turn a placement into items, links and findings.
+For an edit, construct the builder with the Project, current plan content and kernel board. Call `add_chain` with
+the placement, classified optic and hardware ids by role, or `add_anchor` with the classified component.
+[The derivation tests](../../tests/test_derive.py) compare rebuilt chains with the original plan for both resolved
+and unresolved hardware.
 
 ## 4. Public contracts
 

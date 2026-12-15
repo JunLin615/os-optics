@@ -10,12 +10,14 @@ import time
 from pathlib import Path
 
 import pytest
-from derive_helpers import (HWP, ROTATION_MOUNT, chain_of, content_model, item, optical_catalog, options, project, revision_of, sources,
+from derive_helpers import (ROTATION_MOUNT, chain_of, content_model, item, optical_catalog, options, project, revision_of, sources,
                             with_hwp)
 
-from os_optics.assembly_plan.contract import AssemblyPlanError, plan_content_digest
-from os_optics.assembly_plan.derive import derive_plan_content
+from os_optics.assembly_plan.contract import AssemblyPlanError, ChainLinkV1, PlanItemV1, normalize_numbers, plan_content_digest
+from os_optics.assembly_plan.derive import ChainBuilder, derive_plan_content
+from os_optics.assembly_plan.interfaces import chain_items
 from os_optics.assembly_plan.kernel import KernelCatalog
+from os_optics.assembly_plan.request import classify
 from os_optics.local import update_project
 
 KINDS = ("focus", "folded", "relay_4f", "beam_expander", "dichroic_routing", "polarization", "folded_expander",
@@ -80,6 +82,29 @@ def test_the_focus_lens_chain_is_closed_fixed_and_delivers_its_dofs():
     purchase = [i["identity"].get("opensci_sku") for i in content["items"] if i["purchase"]["selected"]]
     assert len(purchase) == 5 and all(sku.startswith(("OS-OPT-", "OS-MECH-")) for sku in purchase)
     assert outcome.derive_findings == ()
+
+
+@pytest.mark.parametrize("height", [None, 10.0])
+def test_rebuilding_a_placed_or_unresolved_chain_matches_derivation(height):
+    outcome = derive(project("focus"), beam_height_mm=height)
+    plan = content_model(outcome.content)
+    (placement,) = outcome.placements
+    optic = item(plan, instance=placement.instance_id)
+    hardware = chain_items(plan, optic.item_id)
+    board = KernelCatalog.from_sources(sources()).member(plan.item(plan.board_item_id).identity.opensci_sku)
+    classified = next(c for c in classify(outcome.project, optical_catalog()) if c.instance_id == placement.instance_id)
+    builder = ChainBuilder(outcome.project, plan, board)
+    builder.add_chain(placement, classified, {role: part.item_id for role, part in hardware.items()})
+
+    # The fixture's only chain follows the board. The builder appends it after all existing placements.
+    offset = max(part.placement.assembly_order for part in plan.items if part.placement) - 1
+    for payload in builder.items:
+        if "placement" in payload:
+            payload["placement"]["assembly_order"] -= offset
+    assert [PlanItemV1.model_validate(normalize_numbers(part)) for part in builder.items] == [optic, *hardware.values()]
+    links = sorted(builder.links, key=lambda link: link["link_id"])
+    assert tuple(ChainLinkV1.model_validate(normalize_numbers(link)) for link in links) == plan.links
+    assert builder.findings == [finding for finding in outcome.derive_findings if optic.item_id in finding.item_ids]
 
 
 def test_a_derived_plan_is_deterministic_in_this_process_and_another():
