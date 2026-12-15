@@ -57,6 +57,13 @@ pytest -m install                        # build the wheel, install into a clean
 The pytest commands above run whole suites. [Choose the checks](../../CONTRIBUTING.md#choose-the-checks) a change
 needs from what it touches; the whole native suite is for an input most of the suite shares.
 
+LAPACK can change the last bits of the control optimizer's result across hosts. The
+[fixture generator](../../tests/generate_fixtures.py) keeps the stored snapshot byte for byte when only
+`control` varies within the [cross-runtime tolerance](../../src/os_optics/compare.py). Its quantized
+`manifest.result_hash` may move at a rounding boundary. A difference elsewhere or a control change beyond
+tolerance records the complete fresh result. The [regression tests](../../tests/test_fixtures_cli_freeze.py)
+exercise both paths with one-bit changes.
+
 ## Evaluation benchmark comparisons
 
 When a PR changes something evaluation time can depend on, such as a module `benchmarks/bench_evaluation.py` imports,
