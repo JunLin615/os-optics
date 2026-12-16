@@ -375,3 +375,69 @@ def test_every_optical_surface_is_pickable_and_hideable_in_the_page(runs):
     source = asset_bytes("viewer.js").decode("utf-8")
     assert "hiddenParts" in source and "hiddenSurfaces" in source and "surfacePanel" in source
     assert 'id="part-legend"' in asset_bytes("index.html").decode("utf-8")
+
+
+def test_the_page_theme_stages_are_the_shading_models_backdrops():
+    """The page's light and dark stages (viewer.js STAGES) are viewer/shading.py's two backdrops and glass outlines, and its beam
+    contrast rule is shading's: one set of numbers, held together here."""
+
+    from os_optics.viewer import shading
+
+    source = asset_bytes("viewer.js").decode("utf-8")
+    stages = re.search(r"var STAGES = \{(.*?)\n  \};", source, re.S)
+    assert stages is not None
+
+    def numbers(theme: str, key: str) -> list[float]:
+        line = re.search(rf"\b{theme}: \{{(.*)\}}", stages.group(1)).group(1)
+        value = re.search(rf"\b{key}: (\[[^\]]*\]|[\d.]+)", line).group(1)
+        return [float(v) for v in value.strip("[]").split(",")]
+
+    for theme, (top, bottom), (edge, alpha) in (
+        ("dark", shading.backdrop_colours(shading.OPTICAL_VIEW), shading.glass_edge(shading.OPTICAL_VIEW)),
+        ("light", shading.backdrop_colours("EXPERIMENTAL_LAB_ASSEMBLY"), shading.glass_edge("EXPERIMENTAL_LAB_ASSEMBLY")),
+    ):
+        assert numbers(theme, "top") == list(top) and numbers(theme, "bottom") == list(bottom), theme
+        assert numbers(theme, "glassEdge") == list(edge) and numbers(theme, "glassEdgeAlpha") == [alpha], theme
+    assert float(re.search(r"var MIN_BEAM_CONTRAST = ([\d.]+);", source).group(1)) == shading.MIN_BEAM_CONTRAST
+    assert shading.luminance(shading.OPTICAL_BACKDROP[0]) < shading.luminance(shading.ASSEMBLY_BACKDROP[0])  # dark below light
+
+
+def test_the_page_chrome_takes_its_colours_from_one_variable_set_per_theme():
+    """viewer.css: every colour is a custom property; the dark set (chosen on <html>, or by the system when nothing chose light)
+    redefines each property of the light set and no other."""
+
+    css = re.sub(r"/\*.*?\*/", "", asset_bytes("viewer.css").decode("utf-8"), flags=re.S)
+    colour = re.compile(r"#[0-9a-fA-F]{3,8}\b|rgba?\(")
+    blocks = {}
+    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        selector = selector.strip()
+        for line in body.split(";"):
+            name, _, value = line.partition(":")
+            if colour.search(value):
+                assert name.strip().startswith("--"), f"{selector}: {line.strip()} (a colour outside the theme variables)"
+        blocks[selector] = {n.strip() for n, _, v in (line.partition(":") for line in body.split(";")) if n.strip().startswith("--")}
+    light = blocks[":root"]
+    dark_attribute = blocks[':root[data-os-optics-theme="dark"]']
+    dark_system = blocks[':root:not([data-os-optics-theme="light"])']
+    assert light and dark_attribute == light and dark_system == light
+    assert "@media (prefers-color-scheme: dark)" in css
+
+
+def test_every_real_browser_test_runs_in_the_browser_job():
+    """A test module that drives a real browser (it imports playwright) skips itself where playwright is absent, as in the
+    ordinary engine jobs, so it is exercised only if ``scripts/run_browser_tests.py`` names it: that runner is what the
+    ``engine-browser`` job runs with ``--require``, and CI's planner (``.github/scripts/ci_plan.py``) routes the files it names
+    to that job. A browser test the runner does not name would pass every CI run by skipping."""
+
+    import importlib.util
+
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("run_browser_tests", root / "scripts/run_browser_tests.py")
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    uses_playwright = re.compile(r"^\s*(?:\w+\s*=\s*pytest\.importorskip\(\s*[\"']playwright|from playwright\b|import playwright\b)",
+                                 re.M)
+    browser_tests = {f"tests/{path.name}" for path in (root / "tests").glob("test_*.py")
+                     if uses_playwright.search(path.read_text(encoding="utf-8"))}
+    assert "tests/test_viewer_browser_pose.py" in browser_tests  # (the detection finds the known one)
+    assert browser_tests <= set(runner.BROWSER_TESTS), sorted(browser_tests - set(runner.BROWSER_TESTS))

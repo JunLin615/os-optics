@@ -128,12 +128,78 @@
   }
   function srgb(rgb) { return new T.Color().setRGB(rgb[0], rgb[1], rgb[2], T.SRGBColorSpace); }
   function css(rgb) { return "rgb(" + rgb.map(function (c) { return Math.round(c * 255); }).join(",") + ")"; }
+  // A computed CSS colour ("rgb(r, g, b)" or an opaque "rgba(...)") as sRGB in [0, 1]; null when it is see-through or unreadable.
+  function cssColour(text) {
+    var m = /rgba?\(([^)]*)\)/.exec(text || "");
+    if (!m) return null;
+    var v = m[1].split(",").map(Number);
+    return v.length < 3 || (v.length > 3 && v[3] < 1) ? null : v.slice(0, 3).map(function (c) { return c / 255; });
+  }
   function fmt(v) { return (Math.round(v * 100) / 100).toString(); }
   function b64(s, Kind) {
     var bin = atob(s), bytes = new Uint8Array(bin.length);
     for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     return new Kind(bytes.buffer);
   }
+
+  // ------------------------------------------------------------------------------------------------ theme
+  //
+  // The page is light or dark: the theme a host sets on <html data-os-optics-theme="light|dark"> (and changes in place), else
+  // ?theme=light|dark in the address, else the system's prefers-color-scheme. The panels follow through viewer.css; the 3D scene
+  // draws on the theme's stage (Viewer.prototype.setTheme) and marks <html data-os-optics-theme-applied> when it has. Save PNG
+  // keeps the document's own look whatever the theme (Viewer.prototype.snapshotPng).
+  var THEMES = ["light", "dark"];
+  var THEME_ATTRIBUTE = "data-os-optics-theme";
+  var THEME_APPLIED_ATTRIBUTE = "data-os-optics-theme-applied";
+  // The two stages, top to bottom (sRGB), and how a see-through optic is outlined on each: viewer/shading.py's dark backdrop of the
+  // Optical Simulation View (OPTICAL_BACKDROP, OPTICAL_GLASS_EDGE) and its light backdrop of the assembly (ASSEMBLY_*).
+  // ghost: an optic's outline seen through its mount (an assembly's), the document's own on the light stage and a light blue on
+  // the dark one. A test holds the other numbers to shading.py's.
+  var DOCUMENT_GHOST = 0x2a5d8f;
+  var STAGES = {
+    dark: { top: [0.19, 0.22, 0.265], bottom: [0.06, 0.07, 0.09], glassEdge: [0.74, 0.86, 0.98], glassEdgeAlpha: 0.5, ghost: 0x8fb8e0 },
+    light: { top: [0.965, 0.972, 0.98], bottom: [0.965, 0.972, 0.98], glassEdge: [0.16, 0.36, 0.56], glassEdgeAlpha: 1.0, ghost: DOCUMENT_GHOST }
+  };
+  var MIN_BEAM_CONTRAST = 3.0;  // viewer/shading.py: a beam colour stands out by at least this contrast ratio (WCAG 2)
+  var darkScheme = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  (function () {  // the address's theme, unless a host chose one before this script ran
+    var root = document.documentElement;
+    if (THEMES.indexOf(root.getAttribute(THEME_ATTRIBUTE)) >= 0) return;
+    var asked = null;
+    try { asked = new URLSearchParams(window.location.search).get("theme"); } catch (e) { asked = null; }
+    if (THEMES.indexOf(asked) >= 0) root.setAttribute(THEME_ATTRIBUTE, asked);
+  })();
+  function currentTheme() {
+    var asked = document.documentElement.getAttribute(THEME_ATTRIBUTE);
+    if (THEMES.indexOf(asked) >= 0) return asked;
+    return darkScheme && darkScheme.matches ? "dark" : "light";
+  }
+  function onThemeChange(callback) {
+    new MutationObserver(callback).observe(document.documentElement, { attributes: true, attributeFilter: [THEME_ATTRIBUTE] });
+    if (darkScheme && darkScheme.addEventListener) darkScheme.addEventListener("change", callback);
+  }
+  // Relative luminance and contrast ratio, as viewer/shading.py's luminance and contrast.
+  function luminance(rgb) {
+    var w = [0.2126, 0.7152, 0.0722], sum = 0;
+    for (var i = 0; i < 3; i++) sum += w[i] * (rgb[i] <= 0.04045 ? rgb[i] / 12.92 : Math.pow((rgb[i] + 0.055) / 1.055, 2.4));
+    return sum;
+  }
+  function contrast(a, b) {
+    var la = luminance(a), lb = luminance(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  }
+  // A beam colour as ink on a light stage: the same hue and saturation, its value lowered only as far as it needs to stand out
+  // by MIN_BEAM_CONTRAST against the paper, then rounded down to display steps so the drawn colour still does.
+  function deepen(rgb, paper) {
+    if (contrast(rgb, paper) >= MIN_BEAM_CONTRAST) return rgb.slice();
+    var low = 0, high = 1;
+    for (var i = 0; i < 40; i++) {
+      var mid = (low + high) / 2;
+      if (contrast(rgb.map(function (c) { return c * mid; }), paper) >= MIN_BEAM_CONTRAST) low = mid; else high = mid;
+    }
+    return rgb.map(function (c) { return Math.floor(c * low * 255) / 255; });
+  }
+  function lighter(a, b) { return luminance(a) >= luminance(b) ? a : b; }
 
 
   // The material model of viewer/shading.py, for one fragment; the Python module writes the same equations out and supplies every
@@ -218,6 +284,10 @@
     this.beamObjects = [];
     this.markerObjects = [];
     this.lineMaterials = [];
+    this.beamMaterials = [];
+    this.glassEdgeMaterials = [];
+    this.ghostMaterials = [];
+    this.backdrops = {};
     this.hiddenClasses = {};
     this.hiddenParts = {};
     this.hiddenSurfaces = {};
@@ -243,7 +313,7 @@
     stage.insertBefore(renderer.domElement, stage.firstChild);
     this.renderer = renderer;
     this.scene = new T.Scene();
-    this.scene.background = backdropTexture(this.doc.shading.backdrop);
+    this.documentLook = this.lookOf(null);
     this.perspective = new T.PerspectiveCamera(this.doc.camera_fov_deg, 1, this.radius * 1e-3, this.radius * 200);
     this.orthographic = new T.OrthographicCamera(-1, 1, 1, -1, this.radius * 1e-3, this.radius * 200);
     this.camera = this.perspective;
@@ -263,13 +333,74 @@
     this.buildParts();
     this.buildBeams();
     this.buildMarkers();
+    this.theme = currentTheme();
+    this.applyLook(this.lookOf(this.theme));
     this.bindUi();
     var self = this;
+    onThemeChange(function () { self.setTheme(currentTheme()); });
     new ResizeObserver(function () { self.resize(); }).observe(stage);
     this.resize();
     this.setView("iso");
     this.applyHash();
     window.addEventListener("hashchange", function () { self.applyHash(); });
+    document.documentElement.setAttribute(THEME_APPLIED_ATTRIBUTE, this.theme);
+  };
+
+  // What the page can be asked by a host: 1 = it follows data-os-optics-theme on <html> in place, 3D scene included.
+  Viewer.prototype.themeSupport = 1;
+
+  // How the scene is drawn: its backdrop, the outline of see-through optics and every beam's colour and casing. theme null: the
+  // document's own look (its shading and beam colours, as `os-optics view --snapshot` draws it). "dark": the dark stage, a beam
+  // that does not stand out against it gets the document's light casing; "light": the light stage, every beam colour deepened
+  // to stand out against it. The dark look of an Optical Simulation View is its document's look.
+  Viewer.prototype.lookOf = function (theme) {
+    var shading = this.doc.shading, beams = {};
+    if (!theme) {
+      this.doc.beams.forEach(function (b) { beams[b.id] = { rgb: b.rgb, casing: !!b.casing }; });
+      return { theme: null, backdrop: shading.backdrop, glassEdge: shading.glass_edge, glassEdgeAlpha: shading.glass_edge_alpha,
+               ghost: DOCUMENT_GHOST, beams: beams };
+    }
+    var stage = STAGES[theme], dark = theme === "dark", paper = lighter(stage.top, stage.bottom);
+    this.doc.beams.forEach(function (b) {
+      beams[b.id] = dark ? { rgb: b.rgb, casing: contrast(b.rgb, paper) < MIN_BEAM_CONTRAST } : { rgb: deepen(b.rgb, paper), casing: false };
+    });
+    return { theme: theme, backdrop: { top: stage.top, bottom: stage.bottom, dark: dark }, glassEdge: stage.glassEdge,
+             glassEdgeAlpha: stage.glassEdgeAlpha, ghost: stage.ghost, beams: beams };
+  };
+
+  // Draws the scene in a look: uniforms and colours only, so no shader is rebuilt and the camera, selection and visibility stay.
+  Viewer.prototype.applyLook = function (look) {
+    var key = look.backdrop.top.join() + "/" + look.backdrop.bottom.join();
+    if (!this.backdrops[key]) this.backdrops[key] = backdropTexture(look.backdrop);
+    this.scene.background = this.backdrops[key];
+    var edge = srgb(look.glassEdge);
+    this.glassEdgeMaterials.forEach(function (e) { e.material.color.copy(edge); e.material.opacity = look.glassEdgeAlpha * e.share; });
+    this.ghostMaterials.forEach(function (m) { m.color.setHex(look.ghost); });
+    this.beamMaterials.forEach(function (b) { b.material.color.copy(srgb(look.beams[b.beamId].rgb)); });
+    this.look = look;
+    this.showBeams();
+  };
+
+  // Follows the page's theme: the scene's look, the beam legend, then <html data-os-optics-theme-applied>.
+  Viewer.prototype.setTheme = function (theme) {
+    if (THEMES.indexOf(theme) < 0 || theme === this.theme) return;
+    this.theme = theme;
+    this.applyLook(this.lookOf(theme));
+    this.buildLegend();
+    this.renderNow();
+    document.documentElement.setAttribute(THEME_APPLIED_ATTRIBUTE, theme);
+  };
+
+  // The picture Save PNG writes: always the document's own look (its backdrop and colours), whatever the page's theme; the page's
+  // look comes back before anything is painted.
+  Viewer.prototype.snapshotPng = function () {
+    var shown = this.look;
+    this.applyLook(this.documentLook);
+    this.renderNow();
+    var url = this.renderer.domElement.toDataURL("image/png");
+    this.applyLook(shown);
+    this.renderNow();
+    return url;
   };
 
   Viewer.prototype.buildParts = function () {
@@ -309,17 +440,19 @@
         var edgeColor = glass ? srgb(shading.glass_edge) : srgb(m.rgb.map(function (c) { return c * 0.38; }));
         var edges = new T.LineSegments(new T.EdgesGeometry(geometry, EDGE_ANGLE_DEG),
           new T.LineBasicMaterial({ color: edgeColor, transparent: glass, opacity: glass ? shading.glass_edge_alpha : 1 }));
+        if (glass) self.glassEdgeMaterials.push({ material: edges.material, share: 1 });
         group.add(edges);
         edges.userData.surfaceId = m.surface || null;
         entry.edges.push(edges);
         if (glass && self.doc.view_kind === "EXPERIMENTAL_LAB_ASSEMBLY") {
           // an optic inside its mount: its outline stays visible (dashed) through the mount
           var ghost = new T.LineSegments(edges.geometry, new T.LineDashedMaterial({
-            color: 0x2a5d8f, dashSize: self.radius * 0.012, gapSize: self.radius * 0.01, transparent: true, opacity: 0.55,
+            color: DOCUMENT_GHOST, dashSize: self.radius * 0.012, gapSize: self.radius * 0.01, transparent: true, opacity: 0.55,
             depthTest: false, depthWrite: false
           }));
           ghost.computeLineDistances();
           ghost.renderOrder = 5;
+          self.ghostMaterials.push(ghost.material);
           group.add(ghost);
           entry.ghosts.push(ghost);
         }
@@ -343,6 +476,7 @@
     var line = new T.LineSegments(geometry, new T.LineBasicMaterial({
       color: srgb(s.glass_edge), transparent: true, depthWrite: false, opacity: s.glass_edge_alpha * (o.faint ? s.faint_edge_share : 1)
     }));
+    this.glassEdgeMaterials.push({ material: line.material, share: o.faint ? s.faint_edge_share : 1 });
     line.frustumCulled = false;
     line.renderOrder = 3;
     line.userData.surfaceId = o.surface || null;
@@ -465,7 +599,13 @@
         var color = srgb(beam.rgb);
         var group = new T.Group();
         group.name = "beam:" + beam.id + ":" + pass;
-        function add(obj, role) { if (obj) { obj.userData.role = role; obj.userData.beamId = beam.id; group.add(obj); } }
+        function add(obj, role, own) {
+          if (!obj) return;
+          obj.userData.role = role;
+          obj.userData.beamId = beam.id;
+          if (own) self.beamMaterials.push({ material: obj.material, beamId: beam.id });  // drawn in the beam's colour of the look
+          group.add(obj);
+        }
         beam.runs.forEach(function (run) {
           var pts = run.points.map(function (p) { return new T.Vector3().fromArray(p); });
           var role = run.role;
@@ -474,9 +614,9 @@
               var pupil = new T.Line(new T.BufferGeometry().setFromPoints(pts), new T.LineBasicMaterial({
                 color: color, transparent: true, opacity: role === "PUPIL" ? self.doc.beam_styles.PUPIL.alpha : 0.12, depthWrite: false }));
               pupil.renderOrder = 0.4;
-              add(pupil, role === "PUPIL" ? "PUPIL" : "SECONDARY");
+              add(pupil, role === "PUPIL" ? "PUPIL" : "SECONDARY", true);
             } else if (role === "SECONDARY") {
-              add(self.fatLine(pts, color, BEAM_PX.SECONDARY, { dashed: true, dash: R * 0.02, gap: R * 0.014, opacity: 0.75, under: true }), "SECONDARY");
+              add(self.fatLine(pts, color, BEAM_PX.SECONDARY, { dashed: true, dash: R * 0.02, gap: R * 0.014, opacity: 0.75, under: true }), "SECONDARY", true);
             } else if (role === "REFERENCE") {
               // behind a central obstruction the chief ray is the beam's axis, not light: thin, grey, dashed
               add(self.fatLine(pts, new T.Color(0x737884), 1, { dashed: true, dash: R * 0.012, gap: R * 0.012, opacity: 0.7, under: true }), "REFERENCE");
@@ -485,22 +625,23 @@
           }
           if (role !== "PRIMARY" && role !== "DESIGN_AXIS") return;
           var width = BEAM_PX[role] + NEST_PX * (nested - 1 - rank);
-          if (beam.casing) {
-            var casing = self.doc.shading.beam_casing;
-            add(self.fatLine(pts, srgb(casing.rgb), width + casing.extra_px, { opacity: casing.alpha, under: true }), role);
-          }
+          // the casing is there in every look and shown where the look gives the beam one (showBeams)
+          var casing = self.doc.shading.beam_casing;
+          var cased = self.fatLine(pts, srgb(casing.rgb), width + casing.extra_px, { opacity: casing.alpha, under: true });
+          if (cased) cased.userData.casing = true;
+          add(cased, role);
           var line = self.fatLine(pts, color, width, {});
           if (line) line.renderOrder = 1 + order * 0.01;
-          add(line, role);
+          add(line, role, true);
           // where the beam passes inside a part it stays traceable: a dashed faint copy drawn only where it is hidden
-          add(self.fatLine(pts, color, Math.max(width * 0.6, 1.5), { ghost: true, dashed: true, dash: R * 0.012, gap: R * 0.01, opacity: 0.45 }), role);
+          add(self.fatLine(pts, color, Math.max(width * 0.6, 1.5), { ghost: true, dashed: true, dash: R * 0.012, gap: R * 0.01, opacity: 0.45 }), role, true);
         });
         if (pass === "SECONDARY") {
           (beam.extensions || []).forEach(function (run) {
             var pts = run.points.map(function (p) { return new T.Vector3().fromArray(p); });
             var role = run.role === "PRIMARY" || run.role === "SECONDARY" || run.role === "REFERENCE" ? run.role : "PUPIL";
             add(self.fatLine(pts, role === "REFERENCE" ? new T.Color(0x737884) : color, role === "PUPIL" || role === "REFERENCE" ? 1 : 2,
-              { dashed: true, dash: R * 0.02, gap: R * 0.015, opacity: 0.55, under: true }), role);
+              { dashed: true, dash: R * 0.02, gap: R * 0.015, opacity: 0.55, under: true }), role, role !== "REFERENCE");
           });
         }
         self.scene.add(group);
@@ -761,14 +902,20 @@
       p.ghosts.forEach(function (e) { e.visible = self.showEdges; });
     });
     this.markerObjects.forEach(function (m) { m.mesh.visible = self.mode !== "spaced" && !self.hiddenClasses[m.doc["class"]]; });
+    this.showBeams();
+    this.requestRender();
+  };
+
+  // A beam's lines show unless their role is hidden; its casing only where the current look gives the beam one.
+  Viewer.prototype.showBeams = function () {
+    var self = this;
     this.beamObjects.forEach(function (g) {
       g.children.forEach(function (o) {
         var role = o.userData.role;
         var off = self.hiddenRoles[role] || (role === "PRIMARY" || role === "DESIGN_AXIS" ? self.hiddenRoles.PRIMARY : false);
-        o.visible = !off;
+        o.visible = !off && (!o.userData.casing || self.look.beams[o.userData.beamId].casing);
       });
     });
-    this.requestRender();
   };
 
   // ------------------------------------------------------------------------------------------------ UI
@@ -826,9 +973,8 @@
       aperture.setAttribute("aria-pressed", String(!!self.apertureMarked));
     });
     $("snapshot").addEventListener("click", function () {
-      self.renderNow();
       var a = el("a");
-      a.href = self.renderer.domElement.toDataURL("image/png");
+      a.href = self.snapshotPng();
       a.download = "opensci-" + (self.doc.view_kind === "EXPERIMENTAL_LAB_ASSEMBLY" ? "assembly" : "optical") + "-" + (self.currentView || "view") + ".png";
       a.click();
     });
@@ -932,6 +1078,18 @@
     }
     var beams = $("beam-legend");
     beams.textContent = "";
+    // a beam's swatch in the colour the scene draws it in; on a panel it does not stand out against, with the beam casing
+    var panel = cssColour(getComputedStyle(beams).backgroundColor) || cssColour(getComputedStyle(beams.parentNode).backgroundColor) || [1, 1, 1];
+    var casing = this.doc.shading.beam_casing;
+    function lineSwatch(b, dashed) {
+      var ink = self.look.beams[b.id].rgb, sw = el("span", "swatch line" + (dashed ? " dashed" : ""));
+      sw.style.borderTopColor = css(ink);
+      if (contrast(ink, panel) < MIN_BEAM_CONTRAST) {
+        sw.classList.add("cased");
+        sw.style.outline = "1px solid rgba(" + casing.rgb.map(function (c) { return Math.round(c * 255); }).join(",") + "," + casing.alpha + ")";
+      }
+      return sw;
+    }
     var roles = [];
     var colours = [];
     this.doc.beams.forEach(function (b) {
@@ -958,8 +1116,7 @@
         label.appendChild(ref);
       } else {
         colours.forEach(function (b) {
-          var sw = el("span", "swatch line" + (role === "SECONDARY" ? " dashed" : ""));
-          sw.style.borderTopColor = css(b.rgb);
+          var sw = lineSwatch(b, role === "SECONDARY");
           sw.title = b.wavelength_nm ? b.wavelength_nm + " nm" : "";
           label.appendChild(sw);
         });
@@ -971,8 +1128,7 @@
     colours.forEach(function (b) {
       if (!b.wavelength_nm) return;
       var row = el("div", "legend-row count");
-      var sw = el("span", "swatch line");
-      sw.style.borderTopColor = css(b.rgb);
+      var sw = lineSwatch(b, false);
       row.append(sw, el("span", "", t("wavelength") + " " + b.wavelength_nm + " nm"));
       beams.appendChild(row);
     });
@@ -1043,7 +1199,7 @@
   Viewer.prototype.updateTriad = function () {
     var svg = $("triad"), m = this.camera.matrixWorld.elements;
     var right = new T.Vector3(m[0], m[1], m[2]), up = new T.Vector3(m[4], m[5], m[6]), back = new T.Vector3(m[8], m[9], m[10]);
-    var dark = this.doc.shading.backdrop.dark;
+    var dark = this.look.backdrop.dark;
     var axes = [["X", [1, 0, 0], dark ? "#ec8a8a" : "#d92626"], ["Y", [0, 1, 0], dark ? "#83cf92" : "#1a9933"], ["Z", [0, 0, 1], dark ? "#92aef2" : "#2659e6"]].map(function (a) {
       var v = new T.Vector3().fromArray(a[1]);
       return { name: a[0], color: a[2], x: v.dot(right) * 30, y: -v.dot(up) * 30, depth: v.dot(back) };

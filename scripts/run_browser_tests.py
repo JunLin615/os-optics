@@ -1,9 +1,9 @@
 """Run the Engine's real-browser tests and say which of them EXECUTED and which were SKIPPED.
 
 The real-browser tests (``BROWSER_TESTS``: the Optical Simulation View page in Chromium -- its camera pose at several window
-sizes and device pixel ratios) need ``playwright`` and a Chromium it can start. Neither is an Engine dependency, so a
-plain ``pytest`` run skips them where they are absent and still exits 0; a reader of that run cannot tell whether the browser
-was exercised. This runner prints one JSON line per run with the counts and the
+sizes and device pixel ratios; the rendered pixels of its light and dark themes) need ``playwright`` and a Chromium it
+can start. Neither is an Engine dependency, so a plain ``pytest`` run skips them where they are absent and still exits 0;
+a reader of that run cannot tell whether the browser was exercised. This runner prints one JSON line per run with the counts and the
 reason of every skip, from pytest's own JUnit report (``executed`` = passed + failed; ``errors`` are tests or modules that
 could not run), and with ``--require`` turns a skip into a failure
 (``OPENSCI_BROWSER_TESTS=required``, which the tests read). CI's ``engine-browser`` job runs it with ``--require``.
@@ -31,7 +31,7 @@ from pathlib import Path
 
 ENGINE = Path(__file__).resolve().parents[1]
 #: Every test file of the Engine that drives a real browser.
-BROWSER_TESTS = ("tests/test_viewer_browser_pose.py",)
+BROWSER_TESTS = ("tests/test_viewer_browser_pose.py", "tests/test_viewer_browser_theme.py")
 #: pytest's exit status when no test ran (here: the module skipped itself).
 NO_TESTS_RAN = 5
 
