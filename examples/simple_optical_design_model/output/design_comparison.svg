@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="440" viewBox="0 0 1000 440">
+<rect width="100%" height="100%" fill="white"/>
+<style>text{font-family:Segoe UI,Arial,sans-serif;fill:#263238}.title{font-size:16px;font-weight:600}.label{font-size:12px}.small{font-size:10px}</style>
+<text class="title" x="267.5" y="53" text-anchor="middle">Beam magnification (target 2.000x)</text>
+<line x1="70" y1="65" x2="70" y2="365" stroke="#455a64" stroke-width="1.2"/>
+<line x1="70" y1="365" x2="465" y2="365" stroke="#455a64" stroke-width="1.2"/>
+<text class="label" x="267.5" y="399" text-anchor="middle"></text>
+<text class="label" x="30" y="215.0" text-anchor="middle" transform="rotate(-90 30 215.0)">beam ratio</text>
+<rect x="88.0" y="205.0" width="76.2" height="160.0" fill="#4c78a8"/>
+<text class="small" x="126.1" y="200.0" text-anchor="middle">2.0000</text>
+<text class="small" x="126.1" y="382" text-anchor="middle">target</text>
+<rect x="182.2" y="205.0" width="76.2" height="160.0" fill="#f58518"/>
+<text class="small" x="220.4" y="200.0" text-anchor="middle">2.0000</text>
+<text class="small" x="220.4" y="382" text-anchor="middle">surrogate</text>
+<rect x="276.5" y="186.1" width="76.2" height="178.9" fill="#e45756"/>
+<text class="small" x="314.6" y="181.1" text-anchor="middle">2.0189</text>
+<text class="small" x="314.6" y="382" text-anchor="middle">engine check</text>
+<rect x="370.8" y="204.8" width="76.2" height="160.2" fill="#54a24b"/>
+<text class="small" x="408.9" y="199.8" text-anchor="middle">2.0002</text>
+<text class="small" x="408.9" y="382" text-anchor="middle">engine refined</text>
+<text class="title" x="732.5" y="53" text-anchor="middle">Divergence ratio (target 0.5000)</text>
+<line x1="535" y1="65" x2="535" y2="365" stroke="#455a64" stroke-width="1.2"/>
+<line x1="535" y1="365" x2="930" y2="365" stroke="#455a64" stroke-width="1.2"/>
+<text class="label" x="732.5" y="399" text-anchor="middle"></text>
+<text class="label" x="495" y="215.0" text-anchor="middle" transform="rotate(-90 495 215.0)">divergence ratio</text>
+<rect x="553.0" y="188.7" width="76.2" height="176.3" fill="#4c78a8"/>
+<text class="small" x="591.1" y="183.7" text-anchor="middle">0.5000</text>
+<text class="small" x="591.1" y="382" text-anchor="middle">target</text>
+<rect x="647.2" y="188.7" width="76.2" height="176.3" fill="#f58518"/>
+<text class="small" x="685.4" y="183.7" text-anchor="middle">0.5000</text>
+<text class="small" x="685.4" y="382" text-anchor="middle">surrogate</text>
+<rect x="741.5" y="201.1" width="76.2" height="163.9" fill="#e45756"/>
+<text class="small" x="779.6" y="196.1" text-anchor="middle">0.4970</text>
+<text class="small" x="779.6" y="382" text-anchor="middle">engine check</text>
+<rect x="835.8" y="188.6" width="76.2" height="176.4" fill="#54a24b"/>
+<text class="small" x="873.9" y="183.6" text-anchor="middle">0.5000</text>
+<text class="small" x="873.9" y="382" text-anchor="middle">engine refined</text>
+</svg>
