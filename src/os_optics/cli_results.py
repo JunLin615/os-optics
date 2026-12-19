@@ -315,7 +315,7 @@ def _unavailable(doc: dict[str, Any]) -> int:
 def _read_json(path: str) -> Any:
     """The JSON document of a file; ``OSError`` / ``ValueError`` when it cannot be read."""
 
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    return json.loads(Path(path).read_bytes())
 
 
 def _pupil_field(args: argparse.Namespace) -> int:

@@ -83,7 +83,7 @@ def _parameters(args: argparse.Namespace) -> dict[str, Any] | str:
     params: dict[str, Any] = {}
     if args.params_json:
         try:
-            text = sys.stdin.read() if args.params_json == "-" else Path(args.params_json).read_text(encoding="utf-8")
+            text = sys.stdin.read() if args.params_json == "-" else Path(args.params_json).read_bytes()
             loaded = json.loads(text)
         except (OSError, ValueError) as exc:
             return f"cannot read --params-json: {exc}"

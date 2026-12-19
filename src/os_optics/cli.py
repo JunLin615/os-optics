@@ -92,6 +92,7 @@ the files; the physics engine itself performs no I/O.
 from __future__ import annotations
 
 import argparse
+import codecs
 import json
 import os
 import re
@@ -1054,8 +1055,8 @@ def _main(argv: list[str] | None, prog: str, started: dict | None = None) -> int
         return 0
     if args.command == "compare":
         try:
-            diffs = compare_results(Path(args.left).read_text(encoding="utf-8"), Path(args.right).read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            diffs = compare_results(Path(args.left).read_bytes(), Path(args.right).read_bytes())
+        except (OSError, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return USAGE_ERROR
         for d in diffs:
@@ -1066,11 +1067,19 @@ def _main(argv: list[str] | None, prog: str, started: dict | None = None) -> int
     if contract is None:
         return USAGE_ERROR
     try:
-        # bytes: a request that is not UTF-8 JSON is answered as a structured FAIL (INVALID_INPUT), never a traceback
+        # Keep malformed bytes for validate_json to report as a structured INVALID_INPUT.
         text = sys.stdin.buffer.read() if args.request == "-" else Path(args.request).read_bytes()
     except (OSError, ValueError) as exc:
         print(f"error: cannot read request: {exc}", file=sys.stderr)
         return USAGE_ERROR
+    # Pydantic expects plain UTF-8, unlike json.loads on the other CLI inputs.
+    if text.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        try:
+            text = text.decode("utf-16").encode("utf-8")
+        except UnicodeDecodeError:
+            pass  # let the validator report the malformed request
+    else:
+        text = text.removeprefix(codecs.BOM_UTF8)
     out = validate_json(text)
     doc = json.loads(out)
     rendered = json.dumps(doc, indent=2) if args.pretty else out

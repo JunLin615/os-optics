@@ -168,7 +168,7 @@ def _pupil(args: argparse.Namespace) -> int:
     from .local import LocalRunError, ParaxialError, trace_system_pupil
 
     try:
-        document = json.loads(Path(args.project).read_text(encoding="utf-8"))
+        document = json.loads(Path(args.project).read_bytes())
         catalog = Path(args.catalog).read_bytes() if args.catalog else None
     except (OSError, ValueError) as exc:
         print(f"error: cannot read the input: {exc}")
@@ -191,7 +191,7 @@ def _paraxial(args: argparse.Namespace) -> int:
     from .local.json_api import paraxial_analysis
 
     try:
-        document = json.loads(Path(args.project).read_text(encoding="utf-8"))
+        document = json.loads(Path(args.project).read_bytes())
         catalog = Path(args.catalog).read_bytes() if args.catalog else None
     except (OSError, ValueError) as exc:
         print(f"error: cannot read the input: {exc}")
@@ -214,13 +214,13 @@ def _cavity(args: argparse.Namespace) -> int:
     from .local.json_api import cavity_analysis
 
     try:
-        document = json.loads(Path(args.project).read_text(encoding="utf-8"))
+        document = json.loads(Path(args.project).read_bytes())
         catalog = Path(args.catalog).read_bytes() if args.catalog else None
     except (OSError, ValueError) as exc:
         print(f"error: cannot read the input: {exc}")
         return USAGE_ERROR
     try:
-        request: dict = {} if args.request is None else json.loads(Path(args.request).read_text(encoding="utf-8"))
+        request: dict = {} if args.request is None else json.loads(Path(args.request).read_bytes())
     except (OSError, ValueError) as exc:
         print(f"error: cannot read the request: {exc}")
         return USAGE_ERROR

@@ -672,7 +672,7 @@ def _local_refusal(error: Any) -> int:
 
 def _read_json_file(path: str, what: str) -> Any:
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        return json.loads(Path(path).read_bytes())
     except UnicodeDecodeError:
         raise ValueError(f"{what} {path} is not UTF-8 text") from None
     except json.JSONDecodeError as exc:

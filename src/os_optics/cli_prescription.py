@@ -112,7 +112,7 @@ def _import(args: argparse.Namespace) -> int:
 
     try:
         text = Path(args.file).read_bytes()
-        into = json.loads(Path(args.into).read_text(encoding="utf-8")) if args.into else None
+        into = json.loads(Path(args.into).read_bytes()) if args.into else None
         catalog_bytes = Path(args.catalog).read_bytes() if args.catalog else None
     except (OSError, ValueError) as exc:
         print(f"error: cannot read an input file: {exc}", file=sys.stderr)
@@ -195,7 +195,7 @@ def _export(args: argparse.Namespace) -> int:
         print(f"error: {collision}; give each output its own path", file=sys.stderr)
         return USAGE_ERROR
     try:
-        document = json.loads(Path(args.project).read_text(encoding="utf-8"))
+        document = json.loads(Path(args.project).read_bytes())
         catalog_bytes = Path(args.catalog).read_bytes() if args.catalog else None
     except (OSError, ValueError) as exc:
         print(f"error: cannot read an input file: {exc}", file=sys.stderr)
