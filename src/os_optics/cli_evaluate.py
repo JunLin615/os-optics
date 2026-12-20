@@ -174,9 +174,10 @@ def _requirements_not_selected(declared: list[str], named_by: str) -> dict:
 def _evaluate(args: argparse.Namespace) -> int:
     from .cli import _json_out, _named_status_contract, _progress_printer, _read
     from .cli_exit import STATUS_CONTRACT_ENV, exit_code, selection_contract, stopped_exit_code
-    from .cli_project import pattern_directory
+    from .cli_project import pattern_directory, project_folder
     from .contracts.outcome import ResultOutcome
     from .local import json_api
+    from .monitor_providers import EVALUATE, providing
     from .run_control import monitored
     from .run_monitor import RunMonitor
 
@@ -214,11 +215,12 @@ def _evaluate(args: argparse.Namespace) -> int:
     if scene_files and "view" not in (outputs or ()):
         outputs = [*(outputs or ["readings"]), "view"]  # (the files need the view: it is computed beside the outputs)
     monitor = RunMonitor(_progress_printer(args.progress), preflight=False)
-    with monitored(monitor):
-        reply = json_api.evaluate_project(project, outputs, _ids(args.exclude), _ids(args.targets),
-                                          {"pupil_ray_selection": args.pupil_rays}, catalog=catalog,
-                                          configuration_id=args.configuration_id, readings=readings,
-                                          pattern_dir=pattern_directory(args))
+    # (a host's monitor provider observes the evaluation beside this command's own monitor: os_optics.monitor_providers)
+    with providing(EVALUATE, project_folder(args)) as feed, monitored(monitor):
+        reply = feed.outcome(json_api.evaluate_project(project, outputs, _ids(args.exclude), _ids(args.targets),
+                                                       {"pupil_ray_selection": args.pupil_rays}, catalog=catalog,
+                                                       configuration_id=args.configuration_id, readings=readings,
+                                                       pattern_dir=pattern_directory(args)))
     if not reply["ok"]:
         _json_out(reply)
         if "stopped" in reply:

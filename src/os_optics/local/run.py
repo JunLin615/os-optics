@@ -27,6 +27,7 @@ from ..contracts.request import ValidationRequest
 from ..contracts.results import ValidationResult
 from ..errors import ExecutionOutcome, Status, TerminationReason
 from ..run_control import RunStopped, active_monitor, begin_attempt, checkpoint, end_attempt, monitored, phase
+from ..monitor_providers import RUN, providing
 from ..optical_view import OpticalViewBindingError, build_optical_simulation_scene
 from ..validation.pipeline import NUMERICAL_FAILURE_MESSAGE
 from ..validation.pipeline import evaluate, quadrature_refusal
@@ -34,6 +35,7 @@ from ..validation.ray_paths import RAY_DATA_FULL, RAY_DATA_LEVELS, RayPathTrace,
 from .artifacts import RunArtifacts, committed_run, fixed_run_file_bytes, record_stopped_run, write_run_artifacts
 from .catalog import _raw, _validation_message, load_project, load_public_catalog, pinned_catalog_version, resolved_release
 from .errors import LocalRunError, LocalRunErrorCode, LocalRunProblem, fail
+from .patterns import project_directory
 from ..optics.gaussian.truncation import QuadratureRuleTooLarge
 from ..optics.surfaces.facets import coplanar_tolerance, planar_patches
 from .compile import DIFFRACTION_GRATING, FACET_SOLID, FARADAY_ROTATOR, TABULATED_THIN_LENS, engine_supported_metrics, model_fidelity
@@ -456,8 +458,17 @@ def session_run(session: Any, project: Any, *, lowered: Any = None, output_dir: 
     """``run_optical_project`` through the ``EvaluationSession`` ``session`` (its catalogs, compiled elements, Engine build
     id and Engine state): the run of every configuration of a Project shares one (``local/configurations.py``).
     ``lowered``: ``project`` already lowered by ``session.lowering`` (every configuration is lowered before any is
-    traced); its run uses that lowering."""
+    traced); its run uses that lowering. Without a monitor (given or active), a host's monitor provider observes the
+    run (``os_optics.monitor_providers``)."""
 
+    origin = project_directory(project) or session.pattern_dir
+    with providing(RUN, origin, monitor) as feed:
+        return feed.outcome(_session_run(session, project, lowered=lowered, output_dir=output_dir,
+                                         view_settings=view_settings, ray_data=ray_data, monitor=monitor))
+
+
+def _session_run(session: Any, project: Any, *, lowered: Any, output_dir: Path | str | None,
+                 view_settings: OpticalViewSettingsV1 | None, ray_data: str, monitor: Any) -> LocalOpticalRun:
     monitor = monitor if monitor is not None else active_monitor()
     facts: dict[str, Any] = {}
     held: dict[str, Any] = {}  # (the run being written: what a stop after its move into place answers with)

@@ -1715,6 +1715,33 @@ execution `CANCELLED` (termination `CANCELLED`), `stop` (`cause` `CALLER` / `MEM
 and target in `affected_observation_ids` / `affected_target_ids`, and the monitor's `progress` (seconds per phase, peak
 memory read, run-file bytes written). Its record is written into the run directory it was given (`run_stopped.json`).
 
+**Monitor providers.** A package installed beside the Engine can watch the evaluations nobody monitors -- a script's
+`EvaluationSession` loop, `os-optics project run` in a terminal -- through the entry-point group
+`os_optics.monitor_providers` ([`os_optics/monitor_providers.py`](../../src/os_optics/monitor_providers.py)). Each entry
+point is a callable `provider(kind, origin_dir)`: `kind` is `run` (`run_optical_project`, `run_configured_project`,
+`Evaluation.run` / `write_run`, the JSON API's `run_project`, `project run`), `evaluate` (`EvaluationSession.evaluate`
+and `ParametricSession`, `evaluate_project`, `Evaluation.extend`, the JSON API's `evaluate_project` /
+`evaluate_prepared`, `project evaluate`) or `command` (an `os-optics` command that reached no evaluation: `catalog`,
+`schema`, `--help`, `results`, `project check`, `project paraxial` and the other lookups, asked once when the command
+ends); `origin_dir` is the absolute folder of a Project given as a file (for `command` the current directory), else
+`None`. The providers are read once per process at the first ask and asked in the order of their names; the first
+monitor returned (the `run_control.RunMonitor` methods `enter`, `leave`, `unwind`, `step`, and `traced` /
+`artifact_bytes` when it has them) observes that evaluation, and when it ends its optional `finished(summary)` is told
+`kind`, `status` (`COMPLETED`, `STOPPED` for a stop or Ctrl-C, `ERROR` for a refusal or failure), `targets` (`declared`,
+`met`, `unmet`, `indeterminate` counts, when the Project declares targets), `merit` (`None`: an Engine evaluation reports
+no merit value), `project_hash` (`None` where the Project was not read) and `duration_s`; a command's summary is `kind`,
+`argv` (its first two arguments), `exit_code` and `duration_s`. Providers are asked only at the outermost evaluation path
+of a context that has no monitor (none given, none active through `run_control.monitored`): an evaluation inside another
+asks nothing, and an evaluation a host monitors already is not offered. `project run` and `project evaluate` ask before
+they install their own progress monitor. The provider's monitor is the run's observer (`run_control.observed`), beside
+the run's own monitor and never in its place: it cannot stop the run (an exception it raises, `RunStopped` included, is
+swallowed and it is told nothing more of that evaluation), the stop rules, Ctrl-C handling and records are those of the
+run without it, and every number, hash and run file is the same byte for byte
+([test](../../tests/test_monitor_providers.py)). A provider that raises, or whose entry point cannot be loaded, is
+skipped and not asked again in that process; `OS_OPTICS_MONITOR_PROVIDERS=0` turns every provider off. The cost when a
+provider gives a monitor is the guarded calls and the summary: the Project hash of an evaluation that computes no
+record (about 0.5 ms for a small Project); with no provider installed, one entry-point lookup per process (a few ms).
+
 **The run directory rule.** A run that completes replaces the run in its directory; an attempt that fails or stops
 before the run is moved into place leaves the directory as it found it; one that fails while the run is moved into place
 leaves the Engine's records, by which any run then completes there.

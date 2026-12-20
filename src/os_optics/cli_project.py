@@ -111,6 +111,14 @@ def pattern_directory(args: argparse.Namespace) -> Path | None:
     return None if project in (None, "-") else Path(project).parent
 
 
+def project_folder(args: argparse.Namespace) -> Path | None:
+    """The folder of the Project file a command reads (``None`` for a Project read from standard input): the
+    ``origin_dir`` a host's monitor provider is given (``os_optics.monitor_providers``)."""
+
+    project = getattr(args, "project", None)
+    return None if project in (None, "-") else Path(project).parent
+
+
 def _capabilities(args: argparse.Namespace) -> int:
     from .local import json_api
 

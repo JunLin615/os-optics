@@ -126,6 +126,12 @@ RUN_CONTROL = "run_control.py"
 RUN_CONTROL_STDLIB = {"contextlib", "contextvars"}
 RUN_MONITOR = "run_monitor.py"
 RUN_MONITOR_IMPORTS = {"time", "ctypes", "resource"}
+# ``monitor_providers.py`` is the host boundary of an unmonitored evaluation: exactly it reads the installed
+# distributions' entry points (``importlib.metadata``, once per process), the environment variable that turns them off
+# (``os.environ``) and the clock of a summary's ``duration_s`` (``time``); the monitor a provider gives only observes the
+# run (``run_control.observed``) and enters no number of it.
+MONITOR_PROVIDERS = "monitor_providers.py"
+MONITOR_PROVIDERS_IMPORTS = {"os", "time", "contextlib", "contextvars"}
 # ``cli_exit.py`` formats the traceback of an internal error (an exception no command documents; exit code 70), which the
 # command-line modules write to standard error. Nothing else formats a traceback.
 CLI_EXIT_MODULE = "cli_exit.py"
@@ -161,6 +167,7 @@ def test_no_forbidden_imports(path):
     forbidden = forbidden - CLIENT_IMPORTS if rel.startswith(CLIENT_PACKAGE) else forbidden
     forbidden = forbidden - VIEWER_SERVER_ALLOWED if rel == VIEWER_SERVER else forbidden
     forbidden = forbidden - RUN_MONITOR_IMPORTS if rel == RUN_MONITOR else forbidden
+    forbidden = forbidden - MONITOR_PROVIDERS_IMPORTS if rel == MONITOR_PROVIDERS else forbidden
     forbidden = forbidden - PREPARED_IMPORTS if rel == PREPARED_MODULE else forbidden
     forbidden = forbidden - _catalog_allowance(rel)
     bad = _imports(ast.parse(path.read_text(encoding="utf-8"))) & forbidden
@@ -187,6 +194,7 @@ def test_only_declared_third_party_dependencies_are_imported():
         permitted |= VIEWER_SERVER_ALLOWED if rel == VIEWER_SERVER else set()
         permitted |= RUN_CONTROL_STDLIB if rel == RUN_CONTROL else set()
         permitted |= RUN_MONITOR_IMPORTS if rel == RUN_MONITOR else set()
+        permitted |= MONITOR_PROVIDERS_IMPORTS if rel == MONITOR_PROVIDERS else set()
         permitted |= CLI_EXIT_STDLIB if rel == CLI_EXIT_MODULE else set()
         permitted |= PREPARED_IMPORTS if rel == PREPARED_MODULE else set()
         permitted |= _catalog_allowance(rel)
@@ -315,7 +323,7 @@ def test_no_io_environment_or_global_state(path):
             pytest.fail(f"{path.name}:{node.lineno} calls {node.func.id}()")
         if isinstance(node, ast.Global):
             pytest.fail(f"{path.name}:{node.lineno} uses the 'global' statement")
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os"                 and not path.relative_to(SRC).as_posix().startswith((CLIENT_PACKAGE, CATALOG_PACKAGE)):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os"                 and not path.relative_to(SRC).as_posix().startswith((CLIENT_PACKAGE, CATALOG_PACKAGE))                 and not (path.relative_to(SRC).as_posix() == MONITOR_PROVIDERS and node.attr == "environ"):
             pytest.fail(f"{path.name}:{node.lineno} touches os.{node.attr}")
         if isinstance(node, ast.Attribute) and node.attr in {"lru_cache", "cache", "cached_property"}:
             if path.relative_to(SRC).as_posix() == BUILD_ID_MODULE and node.attr == "lru_cache":

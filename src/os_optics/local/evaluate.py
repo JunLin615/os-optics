@@ -116,6 +116,7 @@ from ..evaluation.capabilities import (
 from ..evaluation.plan import EXCLUDED_CAPABILITY_REQUIRED, EvaluationPlan, EvaluationPlanError, plan_evaluation
 from ..evaluation.state import EvaluationState
 from ..manifest import engine_build_id
+from ..monitor_providers import EVALUATE, RUN, providing
 from ..run_control import RunStopped, active_monitor, begin_attempt, end_attempt, monitored
 from ..validation.ray_paths import RAY_DATA_FULL, RAY_DATA_LEVELS, RayPathTrace, ray_path_recorder, ray_paths_document
 from .artifacts import recorded_status
@@ -298,8 +299,13 @@ class EvaluationSession:
     def _monitored(self, monitor: Any, origin_dir: Path | None, call: Callable[[dict[str, Any]], Evaluation]) -> Evaluation:
         """``call(facts)`` under ``monitor`` (default: the active one), with ``origin_dir`` the directory ``FILE`` patterns
         are read from when the session names none: a stop raises ``RunStopped`` with its record (``stop_run``: the
-        Project and the Engine input hash ``facts`` holds by then), as ``evaluate`` states."""
+        Project and the Engine input hash ``facts`` holds by then), as ``evaluate`` states. Without a monitor (given or
+        active), a host's monitor provider observes the evaluation (``os_optics.monitor_providers``)."""
 
+        with providing(EVALUATE, origin_dir if origin_dir is not None else self.pattern_dir, monitor) as feed:
+            return feed.outcome(self._monitored_call(monitor, origin_dir, call))
+
+    def _monitored_call(self, monitor: Any, origin_dir: Path | None, call: Callable[[dict[str, Any]], Evaluation]) -> Evaluation:
         monitor = monitor if monitor is not None else active_monitor()
         facts: dict[str, Any] = {}
         try:
@@ -739,7 +745,8 @@ class Evaluation:
 
         names = (*self.scope.requested, *(n for n in _ids(outputs) if n not in self.scope.requested))
         targets = None if plan_evaluation(names, level=LOCAL, what="outputs").runs(RECORD) else self.targets
-        return self._again(names, targets, monitor)
+        with providing(EVALUATE, self.session.pattern_dir, monitor) as feed:
+            return feed.outcome(self._again(names, targets, monitor))
 
     def run(self, *, ray_data: str = RAY_DATA_FULL, monitor: Any = None) -> LocalOpticalRun:
         """The complete run of this evaluation (``LocalOpticalRun``): what this evaluation did not compute is computed first,
@@ -753,7 +760,8 @@ class Evaluation:
         if ray_data not in RAY_DATA_LEVELS:
             raise ValueError(f"ray_data is one of {', '.join(RAY_DATA_LEVELS)}, not {ray_data!r}")
         self._require_completable("run()", "run_optical_project(project)")
-        return self._complete_run(ray_data, monitor, writes=False)
+        with providing(RUN, self.session.pattern_dir, monitor) as feed:
+            return feed.outcome(self._complete_run(ray_data, monitor, writes=False))
 
     def write_run(self, output_dir: Path | str, *, ray_data: str = RAY_DATA_FULL, monitor: Any = None) -> LocalOpticalRun:
         """``run()`` written to the run directory ``output_dir`` (``run_files``); the run, with ``artifacts``. Every
@@ -770,6 +778,10 @@ class Evaluation:
         if ray_data not in RAY_DATA_LEVELS:
             raise ValueError(f"ray_data is one of {', '.join(RAY_DATA_LEVELS)}, not {ray_data!r}")
         self._require_completable("write_run(output_dir)", "run_optical_project(project, output_dir=output_dir)")
+        with providing(RUN, self.session.pattern_dir, monitor) as feed:
+            return feed.outcome(self._write_run(output_dir, ray_data, monitor))
+
+    def _write_run(self, output_dir: Path | str, ray_data: str, monitor: Any) -> LocalOpticalRun:
         monitor = monitor if monitor is not None else active_monitor()
         held: dict[str, Any] = {}  # (the run being written: what a stop after its move into place answers with)
         attempt = begin_attempt()

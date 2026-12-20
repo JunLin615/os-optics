@@ -17,6 +17,10 @@ is reported, and no file of it is written to its run directory but its record (`
 
 The checkpoints are deterministic (the same run reaches the same checkpoints in the same order with the same counts, on
 every runtime); only where the monitor stops depends on time and memory.
+
+Beside the monitor, a run may have an observer (``observed``): the monitor a host's provider gave the evaluation
+(``os_optics.monitor_providers``, which sets it and guards it so it never raises). The observer is told what the monitor
+is told and decides nothing: it cannot stop the run, and the run is the same, record for record, with or without it.
 """
 
 from __future__ import annotations
@@ -76,11 +80,25 @@ class RunMonitor(Protocol):
 
 
 _MONITOR: ContextVar[RunMonitor | None] = ContextVar("os_optics_run_monitor", default=None)
+#: The observer of the run in progress (``observed``): set by ``os_optics.monitor_providers`` alone, which guards it.
+_OBSERVER: ContextVar[Any] = ContextVar("os_optics_run_observer", default=None)
 
 
 def active_monitor() -> RunMonitor | None:
     """The monitor of the run in progress in this context, if any."""
     return _MONITOR.get()
+
+
+@contextmanager
+def observed(observer: Any) -> Iterator[Any]:
+    """Tell ``observer`` (a guarded monitor that never raises: ``os_optics.monitor_providers``) what the monitor of the
+    enclosed code is told -- its phases, checkpoints, end of trace and run-file bytes -- without letting it decide
+    anything (``None``: no observer)."""
+    token = _OBSERVER.set(observer)
+    try:
+        yield observer
+    finally:
+        _OBSERVER.reset(token)
 
 
 #: The run directories (resolved) whose commit completed within the current attempt (``begin_attempt``), each with what
@@ -115,17 +133,34 @@ def monitored(monitor: RunMonitor | None) -> Iterator[RunMonitor | None]:
 @contextmanager
 def phase(name: str, total: int | None = None, unit: str = "steps") -> Iterator[None]:
     """The enclosed code is the run's phase ``name`` (``RUN_PHASES``), of ``total`` checkpoints in ``unit`` when known."""
-    monitor = _MONITOR.get()
-    if monitor is None:
+    monitor, observer = _MONITOR.get(), _OBSERVER.get()
+    if monitor is None and observer is None:
         yield
         return
-    monitor.enter(name, total, unit)
+    if observer is not None:
+        observer.enter(name, total, unit)
+    if monitor is not None:
+        try:
+            monitor.enter(name, total, unit)
+        except BaseException:
+            if observer is not None:
+                observer.unwind(name)
+            raise
     try:
         yield
     except BaseException:
-        monitor.unwind(name)  # (a phase left by an exception -- a stop, an interrupt, an error -- did not complete)
+        # (a phase left by an exception -- a stop, an interrupt, an error -- did not complete)
+        if monitor is not None:
+            monitor.unwind(name)
+        if observer is not None:
+            observer.unwind(name)
         raise
-    monitor.leave(name)
+    try:
+        if monitor is not None:
+            monitor.leave(name)
+    finally:
+        if observer is not None:
+            observer.leave(name)
 
 
 def checkpoint(count: int = 1) -> None:
@@ -133,6 +168,9 @@ def checkpoint(count: int = 1) -> None:
     monitor = _MONITOR.get()
     if monitor is not None:
         monitor.step(count)
+    observer = _OBSERVER.get()
+    if observer is not None:
+        observer.step(count)
 
 
 def traced(paths: int, steps: int) -> None:
@@ -142,6 +180,9 @@ def traced(paths: int, steps: int) -> None:
     hook = getattr(monitor, "traced", None) if monitor is not None else None
     if hook is not None:
         hook(paths, steps)
+    observer = _OBSERVER.get()
+    if observer is not None:
+        observer.traced(paths, steps)
 
 
 def artifact_bytes(count: int) -> None:
@@ -154,7 +195,10 @@ def artifact_bytes(count: int) -> None:
             keep(count)
         else:
             monitor.step(count)
+    observer = _OBSERVER.get()
+    if observer is not None:
+        observer.artifact_bytes(count)
 
 
 __all__ = ["RUN_PHASES", "STOP_ARTIFACTS", "STOP_CALLER", "STOP_CAUSES", "STOP_MEMORY", "RunMonitor", "RunStopped",
-           "active_monitor", "artifact_bytes", "checkpoint", "monitored", "phase", "traced"]
+           "active_monitor", "artifact_bytes", "checkpoint", "monitored", "observed", "phase", "traced"]
