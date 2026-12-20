@@ -371,6 +371,7 @@ def _project_run(args: argparse.Namespace) -> int:
     are read and the Project is checked) stops it as one in the run: the record of a run stopped before lowering, exit
     130. Only a run that completes changes the run in ``--out-dir``; a stop adds its record (``local/artifacts.py``)."""
 
+    from .monitor_providers import RUN, providing
     from .run_control import RunStopped, monitored
     from .run_monitor import RunMonitor
 
@@ -390,7 +391,7 @@ def _project_run(args: argparse.Namespace) -> int:
             run_configured_project,
             run_optical_project,
         )
-        from .cli_project import pattern_directory
+        from .cli_project import pattern_directory, project_folder
 
         if args.out_dir:
             from .local.artifacts import _is_link
@@ -417,10 +418,11 @@ def _project_run(args: argparse.Namespace) -> int:
                   "configuration with --out-dir (configurations/<id>/local_validation.json)", file=sys.stderr)
             return USAGE_ERROR
         try:
-            with monitored(monitor):
-                configured = run_configured_project(document, catalog=catalog, model_kind=args.model_kind, view_settings=settings,
-                                                    ray_data=args.ray_data, configuration_ids=args.configuration,
-                                                    output_dir=args.out_dir, pattern_dir=pattern_directory(args))
+            # (a host's monitor provider observes the run beside this command's own monitor: os_optics.monitor_providers)
+            with providing(RUN, project_folder(args)) as feed, monitored(monitor):
+                configured = feed.outcome(run_configured_project(
+                    document, catalog=catalog, model_kind=args.model_kind, view_settings=settings, ray_data=args.ray_data,
+                    configuration_ids=args.configuration, output_dir=args.out_dir, pattern_dir=pattern_directory(args)))
         except RunStopped as stopped:
             return _stopped(stopped, document, monitor, contract, args.out_dir)
         except LocalRunError as exc:
@@ -432,10 +434,12 @@ def _project_run(args: argparse.Namespace) -> int:
         _json_out({**configured.summary(), "exit_contract": contract})
         return configurations_exit_code(contract, configured)
     try:
-        # (the run directory is written inside the run, so the monitor stops a write that would pass the artifact limit)
-        run = run_optical_project(document, catalog=catalog, model_kind=args.model_kind, view_settings=settings,
-                                  ray_data=args.ray_data, monitor=monitor, output_dir=args.out_dir or None,
-                                  pattern_dir=pattern_directory(args))
+        # (the run directory is written inside the run, so the monitor stops a write that would pass the artifact limit;
+        # a host's monitor provider observes the run beside it: os_optics.monitor_providers)
+        with providing(RUN, project_folder(args)) as feed:
+            run = feed.outcome(run_optical_project(document, catalog=catalog, model_kind=args.model_kind, view_settings=settings,
+                                                   ray_data=args.ray_data, monitor=monitor, output_dir=args.out_dir or None,
+                                                   pattern_dir=pattern_directory(args)))
     except RunStopped as stopped:
         return _stopped(stopped, document, monitor, contract, args.out_dir)
     except LocalRunError as exc:
@@ -786,8 +790,19 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
     (while it is imported, ``os_optics._command``, or reads its arguments) one line says that no run started and nothing
     was written or removed; any other command interrupted says it stopped before it completed. Any other exception a
     command lets through is an internal error: its JSON document (``cli_exit.internal_error_document``) on stdout, its
-    traceback on stderr, exit code 70, so a defect is never read as the exit code of a result."""
+    traceback on stderr, exit code 70, so a defect is never read as the exit code of a result. A command that evaluates
+    nothing (a lookup: ``catalog``, ``schema``, ``--help``, ``results``, ...) is reported once when it ends to a host's
+    monitor provider, if one is installed (``os_optics.monitor_providers``); an evaluation reports itself."""
 
+    from .monitor_providers import command_scope
+
+    # (a command that evaluates nothing is reported to a host's monitor provider when it ends: os_optics.monitor_providers)
+    with command_scope(sys.argv[1:] if argv is None else argv) as command:
+        command["exit_code"] = code = _main_command(argv, prog)
+        return code
+
+
+def _main_command(argv: list[str] | None, prog: str | None) -> int:
     started = {"work": False}  # (set once the arguments are read and the command begins its work)
     try:
         return _main(argv, prog or _command_name(), started)

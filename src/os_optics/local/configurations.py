@@ -54,6 +54,7 @@ from ..analysis.configurations import ConfigurationEvidence, configurations_comp
 from ..contracts.analysis import AnalysisResultV1
 from ..manifest import hash_exact
 from ..optical_view import canonical_json_bytes
+from ..monitor_providers import RUN, providing
 from ..run_control import RunStopped, active_monitor, begin_attempt, end_attempt, phase
 from ..validation.ray_paths import RAY_DATA_FULL, RAY_DATA_LEVELS
 from .artifacts import (
@@ -338,12 +339,23 @@ def run_configured_project(
     problems; budgets that run out make that configuration's run ``PARTIAL``, never another's. A monitored run that is
     stopped (``run_control.monitored``) raises ``RunStopped`` with its record, written into ``output_dir``
     (``run_stopped.json``), as ``run_optical_project`` does. ``pattern_files`` / ``pattern_dir``: where the Project's
-    ``FILE`` modulator patterns are read from (``run_optical_project``)."""
+    ``FILE`` modulator patterns are read from (``run_optical_project``). Without an active monitor, a host's monitor
+    provider observes the run of the whole Project (``os_optics.monitor_providers``)."""
 
     if ray_data not in RAY_DATA_LEVELS:
         raise ValueError(f"ray_data is one of {', '.join(RAY_DATA_LEVELS)}, not {ray_data!r}")
     if pattern_dir is None:
         pattern_dir = project_directory(project)
+    with providing(RUN, pattern_dir) as feed:
+        return feed.outcome(_run_configured_project(project, catalog=catalog, model_kind=model_kind, runtime_kind=runtime_kind,
+                                                    output_dir=output_dir, view_settings=view_settings, ray_data=ray_data,
+                                                    configuration_ids=configuration_ids, pattern_files=pattern_files,
+                                                    pattern_dir=pattern_dir))
+
+
+def _run_configured_project(project: Any, *, catalog: Any, model_kind: str | None, runtime_kind: Any, output_dir: Any,
+                            view_settings: Any, ray_data: str, configuration_ids: Sequence[str] | None,
+                            pattern_files: Mapping[str, bytes] | None, pattern_dir: Any) -> ConfiguredProjectRun:
     document = load_project(project)
     held: dict[str, Any] = {}  # (the run being written: what a stop after its move into place answers with)
     attempt = begin_attempt()

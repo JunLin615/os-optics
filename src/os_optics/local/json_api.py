@@ -418,6 +418,7 @@ from .prepared import ERROR_CODES as PREPARED_ERROR_CODES
 from .prepared import NOTICE_CODES as PREPARED_NOTICE_CODES
 from .record import detect_runtime_kind, scientific_projection, target_row_bases
 from .run import LocalOpticalRun, outcome_lead, requirements_coverage, run_optical_project, stop_run
+from ..monitor_providers import EVALUATE, providing
 from ..run_control import RunStopped, active_monitor, begin_attempt, end_attempt, monitored, phase
 from ..run_monitor import RunMonitor
 from .configurations import (
@@ -1669,6 +1670,16 @@ def evaluate_project(document: Any, outputs: Any = None, exclude: Any = None, ta
     Project is lowered); a monitored one that completes also returns ``progress``.
     """
 
+    from .patterns import project_directory
+
+    # (without an active monitor, a host's monitor provider observes the evaluation: os_optics.monitor_providers)
+    with providing(EVALUATE, pattern_dir if pattern_dir is not None else project_directory(document)) as feed:
+        return feed.outcome(_evaluate_project(document, outputs, exclude, targets, view_settings, configuration_id, readings,
+                                              pattern_files, catalog=catalog, pattern_dir=pattern_dir))
+
+
+def _evaluate_project(document: Any, outputs: Any, exclude: Any, targets: Any, view_settings: Any, configuration_id: str | None,
+                      readings: Any, pattern_files: Any, *, catalog: Any, pattern_dir: Any) -> dict[str, Any]:
     monitor = active_monitor()
     project = None
     facts: dict[str, Any] = {}
@@ -1809,6 +1820,14 @@ def evaluate_prepared(handle: Any, outputs: Any = None, exclude: Any = None, tar
     this evaluation (``stopped_reply``); the handle keeps what finished before the stop. A monitored call that completes
     also returns ``progress``."""
 
+    # (without an active monitor, a host's monitor provider observes the evaluation: os_optics.monitor_providers)
+    with providing(EVALUATE) as feed:
+        return feed.outcome(_evaluate_prepared(handle, outputs, exclude, targets, view_settings, document, configuration_id,
+                                               readings))
+
+
+def _evaluate_prepared(handle: Any, outputs: Any, exclude: Any, targets: Any, view_settings: Any, document: Any,
+                       configuration_id: str | None, readings: Any) -> dict[str, Any]:
     host = active_monitor()
     monitor = host if host is not None else RunMonitor(preflight=False)
     entry = PREPARED_EVALUATIONS.acquire(handle, monitor)

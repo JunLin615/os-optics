@@ -15,6 +15,14 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   `window.__opensciViewer.themeSupport === 1` and `<html data-os-optics-theme-applied>`. **Save PNG** keeps writing the
   run's own figure (pixel for pixel the 0.17.0 picture in either theme); `--snapshot`, the scene documents and the
   calculations are unchanged. Reference: [viewer materials](docs/engine/VIEWER_MATERIALS.md).
+- **Monitor providers.** A package installed beside the Engine can register a provider in the entry-point group
+  `os_optics.monitor_providers`: `provider(kind, origin_dir)` is asked for a monitor for each evaluation that has none
+  (`run`, `evaluate`) and once for each `os-optics` command that evaluates nothing (`command`: `catalog`, `schema`,
+  `--help`, `results`, ...). Its monitor observes the evaluation beside the run's own monitor and is told a summary when
+  it ends (`finished(summary)`: status, targets met of declared, Project hash, duration). It cannot stop or fail a run,
+  and every number, hash and run file is unchanged; `OS_OPTICS_MONITOR_PROVIDERS=0` turns providers off. A script's own
+  `EvaluationSession` loop and `project run` in a terminal can so be shown live by a viewer. Reference:
+  [results and export](docs/engine/RESULTS_AND_EXPORT.md#runs-of-many-beams).
 
 ## 0.17.0
 
