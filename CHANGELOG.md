@@ -20,8 +20,8 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   (`run`, `evaluate`) and once for each `os-optics` command that evaluates nothing (`command`: `catalog`, `schema`,
   `--help`, `results`, ...). Its monitor observes the evaluation beside the run's own monitor and is told a summary when
   it ends (`finished(summary)`: status, targets met of declared, Project hash, duration). It cannot stop or fail a run,
-  and every number, hash and run file is unchanged; `OS_OPTICS_MONITOR_PROVIDERS=0` turns providers off. A script's own
-  `EvaluationSession` loop and `project run` in a terminal can so be shown live by a viewer. Reference:
+  and every number, hash and run file is unchanged; `OS_OPTICS_MONITOR_PROVIDERS=0` turns providers off. So a viewer can show
+  a script's own `EvaluationSession` loop, or `project run` in a terminal, as it happens. Reference:
   [results and export](docs/engine/RESULTS_AND_EXPORT.md#runs-of-many-beams).
 
 ## 0.17.0
