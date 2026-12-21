@@ -3,7 +3,11 @@
 Earlier releases are summarized in `src/os_optics/_version.py` and on
 [PyPI](https://pypi.org/project/os-optics/#history).
 
-## Unreleased
+## 0.18.0
+
+Projects need no change: the Engine schema (1.13.0), numerical config (1.7.0), json_api (1.9) and every Project and
+Engine input hash are unchanged. A run saved with 0.17.0 reads `CURRENT` in `results freshness` (`engine_build_matches`
+false) and `CONSISTENT` in `project verify`.
 
 ### Added
 
@@ -23,6 +27,20 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   and every number, hash and run file is unchanged; `OS_OPTICS_MONITOR_PROVIDERS=0` turns providers off. So a viewer can show
   a script's own `EvaluationSession` loop, or `project run` in a terminal, as it happens. Reference:
   [results and export](docs/engine/RESULTS_AND_EXPORT.md#runs-of-many-beams).
+
+### Changed
+
+- **Beam height of an anchor-only assembly plan** (#219). When no optic needs OpenSci hardware, `assembly plan derive`
+  refuses an explicit `--beam-height-mm` outside the bound mechanical policy's inclusive range: `PROJECT_REJECTED` with
+  `reason` `OUTSIDE_SUPPORTED_RANGE`, `requested_beam_height_mm` and `supported_beam_height_mm`, and no revision is
+  written. Either endpoint is accepted; the default height and plans that mount hardware are unchanged. Reference:
+  [assembly plan](docs/en/assembly-plan.md).
+- **Fidelity of LCOS and DMD modulators in the run manifest** (#221). The `element_models` row of a spatial light
+  modulator (`MODULATOR`), catalog or Project-declared, reports `fidelity` `IDEAL_THIN_ELEMENT`, given by the same
+  `model_fidelity` rule as the catalog listing and the 3D view. Only that manifest metadata changes; earlier run
+  archives still verify and reload. Reference: [results and export](docs/engine/RESULTS_AND_EXPORT.md).
+- `os-optics interop show optimization-tolerance` points to os-optics-kit for tolerance sweeps and sensitivity
+  rankings, beside SciPy or Optuna for custom optimization and SALib for global sensitivity analysis (#216).
 
 ## 0.17.0
 
