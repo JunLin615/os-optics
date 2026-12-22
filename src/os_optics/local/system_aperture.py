@@ -18,6 +18,7 @@ from ..scene.lower import lower_scene
 from ..scene.model import EmitterG
 from .compile import environment_air, surrounding_index
 from .configurations import configured_project
+from .evaluate import EvaluationSession
 from .lowering import lower_project
 from .paraxial import paraxial_analysis
 from .patterns import project_directory
@@ -27,21 +28,23 @@ from .stop_pupil import projected_stop
 _DEFAULT_PUPIL = ((0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0))
 
 
-def _focal_length(project, wavelength_nm, catalog):
+def _focal_length(project, wavelength_nm, catalog, session):
     # The first-order system is measured on its optical axis, including when every light source is an off-axis field.
     optics = tuple(c for c in project.components if c.optical_role != 'source')
     components = [c.instance_id for c in optics if c.optical_role not in ('aperture', 'detector', 'dump')]
     if not components:
         raise ValueError('IMAGE_F_NUMBER requires a system with optical power')
     axial = project.model_copy(update={'components': optics, 'targets': ()})
-    result = paraxial_analysis(axial, {'components': components, 'wavelength_nm': wavelength_nm}, catalog=catalog)
+    request = {'components': components, 'wavelength_nm': wavelength_nm}
+    result = (session.paraxial_analysis(axial, request) if session is not None
+              else paraxial_analysis(axial, request, catalog=catalog))
     focal = result['system']['efl_mm']
     if focal is None:
         raise ValueError('IMAGE_F_NUMBER requires a finite effective focal length at the primary wavelength')
     return focal
 
 
-def _geometry(project, source_id, catalog, lowered=None):
+def _geometry(project, source_id, catalog, lowered=None, session=None):
     aperture = project.system_aperture
     if project.configurations:
         raise ValueError('select a configuration_id for the system aperture')
@@ -68,7 +71,7 @@ def _geometry(project, source_id, catalog, lowered=None):
         sine = aperture.value / n
         radius = distance * sine / math.sqrt((1 - sine) * (1 + sine))
     elif aperture.kind == 'IMAGE_F_NUMBER':
-        focal = _focal_length(project, aperture.primary_wavelength_nm, catalog)
+        focal = _focal_length(project, aperture.primary_wavelength_nm, catalog, session)
         radius = abs(focal) / (2 * aperture.value)
     if not math.isfinite(radius) or radius <= 0:
         raise ValueError('the declared system aperture has no finite positive entrance pupil radius')
@@ -136,7 +139,8 @@ def _trace_component(scene, library, cfg, src, spectrum, share, origins, directi
 
 def trace_system_pupil(project: Any, *, source_id: str, pupil_coordinates: Sequence[Sequence[float]] = _DEFAULT_PUPIL,
                        wavelength_nm: float | None = None, configuration_id: str | None = None, catalog: Any = None,
-                       pattern_files: Any = None, pattern_dir: Any = None) -> dict:
+                       pattern_files: Any = None, pattern_dir: Any = None,
+                       session: EvaluationSession | None = None) -> dict:
     """Trace geometric rays at normalized (X, Y) entrance-pupil coordinates through the selected native Project.
 
     The default samples the center and four cardinal rim points. Explicit radii greater than one probe physical clipping
@@ -144,12 +148,22 @@ def trace_system_pupil(project: Any, *, source_id: str, pupil_coordinates: Seque
     or the primary reference at zero emitted power if it is absent from the source spectrum. ``pattern_files`` /
     ``pattern_dir`` (default: the directory of a Project given as a file path): where the Project's ``FILE`` modulator
     patterns are read from (``local/patterns.py``), which the trace needs.
+
+    Pass an ``EvaluationSession`` for repeated batches. Supply the catalog and pattern sources on that session.
+    With automatic caching, an unchanged configured Project without file patterns can reuse its checked
+    lowering. Source, spectral line, coordinates and rays are selected afresh for each batch.
     """
-    if pattern_dir is None:
-        pattern_dir = project_directory(project)
-    document = configured_project(project, configuration_id)
-    lowered = lower_project(document, catalog, pattern_files=pattern_files, pattern_dir=pattern_dir)
-    geometry = _geometry(document, source_id, catalog, lowered)
+    if session is None:
+        if pattern_dir is None:
+            pattern_dir = project_directory(project)
+        document = configured_project(project, configuration_id)
+        lowered = lower_project(document, catalog, pattern_files=pattern_files, pattern_dir=pattern_dir)
+    else:
+        if catalog is not None or pattern_files is not None or pattern_dir is not None:
+            raise ValueError("set catalog, pattern_files and pattern_dir on the session when using session=")
+        document = configured_project(session._document(project), configuration_id)
+        lowered = session._pupil_lowering(project, document)
+    geometry = _geometry(document, source_id, catalog, lowered, session)
     coords = np.asarray(pupil_coordinates, dtype=float)
     if coords.ndim != 2 or coords.shape[1] != 2 or not len(coords) or not np.isfinite(coords).all():
         raise ValueError('pupil_coordinates must be a nonempty sequence of finite (x, y) normalized coordinates')
