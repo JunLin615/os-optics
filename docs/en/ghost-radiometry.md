@@ -67,6 +67,10 @@ For a coating study, each item in `radiometry.coatings` names a `surface_id` and
 and `from_negative` as constant or tabulated power responses. The incident side follows the surface normal.
 Each table uses vacuum wavelength in nm and actual angle in its incident medium in degrees.
 
+Each ray uses the replacement response on the side it meets. The original coating's angle and wavelength
+limits no longer apply when the run identifies that exact face. Findings for other faces, material and
+element limits, and findings with uncertain locations still apply. The original run remains unchanged.
+
 Supply a fresh pair for each film thickness. Optional `thickness_scale` records the ratio to nominal for those
 data. It never rescales R or T. Read the observed angle and S/P coefficient ranges in each line's
 `components[].coating_ranges`. The residual A is 1 − R − T. A scalar sensor treats all nonreflected light

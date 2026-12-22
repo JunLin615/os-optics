@@ -1595,6 +1595,12 @@ using actual incidence angles and the stated spectral domains. R/T tables carry 
 faces use bare-interface phases. The optional thickness scale identifies externally evaluated responses.
 A single number cannot characterize an angular coating spectrum.
 
+A replacement supersedes a run's `COATING_AOI_OUTSIDE_RANGE`, `COATING_WAVELENGTH_OUTSIDE_BANDS` or
+`COATING_DATA_OUTSIDE_RANGE` finding only if its `instance_id/surface_id` names the replaced face and
+every recorded validity check agrees on that sole location and code. Missing checks, ambiguous locations,
+other faces and other codes retain their original scope. The sample trace checks the new response at
+each encounter, including returns from the opposite side.
+
 For each position the existing sampled-ray kernel chooses the nearest surface. Every specular reflection counts,
 including total internal reflection. The relative floor uses each launch component's sample power. The absolute
 floor is disabled so refinement cannot change the effective relative cutoff. `max_paths` bounds spawned

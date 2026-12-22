@@ -18,6 +18,7 @@ from os_optics.results.ghost_samples import Samples, pixel_of
 
 from declared_helpers import declared_component, flint, sequence, stop_model, surface, with_models
 from local_helpers import ALONG_X, plane, project, quat_multiply, source, turn_about_z
+from test_coating_tables_and_phases import coating
 
 R = 0.04  # air to n=1.5 at normal incidence
 T = 1.0 - R
@@ -86,6 +87,69 @@ def _table(rs, rp, *, angle=80, band=(500, 600), lost=0.0):
 
 def _coat(front, back=None, **more):
     return {"surface_id": "W/S1", "from_positive": front, "from_negative": front if back is None else back, **more}
+
+
+def _limited_coating_run(*, also_back=False, model_min="400", gap=False):
+    doc = _plate(tilt=30)
+    band = {"min_nm": "400", "max_nm": "1100", "reflectance": "0.005", "transmittance": "0.995", "status": "DESIGN_BASIS"}
+    doc["model_coatings"] = [coating(
+        aoi_reference="AIR_EQUIVALENT", valid_aoi_deg={"min_deg": "0", "max_deg": "20", "status": "DESIGN_BASIS"},
+        bands=[{**band, "max_nm": "520"}, {**band, "min_nm": "580"}] if gap else [band],
+    )]
+    model = doc["optical_models"][0]["model"]
+    model["valid_band_nm"]["min_nm"] = model_min
+    model["surfaces"][0]["coating_id"] = "OWN"
+    if also_back:
+        model["surfaces"][1]["coating_id"] = "OWN"
+    return load_run(run_optical_project(doc, catalog=None))
+
+
+@pytest.mark.parametrize("gap", [False, True])
+def test_replacement_checks_its_own_response_and_preserves_original_run(gap):
+    run = _limited_coating_run(gap=gap)
+    original = _measure(run)
+    old_reason = "COATING_WAVELENGTH_OUTSIDE_BANDS" if gap else "COATING_AOI_OUTSIDE_RANGE"
+    assert old_reason in original.arrays["SRC#0.radiometry"]["failures"]
+    pair = _coat(_constant(R, T))
+    replaced = _measure(run, coatings=[pair])
+    reference = _measure(_run(tilt=30), coatings=[pair])
+    assert _first(replaced)["window_ppm"] == pytest.approx(_first(reference)["window_ppm"])
+    assert "model_scope" not in replaced.arrays["SRC#0.radiometry"]
+    invalid = _measure(run, coatings=[_coat(_table(R, R, angle=5))])
+    failures = invalid.arrays["SRC#0.radiometry"]["failures"]
+    assert "COATING_OUT_OF_RANGE" in failures and old_reason not in failures
+    assert invalid.quantity("SRC.first_surface.window_ppm").value is None
+    assert _measure(run) == original
+
+
+@pytest.mark.parametrize(("options", "reason"), [
+    ({"also_back": True}, "COATING_AOI_OUTSIDE_RANGE"),
+    ({"model_min": "600"}, "MODEL_WAVELENGTH_OUTSIDE_BAND"),
+])
+def test_replacement_keeps_other_faces_and_element_scope(options, reason):
+    doc = _measure(_limited_coating_run(**options), coatings=[_coat(_constant(R, T))])
+    line = doc.arrays["SRC#0.radiometry"]
+    assert [row["code"] for row in line["model_scope"]] == [reason]
+    assert reason in line["failures"]
+    assert doc.quantity("SRC.first_surface.window_ppm").value is None
+
+
+@pytest.mark.parametrize("case", ["surface_id", "validity", "conflicting_surface", "conflicting_code", "material"])
+def test_replacement_keeps_uncertain_or_unrelated_findings(monkeypatch, case):
+    run = _limited_coating_run()
+    row, = run._scope_findings()
+    if case == "conflicting_surface":
+        row["validity"][0]["at"] = ["W/S2"]
+    elif case == "conflicting_code":
+        row["validity"][0]["code"] = "MATERIAL_DATA_OUTSIDE_RANGE"
+    elif case == "material":
+        row["code"] = row["validity"][0]["code"] = "MATERIAL_DATA_OUTSIDE_RANGE"
+    else:
+        row.pop(case)
+    monkeypatch.setattr(type(run), "_scope_findings", lambda self: [row])
+    doc = _measure(run, coatings=[_coat(_constant(R, T))])
+    assert row["code"] in doc.arrays["SRC#0.radiometry"]["failures"]
+    assert doc.quantity("SRC.first_surface.window_ppm").value is None
 
 
 def test_sensor_reflections_and_primary_are_distinct_and_reproducible(plate):

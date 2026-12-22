@@ -68,6 +68,23 @@ def _validate(scene: Scene, spec: GhostRadiometryV1) -> None:
             raise GhostError(GHOSTS_INVALID, "stop_surface_id must identify a finite stop or clear refracting face")
 
 
+def _replaced_coating_finding(row: dict[str, Any], replaced: set[str]) -> bool:
+    """Discard only findings proved to concern the old coating of one replaced face.
+
+    The sampled trace checks the incident side's replacement response at each encounter. Keep findings
+    from older runs with missing or ambiguous surface evidence.
+    """
+    from ..local.validity import COATING_AOI_OUTSIDE_RANGE, COATING_DATA_OUTSIDE_RANGE, COATING_WAVELENGTH_OUTSIDE_BANDS
+
+    if row["code"] not in {COATING_AOI_OUTSIDE_RANGE, COATING_DATA_OUTSIDE_RANGE, COATING_WAVELENGTH_OUTSIDE_BANDS}:
+        return False
+    if not row.get("surface_id") or not row.get("validity"):
+        return False
+    surface = f"{row['instance_id']}/{row['surface_id']}"
+    return surface in replaced and all(check.get("code") == row["code"] and check.get("at") == [surface]
+                                       for check in row["validity"])
+
+
 def _covering_radius(face: SurfaceG, source: SourceG, cfg: NumericalConfig) -> float:
     """Use the geometric PSF's clear-aperture bound about the point on the axis nearest the face vertex."""
     vertex = face.origin if face.geometry != "sphere" else face.center + abs(face.radius) * face.cap_axis
@@ -229,6 +246,9 @@ def sampled_ghosts(results: Any, monitor: str, request: GhostRequestV1) -> Analy
     affected: set[str] = set()
     enumerated = 0
     findings = results._scope_findings() or ()
+    if spec.coatings:
+        replaced = {item.surface_id for item in spec.coatings}
+        findings = [row for row in findings if not _replaced_coating_finding(row, replaced)]
     for sid in wanted:
         source = sources[sid]
         radius = spec.launch_radius_mm or _covering_radius(first_face, source, cfg)
