@@ -377,6 +377,46 @@ in. `substitute_any_maker` also lets the closest glass of another maker stand in
 The report's `glasses` entry then states `requested_manufacturer`, `cross_maker`, the substitute's `manufacturer` and
 its `source_edition`.
 
+### Pinned AGF materials
+
+The [local AGF reader](../../src/os_optics/prescription/agf.py) accepts an explicit selection of local records through
+the Python `catalog` argument. It does no discovery and changes no public store. See the
+[example](../en/catalog.md#open-a-prescription-with-a-local-agf-file) and [regression cases](../../tests/test_prescription_agf.py).
+An `AgfSource` takes the original bytes, a separately trusted SHA-256 digest, optional manufacturer and optional
+encoding. By default it recognizes UTF-8 and byte-order-marked UTF-16. Give an explicit codec for legacy files.
+The reader verifies each file before decoding. Keep the digest independent of a newly received file.
+
+`read_agf_catalog(sources, catalog_version=..., materials=..., substitutions=...)` uses catalogue tags as source
+keys. The release label has the catalog contract's `YYYY-MM-DD.N` format. Each stable material id maps to one
+`TAG:DESIGNATION`. A repeated designation within one tag is ambiguous. Use distinct tags and ids to compare
+the same name across makers or editions. The [shared resolver](../../src/os_optics/prescription/glass.py)
+honors a stated manufacturer, exact id or catalogue order. A pinned selection refuses missing or out-of-order
+grades without a loose spelling match, guessed replacement or constant-index fallback. An explicit substitution
+maps a name as written to a selected id. It remains effective under `unknown_glass="refuse"`. Check
+`GLASS_SUBSTITUTED` and `report.glasses[].substituted_for`. Explicit `ID:` references cannot be remapped.
+
+For selected records, NM and CD formulas 1, 2 and 3 become the existing power series, Sellmeier and Herzberger
+laws. LD limits are in air micrometres. The standard reference is air at 20 °C and 101325 Pa. When the respective
+lines lie in the LD interval, the calculated d-line index and Abbe number must agree with NM within 0.00005
+and 0.01. The d, F and C air lines are 587.5618, 486.1327 and 656.2725 nm. A saved surface index, when present,
+is checked against the selected d-line index to the same tolerance unless the user requested a substitution.
+TD supplies the Schott thermal coefficients and reference temperature. Its seven fields give no valid temperature
+interval. IT transmittance and thickness are copied as measured rows in wavelength order. A unit transmittance
+row alone cannot establish losslessness across a band. Prices, expansion data and ordering status are outside
+this optical import.
+
+`report.glasses` lists the source tag and row, file and record digests, formula and limits. The record digest covers
+the decoded NM block, including auxiliary lines, joined with LF and encoded as UTF-8. The Project copy records
+the file digest in `copied_from.source_edition`. A merge refuses a conflicting existing copy. For two selections
+with common stable ids, `compare_agf_materials(before, after, wavelengths_air_nm=[450, 550, 650])` reports both
+curves, record equality and the maximum absolute index difference. The indices are relative to reference air,
+each at its own stated reference temperature. Missing records yield a null comparison. Out-of-band sampling fails.
+
+Private air tables and AGF intervals round inward at the probe grid of 0.000001 nm in vacuum.
+The [boundary check](../../src/os_optics/prescription/air_band.py) retains the original air lines so that a
+supported endpoint can round inward with `CONVERSION_ROUNDED`. A line outside the physical interval is refused
+even when rounding would make it indistinguishable from an endpoint.
+
 ## Wavelength band
 
 The imported models are valid over one wavelength band: the one you give (option or directives), or, if you give none,

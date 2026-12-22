@@ -45,6 +45,10 @@ A medium named by a surface resolves, in this order, to
    catalog release, the chosen id and the source edition), so the Project reloads without the catalog and without a
    second name lookup.
 
+A pinned local ``AgfCatalog`` uses the same index with exact names only. It never consults another catalog, guesses
+a grade, accepts a name outside the file's catalogues, or falls back to a constant index. An explicit substitution
+names its replacement in the report and is the only way to replace a grade.
+
 Anything else is ``GLASS_UNKNOWN``, naming the glass and the ways to resolve it (the closest published names, a
 definition in ``[materials]``). A coating named by a surface resolves to the coating the prescription defines
 (``[coatings]``, matched by its exact name, case-insensitively; ``inline_coating``) or else, with the glass source
@@ -85,7 +89,9 @@ from .._vendor.shared_contracts.optical_design.optical_model import ConstantInde
 from .._vendor.shared_contracts.design_catalog.material_physics import STANDARD_REFERENCE_AIR, IndexReferenceV1, MaterialNameIndex
 from .._vendor.shared_contracts.design_catalog.optical_catalog import SellmeierDispersionV1, TabulatedDispersionV1
 from ..catalog_copy import copy_catalog_material
-from .errors import ImportWarning, PrescriptionErrorCode as E, ProblemList, SourceLocation
+from .agf import ND_TOLERANCE, AgfCatalog
+from .air_band import private_vacuum_band, round_private_lines
+from .errors import ImportWarning, PrescriptionErrorCode as E, PrescriptionImportError, ProblemList, SourceLocation
 from .ir import LAW_AIR, CoatingDefinition, CoatingNode, ConstantIndexDefinition, MaterialDefinition, MaterialRef, Prescription, TabulatedIndexDefinition
 
 GLASS_SOURCES = ("catalog", "inline")
@@ -106,7 +112,8 @@ _CONSTANT_INDEX_BAND_SPREAD = Decimal("2")
 _SUBSTITUTION_FLOOR = 0.72
 _LOOSE = re.compile(r"[\s._-]+")
 
-CatalogSource = Callable[[], PublicOpticalCatalogV2]
+Catalog = PublicOpticalCatalogV2 | AgfCatalog
+CatalogSource = Callable[[], Catalog]
 
 
 def _loose(name: str) -> str:
@@ -128,15 +135,15 @@ def _distance(a: str, b: str) -> int:
 class _Catalog:
     """The catalog in use, loaded once on first need; ``None`` with ``reason`` when there is none."""
 
-    def __init__(self, source: PublicOpticalCatalogV2 | CatalogSource | None, glass_source: str) -> None:
+    def __init__(self, source: Catalog | CatalogSource | None, glass_source: str) -> None:
         self._source = source
         self._enabled = glass_source == "catalog"
         self._loaded = False
-        self._catalog: PublicOpticalCatalogV2 | None = None
+        self._catalog: Catalog | None = None
         self._index: MaterialNameIndex | None = None
         self.reason = "the glass source is 'inline': only materials defined in [materials] are used" if not self._enabled else ""
 
-    def get(self) -> PublicOpticalCatalogV2 | None:
+    def get(self) -> Catalog | None:
         if not self._enabled:
             return None
         if not self._loaded:
@@ -148,6 +155,8 @@ class _Catalog:
             else:
                 try:
                     self._catalog = self._source()
+                except PrescriptionImportError:
+                    raise  # a failed AGF selection is never a reason to use a saved constant index
                 except ValueError as exc:  # LocalRunError (CATALOG_NOT_AVAILABLE ...) is a ValueError
                     self.reason = f"no public optical catalog is available on this device ({exc}); run 'os-optics catalog sync'"
         return self._catalog
@@ -181,6 +190,7 @@ class ResolvedMaterials:
     catalog_version: str | None
     warnings: tuple[ImportWarning, ...]
     glasses: tuple[dict[str, object], ...] = ()
+    wavelengths_nm: tuple[Decimal, ...] = ()
 
 
 def _inline_material(definition: MaterialDefinition) -> ProjectModelMaterialV1:
@@ -202,7 +212,7 @@ def _inline_material(definition: MaterialDefinition) -> ProjectModelMaterialV1:
                                      stated_by="CATALOGUE_FORMAT" if tabulated else "SOURCE_TEXT",
                                      basis=("Private catalog indices are relative to standard air at tabulated air wavelengths."
                                             if tabulated else "Stated in the imported prescription ([materials] index_reference AIR)."))
-        low, high = reference.vacuum_band()
+        low, high = private_vacuum_band(reference) if tabulated else reference.vacuum_band()
     return ProjectModelMaterialV1(
         material_id=definition.name, display_name=definition.display_name or definition.name, dispersion=dispersion,
         valid_band_nm=WavelengthBandV1(min_nm=decimal_to_string(low), max_nm=decimal_to_string(high), status=FactStatus.SPECIFIED),
@@ -479,7 +489,7 @@ def _nearest_published(name: str, catalog: PublicOpticalCatalogV2, index: Materi
     return material, designation, best, rivals
 
 
-def _resolve_glass(ref: MaterialRef, catalog: PublicOpticalCatalogV2, index: MaterialNameIndex, order: tuple[str, ...],
+def _resolve_glass(ref: MaterialRef, catalog: Catalog, index: MaterialNameIndex, order: tuple[str, ...],
                    problems: ProblemList, warnings: list[ImportWarning],
                    unknown_glass: str = "substitute") -> tuple[object, dict[str, object]] | None:
     """The published material a glass names, by the shared resolver (``material_physics.MaterialNameIndex``; module
@@ -488,6 +498,15 @@ def _resolve_glass(ref: MaterialRef, catalog: PublicOpticalCatalogV2, index: Mat
     by_key = {m.material_id.upper(): m for m in catalog.materials}
     written = ref.key
     version = catalog.catalog_version
+    locked = isinstance(catalog, AgfCatalog)
+    if locked and not ref.explicit_id and written.upper() in catalog.substitutions:
+        target = catalog.substitutions[written.upper()]
+        material = by_key[target]
+        warnings.append(ImportWarning("GLASS_SUBSTITUTED", f"glass {written!r} is explicitly replaced with "
+                                      f"{_who(material)} in the supplied AGF mapping", ref.location))
+        return material, {"written": written, "material_id": target, "how": "explicit AGF substitution",
+                          "substituted_for": written, "explicit_substitution": True,
+                          "requested_manufacturer": ref.manufacturer, **_identity(material)}
     if ref.explicit_id:
         published = by_key.get(ref.name.upper())
         if published is None:
@@ -499,12 +518,12 @@ def _resolve_glass(ref: MaterialRef, catalog: PublicOpticalCatalogV2, index: Mat
     loose = False
     if ref.manufacturer is not None:
         result = index.resolve(ref.name, manufacturer=ref.manufacturer)
-        if result.how == "none":
+        if result.how == "none" and not locked:
             result = index.resolve(ref.name, manufacturer=ref.manufacturer, loose=True)
             loose = result.resolved is not None
     else:
         result = index.resolve(ref.name, catalogue_order=order)
-        if result.how == "none":
+        if result.how == "none" and not locked:
             result = index.resolve(ref.name, loose=True)
             loose = result.how == "loose match"
     if ref.manufacturer is not None and result.resolved is not None and not index.materials[result.resolved.upper()].made_by(ref.manufacturer):
@@ -515,13 +534,20 @@ def _resolve_glass(ref: MaterialRef, catalog: PublicOpticalCatalogV2, index: Mat
                      f"designation {ref.manufacturer} publishes", ref.location)
         return None
     if result.ambiguous:
-        candidates = ", ".join(_who(by_key[m]) for m in result.candidates)
+        candidates = ", ".join(f"{m} ({by_key[m].identity.source_edition})" if locked else _who(by_key[m])
+                               for m in result.candidates)
         by = (f" of manufacturer {ref.manufacturer}" if ref.manufacturer is not None
               else f" (the catalogue order {' '.join(order)} does not decide it)" if order else "")
         problems.add(E.GLASS_AMBIGUOUS, f"glass {written!r} matches several published materials{by}: {candidates}; {HOW_TO_CHOOSE}",
                      ref.location)
         return None
     if result.resolved is None:
+        if locked:
+            options = _suggest(ref.name, [m.identity.designation for m in catalog.materials])
+            problems.add(E.GLASS_UNKNOWN, f"glass {written!r} has no exact match in the pinned AGF catalog {version} "
+                         f"(closest selected designations: {', '.join(options)}). Select the exact record or specify an "
+                         "explicit substitution", ref.location)
+            return None
         if ref.source_index is not None:
             # The surface states the index itself: a model glass, or a designation this catalog release no longer
             # publishes. The caller builds a constant-index material from it and reports the missing dispersion.
@@ -596,6 +622,10 @@ def _resolve_glass(ref: MaterialRef, catalog: PublicOpticalCatalogV2, index: Mat
         inside = any(index.materials[published.material_id.upper()].made_by(tag) for tag in order)
         record["outside_catalogue_order"] = not inside
         if not inside:
+            if locked:
+                problems.add(E.GLASS_UNKNOWN, f"glass {written!r} is selected from {identity.source_edition}, outside "
+                             f"the prescription's catalogues {' '.join(order)}. Check the AGF edition and maker", ref.location)
+                return None
             source = identity.manufacturer or f"no maker: {published.basis}"
             warnings.append(ImportWarning(
                 "GLASS_OUTSIDE_CATALOGUES", f"glass {written!r}: the prescription's catalogues are {' '.join(order)}; it resolved to "
@@ -639,7 +669,7 @@ def _constant_material(ref: MaterialRef, exact: str, prescription: Prescription,
     return True
 
 
-def resolve_materials(prescription: Prescription, *, catalog: PublicOpticalCatalogV2 | CatalogSource | _Catalog | None, glass_source: str,
+def resolve_materials(prescription: Prescription, *, catalog: Catalog | CatalogSource | _Catalog | None, glass_source: str,
                       band_nm: tuple[Decimal, Decimal] | None, band_stated_by: str | None, problems: ProblemList,
                       unknown_glass: str = "substitute"
                       ) -> ResolvedMaterials | None:
@@ -710,8 +740,13 @@ def resolve_materials(prescription: Prescription, *, catalog: PublicOpticalCatal
             problems.add(E.MATERIAL_INVALID, f"glass {ref.key!r} names the published material {published.material_id}, and [materials] "
                          f"defines a material of that id too; rename the [materials] definition", ref.location)
             continue
+        if isinstance(published_catalog, AgfCatalog):
+            record.update(published_catalog.record(published.material_id))
+            if record.get("candidates"):
+                record["candidate_sources"] = {mid: published_catalog.record(mid) for mid in record["candidates"]}
         try:
-            copy = chosen.get(published.material_id) or copy_catalog_material(published, published_catalog.catalog_version)
+            copy = chosen.get(published.material_id) or copy_catalog_material(
+                published, published_catalog.catalog_version, local_agf=isinstance(published_catalog, AgfCatalog))
         except ValidationError as exc:  # a published record the Project contract refuses (should not happen)
             reasons = "; ".join(str(e["msg"]).removeprefix("Value error, ") for e in exc.errors(include_url=False))
             problems.add(E.MATERIAL_INVALID, f"published material {published.material_id} cannot be copied into a Project: {reasons}",
@@ -723,6 +758,19 @@ def resolve_materials(prescription: Prescription, *, catalog: PublicOpticalCatal
         chosen.setdefault(published.material_id, copy)
         first_use.setdefault(published.material_id, ref.location)
         from_catalog.add(published.material_id)
+    # A repeated designation can carry inconsistent saved indices. Check each occurrence, even after resolution.
+    active = source.get() if from_catalog else None
+    if isinstance(active, AgfCatalog):
+        for surface in prescription.surfaces:
+            ref = surface.material
+            if ref is None or ref.source_index is None or ref.key.upper() in active.substitutions:
+                continue
+            mid = material_ids.get(ref.key)
+            if mid in from_catalog:
+                nd = active.record(mid)["nd"]
+                if nd is not None and abs(Decimal(nd) - ref.source_index) > ND_TOLERANCE:
+                    problems.add(E.MATERIAL_INVALID, f"glass {ref.key!r} states n_d {ref.source_index}, but the pinned AGF "
+                                 f"record {mid} gives {nd}. Check the designation and source edition", ref.location)
     for name, definition in inline.items():
         if name not in chosen and name not in refused:
             warnings.append(ImportWarning("MATERIAL_UNUSED", f"material {name} is defined but no surface uses it; it is not imported",
@@ -760,6 +808,13 @@ def resolve_materials(prescription: Prescription, *, catalog: PublicOpticalCatal
                                           definition.location))
     if problems:
         return None
+    private = [m for key, m in chosen.items() if m.index_reference is not None and m.index_reference.air_wavelength
+               and (key not in from_catalog and m.dispersion.kind == "TABULATED"
+                    or key in from_catalog and isinstance(active, AgfCatalog))]
+    waves = round_private_lines(prescription, private, warnings, problems)
+    if waves != prescription.wavelengths_nm and band_stated_by == "stated in the file" and band_nm is not None:
+        if band_nm == (min(prescription.wavelengths_nm), max(prescription.wavelengths_nm)):
+            band_nm = min(waves), max(waves)
     band, basis = _band(chosen, first_use, coatings, coating_use, band_nm, band_stated_by, problems, warnings)
     if problems:
         return None
@@ -768,6 +823,7 @@ def resolve_materials(prescription: Prescription, *, catalog: PublicOpticalCatal
         material_ids=material_ids, materials=tuple(chosen[k] for k in sorted(chosen)), coatings=tuple(coatings[k] for k in sorted(coatings)),
         from_catalog=frozenset(from_catalog), band=band, band_basis=basis,
         catalog_version=catalog.catalog_version if catalog is not None else None, warnings=tuple(warnings), glasses=tuple(glasses),
+        wavelengths_nm=waves,
     )
 
 

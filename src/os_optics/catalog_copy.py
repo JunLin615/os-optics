@@ -35,11 +35,12 @@ BASIS_MAX = 1000  # the contract's limit on a model material's ``basis``
 PROVENANCE_KEYS = frozenset({"basis", "stated_by", "measurement", "max_interpolation_error", "origin"})
 
 
-def copied_material_basis(published_basis: str, catalog_version: str) -> str:
+def copied_material_basis(published_basis: str, catalog_version: str, *, local_agf: bool = False) -> str:
     """``"<published basis>; copied from public optical catalog <version>"``; the published basis alone when the
     combined text would exceed the contract's limit."""
 
-    basis = f"{published_basis.rstrip(' .')}; copied from public optical catalog {catalog_version}"
+    source = "local AGF catalog" if local_agf else "public optical catalog"
+    basis = f"{published_basis.rstrip(' .')}; copied from {source} {catalog_version}"
     return basis if len(basis) <= BASIS_MAX else published_basis
 
 
@@ -47,7 +48,7 @@ def _dump(value: Any) -> Any:
     return None if value is None else value.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
-def copy_catalog_material(published: Any, catalog_version: str) -> ProjectModelMaterialV1:
+def copy_catalog_material(published: Any, catalog_version: str, *, local_agf: bool = False) -> ProjectModelMaterialV1:
     """The Project copy of a published catalog material (module docstring); ``ValidationError`` when the contract refuses
     it."""
 
@@ -66,7 +67,7 @@ def copy_catalog_material(published: Any, catalog_version: str) -> ProjectModelM
     return ProjectModelMaterialV1(
         material_id=published.material_id, display_name=published.display_name,
         dispersion=_dump(published.dispersion), valid_band_nm=_dump(published.valid_band_nm),
-        basis=copied_material_basis(published.basis, catalog_version), **extra,
+        basis=copied_material_basis(published.basis, catalog_version, local_agf=local_agf), **extra,
     )
 
 

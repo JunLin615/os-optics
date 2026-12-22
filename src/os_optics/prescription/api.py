@@ -30,7 +30,7 @@ from .._vendor.shared_contracts.common.geometry import PoseV1
 from . import DEFAULT_MODEL_ID, PrescriptionImportError, import_prescription, merge_into_project
 from .csv_table import FORMAT_ID, NUMBER_PATTERN
 from .errors import PrescriptionErrorCode as E, refuse
-from .glass import CatalogSource
+from .glass import Catalog, CatalogSource
 
 OPTION_KEYS = ("format", "model_id", "wavelength_band_nm", "units", "glass_source", "into", "instance_id", "pose", "ignore_columns",
                "edge_review_ratio", "unknown_glass")
@@ -53,7 +53,7 @@ def _band(value: Any) -> tuple[Decimal, Decimal] | None:
     return _decimal_option(value["min_nm"], "wavelength_band_nm.min_nm"), _decimal_option(value["max_nm"], "wavelength_band_nm.max_nm")
 
 
-def import_prescription_json(text: Any, options: Any = None, catalog: CatalogSource | None = None) -> dict[str, Any]:
+def import_prescription_json(text: Any, options: Any = None, catalog: Catalog | CatalogSource | None = None) -> dict[str, Any]:
     """Module docstring."""
 
     try:

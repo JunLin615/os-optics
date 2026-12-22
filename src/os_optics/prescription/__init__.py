@@ -22,7 +22,7 @@ is never returned. Pure Python: it runs unchanged in the browser (Pyodide).
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
 
@@ -32,7 +32,7 @@ from .._vendor.shared_contracts.common.decimal_string import decimal_to_string
 from ..catalog_copy import material_conflict
 from ..project_document import parse_project_document
 from .._vendor.shared_contracts.common.geometry import PoseV1
-from .._vendor.shared_contracts.design_catalog import PublicCoatingV1, PublicOpticalCatalogV2
+from .._vendor.shared_contracts.design_catalog import PublicCoatingV1
 from .._vendor.shared_contracts.optical_design import OpticalComponentInstanceV1, ProjectDocumentV2
 from .._vendor.shared_contracts.optical_design.optical_model import (
     DEFAULT_ENVIRONMENT,
@@ -40,6 +40,7 @@ from .._vendor.shared_contracts.optical_design.optical_model import (
     ProjectOpticalModelV1,
     PropagationEnvironmentV1,
 )
+from .agf import AgfCatalog, AgfSource, compare_agf_materials, read_agf_catalog
 from .csv_table import FORMAT_ID as CSV_SURFACE_TABLE, read_csv_surface_table
 from .errors import (
     PRESCRIPTION_IMPORT_INVALID,
@@ -51,7 +52,8 @@ from .errors import (
     SourceLocation,
     refuse,
 )
-from .glass import GLASS_SOURCES, UNKNOWN_GLASS, CatalogSource, _Catalog, resolve_materials
+from .glass import GLASS_SOURCES, UNKNOWN_GLASS, Catalog, CatalogSource, _Catalog, resolve_materials
+from .identity import prescription_identity
 from .ir import MM_PER_UNIT, UNIT_SPELLINGS, WAVELENGTHS_AIR, Prescription
 from .lowering import lower_prescription
 from .export import WRITE_FORMATS, PrescriptionExport, export_prescription
@@ -174,7 +176,7 @@ def _assumptions(rx: Prescription, unit_assumptions: tuple[str, ...], band_basis
 
 def import_prescription(text: str | bytes, *, format: str = CSV_SURFACE_TABLE, model_id: str = DEFAULT_MODEL_ID,
                         wavelength_band_nm: tuple[Decimal, Decimal] | None = None, units: str | None = None, glass_source: str = "catalog",
-                        catalog: PublicOpticalCatalogV2 | CatalogSource | None = None, ignore_columns: tuple[str, ...] = (),
+                        catalog: Catalog | CatalogSource | None = None, ignore_columns: tuple[str, ...] = (),
                         edge_review_ratio: float | None = None, unknown_glass: str = "substitute") -> PrescriptionImport:
     """Import a prescription (module docstring).
 
@@ -184,7 +186,8 @@ def import_prescription(text: str | bytes, *, format: str = CSV_SURFACE_TABLE, m
     length unit the file is read in (default: the unit the file states, else mm); a file that states another unit is
     refused (``UNITS_CONFLICT``), never silently read in either. ``glass_source``: ``catalog`` (glasses not defined in the file are copied from
     the public optical catalog) or ``inline`` (only the file's own materials). ``catalog``: the catalog to use, or a
-    function returning it (called only when a glass or coating needs it). ``ignore_columns``: extra columns of the file
+    function returning it (called only when a glass or coating needs it). A local ``AgfCatalog`` requires exact names
+    or its explicit substitutions and never looks up a different catalog. ``ignore_columns``: extra columns of the file
     (any table) that are not read, beside those its ``#! ignore_columns`` directive names; an unknown column with values
     that is not named is refused (``COLUMN_UNKNOWN``), one blank in every row is skipped; ``report.ignored_columns`` lists
     both. ``edge_review_ratio``: an element's edge thickness over its clear diameter above which its
@@ -226,7 +229,7 @@ def import_prescription(text: str | bytes, *, format: str = CSV_SURFACE_TABLE, m
 
 
 def _import_models(rx: Prescription, *, model_id: str = DEFAULT_MODEL_ID,
-                   catalog: PublicOpticalCatalogV2 | CatalogSource | _Catalog | None = None, glass_source: str = "catalog",
+                   catalog: Catalog | CatalogSource | _Catalog | None = None, glass_source: str = "catalog",
                    wavelength_band_nm: tuple[Decimal, Decimal] | None = None,
                    edge_review_ratio: float | None = None, unknown_glass: str = "substitute") -> PrescriptionImport:
     problems = ProblemList()
@@ -240,10 +243,15 @@ def _import_models(rx: Prescription, *, model_id: str = DEFAULT_MODEL_ID,
     resolved = resolve_materials(rx, catalog=catalog, glass_source=glass_source, band_nm=band, band_stated_by=stated_by, problems=problems,
                                  unknown_glass=unknown_glass)
     problems.raise_if_any()
-    lowered = lower_prescription(rx, resolved, model_id, problems,  # type: ignore[arg-type]
+    assert resolved is not None
+    if resolved.wavelengths_nm != rx.wavelengths_nm:
+        changed = resolved.wavelengths_nm
+        derived = rx.band_nm == (min(rx.wavelengths_nm), max(rx.wavelengths_nm))
+        rx = replace(rx, wavelengths_nm=changed, band_nm=(min(changed), max(changed)) if derived else rx.band_nm)
+    lowered = lower_prescription(rx, resolved, model_id, problems,
                                  *(() if edge_review_ratio is None else (float(edge_review_ratio),)))
     problems.raise_if_any()
-    assert lowered is not None and resolved is not None
+    assert lowered is not None
     environment = _environment(rx)
     title = rx.name or "Imported prescription"
     counts = lowered.counts
@@ -354,6 +362,7 @@ def merge_into_project(project: Any, imported: PrescriptionImport, *, instance_i
     for model in imported.optical_models:
         if model.model_id in existing_models:
             problems.add(_E.PROJECT_INVALID, f"the Project already declares optical model {model.model_id!r}; import with another model_id")
+    pinned = {g["material_id"] for g in imported.report["glasses"] if g.get("source_sha256")}
     merged: dict[str, list[dict[str, Any]]] = {}
     for key, ident, ours in (("model_materials", "material_id", imported.model_materials), ("model_coatings", "coating_id", imported.model_coatings)):
         current = [_payload(item) for item in getattr(base, key) or ()]
@@ -368,6 +377,9 @@ def merge_into_project(project: Any, imported: PrescriptionImport, *, instance_i
                 conflict = material_conflict(known, data)  # the same glass copied by another route or release is shared
                 if conflict is not None:
                     problems.add(_E.PROJECT_INVALID, conflict)
+                elif data[ident] in pinned and known.get("copied_from") != data.get("copied_from"):
+                    problems.add(_E.PROJECT_INVALID, f"material {data[ident]} already exists with different provenance. "
+                                 "Use another material id to preserve the pinned AGF edition")
             elif known != data:
                 problems.add(_E.PROJECT_INVALID, f"the Project already declares {ident} {data[ident]!r} with different data; rename one of them")
         merged[key] = current
@@ -408,6 +420,11 @@ def merge_into_project(project: Any, imported: PrescriptionImport, *, instance_i
 from .project import project_from_prescription, read_prescription_project  # noqa: E402
 
 __all__ = [
+    "AgfCatalog",
+    "AgfSource",
+    "compare_agf_materials",
+    "read_agf_catalog",
+    "prescription_identity",
     "read_prescription_project",
     "project_from_prescription",
     "WRITE_FORMATS",

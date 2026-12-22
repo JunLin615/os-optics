@@ -331,7 +331,7 @@ def read_seq(text: str, *, default_unit: str = 'mm', requested_unit: str | None 
         FORMAT_ID, hashlib.sha256(text.encode('utf-8')).hexdigest(), unit, surfaces,
         name=settings['TITLE'].args[0] if 'TITLE' in settings else None, object=ir.ObjectSpace(obj.location, distance, infinite),
         image=image.location, materials=materials, wavelengths_nm=vacuum, wavelength_weights=weights, primary_wavelength_index=primary,
-        wavelengths_in=ir.WAVELENGTHS_AIR,
+        wavelengths_in=ir.WAVELENGTHS_AIR, wavelengths_air_nm=wavelengths,
         environment=ir.ReferenceEnvironment(temperature, STANDARD_PRESSURE_PA, ('temperature_c',) if 'TEM' in settings else ()),
         fields=fields, field_type=field_type, field_location=axis_commands[-1].location if axis_commands else None,
         wavelength_location=settings['WL'].location if wavelengths else None, warnings=tuple(warnings),

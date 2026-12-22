@@ -33,11 +33,12 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from .._vendor.shared_contracts.design_catalog import PublicOpticalCatalogV2
+from .agf import AGF_EDITION_PREFIX, AgfCatalog
 from .csv_table import FORMAT_ID as CSV_SURFACE_TABLE, read_csv_surface_table
 from .errors import PrescriptionImportError
 from .export_report import DEGRADED, REFUSED, ExportCode as C, ExportEntry, worst
-from .glass import CatalogSource, _Catalog
+from .glass import Catalog, CatalogSource, _Catalog
+from .identity import _identity
 from .ir import Prescription
 from .seq import read_seq
 from .surface_table import SurfaceTable, TableMaterial, extract_surface_table, load
@@ -188,6 +189,7 @@ class _ReadBack:
             self.differ("surface table", [f"{e.code.value}: {e.detail}" for e in entries if e.status == REFUSED])
             self.summary["surface_table_equal"] = False
             return
+        self.summary["prescription_hash"] = _identity(table, reopened)["prescription_hash"]
         ours, theirs = (self.writer.stated(t.optics()) for t in (self.table, table))
         listed = _differences(ours, theirs)
         self.summary["surface_table_equal"] = not listed
@@ -292,15 +294,38 @@ def _report(format_id: str, configuration_id: str | None, entries: list[ExportEn
     }
 
 
+def _check_agf_export(table: SurfaceTable, catalog: AgfCatalog) -> list[ExportEntry]:
+    """A named AGF copy must still be from the pinned file, even when only non-optical data changed."""
+    from ..catalog_copy import copy_catalog_material, physics_difference
+
+    entries = []
+    for material in table.materials:
+        if material.catalog_material_id is None:
+            continue
+        record = catalog.material(material.catalog_material_id)
+        if record is None:
+            reason = "no matching material id in the selected AGF records"
+        elif material.source_edition != record.identity.source_edition or material.catalog_version != catalog.catalog_version:
+            reason = (f"expected {material.catalog_version} {material.source_edition}, "
+                      f"found {catalog.catalog_version} {record.identity.source_edition}")
+        else:
+            expected = copy_catalog_material(record, catalog.catalog_version, local_agf=True)
+            reason = physics_difference(material.definition, expected)
+        if reason:
+            entries.append(ExportEntry(C.MATERIAL_UNREPRESENTABLE, REFUSED, f"pinned AGF mismatch: {reason}",
+                                       material.material_id, "model_materials"))
+    return entries
+
+
 def export_prescription(project: Any, *, format: str = ZEMAX_ZMX, configuration_id: str | None = None, glass: str = "name",
-                        catalog: PublicOpticalCatalogV2 | CatalogSource | None = None, read_back: bool = True) -> PrescriptionExport:
+                        catalog: Catalog | CatalogSource | None = None, read_back: bool = True) -> PrescriptionExport:
     """Export ``project`` (a ``ProjectDocumentV2`` or its document) in ``format`` (module docstring).
 
     ``configuration_id``: the configuration to export (required when the Project declares configurations).
     ``glass``: ``name`` (a public catalog copy is written as its catalogue name) or ``model`` (every material in the format's
     own glass form: a .zmx model glass, a .seq private index table, a CSV ``[materials]`` law).
-    ``catalog``: the public optical catalog, or a function returning it (default: the active local catalog, loaded only
-    when a glass name or the read-back needs it). ``read_back``: reopen a prescription text with the engine's reader of
+    ``catalog``: a public optical catalog, pinned local AGF selection or function returning one. The active public catalog
+    is the default for public copies (loaded only when a glass name or the read-back needs it). ``read_back``: reopen a prescription text with the engine's reader of
     its format and report every difference (default on)."""
 
     format_id = FORMAT_ALIASES.get(format, format) if isinstance(format, str) else format
@@ -319,30 +344,45 @@ def export_prescription(project: Any, *, format: str = ZEMAX_ZMX, configuration_
     entries += [e for e in extracted if e.code not in writer.replaces]
     if table is None:
         return PrescriptionExport(format_id, None, _report(format_id, configuration_id, entries, None, False, None))
+    original = load(project)
+    identity = _identity(table, original)
     if writer.read is None:  # the surface table itself: no catalog, no reader
         text, written = writer.write(table, glass, None, None)
-        return PrescriptionExport(format_id, text, _report(format_id, configuration_id, entries + written, table, True, None), table)
-    if catalog is None:
+        report = _report(format_id, configuration_id, entries + written, table, True, None)
+        return PrescriptionExport(format_id, text, {**report, "identity": identity}, table)
+    pinned = glass == "name" and any((m.source_edition or "").startswith(AGF_EDITION_PREFIX) for m in table.materials)
+    if catalog is None and not pinned:
         from ..local.catalog import load_public_catalog
         catalog = load_public_catalog
     materials = _Catalog(catalog, "catalog")
-    document = load(project)
-    if configuration_id is not None:
-        document = document.configured(configuration_id)
-    text, written = writer.write(table, glass, materials, document)
+    document = original if configuration_id is None else original.configured(configuration_id)
+    try:
+        if glass == "name" and any(m.catalog_material_id for m in table.materials):
+            active = materials.get()
+            if isinstance(active, AgfCatalog):
+                entries += _check_agf_export(table, active)
+            elif pinned:
+                entries.append(ExportEntry(C.MATERIAL_UNREPRESENTABLE, REFUSED, "supply the pinned local AGF catalog "
+                                           "to write these materials by name", field="model_materials"))
+        text, written = (None, []) if any(e.status == REFUSED for e in entries) else writer.write(table, glass, materials, document)
+    except PrescriptionImportError as exc:
+        text, written = None, [ExportEntry(C.MATERIAL_UNREPRESENTABLE, REFUSED, str(exc), field="model_materials")]
     entries += written
     summary = None
     if text is not None and read_back:
-        check = _ReadBack(load(project), table, materials, configuration_id, writer)
+        check = _ReadBack(original, table, materials, configuration_id, writer)
         check.run(text)
         entries += check.entries
         summary = check.summary
+        if "prescription_hash" in summary:
+            summary["prescription_hash_equal"] = summary["prescription_hash"] == identity["prescription_hash"]
     elif text is not None:
         summary = {"reader": None, "independent": False, "opened": None,
                    "note": "read-back not run (read_back=False): the file is not checked against the reader"}
     if any(e.status == REFUSED for e in entries):
         text = None
-    return PrescriptionExport(format_id, text, _report(format_id, configuration_id, entries, table, text is not None, summary), table)
+    report = _report(format_id, configuration_id, entries, table, text is not None, summary)
+    return PrescriptionExport(format_id, text, {**report, "identity": identity}, table)
 
 
 
@@ -350,7 +390,7 @@ def export_prescription(project: Any, *, format: str = ZEMAX_ZMX, configuration_
 EXPORT_OPTION_KEYS = ("format", "configuration_id", "glass", "read_back")
 
 
-def export_prescription_json(document: Any, options: Any = None, catalog: CatalogSource | None = None) -> dict[str, Any]:
+def export_prescription_json(document: Any, options: Any = None, catalog: Catalog | CatalogSource | None = None) -> dict[str, Any]:
     """JSON-in / JSON-out export (the body of ``local.json_api.export_prescription`` and of the CLI): ``{"ok", "format",
     "text", "report"}`` (``ok`` false and ``text`` null when the report refuses the artifact), or ``{"ok": False, "error":
     {"code": "PRESCRIPTION_EXPORT_INVALID", "problems": [{"code", "message"}]}}`` for options that are not an object or

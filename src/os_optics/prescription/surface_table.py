@@ -65,6 +65,8 @@ PUPIL_STEPS = 100
 AIM_TOLERANCE = 1e-9
 #: The most significant digits tried for a recovered field angle (binary64 holds 17).
 MAX_ANGLE_DIGITS = 17
+#: Small binary64 neighbourhood for the inverse rotation. Only an exact forward reconstruction is accepted.
+ANGLE_NEIGHBOURS = 4
 _EXACT = Context(prec=200, rounding=ROUND_HALF_EVEN)
 
 # Fields of the native models the table states; any other field that is set is refused by name.
@@ -769,16 +771,36 @@ class _Extraction:
         """The shortest decimals of the two field angles whose import (``illumination``) rebuilds ``quaternion`` exactly."""
 
         target = tuple(float(q) for q in quaternion)
+
+        def rebuilds(pair: tuple[Decimal, Decimal]) -> bool:
+            try:
+                dx, dy = (slope(c, None) for c in pair)
+            except ValueError:
+                return False  # a coarse trial can round a valid field to grazing incidence
+            length = math.hypot(dx, dy, 1.0)
+            return normalize_quaternion((1.0 + 1.0 / length, -dy / length, dx / length, 0.0)) == target
+
         for digits in range(1, MAX_ANGLE_DIGITS + 1):
             candidate = tuple(Decimal(f"{a:.{digits}g}") for a in angles)
-            try:
-                dx, dy = (slope(c, None) for c in candidate)
-            except ValueError:
-                return None
-            length = math.hypot(dx, dy, 1.0)
-            if tuple(normalize_quaternion((1.0 + 1.0 / length, -dy / length, dx / length, 0.0))) == target:
+            if rebuilds(candidate):
                 return candidate[0] + 0, candidate[1] + 0
-        return None
+
+        # Inverting the normalized quaternion and taking atan can land a few floats from the original input.
+        # Printing ever more digits of that one result misses nearby exact preimages of the forward calculation.
+        def nearby(angle: float) -> list[Decimal]:
+            values = [_d(angle)]
+            if angle:
+                lower = upper = angle
+                for _ in range(ANGLE_NEIGHBOURS):
+                    lower = math.nextafter(lower, -math.inf)
+                    upper = math.nextafter(upper, math.inf)
+                    values.extend((_d(lower), _d(upper)))
+            return values
+
+        xs, ys = map(nearby, angles)
+        trials = [(x, y) for x in xs for y in ys]
+        trials.sort(key=lambda pair: sum(len(a.as_tuple().digits) for a in pair))
+        return next((pair for pair in trials if rebuilds(pair)), None)
 
     # --- image
 

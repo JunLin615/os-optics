@@ -56,6 +56,7 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
     carried: list[str] = []
     substituted: dict[str, list[str]] = {}
     guessed: set[str] = set()
+    explicit: set[str] = set()
     across: dict[str, str] = {}  # a substitute of another maker than the file names (unknown_glass substitute_any_maker)
     renamed: dict[str, str] = {}
     for glass in imported.report["glasses"]:
@@ -63,7 +64,10 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
         # release publishes nothing under that name and the closest record stood in (``GLASS_SUBSTITUTED``).
         if glass.get("outside_catalogue_order") or glass.get("substituted_for"):
             if glass.get("substituted_for"):
-                guessed.add(str(glass["written"]))
+                if glass.get("explicit_substitution"):
+                    explicit.add(str(glass["written"]))
+                else:
+                    guessed.add(str(glass["written"]))
                 if glass.get("cross_maker"):
                     across[str(glass["written"])] = str(glass.get("manufacturer") or "no stated maker")
             substituted.setdefault(str(glass["written"]), []).append(str(glass["material_id"]))
@@ -95,7 +99,9 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
         for surface in surfaces:
             if surface.material and surface.material.key in substituted:
                 published = ", ".join(substituted[surface.material.key])
-                if surface.material.key in across:
+                if surface.material.key in explicit:
+                    description += f" Glass {surface.material.key} explicitly replaced with {published} in the AGF mapping."
+                elif surface.material.key in across:
                     description += (f" Glass {surface.material.key}: its maker publishes nothing close; opened with {published} "
                                     f"({across[surface.material.key]}), another maker's substitute.")
                 elif surface.material.key in guessed:
@@ -260,7 +266,8 @@ def read_prescription_project(path: str | Path, *, catalog: PublicOpticalCatalog
                              require_full_rims: bool = False) -> ProjectDocumentV2:
     """Read a supported file, resolving named glasses once. Save the returned Project with ``project.payload()``.
 
-    ``catalog`` may be a public catalog or a callable that loads one. By default the active local catalog is used
+    ``catalog`` may be a public catalog, an explicit local AGF selection or a callable that loads one.
+    The AGF path requires exact record selection or explicit substitutions. By default the active local catalog is used
     when a glass needs it. ``PrescriptionImportError.problems`` locates unsupported features in the input.
 
     ``unknown_glass`` decides what happens to a material the catalog does not publish and the file does not define:

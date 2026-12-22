@@ -296,6 +296,31 @@ Each entry is `{code, status, where, field, detail}`. `where` names the componen
 The report's `status` is its worst entry. The surface table is the input the [kit's](https://github.com/JunLin615/os-optics-kit)
 manufacturing outputs read.
 
+### Prescription identity
+
+[`prescription_identity(project, configuration_id=...)`](../../src/os_optics/prescription/identity.py) returns
+`project_hash`, `configuration_id` and `prescription_hash`. The Project hash identifies the whole document, including
+all configurations. The prescription hash uses the existing OSC1 digest on the selected state's
+`SurfaceTable.optics()` with the used material definitions restored and used coating definitions included.
+Display names and basis text are excluded. Ordered spacings, surface profiles, aperture, object conjugate, field
+and wavelength data, environment, material ids and copy provenance remain. A translation of the whole setup
+along the axis or a change to evaluation targets leaves this projection unchanged. A missing configuration or
+a Project that cannot be expressed as a sequential table raises `PrescriptionImportError`.
+
+[Export](../../src/os_optics/prescription/export.py) reports this result under `identity` when a table is available.
+A successful table read-back gives the reopened prescription hash and `read_back.prescription_hash_equal`.
+The hashes compare the complete projections exactly. To recover a field angle from a probe, the
+[surface table](../../src/os_optics/prescription/surface_table.py) also tests up to four neighboring binary64
+values on either side of the inverse rotation. It accepts an angle only if the forward calculation reconstructs
+the source quaternion exactly. If no trial succeeds, `FIELD_ANGLE_ROUNDED` remains visible. A format that omits fields can agree on its supported subset
+and differ in full identity. Check the export status, omissions and geometric probes separately. The original
+input text has its own `source_sha256`. None of these hashes establishes independent optical validation.
+
+To write a named [AGF selection](PRESCRIPTION_IMPORT.md#pinned-agf-materials), pass the same catalog to the writer.
+An absent selection, missing id, changed file digest, release or material physics causes `MATERIAL_UNREPRESENTABLE` even when read-back
+is disabled. The [round-trip tests](../../tests/test_prescription_agf.py) check a powered element and fixed window
+at five conjugates, comparing spacings, profiles, the aperture and geometric ray intercepts and directions.
+
 ### Not exported
 
 These are refused with the code shown, and no file is written. Each text format adds its own: see
