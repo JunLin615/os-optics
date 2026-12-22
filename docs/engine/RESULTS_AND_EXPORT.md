@@ -381,7 +381,9 @@ No exported value is NaN or infinite: a quantity the model does not define is em
 
   An issue that leaves targets `UNKNOWN` or `OUT_OF_MODEL_SCOPE` names them in `affected_targets` (the run's trace
   budget, the per-path interaction limit, a path ended out of model scope, a plane no traced beam reaches while light was
-  not followed, the beam-pair limit).
+  not followed, the beam-pair limit). A `CLIPPED` issue can leave a target undecided when only its probe reaches
+  the plane. The probe's `followed_light` entry identifies the same path and surface. A target decided by the power
+  interval is omitted from `affected_targets`.
 
   A plane where the power of a beam, or of light a surface scattered out of one, is out of model scope
   (`arrivals[].power_out_of_scope_at`, `sampled_light[].power_out_of_scope_at`: behind a crystal whose second-harmonic

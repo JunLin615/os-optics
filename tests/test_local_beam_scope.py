@@ -258,6 +258,8 @@ def test_side_wall_probe_bounds_only_light_ahead_of_the_window(sign, axis):
     (probe,) = down.followed_light
     assert (probe.kind, probe.surface_id, probe.path_id, probe.power_W) == ("CLIPPED", "W/S2", path.path_id, POWER_W)
     assert "may reach it" in down.message and "at most 0.001 W" in down.message and "passes the opening" not in down.message
+    (clip,) = [i for i in local.result.issues if i.code.value == "CLIPPED"]
+    assert clip.affected_targets == ("power",)
 
 
 def test_an_aberration_dominated_focus_is_out_of_model_scope_in_the_local_runtime():
