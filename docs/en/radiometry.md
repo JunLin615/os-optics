@@ -65,6 +65,8 @@ averages can differ from point measurements, especially at a steep falloff. Incr
   the values. The difference between two resolutions does not bound missed narrow openings.
 
 This model requires coaxial refracting surfaces and stops with circular clear apertures in
-matching ambient media. It excludes reflections, scatter contributions, diffraction and sensor response.
+matching ambient media. A direct ray crosses each face once in order. A return to a curved face
+or a hit on an opaque flange or side wall before the image excludes the ray in both sampling methods.
+The model excludes reflections, scatter contributions, diffraction and sensor response.
 Keep the illumination half-angle distinct from a camera's design field angle. See the
 [integration method and limits](../engine/RADIOMETRY.md) and [other run queries](results.md).

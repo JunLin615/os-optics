@@ -28,7 +28,13 @@ Neither the observation's active window nor its acceptance cone clips this plane
 The model requires a centred sequence with a common axis normal to the observation plane. It follows the
 vertex order through circular stops and isotropic, homogeneous refractors (planes, sphere caps and rotational
 conic or even-asphere sag). Annular apertures are supported. Every clear aperture must be crossed on the expected
-side in sequence. The input must represent a physically ordered train, with no crossing faces or additional
+side in sequence. On each segment in either direction the intended face must be the first contact.
+A second intersection with a face already crossed, even in its clear aperture, would require an extra
+interaction and excludes the ray. Finite profiles, opaque flanges and side walls also count on the
+path from the object to the entrance and from the last face to the image. Contacts beyond the image
+do not clip this path.
+
+The input must represent a physically ordered train, with no crossing faces or additional
 mechanical obstructions. The calculation does not check mechanical feasibility. It rejects incompatible media,
 unsupported interactions, non-circular or off-axis optics or mounts, other absorbing observations, and differing ambient media.
 A single lossless ambient on both ends cancels the index-squared radiance factor. It models the direct contribution

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
+from functools import cached_property
 
 import numpy as np
 from numpy.typing import NDArray
@@ -21,9 +22,11 @@ from ..optics import apertures
 from ..optics.materials.library import MaterialLibrary
 from ..optics.polarization.interface import interface_amplitudes, interface_fresnel
 from ..optics.polarization.jones import apply_interface, s_axis
-from ..optics.surfaces.geometry import Hits, intersect
+from ..optics.surfaces.conic import bounded_root, sqrt_term
+from ..optics.surfaces.geometry import Hits, intersect, support_of
 from ..optics.surfaces.interaction import RefractionResult, refract
-from ..optics.surfaces.sag import local_normals, sag
+from ..optics.surfaces.rim import RoundWalls
+from ..optics.surfaces.sag import local_normals, sag, sag_bounds, sag_ds
 from ..scene.lower import lower_scene
 from ..scene.model import ApertureG, SolverStats, SurfaceG
 from .imaging_trace import Array, _relative_irradiance
@@ -69,6 +72,68 @@ class Pupil:
                 failures += face.sag_stats.non_converged_rays
         return failures
 
+    @cached_property
+    def _limits(self) -> tuple[tuple[float, float, float], ...]:
+        """Axial extent of each profile and flange, and an upper bound on its absolute radial slope."""
+        limits = []
+        tol = self.cfg.aperture_edge_tol_mm
+        for face in self.faces:
+            support = support_of(face)
+            r = (face.profile_edge or support).p1 + tol
+            lo = hi = slope = 0.0
+            if face.geometry == "sphere":
+                height = bounded_root(face.radius**2 - r**2, face.radius**2)
+                lo = height - face.radius
+                slope = r / height if height else math.inf
+            elif face.geometry == "sag":
+                lo, hi = sag_bounds(face, r)
+                # |c| r / S and every absolute polynomial slope term increase towards the edge.
+                bound = replace(face, curvature=abs(face.curvature), coefficients=tuple(map(abs, face.coefficients)))
+                rr = np.array([r * r])
+                slope = float(2 * r * sag_ds(bound, rr, sqrt_term(bound, rr)[0])[0])
+            centre = float(dot(_vertex(face) - self.image.origin, self.axis))
+            axial = float(dot(face.normal, self.axis))
+            spread = tol + (support.p1 + tol) * float(np.linalg.norm(np.cross(face.normal, self.axis)))
+            limits.append((centre + min(axial * lo, axial * hi) - spread,
+                           centre + max(axial * lo, axial * hi) + spread, slope))
+        return tuple(limits)
+
+    @cached_property
+    def _walls(self) -> RoundWalls | None:
+        # Walls can extend outside the owner's axial span. Test each finite cylinder independently.
+        owners = [replace(s, walls=(w,)) for s in self.faces for w in s.walls]
+        return RoundWalls(owners) if owners else None
+
+    def unobstructed(self, p: Array, d: Array, live: Mask, source: SurfaceG, target: SurfaceG | None = None,
+                     hit: Hits | None = None) -> Mask:
+        """Keep a direct segment only if nothing else is reached before its end (or towards infinity)."""
+        if not live.any():
+            return live
+        stop = hit.t if hit is not None else np.full(len(live), np.inf)
+        if self._walls is not None:
+            live &= (self._walls.times(p, d, self.cfg) >= stop).all(axis=0)
+        start = dot(p - self.image.origin, self.axis)
+        end = dot(hit.point - self.image.origin, self.axis) if hit is not None else -np.inf
+        bottom, top = np.minimum(start, end), np.maximum(start, end)
+        for face, (lo, hi, slope) in zip(self.faces, self._limits, strict=True):
+            if face is target:
+                continue  # intersect already selected the nearest contact on this face, including its rim
+            if face is source:
+                # A ray steeper than the whole graph cannot return to it, including its flat flange.
+                if slope == 0:
+                    continue
+                possible = live
+                if math.isfinite(slope):
+                    transverse = np.hypot(dot(d, face.u_axis), dot(d, face.v_axis))
+                    possible = live & (np.abs(dot(d, face.normal)) <= slope * transverse)
+            else:
+                possible = live & (bottom <= hi) & (top >= lo)
+            rows = np.flatnonzero(possible)
+            if rows.size:
+                other = intersect(face, p[rows], d[rows], self.cfg)
+                live[rows] &= other.t >= stop[rows]
+        return live
+
     def visible(self, points: Array, inward: Array) -> Mask:
         """At the entrance, test the uniform object cone and the optional circular forestop."""
         cosine = dot(inward, self.axis)
@@ -81,11 +146,7 @@ class Pupil:
             stop = ApertureG("circle", self.hood["radius_mm"])
             visible &= (distance >= 0) & apertures.inside(stop, dot(q, front.u_axis), dot(q, front.v_axis),
                                                         self.cfg.aperture_edge_tol_mm)
-        if front.geometry != "plane" and visible.any():
-            # A non-monotone entrance profile can obscure its own projected area at grazing angles.
-            hit = intersect(front, points[visible], -inward[visible], self.cfg)
-            visible[visible] = ~np.isfinite(hit.t)
-        return visible
+        return self.unobstructed(points, -inward, visible, front)
 
 
 def _centred_circle(aperture: ApertureG) -> bool:
@@ -249,6 +310,7 @@ class PupilLine:
         p, d = points[rows], directions[rows]
         transmission = _Transmission(directions, pupil.cfg) if power else None
         depth = np.zeros(len(live))
+        previous = pupil.image
         for i in range(len(pupil.faces))[::step]:
             if not rows.size:
                 break
@@ -258,12 +320,13 @@ class PupilLine:
                 normal = front_normals[rows]
             else:
                 hit: Hits = intersect(face, p, d, pupil.cfg)
-                keep = np.isfinite(hit.t) & hit.inside
+                keep = pupil.unobstructed(p, d, np.isfinite(hit.t) & hit.inside, previous, face, hit)
                 rows, p, d, normal = rows[keep], hit.point[keep], d[keep], hit.normal[keep]
                 if power and self.extinction[src]:
                     depth[rows] += self.extinction[src] * hit.t[keep]
             if not rows.size:
                 break
+            previous = face
             if face.interaction.kind == "aperture_stop":
                 if transmission is not None:
                     transmission.factor[rows] *= face.interaction.transmittance
@@ -281,7 +344,7 @@ class PupilLine:
         else:
             radius = np.full(len(live), np.inf)
             hit = intersect(pupil.image, p, d, pupil.cfg)
-            keep = np.isfinite(hit.t)
+            keep = pupil.unobstructed(p, d, np.isfinite(hit.t), previous, pupil.image, hit)
             rows = rows[keep]
             radius[rows] = np.hypot(hit.u[keep], hit.v[keep])
         passed = np.zeros(len(live), dtype=bool)
