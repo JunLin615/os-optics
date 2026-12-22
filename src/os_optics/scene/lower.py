@@ -39,7 +39,7 @@ from ..optics.polarization.partial import partially_polarized
 from ..optics.polarization.phases import PhaseEvaluator
 from ..optics.materials.library import MaterialLibrary
 from ..optics.polarization.faraday import FaradayResponse, RetardanceTable
-from ..optics.surfaces import rim
+from ..optics.surfaces import conic, rim
 from ..optics.surfaces.grating import GratingG, GratingResponse
 from ..optics.surfaces.tabulated_lens import ThinLensTable
 from ..optics.complex_transmission import TransmissionMapG, grid_extent, lower_map
@@ -401,6 +401,24 @@ def facet_patch_ids(owner: str, surf: co.MeshSurface) -> tuple[str, ...]:
     return tuple(sid for sid, _inter in facet_patches(owner, surf))
 
 
+def _check_profile_domain(s: SurfaceG, edge: ApertureG) -> None:
+    """An opaque rim still needs a real endpoint on the face. Check walls with implicit edges too."""
+    if s.geometry == "sphere" and edge.p1 > s.radius:
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall exceeds the spherical cap domain", location=s.surface_id)
+    if s.geometry != "sag":
+        return
+    if s.freeform is not None and not s.freeform.form.additive:
+        for a, b in _aperture_samples(edge):
+            height, ok = sag_value(s.freeform.form, a, b)
+            if not ok or not math.isfinite(float(height)):
+                _refuse_shape(f"{SAG_OUTSIDE_DOMAIN}: the {s.freeform.kind} profile is not defined at "
+                              f"({a:.6g}, {b:.6g}) mm on the profile edge", s.surface_id)
+        return
+    reach = _aperture_reach(edge, s.cylindrical)
+    if not conic.sqrt_term(s, np.array([reach * reach]))[1][0]:
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "profile edge exceeds the sag domain", location=s.surface_id)
+
+
 def _profile_edge(s: SurfaceG, profile: co.ProfileEdge, cfg: NumericalConfig) -> SurfaceG:
     """A centred edge between the clear aperture and the mount. Holes remain open through the finite face."""
     if profile.edge is None:
@@ -421,10 +439,7 @@ def _profile_edge(s: SurfaceG, profile: co.ProfileEdge, cfg: NumericalConfig) ->
         fits = max(abs(x0), abs(x1)) <= edge.p1 + tol and max(abs(y0), abs(y1)) <= edge.p2 + tol
     if not fits:
         raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "clear aperture exceeds the profile edge", location=s.surface_id)
-    if s.geometry == "sag":
-        scale = (1.0 + s.conic) * (s.curvature * s.curvature)
-        if scale > 0.0 and _aperture_reach(edge, s.cylindrical) > 1.0 / math.sqrt(scale) + tol:
-            raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "profile edge exceeds the sag domain", location=s.surface_id)
+    _check_profile_domain(s, edge)
     flange_z = rim.constant_height(s, edge)
     if flange_z is not None and not math.isfinite(flange_z):
         raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "non-finite profile height at the edge", location=s.surface_id)
@@ -463,6 +478,10 @@ def _connect_walls(surfaces: list[SurfaceG], links: dict[int, tuple[str, ...]], 
             tol = cfg.aperture_edge_tol_mm
             if (width < own.p1 - tol or height < own.p2 - tol or width > outer.p1 + tol or height > outer.p2 + tol):
                 raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall must lie between the profile and mount", location=s.surface_id)
+            if s.profile_edge is None:
+                _check_profile_domain(s, own)
+            if face.profile_edge is None:
+                _check_profile_domain(face, edge)
             wall = rim.wall(s, face, edge)
             if wall.axial_limits is not None and not all(map(math.isfinite, wall.axial_limits)):
                 raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "non-finite side wall limits", location=s.surface_id)

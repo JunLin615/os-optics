@@ -19,7 +19,7 @@ from os_optics.contracts import (
     SphereSurface,
 )
 from os_optics.errors import EngineInputError
-from os_optics.contracts.optics import XyPolynomialSag, XySagTerm
+from os_optics.contracts.optics import BiconicSag, ToroidalSag, XyPolynomialSag, XySagTerm
 from os_optics.local import lower_project
 from os_optics.optics.materials.library import MaterialLibrary
 from os_optics.optics.rays.footprint.bounds import cap_extent, inside_cap
@@ -289,6 +289,33 @@ def test_two_crossings_in_one_sample_interval_are_found_in_both_directions():
                 [(-1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0)])
     assert hit.point[:3, 0] == pytest.approx([outside, inside, inside], abs=1e-9)
     assert np.isinf(hit.t[3])
+
+
+@pytest.mark.parametrize("shape", [BiconicSag(radius_x_mm=1.0, radius_y_mm=2.0),
+                                   ToroidalSag(radius_y_mm=1.0, radius_of_rotation_mm=2.0)])
+def test_reject_an_undefined_profile_at_a_flange_or_either_end_of_a_wall(shape):
+    # A clear aperture of 0.8 lies in the domain. Holding the shape at 1.2 would leave a hole in the solid.
+    face = sag("s", c=0.0, k=0.0, coeffs=(), aperture=CircularAperture(radius_mm=0.8), margin=0.7)
+
+    def profile(**values):
+        return type(face).model_validate({**face.model_dump(), "sag_shape": shape, **values})
+
+    def disc(radius, **values):
+        return PlaneSurface(surface_id="end", origin_mm=(0.0, 0.0, 2.0), normal=Z, aperture_u_axis=(1, 0, 0),
+                            aperture=CircularAperture(radius_mm=radius), interaction=RefractInteraction(), **values)
+
+    with pytest.raises(EngineInputError, match="profile edge"):
+        _scene(profile(profile_edge=ProfileEdge(edge=CircularAperture(radius_mm=1.2))))
+    with pytest.raises(EngineInputError, match="profile edge"):
+        _scene(profile(mount_margin_mm=0.4, profile_edge=ProfileEdge(walls_to=("end",))), disc(1.2))
+    with pytest.raises(EngineInputError, match="profile edge"):
+        _scene(profile(mount_margin_mm=0.4), disc(1.2, profile_edge=ProfileEdge(walls_to=("s",))))
+    (s,) = _scene(profile(profile_edge=ProfileEdge(edge=CircularAperture(radius_mm=0.95))))
+    hit = _hits(s, [(1.4, 0, 2), (0, 1.4, 2)], [(0, 0, -1)] * 2)
+    assert np.isfinite(hit.t).all() and not hit.inside.any()
+    s, _ = _scene(profile(mount_margin_mm=0.15, profile_edge=ProfileEdge(walls_to=("end",))), disc(0.95))
+    side = _hits(s, [(1.6, 0, 1.4), (0, 1.6, 1.4)], [(-1, 0, 0), (0, -1, 0)])
+    assert side.t == pytest.approx([0.65, 0.65]) and side.wall.all()
 
 
 def test_profile_edge_cannot_clip_the_clear_aperture_or_reference_an_unknown_wall():
