@@ -8,12 +8,11 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from .._vendor.shared_contracts.design_catalog import PublicOpticalCatalogV2
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from . import DESCRIPTION_MAX, PrescriptionImport, _contract_text, _import_models
 from .aperture import validate_aperture
 from .errors import PrescriptionErrorCode as E, PrescriptionImportError, ProblemList, SourceLocation, refuse
-from .glass import UNKNOWN_GLASS, CatalogSource, _Catalog
+from .glass import UNKNOWN_GLASS, Catalog, CatalogSource, _Catalog
 from .illumination import illumination
 from .ir import ImportWarning, Prescription
 from .len_reader import read_len
@@ -237,7 +236,7 @@ def _project_state(rx: Prescription, catalog, unknown_glass: str, require_full_r
     return _standalone(imported), imported
 
 
-def project_from_prescription(rx: Prescription, *, catalog: PublicOpticalCatalogV2 | CatalogSource | None = None,
+def project_from_prescription(rx: Prescription, *, catalog: Catalog | CatalogSource | None = None,
                               unknown_glass: str = "refuse", report: dict | None = None,
                               require_full_rims: bool = False) -> ProjectDocumentV2:
     """Lower a single, already parsed millimetre prescription with the file reader's checks and report.
@@ -261,7 +260,7 @@ def project_from_prescription(rx: Prescription, *, catalog: PublicOpticalCatalog
     return project
 
 
-def read_prescription_project(path: str | Path, *, catalog: PublicOpticalCatalogV2 | CatalogSource | None = None,
+def read_prescription_project(path: str | Path, *, catalog: Catalog | CatalogSource | None = None,
                              unknown_glass: str = "substitute", report: dict | None = None,
                              require_full_rims: bool = False) -> ProjectDocumentV2:
     """Read a supported file, resolving named glasses once. Save the returned Project with ``project.payload()``.

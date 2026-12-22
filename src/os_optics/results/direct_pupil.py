@@ -166,17 +166,7 @@ class _Transmission:
         powers = phases = None
         if coating is not None:
             valid = coating.in_range(wavelength_nm, aoi)
-            declared = coating.declared_validity
-            if declared is not None:
-                bands = declared.wavelength_bands_nm
-                if bands and not any(lo <= wavelength_nm <= hi for lo, hi in bands):
-                    valid[:] = False
-                check = aoi
-                if declared.aoi_reference == "AIR_EQUIVALENT":
-                    sine = (n2 if reverse else n1) * np.sin(np.radians(aoi))
-                    valid &= sine < 1.0
-                    check = np.degrees(np.arcsin(np.clip(sine, 0.0, 1.0)))
-                valid &= (check >= declared.min_deg - declared.slack_deg) & (check <= declared.max_deg + declared.slack_deg)
+            valid &= coating.in_declared_range(wavelength_nm, aoi, n2 if reverse else n1)
             self.unknown[rows] |= ~valid
             cc = coating.coefficients(wavelength_nm, aoi, location=surface.surface_id)
             if surface.interaction.phases is not None:
