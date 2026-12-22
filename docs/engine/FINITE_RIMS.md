@@ -46,10 +46,25 @@ XY terms keep the general two-dimensional checks.
 * An optional bevel begins at the outer radius minus its radial width. The positive
   `RimSpec.bevel_slope` is the removal per radial mm. The resolved slope is positive on the
   front and negative on the back. A zero width leaves the platform intact.
-* A section search checks both ends of every interval between joins, with radial samples
-  and golden-section refinement around every sampled extremum and both end cells. The stored minima are numerical candidates,
-  without a certified lower bound. The coaxial pair search also splits at explicit finish boundaries.
-  The oblique pair check remains a sampled search with local refinement.
+* The [section search](../../src/os_optics/optical_solids/checks.py) checks both ends of each interval,
+  with golden-section refinement at sampled extrema and in both end cells. Equal profiles have
+  constant separation, so only their endpoints matter. A cell can contain multiple turns near a
+  conic domain limit. On a profile, platform or bevel it also checks
+  [stationary points](../../src/os_optics/optical_solids/radial.py) of the signed height difference.
+  In squared radius u, the derivative consists of a polynomial plus inverse square roots of affine
+  functions of u. Multiplying by a positive power of one radicand and differentiating eliminates
+  that term. Repeating this step gives polynomial root brackets. Bisection then locates the turns, and the
+  original face heights give the reported thickness. A shoulder uses the sampled arc search.
+  These numerical candidates give no certified lower bound.
+* Coaxial bodies split at native edges, finish joins, slab outlines and the rims of stop openings and
+  obstructions. The check finds turns for each pair of material spans and tests where the limiting
+  faces switch. A nearly constant gap at another slab can hide a local overlap if the spans are
+  combined before finding those candidates. Between switches the check also finds turns of the
+  sum of the positive shared lengths. Disjoint spans use the closest signed gap. Coincident
+  cylindrical walls alone count as contact. The sampled boundary used for early
+  rejection also includes radial face extrema. The oblique check remains a sampled search with
+  local refinement. The [regressions](../../tests/test_finite_rims.py) include a buried conic minimum,
+  two adjacent native platforms and a second slab that conceals a narrow overlap.
 
 ## Assembly facts
 

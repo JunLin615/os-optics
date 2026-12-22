@@ -10,12 +10,14 @@ from __future__ import annotations
 import heapq
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from itertools import pairwise
 from typing import Any
 
 from ..optical_view.surface_mesh import Circle, Polygon, Profile
-from .bodies import UNIT_ENVELOPE, envelope_body
-from .bodies import AIR, SURROUNDINGS, Convex, Facets, OpticalBody, Patch, Plate, Slab, Vec3, design_solid, material_name, outline_point
+from .bodies import (AIR, SURROUNDINGS, UNIT_ENVELOPE, CoaxialSurface, Convex, Facets, OpticalBody, Patch, Plate, Slab,
+                     Vec3, design_solid, envelope_body, material_name, outline_point)
+from .radial import crossings, stationary
 from .report import (ERROR, INFO, UNDETERMINED_CONTACT, WARNING, WITHIN_CHORD_DEVIATION, ZONE_CLEAR_APERTURE, ZONE_OUTSIDE_CLEAR_APERTURE,
                      ZONE_UNIT_ENVELOPE, SolidIssue)
 
@@ -354,13 +356,6 @@ def _radial_intervals(knots: set[float], limit: float) -> list[tuple[float, floa
             for a, b in zip(stops, stops[1:])]
 
 
-def _radial_maximum(f: Callable[[float], float | None], limit: float, knots: set[float]) -> tuple[float, float] | None:
-    if not knots:
-        return _maximize_1d(f, 0.0, limit)
-    candidates = (_maximize_1d(f, lo, hi, n) for lo, hi, n in _radial_intervals(knots, limit))
-    return max((point for point in candidates if point is not None), key=lambda p: p[1], default=None)
-
-
 def _part(surface: Any, r: float) -> str:
     rim = surface.rim
     if rim is None:
@@ -372,6 +367,35 @@ def _part(surface: Any, r: float) -> str:
     return "BEVEL" if r > rim.bevel_start_mm else "PLATFORM"
 
 
+def _section_profile(surface: CoaxialSurface, r: float) -> Profile | None:
+    """Profile with the correct derivative on this section. A shoulder is an off-axis arc."""
+
+    part = _part(surface, r)
+    if part == "SHOULDER":
+        return None
+    if part == "PROFILE":
+        return surface.profile
+    return Profile(linear=surface.rim.bevel_slope if part == "BEVEL" else 0.0)
+
+
+def _section_maximum(f: Callable[[float], float | None], faces: tuple[CoaxialSurface, CoaxialSurface],
+                     lo: float, hi: float, samples: int) -> tuple[float, float] | None:
+    """Test the physical gap at each turn, even if a second turn hides it from golden-section refinement."""
+
+    front, back = (_section_profile(s, (lo + hi) / 2) for s in faces)
+    # Equal profiles differ by a constant. Roundoff in the subtraction can
+    # otherwise send hundreds of false grid peaks to golden-section search.
+    if front is not None and front == back:
+        return max(((r, v) for r in (lo, hi) if (v := f(r)) is not None), key=lambda p: p[1], default=None)
+    best = _maximize_1d(f, lo, hi, samples)
+    if front is not None and back is not None:
+        for r in stationary(((1, front), (-1, back)), lo, hi):
+            value = f(r)
+            if value is not None and (best is None or value > best[1]):
+                best = (r, value)
+    return best
+
+
 def _radial_gap(slab: Slab, thickness: Callable[[float, float], float | None]) -> dict[str, Any]:
     """Minimum on each common radial interval of two finite faces, including the endpoints."""
 
@@ -380,16 +404,12 @@ def _radial_gap(slab: Slab, thickness: Callable[[float, float], float | None]) -
         return None if t is None else -t
 
     limit = slab.outline.r  # type: ignore[union-attr]
-    knots: set[float] = set()
-    for surface in (slab.front, slab.back):
-        if surface.rim is not None:
-            knots.update(surface.rim.knots_mm)
-        elif surface.edge is not None:
-            knots.add(surface.edge[0])
+    faces = (slab.front, slab.back)
+    knots = {r for s in faces for r in s.radial_knots}
     sections = []
     low = None
     for a, b, samples in _radial_intervals(knots, limit):
-        best = _maximize_1d(negative, a, b, samples)
+        best = _section_maximum(negative, faces, a, b, samples)
         if best is not None and (low is None or best[1] > low[1]):
             low = best
         if knots or (best is not None and best[1] > TOLERANCE_MM):
@@ -469,7 +489,7 @@ def _in_aperture(aperture: Circle | Polygon, x: float, y: float) -> bool:
 
 
 def _clear_minimum(t: Callable[[float, float], float | None], surface: Any, rotational: bool,
-                   knots: set[float]) -> tuple[float, tuple[float, float]] | None:
+                   faces: tuple[CoaxialSurface, CoaxialSurface]) -> tuple[float, tuple[float, float]] | None:
     """The smallest ``t(x, y)`` over ``surface``'s clear aperture (holes left out) and where: on the radius for a centred
     round aperture between rotational profiles (``rotational``), else on a grid of the aperture's box refined by a
     pattern search that stays in the aperture."""
@@ -480,7 +500,9 @@ def _clear_minimum(t: Callable[[float, float], float | None], surface: Any, rota
             thickness = t(rho, 0.0)
             return None if thickness is None else -thickness
 
-        low = _radial_maximum(negative, aperture.r, knots)
+        knots = {r for s in faces for r in s.radial_knots}
+        sections = (_section_maximum(negative, faces, a, b, n) for a, b, n in _radial_intervals(knots, aperture.r))
+        low = max((point for point in sections if point is not None), key=lambda p: p[1], default=None)
         return None if low is None else (-low[1], (low[0], 0.0))
     if isinstance(aperture, Circle):
         x0, x1, y0, y1 = aperture.cx - aperture.r, aperture.cx + aperture.r, aperture.cy - aperture.r, aperture.cy + aperture.r
@@ -517,9 +539,14 @@ def _clear_minimum(t: Callable[[float, float], float | None], surface: Any, rota
 def _profile_crossing(front: Any, back: Any, *, respect_rims: bool = False) -> tuple[float, tuple[float, float], Any] | None:
     """Smallest profile gap over either clear aperture. Only a named, explicit rim can terminate its profile here."""
 
-    knots = {r for s in (front, back) if respect_rims and s.rim is not None for r in s.rim.knots_mm}
-    first = front.z if respect_rims and front.rim is not None else front.profile_z
-    last = back.z if respect_rims and back.rim is not None else back.profile_z
+    def checked(s: CoaxialSurface) -> CoaxialSurface:
+        if (respect_rims and s.rim is not None) or (s.rim is None and s.edge is None):
+            return s
+        return replace(s, edge=None, rim=None)
+
+    faces = checked(front), checked(back)
+    first = faces[0].z if faces[0].rim is not None else front.profile_z
+    last = faces[1].z if faces[1].rim is not None else back.profile_z
 
     def t(x: float, y: float) -> float | None:
         a, b = first(x, y), last(x, y)
@@ -530,9 +557,11 @@ def _profile_crossing(front: Any, back: Any, *, respect_rims: bool = False) -> t
         aperture = surface.aperture
         rotational = (surface.region is None and isinstance(aperture, Circle) and aperture.cx == 0.0 and aperture.cy == 0.0
                       and front.profile.rotational and back.profile.rotational)
-        found = _clear_minimum(t, surface, rotational, knots)
+        found = _clear_minimum(t, surface, rotational, faces)
         if found is not None and (best is None or found[0] < best[0]):
             best = (found[0], found[1], surface)
+        if rotational and back.region is None and front.aperture == back.aperture:
+            break  # same clear disc, same objective, same first witness
     return best
 
 
@@ -808,45 +837,123 @@ def _coaxial(a: PlacedBody, b: PlacedBody) -> int:
     return 1 if sum(p * q for p, q in zip(xa, xb)) > 0.0 else -1
 
 
-def _radial(piece) -> tuple[float, Callable[[float], tuple[float, float] | None], str]:
-    """A rotational piece as (outer radius, rho -> (z_low, z_high), description)."""
+@dataclass(frozen=True)
+class _RadialPiece:
+    """Axial span of one rotational piece in the first body's frame."""
 
+    radius: float
+    span: Callable[[float], tuple[float, float] | None]
+    where: str
+    knots: tuple[float, ...]
+    faces: tuple[CoaxialSurface, CoaxialSurface] | None = None
+
+    def profiles(self, r: float) -> tuple[Profile | None, Profile | None]:
+        if self.faces is None:
+            return Profile(), Profile()
+        return _section_profile(self.faces[0], r), _section_profile(self.faces[1], r)
+
+
+def _radial(piece: Slab | Plate | Convex, sign: int = 1, offset: float = 0.0) -> _RadialPiece:
     if isinstance(piece, Slab):
-        def span(rho: float, piece=piece) -> tuple[float, float] | None:
-            lo, hi = piece.front.z(rho, 0.0), piece.back.z(rho, 0.0)
-            return None if lo is None or hi is None else (lo, hi)
-        return piece.outline.r, span, f"{piece.front.surface_id}-{piece.back.surface_id} {piece.medium}"  # type: ignore[union-attr]
+        lower, upper = (piece.front, piece.back) if sign > 0 else (piece.back, piece.front)
+
+        def span(rho: float) -> tuple[float, float] | None:
+            lo, hi = lower.z(rho, 0.0), upper.z(rho, 0.0)
+            return None if lo is None or hi is None else (offset + sign * lo, offset + sign * hi)
+
+        label = f"{piece.front.surface_id}-{piece.back.surface_id} {piece.medium}"
+        return _RadialPiece(piece.outline.r, span, label, lower.radial_knots + upper.radial_knots, (lower, upper))
+    bottom, top = piece.z_range()
+    flat = (offset + bottom, offset + top) if sign > 0 else (offset - top, offset - bottom)
     if isinstance(piece, Plate):
-        return piece.solid.side_radius, piece.radial_span, "stop plate"  # type: ignore[return-value]
-    lo, hi = piece.z_range()
-    return piece.solid.side_radius, (lambda rho, lo=lo, hi=hi: (lo, hi)), "body"
+        joins = (piece.opening.r,) if piece.obstruction is None else (piece.opening.r, piece.obstruction.r)
+        return _RadialPiece(piece.solid.side_radius, lambda r: flat if piece.radial_span(r) is not None else None,
+                            "stop plate", joins)
+    return _RadialPiece(piece.solid.side_radius, lambda r: flat, "body", ())
+
+
+def _pair_candidates(a: _RadialPiece, b: _RadialPiece, sign: int, lo: float, hi: float, samples: int) -> set[float]:
+    """Find turns before taking the maximum across disjoint slabs.
+
+    min(top_a, top_b) - max(bottom_a, bottom_b) selects one of four
+    differences. The selected difference can change when the tops or
+    bottoms cross. A different slab can mask all neighbouring samples.
+    """
+
+    mid = (lo + hi) * 0.5
+    if a.span(mid) is None or b.span(mid) is None:
+        return set()
+    left, right = a.profiles(mid), b.profiles(mid)
+    if None in left or None in right:
+        # A tangent shoulder is a circular arc about an offset centre.
+        def depth(r: float) -> float | None:
+            sa, sb = a.span(r), b.span(r)
+            return None if sa is None or sb is None else min(sa[1], sb[1]) - max(sa[0], sb[0])
+
+        peak = _maximize_1d(depth, lo, hi, samples)
+        return set() if peak is None else {peak[0]}
+
+    radii = set()
+    for lower, upper in (left, right):
+        radii.update(stationary(((1, upper), (-1, lower)), lo, hi))
+    for i in (0, 1):
+        for j in (0, 1):
+            turns = stationary(((1, left[i]), (-sign, right[j])), lo, hi)
+            if i != j:
+                radii.update(turns)
+
+            def difference(r: float, ia: int = i, ib: int = j) -> float | None:
+                sa, sb = a.span(r), b.span(r)
+                return None if sa is None or sb is None else sa[ia] - sb[ib]
+
+            # Equal top or bottom changes the limiting face. Equal opposite
+            # faces change whether this pair contributes to the sum.
+            radii.update(crossings(difference, lo, hi, turns))
+    return radii
+
+
+def _shared_turns(pairs: list[tuple[_RadialPiece, _RadialPiece]], sign: int, lo: float, hi: float) -> list[float]:
+    """Between face crossings the same set of spans contributes to the shared length."""
+
+    mid = (lo + hi) * 0.5
+    terms = []
+    for a, b in pairs:
+        sa, sb = a.span(mid), b.span(mid)
+        if sa is None or sb is None or min(sa[1], sb[1]) <= max(sa[0], sb[0]):
+            continue
+        left, right = a.profiles(mid), b.profiles(mid)
+        terms.append((1, left[1]) if sa[1] <= sb[1] else (sign, right[1]))
+        terms.append((-1, left[0]) if sa[0] >= sb[0] else (-sign, right[0]))
+    if len(terms) < 4 or any(profile is None for _, profile in terms):
+        return []
+    return stationary(terms, lo, hi)
 
 
 def _coaxial_contact(a: PlacedBody, b: PlacedBody, sign: int) -> Contact | None:
-    """Exact for two solids of revolution on one axis: at every radius both reach, the axial length their solids share
-    (the sum over their pieces' overlapping spans; the largest separation when none overlap), maximized over the radius
-    (dense samples, golden-section refined)."""
+    """Maximize the total shared axial length, or the closest signed gap when disjoint."""
 
     s0 = sum((pb - pa) * x for pa, pb, x in zip(a.position_mm, b.position_mm, a.axis))
     pieces_a = [_radial(p) for p in a.body.pieces]
-    pieces_b = [_radial(p) for p in b.body.pieces]
-    limit = min(max(r for r, _, _ in pieces_a), max(r for r, _, _ in pieces_b))
+    pieces_b = [_radial(p, sign, s0) for p in b.body.pieces]
+    limit = min(max(p.radius for p in pieces_a), max(p.radius for p in pieces_b))
+    plate_walls = {r for p in pieces_a + pieces_b if p.faces is None for r in p.knots}
 
     def pairs(rho: float):
-        for ra, fa, wa in pieces_a:
-            if ra < rho:
+        for pa in pieces_a:
+            if pa.radius < rho or (sa := pa.span(rho)) is None:
                 continue
-            sa = fa(rho)
-            if sa is None:
-                continue
-            for rb, fb, wb in pieces_b:
-                if rb < rho:
+            for pb in pieces_b:
+                if pb.radius < rho or (sb := pb.span(rho)) is None:
                     continue
-                sb = fb(rho)
-                if sb is None:
-                    continue
-                lo_b, hi_b = (s0 + sb[0], s0 + sb[1]) if sign > 0 else (s0 - sb[1], s0 - sb[0])
-                yield min(sa[1], hi_b) - max(sa[0], lo_b), max(sa[0], lo_b), min(sa[1], hi_b), wa, wb
+                lo, hi = max(sa[0], sb[0]), min(sa[1], sb[1])
+                depth = hi - lo
+                if depth > 0.0 and rho in plate_walls:
+                    # Coincident side walls alone have no shared volume. Both
+                    # spans must exist on the same side of this circle.
+                    sides = (math.nextafter(rho, 0.0), math.nextafter(rho, math.inf))
+                    if not any(r <= min(pa.radius, pb.radius) and pa.span(r) and pb.span(r) for r in sides):
+                        depth = 0.0
+                yield depth, lo, hi, pa.where, pb.where
 
     def shared(rho: float) -> float | None:
         values = [v for v, *_ in pairs(rho)]
@@ -855,12 +962,27 @@ def _coaxial_contact(a: PlacedBody, b: PlacedBody, sign: int) -> Contact | None:
         positive = [v for v in values if v > 0.0]
         return sum(positive) if positive else max(values)
 
-    knots = {r for placed in (a, b) for s in placed.body.surfaces if s.rim is not None for r in s.rim.knots_mm}
-    found = _radial_maximum(shared, limit, knots)
+    knots = {r for piece in pieces_a + pieces_b for r in (piece.radius, *piece.knots)}
+    found = None
+    for lo, hi, samples in _radial_intervals(knots, limit):
+        best = _maximize_1d(shared, lo, hi, samples)
+        if best is not None and (found is None or best[1] > found[1]):
+            found = best
+        active = [(pa, pb) for pa in pieces_a for pb in pieces_b if hi <= min(pa.radius, pb.radius)]
+        radii = set()
+        for pa, pb in active:
+            radii.update(_pair_candidates(pa, pb, sign, lo, hi, samples))
+        if len(active) > 1:
+            for start, end in pairwise([lo, *sorted(radii), hi]):
+                radii.update(_shared_turns(active, sign, start, end))
+        for r in sorted(radii):
+            overlap = shared(r)
+            if overlap is not None and (found is None or overlap > found[1]):
+                found = (r, overlap)
     if found is None:
         return None
     rho, depth = found
-    value, lo, hi, wa, wb = max(pairs(rho), key=lambda item: item[0])
+    _, lo, hi, wa, wb = max(pairs(rho), key=lambda item: item[0])
     return Contact(depth, a.to_world((rho, 0.0, 0.5 * (lo + hi))), wa, wb)
 
 
@@ -1004,7 +1126,7 @@ def pair_issues(a: PlacedBody, b: PlacedBody) -> list[SolidIssue]:
                   if allowance > 0.0 else "")
         return [SolidIssue(
             "OPTICAL_BODIES_OVERLAP", ERROR,
-            f"{a.body.label} and {b.body.label} overlap by {_r(found.depth, 4):g} mm at ({at}) mm "
+            f"{a.body.label} and {b.body.label} overlap by {found.depth:.9g} mm at ({at}) mm "
             f"({a.body.label}: {found.where_a}; {b.body.label}: {found.where_b}){beyond}: two optical bodies cannot share volume",
             a.body.instance_id, a.body.member_id, other_instance_id=b.body.instance_id, other_member_id=b.body.member_id,
             position_mm=position, value_mm=_r(found.depth), limit_mm=_r(allowance) if allowance > 0.0 else None)]
@@ -1076,7 +1198,7 @@ def intrusion_issues(instance_id: str, envelope: Any, position_mm: Vec3, quatern
             continue
         issues.append(SolidIssue(
             "OPTICAL_BODIES_OVERLAP", ERROR,
-            f"{other.body.label} lies {_r(found.depth, 4):g} mm inside the envelope of compound unit {instance_id} at "
+            f"{other.body.label} lies {found.depth:.9g} mm inside the envelope of compound unit {instance_id} at "
             f"({', '.join(f'{v:g}' for v in _rv(position, 4))}) mm ({other.body.label}: {found.where_a}): the envelope is the unit's "
             f"whole boundary and only its members may occupy it -- place {other.body.instance_id} outside the unit (before its entrance "
             f"or past its exit along its axis) or make it a member", other.body.instance_id, other.body.member_id,

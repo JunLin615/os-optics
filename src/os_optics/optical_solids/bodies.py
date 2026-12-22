@@ -35,6 +35,7 @@ from typing import Any
 from .._vendor.shared_contracts.common.sag_shapes import sag_form
 from ..optical_view.solids import Solid, face_polygon, solid_from_planes
 from ..optical_view.surface_mesh import Circle, Polygon, Profile, held_point, substrate_face_z
+from .radial import stationary
 from .rim import RadialRim
 
 Vec3 = tuple[float, float, float]
@@ -106,6 +107,14 @@ class CoaxialSurface:
     region: Any = None
     #: Explicit finite rim for inspection only. Without one the conservative clear-aperture check still applies.
     rim: RadialRim | None = None
+
+    @property
+    def radial_knots(self) -> tuple[float, ...]:
+        """Radii at which a round face changes between profile, shoulder, platform and bevel."""
+
+        if self.rim is not None:
+            return self.rim.knots_mm
+        return (self.edge[0],) if self.edge is not None and self.round_edge else ()
 
     def z(self, x: float, y: float) -> float | None:
         if self.rim is not None:
@@ -258,15 +267,23 @@ class Slab:
 
         def face(surface: CoaxialSurface) -> Patch:
             patch = Patch(on(surface), FACE_GRID, surface.surface_id)
-            if surface.rim is None:
+            if not self.rotational:
                 return patch
-            # A narrow shoulder or bevel can fall between two radial rows of the default grid.
+            # Include profile extrema in the sampled bounds. A narrow bulge between two
+            # rings must not reject a coaxial pair before the radial search even runs.
+            radius = self.outline.r
             rim = surface.rim
-            knots = set(rim.knots_mm)
-            if rim.shoulder is not None:
+            knots = set(surface.radial_knots)
+            profile = surface.profile
+            if profile.coefficients or profile.form is not None or profile.linear:
+                stop = min(knots, default=radius)
+                knots.update(stationary(((1, profile),), 0, stop))
+            if rim is not None and rim.shoulder is not None:
                 knots.add((rim.profile_stop_mm + rim.platform_start_mm) / 2)
+            if not knots:
+                return patch
             turns = FACE_GRID[1]
-            rows = [(r / rim.outer_radius_mm, j / turns) for r in sorted(knots) for j in range(turns)]
+            rows = [(r / radius, j / turns) for r in sorted(knots) for j in range(turns)]
             return replace(patch, samples=tuple(patch.parameters() + rows))
 
         return [face(self.front), face(self.back), Patch(wall, WALL_GRID, f"edge {self.front.surface_id}-{self.back.surface_id}")]

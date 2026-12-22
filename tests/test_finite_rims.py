@@ -24,7 +24,7 @@ from os_optics.local.lowering import repose_refusal, reposed_lowering
 from os_optics.manifest import hash_exact
 from os_optics.optical_solids import (
     EdgeThicknessBand, PlacedBody, PlacedElement, RimSpec, body_key, body_of, element_issues, flat_rim_request,
-    inspect_lowered, inspect_optical_solids, rim_section, with_rims,
+    inspect_lowered, inspect_optical_solids, pair_issues, rim_section, with_rims,
 )
 from os_optics.optical_view.optic_mesh import _radial_stations
 from os_optics.optical_view.surface_mesh import Profile
@@ -260,6 +260,173 @@ def test_refine_the_narrower_of_two_minima_even_when_its_grid_point_is_higher(no
         assert gap["min_at_mm"][0] == round(r, 6)
         assert gap["min_thickness_mm"] == -0.000005
         assert "is -" in error.message and "e-06 mm thick" in error.message
+
+
+@pytest.mark.parametrize("outer", ["1", "1.0000001"])
+def test_two_turns_in_the_last_conic_cell_cannot_hide_a_crossing(outer):
+    # At r = 1 - 1/1024 the thickness is +2.782 nm. It increases to +4.054 nm,
+    # falls to -3.480 nm, then rises to +2.000 nm at the edge.
+    a = surface(1, "0", clear="1", radius="166.6669921872", conic="27776.77777778",
+                aspheric_coefficients=["-1.853638"], sag=_normalized_quadratic("14.749455496"))
+    b = surface(2, "1.834716027", clear="1", radius="200", conic="39998.9999999999")
+    if outer != "1":
+        b["edge_radius_mm"] = "1"
+    model = sequence([a, b], ["N-BK7"], edge=outer)
+    body = body_of(_element(model))
+    rims = None
+    if outer != "1":
+        rims = {("E", None): {"S2": RimSpec(float(outer))}}
+        body = with_rims(body, rims[("E", None)])
+    front, back = body.surfaces
+    witness = back.z(0.99999556, 0) - front.z(0.99999556, 0)
+    assert witness == pytest.approx(-3.480336413e-6, abs=1e-12)
+    issues, (gap,) = element_issues(body)
+    (error,) = [i for i in issues if i.severity == "ERROR"]
+    assert (error.code, error.reason, error.zone) == ("SURFACES_INTERSECT", "FINITE_BODY_INTERSECTION", "CLEAR_APERTURE")
+    comparison = gap["profile_comparison"]
+    assert comparison["common_min_thickness_mm"] <= witness
+    assert comparison["checked_clear_min_thickness_mm"] <= witness
+    assert comparison["at_untrimmed_minimum"]["untrimmed_thickness_mm"] <= witness
+    assert gap["min_at_mm"][0] == pytest.approx(0.99999556, abs=1e-6)
+    with pytest.raises(LocalRunError, match="SURFACES_INTERSECT"):
+        lower_project(_project(model), flat_rims=rims)
+
+
+def test_a_flat_finish_on_an_unrelated_face_preserves_the_overlap_with_the_first_glass_slab():
+    # The second slab is always 20 nm clear of F. The first overlaps it by
+    # 30 nm exactly where S2 stops, with a steeper slope on the inside.
+    model = sequence([surface(1, "0", clear="0.8"),
+                      surface(2, "1", clear="0.8", radius="1.25", conic="-1", edge_radius_mm="1"),
+                      surface(3, "2.09999", clear="0.8"), surface(4, "3", clear="0.8")],
+                     ["N-BK7", "AIR", "N-BK7"], edge="2")
+    other = sequence([surface(1, "0", clear="0.8", radius="5", conic="-1"),
+                      surface(2, "0.8", clear="0.4", edge_radius_mm="0.5005")], ["N-BK7"], edge="2")
+    doc = _project(model)
+    doc["optical_models"].append({"model_id": "other", "model": other})
+    doc["components"].append(declared_component("F", "lens", "other", position=(1.29997, 0, 0)))
+    a = PlacedBody(body_of(_element(model)), ORIGIN, IDENTITY)
+    b = body_of(_element(other), instance_id="F")
+    for rims in (None, {("F", None): {"S2": RimSpec(2)}}):
+        placed = PlacedBody(b if rims is None else with_rims(b, rims[("F", None)]), (0, 0, 1.29997), IDENTITY)
+        (error,) = pair_issues(a, placed)
+        assert error.code == "OPTICAL_BODIES_OVERLAP" and error.value_mm == 0.00003
+        assert error.position_mm == (1.0, 0.0, 1.399985)
+        assert "S1-S2" in error.message and "S3-S4" not in error.message
+        with pytest.raises(LocalRunError, match="OPTICAL_BODIES_OVERLAP"):
+            lower_project(doc, flat_rims=rims)
+
+
+def test_two_native_platform_edges_enclose_an_overlap_even_without_a_finish():
+    # The shared sag is 4 - (r² - 16)²/64. Only B is flat at the peak r = 4.
+    profile = dict(clear="3.8", radius="1", conic="-1", aspheric_coefficients=["-0.015625"])
+    first = sequence([surface(1, "0", clear="3.8"), surface(2, "4", edge_radius_mm="4.003", **profile)], ["N-BK7"])
+    last = sequence([surface(1, "0", edge_radius_mm="3.997", **profile), surface(2, "7", clear="3.8")], ["N-BK7"])
+    a, b = body_of(_element(first)), body_of(_element(last), instance_id="F")
+    depth = (3.997**2 - 16)**2 / 64 - 0.000004
+    for left, right in ((a, b), (with_rims(a, {"S1": RimSpec(10)}), b),
+                        (with_rims(a, {"S2": RimSpec(10)}), with_rims(b, {"S1": RimSpec(10)}))):
+        p = PlacedBody(left, ORIGIN, IDENTITY)
+        q = PlacedBody(right, (0, 0, 4.000004), IDENTITY)
+        for order in ((p, q), (q, p)):
+            (error,) = pair_issues(*order)
+            assert error.code == "OPTICAL_BODIES_OVERLAP" and error.value_mm == round(depth, 6)
+            assert error.position_mm[0] == 4.0
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_second_slab_cannot_mask_an_interior_peak_between_two_radial_samples(reverse):
+    # S2 = 8 + u0² - (r² - u0)². At both adjacent grid points the second slab's
+    # constant 1.2 nm clearance is closer, but the first slab crosses the plate.
+    u0 = 1 + 1 / 512
+    model = sequence([surface(1, "0", clear="0.8"),
+                      surface(2, "8", clear="0.8", sag=_normalized_quadratic("8.015625"), aspheric_coefficients=["-1"]),
+                      surface(3, "10.0039092", clear="0.8"), surface(4, "11", clear="0.8")],
+                     ["N-BK7", "AIR", "N-BK7"], edge="2")
+    plate = sequence([surface(1, "0", clear="0.8"), surface(2, "1", clear="0.8")], ["N-BK7"], edge="2")
+    a = PlacedBody(body_of(_element(model)), ORIGIN, IDENTITY)
+    b = body_of(_element(plate), instance_id="F")
+    q = (0.0, 1.0, 0.0, 0.0) if reverse else IDENTITY
+    (issue,) = pair_issues(a, PlacedBody(b, (0, 0, 9.003908 + int(reverse)), q))
+    assert issue.code == "OPTICAL_BODIES_OVERLAP"
+    assert issue.position_mm[0] == round(math.sqrt(u0), 6)
+    assert issue.value_mm == round(8 + u0**2 - 9.003908, 6)
+    # Remove 5 nm from the first-facing side without changing the rear clearance.
+    plate["surfaces"][1]["vertex_z_mm"] = "0.999995"
+    thinner = body_of(_element(plate), instance_id="F")
+    assert pair_issues(a, PlacedBody(thinner, (0, 0, 10.003908 if reverse else 9.003913), q)) == []
+
+
+def test_switching_the_limiting_faces_can_be_the_only_peak_of_a_slab_pair():
+    # A curved shell of constant thickness 30 nm passes through a flat one.
+    # The signed overlap has a cusp at r² = 1.00195. The rear slabs have a
+    # constant 10 nm clearance that masks both sides of this cusp.
+    profile = dict(clear="0.8", radius="0.5", conic="-1")
+    left = sequence([surface(1, "0", **profile), surface(2, "0.00003", **profile),
+                     surface(3, "6.00001", clear="0.8"), surface(4, "7", clear="0.8")],
+                    ["N-BK7", "AIR", "N-BK7"], edge="2")
+    right = sequence([surface(1, "0", clear="0.8"), surface(2, "0.00003", clear="0.8"),
+                      surface(3, "3.99805", clear="0.8"), surface(4, "4.99805", clear="0.8")],
+                     ["N-BK7", "AIR", "N-BK7"], edge="2")
+    a = PlacedBody(body_of(_element(left)), ORIGIN, IDENTITY)
+    b = PlacedBody(body_of(_element(right), instance_id="F"), (0, 0, 1.00195), IDENTITY)
+    (error,) = pair_issues(a, b)
+    assert error.code == "OPTICAL_BODIES_OVERLAP" and error.value_mm == 0.00003
+    assert error.position_mm == (round(math.sqrt(1.00195), 6), 0, 1.001965)
+
+
+def test_a_peak_between_boundary_rings_must_survive_the_contact_bounds_check():
+    # z = 1 + 2500 r^16 (1 - r²) peaks at sqrt(8/9), about 5 mm above
+    # the nearest sampled ring. Both parts are thinner than that difference at their edges.
+    peak = 1 + 2500 * (8 / 9)**8 / 9
+    a = sequence([surface(1, "0", clear="0.8"),
+                  surface(2, "1", clear="0.8", aspheric_coefficients=["0"] * 6 + ["2500", "-2500"])],
+                 ["N-BK7"], edge="1")
+    b = sequence([surface(1, "0", clear="0.8"), surface(2, "1", clear="0.8")], ["N-BK7"], edge="1")
+    left = PlacedBody(body_of(_element(a)), ORIGIN, IDENTITY)
+    right = PlacedBody(body_of(_element(b), instance_id="F"), (0, 0, peak - 0.005), IDENTITY)
+    (issue,) = pair_issues(left, right)
+    assert issue.code == "OPTICAL_BODIES_OVERLAP" and issue.value_mm == 0.005
+    assert issue.position_mm[0] == round(math.sqrt(8 / 9), 6)
+
+
+def test_the_maximum_shared_length_can_lie_between_two_individual_overlap_peaks():
+    # Each slab overlaps by at most 0.8 nm. Halfway between their peaks in u = r²
+    # their overlaps are both 0.55 nm and sum to more than the 1 nm tolerance.
+    # The constant 1.14 nm clearance between the inner planes masks the grid samples.
+    centre, shift = 1 + 1 / 512, 0.0005
+
+    def peak(index, z, u):
+        return surface(index, z, clear="0.8", sag=_normalized_quadratic(str(8 * u)), aspheric_coefficients=["-1"])
+
+    left = sequence([surface(1, "0", clear="0.8"), peak(2, "8", centre - shift),
+                     surface(3, "9.5029087", clear="0.8"), peak(4, "18", centre + shift)],
+                    ["N-BK7", "AIR", "N-BK7"], edge="2")
+    right = sequence([surface(1, "0", clear="0.8"), surface(2, "0.5", clear="0.8"),
+                      surface(3, "10.00200390625", clear="0.8"), surface(4, "10.50200390625", clear="0.8")],
+                     ["N-BK7", "AIR", "N-BK7"], edge="2")
+    a = PlacedBody(body_of(_element(left)), ORIGIN, IDENTITY)
+    offset = 8 + (centre - shift)**2 - 0.8e-6
+    b = PlacedBody(body_of(_element(right), instance_id="F"), (0, 0, offset), IDENTITY)
+    (issue,) = pair_issues(a, b)
+    assert issue.code == "OPTICAL_BODIES_OVERLAP"
+    assert issue.position_mm[0] == round(math.sqrt(centre), 6)
+
+
+@pytest.mark.parametrize("obstruction, expected", [(1.0002, None), (1.0003, "OPTICAL_BODIES_TOUCH"),
+                                                   (1.0009, "OPTICAL_BODIES_OVERLAP")])
+def test_a_stop_obstruction_can_enter_another_plate_in_a_sub_grid_annulus(obstruction, expected):
+    def stop(name, outer, opening, disc):
+        model = SimpleNamespace(model_kind="APERTURE_STOP", opening_radius_mm=opening, opening_half_widths_mm=None,
+                                obstruction_radius_mm=disc, edge_radius_mm=outer)
+        geometry = SimpleNamespace(kind="CYLINDER", diameter_mm=2 * outer, z_min_mm=0, z_max_mm=1)
+        body = body_of(SimpleNamespace(instance_id=name, model=model), design_geometry=geometry)
+        return PlacedBody(body, ORIGIN, IDENTITY)
+
+    # Only the outer wall of A's opening and B's central disc can meet.
+    issues = pair_issues(stop("A", 2, 1.0003, None), stop("B", 3, 2.3, obstruction))
+    assert [issue.code for issue in issues] == ([] if expected is None else [expected])
+    if expected is not None:
+        assert issues[0].value_mm == (1.0 if expected == "OPTICAL_BODIES_OVERLAP" else 0.0)
 
 
 def test_a_sub_grid_shoulder_with_two_positive_endpoints_still_finds_the_crossing():
