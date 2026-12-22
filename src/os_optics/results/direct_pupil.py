@@ -8,8 +8,7 @@ interfaces in vertex order. A bypass, a reflected branch or a missed face carrie
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
-from functools import cached_property
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -63,6 +62,13 @@ class Pupil:
     media: tuple[str, ...]
     cos_limit: float
     hood: dict[str, float] | None
+    _limits: tuple[tuple[float, float, float], ...] = field(init=False, repr=False, compare=False)
+    _walls: RoundWalls | None = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        # Build both acceleration structures once from this trace's own surfaces.
+        object.__setattr__(self, "_limits", self._profile_limits())
+        object.__setattr__(self, "_walls", self._round_walls())
 
     @property
     def failures(self) -> int:
@@ -72,8 +78,7 @@ class Pupil:
                 failures += face.sag_stats.non_converged_rays
         return failures
 
-    @cached_property
-    def _limits(self) -> tuple[tuple[float, float, float], ...]:
+    def _profile_limits(self) -> tuple[tuple[float, float, float], ...]:
         """Axial extent of each profile and flange, and an upper bound on its absolute radial slope."""
         limits = []
         tol = self.cfg.aperture_edge_tol_mm
@@ -98,8 +103,7 @@ class Pupil:
                            centre + max(axial * lo, axial * hi) + spread, slope))
         return tuple(limits)
 
-    @cached_property
-    def _walls(self) -> RoundWalls | None:
+    def _round_walls(self) -> RoundWalls | None:
         # Walls can extend outside the owner's axial span. Test each finite cylinder independently.
         owners = [replace(s, walls=(w,)) for s in self.faces for w in s.walls]
         return RoundWalls(owners) if owners else None

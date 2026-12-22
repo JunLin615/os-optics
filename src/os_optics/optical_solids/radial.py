@@ -13,6 +13,10 @@ from collections.abc import Callable, Iterable
 from ..optical_view.surface_mesh import Profile
 from ..optics.radial import radial_a2
 
+# Allow extra halvings near the axis, where the squared radius can be tiny
+# compared with the initial bracket. Adjacent floats terminate refinement early.
+_MAX_BISECTIONS = 80
+
 # An affine radicand a + b u in the squared radius u.
 Radicals = dict[tuple[float, float], float]
 
@@ -28,7 +32,7 @@ def crossings(f: Callable[[float], float | None], lo: float, hi: float, turns: I
             roots.append(b)
         if fa is not None and fb is not None and (fa < 0 < fb or fb < 0 < fa):
             left, right = a, b
-            for _ in range(80):
+            for _ in range(_MAX_BISECTIONS):
                 mid = (left + right) * 0.5
                 if mid == left or mid == right:
                     break
