@@ -247,6 +247,48 @@ def test_the_compound_objective_is_valid(catalog):
 # ------------------------------------------------------------------------------------------------ compound units
 
 
+def test_member_samples_follow_the_placement_and_are_reused_in_the_envelope(catalog, monkeypatch):
+    from os_optics.optical_solids import checks
+
+    product = thick_achromat(catalog)
+    member = body_of(compile_element("L", product, catalog), member_id="L", design_geometry=product.design_geometry, instance_id="OBJ")
+    origin = (0.0, 0.0, 0.0)
+    initial = checks.PlacedBody(member, origin, ALONG_X)
+    old = initial.samples
+    assert old and initial.near_box(old[0][0].point(old[0][1], old[0][2]))
+    moved = dataclasses.replace(initial, position_mm=(100.0, 0.0, 0.0), quaternion_wxyz=AGAINST_X)
+    assert moved.rotation != initial.rotation
+    assert moved.samples[0][-1] == moved.to_world(old[0][0].point(old[0][1], old[0][2]))
+    assert moved.samples[0][-1] != old[0][-1]
+
+    # Both placements have already been sampled by a pair check.
+    def duplicate(_placed):
+        pytest.fail("the envelope resampled a boundary already measured at this pose")
+
+    monkeypatch.setattr(checks, "_samples", duplicate)
+    envelope = CylinderGeometryV1(diameter_mm="30", z_min_mm="-1", z_max_mm="50", status="NOMINAL")
+    assert not checks.envelope_issues("OBJ", envelope, origin, ALONG_X, [initial])
+    (issue,) = checks.envelope_issues("OBJ", envelope, origin, ALONG_X, [moved])
+    assert issue.code == "MEMBER_OUTSIDE_ENVELOPE"
+
+
+def test_sample_box_includes_exact_margin_and_each_pairs_own_slack():
+    from os_optics.optical_solids import checks
+
+    lo, hi = (-1.0, -2.0, -3.0), (2.0, 2.0, 9.0)
+    b = checks.OpticalBody("A", None, "COMPOUND", (), box=(lo, hi))
+    placed = checks.PlacedBody(b, (0.0, 0.0, 0.0), ALONG_X)
+    for slack in (0.0, 0.25, 0.0):
+        grow = checks.BOX_MARGIN * 13 + checks.BOX_ALLOWANCE_MM + slack
+        for axis in range(3):
+            for side, sign in ((lo, -1), (hi, 1)):
+                p = [0.0, 0.0, 0.0]
+                p[axis] = side[axis] + sign * grow
+                assert placed.near_box(tuple(p), slack)
+                p[axis] = math.nextafter(p[axis], math.copysign(math.inf, sign))
+                assert not placed.near_box(tuple(p), slack)
+
+
 def test_members_must_lie_inside_their_unit_envelope(catalog):
     product = thick_achromat(catalog)
     thickness = float(Decimal(product.simulation_models[0].surfaces[-1].vertex_z_mm))

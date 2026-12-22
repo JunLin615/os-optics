@@ -104,8 +104,8 @@ class PlacedBody:
     position_mm: Vec3
     quaternion_wxyz: tuple[float, float, float, float]
 
-    #: per-placement results computed once (the rotation matrix, the sampled boundary): not part of the placement
-    memo: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
+    #: Derived data belongs to this placement alone. Replacing the pose or body must start fresh.
+    memo: dict[str, Any] = field(default_factory=dict, init=False, compare=False, repr=False)
 
     @property
     def rotation(self) -> tuple[Vec3, Vec3, Vec3]:
@@ -129,8 +129,12 @@ class PlacedBody:
         if box is None:
             return True
         lo, hi = box
-        grow = BOX_MARGIN * math.sqrt(sum((h - l) ** 2 for l, h in zip(lo, hi))) + BOX_ALLOWANCE_MM + slack_mm
-        return all(lo[k] - grow <= local[k] <= hi[k] + grow for k in range(3))
+        if "box_margin" not in self.memo:
+            self.memo["box_margin"] = BOX_MARGIN * math.sqrt(sum((h - l) ** 2 for l, h in zip(lo, hi))) + BOX_ALLOWANCE_MM
+        grow = self.memo["box_margin"] + slack_mm  # slack is specific to the pair being inspected
+        return (lo[0] - grow <= local[0] <= hi[0] + grow
+                and lo[1] - grow <= local[1] <= hi[1] + grow
+                and lo[2] - grow <= local[2] <= hi[2] + grow)
 
     def to_world(self, p: Vec3) -> Vec3:
         m, t = self.rotation, self.position_mm
@@ -1222,7 +1226,9 @@ def envelope_issues(instance_id: str, envelope: Any, position_mm: Vec3, quaterni
     issues = []
     for member in members:
         worst: tuple[float, Vec3] | None = None
-        for patch, u, v, w in _samples(member):
+        # Reuse the exact pair-check grid. For a member visited here alone, retain it only for this check.
+        samples = member.memo.get("samples")
+        for patch, u, v, w in (_samples(member) if samples is None else samples):
             outside = -hull.depth(unit.to_local(w))
             if worst is None or outside > worst[0]:
                 worst = (outside, w)
