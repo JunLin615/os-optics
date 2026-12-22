@@ -201,6 +201,109 @@ def test_glass_exit_uses_the_published_angle_and_band_in_both_directions(referen
             assert doc["axis_acceptance"]["reason"] == "INTERFACE_OUT_OF_SCOPE"
 
 
+def _band_run(source_nm, *, catalog=False, compound=False, single=False):
+    from os_optics.local import run_optical_project
+    from os_optics.results import load_run
+
+    from declared_helpers import compound_model, cylinder, declared_component, flint, sequence, surface, with_models
+    from local_helpers import WINDOW, catalog_document, element, plane, product_document, project, source, with_lossless_bulk
+
+    light = source(position=(-5, 0, 0), wavelength_nm=source_nm)
+    image = plane("image", (9, 0, 0))
+    band = {"min_nm": "530", "max_nm": "530" if single else "570", "status": "SPECIFIED"}
+    if catalog:
+        data = with_lossless_bulk(catalog_document())
+        product_document(WINDOW, data)["simulation_models"][0]["valid_band_nm"] = band
+        doc = project([light, element("W", "window", WINDOW)], [image])
+        return load_run(run_optical_project(doc, catalog=data), verify=True)
+
+    faces = [surface(1, "0"), surface(2, "1")]
+    plate = {"model_id": "plate", "model": sequence(faces, ["FLINT"], band=band)}
+    # An unused prescription in the same Project must not constrain any line.
+    unused = {"model_id": "unused", "model": sequence(faces, ["FLINT"], band=dict(band, min_nm="700", max_nm="800"))}
+    models = [unused, plate]
+    if compound:
+        members = [("L1", "wide", (0, 0, 0), (1, 0, 0, 0)), ("L2", "plate", (0, 0, 2), (1, 0, 0, 0))]
+        models += [{"model_id": "wide", "model": sequence(faces, ["FLINT"])},
+                   compound_model("unit", members, cylinder("22", "0", "3"))]
+    window = declared_component("W", "lens", "unit" if compound else "plate")
+    doc = with_models(project([light, window], [image]), models, [flint()], design_intent="OPTICAL_SYSTEM")
+    if single:
+        doc["numerical_settings"] = {"design_point": {"single_wavelength_rel": 0.03}}
+    return load_run(run_optical_project(doc, catalog=None), verify=True)
+
+
+@pytest.mark.parametrize("source_nm", [550, 600])
+@pytest.mark.parametrize("sampling", [
+    {"radii_mm": [0, 0.5], "rows": 64, "chord_segments": 48},
+    {"annuli_mm": [(0, 30), (0, 40)], "samples_per_stratum": 512},
+])
+def test_model_band_uses_the_requested_spectrum_in_both_directions(source_nm, sampling):
+    saved = _band_run(source_nm)
+    assert not saved.integrity_problems
+    assert any(f["code"] == "MODEL_WAVELENGTH_OUTSIDE_BAND" for f in saved._scope_findings()) == (source_nm == 600)
+
+    def measure(*spectrum):
+        return saved.radiometry("image", {**sampling, "half_angle_deg": 20, "spectrum": spectrum, "relative_tolerance": 0.05})
+
+    good = measure((550, 1))
+    assert _value(good["axis_acceptance"]) > 0
+    assert measure((600, 1))["axis_acceptance"]["reason"] == "MODEL_WAVELENGTH_OUTSIDE_BAND"
+    mixed = measure((600, 3), (550, 1))
+    assert mixed["axis_acceptance"] == mixed["samples"][0]["acceptance"]
+    for sample, reference in zip(mixed["samples"], good["samples"], strict=True):
+        valid, outside = sample["lines"]
+        assert valid == {**reference["lines"][0], "weight": 0.25}
+        assert outside["weight"] == 0.75 and outside["diagnostics"]["rays"] == 0
+        for row in (outside, sample):
+            for metric in ("geometric_acceptance", "bulk_acceptance", "interface_acceptance", "acceptance"):
+                assert row[metric]["status"] == "UNAVAILABLE" and "value" not in row[metric]
+                assert row[metric]["reason"] == "MODEL_WAVELENGTH_OUTSIDE_BAND"
+                assert "W" in row[metric]["message"] and "600" in row[metric]["message"]
+            assert row["relative_illumination"]["status"] == "UNAVAILABLE"
+            assert not row["diagnostics"]["converged"] and row["diagnostics"]["refinement_delta_sr"] is None
+
+
+@pytest.mark.parametrize("catalog,compound", [(True, False), (False, True)])
+def test_saved_model_bands_include_catalog_and_compound_members(catalog, compound):
+    saved = _band_run(550, catalog=catalog, compound=compound)
+    query = {"radii_mm": [0], "spectrum": [(529, 1), (530, 1), (570, 1), (571, 1)], "half_angle_deg": 20}
+    lines = saved.radiometry("image", query)["samples"][0]["lines"]
+    assert all(_value(line["acceptance"]) > 0 for line in lines[1:3])
+    for line in (lines[0], lines[-1]):
+        assert line["acceptance"]["reason"] == "MODEL_WAVELENGTH_OUTSIDE_BAND"
+        if compound:
+            assert "L2" in line["acceptance"]["message"]
+
+    # Older manifests recorded model identities. The declared members are still in project.json.
+    (element,) = saved.manifest["element_models"]
+    for body in element.get("members", [element]):
+        body.pop("valid_band_nm", None)
+    old = saved.radiometry("image", query)
+    if catalog:
+        assert old["axis_acceptance"]["reason"] == "MODEL_BAND_NOT_RECORDED"
+    else:
+        assert old["samples"][0]["lines"] == lines
+
+
+def test_old_catalog_run_recovers_its_band_from_the_matching_validity_check():
+    saved = _band_run(600, catalog=True)
+    saved.manifest["element_models"][0].pop("valid_band_nm")
+    doc = saved.radiometry("image", {"radii_mm": [0], "half_angle_deg": 20, "spectrum": [(550, 1), (600, 1)]})
+    good, bad = doc["samples"][0]["lines"]
+    assert _value(good["acceptance"]) > 0
+    assert bad["acceptance"]["reason"] == "MODEL_WAVELENGTH_OUTSIDE_BAND"
+
+
+def test_single_design_wavelength_keeps_the_runs_matching_tolerance():
+    saved = _band_run(530, single=True)
+    assert saved.numerical.design_point_wavelength_rel == 0.03
+    query = {"radii_mm": [0], "half_angle_deg": 20, "spectrum": [(545.9, 1), (546, 1)]}
+    lines = saved.radiometry("image", query)["samples"][0]["lines"]
+    assert _value(lines[0]["acceptance"]) > 0
+    assert lines[1]["acceptance"]["reason"] == "MODEL_WAVELENGTH_OUTSIDE_BAND"
+
+
 def test_accuracy_limits_are_reported_separately():
     row = _point(_request(), [1], rows=8, relative_tolerance=1e-9)["samples"][1]
     assert row["acceptance"]["reason"] == "INTEGRAL_NOT_CONVERGED"

@@ -10,14 +10,18 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import Decimal
 from numbers import Real
 from typing import Any, Callable
 
 import numpy as np
 from scipy.special import roots_legendre
 
+from .._vendor.shared_contracts.design_catalog import WavelengthBandV1
 from .._version import SCHEMA_VERSION
 from ..contracts.request import ValidationRequest
+from ..local.compile import APERTURE_STOP
+from ..local.validity import MODEL_WAVELENGTH_OUTSIDE_BAND, _band_text, _decimal, _in_band
 from ..manifest import hash_exact
 from .direct_pupil import Pupil, PupilLine, PupilSamples, RadiometryError, direct_pupil
 from .imaging_trace import Array
@@ -54,6 +58,68 @@ _PILOT_BOX_SHARE = 1.0 - _FULL_CUBE_SHARE
 Spectrum = Sequence[tuple[float, float]]
 
 
+@dataclass(frozen=True)
+class _RunRequest:
+    """The run's engine input plus model limits that are not part of a bare ValidationRequest."""
+
+    engine: dict
+    models: list[dict]
+    project: dict | None
+    findings: list[dict]
+
+
+_Request = ValidationRequest | dict | _RunRequest
+_Failure = tuple[str, str]
+
+
+def _catalog_limits(findings: list[dict], owner: str, member: str | None, tolerance: Decimal
+                    ) -> tuple[WavelengthBandV1 | None, Decimal]:
+    """A catalog body in an older run may have limits recorded only in a wavelength finding."""
+    for finding in findings:
+        if (finding.get("code") != MODEL_WAVELENGTH_OUTSIDE_BAND or finding.get("instance_id") != owner
+                or finding.get("member_id") != member):
+            continue
+        for check in finding.get("validity", []):
+            if check.get("minimum") is not None and check.get("maximum") is not None:
+                band = WavelengthBandV1(min_nm=check["minimum"], max_nm=check["maximum"], status="DERIVED")
+                return band, tolerance if check.get("setting") else Decimal(0)
+    return None, tolerance
+
+
+def _model_limits(run: _RunRequest, pupil: Pupil, lines: Spectrum) -> dict[float, _Failure]:
+    """Every non-observation face belongs to the direct train. Check only its placed bodies."""
+    owners = {face.owner_id for face in pupil.faces if face.interaction.kind == "refract"}
+    declared = {entry["model_id"]: entry["model"] for entry in (run.project or {}).get("optical_models") or ()}
+    blocked: dict[float, _Failure] = {}
+    for element in run.models:
+        owner = element["instance_id"]
+        if owner not in owners:
+            continue
+        for body in element.get("members", [element]):
+            if body["model_kind"] == APERTURE_STOP:
+                continue
+            member = body.get("member_id")
+            label = f"{owner} member {member}" if member else owner
+            tolerance = _decimal(body.get("wavelength_tolerance_rel", pupil.cfg.design_point_wavelength_rel))
+            # Older manifests name the selected model. Only declared models are copied into project.json.
+            model = declared.get(body.get("optical_model_id"), {})
+            raw = body.get("valid_band_nm") or model.get("valid_band_nm")
+            if raw is not None:
+                band = WavelengthBandV1.model_validate(raw)
+            elif element.get("optical_sku"):
+                band, tolerance = _catalog_limits(run.findings, owner, member, tolerance)
+            else:
+                continue
+            for nm, _ in lines:
+                if band is None:
+                    blocked.setdefault(nm, ("MODEL_BAND_NOT_RECORDED", f"rerun the Project to record {label}'s model band"))
+                elif not _in_band(band, _decimal(nm), tolerance):
+                    domain = _band_text(band.min_nm, band.max_nm, tolerance)
+                    message = f"{nm:g} nm is outside {label}'s model band {domain}"
+                    blocked.setdefault(nm, (MODEL_WAVELENGTH_OUTSIDE_BAND, message))
+    return blocked
+
+
 def _number(value: Any, name: str, *, allow_zero: bool = False) -> float:
     try:
         value = float(value) if isinstance(value, Real) and not isinstance(value, bool) else math.nan
@@ -69,9 +135,11 @@ def _integer(value: int, name: str, low: int, high: int) -> None:
         raise RadiometryError(f"{name} must be an integer from {low} to {high}")
 
 
-def _setup(request: ValidationRequest | dict, observation_id: str, spectrum: Spectrum, half_angle_deg: float,
-           hood: Mapping[str, float] | None, method: str, sampling: dict) -> tuple[Pupil, dict, list[tuple[float, float]]]:
-    request = ValidationRequest.model_validate(request)
+def _setup(request: _Request, observation_id: str, spectrum: Spectrum, half_angle_deg: float,
+           hood: Mapping[str, float] | None, method: str, sampling: dict
+           ) -> tuple[Pupil, dict, list[tuple[float, float]], dict[float, _Failure]]:
+    run = request if isinstance(request, _RunRequest) else None
+    request = ValidationRequest.model_validate(run.engine if run else request)
     if request.project.project_schema_version != SCHEMA_VERSION:
         raise RadiometryError("the Engine request uses an unsupported project schema")
     if not isinstance(observation_id, str) or not observation_id:
@@ -113,7 +181,7 @@ def _setup(request: ValidationRequest | dict, observation_id: str, spectrum: Spe
         },
         "sampling": sampling, "samples": [], "route": [s.surface_id for s in pupil.faces],
     }
-    return pupil, doc, lines
+    return pupil, doc, lines, _model_limits(run, pupil, lines) if run else {}
 
 
 @dataclass
@@ -127,7 +195,7 @@ class _Estimate:
     failed_intersections: int = 0
     unknown_interfaces: int = 0
     unknown_bulk: set[str] = field(default_factory=set)
-    no_index: str | None = None
+    line_failure: _Failure | None = None
 
     def add(self, rays: PupilSamples, weights: Array) -> None:
         keep = rays.passed & (weights > 0)
@@ -237,10 +305,10 @@ def _chords(line: PupilLine, radius_mm: float, rows: int, segments: int, order: 
     return estimate
 
 
-def _failure(pair: tuple[_Estimate, _Estimate], metric: int, tolerance: float) -> tuple[str, str] | None:
+def _failure(pair: tuple[_Estimate, _Estimate], metric: int, tolerance: float) -> _Failure | None:
     coarse, fine = pair
-    if fine.no_index:
-        return "MATERIAL_OUT_OF_RANGE", fine.no_index
+    if fine.line_failure:
+        return fine.line_failure
     if any(e.failed_intersections for e in pair):
         return "SAG_INTERSECTION_NOT_CONVERGED", "an asphere intersection reached its iteration limit"
     if any(e.missed_nodes for e in pair):
@@ -270,7 +338,7 @@ def _report(pairs: list[tuple[_Estimate, _Estimate]], weights: list[float], tole
     estimates = [e for pair in pairs for e in pair]
     valid = row["acceptance"]["status"] == MODELED
     delta = None
-    if not any(e.no_index or e.unknown_bulk or e.unknown_interfaces or e.failed_intersections or e.missed_nodes
+    if not any(e.line_failure or e.unknown_bulk or e.unknown_interfaces or e.failed_intersections or e.missed_nodes
                for e in estimates):
         delta = abs(math.fsum(w * float(f.values[-1] - c.values[-1]) for (c, f), w in zip(pairs, weights, strict=True)))
     # Count work and unresolved samples at both densities. Hits and split chords describe
@@ -324,19 +392,22 @@ def _finish(doc: dict, lines: list[tuple[float, float]], grids: list[list[tuple[
     return doc
 
 
-def _integrate(pupil: Pupil, nm: float, count: int,
+def _integrate(pupil: Pupil, nm: float, failure: _Failure | None, count: int,
                rule: Callable[[PupilLine], list[tuple[_Estimate, _Estimate]]]) -> list[tuple[_Estimate, _Estimate]]:
-    try:
-        line = PupilLine(pupil, nm)
-    except RadiometryError as exc:
-        if exc.code != "MATERIAL_OUT_OF_RANGE":
-            raise
-        return [(_Estimate(no_index=str(exc)), _Estimate(no_index=str(exc))) for _ in range(count)]
-    return rule(line)
+    if failure is None:
+        try:
+            line = PupilLine(pupil, nm)
+        except RadiometryError as exc:
+            if exc.code != "MATERIAL_OUT_OF_RANGE":
+                raise
+            failure = exc.code, str(exc)
+        else:
+            return rule(line)
+    return [(_Estimate(line_failure=failure), _Estimate(line_failure=failure)) for _ in range(count)]
 
 
 def relative_illumination(
-    request: ValidationRequest | dict, observation_id: str, *, radii_mm: Sequence[float], spectrum: Spectrum,
+    request: _Request, observation_id: str, *, radii_mm: Sequence[float], spectrum: Spectrum,
     half_angle_deg: float = _HEMISPHERE_DEG, hood: Mapping[str, float] | None = None, rows: int = _DEFAULT_ROWS,
     chord_segments: int = _DEFAULT_CHORD_SEGMENTS, quadrature_order: int = _DEFAULT_ORDER,
     boundary_iterations: int = _DEFAULT_BISECTIONS, relative_tolerance: float = _REVERSE_REL_TOL,
@@ -365,13 +436,13 @@ def relative_illumination(
         radii.insert(0, 0.0)
     sampling = {"rows": rows, "chord_segments": chord_segments, "quadrature_order": quadrature_order,
                 "boundary_iterations": boundary_iterations, "relative_tolerance": tolerance}
-    pupil, doc, lines = _setup(request, observation_id, spectrum, half_angle_deg, hood, "reverse_chords", sampling)
+    pupil, doc, lines, blocked = _setup(request, observation_id, spectrum, half_angle_deg, hood, "reverse_chords", sampling)
 
     def rule(line: PupilLine) -> list[tuple[_Estimate, _Estimate]]:
         return [(_chords(line, r, rows // 2, chord_segments // 2, quadrature_order // 2, boundary_iterations - 1),
                  _chords(line, r, rows, chord_segments, quadrature_order, boundary_iterations)) for r in radii]
 
-    grids = [_integrate(pupil, nm, len(radii), rule) for nm, _ in lines]
+    grids = [_integrate(pupil, nm, blocked.get(nm), len(radii), rule) for nm, _ in lines]
     return _finish(doc, lines, grids, [{"radius_mm": r} for r in radii], "image projected solid angle")
 
 
@@ -438,7 +509,7 @@ def _annuli(line: PupilLine, annuli: list[tuple[float, float]], edges: list[floa
 
 
 def forward_annuli(
-    request: ValidationRequest | dict, observation_id: str, *, annuli_mm: Sequence[tuple[float, float]],
+    request: _Request, observation_id: str, *, annuli_mm: Sequence[tuple[float, float]],
     spectrum: Spectrum, half_angle_deg: float = _HEMISPHERE_DEG, hood: Mapping[str, float] | None = None,
     angular_breaks_deg: Sequence[float] = (), samples_per_stratum: int = _DEFAULT_SAMPLES, seed: int = 0,
     relative_tolerance: float = _FORWARD_REL_TOL, pilot_samples_per_stratum: int = 0,
@@ -465,7 +536,7 @@ def forward_annuli(
     breaks = [_number(x, "angular break") for x in angular_breaks_deg]
     sampling = {"samples_per_stratum": samples_per_stratum, "angular_breaks_deg": breaks,
                 "seed": seed, "relative_tolerance": tolerance, "pilot_samples_per_stratum": pilot_samples_per_stratum}
-    pupil, doc, lines = _setup(request, observation_id, spectrum, half_angle_deg, hood, "forward_annuli", sampling)
+    pupil, doc, lines, blocked = _setup(request, observation_id, spectrum, half_angle_deg, hood, "forward_annuli", sampling)
     angles = [0.0, *breaks, doc["conditions"]["half_angle_deg"]]
     if any(b <= a for a, b in zip(angles, angles[1:])):
         raise RadiometryError("angular breaks must increase strictly inside the illumination cone")
@@ -484,7 +555,7 @@ def forward_annuli(
         fine = _annuli(line, annuli, edges, samples_per_stratum, seed + 1, pilot_samples_per_stratum)
         return list(zip(coarse, fine, strict=True))
 
-    grids = [_integrate(pupil, nm, len(annuli), rule) for nm, _ in lines]
+    grids = [_integrate(pupil, nm, blocked.get(nm), len(annuli), rule) for nm, _ in lines]
     locations = [{"inner_radius_mm": a, "outer_radius_mm": b, "area_mm2": math.pi * (b - a) * (b + a)}
                  for a, b in annuli]
     return _finish(doc, lines, grids, locations, "incident projected flux per unit radiance and annular area")

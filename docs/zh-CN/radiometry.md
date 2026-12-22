@@ -54,6 +54,11 @@ for point in report["samples"]:
 - `geometric_acceptance`、`bulk_acceptance` 和 `interface_acceptance` 分开反映孔径遮挡、
   介质消光和表面透射的影响。`relative_illumination` 用光谱加权后的接收量除以轴上基准，
   单位为 `1`。将可用的比值乘以 100 即得百分数。
+- `spectrum` 中的每个波长都要落在光路上各折射模型的有效波段 `valid_band_nm` 内。
+  例如镜片标注的范围为 530–570 nm，即使原光源为 600 nm，也可以查询 550 nm。
+  查询 600 nm 时，报告给出 `MODEL_WAVELENGTH_OUTSIDE_BAND`。两者混合时，`lines` 保留
+  550 nm 的结果，加权值标为 `UNAVAILABLE`。若旧运行报告 `MODEL_BAND_NOT_RECORDED`，
+  请使用原版光学元件目录重新运行项目，记录模型波段。
 - 若求积点落入遮挡缝，程序会在局部重扫。`refined_nodes` 记录触发重扫的节点数。
   若仍有未解节点（`missed_nodes`），可增加 `chord_segments` 和 `boundary_iterations`。
 - `DARK_AT_RESOLUTION` 表示两级采样都没有分辨出通光区。轴上基准缺失或为零时不报告比值。

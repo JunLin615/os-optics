@@ -18,6 +18,15 @@ The stored Engine request supplies the optical model, numerical settings and inp
 method, observation, physical route, conditions, sampling, per-colour results and the combined values. A
 saved-run query also includes the run identity and checks the request hash against its input hash.
 
+A saved-run query checks the requested vacuum wavelengths against each refracting body on the direct route.
+The original launch spectrum and its overall scope status cannot decide a new spectrum. The
+[run summary](../../src/os_optics/local/run.py) records the selected model's `valid_band_nm` in
+`element_models`, per member for a compound unit, with `wavelength_tolerance_rel` for a single design point.
+The [band check](../../src/os_optics/local/validity.py) includes both endpoints and applies that tolerance only
+to a single point. Older runs can supply declared bands from the saved Project and catalog limits from a
+matching wavelength finding. Bare Engine requests carry only the material and interface limits.
+The [two-direction tests](../../tests/test_radiometry.py) change the source and query independently.
+
 The object at infinity has uniform unpolarized radiance within `half_angle_deg` (0 exclusive to 90 inclusive,
 default 90). Wavelengths are distinct positive vacuum nm. Each pair in `spectrum` gives a wavelength and a
 positive radiance weight. Normalize the weights to sum to one. The optional `hood` has a circular opening of
@@ -115,6 +124,8 @@ forward samples.
 | `PUPIL_GAP_UNRESOLVED` | Local refinement could not resolve a gap. Increase chord resolution and boundary iterations. |
 | `SAG_INTERSECTION_NOT_CONVERGED` | An asphere refinement failed. The sample cannot be treated as vignetted. |
 | `INTEGRAL_NOT_CONVERGED` | The comparison exceeded its tolerance. Increase the sampling density. |
+| `MODEL_WAVELENGTH_OUTSIDE_BAND` | A model excludes the requested line. Both integrators skip that line and withhold all weighted acceptances and ratios. Other lines keep their weights and values. |
+| `MODEL_BAND_NOT_RECORDED` | A saved catalog model lacks recoverable limits. Rerun the Project with its catalog to record them. |
 | `MATERIAL_OUT_OF_RANGE` | A refractive index is unavailable. The line cannot be traced. |
 | `BULK_LOSS_NOT_ESTABLISHED` or `INTERFACE_OUT_OF_SCOPE` | The affected transmission is withheld. Independent geometric values can remain available. |
 | `NO_AXIS_REFERENCE` | The axial acceptance is unavailable or zero. Absolute values at other radii remain independently queryable. |

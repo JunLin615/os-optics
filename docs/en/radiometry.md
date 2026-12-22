@@ -58,6 +58,11 @@ averages can differ from point measurements, especially at a steep falloff. Incr
 - `geometric_acceptance`, `bulk_acceptance` and `interface_acceptance` isolate the effects of clipping,
   bulk extinction, and surface transmission. `relative_illumination` in unit `1` divides the spectrally
   weighted acceptance by its axial reference. Multiply a modeled ratio by 100 to obtain percent.
+- Each wavelength in `spectrum` must be inside every refracting model's `valid_band_nm` on the route.
+  A lens characterized for 530–570 nm accepts a 550 nm query even if the original source was at 600 nm.
+  At 600 nm the report gives `MODEL_WAVELENGTH_OUTSIDE_BAND`. A mix of both keeps the 550 nm
+  result in `lines` and marks the weighted values `UNAVAILABLE`. If an older run reports
+  `MODEL_BAND_NOT_RECORDED`, run the Project again with its catalog to record the model band.
 - A blocked integration node triggers a local rescan. `refined_nodes` counts those probes.
   When any remain unresolved (`missed_nodes`), increase `chord_segments` and `boundary_iterations`.
 - `DARK_AT_RESOLUTION` means neither grid resolved a transmission region. A missing or zero

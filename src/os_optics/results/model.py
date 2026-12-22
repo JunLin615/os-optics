@@ -931,7 +931,7 @@ class RunResults:
         (reverse point samples) or annuli_mm (forward averages). See results.radiometry."""
         from inspect import signature
 
-        from .radiometry import RadiometryError, forward_annuli, relative_illumination
+        from .radiometry import RadiometryError, _RunRequest, forward_annuli, relative_illumination
 
         if self.request is None or self.integrity_problems:
             raise ResultsError(RUN_NOT_READABLE, "radiometry needs the original Engine request of an intact run")
@@ -943,7 +943,9 @@ class RunResults:
         except TypeError as exc:
             raise RadiometryError(str(exc)) from None
         identity = self.identity()
-        doc = method(self.request, monitor, **request)
+        inputs = _RunRequest(self.request, _objects(self._facts().get("element_models")), self.project,
+                             self._scope_findings() or [])
+        doc = method(inputs, monitor, **request)
         if doc["request_hash"] != identity["input_hash"]:
             raise ResultsError(RUN_INPUT_MISMATCH, "the Engine request differs from this run's input")
         doc["run"] = identity
