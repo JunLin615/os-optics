@@ -118,11 +118,21 @@ def test_an_element_that_is_not_the_compiled_public_model_is_refused(project, ca
 
     if first.geometry == "sphere":
         _refused(project, catalog, replaced(radius_mm=first.radius_mm * 2), r"surface S1 differs \(radius_mm")
-        _refused(project, catalog, replaced(aperture_radius_mm=first.aperture_radius_mm / 2), r"surface S1 differs \(aperture_radius_mm")
+        # Reducing the face alone invalidates the declared side wall before binding.
+        half = first.aperture_radius_mm / 2
+        _refused(project, catalog, replaced(aperture_radius_mm=half), "wall must lie between the profile and mount")
+        # Keep the physical radius so the changed clear aperture reaches the binding check.
+        _refused(project, catalog, replaced(aperture_radius_mm=half, mount_margin_mm=first.mount_margin_mm + half),
+                 r"surface S1 differs \(aperture_radius_mm")
     else:
         _refused(project, catalog, replaced(origin_mm=(0.0, 0.0, 0.5)), r"surface S1 differs \(origin_mm")
         _refused(project, catalog, replaced(aperture=CircularAperture(radius_mm=1.2)), r"surface S1 differs \(aperture")
-    _refused(project, catalog, replaced(mount_margin_mm=first.mount_margin_mm + 2.0), r"surface S1 differs \(mount_margin_mm")
+    _refused(project, catalog, replaced(mount_margin_mm=first.mount_margin_mm + 2.0), "wall must lie between the profile and mount")
+    # Increase both rim radii together. A physically closed wall must still match the catalog.
+    wider = tuple(s.model_copy(update={"mount_margin_mm": s.mount_margin_mm + 2.0}) for s in surfaces)
+    _refused(project, catalog, _with_component(engine_request, "L1", surfaces=wider), r"surface S1 differs \(mount_margin_mm")
+    without_wall = (first, surfaces[1].model_copy(update={"profile_edge": None}), *surfaces[2:])
+    _refused(project, catalog, _with_component(engine_request, "L1", surfaces=without_wall), r"surface S2 differs \(profile_edge")
     _refused(project, catalog, replaced(interaction=AbsorberInteraction()), r"surface S1 differs \(interaction")
     _refused(project, catalog, replaced(medium_positive="air", medium_negative="air"), r"surface S1 differs \(medium_")
 

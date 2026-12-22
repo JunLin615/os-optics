@@ -232,3 +232,19 @@ def waist_radius(q: complex, wavelength_nm: float) -> float:
 def thickness(sku: str) -> float:
     surfaces = product_document(sku)["simulation_models"][0]["surfaces"]
     return float(Decimal(surfaces[-1]["vertex_z_mm"]) - Decimal(surfaces[0]["vertex_z_mm"]))
+
+
+def restore_pre_wall_request(document: dict, *owners: str) -> None:
+    """Verify and remove only the new S2 → S1 walls in a historical request copy.
+
+    Each of these solids had two faces of equal extent. Their declared opaque
+    rim now owns a side wall. Keep the original document pins and assert the
+    exact addition, including its complete value, instead of ignoring the key.
+    """
+    observed = [
+        (component["instance_id"], surface["surface_id"], surface.pop("profile_edge"))
+        for component in document["project"]["components"]
+        for surface in component.get("surfaces", [])
+        if "profile_edge" in surface
+    ]
+    assert observed == [(owner, "S2", {"edge": None, "walls_to": ["S1"], "explicit_flat": False}) for owner in owners]

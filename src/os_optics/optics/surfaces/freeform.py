@@ -30,9 +30,10 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from ..._vendor.shared_contracts.common.sag_shapes import BICONIC, XY_POLYNOMIAL, SagOps, polynomial_bound, sag_slopes, sag_value
+from ..._vendor.shared_contracts.common.sag_shapes import BICONIC, SagOps, polynomial_bound, sag_slopes, sag_value
 from ...math.vectors import dot
 from ...scene.model import SurfaceG
+from ..radial import radial_a2
 from .conic import bounded_root, sqrt_term
 
 Array = NDArray[np.float64]
@@ -55,13 +56,7 @@ def radial_quadratic(surf: SurfaceG) -> float | None:
     """Return the physical A2 in an exactly symmetric XY quadratic, or None for other two-variable forms."""
     if surf.freeform is None:
         return 0.0
-    form = surf.freeform.form
-    if surf.freeform.kind != XY_POLYNOMIAL or len(form.terms) != 2:
-        return None
-    (i, j, x), (k, l, y) = form.terms
-    if {(i, j), (k, l)} != {(2, 0), (0, 2)} or x != y:
-        return None
-    return x * form.scale * form.scale
+    return radial_a2(surf.freeform.form)
 
 
 def _rotational(surf: SurfaceG, a: Array, b: Array) -> tuple[Array, Array, Array, NDArray[np.bool_]]:
