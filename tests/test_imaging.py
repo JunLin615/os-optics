@@ -157,18 +157,23 @@ def test_an_aberration_free_lens_gives_the_airy_pattern(f8):
 # ------------------------------------------------------------------------------------------------- stand-ins for A1, B2 and C1
 
 
+# At 5 degrees the transmitted pupil extends past three beam radii. The larger disc needs
+# a finer grid for the coarse PSF to resolve the same map as the doubled grid.
+DOUBLE_GAUSS_GRID = 80
+
+
 @pytest.fixture(scope="module")
 def double_gauss():
     text = (ENGINE / "tests" / "fixtures" / "prescriptions" / "double_gauss_6.csv").read_text(encoding="utf-8")
     results = load_run(run(_lens_project(text, waist_mm=3.0, field_deg=(5.0,))))
-    return results, results.imaging("image")
+    return results, results.imaging("image", {"launch_grid": DOUBLE_GAUSS_GRID})
 
 
 def test_a1_like_double_gauss_has_a_supported_mtf_and_psf_at_every_field(double_gauss):
     _results, doc = double_gauss
     assert {q.scope.source_id for q in doc.quantities} == {"SRC", "FIELD1"}
-    for source in ("SRC#", "FIELD1#"):
-        p = _line(doc, source)
+    for source_prefix in ("SRC#", "FIELD1#"):
+        p = _line(doc, source_prefix)
         na = value(doc, p + "image_space_na")
         assert 0.14 < na < 0.2  # about F/3 with the fixture's iris, below the scalar limit
         assert doc.arrays[p + "psf"]["kernel"] == "scalar"
@@ -186,6 +191,8 @@ def test_a1_like_double_gauss_has_a_supported_mtf_and_psf_at_every_field(double_
     assert all(c.within for c in model.validity)
     # off axis the tangential and sagittal MTF differ by the aberrations
     off = _line(doc, "FIELD1#")
+    assert doc.arrays[off + "rays"]["launch_radius_beam_radii"] > 3.0
+    assert doc.arrays[off + "rays"]["launch_rim_arrivals"] == [0, 0]
     assert np.abs(np.array(doc.arrays[off + "mtf_tangential"][1:10]) - np.array(doc.arrays[off + "mtf_sagittal"][1:10])).max() > 1e-3
 
 
@@ -198,7 +205,7 @@ def test_on_axis_the_tangential_and_sagittal_mtf_exchange_with_the_polarization(
     text = (ENGINE / "tests" / "fixtures" / "prescriptions" / "double_gauss_6.csv").read_text(encoding="utf-8")
     turned = _lens_project(text, waist_mm=3.0)
     turned["components"][0]["source_model"]["polarization"] = {"kind": "LINEAR", "angle_deg": 90}
-    other = load_run(run(turned)).imaging("image")
+    other = load_run(run(turned)).imaging("image", {"launch_grid": DOUBLE_GAUSS_GRID})
     on, on_turned = _line(doc, "SRC#"), _line(other, "SRC#")
     assert doc.arrays[on + "mtf_tangential"] == pytest.approx(other.arrays[on_turned + "mtf_sagittal"], abs=1e-6)
     assert doc.arrays[on + "mtf_sagittal"] == pytest.approx(other.arrays[on_turned + "mtf_tangential"], abs=1e-6)

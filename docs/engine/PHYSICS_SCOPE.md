@@ -2942,8 +2942,12 @@ analysis document (`AnalysisResultV1`, analysis `IMAGING`).
 
 **Rays.** Each field is a spectral line of a beam source of the run. Its light is traced again from the run's own Engine request with the source's pupil rays replaced by a
 square grid over a launch disc (`SourceG.pupil_layout`: the tracer's pupil launch is the only place it is read; the untraced-light probes and interference are not run). The disc
-starts at 2 beam radii and grows by 1.5 until the system's apertures cut rays (up to the request's `max_launch_radius_beam_radii`, default 16), then is fitted to the light that passes: the vignetted pupil
-(`rays.pupil` `APERTURE`). Where no aperture cuts the disc within that reach the system's pupil is not bounded: the field is analysed on the disc of 2 beam radii, exactly as a request that
+starts at 2 beam radii and grows by a factor of 1.5 (up to `max_launch_radius_beam_radii`, default 16). Off axis, one side can be vignetted while the other extends past
+the launch circle. The search therefore requires an outer band one grid pitch wide free of arriving rays before fitting the disc to the outermost arrival plus two pitches
+(`rays.pupil` `APERTURE`). Both final grids are checked when refinement is enabled. A partly blocked disc still touching the rim at the limit or after fitting leaves
+the field `OUT_OF_MODEL_SCOPE` with `PUPIL_UNDERSAMPLED`. An empty band is evidence at the sampled resolution and cannot rule out a disconnected pupil beyond it.
+[The tilted stop test](../../tests/test_imaging_launch_disc.py) checks the [search](../../src/os_optics/results/imaging.py) against the projected pupil area and spot RMS.
+Where no aperture cuts the disc within that reach the system's pupil is not bounded: the field is analysed on the disc of 2 beam radii, exactly as a request that
 states `launch_radius_beam_radii` 2 (`rays.pupil` `LAUNCH_DISC`, `rays.pupil_search_radii`), and every number of the field says it stands on that stand-in pupil -- state `UNKNOWN` with reason
 `PUPIL_NOT_BOUNDED` beside the value and a `value_basis` of kind `ESTIMATE` with the assumption `UNIFORM_PUPIL` (2 beam radii): it is the image of a uniformly lit disc of that size, not of the
 system's pupil and not of the beam's own Gaussian profile. A stated `launch_radius_beam_radii` is the caller's pupil and its numbers are `KNOWN`. The pupil is

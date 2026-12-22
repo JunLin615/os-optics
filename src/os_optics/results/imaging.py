@@ -4,8 +4,9 @@
 Rays. Each field (a source's spectral line) is traced again (``results.imaging_trace``) with a square grid of rays over a disc
 that overfills the system's aperture stop: the apertures cut it to the vignetted pupil, launched uniformly (a point object, at
 infinity for a collimated source). The disc is the request's (``launch_radius_beam_radii``), or it is found: grown from
-``LAUNCH_START_RADII`` beam radii by ``LAUNCH_GROWTH`` until an aperture cuts it, up to the request's
-``max_launch_radius_beam_radii``, then fitted to the light that passes (``rays.pupil`` ``APERTURE``). Where no aperture cuts it
+``LAUNCH_START_RADII`` beam radii by ``LAUNCH_GROWTH`` until a full grid pitch at the rim is clear of arriving rays, up to the
+request's ``max_launch_radius_beam_radii``, then fitted to the light that passes (``rays.pupil`` ``APERTURE``). A partly vignetted
+field still touching the rim at the limit or after fitting is ``PUPIL_UNDERSAMPLED``. Where no aperture cuts the beam
 within that reach the system's pupil is not bounded, and the field is analysed on the disc of ``LAUNCH_START_RADII`` beam
 radii, exactly as a request that states that radius (``rays.pupil`` ``LAUNCH_DISC``, ``rays.pupil_search_radii``): every
 number of the field is then that of a uniformly lit disc of that size, not of the system's pupil and not of the beam's own
@@ -99,7 +100,7 @@ MM_TO_UM = 1000.0
 SIGNIFICANT_DIGITS = 9
 ROUNDING_SHARE = 10.0 ** (1 - SIGNIFICANT_DIGITS)
 MAP_ROUNDING = 1e-9
-#: The launch disc starts at this many beam radii and grows by ``LAUNCH_GROWTH`` until an aperture cuts it, up to the request's
+#: The launch disc starts at this many beam radii and grows by ``LAUNCH_GROWTH`` until its rim is clear, up to the request's
 #: ``max_launch_radius_beam_radii``; where none does, the disc of ``LAUNCH_START_RADII`` is the pupil the field is analysed on.
 LAUNCH_START_RADII = 2.0
 LAUNCH_GROWTH = 1.5
@@ -693,6 +694,17 @@ def _trace(results: Any, monitor: str, source: str, preferred: dict[tuple[str, f
     return {wavelength: rays for (src, wavelength), rays in traced.items() if src == source}
 
 
+def _launch_rim_arrivals(rays: FieldRays) -> int:
+    """Count arrivals within one pitch of the launch circle, including between the grid axes.
+
+    The outermost row or column alone misses the oblique parts of a circular boundary. An empty
+    band leaves at least one blocked neighbour outward in each grid direction at this sampling.
+    """
+
+    x, y = rays.grid.offsets.T
+    return int(np.count_nonzero(rays.arrived & (np.hypot(x, y) >= rays.grid.radius - rays.grid.step)))
+
+
 def imaging(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
     """The imaging analysis of the run ``results`` at the observation plane ``monitor`` (module docstring)."""
 
@@ -780,20 +792,43 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
         quantities.append(Quantity(quantity_id=prefix + name, name=label, unit=unit, scope=scope, state=QuantityState.KNOWN,
                                    value=None if value is None else _sig(value), values_ref=values_ref, basis=basis, convergence=convergence))
 
-    # the launch disc: the request's, or grown until an aperture cuts it and then fitted to the light that passes
+    def trace(radius: float, size: int) -> FieldRays | None:
+        return _trace(results, monitor, source, preferred, size, radius, request.crossing_index).get(wavelength)
+
+    def undersampled(detail: str) -> None:
+        add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.OUT_OF_MODEL_SCOPE,
+            reason="PUPIL_UNDERSAMPLED", message=f"{detail}: increase max_launch_radius_beam_radii or launch_grid")
+
+    # One clipped ray establishes vignetting, but an off-axis pupil can still extend beyond the
+    # opposite side of the disc. Keep the original search sequence for a fully open disc.
     count = request.launch_grid
     stated = request.launch_radius_beam_radii is not None
     radius = request.launch_radius_beam_radii or LAUNCH_START_RADII
+    limit = request.max_launch_radius_beam_radii
     stand_in: ValueBasis | None = None
-    traced = _trace(results, monitor, source, preferred, count, radius, request.crossing_index).get(wavelength)
-    while not stated and traced is not None and bool(traced.arrived.all()) and radius * LAUNCH_GROWTH <= request.max_launch_radius_beam_radii:
-        radius *= LAUNCH_GROWTH
-        traced = _trace(results, monitor, source, preferred, count, radius, request.crossing_index).get(wavelength)
+    traced = trace(radius, count)
+    partially_open = False
+    while not stated and traced is not None and traced.arrived.any():
+        if traced.arrived.all():
+            if radius * LAUNCH_GROWTH > limit:
+                break
+        elif not _launch_rim_arrivals(traced):
+            break
+        else:
+            partially_open = True
+            if radius >= limit:
+                undersampled(f"the vignetted pupil still reaches the launch rim at {radius:g} beam radii")
+                return
+        radius = min(radius * LAUNCH_GROWTH, limit)
+        traced = trace(radius, count)
     if traced is not None and traced.problem == PUPIL_RAYS_MISSING:
         add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.OUT_OF_MODEL_SCOPE,
             reason=PUPIL_RAYS_MISSING,
             message="the tracer did not launch the imaging pupil grid for this field (for example, a beam whose waist "
                     "is outside the paraxial Gaussian scope): no pupil rays are available for imaging analysis")
+        return
+    if partially_open and (traced is None or not traced.arrived.any() or traced.arrived.all()):
+        undersampled("enlarging the launch disc lost the sampled pupil boundary")
         return
     if traced is None or not bool(traced.arrived.any()):
         add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.UNKNOWN, reason="NO_ARRIVAL",
@@ -807,17 +842,16 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
         # search starts from, exactly as a request that states it, and every number says it stands on that stand-in pupil
         radius = LAUNCH_START_RADII
         stand_in = ValueBasis(kind=ValueKind.ESTIMATE, assumed=(Assumed(input=AssumedInput.UNIFORM_PUPIL, value=LAUNCH_START_RADII, unit="beam_radii"),))
-        traced = _trace(results, monitor, source, preferred, count, radius, request.crossing_index).get(wavelength)
+        traced = trace(radius, count)
     elif not stated:
         launched = traced.grid.offsets[traced.arrived]
         fitted = float(np.sqrt((launched * launched).sum(axis=1)).max()) + LAUNCH_FIT_STEPS * traced.grid.step
         if fitted < radius:
             radius = fitted
-            traced = _trace(results, monitor, source, preferred, count, radius, request.crossing_index).get(wavelength)
+            traced = trace(radius, count)
     # (the doubled grid, traced only for the convergence evidence)
     check = request.convergence
-    finer = _trace(results, monitor, source, preferred, min(2 * count, 2 * MAX_LAUNCH_GRID), radius, request.crossing_index).get(wavelength) \
-        if check else traced
+    finer = trace(radius, min(2 * count, 2 * MAX_LAUNCH_GRID)) if check else traced
     if (traced is not None and traced.problem == PUPIL_RAYS_MISSING) or (finer is not None and finer.problem == PUPIL_RAYS_MISSING):
         add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.OUT_OF_MODEL_SCOPE,
             reason=PUPIL_RAYS_MISSING,
@@ -825,10 +859,18 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
                     "is outside the paraxial Gaussian scope): no pupil rays are available for imaging analysis")
         return
     if traced is None or finer is None or not bool(traced.arrived.any()) or not bool(finer.arrived.any()):
+        if not stated and pupil == PUPIL_APERTURE:
+            undersampled("fitting or refining the launch grid lost the sampled pupil")
+            return
         add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.UNKNOWN, reason="NO_ARRIVAL",
             message="the fitted launch disc leaves no ray on the image plane")
         return
-    levels = [_Level(traced, request, plane), _Level(finer, request, plane)] if check else [_Level(traced, request, plane)]
+    grids = (traced, finer) if check else (traced,)
+    rim_counts = [_launch_rim_arrivals(grid) for grid in grids]
+    if not stated and pupil == PUPIL_APERTURE and any(rim_counts):
+        undersampled(f"the fitted pupil reaches the launch rim at {radius:g} beam radii")
+        return
+    levels = [_Level(grid, request, plane) for grid in grids]
     coarse_level, fine_level = levels[0], levels[-1]
     refine = f"launch_grid {count} doubled"
 
@@ -845,7 +887,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
 
     arrays[f"{prefix}rays"] = {"launch_radius_beam_radii": _sig(radius), "pupil": pupil, "pupil_search_radii": None if stated else _sig(searched),
                                "launch_grid": [count, 2 * count] if check else [count],
-                               "rays_arrived": [lv.count for lv in levels],
+                               "rays_arrived": [lv.count for lv in levels], "launch_rim_arrivals": rim_counts,
                                "rays_without_neighbours": [lv.isolated for lv in levels], "path_id": fine_level.rays.path_id,
                                "crossing_index": fine_level.rays.crossing_index, "reference_point_mm": [_sig(float(c)) for c in fine_level.reference],
                                "image_axis": [_sig(float(c)) for c in fine_level.axis], "tangential_axis": [_sig(float(c)) for c in fine_level.tangential],

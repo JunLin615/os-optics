@@ -1481,6 +1481,11 @@ its model basis (`models`: the geometric ray bundle, the geometric MTF and the s
 per axis (with `convergence` true). `arrays` holds per field `rays` (launch disc, `pupil` -- `APERTURE` or `LAUNCH_DISC` -- and `pupil_search_radii`, rays arrived, path and crossing, reference point, axes, sphere radius), `psf` (window share of the light, half width, samples,
 peak, Nyquist and cut-off frequencies, kernel; with `include_psf_map` the map in 1/µm²) and `encircled_energy`. `settings.random_seed` is null: the sampling is deterministic.
 
+For each grid, `rays.launch_rim_arrivals` counts arrivals within one pitch of the launch circle. A stated radius fixes the incident disc even when this count is positive.
+Automatic sampling expands a partly vignetted disc until the rim clears. If it cannot establish that margin, `<source>#<index>.field` gives
+`OUT_OF_MODEL_SCOPE` / `PUPIL_UNDERSAMPLED` and the analysis withholds the spot and other metrics of that line. Increase `max_launch_radius_beam_radii` or
+`launch_grid`. Refining a grid alone can reproduce the same truncated pupil. See the [tilted stop example](../../tests/test_imaging_launch_disc.py).
+
 **Polychromatic transfer.** With `polychromatic: true` and diffraction enabled, the analysis also returns
 `<source>#poly.` quantities for each beam source (analysis version 1.3). The default remains version 1.2 and
 the per-line quantities keep their original meanings. A request may give positive `spectral_weights` in
