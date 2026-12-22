@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..optical_view.surface_mesh import Circle, Polygon
+from ..optical_view.surface_mesh import Circle, Polygon, Profile
 from .bodies import UNIT_ENVELOPE, envelope_body
 from .bodies import AIR, SURROUNDINGS, Convex, Facets, OpticalBody, Patch, Plate, Slab, Vec3, design_solid, material_name, outline_point
 from .report import (ERROR, INFO, UNDETERMINED_CONTACT, WARNING, WITHIN_CHORD_DEVIATION, ZONE_CLEAR_APERTURE, ZONE_OUTSIDE_CLEAR_APERTURE,
@@ -35,9 +35,8 @@ COAXIAL_TOLERANCE_MM = 1e-9
 #: BOX_ALLOWANCE_MM) outside that box: it lies outside the other body, deeper candidates come from nearer points.
 BOX_MARGIN = 0.1
 BOX_ALLOWANCE_MM = 1e-3
-#: The pattern search stops below this step (fraction of a patch); a value this much (relative) beyond a limit exceeds it.
+#: The pattern search stops below this step (fraction of a patch).
 MIN_STEP = 1e-9
-RELATIVE_EPS = 1e-12
 #: A surface lies on a face this close to its plane (mm, and in the cosine of their normals); a point is on an outline or in
 #: an aperture this close to it (mm).
 ON_FACE_MM = 1e-6
@@ -280,14 +279,15 @@ def _domain_issues(body: OpticalBody) -> list[SolidIssue]:
         if math.isinf(limit) or outline is None:
             continue
         reach, (x, y) = _reach(outline, profile.cylinder_axis)
-        if reach > limit * (1.0 + RELATIVE_EPS) + TOLERANCE_MM:
+        # A contact tolerance cannot extend a conic's domain. Its endpoint also defines the entire platform.
+        if profile.sag(x, y) is None:
             what = "its edge" if surface.edge is not None else "the element outline"
             issues.append(SolidIssue(
                 "SAG_DOMAIN_INSIDE_OUTLINE", ERROR,
-                f"surface {surface.surface_id}'s profile is defined out to {_r(limit, 4):g} mm from its axis, but {what} "
-                f"reaches {_r(reach, 4):g} mm: the surface does not exist over its whole outline",
+                f"surface {surface.surface_id}'s profile is defined out to {limit:.15g} mm from its axis, but {what} "
+                f"reaches {reach:.15g} mm: the surface does not exist over its whole outline",
                 body.instance_id, body.member_id, surface.surface_id, local_position_mm=_rv((x, y, surface.vertex_z)), value_mm=_r(limit),
-                limit_mm=_r(reach), zone=_zone(_ends_inside(limit, surface.aperture, profile.cylinder_axis))))
+                limit_mm=_r(reach), zone=_zone(_ends_inside(profile, surface.aperture))))
     for surface in body.posed:
         if surface.radius_mm is None and surface.sag is None:
             continue
@@ -305,20 +305,21 @@ def _domain_issues(body: OpticalBody) -> list[SolidIssue]:
         if math.isinf(limit) or outline is None:
             continue
         reach, (x, y) = _reach(outline, profile.cylinder_axis)
-        if reach > limit * (1.0 + RELATIVE_EPS) + TOLERANCE_MM:
+        if profile.sag(x, y) is None:
             issues.append(SolidIssue(
                 "SAG_DOMAIN_INSIDE_OUTLINE", ERROR,
-                f"surface {surface.surface_id}'s profile is defined out to {_r(limit, 4):g} mm from its axis, but the face it lies on "
-                f"reaches {_r(reach, 4):g} mm: the surface does not exist over its whole face",
+                f"surface {surface.surface_id}'s profile is defined out to {limit:.15g} mm from its axis, but the face it lies on "
+                f"reaches {reach:.15g} mm: the surface does not exist over its whole face",
                 body.instance_id, body.member_id, surface.surface_id, value_mm=_r(limit), limit_mm=_r(reach),
-                zone=_zone(_ends_inside(limit, _aperture(surface), profile.cylinder_axis))))
+                zone=_zone(_ends_inside(profile, _aperture(surface)))))
     return issues
 
 
-def _ends_inside(limit: float, aperture: Circle | Polygon, cylinder_axis: str | None) -> bool:
-    """Whether a profile defined out to ``limit`` from its axis ends inside the clear ``aperture``."""
+def _ends_inside(profile: Profile, aperture: Circle | Polygon) -> bool:
+    """Whether a conic is undefined at the farthest point of the clear aperture."""
 
-    return _reach(aperture, cylinder_axis)[0] > limit * (1.0 + RELATIVE_EPS) + TOLERANCE_MM
+    _, (x, y) = _reach(aperture, profile.cylinder_axis)
+    return profile.sag(x, y) is None
 
 
 def _posed_outline(body: OpticalBody, surface: Any) -> Polygon | None:

@@ -16,6 +16,7 @@ import pytest
 from declared_helpers import compound_model, cylinder, declared_component, nbk7, sequence, surface, with_models
 from local_helpers import arrivals, plane, project, source
 from os_optics import ValidationRequest, validate, validate_with_ray_paths
+from os_optics._vendor.shared_contracts.common.sag_shapes import SagForm
 from os_optics._vendor.shared_contracts.design_catalog import SurfaceSequenceModelV1
 from os_optics.cli import main
 from os_optics.local import LocalRunError, load_project, lower_project
@@ -25,6 +26,7 @@ from os_optics.optical_solids import (
     EdgeThicknessBand, PlacedBody, PlacedElement, RimSpec, body_key, body_of, element_issues, flat_rim_request,
     inspect_lowered, inspect_optical_solids, rim_section, with_rims,
 )
+from os_optics.optical_view.surface_mesh import Profile
 
 IDENTITY = (1.0, 0.0, 0.0, 0.0)
 ORIGIN = (0.0, 0.0, 0.0)
@@ -48,6 +50,49 @@ def _project(model, *, member=False):
     components = [source(position=(-20.0, 0.0, 0.0), waist_mm=0.1),
                   declared_component("E", "lens", "unit" if member else "glass")]
     return with_models(project(components, [plane("P", (20.0, 0.0, 0.0))]), models, [nbk7()])
+
+
+@pytest.mark.parametrize("radius", [5.0, 7.0])
+@pytest.mark.parametrize("additive", [False, True])
+def test_conic_domain_end_has_one_height_and_radial_normal_for_both_signs_of_roundoff(radius, additive):
+    # 1 - (1/R)^2 R^2 rounds negative at 5 mm and positive at 7 mm.
+    form = SagForm("XY_POLYNOMIAL", terms=((2, 0, 0.00198),), scale=1.0) if additive else None
+    profile = Profile(curvature=1 / radius, coefficients=(0.0000008,), form=form)
+    expected = radius + 0.0000008 * radius**4 + (0.00198 * radius**2 if additive else 0.0)
+    assert profile.sag(radius, 0) == pytest.approx(expected, abs=1e-14)
+    assert profile.normal(radius, 0) == (-1.0, 0.0, 0.0)
+    assert profile.sag_normal(radius, 0) == pytest.approx((expected, -1.0, 0.0, 0.0), abs=1e-14)
+    for evaluate in (profile.sag, profile.normal, profile.sag_normal):
+        assert evaluate(radius + 1e-7, 0) is None
+
+
+def test_a_real_crossing_on_a_hemispherical_platform_cannot_disappear_at_the_domain_end():
+    a = surface(1, "0", radius="5", aspheric_coefficients=["0.00008"], clear="4.5", edge_radius_mm="5")
+    b = surface(2, "7", radius="-10", conic="-1", clear="4.5")
+    model = sequence([a, b], ["N-BK7"], edge="7.5")
+    body = body_of(_element(model))
+    for tested in (body, with_rims(body, {"S1": RimSpec(7.5)})):
+        assert tested.surfaces[0].z(7.5, 0) == pytest.approx(5.05)
+        (error,), (gap,) = element_issues(tested)
+        assert error.code == "SURFACES_INTERSECT" and error.reason == "FINITE_BODY_INTERSECTION"
+        assert gap["min_at_mm"] == [7.5, 0.0]
+        # The rear parabola is at 7 - 7.5^2/20, while the platform stays at 5 + 0.00008 * 5^4.
+        assert gap["min_thickness_mm"] == -0.8625
+    with pytest.raises(LocalRunError, match="SURFACES_INTERSECT"):
+        lower_project(_project(model))
+
+
+def test_contact_tolerance_cannot_extend_the_domain_of_a_platform():
+    a = surface(1, "0", radius="5", aspheric_coefficients=["0.00008"], clear="4.5", edge_radius_mm="5")
+    b = surface(2, "8", clear="7.5")
+    good = sequence([a, b], ["N-BK7"], edge="7.5")
+    lowered = lower_project(_project(good))
+    assert lowered.solids.valid
+    assert lowered.solids.elements[0]["gaps"][0]["min_thickness_mm"] == 2.95
+
+    good["surfaces"][0]["edge_radius_mm"] = "5.0000001"
+    with pytest.raises(LocalRunError, match="SAG_DOMAIN_INSIDE_OUTLINE"):
+        lower_project(_project(good))
 
 
 def test_extrapolation_and_finite_thickness_are_measured_at_the_same_point():

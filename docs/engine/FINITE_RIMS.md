@@ -29,6 +29,10 @@ body already uses. No display mesh enters the section. All lengths use mm.
 
 * In element coordinates, let p be a face's original edge, z(r) its height including the vertex,
   and R the requested shoulder radius. The sharp platform level is z(p).
+  At the conic domain edge the [profile](../../src/os_optics/optical_view/surface_mesh.py)
+  treats a dimensionless radicand within `8 * ulp(1.0)` of zero as zero for both height and normal.
+  A more negative radicand makes the endpoint undefined and the solid invalid. The contact
+  tolerance in millimetres applies only after the faces exist.
 * Let s be the sign of the terminal slope and n the +Z-side unit normal at radius r.
   The tangent point a solves `z(a) + s R (1 - n_z(a)) = z(p)`. It must lie at or beyond the clear
   radius. The horizontal tangency is at `b = a + R |n_x(a)|`, with `a < p < b`.
