@@ -143,6 +143,8 @@ PEAK_PASSES = 2
 MIN_IMAGE_SINE = 1e-6
 #: Directions closer than this to the plane's normal leave the tangential direction to the plane's u axis.
 AXIS_TOLERANCE = 1e-9
+#: Roundoff for reusing a Debye map across wavelengths, in direction components and axial offset in waves.
+FRAME_ALIGNMENT_ROUNDOFF = 32 * np.finfo(float).eps
 #: The diffraction quantities of a field (``diffraction``): computed from the point spread function, or not at all.
 DIFFRACTION_QUANTITIES = ("strehl_ratio", "mtf_tangential", "mtf_sagittal", "diffraction_limited_mtf_tangential",
                           "diffraction_limited_mtf_sagittal", "encircled_radius_50", "encircled_radius_80",
@@ -445,7 +447,7 @@ def _line_spread(level: _Level, result: dict[str, Any], request: ImagingRequestV
         return failed("SPECTRAL_AXES_INCOMPATIBLE")
     # Parallel maps in the same plane only need the phase ramp of their displacement. Otherwise
     # re-evaluate the existing direction-space Debye sum, including the axial component of the offset.
-    epsilon = 32 * np.finfo(float).eps
+    epsilon = FRAME_ALIGNMENT_ROUNDOFF
     aligned = (np.max(np.abs(level.axis - frame.axis)) <= epsilon
                and np.max(np.abs(level.tangential - frame.tangential)) <= epsilon
                and abs(float(dot(level.reference - frame.reference, frame.axis))) <= epsilon * level.wavelength_mm)

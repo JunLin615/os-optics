@@ -19,6 +19,14 @@ if TYPE_CHECKING:
     from .checks import PlacedBody
 
 
+#: Bisections to locate a shoulder tangency, stopping earlier at adjacent representable radii.
+_SHOULDER_BISECTIONS = 64
+#: Maximum axial mismatch between the tangent arc and the platform at the solved radius (mm).
+_TANGENCY_TOL_MM = 1e-10
+#: Below this absolute direction cosine the lens axis is effectively parallel to the design-Z planes.
+_MIN_AXIS_Z = 1e-12
+
+
 def _finite(value: float) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
@@ -137,7 +145,7 @@ def _tangent(surface: CoaxialSurface, end: float, platform: float, radius: float
     right = end
     if left >= right or residual(left)[0] > 0:
         raise ValueError(f"{surface.surface_id}: shoulder does not fit outside the clear aperture")
-    for _ in range(64):
+    for _ in range(_SHOULDER_BISECTIONS):
         mid = (left + right) / 2
         if mid == left or mid == right:
             break
@@ -147,7 +155,7 @@ def _tangent(surface: CoaxialSurface, end: float, platform: float, radius: float
             left = mid
     error, sine = residual(left)
     finish = left + radius * sine
-    if not (left < end < finish and sine < 1) or abs(error) > 1e-10:
+    if not (left < end < finish and sine < 1) or abs(error) > _TANGENCY_TOL_MM:
         raise ValueError(f"{surface.surface_id}: no tangent shoulder straddles the profile edge")
     return Shoulder(left, finish, radius, platform - sign * radius, sign)
 
@@ -244,7 +252,7 @@ def rim_section(placed: PlacedBody, *, radius_mm: float | None = None,
     if axial_band_mm is not None:
         if len(axial_band_mm) != 2 or not all(_finite(x) for x in axial_band_mm) or axial_band_mm[0] > axial_band_mm[1]:
             raise ValueError("the design-Z band requires two finite ordered limits")
-        if abs(axis[2]) < 1e-12:
+        if abs(axis[2]) < _MIN_AXIS_Z:
             raise ValueError("a radial bound requires the lens axis to cross the design-Z planes")
         x, y, z0 = placed.position_mm
         offsets = ((z - z0) / axis[2] for z in axial_band_mm)

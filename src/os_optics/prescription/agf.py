@@ -32,10 +32,13 @@ from .._vendor.shared_contracts.design_catalog.optical_catalog import (
     PublicMaterialV1,
     SellmeierDispersionV1,
 )
+from ..units import NM_PER_UM
 from .air_band import private_vacuum_band
 from .errors import PrescriptionErrorCode as E, SourceLocation, refuse
 from .surface_table import C_LINE_AIR_NM, D_LINE_AIR_NM, F_LINE_AIR_NM
 
+#: Limit the absolute base-10 exponent of a nonzero AGF number before converting units or evaluating a law.
+_MAX_AGF_EXPONENT = 300
 # Allow the rounding of nominal d-line data in a glass catalogue. Check only lines in the stated law band.
 ND_TOLERANCE = Decimal("0.00005")
 VD_TOLERANCE = Decimal("0.01")
@@ -143,7 +146,7 @@ class AgfCatalog:
 
 def _number(text: str) -> Decimal:
     value = read_decimal(text)
-    if value is None or (value and abs(value.adjusted()) > 300):
+    if value is None or (value and abs(value.adjusted()) > _MAX_AGF_EXPONENT):
         raise ValueError(f"invalid AGF number {text!r}")
     return value
 
@@ -194,7 +197,7 @@ def _record(source: AgfSource, tag: str, material_id: str, row: int, lines: list
             if len(words) != 4:
                 raise ValueError("IT needs wavelength in um, internal transmittance and sample thickness in mm")
             wave, fraction, depth = map(_number, words[1:])
-            transmission.append((wave * 1000, fraction, depth))
+            transmission.append((wave * NM_PER_UM, fraction, depth))
         elif key in {"CD", "LD", "TD"}:
             if key in fields:
                 raise ValueError(f"duplicate {key} line")
@@ -202,7 +205,7 @@ def _record(source: AgfSource, tag: str, material_id: str, row: int, lines: list
     if len(fields.get("LD", ())) != 2:
         raise ValueError("expected an LD wavelength interval in um")
     law = _law(formula, fields.get("CD", []))
-    band = tuple(decimal_to_string(x * 1000) for x in fields["LD"])
+    band = tuple(decimal_to_string(x * NM_PER_UM) for x in fields["LD"])
     reference = IndexReferenceV1(
         wavelength="AIR", index="RELATIVE_TO_AIR", reference_air=STANDARD_REFERENCE_AIR,
         source_band_nm=band, stated_by="CATALOGUE_FORMAT", basis="AGF CD and LD use air wavelengths and relative indices.")

@@ -26,7 +26,31 @@ from .quantity import MODELED, modeled, unavailable
 MODEL = "direct_incoherent_radiometry"
 _METRICS = ("geometric_acceptance", "bulk_acceptance", "interface_acceptance", "acceptance")
 _BASIS = ("geometric", "bulk extinction only", "interfaces and stops only", "all direct losses")
+#: Upper bound on the number of rays traced together, also the maximum size of a pilot sample.
 _BATCH = 4096
+#: Object-side illumination spans at most a hemisphere.
+_HEMISPHERE_DEG = 90.0
+#: Fine reverse grid defaults and inclusive bounds. The comparison grid halves each density
+#: and uses one fewer boundary bisection.
+_DEFAULT_ROWS = 128
+_DEFAULT_CHORD_SEGMENTS = 96
+_DEFAULT_ORDER = 8
+_DEFAULT_BISECTIONS = 18
+_ROW_LIMITS = (8, 4096)
+_SEGMENT_LIMITS = (8, 2048)
+_ORDER_LIMITS = (4, 64)
+_BISECTION_LIMITS = (4, 48)
+#: Allowed relative differences between coarse and fine estimates for each integration method.
+_REVERSE_REL_TOL = 0.01
+_FORWARD_REL_TOL = 0.1
+#: Sobol proposals per angular stratum. A nonempty pilot shares the same minimum.
+_DEFAULT_SAMPLES = 16384
+_MIN_SAMPLES = 32
+_MAX_SAMPLES = 2**24
+_MAX_SEED = 2**32 - 1
+#: Keep one quarter of the proposal density on the full cube even when a pilot box is available.
+_FULL_CUBE_SHARE = 0.25
+_PILOT_BOX_SHARE = 1.0 - _FULL_CUBE_SHARE
 Spectrum = Sequence[tuple[float, float]]
 
 
@@ -55,7 +79,7 @@ def _setup(request: ValidationRequest | dict, observation_id: str, spectrum: Spe
     if sampling["relative_tolerance"] >= 1.0:
         raise RadiometryError("relative_tolerance must be less than one")
     half_angle_deg = _number(half_angle_deg, "half_angle_deg")
-    if half_angle_deg > 90:
+    if half_angle_deg > _HEMISPHERE_DEG:
         raise RadiometryError("the illumination half-angle must not exceed 90 degrees")
     if math.cos(math.radians(half_angle_deg)) == 1:
         raise RadiometryError("the illumination cone is too narrow to resolve")
@@ -249,14 +273,24 @@ def _report(pairs: list[tuple[_Estimate, _Estimate]], weights: list[float], tole
     if not any(e.no_index or e.unknown_bulk or e.unknown_interfaces or e.failed_intersections or e.missed_nodes
                for e in estimates):
         delta = abs(math.fsum(w * float(f.values[-1] - c.values[-1]) for (c, f), w in zip(pairs, weights, strict=True)))
+    # Count work and unresolved samples at both densities. Hits and split chords describe
+    # only the fine grid used for the reported acceptance. Keep every count an exact integer.
+    rays = hits = split_chords = 0
+    missed_nodes = refined_nodes = failed_intersections = unknown_interfaces = 0
+    for coarse, fine in pairs:
+        hits += fine.hits
+        split_chords += fine.split_chords
+        for estimate in (coarse, fine):
+            rays += estimate.rays
+            missed_nodes += estimate.missed_nodes
+            refined_nodes += estimate.refined_nodes
+            failed_intersections += estimate.failed_intersections
+            unknown_interfaces += estimate.unknown_interfaces
     row["diagnostics"] = {
         "converged": valid, "refinement_delta_sr": delta,
-        "rays": sum(e.rays for e in estimates), "hits": sum(e.hits for _, e in pairs),
-        "split_chords": sum(e.split_chords for _, e in pairs),
-        "missed_nodes": sum(e.missed_nodes for e in estimates),
-        "refined_nodes": sum(e.refined_nodes for e in estimates),
-        "failed_intersections": sum(e.failed_intersections for e in estimates),
-        "unknown_interfaces": sum(e.unknown_interfaces for e in estimates),
+        "rays": rays, "hits": hits, "split_chords": split_chords,
+        "missed_nodes": missed_nodes, "refined_nodes": refined_nodes,
+        "failed_intersections": failed_intersections, "unknown_interfaces": unknown_interfaces,
     }
     return row
 
@@ -303,9 +337,9 @@ def _integrate(pupil: Pupil, nm: float, count: int,
 
 def relative_illumination(
     request: ValidationRequest | dict, observation_id: str, *, radii_mm: Sequence[float], spectrum: Spectrum,
-    half_angle_deg: float = 90.0, hood: Mapping[str, float] | None = None, rows: int = 128,
-    chord_segments: int = 96, quadrature_order: int = 8, boundary_iterations: int = 18,
-    relative_tolerance: float = 0.01,
+    half_angle_deg: float = _HEMISPHERE_DEG, hood: Mapping[str, float] | None = None, rows: int = _DEFAULT_ROWS,
+    chord_segments: int = _DEFAULT_CHORD_SEGMENTS, quadrature_order: int = _DEFAULT_ORDER,
+    boundary_iterations: int = _DEFAULT_BISECTIONS, relative_tolerance: float = _REVERSE_REL_TOL,
 ) -> dict[str, Any]:
     """Evaluate fixed image points by reverse integration over the actual transmitted pupil.
 
@@ -315,10 +349,10 @@ def relative_illumination(
     The fine grid and a half-density grid must agree per wavelength. A refinement difference
     is a resolution diagnostic, not a bound on unobserved narrow intervals.
     """
-    _integer(rows, "rows", 8, 4096)
-    _integer(chord_segments, "chord_segments", 8, 2048)
-    _integer(quadrature_order, "quadrature_order", 4, 64)
-    _integer(boundary_iterations, "boundary_iterations", 4, 48)
+    _integer(rows, "rows", *_ROW_LIMITS)
+    _integer(chord_segments, "chord_segments", *_SEGMENT_LIMITS)
+    _integer(quadrature_order, "quadrature_order", *_ORDER_LIMITS)
+    _integer(boundary_iterations, "boundary_iterations", *_BISECTION_LIMITS)
     tolerance = _number(relative_tolerance, "relative_tolerance")
     if not isinstance(radii_mm, (Sequence, np.ndarray)) or isinstance(radii_mm, (str, bytes)):
         raise RadiometryError("radii_mm must be a sequence of radii")
@@ -367,12 +401,12 @@ def _importance(q: Array, box: tuple[Array, Array] | None) -> Array:
     if box is None:
         return np.ones(len(q))
     lower, upper = box
-    full = q[:, 0] < 0.25
-    q[full, 0] *= 4
-    q[~full, 0] = (q[~full, 0] - 0.25) / 0.75
+    full = q[:, 0] < _FULL_CUBE_SHARE
+    q[full, 0] /= _FULL_CUBE_SHARE
+    q[~full, 0] = (q[~full, 0] - _FULL_CUBE_SHARE) / _PILOT_BOX_SHARE
     q[~full] = lower + q[~full] * (upper - lower)
     inside = np.all((q >= lower) & (q < upper), axis=1)
-    return 1.0 / (0.25 + inside * (0.75 / np.prod(upper - lower)))
+    return 1.0 / (_FULL_CUBE_SHARE + inside * (_PILOT_BOX_SHARE / np.prod(upper - lower)))
 
 
 def _annuli(line: PupilLine, annuli: list[tuple[float, float]], edges: list[float], count: int,
@@ -405,9 +439,9 @@ def _annuli(line: PupilLine, annuli: list[tuple[float, float]], edges: list[floa
 
 def forward_annuli(
     request: ValidationRequest | dict, observation_id: str, *, annuli_mm: Sequence[tuple[float, float]],
-    spectrum: Spectrum, half_angle_deg: float = 90.0, hood: Mapping[str, float] | None = None,
-    angular_breaks_deg: Sequence[float] = (), samples_per_stratum: int = 16384, seed: int = 0,
-    relative_tolerance: float = 0.1, pilot_samples_per_stratum: int = 0,
+    spectrum: Spectrum, half_angle_deg: float = _HEMISPHERE_DEG, hood: Mapping[str, float] | None = None,
+    angular_breaks_deg: Sequence[float] = (), samples_per_stratum: int = _DEFAULT_SAMPLES, seed: int = 0,
+    relative_tolerance: float = _FORWARD_REL_TOL, pilot_samples_per_stratum: int = 0,
 ) -> dict[str, Any]:
     """Independently estimate finite-annulus mean acceptance from object-side scrambled Sobol samples.
 
@@ -417,13 +451,14 @@ def forward_annuli(
     An optional independent pilot concentrates three quarters of proposals near observed contributors.
     The rest still cover the entire domain and every proposal uses the mixture density.
     """
-    _integer(samples_per_stratum, "samples_per_stratum", 32, 2**24)
+    _integer(samples_per_stratum, "samples_per_stratum", _MIN_SAMPLES, _MAX_SAMPLES)
     if samples_per_stratum & (samples_per_stratum - 1):
         raise RadiometryError("samples_per_stratum must be a power of two")
-    _integer(seed, "seed", 0, 2**32 - 1)
+    _integer(seed, "seed", 0, _MAX_SEED)
     _integer(pilot_samples_per_stratum, "pilot_samples_per_stratum", 0, _BATCH)
-    if pilot_samples_per_stratum and (pilot_samples_per_stratum < 32 or pilot_samples_per_stratum & (pilot_samples_per_stratum - 1)):
-        raise RadiometryError("pilot_samples_per_stratum must be 0 or a power of two of at least 32")
+    if pilot_samples_per_stratum and (pilot_samples_per_stratum < _MIN_SAMPLES
+                                      or pilot_samples_per_stratum & (pilot_samples_per_stratum - 1)):
+        raise RadiometryError(f"pilot_samples_per_stratum must be 0 or a power of two of at least {_MIN_SAMPLES}")
     tolerance = _number(relative_tolerance, "relative_tolerance")
     if not isinstance(angular_breaks_deg, (Sequence, np.ndarray)) or isinstance(angular_breaks_deg, (str, bytes)):
         raise RadiometryError("angular_breaks_deg must be a sequence of angles")

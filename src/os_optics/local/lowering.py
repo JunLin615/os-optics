@@ -826,6 +826,10 @@ def _unplaced_models(project: ProjectDocumentV2) -> list[ProjectOpticalModelV1]:
     return [m for m in project.optical_models or () if m.model_id not in placed]
 
 
+#: Relative allowance for reconstructing a compiled radius from the clear aperture plus its mount margin.
+_RIM_SUPPORT_REL_TOL = 1e-14
+
+
 def _mark_flat_rims(components: dict[str, EngineeringComponentSnapshot], elements: list[CompiledElement],
                     rims: RimSelections) -> None:
     """Bind the checked choices to the compiled request without mutating any cached surface.
@@ -864,7 +868,7 @@ def _mark_flat_rims(components: dict[str, EngineeringComponentSnapshot], element
                 support = getattr(face.mount_outline, "radius_mm", None)
             else:
                 support = face.aperture.radius_mm + face.mount_margin_mm
-            if support is None or not math.isclose(support, spec.outer_radius_mm, rel_tol=1e-14):
+            if support is None or not math.isclose(support, spec.outer_radius_mm, rel_tol=_RIM_SUPPORT_REL_TOL):
                 raise fail(LocalRunErrorCode.SIMULATION_MODEL_UNSUPPORTED, "the compiled support differs from the glass outline", where)
             surfaces[index] = face.model_copy(update={"profile_edge": profile.model_copy(update={"explicit_flat": True})})
         components[instance] = component.model_copy(update={"surfaces": tuple(surfaces)})

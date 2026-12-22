@@ -572,6 +572,10 @@ def _sag_polynomial_root(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Ar
         first[rows] = j + 1
 
 
+#: Roundoff in the sag residual relative to max(1 mm, |z|). Below it bisection cannot resolve the sign.
+_SAG_RESIDUAL_ROUNDOFF = 8.0 * np.finfo(float).eps
+
+
 def _radial_candidates(s: SurfaceG, a2: float, r0: Array, r1: Array, length2: Array, f0: Array, f1: Array) -> NDArray[np.bool_]:
     """Intervals that can hide additional crossings, including three roots in one sign-changing bracket.
 
@@ -601,7 +605,7 @@ def _radial_candidates(s: SurfaceG, a2: float, r0: Array, r1: Array, length2: Ar
         delta = np.where(length2 > 0.0, length2 * bound, 0.0)
         # For |F''| <= B and width w, linear interpolation errs by <= B w^2 / 8. The derivative
         # differs from the secant slope by <= B w / 2. Either test can rule out an extra root.
-        close = (f0 * f1 <= 0.0) | (np.minimum(np.abs(f0), np.abs(f1)) <= delta * 0.125)
+        close = (f0 * f1 <= 0.0) | (np.minimum(np.abs(f0), np.abs(f1)) <= delta / 8)
         return close & (np.abs(f1 - f0) <= delta * 0.5) & (delta > 0.0) & np.isfinite(f0) & np.isfinite(f1)
 
 
@@ -637,7 +641,7 @@ def _radial_splits(s: SurfaceG, a2: float, p: tuple[Array, Array, Array], d: tup
                     added.setdefault(row, []).append((col, float(t), float(v)))
         # Once all three residuals are indistinguishable from zero, further splits can only classify roundoff.
         resolved = np.maximum(np.abs(left), np.maximum(np.abs(value), np.abs(right))) <= (
-            8.0 * np.finfo(float).eps * np.maximum(1.0, np.abs(z)))
+            _SAG_RESIDUAL_ROUNDOFF * np.maximum(1.0, np.abs(z)))
         more = ~resolved & (mid - lo > cfg.sag_intersection_tol_mm) & (mid < hi)
         if not bool(more.any()):
             break

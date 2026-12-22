@@ -63,7 +63,11 @@ class Pupil:
 
     @property
     def failures(self) -> int:
-        return sum(s.sag_stats.non_converged_rays for s in self.faces if s.sag_stats is not None)
+        failures = 0
+        for face in self.faces:
+            if face.sag_stats is not None:
+                failures += face.sag_stats.non_converged_rays
+        return failures
 
     def visible(self, points: Array, inward: Array) -> Mask:
         """At the entrance, test the uniform object cone and the optional circular forestop."""

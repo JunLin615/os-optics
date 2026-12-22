@@ -7,6 +7,10 @@ from .._vendor.shared_contracts.design_catalog import PrescriptionSurfaceV1
 
 #: The envelope is rounded outward to this step (mm).
 ENVELOPE_QUANTUM = Decimal("0.000001")
+#: Bound refinement work per face. Unresolved intervals retain their conservative outer bounds.
+_MAX_ENVELOPE_SPLITS = 4096
+#: Refining an extremum to a hundredth of the outward rounding step is sufficient (mm).
+_ENVELOPE_REFINEMENT_MM = ENVELOPE_QUANTUM / 100
 
 
 def radial_quadratic(sag) -> Decimal | None:
@@ -54,7 +58,7 @@ def radial_sag_range(profile: PrescriptionSurfaceV1, edge: Decimal) -> tuple[Dec
 
     low, high = min(zero, end), max(zero, end)
     stack = [(zero, edge, zero, end, zero, conic_slope(edge))]
-    splits_left = 4096
+    splits_left = _MAX_ENVELOPE_SPLITS
     while stack:
         a, b, za, zb, ca, cb = stack.pop()
         lo = hi = zero
@@ -73,7 +77,7 @@ def radial_sag_range(profile: PrescriptionSurfaceV1, edge: Decimal) -> tuple[Dec
             continue
         mid = (a + b) / 2
         if (splits_left == 0 or mid in (a, b)
-                or max(low - bottom, top - high) <= ENVELOPE_QUANTUM / 100):
+                or max(low - bottom, top - high) <= _ENVELOPE_REFINEMENT_MM):
             low, high = min(low, bottom), max(high, top)
             continue
         splits_left -= 1

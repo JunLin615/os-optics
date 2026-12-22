@@ -24,6 +24,8 @@ TOLERANCE_MM = 1e-6
 #: Rational points per quarter turn of a round outline where a two-variable profile must be defined.
 SHAPE_RIM_STEPS = 64
 RADIAL_SAMPLES = 1024
+#: Minimum subdivisions per radial interval, even for a narrow shoulder or bevel between two joins.
+MIN_SECTION_SAMPLES = 32
 GRID_SAMPLES = 96
 PERIMETER_SAMPLES = 1024
 GOLDEN = (math.sqrt(5.0) - 1.0) / 2.0
@@ -348,7 +350,8 @@ def _radial_intervals(knots: set[float], limit: float) -> list[tuple[float, floa
     """Always search both sides of a finish boundary, even for an arc thinner than one sample step."""
 
     stops = sorted({0.0, limit} | {r for r in knots if 0 < r < limit})
-    return [(a, b, max(32, math.ceil(RADIAL_SAMPLES * (b - a) / limit))) for a, b in zip(stops, stops[1:])]
+    return [(a, b, max(MIN_SECTION_SAMPLES, math.ceil(RADIAL_SAMPLES * (b - a) / limit)))
+            for a, b in zip(stops, stops[1:])]
 
 
 def _radial_maximum(f: Callable[[float], float | None], limit: float, knots: set[float]) -> tuple[float, float] | None:
