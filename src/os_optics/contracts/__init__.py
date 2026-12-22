@@ -81,6 +81,7 @@ from .optics import (
     PolarizerInteraction,
     PolarizerTransmittanceBand,
     PolygonAperture,
+    ProfileEdge,
     RectangularAperture,
     Ray,
     RaySegment,

@@ -1,0 +1,200 @@
+"""Finite profile, opaque flange and wall contacts in the same non-sequential trace. All dimensions are synthetic."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from os_optics import ValidationRequest, builders as B
+from os_optics.config import DEFAULT_NUMERICAL_CONFIG as CFG
+from os_optics.contracts import (
+    CircularAperture,
+    PlaneSurface,
+    ProfileEdge,
+    ProjectSnapshot,
+    RectangularAperture,
+    RefractInteraction,
+    SphereSurface,
+)
+from os_optics.errors import EngineInputError
+from os_optics.local import lower_project
+from os_optics.optics.materials.library import MaterialLibrary
+from os_optics.optics.rays.tracer import Tracer
+from os_optics.optics.surfaces.geometry import PlaneBatch, SphereBatch, intersect, sag_entry_times, support_of
+from os_optics.scene.lower import lower_scene
+
+from declared_helpers import declared_component, nbk7, sequence, surface
+from local_helpers import plane, project, source
+from test_sag_surfaces import GLASS, GLASS_N, RefSag, Y_UP, Z, element, ref_plane, ref_snell, sag, unit
+
+
+def _scene(*surfaces):
+    design = ProjectSnapshot(components=(element("E", *surfaces),))
+    return lower_scene(design, CFG, MaterialLibrary(design.materials, CFG))[0].surfaces
+
+
+def _native(back, *, opaque=False, edge="2"):
+    model = sequence([surface(1, "0", clear="1.5"), back], ["N-BK7"], edge=edge)
+    if opaque:
+        model["approximations"].append("EDGE_AS_OPAQUE_RIM")
+    design = project([source(), declared_component("E", "lens", "lens", quaternion=(1, 0, 0, 0))], [plane("P", (100.0, 0.0, 0.0))])
+    design.update(optical_models=[{"model_id": "lens", "model": model}], model_materials=[nbk7()])
+    request = lower_project(design).request
+    # Replaying a request, without the original Project, must retain exactly the same mechanical boundaries.
+    replay = ValidationRequest.model_validate_json(request.model_dump_json())
+    assert replay == request
+    lib = MaterialLibrary(replay.project.materials, CFG)
+    scene, _ = lower_scene(replay.project, CFG, lib)
+    return replay, scene, lib
+
+
+def _hits(s, origins, directions):
+    o = np.array(origins, dtype=float)
+    d = np.array([unit(v) for v in directions])
+    hit = intersect(s, o, d, CFG)
+    if s.geometry == "sag":
+        assert np.all(sag_entry_times(s, o, d, CFG) <= hit.t)
+    else:
+        batch = (PlaneBatch if s.geometry == "plane" else SphereBatch)([s])
+        assert batch.times(o, d, CFG)[0].tobytes() == hit.t.tobytes()
+    return hit
+
+
+def test_compiled_profile_stops_at_its_edge_and_the_real_flange_still_blocks():
+    # Back surface z=1+r^4 to r=1, then z=2 out to r=2. The spurious continuation at r=1.5 would be z=6.0625.
+    request, scene, _ = _native(surface(2, "1", clear="0.8", edge_radius_mm="1", aspheric_coefficients=["1"]))
+    front, back = next(c for c in request.project.components if c.instance_id == "E").surfaces
+    assert "profile_edge" not in front.model_dump()
+    assert back.profile_edge.edge.radius_mm == 1.0 and back.profile_edge.walls_to == ("S1",)
+    s = scene.surfaces[scene.surface_index["E/S2"]]
+    assert support_of(s).p1 == 2.0 and s.profile_edge.p1 == 1.0
+    hit = _hits(s, [(1.5, 0, 3), (1.5, 0, 8), (1.5, 0, 1), (2.1, 0, 1), (0.9, 0, 3), (0.6, 0, 3),
+                    (0.5, 0, 4), (1, 0, 3), (2, 0, 3)],
+                [Z, (0, 0, -1), Z, Z, (0, 0, -1), (0, 0, -1), (0.5, 0, -1), (0, 0, -1), (0, 0, -1)])
+    assert np.isinf(hit.t[[0, 3]]).all()
+    assert hit.point[[1, 2, 6], 0] == pytest.approx([1.5, 1.5, 1.5])
+    assert hit.point[[1, 2, 4, 5, 6, 7, 8], 2] == pytest.approx([2, 2, 1 + 0.9**4, 1 + 0.6**4, 2, 2, 2])
+    assert not hit.inside[[1, 2, 4, 6, 7, 8]].any() and hit.inside[5]
+    np.testing.assert_allclose(hit.normal[[1, 2, 6]], [Z, Z, Z], atol=1e-14)
+
+
+def test_sphere_flange_can_extend_beyond_the_parent_sphere():
+    _, scene, _ = _native(surface(2, "2", radius="1.25", clear="0.8", edge_radius_mm="1"))
+    s = scene.surfaces[scene.surface_index["E/S2"]]
+    assert isinstance(s.radius, float) and s.geometry == "sphere"
+    hit = _hits(s, [(1.1, 0, 4), (1.6, 0, 4), (0.75, 0, 4)], [(0, 0, -1)] * 3)
+    assert hit.point[:, 2] == pytest.approx([2.5, 2.5, 2.25])
+    assert hit.inside.tolist() == [False, False, True]
+
+
+@pytest.mark.parametrize("opaque", [False, True])
+def test_equal_edges_close_the_wall_when_declared_opaque(opaque):
+    # A skew ray enters glass at x=1.25, then runs out of the side before reaching the back face.
+    request, scene, lib = _native(surface(2, "3", clear="2"), opaque=opaque)
+    s = scene.surfaces[scene.surface_index["E/S2"]]
+    hit = _hits(s, [(1.5, 0, 1), (3, 0, 1), (3, 0, 4), (3, 0, -1)], [(1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)])
+    if not opaque:
+        assert "profile_edge" not in request.model_dump_json()
+        assert np.isinf(hit.t).all()
+        return
+    assert np.isinf(hit.t[2:]).all()
+    np.testing.assert_allclose(hit.point[:2], [(2, 0, 1), (2, 0, 1)])
+    np.testing.assert_allclose(hit.normal[:2], [(1, 0, 0), (1, 0, 0)])
+    assert not hit.inside[:2].any()
+    laser = B.laser("src", position=(0.25, 0.0, -1.0), direction=(1.0, 0.0, 1.0), up=Y_UP,
+                    waist_radius_mm=0.01, wavelength_nm=632.8)
+    lens = next(c for c in request.project.components if c.instance_id == "E")
+    design = ProjectSnapshot(components=(laser, lens), materials=request.project.materials,
+                             observations=(B.observation_plane("image", position=(0, 0, 6), normal=Z, up=Y_UP, radius_mm=10),))
+    scene, _ = lower_scene(design, CFG, lib)
+    path = Tracer(scene, lib, CFG).run().paths[0]
+    assert path.termination == "CLIPPED"
+    assert [seg.end_surface_id for seg in path.segments] == ["E/S1", "E/S2"]
+    glass_index = path.segments[1].refractive_index
+    assert path.segments[1].end_mm == pytest.approx((2.0, 0.0, 0.75 * math.sqrt(2 * glass_index**2 - 1)), abs=1e-10)
+
+
+def test_wall_and_profile_are_both_considered_on_an_oblique_ray():
+    _, scene, _ = _native(surface(2, "1", clear="0.8", edge_radius_mm="1", aspheric_coefficients=["1"]))
+    s = scene.surfaces[scene.surface_index["E/S2"]]
+    hit = _hits(s, [(0.9, 0, 1.3), (3, 0, 2.5), (3, 0, 2.5), (0.75, 0, 1 + 0.75**4)],
+                [(1, 0, 0.2), (-1, 0, -1), (-1, 0, 0), (-1, 0, 0)])
+    assert hit.point[0] == pytest.approx((2, 0, 1.52))
+    assert hit.point[1] == pytest.approx((2, 0, 1.5))
+    assert np.isinf(hit.t[2])
+    # Starting on the face must not hide its second, real intersection inside the clear aperture.
+    assert hit.point[3] == pytest.approx((-0.75, 0, 1 + 0.75**4), abs=1e-9)
+    assert hit.inside.tolist() == [False, False, True, True]
+
+
+def test_rectangular_profile_holds_height_along_each_half_line():
+    edge = ProfileEdge(edge=RectangularAperture(half_width_mm=1.0, half_height_mm=1.5), walls_to=("front",))
+    outer = RectangularAperture(half_width_mm=2.0, half_height_mm=2.5)
+    front = PlaneSurface(surface_id="front", origin_mm=(0.0, 0.0, -1.0), normal=Z, aperture_u_axis=(1, 0, 0),
+                         aperture=outer, interaction=RefractInteraction())
+    back = sag("back", aperture=CircularAperture(radius_mm=0.8), c=1.0, k=-1).model_copy(
+        update={"profile_edge": edge, "mount_outline": outer})
+    _, s = _scene(front, back)
+    # z=(x^2+y^2)/2. (1.5,0.75) maps to (1,0.5), (0.6,1.8) to (0.5,1.5).
+    hit = _hits(s, [(1.5, 0.75, 4), (0.6, 1.8, 4), (1.5, 0.75, -0.5), (3, 0.5, 0.25)],
+                [(0, 0, -1), (0, 0, -1), Z, (-1, 0, 0)])
+    assert hit.point[:, 2] == pytest.approx([0.625, 1.25, 0.625, 0.25], abs=1e-9)
+    assert hit.normal[0] == pytest.approx(unit((1 / 6, -1 / 3, 1.0)), abs=1e-10)
+    assert hit.point[3] == pytest.approx((2.0, 0.5, 0.25))
+    assert not hit.inside.any()
+
+
+def test_two_crossings_in_one_sample_interval_are_found_in_both_directions():
+    # z=(r^2-1)^2-1. A ray just above the minimum has two roots only about 32 nm apart.
+    # A ray the same distance below it must miss. The signs at the original bracket endpoints agree.
+    (s,) = _scene(sag("s", c=-4.0, k=-1.0, coeffs=(1.0,), aperture=CircularAperture(radius_mm=1.5)))
+    z = -1.0 + 1e-9
+    outside, inside = math.sqrt(1 + math.sqrt(z + 1)), math.sqrt(1 - math.sqrt(z + 1))
+    hit = _hits(s, [(1.4, 0, z), (0.6, 0, z), (outside, 0, z), (1.4, 0, -1.0 - 1e-9)],
+                [(-1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0)])
+    assert hit.point[:3, 0] == pytest.approx([outside, inside, inside], abs=1e-9)
+    assert np.isinf(hit.t[3])
+
+
+def test_profile_edge_cannot_clip_the_clear_aperture_or_reference_an_unknown_wall():
+    clear = CircularAperture(radius_mm=1.0)
+    face = sag("back", aperture=clear, margin=1.0)
+    with pytest.raises(EngineInputError, match="clear aperture"):
+        _scene(face.model_copy(update={"profile_edge": ProfileEdge(edge=CircularAperture(radius_mm=0.8))}))
+    with pytest.raises(EngineInputError, match="wall endpoint"):
+        _scene(face.model_copy(update={"profile_edge": ProfileEdge(edge=clear, walls_to=("missing",))}))
+    with pytest.raises(ValueError, match="round profile"):
+        SphereSurface(surface_id="cap", center_mm=(0, 0, 3), radius_mm=3, cap_axis=Z, aperture_radius_mm=1,
+                      profile_edge=ProfileEdge(edge=CircularAperture(radius_mm=4)), interaction=RefractInteraction())
+
+
+@pytest.mark.parametrize("launch", [(0.0, 0.0, -3.0), (1.4, -0.3, -3.0), (-3.2, 0.15, -3.0)])
+def test_finite_object_ray_chain_against_decimal_reference(launch):
+    # Aim from a finite point through a real stop at z=-1. Use a 40-digit bisection and Snell reference for
+    # each stage, including the oblique skew ray. No element sequence is imposed on the Engine trace.
+    start = np.array(launch)
+    direction = unit(np.array([0.0, 0.0, -1.0]) - start)
+    light = B.laser("src", position=launch, direction=tuple(direction), up=Y_UP, waist_radius_mm=0.01, wavelength_nm=633.0)
+    stop = B.aperture_stop("stop", position=(0.0, 0.0, -1.0), axis=Z, radius_mm=0.2, up=Y_UP)
+    clear = CircularAperture(radius_mm=3.0)
+    front = sag("front", c=0.06, k=-1.0, coeffs=(0.0002,), aperture=clear, margin=1.5, pos="glass")
+    back = sag("back", z=1.0, c=-0.03, k=-0.5, coeffs=(-0.0001,), aperture=clear, margin=1.5, neg="glass").model_copy(
+        update={"profile_edge": ProfileEdge(edge=CircularAperture(radius_mm=3.2), walls_to=("front",))})
+    design = ProjectSnapshot(components=(light, stop, element("E", front, back)), materials=(GLASS,),
+                             observations=(B.observation_plane("image", position=(0, 0, 5), normal=Z, up=Y_UP, radius_mm=20, absorbing=True),))
+    lib = MaterialLibrary(design.materials, CFG)
+    scene, _ = lower_scene(design, CFG, lib)
+    path = Tracer(scene, lib, CFG).run().paths[0]
+    assert [seg.end_surface_id for seg in path.segments] == ["stop/stop", "E/front", "E/back", "observation/image"]
+    assert path.segments[0].end_mm == pytest.approx((0.0, 0.0, -1.0), abs=1e-10)
+    p = ref_plane(start, direction, -1.0)
+    for i, (ref, n1, n2) in enumerate(((RefSag(0, 0.06, -1, (0.0002,)), 1.0, GLASS_N),
+                                        (RefSag(1, -0.03, -0.5, (-0.0001,)), GLASS_N, 1.0)), 1):
+        point, normal = ref.hit(p, direction, 6.0)
+        assert path.segments[i].end_mm == pytest.approx(point, abs=1e-9)
+        assert unit(np.subtract(path.segments[i].end_mm, path.segments[i].start_mm)) == pytest.approx(direction, abs=1e-9)
+        direction = ref_snell(direction, normal, n1, n2)
+        p = point
+    assert path.segments[-1].end_mm == pytest.approx(ref_plane(p, direction, 5.0), abs=1e-9)

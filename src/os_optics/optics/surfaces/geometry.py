@@ -7,7 +7,7 @@ Pyodide)."""
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -17,6 +17,7 @@ from ...math.vectors import dot
 from ...scene.model import ApertureG, SurfaceG
 from .. import apertures
 from . import freeform as ff
+from . import rim
 from . import sag as sg
 
 Array = NDArray[np.float64]
@@ -36,6 +37,7 @@ class Hits:
     inside: NDArray[np.bool_]
     u: Array
     v: Array
+    wall: NDArray[np.bool_] | None = None  # true where the opaque side wall was met first
 
 
 def aperture_inside(ap: ApertureG, u: Array, v: Array, tol: float) -> NDArray[np.bool_]:
@@ -63,10 +65,23 @@ def support_of(s: SurfaceG) -> ApertureG:
 def intersect(surface: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> Hits:
     """Nearest valid intersection (``t > ray_min_advance_mm``) of each ray ``o + t d`` with ``surface``."""
     if surface.geometry == "plane":
-        return _intersect_plane(surface, o, d, cfg)
-    if surface.geometry == "sag":
-        return _intersect_sag(surface, o, d, cfg)
-    return _intersect_sphere(surface, o, d, cfg)
+        hit = _intersect_plane(surface, o, d, cfg)
+    elif surface.geometry == "sag":
+        hit = _intersect_sag(surface, o, d, cfg)
+    else:
+        hit = _intersect_sphere(surface, o, d, cfg)
+    if surface.profile_edge is None and not surface.walls:
+        return hit
+    # The polished face, held rim and side walls all compete at their actual forward distances.
+    t, normal, wall = rim.opaque_hit(surface, support_of(surface), o, d, hit.t, cfg)
+    before = t < hit.t
+    if not bool(before.any()):
+        return hit
+    pt = o + np.where(before, t, 0.0)[:, None] * d
+    rel = pt - (surface.center if surface.geometry == "sphere" else surface.origin)
+    return Hits(t, np.where(before[:, None], pt, hit.point), np.where(before[:, None], normal, hit.normal),
+                hit.inside & ~before, np.where(before, dot(rel, surface.u_axis), hit.u),
+                np.where(before, dot(rel, surface.v_axis), hit.v), wall)
 
 
 _SHAPE_CODE = {"none": 0, "circle": 1, "rectangle": 2}
@@ -85,6 +100,7 @@ class PlaneBatch:
     resulting times only to choose the next surface and then evaluates the chosen surface with ``intersect``."""
 
     def __init__(self, surfaces: list[SurfaceG]) -> None:
+        self._edged = [(i, s) for i, s in enumerate(surfaces) if s.profile_edge is not None or s.walls]
         self.origin = np.array([s.origin for s in surfaces], dtype=np.float64).reshape(-1, 3)
         self.normal = np.array([s.normal for s in surfaces], dtype=np.float64).reshape(-1, 3)
         self.u_axis = np.array([s.u_axis for s in surfaces], dtype=np.float64).reshape(-1, 3)
@@ -108,6 +124,13 @@ class PlaneBatch:
         self._direction_terms: tuple[Array, list[tuple[Array, Array]]] | None = None
 
     def times(self, o: Array, d: Array, cfg: NumericalConfig) -> Array:
+        """Include the held flanges and side walls that compete with the simple faces."""
+        times = self._face_times(o, d, cfg)
+        for i, surface in self._edged:
+            times[i] = intersect(surface, o, d, cfg).t
+        return times
+
+    def _face_times(self, o: Array, d: Array, cfg: NumericalConfig) -> Array:
         """``(P, N)`` ray parameters, ``inf`` where the ray misses the plane's support.
 
         Every entry is computed with the operations, in the order, of ``_intersect_plane``: ``(origin - o) . n / (d . n)``
@@ -199,6 +222,7 @@ class SphereBatch:
     evaluates the chosen surface with ``intersect``."""
 
     def __init__(self, surfaces: list[SurfaceG]) -> None:
+        self._edged = [(i, s) for i, s in enumerate(surfaces) if s.profile_edge is not None or s.walls]
         self.center = np.array([s.center for s in surfaces], dtype=np.float64).reshape(-1, 3)
         self.cap_axis = np.array([s.cap_axis for s in surfaces], dtype=np.float64).reshape(-1, 3)
         # (S, N) layout: every sphere quantity as a contiguous (S, 1) column, so each product runs along the rays
@@ -209,6 +233,13 @@ class SphereBatch:
         self._ring = np.array([s.aperture_radius + s.mount_margin for s in surfaces], dtype=np.float64)[:, None]
 
     def times(self, o: Array, d: Array, cfg: NumericalConfig) -> Array:
+        """Include the held flanges and side walls that compete with the simple faces."""
+        times = self._face_times(o, d, cfg)
+        for i, surface in self._edged:
+            times[i] = intersect(surface, o, d, cfg).t
+        return times
+
+    def _face_times(self, o: Array, d: Array, cfg: NumericalConfig) -> Array:
         """``(S, N)`` ray parameters, ``inf`` where the ray misses the sphere's cap or its support.
 
         Every entry is computed with the operations, in the order, of ``_intersect_sphere``: ``b = d . (o - c)`` and
@@ -303,7 +334,8 @@ def _intersect_sphere(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> 
         trans = rel - axial[:, None] * s.cap_axis
         rho = np.sqrt(dot(trans, trans))
         inside = rho <= s.aperture_radius + cfg.aperture_edge_tol_mm
-        valid = np.isfinite(t) & on_cap & (rho <= s.aperture_radius + s.mount_margin + cfg.aperture_edge_tol_mm)
+        reach = s.profile_edge.p1 if s.profile_edge is not None else s.aperture_radius + s.mount_margin
+        valid = np.isfinite(t) & on_cap & (rho <= reach + cfg.aperture_edge_tol_mm)
         better = valid & (t < best_t)
         best_t = np.where(better, t, best_t)
         best_pt = np.where(better[:, None], pt, best_pt)
@@ -328,12 +360,12 @@ def _intersect_sag(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> Hit
     ray's crossing of the support's bounding box, and the sign changes, nearest first, are refined by Newton steps kept
     inside the bracket (bisection otherwise) until one lies inside the support. Hits outside the support (clear aperture
     dilated by the mount ring, measured on the transverse coordinates ``(a, b)``) or outside the profile's domain are misses
-    (``t = inf``). On a two-variable surface a ray that grazes it between two samples is split at its closest approach
+    (``t = inf``). A ray that grazes the surface twice between samples is split at its closest approach
     (``_split_grazing_roots``), and a ray whose bracket does not converge is counted (``SolverStats``) and reported
     (``SAG_INTERSECTION_NOT_CONVERGED``), not taken for a real miss."""
     shift, (a0, b0, z0), (da, db, dz), tau_min, support = _sag_frame(s, o, d, cfg)
     tol = cfg.aperture_edge_tol_mm
-    if s.freeform is not None or s.coefficients or s.linear != 0.0:
+    if s.freeform is not None or s.coefficients or s.linear != 0.0 or rim.varying(s):
         tau = _sag_polynomial_root(s, (a0, b0, z0), (da, db, dz), tau_min, support, cfg)
     else:
         tau = np.full(o.shape[0], np.inf)
@@ -351,7 +383,8 @@ def _intersect_sag(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> Hit
     point = o + np.where(hit, t, 0.0)[:, None] * d
     inside = np.where(hit, aperture_inside(s.aperture, a, b, tol), True)
     # a miss keeps a finite unit normal (the axis), never used for physics
-    normals = np.where(hit[:, None], sg.local_normals(s, a, b), s.normal)
+    local_normals = rim.normals if rim.varying(s) else sg.local_normals
+    normals = np.where(hit[:, None], local_normals(s, a, b), s.normal)
     return Hits(t, point, normals, inside, a, b)
 
 
@@ -366,6 +399,9 @@ def _sag_frame(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> tuple[A
     a0, b0, z0 = dot(p, s.u_axis), dot(p, s.v_axis), dot(p, s.normal)
     da, db, dz = dot(d, s.u_axis), dot(d, s.v_axis), dot(d, s.normal)
     support = support_of(s)
+    if s.profile_edge is not None and not rim.varying(s):
+        # Circular rotational profiles have a separate, exactly planar flange. Keep through holes on the face.
+        support = replace(s.profile_edge, holes=s.aperture.holes)
     tau_min = cfg.ray_min_advance_mm - shift
     return shift, (a0, b0, z0), (da, db, dz), tau_min, support
 
@@ -382,7 +418,10 @@ def _sag_window(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, Arra
     a_lo, a_hi = u_lo - tol, u_hi + tol
     b_lo, b_hi = v_lo - tol, v_hi + tol
     a_far, b_far = max(abs(a_lo), abs(a_hi)), max(abs(b_lo), abs(b_hi))
-    z_lo, z_hi = sg.sag_bounds(s, a_far if s.cylindrical else float(np.sqrt(a_far * a_far + b_far * b_far)))
+    reach = a_far if s.cylindrical else float(np.sqrt(a_far * a_far + b_far * b_far))
+    if s.profile_edge is not None:
+        reach = apertures.reach(s.profile_edge) + 2.0 * tol
+    z_lo, z_hi = sg.sag_bounds(s, reach)
     enter, leave = np.full(a0.shape, -np.inf), np.full(a0.shape, np.inf)
     for x0, dx, lo, hi in ((a0, da, a_lo, a_hi), (b0, db, b_lo, b_hi), (z0, dz, z_lo - tol, z_hi + tol)):
         e, lv = _slab(x0, dx, lo, hi)
@@ -430,7 +469,11 @@ def sag_entry_times(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> Ar
     meets the surface ahead, in front or within the clear aperture."""
     shift, p, d_local, tau_min, support = _sag_frame(s, o, d, cfg)
     start, _leave, has = _sag_window(s, p, d_local, tau_min, support, cfg)
-    return np.where(has, shift + start, np.inf)
+    bound = np.where(has, shift + start, np.inf)
+    if s.profile_edge is not None or s.walls:
+        # An opaque patch can start before the face's window. The minimum is still a lower bound.
+        return rim.opaque_hit(s, support_of(s), o, d, bound, cfg)[0]
+    return bound
 
 
 def _slab(x0: Array, dx: Array, lo: float, hi: float) -> tuple[Array, Array]:
@@ -446,10 +489,29 @@ def _slab(x0: Array, dx: Array, lo: float, hi: float) -> tuple[Array, Array]:
 
 def _sag_residual(s: SurfaceG, a: Array, b: Array, z: Array) -> Array:
     """``F = z - sag(s(a, b))`` (NaN outside the profile's domain)."""
+    if rim.varying(s):
+        assert s.profile_edge is not None
+        a, b, *_ = rim.project(s.profile_edge, a, b)
     if s.freeform is not None:
         return z - ff.sag_at(s, a, b)
     zs, _ = sg.sag(s, sg.transverse_s(s, a, b))
     return z - zs
+
+
+def _residual_slope(s: SurfaceG, a: Array, b: Array, z: Array, da: Array, db: Array, dz: Array) -> tuple[Array, Array]:
+    """Residual and derivative along the ray, including the projection onto a non-circular or non-radial rim."""
+    if rim.varying(s):
+        assert s.profile_edge is not None
+        a, b, h, ha, hb = rim.project(s.profile_edge, a, b)
+        dh = ha * da + hb * db
+        da, db = (da - a * dh) / h, (db - b * dh) / h
+    if s.freeform is not None:
+        return ff.residual_slope(s, a, b, z, da, db, dz)
+    ss = sg.transverse_s(s, a, b)
+    zs, _ = sg.sag(s, ss)
+    big_s, _ = sg.sqrt_term(s, ss)
+    with np.errstate(invalid="ignore"):
+        return z - zs, dz - sg.sag_dtau(s, a, b, da, db, ss, big_s)
 
 
 def _sag_polynomial_root(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, Array, Array], tau_min: Array,
@@ -465,7 +527,7 @@ def _sag_polynomial_root(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Ar
     span = np.where(has, leave - start, 0.0)
     taus = start[:, None] + span[:, None] * frac[None, :]
     f = _sag_residual(s, a0[:, None] + taus * da[:, None], b0[:, None] + taus * db[:, None], z0[:, None] + taus * dz[:, None])
-    if s.freeform is not None:
+    if bool(has.any()):
         taus, f = _split_grazing_roots(s, p, d, taus, f, has, cfg)
     f0, f1 = f[:, :-1], f[:, 1:]
     change = has[:, None] & np.isfinite(f0) & np.isfinite(f1) & (f0 * f1 <= 0.0)
@@ -492,35 +554,58 @@ def _sag_polynomial_root(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Ar
 
 def _split_grazing_roots(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, Array, Array], taus: Array, f: Array,
                          has: NDArray[np.bool_], cfg: NumericalConfig) -> tuple[Array, Array]:
-    """``(taus, f)`` with a sample added where a ray crosses a two-variable surface twice between two samples: ``F`` keeps its
-    sign at both but turns back toward 0 from both ends, so its extremum between them (bisection on ``dF/dtau``) is
-    evaluated, and a sign change there adds a sample at it. A row with fewer such samples repeats its last sample."""
+    """Split equal-sign intervals that hide a pair of crossings, preserving parameter order.
+
+    Opposite slopes pointing towards zero indicate a possible extremum. Bisect those turns together, inserting
+    a sample when it exposes a sign change. This includes rays returning to the same asphere after refraction.
+    """
     a0, b0, z0 = p
     da, db, dz = d
-    slopes = ff.residual_slope(s, a0[:, None] + taus * da[:, None], b0[:, None] + taus * db[:, None], z0[:, None] + taus * dz[:, None],
-                               da[:, None], db[:, None], dz[:, None])[1]
+    a, b = a0[:, None] + taus * da[:, None], b0[:, None] + taus * db[:, None]
+    if s.freeform is not None or rim.varying(s):
+        slopes = _residual_slope(s, a, b, z0[:, None] + taus * dz[:, None], da[:, None], db[:, None], dz[:, None])[1]
+    else:
+        ss = sg.transverse_s(s, a, b)
+        with np.errstate(invalid="ignore"):
+            slopes = dz[:, None] - sg.sag_dtau(s, a, b, da[:, None], db[:, None], ss, sg.sqrt_term(s, ss)[0])
     f0, f1 = f[:, :-1], f[:, 1:]
     with np.errstate(invalid="ignore"):
         turning = has[:, None] & (f0 * f1 > 0.0) & (f0 * slopes[:, :-1] < 0.0) & (f1 * slopes[:, 1:] > 0.0)
+    rows, cols = np.nonzero(turning)
+    if not rows.size:
+        return taus, f
+    low, high = taus[rows, cols], taus[rows, cols + 1]
+    sign = f[rows, cols]
+    if s.freeform is None and not rim.varying(s) and s.linear == 0.0:
+        # Linear interpolation on a width w errs by at most w^2 max|F''| / 8. The largest transverse radius
+        # occurs at an endpoint. The conic Hessian has eigenvalues c/S, c/S^3 and each radial A_n r^n term
+        # contributes at most n(n-1)|A_n|r^(n-2). Discard distant turns before the bisections.
+        r2 = np.maximum(ss[rows, cols], ss[rows, cols + 1])
+        root = np.minimum(1.0, sg.sqrt_term(s, r2)[0])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            bound = abs(s.curvature) / (root * root * root)
+        for k, coefficient in enumerate(s.coefficients):
+            n = 2 * k + 4
+            bound += n * (n - 1) * abs(coefficient) * r2 ** (k + 1)
+        speed2 = sg.transverse_s(s, da[rows], db[rows])
+        error = (high - low) ** 2 * speed2 * bound / 8.0
+        possible = ~(np.minimum(np.abs(sign), np.abs(f[rows, cols + 1])) > error + cfg.sag_intersection_tol_mm)
+        rows, cols, low, high, sign = (x[possible] for x in (rows, cols, low, high, sign))
     added: dict[int, list[tuple[int, float, float]]] = {}
-    for row, column in zip(*np.nonzero(turning), strict=True):
-        low, high = float(taus[row, column]), float(taus[row, column + 1])
-        sign = float(f[row, column])
-        rs = np.array([row])
-        for _ in range(cfg.sag_max_iterations):
-            middle = 0.5 * (low + high)
-            value, slope = ff.residual_slope(s, a0[rs] + middle * da[rs], b0[rs] + middle * db[rs], z0[rs] + middle * dz[rs], da[rs], db[rs], dz[rs])
-            if not (math.isfinite(float(value[0])) and math.isfinite(float(slope[0]))):
-                break
-            if float(value[0]) * sign <= 0.0:
-                added.setdefault(int(row), []).append((int(column), middle, float(value[0])))
-                break
-            if float(slope[0]) * sign < 0.0:
-                low = middle
-            else:
-                high = middle
-            if high - low <= cfg.sag_intersection_tol_mm:
-                break
+    for _ in range(cfg.sag_max_iterations):
+        if not rows.size:
+            break
+        middle = 0.5 * (low + high)
+        value, slope = _residual_slope(s, a0[rows] + middle * da[rows], b0[rows] + middle * db[rows],
+                                      z0[rows] + middle * dz[rows], da[rows], db[rows], dz[rows])
+        finite = np.isfinite(value) & np.isfinite(slope)
+        split = finite & (value * sign <= 0.0)
+        for k in np.flatnonzero(split):
+            added.setdefault(int(rows[k]), []).append((int(cols[k]), float(middle[k]), float(value[k])))
+        left = slope * sign < 0.0
+        low, high = np.where(left, middle, low), np.where(left, high, middle)
+        keep = finite & ~split & (high - low > cfg.sag_intersection_tol_mm)
+        rows, cols, low, high, sign = (x[keep] for x in (rows, cols, low, high, sign))
     if not added:
         return taus, f
     columns = taus.shape[1] + max(len(v) for v in added.values())
@@ -528,6 +613,7 @@ def _split_grazing_roots(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Ar
     grown_t[:, :taus.shape[1]], grown_f[:, :taus.shape[1]] = taus, f
     grown_t[:, taus.shape[1]:], grown_f[:, taus.shape[1]:] = taus[:, -1:], f[:, -1:]
     for row, splits in added.items():
+        splits.sort()  # a later interval can expose its turn in fewer bisections
         where = [column + 1 for column, _, _ in splits]
         t_row = np.insert(taus[row], where, [t for _, t, _ in splits])
         f_row = np.insert(f[row], where, [v for _, _, v in splits])
@@ -555,14 +641,7 @@ def _refine_sag_root(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array,
             break
         iterations += 1
         a, b, z = a0 + tau * da, b0 + tau * db, z0 + tau * dz
-        if s.freeform is not None:
-            f, slope = ff.residual_slope(s, a, b, z, da, db, dz)
-        else:
-            ss = sg.transverse_s(s, a, b)
-            zs, _ = sg.sag(s, ss)
-            f = z - zs
-            big_s, _ = sg.sqrt_term(s, ss)
-            slope = dz - sg.sag_dtau(s, a, b, da, db, ss, big_s)
+        f, slope = _residual_slope(s, a, b, z, da, db, dz)
         finite = np.isfinite(f)
         same = finite & ~done & (np.sign(f) == np.sign(f_lo))
         other = finite & ~done & ~same
@@ -578,5 +657,8 @@ def _refine_sag_root(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array,
         tau = np.where(done, tau, nxt)
         done = done | converged
     if s.freeform is not None:
-        ff.record_solve(s, a0 + tau * da, b0 + tau * db, z0 + tau * dz, done, iterations)
+        a, b = a0 + tau * da, b0 + tau * db
+        if s.profile_edge is not None:
+            a, b, *_ = rim.project(s.profile_edge, a, b)
+        ff.record_solve(s, a, b, z0 + tau * dz, done, iterations)
     return np.where(done, tau, np.inf)

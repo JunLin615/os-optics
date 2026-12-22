@@ -40,8 +40,9 @@ the clear aperture: light beyond it continues in air, and ``validity.py`` report
 surface ids), vertex ``z_i``, axis local +Z: ``before`` = ``media[i-1]`` (air for the first surface), ``after`` =
 ``media[i]`` (air for the last one); ``medium_positive`` is the +Z side (``after``). A surface's outline is the outline of
 the glass it bounds (``SurfaceSequenceModelV1.glass_outline_mm``: its own mechanical edge, or the element outline when it
-states none, grown to a larger edge of a neighbour across glass -- the ground flange beyond its edge is opaque too); a
-sphere with its own edge has its ring end at ``|R|`` at most.
+states none, grown to a larger edge of a neighbour across glass). Where the profile ends short of that outline,
+``profile_edge`` states the mechanical edge and the wider faces across glass. The ground flange follows the rim height,
+including on a sphere whose flange reaches past ``|R|``.
 
 ``SURFACE_SET`` (``SurfaceSetModelV1``): each posed surface at its ``origin_mm`` with its ``normal`` and ``u_axis``;
 ``medium_positive`` = ``medium_front`` (the +normal side), ``medium_negative`` = ``medium_back``. The outline is the body
@@ -351,6 +352,7 @@ from ..contracts.optics import (
     PolarizerInteraction,
     PolarizerTransmittanceBand,
     PolygonAperture,
+    ProfileEdge,
     RectangularAperture,
     RefractInteraction,
     SurfaceScatter,
@@ -1321,13 +1323,34 @@ def _contains(outline: CircularAperture | RectangularAperture, aperture: EngineA
 def _sequence_outline(model: SurfaceSequenceModelV1, index: int) -> CircularAperture | RectangularAperture:
     """The outline of surface ``index``: the outline of the glass it bounds (``glass_outline_mm``), in its Engine axes."""
 
+    return _sequence_edge(model, index, model.glass_outline_mm(index))
+
+
+def _sequence_edge(model: SurfaceSequenceModelV1, index: int, extents: tuple[Decimal, Decimal]) -> CircularAperture | RectangularAperture:
     surface = model.surfaces[index]
-    hx, hy = model.glass_outline_mm(index)
+    hx, hy = extents
     if model.is_round:
         return CircularAperture(radius_mm=_number(hx))
     ex, ey = _number(hx), _number(hy)
     half_u, half_v = (ey, ex) if surface.cylinder_axis == "X" else (ex, ey)
     return RectangularAperture(half_width_mm=half_u, half_height_mm=half_v)
+
+
+def _profile_edge(model: SurfaceSequenceModelV1, index: int) -> ProfileEdge | None:
+    """Where the profile stops, and the faces closing its flange across glass (never across an air gap)."""
+
+    edge = model.surface_edge_mm(index)
+    boundary = _sequence_edge(model, index, edge) if edge != model.glass_outline_mm(index) else None
+    # Own a wall once, on the smaller face, or the second face for equal edges. The latter can be a real
+    # obstruction too: a ray inside glass can pass the rim before it reaches the second polished surface.
+    opaque = any(a.value == "EDGE_AS_OPAQUE_RIM" for a in model.approximations)
+    walls = []
+    for j in (index - 1, index + 1):
+        if 0 <= j < len(model.surfaces) and model.media[min(index, j)] not in RESERVED_MEDIA:
+            other = model.surface_edge_mm(j)
+            if model.gap_outline_mm(min(index, j)) != edge or (opaque and edge == other and j < index):
+                walls.append(model.surfaces[j].surface_id)
+    return ProfileEdge(edge=boundary, walls_to=tuple(walls)) if boundary is not None or walls else None
 
 
 def _float3(values) -> tuple[float, float, float]:
@@ -1396,6 +1419,7 @@ def _sequence_surface(model: SurfaceSequenceModelV1, index: int, surface: Prescr
                       after: str, engine_material_id=engine_material_id) -> PlaneSurface | SphereSurface | SagSurface:
     vertex = _number(surface.vertex_z_mm)
     outline = _sequence_outline(model, index)
+    edge = _profile_edge(model, index)
     plain = model.is_round and surface.is_rotationally_symmetric
     reach = model.glass_outline_mm(index)[0]  # a round element: the outline radius of the glass this surface bounds
     if plain and surface.is_plane:
@@ -1403,28 +1427,29 @@ def _sequence_surface(model: SurfaceSequenceModelV1, index: int, surface: Prescr
         with localcontext(DECIMAL_CONTEXT):
             margin = _number(reach - Decimal(surface.clear_radius_mm))  # type: ignore[arg-type]
         return PlaneSurface(surface_id=surface.surface_id, origin_mm=(0.0, 0.0, vertex), normal=LOCAL_Z,
-                            aperture=CircularAperture(radius_mm=clear), mount_margin_mm=margin,
+                            aperture=CircularAperture(radius_mm=clear), mount_margin_mm=margin, profile_edge=edge,
                             medium_positive=engine_material_id(after), medium_negative=engine_material_id(before), interaction=interaction)
     if plain and not surface.is_aspheric and not surface.is_axicon:
         with localcontext(DECIMAL_CONTEXT):
             radius = Decimal(surface.radius_mm)  # type: ignore[arg-type]
             clear = Decimal(surface.clear_radius_mm)  # type: ignore[arg-type]
-            # the glass outline may reach past the sphere's own edge (a flange): the sphere's support ends at |R|
-            margin = _number(min(reach, abs(radius)) - clear) if surface.has_own_edge else _number(reach - clear)
+            # The spherical cap ends at the profile edge. Its opaque flange can extend beyond |R|.
+            margin = _number(reach - clear)
             away_from_centre, towards_centre = (before, after) if radius > 0 else (after, before)
             if surface.traced is TracedBranches.REFLECTED:
                 interaction = interaction.model_copy(update={"reflective_side": "negative" if radius > 0 else "positive"})
             return SphereSurface(
                 surface_id=surface.surface_id, center_mm=(0.0, 0.0, _number(Decimal(surface.vertex_z_mm) + radius)),
                 radius_mm=_number(abs(radius)), cap_axis=(0.0, 0.0, -1.0 if radius > 0 else 1.0),
-                aperture_radius_mm=_number(min(clear, abs(radius))), mount_margin_mm=margin,
+                aperture_radius_mm=_number(min(clear, abs(radius))), mount_margin_mm=margin, profile_edge=edge,
                 medium_positive=engine_material_id(away_from_centre), medium_negative=engine_material_id(towards_centre),
                 interaction=interaction,
             )
     aperture = _engine_aperture(surface)
     margin, mount_outline = _mount(aperture, outline)
     common = {"surface_id": surface.surface_id, "aperture": aperture, "mount_margin_mm": margin, "mount_outline": mount_outline,
-              "holes": _engine_holes(surface), "medium_positive": engine_material_id(after), "medium_negative": engine_material_id(before),
+              "profile_edge": edge, "holes": _engine_holes(surface), "medium_positive": engine_material_id(after),
+              "medium_negative": engine_material_id(before),
               "interaction": interaction}
     if surface.is_plane:
         return PlaneSurface(origin_mm=(0.0, 0.0, vertex), normal=LOCAL_Z, aperture_u_axis=LOCAL_X, **common)
@@ -2156,9 +2181,17 @@ def _as_member(element: CompiledElement, member_id: str, pose: PoseV1) -> Compil
     """A member's compiled element: its surfaces (member frame) and envelopes renamed ``<member_id>-<surface_id>``."""
 
     prefix = f"{member_id}{MEMBER_SURFACE_SEPARATOR}"
+
+    def renamed(surface):
+        update = {"surface_id": prefix + surface.surface_id}
+        edge = getattr(surface, "profile_edge", None)
+        if edge is not None:
+            update["profile_edge"] = edge.model_copy(update={"walls_to": tuple(prefix + face for face in edge.walls_to)})
+        return surface.model_copy(update=update)
+
     return replace(
         element,
-        surfaces=tuple(s.model_copy(update={"surface_id": prefix + s.surface_id}) for s in element.surfaces),
+        surfaces=tuple(renamed(s) for s in element.surfaces),
         envelopes=tuple(replace(e, surface_id=prefix + e.surface_id) for e in element.envelopes),
         member_pose=pose,
     )
