@@ -1,0 +1,57 @@
+# 读写顺序 ZMX 处方
+
+[用户指南](README.md) · [English](../en/zmx.md) · 简体中文
+
+选用与原处方对应的材料库，并把导入报告和 Project 一起保存。对照机械尺寸时，可要求保留原始外缘，同时拒绝替换缺失的玻璃。
+
+```python
+from os_optics.prescription import read_prescription_project, export_prescription
+
+report = {}
+project = read_prescription_project(
+    "objective.zmx", report=report, unknown_glass="refuse", require_full_rims=True
+)
+result = export_prescription(project, format="zmx")
+print(result.report["status"], result.report["read_back"])
+```
+
+## 核对三个半径
+
+`DIAM` 给出清孔半径，圆形孔径 `CLAP` 或 `FLAP` 可以进一步限制通光范围。`OEMA` 表示清孔外的面形径向延伸量。
+曲面延伸到 `DIAM + OEMA`，随后保持该处矢高，直到机械半径 `MEMA`。例如清孔半径为 1 mm、延伸量为 0.2 mm、
+机械半径为 2 mm 时，通光范围到 1 mm，最外侧 0.8 mm 的平环保持半径 1.2 mm 处的矢高。
+已给出机械半径时，省略 `OEMA` 表示延伸量为零。
+
+旧版 OS Optics 导出的处方可能用 `MEMA` 表示面形终止半径。折射面满足 `MEMA > DIAM`，且未写
+`OEMA`、`CLAP` 或 `FLAP` 时，读取器会在 `MEMA` 行报告 `PROFILE_EXTENT_AMBIGUOUS`。即使镜片外径一致，
+上例的严格模式也会停止导入。请核对原 Project 或图纸，再修改文件副本。以 `DIAM 1`、`MEMA 2` 为例，
+若曲面延伸到外缘，补写 `OEMA 1`，即按文件长度单位计算 `MEMA - DIAM`。若从半径 1 开始是平环，
+补写 `OEMA 0`。修改后用严格模式重新导入。新导出文件会在这种情况下明确写出延伸量。
+
+Project 取镜片两面中较大的面形终止半径作为玻璃外缘。两面都未延伸到机械外缘时，上例将拒绝导入。
+若只作光学研究，可以省略 `require_full_rims=True`，保留面形并逐面报告 `MECHANICAL_RIM_NOT_MODELLED`。
+检查间隙或装夹前，请核对导入报告中各镜片的 `profiled_edges`。导出和回读比对的是 Project 中的几何，
+无法恢复导入时未建模的外侧平环。
+
+实体表面若指定面形延伸量或机械半径，文件内必须保存正的清孔半径。圆形孔径比所存清孔大、面形延伸超出
+机械半径时，读取器会拒绝导入。已建模外缘内的玻璃厚度必须始终为正，包括外侧平环。
+若仅曲面延长线相交，导入报告会列出 `PROFILE_EXTRAPOLATION`。默认运行仍会拒绝此类模型，选用外缘模型前请核实平环。
+老式环形反射镜若未注明机械外缘和曲面延伸量，则按显式环孔的两个半径读取，并报告超出 `DIAM` 的部分。
+
+## 核对光阑与侧壁
+
+一份处方只能标记一个 `STOP`。同一胶合界面若拆成两行且间距为零，可在任一行标记光阑。
+导入时保留标记所在行的面号，取两行中较小的清孔半径。
+
+当玻璃两面的面形终止半径相同时，原生 Project 可以不设侧壁。这时面表会在该段玻璃的前表面标记
+`open_side_wall`。回读导出的 ZMX 文件时会加上不透明侧壁，可能挡住原先通过的光线。
+请查看 `EDGE_AS_OPAQUE_RIM` 和回读比对结果。
+
+## 核对偶次非球面
+
+`EVENASPH` 用 `PARM 1..8` 表示 A2 至 A16。含 A18 时，导出采用 `XASPHERE`。
+`XDAT 1` 从 A2 开始统计偶次项数，`XDAT 2` 是按文件长度单位表示的归一化半径，
+`XDAT 3..11` 存放对应系数。导出采用 1 mm 归一化半径。原文件使用其他半径时，请对照面表中已换算的物理系数。
+
+有效项缺失、求解方式不受支持或阶次超出表达范围时，错误信息会给出原始位置。
+详见[读取规则](../engine/PRESCRIPTION_IMPORT.md#reading-zmx)与[导出报告](../engine/PRESCRIPTION_EXPORT.md)。

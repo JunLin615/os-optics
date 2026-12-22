@@ -15,6 +15,12 @@
 9. [分析测量数据](https://github.com/JunLin615/os-optics-kit/blob/main/docs/zh-CN/measurements.md)（os-optics-kit）：背景扣除、参考归一化、线性拟合及残差图。
 10. [联用外部科学工具](https://github.com/JunLin615/os-optics-kit/blob/main/docs/zh-CN/interop.md)（os-optics-kit）：用 SciPy、Optuna、SALib、LightPipes、prysm、POPPY、Perceval、Piquasso 和 grcwa 完成优化、衍射、量子光子学和超表面元件计算。
 
+## 相机镜头的计算与复查
+
+[读入顺序处方](zmx.md)后，先[核对有限轮廓与平台](finite-rims.md)，再追迹光线。
+核查照度时可对照[反向通光瞳积分与正向环带平均](radiometry.md)。
+核查反射时分别查看[鬼像最亮像元与传感器面积分](ghost-radiometry.md)。
+
 ## 案例、工具与技能
 
 [os-optics-kit](https://github.com/JunLin615/os-optics-kit) 收录基于引擎的完整案例、可复用工具和一个 Agent 技能 `optical-design`。使用 `python -m pip install os-optics-kit` 安装；`os-optics-kit cases list` 列出全部案例，`os-optics-kit skills install --dest SKILLS_DIR` 安装技能。其 `modulator` 工具生成 LCOS 与 DMD 模板、驱动图样与摆放，并读取运行结果中的焦面光环或衍射级。

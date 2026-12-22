@@ -168,7 +168,23 @@ def test_view_never_imports_mechanical_commercial_or_supplier_code(path):
         for name in names:
             assert not name.startswith(FORBIDDEN_IMPORT_PREFIXES), f"{path.name} imports {name}"
         if isinstance(node, ast.ImportFrom) and node.level == 2:  # from ..x import y: outside the view package
-            assert (node.module or "").startswith(ALLOWED_RELATIVE_PREFIXES), f"{path.name} imports ..{node.module}"
+            if node.module == "optics.radial":
+                assert path == VIEW_SRC / "surface_mesh.py"
+                assert [alias.name for alias in node.names] == ["radial_a2"]
+            else:
+                assert (node.module or "").startswith(ALLOWED_RELATIVE_PREFIXES), f"{path.name} imports ..{node.module}"
+
+
+def test_shared_radial_geometry_imports_only_the_public_shape_contract():
+    """The mesh and ray tracer must recognize the same normalized quadratic without pulling in tracing code."""
+    helper = VIEW_SRC.parent / "optics" / "radial.py"
+    for node in ast.walk(ast.parse(helper.read_text(encoding="utf-8"))):
+        assert not isinstance(node, ast.Import)
+        if isinstance(node, ast.ImportFrom):
+            assert (node.level, node.module) in {
+                (0, "__future__"),
+                (2, "_vendor.shared_contracts.common.sag_shapes"),
+            }
 
 
 def test_the_view_uses_only_the_supported_ray_path_api():

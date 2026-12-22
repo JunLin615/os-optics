@@ -103,6 +103,7 @@ from .field import FIELD_ANALYSIS, FieldError, field
 from .geometric_psf import GeometricPSFCell, GeometricPSFError, GeometricPSFGrid, export_geometric_psf, trace_geometric_psf_grid
 from .geometric_scene import GeometricImage, GeometricPSFImage, deposit_geometric_psf, render_geometric_image
 from .ghosts import GHOST_ANALYSIS, GhostError, ghosts
+from .radiometry import RadiometryError, forward_annuli, relative_illumination
 from .modulator_field import MODULATOR_FIELD_ANALYSIS, ModulatorFieldError
 from .pupil_field import PUPIL_FIELD_SCHEMA, SCALAR_SINE_LIMIT, PupilFieldError, pupil_field
 from .rays import MIN_WAVEFRONT_RAYS, WAVEFRONT_MODEL, wavefront
@@ -148,6 +149,7 @@ __all__ = [
     "SCALAR_SINE_LIMIT",
     "TABLE_FILTERS",
     "WAVEFRONT_MODEL",
+    "RadiometryError",
     "ResultsError",
     "RunResults",
     "bases_of",
@@ -158,12 +160,14 @@ __all__ = [
     "export_geometric_psf",
     "field",
     "focal_field",
+    "forward_annuli",
     "ghosts",
     "handoff",
     "imaging",
     "irradiance_map",
     "load_run",
     "pupil_field",
+    "relative_illumination",
     "render_geometric_image",
     "results_from_engine",
     "results_from_files",

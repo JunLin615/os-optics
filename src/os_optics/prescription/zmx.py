@@ -2,19 +2,22 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, Inexact, InvalidOperation, ROUND_HALF_EVEN, localcontext
 
 from .._vendor.shared_contracts.design_catalog.material_physics import AIR_MODEL_BAND_NM, STANDARD_PRESSURE_PA, STANDARD_TEMPERATURE_C
 from .._vendor.shared_contracts.design_catalog.optical_catalog import MAX_ASPHERIC_TERMS
-from .errors import ImportWarning, PrescriptionErrorCode as E, SourceLocation, refuse
+from .errors import ImportWarning, PrescriptionErrorCode as E, PrescriptionImportError, ProblemList, SourceLocation, refuse
 from .ir import (
-    MM_PER_UNIT, NM_PER_UM, UNIT_SPELLINGS, VACUUM_WAVELENGTH_QUANTUM_NM, CoatingRef, IrSagShape,
+    CONVERSION_DIGITS, MM_PER_UNIT, NM_PER_UM, UNIT_SPELLINGS, VACUUM_WAVELENGTH_QUANTUM_NM, CoatingRef, IrSagShape,
     IrSurface, MaterialRef, ObjectSpace, Prescription, ReferenceEnvironment, WAVELENGTHS_AIR,
     air_to_vacuum_nm, power_to_mm, reciprocal, to_mm,
 )
 
 FORMAT_ID = ".zmx"
+# EVENASPH has eight PARM slots (A2 .. A16). The IR holds A4 .. A18 and an optional XY quadratic.
+MAX_EVENASPH_TERMS = 7
 _MAX_RECORD_INDEX = 1_000_000
 _MAX_DECIMAL_EXPONENT = 300
 #: The largest clear-aperture deficit, as a fraction of the entrance pupil radius, a file may state and still be read
@@ -27,7 +30,7 @@ _HEADER_METADATA = set("VERS LANG NOTE PFIL SDMA OMMA ROPD PICB GLRS GSTD NSCD C
 _SURFACE_METADATA = set("COMM HIDE MIRR SLAB POPS TCED TOLE MNET VPAR CHZH".split())
 _FROZEN_SOLVES = {"MAZH", "PZUP", "VDSZ"}
 # Explicit end-of-prescription records. Only known merit, tolerance and inactive configuration records can follow.
-_ANALYSIS = set("BLNK TOL MOFF REAX REAY REAB DIFF OPDC OPDX EFFL RWCE APMN TRAR TRAD TRAE TRAC RAID PARB CONF DMFS OPER RMSW RSCE RSCH REAI REAR SUMM DIVI PROD DIFF MNCG MXCG MNEG MXEG MNCA MXCA MNCT MXCT MNDT MXDT MNGA MXGA MNEA MXEA MNCG MXCG MNAG MXAG MTFA MTFS REAA REAN RANG GLCM GLCZ CSUM XDAT".split())
+_ANALYSIS = set("BLNK TOL MOFF REAX REAY REAB DIFF OPDC OPDX EFFL RWCE APMN TRAR TRAD TRAE TRAC RAID PARB CONF DMFS OPER RMSW RSCE RSCH REAI REAR SUMM DIVI PROD DIFF MNCG MXCG MNEG MXEG MNCA MXCA MNCT MXCT MNDT MXDT MNGA MXGA MNEA MXEA MNCG MXCG MNAG MXAG MTFA MTFS REAA REAN RANG GLCM GLCZ CSUM".split())
 _GLOBAL = set("MODE NAME UNIT GCAT ENVD FTYP XFLN YFLN FWGN WAVM WAVL WWGT PWAV ENPD OBNA FNUM FLOA".split())
 _ZERO_VIGNETTING = {"VDXN", "VDYN", "VCXN", "VCYN", "VANN"}
 # Zemax 6-era names for the field records and the zero-vignetting declarations (same argument layout).
@@ -35,7 +38,7 @@ _LEGACY_ALIASES = {"XFLD": "XFLN", "YFLD": "YFLN", "FWGT": "FWGN"}
 # Zemax 6-era vignetting factors. They set the pupil sampling of each field, not the prescription geometry, so a
 # nonzero value is reported as a warning instead of being refused the way a nonzero VDXN/VCXN is.
 _LEGACY_VIGNETTING = {"ZVDX", "ZVDY", "ZVCX", "ZVCY"}
-_SURFACE = set("SURF TYPE CURV DISZ GLAS DIAM MEMA CONI PARM CLAP FLAP COAT STOP".split())
+_SURFACE = set("SURF TYPE CURV DISZ GLAS DIAM OEMA MEMA CONI PARM XDAT CLAP FLAP COAT STOP".split())
 #: ``GLAS`` names the reader does not look up as a catalogue designation: media (AIR, MIRROR, the reserved VACUUM), the
 #: unnamed model glass (``___``) and an explicit material id (``ID:``). A writer must not state a glass by such a name.
 RESERVED_GLASS_NAMES = frozenset({"AIR", "MIRROR", "VACUUM"})
@@ -85,7 +88,7 @@ class _Block(dict[str, _Record]):
         self.indexed: dict[str, dict[int, _Record]] = {}
 
     def add(self, record: _Record) -> None:
-        if record.key in {"PARM", "WAVM"}:
+        if record.key in {"PARM", "WAVM", "XDAT"}:
             table = self.indexed.setdefault(record.key, {})
             key = record.integer()
             if key < 1 or key in table:
@@ -112,71 +115,108 @@ _UNMODELLED_HEADER = {
 }
 
 
-def _blocks(text: str, warnings: list[ImportWarning] | None = None) -> tuple[_Block, list[_Block]]:
+@contextmanager
+def _collect(problems: ProblemList):
+    """Keep reading independent records after a located error. Never return a partial prescription."""
+
+    try:
+        yield
+    except PrescriptionImportError as exc:
+        problems.items.extend(exc.problems)
+
+
+def _check_records(problems: ProblemList) -> None:
+    # A malformed record can be reached both by the lexical check and by a dependent calculation.
+    problems.items[:] = list(dict.fromkeys(problems.items))
+    problems.items.sort(key=lambda p: p.location.row if p.location and p.location.row else 0)
+    problems.raise_if_any()
+
+
+def _blocks(text: str, warnings: list[ImportWarning], problems: ProblemList) -> tuple[_Block, list[_Block]]:
+    in_analysis = False
     header, surfaces = _Block(), []
     current = header
-    for row, line in enumerate(text.lstrip("\ufeff").splitlines(), 1):
+    lines = text.lstrip("\ufeff").splitlines()
+    # The merit function can use XDAT after the image. Never discard a surface's XDAT
+    # because a preceding keyword also occurs among the analysis records.
+    last_surface = max((i for i, line in enumerate(lines, 1) if line.lstrip()[:4].upper() == "SURF"), default=0)
+    for row, line in enumerate(lines, 1):
         words = line.split()
         if not words or words[0].startswith(("!", "#")):
             continue
         key = words[0].upper()
         written = key
         key = _LEGACY_ALIASES.get(key, key)
-        surface = str(len(surfaces) - 1) if surfaces else None
+        surface = current["SURF"].where.surface if surfaces else None
         record = _Record(key, tuple(words[1:]), SourceLocation(row, written, surface, "surfaces" if surfaces else "system"))
-        if key == "SURF":
-            index = record.integer()
-            if index != len(surfaces):
-                raise refuse(E.SURFACE_ORDER_INVALID, f"expected SURF {len(surfaces)}, got {index}", record.where)
-            current = _Block()
-            surfaces.append(current)
-            current.add(_Record(key, record.args, SourceLocation(row, key, str(index), "surfaces")))
-        elif key == "COAT" and not record.args:
-            # An empty COAT record states "no coating" on that surface.
-            continue
-        elif key == "PUPD" and not surfaces:
-            # Zemax 6 wrote <entrance pupil position> <entrance pupil diameter>; ENPD repeats the diameter.
-            current.add(record)
-        elif key in _LEGACY_VIGNETTING and not surfaces:
-            current.add(record)
-        elif key in _GLOBAL and not surfaces or key in (_SURFACE | _FROZEN_SOLVES) and surfaces:
-            current.add(record)
-        elif key in _ZERO_VIGNETTING and not surfaces:
-            if any(record.number(i) for i in range(len(record.args))):
-                raise record.unsupported("specifies field-dependent pupil vignetting")
-        elif key == "RAIM" and not surfaces:
-            first = record.args[0] if record.args else ""
-            legacy = "." in first or "e" in first.lower()
-            if not legacy and record.integer() != 0:
-                raise record.unsupported("enables non-default ray aiming")
-        elif key == "POLS" and not surfaces:
-            # Zemax 6 wrote the first five of the seven polarization settings the current file states.
-            expected = ("1", "0", "1", "0", "0", "1", "0")
-            if not 5 <= len(record.args) <= len(expected) or record.args != expected[:len(record.args)]:
-                raise record.unsupported("declares a polarization state outside the supported source convention")
-        elif key == "FIMP" and surfaces:
-            if record.args:
-                raise record.unsupported("references an external surface file")
-        elif key == "OBSC" and surfaces:
-            raise record.unsupported("defines a central obscuration; the sequential model has no surface that blocks "
-                                     "the centre of the pupil")
-        elif key in _UNMODELLED_HEADER:
-            if warnings is not None:
+        with _collect(problems):
+            if key == "SURF":
+                in_analysis = False
+                index = record.integer()
+                where = SourceLocation(row, key, str(index), "surfaces")
+                if index != len(surfaces):
+                    problems.add(E.SURFACE_ORDER_INVALID, f"expected SURF {len(surfaces)}, got {index}", where)
+                current = _Block()
+                surfaces.append(current)
+                current.add(_Record(key, record.args, where))
+            elif key == "COAT" and not record.args:
+                # An empty COAT record states "no coating" on that surface.
+                continue
+            elif key == "PUPD" and not surfaces:
+                # Zemax 6 wrote <entrance pupil position> <entrance pupil diameter>; ENPD repeats the diameter.
+                current.add(record)
+            elif key in _LEGACY_VIGNETTING and not surfaces:
+                current.add(record)
+            elif key in _ANALYSIS and surfaces:
+                in_analysis = row > last_surface
+            elif key == "XDAT" and in_analysis:
+                # XDAT is also a merit operand in the analysis tail after the image.
+                continue
+            elif key in _GLOBAL and not surfaces or key in (_SURFACE | _FROZEN_SOLVES) and surfaces:
+                current.add(record)
+                if key == "OEMA":
+                    if record.number() < 0:
+                        raise refuse(E.VALUE_INVALID, "OEMA requires a nonnegative radial chip zone", record.where)
+                    _fixed_data(record, 1, (0, 0, 0, 1))
+                elif key in {"DIAM", "MEMA"} and record.number() < 0:
+                    raise refuse(E.VALUE_INVALID, f"{key} cannot be negative", record.where)
+                elif key == "XDAT":
+                    _fixed_data(record, 2, (0, 0, 1, 0, 0))
+            elif key in _ZERO_VIGNETTING and not surfaces:
+                if any(record.number(i) for i in range(len(record.args))):
+                    raise record.unsupported("specifies field-dependent pupil vignetting")
+            elif key == "RAIM" and not surfaces:
+                first = record.args[0] if record.args else ""
+                legacy = "." in first or "e" in first.lower()
+                if not legacy and record.integer() != 0:
+                    raise record.unsupported("enables non-default ray aiming")
+            elif key == "POLS" and not surfaces:
+                # Zemax 6 wrote the first five of the seven polarization settings the current file states.
+                expected = ("1", "0", "1", "0", "0", "1", "0")
+                if not 5 <= len(record.args) <= len(expected) or record.args != expected[:len(record.args)]:
+                    raise record.unsupported("declares a polarization state outside the supported source convention")
+            elif key == "FIMP" and surfaces:
+                if record.args:
+                    raise record.unsupported("references an external surface file")
+            elif key == "OBSC" and surfaces:
+                raise record.unsupported("defines a central obscuration; the sequential model has no surface that blocks "
+                                         "the centre of the pupil")
+            elif key in _UNMODELLED_HEADER:
                 warnings.append(ImportWarning("SYSTEM_SETTING_NOT_MODELLED", f"{key} states {_UNMODELLED_HEADER[key]}, which the "
                                               "sequential model does not carry; the surfaces, spacings and materials are read as the "
                                               "file states them", record.where))
-        elif key == "MNUM":
-            count = record.integer()
-            active = record.integer(1) if len(record.args) > 1 else 1
-            if count != 1 or active != 1:
-                raise record.unsupported("has multiple configurations. Open the file with read_prescription_project to select all states")
-        elif (key in _HEADER_METADATA and not surfaces or key in _SURFACE_METADATA and surfaces
-              or key in _ANALYSIS and surfaces):
-            continue
-        else:
-            raise record.unsupported("is outside the supported sequential prescription records")
+            elif key == "MNUM":
+                count = record.integer()
+                active = record.integer(1) if len(record.args) > 1 else 1
+                if count != 1 or active != 1:
+                    raise record.unsupported("has multiple configurations. Open the file with read_prescription_project to select all states")
+            elif key in _HEADER_METADATA and not surfaces or key in _SURFACE_METADATA and surfaces:
+                continue
+            else:
+                raise record.unsupported("is outside the supported sequential prescription records")
     if len(surfaces) < 3:
-        raise refuse(E.SURFACE_ORDER_INVALID, "the prescription needs an object, at least one optical surface, and an image")
+        problems.add(E.SURFACE_ORDER_INVALID, "the prescription needs an object, at least one optical surface, and an image")
+        _check_records(problems)
     return header, surfaces
 
 
@@ -219,7 +259,8 @@ def _spectrum(header: _Block, count: int | None, env: ReferenceEnvironment):
     primary = header["PWAV"].integer() - 1 if "PWAV" in header else 0
     if not 0 <= primary < len(spectrum) or not any(weights):
         raise refuse(E.VALUE_INVALID, "the spectrum needs a valid primary index and nonzero total weight", points[0][0].where)
-    return tuple(spectrum), tuple(weights), primary, points[0][0].where
+    air_waves = tuple(um * NM_PER_UM for _, um, _ in points)
+    return tuple(spectrum), tuple(weights), primary, points[0][0].where, air_waves
 
 
 def _fields(header: _Block, unit: str, warnings: list[ImportWarning] | None = None):
@@ -253,6 +294,10 @@ def _distance(record: _Record, unit: str) -> Decimal | None:
 
 def _check_end(block: _Block, *, image: bool = False, warnings: list[ImportWarning] | None = None) -> None:
     forbidden = ("GLAS", "COAT", "STOP") if image else ("GLAS", "COAT", "CLAP", "FLAP", "STOP")
+    if "OEMA" in block:
+        raise block["OEMA"].unsupported("requires a physical optical surface")
+    if xdat := block.indexed.get("XDAT"):
+        raise next(iter(xdat.values())).unsupported("requires an extended aspheric surface")
     for key in forbidden:
         if key in block and not (key == "GLAS" and block[key].word().upper() == "AIR"):
             if key == "GLAS" and warnings is not None:
@@ -313,28 +358,85 @@ def _image_radius(block: _Block, unit: str) -> Decimal | None:
     return None
 
 
-def _surface(block: _Block, unit: str, warnings: list[ImportWarning]) -> IrSurface:
-    where = block["SURF"].where
-    kind = block["TYPE"].word().upper() if "TYPE" in block else "STANDARD"
-    if kind not in {"STANDARD", "EVENASPH"}:
-        raise block["TYPE"].unsupported(f"{kind} requires a different surface geometry")
-    curvature = block["CURV"].number() if "CURV" in block else Decimal(0)
-    radius = None
-    if curvature:
-        # Reciprocal in source units, followed by exact unit scaling.
-        inverse, exact = reciprocal(curvature)
-        radius = to_mm(inverse, unit)
-        if not exact:
-            warnings.append(ImportWarning("CONVERSION_ROUNDED", "the reciprocal curvature was rounded to 28 significant digits", block["CURV"].where))
+def _fixed_data(record: _Record, prefix: int, defaults: tuple[int, ...]) -> None:
+    """Accept fixed values in short form or with the known inactive solve fields."""
+
+    tail = record.args[prefix:]
+    if tail and tail[-1] == '""':
+        tail = tail[:-1]
+    if len(tail) > len(defaults) or any(
+        record.number(i + prefix) not in (0, defaults[i]) for i in range(len(tail))
+    ):
+        raise record.unsupported("contains an unrecognised flag or a solve. Export fixed values.")
+
+
+def _profile_edge(block: _Block, unit: str, diameter: Decimal, clear: Decimal, mechanical: Decimal | None) -> Decimal | None:
+    """A radial chip zone continues the profile past DIAM, without opening the clear aperture."""
+
+    zone = block.get("OEMA")
+    if diameter > 0 and clear > diameter:
+        raise (block.get("CLAP") or block["FLAP"]).unsupported("extends beyond the saved DIAM")
+    if zone is None:
+        # With a stated mechanical outline, a missing chip zone means zero extension.
+        # Keep the older no-outline dialect's existing edge inference.
+        if not mechanical:
+            return None
+        zone = block["DIAM"]
+        width = Decimal(0)
+    else:
+        width = to_mm(zone.number(), unit)
+    if diameter <= 0:
+        raise zone.unsupported("requires a positive saved DIAM to locate the profile end")
+    edge = diameter + width
+    if mechanical is not None and mechanical < edge:
+        raise refuse(E.EDGE_INVALID, f"DIAM + OEMA ({edge} mm) exceeds the MEMA radius ({mechanical} mm)", zone.where)
+    return edge
+
+
+def _asphere(block: _Block, unit: str, kind: str, warnings: list[ImportWarning]):
+    """Map both even-power encodings to the same physical millimetre coefficients."""
+
+    params = block.indexed.get("PARM", {})
+    extra = block.indexed.get("XDAT", {})
+    norm = None
+    if kind == "XASPHERE":
+        if params:
+            raise next(iter(params.values())).unsupported("cannot be mixed with XDAT on XASPHERE")
+        if 1 not in extra or 2 not in extra:
+            raise refuse(E.FIELD_MISSING, "XASPHERE requires XDAT 1 (term count) and 2 (normalization radius)", block["TYPE"].where)
+        count = extra[1].integer(1)
+        if not 0 <= count <= 1 + MAX_ASPHERIC_TERMS:
+            raise extra[1].unsupported(f"declares {count} terms. The native profile holds at most A{2 + 2 * MAX_ASPHERIC_TERMS}.")
+        norm = to_mm(extra[2].number(1), unit)
+        if norm <= 0:
+            raise refuse(E.VALUE_INVALID, "XDAT 2 requires a positive normalization radius", extra[2].where)
+        for index, record in extra.items():
+            if index > count + 2 and record.number(1):
+                raise record.unsupported(f"coefficient {index} lies beyond the declared term count {count}")
+        missing = [str(i) for i in range(3, count + 3) if i not in extra]
+        if missing:
+            raise refuse(E.FIELD_MISSING, f"state every active XASPHERE term including zeros. Missing XDAT {', '.join(missing)}",
+                         extra[1].where)
+        params = {i: extra[i + 2] for i in range(1, count + 1)}
+    elif extra:
+        raise next(iter(extra.values())).unsupported(f"has no supported mapping for {kind}")
     asphere = [Decimal(0)] * MAX_ASPHERIC_TERMS
     sag = None
-    for i, param in block.indexed.get("PARM", {}).items():
+    for i, param in params.items():
         value = param.number(1)
         if not value:
             continue
-        if kind != "EVENASPH" or not 1 <= i <= 1 + MAX_ASPHERIC_TERMS:
-            raise param.unsupported(f"parameter {i} has no supported mapping for {kind}")
-        coeff, exact = power_to_mm(value, unit, 1 - 2 * i)
+        if norm is not None:
+            # alpha_i * (r / R) ** (2*i). Both alpha_i and R are lengths in the source unit.
+            with localcontext(Context(prec=CONVERSION_DIGITS, rounding=ROUND_HALF_EVEN)) as ctx:
+                coeff = to_mm(value, unit) / norm ** (2 * i)
+                exact = not ctx.flags[Inexact]
+            if abs(coeff.adjusted()) > _MAX_DECIMAL_EXPONENT:
+                raise refuse(E.VALUE_INVALID, f"normalized A{2 * i} is outside the supported coefficient range", param.where)
+        else:
+            if kind != "EVENASPH" or i > 1 + MAX_EVENASPH_TERMS:
+                raise param.unsupported(f"parameter {i} has no supported mapping for {kind}")
+            coeff, exact = power_to_mm(value, unit, 1 - 2 * i)
         if not exact:
             warnings.append(ImportWarning("CONVERSION_ROUNDED", "the asphere coefficient was rounded to 28 significant digits", param.where))
         if i == 1:
@@ -344,6 +446,23 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning]) -> IrSurfa
             asphere[i - 2] = coeff
     while asphere and not asphere[-1]:
         asphere.pop()
+    return tuple(asphere), sag
+
+
+def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, incident_glass: bool) -> IrSurface:
+    where = block["SURF"].where
+    kind = block["TYPE"].word().upper() if "TYPE" in block else "STANDARD"
+    if kind not in {"STANDARD", "EVENASPH", "XASPHERE"}:
+        raise block["TYPE"].unsupported(f"{kind} requires a different surface geometry")
+    curvature = block["CURV"].number() if "CURV" in block else Decimal(0)
+    radius = None
+    if curvature:
+        # Reciprocal in source units, followed by exact unit scaling.
+        inverse, exact = reciprocal(curvature)
+        radius = to_mm(inverse, unit)
+        if not exact:
+            warnings.append(ImportWarning("CONVERSION_ROUNDED", "the reciprocal curvature was rounded to 28 significant digits", block["CURV"].where))
+    asphere, sag = _asphere(block, unit, kind, warnings)
     glass = block.get("GLAS")
     name = glass.word().upper() if glass else "AIR"
     source_index = None
@@ -375,10 +494,10 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning]) -> IrSurfa
     coating = block.get("COAT")
     diam = block.require("DIAM")
     clear = to_mm(diam.number(), unit)
-    # DIAM <semi-diameter> <solve> <...>: solve 1 is automatic, and Zemax saves the last value it computed beside it. A
-    # file whose automatic semi-diameter was never computed saves 0, which is not a zero aperture but an unstated one.
-    automatic = clear <= 0 and len(diam.args) > 1 and diam.integer(1) == 1
+    # Some legacy files save an uncomputed automatic aperture as DIAM 0 1.
+    automatic = clear == 0 and len(diam.args) > 1 and diam.integer(1) == 1
     mechanical = to_mm(block["MEMA"].number(), unit) if "MEMA" in block else None
+    diameter = clear
     hole = None
     aperture = _aperture(block, unit)
     if aperture:
@@ -386,10 +505,35 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning]) -> IrSurfa
         if inner and not mirror:
             raise (block.get("CLAP") or block["FLAP"]).unsupported("specifies an annulus on a transmitting surface")
         hole, clear = inner or None, outer
+        automatic = False
+    profile = None
+    if mirror and hole and mechanical is None and "OEMA" not in block:
+        # A legacy annular mirror can specify both edges of its reflective area independently of the saved
+        # beam semi-diameter. There is no declared profile end or solid rim to constrain that annulus.
+        if clear > diameter > 0:
+            warnings.append(ImportWarning("MIRROR_APERTURE_OVERRIDES_DIAM",
+                                          f"the annular mirror aperture extends to {clear} mm beyond the saved "
+                                          f"DIAM of {diameter} mm. The explicit annulus is used.",
+                                          (block.get("CLAP") or block["FLAP"]).where))
+    elif material or mirror or incident_glass:
+        profile = _profile_edge(block, unit, diameter, clear, mechanical)
+        if not mirror and mechanical is not None and mechanical > diameter and aperture is None and "OEMA" not in block:
+            # Older OS Optics exports used MEMA for both the profile end and the outline. A NAME cannot
+            # establish which convention applies. Preserve the ZMX default and make the choice visible.
+            width = block["MEMA"].number() - diam.number()
+            warnings.append(ImportWarning(
+                "PROFILE_EXTENT_AMBIGUOUS",
+                f"Surface {where.surface} has no OEMA, CLAP or FLAP. The profile ends at DIAM ({diameter} mm). "
+                f"Set OEMA 0 to confirm this, or OEMA {width:f} (MEMA - DIAM in file units) to restore the profile "
+                f"to MEMA ({mechanical} mm) as in older OS Optics exports.", block["MEMA"].where))
+    elif "OEMA" in block:
+        raise block["OEMA"].unsupported("requires a physical optical surface")
     if clear <= 0 and not automatic:
         raise refuse(E.VALUE_INVALID, "the optical surface requires a positive clear semi-diameter", diam.where)
     return IrSurface(where.surface, where, clear, radius_mm=radius, conic=block["CONI"].number() if "CONI" in block else None,
-                     aspheric_mm=tuple(asphere), sag=sag, thickness_mm=_distance(block.require("DISZ"), unit), material=material,
+                     aspheric_mm=asphere, sag=sag, thickness_mm=_distance(block.require("DISZ"), unit), material=material,
+                     profile_semi_diameter_mm=profile, profile_location=block.get("OEMA", diam).where if profile is not None else None,
+                     mechanical_location=block["MEMA"].where if "MEMA" in block else None,
                      mechanical_semi_diameter_mm=mechanical or None, is_stop="STOP" in block, is_mirror=mirror,
                      coating=CoatingRef(coating.word().upper(), coating.where) if coating else None, hole_radius_mm=hole,
                      has_clear_aperture=aperture is not None, automatic_clear_aperture=automatic,
@@ -400,60 +544,87 @@ def read_zmx(text: str, *, default_unit: str = "mm", requested_unit: str | None 
              ignore_columns: tuple[str, ...] = ()) -> Prescription:
     if ignore_columns:
         raise refuse(E.OPTIONS_INVALID, "ignore_columns applies to a table with column headers")
-    notes: list[ImportWarning] = []
-    header, blocks = _blocks(text, notes)
+    warnings: list[ImportWarning] = []
+    problems = ProblemList()
+    header, blocks = _blocks(text, warnings, problems)
     # Zemax 6 files carry no MODE record; every file that states one must state sequential.
     mode = header.get("MODE")
-    if mode is not None and mode.word().upper() != "SEQ":
-        raise mode.unsupported("must be SEQ for a sequential prescription")
+    with _collect(problems):
+        if mode is not None and mode.word().upper() != "SEQ":
+            raise mode.unsupported("must be SEQ for a sequential prescription")
     unit = UNIT_SPELLINGS.get(header["UNIT"].word().lower()) if "UNIT" in header else default_unit
     if unit not in MM_PER_UNIT:
-        raise refuse(E.UNITS_INVALID, "unsupported length unit", header["UNIT"].where if "UNIT" in header else None)
+        problems.add(E.UNITS_INVALID, "unsupported length unit", header["UNIT"].where if "UNIT" in header else None)
+        _check_records(problems)
     if requested_unit and requested_unit != unit:
-        raise refuse(E.UNITS_CONFLICT, f"the file states {unit}, the requested unit is {requested_unit}",
+        problems.add(E.UNITS_CONFLICT, f"the file states {unit}, the requested unit is {requested_unit}",
                      header["UNIT"].where if "UNIT" in header else None)
-    env = _environment(header)
-    pupd = header.get("PUPD")
-    if pupd is not None:
-        if len(pupd.args) < 2:
-            raise refuse(E.FIELD_MISSING, "PUPD requires the entrance pupil position and diameter", pupd.where)
-        diameter = pupd.number(1)
-        if "ENPD" in header:
-            if header["ENPD"].number() != diameter:
-                raise refuse(E.ROW_INVALID, "PUPD and ENPD state different entrance pupil diameters", pupd.where)
-        elif any(key in header for key in ("FNUM", "OBNA", "FLOA")):
-            # The system aperture is stated by its own record; the pupil diameter PUPD repeats is derived from it.
-            pass
-        elif diameter <= 0:
-            raise refuse(E.VALUE_INVALID, "PUPD requires a positive entrance pupil diameter", pupd.where)
-        else:
-            header["ENPD"] = _Record("ENPD", (str(diameter),), pupd.where)
-    for key in ("ENPD", "OBNA", "FNUM"):
-        record = header.get(key)
-        if record and any(record.number(i) for i in range(1, len(record.args))):
-            raise record.unsupported("declares additional pupil or telecentricity settings")
-    ftyp = header.get("FTYP")
-    declared_waves = ftyp.integer(3) if ftyp and len(ftyp.args) >= 4 else None
-    if declared_waves is not None and declared_waves < 1:
-        raise refuse(E.VALUE_INVALID, "the active wavelength count must be positive", ftyp.where)
-    waves, weights, primary, wave_location = _spectrum(header, declared_waves, env)
-    fields, field_type = _fields(header, unit, notes)
+    with _collect(problems):
+        env = _environment(header)
+        pupd = header.get("PUPD")
+        if pupd is not None:
+            if len(pupd.args) < 2:
+                raise refuse(E.FIELD_MISSING, "PUPD requires the entrance pupil position and diameter", pupd.where)
+            diameter = pupd.number(1)
+            if "ENPD" in header:
+                if header["ENPD"].number() != diameter:
+                    raise refuse(E.ROW_INVALID, "PUPD and ENPD state different entrance pupil diameters", pupd.where)
+            elif any(key in header for key in ("FNUM", "OBNA", "FLOA")):
+                # The system aperture is stated by its own record; the pupil diameter PUPD repeats is derived from it.
+                pass
+            elif diameter <= 0:
+                raise refuse(E.VALUE_INVALID, "PUPD requires a positive entrance pupil diameter", pupd.where)
+            else:
+                header["ENPD"] = _Record("ENPD", (str(diameter),), pupd.where)
+        for key in ("ENPD", "OBNA", "FNUM"):
+            record = header.get(key)
+            if record and any(record.number(i) for i in range(1, len(record.args))):
+                raise record.unsupported("declares additional pupil or telecentricity settings")
+        ftyp = header.get("FTYP")
+        declared_waves = ftyp.integer(3) if ftyp and len(ftyp.args) >= 4 else None
+        if declared_waves is not None and declared_waves < 1:
+            raise refuse(E.VALUE_INVALID, "the active wavelength count must be positive", ftyp.where)
+        waves, weights, primary, wave_location, air_waves = _spectrum(header, declared_waves, env)
+        fields, field_type = _fields(header, unit, warnings)
+    with _collect(problems):
+        apertures = [header[k] for k in ("ENPD", "OBNA", "FNUM", "FLOA") if k in header]
+        if len(apertures) > 1:
+            raise refuse(E.ROW_INVALID, "the source declares conflicting system aperture definitions", apertures[-1].where)
+        if "FLOA" in header and any(header["FLOA"].number(i) for i in range(len(header["FLOA"].args))):
+            raise header["FLOA"].unsupported("includes additional stop settings. Export a fixed entrance pupil diameter.")
     obj, image = blocks[0], blocks[-1]
-    _check_end(obj, warnings=notes)
-    _check_end(image, image=True, warnings=notes)
-    warnings = list(notes)
+    with _collect(problems):
+        _check_end(obj, warnings=warnings)
+        object_distance = _distance(obj.require("DISZ"), unit)
+    with _collect(problems):
+        _check_end(image, image=True, warnings=warnings)
+        image_radius = _image_radius(image, unit)
     for key in sorted(_LEGACY_VIGNETTING & header.keys()):
         record = header[key]
-        if any(record.number(i) for i in range(len(record.args))):
-            warnings.append(ImportWarning("VIGNETTING_NOT_MODELLED",
-                                          f"{key} samples each field through a vignetted pupil; the sequential model "
-                                          "traces the full pupil, so the prescription is exact and the vignetting "
-                                          "is not carried", record.where))
+        with _collect(problems):
+            if any(record.number(i) for i in range(len(record.args))):
+                warnings.append(ImportWarning("VIGNETTING_NOT_MODELLED",
+                                              f"{key} samples each field through a vignetted pupil; the sequential model "
+                                              "traces the full pupil, so the prescription is exact and the vignetting "
+                                              "is not carried", record.where))
     for block in blocks:
         for key in sorted(_FROZEN_SOLVES & block.keys()):
             warnings.append(ImportWarning("FROZEN_SURFACE_SOLVE", f"{key} uses the saved numeric surface values. "
                                           "Edits in the Project use fixed geometry.", block[key].where))
-    surfaces = tuple(_surface(block, unit, warnings) for block in blocks[1:-1])
+    marked = [block["STOP"] for block in blocks[1:-1] if "STOP" in block]
+    for extra in marked[1:]:
+        problems.add(E.SURFACE_ORDER_INVALID, "the prescription declares multiple stops", extra.where)
+    parsed = []
+    for index, block in enumerate(blocks[1:-1], 1):
+        with _collect(problems):
+            previous = blocks[index - 1].get("GLAS")
+            incident_glass = bool(previous and previous.args and previous.args[0].upper() not in {"AIR", "MIRROR"})
+            surf = _surface(block, unit, warnings, incident_glass=incident_glass)
+            if surf.thickness_mm is None and index < len(blocks) - 2:
+                raise refuse(E.THICKNESS_INVALID, "an interior surface cannot be followed by infinite spacing", block["DISZ"].where)
+            parsed.append(surf)
+    _check_records(problems)
+    surfaces = tuple(parsed)
     epd_record = header.get("ENPD")
     pupil_radius = to_mm(epd_record.positive(), unit) / 2 if epd_record is not None else None
     if pupil_radius is None and pupd is not None:
@@ -485,7 +656,8 @@ def read_zmx(text: str, *, default_unit: str = "mm", requested_unit: str | None 
         fitted = []
         for surf in surfaces:
             deficit = fit_radius - surf.clear_semi_diameter_mm
-            if 0 < deficit <= fit_radius * _APERTURE_FIT_TOLERANCE:
+            if (not surf.has_clear_aperture and surf.profile_semi_diameter_mm is None
+                    and 0 < deficit <= fit_radius * _APERTURE_FIT_TOLERANCE):
                 warnings.append(ImportWarning(
                     "APERTURE_FITTED",
                     f"surface {surf.label} states a clear semi-diameter {surf.clear_semi_diameter_mm} mm, {deficit} mm "
@@ -494,26 +666,17 @@ def read_zmx(text: str, *, default_unit: str = "mm", requested_unit: str | None 
                 surf = replace(surf, clear_semi_diameter_mm=fit_radius)
             fitted.append(surf)
         surfaces = tuple(fitted)
-    for surf, block in zip(surfaces[:-1], blocks[1:-2]):
-        if surf.thickness_mm is None:
-            raise refuse(E.THICKNESS_INVALID, "an interior surface cannot be followed by infinite spacing", block["DISZ"].where)
-    object_distance = _distance(obj.require("DISZ"), unit)
-    apertures = [header[k] for k in ("ENPD", "OBNA", "FNUM", "FLOA") if k in header]
-    if len(apertures) > 1:
-        raise refuse(E.ROW_INVALID, "the source declares conflicting system aperture definitions", apertures[-1].where)
-    if "FLOA" in header and any(header["FLOA"].number(i) for i in range(len(header["FLOA"].args))):
-        raise header["FLOA"].unsupported("includes additional stop settings. Export a fixed entrance pupil diameter.")
     return Prescription(
         FORMAT_ID, hashlib.sha256(text.encode("utf-8")).hexdigest(), unit, surfaces,
         name=" ".join(header["NAME"].args).strip('"') or None if "NAME" in header else None,
         object=ObjectSpace(obj["SURF"].where, object_distance, object_distance is None), image=image["SURF"].where,
         image_at_infinity=surfaces[-1].thickness_mm is None, warnings=tuple(warnings),
         band_nm=(min(waves), max(waves)), wavelengths_nm=waves, wavelength_weights=weights, primary_wavelength_index=primary,
-        wavelengths_in=WAVELENGTHS_AIR, environment=env, glass_catalogs=header["GCAT"].args if "GCAT" in header else (),
+        wavelengths_in=WAVELENGTHS_AIR, wavelengths_air_nm=air_waves, environment=env, glass_catalogs=header["GCAT"].args if "GCAT" in header else (),
         object_na=header["OBNA"].positive() if "OBNA" in header else None,
         entrance_pupil_diameter_mm=to_mm(header["ENPD"].positive(), unit) if "ENPD" in header else None,
         image_f_number=header["FNUM"].positive() if "FNUM" in header else None,
-        image_semi_diameter_mm=_image_radius(image, unit), aperture_location=apertures[0].where if apertures else None,
+        image_semi_diameter_mm=image_radius, aperture_location=apertures[0].where if apertures else None,
         fields=fields, field_type=field_type, field_location=ftyp.where if ftyp else None, wavelength_location=wave_location,
         field_weights=tuple(header["FWGN"].number(i) for i in range(len(fields))) if "FWGN" in header else (),
     )

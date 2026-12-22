@@ -10,7 +10,7 @@ the reason the issue stands for, and the issue concerns the target's light:
 * an issue on one beam path (``path:<id>``, or a ``path_id`` in its context: the per-path interaction limit, a path ended
   out of model scope, a Gaussian state out of scope): the path belongs to one of the target's source lines and either
   its unknown-fate power is why the target is undecided (the cause code of that ledger sink), or the target reads that
-  path or a beam branched from it;
+  path or a beam branched from it, including a clipping bound from its probe at the named surface;
 * an issue on an observation plane (``observation:<id>``): a target on that plane (the issue's code, or the causes it
   names in ``untraced_causes``);
 * an issue on a target (``target:<id>``): that target;
@@ -94,7 +94,17 @@ def name_affected_targets(issues: Sequence[ValidationIssue], targets: Sequence[T
                 return False
             if codes & unknown_on_path.get(path, set()):
                 return True
-            return issue.code.value in codes and reads(t, lambda a: _descends(a.beam.path_id, path))
+            if issue.code.value not in codes:
+                return False
+            if issue.code is ErrorCode.CLIPPED:
+                # The probe can leave a target undecided without a traced arrival. Match the actual
+                # contribution at this plane, including its path and the surface where it was clipped.
+                obs = observations.get(t.observation_id or "")
+                if obs is not None and any(light.kind == issue.code.value and light.path_id == path
+                                           and location == f"surface:{light.surface_id}" and light.power_W > 0
+                                           for light in obs.followed_light):
+                    return True
+            return reads(t, lambda a: _descends(a.beam.path_id, path))
         if issue.code.value not in codes:
             return False
         if location.startswith("surface:"):

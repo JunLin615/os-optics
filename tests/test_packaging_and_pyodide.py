@@ -134,6 +134,8 @@ def json_api_cases() -> dict[str, dict]:
 
     from os_optics.local import EXAMPLE_KINDS, example_project, example_project_of_kind, load_public_catalog
 
+    from declared_helpers import declared_project
+
     reference = example_project(REAL_CATALOG).payload()
     failing = json.loads(json.dumps(reference))
     failing["components"][1]["nominal_pose"]["position_mm"] = [5.0, 0.0, 0.0]
@@ -174,10 +176,14 @@ def json_api_cases() -> dict[str, dict]:
     emitter["components"][0]["source_model"] = {
         "model_kind": "EXTENDED_EMITTER", "wavelength_nm": 550.0, "power_w": 0.1, "emitting_surface": {"shape": "RECTANGLE", "width_mm": 2.0, "height_mm": 1.0},
         "angular_law": "LAMBERTIAN", "sampling": {"sample_count": 256, "seed": 3}}
+    # Keep the public window and a declared copy with the same prescription but no opaque side wall.
+    beam_scope = _beam_scope_cases(reference)
+    untraced = declared_project(beam_scope["edge_exit"], REAL_CATALOG)
+    untraced["optical_models"][0]["model"]["approximations"].remove("EDGE_AS_OPAQUE_RIM")
     return {"reference": reference, "extended_emitter": emitter, "retained_dof_limits": limits, "lens_shift_fail": failing, "band_oos": band_oos, "refused_role": refused, "rotated_beam_y": rotated,
             **{kind: example_project_of_kind(kind, REAL_CATALOG).payload() for kind in EXAMPLE_KINDS if kind != "focus"},  # focus = reference
             "interference_coherence_undeclared": undeclared,
-            **_beam_scope_cases(reference), **_declared_cases(reference), "native_splitter_cavity": _native_splitter_cavity(),
+            **beam_scope, **_declared_cases(reference), "native_splitter_cavity": _native_splitter_cavity(),
             "tail_outside_acceptance": _tail_project(10.0), "tail_inside_acceptance": _tail_project(30.0),
             "coatings_phases_polarization": _coating_and_polarization_project(),
             "rated_oblique_window_rotary_nd": _rated_oblique_rotary_case(), "rated_untraced_transmission": _rated_untraced_case(),
@@ -194,7 +200,9 @@ def json_api_cases() -> dict[str, dict]:
             "zoom_configurations": _zoom_configurations_case(), "ghost_singlet": _ghost_singlet_case(),
             **_scatter_and_sample_cases(), **_sampled_source_cases(),
             "crystal_displacer_continuous_spectrum": _crystal_spectrum_case(), "solid_fold_pbs_cube": _solid_fold_case(),
-            "shg_d_tensor_turned": _shg_turned_case(), **_gradient_rod_cases()}
+            "shg_d_tensor_turned": _shg_turned_case(), **_gradient_rod_cases(),
+            # Append the control to preserve the existing Pyodide shard assignments.
+            "edge_exit_untraced": untraced}
 
 
 def _gradient_rod_cases() -> dict:
@@ -935,8 +943,8 @@ def _attenuator_ratings_case() -> dict:
 def _beam_scope_cases(reference: dict) -> dict[str, dict]:
     """The v0.14 physics review's reproducers, built from the seed catalog release by query (no generated SKU is pinned): a
     window half over the beam its chief ray misses (R1), a plano-convex lens turned flat side first focusing an
-    aberration-dominated spot (R2) and light leaving a window turned 70 deg through its side wall (R3). All three are
-    OUT_OF_MODEL_SCOPE, in the browser (Pyodide) runtime exactly as natively."""
+    aberration-dominated spot (R2) and a window turned 70 deg (R3). Its opaque wall stops the beam. Only the
+    control without that wall in ``json_api_cases`` reproduces the original untraced exit."""
     from decimal import Decimal
 
     from os_optics.local import load_public_catalog
@@ -2247,6 +2255,8 @@ def test_the_browser_json_api_is_semantically_identical_to_native(pyodide_run, t
         browser_doc, native_doc = json.loads(browser_result), json.loads(native_result)
         browser_doc["manifest"].pop("runtime"), native_doc["manifest"].pop("runtime")
         assert browser_doc == native_doc, name  # bit for bit apart from the runtime environment record
+        if name in {"edge_exit", "edge_exit_untraced"}:
+            _assert_window_edge(name, summary, browser_doc)
         browser_manifest, native_manifest_result = json.loads(browser_result)["manifest"], json.loads(native_result)["manifest"]
         assert browser_manifest["result_hash"] == native_manifest_result["result_hash"] == want["summary"]["engine_result_hash"], name
         assert browser_manifest["runtime"]["platform"] == "emscripten"
@@ -2282,7 +2292,7 @@ def test_the_browser_json_api_is_semantically_identical_to_native(pyodide_run, t
                 # it decides (fringe period, intensity balance, polarization overlap, coherence length)
                 "two_beam_interference": "UNKNOWN",
                 "interference_coherence_undeclared": "UNKNOWN", "partial_interception": "OUT_OF_MODEL_SCOPE",
-                "aberration_dominated": "OUT_OF_MODEL_SCOPE", "edge_exit": "OUT_OF_MODEL_SCOPE",
+                "aberration_dominated": "OUT_OF_MODEL_SCOPE", "edge_exit": "UNKNOWN", "edge_exit_untraced": "OUT_OF_MODEL_SCOPE",
                 # Observation evidence now follows omitted light independently of optional thresholds.
                 # These multi-surface assemblies exhaust the auxiliary trace-step budget: recorded per phase, a notice
                 "declared_copy": "UNKNOWN", "declared_objective": "PASS", "declared_compound_unit": "PASS",
@@ -2377,6 +2387,25 @@ def test_the_browser_json_api_is_semantically_identical_to_native(pyodide_run, t
                 "sampled_intensity_map_turned": "PASS", "field_sampled_tilt_turned": "PASS"}
     assert set(expected) == set(documents)  # every case has its expected status (each part checks its own)
     assert statuses == {name: expected[name] for name in names}
+
+
+def _assert_window_edge(name: str, summary: dict, result: dict):
+    """An opaque wall stops the beam. An untraced exit leaves an arrival in the wrong medium."""
+    (path,) = result["paths"]
+    (plane,) = result["observations"]
+    issues = {i["code"]: i for i in result["issues"]}
+    assert "BULK_LOSS_NOT_ESTABLISHED" in issues and plane["total_power_W"] is None
+    if name == "edge_exit":
+        assert (path["termination"], path["termination_surface_id"]) == ("CLIPPED", "W/S2")
+        assert issues["CLIPPED"]["numerical_context"]["contact"] == "side_wall"
+        assert not plane["arrivals"] and "MEDIUM_MISMATCH" not in issues
+        assert summary["model_scope_issues"] == []
+    else:
+        assert path["termination"] == "ESCAPED" and "CLIPPED" not in issues
+        assert len(plane["arrivals"]) == 1 and "MEDIUM_MISMATCH" in issues
+        (edge,) = summary["model_scope_issues"]
+        assert (edge["instance_id"], edge["surface_id"], edge["code"]) == ("W", "S1", "RAY_LEFT_ELEMENT_THROUGH_EDGE")
+        assert edge["affected_observation_ids"] == [plane["observation_id"]]
 
 
 @pytest.mark.pyodide

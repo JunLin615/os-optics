@@ -66,6 +66,24 @@ os-optics results freshness run --project project.json
 `project verify` 检查记录中的文件哈希及一致性，不会与独立光学解或实验进行比较。
 完整案例中的解析参考提供单独的校验，并注明适用假设。
 
+## 如何读未追迹功率
+
+在 `os-optics results monitor run output` 中，`untraced_power_W` 是观测面 `output`
+的诊断值。`os-optics results monitors run` 也会列出各面的分项。`untraced_power_parts`
+中的功率单位为 W。
+
+- `unknown_fate_W` 表示去向尚未确定的光功率，包括追迹预算耗尽时未能继续跟随的探测分支。
+- `followed_crossings_W` 汇总各次交会的功率上界。`followed_by_reach_W` 将同一组记录按到达、
+  落在有效区域内的光束尾部、部分穿越分列。单面查询的 `followed_light` 可用于逐项核对光源和路径。
+
+同一束光可能在多段光路上分别贡献上界。即使观测面吸收光，这些上界的合计也可能超过输入功率。
+请勿将诊断值与 `total_power_W` 相加或当作损耗。核对能量守恒请看 `results power-budget`。
+判断观测面功率时请看 `quantity_state` 和给出的上下界。功率超出模型范围，或
+`power_upper_bound_W` 缺失或为 null 时，不能据此推算透过率。即使几何目标全部满足，
+有界区间也只能说明功率范围。
+
+未计算观测面功率界限时，`untraced_power_W` 为 null，分项省略。旧记录缺少拆分所需证据时也会省略分项。
+
 ## 退出码
 
 `project run`、`workspace run` 和 `validate` 通过 `--status-contract` 选择退出码规则；运行的
@@ -150,6 +168,35 @@ os-optics results ghosts run-focus --monitor focal_plane
 表面反射形成的鬼像，并给出未列出鬼像光功率的上界。每条命令输出一个 `opensci.analysis_result`
 文档：各物理量及其状态、区间和收敛依据，所用模型及其有效性检查，以及完整性说明。
 
+自动搜索光瞳时，如果部分光线被挡，发射盘外缘仍有光线到达像面，分析会增大发射半径。
+若网格仍无法包住光瞳，该视场会返回 `PUPIL_UNDERSAMPLED`。可增大
+`max_launch_radius_beam_radii` 或 `launch_grid` 再检查。
+`rays.launch_rim_arrivals` 逐档记录最终网格中距发射盘外缘一个网格步长以内、到达像面的光线数。
+指定 `launch_radius_beam_radii` 时，发射半径保持不变。可用外缘计数判断所选边界是否参与成像。
+
+对包含多条谱线的光源，可在 `results imaging` 的 `--request` JSON 文件中设置
+`"polychromatic": true`。例如，光源含有 587.5618 和 600 nm 两条谱线时，可使用以下请求。
+
+```json
+{"polychromatic": true, "wavelengths_nm": [587.5618, 600], "spectral_weights": [2, 1], "frequencies_cyc_per_mm": [0, 25, 50, 100]}
+```
+
+省略 `spectral_weights` 时采用光源各谱线的相对功率。以光源 `SRC` 为例，
+`SRC#poly.mtf_tangential` 和 `SRC#poly.mtf_sagittal` 分别给出子午和弧矢方向的多色 MTF。
+各谱线在光源中首条入选谱线的像面上计算复光学传递函数，逐色按零频归一后加权，再取模。
+结果保留横向色差，不含像素响应。读取数组前先检查物理量的状态和收敛性。
+`SRC#poly.sampling` 保存各档网格和曲线，两档均有效时可在 `SRC#poly.absolute_difference`
+查看逐频绝对差。超出共同奈奎斯特频率的样本为 `null`。单色曲线仍沿用各自的像面和归一方式。
+单色和多色成像都沿用光源设定的波前。几何孔径分析中的有限物距不会自动设置本分析的点物波前。
+若最终网格上有光瞳样本所需的镀膜响应越域（`COATING_OUT_OF_RANGE`）或光路无法确定
+（`PUPIL_UNRESOLVED`），受影响谱线的几何 MTF 和衍射结果（含 PSF 与 MTF）均不出数，
+包含该谱线的多色曲线也不可用。以第 0 条谱线为例，可在 `SRC#0.rays.transfer_issues`
+查看涉及的网格和镀膜表面，在 `SRC#poly.sampling` 查看合成时的采样情况。
+若运行记录中有相关模型适用性检查，可在 `SRC#0.rays.transfer_validity` 中查到未出数的量及该谱线的检查结果。
+若仅粗网格出现问题，细网格结果仍可用，收敛标记为 `converged: false`。
+
+若要对照不同膜系和传感器反射条件下的最亮像元与全片积分，可使用[鬼像采样测量](ghost-radiometry.md)。
+
 ```bash
 os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \
   --wavelength-nm 780 --shape 400 600 --pixel-pitch-mm 0.015 --launch-grid 128 \
@@ -165,6 +212,9 @@ NPZ 内的 `uv_mm`、`weights` 和 `pixels` 均为 float64 数组。`metadata_js
 未裁切的覆盖范围、主光线落点，以及发射、损失、窗内和窗外的权重。像素值是线性积分权重。
 更改输出窗口时，原始光线样本和权重保持不变。整图成像和采样方式见
 [全瞳几何成像](../engine/GEOMETRIC_IMAGE.md)。
+
+在均匀物方照明下，[直接照度积分](radiometry.md)可以从固定像高反追整个通光瞳，
+也可以从物方独立发射光线，复核有限宽圆环的平均值。
 
 | 命令 | 分析内容 |
 | --- | --- |

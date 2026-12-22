@@ -8,7 +8,7 @@ by the Debye integral over the traced rays; its Fourier transform gives the MTF.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
@@ -38,8 +38,9 @@ class ImagingRequestV1(StrictModel):
     launch_grid: int = Field(64, ge=MIN_LAUNCH_GRID, le=MAX_LAUNCH_GRID,
                              description="Rays across the launch disc; the convergence check also runs twice as many per axis.")
     launch_radius_beam_radii: float | None = Field(
-        None, gt=0, description="Radius of the launch disc in the source's beam radii: the pupil, when stated. Omitted: grown from 2 beam radii until the system's "
-        "apertures cut the rays (up to max_launch_radius_beam_radii), then fitted to the light that passes; where no aperture cuts it, the analysis is that of a disc "
+        None, gt=0, description="Radius of the launch disc in the source's beam radii: the pupil, when stated. Omitted: grown from 2 beam radii "
+        "until the outermost grid pitch has no arrivals, then fitted to the light that passes. A partially vignetted pupil still touching "
+        "the rim at max_launch_radius_beam_radii or after fitting gives PUPIL_UNDERSAMPLED. With no clipping, the analysis uses a disc "
         "of 2 beam radii, stated as a stand-in pupil on every quantity.")
     max_launch_radius_beam_radii: float = Field(
         LAUNCH_SEARCH_DEFAULT_RADII, ge=LAUNCH_SEARCH_MIN_RADII, le=LAUNCH_SEARCH_MAX_RADII,
@@ -48,10 +49,16 @@ class ImagingRequestV1(StrictModel):
     psf_half_width_um: float | None = Field(
         None, gt=0, description="Half width of the point spread function map in micrometres. Omitted: sixteen Airy radii, or twice the geometric spot when that is larger.")
     frequencies_cyc_per_mm: tuple[float, ...] | None = Field(
-        None, min_length=1, max_length=MAX_FREQUENCIES, description="Spatial frequencies of the MTF in cycles/mm. Omitted: 33 steps from 0 to the cut-off 2 NA / lambda.")
+        None, min_length=1, max_length=MAX_FREQUENCIES, description="Spatial frequencies in cycles/mm. Omitted: 33 samples from 0 to the cut-off 2 NA / lambda (largest selected cut-off for the combined curve).")
     reference: Literal["CENTROID", "CHIEF"] = Field(
         "CENTROID", description="Centre of the reference sphere and of the maps: the centroid of the traced rays on the image plane, or the source axis's ray (where that ray fell beside a clear aperture, the passing pupil ray that carries the beam's reference from there).")
     include_psf_map: bool = Field(False, description="Also return the point spread function map of every field.")
+    polychromatic: bool = Field(
+        False, description="Also combine the selected spectral lines of each source in a common image plane. Each complex optical "
+        "transfer function is normalized at zero frequency before spectral weighting. No pixel response is applied.")
+    spectral_weights: tuple[Annotated[float, Field(gt=0, strict=True)], ...] | None = Field(
+        None, min_length=1, description="Positive relative weights in wavelengths_nm order for polychromatic imaging. "
+        "Omitted: the source's relative powers, normalized over the selected lines.")
     convergence: bool = Field(
         True, description="Repeat the analysis with twice the rays per axis: each value is the finer grid's, with how far the two "
         "grids differ (its convergence). False: the analysis runs once, on launch_grid rays: the values are that grid's, each "
@@ -68,6 +75,11 @@ class ImagingRequestV1(StrictModel):
             raise ValueError("psf_samples must be even")
         if self.include_psf_map and not self.diffraction:
             raise ValueError("include_psf_map needs the diffraction quantities (diffraction true)")
+        if self.polychromatic and not self.diffraction:
+            raise ValueError("polychromatic needs diffraction true")
+        if self.spectral_weights is not None:
+            if not self.polychromatic or self.wavelengths_nm is None or len(self.wavelengths_nm) != len(self.spectral_weights):
+                raise ValueError("spectral_weights needs polychromatic true and one weight per entry in wavelengths_nm")
         if self.frequencies_cyc_per_mm is not None and any(f < 0.0 for f in self.frequencies_cyc_per_mm):
             raise ValueError("frequencies_cyc_per_mm must not be negative")
         if self.wavelengths_nm is not None and any(w <= 0.0 for w in self.wavelengths_nm):

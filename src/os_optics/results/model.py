@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,9 +13,11 @@ from typing import Any
 import numpy as np
 from pydantic import ValidationError
 
+from .._version import SCHEMA_VERSION
 from ..config import NumericalConfig
 from ..contracts.request import ValidationRequest
-from ..contracts.results import ValidationResult
+from ..contracts.results import ObservationResult, ValidationResult
+from ..math.vectors import correctly_rounded_sum
 from ..optics.interference.source_coherence import request_source_coherence
 from ..local.artifacts import (
     CONFIGURATIONS_DIRECTORY,
@@ -69,6 +72,44 @@ EXPORT_KINDS = tuple(COLUMNS)
 SAMPLED_SUMMARY_FIELDS = ("source_id", "spectral_index", "wavelength_nm", "emitted_W", "power_W", "collection_fraction", "sample_count",
                           "samples_traced", "half_sample_count", "collection_fraction_half_samples", "collection_fraction_difference",
                           "collection_fraction_sigma", "crossing_count", "counted_crossing_count")
+
+
+def _untraced_power_parts(o: ObservationResult, schema_version: str | None) -> dict[str, Any] | None:
+    """Split the stored plane diagnostic without rerunning probes or counting budget notices again.
+
+    A missing followed_light can mean an empty list or a result from before the list was recorded. Only
+    interpret absence as empty for a schema known to record it. An explicit zero already settles both parts.
+    """
+    total = o.untraced_power_W
+    if total is None or "untraced_power_W" not in o.model_fields_set:
+        return None
+    # The public Engine schemas from 1.12.0 omit the empty list on disk. A run with no manifest
+    # still has unambiguous evidence when its in-memory observation sets the list explicitly.
+    if total and "followed_light" not in o.model_fields_set and schema_version not in {"1.12.0", "1.13.0", SCHEMA_VERSION}:
+        return None
+
+    # Reproduce plane_reach and hazards' summation by source line and kind. Subtracting a flat sum from
+    # the stored total can manufacture a small unknown remainder even when every crossing was followed.
+    by_line: dict[tuple[str, int, str], float] = {}
+    for light in o.followed_light:
+        key = (light.source_id, light.spectral_index, light.kind)
+        by_line[key] = by_line.get(key, 0.0) + light.power_W
+    by_kind: dict[str, float] = {}
+    for (_, _, kind), power in by_line.items():
+        by_kind[kind] = by_kind.get(kind, 0.0) + power
+    followed = correctly_rounded_sum(by_kind.values())
+    if followed > total:  # inconsistent evidence cannot establish a nonnegative residual
+        return None
+    by_reach = {reach: correctly_rounded_sum(light.power_W for light in o.followed_light if light.reach == reach)
+                for reach in ("ARRIVAL", "ACTIVE_AREA_TAIL", "PARTIAL_CROSSING")}
+    if not all(math.isfinite(value) for value in by_reach.values()):
+        return None
+    return {
+        "usage": "DIAGNOSTIC_ONLY", "unknown_fate_W": total - followed, "followed_crossings_W": followed,
+        "followed_by_reach_W": by_reach,
+        "note": ("Crossing bounds can overlap and exceed input power. Do not add untraced_power_W to total_power_W "
+                 "or use it for loss or transmittance. Read quantity_state and power_upper_bound_W."),
+    }
 
 
 def sampled_summary(line: Any) -> dict[str, Any]:
@@ -516,7 +557,7 @@ class RunResults:
                         "rays(monitor=None, path=None, crossing_index=None)",
                         "wavefront(monitor, path, crossing_index=0, reference='plane'|'sphere', center=None)",
                         "irradiance_map(monitor, wavelength_nm=None, half_extent_mm=None, samples=None, source_id=None, max_untraced_fraction=0.1, "
-                        "center_uv_mm=None, roi=None)", "sampled_light(monitor=None)",
+                        "center_uv_mm=None, roi=None)", "radiometry(monitor, request)", "sampled_light(monitor=None)",
                         "superpositions(monitor=None)", "handoff(monitor, path=None, crossing_index=None, element=None)",
                         "exposures(element=None)", "grating_orders(element=None)", "nonlinear(element=None)", "metrics()", "table(kind, ...)", "export(kind, fmt, ...)"],
             "exports": {"kinds": list(EXPORT_KINDS), "formats": {k: list(formats.FORMATS if k in formats.NPZ_KINDS else formats.FORMATS[:-1])
@@ -599,8 +640,25 @@ class RunResults:
                 **({"not_evaluated": [t.model_dump(mode="json") for t in self.result.evaluation.targets_not_evaluated]}
                    if self.result.evaluation is not None else {})}
 
+    def _monitor_power(self, o: ObservationResult) -> dict[str, Any]:
+        """Power evidence common to the monitor list and detail, including the diagnostic split where supported."""
+
+        fields: dict[str, Any] = {
+            **({"power_basis": o.power_basis} if o.power_basis is not None else {}),
+            "power_complete": o.power_complete, "untraced_power_W": o.untraced_power_W,
+            **({"power_upper_bound_W": o.power_upper_bound_W} if "power_upper_bound_W" in o.model_fields_set else {}),
+            **({"power_lower_bound_W": o.power_lower_bound_W} if o.power_lower_bound_W is not None else {}),
+            **({"power_sampling_resolution_W": o.power_sampling_resolution_W} if o.power_sampling_resolution_W is not None else {}),
+            "power_by_wavelength": [dump_with_bases(s) for s in o.power_by_wavelength],
+        }
+        manifest = self.result.manifest
+        parts = _untraced_power_parts(o, manifest.schema_version if manifest is not None else None)
+        if parts is not None:
+            fields["untraced_power_parts"] = parts
+        return fields
+
     def monitors(self) -> list[dict[str, Any]]:
-        """Every observation plane (monitor): its frame, active area, absorbing behaviour, arrivals and power."""
+        """Every plane's frame, area, absorption, arrivals, power and diagnostic untraced_power_parts when known."""
 
         self._need("monitors")
         out = []
@@ -612,12 +670,7 @@ class RunResults:
                 "issue_codes": list(quantities[o.observation_id].issue_codes),
                 "plane": o.plane.model_dump(mode="json") if o.plane else None,
                 "arrival_count": len(o.arrivals), "total_power_W": o.total_power_W,
-                **({"power_basis": o.power_basis} if o.power_basis is not None else {}),
-                "power_complete": o.power_complete, "untraced_power_W": o.untraced_power_W,
-                **({"power_upper_bound_W": o.power_upper_bound_W} if "power_upper_bound_W" in o.model_fields_set else {}),
-                **({"power_lower_bound_W": o.power_lower_bound_W} if o.power_lower_bound_W is not None else {}),
-                **({"power_sampling_resolution_W": o.power_sampling_resolution_W} if o.power_sampling_resolution_W is not None else {}),
-                "power_by_wavelength": [dump_with_bases(s) for s in o.power_by_wavelength],
+                **self._monitor_power(o),
                 "arrivals": [{"path_id": a.beam.path_id, "crossing_index": a.crossing_index, "source_id": a.beam.source_id,
                               "wavelength_nm": a.beam.wavelength_nm, "power_W": a.beam.power_W,
                               # (its power is its chief ray's, not the light's, behind these surfaces)
@@ -633,10 +686,10 @@ class RunResults:
 
     def monitor(self, monitor: str) -> dict[str, Any]:
         """One observation plane in full: frame, every arrival's complete beam state (Gaussian, polarization, first-order
-        transfer, lineage), crossings outside the active area, power by wavelength, coherent superpositions, the partially
-        polarized light of each route (``polarization_mixtures``, when a partially polarized source's light arrives), two-beam
-        interference, the stated detector's reading (``detection``, as ``detection()`` gives it, when the plane states a
-        detector) and the targets evaluated on it (each with the value basis ``targets()`` states). Of an evaluation that
+        transfer, lineage), crossings outside the active area, power by wavelength, ``followed_light`` contributions to
+        ``untraced_power_parts``, coherent superpositions, partially polarized light on each route (``polarization_mixtures``),
+        two-beam interference, detector readings (``detection``, when the plane states a detector) and the targets evaluated
+        on it (each with the value basis ``targets()`` states). Of an evaluation that
         did not compute everything, the sections another capability produces (``MONITOR_SECTIONS``: the interference, the
         targets, the detection, the polarization mixtures) are left out when it did not run, and ``not_computed`` names
         each with that capability; the targets the evaluation did not select are listed under ``not_evaluated``."""
@@ -655,12 +708,8 @@ class RunResults:
             "quantity_state": _quantity_state(quantity, o), "issue_codes": list(quantity.issue_codes),
             "plane": o.plane.model_dump(mode="json") if o.plane else None, "total_power_W": o.total_power_W,
             **row_bases([("total_power_W", o, "total_power_W")]),
-            **({"power_basis": o.power_basis} if o.power_basis is not None else {}),
-            "power_complete": o.power_complete, "untraced_power_W": o.untraced_power_W,
-                **({"power_upper_bound_W": o.power_upper_bound_W} if "power_upper_bound_W" in o.model_fields_set else {}),
-                **({"power_lower_bound_W": o.power_lower_bound_W} if o.power_lower_bound_W is not None else {}),
-                **({"power_sampling_resolution_W": o.power_sampling_resolution_W} if o.power_sampling_resolution_W is not None else {}),
-            "power_by_wavelength": [dump_with_bases(s) for s in o.power_by_wavelength],
+            **self._monitor_power(o),
+            **({"followed_light": [f.model_dump(mode="json") for f in o.followed_light]} if o.followed_light else {}),
             "arrivals": [dump_with_bases(a, exclude={"relative_path_mm"}) for a in o.arrivals],
             "sampled_light": [sampled_summary(line) for line in o.sampled_light],
             "outside_active_area": [c.model_dump(mode="json") for c in o.outside_active_area],
@@ -876,6 +925,31 @@ class RunResults:
         from .modulator_run import modulator_field_of_run
 
         return modulator_field_of_run(self, device_id, request)
+
+    def radiometry(self, monitor: str, request: Mapping[str, Any]) -> dict[str, Any]:
+        """Retrace an extended image plane under uniform radiance. Give spectrum and either radii_mm
+        (reverse point samples) or annuli_mm (forward averages). See results.radiometry."""
+        from inspect import signature
+
+        from .radiometry import RadiometryError, _RunRequest, forward_annuli, relative_illumination
+
+        if self.request is None or self.integrity_problems:
+            raise ResultsError(RUN_NOT_READABLE, "radiometry needs the original Engine request of an intact run")
+        if not isinstance(request, Mapping) or ("radii_mm" in request) == ("annuli_mm" in request):
+            raise RadiometryError("specify spectrum and exactly one of radii_mm and annuli_mm")
+        method = relative_illumination if "radii_mm" in request else forward_annuli
+        try:
+            signature(method).bind(self.request, monitor, **request)
+        except TypeError as exc:
+            raise RadiometryError(str(exc)) from None
+        identity = self.identity()
+        inputs = _RunRequest(self.request, _objects(self._facts().get("element_models")), self.project,
+                             self._scope_findings() or [])
+        doc = method(inputs, monitor, **request)
+        if doc["request_hash"] != identity["input_hash"]:
+            raise ResultsError(RUN_INPUT_MISMATCH, "the Engine request differs from this run's input")
+        doc["run"] = identity
+        return doc
 
     def imaging(self, monitor: str, request: Any = None) -> Any:
         """The imaging analysis of the plane ``monitor`` (``ImagingRequestV1``; ``None``: the defaults): point spread function, MTF and

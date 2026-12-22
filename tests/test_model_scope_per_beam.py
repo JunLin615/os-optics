@@ -985,11 +985,18 @@ def test_an_imaging_field_states_the_angle_its_own_beam_met():
     results = EvaluationSession().evaluate(_two_beams_on_one_mirror(), outputs=OUTPUTS).results()
     for plane, field, angle in (("screenA", "A#0", 50.0), ("screenB", "B#0", 60.0)):
         image = results.imaging(plane, IMAGING)
-        marked = [q for q in image.quantities if q.value_basis is not None and any(c.code == code for c in q.value_basis.validity)]
-        assert {q.quantity_id for q in marked} == {f"{field}.geometric_mtf_tangential", f"{field}.geometric_mtf_sagittal"}, plane
-        for q in marked:
-            assert q.state is QuantityState.OUT_OF_MODEL_SCOPE and q.reason == code
-            assert [c.observed for c in q.value_basis.validity if c.code == code] == [pytest.approx(angle, abs=1e-9)], q.quantity_id
+        # These rays also leave the coating table on the dense pupil. A missing curve
+        # cannot carry a value_basis, so its beam-specific check lives with the rays.
+        rays = image.arrays[f"{field}.rays"]
+        marked = rays["transfer_validity"]
+        assert set(marked["quantity_ids"]) == {f"{field}.geometric_mtf_tangential", f"{field}.geometric_mtf_sagittal"}, plane
+        assert [c["observed"] for c in marked["checks"] if c["code"] == code] == [pytest.approx(angle, abs=1e-9)], plane
+        assert [issue["reason"] for issue in rays["transfer_issues"]] == ["COATING_OUT_OF_RANGE"]
+        for qid in marked["quantity_ids"]:
+            q = image.quantity(qid)
+            assert q.state is QuantityState.OUT_OF_MODEL_SCOPE and q.reason == "COATING_OUT_OF_RANGE"
+            assert q.value is q.values_ref is q.value_basis is None and qid not in image.arrays
+        assert not any(c.code == code for q in image.quantities if q.value_basis for c in q.value_basis.validity)
 
 
 def test_a_targets_value_basis_states_the_intercepted_rays_of_its_own_beam():

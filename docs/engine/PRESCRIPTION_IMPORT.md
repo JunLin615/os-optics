@@ -25,7 +25,53 @@ Path("telescope.project.json").write_text(json.dumps(project.payload(), indent=2
 
 ### Reading `.zmx`
 
-The reader accepts sequential text in UTF-8 or byte-order-marked UTF-16. It supports centered standard and even-aspheric surfaces, conic mirrors in air, circular clear apertures, annular mirror openings, catalog glass, and real finite or infinite object conjugates. It converts design wavelengths in air to vacuum at the prescription's reference temperature and pressure. The image observation uses a clipping radius only when the file specifies a physical image aperture.
+The reader accepts sequential text in UTF-8 or byte-order-marked UTF-16. It supports centered standard, even-aspheric and extended aspheric surfaces through A18, conic mirrors in air, circular clear apertures, annular mirror openings, catalog glass, and real finite or infinite object conjugates. It converts design wavelengths in air to vacuum at the prescription's reference temperature and pressure. The image observation uses a clipping radius only when the file specifies a physical image aperture.
+
+The [ZMX guide](../en/zmx.md) covers the aperture, profile and rim settings. The [reader](../../src/os_optics/prescription/zmx.py)
+collects independent record and surface errors with source rows. `EVENASPH` uses `PARM 1..8` for A2 through A16.
+For [extended aspheres](https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v251/en/OpticStudio_User_Guide/OpticStudio_Help/topics/Extended_Asphere.html),
+`XDAT 1` gives the term count and `XDAT 2` the positive normalization radius. Term i in `XDAT i+2` contributes
+αᵢ (r/R)²ⁱ. Convert both αᵢ and R from lens units to mm before forming A₂ᵢ = αᵢ / R²ⁱ. A2 uses the additive
+XY quadratic, A4 through A18 the native even polynomial. State active zero terms explicitly. Missing terms, mixed
+encodings, unrecognized solve data and orders above the native limit are refused. Conversion rounding is reported.
+The IR retains the original air wavelengths alongside the converted vacuum wavelengths.
+
+Older OS Optics exports carried a refractive profile to `MEMA` without a chip-zone record. For `MEMA > DIAM`
+with no `OEMA`, `CLAP` or `FLAP`, the reader keeps the zero-extension default and reports
+`PROFILE_EXTENT_AMBIGUOUS` on the `MEMA` row. The component description retains the warning. The file's `NAME` cannot
+establish its convention. `require_full_rims=True` refuses the ambiguity even when the other face already
+reaches the declared rim. Verify the intended profile and set `OEMA` to the difference `MEMA - DIAM` in
+file units for the older full profile, or specify `OEMA 0` for a land starting at `DIAM`.
+
+On a physical surface with a stated mechanical radius, the profile ends at `DIAM + OEMA`. An absent `OEMA` adds zero.
+`CLAP` or `FLAP` may limit the light further. A fixed circular aperture is preserved even when its radius is a
+rounding step inside the entrance pupil. The [mechanical semi-diameter](https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v25101/en/OpticStudio_User_Guide/OpticStudio_Help/topics/Mechanical_Semi_Diameter.html)
+`MEMA` includes the outer constant-sag land. Legacy files without a mechanical radius or chip zone keep their existing
+edge inference. The [native conversion](../../src/os_optics/prescription/lowering.py) uses the larger bounding
+profile edge as the glass outline. When the declared outline differs, `MECHANICAL_RIM_NOT_MODELLED` locates each
+affected surface. `members[].profiled_edges` records source clear, profile, mechanical and modeled outline radii in
+mm. Pass `require_full_rims=True` to reject this difference. The [regression tests](../../tests/test_zmx_profiles.py)
+cover a flange that changes the sign of glass thickness, a positive control, round trips and real pupil rays.
+Mechanical-to-clear limits use the declared mechanical radius, even when a curved profile ends earlier. A chip zone
+or mechanical outline requires a positive saved semi-diameter on a physical surface. A circular aperture larger than
+the saved semi-diameter is refused. The importer checks the solid for interior thickness minima between radial samples.
+When the solid check reports a possible knife edge, the importer re-evaluates the candidate with decimal sags on
+either side of each profile end. A zero or negative gap is refused. A rounded report value alone cannot decide
+whether a thin positive gap remains. When only extrapolated profiles cross inside a clear aperture, the
+importer records `PROFILE_EXTRAPOLATION`. The default run still rejects that case. For a legacy annular
+mirror without a stated outer radius or chip zone, both edges of the explicit annulus are used. A larger
+outer edge than `DIAM` produces `MIRROR_APERTURE_OVERRIDES_DIAM`.
+
+The interior thickness check also covers surfaces without `MEMA` or `OEMA`, after any inferred edge changes.
+A second `STOP` raises `SURFACE_ORDER_INVALID` at that record. A split cemented interface can carry the stop
+on either row. At zero spacing the two matching profiles share the smaller clear aperture. The merged
+interface retains the marked row's label for the native stop assignment.
+
+A format adapter with a fully parsed, single-state `ir.Prescription` can use
+`os_optics.prescription.project.project_from_prescription(rx, report=report)` to run the same
+[Project construction](../../src/os_optics/prescription/project.py). Supply millimetres, vacuum wavelengths in nm,
+source locations and the source digest. The adapter supplies inline materials or an explicit `catalog`. Missing
+glasses are refused by default. The entry point accepts the same `require_full_rims` option.
 
 Vertex spacing is signed in the file's fixed Z frame. The first surface after the object sets the origin, including when that surface is an unpowered reference plane. A negative spacing near a stop can place a curved vertex through its opening. The importer tests clearance at the opaque rim. A mirror reverses the travel direction, so a negative spacing on the return leg moves the ray toward smaller Z. The next encounter must be reachable along that leg. An unsupported layout raises an error with its source location. Coordinate breaks, tilted or decentered surfaces, immersed mirrors and terminal glass immersion require additional optical models.
 
@@ -307,7 +353,10 @@ MY_AR,,900,30,0.022,0.006,0.968,0.993,0.2,0.5
 - **The unit.** One `COMPOUND` model holds every element and stop at its position along +Z; the unit's origin is the
   first surface's vertex. Its envelope is a cylinder around all members, and its ports are `IN` (front) and `OUT`
   (rear), both along +Z. The model ids are `<model_id>` for the unit and `<model_id>-L1`, `<model_id>-L2`, ...,
-  `<model_id>-STOP` for the members.
+  `<model_id>-STOP` for the members. For radial and cylindrical profiles, the axial extent includes
+  interior extrema and each surface's own edge before any flat continuation. The importer bounds
+  the slope on successive radial intervals, keeps outer bounds at its subdivision limit and rounds
+  the envelope outward to 0.000001 mm. Two-variable freeforms still use directional sampling.
 - **Materials and coatings.** Every material and coating used is stored in the Project (`model_materials`,
   `model_coatings`), so the Project holds the complete lens and does not change when the catalog is updated. A glass
   copied from the catalog keeps the published basis with `; copied from public optical catalog <version>` appended:
@@ -348,6 +397,49 @@ name with the closest published glass and reports `GLASS_SUBSTITUTED`; for a nam
 in. `substitute_any_maker` also lets the closest glass of another maker stand in, and only when the named maker has none.
 The report's `glasses` entry then states `requested_manufacturer`, `cross_maker`, the substitute's `manufacturer` and
 its `source_edition`.
+
+### Pinned AGF materials
+
+The [local AGF reader](../../src/os_optics/prescription/agf.py) accepts an explicit selection of local records through
+the Python `catalog` argument. It does no discovery and changes no public store. See the
+[example](../en/catalog.md#open-a-prescription-with-a-local-agf-file) and [regression cases](../../tests/test_prescription_agf.py).
+An `AgfSource` takes the original bytes, a separately trusted SHA-256 digest, optional manufacturer and optional
+encoding. By default it recognizes UTF-8 and byte-order-marked UTF-16. Give an explicit codec for legacy files.
+The reader verifies each file before decoding. Keep the digest independent of a newly received file.
+
+`read_agf_catalog(sources, catalog_version=..., materials=..., substitutions=...)` uses catalogue tags as source
+keys. The release label has the catalog contract's `YYYY-MM-DD.N` format. Each stable material id maps to one
+`TAG:DESIGNATION`. A repeated designation within one tag is ambiguous. Use distinct tags and ids to compare
+the same name across makers or editions. The [shared resolver](../../src/os_optics/prescription/glass.py)
+honors a stated manufacturer, exact id or catalogue order. A pinned selection refuses missing or out-of-order
+grades without a loose spelling match, guessed replacement or constant-index fallback. An explicit substitution
+maps a name as written to a selected id. It remains effective under `unknown_glass="refuse"`. Check
+`GLASS_SUBSTITUTED` and `report.glasses[].substituted_for`. Explicit `ID:` references cannot be remapped.
+
+For selected records, NM and CD formulas 1, 2 and 3 become the existing power series, Sellmeier and Herzberger
+laws. LD limits are in air micrometres. The standard reference is air at 20 °C and 101325 Pa. When the respective
+lines lie in the LD interval, the calculated d-line index and Abbe number must agree with NM within 0.00005
+and 0.01. The d, F and C air lines are 587.5618, 486.1327 and 656.2725 nm. A saved surface index, when present,
+is checked against the selected d-line index to the same tolerance unless the user requested a substitution.
+TD supplies the Schott thermal coefficients and reference temperature. Its seven fields give no valid temperature
+interval. IT transmittance and thickness are copied as measured rows in wavelength order. A unit transmittance
+row alone cannot establish losslessness across a band. Prices, expansion data and ordering status are outside
+this optical import.
+
+`report.glasses` lists the source tag and row, file and record digests, formula and limits. The record digest covers
+the decoded NM block, including auxiliary lines, joined with LF and encoded as UTF-8. The Project copy records
+the file digest in `copied_from.source_edition`. A merge refuses a conflicting existing copy. The
+[material comparison](../../src/os_optics/catalog_copy.py) checks declarations of scalar absorption,
+scattering and anisotropy for pinned AGF copies. Missing absorption data leaves transmitted power bounded
+above, while explicit zero states a lossless absorption model. For two selections
+with common stable ids, `compare_agf_materials(before, after, wavelengths_air_nm=[450, 550, 650])` reports both
+curves, record equality and the maximum absolute index difference. The indices are relative to reference air,
+each at its own stated reference temperature. Missing records yield a null comparison. Out-of-band sampling fails.
+
+Private air tables and AGF intervals round inward at the probe grid of 0.000001 nm in vacuum.
+The [boundary check](../../src/os_optics/prescription/air_band.py) retains the original air lines so that a
+supported endpoint can round inward with `CONVERSION_ROUNDED`. A line outside the physical interval is refused
+even when rounding would make it indistinguishable from an endpoint.
 
 ## Wavelength band
 

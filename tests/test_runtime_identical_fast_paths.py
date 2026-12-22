@@ -146,6 +146,8 @@ class _Plane:
         self.aperture = ApertureG(shape, p1, p2, float(rng.uniform(-2.0, 2.0)), float(rng.uniform(-2.0, 2.0)), 0.0)
         self.outline = None
         self.mount_margin = float(rng.uniform(0.0, 3.0))
+        self.profile_edge = None
+        self.walls = ()
 
 
 @pytest.mark.parametrize("shapes", [("none",) * 5, ("circle",) * 6, ("rectangle",) * 4, ("none", "circle", "rectangle", "circle", "none", "rectangle", "none")])

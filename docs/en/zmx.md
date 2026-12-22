@@ -1,0 +1,64 @@
+# Reading and exporting sequential ZMX files
+
+[User guide](README.md) · English · [简体中文](../zh-CN/zmx.md)
+
+Use the source material catalog and keep the import report with the Project. For a mechanical comparison,
+require the original outer radii and refuse glass substitutions.
+
+```python
+from os_optics.prescription import read_prescription_project, export_prescription
+
+report = {}
+project = read_prescription_project(
+    "objective.zmx", report=report, unknown_glass="refuse", require_full_rims=True
+)
+result = export_prescription(project, format="zmx")
+print(result.report["status"], result.report["read_back"])
+```
+
+## Check three radii
+
+`DIAM` gives the clear semi-diameter. A circular `CLAP` or `FLAP` can restrict it further.
+`OEMA` gives the radial chip zone. The curve reaches `DIAM + OEMA`, then continues at constant sag
+to the mechanical radius `MEMA`. A 1 mm clear radius with a 0.2 mm chip zone and 2 mm mechanical
+radius passes light to 1 mm and holds the sag at 1.2 mm across the outer 0.8 mm. With a stated
+mechanical radius, omitting the chip zone means zero extension.
+
+Older OS Optics exports could use `MEMA` as the profile end. If a refracting surface has `MEMA > DIAM`
+and no `OEMA`, `CLAP` or `FLAP`, the reader reports `PROFILE_EXTENT_AMBIGUOUS` at `MEMA`. The strict
+example above stops even when the outer radius matches. Check the original Project or drawing before
+editing a copy of the file. With `DIAM 1` and `MEMA 2`, add `OEMA 1` to restore the curve to the rim
+(the difference `MEMA - DIAM` in file units), or `OEMA 0` to confirm a flat land starting at 1.
+Reopen the corrected file in strict mode. New exports state the extension explicitly in this case.
+
+The Project models each glass to the larger of its two profile radii. When both end short of the outer
+radius, the example above rejects the change. For an optical study, omitting `require_full_rims=True`
+keeps the profiles and reports `MECHANICAL_RIM_NOT_MODELLED` for each affected surface. Compare
+`profiled_edges` under each report member before using the design for clearance or mounting. Export
+and read-back compare the Project's geometry. They cannot restore a land excluded at import.
+
+Give a physical surface a positive saved semi-diameter when specifying its chip zone or mechanical radius.
+The reader rejects a circular aperture larger than the saved semi-diameter and a chip zone that extends beyond
+the mechanical radius. The glass must stay thicker than zero across the modeled outline, including the land.
+If only the extrapolated curves cross, `PROFILE_EXTRAPOLATION` warns that the default run will still refuse
+the design. Check the real flat land before selecting a rim model. A legacy annular mirror without a
+mechanical outline or chip zone uses the two stated annular radii and reports any extension past `DIAM`.
+
+## Check the stop and side walls
+
+Mark only one surface with `STOP`. If two rows describe the same cemented interface at zero spacing,
+mark either row. The reader retains its label and uses the smaller clear radius of the pair.
+
+A native Project can leave the side of a glass interval open when its two profile radii match. The
+surface table marks the first face of that interval with `open_side_wall`. Reading the exported ZMX
+adds an opaque side wall that may block rays. Check `EDGE_AS_OPAQUE_RIM` and the read-back comparison.
+
+## Check even aspheres
+
+`EVENASPH` uses `PARM 1..8` for A2 through A16. An A18 term selects `XASPHERE` on export.
+`XDAT 1` counts even powers starting at A2, `XDAT 2` is the normalization radius in lens units, and
+`XDAT 3..11` hold the corresponding coefficients. Export uses a 1 mm normalization radius. Check the
+physical coefficients in the surface table when the original file used another radius.
+
+Missing active terms, unsupported solves and non-representable orders produce located errors.
+See [reading](../engine/PRESCRIPTION_IMPORT.md#reading-zmx) and [export reports](../engine/PRESCRIPTION_EXPORT.md).

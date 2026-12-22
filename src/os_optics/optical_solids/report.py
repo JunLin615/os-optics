@@ -52,7 +52,8 @@ class SolidIssue:
     depth, a thickness, a profile's domain radius) against ``limit_mm`` where one applies. ``zone`` (one of ``ZONES``), on
     the ``SAG_DOMAIN_INSIDE_OUTLINE``, ``SURFACES_INTERSECT`` and envelope findings: whether the finding lies inside
     a clear aperture, between the clear apertures and the outline, or against a unit envelope. ``reason``: why a finding
-    is not decided by its measure alone (``WITHIN_CHORD_DEVIATION``: within the stated error of tessellated facets)."""
+    is not decided by its measure alone (``WITHIN_CHORD_DEVIATION``: within the stated error of tessellated facets), or why a gap failed
+    (``PROFILE_EXTRAPOLATION`` beyond an edge or ``FINITE_BODY_INTERSECTION`` on the physical section)."""
 
     code: str
     severity: str
@@ -71,6 +72,8 @@ class SolidIssue:
     limit_mm: float | None = None
     zone: str | None = None
     reason: str | None = None
+    #: Thickness at the reported profile minimum, evaluated with the finite rim used for the body.
+    finite_thickness_mm: float | None = None
 
     @property
     def location(self) -> str:

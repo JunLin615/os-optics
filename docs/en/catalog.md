@@ -37,6 +37,45 @@ for lens in lenses[:5]:
 
 Releases are stored in `~/.opensci/catalog/`. Set `OPENSCI_CATALOG_DIR` to select a different location. The first design command downloads the catalog if needed; later commands reuse local data and periodically check for updates. Stored releases remain usable offline.
 
+## Open a prescription with a local AGF file
+
+Pass the original bytes and a SHA-256 digest from your approved release record. Replace `LAB-A` with the
+catalogue tag in the prescription and `TEST-A` with the exact grade. The release label identifies your local
+selection. The public store stays unchanged.
+
+```python
+from pathlib import Path
+from os_optics.prescription import (
+    AgfSource, prescription_identity, read_agf_catalog, read_prescription_project,
+)
+
+def open_design(design_path, agf_path, trusted_sha256):
+    source = AgfSource(Path(agf_path).read_bytes(), trusted_sha256, manufacturer="LAB")
+    catalog = read_agf_catalog(
+        {"LAB-A": source},
+        catalog_version="2025-01-02.1",
+        materials={"TEST-A": "LAB-A:TEST-A"},
+    )
+    report = {}
+    project = read_prescription_project(design_path, catalog=catalog, report=report)
+    return project, catalog, report["glasses"], prescription_identity(project)
+```
+
+For an older code page, give `AgfSource` the file's `encoding`. A missing or ambiguous grade stops the
+import. To deliberately replace an old grade, pass `substitutions={"OLD": "TEST-A"}` to `read_agf_catalog`.
+Check the substitution, source fingerprint and reference temperature in the returned glass records. A missing
+temperature range means the source states no range. The saved Project includes the selected material data.
+Check redistribution rights before sharing it.
+
+Use `catalog.indices("TEST-A", [450, 550, 650])` for relative indices at air wavelengths in nm at the material's
+reference temperature. Pass the same catalog to `export_prescription` for a named export. The ZMX glass
+constants use the material's reference temperature. The surface table gives values at 20 °C.
+If a substitution would redirect the exported name to another record, export stops with `MATERIAL_UNREPRESENTABLE` even
+with `read_back=False`. Check the mapping for the name being written. Keep the pinned record's loss data
+unchanged on export and merge. Without `IT` data, stating zero absorption adds a lossless assumption.
+Review the export status together with the prescription and Project hashes. See the [AGF reader](../engine/PRESCRIPTION_IMPORT.md#pinned-agf-materials)
+and [identity reference](../engine/PRESCRIPTION_EXPORT.md#prescription-identity).
+
 ## Update a saved project
 
 Projects pin the catalog versions used by their components. Synchronizing a new catalog does not rewrite an existing project.

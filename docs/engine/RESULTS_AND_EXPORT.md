@@ -293,6 +293,23 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   trace (`SURFACE_SCATTER`, `BULK_SCATTER`), out-of-model terminations, trace limits; the rays of a surface's traced scatter
   book their own fates in place of `SURFACE_SCATTER`); power counted at a monitor is
   `OBSERVED`, not a sink. `residual = input − Σ sinks`.
+* **Observation power diagnostics.** [Monitor queries](../../src/os_optics/results/model.py) expose
+  `untraced_power_parts` (`usage` is `DIAGNOSTIC_ONLY`) from the stored observation. The single-monitor
+  query includes the individual `followed_light` entries when present. Their `power_W` values give
+  `followed_crossings_W`, with `followed_by_reach_W` showing the same contributions grouped by
+  `ARRIVAL`, `ACTIVE_AREA_TAIL` and `PARTIAL_CROSSING`. The residual of `untraced_power_W` after
+  these contributions is `unknown_fate_W`, to the precision of the stored total. It includes unresolved
+  primary and probe light. A budget notice can describe some of that same light.
+  [Plane reach](../../src/os_optics/validation/untraced.py) records each contribution by source line
+  and kind. The query uses the same grouping when it subtracts the followed part. The diagnostic excludes
+  the separate faint-light allowance used by [plane bounds](../../src/os_optics/validation/observations.py).
+  On several legs after severe clipping each partial crossing can bound the whole remaining beam.
+  Those bounds can overlap even on an absorbing plane. The separate `power_upper_bound_W` accounts
+  for single absorption where the model applies. Withhold transmittance when this bound is missing
+  or null or when power is outside the model's scope.
+  Queries leave the recorded result, manifest, and export columns unchanged. They omit the split when
+  the trace did not compute it or the stored data cannot support it. See the
+  [lossless, reflected, truncated and historical controls](../../tests/test_monitor_untraced_power.py).
 * **Known zero, empty selection, incomplete trace.** `power_by_wavelength` lists every launched wavelength. `complete`
   (per wavelength) and `power_complete` (the plane) say whether all launched power was traced to a known end; if not,
   `untraced_power_W` is the power whose fate is not followed (the budget's `PATH_LIMIT`, `INTERACTION_LIMIT`,
@@ -300,7 +317,7 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   the power floor) and
   the power counts the traced light only. The light the trace does not follow that may reach the plane counts too
   (PHYSICS_SCOPE P10: an untraced Fresnel reflection or coating transmission, the
-  part of a beam booked `CLIPPED` that passes the opening, light passing beside an element, a beam's tail on an active
+  part of a beam booked `CLIPPED` that may pass the opening or edge, light passing beside an element, a beam's tail on an active
   area it is not counted on), each followed through the optics by a probe trace (with its own ghosts, to every order above
   `negligible_power_fraction` x the line power, within the probes' budget: the run's `max_paths` / `max_trace_steps` where
   the Project states a power rating or a target that reads this bound, otherwise each at most the Engine default,
@@ -364,7 +381,9 @@ No exported value is NaN or infinite: a quantity the model does not define is em
 
   An issue that leaves targets `UNKNOWN` or `OUT_OF_MODEL_SCOPE` names them in `affected_targets` (the run's trace
   budget, the per-path interaction limit, a path ended out of model scope, a plane no traced beam reaches while light was
-  not followed, the beam-pair limit).
+  not followed, the beam-pair limit). A `CLIPPED` issue can leave a target undecided when only its probe reaches
+  the plane. The probe's `followed_light` entry identifies the same path and surface. A target decided by the power
+  interval is omitted from `affected_targets`.
 
   A plane where the power of a beam, or of light a surface scattered out of one, is out of model scope
   (`arrivals[].power_out_of_scope_at`, `sampled_light[].power_out_of_scope_at`: behind a crystal whose second-harmonic
@@ -1443,6 +1462,11 @@ state's share x `fill_factor` x reflectance (the arrival's `power_upper_bound_W`
 lens; the orders of a striped micromirror array and an observation plane moved across them) and prints every result beside an independent reference;
 `tests/test_modulator_system.py` checks it.
 
+## Direct radiometry
+
+[Direct radiometry of a rotationally symmetric train](RADIOMETRY.md) covers uniform object radiance,
+reverse pupil integration at a fixed image point, and independent forward annulus estimates.
+
 ## Imaging analysis
 
 `RunResults.imaging(monitor, request=None)`, `os-optics results imaging RUN --monitor ID [--request R.json]` and `json_api.run_results(files, {"kind": "imaging", "monitor", "request"})`
@@ -1463,6 +1487,42 @@ The reply is an analysis document (`os-optics schema analysis-result`) bound to 
 its model basis (`models`: the geometric ray bundle, the geometric MTF and the scalar or vector Debye integral with their validity checks) and its convergence against twice the rays
 per axis (with `convergence` true). `arrays` holds per field `rays` (launch disc, `pupil` -- `APERTURE` or `LAUNCH_DISC` -- and `pupil_search_radii`, rays arrived, path and crossing, reference point, axes, sphere radius), `psf` (window share of the light, half width, samples,
 peak, Nyquist and cut-off frequencies, kernel; with `include_psf_map` the map in 1/µm²) and `encircled_energy`. `settings.random_seed` is null: the sampling is deterministic.
+
+For each grid, `rays.launch_rim_arrivals` counts arrivals within one pitch of the launch circle. A stated radius fixes the incident disc even when this count is positive.
+Automatic sampling expands a partly vignetted disc until the rim clears. If it cannot establish that margin, `<source>#<index>.field` gives
+`OUT_OF_MODEL_SCOPE` / `PUPIL_UNDERSAMPLED` and the analysis withholds the spot and other metrics of that line. Increase `max_launch_radius_beam_radii` or
+`launch_grid`. Refining a grid alone can reproduce the same truncated pupil. See the [tilted stop example](../../tests/test_imaging_launch_disc.py).
+
+**Pupil coverage.** Each sampled grid checks the contributing rays for `COATING_OUT_OF_RANGE` and
+`PUPIL_UNRESOLVED`. Affected lines record `rays.transfer_issues` with the grid size, reason and coating
+surface ids. For a withheld transfer result, `rays.transfer_validity` lists the affected quantity
+ids and any run-level checks for this field's light, including incidence angles. The record is
+present when such checks exist. On the final grid either failure withholds geometric MTF, the PSF and all its derived
+quantities, and any polychromatic curve using the line. Independent ray geometry and wavefront
+measurements keep their own checks. A coarse-only failure leaves the fine transfer results available
+without a refinement difference, with `converged: false`.
+
+**Polychromatic transfer.** With `polychromatic: true` and diffraction enabled, the analysis also returns
+`<source>#poly.` quantities for each beam source (analysis version 1.3). The default remains version 1.2 and
+the per-line quantities keep their original meanings. A request may give positive `spectral_weights` in
+`wavelengths_nm` order. Otherwise each source supplies the selected lines' relative powers. Selected
+wavelengths must match distinct source lines within 10⁻⁶ nm. A missing or ambiguous selection gives
+`IMAGING_INVALID`. Each source is combined independently.
+
+Under that prefix, `spectrum` records the source line ids, wavelengths (nm), normalized weights and their
+origin. `rays` identifies the shared plane. `otf_tangential` and `otf_sagittal` give [real, imaginary] pairs,
+and `mtf_tangential` and `mtf_sagittal` give their magnitudes. All four use `frequencies_cyc_per_mm` in
+request order or 33 frequencies up to the largest fine-grid cutoff. Samples beyond any contributing
+map's Nyquist frequency are null. When all are beyond it the quantity has no array and reports
+`BEYOND_NYQUIST`. A missing input withholds the combined curves. Estimates retain the contributing
+lines' assumptions and failed validity checks.
+
+`sampling` holds the curves and each line's common-plane OTF and sampling diagnostics on each launch grid. With two valid
+grids, `absolute_difference` gives the absolute change at every resolved frequency, using complex distance
+for OTF. The maximum is the quantity's `convergence.difference`, with an absolute tolerance of 0.03.
+An unusable coarse grid leaves the fine result available with `converged: false` and no difference.
+With `convergence: false` there is one sample grid and no refinement check. See
+[the physical model](PHYSICS_SCOPE.md#p10h-imaging-analysis-point-spread-function-and-mtf-from-the-trace).
 
 Model scope: where the run found a field's light outside an element's published model (a `model_scope_issues` finding whose `affected_arrivals` on the plane include the arrivals the field analyses: the line's strongest route at the plane, in both polarization components, at the `crossing_index` asked for, else its last crossing), every number of the field that reads what the finding touches is `OUT_OF_MODEL_SCOPE` (reason the finding's code), keeps its value, and carries a `value_basis` of kind `ESTIMATE` with the finding's validity checks of that light (`parameter`, `minimum` / `maximum` as published, `observed`, `within` false, `setting` of a single point's tolerance, `at` the element, `code`). A finding about a coating's or polarization element's coefficients leaves `image_space_na`, `geometric_spot_rms_radius`, `opd_rms_waves` and `opd_pv_waves` as they are. Another line on the same plane whose light the model covers keeps its quantities.
 
@@ -1510,6 +1570,51 @@ says whether the bound holds for all of it.
 
 Exit codes: 0 the enumeration ran to its end, 2 partial (the ghost budget ran out: `execution.budgets`), 1 an invalid request (`GHOSTS_INVALID`), 64 usage error, unknown
 plane or unreadable run.
+
+### Sampled sensor radiometry
+
+Supplying [`radiometry`](../../src/os_optics/contracts/ghosts.py) selects an independent sensor measurement
+within `GHOST_PATHS`. See the [request example](../en/ghost-radiometry.md), [sample trace](../../src/os_optics/results/ghost_samples.py),
+[histogram calculation](../../src/os_optics/results/ghost_radiometry.py) and
+[analytic regressions](../../tests/test_ghost_radiometry.py). Without the field, the preceding beam model,
+its serialized settings and its bound are unchanged.
+
+For a selected beam source, replace its Gaussian profile with a collimated uniform disc at the source.
+The default radius bounds the projection of the named clear aperture onto the plane normal to the rays.
+An explicit radius limits the footprint. For N equal-area Sobol points the illuminated area estimate is
+π r² times the admitted fraction. Projecting into the transverse plane already includes the obliquity factor.
+Each Jones component carries its actual share of the line's input watts over N positions. At every admitted
+position save its power immediately before the first refracting face. The optional second mask selects the
+subset whose direct ray reaches the specified stop. Apply each mask to both the entrance weights and all
+sensor deposits before adding waves or paths. An incident spectrum is a sum of watts across lines.
+
+The sensor is a terminal specular surface in this trace only, with an absorbing surround. Its window intersects
+the full-pitch array with the monitor's active area. The acceptance cone affects scoring only. Each sample
+deposits its entire incident power into one half-open cell before reflection. Its reflection uses the same
+field and the actual incident Jones state. A supplied sensor power R uses amplitudes +√Rₛ and −√Rₚ in the
+reflected ray frame. A replacement coating pair is indexed by the sign of the incident side of the surface,
+using actual incidence angles and the stated spectral domains. R/T tables carry no film phase, so replacement
+faces use bare-interface phases. The optional thickness scale identifies externally evaluated responses.
+A single number cannot characterize an angular coating spectrum.
+
+A replacement supersedes a run's `COATING_AOI_OUTSIDE_RANGE`, `COATING_WAVELENGTH_OUTSIDE_BANDS` or
+`COATING_DATA_OUTSIDE_RANGE` finding only if its `instance_id/surface_id` names the replaced face and
+every recorded validity check agrees on that sole location and code. Missing checks, ambiguous locations,
+other faces and other codes retain their original scope. The sample trace checks the new response at
+each encounter, including returns from the opposite side.
+
+For each position the existing sampled-ray kernel chooses the nearest surface. Every specular reflection counts,
+including total internal reflection. The relative floor uses each launch component's sample power. The absolute
+floor is disabled so refinement cannot change the effective relative cutoff. `max_paths` bounds spawned
+interface branches, `max_trace_steps` bounds all ray steps across the query and `sample_count` bounds the launch
+positions per component. Only the first `max_listed` scored routes by window power appear in each path table,
+with the rest included in the histograms. The per-line component diagnostics record sampled area, coating
+ranges and selected power sinks. They do not constitute a complete energy ledger.
+
+All scalar ppm scores carry an estimate basis. `convergence` compares the N/2 prefix with N at unchanged launch
+geometry. It provides no continuous-domain bound and cannot decide a threshold. No data or outside-scope
+responses withhold the affected measurements. A budget refusal gives a partial execution. The Gaussian
+unlisted-power bound does not apply to these sampled paths.
 
 ## Detector response
 

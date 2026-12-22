@@ -40,7 +40,26 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
     solids.add_argument("--edge-review-ratio", type=float, metavar="RATIO",
                         help="list EDGE_THICKNESS_IMPLAUSIBLE (INFO) when the glass of a Project's own lens model is thicker at its edge "
                              "than RATIO times its clear diameter (default 0.35); above 1.5 it is a warning for any model")
+    solids.add_argument("--rim", action="append", nargs=5, metavar=("INSTANCE[/MEMBER]", "SURFACE", "OUTER_MM", "SHOULDER_MM", "BEVEL_MM"),
+                        help="also check a finite round singlet rim at its nominal profile end. Give the outer radius, "
+                             "tangent shoulder radius and 45-degree bevel width in mm (0 for no shoulder or bevel). "
+                             "Repeat per face. The original Project status is retained. Either invalid check exits 1.")
     solids.set_defaults(handler=_solids)
+
+
+def _selections(rows):
+    from .optical_solids import RimSpec
+
+    choices = {}
+    for component, surface, outer, shoulder, bevel in rows:
+        instance, sep, member = component.partition("/")
+        if not instance or (sep and not member) or "/" in member:
+            raise ValueError("expected INSTANCE or INSTANCE/MEMBER")
+        faces = choices.setdefault((instance, member or None), {})
+        if surface in faces:
+            raise ValueError(f"duplicate rim for {component} {surface}")
+        faces[surface] = RimSpec(float(outer), float(shoulder), float(bevel))
+    return choices
 
 
 def _solids(args: argparse.Namespace) -> int:
@@ -70,9 +89,20 @@ def _solids(args: argparse.Namespace) -> int:
     except LocalRunError as exc:
         print(json.dumps(exc.as_dict(), indent=2, ensure_ascii=True))
         return LOCAL_INPUT_ERROR
-    report = inspect_lowered(lowered, project, edge_band=None if ratio is None else EdgeThicknessBand(review_ratio=ratio))
+    edge_band = None if ratio is None else EdgeThicknessBand(review_ratio=ratio)
+    report = inspect_lowered(lowered, project, edge_band=edge_band)
     doc = report.as_dict()
+    valid = report.valid
+    if getattr(args, "rim", None):
+        try:
+            finite = inspect_lowered(lowered, project, edge_band=edge_band, rims=_selections(args.rim))
+        except ValueError as exc:
+            print(f"error: --rim {exc}", file=sys.stderr)
+            return USAGE_ERROR
+        doc["rim_inspection"] = finite.as_dict()
+        doc["project_hash"] = project.content_hash()
+        valid = valid and finite.valid
     if configuration_id is not None:
         doc["configuration_id"] = configuration_id
     print(json.dumps(doc, indent=2, ensure_ascii=True))
-    return 0 if report.valid else INVALID
+    return 0 if valid else INVALID

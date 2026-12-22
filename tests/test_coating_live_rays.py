@@ -160,6 +160,25 @@ def _flat_in_aoi_table() -> TabulatedCoating:
                             transmittance_s=rows(t), transmittance_p=rows(t))
 
 
+def test_published_coating_domain_is_independent_of_the_coefficient_table():
+    angles = np.array([8.9, 9.0, 11.0, 11.1])
+    table = _flat_in_aoi_table()
+    assert CoatingEvaluator(table, CFG).in_declared_range(625, angles, 1.5).all()
+    record = {"record_id": "sample", "aoi_reference": "INCIDENT_MEDIUM", "min_deg": 10, "max_deg": 10,
+              "slack_deg": 1, "wavelength_bands_nm": [(400, 600), (650, 1100)]}
+    ev = CoatingEvaluator(TabulatedCoating.model_validate({**table.model_dump(), "declared_validity": record}), CFG)
+    assert ev.in_range(625, angles).all()
+    assert not ev.in_declared_range(625, angles, 1.5).any()
+    for wave in (400, 600, 650, 1100):
+        assert ev.in_declared_range(wave, angles, 1.5).tolist() == [False, True, True, False]
+    # The same 30-degree ray seen through air, glass (48.6 degrees in air) and a
+    # high-index substrate with no propagating air-equivalent direction.
+    record.update(aoi_reference="AIR_EQUIVALENT", min_deg=30, max_deg=50, slack_deg=0)
+    ev = CoatingEvaluator(TabulatedCoating.model_validate({**table.model_dump(), "declared_validity": record}), CFG)
+    assert ev.in_declared_range(500, np.full(3, 30.0), np.array([1.0, 1.5, 2.2])).tolist() == [True, True, False]
+    assert ev.in_declared_range(500, np.array([20.0, 35.0]), 1.5).tolist() == [True, False]
+
+
 def test_an_aoi_independent_table_is_exact_and_independent_of_the_aoi():
     ev = CoatingEvaluator(_flat_in_aoi_table(), CFG)
     aoi = np.array([0.0, 44.999999999999993, 45.0, 45.000000000000007, 89.0])

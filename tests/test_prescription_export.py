@@ -75,10 +75,9 @@ def test_fixture_round_trip_reproduces_the_project(projects, tmp_path, name, con
     report = exported.report
     assert report["status"] == "DEGRADED" and not report["refused"]
     degraded = {e["code"] for e in report["entries"] if e["status"] == "DEGRADED"}
-    # nothing else is approximated for these files. US04384765-1's fixed semi-diameters (DIAM solve 1) are clear apertures
-    # natively, and its last lens clips the F/0.6 beam from 96 % of the pupil radius outward, which the file's target does
-    # not; 5000548a's stop surface is paraxially 98.9 % of its OBNA pupil, but the native trace passes the whole pupil
-    assert degraded == {"FIELD_WEIGHTS_UNKNOWN", "EDGE_AS_OPAQUE_RIM"} | ({"PUPIL_CLIPPED"} if name == "US04384765-1" else set())
+    # The original F/0.6 fixture passes the native pupil. Its last lens ends before an extrapolated
+    # second intersection behind the image. See test_finite_last_face_does_not_clip_the_exported_pupil.
+    assert degraded == {"FIELD_WEIGHTS_UNKNOWN", "EDGE_AS_OPAQUE_RIM"}
     assert report["read_back"]["opened"] and report["read_back"]["surface_table_equal"]
     assert report["read_back"]["max_index_difference"] == 0
     assert report["read_back"]["source_pose_max_difference"] <= 1e-12
@@ -464,7 +463,9 @@ def test_an_image_plane_attached_to_a_component_is_placed_through_it(projects):
 
     exported = export_prescription(_edited(p0, attached), catalog=catalog)
     assert exported.ok
-    assert exported.text.split("\r\n")[exported.text.split("\r\n").index("SURF 9") - 3] == "  DISZ 170"
+    lines = exported.text.splitlines()
+    last_surface = lines[lines.index("SURF 8") + 1:lines.index("SURF 9")]
+    assert [line for line in last_surface if line.startswith("  DISZ ")] == ["  DISZ 170"]
 
 
 def test_a_floating_stop_needs_the_components_listed_in_axial_order(projects):
@@ -488,9 +489,14 @@ def _narrow_stop(d):
     next(m for m in d["optical_models"] if m["model"]["model_kind"] == "APERTURE_STOP")["model"]["opening_radius_mm"] = "3.0"
 
 
+def _narrow_last_face(d):
+    last = next(m for m in d["optical_models"] if m["model_id"] == "prescription-L6")
+    last["model"]["surfaces"][-1]["clear_radius_mm"] = "0.31"
+
+
 @pytest.mark.parametrize(("edit", "where", "share"), [
-    (_narrow_stop, "STOP/stop", "96%"),  # the stop's opening is narrower than the declared beam
-    (lambda d: d["system_aperture"].__setitem__("value", 0.3), "L6/S2", "48%"),  # F/0.3: a lens's clear aperture clips first
+    (_narrow_stop, "STOP/stop", "96%"),
+    (_narrow_last_face, "L6/S2", "96%"),
 ])
 def test_a_pupil_the_optics_clip_natively_is_reported(projects, edit, where, share):
     p0, catalog = projects["US04384765-1"]
@@ -498,6 +504,55 @@ def test_a_pupil_the_optics_clip_natively_is_reported(projects, edit, where, sha
     entry = next(e for e in exported.report["entries"] if e["code"] == "PUPIL_CLIPPED")
     assert exported.ok and entry["status"] == "DEGRADED" and entry["where"] == where
     assert f"rays from {share} of the pupil radius outward" in entry["detail"]
+
+
+def test_finite_last_face_does_not_clip_the_exported_pupil(projects):
+    project, catalog = projects["US04384765-1"]
+    rays = trace_system_pupil(project, source_id="SRC1", pupil_coordinates=[(0, 0.96), (0, 1.0)],
+                              wavelength_nm=D_LINE, catalog=catalog)["rays"]
+    for ray in rays:
+        path = ray["paths"][0]
+        assert path["termination"] == "ESCAPED" and ray["observations"]
+        last, image, _ = path["segments"][-3:]
+        assert last["end_surface_id"] == "L6/S2" and image["end_surface_id"] == "observation/image"
+        _, y, z = last["end_mm"]
+        _, iy, iz = image["end_mm"]
+        slope = (iy - y) / (iz - z)
+        # The second root of the *full* sphere is behind the image and outside the polished radius.
+        # At the flange plane the ray is well inside its central opening.
+        centre, radius, edge = 46.923, 1.143, 0.7
+        assert y * y + (z - centre)**2 == pytest.approx(radius**2, abs=1e-10)
+        dz = -2 * (slope * y + z - centre) / (1 + slope * slope)
+        flange = centre - math.sqrt(radius**2 - edge**2)
+        assert z < flange < iz < z + dz < centre
+        assert abs(y + slope * (flange - z)) < edge < abs(y + slope * dz)
+
+
+def test_pupil_rim_passing_beside_a_lens_does_not_hide_interior_clipping(projects):
+    project, catalog = projects["US04384765-1"]
+    wide = _edited(project, lambda d: d["system_aperture"].__setitem__("value", 0.3))
+    exported = export_prescription(wide, catalog=catalog)
+    assert exported.ok
+    clips = {e["where"]: e["detail"] for e in exported.report["entries"] if e["code"] == "PUPIL_CLIPPED"}
+    assert set(clips) == {"STOP/stop", "L2/S2", "L1/S2"}
+    assert "51% to 63%" in clips["STOP/stop"]
+    assert "65% to 86%" in clips["L2/S2"]
+    assert "88% to 98%" in clips["L1/S2"]
+    # The old 48% case is the same physical launch as 96% at F/0.6. At 100% the launch radius
+    # exceeds L1's outer radius. Neither sample is clipped, despite the three intervening bands.
+    rays = trace_system_pupil(wide, source_id="SRC1", pupil_coordinates=[(0, v) for v in (0.48, 0.50, 0.51, 1.0)],
+                              wavelength_nm=D_LINE, catalog=catalog)["rays"]
+    assert [r["paths"][0]["termination"] for r in rays] == ["ESCAPED", "ESCAPED", "CLIPPED", "ESCAPED"]
+    assert rays[2]["paths"][0]["termination_surface_id"] == "STOP/stop"
+    assert rays[3]["origin_mm"][1] > 3.0
+    assert rays[3]["paths"][0]["segments"][0]["end_surface_id"] == "L2/S1"
+
+    # Keep the F/0.3 L6/S2 clipping control at 48% by narrowing only the real clear aperture.
+    _narrow_last_face(wide)
+    before, cut = trace_system_pupil(wide, source_id="SRC1", pupil_coordinates=[(0, 0.47), (0, 0.48)],
+                                     wavelength_nm=D_LINE, catalog=catalog)["rays"]
+    assert before["observations"] and not cut["observations"]
+    assert cut["paths"][0]["termination"] == "CLIPPED" and cut["paths"][0]["termination_surface_id"] == "L6/S2"
 
 
 def _catalog_file(tmp_path: Path, edit) -> Path:

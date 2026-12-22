@@ -369,6 +369,10 @@ def ghosts(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
     if results.request is None:
         raise ResultsError("REQUEST_NOT_AVAILABLE", "this run carries no Engine request (engine_request.json): its light cannot be traced again")
     results._observation(monitor)  # (an unknown plane is refused)
+    if parsed.radiometry is not None:
+        from .ghost_radiometry import sampled_ghosts
+
+        return sampled_ghosts(results, monitor, parsed)
     beam_sources = _beam_sources(results)
     wanted = list(parsed.fields) if parsed.fields is not None else sorted(beam_sources)
     refused = [source for source in wanted if source not in beam_sources]

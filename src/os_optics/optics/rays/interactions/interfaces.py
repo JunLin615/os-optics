@@ -53,6 +53,8 @@ NORMAL_INCIDENCE_RECORD_DEG = 5e-7
 def chief_plane_normal(surf: SurfaceG, h: Hits) -> Array:
     """The normal the chief ray's angle of incidence is taken on: a plane's, the local one at the chief-ray hit of a sag
     surface, a sphere's cap axis."""
+    if h.chief_on_wall:
+        return h.normal[0]
     if surf.geometry == "plane":
         return surf.normal
     if surf.geometry == "sag":

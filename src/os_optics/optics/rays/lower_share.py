@@ -41,7 +41,7 @@ from ...units import NM_TO_MM
 from ..surfaces.geometry import support_of
 from .. import apertures
 from .decisions import Leg, flow_stretch
-from .share_bounds import _box_terms, _linear_ranges_of, _radius_ranges, _sag_ranges_between
+from .share_bounds import _box_terms, _linear_ranges_of, _radius_ranges, _sag_ranges_between, _wall_contact
 
 Array = NDArray[np.float64]
 
@@ -126,7 +126,7 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
         comps = [coefficients(np.eye(3)[k], float(rel[k])) for k in range(3)]
         axial_c = coefficients(surf.cap_axis, float(dot(surf.cap_axis, rel)))
         radius = abs(surf.radius)
-        rim = min(surf.aperture_radius + surf.mount_margin, radius)
+        rim = surf.profile_edge.p1 if surf.profile_edge is not None else min(surf.aperture_radius + surf.mount_margin, radius)
         orientation = 1.0 if surf.radius > 0.0 else -1.0
     else:
         rel = base - surf.origin
@@ -134,7 +134,8 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
         b_c = coefficients(surf.v_axis, float(dot(surf.v_axis, rel)))
         z_c = coefficients(surf.normal, float(dot(surf.normal, rel)))
         k1c2 = (1.0 + surf.conic) * surf.curvature * surf.curvature
-        domain = 1.0 / math.sqrt(k1c2) if surf.geometry == "sag" and k1c2 > 0.0 and surf.freeform is None else math.inf
+        conic_domain = surf.geometry == "sag" and k1c2 > 0.0 and surf.freeform is None and surf.profile_edge is None
+        domain = 1.0 / math.sqrt(k1c2) if conic_domain else math.inf
 
     fine = LOWER_GRID * (1 << LOWER_CELL_DEPTH)
     edges = -k_sigma + np.arange(fine + 1) * (2.0 * k_sigma / fine)
@@ -209,6 +210,17 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
                 on = on & (rho_hi < domain - tol) & np.isfinite(f_lo) & np.isfinite(f_hi)
                 maybe = maybe & (rho_lo <= domain + tol)
         meet = maybe & (f_lo <= tol) & (f_hi >= -tol)
+        if possible and surf.geometry == "sphere" and surf.flange_z is not None:
+            outer = surf.aperture_radius + surf.mount_margin
+            meet |= ((ax_lo <= surf.flange_z + tol) & (ax_hi >= surf.flange_z - tol)
+                     & (r2_hi - ax2_lo >= max(rim - tol, 0.0)**2) & (r2_lo - ax2_hi <= (outer + tol)**2))
+        if possible and surf.walls:
+            if surf.geometry == "sphere":
+                meet |= _wall_contact(surf, r2_lo - ax2_hi, r2_hi - ax2_lo, ax_lo, ax_hi, tol)
+            else:
+                a2_lo, a2_hi = squares(a_lo, a_hi)
+                b2_lo, b2_hi = squares(b_lo, b_hi)
+                meet |= _wall_contact(surf, a2_lo + b2_lo, a2_hi + b2_hi, z_lo, z_hi, tol)
         plus, minus = f_lo > tol, f_hi < -tol
         return tuple(v.reshape(n_c, n_s) for v in (meet, plus, minus, on & before, meet & ahead))
 

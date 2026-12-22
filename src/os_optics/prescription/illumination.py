@@ -141,8 +141,23 @@ def _slope(angle: Decimal, location: SourceLocation) -> float:
     return (-s if angle < 0 else s) / c
 
 
-def _system_aperture(imported: PrescriptionImport, stop: IrSurface, transfer: list[tuple[float, float]],
-                     primary: float, finite: bool) -> dict | None:
+def _native_stop(imported: PrescriptionImport, stop: IrSurface) -> tuple[str | None, float]:
+    """Use the physical opening for both the pupil and the probe, including a merged cemented face."""
+    if not stop.is_stop:
+        return None, float(stop.clear_semi_diameter_mm)
+    # On a return leg the member's labels and faces are both in physical +Z order.
+    for member, declared in zip(imported.report["members"], imported.optical_models[1:], strict=True):
+        if stop.label not in member["surfaces"]:
+            continue
+        if member["model_kind"] == "APERTURE_STOP":
+            return f"{member['member_id']}/stop", float(declared.model.opening_radius_mm)
+        face = declared.model.surfaces[member["surfaces"].index(stop.label)]
+        return f"{member['member_id']}/{face.surface_id}", float(face.clear_radius_mm)
+    raise refuse(E.SURFACE_ORDER_INVALID, "the marked stop has no physical surface", stop.location)
+
+
+def _system_aperture(imported: PrescriptionImport, stop: IrSurface, stop_id: str | None,
+                     transfer: list[tuple[float, float]], primary: float, finite: bool) -> dict | None:
     rx = imported.prescription
     location = rx.aperture_location or stop.location
     if rx.entrance_pupil_diameter_mm is not None:
@@ -154,8 +169,8 @@ def _system_aperture(imported: PrescriptionImport, stop: IrSurface, transfer: li
             raise refuse(E.UNSUPPORTED_FEATURE, "Object-space NA requires a finite object. Supply an entrance pupil diameter "
                          "for a collimated object.", location)
         definition = {"kind": "OBJECT_NA", "value": float(rx.object_na)}
-    elif stop.is_stop:
-        definition = {"kind": "FLOAT_BY_STOP"}
+    elif stop_id is not None:
+        definition = {"kind": "FLOAT_BY_STOP", "stop_surface_id": stop_id}
     elif rx.aperture_location is not None:
         raise refuse(E.FIELD_MISSING, "Float by stop requires a marked stop surface. Mark its physical aperture "
                      "or supply an entrance pupil diameter.", location)
@@ -174,10 +189,6 @@ def _system_aperture(imported: PrescriptionImport, stop: IrSurface, transfer: li
         if not math.isclose(abs(ax), abs(ay)):
             raise refuse(E.UNSUPPORTED_FEATURE, "The entrance optics image the stop as an ellipse. "
                          "The Project sampler requires a circular pupil.", location)
-        # A return-leg lens is stored in physical +Z order. The lowering report maps its source labels to native faces.
-        member = next(m for m in imported.report["members"] if stop.label in m["surfaces"])
-        local_id = "stop" if member["model_kind"] == "APERTURE_STOP" else f"S{member['surfaces'].index(stop.label) + 1}"
-        definition["stop_surface_id"] = f"{member['member_id']}/{local_id}"
     else:
         definition["entrance_pupil_z_mm"] = pupil_z
     return {**definition, "object_conjugate": "FINITE" if finite else "INFINITE", "primary_wavelength_nm": primary}
@@ -198,11 +209,11 @@ def illumination(imported: PrescriptionImport) -> tuple[list[dict], dict | None]
 
     stop_index = next((i for i, s in enumerate(rx.surfaces) if s.is_stop), 0)
     stop = rx.surfaces[stop_index]
-    clear = float(stop.clear_semi_diameter_mm)
+    stop_id, clear = _native_stop(imported, stop)
     hole = float(stop.hole_radius_mm or 0)
     target = ((clear + hole) / 2 if hole else 0.0, 0.0)
     transfer = _stop_transfer(imported, stop_index, primary)
-    system_aperture = _system_aperture(imported, stop, transfer, primary, finite)
+    system_aperture = _system_aperture(imported, stop, stop_id, transfer, primary, finite)
     front = float(imported.optical_models[0].model.envelope.z_min_mm)
     if finite:
         z = -float(rx.object.distance_mm)

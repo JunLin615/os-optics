@@ -26,6 +26,7 @@ from ..optics.materials.coatings import CoatingCoefficients, CoatingEvaluator
 from ..optics.materials.library import MaterialLibrary
 from ..optics.polarization.partial import source_components
 from ..optics.rays.path_ids import root_path_id
+from ..optics.rays.propagation.grin import gradient_rays
 from ..optics.rays.tracer import Tracer, _Packet
 from ..scene.lower import lower_scene
 from ..scene.model import Scene, SurfaceG
@@ -101,6 +102,8 @@ class FieldRays:
     route_surfaces: tuple[str, ...] = ()
     unresolved_pupil: bool = False
     undefined_power: str | None = None
+    # Coating data held for rays reaching this crossing, or missing for a ray retired by the coating.
+    out_of_range_coatings: tuple[str, ...] = ()
 
 
 def _launch_terms(points: Array, directions: Array, origin: Array, axis: Array, n_source: float) -> Array:
@@ -116,6 +119,53 @@ def _launch_terms(points: Array, directions: Array, origin: Array, axis: Array, 
 
 #: Two polarization components share a route when their rays cross the plane at the same points within this distance.
 ROUTE_TOLERANCE_MM = 1e-9
+
+
+def _outside_coating(pk: _Packet, coating: CoatingEvaluator, aoi_deg: Array, tracer: Tracer | None = None) -> NDArray[np.intp]:
+    """Live chief and pupil samples only. Differential rays do not contribute to an image."""
+
+    indices = np.flatnonzero(pk.alive[:1 + pk.pupil_total])
+    aoi = aoi_deg[indices]
+    valid = coating.in_range(pk.wavelength_nm, aoi)
+    if tracer is not None and coating.declared_validity is not None:
+        n = gradient_rays(tracer.scene, tracer.library, pk.medium, pk, pk.o, pk.n)
+        valid &= coating.in_declared_range(pk.wavelength_nm, aoi, n[indices] if isinstance(n, np.ndarray) else n)
+    return indices[~valid]
+
+
+class _ImagingRecorder(_RayPathRecorder):
+    """Follow held samples through forks and snapshot their coverage at each requested crossing."""
+
+    def __init__(self, surface: str) -> None:
+        super().__init__(keep_fields=True)
+        self.surface = surface
+        self.outside: dict[str, list[tuple[str, NDArray[np.intp], bool]]] = {}
+        self.at_plane: dict[str, list[tuple[str, ...]]] = {}
+
+    def packet_started(self, pk: _Packet, surface_id: str | None) -> None:
+        super().packet_started(pk, surface_id)
+        self.outside[pk.path_id] = self.outside.get(pk.parent_path_id or "", []).copy()
+        self.at_plane[pk.path_id] = []
+
+    def packet_advanced(self, pk: _Packet, surface_id: str | None) -> None:
+        super().packet_advanced(pk, surface_id)
+        if surface_id == self.surface:
+            # A later stop can remove every held sample. Samples retired by missing data,
+            # however, have no established transmission and cannot count as ordinary vignetting.
+            self.at_plane[pk.path_id].append(tuple(
+                surface for surface, indices, retired in self.outside[pk.path_id] if retired or pk.alive[indices].any()
+            ))
+
+
+class _ImagingTracer(Tracer):
+    """Keep the regular trace intact and record marginal coating failures for spectral analysis."""
+
+    def _live_coating(self, pk: _Packet, surf: SurfaceG, coating: CoatingEvaluator, aoi_deg: Array) -> CoatingCoefficients | None:
+        outside = _outside_coating(pk, coating, aoi_deg, self)
+        response = super()._live_coating(pk, surf, coating, aoi_deg)
+        if outside.size and isinstance(self.recorder, _ImagingRecorder):
+            self.recorder.outside[pk.path_id].append((surf.surface_id, outside, not bool(pk.alive[outside].all())))
+        return response
 
 
 class _DirectImagingTracer(Tracer):
@@ -139,8 +189,7 @@ class _DirectImagingTracer(Tracer):
         super()._power_not_computed(pk, surf, detail)
 
     def _live_coating(self, pk: _Packet, surf: SurfaceG, coating: CoatingEvaluator, aoi_deg: Array) -> CoatingCoefficients | None:
-        indices = np.flatnonzero(pk.alive[:1 + pk.pupil_total])
-        if not coating.in_range(pk.wavelength_nm, aoi_deg[indices]).all():
+        if _outside_coating(pk, coating, aoi_deg).size:
             self.unavailable_response[pk.path_id] = f"coating data do not cover all pupil rays at {surf.surface_id}"
         return super()._live_coating(pk, surf, coating, aoi_deg)
 
@@ -177,9 +226,9 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
     sources = [replace(src, pupil_layout=grid.offsets, ring_count=1, points_per_ring=int(grid.offsets.shape[0]))
                for src in scene.sources if src.source_id in wanted]
     scene = replace(scene, sources=sources, emitters=[])
-    recorder = _RayPathRecorder(keep_fields=True)
+    recorder = _RayPathRecorder(keep_fields=True) if direct_only else _ImagingRecorder(OBSERVATION_PREFIX + observation_id)
     tracer = (_DirectImagingTracer(scene, library, cfg, recorder=recorder, geometry_only=geometry_only) if direct_only else
-              Tracer(scene, library, cfg, include_pupil=True, recorder=recorder))
+              _ImagingTracer(scene, library, cfg, include_pupil=True, recorder=recorder))
     tracer.run()
     by_path = {path.path_id: (path, rec) for path, rec in recorder.finished}
     by_source = {src.source_id: src for src in sources}
@@ -237,6 +286,7 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
         points = rec.points[step][1:1 + count].copy()
         parts: list[NDArray[np.float64]] = []
         undefined_power = None
+        outside: set[str] = set()
         for c in present or [reference]:
             other_path, other, other_steps = members[c]
             if isinstance(tracer, _DirectImagingTracer):
@@ -259,6 +309,8 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
                     continue
             else:
                 other_step = step
+            if isinstance(recorder, _ImagingRecorder):
+                outside.update(recorder.at_plane[other_path.path_id][index])
             component_src, share = components[c] if c < len(components) else components[0]
             parts.append(share * _relative_irradiance(other.fields[other_step][1:1 + count], component_src.jones))
         irradiance = np.sum(parts, axis=0) if parts else np.zeros(count)
@@ -284,7 +336,8 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
             previous_point=rec.points[step - 1][0].copy() if step > 0 else None, medium_index=float(medium),
             source_jones=np.array(src.jones, dtype=np.complex128), path_power_W=power, irradiance=irradiance,
             component_irradiance=tuple(parts), problem=problem, physical_chief=rec.physical_chief[step],
-            route_surfaces=route_surfaces, unresolved_pupil=unresolved, undefined_power=undefined_power)
+            route_surfaces=route_surfaces, unresolved_pupil=unresolved, undefined_power=undefined_power,
+            out_of_range_coatings=tuple(sorted(outside)))
     return out
 
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 
 from os_optics import NumericalConfig
-from os_optics.builders import laser, npbs, observation_plane
+from os_optics.builders import aperture_stop, laser, npbs, observation_plane
 from os_optics.contracts import ProjectSnapshot, Target
 from os_optics.errors import Status
 
@@ -37,6 +37,25 @@ def test_the_run_trace_budget_names_the_targets_of_the_untraced_lines():
     assert _issues(result, "MAX_PATHS") == {None: ("b", "b_radius", "total_open")}
     # consistent with the rows: every UNKNOWN target with MAX_PATHS is named, nothing else
     assert {t.target_id for t in result.targets if t.status is Status.UNKNOWN and "MAX_PATHS" in t.issue_codes} == {"b", "b_radius", "total_open"}
+
+
+def test_only_the_clipped_probe_that_bounds_a_target_names_it():
+    """The same opaque rim stops both beams. Each source's light leaves only its own minimum undecided."""
+    sources = [laser(name, wavelength_nm=633.0, power_W=1e-3, waist_radius_mm=0.3, position=(-100.0, y, 0.0), direction=X)
+               for name, y in (("A", 1.5), ("B", -1.5))]
+    stop = aperture_stop("stop", position=(0, 0, 0), axis=X, radius_mm=1.0)
+    up = observation_plane("up", position=(-50, 0, 0), normal=X, radius_mm=10.0)
+    det = observation_plane("det", position=(50, 0, 0), normal=X, radius_mm=10.0)
+    targets = (Target(target_id="a", observation_id="det", source_id="A", metric="power_W", minimum=1e-8),
+               Target(target_id="b", observation_id="det", source_id="B", metric="power_W", minimum=1e-8),
+               Target(target_id="met", observation_id="det", metric="power_W", maximum=1.0),
+               Target(target_id="before", observation_id="up", metric="power_W", minimum=1e-3))
+    result = run(ProjectSnapshot(components=(*sources, stop), observations=(up, det), targets=targets))
+    assert [t.status for t in result.targets] == [Status.UNKNOWN, Status.UNKNOWN, Status.PASS, Status.PASS]
+    assert all("CLIPPED" in t.issue_codes for t in result.targets[:3])
+    assert not result.observations[1].arrivals
+    clips = {i.numerical_context["path_id"]: i.affected_targets for i in result.issues if i.code.value == "CLIPPED"}
+    assert clips == {"A#0": ("a",), "B#0": ("b",)}
 
 
 def test_the_interaction_limit_and_an_unknown_plane_name_their_targets():

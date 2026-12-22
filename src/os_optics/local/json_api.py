@@ -2482,7 +2482,7 @@ def commercial_submission(run_files: Any, customer_constraints: Any = None) -> d
 
 RESULTS_QUERY_INVALID = "RESULTS_QUERY_INVALID"
 RESULT_QUERIES = ("describe", "targets", "monitors", "monitor", "paths", "power_budget", "rays", "wavefront", "irradiance", "sampled_light",
-                  "superpositions", "handoff", "exposures", "grating_orders", "nonlinear", "imaging", "ghosts", "field", "cavity", "columns", "export",
+                  "superpositions", "handoff", "exposures", "grating_orders", "nonlinear", "imaging", "radiometry", "ghosts", "field", "cavity", "columns", "export",
                   "detection", "sample_emission", "readings", "modulator")
 # Query fields each result query accepts (besides "kind" and "verify").
 EXPORT_FILTERS = ("monitor", "path", "crossing_index", "reference", "center", "min_rays", "wavelength_nm", "half_extent_mm", "samples",
@@ -2494,7 +2494,7 @@ RESULT_QUERY_FIELDS = {
     "irradiance": ("monitor", "wavelength_nm", "half_extent_mm", "samples", "source_id", "center_uv_mm", "roi", "max_untraced_fraction"),
     "sampled_light": ("monitor",), "superpositions": ("monitor",),
     "handoff": ("monitor", "path", "crossing_index", "element"), "exposures": ("element",), "grating_orders": ("element",),
-    "nonlinear": ("element",), "imaging": ("monitor", "request"),
+    "nonlinear": ("element",), "imaging": ("monitor", "request"), "radiometry": ("monitor", "request"),
     "ghosts": ("monitor", "request"),
     "field": ("monitor", "request"),
     "cavity": ("request",),
@@ -2591,6 +2591,8 @@ def _run_query(results: Any, kind: str, query: dict[str, Any]) -> Any:
         return results.handoff(get("monitor"), get("path"), get("crossing_index"), get("element"))
     if kind == "columns":
         return results.columns(get("export_kind"))
+    if kind == "radiometry":
+        return results.radiometry(get("monitor"), get("request"))
     if kind == "imaging":
         return results.imaging(get("monitor"), get("request")).model_dump(mode="json", by_alias=True)
     if kind == "ghosts":

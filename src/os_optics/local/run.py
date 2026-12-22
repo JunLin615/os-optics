@@ -43,7 +43,7 @@ from .lowering import inputs_not_simulated, lower_project, solid_check
 from .sample_emission import check_excitation
 from .record import local_validation_record, target_row_bases
 from .resources import estimate_after_trace, estimate_run_resources
-from .validity import ModelScopeIssue, model_scope_issues
+from .validity import ModelScopeIssue, model_scope_issues, wavelength_tolerance
 
 
 @dataclass(frozen=True)
@@ -209,6 +209,13 @@ def requirements_coverage(requirements: dict[str, Any] | None, scope: Any) -> di
 
 def _model_row(element: Any) -> dict[str, Any]:
     row: dict[str, Any] = {"model_kind": element.stated_kind}
+    # A retrace can ask for wavelengths absent from the run. Preserve the selected model's
+    # band independently of the material and coating tables in the Engine request.
+    band = element.valid_band_nm
+    if band is not None and any(s.interaction.kind == "refract" for s in element.surfaces):
+        row["valid_band_nm"] = band.model_dump(mode="json")
+        if band.min_nm == band.max_nm:
+            row["wavelength_tolerance_rel"] = float(wavelength_tolerance(element))
     fidelity = model_fidelity(element.model)
     if fidelity is not None:
         row["fidelity"] = fidelity.value
@@ -326,7 +333,8 @@ def grating_response_summary(model: Any) -> dict[str, Any]:
 def element_models(lowered: Any) -> tuple[dict[str, Any], ...]:
     """Each element in Project order carries a catalog product's optical SKU or a declared model's ``optical_model_id``,
     the model kind, the fidelity given by ``model_fidelity`` when available, and named approximations for models that
-    state them. A tabulated thin lens, Faraday rotator or diffraction grating adds its ``response`` (see
+    state them. Refracting bodies include their model's ``valid_band_nm`` and, for a single design wavelength,
+    ``wavelength_tolerance_rel``. A tabulated thin lens, Faraday rotator or diffraction grating adds its ``response`` (see
     ``tabulated_response_summary``, ``faraday_response_summary`` and ``grating_response_summary``).
 
     Other fields include ``ideal_reflectors`` (the ids of its reflecting surfaces that state no coating: each is an

@@ -3,6 +3,23 @@
 Earlier releases are summarized in `src/os_optics/_version.py` and on
 [PyPI](https://pypi.org/project/os-optics/#history).
 
+## Unreleased
+
+- Trace finite lens profiles, opaque flanges, side walls and close asphere intersections. Inspect
+  [rim diagnostics](docs/en/finite-rims.md) and specify a flat platform explicitly when the part calls for one.
+  Recheck intervening minima and undefined endpoints before accepting a solid.
+- Preserve the clear aperture, chip zone and mechanical edge during [sequential import](docs/en/zmx.md).
+  Report unrepresented edges. Read extended even aspheres through A18, bound radial extrema on import
+  and export, and compare prescription identities. Pin selected material records from local AGF files.
+- Check the launch rim before accepting a vignetted pupil. Combine complex optical transfer functions at a
+  common plane on request and retain spectral curves and refinement diagnostics. A pupil trace session can
+  reuse a checked lowering for repeated batches from the same Project.
+- Measure direct [relative illumination](docs/en/radiometry.md) with a reverse pupil integral and a forward
+  annulus check. Compare [sampled ghosts](docs/en/ghost-radiometry.md) using separate masks, sensor
+  integrals and pixel peaks. Monitor queries explain overlapping bounds on untraced power.
+- The Engine request schema advances to 1.14.0 and the ray geometry model to 1.3. The new finite surface
+  limits are optional. The native Project schema and package dependencies are unchanged.
+
 ## 0.18.0
 
 Projects need no change: the Engine schema (1.13.0), numerical config (1.7.0), json_api (1.9) and every Project and

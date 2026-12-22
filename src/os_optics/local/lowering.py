@@ -106,9 +106,12 @@ import math
 from dataclasses import dataclass, field, replace
 from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from collections.abc import Iterable, Mapping, MutableMapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
+
+if TYPE_CHECKING:
+    from ..optical_solids import RimSelections
 
 from .._vendor.shared_contracts.optical_design.compute_budget import check_compute_budget
 from .._vendor.shared_contracts.optical_design.numerical_settings import check_numerical_settings
@@ -328,6 +331,8 @@ class LoweredProject:
     patterns: Mapping[str, Any] = field(default_factory=dict)
     #: The bytes of each ``FILE`` pattern by its file name, as read: what a run writes into its run directory.
     pattern_files: Mapping[str, bytes] = field(default_factory=dict)
+    #: Explicit platforms of a standalone request only. Rechecking a different review band retains its finishes.
+    flat_rims: RimSelections | None = field(default=None, repr=False)
 
 
 def _pose(pose) -> Pose3D:
@@ -821,7 +826,56 @@ def _unplaced_models(project: ProjectDocumentV2) -> list[ProjectOpticalModelV1]:
     return [m for m in project.optical_models or () if m.model_id not in placed]
 
 
-def solid_check(elements: Any, project: Any, *, refuse: bool = True, compiled: Any = None) -> Any:
+#: Relative allowance for reconstructing a compiled radius from the clear aperture plus its mount margin.
+_RIM_SUPPORT_REL_TOL = 1e-14
+
+
+def _mark_flat_rims(components: dict[str, EngineeringComponentSnapshot], elements: list[CompiledElement],
+                    rims: RimSelections) -> None:
+    """Bind the checked choices to the compiled request without mutating any cached surface.
+
+    The compiled edge and glass support must already describe the requested platform.
+    The marker records its explicit selection. It cannot add an edge to an unsupported surface.
+    """
+
+    by_id = {element.instance_id: element for element in elements}
+    for (instance, member), choices in rims.items():
+        element = by_id[instance]
+        if member is not None:
+            element = next(m for m in element.members if m.member_id == member)
+        component = components[instance]
+        surfaces = list(component.surfaces)
+        for model, compiled in zip(element.model.surfaces, element.surfaces, strict=True):
+            if model.surface_id not in choices:
+                continue
+            spec = choices[model.surface_id]
+            where = f"component {instance} surface {compiled.surface_id}"
+            if spec.shoulder_radius_mm or spec.bevel_width_mm or spec.outer_radius_mm != float(element.model.edge_radius_mm):
+                raise fail(LocalRunErrorCode.SIMULATION_MODEL_UNSUPPORTED,
+                           "only a flat platform at the original outer radius can be traced", where)
+            index = next((i for i, face in enumerate(surfaces) if face.surface_id == compiled.surface_id), None)
+            if index is None:
+                raise fail(LocalRunErrorCode.SIMULATION_MODEL_UNSUPPORTED, "the selected surface is absent after joining", where)
+            face = surfaces[index]
+            profile = getattr(face, "profile_edge", None)
+            edge = getattr(profile, "edge", None)
+            if (model.edge_radius_mm is None or not isinstance(edge, CircularAperture)
+                    or edge.radius_mm != float(model.edge_radius_mm) or edge.radius_mm >= spec.outer_radius_mm):
+                raise fail(LocalRunErrorCode.SIMULATION_MODEL_UNSUPPORTED, "the selected face has no matching circular platform", where)
+            if face.geometry == "sphere":
+                support = face.aperture_radius_mm + face.mount_margin_mm
+            elif face.mount_outline is not None:
+                support = getattr(face.mount_outline, "radius_mm", None)
+            else:
+                support = face.aperture.radius_mm + face.mount_margin_mm
+            if support is None or not math.isclose(support, spec.outer_radius_mm, rel_tol=_RIM_SUPPORT_REL_TOL):
+                raise fail(LocalRunErrorCode.SIMULATION_MODEL_UNSUPPORTED, "the compiled support differs from the glass outline", where)
+            surfaces[index] = face.model_copy(update={"profile_edge": profile.model_copy(update={"explicit_flat": True})})
+        components[instance] = component.model_copy(update={"surfaces": tuple(surfaces)})
+
+
+def solid_check(elements: Any, project: Any, *, refuse: bool = True, compiled: Any = None,
+                rims: RimSelections | None = None) -> Any:
     """The optical-solid check of compiled ``elements`` at the nominal poses of ``project``'s components (the capability
     ``solid_check``): the ``os_optics.optical_solids`` report, refused (``LocalRunError`` carrying the whole report) when
     ``refuse`` and a finding is an ERROR. ``compiled``: a ``CompiledElementCache`` whose inspected bodies the check takes
@@ -830,13 +884,16 @@ def solid_check(elements: Any, project: Any, *, refuse: bool = True, compiled: A
     from ..optical_solids import inspect_elements
 
     poses = {c.instance_id: c.nominal_pose for c in project.components}
-    if isinstance(compiled, CompiledElementCache):
-        try:
-            solids = inspect_elements(elements, poses, memo=compiled.inspected)
-        finally:
-            compiled.end_inspection()
-    else:
-        solids = inspect_elements(elements, poses)
+    cache = compiled if isinstance(compiled, CompiledElementCache) else None
+    try:
+        solids = inspect_elements(elements, poses, memo=None if cache is None else cache.inspected, rims=rims)
+    except ValueError as exc:
+        if rims is None:
+            raise
+        raise fail(LocalRunErrorCode.OPTICAL_MODEL_INVALID, str(exc), "flat_rims") from None
+    finally:
+        if cache is not None:
+            cache.end_inspection()
     if refuse and not solids.valid:
         # each finding's structured fields travel with its problem, and the whole report with the refusal
         raise LocalRunError(solids.local_run_problems(), optical_solids=solids.as_dict())
@@ -953,7 +1010,7 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
                   require_source: bool = True, inspect_solids: bool = True,
                   compiled: CompiledElementCache | MutableMapping[Any, Any] | None = None, engine_state: Any = None,
                   pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Any = None,
-                  require_pattern_files: bool = True) -> LoweredProject:
+                  require_pattern_files: bool = True, flat_rims: RimSelections | None = None) -> LoweredProject:
     """Lower ``project`` against ``catalog`` (default: the release the Project's components pin, else the active
     catalog; ``load_public_catalog``).
 
@@ -991,6 +1048,10 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
     SHA-256 alone (a Project's identity: ``composition.validation.current_identity``, run freshness); the request then
     cannot be traced without the file.
 
+    ``flat_rims`` selects flat platforms on specified singlet faces at their existing glass outlines for an independent
+    Engine request. Such a request carries the selected faces and this Project's hash. It requires all solid checks
+    and a self-contained input. It cannot be used as the ordinary Project's validation record or reposed.
+
     A component's ``nominal_pose`` and an observation's ``pose`` enter the lowering only through ``_pose`` (the request's
     component and plane poses) and the optical-solid check; nothing compiled reads them. ``reposed_lowering`` relies on
     this (a test lowers every reference design both ways).
@@ -999,6 +1060,16 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
     if pattern_dir is None:
         pattern_dir = project_directory(project)
     project = load_project(project)
+    if flat_rims is not None:
+        if not (check_solids and inspect_solids and require_source):
+            raise fail(LocalRunErrorCode.OPTICAL_MODEL_INVALID, "flat rims require a source and all solid checks", "flat_rims")
+        if (not isinstance(flat_rims, Mapping) or not flat_rims
+                or any(not isinstance(choices, Mapping) for choices in flat_rims.values())):
+            raise fail(LocalRunErrorCode.OPTICAL_MODEL_INVALID, "name the component, member and surfaces to finish", "flat_rims")
+        if any(getattr(c.modulator_pattern, "kind", None) == "FILE" for c in project.components):
+            raise fail(LocalRunErrorCode.SIMULATION_MODEL_UNSUPPORTED,
+                       "a standalone flat-rim request cannot replay external pattern files", "flat_rims")
+        flat_rims = {key: dict(choices) for key, choices in flat_rims.items()}
     if project.configurations:
         ids = ", ".join(c.configuration_id for c in project.configurations)
         raise fail(LocalRunErrorCode.CONFIGURATION_NOT_SELECTED,
@@ -1254,8 +1325,10 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
             targets.append(_not_assessable_target(target, found))
 
     solids = None
-    if elements and not problems and inspect_solids:
-        solids = solid_check(elements, project, refuse=check_solids, compiled=store)
+    if (elements or flat_rims is not None) and not problems and inspect_solids:
+        solids = solid_check(elements, project, refuse=check_solids, compiled=store, rims=flat_rims)
+        if flat_rims is not None:
+            _mark_flat_rims(components, elements, flat_rims)
 
     if problems:
         raise LocalRunError(problems)
@@ -1264,7 +1337,8 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
     ordered = tuple(components[c.instance_id] for c in project.components)
     try:
         request = ValidationRequest(
-            project=ProjectSnapshot(components=ordered, observations=tuple(observations), targets=tuple(targets),
+            project=ProjectSnapshot(revision_id=project.content_hash() if flat_rims is not None else None,
+                                    components=ordered, observations=tuple(observations), targets=tuple(targets),
                                     materials=project_materials(elements, air)),
             configuration=configuration,
         )
@@ -1304,11 +1378,13 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
         model_notices=tuple(n for declared in project.optical_models or () for n in declared_model_notices(declared)),
         patterns=pattern_store,
         pattern_files=pattern_bytes,
+        flat_rims=flat_rims,
     )
 
 
 #: Why a pose-only candidate is not lowered by ``reposed_lowering`` (``repose_refusal``): what else a lowering derives from
 #: the poses or reads anew.
+REPOSE_RIMS = "a standalone rim request is bound to its source Project hash and nominal poses"
 REPOSE_SAMPLES = ("a FLUORESCENCE / RAMAN sample's emission is derived from an excitation trace of the Project, which "
                   "depends on the poses")
 REPOSE_DETECTION = "an observation plane states detection, which the lowering completes with the request"
@@ -1323,6 +1399,8 @@ def repose_refusal(document: ProjectDocumentV2, lowered: LoweredProject) -> str 
     the ``REPOSE_*`` texts: samples, plane detection, material budget selections, ``FILE`` modulator patterns and
     configurations."""
 
+    if lowered.flat_rims is not None:
+        return REPOSE_RIMS
     if document.configurations:
         return REPOSE_CONFIGURATIONS
     if any(is_sample(component.source_model) for component in document.components):
@@ -1345,6 +1423,8 @@ def reposed_lowering(lowered: LoweredProject, document: ProjectDocumentV2, *, co
     solids are not checked (``solids`` is ``None``): ``run.prepare_project`` checks them when the evaluation asks for the
     check (with the session's ``CompiledElementCache``: the bodies it holds are not inspected again)."""
 
+    if lowered.flat_rims is not None:
+        raise fail(LocalRunErrorCode.OPTICAL_MODEL_INVALID, REPOSE_RIMS, "flat_rims")
     moved_components, moved_planes = set(components), set(observations)
     request = lowered.request
     if moved_components or moved_planes:
