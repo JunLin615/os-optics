@@ -217,7 +217,9 @@ A coating response outside its range (`COATING_OUT_OF_RANGE`) or an unresolved p
 (`PUPIL_UNRESOLVED`) on the final grid withholds the affected line's geometric MTF and diffraction
 results, including its PSF and MTF. Any polychromatic curve using that line is also unavailable.
 Check `SRC#0.rays.transfer_issues` for the affected grids and coating surfaces on line 0, and
-`SRC#poly.sampling` for the combined calculation. A failure confined to the coarse grid leaves
+`SRC#poly.sampling` for the combined calculation. If a run has model checks for a withheld
+transfer quantity, `SRC#0.rays.transfer_validity` records its ID and the checks on that line.
+A failure confined to the coarse grid leaves
 the fine result available with `converged: false`.
 
 To compare the brightest pixel and integrated sensor power under different coating and

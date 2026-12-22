@@ -192,6 +192,7 @@ os-optics results ghosts run-focus --monitor focal_plane
 （`PUPIL_UNRESOLVED`），受影响谱线的几何 MTF 和衍射结果（含 PSF 与 MTF）均不出数，
 包含该谱线的多色曲线也不可用。以第 0 条谱线为例，可在 `SRC#0.rays.transfer_issues`
 查看涉及的网格和镀膜表面，在 `SRC#poly.sampling` 查看合成时的采样情况。
+若运行记录中有相关模型适用性检查，可在 `SRC#0.rays.transfer_validity` 中查到未出数的量及该谱线的检查结果。
 若仅粗网格出现问题，细网格结果仍可用，收敛标记为 `converged: false`。
 
 若要对照不同膜系和传感器反射条件下的最亮像元与全片积分，可使用[鬼像采样测量](ghost-radiometry.md)。

@@ -50,6 +50,7 @@ the field that reads what the finding touches is the model's number outside its 
 (the parameter, the published limits, the value the light met, the setting of a single point's tolerance, the element,
 the code) beside what qualified it already. A finding about a coating's coefficients leaves the image-space cone, the
 spot and the wavefront as they are (``GEOMETRY_QUANTITIES``). Another line on the same plane keeps its quantities.
+When a pupil failure withholds a curve, its field's ``rays.transfer_validity`` retains the run's checks instead.
 
 Selection. With ``convergence`` false the analysis runs once, on ``launch_grid`` rays: the doubled grid is not traced and each
 value's convergence is ``NONE`` (not checked). With ``diffraction`` false the point spread function is not computed: the
@@ -772,6 +773,14 @@ def imaging(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
                                                     parsed.crossing_index)) if findings else []
         if marks:
             quantities[start:] = [outside_model(q, marks) for q in quantities[start:]]
+            # A withheld curve has no number to which a value_basis could attach. Preserve
+            # the run's checks with the affected field, separate from the grid diagnostics.
+            withheld = [q.quantity_id for q in quantities[start:] if q.reason in ("COATING_OUT_OF_RANGE", "PUPIL_UNRESOLVED")]
+            if withheld:
+                arrays[f"{source}#{index}.rays"]["transfer_validity"] = {
+                    "quantity_ids": withheld,
+                    "checks": [c.model_dump(mode="json") for _, kinds, checks in marks if kinds for c in checks],
+                }
     for spectrum in spectra.values():
         spectrum.report(parsed, monitor, models, quantities, arrays, MTF_STEPS, MTF_TOLERANCE)
     identity = results.identity()

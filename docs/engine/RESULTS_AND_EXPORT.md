@@ -1495,7 +1495,9 @@ Automatic sampling expands a partly vignetted disc until the rim clears. If it c
 
 **Pupil coverage.** Each sampled grid checks the contributing rays for `COATING_OUT_OF_RANGE` and
 `PUPIL_UNRESOLVED`. Affected lines record `rays.transfer_issues` with the grid size, reason and coating
-surface ids. On the final grid either failure withholds geometric MTF, the PSF and all its derived
+surface ids. For a withheld transfer result, `rays.transfer_validity` lists the affected quantity
+ids and any run-level checks for this field's light, including incidence angles. The record is
+present when such checks exist. On the final grid either failure withholds geometric MTF, the PSF and all its derived
 quantities, and any polychromatic curve using the line. Independent ray geometry and wavefront
 measurements keep their own checks. A coarse-only failure leaves the fine transfer results available
 without a refinement difference, with `converged: false`.
