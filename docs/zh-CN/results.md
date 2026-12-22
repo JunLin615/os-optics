@@ -188,6 +188,8 @@ os-optics results ghosts run-focus --monitor focal_plane
 `SRC#poly.sampling` 保存各档网格和曲线，两档均有效时可在 `SRC#poly.absolute_difference`
 查看逐频绝对差。超出共同奈奎斯特频率的样本为 `null`。单色曲线仍沿用各自的像面和归一方式。
 
+若要对照不同膜系和传感器反射条件下的最亮像元与全片积分，可使用[鬼像采样测量](ghost-radiometry.md)。
+
 ```bash
 os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \
   --wavelength-nm 780 --shape 400 600 --pixel-pitch-mm 0.015 --launch-grid 128 \

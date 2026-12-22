@@ -1550,6 +1550,45 @@ says whether the bound holds for all of it.
 Exit codes: 0 the enumeration ran to its end, 2 partial (the ghost budget ran out: `execution.budgets`), 1 an invalid request (`GHOSTS_INVALID`), 64 usage error, unknown
 plane or unreadable run.
 
+### Sampled sensor radiometry
+
+Supplying [`radiometry`](../../src/os_optics/contracts/ghosts.py) selects an independent sensor measurement
+within `GHOST_PATHS`. See the [request example](../en/ghost-radiometry.md), [sample trace](../../src/os_optics/results/ghost_samples.py),
+[histogram calculation](../../src/os_optics/results/ghost_radiometry.py) and
+[analytic regressions](../../tests/test_ghost_radiometry.py). Without the field, the preceding beam model,
+its serialized settings and its bound are unchanged.
+
+For a selected beam source, replace its Gaussian profile with a collimated uniform disc at the source.
+The default radius bounds the projection of the named clear aperture onto the plane normal to the rays.
+An explicit radius limits the footprint. For N equal-area Sobol points the illuminated area estimate is
+π r² times the admitted fraction. Projecting into the transverse plane already includes the obliquity factor.
+Each Jones component carries its actual share of the line's input watts over N positions. At every admitted
+position save its power immediately before the first refracting face. The optional second mask selects the
+subset whose direct ray reaches the specified stop. Apply each mask to both the entrance weights and all
+sensor deposits before adding waves or paths. An incident spectrum is a sum of watts across lines.
+
+The sensor is a terminal specular surface in this trace only, with an absorbing surround. Its window intersects
+the full-pitch array with the monitor's active area. The acceptance cone affects scoring only. Each sample
+deposits its entire incident power into one half-open cell before reflection. Its reflection uses the same
+field and the actual incident Jones state. A supplied sensor power R uses amplitudes +√Rₛ and −√Rₚ in the
+reflected ray frame. A replacement coating pair is indexed by the sign of the incident side of the surface,
+using actual incidence angles and the stated spectral domains. R/T tables carry no film phase, so replacement
+faces use bare-interface phases. The optional thickness scale identifies externally evaluated responses.
+A single number cannot characterize an angular coating spectrum.
+
+For each position the existing sampled-ray kernel chooses the nearest surface. Every specular reflection counts,
+including total internal reflection. The relative floor uses each launch component's sample power. The absolute
+floor is disabled so refinement cannot change the effective relative cutoff. `max_paths` bounds spawned
+interface branches, `max_trace_steps` bounds all ray steps across the query and `sample_count` bounds the launch
+positions per component. Only the first `max_listed` scored routes by window power appear in each path table,
+with the rest included in the histograms. The per-line component diagnostics record sampled area, coating
+ranges and selected power sinks. They do not constitute a complete energy ledger.
+
+All scalar ppm scores carry an estimate basis. `convergence` compares the N/2 prefix with N at unchanged launch
+geometry. It provides no continuous-domain bound and cannot decide a threshold. No data or outside-scope
+responses withhold the affected measurements. A budget refusal gives a partial execution. The Gaussian
+unlisted-power bound does not apply to these sampled paths.
+
 ## Detector response
 
 `detector_response(irradiance, detector, composition=None)`, `os-optics results detector --detector D.json (RUN --monitor ID | --field FILE)` and `json_api.detector_response` read an irradiance document (of a run or of a focal field) with a stated

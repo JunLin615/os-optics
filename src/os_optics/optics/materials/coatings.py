@@ -84,6 +84,13 @@ class CoatingEvaluator:
         """Whether some value of the table depends on the angle of incidence (the tracer then reads it at a libm-free AOI)."""
         return bool(self._tables)
 
+    def wavelength_range(self) -> tuple[float, float]:
+        """The vacuum wavelengths (nm) the coefficient data cover, before applying numerical tolerances."""
+        m = self._model
+        if isinstance(m, ConstantCoating):
+            return m.valid_wavelength_nm
+        return m.wavelength_nm[0], m.wavelength_nm[-1]
+
     def aoi_range(self) -> tuple[float, float]:
         """The angles of incidence (deg) the coating's data covers."""
         m = self._model
@@ -124,10 +131,7 @@ class CoatingEvaluator:
         m = self._model
         issue, held = None, None
         if not bool(np.all(self.in_range(wavelength_nm, aoi))):
-            if isinstance(m, ConstantCoating):
-                bands = (m.valid_wavelength_nm, (0.0, m.max_aoi_deg))
-            else:
-                bands = ((m.wavelength_nm[0], m.wavelength_nm[-1]), (m.aoi_deg[0], m.aoi_deg[-1]))
+            bands = self.wavelength_range(), self.aoi_range()
             issue = _range_issue(location, wavelength_nm, aoi, bands[0], bands[1])
             first = float(aoi[0]) if aoi.size else 0.0
             held = HeldPoint(

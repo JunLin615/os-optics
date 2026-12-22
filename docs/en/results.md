@@ -212,6 +212,9 @@ per-frequency differences in `SRC#poly.absolute_difference` when both grids are 
 sample lies above the shared Nyquist frequency. The individual lines keep their own image planes
 and their original normalization.
 
+To compare the brightest pixel and integrated sensor power under different coating and
+sensor responses, use the [sampled ghost measurement](ghost-radiometry.md).
+
 ```bash
 os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \
   --wavelength-nm 780 --shape 400 600 --pixel-pitch-mm 0.015 --launch-grid 128 \
