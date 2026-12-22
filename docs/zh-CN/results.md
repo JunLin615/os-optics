@@ -150,6 +150,12 @@ os-optics results ghosts run-focus --monitor focal_plane
 表面反射形成的鬼像，并给出未列出鬼像光功率的上界。每条命令输出一个 `opensci.analysis_result`
 文档：各物理量及其状态、区间和收敛依据，所用模型及其有效性检查，以及完整性说明。
 
+自动搜索光瞳时，如果部分光线被挡，发射盘外缘仍有光线到达像面，分析会增大发射半径。
+若网格仍无法包住光瞳，该视场会返回 `PUPIL_UNDERSAMPLED`。可增大
+`max_launch_radius_beam_radii` 或 `launch_grid` 再检查。
+`rays.launch_rim_arrivals` 逐档记录最终网格中距发射盘外缘一个网格步长以内、到达像面的光线数。
+指定 `launch_radius_beam_radii` 时，发射半径保持不变。可用外缘计数判断所选边界是否参与成像。
+
 对包含多条谱线的光源，可在 `results imaging` 的 `--request` JSON 文件中设置
 `"polychromatic": true`。例如，光源含有 587.5618 和 600 nm 两条谱线时，可使用以下请求。
 

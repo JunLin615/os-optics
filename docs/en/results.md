@@ -167,6 +167,13 @@ window faces, with a bound on the light of the ghosts not listed. Each prints an
 `opensci.analysis_result` document: quantities with their state, interval and convergence
 evidence, the models used with their validity checks, and a completeness statement.
 
+During an automatic pupil search, if some rays are blocked but others at the launch disc's rim still
+reach the image plane, the analysis expands the disc. If the grid still cannot enclose the pupil,
+the field reports `PUPIL_UNDERSAMPLED`. Increase `max_launch_radius_beam_radii` or `launch_grid`.
+The `rays.launch_rim_arrivals` counts show how many rays within one grid step of the rim arrived
+on each final grid. A stated `launch_radius_beam_radii` fixes the disc size. Its rim counts help
+identify an image that depends on the chosen boundary.
+
 For a source with several spectral lines, set `"polychromatic": true` in the JSON file passed to
 `results imaging` with `--request`. For example, a source with lines at 587.5618 and 600 nm can use
 
