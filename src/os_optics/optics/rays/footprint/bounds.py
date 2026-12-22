@@ -21,6 +21,7 @@ from ....units import NM_TO_MM
 from ... import apertures
 from ...gaussian import propagate, transmission_fraction
 from ...surfaces import Hits, aperture_miss_distance
+from ...surfaces.conic import bounded_root
 from ...surfaces.freeform import hessian_bound as freeform_hessian_bound
 from ...surfaces.freeform import sag_range as freeform_sag_range
 from ...surfaces.geometry import support_of
@@ -51,6 +52,7 @@ from ..share_bounds import (
     _radius_ranges,
     _sag_range_between,
     _sag_ranges_between,
+    _wall_contact,
 )
 from . import clipping
 
@@ -92,7 +94,7 @@ def _sag_range(surf: SurfaceG, rho_max: float) -> tuple[float, float]:
     if not math.isfinite(rho):
         return -math.inf, math.inf
     s = rho * rho
-    big_s = math.sqrt(max(1.0 - k1c2 * s, 0.0))
+    big_s = bounded_root(1.0 - k1c2 * s)
     base = surf.curvature * s / (1.0 + big_s)
     poly, power = 0.0, s * s
     for coefficient in surf.coefficients:
@@ -144,7 +146,7 @@ def _sag_hessian_bound(surf: SurfaceG, rho_first: float, rho_last: float) -> flo
     k1c2 = (1.0 + surf.conic) * surf.curvature * surf.curvature
     smallest = math.inf
     for rho in (rho_first, rho_last):
-        smallest = min(smallest, math.sqrt(max(1.0 - k1c2 * rho * rho, 0.0)))
+        smallest = min(smallest, bounded_root(1.0 - k1c2 * rho * rho))
     if surf.curvature != 0.0 and smallest <= 0.0:
         return math.inf
     curvature = abs(surf.curvature)
@@ -242,17 +244,19 @@ def _sag_region_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg: Nume
         straddles_a = (a_lo <= 0.0) & (a_hi >= 0.0)
         near_a = np.where(straddles_a, 0.0, np.minimum(np.abs(a_lo), np.abs(a_hi)))
         far_a = np.maximum(np.abs(a_lo), np.abs(a_hi))
-        if surf.cylindrical:
-            rho_lo, rho_hi = near_a, far_a
-        else:
+        if not surf.cylindrical or surf.walls:
             straddles_b = (b_lo <= 0.0) & (b_hi >= 0.0)
             near_b = np.where(straddles_b, 0.0, np.minimum(np.abs(b_lo), np.abs(b_hi)))
             far_b = np.maximum(np.abs(b_lo), np.abs(b_hi))
-            rho_lo, rho_hi = np.sqrt(near_a * near_a + near_b * near_b), np.sqrt(far_a * far_a + far_b * far_b)
+            r2_lo, r2_hi = near_a * near_a + near_b * near_b, far_a * far_a + far_b * far_b
+        rho_lo, rho_hi = (near_a, far_a) if surf.cylindrical else (np.sqrt(r2_lo), np.sqrt(r2_hi))
         in_domain = rho_lo <= domain + tol
         sag_lo, sag_hi = _sag_ranges_between(surf, rho_lo, rho_hi)
         z_lo, z_hi = _linear_ranges_of(z_c, terms)
-        return before & on_support & in_domain & (z_lo - sag_hi <= tol) & (z_hi - sag_lo >= -tol)
+        meet = on_support & in_domain & (z_lo - sag_hi <= tol) & (z_hi - sag_lo >= -tol)
+        if surf.walls:
+            meet |= _wall_contact(surf, r2_lo, r2_hi, z_lo, z_hi, tol)
+        return before & meet
 
     def last_before(cells: NDArray[np.intp]) -> Array:
         """The farthest chief-ray parameter at which a line of each cell may still lie before the plane (its points over
@@ -751,7 +755,7 @@ class FootprintBounds:
                     balls = self.balls[si] = _surface_balls(surf)
                 # (a plane surface lies at least as far from the stretch as its plane when the stretch keeps to one side)
                 plane_gap = 0.0
-                if surf.geometry == "plane":
+                if surf.geometry == "plane" and not surf.walls:
                     f0 = float(dot(a_point - surf.origin, surf.normal))
                     f1 = f0 + span * float(dot(d, surf.normal))
                     plane_gap = min(abs(f0), abs(f1)) if f0 * f1 > 0.0 else 0.0

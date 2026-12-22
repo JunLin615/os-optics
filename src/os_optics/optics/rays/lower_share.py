@@ -41,7 +41,7 @@ from ...units import NM_TO_MM
 from ..surfaces.geometry import support_of
 from .. import apertures
 from .decisions import Leg, flow_stretch
-from .share_bounds import _box_terms, _linear_ranges_of, _radius_ranges, _sag_ranges_between
+from .share_bounds import _box_terms, _linear_ranges_of, _radius_ranges, _sag_ranges_between, _wall_contact
 
 Array = NDArray[np.float64]
 
@@ -94,8 +94,6 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
     """``certain_meeting_share`` (``possible`` false) or ``possible_meeting_share``; ``None``: not computed."""
     if k_sigma is None or not math.isfinite(leg.length) or leg.end_offset is None or surf.geometry not in ("plane", "sag", "sphere"):
         return None
-    if possible and (surf.walls or (surf.geometry == "sphere" and surf.profile_edge is not None)):
-        return None  # a proof on the cap alone cannot exclude an earlier flange or side-wall contact
     support = support_of(surf) if surf.geometry != "sphere" else None
     if support is not None and support.shape not in ("circle", "rectangle"):
         if not possible or not apertures.bounded(support):
@@ -212,6 +210,17 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
                 on = on & (rho_hi < domain - tol) & np.isfinite(f_lo) & np.isfinite(f_hi)
                 maybe = maybe & (rho_lo <= domain + tol)
         meet = maybe & (f_lo <= tol) & (f_hi >= -tol)
+        if possible and surf.geometry == "sphere" and surf.flange_z is not None:
+            outer = surf.aperture_radius + surf.mount_margin
+            meet |= ((ax_lo <= surf.flange_z + tol) & (ax_hi >= surf.flange_z - tol)
+                     & (r2_hi - ax2_lo >= max(rim - tol, 0.0)**2) & (r2_lo - ax2_hi <= (outer + tol)**2))
+        if possible and surf.walls:
+            if surf.geometry == "sphere":
+                meet |= _wall_contact(surf, r2_lo - ax2_hi, r2_hi - ax2_lo, ax_lo, ax_hi, tol)
+            else:
+                a2_lo, a2_hi = squares(a_lo, a_hi)
+                b2_lo, b2_hi = squares(b_lo, b_hi)
+                meet |= _wall_contact(surf, a2_lo + b2_lo, a2_hi + b2_hi, z_lo, z_hi, tol)
         plus, minus = f_lo > tol, f_hi < -tol
         return tuple(v.reshape(n_c, n_s) for v in (meet, plus, minus, on & before, meet & ahead))
 

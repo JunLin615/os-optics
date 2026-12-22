@@ -278,7 +278,8 @@ def report_clip(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, h: Hit
         "surface_uv_mm": [u0, v0], "path_id": pk.path_id,
     }
     stated, required = apertures.clip_context(ap, u0, v0, chief_cos)
-    ctx.update(stated)
+    # A side-wall AOI cannot be used to foreshorten the end aperture.
+    ctx.update({k: v for k, v in stated.items() if not h.chief_on_wall or not k.startswith("projected_")})
     if pk.gstate.valid:
         ctx.update(beam_radius_x_mm=pk.gstate.radius("x"), beam_radius_y_mm=pk.gstate.radius("y"))
     if h.chief_on_wall:

@@ -19,10 +19,11 @@ from os_optics.contracts import (
     SphereSurface,
 )
 from os_optics.errors import EngineInputError
+from os_optics.contracts.optics import XyPolynomialSag, XySagTerm
 from os_optics.local import lower_project
 from os_optics.optics.materials.library import MaterialLibrary
 from os_optics.optics.rays.footprint.bounds import cap_extent, inside_cap
-from os_optics.optics.rays.share_bounds import _sag_range_between, _sag_ranges_between
+from os_optics.optics.rays.share_bounds import _sag_range_between, _sag_ranges_between, _wall_contact
 from os_optics.optics.rays.tracer import Tracer
 from os_optics.optics.surfaces.geometry import PlaneBatch, SphereBatch, intersect, sag_entry_times, support_of
 from os_optics.scene.lower import lower_scene
@@ -96,6 +97,9 @@ def test_sphere_flange_can_extend_beyond_the_parent_sphere():
     assert not inside_cap(s, hit.point[2], 0.5)
     assert cap_extent(CFG, s, np.zeros(3), np.array(Z)) == pytest.approx([2.0, 2.5], abs=1e-10)
     assert cap_extent(CFG, s, np.zeros(3), np.array((1.0, 0, 0))) == pytest.approx([-2.0, 2.0], abs=1e-8)
+    side = _hits(s, [(3, 0, 2.4), (3, 0, 2.6)], [(-1, 0, 0)] * 2)
+    assert side.chief_on_wall and side.point[0] == pytest.approx([2.0, 0.0, 2.4])
+    assert np.isinf(side.t[1])
 
 
 @pytest.mark.parametrize("opaque", [False, True])
@@ -165,6 +169,20 @@ def test_wall_and_profile_are_both_considered_on_an_oblique_ray():
     # Starting on the face must not hide its second, real intersection inside the clear aperture.
     assert hit.point[3] == pytest.approx((-0.75, 0, 1 + 0.75**4), abs=1e-9)
     assert hit.inside.tolist() == [False, False, True, True]
+    # Bounds use the same wall in the back vertex frame. An on-axis tube and points beyond either end are clear.
+    r2 = np.array([4.0, 0.0, 4.0, 4.0])
+    z = np.array([0.52, 0.52, -1.1, 1.1])
+    assert _wall_contact(s, r2, r2, z, z, 1.0e-9).tolist() == [True, False, False, False]
+
+
+def test_through_holes_stay_open_while_the_flange_still_blocks():
+    edge = ProfileEdge(edge=CircularAperture(radius_mm=1.0))
+    hole = CircularAperture(radius_mm=0.1, center_offset_mm=(0.3, 0.0))
+    face = sag("s", c=0.0, coeffs=(1.0,), aperture=CircularAperture(radius_mm=0.8), margin=1.2)
+    (s,) = _scene(face.model_copy(update={"profile_edge": edge, "holes": (hole,)}))
+    hit = _hits(s, [(0.3, 0, 3), (0.6, 0, 3), (1.5, 0, 3)], [(0, 0, -1)] * 3)
+    assert np.isinf(hit.t[0]) and hit.inside[1] and not hit.inside[2]
+    assert hit.point[1:, 2] == pytest.approx([0.6**4, 1.0])
 
 
 def test_rectangular_profile_holds_height_along_each_half_line():
@@ -213,6 +231,52 @@ def test_three_roots_in_a_sign_changing_interval_cannot_hide_an_opaque_first_con
               [(-1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0)])
     assert h.point[:, 0] == pytest.approx([0.86, -0.86, 0.85, 0.84], abs=1e-9)
     assert h.inside.tolist() == [False, False, True, True]
+
+
+def _quadratic(a2, radius=1.0):
+    return XyPolynomialSag(normalization_radius_mm=radius, terms=(
+        XySagTerm(x_power=0, y_power=2, value_mm=a2 * radius * radius),
+        XySagTerm(x_power=2, y_power=0, value_mm=a2 * radius * radius),
+    ))
+
+
+@pytest.mark.parametrize("normalization", [1.0, 4.0])
+def test_matching_xy_terms_preserve_radial_multiple_roots_and_freeform_evidence(normalization):
+    p = np.poly([x*x for x in (0.845, 0.85, 0.867)])[::-1]
+    edge = ProfileEdge(edge=CircularAperture(radius_mm=1.0))
+    shape = _quadratic(p[1], normalization)
+    face = sag("s", c=0.0, k=-1.0, coeffs=tuple(p[2:]), aperture=CircularAperture(radius_mm=0.85), margin=0.35)
+    (s,) = _scene(face.model_copy(update={"profile_edge": edge, "sag_shape": shape}))
+    h = _hits(s, [(0, 0, -p[0]), (1.5, 0, -p[0])], [(1, 0, 0), (-1, 0, 0)])
+    assert h.point[:, 0] == pytest.approx([0.845, 0.867], abs=1e-9)
+    assert h.inside.tolist() == [True, False]
+    assert s.freeform.kind == "XY_POLYNOMIAL" and s.freeform.stats.solved_rays > 0
+
+
+def test_asymmetric_xy_terms_keep_their_azimuth_dependent_rim():
+    edge = ProfileEdge(edge=CircularAperture(radius_mm=1.0))
+    shape = XyPolynomialSag(normalization_radius_mm=1.0, terms=(
+        XySagTerm(x_power=2, y_power=0, value_mm=0.2), XySagTerm(x_power=0, y_power=2, value_mm=0.3)))
+    base = sag("s", c=0.0, aperture=CircularAperture(radius_mm=0.8), margin=1.2)
+    face = base.model_copy(update={"profile_edge": edge, "sag_shape": shape})
+    (s,) = _scene(face)
+    hit = _hits(s, [(1.5, 0, 3), (0, 1.5, 3)], [(0, 0, -1)] * 2)
+    assert hit.point[:, 2] == pytest.approx([0.2, 0.3])
+    assert not hit.inside.any()
+    with pytest.raises(EngineInputError, match="rotational profile"):
+        _scene(face.model_copy(update={"profile_edge": edge.model_copy(update={"explicit_flat": True})}))
+
+
+def test_symmetric_xy_quadratic_reaches_equator_and_flat_flange():
+    edge = ProfileEdge(edge=CircularAperture(radius_mm=5.0), explicit_flat=True)
+    face = sag("s", c=0.2, k=0.0, coeffs=(0.0000008,), aperture=CircularAperture(radius_mm=4.5), margin=3.0)
+    (s,) = _scene(face.model_copy(update={"profile_edge": edge, "sag_shape": _quadratic(0.00198)}))
+    hit = _hits(s, [(6, 0, 10), (5, 0, 10), (4.8, 0, 5.0), (5.3, 0, 5.0)],
+                [(0, 0, -1), (0, 0, -1), (1, 0, 0), (-1, 0, 0)])
+    assert hit.point[:2, 2] == pytest.approx([5.05, 5.05], abs=1e-10)
+    assert hit.point[2, 0] == pytest.approx(hit.point[3, 0], abs=1e-9)
+    assert 4.99 < hit.point[2, 0] < 5.0
+    assert not hit.inside.any()
 
 
 def test_two_crossings_in_one_sample_interval_are_found_in_both_directions():

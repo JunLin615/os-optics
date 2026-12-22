@@ -30,9 +30,10 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from ..._vendor.shared_contracts.common.sag_shapes import BICONIC, SagOps, polynomial_bound, sag_slopes, sag_value
+from ..._vendor.shared_contracts.common.sag_shapes import BICONIC, XY_POLYNOMIAL, SagOps, polynomial_bound, sag_slopes, sag_value
 from ...math.vectors import dot
 from ...scene.model import SurfaceG
+from .conic import bounded_root, sqrt_term
 
 Array = NDArray[np.float64]
 
@@ -50,12 +51,23 @@ QUARTIC_MEETINGS = 4
 # ------------------------------------------------------------------------------------------------- the rotational part
 
 
+def radial_quadratic(surf: SurfaceG) -> float | None:
+    """Return the physical A2 in an exactly symmetric XY quadratic, or None for other two-variable forms."""
+    if surf.freeform is None:
+        return 0.0
+    form = surf.freeform.form
+    if surf.freeform.kind != XY_POLYNOMIAL or len(form.terms) != 2:
+        return None
+    (i, j, x), (k, l, y) = form.terms
+    if {(i, j), (k, l)} != {(2, 0), (0, 2)} or x != y:
+        return None
+    return x * form.scale * form.scale
+
+
 def _rotational(surf: SurfaceG, a: Array, b: Array) -> tuple[Array, Array, Array, NDArray[np.bool_]]:
     """``(z, S, hS, ok)`` of the surface's rotational terms at ``s = a^2 + b^2`` (``sag.py``)."""
     s = a * a + b * b
-    arg = 1.0 - (1.0 + surf.conic) * surf.curvature * surf.curvature * s
-    ok = arg >= 0.0
-    big_s = np.sqrt(np.where(ok, arg, 0.0))
+    big_s, ok = sqrt_term(surf, s)
     z = surf.curvature * s / (1.0 + big_s)
     if not surf.coefficients:
         return z, big_s, np.full_like(s, surf.curvature), ok
@@ -152,10 +164,9 @@ def _rotational_hessian(surf: SurfaceG, a: float, b: float) -> tuple[float, floa
     with ``g = dz/ds = c / (2 S) + P1``, ``g' = (1 + k) c^3 / (4 S^3) + P2``; ``None`` at or beyond the edge of the domain."""
     c, k1 = surf.curvature, 1.0 + surf.conic
     s = a * a + b * b
-    arg = 1.0 - k1 * c * c * s
-    if arg <= 0.0:
+    big_s = bounded_root(1.0 - k1 * c * c * s)
+    if big_s <= 0.0:
         return None
-    big_s = math.sqrt(arg)
     g = c / (2.0 * big_s)
     dg = k1 * (c * c * c) / (4.0 * (big_s * big_s * big_s))
     power = s
@@ -278,7 +289,7 @@ def _rotational_range(surf: SurfaceG, rho_first: float, rho_last: float) -> tupl
     ends = []
     for rho in (rho_first, rho_last):
         s = rho * rho
-        ends.append(surf.curvature * s / (1.0 + math.sqrt(max(1.0 - k1c2 * s, 0.0))))
+        ends.append(surf.curvature * s / (1.0 + bounded_root(1.0 - k1c2 * s)))
     s = rho_last * rho_last
     poly, power = 0.0, s * s
     for coefficient in surf.coefficients:
@@ -350,7 +361,7 @@ def hessian_bound(surf: SurfaceG, rho_first: float, rho_last: float) -> float:
     form = surf.freeform.form  # type: ignore[union-attr]
     if form.additive:
         k1c2 = (1.0 + surf.conic) * surf.curvature * surf.curvature
-        root = math.sqrt(max(1.0 - k1c2 * rho_last * rho_last, 0.0)) if k1c2 > 0.0 else 1.0
+        root = bounded_root(1.0 - k1c2 * rho_last * rho_last) if k1c2 > 0.0 else 1.0
         if surf.curvature != 0.0 and root <= 0.0:
             return math.inf
         total = abs(surf.curvature) / (root * root * root)

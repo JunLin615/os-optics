@@ -58,8 +58,13 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
     first, is refined by Newton steps kept strictly inside the shrinking
     bracket (bisection otherwise) to `sag_intersection_tol_mm`, until a root
     lies inside the support. At the boundary of the conic domain the search
-    stops at the actual domain radius. On an even asphere the solver bounds
-    the two eigenvalues of the sag Hessian over each interval. If the resulting
+    stops at the actual domain radius. The dimensionless conic radicand
+    within eight machine epsilons of zero is treated as zero to accommodate
+    rounding at the equator. Larger negative values stay outside the domain.
+    On an even asphere the solver bounds the two eigenvalues of the sag
+    Hessian over each interval. This includes a radial quadratic expressed
+    as two matching XY terms, whose physical coefficient is their common
+    value divided by the square of the normalization radius. If the resulting
     bound on the second derivative of `F` is `B`, linear interpolation on a
     step `w` errs by at most `B w²/8` and the derivative differs from the
     secant by at most `B w/2`. Where neither test excludes further roots,

@@ -424,7 +424,7 @@ def _sag_window(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, Arra
     a_far, b_far = max(abs(a_lo), abs(a_hi)), max(abs(b_lo), abs(b_hi))
     reach = a_far if s.cylindrical else float(np.sqrt(a_far * a_far + b_far * b_far))
     limit = sg.domain_radius(s)
-    clipped = s.freeform is None and not rim.varying(s) and reach >= limit
+    clipped = (s.freeform is None or s.freeform.form.additive) and not rim.varying(s) and reach >= limit
     z_lo, z_hi = sg.sag_bounds(s, reach if s.profile_edge is None else apertures.reach(s.profile_edge) + 2.0 * tol)
     enter, leave = np.full(a0.shape, -np.inf), np.full(a0.shape, np.inf)
     for x0, dx, lo, hi in ((a0, da, a_lo, a_hi), (b0, db, b_lo, b_hi), (z0, dz, z_lo - tol, z_hi + tol)):
@@ -572,7 +572,7 @@ def _sag_polynomial_root(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Ar
         first[rows] = j + 1
 
 
-def _radial_candidates(s: SurfaceG, r0: Array, r1: Array, length2: Array, f0: Array, f1: Array) -> NDArray[np.bool_]:
+def _radial_candidates(s: SurfaceG, a2: float, r0: Array, r1: Array, length2: Array, f0: Array, f1: Array) -> NDArray[np.bool_]:
     """Intervals that can hide additional crossings, including three roots in one sign-changing bracket.
 
     r0, r1 are squared transverse radii and length2 the squared transverse step. For a segment the largest
@@ -592,6 +592,8 @@ def _radial_candidates(s: SurfaceG, r0: Array, r1: Array, length2: Array, f0: Ar
         radial = radial + (n - 1) * term
         error = upper * error + half * np.maximum(np.abs(radial), np.abs(tangent))
         tangent, radial = tangent * mid, radial * mid
+    if a2 != 0.0:
+        tangent, radial = tangent + 2.0 * a2, radial + 2.0 * a2
     # Conic eigenvalues c/S and c/S^3. Allow a vertical slope at the domain edge.
     root = np.minimum(1.0, sg.sqrt_term(s, upper)[0])
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -603,7 +605,7 @@ def _radial_candidates(s: SurfaceG, r0: Array, r1: Array, length2: Array, f0: Ar
         return close & (np.abs(f1 - f0) <= delta * 0.5) & (delta > 0.0) & np.isfinite(f0) & np.isfinite(f1)
 
 
-def _radial_splits(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, Array, Array], taus: Array, f: Array,
+def _radial_splits(s: SurfaceG, a2: float, p: tuple[Array, Array, Array], d: tuple[Array, Array, Array], taus: Array, f: Array,
                    has: NDArray[np.bool_], cfg: NumericalConfig) -> dict[int, list[tuple[int, float, float]]]:
     """Bisect unresolved intervals together. Only insert samples where they expose an extra crossing."""
     a0, b0, z0 = p
@@ -611,7 +613,7 @@ def _radial_splits(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, A
     speed2 = sg.transverse_s(s, da, db)
     r2 = sg.transverse_s(s, a0[:, None] + taus * da[:, None], b0[:, None] + taus * db[:, None])
     length2 = speed2[:, None] * np.diff(taus, axis=1) ** 2
-    rows, cols = np.nonzero(has[:, None] & _radial_candidates(s, r2[:, :-1], r2[:, 1:], length2, f[:, :-1], f[:, 1:]))
+    rows, cols = np.nonzero(has[:, None] & _radial_candidates(s, a2, r2[:, :-1], r2[:, 1:], length2, f[:, :-1], f[:, 1:]))
     added: dict[int, list[tuple[int, float, float]]] = {}
     if not rows.size:
         return added
@@ -620,9 +622,10 @@ def _radial_splits(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, A
     s0, s1 = r2[rows, cols], r2[rows, cols + 1]
     for _ in range(cfg.sag_max_iterations):
         mid = 0.5 * (lo + hi)
-        sm = sg.transverse_s(s, a0[rows] + mid * da[rows], b0[rows] + mid * db[rows])
+        a, b = a0[rows] + mid * da[rows], b0[rows] + mid * db[rows]
+        sm = sg.transverse_s(s, a, b)
         z = z0[rows] + mid * dz[rows]
-        value = z - sg.sag(s, sm)[0]
+        value = z - sg.sag(s, sm)[0] if s.freeform is None else z - ff.sag_at(s, a, b)
         # Two subintervals now bracket roots. Keep their endpoints too, as the parent interval can itself
         # be inside a sign-changing bracket. A zero on an endpoint already belongs to the adjacent bracket.
         reveal = (left * right >= 0.0) & (value * left <= 0.0) & (value * right <= 0.0)
@@ -641,7 +644,7 @@ def _radial_splits(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, A
         pairs = ((lo, mid), (mid, hi), (left, value), (value, right), (s0, sm), (sm, s1))
         lo, hi, left, right, s0, s1 = (np.concatenate((a[more], b[more])) for a, b in pairs)
         rows, cols = np.tile(rows[more], 2), np.tile(cols[more], 2)
-        keep = _radial_candidates(s, s0, s1, speed2[rows] * (hi - lo) ** 2, left, right)
+        keep = _radial_candidates(s, a2, s0, s1, speed2[rows] * (hi - lo) ** 2, left, right)
         if not bool(keep.any()):
             break
         rows, cols, lo, hi, left, right, s0, s1 = (v[keep] for v in (rows, cols, lo, hi, left, right, s0, s1))
@@ -689,8 +692,9 @@ def _turning_splits(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, 
 def _split_grazing_roots(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, Array, Array], taus: Array, f: Array,
                          has: NDArray[np.bool_], cfg: NumericalConfig) -> tuple[Array, Array]:
     """Insert samples that separate crossings, preserving increasing ray parameter."""
-    if s.freeform is None and not rim.varying(s) and s.linear == 0.0:
-        added = _radial_splits(s, p, d, taus, f, has, cfg)
+    a2 = ff.radial_quadratic(s)
+    if a2 is not None and not rim.varying(s) and s.linear == 0.0:
+        added = _radial_splits(s, a2, p, d, taus, f, has, cfg)
     else:
         added = _turning_splits(s, p, d, taus, f, has, cfg)
     if not added:

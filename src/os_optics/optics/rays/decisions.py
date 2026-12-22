@@ -149,22 +149,30 @@ def _surface_balls(surf: SurfaceG) -> list[tuple[Array, float]]:
             return []
         reach = apertures.reach(active)
         return [(surf.origin + active.offset_u * surf.u_axis + active.offset_v * surf.v_axis, reach)]
+    walls = []
+    for wall in surf.walls:
+        if wall.axial_limits is not None:
+            lo, hi = wall.axial_limits
+            origin = surf.center if surf.geometry == "sphere" else surf.origin
+            radius = math.sqrt(apertures.reach(wall.edge)**2 + 0.25 * (hi - lo)**2)
+            walls.append((origin + (0.5 * (lo + hi)) * surf.normal, radius))
     if surf.geometry == "sphere":
         support = surf.aperture_radius + surf.mount_margin
-        return [(surf.center + abs(surf.radius) * surf.cap_axis, math.sqrt(2.0) * support)]
+        return [(surf.center + abs(surf.radius) * surf.cap_axis, math.sqrt(2.0) * support)] + walls
     support = support_of(surf)
     if support.shape == "none":
         return [(surf.origin, 0.0)]
     reach = apertures.reach(support)
     middle = surf.origin + support.offset_u * surf.u_axis + support.offset_v * surf.v_axis
     if surf.geometry != "sag":
-        return [(middle, reach)]
+        return [(middle, reach)] + walls
     a = support.offset_u + reach * np.array([0.0, 1.0, -1.0, 0.0, 0.0])
     b = support.offset_v + reach * np.array([0.0, 0.0, 0.0, 1.0, -1.0])
     if surf.profile_edge is not None:
         a, b, *_ = rim.project(surf.profile_edge, a, b)
     depth, ok = sag_profile.sag(surf, sag_profile.transverse_s(surf, a, b))
-    return [(middle + float(z) * surf.normal, reach) for z, good in zip(depth, ok) if good and math.isfinite(float(z))] or [(middle, reach)]
+    face = [(middle + float(z) * surf.normal, reach) for z, good in zip(depth, ok) if good and math.isfinite(float(z))]
+    return (face or [(middle, reach)]) + walls
 
 
 @dataclass(frozen=True)

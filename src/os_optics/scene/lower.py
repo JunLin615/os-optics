@@ -405,7 +405,7 @@ def _profile_edge(s: SurfaceG, profile: co.ProfileEdge, cfg: NumericalConfig) ->
     """A centred edge between the clear aperture and the mount. Holes remain open through the finite face."""
     if profile.edge is None:
         return s
-    if profile.explicit_flat and (s.cylindrical or s.freeform is not None):
+    if profile.explicit_flat and not rim.rotational(s):
         raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "an explicitly flat flange needs a rotational profile", location=s.surface_id)
     edge = _lower_aperture(profile.edge)
     outer = s.outline or apertures.dilate(s.aperture, s.mount_margin)

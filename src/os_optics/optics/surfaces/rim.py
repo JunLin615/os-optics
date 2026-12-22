@@ -22,10 +22,15 @@ from . import sag as sg
 Array = NDArray[np.float64]
 
 
+def rotational(s: SurfaceG) -> bool:
+    """Whether all azimuths share a radial profile, including A2 expressed as matching XY terms."""
+    return not s.cylindrical and ff.radial_quadratic(s) is not None
+
+
 def varying(s: SurfaceG) -> bool:
     """Is the flange height azimuth-dependent? Such a sag is solved with its held continuation."""
     return (s.profile_edge is not None and s.geometry == "sag"
-            and (s.profile_edge.shape != "circle" or s.freeform is not None or s.cylindrical))
+            and (s.profile_edge.shape != "circle" or not rotational(s)))
 
 
 def project(edge: ApertureG, a: Array, b: Array) -> tuple[Array, Array, Array, Array, Array]:
@@ -81,17 +86,17 @@ def constant_height(s: SurfaceG, edge: ApertureG) -> float | None:
     """Axial coordinate in the face frame, cached once when the rim has a single height."""
     if s.geometry == "plane":
         return 0.0
-    if edge.shape != "circle" or s.cylindrical or s.freeform is not None:
+    if edge.shape != "circle" or not rotational(s):
         return None
     return float(_height(s, np.array([edge.p1]), np.array([0.0]))[0])
 
 
 def wall(s: SurfaceG, face: SurfaceG, edge: ApertureG) -> WallG:
-    """A side wall in the opposite face's frame, with the common rotational case reduced to an axial slab."""
+    """An outer wall, with constant rim heights reduced to an axial slab in the owning face's frame."""
     first, second = constant_height(s, edge), constant_height(face, edge)
     limits = None
     if first is not None and second is not None:
-        first = float(dot(_origin(s) - _origin(face), face.normal)) + first * float(dot(s.normal, face.normal))
+        second = float(dot(_origin(face) - _origin(s), s.normal)) + second * float(dot(face.normal, s.normal))
         limits = min(first, second), max(first, second)
     return WallG(face, edge, limits)
 
@@ -160,7 +165,7 @@ def opaque_hit(s: SurfaceG, support: ApertureG, o: Array, d: Array, nearest: Arr
         face = wall.face
         if wall.axial_limits is not None:
             lo, hi = wall.axial_limits
-            z0, dz = dot(o - _origin(face), face.normal), dot(d, face.normal)
+            z0, dz = dot(o - _origin(s), s.normal), dot(d, s.normal)
         for candidate, normal in _wall_roots(face, wall.edge, o, d, cfg):
             rows = np.flatnonzero((candidate > cfg.ray_min_advance_mm) & (candidate < t))
             if not rows.size:

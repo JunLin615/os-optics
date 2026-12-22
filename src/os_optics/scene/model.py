@@ -191,7 +191,7 @@ class FacetG:
 
 @dataclass(frozen=True)
 class WallG:
-    """Side wall at the opposite face's edge. A rotational pair has constant axial limits in that face's frame."""
+    """Side wall at the opposite face's edge. Constant axial limits use the owning face's frame."""
 
     face: SurfaceG
     edge: ApertureG
