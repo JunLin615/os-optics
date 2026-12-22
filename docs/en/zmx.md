@@ -1,0 +1,41 @@
+# Reading and exporting sequential ZMX files
+
+[User guide](README.md) · English · [简体中文](../zh-CN/zmx.md)
+
+Use the source material catalog and keep the import report with the Project. For a mechanical comparison,
+require the original outer radii and refuse glass substitutions.
+
+```python
+from os_optics.prescription import read_prescription_project, export_prescription
+
+report = {}
+project = read_prescription_project(
+    "objective.zmx", report=report, unknown_glass="refuse", require_full_rims=True
+)
+result = export_prescription(project, format="zmx")
+print(result.report["status"], result.report["read_back"])
+```
+
+## Check three radii
+
+`DIAM` gives the clear semi-diameter. A circular `CLAP` or `FLAP` can restrict it further.
+`OEMA` gives the radial chip zone. The curve reaches `DIAM + OEMA`, then continues at constant sag
+to the mechanical radius `MEMA`. A 1 mm clear radius with a 0.2 mm chip zone and 2 mm mechanical
+radius passes light to 1 mm and holds the sag at 1.2 mm across the outer 0.8 mm. With a stated
+mechanical radius, omitting the chip zone means zero extension.
+
+The Project models each glass to the larger of its two profile radii. When both end short of the outer
+radius, the example above rejects the change. For an optical study, omitting `require_full_rims=True`
+keeps the profiles and reports `MECHANICAL_RIM_NOT_MODELLED` for each affected surface. Compare
+`profiled_edges` under each report member before using the design for clearance or mounting. Export
+and read-back compare the Project's geometry. They cannot restore a land excluded at import.
+
+## Check even aspheres
+
+`EVENASPH` uses `PARM 1..8` for A2 through A16. An A18 term selects `XASPHERE` on export.
+`XDAT 1` counts even powers starting at A2, `XDAT 2` is the normalization radius in lens units, and
+`XDAT 3..11` hold the corresponding coefficients. Export uses a 1 mm normalization radius. Check the
+physical coefficients in the surface table when the original file used another radius.
+
+Missing active terms, unsupported solves and non-representable orders produce located errors.
+See [reading](../engine/PRESCRIPTION_IMPORT.md#reading-zmx) and [export reports](../engine/PRESCRIPTION_EXPORT.md).

@@ -525,7 +525,7 @@ class _SeqWriter:
             if s.stop:
                 lines.append("  STO")
             lines.append(f"  CIR {_w(s.clear_semi_diameter_mm)}")
-            lines.append(f"  CIR EDG {_w(s.mechanical_semi_diameter_mm)}")
+            lines.append(f"  CIR EDG {_w(s.profile_radius_mm)}")
             if s.radius_mm is not None and (s.conic is not None or s.aspheric_mm):
                 lines.append("  ASP" if s.aspheric_mm else "  CON")
             if s.conic is not None:

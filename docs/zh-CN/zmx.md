@@ -1,0 +1,37 @@
+# 读写顺序 ZMX 处方
+
+[用户指南](README.md) · [English](../en/zmx.md) · 简体中文
+
+选用与原处方对应的材料库，并把导入报告和 Project 一起保存。对照机械尺寸时，可要求保留原始外缘，同时拒绝替换缺失的玻璃。
+
+```python
+from os_optics.prescription import read_prescription_project, export_prescription
+
+report = {}
+project = read_prescription_project(
+    "objective.zmx", report=report, unknown_glass="refuse", require_full_rims=True
+)
+result = export_prescription(project, format="zmx")
+print(result.report["status"], result.report["read_back"])
+```
+
+## 核对三个半径
+
+`DIAM` 给出清孔半径，圆形孔径 `CLAP` 或 `FLAP` 可以进一步限制通光范围。`OEMA` 表示清孔外的面形径向延伸量。
+曲面延伸到 `DIAM + OEMA`，随后保持该处矢高，直到机械半径 `MEMA`。例如清孔半径为 1 mm、延伸量为 0.2 mm、
+机械半径为 2 mm 时，通光范围到 1 mm，最外侧 0.8 mm 的平环保持半径 1.2 mm 处的矢高。
+已给出机械半径时，省略 `OEMA` 表示延伸量为零。
+
+Project 取镜片两面中较大的面形终止半径作为玻璃外缘。两面都未延伸到机械外缘时，上例将拒绝导入。
+若只作光学研究，可以省略 `require_full_rims=True`，保留面形并逐面报告 `MECHANICAL_RIM_NOT_MODELLED`。
+检查间隙或装夹前，请核对导入报告中各镜片的 `profiled_edges`。导出和回读比对的是 Project 中的几何，
+无法恢复导入时未建模的外侧平环。
+
+## 核对偶次非球面
+
+`EVENASPH` 用 `PARM 1..8` 表示 A2 至 A16。含 A18 时，导出采用 `XASPHERE`。
+`XDAT 1` 从 A2 开始统计偶次项数，`XDAT 2` 是按文件长度单位表示的归一化半径，
+`XDAT 3..11` 存放对应系数。导出采用 1 mm 归一化半径。原文件使用其他半径时，请对照面表中已换算的物理系数。
+
+有效项缺失、求解方式不受支持或阶次超出表达范围时，错误信息会给出原始位置。
+详见[读取规则](../engine/PRESCRIPTION_IMPORT.md#reading-zmx)与[导出报告](../engine/PRESCRIPTION_EXPORT.md)。

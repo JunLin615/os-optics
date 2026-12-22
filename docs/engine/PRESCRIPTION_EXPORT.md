@@ -60,7 +60,8 @@ The export unit is a whole Project in one configuration. A Project that declares
 position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or its equal, `[-1, 0, 0, 0]`).
 
 - A `SURFACE_SEQUENCE` model may have transmitting surfaces, glass media, and Project air between elements.
-  Spherical, conic and even aspheric profiles are supported. EVENASPH holds A4 to A16. An `r^2` term counts when it is
+  Spherical, conic and even aspheric profiles are supported. EVENASPH holds A4 to A16. XASPHERE also carries A18.
+  An `r^2` term counts when it is
   written as the rotationally symmetric XY polynomial that an import makes of it.
 - An `APERTURE_STOP` model may have a circular opening in a round plate.
 - Field sources must be Gaussian beams pointing toward +Z. A source that points backward or across the axis is
@@ -88,11 +89,12 @@ position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or
 | Project | `.zmx` |
 | --- | --- |
 | Surface radius | `CURV`. This is 1 / radius with the fewest digits (at least 28) whose reciprocal is the radius again; every digit is written. |
-| Conic, A4 .. A16 (`r^2`) | `CONI`; `TYPE EVENASPH` with `PARM 1..8` |
+| Conic, A4 .. A16 (optional A2) | `CONI` and `TYPE EVENASPH` with `PARM 1..8` |
+| Profile through A18 | `TYPE XASPHERE` with `XDAT 1` = 9 terms, `XDAT 2` = 1 mm normalization, `XDAT 3..11` = A2 through A18 |
 | Vertex positions (component pose + `vertex_z_mm`) | `DISZ`: the exact signed difference between consecutive vertices. A pose is read as the shortest decimal of its binary64 value. |
 | Medium after a surface | `GLAS`; see [glass](#glass) |
-| `clear_radius_mm`, the surface's edge | `DIAM` (clear semi-diameter), `MEMA` (mechanical semi-diameter) |
-| Aperture plate | A plane surface: `DIAM` opening, `MEMA` plate radius, and `CLAP` when it is not the stop |
+| Clear radius, profile and glass outline | `DIAM` and `CLAP` for the clear radius, `OEMA` for any extension of the profile beyond it, `MEMA` for the glass outline |
+| Aperture plate | A plane surface with `DIAM` and `CLAP` for the opening and `MEMA` for the plate radius |
 | Stop | `STOP` on the surface the system aperture names (`FLOAT_BY_STOP`). For the other kinds, it goes on the one surface whose paraxial image through the surfaces before it is the Project's entrance pupil (within 1e-9 mm), using the trace's own indices at the primary wavelength (`STOP_LOCATED`). |
 | System aperture | `ENPD`, `FNUM`, `OBNA` or `FLOA` |
 | Field sources, finite object | `FTYP 1`: object heights from the source positions; the object distance from the shared source plane. The direction of each source is not written: the reader aims the chief ray at the entrance pupil centre. |
@@ -101,6 +103,12 @@ position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or
 | Environment | `ENVD` temperature in C, pressure in atm |
 | Image plane | The last `DISZ` and the image `DIAM` (a centred circular aperture) |
 | Component and surface ids | `COMM component/surface` |
+
+The [surface table](../../src/os_optics/prescription/surface_table.py) reports `profile_semi_diameter_mm` alongside
+`clear_semi_diameter_mm` and `mechanical_semi_diameter_mm`. The [ZMX writer](../../src/os_optics/prescription/zmx_writer.py)
+writes the outline present in the Project. A rim excluded on import cannot be reconstructed from the Project. For a
+full mechanical check, require full rims on import and retain that report. See the [round-trip and ray tests](../../tests/test_zmx_profiles.py).
+CSV and SEQ keep their per-surface edge convention, from which the glass outline is derived.
 
 ### Wavelengths
 
@@ -300,7 +308,7 @@ These are refused with the code shown, and no file is written. Each text format 
 | `REFLECTION_UNSUPPORTED` | A mirror or any surface traced `REFLECTED`. Folded paths are not unrolled. |
 | `COMPOUND_UNSUPPORTED` | A `COMPOUND` unit. Place its members as components, as opening a prescription file does. |
 | `MODEL_KIND_UNSUPPORTED`, `PRODUCT_UNSUPPORTED` | Any other model kind, a catalog product without a declared model, a modulator pattern |
-| `SURFACE_TYPE_UNREPRESENTABLE` | Zernike, XY-polynomial, biconic and toroidal sag; cylinders; axicons; non-circular or decentred apertures; holes; scatter; more than A16 |
+| `SURFACE_TYPE_UNREPRESENTABLE` | Zernike, XY-polynomial, biconic and toroidal sag; cylinders; axicons; non-circular or decentred apertures; holes, scatter, powers beyond the selected format's limit |
 | `APERTURE_UNREPRESENTABLE` | A non-circular, decentred or obstructed aperture, or a sample in an opening |
 | `VACUUM_GAP_UNSUPPORTED`, `GRIN_UNSUPPORTED`, `MATERIAL_UNREPRESENTABLE`, `MODEL_GLASS_CONSTANT` | An evacuated gap inside an element; a gradient index; birefringence; a material without n_d / V_d or with a constant index (as a `.zmx` glass) |
 | `ORDER_UNPROVEN` | Elements that overlap on the axis; a plate that crosses an element; a field source after the front of the first element; an image plane before the back of the last element |
@@ -316,7 +324,7 @@ These are written with a `DEGRADED` entry:
 
 | Code | What happens |
 | --- | --- |
-| `EDGE_AS_OPAQUE_RIM` | Native elements block light between the clear aperture and the glass outline. The file states `DIAM` and `MEMA`, which a sequential program need not apply as apertures. |
+| `EDGE_AS_OPAQUE_RIM` | Native elements block light between the clear aperture and the glass outline. The file specifies the circular aperture, chip zone and mechanical outline. A sequential reader can apply the aperture but cannot restore lands omitted on import or reproduce every rim interaction. |
 | `FIELD_WEIGHTS_UNKNOWN` | The Project carries no field weights, so the target applies its default. |
 | `FIELD_AIM_NOT_EXPORTED` | A field probe is not aimed along the field's chief ray through the stop's paraxial entrance pupil centre, within 1e-9. For a finite object this is its direction; for an object at infinity, its launch point. The file states only the field point, and the target aims the chief ray at the pupil centre, so natively the probe samples another ray of that field. An import aims each probe this way. |
 | `COATING_NOT_EXPORTED` | A coated surface is bare (Fresnel) in the file. |

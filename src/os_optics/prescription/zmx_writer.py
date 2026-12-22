@@ -9,8 +9,9 @@ f-number, ``OBNA`` object-space NA, ``FLOA`` float by stop), ``ENVD`` (temperatu
 catalogues of the named glasses, first used first), ``FTYP`` with ``XFLN`` / ``YFLN`` (angles in degrees, or object
 heights in mm), ``WAVM`` (air wavelengths in um at the system temperature and pressure, with weights) and ``PWAV``; then
 ``SURF 0`` (the object), one ``SURF`` per table surface (``COMM`` element/surface, ``STOP``, ``TYPE STANDARD`` or
-``EVENASPH`` with ``PARM 1..8`` = the ``r^2 .. r^16`` coefficients, ``CURV``, ``CONI``, ``DISZ``, ``GLAS``, ``DIAM`` the
-clear semi-diameter, ``MEMA`` the mechanical semi-diameter, ``CLAP`` on an aperture plate that is not the stop), and the
+``EVENASPH`` with ``PARM 1..8`` = the ``r^2 .. r^16`` coefficients or ``XASPHERE`` with ``XDAT`` through ``r^18``,
+``CURV``, ``CONI``, ``DISZ``, ``GLAS``, ``DIAM`` and ``CLAP`` the clear semi-diameter, ``OEMA`` the radial chip zone,
+``MEMA`` the mechanical semi-diameter), and the
 image surface.
 
 Conversions, each checked against the reader so the read-back is exact:
@@ -36,14 +37,14 @@ from decimal import Context, Decimal, Inexact, InvalidOperation, ROUND_HALF_EVEN
 from typing import Callable
 
 from .._vendor.shared_contracts.design_catalog.material_physics import STANDARD_PRESSURE_PA, air_index_exact
+from .._vendor.shared_contracts.design_catalog.optical_catalog import MAX_ASPHERIC_TERMS
 from .export_report import DEGRADED, EXACT, REFUSED, ExportCode as C, ExportEntry
 from .ir import CONVERSION_DIGITS, NM_PER_UM, VACUUM_WAVELENGTH_QUANTUM_NM, air_to_vacuum_nm, reciprocal
 from .surface_table import SurfaceTable, TableMaterial
+from .zmx import MAX_EVENASPH_TERMS
 
 FORMAT_ID = "zemax-zmx/1"
 GLASS_MODES = ("name", "model")
-#: Zemax ``EVENASPH`` holds the ``r^2 .. r^16`` coefficients (``PARM 1 .. 8``): the table's A4 .. A16.
-MAX_EVENASPH_TERMS = 7
 #: The most significant digits tried for a curvature or an air wavelength.
 MAX_DIGITS = 40
 _AIR = Context(prec=34, rounding=ROUND_HALF_EVEN)
@@ -161,7 +162,7 @@ class _Writer:
             nd, vd = _w(material.nd), _w(material.vd)
             if mid in named:
                 n = named[mid]
-                self.add(C.GLASS_CATALOG_NAME, EXACT, f"written as {n.tag} {n.designation}: the Project's material is the public "
+                self.add(C.GLASS_CATALOG_NAME, EXACT, f"written as {n.tag} {n.designation}: the Project's material is the "
                          f"catalog's copy of that glass ({material.catalog_material_id}, catalog {material.catalog_version}, source "
                          f"edition {material.source_edition}), and no other record of the listed catalogues answers to the name; "
                          f"the target supplies its dispersion from its own {n.tag} catalogue (n_d {nd}, V_d {vd} here)",
@@ -251,21 +252,29 @@ class _Writer:
             if s.stop:
                 emit("  STOP")
             asphere = s.r2 is not None or bool(s.aspheric_mm)
-            emit(f"  TYPE {'EVENASPH' if asphere else 'STANDARD'}")
+            extended = len(s.aspheric_mm) > MAX_EVENASPH_TERMS
+            emit(f"  TYPE {'XASPHERE' if extended else 'EVENASPH' if asphere else 'STANDARD'}")
             emit(f"  CURV {curvature_text(s.radius_mm) if s.radius_mm is not None else '0.0'} 0 0 0 0 \"\"")
             if asphere:
                 terms = [s.r2 or Decimal(0), *s.aspheric_mm]
-                for index, value in enumerate(terms, 1):
-                    emit(f"  PARM {index} {_w(value)}")
+                if extended:
+                    # A 1 mm normalization radius leaves all physical coefficients numerically unchanged.
+                    for index, value in enumerate([Decimal(len(terms)), Decimal(1), *terms], 1):
+                        emit(f'  XDAT {index} {_w(value)} 0 0 1 0 0 ""')
+                else:
+                    for index, value in enumerate(terms, 1):
+                        emit(f"  PARM {index} {_w(value)}")
             if s.conic is not None:
                 emit(f"  CONI {_w(s.conic)}")
             emit(f"  DISZ {'INFINITY' if s.thickness_mm is None else _w(s.thickness_mm)}")
             if s.material is not None:
                 emit(f"  GLAS {self.glasses[s.material]}")
             emit(f'  DIAM {_w(s.clear_semi_diameter_mm)} 1 0 0 1 ""')
+            if s.kind == "REFRACTIVE" and s.profile_radius_mm > s.clear_semi_diameter_mm:
+                zone = s.profile_radius_mm - s.clear_semi_diameter_mm
+                emit(f'  OEMA {_w(zone)} 0 0 0 1 ""')
             emit(f"  MEMA {_w(s.mechanical_semi_diameter_mm)} 1")
-            if s.kind == "APERTURE" and not s.stop:
-                emit(f"  CLAP 0 {_w(s.clear_semi_diameter_mm)} 0")
+            emit(f"  CLAP 0 {_w(s.clear_semi_diameter_mm)} 0")
         emit(f"SURF {len(t.surfaces) + 1}")
         emit("  TYPE STANDARD")
         emit('  CURV 0.0 0 0 0 0 ""')
@@ -294,13 +303,17 @@ class _Writer:
             self.add(C.IMAGE_NOT_STATED, DEGRADED, "the Project has no image plane: the file places the image at infinity "
                      "(DISZ INFINITY after the last surface), as for an afocal system", "observations")
         for s in t.surfaces:
-            if len(s.aspheric_mm) > MAX_EVENASPH_TERMS:
-                self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, f"the surface has {len(s.aspheric_mm)} aspheric terms (A4 .. "
-                         f"A{2 + 2 * len(s.aspheric_mm)}); EVENASPH holds A4 .. A16", s.where, "aspheric_coefficients")
+            if len(s.aspheric_mm) > MAX_ASPHERIC_TERMS:
+                self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, f"the surface reaches A{2 + 2 * len(s.aspheric_mm)}. "
+                         f"The native XASPHERE subset holds through A{2 + 2 * MAX_ASPHERIC_TERMS}.", s.where, "aspheric_coefficients")
+            if not 0 < s.clear_semi_diameter_mm <= s.profile_radius_mm <= s.mechanical_semi_diameter_mm:
+                self.add(C.APERTURE_UNREPRESENTABLE, REFUSED, "require 0 < clear radius <= profile radius <= mechanical radius",
+                         s.where, "profile_semi_diameter_mm")
         if any(s.kind == "REFRACTIVE" for s in t.surfaces):
             self.add(C.EDGE_AS_OPAQUE_RIM, DEGRADED, "the native elements block light between each clear aperture and the glass "
-                     "outline; the file states the clear (DIAM) and mechanical (MEMA) semi-diameters, which a sequential program "
-                     "need not apply as apertures", "surfaces", "clear_radius_mm")
+                     "outline. The file states the clear aperture (DIAM and CLAP), profile extension (OEMA) and Project "
+                     "outline (MEMA). It cannot recover source lands omitted during import or specify the rim's physical "
+                     "interaction outside the clear aperture.", "surfaces", "clear_radius_mm")
 
     def write(self) -> str | None:
         self.check()

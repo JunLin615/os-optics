@@ -125,7 +125,8 @@ class TableMaterial:
 class TableSurface:
     """One surface in sequence: its element (component instance id) and the element's surface id (``stop`` for an aperture
     plate), the profile, the signed thickness to the next surface (to the image after the last; ``None``: infinity), the
-    medium after it (``None``: Project air), the clear and mechanical semi-diameters, the stop flag and the coating."""
+    medium after it (``None``: Project air), the clear and mechanical semi-diameters, the stop flag and the coating.
+    Where the curved profile ends before the outline of the glass, ``profile_semi_diameter_mm`` gives that radius."""
 
     element: str
     element_surface: str
@@ -141,6 +142,11 @@ class TableSurface:
     material: str | None = None
     stop: bool = False
     coating_id: str | None = None
+    profile_semi_diameter_mm: Decimal | None = None
+
+    @property
+    def profile_radius_mm(self) -> Decimal:
+        return self.mechanical_semi_diameter_mm if self.profile_semi_diameter_mm is None else self.profile_semi_diameter_mm
 
     @property
     def where(self) -> str:
@@ -151,6 +157,7 @@ class TableSurface:
                 "radius_mm": _s(self.radius_mm), "conic": _s(self.conic), "r2_coefficient": _s(self.r2),
                 "aspheric_mm": [_s(a) for a in self.aspheric_mm], "thickness_mm": _s(self.thickness_mm),
                 "material": self.material, "clear_semi_diameter_mm": _s(self.clear_semi_diameter_mm),
+                "profile_semi_diameter_mm": _s(self.profile_radius_mm),
                 "mechanical_semi_diameter_mm": _s(self.mechanical_semi_diameter_mm), "stop": self.stop, "coating_id": self.coating_id}
 
 
@@ -388,11 +395,13 @@ class _Extraction:
                 self.refuse(C.VACUUM_GAP_UNSUPPORTED, "an evacuated gap inside an element has no medium in the sequential file",
                             where, "media")
                 refused = True
-            edge = model.surface_edge_mm(index)
+            edge = model.surface_edge_mm(index)[0]
+            outline = model.glass_outline_mm(index)[0]
             element.surfaces.append(TableSurface(
                 element=cid, element_surface=surface.surface_id, kind="REFRACTIVE",
                 z_mm=_EXACT.add(z, Decimal(surface.vertex_z_mm)),
-                clear_semi_diameter_mm=Decimal(surface.clear_radius_mm), mechanical_semi_diameter_mm=edge[0],
+                clear_semi_diameter_mm=Decimal(surface.clear_radius_mm), mechanical_semi_diameter_mm=outline,
+                profile_semi_diameter_mm=edge if edge != outline else None,
                 radius_mm=None if surface.radius_mm is None else Decimal(surface.radius_mm),
                 conic=None if surface.conic is None else Decimal(surface.conic), r2=r2,
                 aspheric_mm=tuple(Decimal(a) for a in surface.aspheric_coefficients or ()),

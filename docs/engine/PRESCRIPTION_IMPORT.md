@@ -25,7 +25,32 @@ Path("telescope.project.json").write_text(json.dumps(project.payload(), indent=2
 
 ### Reading `.zmx`
 
-The reader accepts sequential text in UTF-8 or byte-order-marked UTF-16. It supports centered standard and even-aspheric surfaces, conic mirrors in air, circular clear apertures, annular mirror openings, catalog glass, and real finite or infinite object conjugates. It converts design wavelengths in air to vacuum at the prescription's reference temperature and pressure. The image observation uses a clipping radius only when the file specifies a physical image aperture.
+The reader accepts sequential text in UTF-8 or byte-order-marked UTF-16. It supports centered standard, even-aspheric and extended aspheric surfaces through A18, conic mirrors in air, circular clear apertures, annular mirror openings, catalog glass, and real finite or infinite object conjugates. It converts design wavelengths in air to vacuum at the prescription's reference temperature and pressure. The image observation uses a clipping radius only when the file specifies a physical image aperture.
+
+The [ZMX guide](../en/zmx.md) covers the aperture, profile and rim settings. The [reader](../../src/os_optics/prescription/zmx.py)
+collects independent record and surface errors with source rows. `EVENASPH` uses `PARM 1..8` for A2 through A16.
+For [extended aspheres](https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v251/en/OpticStudio_User_Guide/OpticStudio_Help/topics/Extended_Asphere.html),
+`XDAT 1` gives the term count and `XDAT 2` the positive normalization radius. Term i in `XDAT i+2` contributes
+αᵢ (r/R)²ⁱ. Convert both αᵢ and R from lens units to mm before forming A₂ᵢ = αᵢ / R²ⁱ. A2 uses the additive
+XY quadratic, A4 through A18 the native even polynomial. State active zero terms explicitly. Missing terms, mixed
+encodings, unrecognized solve data and orders above the native limit are refused. Conversion rounding is reported.
+The IR retains the original air wavelengths alongside the converted vacuum wavelengths.
+
+On a physical surface with a stated mechanical radius, the profile ends at `DIAM + OEMA`. An absent `OEMA` adds zero.
+`CLAP` or `FLAP` may limit the light further. A fixed circular aperture is preserved even when its radius is a
+rounding step inside the entrance pupil. The [mechanical semi-diameter](https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v25101/en/OpticStudio_User_Guide/OpticStudio_Help/topics/Mechanical_Semi_Diameter.html)
+`MEMA` includes the outer constant-sag land. Legacy files without a mechanical radius or chip zone keep their existing
+edge inference. The [native conversion](../../src/os_optics/prescription/lowering.py) uses the larger bounding
+profile edge as the glass outline. When the declared outline differs, `MECHANICAL_RIM_NOT_MODELLED` locates each
+affected surface. `members[].profiled_edges` records source clear, profile, mechanical and modeled outline radii in
+mm. Pass `require_full_rims=True` to reject this difference. The [regression tests](../../tests/test_zmx_profiles.py)
+cover a flange that changes the sign of glass thickness, a positive control, round trips and real pupil rays.
+
+A format adapter with a fully parsed, single-state `ir.Prescription` can use
+`os_optics.prescription.project.project_from_prescription(rx, report=report)` to run the same
+[Project construction](../../src/os_optics/prescription/project.py). Supply millimetres, vacuum wavelengths in nm,
+source locations and the source digest. The adapter supplies inline materials or an explicit `catalog`. Missing
+glasses are refused by default. The entry point accepts the same `require_full_rims` option.
 
 Vertex spacing is signed in the file's fixed Z frame. The first surface after the object sets the origin, including when that surface is an unpowered reference plane. A negative spacing near a stop can place a curved vertex through its opening. The importer tests clearance at the opaque rim. A mirror reverses the travel direction, so a negative spacing on the return leg moves the ray toward smaller Z. The next encounter must be reachable along that leg. An unsupported layout raises an error with its source location. Coordinate breaks, tilted or decentered surfaces, immersed mirrors and terminal glass immersion require additional optical models.
 

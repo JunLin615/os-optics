@@ -1,0 +1,277 @@
+"""Sequential surface identity, extended even powers and the radial chip zone."""
+
+from dataclasses import replace
+from decimal import Decimal as D
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from os_optics.local import load_public_catalog
+from os_optics.local.lowering import lower_project
+from os_optics.local.system_aperture import trace_system_pupil
+from os_optics.optics.materials.library import MaterialLibrary
+from os_optics.optics.surfaces.sag import sag, sag_ds, sqrt_term
+from os_optics.prescription import PrescriptionImportError, export_prescription, extract_surface_table, read_prescription_project
+from os_optics.prescription.ir import EdgeLimits
+from os_optics.prescription.project import project_from_prescription
+from os_optics.prescription.zmx import read_zmx
+from os_optics.prescription.zmx_writer import write_zmx
+from os_optics.scene.lower import lower_scene
+
+
+@pytest.fixture(scope="module")
+def catalog():
+    return load_public_catalog(Path(__file__).parent / "fixtures" / "zmx" / "microscope-glasses.json")
+
+
+def _lens(front, back="CURV -.025\nDIAM 2 1\nMEMA 2 1", *, thickness="1", unit="MM", glass="LAC7"):
+    return f"""MODE SEQ
+UNIT {unit}
+FLOA
+FTYP 0 0 1 1 0 0 0
+XFLN 0
+YFLN 0
+WAVM 1 .546 1
+PWAV 1
+SURF 0
+DISZ INFINITY
+SURF 1
+STOP
+{front}
+DISZ {thickness}
+GLAS {glass}
+SURF 2
+{back}
+DISZ 5
+SURF 3
+DIAM 4 1
+"""
+
+
+def _extended(norm="2", a2="0"):
+    # Deliberately keep interior zeros before the final A18.
+    values = ["9", norm, a2, ".001", "-.0002", "0", "0", "0", "0", "0", ".0007"]
+    data = "\n".join(f'XDAT {i} {value} 0 0 1 0 0 ""' for i, value in enumerate(values, 1))
+    return f"TYPE XASPHERE\nCURV .02\nCONI -.8\n{data}\nDIAM 2\nMEMA 2 1"
+
+
+def _flange(thickness):
+    # Regression for #226. For 1 <= r <= 2, t = .05 (r² - 2)² + thickness - .1.
+    return _lens("TYPE EVENASPH\nCURV -.2\nCONI -1\nDIAM 1 1 0 0 1\nMEMA 2 1",
+                 "TYPE EVENASPH\nCURV -.4\nCONI -1\nPARM 2 .05\nDIAM 2 1 0 0 1\nMEMA 2 1",
+                 thickness=thickness, glass="___BLANK 1 0 1.5 60")
+
+
+def test_zero_chip_zone_reveals_an_interior_crossing(tmp_path, catalog):
+    path = tmp_path / "intersect.zmx"
+    path.write_text(_flange(".09"), encoding="ascii")
+    with pytest.raises(PrescriptionImportError) as caught:
+        read_prescription_project(path, catalog=catalog)
+    problem = caught.value.problems[0]
+    assert problem.code in {"EDGE_INVALID", "SURFACES_INTERSECT"}
+    assert problem.location.row and problem.location.surface in {"1", "2"}
+
+
+def test_zero_chip_zone_preserves_the_positive_minimum_and_edge(tmp_path, catalog):
+    path = tmp_path / "flange.zmx"
+    path.write_text(_flange(".11"), encoding="ascii")
+    report = {}
+    project = read_prescription_project(path, catalog=catalog, require_full_rims=True, report=report)
+    model = project.optical_models[0].model
+    assert [model.surface_edge_mm(i)[0] for i in (0, 1)] == [1, 2]
+    assert model.glass_outline_mm(0) == (2, 2)
+    for radius, expected in [(D(2).sqrt(), D(".01")), (D(2), D(".21"))]:
+        thickness = D(".11") + model.held_sag_at(1, radius) - model.held_sag_at(0, radius)
+        assert abs(thickness - expected) < D("1e-24")
+    assert D(report["members"][0]["edge_thickness"][0]["edge_thickness_mm"]) == D(".21")
+
+
+@pytest.mark.parametrize(("oema", "edge"), [("", "1"), ("OEMA 0", "1"), ('OEMA .25 0 0 0 1 ""', "1.25"), ("OEMA 1", "2")])
+def test_separate_aperture_profile_and_outline_round_trip(catalog, oema, edge):
+    source = _lens(f"CURV .05\nDIAM 1 1\n{oema}\nMEMA 2 1\nCLAP 0 1 0")
+    rx = read_zmx(source)
+    project = project_from_prescription(rx, catalog=catalog, require_full_rims=True)
+    first = project.optical_models[0].model
+    assert first.held_sag_at(0, D(2)) == first.surfaces[0].sag_at(D(edge))
+    table, _ = extract_surface_table(project)
+    surface = table.surfaces[0]
+    assert (surface.clear_semi_diameter_mm, surface.profile_radius_mm, surface.mechanical_semi_diameter_mm) == (1, D(edge), 2)
+    exported = export_prescription(project, catalog=catalog)
+    assert exported.ok, exported.report["entries"]
+    assert exported.report["read_back"]["surface_table_equal"]
+    actual = read_zmx(exported.text).surfaces[0]
+    assert (actual.clear_semi_diameter_mm, actual.profile_semi_diameter_mm, actual.mechanical_semi_diameter_mm) == (1, D(edge), 2)
+    assert "CLAP 0 1 0" in exported.text
+    if D(edge) > 1:
+        assert f"OEMA {D(edge) - 1} " in exported.text
+
+
+def test_mechanical_ratio_uses_the_outline_instead_of_the_profile_end(catalog):
+    rx = read_zmx(_lens("DIAM 1\nOEMA .2\nMEMA 2 1"))
+    report = {}
+    project_from_prescription(rx, catalog=catalog, report=report, require_full_rims=True)
+    member = report["members"][0]
+    assert member["profiled_edges"][0]["profile_semi_diameter_mm"] == "1.2"
+    assert D(member["mechanical_to_clear"][0]["ratio"]) == 2
+    limited = replace(rx, edge_limits=EdgeLimits(ratio_max=D("1.5")))
+    with pytest.raises(PrescriptionImportError) as caught:
+        project_from_prescription(limited, catalog=catalog, require_full_rims=True)
+    assert caught.value.problems[0].code == "EDGE_INVALID"
+
+
+def test_external_flat_land_is_located_and_can_be_refused(tmp_path, catalog):
+    text = _lens("CURV .05\nDIAM 1\nOEMA .2\nMEMA 3 1", "CURV -.025\nDIAM 2 1\nMEMA 3 1")
+    path = tmp_path / "land.zmx"
+    path.write_text(text, encoding="ascii")
+    report = {}
+    project = read_prescription_project(path, catalog=catalog, report=report)
+    details = report["members"][0]["profiled_edges"]
+    assert [(e["surface_id"], e["profile_semi_diameter_mm"], e["mechanical_semi_diameter_mm"], e["model_outline_radius_mm"])
+            for e in details] == [("S1", "1.2", "3", "2"), ("S2", "2", "3", "2")]
+    assert "outer flat land" in project.components[-1].custom_part.description
+    locations = [w["location"] for w in report["warnings"] if w["code"] == "MECHANICAL_RIM_NOT_MODELLED"]
+    assert len(locations) == 2
+    assert all(text.splitlines()[loc["row"] - 1] == "MEMA 3 1" for loc in locations)
+    with pytest.raises(PrescriptionImportError) as caught:
+        read_prescription_project(path, catalog=catalog, require_full_rims=True)
+    assert [p.location.as_dict() for p in caught.value.problems] == locations
+    assert all(p.code == "UNSUPPORTED_FEATURE" for p in caught.value.problems)
+
+
+def test_ir_adapter_keeps_rowless_locations_and_rejects_invalid_options(catalog):
+    rx = read_zmx(_lens("DIAM 1.2\nOEMA .3\nMEMA 2 1\nCLAP 0 .9 0"))
+    assert rx.wavelengths_air_nm == (546,)
+    surfaces = tuple(replace(s, location=replace(s.location, row=None),
+                             profile_location=replace(s.profile_location, row=None),
+                             mechanical_location=replace(s.mechanical_location, row=None)) for s in rx.surfaces)
+    rx = replace(rx, surfaces=surfaces)
+    report = {}
+    project = project_from_prescription(rx, catalog=catalog, report=report, require_full_rims=True)
+    member = report["members"][0]
+    assert not member["rows"] and "row " not in project.optical_models[0].display_name
+    edge = member["profiled_edges"][0]
+    assert not edge["location"].get("row")
+    assert (edge["clear_semi_diameter_mm"], edge["profile_semi_diameter_mm"]) == ("0.9", "1.5")
+    with pytest.raises(PrescriptionImportError) as caught:
+        project_from_prescription(rx, catalog=catalog, require_full_rims="false")
+    assert caught.value.problems[0].code == "OPTIONS_INVALID"
+
+
+def test_explicit_aperture_wins_over_automatic_diameter_and_pupil_fit():
+    rx = read_zmx(_lens("DIAM 0 1\nCLAP 0 .9999 0").replace("FLOA", "ENPD 2"))
+    assert rx.surfaces[0].clear_semi_diameter_mm == D(".9999")
+    assert not rx.surfaces[0].automatic_clear_aperture
+    assert not {w.code for w in rx.warnings} & {"APERTURE_FITTED", "CLEAR_APERTURE_AUTOMATIC"}
+
+
+def test_xasphere_sag_slope_and_real_rays_survive_unit_radius_export(catalog):
+    front_profile = _extended().replace("MEMA 2 1", "OEMA .2\nMEMA 2.2 1")
+    rx = read_zmx(_lens(front_profile, "CURV -.025\nDIAM 2 1\nMEMA 2.2 1"))
+    front = rx.surfaces[0]
+    assert front.aspheric_mm == (D(".001") / 2**4, D("-.0002") / 2**6, 0, 0, 0, 0, 0, D(".0007") / 2**18)
+    project = project_from_prescription(rx, catalog=catalog)
+    request = lower_project(project, catalog).request
+    cfg = request.configuration.numerical
+    scene, _ = lower_scene(request.project, cfg, MaterialLibrary(request.project.materials, cfg))
+    face = next(s for s in scene.surfaces if s.surface_id.endswith("/S1"))
+    r = np.array([0., .125, .7, 1.4, 1.96, 2.])
+    u = r / 2
+    q = np.sqrt(1 - .2 * (.02 * r)**2)
+    expected_sag = .02 * r**2 / (1 + q) + .001 * u**4 - .0002 * u**6 + .0007 * u**18
+    expected_slope = .02 * r / q + (.004 * u**3 - .0012 * u**5 + .0126 * u**17) / 2
+    height, domain = sag(face, r**2)
+    slope = 2 * r * sag_ds(face, r**2, sqrt_term(face, r**2)[0])
+    assert domain.all()
+    np.testing.assert_allclose(height, expected_sag, rtol=1e-13, atol=1e-15)
+    np.testing.assert_allclose(slope, expected_slope, rtol=1e-13, atol=1e-15)
+
+    exported = export_prescription(project, catalog=catalog)
+    assert exported.ok, exported.report["entries"]
+    assert exported.report["read_back"]["surface_table_equal"]
+    assert "TYPE XASPHERE" in exported.text and "PARM" not in exported.text
+    assert "XDAT 1 9 " in exported.text and "XDAT 2 1 " in exported.text and "XDAT 3 0 " in exported.text
+    reopened = read_zmx(exported.text)
+    assert reopened.surfaces[0].aspheric_mm == front.aspheric_mm
+    other = project_from_prescription(reopened, catalog=catalog)
+    # Outside the stop but still inside its opaque rim, so the last ray must be blocked.
+    pupil = [(0, .25), (0, .7), (0, .99), (0, 1.01)]
+    before, after = (trace_system_pupil(p, source_id="SRC1", pupil_coordinates=pupil, catalog=catalog)["rays"]
+                     for p in (project, other))
+    for a, b in zip(before[:-1], after[:-1], strict=True):
+        hit, = a["observations"]
+        copy, = b["observations"]
+        assert hit["v_mm"] == pytest.approx(copy["v_mm"], abs=1e-12)
+        assert hit["direction_v"] == pytest.approx(copy["direction_v"], abs=1e-12)
+    assert not before[-1]["observations"] and not after[-1]["observations"]
+
+
+def test_extended_quadratic_and_eighteenth_power_round_trip(catalog):
+    rx = read_zmx(_lens(_extended(a2=".001")))
+    project = project_from_prescription(rx, catalog=catalog)
+    exported = export_prescription(project, catalog=catalog)
+    assert exported.ok, exported.report["entries"]
+    assert exported.report["read_back"]["surface_table_equal"]
+    copy = read_zmx(exported.text).surfaces[0]
+    assert copy.sag == rx.surfaces[0].sag
+    assert copy.aspheric_mm == rx.surfaces[0].aspheric_mm
+
+
+def test_non_mm_normalization_and_quadratic_match_evenasph():
+    source = _lens(_extended(".2", ".001"), unit="CM")
+    rx = read_zmx(source)
+    surface = rx.surfaces[0]
+    assert surface.sag.terms == ((2, 0, D(".01") / 4), (0, 2, D(".01") / 4))
+    assert surface.aspheric_mm[-1] == D(".007") / 2**18
+    even = read_zmx(_lens("TYPE EVENASPH\nPARM 1 .025\nPARM 2 .625\nDIAM 2", unit="CM")).surfaces[0]
+    assert even.sag == surface.sag
+    assert even.aspheric_mm[0] == surface.aspheric_mm[0]
+    assert any(w.code == "CONVERSION_ROUNDED" and w.location.column == "XDAT"
+               for w in read_zmx(_lens(_extended("3"))).warnings)
+
+
+@pytest.mark.parametrize(("source", "column"), [
+    (_extended("0"), "XDAT"), (_extended("-1"), "XDAT"),
+    (_extended().replace("XDAT 1 9", "XDAT 1 10"), "XDAT"),
+    (_extended().replace("XDAT 1 9", "XDAT 1 8"), "XDAT"),
+    (_extended().replace("XDAT 6 0", "XDAT 7 0"), "XDAT"),
+    (_extended().replace('XDAT 6 0 0 0 1 0 0 ""', ''), "XDAT"),
+    (_extended().replace("XDAT 3 0 0", "XDAT 3 0 1"), "XDAT"),
+    (_extended() + "\nPARM 2 1", "PARM"),
+    ("TYPE EVENASPH\nPARM 9 .01\nDIAM 1", "PARM"),
+    ("TYPE STANDARD\nXDAT 4 .03\nDIAM 1", "XDAT"),
+    ("TYPE STANDARD\nBLNK\nXDAT 4 .03\nDIAM 1", "XDAT"),
+    ("DIAM 1\nOEMA 0.2 1\nMEMA 2", "OEMA"),
+    ("DIAM 1\nOEMA -0.2\nMEMA 2", "OEMA"),
+    ("DIAM 1\nOEMA 0.2\nMEMA 1.1", "OEMA"),
+    ("DIAM 1\nOEMA NaN\nMEMA 2", "OEMA"),
+    ("DIAM 0 1\nCLAP 0 1 0\nMEMA 1.5 1", "DIAM"),
+    ("DIAM -1 1\nCLAP 0 1 0", "DIAM"),
+    ("DIAM 1\nCLAP 0 1.5 0", "CLAP"),
+    ("DIAM 1\nCLAP 0 1.5 0\nMEMA 2", "CLAP"),
+])
+def test_unknown_or_inconsistent_profile_data_are_refused(source, column):
+    with pytest.raises(PrescriptionImportError) as caught:
+        read_zmx(_lens(source))
+    where = caught.value.problems[0].location
+    assert where.column == column and where.surface == "1" and where.row
+
+
+def test_report_multiple_blockers_in_file_order():
+    source = _lens("TYPE BICONIC\nDIAM 1\nOEMA .2 1\nOBSC 0 1", "DIAM 2\nOEMA .1 1\nUNHANDLED 1")
+    source = source.replace("PWAV 1", "PWAV 1\nOTHER 2")
+    with pytest.raises(PrescriptionImportError) as caught:
+        read_zmx(source)
+    locations = [p.location for p in caught.value.problems]
+    assert [p.column for p in locations] == ["OTHER", "TYPE", "OEMA", "OBSC", "OEMA", "UNHANDLED"]
+    assert [p.surface for p in locations] == [None, "1", "1", "1", "2", "2"]
+    assert all(source.splitlines()[p.row - 1].split()[0] == p.column for p in locations)
+
+
+def test_writer_refuses_terms_beyond_native_limit(catalog):
+    project = project_from_prescription(read_zmx(_lens(_extended())), catalog=catalog)
+    table, _ = extract_surface_table(project)
+    high = replace(table.surfaces[0], aspheric_mm=(D(0),) * 8 + (D("1e-16"),))
+    text, entries = write_zmx(replace(table, surfaces=(high, *table.surfaces[1:])))
+    assert text is None
+    assert any(e.code == "SURFACE_TYPE_UNREPRESENTABLE" and "A20" in e.detail for e in entries)
