@@ -487,7 +487,7 @@ def _write_csv(table: SurfaceTable, glass: str, catalog: _Catalog | None, docume
 #: The writers, by format id.
 WRITERS: dict[str, Writer] = {w.format_id: w for w in (
     Writer(ZEMAX_ZMX, ("zmx",), _write_zmx, read_zmx, READER, ".zmx"),
-    Writer(SURFACE_TABLE_JSON, ("surface-table-json",), _write_table),
+    Writer(SURFACE_TABLE_JSON, ("surface-table-json",), _write_table, replaces=frozenset({C.EDGE_AS_OPAQUE_RIM})),
     Writer(CODEV_SEQ, ("seq", "codev-seq"), _write_seq, read_seq,
            "the engine's own .seq reader and import (os_optics.prescription.seq), not an independent program", ".seq",
            not_stated=("image.semi_diameter_mm",)),

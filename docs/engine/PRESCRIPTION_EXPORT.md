@@ -326,6 +326,16 @@ different material id. CSV's explicit `ID:` reference bypasses substitutions. Th
 check a powered element and fixed window at five conjugates, comparing spacings, profiles, the aperture and
 geometric ray intercepts and directions.
 
+For a named AGF glass, the ZMX writer evaluates the d, F and C lines at the law's TD reference
+temperature. The saved `GLAS` index and Abbe number therefore agree with the selected glass even when
+that reference differs from 20 °C. The surface table and model-glass constants still use 20 °C.
+
+A glass interval with equal profile radii has a blocking side wall only when the native model declares
+`EDGE_AS_OPAQUE_RIM`. The table records `open_side_wall: true` on the first face of each open interval.
+Closed intervals retain their previous representation, including those with unequal profile radii.
+Reopening sequential text closes an open wall. The export reports that change and both the surface
+table and prescription hashes distinguish the two geometries.
+
 ### Not exported
 
 These are refused with the code shown, and no file is written. Each text format adds its own: see

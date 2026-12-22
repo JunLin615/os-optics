@@ -39,6 +39,7 @@ from pydantic import ValidationError
 
 from .._vendor.shared_contracts.common.decimal_string import decimal_to_string
 from .._vendor.shared_contracts.design_catalog import AIR, VACUUM
+from .._vendor.shared_contracts.design_catalog.enums import SimulationApproximation
 from .._vendor.shared_contracts.design_catalog.material_physics import STANDARD_PRESSURE_PA, STANDARD_TEMPERATURE_C
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from ..composition.rotation import normalize_quaternion
@@ -116,6 +117,8 @@ class TableMaterial:
     #: the index was computed at the F and C lines and is the same at both (no ``V_d``); ``False`` where the band does not
     #: hold them
     dispersionless: bool = False
+    #: Named AGF constants at the TD reference temperature. The table's design values stay at 20 C.
+    agf_constants: tuple[Decimal, Decimal] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {"material_id": self.material_id, "display_name": self.display_name, "dispersion_kind": self.dispersion_kind,
@@ -147,6 +150,8 @@ class TableSurface:
     stop: bool = False
     coating_id: str | None = None
     profile_semi_diameter_mm: Decimal | None = None
+    #: The glass interval after this surface lacks a blocking side wall.
+    open_side_wall: bool = False
 
     @property
     def profile_radius_mm(self) -> Decimal:
@@ -162,6 +167,7 @@ class TableSurface:
                 "aspheric_mm": [_s(a) for a in self.aspheric_mm], "thickness_mm": _s(self.thickness_mm),
                 "material": self.material, "clear_semi_diameter_mm": _s(self.clear_semi_diameter_mm),
                 "profile_semi_diameter_mm": _s(self.profile_radius_mm),
+                **({"open_side_wall": True} if self.open_side_wall else {}),
                 "mechanical_semi_diameter_mm": _s(self.mechanical_semi_diameter_mm), "stop": self.stop, "coating_id": self.coating_id}
 
 
@@ -354,6 +360,7 @@ class _Extraction:
             self.refuse(C.SURFACE_TYPE_UNREPRESENTABLE, f"the element states {name}, which the table does not hold", cid, name)
             refused = True
         element = _Element(cid, model, z, "SEQUENCE")
+        opaque = SimulationApproximation.EDGE_AS_OPAQUE_RIM in model.approximations
         for index, surface in enumerate(model.surfaces):
             where = f"{cid}/{surface.surface_id}"
             for name in _field_names(surface, _SURFACE_FIELDS):
@@ -381,11 +388,19 @@ class _Extraction:
                 refused = True
             edge = model.surface_edge_mm(index)[0]
             outline = model.glass_outline_mm(index)[0]
+            # As in local.compile._profile_edge, unequal edges always have a wall. Record only the
+            # exceptional open glass intervals so ordinary prescriptions keep their existing identity.
+            open_wall = (not opaque and medium not in (None, AIR, VACUUM)
+                         and edge == model.surface_edge_mm(index + 1)[0])
+            if open_wall:
+                self.add(C.EDGE_AS_OPAQUE_RIM, DEGRADED, "the glass after this face has no side wall. Reopening a "
+                         "sequential text file adds an opaque wall that can intercept rays inside the glass.",
+                         where, "open_side_wall")
             element.surfaces.append(TableSurface(
                 element=cid, element_surface=surface.surface_id, kind="REFRACTIVE",
                 z_mm=_EXACT.add(z, Decimal(surface.vertex_z_mm)),
                 clear_semi_diameter_mm=Decimal(surface.clear_radius_mm), mechanical_semi_diameter_mm=outline,
-                profile_semi_diameter_mm=edge if edge != outline else None,
+                profile_semi_diameter_mm=edge if edge != outline else None, open_side_wall=open_wall,
                 radius_mm=None if surface.radius_mm is None else Decimal(surface.radius_mm),
                 conic=None if surface.conic is None else Decimal(surface.conic), r2=r2,
                 aspheric_mm=tuple(Decimal(a) for a in surface.aspheric_coefficients or ()),
@@ -465,7 +480,8 @@ class _Extraction:
     # --- materials
 
     def table_materials(self, ids: list[str]) -> tuple[TableMaterial, ...] | None:
-        from ..native_library.materials import design_index
+        from ..native_library.materials import design_index, dispersion_index
+        from .agf import AGF_EDITION_PREFIX
 
         result = []
         ok = True
@@ -498,13 +514,21 @@ class _Extraction:
                 except (ValueError, ArithmeticError):
                     nd = None
             copied = material.copied_from
+            agf_constants = None
+            if (copied and (copied.source_edition or "").startswith(AGF_EDITION_PREFIX) and vd is not None
+                    and material.thermo_optic and Decimal(material.thermo_optic.reference_temperature_c) != STANDARD_TEMPERATURE_C):
+                # Saved GLAS values for named AGF records are compared with the uncorrected CD law.
+                with localcontext(_EXACT):
+                    d, f, c = (dispersion_index(material.dispersion, line) for line in (D_LINE_AIR_NM, F_LINE_AIR_NM, C_LINE_AIR_NM))
+                    if f != c:
+                        agf_constants = d.quantize(ND_QUANTUM), ((d - 1) / (f - c)).quantize(VD_QUANTUM)
             losses = tuple(name for name in _MATERIAL_LOSS_FIELDS if getattr(material, name, None) not in (None, 0, "0"))
             result.append(TableMaterial(material_id=material_id, display_name=material.display_name, dispersion_kind=material.dispersion.kind,
                                         loss_fields=losses, definition=material.model_dump(mode="json", exclude_none=True),
                                         catalog_material_id=copied.material_id if copied else None,
                                         catalog_version=copied.catalog_version if copied else None,
                                         source_edition=copied.source_edition if copied else None, nd=nd, vd=vd,
-                                        dispersionless=dispersionless))
+                                        dispersionless=dispersionless, agf_constants=agf_constants))
         return tuple(result) if ok else None
 
     # --- stop

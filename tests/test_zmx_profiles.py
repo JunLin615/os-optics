@@ -62,6 +62,79 @@ def test_import_encloses_quadratic_xy_extremum_between_sample_rings(form, catalo
     assert D("-.125002") <= D(unit.envelope.z_min_mm) <= D("-.125")
 
 
+@pytest.mark.parametrize("stop", ["2", "3"])
+def test_either_half_of_a_split_cemented_interface_can_carry_the_stop(catalog, stop):
+    face = "CURV -.025\nDIAM 1.9 1\nOEMA .1\nMEMA 2 1"
+    source = _lens("CURV .05\nDIAM 2 1\nMEMA 2 1", "CURV -.01\nDIAM 2 1\nMEMA 2 1", thickness="1.5")
+    source = source.replace("STOP\n", "").replace("SURF 3", "SURF 5").replace(
+        "SURF 2", f"SURF 2\n{face}\nCLAP 0 1.7 0\nDISZ 0\nSURF 3\n{face}\nDISZ 1.5\nGLAS ___BLANK 1 0 1.5 60\nSURF 4")
+    report = {}
+    project = project_from_prescription(read_zmx(source.replace(f"SURF {stop}", f"SURF {stop}\nSTOP")), catalog=catalog,
+                                        require_full_rims=True, report=report)
+    assert project.system_aperture.stop_surface_id == "L1/S2"
+    assert report["members"][0]["surfaces"] == ["1", stop, "4"]
+    assert report["counts"]["cemented_elements"] == 1
+    table, _ = extract_surface_table(project)
+    assert table.stop_index == 1
+    assert table.surfaces[1].clear_semi_diameter_mm == D("1.7")
+    probe = next(c for c in project.components if c.source_model)
+    assert probe.source_model.waist_radius_mm == pytest.approx(1.7 / 25)
+
+
+def test_two_marked_stops_report_the_second_record():
+    source = _lens("CURV .05\nDIAM 2 1").replace("SURF 2", "SURF 2\nSTOP")
+    with pytest.raises(PrescriptionImportError) as caught:
+        read_zmx(source)
+    problem, = caught.value.problems
+    assert problem.code == "SURFACE_ORDER_INVALID"
+    assert problem.location.surface == "2" and problem.location.column == "STOP"
+    assert source.splitlines()[problem.location.row - 1] == "STOP"
+
+
+@pytest.mark.parametrize("mark", ["", "\nMEMA 2 1"])
+@pytest.mark.parametrize("thickness", [".19999", ".19999999999", ".20"])
+def test_interior_crossing_or_contact_with_or_without_a_declared_outline(catalog, mark, thickness):
+    # Both clear radii are 2 mm. The minimum of .05 (r² - 2)² + thickness - .2 lies between sample rings.
+    source = _lens("CURV 0\nDIAM 2 1" + mark,
+                   "TYPE XASPHERE\nCURV 0\nXDAT 1 2\nXDAT 2 1\nXDAT 3 -.2\nXDAT 4 .05\nDIAM 2 1" + mark,
+                   thickness=thickness)
+    with pytest.raises(PrescriptionImportError) as caught:
+        project_from_prescription(read_zmx(source), catalog=catalog, require_full_rims=True)
+    problem = caught.value.problems[0]
+    assert problem.code in {"EDGE_INVALID", "SURFACES_INTERSECT"}
+    assert problem.location.surface in {"1", "2"}
+
+
+def test_side_wall_changes_the_identity_only_when_it_changes_the_physical_gap(catalog):
+    from os_optics.local import load_project
+    from os_optics.prescription import prescription_identity
+
+    def pair(front):
+        source = _lens(front, "DIAM 2 1\nMEMA 2 1", thickness="3").replace("XFLN 0", "XFLN 20")
+        closed = project_from_prescription(read_zmx(source), catalog=catalog)
+        data = closed.payload()
+        data["optical_models"][0]["model"]["approximations"].remove("EDGE_AS_OPAQUE_RIM")
+        return closed, load_project(data)
+
+    closed, opened = pair("DIAM 2 1\nMEMA 2 1")
+    for project, termination in ((closed, "CLIPPED"), (opened, "ESCAPED")):
+        rays = trace_system_pupil(project, source_id="SRC1", pupil_coordinates=[(.9, 0)])
+        assert rays["rays"][0]["paths"][0]["termination"] == termination
+    assert prescription_identity(opened)["prescription_hash"] != prescription_identity(closed)["prescription_hash"]
+    assert "open_side_wall" not in extract_surface_table(closed)[0].surfaces[0].as_dict()
+    raw = export_prescription(opened, format="surface-table-json")
+    assert raw.ok and raw.report["surface_table"]["surfaces"][0]["open_side_wall"]
+    assert all(e["code"] != "EDGE_AS_OPAQUE_RIM" for e in raw.report["entries"])
+    result = export_prescription(opened, catalog=catalog)
+    assert result.ok and not result.report["read_back"]["surface_table_equal"]
+    assert not result.report["read_back"]["prescription_hash_equal"]
+    assert result.report["surface_table"]["surfaces"][0]["open_side_wall"]
+    assert any("side wall" in e["detail"] for e in result.report["entries"] if e["code"] == "EDGE_AS_OPAQUE_RIM")
+    # Unequal profile radii always close the gap, even without the approximation marker.
+    closed, opened = pair("DIAM 1.9 1\nMEMA 2 1")
+    assert prescription_identity(opened)["prescription_hash"] == prescription_identity(closed)["prescription_hash"]
+
+
 def _extended(norm="2", a2="0"):
     # Deliberately keep interior zeros before the final A18.
     values = ["9", norm, a2, ".001", "-.0002", "0", "0", "0", "0", "0", ".0007"]

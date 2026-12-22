@@ -319,9 +319,12 @@ class _Lowering:
         index = 0
         while index < len(surfaces):
             surface = surfaces[index]
-            while (index + 1 < len(surfaces) and surface.material is None and not surface.is_mirror and not surface.is_stop
+            while (index + 1 < len(surfaces) and surface.material is None and not surface.is_mirror
                    and surface.thickness_mm == 0 and _same_profile(surface, surfaces[index + 1])
                    and surfaces[index + 1].material is not None and not surfaces[index + 1].is_mirror):
+                # A stop in free space is a plate, even if the next interface is at its vertex.
+                if surface.is_stop and (not merged or self.medium(merged[-1]) in (AIR, VACUUM)):
+                    break
                 following = surfaces[index + 1]
                 if (surface.profile_semi_diameter_mm is not None or following.profile_semi_diameter_mm is not None) and (
                         surface.profile_semi_diameter_mm != following.profile_semi_diameter_mm
@@ -331,7 +334,10 @@ class _Lowering:
                     return
                 notes.append(f"surface {following.label} repeats {surface.label}'s profile at the same vertex with the spacing that "
                              "follows it: the file splits one cemented interface in two, and it is read as one")
-                surface = replace(surface, thickness_mm=following.thickness_mm, material=following.material,
+                # Keep the marked row's label and location. The original prescription uses that label
+                # to place the floating pupil on the merged native face, including on a return pass.
+                surface = replace(following if following.is_stop else surface,
+                                  thickness_mm=following.thickness_mm, material=following.material,
                                   coating=surface.coating or following.coating,
                                   mechanical_semi_diameter_mm=(surface.mechanical_semi_diameter_mm
                                                                or following.mechanical_semi_diameter_mm),
@@ -557,16 +563,15 @@ class _Lowering:
                 self.problems.add(E.EDGE_INVALID, *refusal)
                 return
             group.derived_edges |= derivable
-        # The coarse outline samples can miss an interior minimum between a profile end and a larger opposite
-        # edge. Use the same solid check as the run path, keeping the original diagnosis for derived edges.
-        profiled = any(s.profile_semi_diameter_mm is not None for s in group.surfaces)
-        if group.derived_edges or profiled:
+        # Interior minima can fall between outline samples even when both faces have the same clear
+        # radius and the file states no mechanical outline. Check the actual solid after edge inference.
+        if len(group.profiles) > 1 or any(s.profile_semi_diameter_mm is not None for s in group.surfaces):
             solid, gaps = element_issues(body_of(_Element(group.member_id, group.model)))
             for issue in solid:
                 if issue.severity == ERROR and refusal is not None:
                     self.problems.add(E.EDGE_INVALID, *refusal)
                     return
-                if issue.severity != ERROR and not (profiled and issue.code == "KNIFE_EDGE" and issue.local_position_mm):
+                if issue.severity != ERROR and not (issue.code == "KNIFE_EDGE" and issue.local_position_mm):
                     continue
                 index = next((i for i, p in enumerate(group.profiles) if p.surface_id == issue.surface_id), 0)
                 location = group.surfaces[index].location

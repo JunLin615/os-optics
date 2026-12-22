@@ -611,6 +611,9 @@ def read_zmx(text: str, *, default_unit: str = "mm", requested_unit: str | None 
         for key in sorted(_FROZEN_SOLVES & block.keys()):
             warnings.append(ImportWarning("FROZEN_SURFACE_SOLVE", f"{key} uses the saved numeric surface values. "
                                           "Edits in the Project use fixed geometry.", block[key].where))
+    marked = [block["STOP"] for block in blocks[1:-1] if "STOP" in block]
+    for extra in marked[1:]:
+        problems.add(E.SURFACE_ORDER_INVALID, "the prescription declares multiple stops", extra.where)
     parsed = []
     for index, block in enumerate(blocks[1:-1], 1):
         with _collect(problems):

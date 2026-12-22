@@ -62,6 +62,11 @@ importer records `PROFILE_EXTRAPOLATION`. The default run still rejects that cas
 mirror without a stated outer radius or chip zone, both edges of the explicit annulus are used. A larger
 outer edge than `DIAM` produces `MIRROR_APERTURE_OVERRIDES_DIAM`.
 
+The interior thickness check also covers surfaces without `MEMA` or `OEMA`, after any inferred edge changes.
+A second `STOP` raises `SURFACE_ORDER_INVALID` at that record. A split cemented interface can carry the stop
+on either row. At zero spacing the two matching profiles share the smaller clear aperture. The merged
+interface retains the marked row's label for the native stop assignment.
+
 A format adapter with a fully parsed, single-state `ir.Prescription` can use
 `os_optics.prescription.project.project_from_prescription(rx, report=report)` to run the same
 [Project construction](../../src/os_optics/prescription/project.py). Supply millimetres, vacuum wavelengths in nm,

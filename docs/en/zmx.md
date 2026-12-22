@@ -44,6 +44,15 @@ If only the extrapolated curves cross, `PROFILE_EXTRAPOLATION` warns that the de
 the design. Check the real flat land before selecting a rim model. A legacy annular mirror without a
 mechanical outline or chip zone uses the two stated annular radii and reports any extension past `DIAM`.
 
+## Check the stop and side walls
+
+Mark only one surface with `STOP`. If two rows describe the same cemented interface at zero spacing,
+mark either row. The reader retains its label and uses the smaller clear radius of the pair.
+
+A native Project can leave the side of a glass interval open when its two profile radii match. The
+surface table marks the first face of that interval with `open_side_wall`. Reading the exported ZMX
+adds an opaque side wall that may block rays. Check `EDGE_AS_OPAQUE_RIM` and the read-back comparison.
+
 ## Check even aspheres
 
 `EVENASPH` uses `PARM 1..8` for A2 through A16. An A18 term selects `XASPHERE` on export.

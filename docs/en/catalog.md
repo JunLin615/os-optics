@@ -68,8 +68,9 @@ temperature range means the source states no range. The saved Project includes t
 Check redistribution rights before sharing it.
 
 Use `catalog.indices("TEST-A", [450, 550, 650])` for relative indices at air wavelengths in nm at the material's
-reference temperature. Pass the same catalog to `export_prescription` for a named export. If a substitution
-would redirect the exported name to another record, export stops with `MATERIAL_UNREPRESENTABLE` even
+reference temperature. Pass the same catalog to `export_prescription` for a named export. The ZMX glass
+constants use the material's reference temperature. The surface table gives values at 20 °C.
+If a substitution would redirect the exported name to another record, export stops with `MATERIAL_UNREPRESENTABLE` even
 with `read_back=False`. Check the mapping for the name being written. Keep the pinned record's loss data
 unchanged on export and merge. Without `IT` data, stating zero absorption adds a lossless assumption.
 Review the export status together with the prescription and Project hashes. See the [AGF reader](../engine/PRESCRIPTION_IMPORT.md#pinned-agf-materials)

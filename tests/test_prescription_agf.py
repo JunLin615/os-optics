@@ -162,6 +162,29 @@ def test_checked_version_includes_unselected_records_and_precedes_decoding(tmp_p
     assert not revised["record_equal"] and Decimal(revised["max_abs_delta_n"]) > 0
 
 
+def test_named_glass_uses_the_agf_reference_temperature_for_its_saved_constants(tmp_path):
+    catalog = _catalog(_text().replace("TD 1e-5 0 0 0 0 0 20", "TD 3e-5 0 0 0 0 0 25"))
+    project = _project(tmp_path, LENS, catalog)
+    nd, nf, nc = catalog.indices("TEST-A", ["587.5618", "486.1327", "656.2725"])
+    vd = (nd - 1) / (nf - nc)
+    table, _ = extract_surface_table(project)
+    # The design table stays at 20 C. A named GLAS must instead agree with the law at the TD reference.
+    assert abs(table.materials[0].nd - nd) > Decimal(".00005")
+    result = export_prescription(project, catalog=catalog)
+    assert result.ok and result.report["read_back"]["prescription_hash_equal"]
+    assert result.report["read_back"]["max_index_difference"] == 0
+    lines = [line.split() for line in result.text.splitlines() if "GLAS TEST-A" in line]
+    assert len(lines) == 2
+    for line in lines:
+        assert Decimal(line[4]) == nd.quantize(Decimal("1e-10"))
+        assert Decimal(line[5]) == vd.quantize(Decimal("1e-8"))
+    with pytest.raises(PrescriptionImportError, match="MATERIAL_INVALID"):
+        _project(tmp_path, result.text.replace(lines[0][4], str(table.materials[0].nd)), catalog)
+    model = export_prescription(project, catalog=catalog, glass="model", read_back=False)
+    blank = next(line.split() for line in model.text.splitlines() if "GLAS ___BLANK" in line)
+    assert (Decimal(blank[4]), Decimal(blank[5])) == (table.materials[0].nd, table.materials[0].vd)
+
+
 def test_missing_or_wrong_record_does_not_fall_back_to_saved_or_nearest_index(tmp_path):
     catalog = _catalog()
     bad = LENS.replace("GLAS TEST-A", "GLAS TESTA 0 0 1.5 80")

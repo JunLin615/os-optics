@@ -162,7 +162,8 @@ class _Writer:
         self.catalogues = list(dict.fromkeys(n.tag for n in named.values()))
         for material in valid:
             mid = material.material_id
-            nd, vd = _w(material.nd), _w(material.vd)
+            values = material.agf_constants if mid in named and material.agf_constants else (material.nd, material.vd)
+            nd, vd = map(_w, values)
             if mid in named:
                 n = named[mid]
                 if n.pinned:
