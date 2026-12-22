@@ -119,6 +119,114 @@ def flat_time(s: SurfaceG, support: ApertureG, o: Array, d: Array, cfg: Numerica
     return np.where(ok & apertures.inside(support, u, v, tol) & ~apertures.inside(edge, u, v, tol), t, np.inf)
 
 
+class _Projection:
+    """Project ray starts and directions onto one axis per face.
+
+    When the axes are exactly a signed coordinate direction there is just one nonzero product. Other
+    poses retain all three products in index order, subtracting the origin before the dot product.
+    """
+
+    def __init__(self, origins: Array, axes: Array, *, radial: bool = False) -> None:
+        self._origins, self.axes = origins, axes
+        component = int(np.argmax(np.abs(axes[0, 0])))
+        self.component = component if (np.count_nonzero(axes) == len(axes)
+                                       and np.all(np.abs(axes[:, :, component]) == 1.0)) else None
+        # A transverse axis and its reversal give the same squared radius and cylinder roots. A
+        # common coordinate through zero can be shared across all rows without copying the rays.
+        self._direct = radial and self.component is not None and not np.any(origins[:, :, component])
+
+    def project(self, o: Array, d: Array) -> tuple[Array, Array]:
+        k = self.component
+        if k is None:
+            return dot(o - self._origins, self.axes), dot(d, self.axes)
+        if self._direct:
+            return o[:, k], d[:, k]
+        sign = self.axes[:, :, k]
+        return (o[:, k] - self._origins[:, :, k]) * sign, d[:, k] * sign
+
+
+class RoundFlanges:
+    """Time table for concentric, unobstructed annuli. Keep the seam on the polished face."""
+
+    def __init__(self, entries: list[tuple[SurfaceG, ApertureG]]) -> None:
+        fronts, backs = [], []
+        heights = []
+        owners = [s for s, _ in entries]
+        for s, support in entries:
+            assert s.profile_edge is not None
+            height = s.flange_z if s.flange_z is not None else constant_height(s, s.profile_edge)
+            assert height is not None
+            heights.append(height)
+            fronts.append(s.profile_edge.p1)
+            backs.append(support.p1)
+        self._inner = np.array(fronts)[:, None]
+        self._outer = np.array(backs)[:, None]
+        self._height = np.array(heights)[:, None]
+        self._origins = np.array([_origin(s) for s in owners])[:, None, :]
+        self._z = _Projection(self._origins, np.array([s.normal for s in owners])[:, None, :])
+        self._u = _Projection(self._origins, np.array([s.u_axis for s in owners])[:, None, :], radial=True)
+        self._v = _Projection(self._origins, np.array([s.v_axis for s in owners])[:, None, :], radial=True)
+
+    def times(self, o: Array, d: Array, cfg: NumericalConfig) -> Array:
+        z0, dz = self._z.project(o, d)
+        ok = np.abs(dz) > cfg.parallel_dot_tol
+        t = (self._height - z0) / np.where(ok, dz, 1.0)
+        ok &= t > cfg.ray_min_advance_mm
+        ts = np.where(ok, t, 0.0)
+        if self._u.component is not None and self._v.component is not None:
+            a, da = self._u.project(o, d)
+            b, db = self._v.project(o, d)
+            u, v = a + ts * da, b + ts * db
+        else:
+            p = o - self._origins + ts[:, :, None] * d
+            u, v = dot(p, self._u.axes), dot(p, self._v.axes)
+        r2 = u * u + v * v
+        inner, outer = self._inner + cfg.aperture_edge_tol_mm, self._outer + cfg.aperture_edge_tol_mm
+        return np.where(ok & (r2 <= outer * outer) & (r2 > inner * inner), t, np.inf)
+
+
+class RoundWalls:
+    """One finite circular cylinder per owner. The transverse frame belongs to the wider face. The
+    axial limits and the axial origin belong to the owner, including when the two normals are opposed.
+    """
+
+    def __init__(self, owners: list[SurfaceG]) -> None:
+        walls = [s.walls[0] for s in owners]
+        centers = np.array([_origin(w.face) for w in walls])[:, None, :]
+        self._u = _Projection(centers, np.array([w.face.u_axis for w in walls])[:, None, :], radial=True)
+        self._v = _Projection(centers, np.array([w.face.v_axis for w in walls])[:, None, :], radial=True)
+        self._z = _Projection(np.array([_origin(s) for s in owners])[:, None, :], np.array([s.normal for s in owners])[:, None, :])
+        self._radius_sq = np.array([w.edge.p1 * w.edge.p1 for w in walls])[:, None]
+        limits = np.array([w.axial_limits for w in walls], dtype=np.float64)
+        self._lo, self._hi = limits[:, :1], limits[:, 1:]
+
+    def times(self, o: Array, d: Array, cfg: NumericalConfig) -> Array:
+        a, da = self._u.project(o, d)
+        b, db = self._v.project(o, d)
+        z0, dz = self._z.project(o, d)
+        lo, hi = self._lo + cfg.aperture_edge_tol_mm, self._hi - cfg.aperture_edge_tol_mm
+        first, second = _circle_roots(a, b, da, db, self._radius_sq)
+        with np.errstate(invalid="ignore"):
+            z1, z2 = z0 + first * dz, z0 + second * dz
+        valid1 = (first > cfg.ray_min_advance_mm) & (z1 > lo) & (z1 < hi)
+        valid2 = (second > cfg.ray_min_advance_mm) & (z2 > lo) & (z2 < hi)
+        return np.minimum(np.where(valid1, first, np.inf), np.where(valid2, second, np.inf))
+
+
+def _circle_roots(a: Array, b: Array, da: Array, db: Array, radius_sq: float | Array) -> tuple[Array, Array]:
+    """Both roots on an infinite cylinder, shared by time selection and full intersection."""
+    # alpha t^2 + 2 beta t + gamma = 0. Use the transverse cross product for the discriminant.
+    alpha, beta = da * da + db * db, a * da + b * db
+    gamma = a * a + b * b - radius_sq
+    cross = a * db - b * da
+    disc = alpha * radius_sq - cross * cross
+    has = (alpha > 0.0) & (disc >= 0.0)
+    root = np.sqrt(np.maximum(disc, 0.0))
+    q = -(beta + np.where(beta >= 0.0, root, -root))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(has, q / alpha, np.inf), np.where(has & (q != 0.0), gamma / q, np.inf)
+
+
 def _wall_roots(face: SurfaceG, edge: ApertureG, o: Array, d: Array, cfg: NumericalConfig) -> Iterator[tuple[Array, Array]]:
     """Ray distances and outward normals on the infinite cylinder or rectangular prism of the wider face."""
     rel = o - _origin(face)
@@ -133,19 +241,10 @@ def _wall_roots(face: SurfaceG, edge: ApertureG, o: Array, d: Array, cfg: Numeri
                 ok = moving & (np.abs(v + t * dv) <= height + cfg.aperture_edge_tol_mm)
                 yield np.where(ok, t, np.inf), sign * axis
         return
-    # alpha t^2 + 2 beta t + gamma = 0. Use the transverse cross product for the discriminant.
-    alpha, beta = da * da + db * db, a * da + b * db
-    gamma = a * a + b * b - edge.p1 * edge.p1
-    cross = a * db - b * da
-    disc = alpha * (edge.p1 * edge.p1) - cross * cross
-    has = (alpha > 0.0) & (disc >= 0.0)
-    root = np.sqrt(np.maximum(disc, 0.0))
-    q = -(beta + np.where(beta >= 0.0, root, -root))
-    with np.errstate(divide="ignore", invalid="ignore"):
-        for t in (np.where(has, q / alpha, np.inf), np.where(has & (q != 0.0), gamma / q, np.inf)):
-            ts = np.where(np.isfinite(t), t, 0.0)
-            normal = (a + ts * da)[:, None] * face.u_axis + (b + ts * db)[:, None] * face.v_axis
-            yield t, normal / edge.p1
+    for t in _circle_roots(a, b, da, db, edge.p1 * edge.p1):
+        ts = np.where(np.isfinite(t), t, 0.0)
+        normal = (a + ts * da)[:, None] * face.u_axis + (b + ts * db)[:, None] * face.v_axis
+        yield t, normal / edge.p1
 
 
 def _above(s: SurfaceG, point: Array) -> Array:

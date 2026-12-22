@@ -304,6 +304,8 @@ class Tracer:
         self._plane_ids = [i for i, s in enumerate(scene.surfaces) if s.geometry == "plane"]
         self._sphere_ids = [i for i, s in enumerate(scene.surfaces) if s.geometry == "sphere"]
         self._other_ids = [i for i, s in enumerate(scene.surfaces) if s.geometry not in ("plane", "sphere")]
+        self._rim_rows = {i: row for group in (self._plane_ids, self._sphere_ids) for row, i in enumerate(group)
+                          if scene.surfaces[i].walls or scene.surfaces[i].profile_edge is not None}
         # the physical surfaces (``_other_times``: the nearest one per ray bounds which surfaces a ray can meet first)
         self._physical = np.array([s.interaction.kind != "observe" for s in scene.surfaces], dtype=bool)
         # the sag surfaces ``_other_times`` may leave uncomputed: those solved by sampling (even-asphere or axicon terms;
@@ -861,8 +863,15 @@ class Tracer:
                     return
                 continue
             # A physical surface closes the straight leg, including the path through a central obstruction.
-            plane_times = sphere_times = None
             known = {i: sag_hits[i][2] for i in crossing if i in sag_hits and sag_hits[i][0] is pk.o and sag_hits[i][1] is pk.d}
+            # Compare with the original candidate rows, before filtering dead rays, owners or obstructions.
+            if self._rim_rows:
+                for i in crossing:
+                    if i in self._rim_rows:
+                        table = plane_times if surfaces[i].geometry == "plane" else sphere_times
+                        assert table is not None
+                        known[i] = intersect(surfaces[i], pk.o, pk.d, cfg, batch_t=table[self._rim_rows[i]])
+            plane_times = sphere_times = None
             if sag_times or sag_entries:
                 sag_times.clear()
                 sag_hits.clear()
