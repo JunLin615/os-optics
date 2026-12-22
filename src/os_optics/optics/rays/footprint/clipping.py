@@ -281,11 +281,18 @@ def report_clip(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, h: Hit
     ctx.update(stated)
     if pk.gstate.valid:
         ctx.update(beam_radius_x_mm=pk.gstate.radius("x"), beam_radius_y_mm=pk.gstate.radius("y"))
-    ctx["suggested_min_aperture_radius_mm"] = required + (max(pk.gstate.radius("x"), pk.gstate.radius("y")) if pk.gstate.valid else 0.0)
-    message = "chief ray falls outside the clear aperture: beam blocked"
+    if h.chief_on_wall:
+        ctx["contact"] = "side_wall"
+        reason = "chief ray meets the opaque side wall"
+        action = "check the glass outline and beam position"
+    else:
+        ctx["suggested_min_aperture_radius_mm"] = required + (max(pk.gstate.radius("x"), pk.gstate.radius("y")) if pk.gstate.valid else 0.0)
+        reason = "chief ray falls outside the clear aperture"
+        action = "move the element or enlarge the clear aperture"
+    message = f"{reason}: beam blocked"
     if promoted is not None:
         ctx.update(promoted)
-        message = (f"chief ray falls outside the clear aperture: {promoted['pupil_rays_passing']} of its "
+        message = (f"{reason}: {promoted['pupil_rays_passing']} of its "
                    f"{promoted['pupil_rays_live']} pupil rays pass ("
                    + (f"{promoted['transmitted_power_W']:.4g} W" if "transmitted_power_W" in promoted
                       else f"power not computed, at most {promoted['power_upper_bound_W']:.4g} W")
@@ -296,7 +303,7 @@ def report_clip(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, h: Hit
     accounting.issue(make_issue(
         # (a physical outcome the calculation completes: the beam is stopped there, a target on what it reaches decides)
         ErrorCode.CLIPPED, Status.WARNING, message,
-        location=f"surface:{surf.surface_id}", suggested_action="move the element or enlarge the clear aperture", **ctx,
+        location=f"surface:{surf.surface_id}", suggested_action=action, **ctx,
     ))
 
 
@@ -328,6 +335,15 @@ class ApertureClipping:
                 return term
         else:
             pup_out = pk.alive & ~h.inside
+            if h.wall is not None and pk.gstate.valid and not self.bounding:
+                # On the side wall the normal is perpendicular to the aperture axis. A tangent-plane Gaussian
+                # cannot give the power crossing the end face. A surviving part takes the usual sampled basis.
+                pupils = pk.alive & pk.pupil_mask()
+                cut_wall = h.chief_on_wall or bool((pupils & h.wall).any())
+                if cut_wall and (h.inside[0] or bool((pupils & h.inside & np.isfinite(h.t)).any())):
+                    pk.gstate = pk.gstate.invalidated(ErrorCode.OUT_OF_MODEL_SCOPE,
+                        "the opaque side wall cuts the beam outside the aperture plane, so Gaussian transmission is unavailable")
+                    self.accounting.report_gaussian_state(pk, surf)
             if not bool(h.inside[0]):
                 if not obstruction.in_central_obstruction(self.cfg, surf.aperture, h):
                     promoted = self.promote_reference(pk, surf, h, chief_cos, p_in)
@@ -341,8 +357,7 @@ class ApertureClipping:
                     if term is not None:
                         return term
                     # (from here the promoted reference ray is row 0: its hit, its local normal)
-                    if surf.geometry == "sag":
-                        plane_normal = h.normal[0]
+                    plane_normal = interfaces.chief_plane_normal(surf, h)
                     chief_cos = abs(float(dot(pk.d[0], plane_normal)))
                     p_in = pk.chief_power()
                 else:
@@ -439,6 +454,8 @@ class ApertureClipping:
             if term is None:
                 pk.alive = pk.alive & ~cut  # (the rays the aperture cuts are retired; the rest goes on)
             return term
+        if h.chief_on_wall:
+            return self.annulus_not_followed(pk, surf, f"the reference axis meets the opaque side wall of {surf.surface_id}")
         if not apertures.bounded(surf.aperture):
             return None
         if not pk.gstate.valid:
@@ -465,7 +482,8 @@ class ApertureClipping:
     def clipped_branch(self, pk: _Packet, surf: SurfaceG, h: Hits, chief_cos: float, p_in: float) -> None:
         """The chief ray falls on the opaque rim beyond the clear aperture: the whole beam is booked ``CLIPPED``, but the part
         of it inside the opening passes physically (``UntracedBranch``; the whole beam when its Gaussian state is not valid)."""
-        if not pk.gstate.valid:
+        if not pk.gstate.valid or h.chief_on_wall:
+            # No projection of the side wall onto the end face can bound the light that passes beside it.
             self.accounting.branch(pk, SINK_CLIPPED, surf, pk.d[0], pk.gstate, p_in)
             return
         ap_u, ap_v, ap_cos = aperture_frame(self.cfg, surf, h, chief_cos)

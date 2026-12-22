@@ -1178,7 +1178,7 @@ class Tracer:
             position=h.point[0].copy(), direction=pk.d[0].copy(), normal=np.array(normal, dtype=float), aoi_deg=aoi,
             cos_aoi=cos_aoi, chief_obstructed=pk.chief_obstructed, pupil_points=h.point[rays], pupil_directions=pk.d[rays],
             pupil_launch=self.pupil_cells.pupil_launch(pk, rays), lineage=tuple(pk.lineage), power_scope=pk.scope_behind(),
-            surface_flat=surf.geometry == "plane" and not (h.wall is not None and h.wall[0]),
+            surface_flat=surf.geometry == "plane" and not h.chief_on_wall,
             **self._hit_taken(pk), **self._hit_field(pk, float(pk.opl[0]))))
 
     @staticmethod

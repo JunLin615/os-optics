@@ -8,6 +8,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ...scene.model import SurfaceG
+from .. import apertures
 from ..surfaces.freeform import sag_range as freeform_sag_range
 
 Array = NDArray[np.float64]
@@ -41,6 +42,12 @@ def _sag_range_between(surf: SurfaceG, rho_first: float, rho_last: float) -> tup
     """Bounds of a sag profile over ``rho_first <= rho <= rho_last`` within its domain: the conic part monotonic in ``rho``
     (between its values at the ends), each polynomial term at most ``|A| rho_last^(2j+4)``, the axicon term between
     ``L rho_first`` and ``L rho_last``; a two-variable shape by ``freeform.sag_range``."""
+    if surf.profile_edge is not None:
+        edge = surf.profile_edge
+        # At a fixed azimuth the rim holds the last profile value. Cylinders can project back toward
+        # the axis along their flat dimension. In that case use the whole inner radial range.
+        rho_last = min(rho_last, apertures.reach(edge))
+        rho_first = 0.0 if surf.cylindrical or edge.shape != "circle" else min(rho_first, rho_last)
     if surf.freeform is not None:
         return freeform_sag_range(surf, rho_first, rho_last)
     k1c2 = (1.0 + surf.conic) * surf.curvature * surf.curvature
@@ -69,6 +76,10 @@ def _sag_ranges_between(surf: SurfaceG, rho_first: Array, rho_last: Array) -> tu
         return np.array([p[0] for p in pairs], dtype=float), np.array([p[1] for p in pairs], dtype=float)
     k1c2 = (1.0 + surf.conic) * surf.curvature * surf.curvature
     domain = 1.0 / math.sqrt(k1c2) if k1c2 > 0.0 else math.inf
+    if surf.profile_edge is not None:
+        domain = min(domain, apertures.reach(surf.profile_edge))
+        if surf.cylindrical or surf.profile_edge.shape != "circle":
+            rho_first = np.zeros_like(rho_first)
     last = np.minimum(rho_last, domain)
     first = np.minimum(rho_first, last)
     ends = [surf.curvature * (r * r) / (1.0 + np.sqrt(np.maximum(1.0 - k1c2 * (r * r), 0.0))) for r in (first, last)]

@@ -397,6 +397,8 @@ class Obstruction:
         back of a mirror that does not transmit there --, ``"absorber"`` -- an absorber that does not scatter --, ``"stop"`` --
         the opaque plate of an aperture stop, the chief ray beside its opening (not on a central obstruction) and the beam's
         share through the opening negligible --; else ``None`` (the element keeps its own rule; an absorbing facet patch too)."""
+        if h.chief_on_wall:
+            return None  # an axial wall has no projected end aperture. Use the wall clipping rule.
         inter = surf.interaction
         if inter.kind == "mirror":
             if inter.reflective_side == "both":

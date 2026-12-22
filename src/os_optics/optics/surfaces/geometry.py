@@ -6,7 +6,6 @@ Pyodide)."""
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -38,6 +37,10 @@ class Hits:
     u: Array
     v: Array
     wall: NDArray[np.bool_] | None = None  # true where the opaque side wall was met first
+
+    @property
+    def chief_on_wall(self) -> bool:
+        return self.wall is not None and bool(self.wall[0])
 
 
 def aperture_inside(ap: ApertureG, u: Array, v: Array, tol: float) -> NDArray[np.bool_]:
@@ -360,8 +363,9 @@ def _intersect_sag(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> Hit
     ray's crossing of the support's bounding box, and the sign changes, nearest first, are refined by Newton steps kept
     inside the bracket (bisection otherwise) until one lies inside the support. Hits outside the support (clear aperture
     dilated by the mount ring, measured on the transverse coordinates ``(a, b)``) or outside the profile's domain are misses
-    (``t = inf``). A ray that grazes the surface twice between samples is split at its closest approach
-    (``_split_grazing_roots``), and a ray whose bracket does not converge is counted (``SolverStats``) and reported
+    (``t = inf``). Radial polynomials use curvature bounds to split intervals that can hold multiple roots.
+    Freeforms, axicons and azimuth-dependent rims use residual turns (``_split_grazing_roots``).
+    With solver statistics enabled a ray whose bracket does not converge is counted (``SolverStats``) and reported
     (``SAG_INTERSECTION_NOT_CONVERGED``), not taken for a real miss."""
     shift, (a0, b0, z0), (da, db, dz), tau_min, support = _sag_frame(s, o, d, cfg)
     tol = cfg.aperture_edge_tol_mm
@@ -419,12 +423,27 @@ def _sag_window(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, Arra
     b_lo, b_hi = v_lo - tol, v_hi + tol
     a_far, b_far = max(abs(a_lo), abs(a_hi)), max(abs(b_lo), abs(b_hi))
     reach = a_far if s.cylindrical else float(np.sqrt(a_far * a_far + b_far * b_far))
-    if s.profile_edge is not None:
-        reach = apertures.reach(s.profile_edge) + 2.0 * tol
-    z_lo, z_hi = sg.sag_bounds(s, reach)
+    limit = sg.domain_radius(s)
+    clipped = s.freeform is None and not rim.varying(s) and reach >= limit
+    z_lo, z_hi = sg.sag_bounds(s, reach if s.profile_edge is None else apertures.reach(s.profile_edge) + 2.0 * tol)
     enter, leave = np.full(a0.shape, -np.inf), np.full(a0.shape, np.inf)
     for x0, dx, lo, hi in ((a0, da, a_lo, a_hi), (b0, db, b_lo, b_hi), (z0, dz, z_lo - tol, z_hi + tol)):
         e, lv = _slab(x0, dx, lo, hi)
+        enter, leave = np.maximum(enter, e), np.minimum(leave, lv)
+    # The box can reach outside the conic domain. There a NaN sample cannot bracket a crossing close to
+    # the equator. Include the actual domain endpoints before sampling, in either direction along the ray.
+    if clipped:
+        if s.cylindrical:
+            e, lv = _slab(a0, da, -limit, limit)
+        else:
+            speed2 = da * da + db * db
+            moving = speed2 > 0.0
+            inner = a0 * da + b0 * db
+            disc = speed2 * (limit * limit) - (a0 * db - b0 * da) ** 2
+            root = np.sqrt(np.maximum(disc, 0.0))
+            divisor = np.where(moving, speed2, 1.0)
+            e = np.where(moving, (-inner - root) / divisor, -np.inf)
+            lv = np.where(moving, (-inner + root) / divisor, np.inf)
         enter, leave = np.maximum(enter, e), np.minimum(leave, lv)
     start = np.maximum(enter, tau_min)
     has = np.isfinite(start) & np.isfinite(leave) & (start < leave)
@@ -435,10 +454,11 @@ def sag_entry_times(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> Ar
     """Per ray, a lower bound of ``intersect(s, o, d, cfg).t`` for a sag surface solved by sampling -- even-asphere or
     axicon terms, not a two-variable shape (``s.geometry == "sag"``, ``s.freeform is None`` and ``s.coefficients or
     s.linear != 0.0``): the ray's entry ``shift + start`` into the window ``_sag_polynomial_root`` searches
-    (``_sag_window``); ``inf`` where that window is empty, where ``intersect`` returns ``inf`` too. The tracer uses it to
-    leave a surface no ray can meet first uncomputed (``Tracer._other_times``).
+    (``_sag_window``), or ``inf`` where that window is empty. For finite profiles we take the minimum of this bound
+    and any opaque flange or wall intersections, including ones outside the window. The tracer uses the result
+    to leave a surface no ray can meet first uncomputed (``Tracer._other_times``).
 
-    Why it bounds the intersection from below, for every row, bit for bit (``t`` below is what ``intersect`` returns):
+    Why it bounds the sampled face from below, for every row, bit for bit (``t`` below excludes opaque patches):
 
     * Both see the same window: ``_intersect_sag`` and this function form it with the same ``_sag_frame`` and
       ``_sag_window`` from the same ``o``, ``d`` and ``cfg``, so ``shift``, ``start`` and ``has`` have the same bits.
@@ -552,13 +572,85 @@ def _sag_polynomial_root(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Ar
         first[rows] = j + 1
 
 
-def _split_grazing_roots(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, Array, Array], taus: Array, f: Array,
-                         has: NDArray[np.bool_], cfg: NumericalConfig) -> tuple[Array, Array]:
-    """Split equal-sign intervals that hide a pair of crossings, preserving parameter order.
+def _radial_candidates(s: SurfaceG, r0: Array, r1: Array, length2: Array, f0: Array, f1: Array) -> NDArray[np.bool_]:
+    """Intervals that can hide additional crossings, including three roots in one sign-changing bracket.
 
-    Opposite slopes pointing towards zero indicate a possible extremum. Bisect those turns together, inserting
-    a sample when it exposes a sign change. This includes rays returning to the same asphere after refraction.
+    r0, r1 are squared transverse radii and length2 the squared transverse step. For a segment the largest
+    squared radius is at an endpoint. The chord overestimates the smallest by at most length2 / 4. Bound
+    both Hessian eigenvalues of the sag on that interval in squared radius. For a polynomial term A r^n
+    these are n A r^(n-2) and n(n-1) A r^(n-2). Horner evaluation about the midpoint carries an enclosure
+    of the variation, retaining cancellations between high-order terms.
     """
+    upper = np.maximum(r0, r1)
+    lower = np.maximum(np.minimum(r0, r1) - 0.25 * length2, 0.0)
+    mid, half = 0.5 * (upper + lower), 0.5 * (upper - lower)
+    radial = tangent = error = 0.0
+    for j in range(len(s.coefficients) - 1, -1, -1):
+        n = 2 * j + 4
+        term = n * s.coefficients[j]
+        tangent = tangent + term
+        radial = radial + (n - 1) * term
+        error = upper * error + half * np.maximum(np.abs(radial), np.abs(tangent))
+        tangent, radial = tangent * mid, radial * mid
+    # Conic eigenvalues c/S and c/S^3. Allow a vertical slope at the domain edge.
+    root = np.minimum(1.0, sg.sqrt_term(s, upper)[0])
+    with np.errstate(invalid="ignore", divide="ignore"):
+        bound = error + np.maximum(np.abs(tangent), np.abs(radial)) + abs(s.curvature) / (root * root * root)
+        delta = np.where(length2 > 0.0, length2 * bound, 0.0)
+        # For |F''| <= B and width w, linear interpolation errs by <= B w^2 / 8. The derivative
+        # differs from the secant slope by <= B w / 2. Either test can rule out an extra root.
+        close = (f0 * f1 <= 0.0) | (np.minimum(np.abs(f0), np.abs(f1)) <= delta * 0.125)
+        return close & (np.abs(f1 - f0) <= delta * 0.5) & (delta > 0.0) & np.isfinite(f0) & np.isfinite(f1)
+
+
+def _radial_splits(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, Array, Array], taus: Array, f: Array,
+                   has: NDArray[np.bool_], cfg: NumericalConfig) -> dict[int, list[tuple[int, float, float]]]:
+    """Bisect unresolved intervals together. Only insert samples where they expose an extra crossing."""
+    a0, b0, z0 = p
+    da, db, dz = d
+    speed2 = sg.transverse_s(s, da, db)
+    r2 = sg.transverse_s(s, a0[:, None] + taus * da[:, None], b0[:, None] + taus * db[:, None])
+    length2 = speed2[:, None] * np.diff(taus, axis=1) ** 2
+    rows, cols = np.nonzero(has[:, None] & _radial_candidates(s, r2[:, :-1], r2[:, 1:], length2, f[:, :-1], f[:, 1:]))
+    added: dict[int, list[tuple[int, float, float]]] = {}
+    if not rows.size:
+        return added
+    lo, hi = taus[rows, cols], taus[rows, cols + 1]
+    left, right = f[rows, cols], f[rows, cols + 1]
+    s0, s1 = r2[rows, cols], r2[rows, cols + 1]
+    for _ in range(cfg.sag_max_iterations):
+        mid = 0.5 * (lo + hi)
+        sm = sg.transverse_s(s, a0[rows] + mid * da[rows], b0[rows] + mid * db[rows])
+        z = z0[rows] + mid * dz[rows]
+        value = z - sg.sag(s, sm)[0]
+        # Two subintervals now bracket roots. Keep their endpoints too, as the parent interval can itself
+        # be inside a sign-changing bracket. A zero on an endpoint already belongs to the adjacent bracket.
+        reveal = (left * right >= 0.0) & (value * left <= 0.0) & (value * right <= 0.0)
+        reveal &= (value != 0.0) | ((left != 0.0) & (right != 0.0))
+        for k in np.flatnonzero(reveal):
+            row, col = int(rows[k]), int(cols[k])
+            for t, v in ((lo[k], left[k]), (mid[k], value[k]), (hi[k], right[k])):
+                if taus[row, col] < t < taus[row, col + 1]:
+                    added.setdefault(row, []).append((col, float(t), float(v)))
+        # Once all three residuals are indistinguishable from zero, further splits can only classify roundoff.
+        resolved = np.maximum(np.abs(left), np.maximum(np.abs(value), np.abs(right))) <= (
+            8.0 * np.finfo(float).eps * np.maximum(1.0, np.abs(z)))
+        more = ~resolved & (mid - lo > cfg.sag_intersection_tol_mm) & (mid < hi)
+        if not bool(more.any()):
+            break
+        pairs = ((lo, mid), (mid, hi), (left, value), (value, right), (s0, sm), (sm, s1))
+        lo, hi, left, right, s0, s1 = (np.concatenate((a[more], b[more])) for a, b in pairs)
+        rows, cols = np.tile(rows[more], 2), np.tile(cols[more], 2)
+        keep = _radial_candidates(s, s0, s1, speed2[rows] * (hi - lo) ** 2, left, right)
+        if not bool(keep.any()):
+            break
+        rows, cols, lo, hi, left, right, s0, s1 = (v[keep] for v in (rows, cols, lo, hi, left, right, s0, s1))
+    return added
+
+
+def _turning_splits(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, Array, Array], taus: Array, f: Array,
+                    has: NDArray[np.bool_], cfg: NumericalConfig) -> dict[int, list[tuple[int, float, float]]]:
+    """Bisect turns with opposite slopes and equal-sign residuals on freeforms, held profiles and axicons."""
     a0, b0, z0 = p
     da, db, dz = d
     a, b = a0[:, None] + taus * da[:, None], b0[:, None] + taus * db[:, None]
@@ -573,24 +665,9 @@ def _split_grazing_roots(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Ar
         turning = has[:, None] & (f0 * f1 > 0.0) & (f0 * slopes[:, :-1] < 0.0) & (f1 * slopes[:, 1:] > 0.0)
     rows, cols = np.nonzero(turning)
     if not rows.size:
-        return taus, f
+        return {}
     low, high = taus[rows, cols], taus[rows, cols + 1]
     sign = f[rows, cols]
-    if s.freeform is None and not rim.varying(s) and s.linear == 0.0:
-        # Linear interpolation on a width w errs by at most w^2 max|F''| / 8. The largest transverse radius
-        # occurs at an endpoint. The conic Hessian has eigenvalues c/S, c/S^3 and each radial A_n r^n term
-        # contributes at most n(n-1)|A_n|r^(n-2). Discard distant turns before the bisections.
-        r2 = np.maximum(ss[rows, cols], ss[rows, cols + 1])
-        root = np.minimum(1.0, sg.sqrt_term(s, r2)[0])
-        with np.errstate(divide="ignore", invalid="ignore"):
-            bound = abs(s.curvature) / (root * root * root)
-        for k, coefficient in enumerate(s.coefficients):
-            n = 2 * k + 4
-            bound += n * (n - 1) * abs(coefficient) * r2 ** (k + 1)
-        speed2 = sg.transverse_s(s, da[rows], db[rows])
-        error = (high - low) ** 2 * speed2 * bound / 8.0
-        possible = ~(np.minimum(np.abs(sign), np.abs(f[rows, cols + 1])) > error + cfg.sag_intersection_tol_mm)
-        rows, cols, low, high, sign = (x[possible] for x in (rows, cols, low, high, sign))
     added: dict[int, list[tuple[int, float, float]]] = {}
     for _ in range(cfg.sag_max_iterations):
         if not rows.size:
@@ -606,6 +683,16 @@ def _split_grazing_roots(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Ar
         low, high = np.where(left, middle, low), np.where(left, high, middle)
         keep = finite & ~split & (high - low > cfg.sag_intersection_tol_mm)
         rows, cols, low, high, sign = (x[keep] for x in (rows, cols, low, high, sign))
+    return added
+
+
+def _split_grazing_roots(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, Array, Array], taus: Array, f: Array,
+                         has: NDArray[np.bool_], cfg: NumericalConfig) -> tuple[Array, Array]:
+    """Insert samples that separate crossings, preserving increasing ray parameter."""
+    if s.freeform is None and not rim.varying(s) and s.linear == 0.0:
+        added = _radial_splits(s, p, d, taus, f, has, cfg)
+    else:
+        added = _turning_splits(s, p, d, taus, f, has, cfg)
     if not added:
         return taus, f
     columns = taus.shape[1] + max(len(v) for v in added.values())
@@ -613,7 +700,7 @@ def _split_grazing_roots(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Ar
     grown_t[:, :taus.shape[1]], grown_f[:, :taus.shape[1]] = taus, f
     grown_t[:, taus.shape[1]:], grown_f[:, taus.shape[1]:] = taus[:, -1:], f[:, -1:]
     for row, splits in added.items():
-        splits.sort()  # a later interval can expose its turn in fewer bisections
+        splits = sorted(set(splits))  # two adjacent subintervals can share an endpoint
         where = [column + 1 for column, _, _ in splits]
         t_row = np.insert(taus[row], where, [t for _, t, _ in splits])
         f_row = np.insert(f[row], where, [v for _, _, v in splits])

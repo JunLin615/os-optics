@@ -94,6 +94,8 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
     """``certain_meeting_share`` (``possible`` false) or ``possible_meeting_share``; ``None``: not computed."""
     if k_sigma is None or not math.isfinite(leg.length) or leg.end_offset is None or surf.geometry not in ("plane", "sag", "sphere"):
         return None
+    if possible and (surf.walls or (surf.geometry == "sphere" and surf.profile_edge is not None)):
+        return None  # a proof on the cap alone cannot exclude an earlier flange or side-wall contact
     support = support_of(surf) if surf.geometry != "sphere" else None
     if support is not None and support.shape not in ("circle", "rectangle"):
         if not possible or not apertures.bounded(support):
@@ -126,7 +128,7 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
         comps = [coefficients(np.eye(3)[k], float(rel[k])) for k in range(3)]
         axial_c = coefficients(surf.cap_axis, float(dot(surf.cap_axis, rel)))
         radius = abs(surf.radius)
-        rim = min(surf.aperture_radius + surf.mount_margin, radius)
+        rim = surf.profile_edge.p1 if surf.profile_edge is not None else min(surf.aperture_radius + surf.mount_margin, radius)
         orientation = 1.0 if surf.radius > 0.0 else -1.0
     else:
         rel = base - surf.origin
@@ -134,7 +136,8 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
         b_c = coefficients(surf.v_axis, float(dot(surf.v_axis, rel)))
         z_c = coefficients(surf.normal, float(dot(surf.normal, rel)))
         k1c2 = (1.0 + surf.conic) * surf.curvature * surf.curvature
-        domain = 1.0 / math.sqrt(k1c2) if surf.geometry == "sag" and k1c2 > 0.0 and surf.freeform is None else math.inf
+        conic_domain = surf.geometry == "sag" and k1c2 > 0.0 and surf.freeform is None and surf.profile_edge is None
+        domain = 1.0 / math.sqrt(k1c2) if conic_domain else math.inf
 
     fine = LOWER_GRID * (1 << LOWER_CELL_DEPTH)
     edges = -k_sigma + np.arange(fine + 1) * (2.0 * k_sigma / fine)

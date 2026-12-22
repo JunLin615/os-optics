@@ -75,6 +75,9 @@ def transverse_s(surf: SurfaceG, a: Array, b: Array) -> Array:
 def sqrt_term(surf: SurfaceG, s: Array) -> tuple[Array, NDArray[np.bool_]]:
     """``S = sqrt(1 - (1 + k) c^2 s)`` and the domain mask (``S`` is 0 outside the domain)."""
     arg = 1.0 - (1.0 + surf.conic) * surf.curvature * surf.curvature * s
+    # Several products enter the radicand. At the exact domain edge even 1 - 0.2**2 * 5**2 can be
+    # negative by one ulp. Treat roundoff at zero as the equator, leaving larger violations invalid.
+    arg = np.where(np.abs(arg) <= 8.0 * np.finfo(float).eps, 0.0, arg)
     ok = arg >= 0.0
     return np.sqrt(np.where(ok, arg, 0.0)), ok
 

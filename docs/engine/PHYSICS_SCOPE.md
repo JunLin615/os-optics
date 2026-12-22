@@ -57,8 +57,17 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
     monotonic conic part plus `Σ|A| ρ_max^(2j+4)`); each sign change, nearest
     first, is refined by Newton steps kept strictly inside the shrinking
     bracket (bisection otherwise) to `sag_intersection_tol_mm`, until a root
-    lies inside the support. Two intersections closer than one sample spacing
-    along the ray (a ray grazing a local bump) are not separated.
+    lies inside the support. At the boundary of the conic domain the search
+    stops at the actual domain radius. On an even asphere the solver bounds
+    the two eigenvalues of the sag Hessian over each interval. If the resulting
+    bound on the second derivative of `F` is `B`, linear interpolation on a
+    step `w` errs by at most `B w²/8` and the derivative differs from the
+    secant by at most `B w/2`. Where neither test excludes further roots,
+    bisection looks for additional crossings, even in a sign-changing bracket.
+    This applies when light returns to a face it has already crossed. Axicons,
+    two-variable profiles and azimuth-dependent rims instead check for a turn
+    between equal-sign samples with opposite slopes. Multiple turns between
+    those samples or exact tangencies may escape detection.
   - The clear aperture and the mount ring are measured on `(a, b)` (circle or
     rectangle, optionally decentred: off-axis sections such as off-axis
     paraboloids); the support rule is the planes' one. Hits outside the domain
@@ -439,6 +448,20 @@ grown evenly (a rectangular plate, a decentred aperture, the face of a solid),
 an explicit `mount_outline` in the same in-surface coordinates: a ray inside the
 support but outside the clear aperture is blocked (`CLIPPED`), a ray beyond the
 support passes by.
+
+A finite `profile_edge.edge` marks where the analytic face ends inside that
+support. From that edge outwards the opaque flange holds the rim height along
+each radial half-line. A rotational profile on a circular blank has a planar
+flange. The optional `profile_edge.walls_to` names the other faces delimiting
+opaque walls. The local compiler links the ends of a glass interval at its
+wider outline for unequal edges, and at equal outlines when the model
+declares `EDGE_AS_OPAQUE_RIM`. The nearest forward contact among face,
+flange and wall wins, with face seams included on the end faces. The trace
+reports a blocked contact on its owning surface. No refraction or coating
+interaction takes place on a wall or flange. A wall that cuts through a beam
+cannot be projected onto the end aperture. Where samples pass, their share
+carries the transmitted power on the geometric pupil basis, subject to the
+usual checks on sample resolution and diffraction.
 
 Catalog solids. The local runtime lowers a public catalog `SURFACE_SET` model
 (a cube splitter, a prism, a wedged plate, an off-axis mirror section) to posed

@@ -425,7 +425,10 @@ def _profile_edge(s: SurfaceG, profile: co.ProfileEdge, cfg: NumericalConfig) ->
         scale = (1.0 + s.conic) * (s.curvature * s.curvature)
         if scale > 0.0 and _aperture_reach(edge, s.cylindrical) > 1.0 / math.sqrt(scale) + tol:
             raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "profile edge exceeds the sag domain", location=s.surface_id)
-    return replace(s, profile_edge=edge, flange_z=rim.constant_height(s, edge))
+    flange_z = rim.constant_height(s, edge)
+    if flange_z is not None and not math.isfinite(flange_z):
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "non-finite profile height at the edge", location=s.surface_id)
+    return replace(s, profile_edge=edge, flange_z=flange_z)
 
 
 def _connect_walls(surfaces: list[SurfaceG], links: dict[int, tuple[str, ...]], cfg: NumericalConfig) -> None:
@@ -460,7 +463,10 @@ def _connect_walls(surfaces: list[SurfaceG], links: dict[int, tuple[str, ...]], 
             tol = cfg.aperture_edge_tol_mm
             if (width < own.p1 - tol or height < own.p2 - tol or width > outer.p1 + tol or height > outer.p2 + tol):
                 raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall must lie between the profile and mount", location=s.surface_id)
-            walls.append(rim.wall(s, face, edge))
+            wall = rim.wall(s, face, edge)
+            if wall.axial_limits is not None and not all(map(math.isfinite, wall.axial_limits)):
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "non-finite side wall limits", location=s.surface_id)
+            walls.append(wall)
         surfaces[index] = replace(s, walls=tuple(walls))
 
 

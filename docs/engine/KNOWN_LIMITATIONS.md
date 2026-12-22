@@ -34,13 +34,14 @@ behind it. Section letters are kept so that references to them stay valid.
   crystal element is a `SURFACE_SEQUENCE` or `SURFACE_SET` model of plane faces whose crystal medium states its optic axis (below). Catalog solids (cubes, prisms, wedges: public catalog `SURFACE_SET` models) are their traced faces and internal coated planes inside a convex
   body; light reaching a body face that is not a traced surface leaves the model and the local runtime reports it (`RAY_LEFT_ELEMENT_THROUGH_EDGE`,
   `RAY_CROSSES_ELEMENT_BODY`).
-* **Per-surface edges: blocked light ends on the continued profile.** A `SURFACE_SEQUENCE` surface with its own edge
-  (`edge_radius_mm` / `edge_half_widths_mm` on the surface) is a flat flange at its rim height from that edge out to the outline
-  of its glass in the optical-solid check, the section and the 3D view. The trace blocks light over the same zone (from the clear
-  aperture to the glass outline) on the surface's profile continued past its edge, so a blocked ray ends off the flange by the
-  profile's sag beyond the edge: for an R 20 mm sphere edged at 9 mm, 0.26 mm at 9.5 mm, 0.54 mm at 10 mm and 0.84 mm at 10.5 mm
-  from the axis. Light parallel to the axis is blocked at the same radii either way; an oblique ray within that sag of the glass
-  outline can meet one face inside the outline and the other outside it.
+* **Finite rims and grazing intersections.** A `SURFACE_SEQUENCE` face can have a smaller profile edge than the glass
+  outline. The [ray solver](../../src/os_optics/optics/surfaces/rim.py) holds the rim height at each azimuth out to
+  that outline. The flange and linked outer walls are opaque. A ray ending there does not refract. A wall hit cannot
+  determine Gaussian transmission by projection onto the clear aperture. Rolled shoulders, bevels and reflections
+  from the cut edge are outside this ray model. Even aspheres use curvature bounds to subdivide possible multiple
+  crossings. Exact tangencies, crossings below the solver tolerance or iteration limit and multiple turns in a
+  single interval of an axicon, freeform or azimuth-dependent rim can still escape detection.
+  [Intersection tests](../../tests/test_finite_profile_intersections.py) cover these finite boundaries and close crossings.
 * **Cavities: the analysis computes the resonant build-up; the run traces single passes.** `cavity_analysis` gives a linear cavity's
   stability, fundamental Gaussian eigenmode, Gouy phase, free spectral range, transverse-mode spacing, finesse and linewidth, and with
   `injection` the steady state of light fed through its first mirror (circulating, transmitted, reflected and lost powers, per

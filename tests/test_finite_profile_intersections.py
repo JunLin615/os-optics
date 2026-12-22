@@ -21,6 +21,8 @@ from os_optics.contracts import (
 from os_optics.errors import EngineInputError
 from os_optics.local import lower_project
 from os_optics.optics.materials.library import MaterialLibrary
+from os_optics.optics.rays.footprint.bounds import cap_extent, inside_cap
+from os_optics.optics.rays.share_bounds import _sag_range_between, _sag_ranges_between
 from os_optics.optics.rays.tracer import Tracer
 from os_optics.optics.surfaces.geometry import PlaneBatch, SphereBatch, intersect, sag_entry_times, support_of
 from os_optics.scene.lower import lower_scene
@@ -70,6 +72,10 @@ def test_compiled_profile_stops_at_its_edge_and_the_real_flange_still_blocks():
     assert back.profile_edge.edge.radius_mm == 1.0 and back.profile_edge.walls_to == ("S1",)
     s = scene.surfaces[scene.surface_index["E/S2"]]
     assert support_of(s).p1 == 2.0 and s.profile_edge.p1 == 1.0
+    # The footprint's interval bounds must not extrapolate the quartic to the glass radius.
+    assert _sag_range_between(s, 1.5, 2.0)[1] == 1.0
+    _, high = _sag_ranges_between(s, np.array([0.0, 1.5]), np.array([0.5, 2.0]))
+    assert high == pytest.approx([0.5**4, 1.0])
     hit = _hits(s, [(1.5, 0, 3), (1.5, 0, 8), (1.5, 0, 1), (2.1, 0, 1), (0.9, 0, 3), (0.6, 0, 3),
                     (0.5, 0, 4), (1, 0, 3), (2, 0, 3)],
                 [Z, (0, 0, -1), Z, Z, (0, 0, -1), (0, 0, -1), (0.5, 0, -1), (0, 0, -1), (0, 0, -1)])
@@ -83,10 +89,13 @@ def test_compiled_profile_stops_at_its_edge_and_the_real_flange_still_blocks():
 def test_sphere_flange_can_extend_beyond_the_parent_sphere():
     _, scene, _ = _native(surface(2, "2", radius="1.25", clear="0.8", edge_radius_mm="1"))
     s = scene.surfaces[scene.surface_index["E/S2"]]
-    assert isinstance(s.radius, float) and s.geometry == "sphere"
+    assert s.geometry == "sphere"
     hit = _hits(s, [(1.1, 0, 4), (1.6, 0, 4), (0.75, 0, 4)], [(0, 0, -1)] * 3)
     assert hit.point[:, 2] == pytest.approx([2.5, 2.5, 2.25])
     assert hit.inside.tolist() == [False, False, True]
+    assert not inside_cap(s, hit.point[2], 0.5)
+    assert cap_extent(CFG, s, np.zeros(3), np.array(Z)) == pytest.approx([2.0, 2.5], abs=1e-10)
+    assert cap_extent(CFG, s, np.zeros(3), np.array((1.0, 0, 0))) == pytest.approx([-2.0, 2.0], abs=1e-8)
 
 
 @pytest.mark.parametrize("opaque", [False, True])
@@ -109,11 +118,40 @@ def test_equal_edges_close_the_wall_when_declared_opaque(opaque):
     design = ProjectSnapshot(components=(laser, lens), materials=request.project.materials,
                              observations=(B.observation_plane("image", position=(0, 0, 6), normal=Z, up=Y_UP, radius_mm=10),))
     scene, _ = lower_scene(design, CFG, lib)
-    path = Tracer(scene, lib, CFG).run().paths[0]
+    result = Tracer(scene, lib, CFG).run()
+    path = result.paths[0]
     assert path.termination == "CLIPPED"
+    report = next(i for i in result.issues if i.code == "CLIPPED")
+    assert report.numerical_context["contact"] == "side_wall"
+    assert "suggested_min_aperture_radius_mm" not in report.numerical_context
     assert [seg.end_surface_id for seg in path.segments] == ["E/S1", "E/S2"]
     glass_index = path.segments[1].refractive_index
     assert path.segments[1].end_mm == pytest.approx((2.0, 0.0, 0.75 * math.sqrt(2 * glass_index**2 - 1)), abs=1e-10)
+
+
+@pytest.mark.parametrize("thickness, chief_on_wall", [("1.40", False), ("1.45", True)])
+def test_wall_cut_uses_the_passing_pupil_fraction_and_balances_power(thickness, chief_on_wall):
+    # Change only the thickness. At 1.40 the chief passes while marginal rays hit the wall. At 1.45
+    # the chief itself meets the wall and a sample which passed becomes the new reference.
+    request, _, lib = _native(surface(2, thickness, clear="2"), opaque=True)
+    laser = B.laser("src", position=(0.25, 0.0, -1.0), direction=(1.0, 0.0, 1.0), up=Y_UP,
+                    waist_radius_mm=0.07, wavelength_nm=632.8, power_W=0.001)
+    lens = next(c for c in request.project.components if c.instance_id == "E")
+    design = ProjectSnapshot(components=(laser, lens), materials=request.project.materials,
+                             observations=(B.observation_plane("image", position=(0, 0, 6), normal=Z, up=Y_UP,
+                                                              radius_mm=10, absorbing=True),))
+    scene, _ = lower_scene(design, CFG, lib)
+    out = Tracer(scene, lib, CFG).run()
+    assert out.paths[0].termination == "DETECTED"
+    ctx = next(i for i in out.issues if i.code == "GEOMETRIC_POWER_BASIS").numerical_context
+    assert 0 < ctx["pupil_rays_cut"] < ctx["pupil_rays_live"]
+    assert ctx["transmitted_fraction"] == pytest.approx(1 - ctx["pupil_rays_cut"] / ctx["pupil_rays_live"])
+    clips = [i for i in out.issues if i.code == "CLIPPED"]
+    assert bool(clips) is chief_on_wall
+    if chief_on_wall:
+        assert clips[0].numerical_context["contact"] == "side_wall"
+        assert clips[0].numerical_context["pupil_rays_passing"] == ctx["pupil_rays_live"] - ctx["pupil_rays_cut"]
+    assert sum(flow.power_W for flow in out.power_flows) == pytest.approx(0.001, abs=1e-12)
 
 
 def test_wall_and_profile_are_both_considered_on_an_oblique_ray():
@@ -146,6 +184,37 @@ def test_rectangular_profile_holds_height_along_each_half_line():
     assert not hit.inside.any()
 
 
+def test_near_equator_roots_use_the_actual_conic_domain_in_both_directions():
+    s = sag("back", c=1.0, k=0.0, coeffs=(0.01,), aperture=CircularAperture(radius_mm=0.9), margin=0.6)
+    (s,) = _scene(s.model_copy(update={"profile_edge": ProfileEdge(edge=CircularAperture(radius_mm=1.0))}))
+    hit = _hits(s, [(0.7, 0, 0.95), (1.2, 0, 0.95), (1.2, 0, 1.02)], [(1, 0, 0), (-1, 0, 0), (-1, 0, 0)])
+    x = hit.point[:2, 0]
+    assert 0.99 < x[0] < 1.0 and x[0] == pytest.approx(x[1], abs=1e-10)
+    assert 1.0 - np.sqrt(1.0 - x*x) + 0.01 * x**4 == pytest.approx([0.95, 0.95], abs=1e-9)
+    assert np.isinf(hit.t[2]) and not hit.inside[:2].any()
+
+
+def test_equator_roundoff_does_not_drop_the_profile_or_its_flange():
+    s = sag("back", c=0.2, k=0.0, coeffs=(0.00008,), aperture=CircularAperture(radius_mm=4.5), margin=3.0)
+    edge = ProfileEdge(edge=CircularAperture(radius_mm=5.0))
+    (s,) = _scene(s.model_copy(update={"profile_edge": edge}))
+    assert s.flange_z == pytest.approx(5.05, abs=1e-12)
+    hit = _hits(s, [(6, 0, 10), (5, 0, 10)], [(0, 0, -1)] * 2)
+    assert hit.point[:, 2] == pytest.approx([5.05, 5.05], abs=1e-10)
+    assert not hit.inside.any() and np.isfinite(hit.normal).all()
+
+
+def test_three_roots_in_a_sign_changing_interval_cannot_hide_an_opaque_first_contact():
+    # F vanishes at radii 0.84, 0.85 and 0.86, all within a single coarse bracket in each direction.
+    p = np.poly([x*x for x in (0.84, 0.85, 0.86)])[::-1]
+    face = sag("s", c=2 * p[1], k=-1.0, coeffs=tuple(p[2:]), aperture=CircularAperture(radius_mm=0.85), margin=0.35)
+    (s,) = _scene(face.model_copy(update={"profile_edge": ProfileEdge(edge=CircularAperture(radius_mm=1.0))}))
+    h = _hits(s, [(1.5, 0, -p[0]), (-1.5, 0, -p[0]), (0.86, 0, -p[0]), (0.85, 0, -p[0])],
+              [(-1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0)])
+    assert h.point[:, 0] == pytest.approx([0.86, -0.86, 0.85, 0.84], abs=1e-9)
+    assert h.inside.tolist() == [False, False, True, True]
+
+
 def test_two_crossings_in_one_sample_interval_are_found_in_both_directions():
     # z=(r^2-1)^2-1. A ray just above the minimum has two roots only about 32 nm apart.
     # A ray the same distance below it must miss. The signs at the original bracket endpoints agree.
@@ -175,7 +244,8 @@ def test_finite_object_ray_chain_against_decimal_reference(launch):
     # Aim from a finite point through a real stop at z=-1. Use a 40-digit bisection and Snell reference for
     # each stage, including the oblique skew ray. No element sequence is imposed on the Engine trace.
     start = np.array(launch)
-    direction = unit(np.array([0.0, 0.0, -1.0]) - start)
+    aim = (0.0, 0.1 if start[0] < 0.0 else 0.0, -1.0)
+    direction = unit(np.array(aim) - start)
     light = B.laser("src", position=launch, direction=tuple(direction), up=Y_UP, waist_radius_mm=0.01, wavelength_nm=633.0)
     stop = B.aperture_stop("stop", position=(0.0, 0.0, -1.0), axis=Z, radius_mm=0.2, up=Y_UP)
     clear = CircularAperture(radius_mm=3.0)
@@ -188,7 +258,7 @@ def test_finite_object_ray_chain_against_decimal_reference(launch):
     scene, _ = lower_scene(design, CFG, lib)
     path = Tracer(scene, lib, CFG).run().paths[0]
     assert [seg.end_surface_id for seg in path.segments] == ["stop/stop", "E/front", "E/back", "observation/image"]
-    assert path.segments[0].end_mm == pytest.approx((0.0, 0.0, -1.0), abs=1e-10)
+    assert path.segments[0].end_mm == pytest.approx(aim, abs=1e-10)
     p = ref_plane(start, direction, -1.0)
     for i, (ref, n1, n2) in enumerate(((RefSag(0, 0.06, -1, (0.0002,)), 1.0, GLASS_N),
                                         (RefSag(1, -0.03, -0.5, (-0.0001,)), GLASS_N, 1.0)), 1):
