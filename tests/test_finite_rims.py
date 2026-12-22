@@ -26,6 +26,7 @@ from os_optics.optical_solids import (
     EdgeThicknessBand, PlacedBody, PlacedElement, RimSpec, body_key, body_of, element_issues, flat_rim_request,
     inspect_lowered, inspect_optical_solids, rim_section, with_rims,
 )
+from os_optics.optical_view.optic_mesh import _radial_stations
 from os_optics.optical_view.surface_mesh import Profile
 
 IDENTITY = (1.0, 0.0, 0.0, 0.0)
@@ -191,11 +192,58 @@ def test_tangent_arc_closes_on_both_sides_and_the_bevel_removes_material(sign):
     assert [s["front"] for s in gap["profile_comparison"]["sections"]] == ["PROFILE", "SHOULDER", "PLATFORM", "PLATFORM", "BEVEL"]
 
 
-def test_refine_the_narrower_of_two_minima_even_when_its_grid_point_is_higher():
+def _normalized_quadratic(value):
+    return {"kind": "XY_POLYNOMIAL", "normalization_radius_mm": "2",
+            "terms": [{"x_power": i, "y_power": j, "value_mm": value} for i, j in ((2, 0), (0, 2))]}
+
+
+def _normalized_lens():
+    # Normalization radius 2 and weights 2 give a physical sag of (x² + y²) / 2.
+    model = _lens()
+    model["surfaces"][0] = surface(1, "0", clear="0.8", edge_radius_mm="1", sag=_normalized_quadratic("2"))
+    return model
+
+
+def test_normalized_a2_uses_the_same_radial_section_and_mesh_as_the_equivalent_parabola():
+    body = body_of(_element(_normalized_lens()))
+    profile = body.surfaces[0].profile
+    assert body.rotational and profile.rotational
+    assert profile.sag_rho_sq(1.0) == profile.sag(0.6, 0.8) == 0.5
+    reference = Profile(curvature=1, conic=-1)
+    assert profile.sag_normal(0.6, 0.8) == pytest.approx(reference.sag_normal(0.6, 0.8))
+    stations = _radial_stations(profile, 0, 1, 0.001)
+    assert len(stations) > 2 and stations == _radial_stations(reference, 0, 1, 0.001)
+    (error,), _ = element_issues(body)
+    assert error.reason == "PROFILE_EXTRAPOLATION"
+    finished = with_rims(body, {"S1": RimSpec(2)})
+    issues, (gap,) = element_issues(finished)
+    expected = with_rims(body_of(_element(_lens())), {"S1": RimSpec(2)})
+    assert (issues, [gap]) == element_issues(expected)
+    assert gap["min_thickness_mm"] == 0.4
+    assert finished.surfaces[0].z(2, 0) == 0.5
+
+
+def test_anisotropic_or_mixed_xy_terms_do_not_gain_a_circular_platform():
+    for terms in (((2, 0, 2.0), (0, 2, 2.001)), ((1, 1, 2.0), (2, 0, 2.0)),
+                  ((2, 0, 2.0), (0, 2, 2.0), (1, 1, 1.0))):
+        assert not Profile(form=SagForm("XY_POLYNOMIAL", terms=terms, scale=0.5)).rotational
+    model = _normalized_lens()
+    model["surfaces"][0]["sag"]["terms"][1]["value_mm"] = "2.001"
+    body = body_of(_element(model))
+    with pytest.raises(ValueError, match="rotational"):
+        with_rims(body, {"S1": RimSpec(2)})
+
+
+@pytest.mark.parametrize("normalized", [False, True])
+def test_refine_the_narrower_of_two_minima_even_when_its_grid_point_is_higher(normalized):
     # The last dip lies between two coarse samples and is deeper than the apparently best inner dip.
     a = surface(1, "0", radius="0.1338030050614242232717213805", conic="-1",
                 aspheric_coefficients=["-12.33986663818359375", "14.9765625", "-6"],
                 clear="0.75", edge_radius_mm="1")
+    a2 = 1 / (2 * float(a["radius_mm"]))
+    if normalized:
+        del a["radius_mm"], a["conic"]
+        a["sag"] = _normalized_quadratic("14.9473474013671875")
     b = surface(2, "0.373540586761474609375", clear="0.75")
     body = body_of(_element(sequence([a, b], ["N-BK7"], edge="2")))
     radius = math.sqrt(0.998046875)
@@ -207,8 +255,7 @@ def test_refine_the_narrower_of_two_minima_even_when_its_grid_point_is_higher():
         assert common["common_min_thickness_mm"] <= -4.982421875e-6
         r = common["common_min_at_radius_mm"]
         # The negative witness is close to the stationary point but has a nonzero derivative.
-        slope = 1 / (2 * float(a["radius_mm"])) + sum((i + 2) * float(c) * r**(2 * i + 2)
-                                                       for i, c in enumerate(a["aspheric_coefficients"]))
+        slope = a2 + sum((i + 2) * float(c) * r**(2 * i + 2) for i, c in enumerate(a["aspheric_coefficients"]))
         assert r > radius and abs(slope) < 1e-6
         assert gap["min_at_mm"][0] == round(r, 6)
         assert gap["min_thickness_mm"] == -0.000005
@@ -324,9 +371,9 @@ def test_explicit_request_refuses_invalid_geometry_unused_selectors_and_disabled
         flat_rim_request(doc, {("E", None): {"S2": RimSpec(2)}})
 
 
-@pytest.mark.parametrize("member", [False, True])
-def test_flat_rim_request_is_independent_replayable_and_obeys_the_declared_platform(member):
-    doc = _project(_lens(), member=member)
+@pytest.mark.parametrize(("member", "model"), [(False, _lens), (True, _lens), (False, _normalized_lens)])
+def test_flat_rim_request_is_independent_replayable_and_obeys_the_declared_platform(member, model):
+    doc = _project(model(), member=member)
     original = load_project(doc).content_hash()
     baseline = lower_project(doc, check_solids=False)
     choices = {("E", "LENS" if member else None): {"S1": RimSpec(2)}}

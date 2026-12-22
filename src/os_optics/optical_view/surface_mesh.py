@@ -29,6 +29,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from .._vendor.shared_contracts.common.sag_shapes import SagForm, sag_form, sag_slopes, sag_value
+from ..optics.radial import radial_a2
 from . import geometry as g
 
 #: Every drawn optical surface lies within this distance (mm) of its exact profile, and every drawn round outline or
@@ -109,7 +110,7 @@ class Profile:
 
     @property
     def rotational(self) -> bool:
-        return self.cylinder_axis is None and self.form is None
+        return self.cylinder_axis is None and (self.form is None or radial_a2(self.form) is not None)
 
     def rho_sq(self, x: float, y: float) -> float:
         if self.cylinder_axis == "X":
@@ -145,6 +146,16 @@ class Profile:
         return 0.0 if arg >= -CONIC_ARGUMENT_EPS else None
 
     def sag_rho_sq(self, rho_sq: float) -> float | None:
+        """Height along a radial section, including a normalized quadratic XY term when present."""
+
+        sag = self._base_sag_rho_sq(rho_sq)
+        if sag is not None and self.form is not None and self.cylinder_axis is None:
+            a2 = radial_a2(self.form)
+            if a2 is not None:
+                sag += a2 * rho_sq
+        return sag
+
+    def _base_sag_rho_sq(self, rho_sq: float) -> float | None:
         sag = 0.0
         if self.curvature != 0.0:
             root = self._conic_root(rho_sq)
@@ -161,13 +172,13 @@ class Profile:
 
     def sag(self, x: float, y: float) -> float | None:
         if self.form is None:
-            return self.sag_rho_sq(self.rho_sq(x, y))
+            return self._base_sag_rho_sq(self.rho_sq(x, y))
         z, ok = sag_value(self.form, x, y)
         if not ok:
             return None
         if not self.form.additive:
             return z
-        base = self.sag_rho_sq(self.rho_sq(x, y))
+        base = self._base_sag_rho_sq(self.rho_sq(x, y))
         return None if base is None else base + z
 
     def _form_sag_normal(self, x: float, y: float) -> tuple[float, float, float, float] | None:

@@ -26,6 +26,10 @@ The physical thickness at its location is distinct from the minimum over the who
 two-face singlets. Explicit finishing requires centred circular clear apertures without holes.
 The radial profile is the [same analytical profile](../../src/os_optics/optical_solids/bodies.py) the
 body already uses. No display mesh enters the section. All lengths use mm.
+A normalized XY polynomial with exactly two equal weights A on x² and y² contributes
+`A / normalization_radius_mm²` to the physical quadratic coefficient. This [radial term](../../src/os_optics/optics/radial.py)
+uses the same meridian checks as the equivalent parabola. Unequal weights and additional
+XY terms keep the general two-dimensional checks.
 
 * In element coordinates, let p be a face's original edge, z(r) its height including the vertex,
   and R the requested shoulder radius. The sharp platform level is z(p).

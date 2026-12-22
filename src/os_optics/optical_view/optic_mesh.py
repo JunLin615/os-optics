@@ -198,7 +198,7 @@ def _radial_stations(profile: sm.Profile, rho0: float, rho1: float, budget: floa
 
     if profile.is_flat or rho1 <= rho0:
         return [rho0, rho1]
-    if not profile.coefficients and profile.conic == 0.0 and profile.linear == 0.0 and profile.rotational:
+    if profile.form is None and not profile.coefficients and profile.conic == 0.0 and profile.linear == 0.0 and profile.rotational:
         return sm.sphere_stations(1.0 / profile.curvature, rho0, rho1, budget)
     return sm.profile_stations(lambda t: profile.sag_rho_sq(t * t), rho0, rho1, budget)
 
