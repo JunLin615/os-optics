@@ -211,6 +211,11 @@ using its array. The `SRC#poly.sampling` entries retain the launch grids and the
 per-frequency differences in `SRC#poly.absolute_difference` when both grids are valid. A null
 sample lies above the shared Nyquist frequency. The individual lines keep their own image planes
 and their original normalization.
+Both modes use the wavefront of the configured source. A finite object distance in a geometric
+aperture calculation does not establish a point-source wavefront for this analysis.
+If a contributing pupil ray needs a coating response outside its range, the polychromatic curve
+is unavailable with `COATING_OUT_OF_RANGE`. The affected surfaces appear in `sampling`.
+An unresolved pupil route gives `PUPIL_UNRESOLVED`.
 
 To compare the brightest pixel and integrated sensor power under different coating and
 sensor responses, use the [sampled ghost measurement](ghost-radiometry.md).

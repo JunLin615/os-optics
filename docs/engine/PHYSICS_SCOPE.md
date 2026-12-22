@@ -2995,6 +2995,13 @@ recomputes the direction cosines, solid angles and optical path differences for 
 Only piston is removed. The Fourier kernel uses the physical displacement from the shared origin,
 so a line displaced by Δx mm has phase −2π f Δx at f cycles/mm. All lines must traverse the same
 surfaces to the same crossing and propagate forward in the common frame.
+Both the original line and the combined calculation launch the configured source wavefront.
+A finite-conjugate geometric stop calculation does not change that wavefront. The dense trace
+checks coating coverage per live pupil sample, per polarization branch and up to the selected
+crossing. Both the coefficient table and any separately published wavelength bands and
+incidence range must cover each contributing ray. An air-equivalent range uses the incident
+medium's local index and Snell's law. A response outside either domain, a sample retired for missing data or
+an unresolved competing route prevents a resolved spectral sum on that grid.
 
 For each direction, [the OTF sum](../../src/os_optics/results/imaging_otf.py) is
 `Σᵢ wᵢ Σⱼ Iᵢⱼ exp(−2π i f xᵢⱼ) / Σⱼ Iᵢⱼ`, where each line spread `Iᵢ` comes from its sampled PSF

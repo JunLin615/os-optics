@@ -432,6 +432,11 @@ def _line_spread(level: _Level, result: dict[str, Any], request: ImagingRequestV
     def failed(reason: str) -> LineSpread:
         return LineSpread({**evidence, "reason": reason})
 
+    if rays.out_of_range_coatings:
+        evidence["coating_surfaces"] = list(rays.out_of_range_coatings)
+        return failed("COATING_OUT_OF_RANGE")
+    if rays.unresolved_pupil:
+        return failed("PUPIL_UNRESOLVED")
     if rays.crossing_index != frame.crossing or rays.route_surfaces != frame.route:
         return failed("SPECTRAL_ROUTES_DIFFER")
     if "diffraction" in level.problems:

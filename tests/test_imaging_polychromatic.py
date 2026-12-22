@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import importlib
 import json
 import math
@@ -9,9 +10,11 @@ import math
 import numpy as np
 import pytest
 
+from os_optics import validate
 from os_optics.cli import main as cli_main
+from os_optics.contracts.request import ValidationRequest
 from os_optics.errors.status import QuantityState
-from os_optics.results import ImagingError, load_run
+from os_optics.results import ImagingError, RunResults, load_run
 from os_optics.results.imaging_trace import FieldRays, launch_grid
 
 from local_helpers import run
@@ -75,7 +78,7 @@ def test_real_singlet_keeps_line_results_and_archives_both_grids(results):
 
 
 def _ideal_trace(monkeypatch, *, sine=0.0625, shift_mm=0.0, obstruction=0.0, missing=None, sparse=False,
-                 sagittal_scale=1.0, tilt=0.0):
+                 sagittal_scale=1.0, tilt=0.0, unresolved=False):
     """Exact direction-space pupil focused at a known image point per wavelength, with arbitrary pistons."""
 
     def trace(results, monitor, source, preferred, count, radius, crossing):
@@ -98,11 +101,71 @@ def _ideal_trace(monkeypatch, *, sine=0.0625, shift_mm=0.0, obstruction=0.0, mis
                 opl=np.full(size, 42.0 + i * 0.37), opl_defined=True,
                 chief_point=centre, chief_direction=np.array([1.0, 0.0, 0.0]), previous_point=centre - [40.0, 0.0, 0.0],
                 medium_index=1.0, source_jones=np.array([1.0, 0.0], dtype=complex), path_power_W=0.001,
-                irradiance=np.full(size, 1.0 if i == 0 else 0.25),
+                irradiance=np.full(size, 1.0 if i == 0 else 0.25), unresolved_pupil=unresolved and i == 1,
             )
         return out
 
     monkeypatch.setattr(importlib.import_module("os_optics.results.imaging"), "_trace", trace)
+
+
+def _coated_analysis(results, **coating):
+    base = copy.deepcopy(results.request)
+    base["project"]["materials"][1]["absorption_coefficient_per_mm"] = 0.0
+    back = base["project"]["components"][-1]["surfaces"][-1]
+    back["interaction"]["coating"] = {"kind": "constant", **coating}
+    request = ValidationRequest.model_validate(base)
+    return RunResults(result=validate(request), request=request.model_dump(mode="json"))
+
+
+@pytest.mark.parametrize("limit_deg", [0.5, 4.0, 90.0])
+def test_coating_coverage_is_checked_on_the_dense_pupil(results, limit_deg):
+    analysis = _coated_analysis(results, max_aoi_deg=limit_deg)
+    # The ordinary beam stays inside 4 degrees. The numerical pupil reaches 6.8 degrees.
+    assert [issue.code.value for issue in analysis.result.issues] == (["COATING_OUT_OF_RANGE"] * 2 if limit_deg == 0.5 else [])
+    doc = analysis.imaging("image", SETTINGS)
+    if limit_deg == 90:
+        q = doc.quantity(POLY + "mtf_tangential")
+        assert q.state is QuantityState.KNOWN and q.convergence.converged
+        return
+    for kind in ("mtf", "otf"):
+        for direction in ("tangential", "sagittal"):
+            q = doc.quantity(POLY + kind + "_" + direction)
+            assert q.state is QuantityState.OUT_OF_MODEL_SCOPE and q.reason == "COATING_OUT_OF_RANGE"
+            assert q.values_ref is q.convergence is None and q.quantity_id not in doc.arrays
+    for row in doc.arrays[POLY + "sampling"]:
+        assert all(line["coating_surfaces"] == ["LENS/L1-S2"] for line in row["lines"])
+    mono = analysis.imaging("image", {**SETTINGS, "polychromatic": False})
+    assert mono.quantities == doc.quantities[:len(mono.quantities)]
+    assert all(doc.arrays[key] == data for key, data in mono.arrays.items())
+
+
+@pytest.mark.parametrize(("reference", "limit_deg", "bands", "failed_lines"), [
+    ("INCIDENT_MEDIUM", 4.0, [], [0, 1]),
+    ("INCIDENT_MEDIUM", 7.0, [], []),
+    ("AIR_EQUIVALENT", 7.0, [], [0, 1]),
+    ("AIR_EQUIVALENT", 90.0, [(550, 590)], [1]),
+])
+def test_published_coating_ranges_apply_even_inside_a_table(results, reference, limit_deg, bands, failed_lines):
+    # On the rear surface the incident index is glass. Its largest AOI is below
+    # 7 degrees, but the corresponding air angle exceeds that limit.
+    validity = {"record_id": "sample", "aoi_reference": reference, "min_deg": 0, "max_deg": limit_deg,
+                "wavelength_bands_nm": bands}
+    analysis = _coated_analysis(results, max_aoi_deg=90, declared_validity=validity)
+    doc = analysis.imaging("image", {**SETTINGS, "convergence": False, "launch_grid": 64})
+    q = doc.quantity(POLY + "mtf_tangential")
+    assert q.reason == ("COATING_OUT_OF_RANGE" if failed_lines else None)
+    assert (q.values_ref is None) == bool(failed_lines)
+    samples = doc.arrays[POLY + "sampling"][0]["lines"]
+    assert [i for i, line in enumerate(samples) if line.get("reason")] == failed_lines
+
+
+def test_an_unresolved_pupil_line_cannot_silently_drop_out(monkeypatch, results):
+    _ideal_trace(monkeypatch, unresolved=True)
+    doc = results.imaging("image", {**SETTINGS, "launch_radius_beam_radii": 1})
+    q = doc.quantity(POLY + "otf_sagittal")
+    assert q.state is QuantityState.OUT_OF_MODEL_SCOPE and q.reason == "PUPIL_UNRESOLVED"
+    assert q.values_ref is q.convergence is None
+    assert doc.arrays[POLY + "sampling"][-1]["lines"][1]["reason"] == "PUPIL_UNRESOLVED"
 
 
 def _overlap(a, b, distance):

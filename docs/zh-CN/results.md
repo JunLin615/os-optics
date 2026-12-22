@@ -187,6 +187,9 @@ os-optics results ghosts run-focus --monitor focal_plane
 结果保留横向色差，不含像素响应。读取数组前先检查物理量的状态和收敛性。
 `SRC#poly.sampling` 保存各档网格和曲线，两档均有效时可在 `SRC#poly.absolute_difference`
 查看逐频绝对差。超出共同奈奎斯特频率的样本为 `null`。单色曲线仍沿用各自的像面和归一方式。
+单色和多色成像都沿用光源设定的波前。几何孔径分析中的有限物距不会自动设置本分析的点物波前。
+若参与合成的光瞳样本所需镀膜响应超出有效范围，多色曲线会标为 `COATING_OUT_OF_RANGE`，
+可在 `sampling` 中查看涉及的表面。光瞳光路无法确定时会标为 `PUPIL_UNRESOLVED`。
 
 若要对照不同膜系和传感器反射条件下的最亮像元与全片积分，可使用[鬼像采样测量](ghost-radiometry.md)。
 
