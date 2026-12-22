@@ -285,7 +285,8 @@ MIN_PYTHON = (3, 11)
 # This schema also includes
 # material physics (index reference, Sellmeier of 1-10 terms, power-series, Herzberger, temperature-Sellmeier and air models,
 # measured tables, spectral bulk loss, Schott thermo-optic data and a material temperature) and BULK_LOSS_NOT_ESTABLISHED.
-SCHEMA_VERSION = "1.13.0"
+# 1.14.0 records optional finite profile limits, opaque flanges and side walls on Engine surfaces.
+SCHEMA_VERSION = "1.14.0"
 
 # The last release of DISTRIBUTION_NAME published on PyPI and the SCHEMA_VERSION it carries. Publishing a release sets
 # both to that release's values. A published version's contracts never change in place, so tests/generate_fixtures.py
@@ -306,7 +307,7 @@ NUMERICAL_CONFIG_VERSION = "1.7.0"
 
 # Physics model versions recorded in every ValidationManifest.
 MODEL_VERSIONS: dict[str, str] = {
-    "ray_geometry": "1.2",
+    "ray_geometry": "1.3",
     "materials": "1.1",
     "fresnel": "1.0",
     "gaussian_q": "1.1",
