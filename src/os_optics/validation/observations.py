@@ -909,7 +909,7 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
             # there only in the direction it proves -- validation/metrics.py _no_arrival)
             status = Status.PASS
             lead = (partial_reach((partial_before or {}).get(obs.observation_id, ())) if fate.partial_only else
-                    f"no traced beam reaches this observation plane; light the trace does not follow as beams reaches it ({fate.describe()})")
+                    f"no traced beam reaches this observation plane, but untraced light may reach it ({fate.describe()})")
             message = f"{lead}: it receives between 0 W and {obs.power_upper_bound_W:.4g} W"
         elif fate.faint_W > 0:
             status = Status.UNKNOWN

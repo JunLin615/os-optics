@@ -166,6 +166,7 @@ def test_wall_cut_uses_the_passing_pupil_fraction_and_balances_power(thickness, 
     assert bool(clips) is chief_on_wall
     if chief_on_wall:
         assert clips[0].numerical_context["contact"] == "side_wall"
+        assert clips[0].numerical_context["pupil_rays_on_wall"] == ctx["pupil_rays_cut"]
         assert clips[0].numerical_context["pupil_rays_passing"] == ctx["pupil_rays_live"] - ctx["pupil_rays_cut"]
     assert sum(flow.power_W for flow in out.power_flows) == pytest.approx(0.001, abs=1e-12)
 

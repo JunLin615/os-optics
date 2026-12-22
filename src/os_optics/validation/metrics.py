@@ -22,7 +22,7 @@ lines (its ``source_id`` / ``source_id_b`` and ``wavelength_nm``; every line whe
   not follow may reach the plane (``validation/untraced.py``: an untraced reflection or coating transmission, light
   passing beside an element, or part of a traced beam crossing the plane where its chief ray does not, each followed by
   the probes to a known amount: ``UNTRACED_LIGHT_BOUNDED``, whatever else is unknown; the part of a beam booked
-  ``CLIPPED`` that passes the opening: ``CLIPPED``; a beam's tail on an active area it is not counted on:
+  ``CLIPPED`` that may pass the opening or the edge: ``CLIPPED``; a beam's tail on an active area it is not counted on:
   ``INCOMPLETE_ENVELOPE``): that light may reach the plane, which has no power value. A ``power_W`` /
   ``coherent_power_W`` target is graded on the interval from 0 to the bound of that light where every watt of it is light
   the probes followed to the plane and the bound is finite (a maximum at or above the bound passes, a minimum above it

@@ -317,7 +317,7 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   the power floor) and
   the power counts the traced light only. The light the trace does not follow that may reach the plane counts too
   (PHYSICS_SCOPE P10: an untraced Fresnel reflection or coating transmission, the
-  part of a beam booked `CLIPPED` that passes the opening, light passing beside an element, a beam's tail on an active
+  part of a beam booked `CLIPPED` that may pass the opening or edge, light passing beside an element, a beam's tail on an active
   area it is not counted on), each followed through the optics by a probe trace (with its own ghosts, to every order above
   `negligible_power_fraction` x the line power, within the probes' budget: the run's `max_paths` / `max_trace_steps` where
   the Project states a power rating or a target that reads this bound, otherwise each at most the Engine default,

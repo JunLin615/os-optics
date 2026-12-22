@@ -6,7 +6,8 @@ beams by a model approximation while going on physically:
 
 * **untraced branches** (``tracer.UntracedBranch``): an interface reflection or a reflector coating's transmission the
   trace does not follow, the part of a beam inside a clear aperture whose chief ray falls on the opaque rim (the whole
-  beam is booked ``CLIPPED``), the part of a beam beyond an element's support (it passes beside the element);
+  beam is booked ``CLIPPED``, and its full power bounds what might pass a side wall), the part of a beam beyond an
+  element's support (it passes beside the element);
 * **uncounted crossings**: a beam that crosses the plane beside its active area, whose Gaussian tail on the area is
   below ``capture_min_power_fraction`` (so it is not an arrival) but not negligible -- unless the plane's acceptance cone
   provably rejects every direction that tail travels in (``_arrival_power``), as it rejects a counted beam outside it;

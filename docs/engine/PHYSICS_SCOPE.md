@@ -468,6 +468,17 @@ cannot be projected onto the end aperture. Where samples pass, their share
 carries the transmitted power on the geometric pupil basis, subject to the
 usual checks on sample resolution and diffraction.
 
+When a side wall stops the whole traced packet, the `CLIPPED` issue identifies
+the owning face, contact position, wall incidence and number of live pupil
+rays hitting the wall. Other samples can stop on the opaque end face.
+The trace records no transmitted Gaussian beam. A probe for light that might
+pass the edge starts at the wall contact with its local normal. The probe
+uses the full incident power as an upper bound because the side contact
+does not determine a Gaussian overlap with the clear aperture.
+An upstream bulk-loss uncertainty already recorded for this light stays
+in the ledger once. An undeclared side wall between equal outlines leaves
+the original local edge and body checks in force.
+
 Catalog solids. The local runtime lowers a public catalog `SURFACE_SET` model
 (a cube splitter, a prism, a wedged plate, an off-axis mirror section) to posed
 planes and sag surfaces in the element frame: each surface carries the media of
@@ -3716,7 +3727,7 @@ corner, put their `erf` integral over the array on it (1e-6), never more than th
   while going on physically: an interface reflection the trace does not follow (`UNTRACED_REFLECTION`), the
   transmission of a reflector's coating (`UNTRACED_TRANSMISSION`), the Gaussian part inside the opening of a beam whose
   chief ray falls on the rim where no pupil sample passes (booked `CLIPPED` as a whole; where samples pass, the beam goes
-  on as them, P1), the part of a beam beyond an element's support (it passes
+  on as them, P1), the bound for a side-wall clip (P1), the part of a beam beyond an element's support (it passes
   beside the element; inside `APERTURE_TRUNCATION`). On a plane a traced beam of the line reaches, the power's value
   counts the traced beams; every run with an observation plane follows every branch, and the
   untraced light of the line that reaches that plane bounds its power from above as well (a weak traced beam does not

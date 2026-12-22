@@ -283,7 +283,9 @@ def report_clip(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, h: Hit
     if pk.gstate.valid:
         ctx.update(beam_radius_x_mm=pk.gstate.radius("x"), beam_radius_y_mm=pk.gstate.radius("y"))
     if h.chief_on_wall:
-        ctx["contact"] = "side_wall"
+        assert h.wall is not None
+        live = pk.alive & pk.pupil_mask()
+        ctx.update(contact="side_wall", pupil_rays_live=int(live.sum()), pupil_rays_on_wall=int((live & h.wall).sum()))
         reason = "chief ray meets the opaque side wall"
         action = "check the glass outline and beam position"
     else:
@@ -481,10 +483,14 @@ class ApertureClipping:
         return None
 
     def clipped_branch(self, pk: _Packet, surf: SurfaceG, h: Hits, chief_cos: float, p_in: float) -> None:
-        """The chief ray falls on the opaque rim beyond the clear aperture: the whole beam is booked ``CLIPPED``, but the part
-        of it inside the opening passes physically (``UntracedBranch``; the whole beam when its Gaussian state is not valid)."""
+        """Book the beam to ``CLIPPED``. Probe the part inside the opening, or bound it by the incident power
+        at a side wall or without a valid Gaussian state. The probe contributes no traced arrival."""
         if not pk.gstate.valid or h.chief_on_wall:
-            # No projection of the side wall onto the end face can bound the light that passes beside it.
+            if h.chief_on_wall:
+                # The probe's leg starts at the wall contact. The owning face may even be parallel to the
+                # ray, in which case using that face can count a plane behind the wall a second time.
+                n = h.normal[0]
+                pk = replace(pk, segment_normal=(float(n[0]), float(n[1]), float(n[2])), segment_surface=None)
             self.accounting.branch(pk, SINK_CLIPPED, surf, pk.d[0], pk.gstate, p_in)
             return
         ap_u, ap_v, ap_cos = aperture_frame(self.cfg, surf, h, chief_cos)
@@ -555,8 +561,8 @@ class ApertureClipping:
             if term is not None:
                 self.accounting.report_clip(pk, surf, h, chief_cos)
                 return term, h
-        pk.alive = pk.alive & ~cut
-        rows = np.flatnonzero(pk.alive & annulus)
+        # Keep the incident pupil live until the clip report counts wall and face contacts.
+        rows = np.flatnonzero(passing)
         n_pass, n_live = int(rows.size), int(live.sum())
         # the reference: the passing sample nearest the centroid of the passing samples (on the surface's u, v; the lowest
         # row on a tie)
@@ -575,7 +581,7 @@ class ApertureClipping:
         pk.gstate = behind
         # row 0 becomes the promoted sample
         pk.o, pk.d, pk.e1, pk.e2 = pk.o.copy(), pk.d.copy(), pk.e1.copy(), pk.e2.copy()
-        pk.opl, pk.length, pk.jones, pk.alive = pk.opl.copy(), pk.length.copy(), pk.jones.copy(), pk.alive.copy()
+        pk.opl, pk.length, pk.jones, pk.alive = pk.opl.copy(), pk.length.copy(), pk.jones.copy(), pk.alive & ~cut
         for arr in (pk.o, pk.d, pk.e1, pk.e2, pk.opl, pk.length):
             arr[0] = arr[k]
         chief_p, sample_p = power2(pk.jones[0]), power2(pk.jones[k])
