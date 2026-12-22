@@ -54,6 +54,8 @@ for point in report["samples"]:
 - `geometric_acceptance`、`bulk_acceptance` 和 `interface_acceptance` 分开反映孔径遮挡、
   介质消光和表面透射的影响。`relative_illumination` 用光谱加权后的接收量除以轴上基准，
   单位为 `1`。将可用的比值乘以 100 即得百分数。
+- 若求积点落入遮挡缝，程序会在局部重扫。`refined_nodes` 记录触发重扫的节点数。
+  若仍有未解节点（`missed_nodes`），可增加 `chord_segments` 和 `boundary_iterations`。
 - `DARK_AT_RESOLUTION` 表示两级采样都没有分辨出通光区。轴上基准缺失或为零时不报告比值。
   使用数据前请检查逐波长的 `lines` 和 `diagnostics`。两级分辨率的差不能保证捕获所有狭窄通光区。
 

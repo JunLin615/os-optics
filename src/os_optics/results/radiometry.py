@@ -99,6 +99,7 @@ class _Estimate:
     hits: int = 0
     split_chords: int = 0
     missed_nodes: int = 0
+    refined_nodes: int = 0
     failed_intersections: int = 0
     unknown_interfaces: int = 0
     unknown_bulk: set[str] = field(default_factory=set)
@@ -147,33 +148,67 @@ def _chords(line: PupilLine, radius_mm: float, rows: int, segments: int, order: 
         passing[:, 0] = False
     opened, sample_index = np.nonzero(passing)
     audit(x[opened], y[opened, sample_index])
-    row, column = np.nonzero(passing[:, :-1] != passing[:, 1:])
-    if len(row):
-        left = passing[row, column]
-        lo, hi = y[row, column], y[row, column + 1]
+    nodes, coeffs = roots_legendre(order)
+    split: set[int] = set()
+
+    def integrate(chords: np.ndarray, scan: Array, passed: np.ndarray, depth: int) -> None:
+        row, column = np.nonzero(passed[:, :-1] != passed[:, 1:])
+        if not len(row):
+            return
+        left = passed[row, column]
+        lo, hi = scan[row, column], scan[row, column + 1]
         for _ in range(iterations):
             mid = (lo + hi) * 0.5
-            same = sample(x[row], mid) == left
+            same = sample(x[chords[row]], mid) == left
             lo, hi = np.where(same, mid, lo), np.where(same, hi, mid)
-        audit(x[row], np.where(left, lo, hi))
+        inside = np.where(left, lo, hi)
+        audit(x[chords[row]], inside)
         bounds = (lo + hi) * 0.5
-        if axial and passing[0, 0]:
-            row = np.insert(row, 0, 0)
-            bounds = np.insert(bounds, 0, 0.0)
-        active = row[::2]
-        estimate.split_chords = int(np.count_nonzero(np.bincount(active) > 1))
-        a, b = bounds[::2], bounds[1::2]
-        nodes, coeffs = roots_legendre(order)
-        h = (b - a)[:, None] * 0.5
-        v = a[:, None] + h * (1.0 + nodes)
-        weights = h * coeffs * (2 * math.pi * v if axial else 2.0 / rows)
-        u, v, weights = np.repeat(x[active], order), v.ravel(), weights.ravel()
-        for k in range(0, len(u), _BATCH):
-            span = slice(k, k + _BATCH)
-            rays = line.reverse(radius_mm, u[span], v[span], power=True)
+        if depth:
+            # A rescan lies inside one open interval. Keep both known passing ends.
+            ends = scan[:, [0, -1]].ravel()
+            row = np.concatenate((row, np.repeat(np.arange(len(chords)), 2)))
+            bounds = np.concatenate((bounds, ends))
+            inside = np.concatenate((inside, ends))
+            index = np.lexsort((bounds, row))
+            row, bounds, inside = row[index], bounds[index], inside[index]
+        elif axial and passed[0, 0]:
+            row, bounds, inside = (np.insert(a, 0, 0) for a in (row, bounds, inside))
+
+        active = chords[row[::2]]
+        split.update(active[1:][active[1:] == active[:-1]].tolist())
+        batch = _BATCH // order
+        for k in range(0, len(active), batch):
+            span = slice(k, k + batch)
+            ids = active[span]
+            a, b = bounds[::2][span], bounds[1::2][span]
+            h = (b - a)[:, None] * 0.5
+            v = a[:, None] + h * (1.0 + nodes)
+            weights = h * coeffs * (2 * math.pi * v if axial else 2.0 / rows)
+            rays = line.reverse(radius_mm, np.repeat(x[ids], order), v.ravel(), power=True)
             estimate.rays += len(rays.passed)
-            estimate.missed_nodes += int(np.count_nonzero(~rays.passed))
-            estimate.add(rays, weights[span])
+            opened = rays.passed.reshape(v.shape)
+            bad = ~opened.all(axis=1)
+            if not bad.any():
+                estimate.add(rays, weights.ravel())
+                continue
+
+            # A failed Gauss node exposes a gap. Discard this interval's entire quadrature,
+            # bracket all new transitions with the probe nodes, then integrate each part afresh.
+            weights[bad] = 0
+            estimate.add(rays, weights.ravel())
+            estimate.unknown_interfaces += int(np.count_nonzero((rays.passed & rays.unknown).reshape(v.shape)[bad]))
+            grid = np.column_stack((inside[::2][span][bad], v[bad], inside[1::2][span][bad]))
+            valid = np.all(np.diff(grid, axis=1) > 0, axis=1) & (depth < 2)
+            estimate.missed_nodes += int(np.count_nonzero(~opened[bad][~valid]))
+            if valid.any():
+                inner = opened[bad][valid]
+                estimate.refined_nodes += int(np.count_nonzero(~inner))
+                mask = np.pad(inner, ((0, 0), (1, 1)), constant_values=True)
+                integrate(ids[bad][valid], grid[valid], mask, depth + 1)
+
+    integrate(np.arange(len(x)), y, passing, 0)
+    estimate.split_chords = len(split)
     estimate.failed_intersections = line.pupil.failures - before
     return estimate
 
@@ -185,7 +220,7 @@ def _failure(pair: tuple[_Estimate, _Estimate], metric: int, tolerance: float) -
     if any(e.failed_intersections for e in pair):
         return "SAG_INTERSECTION_NOT_CONVERGED", "an asphere intersection reached its iteration limit"
     if any(e.missed_nodes for e in pair):
-        return "PUPIL_GAP_UNRESOLVED", "an integration node fell in a gap missed by the chord scan"
+        return "PUPIL_GAP_UNRESOLVED", "the chord scan and local refinements could not resolve a pupil gap"
     if not coarse.hits and not fine.hits:
         return "DARK_AT_RESOLUTION", "no transmitted pupil was resolved at either sampling density"
     if metric in (1, 3) and fine.unknown_bulk:
@@ -211,13 +246,15 @@ def _report(pairs: list[tuple[_Estimate, _Estimate]], weights: list[float], tole
     estimates = [e for pair in pairs for e in pair]
     valid = row["acceptance"]["status"] == MODELED
     delta = None
-    if not any(e.no_index or e.unknown_bulk or e.unknown_interfaces or e.failed_intersections for e in estimates):
+    if not any(e.no_index or e.unknown_bulk or e.unknown_interfaces or e.failed_intersections or e.missed_nodes
+               for e in estimates):
         delta = abs(math.fsum(w * float(f.values[-1] - c.values[-1]) for (c, f), w in zip(pairs, weights, strict=True)))
     row["diagnostics"] = {
         "converged": valid, "refinement_delta_sr": delta,
         "rays": sum(e.rays for e in estimates), "hits": sum(e.hits for _, e in pairs),
         "split_chords": sum(e.split_chords for _, e in pairs),
         "missed_nodes": sum(e.missed_nodes for e in estimates),
+        "refined_nodes": sum(e.refined_nodes for e in estimates),
         "failed_intersections": sum(e.failed_intersections for e in estimates),
         "unknown_interfaces": sum(e.unknown_interfaces for e in estimates),
     }

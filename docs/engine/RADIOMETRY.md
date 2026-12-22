@@ -51,6 +51,11 @@ the meridian. Use midpoint rows along u. Along v, scan each chord, bisect every 
 then apply Gauss–Legendre quadrature separately on every open interval. Recheck passed scan points and
 the inner side of the refined boundaries for missing surface response with zero integration weight.
 
+If a Gauss node is blocked inside an open interval, discard that interval's quadrature. Use the nodes and
+both known passing ends to bracket the gap. Bisect each new transition and integrate the resulting open
+intervals separately. Allow at most two local subdivisions. A failed node outside the known passing ends or
+a remaining gap invalidates the integral. This check cannot find a gap that all the probes miss.
+
 The default fine settings are `rows=128`, `chord_segments=96`, `quadrature_order=8` and
 `boundary_iterations=18`. The comparison halves the first three and uses one fewer bisection.
 The on-axis point is always included first. Narrow openings can escape both scans. Increase both grid dimensions
@@ -94,12 +99,14 @@ Each wavelength must pass the comparison for a metric. The absolute coarse/fine 
 `relative_tolerance` times the fine estimate (default 0.01 for reverse and 0.1 for forward).
 `diagnostics.refinement_delta_sr` is the absolute difference of the two weighted estimates.
 It is a resolution check, with no confidence coverage or bound on unseen light. `split_chords` counts fine rows
-with multiple detected intervals. `hits` counts fine quadrature nodes or accepted forward samples.
+with multiple detected intervals. `refined_nodes` counts blocked probes sent for local subdivision across both
+grids and `missed_nodes` counts unresolved ones. `hits` counts the retained fine quadrature nodes or accepted
+forward samples.
 
 | Reason | Consequence |
 | --- | --- |
 | `DARK_AT_RESOLUTION` | Neither grid resolved a geometric opening in the bin. Refine before interpreting it as dark. |
-| `PUPIL_GAP_UNRESOLVED` | A node in a purportedly open interval failed. Increase chord resolution. |
+| `PUPIL_GAP_UNRESOLVED` | Local refinement could not resolve a gap. Increase chord resolution and boundary iterations. |
 | `SAG_INTERSECTION_NOT_CONVERGED` | An asphere refinement failed. The sample cannot be treated as vignetted. |
 | `INTEGRAL_NOT_CONVERGED` | The comparison exceeded its tolerance. Increase the sampling density. |
 | `MATERIAL_OUT_OF_RANGE` | A refractive index is unavailable. The line cannot be traced. |

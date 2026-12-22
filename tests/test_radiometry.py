@@ -79,6 +79,23 @@ def test_split_chords_count_both_openings_and_remove_the_central_obstruction():
     assert other["diagnostics"]["split_chords"] > 0
 
 
+def test_failed_quadrature_nodes_bracket_hidden_gaps_without_double_counting():
+    # At 0.65 mm the small circular shadow falls between the coarse chord probes.
+    request = _request(_stop(obstruction=0.1))
+    row = _point(request, [0.65], rows=128, chord_segments=12)["samples"][1]
+    assert row["diagnostics"]["refined_nodes"] > 0
+    assert row["diagnostics"]["missed_nodes"] == 0
+    assert row["diagnostics"]["split_chords"] > 0
+    expected = _disk(2, 0.65) - _disk(0.1, 0.65)
+    assert _value(row["acceptance"]) == pytest.approx(expected, rel=0.0005)
+
+    # An imprecise edge cannot reliably enclose all the new probes.
+    bad = _point(request, [0.65], rows=128, chord_segments=12, quadrature_order=32, boundary_iterations=4)["samples"][1]
+    assert bad["diagnostics"]["missed_nodes"] > 0
+    assert bad["diagnostics"]["refinement_delta_sr"] is None
+    assert bad["acceptance"]["reason"] == "PUPIL_GAP_UNRESOLVED"
+
+
 def test_illumination_cap_and_forestop_are_distinct_limits():
     cap = _point(_request(), half_angle_deg=15)
     hood = _point(_request(), hood={"radius_mm": 1, "setback_mm": 1})

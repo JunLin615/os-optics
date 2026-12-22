@@ -58,6 +58,8 @@ averages can differ from point measurements, especially at a steep falloff. Incr
 - `geometric_acceptance`, `bulk_acceptance` and `interface_acceptance` isolate the effects of clipping,
   bulk extinction, and surface transmission. `relative_illumination` in unit `1` divides the spectrally
   weighted acceptance by its axial reference. Multiply a modeled ratio by 100 to obtain percent.
+- A blocked integration node triggers a local rescan. `refined_nodes` counts those probes.
+  When any remain unresolved (`missed_nodes`), increase `chord_segments` and `boundary_iterations`.
 - `DARK_AT_RESOLUTION` means neither grid resolved a transmission region. A missing or zero
   reference suppresses every ratio. Check the per-wavelength `lines` and `diagnostics` before using
   the values. The difference between two resolutions does not bound missed narrow openings.
