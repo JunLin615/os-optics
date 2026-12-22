@@ -19,6 +19,8 @@ Repository-only notes for working on the package source. The package's reference
   [prescription export](PRESCRIPTION_EXPORT.md) describes how a coaxial Project leaves it as a sequential file.
 * [Results and export](RESULTS_AND_EXPORT.md) defines observable quantities. [Geometric imaging](GEOMETRIC_IMAGE.md),
   [linear optical networks](LINEAR_OPTICAL_NETWORK.md) and [interoperability](INTEROP.md) cover specialized outputs.
+* [Finite lens rims](FINITE_RIMS.md) defines the boundary between a surface and its surrounding glass.
+  [Direct radiometry](RADIOMETRY.md) describes the accepted pupil, angular domain and two directions of integration.
 * [Pyodide compatibility](PYODIDE_COMPATIBILITY.md) covers the browser runtime and its parity tests.
 
 Every low-level example request is an [executable fixture](../../tests/fixtures/requests), built by
