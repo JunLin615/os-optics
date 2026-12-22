@@ -403,7 +403,7 @@ def facet_patch_ids(owner: str, surf: co.MeshSurface) -> tuple[str, ...]:
 
 def _check_profile_domain(s: SurfaceG, edge: ApertureG) -> None:
     """An opaque rim still needs a real endpoint on the face. Check walls with implicit edges too."""
-    if s.geometry == "sphere" and edge.p1 > s.radius:
+    if s.geometry == "sphere" and not conic.cap_contains(s.radius, edge.p1):
         raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall exceeds the spherical cap domain", location=s.surface_id)
     if s.geometry != "sag":
         return

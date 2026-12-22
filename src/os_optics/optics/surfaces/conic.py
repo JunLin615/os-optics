@@ -23,6 +23,19 @@ def sqrt_term(surf: SurfaceG, s: Array) -> tuple[Array, NDArray[np.bool_]]:
     return np.sqrt(np.where(ok, arg, 0.0)), ok
 
 
-def bounded_root(arg: float) -> float:
+def cap_contains(radius: float, reach: float) -> bool:
+    """A cap reconstructed from clear radius plus margin can lie an ulp beyond its true equator."""
+    ratio = reach / radius
+    return ratio * ratio <= 1.0 + _EQUATOR_ROUNDOFF
+
+
+def cap_height(radius: float, rho2: Array) -> Array:
+    """Axial distance from the sphere centre, with radicand roundoff measured relative to radius squared."""
+    r2 = radius * radius
+    delta = r2 - rho2
+    return np.sqrt(np.where(delta > _EQUATOR_ROUNDOFF * r2, delta, 0.0))
+
+
+def bounded_root(arg: float, scale: float = 1.0) -> float:
     """The same square root at a scalar endpoint already restricted to the domain."""
-    return math.sqrt(arg) if arg > _EQUATOR_ROUNDOFF else 0.0
+    return math.sqrt(arg) if arg > _EQUATOR_ROUNDOFF * scale else 0.0

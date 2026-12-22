@@ -18,6 +18,7 @@ from ...scene.model import ApertureG, SurfaceG, WallG
 from .. import apertures
 from . import freeform as ff
 from . import sag as sg
+from .conic import cap_height
 
 Array = NDArray[np.float64]
 
@@ -76,7 +77,7 @@ def _height(s: SurfaceG, a: Array, b: Array) -> Array:
     if s.profile_edge is not None:
         a, b, *_ = project(s.profile_edge, a, b)
     if s.geometry == "sphere":
-        return np.sqrt(np.maximum(s.radius * s.radius - (a * a + b * b), 0.0))
+        return cap_height(s.radius, a * a + b * b)
     if s.freeform is not None:
         return ff.sag_at(s, a, b)
     return sg.sag(s, sg.transverse_s(s, a, b))[0]

@@ -38,8 +38,8 @@ def _scene(*surfaces):
     return lower_scene(design, CFG, MaterialLibrary(design.materials, CFG))[0].surfaces
 
 
-def _native(back, *, opaque=False, edge="2"):
-    model = sequence([surface(1, "0", clear="1.5"), back], ["N-BK7"], edge=edge)
+def _native(back, *, opaque=False, edge="2", front=None):
+    model = sequence([front or surface(1, "0", clear="1.5"), back], ["N-BK7"], edge=edge)
     if opaque:
         model["approximations"].append("EDGE_AS_OPAQUE_RIM")
     design = project([source(), declared_component("E", "lens", "lens", quaternion=(1, 0, 0, 0))], [plane("P", (100.0, 0.0, 0.0))])
@@ -85,6 +85,18 @@ def test_compiled_profile_stops_at_its_edge_and_the_real_flange_still_blocks():
     assert hit.point[[1, 2, 4, 5, 6, 7, 8], 2] == pytest.approx([2, 2, 1 + 0.9**4, 1 + 0.6**4, 2, 2, 2])
     assert not hit.inside[[1, 2, 4, 6, 7, 8]].any() and hit.inside[5]
     np.testing.assert_allclose(hit.normal[[1, 2, 6]], [Z, Z, Z], atol=1e-14)
+
+
+@pytest.mark.parametrize("radius, clear", [("0.3", "0.1"), ("3.6", "2.8")])
+def test_reconstructed_mount_radius_can_round_either_side_of_the_equator(radius, clear):
+    # 0.1 + 0.2 rounds high, 2.8 + 0.8 low. Both spheres end at their equators.
+    front = surface(1, "0", radius=radius, clear=clear)
+    _, scene, _ = _native(surface(2, "7", clear=radius), edge=radius, front=front, opaque=True)
+    back = scene.surfaces[scene.surface_index["E/S2"]]
+    assert back.walls[0].axial_limits == pytest.approx((float(radius) - 7, 0.0), abs=1e-12)
+    hit = _hits(back, [(5, 0, 5), (5, 0, float(radius) - 1e-8)], [(-1, 0, 0)] * 2)
+    assert hit.chief_on_wall and hit.point[0, 0] == pytest.approx(float(radius), abs=1e-12)
+    assert np.isinf(hit.t[1])
 
 
 def test_sphere_flange_can_extend_beyond_the_parent_sphere():

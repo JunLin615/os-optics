@@ -408,7 +408,7 @@ def other_root_clear(cfg: NumericalConfig, surf: SurfaceG, point: Array, d: Arra
         return True
     sphere_r = abs(surf.radius)
     support = surf.aperture_radius + surf.mount_margin + cfg.aperture_edge_tol_mm
-    rim = math.sqrt(max(sphere_r * sphere_r - support * support, 0.0))
+    rim = bounded_root(sphere_r * sphere_r - support * support, sphere_r * sphere_r)
     other = point - (2.0 * a) * d
     return float(dot(other - surf.center, surf.cap_axis)) + radius < rim
 
@@ -420,7 +420,7 @@ def inside_cap(surf: SurfaceG, point: Array, radius: float) -> bool:
     stays on the cap's side of the centre."""
     sphere_r = abs(surf.radius)
     support = surf.profile_edge.p1 if surf.profile_edge is not None else min(surf.aperture_radius + surf.mount_margin, sphere_r)
-    rim = math.sqrt(max(sphere_r * sphere_r - support * support, 0.0))
+    rim = bounded_root(sphere_r * sphere_r - support * support, sphere_r * sphere_r)
     rel = point - surf.center
     axial = float(dot(rel, surf.cap_axis))
     across = math.sqrt(max(float(dot(rel, rel)) - axial * axial, 0.0))
@@ -434,7 +434,7 @@ def cap_extent(cfg: NumericalConfig, surf: SurfaceG, point: Array, d: Array) -> 
     radius = abs(surf.radius)
     support = surf.aperture_radius + surf.mount_margin + cfg.aperture_edge_tol_mm
     profile = surf.profile_edge.p1 if surf.profile_edge is not None else support
-    rim = math.sqrt(max(radius * radius - profile * profile, 0.0))
+    rim = bounded_root(radius * radius - profile * profile, radius * radius)
     axis = surf.cap_axis
     along = float(dot(d, axis))
     across = math.sqrt(max(1.0 - along * along, 0.0))
@@ -896,7 +896,7 @@ class FootprintBounds:
             if surf.geometry == "sphere":
                 support_r = surf.aperture_radius + surf.mount_margin
                 profile = surf.profile_edge.p1 if surf.profile_edge is not None else support_r
-                rim = math.sqrt(max(surf.radius * surf.radius - profile * profile, 0.0))
+                rim = bounded_root(surf.radius * surf.radius - profile * profile, surf.radius * surf.radius)
                 normal, origin = surf.cap_axis, surf.center + rim * surf.cap_axis
                 u_axis, v_axis = surf.u_axis, surf.v_axis
                 support = None
