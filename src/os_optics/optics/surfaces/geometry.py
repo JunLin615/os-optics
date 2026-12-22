@@ -65,21 +65,38 @@ def support_of(s: SurfaceG) -> ApertureG:
     return s.outline if s.outline is not None else _dilate(s.aperture, s.mount_margin)
 
 
-def intersect(surface: SurfaceG, o: Array, d: Array, cfg: NumericalConfig, *, batch_t: Array | None = None) -> Hits:
-    """Nearest valid intersection (``t > ray_min_advance_mm``) of each ray ``o + t d`` with ``surface``.
-
-    ``batch_t`` is the unfiltered row for this surface and these very rays. If every face hit already
-    matches that nearest distance, no rim precedes a face. Equal distances also belong to the face.
-    """
+def intersect(surface: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> Hits:
+    """Nearest valid intersection (``t > ray_min_advance_mm``) of each ray ``o + t d`` with ``surface``."""
     if surface.geometry == "plane":
         hit = _intersect_plane(surface, o, d, cfg)
     elif surface.geometry == "sag":
         hit = _intersect_sag(surface, o, d, cfg)
     else:
         hit = _intersect_sphere(surface, o, d, cfg)
-    if surface.profile_edge is None and not surface.walls:
+    return _with_rims(surface, o, d, cfg, hit)
+
+
+def intersect_candidate(surface: SurfaceG, o: Array, d: Array, cfg: NumericalConfig, *,
+                        cap_t: Array | None, rim_t: Array | None) -> Hits:
+    """Complete a selected plane or sphere from its unfiltered rows on this same ray leg.
+
+    A sphere's table has already tested both roots against the cap. Reconstruct hits from that winner.
+    When the nearest row including the rim matches the face hits, no flange or wall precedes a face.
+    Ties belong to the face. Otherwise reconstruct the opaque hit including its exact normal.
+    """
+    if surface.geometry == "sphere":
+        assert cap_t is not None
+        hit = _intersect_sphere(surface, o, d, cfg, cap_t)
+    else:
+        assert surface.geometry == "plane"
+        hit = _intersect_plane(surface, o, d, cfg)
+    if rim_t is None or np.array_equal(hit.t, rim_t):
         return hit
-    if batch_t is not None and np.array_equal(hit.t, batch_t):
+    return _with_rims(surface, o, d, cfg, hit)
+
+
+def _with_rims(surface: SurfaceG, o: Array, d: Array, cfg: NumericalConfig, hit: Hits) -> Hits:
+    if surface.profile_edge is None and not surface.walls:
         return hit
     # The polished face, held rim and side walls all compete at their actual forward distances.
     t, normal, wall = rim.opaque_hit(surface, support_of(surface), o, d, hit.t, cfg)
@@ -102,7 +119,7 @@ def _support_code(ap: ApertureG) -> int:
     return _SHAPE_CODE[ap.shape] if ap.shape in _SHAPE_CODE and not ap.holes else _OTHER_SHAPE
 
 
-class _RimBatch:
+class RimBatch:
     """Compare candidate distances without constructing points and normals for every unselected face.
 
     Ordinary round walls have two constant axial limits. Their roots form a (walls, rays) table. Keep the
@@ -112,6 +129,7 @@ class _RimBatch:
     def __init__(self, surfaces: list[SurfaceG]) -> None:
         self._other: list[tuple[int, SurfaceG]] = []
         rows, flange_rows, flanges = [], [], []
+        checked_radii = []
         for i, s in enumerate(surfaces):
             if s.profile_edge is None and not s.walls:
                 continue
@@ -127,14 +145,21 @@ class _RimBatch:
                     continue
                 flange_rows.append(i)
                 flanges.append((s, support))
+                checked_radii.extend((s.profile_edge.p1, support.p1))
+            elif s.geometry == "plane":
+                checked_radii.extend(a.p1 for a in (s.aperture, support_of(s)) if a.shape in ("circle", "d_shape"))
             if s.walls:
                 rows.append(i)
+        self._largest_radius = max(checked_radii, default=None)
         self._flange_rows = np.asarray(flange_rows, dtype=np.int64)
         self._flanges = rim.RoundFlanges(flanges) if flanges else None
         self._rows = np.asarray(rows, dtype=np.int64)
         self._walls = rim.RoundWalls([surfaces[i] for i in rows]) if rows else None
 
     def apply(self, times: Array, o: Array, d: Array, cfg: NumericalConfig) -> Array:
+        if self._largest_radius is not None:
+            # Like apertures.inside, reject an overflowing square instead of accepting an infinite disc.
+            apertures.squared_radius(self._largest_radius + cfg.aperture_edge_tol_mm)
         if self._walls is not None:
             times[self._rows] = np.minimum(times[self._rows], self._walls.times(o, d, cfg))
         if self._flanges is not None:
@@ -161,8 +186,8 @@ class PlaneBatch:
     Applies exactly the same support rule as ``_intersect_plane`` (clear aperture dilated by the mount ring); the tracer uses the
     resulting times only to choose the next surface and then evaluates the chosen surface with ``intersect``."""
 
-    def __init__(self, surfaces: list[SurfaceG]) -> None:
-        self._rims = _RimBatch(surfaces)
+    def __init__(self, surfaces: list[SurfaceG], *, separate_rims: bool = False) -> None:
+        self._rims = None if separate_rims else RimBatch(surfaces)
         self.origin = np.array([s.origin for s in surfaces], dtype=np.float64).reshape(-1, 3)
         self.normal = np.array([s.normal for s in surfaces], dtype=np.float64).reshape(-1, 3)
         self.u_axis = np.array([s.u_axis for s in surfaces], dtype=np.float64).reshape(-1, 3)
@@ -186,8 +211,9 @@ class PlaneBatch:
         self._direction_terms: tuple[Array, list[tuple[Array, Array]]] | None = None
 
     def times(self, o: Array, d: Array, cfg: NumericalConfig) -> Array:
-        """Include the held flanges and side walls that compete with the simple faces."""
-        return self._rims.apply(self._face_times(o, d, cfg), o, d, cfg)
+        """Include flanges and side walls unless the caller batches them across both face types."""
+        times = self._face_times(o, d, cfg)
+        return times if self._rims is None else self._rims.apply(times, o, d, cfg)
 
     def _face_times(self, o: Array, d: Array, cfg: NumericalConfig) -> Array:
         """``(P, N)`` ray parameters, ``inf`` where the ray misses the plane's support.
@@ -280,8 +306,8 @@ class SphereBatch:
     aperture grown by the mount ring); the tracer uses the resulting times only to choose the next surface and then
     evaluates the chosen surface with ``intersect``."""
 
-    def __init__(self, surfaces: list[SurfaceG]) -> None:
-        self._rims = _RimBatch(surfaces)
+    def __init__(self, surfaces: list[SurfaceG], *, separate_rims: bool = False) -> None:
+        self._rims = None if separate_rims else RimBatch(surfaces)
         self.center = np.array([s.center for s in surfaces], dtype=np.float64).reshape(-1, 3)
         self.cap_axis = np.array([s.cap_axis for s in surfaces], dtype=np.float64).reshape(-1, 3)
         # (S, N) layout: every sphere quantity as a contiguous (S, 1) column, so each product runs along the rays
@@ -293,8 +319,9 @@ class SphereBatch:
                                for s in surfaces], dtype=np.float64)[:, None]
 
     def times(self, o: Array, d: Array, cfg: NumericalConfig) -> Array:
-        """Include the held flanges and side walls that compete with the simple faces."""
-        return self._rims.apply(self._face_times(o, d, cfg), o, d, cfg)
+        """Include flanges and side walls unless the caller batches them across both face types."""
+        times = self._face_times(o, d, cfg)
+        return times if self._rims is None else self._rims.apply(times, o, d, cfg)
 
     def _face_times(self, o: Array, d: Array, cfg: NumericalConfig) -> Array:
         """``(S, N)`` ray parameters, ``inf`` where the ray misses the sphere's cap or its support.
@@ -365,7 +392,7 @@ def _intersect_plane(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> H
     return Hits(t, point, normals, inside, u, v)
 
 
-def _intersect_sphere(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> Hits:
+def _sphere_roots(s: SurfaceG, o: Array, d: Array) -> tuple[Array, Array]:
     oc = o - s.center
     b = dot(d, oc)
     cc = dot(oc, oc) - s.radius * s.radius
@@ -377,12 +404,17 @@ def _intersect_sphere(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> 
     with np.errstate(divide="ignore", invalid="ignore"):
         t_a = np.where(has, q, np.inf)
         t_b = np.where(has & (q != 0.0), cc / np.where(q != 0.0, q, 1.0), np.inf)
+    return t_a, t_b
+
+
+def _intersect_sphere(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig, cap_t: Array | None = None) -> Hits:
     best_t = np.full(o.shape[0], np.inf)
     best_pt = np.zeros_like(o)
     best_in = np.ones(o.shape[0], dtype=bool)
     best_u = np.zeros(o.shape[0])
     best_v = np.zeros(o.shape[0])
-    for t in (t_a, t_b):
+    roots = _sphere_roots(s, o, d) if cap_t is None else (cap_t,)
+    for t in roots:
         t = np.where(np.isfinite(t) & (t > cfg.ray_min_advance_mm), t, np.inf)
         pt = o + np.where(np.isfinite(t), t, 0.0)[:, None] * d
         rel = pt - s.center

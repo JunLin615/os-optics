@@ -8,7 +8,7 @@ import pytest
 from os_optics.config import DEFAULT_NUMERICAL_CONFIG as CFG
 from os_optics.math.vectors import dot
 from os_optics.optics.surfaces import rim
-from os_optics.optics.surfaces.geometry import PlaneBatch, SphereBatch, intersect
+from os_optics.optics.surfaces.geometry import PlaneBatch, RimBatch, SphereBatch, intersect, intersect_candidate
 from os_optics.scene.model import ApertureG, InteractionG, SurfaceG
 
 
@@ -87,15 +87,44 @@ def test_selected_hit_reuses_only_a_matching_unfiltered_row(batch_type, row, mon
         o, d = origins[:n], directions[:n]
         table = batch.times(o, d, CFG)
         table.setflags(write=False)
-        got = intersect(s, o, d, CFG, batch_t=table[0])
+        cap = batch_type([s], separate_rims=True).times(o, d, CFG)[0] if batch_type is SphereBatch else None
+        got = intersect_candidate(s, o, d, CFG, cap_t=cap, rim_t=table[0])
         # Only a packet that actually meets the rim needs the opaque contact and its normal.
         assert len(calls) == (0 if n == 1 else 1)
-        for name in ("t", "point", "normal", "inside", "u", "v", "wall"):
-            a, b = getattr(got, name), getattr(want, name)
-            if b is None:
-                assert a is None
-            else:
-                assert a.shape == b.shape and a.tobytes() == b.tobytes()
+        _same_hit(got, want)
+
+
+def _same_hit(got, want):
+    for name in ("t", "point", "normal", "inside", "u", "v", "wall"):
+        a, b = getattr(got, name), getattr(want, name)
+        if b is None:
+            assert a is None
+        else:
+            assert a.shape == b.shape and a.tobytes() == b.tobytes()
+
+
+def test_a_plain_sphere_can_replay_its_exact_cap_winner_without_a_rim_row():
+    sphere, _ = _round_pair(np.eye(3), (0, 0, 0))
+    s = replace(sphere, walls=(), profile_edge=None, mount_margin=0.5)
+    batch = SphereBatch([s], separate_rims=True)
+    o, d = _rays()
+    for origins, directions in ((o, d), (o + d, -d), (o[::-2], d[::-2])):
+        cap = batch.times(origins, directions, CFG)[0]
+        cap.setflags(write=False)
+        got = intersect_candidate(s, origins, directions, CFG, cap_t=cap, rim_t=None)
+        _same_hit(got, intersect(s, origins, directions, CFG))
+
+
+def test_aperture_square_overflow_still_refuses_the_contact():
+    sphere, plane = _round_pair(np.eye(3), (0, 0, 0))
+    cfg = CFG.model_copy(update={"aperture_edge_tol_mm": 1e200})
+    o, d = np.array([[0.5, 0.0, 3.0]]), np.array([[0.0, 0.0, -1.0]])
+    with np.errstate(over="ignore"):
+        for s, batch in ((sphere, SphereBatch), (plane, PlaneBatch)):
+            with pytest.raises(OverflowError, match="square overflows"):
+                intersect(s, o, d, cfg)
+            with pytest.raises(OverflowError, match="square overflows"):
+                batch([s]).times(o, d, cfg)
 
 
 def test_a_retired_ray_cannot_create_a_finite_wall_distance():
@@ -109,3 +138,24 @@ def test_a_retired_ray_cannot_create_a_finite_wall_distance():
             got = batch([s]).times(o, d, CFG)[0]
             assert got.tobytes() == intersect(s, o, d, CFG).t.tobytes()
             assert np.isinf(got[[1, 5, 7, 9, 11, 13]]).all()
+
+
+def test_a_single_rim_table_can_mix_planes_and_spheres_with_plain_and_tilted_faces():
+    pair = _round_pair(np.eye(3), (0, 0, 0))
+    oblique = _round_pair(np.array([[0.8, 0, -0.6], [0, 1, 0], [0.6, 0, 0.8]]), (0.1, -0.6, 0.3))
+    o, d = _rays()
+    spheres = [pair[0], oblique[0], replace(pair[0], walls=())]
+    planes = [pair[1], oblique[1]]
+    table = RimBatch([*planes, *spheres])
+    for origins, directions in ((o, d), (o + d, -d)):
+        caps = SphereBatch(spheres, separate_rims=True).times(origins, directions, CFG)
+        flats = PlaneBatch(planes, separate_rims=True).times(origins, directions, CFG)
+        faces = np.vstack([flats, caps])
+        expected = np.stack([intersect(s, origins, directions, CFG).t for s in [*planes, *spheres]])
+        assert (expected < faces).any()
+        nearest = table.apply(faces, origins, directions, CFG)
+        assert nearest.tobytes() == expected.tobytes()
+        for i, sphere in enumerate(spheres):
+            hit = intersect_candidate(sphere, origins, directions, CFG, cap_t=caps[i], rim_t=nearest[i + len(planes)])
+            want = intersect(sphere, origins, directions, CFG)
+            _same_hit(hit, want)
