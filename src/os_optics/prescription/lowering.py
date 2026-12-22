@@ -202,6 +202,63 @@ def _samples(limit: Decimal) -> list[Decimal]:
         return [limit * i / RADIAL_SAMPLES for i in range(RADIAL_SAMPLES + 1)]
 
 
+def _radial_sag_range(profile: PrescriptionSurfaceV1, edge: Decimal) -> tuple[Decimal, Decimal]:
+    """Enclose a radial (or cylindrical) sag from its vertex to its own edge, including interior extrema.
+
+    The conic slope is monotone up to a possible vertical tangent. Bound the polynomial slope by
+    interval Horner evaluation in r². Wherever the sum can change sign, bound the sag from both
+    endpoints and subdivide until the bracket cannot matter on the envelope scale. Even on reaching
+    the work limit, keep the outer bounds, never just a sampled extremum.
+    """
+    zero = Decimal(0)
+    end = profile.profile_sag(edge * edge)
+    if not profile.aspheric_coefficients and not profile.linear_sag_coefficient:
+        return min(zero, end), max(zero, end)
+
+    radius = Decimal(profile.radius_mm) if profile.radius_mm else None
+    conic = 1 + Decimal(profile.conic or 0)
+    linear = Decimal(profile.linear_sag_coefficient or 0)
+    terms = tuple((4 + 2 * j) * Decimal(a) for j, a in enumerate(profile.aspheric_coefficients or ()))
+
+    def conic_slope(r: Decimal) -> Decimal:
+        if radius is None:
+            return zero
+        disc = radius * radius - conic * r * r
+        return (r / disc.sqrt() if disc > 0 else Decimal("Infinity")).copy_sign(radius)
+
+    low, high = min(zero, end), max(zero, end)
+    stack = [(zero, edge, zero, end, zero, conic_slope(edge))]
+    splits_left = 4096
+    while stack:
+        a, b, za, zb, ca, cb = stack.pop()
+        lo = hi = zero
+        for coefficient in reversed(terms):
+            lo = coefficient + lo * (a * a if lo >= 0 else b * b)
+            hi = coefficient + hi * (b * b if hi >= 0 else a * a)
+        lo = min(ca, cb) + linear + lo * (a**3 if lo >= 0 else b**3)
+        hi = max(ca, cb) + linear + hi * (b**3 if hi >= 0 else a**3)
+        if lo >= 0 or hi <= 0:
+            continue  # monotone, both endpoints already included
+
+        width = b - a
+        bottom = max(za + lo * width, zb - hi * width)
+        top = min(za + hi * width, zb - lo * width)
+        if bottom >= low and top <= high:
+            continue
+        mid = (a + b) / 2
+        if (splits_left == 0 or mid in (a, b)
+                or max(low - bottom, top - high) <= ENVELOPE_QUANTUM / 100):
+            low, high = min(low, bottom), max(high, top)
+            continue
+        splits_left -= 1
+        zm = profile.profile_sag(mid * mid)
+        cm = conic_slope(mid)
+        low, high = min(low, zm), max(high, zm)
+        stack.append((mid, b, zm, zb, cm, cb))
+        stack.append((a, mid, za, zm, ca, cm))
+    return low, high
+
+
 def _held(group: _Group, index: int, rho: Decimal, along) -> Decimal | None:
     """Sag of the element's surface ``index`` at radius ``rho`` along a direction, held flat beyond its own edge
     (``SurfaceSequenceModelV1.held_sag_at``); ``None`` outside the profile's domain."""
@@ -775,6 +832,13 @@ class _Lowering:
                     z_values.append(group.z[0])
                     continue
                 for index, z in enumerate(group.z):
+                    profile = group.profiles[index]
+                    if profile.sag is None:
+                        # The continuation out to the body's outline is flat at the individual rim.
+                        edge = group.model.surface_edge_mm(index)[0]  # type: ignore[union-attr]
+                        z_values.extend(z + group.axis_sign * h for h in _radial_sag_range(profile, edge))
+                        continue
+                    # Two-variable freeforms still use the directional search.
                     for rho in _samples(group.edge):
                         for along_y in _directions(group):
                             z_values.append(z + _held(group, index, rho, along_y))  # type: ignore[operator]

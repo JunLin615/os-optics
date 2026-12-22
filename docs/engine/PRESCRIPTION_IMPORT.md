@@ -307,7 +307,10 @@ MY_AR,,900,30,0.022,0.006,0.968,0.993,0.2,0.5
 - **The unit.** One `COMPOUND` model holds every element and stop at its position along +Z; the unit's origin is the
   first surface's vertex. Its envelope is a cylinder around all members, and its ports are `IN` (front) and `OUT`
   (rear), both along +Z. The model ids are `<model_id>` for the unit and `<model_id>-L1`, `<model_id>-L2`, ...,
-  `<model_id>-STOP` for the members.
+  `<model_id>-STOP` for the members. For radial and cylindrical profiles, the axial extent includes
+  interior extrema and each surface's own edge before any flat continuation. The importer bounds
+  the slope on successive radial intervals, keeps outer bounds at its subdivision limit and rounds
+  the envelope outward to 0.000001 mm. Two-variable freeforms still use directional sampling.
 - **Materials and coatings.** Every material and coating used is stored in the Project (`model_materials`,
   `model_coatings`), so the Project holds the complete lens and does not change when the catalog is updated. A glass
   copied from the catalog keeps the published basis with `; copied from public optical catalog <version>` appended:
