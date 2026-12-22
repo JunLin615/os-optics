@@ -150,6 +150,20 @@ os-optics results ghosts run-focus --monitor focal_plane
 表面反射形成的鬼像，并给出未列出鬼像光功率的上界。每条命令输出一个 `opensci.analysis_result`
 文档：各物理量及其状态、区间和收敛依据，所用模型及其有效性检查，以及完整性说明。
 
+对包含多条谱线的光源，可在 `results imaging` 的 `--request` JSON 文件中设置
+`"polychromatic": true`。例如，光源含有 587.5618 和 600 nm 两条谱线时，可使用以下请求。
+
+```json
+{"polychromatic": true, "wavelengths_nm": [587.5618, 600], "spectral_weights": [2, 1], "frequencies_cyc_per_mm": [0, 25, 50, 100]}
+```
+
+省略 `spectral_weights` 时采用光源各谱线的相对功率。以光源 `SRC` 为例，
+`SRC#poly.mtf_tangential` 和 `SRC#poly.mtf_sagittal` 分别给出子午和弧矢方向的多色 MTF。
+各谱线在光源中首条入选谱线的像面上计算复光学传递函数，逐色按零频归一后加权，再取模。
+结果保留横向色差，不含像素响应。读取数组前先检查物理量的状态和收敛性。
+`SRC#poly.sampling` 保存各档网格和曲线，两档均有效时可在 `SRC#poly.absolute_difference`
+查看逐频绝对差。超出共同奈奎斯特频率的样本为 `null`。单色曲线仍沿用各自的像面和归一方式。
+
 ```bash
 os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \
   --wavelength-nm 780 --shape 400 600 --pixel-pitch-mm 0.015 --launch-grid 128 \

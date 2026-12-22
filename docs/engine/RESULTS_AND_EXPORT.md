@@ -1464,6 +1464,28 @@ its model basis (`models`: the geometric ray bundle, the geometric MTF and the s
 per axis (with `convergence` true). `arrays` holds per field `rays` (launch disc, `pupil` -- `APERTURE` or `LAUNCH_DISC` -- and `pupil_search_radii`, rays arrived, path and crossing, reference point, axes, sphere radius), `psf` (window share of the light, half width, samples,
 peak, Nyquist and cut-off frequencies, kernel; with `include_psf_map` the map in 1/µm²) and `encircled_energy`. `settings.random_seed` is null: the sampling is deterministic.
 
+**Polychromatic transfer.** With `polychromatic: true` and diffraction enabled, the analysis also returns
+`<source>#poly.` quantities for each beam source (analysis version 1.3). The default remains version 1.2 and
+the per-line quantities keep their original meanings. A request may give positive `spectral_weights` in
+`wavelengths_nm` order. Otherwise each source supplies the selected lines' relative powers. Selected
+wavelengths must match distinct source lines within 10⁻⁶ nm. A missing or ambiguous selection gives
+`IMAGING_INVALID`. Each source is combined independently.
+
+Under that prefix, `spectrum` records the source line ids, wavelengths (nm), normalized weights and their
+origin. `rays` identifies the shared plane. `otf_tangential` and `otf_sagittal` give [real, imaginary] pairs,
+and `mtf_tangential` and `mtf_sagittal` give their magnitudes. All four use `frequencies_cyc_per_mm` in
+request order or 33 frequencies up to the largest fine-grid cutoff. Samples beyond any contributing
+map's Nyquist frequency are null. When all are beyond it the quantity has no array and reports
+`BEYOND_NYQUIST`. A missing input withholds the combined curves. Estimates retain the contributing
+lines' assumptions and failed validity checks.
+
+`sampling` holds the curves and each line's common-plane OTF and sampling diagnostics on each launch grid. With two valid
+grids, `absolute_difference` gives the absolute change at every resolved frequency, using complex distance
+for OTF. The maximum is the quantity's `convergence.difference`, with an absolute tolerance of 0.03.
+An unusable coarse grid leaves the fine result available with `converged: false` and no difference.
+With `convergence: false` there is one sample grid and no refinement check. See
+[the physical model](PHYSICS_SCOPE.md#p10h-imaging-analysis-point-spread-function-and-mtf-from-the-trace).
+
 Model scope: where the run found a field's light outside an element's published model (a `model_scope_issues` finding whose `affected_arrivals` on the plane include the arrivals the field analyses: the line's strongest route at the plane, in both polarization components, at the `crossing_index` asked for, else its last crossing), every number of the field that reads what the finding touches is `OUT_OF_MODEL_SCOPE` (reason the finding's code), keeps its value, and carries a `value_basis` of kind `ESTIMATE` with the finding's validity checks of that light (`parameter`, `minimum` / `maximum` as published, `observed`, `within` false, `setting` of a single point's tolerance, `at` the element, `code`). A finding about a coating's or polarization element's coefficients leaves `image_space_na`, `geometric_spot_rms_radius`, `opd_rms_waves` and `opd_pv_waves` as they are. Another line on the same plane whose light the model covers keeps its quantities.
 
 Execution: the analysis has no resource budget of its own, so it runs to its end (`COMPLETED`); a field or a quantity that is not available says so in its own state and reason (a requested field that is not a beam source: one `NOT_APPLICABLE` row).

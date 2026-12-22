@@ -2959,6 +2959,31 @@ not known (`GEOMETRIC_REGIME_UNKNOWN`, `UNKNOWN`). In both cases the geometric c
 comparison. Only where a source's two polarization components do not form one spot is there no curve. Outside its domain any other quantity is `OUT_OF_MODEL_SCOPE` with that reason;
 the geometric spot, the numerical aperture and (where defined) the wavefront stay. Each field's model bases carry their checks (`models`).
 
+**Polychromatic OTF.** The optional [imaging request](RESULTS_AND_EXPORT.md#imaging-analysis) retains
+the scalar or vector Debye propagation above, including the irradiance of each ray and its polarization
+components. The first selected line in source order on the finest requested grid sets one origin, image
+axis and tangential and sagittal directions. Each line's local reference point is projected onto that
+plane. When the planes differ, [the imaging calculation](../../src/os_optics/results/imaging.py)
+recomputes the direction cosines, solid angles and optical path differences for the shared plane.
+Only piston is removed. The Fourier kernel uses the physical displacement from the shared origin,
+so a line displaced by Δx mm has phase −2π f Δx at f cycles/mm. All lines must traverse the same
+surfaces to the same crossing and propagate forward in the common frame.
+
+For each direction, [the OTF sum](../../src/os_optics/results/imaging_otf.py) is
+`Σᵢ wᵢ Σⱼ Iᵢⱼ exp(−2π i f xᵢⱼ) / Σⱼ Iᵢⱼ`, where each line spread `Iᵢ` comes from its sampled PSF
+and the positive spectral weights sum to one. MTF is the magnitude of that sum. Per-line DC
+normalization removes the overall throughput factor while preserving spatial variations across the pupil.
+The result models optical contrast without pixel response. Window truncation still affects the shape.
+The PSF map must resolve the optical cutoff and meet the same light-share and pupil-sampling checks.
+The grid comparison measures sensitivity to launch density at fixed map sampling. It does not bound
+window, spectral or model error.
+
+[The polychromatic tests](../../tests/test_imaging_polychromatic.py) compare full curves with the
+analytic autocorrelation of circular and centrally obscured pupils, including a small aperture.
+Two ideal images separated by 10 µm along the tangential axis acquire opposite OTF phases at
+50 cycles/mm. The sagittal contrast is retained. A two-line refractive singlet exercises the trace,
+the source weights and the archived refinement evidence.
+
 **Validated** (`tests/test_imaging.py`; tolerances set before the first run): an aberration-free F/8 plano-hyperbolic singlet (conic `-n²`) against the Airy pattern -- numerical aperture
 1/16 (2e-3), Strehl 1 (1e-3), the MTF `(2/π)(acos ν - ν sqrt(1 - ν²))` (0.01), the 80 % radius from `1 - J0² - J1²` (1 %). Also checked:
 the double-Gauss fixture (about F/3) on axis and at 5° (scalar; the MTF below the same pupil's diffraction limit; equal tangential and sagittal MTF on axis, different off

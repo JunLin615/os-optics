@@ -167,6 +167,22 @@ window faces, with a bound on the light of the ghosts not listed. Each prints an
 `opensci.analysis_result` document: quantities with their state, interval and convergence
 evidence, the models used with their validity checks, and a completeness statement.
 
+For a source with several spectral lines, set `"polychromatic": true` in the JSON file passed to
+`results imaging` with `--request`. For example, a source with lines at 587.5618 and 600 nm can use
+
+```json
+{"polychromatic": true, "wavelengths_nm": [587.5618, 600], "spectral_weights": [2, 1], "frequencies_cyc_per_mm": [0, 25, 50, 100]}
+```
+
+Omit `spectral_weights` to use the source's relative powers. The `SRC#poly.mtf_tangential` and
+`SRC#poly.mtf_sagittal` curves for source `SRC` combine complex optical transfer functions on the
+first selected source line's image plane. Each line is normalized at zero frequency. This retains
+lateral colour and excludes pixel response. Inspect the quantity's state and convergence before
+using its array. The `SRC#poly.sampling` entries retain the launch grids and their curves, with
+per-frequency differences in `SRC#poly.absolute_difference` when both grids are valid. A null
+sample lies above the shared Nyquist frequency. The individual lines keep their own image planes
+and their original normalization.
+
 ```bash
 os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \
   --wavelength-nm 780 --shape 400 600 --pixel-pitch-mm 0.015 --launch-grid 128 \
