@@ -14,7 +14,7 @@ from os_optics.optics.materials.library import MaterialLibrary
 from os_optics.optics.surfaces.sag import sag, sag_ds, sqrt_term
 from os_optics.prescription import PrescriptionImportError, export_prescription, extract_surface_table, read_prescription_project
 from os_optics.prescription.ir import EdgeLimits
-from os_optics.prescription.project import project_from_prescription
+from os_optics.prescription import _import_models, project_from_prescription
 from os_optics.prescription.zmx import read_zmx
 from os_optics.prescription.zmx_writer import write_zmx
 from os_optics.scene.lower import lower_scene
@@ -47,6 +47,19 @@ DISZ 5
 SURF 3
 DIAM 4 1
 """
+
+
+@pytest.mark.parametrize("form", [
+    "TYPE EVENASPH\nPARM 1 -.25\nPARM 2 .125",
+    "TYPE XASPHERE\nXDAT 1 2\nXDAT 2 2\nXDAT 3 -1\nXDAT 4 2",
+    "TYPE XASPHERE\nXDAT 1 2\nXDAT 2 3.2\nXDAT 3 -2.56\nXDAT 4 13.1072",
+])
+def test_import_encloses_quadratic_xy_extremum_between_sample_rings(form, catalog):
+    edge = "CURV 0\nDIAM 1.24 1\nMEMA 1.24 1"
+    rx = read_zmx(_lens(f"{form}\n{edge}", edge))
+    unit = _import_models(rx, catalog=catalog).optical_models[0].model
+    # All three forms state z = -r²/4 + r⁴/8. A 64-ring sample misses the minimum at 1 mm.
+    assert D("-.125002") <= D(unit.envelope.z_min_mm) <= D("-.125")
 
 
 def _extended(norm="2", a2="0"):

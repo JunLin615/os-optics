@@ -44,6 +44,7 @@ from ..composition.rotation import normalize_quaternion
 from ..project_document import parse_project_document
 from .export_report import DEGRADED, EXACT, REFUSED, ExportCode as C, ExportEntry
 from .ir import air_to_vacuum_nm
+from .profile_bounds import radial_quadratic, radial_sag_range
 
 SCHEMA = "opensci.surface_table"
 SCHEMA_VERSION = 1
@@ -268,34 +269,14 @@ def _field_names(model, allowed: set[str]) -> list[str]:
     return sorted(name for name in type(model).model_fields if name not in allowed and getattr(model, name) is not None)
 
 
-def _r2_term(sag) -> Decimal | None:
-    """The ``r^2`` coefficient of an additive XY polynomial that is exactly ``a (x^2 + y^2)`` with a unit normalization
-    radius (how an import states a .zmx ``EVENASPH`` ``r^2`` term); ``None`` for any other shape."""
-
-    if getattr(sag, "kind", None) != "XY_POLYNOMIAL" or Decimal(str(sag.normalization_radius_mm)) != 1:
-        return None
-    terms = {(t.x_power, t.y_power): Decimal(str(t.value_mm)) for t in sag.terms}
-    if set(terms) != {(2, 0), (0, 2)} or terms[(2, 0)] != terms[(0, 2)] or not terms[(2, 0)]:
-        return None
-    return terms[(2, 0)]
-
-
-#: Radii (fractions of the outline) at which an end surface's sag is sampled to bound the element along the axis.
-EXTENT_SAMPLES = 64
-
-
 def _extent(element: "_Element", front: bool) -> Decimal:
-    """The least (``front``) or greatest z (Project frame) of an end element's outer face over its outline: a plate's plane,
-    or the face's vertex plus its sag sampled from the axis to the mechanical semi-diameter. ``ValueError`` when the sag
-    is not defined there."""
-
+    """Bound the outer face up to its own rim, including extrema between sampled radii."""
     if element.kind == "STOP":
         return element.order_z
     index = 0 if front else len(element.model.surfaces) - 1
-    surface = element.surfaces[index]
-    edge = surface.mechanical_semi_diameter_mm or surface.clear_semi_diameter_mm
-    sags = [element.model.held_sag_at(index, edge * k / EXTENT_SAMPLES) for k in range(EXTENT_SAMPLES + 1)]
-    return surface.z_mm + (min(sags) if front else max(sags))
+    edge = element.model.surface_edge_mm(index)[0]
+    low, high = radial_sag_range(element.model.surfaces[index], edge)
+    return element.surfaces[index].z_mm + (low if front else high)
 
 
 class _Extraction:
@@ -378,7 +359,7 @@ class _Extraction:
                 refused = True
             r2 = None
             if surface.sag is not None:
-                r2 = _r2_term(surface.sag)
+                r2 = radial_quadratic(surface.sag)
                 if r2 is None:
                     self.refuse(C.SURFACE_TYPE_UNREPRESENTABLE, f"the {getattr(getattr(surface.sag, 'form', surface.sag), 'kind', 'two-variable')} "
                                 "sag is not exported (only an r^2 term written as a rotationally symmetric XY polynomial is)", where, "sag")

@@ -404,10 +404,12 @@ def merge_into_project(project: Any, imported: PrescriptionImport, *, instance_i
         raise refuse(_E.PROJECT_INVALID, f"the Project with the import is not valid: {_contract_text(exc)}") from None
 
 
-from .project import read_prescription_project
+# The project reader uses _import_models above. Import it after the shared conversion helpers.
+from .project import project_from_prescription, read_prescription_project  # noqa: E402
 
 __all__ = [
     "read_prescription_project",
+    "project_from_prescription",
     "WRITE_FORMATS",
     "PrescriptionExport",
     "SurfaceTable",
