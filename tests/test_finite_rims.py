@@ -285,6 +285,10 @@ def test_two_turns_in_the_last_conic_cell_cannot_hide_a_crossing(outer):
     assert (error.code, error.reason, error.zone) == ("SURFACES_INTERSECT", "FINITE_BODY_INTERSECTION", "CLEAR_APERTURE")
     comparison = gap["profile_comparison"]
     assert comparison["common_min_thickness_mm"] <= witness
+    # At a radius rounded to 1.0000 the thickness is positive. The reported
+    # coordinate must still be a witness to the negative thickness.
+    reported = float(error.message.split("mm thick at (")[1].split(",")[0])
+    assert back.z(reported, 0) - front.z(reported, 0) == pytest.approx(comparison["common_min_thickness_mm"], abs=1e-12)
     assert comparison["checked_clear_min_thickness_mm"] <= witness
     assert comparison["at_untrimmed_minimum"]["untrimmed_thickness_mm"] <= witness
     assert gap["min_at_mm"][0] == pytest.approx(0.99999556, abs=1e-6)
@@ -311,6 +315,7 @@ def test_a_flat_finish_on_an_unrelated_face_preserves_the_overlap_with_the_first
         (error,) = pair_issues(a, placed)
         assert error.code == "OPTICAL_BODIES_OVERLAP" and error.value_mm == 0.00003
         assert error.position_mm == (1.0, 0.0, 1.399985)
+        assert "1.399985" in error.message and "overlap by 0 mm" not in error.message
         assert "S1-S2" in error.message and "S3-S4" not in error.message
         with pytest.raises(LocalRunError, match="OPTICAL_BODIES_OVERLAP"):
             lower_project(doc, flat_rims=rims)

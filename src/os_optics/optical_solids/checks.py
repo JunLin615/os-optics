@@ -634,7 +634,7 @@ def _thickness_issues(body: OpticalBody, band: EdgeThicknessBand = DEFAULT_EDGE_
             issues.append(SolidIssue(
                 "SURFACES_INTERSECT", ERROR,
                 f"surfaces {surfaces[k].surface_id} and {surfaces[k + 1].surface_id} cross: {what} is {info['minimum']:.9g} mm thick "
-                f"at ({_r(x, 4):g}, {_r(y, 4):g}) mm, {zone}",
+                f"at ({x:.12g}, {y:.12g}) mm, {zone}",
                 body.instance_id, body.member_id, surfaces[k].surface_id, other_surface_id=surfaces[k + 1].surface_id,
                 local_position_mm=where, value_mm=_r(info["minimum"]), zone=_zone(in_clear), reason="FINITE_BODY_INTERSECTION"))
         elif crossing is not None and crossing[0] < -TOLERANCE_MM:
@@ -693,7 +693,7 @@ def _crossing_issue(body: OpticalBody, front: Any, back: Any, crossing: tuple[fl
     return SolidIssue(
         "SURFACES_INTERSECT", ERROR,
         f"surfaces {front.surface_id} and {back.surface_id} cross inside the clear aperture of {holder.surface_id}: {what} is "
-        f"{value:.9g} mm thick at ({_r(x, 4):g}, {_r(y, 4):g}) mm between their profiles{because}. "
+        f"{value:.9g} mm thick at ({x:.12g}, {y:.12g}) mm between their profiles{because}. "
         f"Review the profile extents and the physical rim before tracing.", body.instance_id, body.member_id, front.surface_id,
         other_surface_id=back.surface_id, local_position_mm=_rv((x, y, z if z is not None else front.vertex_z)),
         value_mm=_r(value), zone=ZONE_CLEAR_APERTURE, reason="PROFILE_EXTRAPOLATION" if held else "FINITE_BODY_INTERSECTION",
@@ -1119,7 +1119,7 @@ def pair_issues(a: PlacedBody, b: PlacedBody) -> list[SolidIssue]:
     if found is None or found.depth < -(TOLERANCE_MM + allowance):
         return []
     position = _rv(found.position)
-    at = ", ".join(f"{v:g}" for v in _rv(position, 4))
+    at = ", ".join(f"{v:.12g}" for v in position)
     tessellated = " and ".join(body.label for body in (a.body, b.body) if body.allowance_mm > 0.0)
     if found.depth > TOLERANCE_MM + allowance:
         beyond = (f", more than the {_r(allowance, 6):g} mm the tessellated facets of {tessellated} may lie from the part's true surface"
