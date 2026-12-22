@@ -213,9 +213,12 @@ sample lies above the shared Nyquist frequency. The individual lines keep their 
 and their original normalization.
 Both modes use the wavefront of the configured source. A finite object distance in a geometric
 aperture calculation does not establish a point-source wavefront for this analysis.
-If a contributing pupil ray needs a coating response outside its range, the polychromatic curve
-is unavailable with `COATING_OUT_OF_RANGE`. The affected surfaces appear in `sampling`.
-An unresolved pupil route gives `PUPIL_UNRESOLVED`.
+A coating response outside its range (`COATING_OUT_OF_RANGE`) or an unresolved pupil route
+(`PUPIL_UNRESOLVED`) on the final grid withholds the affected line's geometric MTF and diffraction
+results, including its PSF and MTF. Any polychromatic curve using that line is also unavailable.
+Check `SRC#0.rays.transfer_issues` for the affected grids and coating surfaces on line 0, and
+`SRC#poly.sampling` for the combined calculation. A failure confined to the coarse grid leaves
+the fine result available with `converged: false`.
 
 To compare the brightest pixel and integrated sensor power under different coating and
 sensor responses, use the [sampled ghost measurement](ghost-radiometry.md).

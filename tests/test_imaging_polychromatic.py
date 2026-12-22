@@ -78,7 +78,7 @@ def test_real_singlet_keeps_line_results_and_archives_both_grids(results):
 
 
 def _ideal_trace(monkeypatch, *, sine=0.0625, shift_mm=0.0, obstruction=0.0, missing=None, sparse=False,
-                 sagittal_scale=1.0, tilt=0.0, unresolved=False):
+                 sagittal_scale=1.0, tilt=0.0, unresolved_grids=()):
     """Exact direction-space pupil focused at a known image point per wavelength, with arbitrary pistons."""
 
     def trace(results, monitor, source, preferred, count, radius, crossing):
@@ -101,7 +101,7 @@ def _ideal_trace(monkeypatch, *, sine=0.0625, shift_mm=0.0, obstruction=0.0, mis
                 opl=np.full(size, 42.0 + i * 0.37), opl_defined=True,
                 chief_point=centre, chief_direction=np.array([1.0, 0.0, 0.0]), previous_point=centre - [40.0, 0.0, 0.0],
                 medium_index=1.0, source_jones=np.array([1.0, 0.0], dtype=complex), path_power_W=0.001,
-                irradiance=np.full(size, 1.0 if i == 0 else 0.25), unresolved_pupil=unresolved and i == 1,
+                irradiance=np.full(size, 1.0 if i == 0 else 0.25), unresolved_pupil=count in unresolved_grids and i == 1,
             )
         return out
 
@@ -115,6 +115,19 @@ def _coated_analysis(results, **coating):
     back["interaction"]["coating"] = {"kind": "constant", **coating}
     request = ValidationRequest.model_validate(base)
     return RunResults(result=validate(request), request=request.model_dump(mode="json"))
+
+
+def _assert_transfer_unavailable(doc, line, reason):
+    prefix = f"SRC#{line}."
+    for name in ("geometric_mtf_tangential", "geometric_mtf_sagittal", "mtf_tangential", "mtf_sagittal",
+                 "diffraction_limited_mtf_tangential", "diffraction_limited_mtf_sagittal", "strehl_ratio",
+                 "encircled_radius_50", "encircled_radius_80", "diffraction_limited_encircled_radius_80"):
+        q = doc.quantity(prefix + name)
+        assert q.state is QuantityState.OUT_OF_MODEL_SCOPE and q.reason == reason
+        assert q.value is q.values_ref is q.convergence is None and q.quantity_id not in doc.arrays
+    assert prefix + "psf" not in doc.arrays and prefix + "encircled_energy" not in doc.arrays
+    for name in ("image_space_na", "geometric_spot_rms_radius", "opd_rms_waves", "opd_pv_waves"):
+        assert doc.quantity(prefix + name).state is QuantityState.KNOWN
 
 
 @pytest.mark.parametrize("limit_deg", [0.5, 4.0, 90.0])
@@ -135,6 +148,11 @@ def test_coating_coverage_is_checked_on_the_dense_pupil(results, limit_deg):
     for row in doc.arrays[POLY + "sampling"]:
         assert all(line["coating_surfaces"] == ["LENS/L1-S2"] for line in row["lines"])
     mono = analysis.imaging("image", {**SETTINGS, "polychromatic": False})
+    for line in (0, 1):
+        _assert_transfer_unavailable(mono, line, "COATING_OUT_OF_RANGE")
+        assert mono.arrays[f"SRC#{line}.rays"]["transfer_issues"] == [
+            {"launch_grid": count, "reason": "COATING_OUT_OF_RANGE", "coating_surfaces": ["LENS/L1-S2"]} for count in (32, 64)
+        ]
     assert mono.quantities == doc.quantities[:len(mono.quantities)]
     assert all(doc.arrays[key] == data for key, data in mono.arrays.items())
 
@@ -157,15 +175,36 @@ def test_published_coating_ranges_apply_even_inside_a_table(results, reference, 
     assert (q.values_ref is None) == bool(failed_lines)
     samples = doc.arrays[POLY + "sampling"][0]["lines"]
     assert [i for i, line in enumerate(samples) if line.get("reason")] == failed_lines
+    for line in (0, 1):
+        if line in failed_lines:
+            _assert_transfer_unavailable(doc, line, "COATING_OUT_OF_RANGE")
+        else:
+            assert doc.quantity(f"SRC#{line}.mtf_tangential").state is QuantityState.KNOWN
 
 
 def test_an_unresolved_pupil_line_cannot_silently_drop_out(monkeypatch, results):
-    _ideal_trace(monkeypatch, unresolved=True)
+    _ideal_trace(monkeypatch, unresolved_grids=(32, 64))
     doc = results.imaging("image", {**SETTINGS, "launch_radius_beam_radii": 1})
     q = doc.quantity(POLY + "otf_sagittal")
     assert q.state is QuantityState.OUT_OF_MODEL_SCOPE and q.reason == "PUPIL_UNRESOLVED"
     assert q.values_ref is q.convergence is None
     assert doc.arrays[POLY + "sampling"][-1]["lines"][1]["reason"] == "PUPIL_UNRESOLVED"
+    _assert_transfer_unavailable(doc, 1, "PUPIL_UNRESOLVED")
+    assert doc.quantity("SRC#0.mtf_tangential").state is QuantityState.KNOWN
+
+
+def test_an_unresolved_coarse_pupil_precludes_transfer_convergence(monkeypatch, results):
+    _ideal_trace(monkeypatch, unresolved_grids=(32,))
+    doc = results.imaging("image", {**SETTINGS, "launch_radius_beam_radii": 1})
+    for prefix in ("SRC#1.", POLY):
+        q = doc.quantity(prefix + "mtf_tangential")
+        assert q.state is QuantityState.KNOWN and q.values_ref in doc.arrays
+        assert q.convergence.converged is False and q.convergence.difference is None
+    for name in ("geometric_mtf_sagittal", "strehl_ratio", "encircled_radius_80"):
+        q = doc.quantity("SRC#1." + name)
+        assert q.values_ref in doc.arrays or q.value is not None
+        assert q.convergence.converged is False and q.convergence.difference is None
+    assert doc.quantity("SRC#0.mtf_tangential").convergence.converged
 
 
 def _overlap(a, b, distance):

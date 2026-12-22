@@ -188,8 +188,11 @@ os-optics results ghosts run-focus --monitor focal_plane
 `SRC#poly.sampling` 保存各档网格和曲线，两档均有效时可在 `SRC#poly.absolute_difference`
 查看逐频绝对差。超出共同奈奎斯特频率的样本为 `null`。单色曲线仍沿用各自的像面和归一方式。
 单色和多色成像都沿用光源设定的波前。几何孔径分析中的有限物距不会自动设置本分析的点物波前。
-若参与合成的光瞳样本所需镀膜响应超出有效范围，多色曲线会标为 `COATING_OUT_OF_RANGE`，
-可在 `sampling` 中查看涉及的表面。光瞳光路无法确定时会标为 `PUPIL_UNRESOLVED`。
+若最终网格上有光瞳样本所需的镀膜响应越域（`COATING_OUT_OF_RANGE`）或光路无法确定
+（`PUPIL_UNRESOLVED`），受影响谱线的几何 MTF 和衍射结果（含 PSF 与 MTF）均不出数，
+包含该谱线的多色曲线也不可用。以第 0 条谱线为例，可在 `SRC#0.rays.transfer_issues`
+查看涉及的网格和镀膜表面，在 `SRC#poly.sampling` 查看合成时的采样情况。
+若仅粗网格出现问题，细网格结果仍可用，收敛标记为 `converged: false`。
 
 若要对照不同膜系和传感器反射条件下的最亮像元与全片积分，可使用[鬼像采样测量](ghost-radiometry.md)。
 

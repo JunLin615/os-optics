@@ -165,6 +165,11 @@ COMPONENT_MESSAGES = {
     "POLARIZATION_COMPONENT_NOT_RETRACED": "the run delivers a polarization component to the plane that the imaging rays do not "
                                            "reach: its share of the image is not known",
 }
+TRANSFER_MESSAGES = {
+    **COMPONENT_MESSAGES,
+    "COATING_OUT_OF_RANGE": "a contributing pupil ray needs a coating response outside its range",
+    "PUPIL_UNRESOLVED": "the route of at least one pupil sample could not be established",
+}
 ASSUMPTIONS_DIFFRACTION = (
     "a point object lights the pupil uniformly; each ray carries the irradiance its field keeps to the plane (a sample's "
     "amplitude, the interfaces' and coatings' transmissions); a partially polarized or unpolarized source's two components are "
@@ -227,6 +232,11 @@ class _Level:
     def __init__(self, rays: FieldRays, request: ImagingRequestV1, plane: Any, frame: ImageFrame | None = None) -> None:
         self.rays = rays
         self.problems: dict[str, str] = {}
+        # Both geometric MTF and diffraction need the full pupil with its irradiance weights.
+        if rays.out_of_range_coatings:
+            self.problems["transfer"] = "COATING_OUT_OF_RANGE"
+        elif rays.unresolved_pupil:
+            self.problems["transfer"] = "PUPIL_UNRESOLVED"
         wavelength_mm = rays.wavelength_nm * NM_TO_MM
         self.wavelength_mm = wavelength_mm
         self.k0 = 2.0 * math.pi / wavelength_mm
@@ -436,9 +446,8 @@ def _line_spread(level: _Level, result: dict[str, Any], request: ImagingRequestV
 
     if rays.out_of_range_coatings:
         evidence["coating_surfaces"] = list(rays.out_of_range_coatings)
-        return failed("COATING_OUT_OF_RANGE")
-    if rays.unresolved_pupil:
-        return failed("PUPIL_UNRESOLVED")
+    if "transfer" in level.problems:
+        return failed(level.problems["transfer"])
     if rays.crossing_index != frame.crossing or rays.route_surfaces != frame.route:
         return failed("SPECTRAL_ROUTES_DIFFER")
     if "diffraction" in level.problems:
@@ -487,6 +496,8 @@ def _field_result(level: _Level, request: ImagingRequestV1, half: float, samples
         out["opd_rms"] = math.sqrt(float((level.opd_waves * level.opd_waves).mean()))
         out["opd_pv"] = float(level.opd_waves.max() - level.opd_waves.min())
         out["opd_rms_last"] = level.opd_rms_last
+    if "transfer" in level.problems:
+        return out
     # geometric MTF (each ray weighted by its irradiance on the pupil)
     a0, b0 = level.spot_centroid
     share = level.intensity / float(level.intensity.sum())
@@ -899,6 +910,11 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
                                "crossing_index": fine_level.rays.crossing_index, "reference_point_mm": [_sig(float(c)) for c in fine_level.reference],
                                "image_axis": [_sig(float(c)) for c in fine_level.axis], "tangential_axis": [_sig(float(c)) for c in fine_level.tangential],
                                "reference_sphere_radius_mm": None if fine_level.radius is None else _sig(fine_level.radius)}
+    if any("transfer" in lv.problems for lv in levels):
+        arrays[f"{prefix}rays"]["transfer_issues"] = [
+            {"launch_grid": size, "reason": lv.problems["transfer"], "coating_surfaces": list(lv.rays.out_of_range_coatings)}
+            for size, lv in zip(arrays[f"{prefix}rays"]["launch_grid"], levels, strict=True) if "transfer" in lv.problems
+        ]
     # (the source's two polarization components cannot be read as one beam here, at either sampling)
     components = fine_level.rays.problem or coarse_level.rays.problem
     if components is None:
@@ -961,14 +977,17 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     arrays[f"{prefix}frequencies_cyc_per_mm"] = [_sig(float(f)) for f in frequencies]
     # (outside the regime the curve is the stated model's number beyond its validity limit: an estimate, with the check)
     outside_regime = None if geometric_ok else ValueBasis(kind=ValueKind.ESTIMATE, validity=(geometric_check,))
+    transfer_problem = components or fine_level.problems.get("transfer")
     for index, name in enumerate(("tangential", "sagittal")):
-        if components is not None:  # (the source's two components do not form one spot: there is no curve)
-            add(f"geometric_mtf_{name}", f"geometric MTF, {name}", None, None, basis=f"{prefix}geometric_mtf", reason=components,
-                message=COMPONENT_MESSAGES[components])
+        if transfer_problem is not None:
+            add(f"geometric_mtf_{name}", f"geometric MTF, {name}", None, None, basis=f"{prefix}geometric_mtf", reason=transfer_problem,
+                message=TRANSFER_MESSAGES[transfer_problem])
             continue
         key = f"{prefix}geometric_mtf_{name}"
         arrays[key] = [_sig(float(v)) for v in fine["geometric_mtf"][index]]
-        difference = float(np.abs(fine["geometric_mtf"][index] - coarse["geometric_mtf"][index]).max())
+        difference = None
+        if "geometric_mtf" in coarse:
+            difference = float(np.abs(fine["geometric_mtf"][index] - coarse["geometric_mtf"][index]).max())
         if geometric_ok:
             add(f"geometric_mtf_{name}", f"geometric MTF, {name}", None, None, basis=f"{prefix}geometric_mtf", values_ref=key,
                 convergence=refined(difference, MTF_TOLERANCE))
@@ -984,7 +1003,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
                 message=f"diffraction sets the MTF here: read mtf_{name}")
 
     # what leaves the field without a wavefront (and so without a point spread function)
-    problem = fine_level.problems.get("diffraction") or components
+    problem = fine_level.problems.get("diffraction") or transfer_problem
     # the diffraction quantities, in their domain -- when the request asks for them
     if not request.diffraction:
         for name in DIFFRACTION_QUANTITIES:
@@ -1015,7 +1034,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
         message = {"RAY_OPL_UNDEFINED": "the rays' optical paths are not defined on this path: no wavefront, no diffraction",
                    "EXIT_PUPIL_UNDEFINED": "the light is collimated at this plane or no surface precedes it: there is no image to diffract into",
                    "RAY_MISSES_REFERENCE": "a ray does not meet the reference sphere",
-                   **COMPONENT_MESSAGES,
+                   **TRANSFER_MESSAGES,
                    "NO_LIGHT_ON_PUPIL": "no ray keeps any light to the plane (a sample or the coatings stop it): there is no pupil field",
                    "PUPIL_UNDERSAMPLED": f"the rays sample the pupil too coarsely for this aberration or window (phase step {fine_level.neighbour_phase:.3g} rad): "
                                          "raise launch_grid or narrow psf_half_width_um"}[problem]

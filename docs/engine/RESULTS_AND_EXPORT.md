@@ -1493,6 +1493,13 @@ Automatic sampling expands a partly vignetted disc until the rim clears. If it c
 `OUT_OF_MODEL_SCOPE` / `PUPIL_UNDERSAMPLED` and the analysis withholds the spot and other metrics of that line. Increase `max_launch_radius_beam_radii` or
 `launch_grid`. Refining a grid alone can reproduce the same truncated pupil. See the [tilted stop example](../../tests/test_imaging_launch_disc.py).
 
+**Pupil coverage.** Each sampled grid checks the contributing rays for `COATING_OUT_OF_RANGE` and
+`PUPIL_UNRESOLVED`. Affected lines record `rays.transfer_issues` with the grid size, reason and coating
+surface ids. On the final grid either failure withholds geometric MTF, the PSF and all its derived
+quantities, and any polychromatic curve using the line. Independent ray geometry and wavefront
+measurements keep their own checks. A coarse-only failure leaves the fine transfer results available
+without a refinement difference, with `converged: false`.
+
 **Polychromatic transfer.** With `polychromatic: true` and diffraction enabled, the analysis also returns
 `<source>#poly.` quantities for each beam source (analysis version 1.3). The default remains version 1.2 and
 the per-line quantities keep their original meanings. A request may give positive `spectral_weights` in
