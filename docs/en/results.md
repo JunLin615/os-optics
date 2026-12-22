@@ -234,6 +234,9 @@ weights. Pixels are integrated linear weights. Changing the output window preser
 samples and their weights. For extended scenes and sampling details, see
 [Full-pupil geometric image formation](../engine/GEOMETRIC_IMAGE.md).
 
+For a uniform object cone, [direct radiometry](radiometry.md) traces the full transmitted pupil
+at fixed image radii and independently checks finite annuli from the object side.
+
 | Command | Analysis |
 | --- | --- |
 | `results focal-field --request FILE [RUN --monitor ID]` | Vector focal field of an ideal aplanatic objective at any numerical aperture; with a run, lit by the beams at that plane |

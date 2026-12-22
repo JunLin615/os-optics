@@ -234,6 +234,8 @@ class SurfaceG:
     profile_edge: ApertureG | None = None
     flange_z: float | None = None
     walls: tuple[WallG, ...] = ()
+    # Optional refinement diagnostics for a rotational sag used by a direct pupil integral.
+    sag_stats: SolverStats | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)

@@ -206,6 +206,9 @@ NPZ 内的 `uv_mm`、`weights` 和 `pixels` 均为 float64 数组。`metadata_js
 更改输出窗口时，原始光线样本和权重保持不变。整图成像和采样方式见
 [全瞳几何成像](../engine/GEOMETRIC_IMAGE.md)。
 
+在均匀物方照明下，[直接照度积分](radiometry.md)可以从固定像高反追整个通光瞳，
+也可以从物方独立发射光线，复核有限宽圆环的平均值。
+
 | 命令 | 分析内容 |
 | --- | --- |
 | `results focal-field --request FILE [RUN --monitor ID]` | 任意数值孔径下理想齐明物镜的矢量焦场；给出运行时，以该平面上的光束照明 |

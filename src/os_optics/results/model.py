@@ -557,7 +557,7 @@ class RunResults:
                         "rays(monitor=None, path=None, crossing_index=None)",
                         "wavefront(monitor, path, crossing_index=0, reference='plane'|'sphere', center=None)",
                         "irradiance_map(monitor, wavelength_nm=None, half_extent_mm=None, samples=None, source_id=None, max_untraced_fraction=0.1, "
-                        "center_uv_mm=None, roi=None)", "sampled_light(monitor=None)",
+                        "center_uv_mm=None, roi=None)", "radiometry(monitor, request)", "sampled_light(monitor=None)",
                         "superpositions(monitor=None)", "handoff(monitor, path=None, crossing_index=None, element=None)",
                         "exposures(element=None)", "grating_orders(element=None)", "nonlinear(element=None)", "metrics()", "table(kind, ...)", "export(kind, fmt, ...)"],
             "exports": {"kinds": list(EXPORT_KINDS), "formats": {k: list(formats.FORMATS if k in formats.NPZ_KINDS else formats.FORMATS[:-1])
@@ -925,6 +925,29 @@ class RunResults:
         from .modulator_run import modulator_field_of_run
 
         return modulator_field_of_run(self, device_id, request)
+
+    def radiometry(self, monitor: str, request: Mapping[str, Any]) -> dict[str, Any]:
+        """Retrace an extended image plane under uniform radiance. Give spectrum and either radii_mm
+        (reverse point samples) or annuli_mm (forward averages). See results.radiometry."""
+        from inspect import signature
+
+        from .radiometry import RadiometryError, forward_annuli, relative_illumination
+
+        if self.request is None or self.integrity_problems:
+            raise ResultsError(RUN_NOT_READABLE, "radiometry needs the original Engine request of an intact run")
+        if not isinstance(request, Mapping) or ("radii_mm" in request) == ("annuli_mm" in request):
+            raise RadiometryError("specify spectrum and exactly one of radii_mm and annuli_mm")
+        method = relative_illumination if "radii_mm" in request else forward_annuli
+        try:
+            signature(method).bind(self.request, monitor, **request)
+        except TypeError as exc:
+            raise RadiometryError(str(exc)) from None
+        identity = self.identity()
+        doc = method(self.request, monitor, **request)
+        if doc["request_hash"] != identity["input_hash"]:
+            raise ResultsError(RUN_INPUT_MISMATCH, "the Engine request differs from this run's input")
+        doc["run"] = identity
+        return doc
 
     def imaging(self, monitor: str, request: Any = None) -> Any:
         """The imaging analysis of the plane ``monitor`` (``ImagingRequestV1``; ``None``: the defaults): point spread function, MTF and

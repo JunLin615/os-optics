@@ -19,7 +19,7 @@ RESULTS_DESCRIPTION = (
     "'paths', 'power-budget', 'rays', 'wavefront', 'irradiance', 'sampled-light', 'sample-emission', 'detection', "
     "'handoff', 'exposures', 'grating-orders', 'nonlinear' and 'configurations' read what the run computed; 'readings' "
     "reads named quantities of the run without a requirement; "
-    "'pupil-field', 'focal-field', 'imaging', 'geometric-psf', 'field', 'ghosts', 'cavity', 'modulator' and 'detector' compute an analysis from the "
+    "'pupil-field', 'focal-field', 'imaging', 'geometric-psf', 'radiometry', 'field', 'ghosts', 'cavity', 'modulator' and 'detector' compute an analysis from the "
     "run's light; 'metrics' and 'columns' describe the target metrics and the export columns. A run answers separately "
     "whether the calculation completed (outcome.execution), whether the targets are met (outcome.requirements and each "
     "target's assessment: MET, UNMET, INDETERMINATE or NOT_APPLICABLE) and whether each number is usable (the quantity's "
@@ -98,6 +98,8 @@ RESULT_COMMAND_DESCRIPTIONS = {
                "energy and the wavefront of every field at an image plane: the run's light traced again with a dense "
                "pupil grid. Each quantity states its model basis, validity and convergence; a quantity outside its model "
                "states why and the others are reported.",
+    "radiometry": "Integrate direct illumination of a centred refracting train under uniform unpolarized radiance. "
+                  "A reverse query samples image-plane radii in mm. A forward query averages over finite annuli.",
     "geometric-psf": "Retrace the direct geometric image of an infinity point object at one field and wavelength. "
                      "Write float64 pupil crossings and detector pixels to an NPZ archive, and print the same energy ledger "
                      "and complete support metadata stored in the archive.",
@@ -516,6 +518,38 @@ def _imaging(args: argparse.Namespace) -> int:
     except UNEXPECTED_STRUCTURE as exc:
         return _failed(exc, results, args.run_dir)
     return _analysis_exit(doc)
+
+
+def _radiometry(args: argparse.Namespace) -> int:
+    from .results import RadiometryError, ResultsError
+
+    try:
+        request = _read_json(args.request)
+    except (OSError, ValueError) as exc:
+        return _error("USAGE", f"cannot read the radiometry request: {exc}")
+    results = None
+    try:
+        results = _load(args.run_dir, args.verify)
+        doc = results.radiometry(args.monitor, request)
+        missing = sum(row["relative_illumination"]["status"] != "MODELED" for row in doc["samples"])
+        if args.out:
+            path = Path(args.out)
+            if path.resolve().is_relative_to(Path(args.run_dir).resolve()):
+                return _error("USAGE", "write the radiometry report outside the input run directory")
+            path.write_text(json.dumps(doc, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+            _json_out({"out": args.out, "method": doc["method"], "samples": len(doc["samples"]), "unavailable": missing})
+        else:
+            _json_out(doc)
+    except RadiometryError as exc:
+        _json_out({"status": "ERROR", "error": exc.as_dict()})
+        return ANALYSIS_REFUSED
+    except ResultsError as exc:
+        return _error(exc.code, exc.message)
+    except OSError as exc:
+        return _error("USAGE", f"cannot write the radiometry report: {exc}")
+    except UNEXPECTED_STRUCTURE as exc:
+        return _failed(exc, results, args.run_dir)
+    return NOT_EVALUATED if missing else 0
 
 
 def _geometric_psf(args: argparse.Namespace) -> int:
@@ -957,6 +991,17 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     image.add_argument("--monitor", required=True, help="the image plane (an observation plane id)")
     image.add_argument("--request", help="the request JSON file ('os-optics schema imaging-request' prints its schema); omitted: every field with the defaults")
     image.set_defaults(handler=_imaging)
+    radiometry = sub.add_parser(
+        "radiometry", help="integrate direct relative illumination at image radii or over annuli",
+        description=_described("radiometry"),
+        epilog="exit codes: 0 = all ratios available, 2 = unavailable ratios, 1 = refused analysis, 64 = file or usage error",
+    )
+    radiometry.add_argument("run_dir", help=RUN_HELP)
+    radiometry.add_argument("--monitor", required=True, help="image plane id")
+    radiometry.add_argument("--request", required=True, help="JSON with spectrum [[nm, weight], ...], radii_mm or annuli_mm, "
+                            "optional half_angle_deg, hood and sampling settings")
+    radiometry.add_argument("--out", help="write the JSON report outside the run and print a summary")
+    radiometry.set_defaults(handler=_radiometry)
     geometric_psf = sub.add_parser(
         "geometric-psf", help="export a floating-point geometric PSF and energy ledger",
         description=_described("geometric-psf"), epilog=ANALYSIS_EPILOG,

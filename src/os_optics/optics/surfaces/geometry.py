@@ -748,4 +748,12 @@ def _refine_sag_root(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array,
         if s.profile_edge is not None:
             a, b, *_ = rim.project(s.profile_edge, a, b)
         ff.record_solve(s, a, b, z0 + tau * dz, done, iterations)
+    elif s.sag_stats is not None:
+        stats = s.sag_stats
+        stats.solved_rays += done.size
+        stats.max_iterations = max(stats.max_iterations, iterations)
+        stats.non_converged_rays += int(done.size - np.count_nonzero(done))
+        if done.any():
+            residual = _sag_residual(s, a0 + tau * da, b0 + tau * db, z0 + tau * dz)
+            stats.max_residual_mm = max(stats.max_residual_mm, float(np.max(np.abs(residual[done]))))
     return np.where(done, tau, np.inf)

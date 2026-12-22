@@ -1460,6 +1460,11 @@ state's share x `fill_factor` x reflectance (the arrival's `power_upper_bound_W`
 lens; the orders of a striped micromirror array and an observation plane moved across them) and prints every result beside an independent reference;
 `tests/test_modulator_system.py` checks it.
 
+## Direct radiometry
+
+[Direct radiometry of a rotationally symmetric train](RADIOMETRY.md) covers uniform object radiance,
+reverse pupil integration at a fixed image point, and independent forward annulus estimates.
+
 ## Imaging analysis
 
 `RunResults.imaging(monitor, request=None)`, `os-optics results imaging RUN --monitor ID [--request R.json]` and `json_api.run_results(files, {"kind": "imaging", "monitor", "request"})`
