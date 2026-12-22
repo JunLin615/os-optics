@@ -209,7 +209,7 @@ def _camera_file(path: str, scene) -> list:
     from .viewer import Shot, focus_frame
 
     try:
-        entries = json.loads(Path(path).read_text(encoding="utf-8"))
+        entries = json.loads(Path(path).read_bytes())
     except OSError as exc:
         raise _Usage(f"cannot read the camera file: {exc.strerror}") from None
     except ValueError as exc:

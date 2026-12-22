@@ -73,11 +73,11 @@ def _solids(args: argparse.Namespace) -> int:
         return USAGE_ERROR
 
     try:
-        with open(args.project, encoding="utf-8") as handle:
+        with open(args.project, "rb") as handle:
             document = json.load(handle)
         catalog = None
         if args.catalog:
-            with open(args.catalog, encoding="utf-8") as handle:
+            with open(args.catalog, "rb") as handle:
                 catalog = json.load(handle)
     except (OSError, ValueError) as exc:
         print(f"error: cannot read {args.project if not args.catalog else 'the input'}: {exc}", file=sys.stderr)

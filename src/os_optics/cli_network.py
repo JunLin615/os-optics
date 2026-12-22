@@ -48,7 +48,7 @@ def _network(args: argparse.Namespace) -> int:
     from .local.json_api import linear_optical_network
 
     try:
-        document = json.loads(Path(args.project).read_text(encoding="utf-8"))
+        document = json.loads(Path(args.project).read_bytes())
     except (OSError, ValueError) as exc:
         print(f"error: cannot read {args.project}: {exc}")
         return USAGE_ERROR

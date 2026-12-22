@@ -30,7 +30,7 @@ class Difference:
 
 
 def compare_results(
-    left: str | dict, right: str | dict, cfg: NumericalConfig | None = None, *, extra_ignored_paths: frozenset[str] = frozenset()
+    left: str | bytes | dict, right: str | bytes | dict, cfg: NumericalConfig | None = None, *, extra_ignored_paths: frozenset[str] = frozenset()
 ) -> list[Difference]:
     """Return the list of differences (empty = equivalent within tolerance).
 

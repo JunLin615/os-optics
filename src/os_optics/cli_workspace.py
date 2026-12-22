@@ -64,7 +64,7 @@ def _json_file(path: str | None, label: str) -> Any:
     if path is None:
         return None
     try:
-        text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+        text = sys.stdin.read() if path == "-" else Path(path).read_bytes()
         return json.loads(text)
     except (OSError, ValueError) as exc:
         raise _Usage(f"cannot read {label}: {exc}") from None
