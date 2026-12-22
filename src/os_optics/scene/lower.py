@@ -43,7 +43,7 @@ from ..optics.surfaces import conic, rim
 from ..optics.surfaces.grating import GratingG, GratingResponse
 from ..optics.surfaces.tabulated_lens import ThinLensTable
 from ..optics.complex_transmission import TransmissionMapG, grid_extent, lower_map
-from ..optics.modulator import ModulatorResponseG, dmd_normals, in_plane_axis
+from ..optics.modulator import JONES_FIELDS, ModulatorResponseG, dmd_normals, in_plane_axis
 from ..optics.surfaces.facet_topology import solid_problem
 from ..optics.fields.source_fields import (
     MAX_PHASE_STEP_RAD,
@@ -240,7 +240,8 @@ def _lower_interaction(inter: co.Interaction, pose: Pose, cfg: NumericalConfig, 
 def _lower_modulator(inter: co.ModulatorInteraction) -> ModulatorG:
     responses = tuple(
         ModulatorResponseG("linear", r.wavelength_nm, r.levels, r.data_kind, stroke_rad=r.stroke_rad) if isinstance(r, co.ModulatorLinearResponse)
-        else ModulatorResponseG("table", r.wavelength_nm, len(r.phase_rad), r.data_kind, phase_rad=r.phase_rad, amplitude=r.amplitude)
+        else ModulatorResponseG("table", r.wavelength_nm, len(r.phase_rad), r.data_kind, phase_rad=r.phase_rad, amplitude=r.amplitude,
+                                **{name: getattr(r, name) for name in JONES_FIELDS})
         for r in inter.responses or ())
     pattern = ModulatorPatternG(inter.pattern.content, inter.pattern.uniform_value, inter.pattern.sha256)
     lcos = inter.mechanism == "lcos_phase"

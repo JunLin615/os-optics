@@ -45,9 +45,13 @@ Field model (scalar, Fraunhofer):
    bounded and no field, or with an open relative phase) is taken as an equal split for the maps, which are then an
    estimate, and every summed relative power states its bounds over every polarization (``*_bounds``, reason
    ``POLARIZATION_UNKNOWN``): its two components add in irradiance, so the value lies between the beam all along ``a_t``
-   and all along ``b_t``, ``value +/- sum |P_a - P_b| / 2`` over such beams. Each pixel's aperture radiates about the
-   specular direction: ``E(alpha, beta) = (a_x a_y / lambda) sinc(a_x (alpha - alpha_0) / lambda) sinc(a_y (beta - beta_0)
-   / lambda)``.
+   and all along ``b_t``, ``value +/- sum |P_a - P_b| / 2`` over such beams. A table response that states each level's
+   reflection matrix ``M`` (``optics.modulator.level_jones``) maps every pixel's ``(a_t, b_t)`` field by its level's ``M``
+   instead (``_matrix_fields``): a stated polarization leaves as the coherent ``field_a`` / ``field_b`` outputs, an
+   unpolarized beam as the incoherent halves from each incident polarization (``field_ab`` / ``field_ba`` too where ``M``
+   couples them), and a beam of unknown polarization is bounded by the extreme eigenvalues of its 2 x 2 form, the cross
+   density of the halves included (``_Spread``). Each pixel's aperture radiates about the specular direction: ``E(alpha,
+   beta) = (a_x a_y / lambda) sinc(a_x (alpha - alpha_0) / lambda) sinc(a_y (beta - beta_0) / lambda)``.
 5. ``DMD_BINARY_TILT``: a mirror in state ``s`` (1: on, 0: off) radiates its aperture's pattern about the direction the
    tilted mirror reflects the beam into (``reflect(d, n_s)``, ``n_s`` from ``optics.modulator.dmd_normals``):
    ``E_s(alpha, beta) = (a_x a_y / lambda) sinc(a_x (alpha - alpha_s) / lambda) sinc(a_y (beta - beta_s) / lambda)``; the
@@ -150,6 +154,8 @@ from ..contracts.optics import ModulatorInteraction, ModulatorLinearResponse
 from ..manifest.canonical import hash_exact
 from ..optics import apertures
 from ..optics.modulator import (
+    JONES_FIELDS,
+    JonesLevels,
     ModulatorResponseG,
     PixelRoi,
     crop,
@@ -158,6 +164,7 @@ from ..optics.modulator import (
     in_plane_axis,
     levels_problem,
     modulated_basis,
+    pattern_jones,
     pattern_phases,
     pixel_centers,
     response_at,
@@ -183,6 +190,9 @@ ASSUMPTIONS = (
     "each micromirror state sends into the propagating directions the power its mirrors receive (flux conserved per state)",
     "beams add in irradiance; an LCOS's modulated and orthogonal components add in irradiance",
 )
+#: The assumption a response that states its reflection matrix adds (``ASSUMPTIONS``' first holds for the rest).
+JONES_ASSUMPTION = ("each pixel maps the incident (a, b) field by its level's stated reflection matrix, relative to an ideal mirror: "
+                    "the polarization change is the stated one, the same at every angle the light meets the device")
 
 # refusal codes (ModulatorFieldError.code)
 MODULATOR_FIELD_INVALID = "MODULATOR_FIELD_INVALID"
@@ -374,6 +384,8 @@ class _Light:
     # STATED, UNPOLARIZED or UNKNOWN; for UNKNOWN on an LCOS the fractions' bounds over every polarization
     polarization: str = "STATED"
     fraction_bounds: dict[str, list[float]] = field(default_factory=dict)
+    # LCOS of unknown polarization through a stated reflection matrix: half the width of its delivered fraction's interval
+    delivered_half_width: float | None = None
     # irradiance samples per pixel along x and y (1: the pixel centre), the beam's radius along x and y in pitches
     samples: tuple[int, int] = (1, 1)
     radius_pitches: tuple[float, float] = (math.inf, math.inf)
@@ -403,8 +415,9 @@ def _response_of(response: Any) -> ModulatorResponseG:
     if linear:
         return ModulatorResponseG("linear", float(response.wavelength_nm), int(response.levels), data_kind, stroke_rad=float(response.stroke_rad))
     amplitude = None if response.amplitude is None else tuple(float(a) for a in response.amplitude)
+    jones = {name: tuple(float(v) for v in getattr(response, name)) for name in JONES_FIELDS if getattr(response, name) is not None}
     return ModulatorResponseG("table", float(response.wavelength_nm), len(response.phase_rad), data_kind,
-                              phase_rad=tuple(float(p) for p in response.phase_rad), amplitude=amplitude)
+                              phase_rad=tuple(float(p) for p in response.phase_rad), amplitude=amplitude, **jones)
 
 
 def device_of(model: ModulatorModelV1 | ModulatorInteraction | ModulatorG) -> _Device:
@@ -681,6 +694,7 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
     if device.mechanism == LCOS:
         phase, amplitude = pattern_phases(content, values, response)
         transmission = amplitude * np.exp(1j * phase)
+        matrix = pattern_jones(content, np.asarray(values), response)  # (None: the ideal element)
         axis_a = in_plane_axis(np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), device.modulated_angle_deg or 0.0)
     else:
         state = np.asarray(values) != 0
@@ -715,15 +729,18 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
                     raise ModulatorFieldError(BEAM_INVALID, f"beam {beam.label!r}: its Jones vector is zero")
                 ja = (jx * light.basis[0][0] + jy * light.basis[0][1] + jz * light.basis[0][2]) / norm
                 jb = (jx * light.basis[1][0] + jy * light.basis[1][1] + jz * light.basis[1][2]) / norm
-            candidates = [("field_a", ja * transmission * g), ("field_b", jb * g)]
-            for name, c in candidates:
-                light.fields.append(_Field(name, [_State(c, (alpha0, beta0))]))
-            weighted = float(np.sum(intensity * (amplitude * amplitude))) / float(np.sum(intensity)) if power > 0.0 else 0.0
-            if light.open_split:
-                light.fractions = {"modulated": None, "orthogonal": None}
-                light.fraction_bounds = {"modulated": [0.0, fill * weighted], "orthogonal": [0.0, fill]}
+            if matrix is not None:
+                _matrix_fields(light, matrix, ja, jb, g, intensity, fill, power)
             else:
-                light.fractions = {"modulated": fill * abs(ja) ** 2 * weighted, "orthogonal": fill * abs(jb) ** 2}
+                candidates = [("field_a", ja * transmission * g), ("field_b", jb * g)]
+                for name, c in candidates:
+                    light.fields.append(_Field(name, [_State(c, (alpha0, beta0))]))
+                weighted = float(np.sum(intensity * (amplitude * amplitude))) / float(np.sum(intensity)) if power > 0.0 else 0.0
+                if light.open_split:
+                    light.fractions = {"modulated": None, "orthogonal": None}
+                    light.fraction_bounds = {"modulated": [0.0, fill * weighted], "orthogonal": [0.0, fill]}
+                else:
+                    light.fractions = {"modulated": fill * abs(ja) ** 2 * weighted, "orthogonal": fill * abs(jb) ** 2}
         else:
             outgoing = {"on": _reflect(d, on_n), "off": _reflect(d, off_n)}
             light.directions.update({name: [float(o[0]), float(o[1]), float(o[2])] for name, o in outgoing.items()})
@@ -743,6 +760,66 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
         light.fields = [f for f in light.fields if f.power > 0.0]
         lights.append(light)
     return lights
+
+
+#: The incident polarization each field of an LCOS beam of unknown or no polarization comes from, through a stated
+#: reflection matrix: ``a`` (``field_a``: the a output, ``field_ba``: the b output) or ``b`` (``field_ab``, ``field_b``).
+FIELD_INPUT = {"field_a": "a", "field_ba": "a", "field_ab": "b", "field_b": "b"}
+
+
+def _row_interval(first: CArray, second: CArray, weight: Array) -> tuple[float, float, float]:
+    """``(lower, upper, mean)``: the extreme eigenvalues of the weighted Hermitian form ``<r^H r>`` of the rows ``r = (first,
+    second)`` over the pixels (``weight`` the incident irradiance) and its mean eigenvalue (half its trace): the share of the
+    incident power a unit polarization ``J`` puts into ``r . J`` ranges over ``[lower, upper]``."""
+
+    total = float(np.sum(weight))
+    p = float(np.sum(weight * (first * np.conj(first)).real)) / total
+    q = float(np.sum(weight * (second * np.conj(second)).real)) / total
+    off = complex(np.sum(weight * np.conj(first) * second)) / total
+    mean, half = 0.5 * (p + q), math.sqrt(0.25 * (p - q) ** 2 + abs(off) ** 2)
+    return max(mean - half, 0.0), mean + half, mean
+
+
+def _matrix_fields(light: _Light, matrix: JonesLevels, ja: complex, jb: complex, g: CArray, intensity: Array, fill: float, power: float) -> None:
+    """The fields and fractions of an LCOS beam on pixels that state their reflection matrices (module docstring, step 4):
+    of a stated polarization, the coherent outputs ``field_a = (aa j_a + ab j_b) g`` and ``field_b = (ba j_a + bb j_b) g``;
+    of an unpolarized beam, or one of unknown polarization (taken as unpolarized, its sums bounded), the incoherent
+    halves from each incident polarization: ``field_a = aa g / sqrt 2`` and ``field_b = bb g / sqrt 2`` and, where the matrix
+    couples them, ``field_ab = ab g / sqrt 2`` (the a output from the incident b) and ``field_ba = ba g / sqrt 2``."""
+
+    centre = (float(light.direction[0]), float(light.direction[1]))
+    if light.polarization == "STATED":
+        outputs = [("field_a", (matrix.aa * ja + matrix.ab * jb) * g), ("field_b", (matrix.ba * ja + matrix.bb * jb) * g)]
+    else:
+        half = math.sqrt(0.5)
+        outputs = [("field_a", half * matrix.aa * g), ("field_b", half * matrix.bb * g)]
+        if matrix.coupled:
+            outputs += [("field_ab", half * matrix.ab * g), ("field_ba", half * matrix.ba * g)]
+    for name, values in outputs:
+        light.fields.append(_Field(name, [_State(values, centre)]))
+    if power <= 0.0:
+        light.fractions = {"modulated": 0.0, "orthogonal": 0.0}
+        return
+
+    def share(values: CArray) -> float:
+        return float(np.sum(intensity * (values * np.conj(values)).real)) / float(np.sum(intensity))
+
+    if light.polarization == "STATED":
+        light.fractions = {"modulated": fill * share(matrix.aa * ja + matrix.ab * jb), "orthogonal": fill * share(matrix.ba * ja + matrix.bb * jb)}
+        return
+    low_a, high_a, mean_a = _row_interval(matrix.aa, matrix.ab, intensity)
+    low_b, high_b, mean_b = _row_interval(matrix.ba, matrix.bb, intensity)
+    if not light.open_split:
+        light.fractions = {"modulated": fill * mean_a, "orthogonal": fill * mean_b}
+        return
+    light.fractions = {"modulated": None, "orthogonal": None}
+    light.fraction_bounds = {"modulated": [fill * low_a, fill * high_a], "orthogonal": [fill * low_b, fill * high_b]}
+    # (the delivered share J^H <M^H M> J: its columns' form)
+    total = float(np.sum(intensity))
+    col_a = float(np.sum(intensity * ((matrix.aa * np.conj(matrix.aa)).real + (matrix.ba * np.conj(matrix.ba)).real))) / total
+    col_b = float(np.sum(intensity * ((matrix.ab * np.conj(matrix.ab)).real + (matrix.bb * np.conj(matrix.bb)).real))) / total
+    cross = complex(np.sum(intensity * (np.conj(matrix.aa) * matrix.ab + np.conj(matrix.ba) * matrix.bb))) / total
+    light.delivered_half_width = fill * math.sqrt(0.25 * (col_a - col_b) ** 2 + abs(cross) ** 2)
 
 
 def _weights(lights: list[_Light]) -> str:
@@ -812,8 +889,39 @@ def _absolute(relative: float, normalization: dict[str, Any], bounds: list[float
     return {}
 
 
+@dataclass
+class _Spread:
+    """How far an LCOS beam of unknown polarization can put a summed density from its estimate (``_maps``): ``diff`` the
+    density of its light from the incident ``a`` less that from the incident ``b`` (``0.5 (A - B)`` of ``_spread``) and, through
+    a stated matrix that couples them, ``cross`` the cross density of the two (``None``: none)."""
+
+    diff: Array
+    cross: CArray | None = None
+
+    def half_width(self, select: Any = None, scale: float = 1.0) -> float:
+        """The half width over every polarization of the sum over ``select`` (all of the grid when ``None``): ``|sum diff|``,
+        with a cross density ``sqrt((sum diff)^2 + 4 |sum cross|^2)`` (the extreme eigenvalues of the beam's 2 x 2 form)."""
+        diff = abs(float(np.sum(self.diff if select is None else self.diff[select]))) * scale
+        if self.cross is None:
+            return diff
+        cross = abs(complex(np.sum(self.cross if select is None else self.cross[select]))) * scale
+        return math.sqrt(diff * diff + 4.0 * cross * cross)
+
+    def binned(self, fold: Any) -> _Spread:
+        """Both densities through ``fold`` (a sum into cells)."""
+        return _Spread(fold(self.diff), None if self.cross is None else fold(self.cross))
+
+    def cell(self, index: tuple[int, int]) -> float:
+        """The half width of one cell of binned densities."""
+        diff = abs(float(self.diff[index]))
+        if self.cross is None:
+            return diff
+        cross = abs(complex(self.cross[index]))
+        return math.sqrt(diff * diff + 4.0 * cross * cross)
+
+
 def _maps(lights: list[_Light], alpha: Array, beta: Array, device: _Device, wavelength: float, k: float, x: Array, y: Array,
-          want_fields: bool) -> tuple[Array, dict[str, CArray], list[Array]]:
+          want_fields: bool) -> tuple[Array, dict[str, CArray], list[_Spread]]:
     """The relative density ``rho`` on the grid ``[beta][alpha]``, when asked each beam's complex fields (module docstring),
     and per LCOS beam of unknown polarization the difference of its modulated and orthogonal densities (``_spread``)."""
 
@@ -823,11 +931,13 @@ def _maps(lights: list[_Light], alpha: Array, beta: Array, device: _Device, wave
     gamma = np.sqrt(np.maximum(1.0 - (alpha * alpha)[None, :] - (beta * beta)[:, None], 0.0))
     density = np.zeros((beta.size, alpha.size))
     fields: dict[str, list[CArray]] = {}
-    spreads: list[Array] = []
+    spreads: list[_Spread] = []
     for light in lights:
         alpha0, beta0 = float(light.direction[0]), float(light.direction[1])
+        coupled = any(f.name in ("field_ab", "field_ba") for f in light.fields)
+        weighted: dict[str, CArray] = {}  # (coupled: each field's sqrt(share) x its far field, for the cross density)
         if light.open_split:
-            spreads.append(np.zeros((beta.size, alpha.size)))
+            spreads.append(_Spread(np.zeros((beta.size, alpha.size)), np.zeros((beta.size, alpha.size), dtype=np.complex128) if coupled else None))
         for f in light.fields:
             total = np.zeros((beta.size, alpha.size), dtype=np.complex128)
             for s in f.states:
@@ -839,22 +949,32 @@ def _maps(lights: list[_Light], alpha: Array, beta: Array, device: _Device, wave
             part = share * gamma * (total * np.conj(total)).real
             density += part
             if light.open_split:
-                spreads[-1] += part if f.name == "field_a" else -part
+                if coupled:
+                    spreads[-1].diff += part if FIELD_INPUT[f.name] == "a" else -part
+                    weighted[f.name] = math.sqrt(share) * total
+                else:
+                    spreads[-1].diff += part if f.name == "field_a" else -part
             if want_fields:
                 fields.setdefault(f.name, []).append(np.sqrt(share * gamma) * total)
+        if light.open_split and coupled:  # (the a outputs of the incident a and b interfere; so do the b outputs)
+            zero = np.zeros((beta.size, alpha.size), dtype=np.complex128)
+            for from_a, from_b in (("field_a", "field_ab"), ("field_ba", "field_b")):
+                spreads[-1].cross += gamma * weighted.get(from_a, zero) * np.conj(weighted.get(from_b, zero))  # type: ignore[operator]
     names = [f.name for light in lights for f in light.fields]
     stacked = {name: np.stack(fields[name]) if len(fields[name]) == len(lights) else _padded(fields[name], lights, name)
                for name in dict.fromkeys(names)} if want_fields else {}
     return density, stacked, spreads
 
 
-def _spread(spreads: list[Array], select: Any = None, scale: float = 1.0) -> float:
+def _spread(spreads: list[_Spread], select: Any = None, scale: float = 1.0) -> float:
     """How far a relative power summed over ``select`` of the grid (all of it when ``None``) can lie from its value, over
     every polarization of the LCOS beams whose polarization is not known: the value takes each such beam as an equal split
     (``0.5 (A + B)``, ``A`` / ``B`` the power it would put there all modulated / all orthogonal) and the beam's true share
-    lies between ``A`` and ``B``, so ``sum |0.5 A - 0.5 B|`` over the beams; ``scale`` is the bin's measure."""
+    lies between ``A`` and ``B``, so ``sum |0.5 A - 0.5 B|`` over the beams; ``scale`` is the bin's measure. Through a stated
+    matrix that couples the polarizations the light from the incident ``a`` and ``b`` interferes and the share is a 2 x 2
+    form in the polarization: its half width is ``sqrt((0.5 (A - B))^2 + 4 |X|^2)`` (``_Spread.half_width``)."""
 
-    return math.fsum(abs(float(np.sum(d if select is None else d[select]))) * scale for d in spreads)
+    return math.fsum(d.half_width(select, scale) for d in spreads)
 
 
 def _bounds(value: float, half_width: float) -> list[float]:
@@ -963,7 +1083,7 @@ def _orders(output: OrdersOutputV1, lights: list[_Light], reference: _Light, ctx
     measure = (step_x / per_x) * (step_y / per_y)
     cells = density.reshape(cells_y, per_y, cells_x, per_x).sum(axis=(1, 3)) * measure
     # (per beam of unknown polarization, the difference of its modulated and orthogonal powers in each cell)
-    cell_spreads = [d.reshape(cells_y, per_y, cells_x, per_x).sum(axis=(1, 3)) * measure for d in spreads]
+    cell_spreads = [d.binned(lambda a: a.reshape(cells_y, per_y, cells_x, per_x).sum(axis=(1, 3)) * measure) for d in spreads]
     rows = []
     for iq in range(cells_y):
         for ip in range(cells_x):
@@ -973,12 +1093,12 @@ def _orders(output: OrdersOutputV1, lights: list[_Light], reference: _Light, ctx
             power = float(cells[iq, ip])
             row = {"p": p, "q": q, "alpha": alpha, "beta": beta, "gamma": math.sqrt(gamma2) if gamma2 > 0.0 else None,
                    "propagating": gamma2 > 0.0, "relative_power": power}
-            bounds = _bounds(power, math.fsum(abs(float(c[iq, ip])) for c in cell_spreads)) if spreads else None
+            bounds = _bounds(power, math.fsum(c.cell((iq, ip)) for c in cell_spreads)) if spreads else None
             if bounds is not None:
                 row["relative_power_bounds"] = bounds
             rows.append({**row, **_absolute(power, scalars["normalization"], bounds)})
     table_power = float(np.sum(cells))
-    table_bounds = _bounds(table_power, math.fsum(abs(float(np.sum(c))) for c in cell_spreads)) if spreads else None
+    table_bounds = _bounds(table_power, math.fsum(c.half_width() for c in cell_spreads)) if spreads else None
     scalars["orders"] = rows
     scalars["order_grid"] = {"period_px": [period_x, period_y], "max_order": [max_p, max_q], "step": [step_x, step_y],
                              "samples_per_order": [per_x, per_y],
@@ -1129,6 +1249,7 @@ def _device_plane(lights: list[_Light], ctx: dict[str, Any], arrays: dict[str, N
     arrays["rows"] = np.arange(roi.row0, roi.row0 + roi.rows)
     arrays["x_mm"], arrays["y_mm"] = ctx["x"], ctx["y"]
     polarized = all(light.polarization == "STATED" for light in lights)
+    coupled = any(f.name in ("field_ab", "field_ba") for light in lights for f in light.fields)
     components: dict[str, list[CArray]] = {}
     for light in lights:
         tilt = np.exp(1j * ctx["k"] * (light.direction[0] * ctx["x"][None, :] + light.direction[1] * ctx["y"][:, None])) * light.phase_constant
@@ -1139,6 +1260,9 @@ def _device_plane(lights: list[_Light], ctx: dict[str, Any], arrays: dict[str, N
             fb = by_name.get("field_b", np.zeros(tilt.shape, dtype=np.complex128))
             components.setdefault("field_a", []).append(fa)
             components.setdefault("field_b", []).append(fb)
+            if coupled:  # (the incoherent halves a stated coupling sends from the incident b into a, and from a into b)
+                for name in ("field_ab", "field_ba"):
+                    components.setdefault(name, []).append(by_name.get(name, np.zeros(tilt.shape, dtype=np.complex128)))
             if polarized:  # (the x and y components of fa a_t + fb b_t)
                 basis_a, basis_b = light.basis  # type: ignore[misc]
                 components.setdefault("field_x", []).append(fa * basis_a[0] + fb * basis_b[0])
@@ -1157,6 +1281,9 @@ def _device_plane(lights: list[_Light], ctx: dict[str, Any], arrays: dict[str, N
         arrays["state"] = (np.asarray(ctx["values"]) != 0).astype(np.int8)
     else:
         arrays["phase_rad"], arrays["amplitude"] = ctx["phase"], ctx["amplitude"]
+        matrix: JonesLevels | None = ctx.get("jones")
+        if matrix is not None:  # (each pixel's stated reflection matrix, [rows][columns])
+            arrays.update({"jones_aa": matrix.aa, "jones_ab": matrix.ab, "jones_ba": matrix.ba, "jones_bb": matrix.bb})
 
 
 def _sum_states(f: _Field) -> CArray:
@@ -1184,6 +1311,7 @@ def _response_record(response: ModulatorResponseG | None) -> dict[str, Any] | No
     else:
         record["phase_rad"] = list(response.phase_rad)
         record["amplitude"] = None if response.amplitude is None else list(response.amplitude)
+        record.update({name: list(values) for name, values in response.jones_fields().items()})  # (stated only: else as before)
     return record
 
 
@@ -1225,7 +1353,8 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
     # (a beam of unknown polarization delivers between its all-modulated and all-orthogonal fractions; its value is their mean)
     delivered = math.fsum(light.weight * (math.fsum(bound for pair in light.fraction_bounds.values() for bound in pair) * 0.5 if light.open_split
                                           else math.fsum(light.fractions.values())) for light in lights)  # type: ignore[arg-type]
-    delivered_spread = math.fsum(light.weight * 0.5 * abs(light.fraction_bounds["modulated"][1] - light.fraction_bounds["orthogonal"][1])
+    delivered_spread = math.fsum(light.weight * (0.5 * abs(light.fraction_bounds["modulated"][1] - light.fraction_bounds["orthogonal"][1])
+                                                 if light.delivered_half_width is None else light.delivered_half_width)
                                  for light in lights if light.open_split)
     unknown = [light.beam.label for light in lights if light.open_split]
     radius_pitches = min(min(light.radius_pitches) for light in lights)
@@ -1261,8 +1390,12 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
         scalars["delivered_relative_power_bounds"] = _bounds(delivered, delivered_spread)
     arrays: dict[str, NDArray[Any]] = {}
     phase, amplitude = (pattern_phases(content, roi_values, response) if dev.mechanism == LCOS else (None, None))
+    jones = pattern_jones(content, np.asarray(roi_values), response) if dev.mechanism == LCOS else None
+    if jones is not None:
+        scalars["reflection_matrix"] = "STATED"
+        scalars["assumptions"].append(JONES_ASSUMPTION)
     ctx = {"device": dev, "wavelength": wavelength, "k": k, "x": x, "y": y, "roi": roi, "corners": corners, "values": roi_values,
-           "phase": phase, "amplitude": amplitude}
+           "phase": phase, "amplitude": amplitude, "jones": jones}
     output = req.output
     if not lights_with_light and not isinstance(output, DevicePlaneOutputV1):
         raise ModulatorFieldError(NO_LIGHT_ON_ARRAY, "the modulator delivers no light from these beams")
@@ -1280,7 +1413,7 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
 
 
 __all__ = [
-    "ASSUMPTIONS", "BEAM_BELOW_PIXEL_SCALE", "BEAM_RADIUS_MIN_PITCHES", "BOUNDED", "COLLECTION_FAR_FIELD_MAX_ERROR",
+    "ASSUMPTIONS", "BEAM_BELOW_PIXEL_SCALE", "JONES_ASSUMPTION", "BEAM_RADIUS_MIN_PITCHES", "BOUNDED", "COLLECTION_FAR_FIELD_MAX_ERROR",
     "COLLECTION_FAR_FIELD_RAYLEIGH_RANGES", "COLLECTION_NOT_FAR_FIELD", "CollectionPlane", "INCIDENT_POWER_UNKNOWN", "IncidentBeam",
     "KNOWN", "MODEL_ID", "MODULATOR_FIELD_ANALYSIS", "MODULATOR_FIELD_ANALYSIS_VERSION", "ModulatorFieldError", "ModulatorFieldResult",
     "POLARIZATION_UNKNOWN", "REFLECTANCE_NOT_STATED", "UNAVAILABLE",

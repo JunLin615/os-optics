@@ -10,7 +10,8 @@ Mechanisms (``mechanism``):
 
 * ``LCOS_PHASE``: a reflective liquid-crystal-on-silicon phase modulator. The component of the incident field along the
   modulated polarization axis is reflected with the pixel's phase (and relative amplitude, when the response states one);
-  the orthogonal component is reflected without modulation.
+  the orthogonal component is reflected without modulation, unless a ``TABLE`` response states each level's whole
+  reflection matrix (below).
 * ``DMD_BINARY_TILT``: a digital micromirror array. Every mirror is tilted to its ``on_tilt_deg`` (pattern value 1) or
   ``off_tilt_deg`` (pattern value 0) about the in-plane tilt axis.
 
@@ -29,6 +30,18 @@ Frame and pixel conventions (the element frame of the model is the active-face f
   ``tilt_axis_angle_deg`` from +X toward +Y), right-handed: a positive tilt about +Y turns the normal toward +X.
 * Polarization: ``modulated_polarization_angle_deg`` is the in-plane direction of the modulated linear polarization,
   from +X toward +Y.
+* Reflection matrix (``TabulatedPhaseResponseV1``): across the incident ray, ``a`` is the unit field direction nearest
+  the modulated axis and ``b = d x a`` (``d`` the incident direction; at normal incidence ``a`` is the modulated axis). A
+  pixel at drive level ``g`` maps the incident field ``(E_a, E_b)`` to ``sqrt(reflectance) * M_g (E_a, E_b)``, components
+  along the directions an ideal metal mirror reflects ``a`` and ``b`` into, so every element is relative to an ideal mirror
+  scaled by ``sqrt(reflectance)``. ``M_g = [[A_g exp(i (phi_g + psi_g)), C^ab_g], [C^ba_g, B_g exp(i psi_g)]]``:
+  ``A_g`` / ``phi_g`` are ``amplitude`` / ``phase_rad`` (the a-a element, its phase relative to the b-b element's),
+  ``B_g`` / ``psi_g`` ``orthogonal_amplitude`` / ``orthogonal_phase_rad`` and ``C^ab_g`` / ``C^ba_g`` the coupling
+  elements ``coupling_ab_amplitude exp(i coupling_ab_phase_rad)`` (the ``a`` field reflected from the incident ``b``) and
+  ``coupling_ba_...`` (the ``b`` field from the incident ``a``); ``psi_g`` and the coupling phases are relative to the
+  ideal mirror. Absent, ``A = B = 1``, ``psi = 0`` and ``C = 0``: the ideal thin element (the orthogonal axis reflected
+  unmodulated). Each ``M_g`` is passive: its largest singular value (the most power it reflects of any unit incident
+  polarization, in field units) is at most ``1 + JONES_PASSIVITY_TOL``.
 
 Pixel fill: ``fill_factor`` is the area fraction of a pixel that modulates (an LCOS pixel electrode, a DMD mirror); its
 active aperture is a rectangle of the pixel's aspect ratio centred on the pixel. Light on the gaps is not delivered by
@@ -43,12 +56,14 @@ Hash evolution: every field added here later is optional with a ``None`` default
 
 from __future__ import annotations
 
+import math
 from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
-from typing import Annotated, Literal
+from collections.abc import Sequence
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import Field, StringConstraints, model_validator
 
-from ..base import StrictContractModel
+from ..base import OmitAbsentFields, StrictContractModel
 from ..common.decimal_string import OpticalDecimal
 from ..common.geometry import PoseV1
 from .enums import FactStatus
@@ -62,6 +77,12 @@ MAX_MODULATOR_PIXELS_PER_AXIS = 8192
 MAX_MODULATOR_LEVELS = 65536
 #: The most wavelengths one LCOS model states a phase response for.
 MAX_MODULATOR_RESPONSES = 64
+#: A stated reflection matrix of a level may exceed passivity by this much in its largest singular value (a field gain):
+#: elements given on a 1e-9 decimal grid (``os-optics-lc``'s tables) round a passive matrix to within a few 1e-9 of it.
+JONES_PASSIVITY_TOL = 1e-8
+#: The optional per-level fields of a ``TABLE`` response that state the rest of its reflection matrix (module docstring).
+JONES_RESPONSE_FIELDS = ("orthogonal_amplitude", "orthogonal_phase_rad", "coupling_ab_amplitude", "coupling_ab_phase_rad",
+                         "coupling_ba_amplitude", "coupling_ba_phase_rad")
 
 ModulatorSha256 = Annotated[str, StringConstraints(strict=True, pattern=r"^[0-9a-f]{64}$")]
 ModulatorFileName = Annotated[
@@ -104,10 +125,19 @@ class LinearPhaseResponseV1(StrictContractModel):
         return self
 
 
-class TabulatedPhaseResponseV1(StrictContractModel):
+class TabulatedPhaseResponseV1(OmitAbsentFields, StrictContractModel):
     """A tabulated LCOS response at one wavelength (a measured or computed look-up table): entry ``g`` of ``phase_rad``
     is the phase of drive level ``g`` (``levels = len(phase_rad)``); ``amplitude`` (same length, each in ``[0, 1]``) is
-    the relative field amplitude of the modulated component, unit when absent."""
+    the relative field amplitude of the modulated component, unit when absent.
+
+    The rest of each level's reflection matrix ``M_g`` (module docstring) may be stated too, one entry per level each:
+    ``orthogonal_amplitude`` (in ``[0, 1]``; absent: 1) and ``orthogonal_phase_rad`` (absent: 0) the b-b element,
+    ``coupling_ab_amplitude`` with ``coupling_ab_phase_rad`` and ``coupling_ba_amplitude`` with ``coupling_ba_phase_rad``
+    (amplitudes in ``[0, 1]``, each pair stated together; absent: 0) the coupling elements. ``phase_rad`` stays the a-a
+    phase relative to the b-b element. Every stated level's matrix is passive (``JONES_PASSIVITY_TOL``). A response without
+    them is the ideal thin element and keeps its exact earlier payload and hash."""
+
+    _omit_when_none: ClassVar[tuple[str, ...]] = JONES_RESPONSE_FIELDS
 
     kind: Literal["TABLE"] = "TABLE"
     wavelength_nm: OpticalDecimal
@@ -115,6 +145,12 @@ class TabulatedPhaseResponseV1(StrictContractModel):
     amplitude: tuple[OpticalDecimal, ...] | None = Field(None, min_length=2, max_length=MAX_MODULATOR_LEVELS)
     data_kind: ResponseDataKind
     source: ModulatorSourceText | None = None
+    orthogonal_amplitude: tuple[OpticalDecimal, ...] | None = Field(None, min_length=2, max_length=MAX_MODULATOR_LEVELS)
+    orthogonal_phase_rad: tuple[OpticalDecimal, ...] | None = Field(None, min_length=2, max_length=MAX_MODULATOR_LEVELS)
+    coupling_ab_amplitude: tuple[OpticalDecimal, ...] | None = Field(None, min_length=2, max_length=MAX_MODULATOR_LEVELS)
+    coupling_ab_phase_rad: tuple[OpticalDecimal, ...] | None = Field(None, min_length=2, max_length=MAX_MODULATOR_LEVELS)
+    coupling_ba_amplitude: tuple[OpticalDecimal, ...] | None = Field(None, min_length=2, max_length=MAX_MODULATOR_LEVELS)
+    coupling_ba_phase_rad: tuple[OpticalDecimal, ...] | None = Field(None, min_length=2, max_length=MAX_MODULATOR_LEVELS)
 
     @model_validator(mode="after")
     def _check(self) -> TabulatedPhaseResponseV1:
@@ -125,11 +161,70 @@ class TabulatedPhaseResponseV1(StrictContractModel):
                 raise ValueError("a TABLE phase response has one amplitude per phase entry")
             if any(not 0 <= _decimal(a) <= 1 for a in self.amplitude):
                 raise ValueError("a TABLE phase response's amplitudes lie in [0, 1]")
+        for name in JONES_RESPONSE_FIELDS:
+            values = getattr(self, name)
+            if values is None:
+                continue
+            if len(values) != len(self.phase_rad):
+                raise ValueError(f"a TABLE phase response has one {name} per phase entry")
+            if name.endswith("_amplitude") and any(not 0 <= _decimal(a) <= 1 for a in values):
+                raise ValueError(f"a TABLE phase response's {name} entries lie in [0, 1]")
+        for pair in ("coupling_ab", "coupling_ba"):
+            if (getattr(self, f"{pair}_amplitude") is None) != (getattr(self, f"{pair}_phase_rad") is None):
+                raise ValueError(f"a TABLE phase response states {pair}_amplitude and {pair}_phase_rad together")
+        if self.states_jones:
+            for level, gain in enumerate(self.largest_field_gains()):
+                if gain > 1.0 + JONES_PASSIVITY_TOL:
+                    raise ValueError(f"a TABLE phase response's reflection matrix is passive: level {level} reflects up to "
+                                     f"{gain:.12g} of the field (its largest singular value), above 1")
         return self
 
     @property
     def levels(self) -> int:
         return len(self.phase_rad)
+
+    @property
+    def states_jones(self) -> bool:
+        """Whether the response states any element of the reflection matrix beyond the a-a one."""
+
+        return any(getattr(self, name) is not None for name in JONES_RESPONSE_FIELDS)
+
+    def largest_field_gains(self) -> tuple[float, ...]:
+        """Per level, the largest singular value of ``M_g`` (``jones_largest_field_gains``)."""
+
+        def floats(values: tuple[str, ...] | None) -> tuple[float, ...] | None:
+            return None if values is None else tuple(float(v) for v in values)
+
+        return jones_largest_field_gains(floats(self.phase_rad), floats(self.amplitude), floats(self.orthogonal_amplitude),  # type: ignore[arg-type]
+                                         floats(self.orthogonal_phase_rad), floats(self.coupling_ab_amplitude),
+                                         floats(self.coupling_ab_phase_rad), floats(self.coupling_ba_amplitude),
+                                         floats(self.coupling_ba_phase_rad))
+
+
+def jones_largest_field_gains(phase_rad: Sequence[float], amplitude: Sequence[float] | None, orthogonal_amplitude: Sequence[float] | None,
+                              orthogonal_phase_rad: Sequence[float] | None, coupling_ab_amplitude: Sequence[float] | None,
+                              coupling_ab_phase_rad: Sequence[float] | None, coupling_ba_amplitude: Sequence[float] | None,
+                              coupling_ba_phase_rad: Sequence[float] | None) -> tuple[float, ...]:
+    """Per level, the largest singular value of the reflection matrix ``M_g`` (module docstring; an absent sequence takes
+    its default), in binary64: ``s^2 = (F + sqrt(F^2 - 4 |det|^2)) / 2`` with ``F`` the squared Frobenius norm and ``|det|^2
+    = (A B)^2 + (C^ab C^ba)^2 - 2 A B C^ab C^ba cos(phi + 2 psi - chi^ab - chi^ba)``."""
+
+    n = len(phase_rad)
+
+    def given(values: Sequence[float] | None, default: float) -> Sequence[float]:
+        return [default] * n if values is None else values
+
+    a, b = given(amplitude, 1.0), given(orthogonal_amplitude, 1.0)
+    psi = given(orthogonal_phase_rad, 0.0)
+    cab, xab = given(coupling_ab_amplitude, 0.0), given(coupling_ab_phase_rad, 0.0)
+    cba, xba = given(coupling_ba_amplitude, 0.0), given(coupling_ba_phase_rad, 0.0)
+    gains = []
+    for g in range(n):
+        frobenius = a[g] * a[g] + b[g] * b[g] + cab[g] * cab[g] + cba[g] * cba[g]
+        diagonal, cross = a[g] * b[g], cab[g] * cba[g]
+        det2 = max(diagonal * diagonal + cross * cross - 2.0 * diagonal * cross * math.cos(phase_rad[g] + 2.0 * psi[g] - xab[g] - xba[g]), 0.0)
+        gains.append(math.sqrt(0.5 * (frobenius + math.sqrt(max(frobenius * frobenius - 4.0 * det2, 0.0)))))
+    return tuple(gains)
 
 
 PhaseResponseV1 = Annotated[LinearPhaseResponseV1 | TabulatedPhaseResponseV1, Field(discriminator="kind")]
@@ -279,6 +374,8 @@ def pattern_problem(model: ModulatorModelV1, pattern: UniformPatternV1 | FilePat
 
 __all__ = [
     "FilePatternV1",
+    "JONES_PASSIVITY_TOL",
+    "JONES_RESPONSE_FIELDS",
     "LinearPhaseResponseV1",
     "MAX_MODULATOR_LEVELS",
     "MAX_MODULATOR_PIXELS_PER_AXIS",
@@ -290,5 +387,6 @@ __all__ = [
     "ResponseDataKind",
     "TabulatedPhaseResponseV1",
     "UniformPatternV1",
+    "jones_largest_field_gains",
     "pattern_problem",
 ]

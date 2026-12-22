@@ -3536,6 +3536,36 @@ spreads every beam into orders `lambda / pitch` apart: each beam's power is then
   phase, and a ramp that turns the chief ray evanescent has no direction: that beam is not followed
   (`MODULATOR_BEAM_NOT_FOLLOWED`).
 
+**Stated reflection matrix.** A `TABLE` response may state the rest of each drive level's reflection matrix
+(`TabulatedPhaseResponseV1` / `ModulatorTableResponse`: `orthogonal_amplitude`, `orthogonal_phase_rad`, `coupling_ab_*`,
+`coupling_ba_*`, one entry per level). Level `g` maps the incident `(E_a, E_b)` to `sqrt(R) M_g (E_a, E_b)` along the
+directions an ideal mirror reflects `a_t` and `b_t` into, `M_g = [[A cis(phi + psi), C_ab], [C_ba, B cis(psi)]]`: `phi`
+stays the a-a phase relative to the b-b element, `psi` and the coupling phases are relative to the ideal mirror. Absent,
+`M_g = diag(A cis(phi), 1)` and every payload, Engine input hash and result is the ideal element's (the fields are
+omitted when unset). The contracts refuse a field whose length is not the table's, an amplitude outside `[0, 1]`, a
+coupling amplitude without its phase and a level whose largest singular value exceeds `1 + JONES_PASSIVITY_TOL` (`1e-8`:
+decimals on a `1e-9` grid round a passive matrix to within a few `1e-9`); a level within that tolerance above 1 is scaled
+to 1 (`level_jones`), so no level reflects more power than it receives. The element stays `IDEAL_THIN_ELEMENT`: a Jones
+matrix at one plane, which that fidelity names, applied at every angle the light meets it. A `PHASE_RAD` pattern has no
+response and is always the ideal element.
+
+* A uniform level reflects one beam with `M_g (j_a, j_b)`. Its power is known under the ideal element's conditions
+  (`R` stated, fill factor 1, a phase at the light's wavelength) and, for a beam whose polarization is open, only where
+  `M_g` neither couples the components nor reflects them by different amounts; otherwise it is bounded by
+  `fill_factor R s_max^2` (`s_max` the largest singular value), with `polarization_coupling`
+  `MODULATOR_POLARIZATION_COUPLED` when a coupling caused the bound. Twin crystal waves meeting it mix by its
+  diattenuation `s_max^2 - s_min^2`.
+* Under a pattern the trace still splits the light into the modulated and the orthogonal beam, and keeps the coupled
+  light in their bounds instead of dropping it. The modulated beam is bounded by the most `|aa_g j_a + ab_g j_b|^2`
+  over the levels the pattern shows (Parseval: its orders together carry the mean of that over the pixels); its
+  ramp follows the a-a element's phase `phi + psi`. The orthogonal beam reflects specularly with `ba j_a + bb j_b` and
+  keeps a known power when every level shown has the same b row (that output is the same on every pixel); otherwise the
+  pattern diffracts it too and it is bounded by the most `|ba_g j_a + bb_g j_b|^2` over those levels (reason
+  `MODULATOR_DIFFRACTION_IN_ANALYSIS`, `polarization_coupling` `MODULATOR_POLARIZATION_COUPLED`). Of an open
+  polarization each beam is bounded by the incident power times the largest norm of its row. `results modulator`
+  computes how the coupled light divides among the orders (P10n). Not traced: a response that depends on the angle of
+  incidence (a table holds at one angle).
+
 A beam whose optical path is undefined passes an unstated delay (`modulator_open_<kind>`): two beams' phase difference
 through it is open, and network exports through any modulator are refused (`PHASE_UNDEFINED_MODULATOR`). Each issue is
 reported once per surface, wavelength and cause. Not traced: diffraction by the pixel grid and by the pattern into other
@@ -3556,6 +3586,11 @@ its thickness.
   by the lattice's diffraction; without a stated reflectance every power is a bound.
 * Every run closes its ledger; `tests/fixtures/requests/trace_modulator_beams.json` runs the same arithmetic in every
   runtime.
+* A stated reflection matrix (`tests/test_modulator_jones.py`): a uniform level lit all along `a` or all along `b`
+  reflects `R |M e|^2` and turns linear light to the angle of `M e` (`1e-12`); a pattern bounds the modulated beam by
+  `R max |aa|^2` and the orthogonal one by `R max |ba|^2` with the coupling named, and a b row the same on every level
+  keeps the orthogonal power known; a Project without the fields keeps the Engine input and Project hashes recorded
+  before they existed.
 
 ## P10n. Modulator field: focal pattern, directions and orders of a pixelated modulator
 
@@ -3574,10 +3609,18 @@ delivered. LCOS: the field across the beam splits as in the trace (P10m): along 
 beam's field z component following from its x and y (the field is transverse). The `a_t` component is multiplied by `amplitude exp(+i
 phase)` (a `LEVELS` pattern through the phase response at the light's wavelength), the `b_t` component is reflected unmodulated, the two add
 in irradiance; each pixel radiates `sinc(a_x (alpha - alpha_0) / lambda) sinc(a_y (beta - beta_0) / lambda)` about the specular direction.
+A response that states its reflection matrix (P10m) maps each pixel's field by its level's `M_g`: a stated polarization leaves as the
+coherent `field_a = (aa j_a + ab j_b) g` and `field_b = (ba j_a + bb j_b) g`; unpolarized light as the incoherent halves from each incident
+polarization, `field_a`, `field_b` and, where `M` couples them, `field_ab = ab g / sqrt 2` (the a output from the incident b) and
+`field_ba`; `DEVICE_PLANE` adds the matrices (`jones_aa`, `jones_ab`, `jones_ba`, `jones_bb`), the summary `reflection_matrix`
+`STATED` and the assumption of a stated polarization change.
 Unpolarized light puts half its power in each. A beam whose polarization the run does not know (followed with its power bounded and no
 field, or with an open relative phase) is not taken as unpolarized: every summed relative power states its interval over every
 polarization, `[min(P_a, P_b), max(P_a, P_b)]` per such beam (its two components add in irradiance, so the interval is exact), with
-`POLARIZATION_UNKNOWN`; the maps take an equal split and are an estimate. DMD: a mirror in state `s` radiates the same envelope about the direction its
+`POLARIZATION_UNKNOWN`; the maps take an equal split and are an estimate. Through a stated matrix that couples them the light from the
+incident `a` and `b` interferes in each output, so a summed power is the 2 x 2 Hermitian form `J^H Q J` of the polarization `J`: its
+interval is `Q`'s extreme eigenvalues, `estimate +/- sqrt((D_a - D_b)^2 + 4 |X|^2)` with `X` the summed cross density of the halves (each
+taking its own field's normalization, within that normalization's quadrature), and the delivered fraction's those of `fill <M^H M>`. DMD: a mirror in state `s` radiates the same envelope about the direction its
 tilted face reflects the beam into, and the two states add coherently, `F = c_on E_on AF_on + c_off E_off AF_off`, each state's amplitude
 factor `c_s` conserving its flux (below). The array factor over the region's
 pixels is a matrix Fourier transform (two matrix products) onto the requested grid: any sampling, no transform-size limit.

@@ -17,8 +17,13 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 - Measure direct [relative illumination](docs/en/radiometry.md) with a reverse pupil integral and a forward
   annulus check. Compare [sampled ghosts](docs/en/ghost-radiometry.md) using separate masks, sensor
   integrals and pixel peaks. Monitor queries explain overlapping bounds on untraced power.
+- An LCOS `TABLE` phase response may state each drive level's whole reflection matrix (`orthogonal_amplitude`,
+  `orthogonal_phase_rad` and the `coupling_ab_*` / `coupling_ba_*` elements), for example from
+  [os-optics-lc](https://github.com/JunLin615/os-optics-lc/issues/27). `results modulator` then maps each pixel's field by its
+  matrix, and the ray trace reflects a uniform level by it and keeps the coupled light in a pattern's power bounds
+  (`MODULATOR_POLARIZATION_COUPLED`). A response without these fields keeps its payload, hashes and results.
 - The Engine request schema advances to 1.14.0 and the ray geometry model to 1.3. The new finite surface
-  limits are optional. The native Project schema and package dependencies are unchanged.
+  limits and modulator matrix fields are optional. The native Project schema and package dependencies are unchanged.
 
 ## 0.18.0
 

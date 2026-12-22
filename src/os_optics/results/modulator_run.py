@@ -122,6 +122,13 @@ CONVENTIONS = {
                     "the beam all along a_t and all along b_t (*_bounds, POLARIZATION_UNKNOWN); the maps then take an equal split.",
 }
 
+#: The convention a device whose response states its reflection matrix adds (``CONVENTIONS`` holds for the rest).
+JONES_CONVENTION = ("each pixel maps the incident (a_t, b_t) field by its level's stated matrix M = [[aa, ab], [ba, bb]] relative to "
+                    "an ideal mirror (jones_* in DEVICE_PLANE): field_a / field_b are the a_t / b_t outputs; of a beam without a "
+                    "stated polarization, field_ab / field_ba are the incoherent halves the coupling sends from the incident b_t into "
+                    "a_t and from a_t into b_t, and a beam of unknown polarization bounds every summed power by the extremes of its "
+                    "2 x 2 form over every polarization.")
+
 
 def _sig(value: float) -> float:
     return float(f"{value:.{SIGNIFICANT_DIGITS}g}") + 0.0
@@ -459,7 +466,8 @@ def _analysis(results: Any, device_id: str, surf: SurfaceG, request: Any, out: k
              scalars["delivered_relative_power"], delivered_bounds)
     absolute("delivered_power_W", "power the device sends into the propagating directions", scalars["delivered_relative_power"], delivered_bounds)
 
-    doc_arrays: dict[str, Any] = {"conventions": CONVENTIONS, "summary": _json({k: v for k, v in scalars.items() if k not in ("assumptions",)})}
+    conventions = CONVENTIONS if "reflection_matrix" not in scalars else {**CONVENTIONS, "reflection_matrix": JONES_CONVENTION}
+    doc_arrays: dict[str, Any] = {"conventions": conventions, "summary": _json({k: v for k, v in scalars.items() if k not in ("assumptions",)})}
     if isinstance(output, FourierLensOutputV1):
         doc_arrays["focal_plane"] = _json(arrays)
         grid_rel = scalars["grid_relative_power"]

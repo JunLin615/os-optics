@@ -1450,7 +1450,8 @@ state, or `M^2` above 1), `MODULATOR_FIELD_BEAM_POWER_UNKNOWN`, `MODULATOR_FIELD
 `MODULATOR_FIELD_COLLECTION_OBSTRUCTED`), 64 a usage error or an id that names no element of the run (`ELEMENT_NOT_FOUND`).
 
 **Limits.** Scalar Fraunhofer diffraction of a thin pixelated plane, one wavelength per analysis: no fringing fields, pixel crosstalk, or
-polarization change besides the LCOS projection on its modulated axis; several beams add in irradiance. `COLLECTION` projects each direction straight
+polarization change besides the LCOS projection on its modulated axis and, where its `TABLE` response states it, each level's reflection
+matrix (`PHYSICS_SCOPE.md`, P10m and P10n); several beams add in irradiance. `COLLECTION` projects each direction straight
 from the beam's spot to the plane, so an element of the run between the device and the plane's active area (a physical surface or another absorbing
 plane) is refused rather than ignored, and holds in the far field of the beams on the device only (above). The run itself follows only the device's specular or uniform-state reflection (`PHYSICS_SCOPE.md`, P10m); a
 diffraction order is a result of this analysis and does not propagate further through the Project. So the run states the power of every beam it

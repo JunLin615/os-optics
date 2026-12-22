@@ -19,7 +19,13 @@ from .geometry import Pose3D
 from .materials import CoatingModel
 from .._vendor.shared_contracts.common.polygons import MAX_POLYGON_VERTICES, polygon_problem
 # (a modulator's bounds are the Project contract's own)
-from .._vendor.shared_contracts.design_catalog.modulator import MAX_MODULATOR_LEVELS, MAX_MODULATOR_PIXELS_PER_AXIS, MAX_MODULATOR_RESPONSES
+from .._vendor.shared_contracts.design_catalog.modulator import (
+    JONES_PASSIVITY_TOL,
+    MAX_MODULATOR_LEVELS,
+    MAX_MODULATOR_PIXELS_PER_AXIS,
+    MAX_MODULATOR_RESPONSES,
+    jones_largest_field_gains,
+)
 from .polarization import JonesVector, PolarizationBasis
 
 # --------------------------------------------------------------------------------------------- apertures
@@ -855,21 +861,62 @@ class ModulatorLinearResponse(StrictModel):
         return self
 
 
-class ModulatorTableResponse(StrictModel):
+class ModulatorTableResponse(_OmitAbsent, StrictModel):
     """A tabulated phase response at one vacuum wavelength: entry ``g`` of ``phase_rad`` (and of ``amplitude``, the relative
-    field amplitude of the modulated component in [0, 1]; omitted: 1) is drive level ``g``'s."""
+    field amplitude of the modulated component in [0, 1]; omitted: 1) is drive level ``g``'s.
+
+    The rest of each level's reflection matrix may be stated, one entry per level each (the Project contract's
+    ``TabulatedPhaseResponseV1``; omitted: the ideal thin element). Across the incident ray ``a`` is the field direction
+    nearest the modulated axis and ``b = d x a``; level ``g`` maps ``(E_a, E_b)`` to ``sqrt(reflectance) M_g (E_a, E_b)``
+    along the directions an ideal metal mirror reflects ``a`` and ``b`` into, with ``M_g = [[A exp(i (phi + psi)), C_ab],
+    [C_ba, B exp(i psi)]]``: ``A`` / ``phi`` ``amplitude`` / ``phase_rad``, ``B`` / ``psi`` ``orthogonal_amplitude`` (in [0, 1];
+    omitted: 1) / ``orthogonal_phase_rad`` (omitted: 0), ``C_ab = coupling_ab_amplitude exp(i coupling_ab_phase_rad)`` (the
+    ``a`` field from the incident ``b``) and ``C_ba`` likewise (each pair stated together; omitted: 0). Every level's largest
+    singular value is at most ``1 + JONES_PASSIVITY_TOL``."""
+
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("orthogonal_amplitude", "orthogonal_phase_rad", "coupling_ab_amplitude",
+                                                  "coupling_ab_phase_rad", "coupling_ba_amplitude", "coupling_ba_phase_rad")
 
     kind: Literal["table"] = "table"
     wavelength_nm: float = Field(gt=0)
     phase_rad: tuple[float, ...] = Field(min_length=2, max_length=MAX_MODULATOR_LEVELS)
     amplitude: tuple[float, ...] | None = Field(None, min_length=2, max_length=MAX_MODULATOR_LEVELS)
     data_kind: Literal["measured", "datasheet", "independently_computed", "assumed"]
+    orthogonal_amplitude: tuple[float, ...] | None = Field(None, min_length=2, max_length=MAX_MODULATOR_LEVELS)
+    orthogonal_phase_rad: tuple[float, ...] | None = Field(None, min_length=2, max_length=MAX_MODULATOR_LEVELS)
+    coupling_ab_amplitude: tuple[float, ...] | None = Field(None, min_length=2, max_length=MAX_MODULATOR_LEVELS)
+    coupling_ab_phase_rad: tuple[float, ...] | None = Field(None, min_length=2, max_length=MAX_MODULATOR_LEVELS)
+    coupling_ba_amplitude: tuple[float, ...] | None = Field(None, min_length=2, max_length=MAX_MODULATOR_LEVELS)
+    coupling_ba_phase_rad: tuple[float, ...] | None = Field(None, min_length=2, max_length=MAX_MODULATOR_LEVELS)
 
     @model_validator(mode="after")
     def _table(self) -> ModulatorTableResponse:
         if self.amplitude is not None and (len(self.amplitude) != len(self.phase_rad) or any(not 0.0 <= a <= 1.0 for a in self.amplitude)):
             raise ValueError("a table response states one amplitude in [0, 1] per phase entry")
+        for name in self._omit_when_none:
+            values = getattr(self, name)
+            if values is not None and len(values) != len(self.phase_rad):
+                raise ValueError(f"a table response states one {name} per phase entry")
+            if values is not None and name.endswith("_amplitude") and any(not 0.0 <= a <= 1.0 for a in values):
+                raise ValueError(f"a table response's {name} entries lie in [0, 1]")
+        for pair in ("coupling_ab", "coupling_ba"):
+            if (getattr(self, f"{pair}_amplitude") is None) != (getattr(self, f"{pair}_phase_rad") is None):
+                raise ValueError(f"a table response states {pair}_amplitude and {pair}_phase_rad together")
+        if self.states_jones:
+            gains = jones_largest_field_gains(self.phase_rad, self.amplitude, self.orthogonal_amplitude, self.orthogonal_phase_rad,
+                                              self.coupling_ab_amplitude, self.coupling_ab_phase_rad, self.coupling_ba_amplitude,
+                                              self.coupling_ba_phase_rad)
+            worst = max(range(len(gains)), key=gains.__getitem__)
+            if gains[worst] > 1.0 + JONES_PASSIVITY_TOL:
+                raise ValueError(f"a table response's reflection matrix is passive: level {worst} reflects up to {gains[worst]:.12g} "
+                                 "of the field (its largest singular value), above 1")
         return self
+
+    @property
+    def states_jones(self) -> bool:
+        """Whether the response states any element of its reflection matrix beyond the a-a one."""
+
+        return any(getattr(self, name) is not None for name in self._omit_when_none)
 
 
 ModulatorResponse = Annotated[ModulatorLinearResponse | ModulatorTableResponse, Field(discriminator="kind")]
@@ -910,7 +957,8 @@ class ModulatorInteraction(_OmitAbsent, StrictModel):
 
     ``lcos_phase``: the component along ``modulated_polarization_angle_deg`` is reflected with the pixel's phase (and
     relative amplitude) ``exp(+i phase)`` (``responses`` map drive levels to phases at their wavelengths), the orthogonal
-    component without modulation; ``reflectance``: the power fraction the active apertures reflect. ``dmd_binary_tilt``: each
+    component without modulation, unless a table response states each level's whole reflection matrix
+    (``ModulatorTableResponse``); ``reflectance``: the power fraction the active apertures reflect. ``dmd_binary_tilt``: each
     mirror is turned ``on_tilt_deg`` (pattern 1) or ``off_tilt_deg`` (pattern 0) about the in-plane axis at
     ``tilt_axis_angle_deg``, right-handed (a positive tilt about +Y turns the normal toward +X); ``mirror_reflectance`` its
     reflectance. A reflectance that is omitted is not known: powers behind the device are bounds. Fields of the other

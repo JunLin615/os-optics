@@ -374,7 +374,10 @@ the pixels are not square), `fill_factor` (default `1`, an ideal device: state t
 
 * `modulator.lcos_phase`: `modulated_polarization_angle_deg` (default `0`, the liquid-crystal director from local `+X`), optional `phase_responses` (drive level to phase per wavelength: `LINEAR` `{wavelength_nm, levels, stroke_rad,
   data_kind, source?}` or `TABLE` `{wavelength_nm, phase_rad: [...], amplitude?: [...], data_kind, source?}`; `data_kind` `MEASURED`, `DATASHEET`,
-  `INDEPENDENTLY_COMPUTED` or `ASSUMED`, `source` where the response comes from) and optional `reflectance`. Example: an LCOS phase SLM, 1920 x 1200 pixels, 8 um: `{"pixel_count": [1920, 1200], "pitch_um": "8", "fill_factor": "0.95"}`.
+  `INDEPENDENTLY_COMPUTED` or `ASSUMED`, `source` where the response comes from) and optional `reflectance`. A `TABLE` may also
+  state the rest of each level's reflection matrix (`orthogonal_amplitude`, `orthogonal_phase_rad`, `coupling_ab_amplitude` with
+  `coupling_ab_phase_rad`, `coupling_ba_amplitude` with `coupling_ba_phase_rad`; PHYSICS_SCOPE P10m): without them the axis
+  across the director reflects unmodulated. Example: an LCOS phase SLM, 1920 x 1200 pixels, 8 um: `{"pixel_count": [1920, 1200], "pitch_um": "8", "fill_factor": "0.95"}`.
 * `modulator.dmd_tilt`: `on_tilt_deg` (default `12`), `off_tilt_deg` (default `-12`), `tilt_axis_angle_deg` (default `45`, in the face from local `+X`) and optional `mirror_reflectance`. Example: a DMD, 1920 x 1080, 7.56 um, +/-12 deg:
   `{"pixel_count": [1920, 1080], "pitch_um": "7.56", "fill_factor": "0.92"}`.
 * The pattern is not part of the model: the component states it in `modulator_pattern`, a `UNIFORM` value or a `FILE` (a NumPy `.npy` array `[rows, columns]`, row 0 at local `+Y`, beside the Project and bound by its SHA-256). The `component_template` shows a uniform start pattern

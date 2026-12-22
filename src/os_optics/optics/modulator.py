@@ -19,6 +19,11 @@ normal its +Z, the outward normal of the active face. Coordinates ``(u, v)`` are
   every node taken by its nearest pixel (``binary_shares``, ``weighted_share``).
 * Region of interest: the pixels whose centres lie within a reach of given points, as offsets into the full array
   (``illuminated_roi``; ``crop`` keeps the original indices as the region's offsets).
+* Reflection matrix (``ModulatorResponseG.states_jones``, ``level_jones``, ``pattern_jones``): a ``table`` response may
+  state each level's whole matrix in the ``(a, b)`` frame of ``modulated_basis``, ``M = [[A cis(phi + psi), C_ab], [C_ba, B
+  cis(psi)]]`` relative to an ideal mirror (``contracts.optics.ModulatorTableResponse``); without it ``M = diag(A cis(phi),
+  1)``, the ideal thin element. ``field_gains`` gives each matrix's largest and smallest power gain (its squared singular
+  values).
 * A beam's spot (``Spot``, ``beam_spot``): the Gaussian irradiance a beam lays on the device plane, read out to
   ``SPOT_EXTENT_RADII`` beam radii. Its power is shared among pixel states on a grid of cells that tile the pixels (each a
   block of whole pixels, a pixel or an equal part of one, at most ``1 / CELLS_PER_RADIUS`` of a beam radius across along each
@@ -44,11 +49,12 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from ..math.exact_trig import cis
+from ..math.exact_trig import cis, cos_sin
 from ..math.exact_trig import exp as exact_exp
 from ..math.vectors import correctly_rounded_sum, cross, dot, normalize
 
 Array = NDArray[np.float64]
+CArray = NDArray[np.complex128]
 IntArray = NDArray[np.intp]
 
 #: Radians per degree (pi / 180, the nearest double).
@@ -65,6 +71,9 @@ CELLS_PER_RADIUS = 16
 MAX_SPOT_PIXELS = 1 << 18
 #: 2 pi (the nearest double).
 TWO_PI = 6.283185307179586
+#: The optional per-level fields of a table response that state the rest of its reflection matrix.
+JONES_FIELDS = ("orthogonal_amplitude", "orthogonal_phase_rad", "coupling_ab_amplitude", "coupling_ab_phase_rad",
+                "coupling_ba_amplitude", "coupling_ba_phase_rad")
 
 
 @dataclass(frozen=True)
@@ -80,6 +89,24 @@ class ModulatorResponseG:
     stroke_rad: float = 0.0
     phase_rad: tuple[float, ...] = ()
     amplitude: tuple[float, ...] | None = None
+    # the rest of a table's reflection matrix per level (``None``: the ideal element's: B = 1, psi = 0, C = 0)
+    orthogonal_amplitude: tuple[float, ...] | None = None
+    orthogonal_phase_rad: tuple[float, ...] | None = None
+    coupling_ab_amplitude: tuple[float, ...] | None = None
+    coupling_ab_phase_rad: tuple[float, ...] | None = None
+    coupling_ba_amplitude: tuple[float, ...] | None = None
+    coupling_ba_phase_rad: tuple[float, ...] | None = None
+
+    @property
+    def states_jones(self) -> bool:
+        """Whether the response states its reflection matrix beyond the a-a element (``JONES_FIELDS``)."""
+
+        return any(getattr(self, name) is not None for name in JONES_FIELDS)
+
+    def jones_fields(self) -> dict[str, tuple[float, ...]]:
+        """The stated matrix fields by name (``JONES_FIELDS``; the absent ones left out)."""
+
+        return {name: getattr(self, name) for name in JONES_FIELDS if getattr(self, name) is not None}
 
 
 @dataclass(frozen=True)
@@ -205,6 +232,82 @@ def pattern_phases(content: str, values: Array, response: ModulatorResponseG | N
     if content != "levels" or response is None:
         raise ValueError(f"a {content} pattern has no phase without a response at the light's wavelength")
     return level_phases(values, response)
+
+
+@dataclass(frozen=True)
+class JonesLevels:
+    """Reflection matrices ``M = [[aa, ab], [ba, bb]]`` (complex arrays of one shape: per value of a pattern, or per level of
+    a response) in the ``(a, b)`` frame of ``modulated_basis``, relative to an ideal mirror (module docstring)."""
+
+    aa: CArray
+    ab: CArray
+    ba: CArray
+    bb: CArray
+
+    def take(self, index: IntArray) -> JonesLevels:
+        """The matrices at ``index`` (an array of indices into these)."""
+        return JonesLevels(self.aa[index], self.ab[index], self.ba[index], self.bb[index])
+
+    @property
+    def coupled(self) -> bool:
+        """Whether any matrix couples the two polarizations (an off-diagonal element other than 0)."""
+        return bool(np.any(self.ab != 0.0) or np.any(self.ba != 0.0))
+
+
+def _cis_array(phase: Array) -> CArray:
+    c, s = cos_sin(phase)
+    return c + 1j * s
+
+
+def level_jones(levels: Array, response: ModulatorResponseG) -> JonesLevels:
+    """The reflection matrices of drive ``levels`` (valid levels: ``levels_problem`` is ``None``) through a ``table``
+    ``response`` that states them (``states_jones``): ``aa = A cis(phi + psi)``, ``ab = C_ab cis(chi_ab)``, ``ba = C_ba
+    cis(chi_ba)``, ``bb = B cis(psi)``, each absent part taking its ideal value (``A = B = 1``, ``psi = 0``, ``C = 0``). A
+    level whose largest singular value exceeds 1 (the contract allows ``JONES_PASSIVITY_TOL`` for rounding) is scaled to 1,
+    so no level reflects more power than it receives."""
+
+    index = np.asarray(levels, dtype=np.float64).astype(np.intp)
+    n = response.levels
+
+    def column(values: tuple[float, ...] | None, default: float) -> Array:
+        return np.full(n, default) if values is None else np.asarray(values, dtype=np.float64)
+
+    phi, psi = column(response.phase_rad, 0.0), column(response.orthogonal_phase_rad, 0.0)
+    a, b = column(response.amplitude, 1.0), column(response.orthogonal_amplitude, 1.0)
+    zero = np.zeros(n, dtype=np.complex128)
+    ab = zero if response.coupling_ab_amplitude is None else column(response.coupling_ab_amplitude, 0.0) * _cis_array(column(response.coupling_ab_phase_rad, 0.0))
+    ba = zero if response.coupling_ba_amplitude is None else column(response.coupling_ba_amplitude, 0.0) * _cis_array(column(response.coupling_ba_phase_rad, 0.0))
+    bb = b * _cis_array(psi) if response.orthogonal_phase_rad is not None else b.astype(np.complex128)
+    table = JonesLevels(a * _cis_array(phi + psi), ab, ba, bb)
+    largest, _ = field_gains(table)
+    if bool(np.any(largest > 1.0)):  # (within the contract's passivity tolerance: rounding, scaled back so no level adds power)
+        scale = np.where(largest > 1.0, 1.0 / np.sqrt(np.maximum(largest, 1.0)), 1.0)
+        table = JonesLevels(table.aa * scale, table.ab * scale, table.ba * scale, table.bb * scale)
+    return table.take(index)
+
+
+def pattern_jones(content: str, values: Array, response: ModulatorResponseG | None) -> JonesLevels | None:
+    """The reflection matrices of pattern ``values`` when the device states them (a ``levels`` pattern through a response
+    that ``states_jones``), else ``None``: the ideal element (``pattern_phases`` gives its a-a element; a ``phase_rad``
+    pattern has no response and is always ideal)."""
+
+    if content != "levels" or response is None or not response.states_jones:
+        return None
+    return level_jones(values, response)
+
+
+def field_gains(m: JonesLevels) -> tuple[Array, Array]:
+    """``(largest, smallest)`` power gains of each matrix (its squared singular values): ``(F +- sqrt(F^2 - 4 |det|^2)) / 2``
+    with ``F`` the squared Frobenius norm; the smallest as ``|det|^2`` over the largest (0 where both are 0)."""
+
+    def norm2(z: CArray) -> Array:
+        return z.real * z.real + z.imag * z.imag
+
+    frobenius = norm2(m.aa) + norm2(m.ab) + norm2(m.ba) + norm2(m.bb)
+    det2 = norm2(m.aa * m.bb - m.ab * m.ba)
+    largest = 0.5 * (frobenius + np.sqrt(np.maximum(frobenius * frobenius - 4.0 * det2, 0.0)))
+    smallest = np.where(largest > 0.0, det2 / np.where(largest > 0.0, largest, 1.0), 0.0)
+    return largest, np.minimum(smallest, largest)
 
 
 def in_plane_axis(u_axis: Array, v_axis: Array, angle_deg: float) -> Array:
@@ -494,7 +597,7 @@ def modulated_basis(d: Array, axis: Array, zero_tol: float) -> tuple[Array, Arra
     return a_t, cross(d, a_t), ok
 
 
-__all__ = ["CELLS_PER_RADIUS", "DEG_TO_RAD", "MAX_SPOT_PIXELS", "ModulatorResponseG", "PhaseRamp", "PixelRoi", "RESPONSE_WAVELENGTH_REL_TOL",
-           "SPOT_EXTENT_RADII", "Spot", "beam_spot", "binary_shares", "box_spot", "crop", "dmd_normals", "footprint_pixels", "illuminated_roi",
-           "in_plane_axis", "level_phases", "levels_problem", "modulated_basis", "pattern_phases", "phase_ramp", "pixel_centers",
+__all__ = ["CELLS_PER_RADIUS", "DEG_TO_RAD", "JONES_FIELDS", "JonesLevels", "MAX_SPOT_PIXELS", "ModulatorResponseG", "PhaseRamp", "PixelRoi", "RESPONSE_WAVELENGTH_REL_TOL",
+           "SPOT_EXTENT_RADII", "Spot", "beam_spot", "binary_shares", "box_spot", "crop", "dmd_normals", "field_gains", "footprint_pixels", "illuminated_roi",
+           "in_plane_axis", "level_jones", "level_phases", "levels_problem", "modulated_basis", "pattern_jones", "pattern_phases", "phase_ramp", "pixel_centers",
            "pixel_values", "response_at", "spot_irradiance", "spot_value", "state_shares", "tilted_normal", "weighted_share", "wrap_phase"]
