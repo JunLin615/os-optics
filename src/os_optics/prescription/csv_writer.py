@@ -381,7 +381,7 @@ class _CsvWriter:
             cells = {"surface": str(number), "radius": "" if s.radius_mm is None else _w(s.radius_mm),
                      "thickness": "inf" if s.thickness_mm is None else _w(s.thickness_mm),
                      "material": "" if s.material is None else self.media[s.material],
-                     "semi_diameter": _w(s.clear_semi_diameter_mm), "mech_semi_diameter": _w(s.mechanical_semi_diameter_mm),
+                     "semi_diameter": _w(s.clear_semi_diameter_mm), "mech_semi_diameter": _w(s.profile_radius_mm),
                      "conic": "" if s.conic is None else _w(s.conic), "stop": "yes" if s.stop else "",
                      "coating": "" if s.coating_id is None else self.coatings.get(s.coating_id, ""), "comment": s.where}
             cells.update({f"a{2 * k + 4}": _w(a) for k, a in enumerate(s.aspheric_mm)})

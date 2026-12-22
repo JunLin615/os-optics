@@ -1023,6 +1023,32 @@ def _check_holes(aperture: Any, holes: tuple[Any, ...] | None) -> None:
         raise ValueError("a circular hole has no obstruction_radius_mm")
 
 
+class ProfileEdge(StrictModel):
+    """End of a coaxial surface's profile in its own transverse frame.
+
+    The opaque flange continues from this centred edge to the mount outline. Its height at each azimuth is the
+    height at the edge. Each optional wall runs along the axis to an equal or wider face of the same glass,
+    named by its component-local surface id. Without an edge the profile fills the mount and only the walls
+    are added. ``explicit_flat`` records that a rotationally symmetric flat flange was specified explicitly.
+    """
+
+    edge: Annotated[CircularAperture | RectangularAperture, Field(discriminator="shape")] | None = None
+    walls_to: tuple[Id, ...] = Field((), max_length=2)
+    explicit_flat: bool = False
+
+    @model_validator(mode="after")
+    def _centred(self) -> ProfileEdge:
+        if self.edge is None and not self.walls_to:
+            raise ValueError("a profile edge needs a boundary or a wall")
+        if self.explicit_flat and not isinstance(self.edge, CircularAperture):
+            raise ValueError("an explicitly flat flange needs a circular profile edge")
+        if self.edge is not None and (self.edge.center_offset_mm != (0.0, 0.0) or getattr(self.edge, "obstruction_radius_mm", 0.0)):
+            raise ValueError("the profile edge must be centred and unobstructed")
+        if len(set(self.walls_to)) != len(self.walls_to):
+            raise ValueError("a profile edge names each wall once")
+        return self
+
+
 class _OptionalMountOutline:
     """Serializes ``mount_outline`` (and a sag surface's ``linear_sag_coefficient`` and ``sag_shape``) only when it is given, so
     a surface without one keeps its exact earlier form."""
@@ -1031,7 +1057,7 @@ class _OptionalMountOutline:
     def _omit_absent_outline(self, handler: SerializerFunctionWrapHandler) -> Any:
         data = handler(self)
         if isinstance(data, dict):
-            for name in ("mount_outline", "linear_sag_coefficient", "sag_shape", "holes"):
+            for name in ("mount_outline", "linear_sag_coefficient", "sag_shape", "holes", "profile_edge"):
                 if name in data and data[name] is None:
                     data.pop(name)
         return data
@@ -1049,6 +1075,7 @@ class PlaneSurface(_OptionalMountOutline, StrictModel):
         "(CLIPPED); rays beyond it (or beyond the aperture when 0) miss the element and pass by."
     )
     mount_outline: Aperture | None = Field(None, description=MOUNT_OUTLINE_DESCRIPTION)
+    profile_edge: ProfileEdge | None = None
     holes: tuple[Aperture, ...] | None = Field(None, min_length=1, max_length=MAX_HOLES, description=HOLES_DESCRIPTION)
     medium_positive: Id = "air"
     medium_negative: Id = "air"
@@ -1062,7 +1089,7 @@ class PlaneSurface(_OptionalMountOutline, StrictModel):
         return self
 
 
-class SphereSurface(StrictModel):
+class SphereSurface(_OptionalMountOutline, StrictModel):
     """Spherical cap: ``|x - center| = radius``, points with ``(x-center).cap_axis > 0`` within ``aperture_radius_mm``
     (measured transversely from the cap axis). Normal is the outward radial vector; positive side = outside."""
 
@@ -1073,12 +1100,17 @@ class SphereSurface(StrictModel):
     cap_axis: Vector3 = Field(description="Unit vector from the centre toward the cap vertex.")
     aperture_radius_mm: float = Field(gt=0)
     mount_margin_mm: float = Field(0.0, ge=0, description="Opaque mount ring width around the clear aperture (see PlaneSurface).")
+    profile_edge: ProfileEdge | None = None
     medium_positive: Id = "air"
     medium_negative: Id = "air"
     interaction: RefractInteraction | MirrorInteraction | AbsorberInteraction
 
     @model_validator(mode="after")
     def _cap(self) -> SphereSurface:
+        if self.profile_edge is not None and self.profile_edge.edge is not None:
+            edge = self.profile_edge.edge
+            if not isinstance(edge, CircularAperture) or edge.radius_mm > self.radius_mm:
+                raise ValueError("a sphere needs a round profile edge within radius_mm")
         if self.aperture_radius_mm > self.radius_mm:
             raise ValueError("aperture_radius_mm must not exceed radius_mm")
         return self
@@ -1191,6 +1223,7 @@ class SagSurface(_OptionalMountOutline, StrictModel):
     aperture: Aperture
     mount_margin_mm: float = Field(0.0, ge=0)
     mount_outline: Aperture | None = Field(None, description=MOUNT_OUTLINE_DESCRIPTION)
+    profile_edge: ProfileEdge | None = None
     holes: tuple[Aperture, ...] | None = Field(None, min_length=1, max_length=MAX_HOLES, description=HOLES_DESCRIPTION)
     medium_positive: Id = "air"
     medium_negative: Id = "air"

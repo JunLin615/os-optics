@@ -37,6 +37,41 @@ for lens in lenses[:5]:
 
 目录默认保存在 `~/.opensci/catalog/`，也可以通过 `OPENSCI_CATALOG_DIR` 指定位置。第一次使用设计命令时会按需下载目录，后续命令复用本地数据并定期检查更新。已保存的版本支持离线使用。
 
+## 用本地 AGF 文件打开处方
+
+传入原始字节和已核准版本记录里的 SHA-256 摘要。将 `LAB-A` 换成处方中的目录标签，将 `TEST-A`
+换成完整牌号。版本号由本地材料选择记录指定。公共目录保持不变。
+
+```python
+from pathlib import Path
+from os_optics.prescription import (
+    AgfSource, prescription_identity, read_agf_catalog, read_prescription_project,
+)
+
+def open_design(design_path, agf_path, trusted_sha256):
+    source = AgfSource(Path(agf_path).read_bytes(), trusted_sha256, manufacturer="LAB")
+    catalog = read_agf_catalog(
+        {"LAB-A": source},
+        catalog_version="2025-01-02.1",
+        materials={"TEST-A": "LAB-A:TEST-A"},
+    )
+    report = {}
+    project = read_prescription_project(design_path, catalog=catalog, report=report)
+    return project, catalog, report["glasses"], prescription_identity(project)
+```
+
+旧版文件可给 `AgfSource` 指定 `encoding`。缺少牌号或匹配结果不唯一时，导入会停止。若决定替换旧材料，
+可以向 `read_agf_catalog` 传入 `substitutions={"OLD": "TEST-A"}`。请在返回的记录中检查替代关系、
+来源指纹和参考温度。适用温度区间为空表示原始资料未声明范围。工程包含选中材料的数据，分享前请核对授权范围。
+
+用 `catalog.indices("TEST-A", [450, 550, 650])` 查询材料参考温度下的相对折射率，输入为空气中的波长，单位为 nm。
+按牌号导出时，把同一目录传给 `export_prescription`。ZMX 玻璃记录中的折射率和阿贝数按材料参考温度计算，
+面表中的数值按 20 °C 计算。若写出的名称会被替换为另一条材料记录，
+即使设置了 `read_back=False`，导出也会因 `MATERIAL_UNREPRESENTABLE` 停止。请检查该名称对应的替换规则。
+按牌号导出和合并时，固定记录的损耗数据必须保持一致。缺少 `IT` 数据时，显式填写零吸收会引入无吸收假设。
+核查处方和工程哈希时，也要查看导出状态。参见
+[AGF 读取说明](../engine/PRESCRIPTION_IMPORT.md#pinned-agf-materials)和[处方身份说明](../engine/PRESCRIPTION_EXPORT.md#prescription-identity)。
+
 ## 更新已保存的项目
 
 项目会固定各元件使用的目录版本。同步新目录不会直接改写已有项目。

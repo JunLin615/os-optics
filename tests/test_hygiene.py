@@ -189,6 +189,14 @@ def test_only_declared_third_party_dependencies_are_imported():
         permitted |= CLI_STDLIB if rel == CLI_MODULE else set()
         # Atomic Project edits use an exclusively created sibling file for concurrent writers.
         permitted |= {"tempfile"} if rel == "cli_project.py" else set()
+        # MappingProxyType keeps selected AGF records and substitutions read-only.
+        permitted |= {"types"} if rel == "prescription/agf.py" else set()
+        # A context manager collects located ZMX errors while checking independent records.
+        permitted |= {"contextlib"} if rel == "prescription/zmx.py" else set()
+        # signature.bind checks the selected radiometry query's arguments before tracing.
+        permitted |= {"inspect"} if rel == "results/model.py" else set()
+        # Real accepts Python and NumPy real scalars without coercing text or complex weights.
+        permitted |= {"numbers"} if rel == "results/radiometry.py" else set()
         permitted |= DEPLOYMENT_STDLIB if rel == DEPLOYMENT_MODULE else set()
         permitted |= RESULTS_EXPORT_STDLIB if rel == RESULTS_EXPORT else set()
         permitted |= VIEWER_SERVER_ALLOWED if rel == VIEWER_SERVER else set()

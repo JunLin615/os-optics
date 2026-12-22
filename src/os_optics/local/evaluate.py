@@ -208,6 +208,7 @@ class EvaluationSession:
         # (#203: what an identical candidate reads again instead of making it: the latest Project document parsed, the
         # ray paths and model-scope findings of the latest evaluation, and the hash of the latest Project identified)
         self._parsed: _Parsed | None = None
+        self._pupil: _PupilLowering | None = None
         self._derived: _Derived | None = None
         self._hashed: tuple[ProjectDocumentV2, str] | None = None
         self._counts["reposed"] = 0
@@ -342,6 +343,27 @@ class EvaluationSession:
         document = load_project(project)  # (a refusal raises and is not kept)
         self._parsed = _Parsed(text, document)
         return document
+
+    def _pupil_lowering(self, project: Any, document: ProjectDocumentV2) -> Any:
+        """Reuse one checked lowering for multiple batches of geometric pupil rays.
+
+        Compare the configured document's full JSON, including poses and the source prescription.
+        Resolve the catalog again even on a hit. A file pattern needs validation on every read,
+        and explicit cache bounds must apply to every element held between calls.
+        """
+        catalog = stages.project_catalog(document, self.catalog, self._catalogs)
+        text = document.model_dump_json()
+        held = self._pupil
+        if (held is not None and held.text == text and held.model_kind == self.model_kind
+                and held.catalog is catalog):
+            return held.lowered
+        self._pupil = None
+        lowered = stages.lowered_project(document, catalog, model_kind=self.model_kind, compiled=self._compiled,
+                                         engine_state=self.state, **self._pattern_sources(project))
+        self._count_lowering()
+        if not lowered.patterns and self._compiled.max_entries is None:
+            self._pupil = _PupilLowering(text, catalog, self.model_kind, lowered)
+        return lowered
 
     def _project_hash(self, document: ProjectDocumentV2) -> str:
         """``document.content_hash()``, computed once for the latest Project identified (a model is immutable)."""
@@ -545,6 +567,16 @@ class _Parsed:
 
     text: str
     document: ProjectDocumentV2
+
+
+@dataclass(frozen=True)
+class _PupilLowering:
+    """The latest checked Project of a system pupil trace. Each batch still traces its own rays."""
+
+    text: str
+    catalog: Any
+    model_kind: str | None
+    lowered: Any
 
 
 @dataclass(frozen=True)

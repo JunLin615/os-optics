@@ -194,12 +194,11 @@ def test_failed_bare_reader_retains_declared_but_unevaluated_requirements():
 
 
 def test_geometry_scope_does_not_reach_an_upstream_measurement():
-    from local_helpers import ALONG_Y, WINDOW, element, plane, project, run, source, product_document
-    model = product_document(WINDOW)["simulation_models"][0]
-    thickness = float(model["surfaces"][-1]["vertex_z_mm"])
-    document = project([source(waist_mm=0.2), element("W", "window", WINDOW, (0, -thickness / 2, 0), ALONG_Y)],
+    from local_helpers import ALONG_Y, WINDOW, element, plane, project, run, source
+    from test_local_beam_scope import THICKNESS_MM, _untraced_window_catalog
+    document = project([source(waist_mm=0.2), element("W", "window", WINDOW, (0, -THICKNESS_MM / 2, 0), ALONG_Y)],
                        [plane("up", (-100, 0, 0)), plane("D", (100, 0, 0))])
-    local = run(document)
+    local = run(document, catalog=_untraced_window_catalog())
     issue = next(i for i in local.model_scope_issues if i.code == "RAY_CROSSES_ELEMENT_BODY")
     assert issue.affected_observation_ids == ("D",)
     quantities = {q.observation_id: q for q in local.local_validation.simulation.observation_quantities}
@@ -237,11 +236,11 @@ def test_exposure_applicability_does_not_require_optional_targets():
 
 
 def test_edge_scope_retains_samples_along_the_affected_medium_run():
-    from test_local_beam_scope import _tilted_window_run
+    from test_local_beam_scope import _tilted_window, _untraced_window_catalog
     from local_helpers import run
-    document = _tilted_window_run(10.6).project.payload()
+    document = _tilted_window(10.6)
     document["components"][0]["source_model"]["waist_radius_mm"] = "0.01"
-    local = run(document)
+    local = run(document, catalog=_untraced_window_catalog())
     edge = next(i for i in local.model_scope_issues if i.code == "RAY_LEFT_ELEMENT_THROUGH_EDGE")
     assert edge.affected_observation_ids == ("D",)
     assert local.local_validation.simulation.observation_quantities[0].quantity_state == "OUT_OF_MODEL_SCOPE"

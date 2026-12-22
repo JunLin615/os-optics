@@ -659,10 +659,11 @@ def complete_power_by_wavelength(observations: list[ObservationResult], budget: 
     arrives reads 0.0 when that is a known zero (all its launched power traced to known ends, and none of the light the
     trace does not follow can reach the plane), and ``None`` -- not a number -- when it is not known; the plane's
     ``total_power_W`` likewise when nothing arrives. With some light arriving the value counts the traced light, and
-    ``complete`` false says the plane may receive more: ``untraced_power_W`` is the light the trace does not follow that may
-    reach it (beside its traced beams too, ``plane_fate``) and ``power_upper_bound_W`` the traced light plus that light and
-    the light left out as negligible (``None`` where nothing bounds it) -- with light not followed, the upper end of the
-    interval a ``power_W`` target without selectors is graded on (``metrics._untraced_bounds``). Light left out as negligible
+    ``complete`` false says the plane may receive more. ``untraced_power_W`` combines unknown-fate power and the bounds
+    at each followed crossing (``plane_fate``). These can overlap, so this diagnostic may exceed the launched power.
+    ``power_upper_bound_W`` includes the light left out as negligible and applies the absorption and model limits below.
+    It is the upper end of the interval for a ``power_W`` target without selectors (``metrics._untraced_bounds``),
+    or ``None`` where no upper bound is supported. Light left out as negligible
     is the stated truncation of a value while the most it brings here stays within the lines' negligible level
     (``LineFate.faint_accounted``): it changes no completeness (``complete``, ``power_complete``) and no value, only that
     bound; above that level it leaves the power incomplete (its possible return). A traced value on the geometric pupil-sample basis
@@ -908,7 +909,7 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
             # there only in the direction it proves -- validation/metrics.py _no_arrival)
             status = Status.PASS
             lead = (partial_reach((partial_before or {}).get(obs.observation_id, ())) if fate.partial_only else
-                    f"no traced beam reaches this observation plane; light the trace does not follow as beams reaches it ({fate.describe()})")
+                    f"no traced beam reaches this observation plane, but untraced light may reach it ({fate.describe()})")
             message = f"{lead}: it receives between 0 W and {obs.power_upper_bound_W:.4g} W"
         elif fate.faint_W > 0:
             status = Status.UNKNOWN

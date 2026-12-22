@@ -376,7 +376,7 @@ def test_the_sag_entry_time_bounds_the_intersection_from_below(seed: int):
 
 
 def _old_intersect_sag(s, o, d, cfg):
-    """``_intersect_sag`` with ``_sag_polynomial_root`` as before the window was extracted (os-optics 5d3b5fd)."""
+    """Use the inline window of os-optics 5d3b5fd, with the same grazing-root and refinement logic on both sides."""
     rel = o - s.origin
     shift = -geometry.dot(rel, d)
     p = rel + shift[:, None] * d
@@ -401,6 +401,8 @@ def _old_intersect_sag(s, o, d, cfg):
     span = np.where(has, leave - start, 0.0)
     taus = start[:, None] + span[:, None] * frac[None, :]
     f = geometry._sag_residual(s, a0[:, None] + taus * da[:, None], b0[:, None] + taus * db[:, None], z0[:, None] + taus * dz[:, None])
+    if bool(has.any()):
+        taus, f = geometry._split_grazing_roots(s, (a0, b0, z0), (da, db, dz), taus, f, has, cfg)
     f0, f1 = f[:, :-1], f[:, 1:]
     change = has[:, None] & np.isfinite(f0) & np.isfinite(f1) & (f0 * f1 <= 0.0)
     tau = np.full(a0.shape, np.inf)

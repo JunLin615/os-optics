@@ -3,8 +3,8 @@
 * A declared copy of a catalog product's model (``declared_copy``) compiles to the product's own Engine surfaces --
   only the material namespace differs (``project:`` instead of ``catalog:``) -- and traces identically: every model kind
   of the fixture catalog, the schema-3.0 catalog constructs and one product of every form of the seed catalog.
-* Existing Projects keep their payload / osc1 hashes; Engine input hashes change only because unstated bulk absorption
-  is no longer serialized as an explicit lossless assumption. The old request hashes remain pinned against exactly that delta.
+* Existing Projects keep their payload / osc1 hashes. Pin the opaque side walls and unstated bulk absorption
+  separately while retaining the pre-change request hashes.
 * A Project of declared models only needs no catalog.
 * Frames and design bodies are stated or derived by rule, and refused when they contradict the model.
 * Refusals: a custom optic without a model, a model in a role its kind cannot play, the legacy ``materials``.
@@ -54,7 +54,7 @@ from declared_helpers import (
     with_models,
     without_namespace,
 )
-from local_helpers import ALONG_X, catalog_document, element, plane, project, source
+from local_helpers import ALONG_X, catalog_document, element, plane, project, restore_pre_wall_request, source
 
 #: ``(project osc1 hash, historical Engine input hash)`` of every reference design, recorded before declared models
 #: existed (engine 0.6.1 + the declared-model contract, ``ed8312b0``), against the fixture and seed catalogs.
@@ -245,7 +245,7 @@ def test_existing_projects_keep_project_hashes_and_pin_the_implicit_loss_delta(k
         project_ = type(project_).model_validate(payload)
     lowered = lower_project(project_)
     # The pins precede this release. Put back the historical schema stamp (1.3.0 before 0.7.0), numerical defaults,
-    # air and later catalog fields below; the remaining input delta is precisely omitted implicit alpha=0.
+    # air and later catalog fields below. Check opaque walls separately before reconstructing implicit alpha=0.
     request = lowered.request.model_dump(mode="json")
     assert request["project"]["project_schema_version"] == SCHEMA_VERSION
     request["project"]["project_schema_version"] = PINNED_SCHEMA_VERSION
@@ -291,6 +291,14 @@ def test_existing_projects_keep_project_hashes_and_pin_the_implicit_loss_delta(k
         request = _without_group_delay_bounds(request, removed)
         # only the generator's class bounds (high reflector / beamsplitter 1000, metallic 100, anti-reflection 50 fs)
         assert set(removed) <= {1000.0, 100.0, 50.0}, removed
+    # Only the fixture catalog declares opaque outer rims on the dichroics.
+    walls = {
+        "beam_expander": ("L1", "L2"), "folded_expander": ("L1", "L2"), "relay_4f": ("L1", "L2"),
+        "focus": ("L1",), "folded": ("L1",), "two_beam_interference": ("BS1",),
+    }
+    if label == "fixture":
+        walls.update(dict.fromkeys(("dichroic_combiner", "dichroic_routing", "two_color_dichroic"), ("DM1",)))
+    restore_pre_wall_request(request, *walls.get(kind, ()))
     historical, omitted = _historical_implicit_zero_loss(request)
     # These references contain catalog media whose bulk loss was not stated. An
     # explicit zero here would recreate the old digest but falsely make their

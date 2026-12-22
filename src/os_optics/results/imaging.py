@@ -4,8 +4,9 @@
 Rays. Each field (a source's spectral line) is traced again (``results.imaging_trace``) with a square grid of rays over a disc
 that overfills the system's aperture stop: the apertures cut it to the vignetted pupil, launched uniformly (a point object, at
 infinity for a collimated source). The disc is the request's (``launch_radius_beam_radii``), or it is found: grown from
-``LAUNCH_START_RADII`` beam radii by ``LAUNCH_GROWTH`` until an aperture cuts it, up to the request's
-``max_launch_radius_beam_radii``, then fitted to the light that passes (``rays.pupil`` ``APERTURE``). Where no aperture cuts it
+``LAUNCH_START_RADII`` beam radii by ``LAUNCH_GROWTH`` until a full grid pitch at the rim is clear of arriving rays, up to the
+request's ``max_launch_radius_beam_radii``, then fitted to the light that passes (``rays.pupil`` ``APERTURE``). A partly vignetted
+field still touching the rim at the limit or after fitting is ``PUPIL_UNDERSAMPLED``. Where no aperture cuts the beam
 within that reach the system's pupil is not bounded, and the field is analysed on the disc of ``LAUNCH_START_RADII`` beam
 radii, exactly as a request that states that radius (``rays.pupil`` ``LAUNCH_DISC``, ``rays.pupil_search_radii``): every
 number of the field is then that of a uniformly lit disc of that size, not of the system's pupil and not of the beam's own
@@ -49,6 +50,7 @@ the field that reads what the finding touches is the model's number outside its 
 (the parameter, the published limits, the value the light met, the setting of a single point's tolerance, the element,
 the code) beside what qualified it already. A finding about a coating's coefficients leaves the image-space cone, the
 spot and the wavefront as they are (``GEOMETRY_QUANTITIES``). Another line on the same plane keeps its quantities.
+When a pupil failure withholds a curve, its field's ``rays.transfer_validity`` retains the run's checks instead.
 
 Selection. With ``convergence`` false the analysis runs once, on ``launch_grid`` rays: the doubled grid is not traced and each
 value's convergence is ``NONE`` (not checked). With ``diffraction`` false the point spread function is not computed: the
@@ -56,6 +58,10 @@ diffraction quantities are ``NOT_COMPUTED`` (reason ``NOT_REQUESTED``) and the g
 the full analysis, with their states and reasons where a field lacks its wavefront or its geometric quantities (a thin
 ideal lens, a source's two polarization components that part). A request that keeps both at their defaults is the full
 analysis, and its settings do not name them.
+
+With ``polychromatic`` true, the first selected source line sets a shared frame. The per-line curves above keep their own
+frames. A second set of transfer curves combines the DC-normalized complex OTFs in the shared frame and reports both pupil
+grids and their absolute differences (``results.imaging_otf``).
 
 Execution. The analysis has no resource budget of its own: its execution is ``COMPLETED``, and what is known of each quantity
 is its own state and reason (a field that is not a beam source: ``NOT_APPLICABLE``).
@@ -73,6 +79,7 @@ from ..analysis import completed, document
 from ..contracts.analysis import AnalysisResultV1, Convergence, ConvergenceMethod, ModelBasis, Quantity, QuantityScope, ValidityCheck
 from ..contracts.basis import Assumed, ValueBasis, merge_bases
 from ..contracts.imaging import LAUNCH_SEARCH_DEFAULT_RADII, MAX_LAUNCH_GRID, MAX_PSF_SAMPLES, ImagingRequestV1
+from ..contracts.request import ValidationRequest
 from ..diffraction.debye import scattered_at_points, scattered_on_grid
 from ..diffraction.metrics import maximize, radius_for_fraction
 from ..diffraction.objective import sphere_field
@@ -81,6 +88,7 @@ from ..errors.status import AssumedInput, QuantityState, ValueKind
 from ..math.vectors import dot
 from ..optics.rays.path_ids import root_path_id
 from ..units import NM_TO_MM
+from .imaging_otf import POLYCHROMATIC_VERSION, ImageFrame, LineSpread, Spectrum, selected_weights
 from .imaging_trace import FieldRays, launch_grid, trace_fields
 from .model import ResultsError
 from .pupil_field import SCALAR_SINE_LIMIT
@@ -93,7 +101,7 @@ MM_TO_UM = 1000.0
 SIGNIFICANT_DIGITS = 9
 ROUNDING_SHARE = 10.0 ** (1 - SIGNIFICANT_DIGITS)
 MAP_ROUNDING = 1e-9
-#: The launch disc starts at this many beam radii and grows by ``LAUNCH_GROWTH`` until an aperture cuts it, up to the request's
+#: The launch disc starts at this many beam radii and grows by ``LAUNCH_GROWTH`` until its rim is clear, up to the request's
 #: ``max_launch_radius_beam_radii``; where none does, the disc of ``LAUNCH_START_RADII`` is the pupil the field is analysed on.
 LAUNCH_START_RADII = 2.0
 LAUNCH_GROWTH = 1.5
@@ -136,6 +144,8 @@ PEAK_PASSES = 2
 MIN_IMAGE_SINE = 1e-6
 #: Directions closer than this to the plane's normal leave the tangential direction to the plane's u axis.
 AXIS_TOLERANCE = 1e-9
+#: Roundoff for reusing a Debye map across wavelengths, in direction components and axial offset in waves.
+FRAME_ALIGNMENT_ROUNDOFF = 32 * np.finfo(float).eps
 #: The diffraction quantities of a field (``diffraction``): computed from the point spread function, or not at all.
 DIFFRACTION_QUANTITIES = ("strehl_ratio", "mtf_tangential", "mtf_sagittal", "diffraction_limited_mtf_tangential",
                           "diffraction_limited_mtf_sagittal", "encircled_radius_50", "encircled_radius_80",
@@ -146,7 +156,8 @@ NOT_REQUESTED = "NOT_REQUESTED"
 NOT_CHECKED = Convergence(method=ConvergenceMethod.NONE)
 #: The request's selections at their defaults (the full analysis): the settings name a selection only when it narrows the
 #: analysis, so the full analysis' settings and their hash do not depend on the selections existing.
-SELECTION_DEFAULTS = {"convergence": True, "diffraction": True, "max_launch_radius_beam_radii": LAUNCH_SEARCH_DEFAULT_RADII}
+SELECTION_DEFAULTS = {"convergence": True, "diffraction": True, "max_launch_radius_beam_radii": LAUNCH_SEARCH_DEFAULT_RADII,
+                      "polychromatic": False, "spectral_weights": None}
 
 #: Why a source's two polarization components (a partially polarized or unpolarized source) cannot be read together on the plane.
 COMPONENT_MESSAGES = {
@@ -154,6 +165,11 @@ COMPONENT_MESSAGES = {
                                             "birefringent or polarization-dependent split on their way): they do not form one image",
     "POLARIZATION_COMPONENT_NOT_RETRACED": "the run delivers a polarization component to the plane that the imaging rays do not "
                                            "reach: its share of the image is not known",
+}
+TRANSFER_MESSAGES = {
+    **COMPONENT_MESSAGES,
+    "COATING_OUT_OF_RANGE": "a contributing pupil ray needs a coating response outside its range",
+    "PUPIL_UNRESOLVED": "the route of at least one pupil sample could not be established",
 }
 ASSUMPTIONS_DIFFRACTION = (
     "a point object lights the pupil uniformly; each ray carries the irradiance its field keeps to the plane (a sample's "
@@ -214,9 +230,14 @@ def _convergence(coarse: float | None, fine: float | None, parameter: str, toler
 class _Level:
     """Everything one ray grid gives for one field (module docstring)."""
 
-    def __init__(self, rays: FieldRays, request: ImagingRequestV1, plane: Any) -> None:
+    def __init__(self, rays: FieldRays, request: ImagingRequestV1, plane: Any, frame: ImageFrame | None = None) -> None:
         self.rays = rays
         self.problems: dict[str, str] = {}
+        # Both geometric MTF and diffraction need the full pupil with its irradiance weights.
+        if rays.out_of_range_coatings:
+            self.problems["transfer"] = "COATING_OUT_OF_RANGE"
+        elif rays.unresolved_pupil:
+            self.problems["transfer"] = "PUPIL_UNRESOLVED"
         wavelength_mm = rays.wavelength_nm * NM_TO_MM
         self.wavelength_mm = wavelength_mm
         self.k0 = 2.0 * math.pi / wavelength_mm
@@ -227,14 +248,19 @@ class _Level:
         directions = rays.directions[arrived]
         directions = directions / np.sqrt(dot(directions, directions))[:, None]
         self.reference = points.mean(axis=0) if request.reference == "CENTROID" else rays.chief_point
-        axis = directions.mean(axis=0)
-        axis = axis / math.sqrt(float(dot(axis, axis)))
-        normal = np.array(plane.normal, dtype=np.float64)
-        tangential = normal - float(dot(normal, axis)) * axis
-        if math.sqrt(float(dot(tangential, tangential))) < AXIS_TOLERANCE:
-            tangential = np.array(plane.u_axis, dtype=np.float64) - float(dot(np.array(plane.u_axis, dtype=np.float64), axis)) * axis
-        tangential = tangential / math.sqrt(float(dot(tangential, tangential)))
-        sagittal = np.cross(axis, tangential)
+        if frame is None:
+            axis = directions.mean(axis=0)
+            axis = axis / math.sqrt(float(dot(axis, axis)))
+            normal = np.array(plane.normal, dtype=np.float64)
+            tangential = normal - float(dot(normal, axis)) * axis
+            if math.sqrt(float(dot(tangential, tangential))) < AXIS_TOLERANCE:
+                tangential = np.array(plane.u_axis, dtype=np.float64) - float(dot(np.array(plane.u_axis, dtype=np.float64), axis)) * axis
+            tangential = tangential / math.sqrt(float(dot(tangential, tangential)))
+            sagittal = np.cross(axis, tangential)
+        else:
+            # Keep the local map small, but move its origin onto the common plane before forming the wavefront.
+            axis, tangential, sagittal = frame.axis, frame.tangential, frame.sagittal
+            self.reference = self.reference - dot(self.reference - frame.reference, axis) * axis
         self.axis, self.tangential, self.sagittal = axis, tangential, sagittal
         u, v, c = dot(directions, tangential), dot(directions, sagittal), dot(directions, axis)
         self.u, self.v, self.c = u, v, c
@@ -289,6 +315,8 @@ class _Level:
         self.opd_waves = None if self.opd is None else self.opd / wavelength_mm
         # each ray's solid angle from its grid neighbours
         self._tubes(rays, arrived)
+        if not self.intensity[self.usable].sum() > 0.0:
+            self.problems.setdefault("diffraction", "PUPIL_UNDERSAMPLED")
 
     def _opd(self, points: np.ndarray, directions: np.ndarray, opl: np.ndarray, radius: float) -> np.ndarray | None:
         rel = points - self.reference
@@ -407,6 +435,60 @@ class _Level:
         return out / self.total
 
 
+def _line_spread(level: _Level, result: dict[str, Any], request: ImagingRequestV1, plane: Any, frame: ImageFrame,
+                 half: float, samples: int, line_id: str) -> LineSpread:
+    """Debye line spreads with positions relative to one physical origin on every grid and at every wavelength."""
+
+    rays = level.rays
+    evidence = {"line_id": line_id, "path_id": rays.path_id, "crossing_index": rays.crossing_index}
+
+    def failed(reason: str) -> LineSpread:
+        return LineSpread({**evidence, "reason": reason})
+
+    if rays.out_of_range_coatings:
+        evidence["coating_surfaces"] = list(rays.out_of_range_coatings)
+    if "transfer" in level.problems:
+        return failed(level.problems["transfer"])
+    if rays.crossing_index != frame.crossing or rays.route_surfaces != frame.route:
+        return failed("SPECTRAL_ROUTES_DIFFER")
+    if "diffraction" in level.problems:
+        return failed(level.problems["diffraction"])
+    if np.any(dot(rays.directions[rays.arrived], frame.axis) <= 0.0):
+        return failed("SPECTRAL_AXES_INCOMPATIBLE")
+    # Parallel maps in the same plane only need the phase ramp of their displacement. Otherwise
+    # re-evaluate the existing direction-space Debye sum, including the axial component of the offset.
+    epsilon = FRAME_ALIGNMENT_ROUNDOFF
+    aligned = (np.max(np.abs(level.axis - frame.axis)) <= epsilon
+               and np.max(np.abs(level.tangential - frame.tangential)) <= epsilon
+               and abs(float(dot(level.reference - frame.reference, frame.axis))) <= epsilon * level.wavelength_mm)
+    if not aligned:
+        level = _Level(rays, request, plane, frame)
+        if "diffraction" in level.problems:
+            return failed(level.problems["diffraction"])
+    pitch = 2.0 * half / samples
+    offset = level.reference - frame.reference
+    displacement = np.array([dot(offset, frame.tangential), dot(offset, frame.sagittal)])
+    cutoff = 2.0 * level.na / level.wavelength_mm
+    nyquist = 0.5 / pitch
+    period_share = half * level.n * level.direction_spacing / level.wavelength_mm
+    evidence.update(
+        offset_um=(displacement * MM_TO_UM).tolist(), half_width_um=half * MM_TO_UM, samples=samples,
+        cutoff_cyc_per_mm=cutoff, mtf_nyquist_cyc_per_mm=nyquist, neighbour_phase_step_rad=level.neighbour_phase,
+        window_half_width_over_ray_period=period_share, kernel="vector" if level.vector else "scalar",
+    )
+    if level.neighbour_phase > MAX_NEIGHBOUR_PHASE_RAD or period_share > ALIAS_SHARE:
+        return failed("PUPIL_UNDERSAMPLED")
+    if nyquist < cutoff:
+        return failed("PSF_UNDERSAMPLED")
+    coordinates = result["axis"]
+    image = result["psf"] if aligned else level.psf_map(coordinates)
+    window = float(image.sum()) * pitch * pitch
+    evidence["window_light_share"] = window
+    if window < MIN_WINDOW_SHARE:
+        return failed("PSF_WINDOW_TOO_SMALL")
+    return LineSpread(evidence, coordinates + displacement[:, None], np.stack((image.sum(axis=0), image.sum(axis=1))))
+
+
 def _field_result(level: _Level, request: ImagingRequestV1, half: float, samples: int, frequencies: np.ndarray) -> dict[str, Any]:
     """The diffraction and geometric quantities of one field at one ray grid, on a map of half width ``half`` (mm)."""
 
@@ -415,6 +497,8 @@ def _field_result(level: _Level, request: ImagingRequestV1, half: float, samples
         out["opd_rms"] = math.sqrt(float((level.opd_waves * level.opd_waves).mean()))
         out["opd_pv"] = float(level.opd_waves.max() - level.opd_waves.min())
         out["opd_rms_last"] = level.opd_rms_last
+    if "transfer" in level.problems:
+        return out
     # geometric MTF (each ray weighted by its irradiance on the pupil)
     a0, b0 = level.spot_centroid
     share = level.intensity / float(level.intensity.sum())
@@ -629,6 +713,17 @@ def _trace(results: Any, monitor: str, source: str, preferred: dict[tuple[str, f
     return {wavelength: rays for (src, wavelength), rays in traced.items() if src == source}
 
 
+def _launch_rim_arrivals(rays: FieldRays) -> int:
+    """Count arrivals within one pitch of the launch circle, including between the grid axes.
+
+    The outermost row or column alone misses the oblique parts of a circular boundary. An empty
+    band leaves at least one blocked neighbour outward in each grid direction at this sampling.
+    """
+
+    x, y = rays.grid.offsets.T
+    return int(np.count_nonzero(rays.arrived & (np.hypot(x, y) >= rays.grid.radius - rays.grid.step)))
+
+
 def imaging(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
     """The imaging analysis of the run ``results`` at the observation plane ``monitor`` (module docstring)."""
 
@@ -637,6 +732,25 @@ def imaging(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
         raise ResultsError("REQUEST_NOT_AVAILABLE", "this run carries no Engine request (engine_request.json): its light cannot be traced again")
     plane = results._observation(monitor).plane
     lines, preferred, refused = _fields(results, monitor, parsed)
+    spectra = {}
+    if parsed.polychromatic:
+        components = ValidationRequest.model_validate(results.request).project.components
+        sources = {item.source.source_id: item.source for item in components if item.source is not None}
+        wanted = parsed.fields or sorted({source for source, _ in preferred})
+        # The first selected source line fixes the common reference, independent of path or weight ordering.
+        order = {source: pos for pos, source in enumerate(wanted)}
+        lines.sort(key=lambda line: (order[line[0]], line[2]))
+        for source in wanted:
+            if source in refused:
+                continue
+            if source not in sources or source in spectra:
+                raise ImagingError(IMAGING_INVALID, f"polychromatic fields must identify distinct sources of the request ({source})")
+            selected = {i: w for src, w, i in lines if src == source}
+            try:
+                weights = selected_weights(sources[source], parsed, selected, WAVELENGTH_MATCH_NM)
+            except ValueError as exc:
+                raise ImagingError(IMAGING_INVALID, str(exc)) from None
+            spectra[source] = Spectrum(source, weights)
     settings = {"request": settings_request(parsed, SELECTION_DEFAULTS), "monitor": monitor, "random_seed": None,
                 "sampling": "a square grid of rays over the launch disc, deterministic"}
     models: list[ModelBasis] = [ModelBasis(model_id=GEOMETRIC_MODEL_ID, name="geometric ray bundle of the traced rays", version=IMAGING_ANALYSIS_VERSION,
@@ -654,19 +768,31 @@ def imaging(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
     findings = _scope_findings(results, monitor)
     for source, wavelength, index in lines:
         start = len(quantities)
-        _analyse_field(results, monitor, parsed, plane, source, wavelength, index, preferred, models, quantities, arrays)
+        _analyse_field(results, monitor, parsed, plane, source, wavelength, index, preferred, models, quantities, arrays, spectra.get(source))
         marks = _field_marks(findings, _field_light(results, monitor, source, index, preferred.get((source, wavelength)),
                                                     parsed.crossing_index)) if findings else []
         if marks:
             quantities[start:] = [outside_model(q, marks) for q in quantities[start:]]
+            # A withheld curve has no number to which a value_basis could attach. Preserve
+            # the run's checks with the affected field, separate from the grid diagnostics.
+            withheld = [q.quantity_id for q in quantities[start:] if q.reason in ("COATING_OUT_OF_RANGE", "PUPIL_UNRESOLVED")]
+            if withheld:
+                arrays[f"{source}#{index}.rays"]["transfer_validity"] = {
+                    "quantity_ids": withheld,
+                    "checks": [c.model_dump(mode="json") for _, kinds, checks in marks if kinds for c in checks],
+                }
+    for spectrum in spectra.values():
+        spectrum.report(parsed, monitor, models, quantities, arrays, MTF_STEPS, MTF_TOLERANCE)
     identity = results.identity()
-    return document(IMAGING_ANALYSIS, IMAGING_ANALYSIS_VERSION, settings, completed(), engine_input_hash=identity.get("engine_input_hash"),
+    version = POLYCHROMATIC_VERSION if parsed.polychromatic else IMAGING_ANALYSIS_VERSION
+    return document(IMAGING_ANALYSIS, version, settings, completed(), engine_input_hash=identity.get("engine_input_hash"),
                     run_result_hash=identity.get("result_hash"), models=models, quantities=quantities, arrays=arrays,
                     engine_build_id=results.engine_build_id, configuration_id=identity.get("configuration_id"))
 
 
 def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane: Any, source: str, wavelength: float, index: int,
-                   preferred: dict[tuple[str, float], str], models: list[ModelBasis], quantities: list[Quantity], arrays: dict[str, Any]) -> None:
+                   preferred: dict[tuple[str, float], str], models: list[ModelBasis], quantities: list[Quantity], arrays: dict[str, Any],
+                   spectrum: Spectrum | None = None) -> None:
     # a line's ids carry its spectral index, the run's identity of the line (as in its path ids, <source>#<index>); the wavelength
     # is in the scope at full precision: two lines closer than any display format stay distinct
     prefix = f"{source}#{index}."
@@ -693,20 +819,43 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
         quantities.append(Quantity(quantity_id=prefix + name, name=label, unit=unit, scope=scope, state=QuantityState.KNOWN,
                                    value=None if value is None else _sig(value), values_ref=values_ref, basis=basis, convergence=convergence))
 
-    # the launch disc: the request's, or grown until an aperture cuts it and then fitted to the light that passes
+    def trace(radius: float, size: int) -> FieldRays | None:
+        return _trace(results, monitor, source, preferred, size, radius, request.crossing_index).get(wavelength)
+
+    def undersampled(detail: str) -> None:
+        add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.OUT_OF_MODEL_SCOPE,
+            reason="PUPIL_UNDERSAMPLED", message=f"{detail}: increase max_launch_radius_beam_radii or launch_grid")
+
+    # One clipped ray establishes vignetting, but an off-axis pupil can still extend beyond the
+    # opposite side of the disc. Keep the original search sequence for a fully open disc.
     count = request.launch_grid
     stated = request.launch_radius_beam_radii is not None
     radius = request.launch_radius_beam_radii or LAUNCH_START_RADII
+    limit = request.max_launch_radius_beam_radii
     stand_in: ValueBasis | None = None
-    traced = _trace(results, monitor, source, preferred, count, radius, request.crossing_index).get(wavelength)
-    while not stated and traced is not None and bool(traced.arrived.all()) and radius * LAUNCH_GROWTH <= request.max_launch_radius_beam_radii:
-        radius *= LAUNCH_GROWTH
-        traced = _trace(results, monitor, source, preferred, count, radius, request.crossing_index).get(wavelength)
+    traced = trace(radius, count)
+    partially_open = False
+    while not stated and traced is not None and traced.arrived.any():
+        if traced.arrived.all():
+            if radius * LAUNCH_GROWTH > limit:
+                break
+        elif not _launch_rim_arrivals(traced):
+            break
+        else:
+            partially_open = True
+            if radius >= limit:
+                undersampled(f"the vignetted pupil still reaches the launch rim at {radius:g} beam radii")
+                return
+        radius = min(radius * LAUNCH_GROWTH, limit)
+        traced = trace(radius, count)
     if traced is not None and traced.problem == PUPIL_RAYS_MISSING:
         add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.OUT_OF_MODEL_SCOPE,
             reason=PUPIL_RAYS_MISSING,
             message="the tracer did not launch the imaging pupil grid for this field (for example, a beam whose waist "
                     "is outside the paraxial Gaussian scope): no pupil rays are available for imaging analysis")
+        return
+    if partially_open and (traced is None or not traced.arrived.any() or traced.arrived.all()):
+        undersampled("enlarging the launch disc lost the sampled pupil boundary")
         return
     if traced is None or not bool(traced.arrived.any()):
         add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.UNKNOWN, reason="NO_ARRIVAL",
@@ -720,17 +869,16 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
         # search starts from, exactly as a request that states it, and every number says it stands on that stand-in pupil
         radius = LAUNCH_START_RADII
         stand_in = ValueBasis(kind=ValueKind.ESTIMATE, assumed=(Assumed(input=AssumedInput.UNIFORM_PUPIL, value=LAUNCH_START_RADII, unit="beam_radii"),))
-        traced = _trace(results, monitor, source, preferred, count, radius, request.crossing_index).get(wavelength)
+        traced = trace(radius, count)
     elif not stated:
         launched = traced.grid.offsets[traced.arrived]
         fitted = float(np.sqrt((launched * launched).sum(axis=1)).max()) + LAUNCH_FIT_STEPS * traced.grid.step
         if fitted < radius:
             radius = fitted
-            traced = _trace(results, monitor, source, preferred, count, radius, request.crossing_index).get(wavelength)
+            traced = trace(radius, count)
     # (the doubled grid, traced only for the convergence evidence)
     check = request.convergence
-    finer = _trace(results, monitor, source, preferred, min(2 * count, 2 * MAX_LAUNCH_GRID), radius, request.crossing_index).get(wavelength) \
-        if check else traced
+    finer = trace(radius, min(2 * count, 2 * MAX_LAUNCH_GRID)) if check else traced
     if (traced is not None and traced.problem == PUPIL_RAYS_MISSING) or (finer is not None and finer.problem == PUPIL_RAYS_MISSING):
         add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.OUT_OF_MODEL_SCOPE,
             reason=PUPIL_RAYS_MISSING,
@@ -738,10 +886,18 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
                     "is outside the paraxial Gaussian scope): no pupil rays are available for imaging analysis")
         return
     if traced is None or finer is None or not bool(traced.arrived.any()) or not bool(finer.arrived.any()):
+        if not stated and pupil == PUPIL_APERTURE:
+            undersampled("fitting or refining the launch grid lost the sampled pupil")
+            return
         add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.UNKNOWN, reason="NO_ARRIVAL",
             message="the fitted launch disc leaves no ray on the image plane")
         return
-    levels = [_Level(traced, request, plane), _Level(finer, request, plane)] if check else [_Level(traced, request, plane)]
+    grids = (traced, finer) if check else (traced,)
+    rim_counts = [_launch_rim_arrivals(grid) for grid in grids]
+    if not stated and pupil == PUPIL_APERTURE and any(rim_counts):
+        undersampled(f"the fitted pupil reaches the launch rim at {radius:g} beam radii")
+        return
+    levels = [_Level(grid, request, plane) for grid in grids]
     coarse_level, fine_level = levels[0], levels[-1]
     refine = f"launch_grid {count} doubled"
 
@@ -749,18 +905,25 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
                  relative: bool = True) -> Convergence:
         return _convergence(coarse_value, fine_value, parameter, tolerance, relative) if check else NOT_CHECKED
 
-    def refined(difference: float, tolerance: float) -> Convergence:
+    def refined(difference: float | None, tolerance: float) -> Convergence:
         if not check:
             return NOT_CHECKED
+        if difference is None:
+            return Convergence(method=ConvergenceMethod.REFINEMENT, parameter=refine, converged=False)
         return Convergence(method=ConvergenceMethod.REFINEMENT, parameter=refine, difference=_sig(difference), converged=difference <= tolerance)
 
     arrays[f"{prefix}rays"] = {"launch_radius_beam_radii": _sig(radius), "pupil": pupil, "pupil_search_radii": None if stated else _sig(searched),
                                "launch_grid": [count, 2 * count] if check else [count],
-                               "rays_arrived": [lv.count for lv in levels],
+                               "rays_arrived": [lv.count for lv in levels], "launch_rim_arrivals": rim_counts,
                                "rays_without_neighbours": [lv.isolated for lv in levels], "path_id": fine_level.rays.path_id,
                                "crossing_index": fine_level.rays.crossing_index, "reference_point_mm": [_sig(float(c)) for c in fine_level.reference],
                                "image_axis": [_sig(float(c)) for c in fine_level.axis], "tangential_axis": [_sig(float(c)) for c in fine_level.tangential],
                                "reference_sphere_radius_mm": None if fine_level.radius is None else _sig(fine_level.radius)}
+    if any("transfer" in lv.problems for lv in levels):
+        arrays[f"{prefix}rays"]["transfer_issues"] = [
+            {"launch_grid": size, "reason": lv.problems["transfer"], "coating_surfaces": list(lv.rays.out_of_range_coatings)}
+            for size, lv in zip(arrays[f"{prefix}rays"]["launch_grid"], levels, strict=True) if "transfer" in lv.problems
+        ]
     # (the source's two polarization components cannot be read as one beam here, at either sampling)
     components = fine_level.rays.problem or coarse_level.rays.problem
     if components is None:
@@ -787,6 +950,14 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     resolved = frequencies <= nyquist
     results_by_level = [_field_result(lv, request, half, samples, frequencies) for lv in levels]
     coarse, fine = results_by_level[0], results_by_level[-1]
+    if spectrum is not None:
+        if spectrum.frame is None:
+            spectrum.frame = ImageFrame(index, fine_level.reference, fine_level.axis, fine_level.tangential, fine_level.sagittal,
+                                        fine_level.rays.crossing_index, fine_level.rays.route_surfaces)
+        spectrum.samples[index] = [
+            _line_spread(lv, result, request, plane, spectrum.frame, half, samples, prefix[:-1])
+            for lv, result in zip(levels, results_by_level, strict=True)
+        ]
 
     # the wavefront
     if fine_level.opd_waves is not None and coarse_level.opd_waves is not None:
@@ -815,14 +986,17 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     arrays[f"{prefix}frequencies_cyc_per_mm"] = [_sig(float(f)) for f in frequencies]
     # (outside the regime the curve is the stated model's number beyond its validity limit: an estimate, with the check)
     outside_regime = None if geometric_ok else ValueBasis(kind=ValueKind.ESTIMATE, validity=(geometric_check,))
+    transfer_problem = components or fine_level.problems.get("transfer")
     for index, name in enumerate(("tangential", "sagittal")):
-        if components is not None:  # (the source's two components do not form one spot: there is no curve)
-            add(f"geometric_mtf_{name}", f"geometric MTF, {name}", None, None, basis=f"{prefix}geometric_mtf", reason=components,
-                message=COMPONENT_MESSAGES[components])
+        if transfer_problem is not None:
+            add(f"geometric_mtf_{name}", f"geometric MTF, {name}", None, None, basis=f"{prefix}geometric_mtf", reason=transfer_problem,
+                message=TRANSFER_MESSAGES[transfer_problem])
             continue
         key = f"{prefix}geometric_mtf_{name}"
         arrays[key] = [_sig(float(v)) for v in fine["geometric_mtf"][index]]
-        difference = float(np.abs(fine["geometric_mtf"][index] - coarse["geometric_mtf"][index]).max())
+        difference = None
+        if "geometric_mtf" in coarse:
+            difference = float(np.abs(fine["geometric_mtf"][index] - coarse["geometric_mtf"][index]).max())
         if geometric_ok:
             add(f"geometric_mtf_{name}", f"geometric MTF, {name}", None, None, basis=f"{prefix}geometric_mtf", values_ref=key,
                 convergence=refined(difference, MTF_TOLERANCE))
@@ -838,7 +1012,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
                 message=f"diffraction sets the MTF here: read mtf_{name}")
 
     # what leaves the field without a wavefront (and so without a point spread function)
-    problem = fine_level.problems.get("diffraction") or components
+    problem = fine_level.problems.get("diffraction") or transfer_problem
     # the diffraction quantities, in their domain -- when the request asks for them
     if not request.diffraction:
         for name in DIFFRACTION_QUANTITIES:
@@ -869,7 +1043,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
         message = {"RAY_OPL_UNDEFINED": "the rays' optical paths are not defined on this path: no wavefront, no diffraction",
                    "EXIT_PUPIL_UNDEFINED": "the light is collimated at this plane or no surface precedes it: there is no image to diffract into",
                    "RAY_MISSES_REFERENCE": "a ray does not meet the reference sphere",
-                   **COMPONENT_MESSAGES,
+                   **TRANSFER_MESSAGES,
                    "NO_LIGHT_ON_PUPIL": "no ray keeps any light to the plane (a sample or the coatings stop it): there is no pupil field",
                    "PUPIL_UNDERSAMPLED": f"the rays sample the pupil too coarsely for this aberration or window (phase step {fine_level.neighbour_phase:.3g} rad): "
                                          "raise launch_grid or narrow psf_half_width_um"}[problem]
@@ -878,8 +1052,8 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
         arrays[f"{prefix}geometric_reason"] = problem
         return
     add("strehl_ratio", "peak of the point spread function over that of the same rays without their phase", None, fine["strehl"], basis=diffraction_id,
-        convergence=evidence(coarse["strehl"], fine["strehl"], refine, RAY_TOLERANCE))
-    arrays[f"{prefix}psf"] = {"window_light_share": [_sig(res["window_share"]) for res in results_by_level], "half_width_um": _sig(half * MM_TO_UM),
+        convergence=evidence(coarse.get("strehl"), fine["strehl"], refine, RAY_TOLERANCE))
+    arrays[f"{prefix}psf"] = {"window_light_share": [_sig(res["window_share"]) if "window_share" in res else None for res in results_by_level], "half_width_um": _sig(half * MM_TO_UM),
                               "samples": samples, "peak_um": [_sig(fine["peak_position"][0] * MM_TO_UM), _sig(fine["peak_position"][1] * MM_TO_UM)],
                               "mtf_nyquist_cyc_per_mm": _sig(nyquist), "cutoff_cyc_per_mm": _sig(cutoff), "kernel": "vector" if vector else "scalar"}
     if request.include_psf_map:
@@ -890,7 +1064,9 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
             array_key = f"{prefix}{name}_{direction}"
             values = fine[key][index]
             arrays[array_key] = [_sig(float(v)) if ok else None for v, ok in zip(values, resolved)]
-            difference = float(np.abs(values - coarse[key][index])[resolved].max()) if resolved.any() else 0.0
+            difference = None
+            if key in coarse:
+                difference = float(np.abs(values - coarse[key][index])[resolved].max()) if resolved.any() else 0.0
             if window_problem:
                 add(f"{name}_{direction}", f"{name.replace('_', ' ')}, {direction}", None, None, basis=diffraction_id, reason="PSF_WINDOW_TOO_SMALL",
                     message=f"the map holds {window:.3g} of the light: widen psf_half_width_um")
@@ -899,7 +1075,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
                 values_ref=array_key, convergence=refined(difference, MTF_TOLERANCE))
     for fraction in ENCIRCLED_FRACTIONS:
         percent = int(round(fraction * PERCENT))
-        values = [res["encircled"]["radii"][fraction] for res in results_by_level]
+        values = [res["encircled"]["radii"][fraction] if "encircled" in res else None for res in results_by_level]
         label = f"radius around the peak holding {percent} % of the light"
         if window_problem or values[-1] is None:
             add(f"encircled_radius_{percent}", label, "um", None, basis=diffraction_id, reason="PSF_WINDOW_TOO_SMALL",
@@ -907,7 +1083,8 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
             continue
         add(f"encircled_radius_{percent}", label, "um", values[-1] * MM_TO_UM, basis=diffraction_id,
             convergence=evidence(None if values[0] is None else values[0] * MM_TO_UM, values[-1] * MM_TO_UM, refine, RAY_TOLERANCE))
-    reference = [res["reference_encircled"]["radii"][ENCIRCLED_FRACTIONS[-1]] for res in results_by_level]
+    reference = [res["reference_encircled"]["radii"][ENCIRCLED_FRACTIONS[-1]] if "reference_encircled" in res else None
+                 for res in results_by_level]
     if reference[-1] is not None:
         add("diffraction_limited_encircled_radius_80", "radius holding 80 % of the light of the same rays without their phase", "um", reference[-1] * MM_TO_UM,
             basis=diffraction_id, convergence=evidence(None if reference[0] is None else reference[0] * MM_TO_UM, reference[-1] * MM_TO_UM, refine, RAY_TOLERANCE))

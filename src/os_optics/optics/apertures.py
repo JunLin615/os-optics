@@ -66,7 +66,7 @@ def bounded(ap: ApertureG | None) -> bool:
     return ap is not None and ap.shape != NONE
 
 
-def _square(x: float) -> float:
+def squared_radius(x: float) -> float:
     """``x * x`` (a product, not libm ``pow``); a radius whose square overflows is refused like ``pow`` refuses it."""
     square = float(x) * float(x)
     if not math.isfinite(square):
@@ -78,9 +78,9 @@ def _outer_inside(ap: ApertureG, u: Array, v: Array, tol: float) -> NDArray[np.b
     du, dv = u - ap.offset_u, v - ap.offset_v
     if ap.shape == CIRCLE:
         r2 = du * du + dv * dv
-        inside = r2 <= _square(ap.p1 + tol)
+        inside = r2 <= squared_radius(ap.p1 + tol)
         if ap.obstruction > 0.0:
-            inside &= r2 >= _square(ap.obstruction - tol)
+            inside &= r2 >= squared_radius(ap.obstruction - tol)
         return inside
     if ap.shape == RECTANGLE:
         return (np.abs(du) <= ap.p1 + tol) & (np.abs(dv) <= ap.p2 + tol)
@@ -90,7 +90,7 @@ def _outer_inside(ap: ApertureG, u: Array, v: Array, tol: float) -> NDArray[np.b
         return (x * x) / (a * a) + (y * y) / (b * b) <= 1.0
     if ap.shape == D_SHAPE:
         x, _y = _local(ap, du, dv)
-        return (du * du + dv * dv <= _square(ap.p1 + tol)) & (x <= ap.p2 + tol)
+        return (du * du + dv * dv <= squared_radius(ap.p1 + tol)) & (x <= ap.p2 + tol)
     return _polygon_inside(ap, np.asarray(du, dtype=np.float64), np.asarray(dv, dtype=np.float64), tol)
 
 

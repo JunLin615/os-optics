@@ -48,6 +48,7 @@ from ...contracts.optics import AXICON_APEX_RADIUS_MM
 from ...math.vectors import correctly_rounded_sum, dot
 from ...scene.model import SurfaceG
 from . import freeform
+from .conic import sqrt_term
 
 Array = NDArray[np.float64]
 
@@ -70,13 +71,6 @@ class SagCurvature:
 def transverse_s(surf: SurfaceG, a: Array, b: Array) -> Array:
     """``s = rho^2``: ``a^2 + b^2`` (rotational) or ``a^2`` (cylindrical)."""
     return a * a if surf.cylindrical else a * a + b * b
-
-
-def sqrt_term(surf: SurfaceG, s: Array) -> tuple[Array, NDArray[np.bool_]]:
-    """``S = sqrt(1 - (1 + k) c^2 s)`` and the domain mask (``S`` is 0 outside the domain)."""
-    arg = 1.0 - (1.0 + surf.conic) * surf.curvature * surf.curvature * s
-    ok = arg >= 0.0
-    return np.sqrt(np.where(ok, arg, 0.0)), ok
 
 
 def _poly(surf: SurfaceG, s: Array, order: int) -> Array:

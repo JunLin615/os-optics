@@ -21,6 +21,7 @@ from numpy.typing import NDArray
 from ...config import NumericalConfig
 from ...contracts.materials import CoatingModel, ConstantCoating, DeclaredCoatingValidity, TabulatedCoating
 from ...errors import ErrorCode, Status, ValidationIssue, make_issue
+from ...math.exact_trig import asin, cos_sin
 
 Array = NDArray[np.float64]
 COEFFICIENT_NAMES = ("reflectance_s", "reflectance_p", "transmittance_s", "transmittance_p")
@@ -84,6 +85,13 @@ class CoatingEvaluator:
         """Whether some value of the table depends on the angle of incidence (the tracer then reads it at a libm-free AOI)."""
         return bool(self._tables)
 
+    def wavelength_range(self) -> tuple[float, float]:
+        """The vacuum wavelengths (nm) the coefficient data cover, before applying numerical tolerances."""
+        m = self._model
+        if isinstance(m, ConstantCoating):
+            return m.valid_wavelength_nm
+        return m.wavelength_nm[0], m.wavelength_nm[-1]
+
     def aoi_range(self) -> tuple[float, float]:
         """The angles of incidence (deg) the coating's data covers."""
         m = self._model
@@ -99,7 +107,7 @@ class CoatingEvaluator:
         return tuple(float(a) for a in self._model.aoi_deg)
 
     def in_range(self, wavelength_nm: float, aoi_deg: Array) -> NDArray[np.bool_]:
-        """Per ray: is ``(wavelength_nm, aoi_deg)`` inside the coating's declared validity range (inclusive, with the config slack)?"""
+        """Per ray: is ``(wavelength_nm, aoi_deg)`` inside the coefficient data range (inclusive, with the config slack)?"""
         aoi = np.asarray(aoi_deg, dtype=np.float64)
         cfg = self._cfg
         m = self._model
@@ -111,6 +119,26 @@ class CoatingEvaluator:
         a_lo, a_hi = m.aoi_deg[0], m.aoi_deg[-1]
         wl_ok = wl_lo - cfg.tabulated_range_tol_nm <= wavelength_nm <= wl_hi + cfg.tabulated_range_tol_nm
         return np.logical_and(wl_ok, (aoi >= a_lo - cfg.tabulated_aoi_tol_deg) & (aoi <= a_hi + cfg.tabulated_aoi_tol_deg))
+
+    def in_declared_range(self, wavelength_nm: float, aoi_deg: Array, n_incident: float | Array) -> NDArray[np.bool_]:
+        """Published validity per sample, independent of the coefficient domain checked by in_range.
+
+        Use the forward incidence angles and indices. A record in air uses the equivalent
+        Snell invariant. At or above the critical angle there is no propagating ray in air.
+        Without a published record there is no additional restriction on the data.
+        """
+        angles = np.asarray(aoi_deg, dtype=np.float64)
+        declared = self.declared_validity
+        if declared is None:
+            return np.ones_like(angles, dtype=bool)
+        bands = declared.wavelength_bands_nm
+        if bands and not any(low <= wavelength_nm <= high for low, high in bands):
+            return np.zeros_like(angles, dtype=bool)
+        if declared.aoi_reference == "AIR_EQUIVALENT" and np.any(n_incident != 1.0):
+            sine = n_incident * cos_sin(np.radians(angles))[1]
+            equivalent = np.where(sine < 1.0, np.degrees(asin(sine)), np.inf)
+            angles = np.where(n_incident == 1.0, angles, equivalent)
+        return (angles >= declared.min_deg - declared.slack_deg) & (angles <= declared.max_deg + declared.slack_deg)
 
     def coefficients(self, wavelength_nm: float, aoi_deg: Array, *, location: str) -> CoatingCoefficients:
         """Vectorized over ``aoi_deg``. A row outside the coating's data takes the values at the nearest stated wavelength and
@@ -124,10 +152,7 @@ class CoatingEvaluator:
         m = self._model
         issue, held = None, None
         if not bool(np.all(self.in_range(wavelength_nm, aoi))):
-            if isinstance(m, ConstantCoating):
-                bands = (m.valid_wavelength_nm, (0.0, m.max_aoi_deg))
-            else:
-                bands = ((m.wavelength_nm[0], m.wavelength_nm[-1]), (m.aoi_deg[0], m.aoi_deg[-1]))
+            bands = self.wavelength_range(), self.aoi_range()
             issue = _range_issue(location, wavelength_nm, aoi, bands[0], bands[1])
             first = float(aoi[0]) if aoi.size else 0.0
             held = HeldPoint(

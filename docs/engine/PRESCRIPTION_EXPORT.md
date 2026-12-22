@@ -60,7 +60,8 @@ The export unit is a whole Project in one configuration. A Project that declares
 position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or its equal, `[-1, 0, 0, 0]`).
 
 - A `SURFACE_SEQUENCE` model may have transmitting surfaces, glass media, and Project air between elements.
-  Spherical, conic and even aspheric profiles are supported. EVENASPH holds A4 to A16. An `r^2` term counts when it is
+  Spherical, conic and even aspheric profiles are supported. EVENASPH holds A4 to A16. XASPHERE also carries A18.
+  An `r^2` term counts when it is
   written as the rotationally symmetric XY polynomial that an import makes of it.
 - An `APERTURE_STOP` model may have a circular opening in a round plate.
 - Field sources must be Gaussian beams pointing toward +Z. A source that points backward or across the axis is
@@ -88,11 +89,12 @@ position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or
 | Project | `.zmx` |
 | --- | --- |
 | Surface radius | `CURV`. This is 1 / radius with the fewest digits (at least 28) whose reciprocal is the radius again; every digit is written. |
-| Conic, A4 .. A16 (`r^2`) | `CONI`; `TYPE EVENASPH` with `PARM 1..8` |
+| Conic, A4 .. A16 (optional A2) | `CONI` and `TYPE EVENASPH` with `PARM 1..8` |
+| Profile through A18 | `TYPE XASPHERE` with `XDAT 1` = 9 terms, `XDAT 2` = 1 mm normalization, `XDAT 3..11` = A2 through A18 |
 | Vertex positions (component pose + `vertex_z_mm`) | `DISZ`: the exact signed difference between consecutive vertices. A pose is read as the shortest decimal of its binary64 value. |
 | Medium after a surface | `GLAS`; see [glass](#glass) |
-| `clear_radius_mm`, the surface's edge | `DIAM` (clear semi-diameter), `MEMA` (mechanical semi-diameter) |
-| Aperture plate | A plane surface: `DIAM` opening, `MEMA` plate radius, and `CLAP` when it is not the stop |
+| Clear radius, profile and glass outline | `DIAM` and `CLAP` for the clear radius, `OEMA` for any extension of the profile beyond it, `MEMA` for the glass outline |
+| Aperture plate | A plane surface with `DIAM` and `CLAP` for the opening and `MEMA` for the plate radius |
 | Stop | `STOP` on the surface the system aperture names (`FLOAT_BY_STOP`). For the other kinds, it goes on the one surface whose paraxial image through the surfaces before it is the Project's entrance pupil (within 1e-9 mm), using the trace's own indices at the primary wavelength (`STOP_LOCATED`). |
 | System aperture | `ENPD`, `FNUM`, `OBNA` or `FLOA` |
 | Field sources, finite object | `FTYP 1`: object heights from the source positions; the object distance from the shared source plane. The direction of each source is not written: the reader aims the chief ray at the entrance pupil centre. |
@@ -101,6 +103,13 @@ position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or
 | Environment | `ENVD` temperature in C, pressure in atm |
 | Image plane | The last `DISZ` and the image `DIAM` (a centred circular aperture) |
 | Component and surface ids | `COMM component/surface` |
+
+The [surface table](../../src/os_optics/prescription/surface_table.py) reports `profile_semi_diameter_mm` alongside
+`clear_semi_diameter_mm` and `mechanical_semi_diameter_mm`. The [ZMX writer](../../src/os_optics/prescription/zmx_writer.py)
+writes the outline present in the Project. When the refractive outline exceeds the clear radius, it writes
+`OEMA` even for a zero-width chip zone. A rim excluded on import cannot be reconstructed from the Project. For a
+full mechanical check, require full rims on import and retain that report. See the [round-trip and ray tests](../../tests/test_zmx_profiles.py).
+CSV and SEQ keep their per-surface edge convention, from which the glass outline is derived.
 
 ### Wavelengths
 
@@ -288,6 +297,45 @@ Each entry is `{code, status, where, field, detail}`. `where` names the componen
 The report's `status` is its worst entry. The surface table is the input the [kit's](https://github.com/JunLin615/os-optics-kit)
 manufacturing outputs read.
 
+### Prescription identity
+
+[`prescription_identity(project, configuration_id=...)`](../../src/os_optics/prescription/identity.py) returns
+`project_hash`, `configuration_id` and `prescription_hash`. The Project hash identifies the whole document, including
+all configurations. The prescription hash uses the existing OSC1 digest on the selected state's
+`SurfaceTable.optics()` with the used material definitions restored and used coating definitions included.
+Display names and basis text are excluded. Ordered spacings, surface profiles, aperture, object conjugate, field
+and wavelength data, environment, material ids and copy provenance remain. A translation of the whole setup
+along the axis or a change to evaluation targets leaves this projection unchanged. A missing configuration or
+a Project that cannot be expressed as a sequential table raises `PrescriptionImportError`.
+
+[Export](../../src/os_optics/prescription/export.py) reports this result under `identity` when a table is available.
+A successful table read-back gives the reopened prescription hash and `read_back.prescription_hash_equal`.
+The hashes compare the complete projections exactly. To recover a field angle from a probe, the
+[surface table](../../src/os_optics/prescription/surface_table.py) also tests up to four neighboring binary64
+values on either side of the inverse rotation. It accepts an angle only if the forward calculation reconstructs
+the source quaternion exactly. If no trial succeeds, `FIELD_ANGLE_ROUNDED` remains visible. A format that omits fields can agree on its supported subset
+and differ in full identity. Check the export status, omissions and geometric probes separately. The original
+input text has its own `source_sha256`. None of these hashes establishes independent optical validation.
+
+To write a named [AGF selection](PRESCRIPTION_IMPORT.md#pinned-agf-materials), pass the same catalog to the writer.
+An absent selection, missing id, changed file digest, release or material physics causes `MATERIAL_UNREPRESENTABLE` even when read-back
+is disabled. This includes changes to scalar absorption, scattering or anisotropy declarations. Before naming a glass,
+the writer checks the [import resolver](../../src/os_optics/prescription/glass.py) with the ZMX designation and
+final `GCAT` order or the SEQ `MAKER:DESIGNATION` lookup key. The writer refuses a name that resolves to a
+different material id. CSV's explicit `ID:` reference bypasses substitutions. The [round-trip tests](../../tests/test_prescription_agf.py)
+check a powered element and fixed window at five conjugates, comparing spacings, profiles, the aperture and
+geometric ray intercepts and directions.
+
+For a named AGF glass, the ZMX writer evaluates the d, F and C lines at the law's TD reference
+temperature. The saved `GLAS` index and Abbe number therefore agree with the selected glass even when
+that reference differs from 20 °C. The surface table and model-glass constants still use 20 °C.
+
+A glass interval with equal profile radii has a blocking side wall only when the native model declares
+`EDGE_AS_OPAQUE_RIM`. The table records `open_side_wall: true` on the first face of each open interval.
+Closed intervals retain their previous representation, including those with unequal profile radii.
+Reopening sequential text closes an open wall. The export reports that change and both the surface
+table and prescription hashes distinguish the two geometries.
+
 ### Not exported
 
 These are refused with the code shown, and no file is written. Each text format adds its own: see
@@ -300,7 +348,7 @@ These are refused with the code shown, and no file is written. Each text format 
 | `REFLECTION_UNSUPPORTED` | A mirror or any surface traced `REFLECTED`. Folded paths are not unrolled. |
 | `COMPOUND_UNSUPPORTED` | A `COMPOUND` unit. Place its members as components, as opening a prescription file does. |
 | `MODEL_KIND_UNSUPPORTED`, `PRODUCT_UNSUPPORTED` | Any other model kind, a catalog product without a declared model, a modulator pattern |
-| `SURFACE_TYPE_UNREPRESENTABLE` | Zernike, XY-polynomial, biconic and toroidal sag; cylinders; axicons; non-circular or decentred apertures; holes; scatter; more than A16 |
+| `SURFACE_TYPE_UNREPRESENTABLE` | Zernike, XY-polynomial, biconic and toroidal sag; cylinders; axicons; non-circular or decentred apertures; holes, scatter, powers beyond the selected format's limit |
 | `APERTURE_UNREPRESENTABLE` | A non-circular, decentred or obstructed aperture, or a sample in an opening |
 | `VACUUM_GAP_UNSUPPORTED`, `GRIN_UNSUPPORTED`, `MATERIAL_UNREPRESENTABLE`, `MODEL_GLASS_CONSTANT` | An evacuated gap inside an element; a gradient index; birefringence; a material without n_d / V_d or with a constant index (as a `.zmx` glass) |
 | `ORDER_UNPROVEN` | Elements that overlap on the axis; a plate that crosses an element; a field source after the front of the first element; an image plane before the back of the last element |
@@ -316,11 +364,11 @@ These are written with a `DEGRADED` entry:
 
 | Code | What happens |
 | --- | --- |
-| `EDGE_AS_OPAQUE_RIM` | Native elements block light between the clear aperture and the glass outline. The file states `DIAM` and `MEMA`, which a sequential program need not apply as apertures. |
+| `EDGE_AS_OPAQUE_RIM` | Native elements block light between the clear aperture and the glass outline. The file specifies the circular aperture, chip zone and mechanical outline. A sequential reader can apply the aperture but cannot restore lands omitted on import or reproduce every rim interaction. |
 | `FIELD_WEIGHTS_UNKNOWN` | The Project carries no field weights, so the target applies its default. |
 | `FIELD_AIM_NOT_EXPORTED` | A field probe is not aimed along the field's chief ray through the stop's paraxial entrance pupil centre, within 1e-9. For a finite object this is its direction; for an object at infinity, its launch point. The file states only the field point, and the target aims the chief ray at the pupil centre, so natively the probe samples another ray of that field. An import aims each probe this way. |
 | `COATING_NOT_EXPORTED` | A coated surface is bare (Fresnel) in the file. |
-| `PUPIL_CLIPPED` | Natively the optics clip the declared entrance pupil: a stop or clear aperture is narrower than the beam. The export traces the pupil rim at the primary wavelength from an on-axis field (`trace_system_pupil`), names the surface where the rays end and states from what share of the pupil radius they are clipped. The file's target fills the declared pupil, because its semi-diameters do not clip. `US04384765-1.zmx` has fixed semi-diameters, and its last lens clips its F/0.6 beam from 96% of the pupil radius. A paraxial image of the stop is not used for this check: behind strongly aberrated optics it misjudges the stop. |
+| `PUPIL_CLIPPED` | The native trace clips sampled rays that a sequential file can pass. The export checks the pupil centre and four cardinal rim points at the primary wavelength. If the rim clips or bypasses faces met by the centre, the export samples one such radius at 1% intervals and reports each run of samples blocked by the same surface. A miss between samples or in another direction can go undetected. The finite last face in `US04384765-1.zmx` passes the F/0.6 pupil. At F/0.3 the outer ray misses the entire first lens while several inner bands are clipped. |
 | `MATERIAL_DETAIL_NOT_EXPORTED` | Absorption, spectral loss or thermo-optic data under a model glass, or scattering under any glass, which the glass record does not hold |
 | `MODEL_GLASS` | See [glass](#glass). |
 | `FIELD_ANGLE_ROUNDED`, `WAVELENGTH_AIR_ROUNDED`, `ENVIRONMENT_ROUNDED` | The value is written at binary64 or 28-digit precision. |

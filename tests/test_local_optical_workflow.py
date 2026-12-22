@@ -52,6 +52,7 @@ from local_helpers import (
     project,
     q_through,
     rayleigh_range,
+    restore_pre_wall_request,
     source,
     thickness,
     with_lossless_bulk,
@@ -72,7 +73,7 @@ SOURCE_X, W0_MM, WAVELENGTH_NM = -200.0, 1.0, 780.0
 # `birefringent_gaussian_rel_tol` (f19d0966...aeb4 before); before that `laboratory_reach_mm`, config 1.5.0, 1bcd7fb8...f1c6d.
 # tests/test_declared_models.py checks that every existing Project otherwise lowers to the same bytes.
 # Bulk-loss provenance leaves catalog N-BK7's absorption unstated. The pin combines that change with the config 1.7.0
-# settings above and excludes the reference's explicitly lossless unit-index vacuum air.
+# settings above and excludes the reference's explicitly lossless unit-index vacuum air and the later S2 side wall.
 REFERENCE_ENGINE_INPUT_MASKED_HASH = "b1a145d04bf512c36dc4c427e09267b8f89c58315585aa8a0366581a380f8264"
 
 
@@ -146,16 +147,17 @@ VACUUM_AIR = {"absorption_coefficient_per_mm": 0.0, "kind": "constant", "materia
               "valid_wavelength_nm": [100.0, 100000.0]}
 
 
-def _without_environment_air(request) -> dict:
-    """The masked request with the stated air (``VACUUM_AIR``) taken out: the pin predates it, and nothing else changed."""
+def _pre_air_and_wall_request(request) -> dict:
+    """Reconstruct the request pin after checking the added air and opaque wall."""
     document = mask_request_identity(request)
+    restore_pre_wall_request(document, "L1")
     assert document["project"]["materials"][0] == VACUUM_AIR
     document["project"]["materials"] = document["project"]["materials"][1:]
     return document
 
 
 def test_engine_input_is_pinned_and_its_hash_binds_it(reference_run):
-    assert hash_exact(_without_environment_air(reference_run.request)) == REFERENCE_ENGINE_INPUT_MASKED_HASH, \
+    assert hash_exact(_pre_air_and_wall_request(reference_run.request)) == REFERENCE_ENGINE_INPUT_MASKED_HASH, \
         "the reference design lowers to a different Engine input"
     lowered = _lower(reference_run.project)
     assert lowered.request == reference_run.request
@@ -165,7 +167,7 @@ def test_engine_input_is_pinned_and_its_hash_binds_it(reference_run):
     restamped = lowered.request.model_dump(mode="json")
     restamped["project"]["project_schema_version"] = IDENTITY_MASK
     assert hash_exact(restamped) == masked_input_hash(lowered.request) != lowered.engine_input_hash
-    assert hash_exact(_without_environment_air(lowered.request)) == REFERENCE_ENGINE_INPUT_MASKED_HASH
+    assert hash_exact(_pre_air_and_wall_request(lowered.request)) == REFERENCE_ENGINE_INPUT_MASKED_HASH
 
 
 def test_record_hashes_are_the_engine_manifest_hashes(reference_run):

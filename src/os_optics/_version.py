@@ -241,7 +241,15 @@
 # a JSON surface table, with a per-feature EXACT / DEGRADED / REFUSED report and a read-back; and quotes the review and
 # BOM paths of the TOO_MANY_ROUNDS hint. The Engine schema (1.13.0), numerical config (1.7.0) and every Project and
 # Engine input hash are unchanged.
-__version__ = "0.17.0"
+# 0.18.0 adds monitor providers (module and entry-point group `os_optics.monitor_providers`): a provider
+# installed beside the Engine is asked for a monitor for each evaluation that has none and once for each command that
+# evaluates nothing, observes it beside the run's own monitor and is told its summary, and cannot stop a run or change a
+# result (OS_OPTICS_MONITOR_PROVIDERS=0 turns providers off); the light and dark viewer themes (`themeSupport === 1`);
+# refuses an explicit `--beam-height-mm` outside the mechanical policy's range on an anchor-only assembly plan
+# (PROJECT_REJECTED, OUTSIDE_SUPPORTED_RANGE); and reports IDEAL_THIN_ELEMENT for the LCOS and DMD rows of the run
+# manifest's element_models. The Engine schema (1.13.0), numerical config (1.7.0), json_api (1.9) and every Project and
+# Engine input hash are unchanged.
+__version__ = "0.18.0"
 ENGINE_VERSION = __version__
 
 # The PyPI distribution this package is published as (``importlib.metadata.distribution(DISTRIBUTION_NAME)``; the import
@@ -277,13 +285,14 @@ MIN_PYTHON = (3, 11)
 # This schema also includes
 # material physics (index reference, Sellmeier of 1-10 terms, power-series, Herzberger, temperature-Sellmeier and air models,
 # measured tables, spectral bulk loss, Schott thermo-optic data and a material temperature) and BULK_LOSS_NOT_ESTABLISHED.
-SCHEMA_VERSION = "1.13.0"
+# 1.14.0 records optional finite profile limits, opaque flanges and side walls on Engine surfaces.
+SCHEMA_VERSION = "1.14.0"
 
 # The last release of DISTRIBUTION_NAME published on PyPI and the SCHEMA_VERSION it carries. Publishing a release sets
 # both to that release's values. A published version's contracts never change in place, so tests/generate_fixtures.py
 # --freeze --unreleased (re-recording the contract baseline within an unpublished SCHEMA_VERSION) refuses when __version__
 # or SCHEMA_VERSION is not past them (tests/test_fixtures_cli_freeze.py).
-LAST_PUBLISHED_VERSION = "0.17.0"
+LAST_PUBLISHED_VERSION = "0.18.0"
 LAST_PUBLISHED_SCHEMA_VERSION = "1.13.0"
 MANIFEST_VERSION = "1.0.0"
 # The version of the NumericalConfig defaults. Like SCHEMA_VERSION it moves once per release: the first change of a default
@@ -298,7 +307,7 @@ NUMERICAL_CONFIG_VERSION = "1.7.0"
 
 # Physics model versions recorded in every ValidationManifest.
 MODEL_VERSIONS: dict[str, str] = {
-    "ray_geometry": "1.2",
+    "ray_geometry": "1.3",
     "materials": "1.1",
     "fresnel": "1.0",
     "gaussian_q": "1.1",

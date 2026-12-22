@@ -131,6 +131,15 @@ def test_a_coating_outside_its_band_qualifies_what_reads_power_and_leaves_the_ge
     results = load_run(run(document))
     assert {i["code"] for i in results.targets()["model_scope_issues"]} == {"COATING_WAVELENGTH_OUTSIDE_BANDS"}
     scoped = results.imaging("image", SETTINGS)
+    (field,) = [key.removesuffix(".rays") for key in scoped.arrays if key.endswith(".rays")]
+    evidence = scoped.arrays[f"{field}.rays"]["transfer_validity"]
+    assert {c["code"] for c in evidence["checks"]} == {"COATING_WAVELENGTH_OUTSIDE_BANDS"}
+    assert set(evidence["quantity_ids"]) == {q.quantity_id for q in scoped.quantities if q.reason == "COATING_OUT_OF_RANGE"}
+    for name in ("geometric_mtf_tangential", "mtf_sagittal", "strehl_ratio"):
+        q = scoped.quantity(f"{field}.{name}")
+        assert q.quantity_id in evidence["quantity_ids"]
+        assert q.state is QuantityState.OUT_OF_MODEL_SCOPE and not _valued(q)
+    assert f"{field}.psf" not in scoped.arrays
     geometry = {"image_space_na", "geometric_spot_rms_radius", "opd_rms_waves", "opd_pv_waves"}
     for q in scoped.quantities:
         name = q.quantity_id.rsplit(".", 1)[-1]

@@ -84,7 +84,7 @@ from ..nonlinear import shg
 from ..polarization import uniaxial
 from ..polarization.partial import source_components
 from ..polarization.uniaxial import Crystal
-from ..surfaces import Hits, PlaneBatch, SphereBatch, intersect
+from ..surfaces import Hits, PlaneBatch, RimBatch, SphereBatch, intersect, intersect_candidate
 from ..surfaces.geometry import sag_entry_times
 from .computation import path_lengths_after
 from .decisions import PartialCrossing, SceneIndex, crossing_group
@@ -304,6 +304,10 @@ class Tracer:
         self._plane_ids = [i for i, s in enumerate(scene.surfaces) if s.geometry == "plane"]
         self._sphere_ids = [i for i, s in enumerate(scene.surfaces) if s.geometry == "sphere"]
         self._other_ids = [i for i, s in enumerate(scene.surfaces) if s.geometry not in ("plane", "sphere")]
+        self._rim_ids = [i for i in self._plane_ids + self._sphere_ids
+                         if scene.surfaces[i].walls or scene.surfaces[i].profile_edge is not None]
+        self._rim_rows = {i: row for row, i in enumerate(self._rim_ids)}
+        self._sphere_rows = {i: row for row, i in enumerate(self._sphere_ids)}
         # the physical surfaces (``_other_times``: the nearest one per ray bounds which surfaces a ray can meet first)
         self._physical = np.array([s.interaction.kind != "observe" for s in scene.surfaces], dtype=bool)
         # the sag surfaces ``_other_times`` may leave uncomputed: those solved by sampling (even-asphere or axicon terms;
@@ -336,8 +340,10 @@ class Tracer:
         for s in scene.surfaces:
             if s.interaction.kind != "observe":
                 interior.setdefault(s.owner_id, set()).update({s.medium_pos, s.medium_neg} - surround)
-        self._planes = PlaneBatch([scene.surfaces[i] for i in self._plane_ids]) if self._plane_ids else None
-        self._spheres = SphereBatch([scene.surfaces[i] for i in self._sphere_ids]) if self._sphere_ids else None
+        # Walls are cylinders in either case: solve one table across planes and spheres on the same leg.
+        self._planes = PlaneBatch([scene.surfaces[i] for i in self._plane_ids], separate_rims=True) if self._plane_ids else None
+        self._spheres = SphereBatch([scene.surfaces[i] for i in self._sphere_ids], separate_rims=True) if self._sphere_ids else None
+        self._rims = RimBatch([scene.surfaces[i] for i in self._rim_ids]) if self._rim_ids else None
         # surfaces with an axicon term (no first-order transfer behind them)
         axicon_ids = frozenset(s.surface_id for s in scene.surfaces if s.linear != 0.0)
         # planar patches of facet surfaces that approximate curved ones (no first-order transfer behind them either)
@@ -799,6 +805,7 @@ class Tracer:
         # Keep the unfiltered distances while observation-only steps leave the rays on the same leg.
         plane_times: Array | None = None
         sphere_times: Array | None = None
+        rim_times: Array | None = None
         sag_times: dict[int, Array] = {}
         # (on the same leg too: the sag surfaces' hits and entry bounds ``_other_times`` computed)
         sag_hits: dict[int, tuple[Array, Array, Hits]] = {}
@@ -824,6 +831,10 @@ class Tracer:
                 if sphere_times is None:
                     sphere_times = self._spheres.times(pk.o, pk.d, cfg)
                 times[self._sphere_ids] = sphere_times
+            if self._rims is not None:
+                if rim_times is None:
+                    rim_times = self._rims.apply(times[self._rim_ids], pk.o, pk.d, cfg)
+                times[self._rim_ids] = rim_times
             culled = self._other_times(pk, times, sag_times, sag_hits, sag_entries) if self._other_ids else []
             times[:, ~pk.alive] = np.inf
             if pk.leg_crossed:  # (planes the chief ray crossed on this leg: no ray meets them again before the leg ends)
@@ -861,8 +872,15 @@ class Tracer:
                     return
                 continue
             # A physical surface closes the straight leg, including the path through a central obstruction.
-            plane_times = sphere_times = None
             known = {i: sag_hits[i][2] for i in crossing if i in sag_hits and sag_hits[i][0] is pk.o and sag_hits[i][1] is pk.d}
+            # Compare with the original candidate rows, before filtering dead rays, owners or obstructions.
+            if sphere_times is not None or rim_times is not None:
+                for i in crossing:
+                    cap_t = sphere_times[self._sphere_rows[i]] if sphere_times is not None and i in self._sphere_rows else None
+                    rim_t = rim_times[self._rim_rows[i]] if rim_times is not None and i in self._rim_rows else None
+                    if cap_t is not None or rim_t is not None:
+                        known[i] = intersect_candidate(surfaces[i], pk.o, pk.d, cfg, cap_t=cap_t, rim_t=rim_t)
+            plane_times = sphere_times = rim_times = None
             if sag_times or sag_entries:
                 sag_times.clear()
                 sag_hits.clear()
@@ -1178,7 +1196,8 @@ class Tracer:
             position=h.point[0].copy(), direction=pk.d[0].copy(), normal=np.array(normal, dtype=float), aoi_deg=aoi,
             cos_aoi=cos_aoi, chief_obstructed=pk.chief_obstructed, pupil_points=h.point[rays], pupil_directions=pk.d[rays],
             pupil_launch=self.pupil_cells.pupil_launch(pk, rays), lineage=tuple(pk.lineage), power_scope=pk.scope_behind(),
-            surface_flat=surf.geometry == "plane", **self._hit_taken(pk), **self._hit_field(pk, float(pk.opl[0]))))
+            surface_flat=surf.geometry == "plane" and not h.chief_on_wall,
+            **self._hit_taken(pk), **self._hit_field(pk, float(pk.opl[0]))))
 
     @staticmethod
     def _hit_taken(pk: _Packet) -> dict[str, Any]:

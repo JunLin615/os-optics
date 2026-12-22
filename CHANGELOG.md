@@ -5,6 +5,27 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 
 ## Unreleased
 
+- Trace finite lens profiles, opaque flanges, side walls and close asphere intersections. Inspect
+  [rim diagnostics](docs/en/finite-rims.md) and specify a flat platform explicitly when the part calls for one.
+  Recheck intervening minima and undefined endpoints before accepting a solid.
+- Preserve the clear aperture, chip zone and mechanical edge during [sequential import](docs/en/zmx.md).
+  Report unrepresented edges. Read extended even aspheres through A18, bound radial extrema on import
+  and export, and compare prescription identities. Pin selected material records from local AGF files.
+- Check the launch rim before accepting a vignetted pupil. Combine complex optical transfer functions at a
+  common plane on request and retain spectral curves and refinement diagnostics. A pupil trace session can
+  reuse a checked lowering for repeated batches from the same Project.
+- Measure direct [relative illumination](docs/en/radiometry.md) with a reverse pupil integral and a forward
+  annulus check. Compare [sampled ghosts](docs/en/ghost-radiometry.md) using separate masks, sensor
+  integrals and pixel peaks. Monitor queries explain overlapping bounds on untraced power.
+- The Engine request schema advances to 1.14.0 and the ray geometry model to 1.3. The new finite surface
+  limits are optional. The native Project schema and package dependencies are unchanged.
+
+## 0.18.0
+
+Projects need no change: the Engine schema (1.13.0), numerical config (1.7.0), json_api (1.9) and every Project and
+Engine input hash are unchanged. A run saved with 0.17.0 reads `CURRENT` in `results freshness` (`engine_build_matches`
+false) and `CONSISTENT` in `project verify`.
+
 ### Added
 
 - **Light and dark viewer page.** The `os-optics view` page follows a light or a dark theme, its 3D scene included: the theme
@@ -23,6 +44,20 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   and every number, hash and run file is unchanged; `OS_OPTICS_MONITOR_PROVIDERS=0` turns providers off. So a viewer can show
   a script's own `EvaluationSession` loop, or `project run` in a terminal, as it happens. Reference:
   [results and export](docs/engine/RESULTS_AND_EXPORT.md#runs-of-many-beams).
+
+### Changed
+
+- **Beam height of an anchor-only assembly plan** (#219). When no optic needs OpenSci hardware, `assembly plan derive`
+  refuses an explicit `--beam-height-mm` outside the bound mechanical policy's inclusive range: `PROJECT_REJECTED` with
+  `reason` `OUTSIDE_SUPPORTED_RANGE`, `requested_beam_height_mm` and `supported_beam_height_mm`, and no revision is
+  written. Either endpoint is accepted; the default height and plans that mount hardware are unchanged. Reference:
+  [assembly plan](docs/en/assembly-plan.md).
+- **Fidelity of LCOS and DMD modulators in the run manifest** (#221). The `element_models` row of a spatial light
+  modulator (`MODULATOR`), catalog or Project-declared, reports `fidelity` `IDEAL_THIN_ELEMENT`, given by the same
+  `model_fidelity` rule as the catalog listing and the 3D view. Only that manifest metadata changes; earlier run
+  archives still verify and reload. Reference: [results and export](docs/engine/RESULTS_AND_EXPORT.md).
+- `os-optics interop show optimization-tolerance` points to os-optics-kit for tolerance sweeps and sensitivity
+  rankings, beside SciPy or Optuna for custom optimization and SALib for global sensitivity analysis (#216).
 
 ## 0.17.0
 

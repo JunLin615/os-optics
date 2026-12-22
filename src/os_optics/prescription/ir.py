@@ -27,7 +27,8 @@ Conventions (binding for every adapter):
   The medium before the first surface and after the last one is air.
 * **Apertures.** ``clear_semi_diameter_mm`` is the radius of the surface's clear aperture (required: it is never
   guessed); ``mechanical_semi_diameter_mm`` optionally gives the surface's own mechanical edge (the radius it is edged
-  to; the element's outline is the largest of them).
+  to; the element's outline is the largest of them). An explicit ``profile_semi_diameter_mm`` ends the curved
+  profile earlier, with a constant-sag land out to the stated mechanical edge.
 * **Declared ranges.** ``edge_limits`` optionally states what the author expects of the elements: the glass thickness at
   the edge and each surface's mechanical over clear semi-diameter. An element outside them is refused (``lowering.py``).
 * **Stop.** ``is_stop`` marks the aperture stop. A stop on a plane with air on both sides is an opaque plate with a
@@ -286,6 +287,9 @@ class IrSurface:
     has_clear_aperture: bool = False  # explicit aperture also clips light on an otherwise inert air plane
     automatic_clear_aperture: bool = False  # the file saved the semi-diameter as an unsolved automatic (0)
     automatic_mechanical_edge: bool = False  # a computed body outline can extend beyond the polished profile
+    profile_semi_diameter_mm: Decimal | None = None
+    profile_location: SourceLocation | None = None
+    mechanical_location: SourceLocation | None = None
 
     @property
     def is_plane(self) -> bool:
@@ -378,6 +382,7 @@ class Prescription:
     field_type: str = "angle"  # field angles in degrees, or object heights in mm for "height"
     field_weights: tuple[Decimal, ...] = ()  # per-field merit weights in source order
     aperture_location: SourceLocation | None = None  # location of the declared system aperture, including float by stop
+    wavelengths_air_nm: tuple[Decimal, ...] = ()  # original air wavelengths before conversion and vacuum rounding
 
 
 __all__ = [

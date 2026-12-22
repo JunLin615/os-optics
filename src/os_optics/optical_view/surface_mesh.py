@@ -29,6 +29,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from .._vendor.shared_contracts.common.sag_shapes import SagForm, sag_form, sag_slopes, sag_value
+from ..optics.radial import radial_a2
 from . import geometry as g
 
 #: Every drawn optical surface lies within this distance (mm) of its exact profile, and every drawn round outline or
@@ -46,6 +47,8 @@ MIN_DIRECTIONS = 8
 DIRECTION_EPS = 1e-12
 #: A profile is evaluated at most this close to its domain edge.
 DOMAIN_MARGIN = 1e-12
+#: Allow only roundoff in the dimensionless conic radicand, as in ray intersection.
+CONIC_ARGUMENT_EPS = 8 * math.ulp(1.0)
 #: Halvings that pull a point back inside a two-variable profile's domain along its direction from the centre.
 DOMAIN_BISECTIONS = 48
 #: A boundary point this close to another one is the same point (mm).
@@ -107,7 +110,7 @@ class Profile:
 
     @property
     def rotational(self) -> bool:
-        return self.cylinder_axis is None and self.form is None
+        return self.cylinder_axis is None and (self.form is None or radial_a2(self.form) is not None)
 
     def rho_sq(self, x: float, y: float) -> float:
         if self.cylinder_axis == "X":
@@ -134,13 +137,31 @@ class Profile:
             limit = min(limit, abs(form.rotation))  # type: ignore[union-attr]
         return limit
 
+    def _conic_root(self, rho_sq: float) -> float | None:
+        """At the domain edge, either sign of roundoff must give the same sag and radial normal."""
+
+        arg = 1.0 - (1.0 + self.conic) * self.curvature * self.curvature * rho_sq
+        if arg > CONIC_ARGUMENT_EPS:
+            return math.sqrt(arg)
+        return 0.0 if arg >= -CONIC_ARGUMENT_EPS else None
+
     def sag_rho_sq(self, rho_sq: float) -> float | None:
+        """Height along a radial section, including a normalized quadratic XY term when present."""
+
+        sag = self._base_sag_rho_sq(rho_sq)
+        if sag is not None and self.form is not None and self.cylinder_axis is None:
+            a2 = radial_a2(self.form)
+            if a2 is not None:
+                sag += a2 * rho_sq
+        return sag
+
+    def _base_sag_rho_sq(self, rho_sq: float) -> float | None:
         sag = 0.0
         if self.curvature != 0.0:
-            arg = 1.0 - (1.0 + self.conic) * self.curvature * self.curvature * rho_sq
-            if arg < 0.0:
+            root = self._conic_root(rho_sq)
+            if root is None:
                 return None
-            sag = self.curvature * rho_sq / (1.0 + math.sqrt(arg))
+            sag = self.curvature * rho_sq / (1.0 + root)
         power = rho_sq * rho_sq
         for coefficient in self.coefficients:
             sag += coefficient * power
@@ -151,13 +172,13 @@ class Profile:
 
     def sag(self, x: float, y: float) -> float | None:
         if self.form is None:
-            return self.sag_rho_sq(self.rho_sq(x, y))
+            return self._base_sag_rho_sq(self.rho_sq(x, y))
         z, ok = sag_value(self.form, x, y)
         if not ok:
             return None
         if not self.form.additive:
             return z
-        base = self.sag_rho_sq(self.rho_sq(x, y))
+        base = self._base_sag_rho_sq(self.rho_sq(x, y))
         return None if base is None else base + z
 
     def _form_sag_normal(self, x: float, y: float) -> tuple[float, float, float, float] | None:
@@ -171,10 +192,9 @@ class Profile:
             rho_sq = x * x + y * y
             root = 1.0
             if self.curvature != 0.0:
-                arg = 1.0 - (1.0 + self.conic) * self.curvature * self.curvature * rho_sq
-                if arg < 0.0:
+                root = self._conic_root(rho_sq)
+                if root is None:
                     return None
-                root = math.sqrt(arg)
                 z += self.curvature * rho_sq / (1.0 + root)
             poly, p2, p4 = 0.0, rho_sq, rho_sq * rho_sq
             for i, coefficient in enumerate(self.coefficients):
@@ -200,10 +220,9 @@ class Profile:
         rho_sq = self.rho_sq(x, y)
         root = 1.0
         if self.curvature != 0.0:
-            arg = 1.0 - (1.0 + self.conic) * self.curvature * self.curvature * rho_sq
-            if arg < 0.0:
+            root = self._conic_root(rho_sq)
+            if root is None:
                 return None
-            root = math.sqrt(arg)
         poly, power = 0.0, rho_sq
         for i, coefficient in enumerate(self.coefficients):
             poly += (2 * i + 4) * coefficient * power
@@ -225,10 +244,9 @@ class Profile:
         c = self.curvature
         sag, root = 0.0, 1.0
         if c != 0.0:
-            arg = 1.0 - (1.0 + self.conic) * c * c * rho_sq
-            if arg < 0.0:
+            root = self._conic_root(rho_sq)
+            if root is None:
                 return None
-            root = math.sqrt(arg)
             sag = c * rho_sq / (1.0 + root)
         slope = c
         if self.coefficients:

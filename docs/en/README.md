@@ -15,6 +15,12 @@ Start with a working optical design, then explore its results and adapt it to yo
 9. [Analyze measurements](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/measurements.md) (os-optics-kit) — background subtraction, reference normalization, linear fits and residual plots.
 10. [Use external scientific tools](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/interop.md) (os-optics-kit) — optimization, diffraction, quantum photonics and metasurface components with SciPy, Optuna, SALib, LightPipes, prysm, POPPY, Perceval, Piquasso and grcwa.
 
+## Working with a camera lens
+
+[Read a sequential prescription](zmx.md) and [check its finite edges](finite-rims.md) before tracing.
+For illumination, compare the [transmitted pupil and a forward ring](radiometry.md). For reflections,
+keep the [brightest sampled ghost pixel and the sensor integral](ghost-radiometry.md) separate.
+
 ## Cases, tools and skills
 
 [os-optics-kit](https://github.com/JunLin615/os-optics-kit) holds worked cases, reusable tools and one agent skill, `optical-design`, built on the engine. Install it with `python -m pip install os-optics-kit`; `os-optics-kit cases list` lists the cases and `os-optics-kit skills install --dest SKILLS_DIR` installs the skill. Its `modulator` tool writes LCOS and DMD templates, drive patterns and placements, and reads a run's focal ring or diffraction orders.

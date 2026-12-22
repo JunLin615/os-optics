@@ -190,6 +190,15 @@ class FacetG:
 
 
 @dataclass(frozen=True)
+class WallG:
+    """Side wall at the opposite face's edge. Constant axial limits use the owning face's frame."""
+
+    face: SurfaceG
+    edge: ApertureG
+    axial_limits: tuple[float, float] | None
+
+
+@dataclass(frozen=True)
 class SurfaceG:
     surface_id: str  # "<owner>/<local id>"
     owner_id: str
@@ -221,6 +230,12 @@ class SurfaceG:
     freeform: FreeformG | None = None
     # a planar patch of a triangle-facet surface (planes only): the surface and the triangles it holds
     facet: FacetG | None = None
+    # Coaxial profile end. Its opaque flange extends to the original support, with walls to the wider glass faces.
+    profile_edge: ApertureG | None = None
+    flange_z: float | None = None
+    walls: tuple[WallG, ...] = ()
+    # Optional refinement diagnostics for a rotational sag used by a direct pupil integral.
+    sag_stats: SolverStats | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)

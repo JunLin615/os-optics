@@ -21,6 +21,30 @@ for ray in trace["rays"]:
         print(ray["pupil_coordinate"], crossing["observation_id"], crossing["v_mm"], crossing["numerical_aperture"])
 ```
 
+## Repeated pupil traces
+
+Reuse an [evaluation session](../../src/os_optics/local/evaluate.py) when several calls trace the same design.
+Each [trace](../../src/os_optics/local/system_aperture.py) selects its field, wavelength and coordinates anew.
+Changing the batch size changes the power assigned to each ray.
+
+```python
+from os_optics.local import EvaluationSession, trace_system_pupil
+
+session = EvaluationSession()
+for height in (0.5, 0.9, 1.1):
+    trace = trace_system_pupil("objective.json", source_id="SRC1", session=session,
+                               pupil_coordinates=[(0, height)])
+    print(height, trace["rays"][0]["observations"])
+```
+
+Set `catalog`, `pattern_files` or `pattern_dir` on the session when using `session=`. With automatic caching the session
+keeps one checked lowering of the selected Project. A changed prescription, pose, source, model kind, resolved catalog
+or configured document requires a fresh lowering. For a catalog passed as an in-memory object, pass a new object when
+its content changes. With an explicit `compiled_cache_size` the session uses its bounded element cache alone.
+File-backed modulator patterns are checked on every call. See the [reuse and invalidation tests](../../tests/test_system_pupil_session.py).
+
+## Aperture definitions
+
 The `system_aperture` Project field stores one of four definitions. A configuration can override the complete definition.
 
 | `kind` | Entrance radius used in the trace |

@@ -32,18 +32,21 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from decimal import Context, Decimal, ROUND_HALF_EVEN, localcontext
+from itertools import groupby
 from typing import Any
 
 from pydantic import ValidationError
 
 from .._vendor.shared_contracts.common.decimal_string import decimal_to_string
 from .._vendor.shared_contracts.design_catalog import AIR, VACUUM
+from .._vendor.shared_contracts.design_catalog.enums import SimulationApproximation
 from .._vendor.shared_contracts.design_catalog.material_physics import STANDARD_PRESSURE_PA, STANDARD_TEMPERATURE_C
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from ..composition.rotation import normalize_quaternion
 from ..project_document import parse_project_document
 from .export_report import DEGRADED, EXACT, REFUSED, ExportCode as C, ExportEntry
 from .ir import air_to_vacuum_nm
+from .profile_bounds import radial_quadratic, radial_sag_range
 
 SCHEMA = "opensci.surface_table"
 SCHEMA_VERSION = 1
@@ -64,6 +67,8 @@ PUPIL_STEPS = 100
 AIM_TOLERANCE = 1e-9
 #: The most significant digits tried for a recovered field angle (binary64 holds 17).
 MAX_ANGLE_DIGITS = 17
+#: Small binary64 neighbourhood for the inverse rotation. Only an exact forward reconstruction is accepted.
+ANGLE_NEIGHBOURS = 4
 _EXACT = Context(prec=200, rounding=ROUND_HALF_EVEN)
 
 # Fields of the native models the table states; any other field that is set is refused by name.
@@ -112,6 +117,8 @@ class TableMaterial:
     #: the index was computed at the F and C lines and is the same at both (no ``V_d``); ``False`` where the band does not
     #: hold them
     dispersionless: bool = False
+    #: Named AGF constants at the TD reference temperature. The table's design values stay at 20 C.
+    agf_constants: tuple[Decimal, Decimal] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {"material_id": self.material_id, "display_name": self.display_name, "dispersion_kind": self.dispersion_kind,
@@ -125,7 +132,8 @@ class TableMaterial:
 class TableSurface:
     """One surface in sequence: its element (component instance id) and the element's surface id (``stop`` for an aperture
     plate), the profile, the signed thickness to the next surface (to the image after the last; ``None``: infinity), the
-    medium after it (``None``: Project air), the clear and mechanical semi-diameters, the stop flag and the coating."""
+    medium after it (``None``: Project air), the clear and mechanical semi-diameters, the stop flag and the coating.
+    Where the curved profile ends before the outline of the glass, ``profile_semi_diameter_mm`` gives that radius."""
 
     element: str
     element_surface: str
@@ -141,6 +149,13 @@ class TableSurface:
     material: str | None = None
     stop: bool = False
     coating_id: str | None = None
+    profile_semi_diameter_mm: Decimal | None = None
+    #: The glass interval after this surface lacks a blocking side wall.
+    open_side_wall: bool = False
+
+    @property
+    def profile_radius_mm(self) -> Decimal:
+        return self.mechanical_semi_diameter_mm if self.profile_semi_diameter_mm is None else self.profile_semi_diameter_mm
 
     @property
     def where(self) -> str:
@@ -151,6 +166,8 @@ class TableSurface:
                 "radius_mm": _s(self.radius_mm), "conic": _s(self.conic), "r2_coefficient": _s(self.r2),
                 "aspheric_mm": [_s(a) for a in self.aspheric_mm], "thickness_mm": _s(self.thickness_mm),
                 "material": self.material, "clear_semi_diameter_mm": _s(self.clear_semi_diameter_mm),
+                "profile_semi_diameter_mm": _s(self.profile_radius_mm),
+                **({"open_side_wall": True} if self.open_side_wall else {}),
                 "mechanical_semi_diameter_mm": _s(self.mechanical_semi_diameter_mm), "stop": self.stop, "coating_id": self.coating_id}
 
 
@@ -261,34 +278,14 @@ def _field_names(model, allowed: set[str]) -> list[str]:
     return sorted(name for name in type(model).model_fields if name not in allowed and getattr(model, name) is not None)
 
 
-def _r2_term(sag) -> Decimal | None:
-    """The ``r^2`` coefficient of an additive XY polynomial that is exactly ``a (x^2 + y^2)`` with a unit normalization
-    radius (how an import states a .zmx ``EVENASPH`` ``r^2`` term); ``None`` for any other shape."""
-
-    if getattr(sag, "kind", None) != "XY_POLYNOMIAL" or Decimal(str(sag.normalization_radius_mm)) != 1:
-        return None
-    terms = {(t.x_power, t.y_power): Decimal(str(t.value_mm)) for t in sag.terms}
-    if set(terms) != {(2, 0), (0, 2)} or terms[(2, 0)] != terms[(0, 2)] or not terms[(2, 0)]:
-        return None
-    return terms[(2, 0)]
-
-
-#: Radii (fractions of the outline) at which an end surface's sag is sampled to bound the element along the axis.
-EXTENT_SAMPLES = 64
-
-
 def _extent(element: "_Element", front: bool) -> Decimal:
-    """The least (``front``) or greatest z (Project frame) of an end element's outer face over its outline: a plate's plane,
-    or the face's vertex plus its sag sampled from the axis to the mechanical semi-diameter. ``ValueError`` when the sag
-    is not defined there."""
-
+    """Bound the outer face up to its own rim, including extrema between sampled radii."""
     if element.kind == "STOP":
         return element.order_z
     index = 0 if front else len(element.model.surfaces) - 1
-    surface = element.surfaces[index]
-    edge = surface.mechanical_semi_diameter_mm or surface.clear_semi_diameter_mm
-    sags = [element.model.held_sag_at(index, edge * k / EXTENT_SAMPLES) for k in range(EXTENT_SAMPLES + 1)]
-    return surface.z_mm + (min(sags) if front else max(sags))
+    edge = element.model.surface_edge_mm(index)[0]
+    low, high = radial_sag_range(element.model.surfaces[index], edge)
+    return element.surfaces[index].z_mm + (low if front else high)
 
 
 class _Extraction:
@@ -363,6 +360,7 @@ class _Extraction:
             self.refuse(C.SURFACE_TYPE_UNREPRESENTABLE, f"the element states {name}, which the table does not hold", cid, name)
             refused = True
         element = _Element(cid, model, z, "SEQUENCE")
+        opaque = SimulationApproximation.EDGE_AS_OPAQUE_RIM in model.approximations
         for index, surface in enumerate(model.surfaces):
             where = f"{cid}/{surface.surface_id}"
             for name in _field_names(surface, _SURFACE_FIELDS):
@@ -371,7 +369,7 @@ class _Extraction:
                 refused = True
             r2 = None
             if surface.sag is not None:
-                r2 = _r2_term(surface.sag)
+                r2 = radial_quadratic(surface.sag)
                 if r2 is None:
                     self.refuse(C.SURFACE_TYPE_UNREPRESENTABLE, f"the {getattr(getattr(surface.sag, 'form', surface.sag), 'kind', 'two-variable')} "
                                 "sag is not exported (only an r^2 term written as a rotationally symmetric XY polynomial is)", where, "sag")
@@ -388,11 +386,21 @@ class _Extraction:
                 self.refuse(C.VACUUM_GAP_UNSUPPORTED, "an evacuated gap inside an element has no medium in the sequential file",
                             where, "media")
                 refused = True
-            edge = model.surface_edge_mm(index)
+            edge = model.surface_edge_mm(index)[0]
+            outline = model.glass_outline_mm(index)[0]
+            # As in local.compile._profile_edge, unequal edges always have a wall. Record only the
+            # exceptional open glass intervals so ordinary prescriptions keep their existing identity.
+            open_wall = (not opaque and medium not in (None, AIR, VACUUM)
+                         and edge == model.surface_edge_mm(index + 1)[0])
+            if open_wall:
+                self.add(C.EDGE_AS_OPAQUE_RIM, DEGRADED, "the glass after this face has no side wall. Reopening a "
+                         "sequential text file adds an opaque wall that can intercept rays inside the glass.",
+                         where, "open_side_wall")
             element.surfaces.append(TableSurface(
                 element=cid, element_surface=surface.surface_id, kind="REFRACTIVE",
                 z_mm=_EXACT.add(z, Decimal(surface.vertex_z_mm)),
-                clear_semi_diameter_mm=Decimal(surface.clear_radius_mm), mechanical_semi_diameter_mm=edge[0],
+                clear_semi_diameter_mm=Decimal(surface.clear_radius_mm), mechanical_semi_diameter_mm=outline,
+                profile_semi_diameter_mm=edge if edge != outline else None, open_side_wall=open_wall,
                 radius_mm=None if surface.radius_mm is None else Decimal(surface.radius_mm),
                 conic=None if surface.conic is None else Decimal(surface.conic), r2=r2,
                 aspheric_mm=tuple(Decimal(a) for a in surface.aspheric_coefficients or ()),
@@ -472,7 +480,8 @@ class _Extraction:
     # --- materials
 
     def table_materials(self, ids: list[str]) -> tuple[TableMaterial, ...] | None:
-        from ..native_library.materials import design_index
+        from ..native_library.materials import design_index, dispersion_index
+        from .agf import AGF_EDITION_PREFIX
 
         result = []
         ok = True
@@ -505,13 +514,21 @@ class _Extraction:
                 except (ValueError, ArithmeticError):
                     nd = None
             copied = material.copied_from
+            agf_constants = None
+            if (copied and (copied.source_edition or "").startswith(AGF_EDITION_PREFIX) and vd is not None
+                    and material.thermo_optic and Decimal(material.thermo_optic.reference_temperature_c) != STANDARD_TEMPERATURE_C):
+                # Saved GLAS values for named AGF records are compared with the uncorrected CD law.
+                with localcontext(_EXACT):
+                    d, f, c = (dispersion_index(material.dispersion, line) for line in (D_LINE_AIR_NM, F_LINE_AIR_NM, C_LINE_AIR_NM))
+                    if f != c:
+                        agf_constants = d.quantize(ND_QUANTUM), ((d - 1) / (f - c)).quantize(VD_QUANTUM)
             losses = tuple(name for name in _MATERIAL_LOSS_FIELDS if getattr(material, name, None) not in (None, 0, "0"))
             result.append(TableMaterial(material_id=material_id, display_name=material.display_name, dispersion_kind=material.dispersion.kind,
                                         loss_fields=losses, definition=material.model_dump(mode="json", exclude_none=True),
                                         catalog_material_id=copied.material_id if copied else None,
                                         catalog_version=copied.catalog_version if copied else None,
                                         source_edition=copied.source_edition if copied else None, nd=nd, vd=vd,
-                                        dispersionless=dispersionless))
+                                        dispersionless=dispersionless, agf_constants=agf_constants))
         return tuple(result) if ok else None
 
     # --- stop
@@ -574,27 +591,55 @@ class _Extraction:
         probe = next((c for c in sources if _coaxial(c.nominal_pose)), sources[0]).instance_id
         optics = self.project.model_copy(update={"components": [c for c in self.project.components if c.instance_id not in self.unwritten]})
 
-        def clipped_at(coordinates) -> list[str | None]:
+        def samples(coordinates) -> list[tuple[str | None, frozenset[str]]]:
             traced = trace_system_pupil(optics, source_id=probe, pupil_coordinates=coordinates, wavelength_nm=primary_nm, catalog=None)
-            return [next((p.get("termination_surface_id") or "?" for p in r["paths"] if p["termination"] == "CLIPPED"), None)
-                    for r in traced["rays"] if r["wavelength_nm"] == traced["primary_wavelength_nm"]]
+            result = []
+            for ray in traced["rays"]:
+                if ray["wavelength_nm"] != traced["primary_wavelength_nm"]:
+                    continue
+                stopped = next((path.get("termination_surface_id") or "?" for path in ray["paths"]
+                                if path["termination"] == "CLIPPED"), None)
+                # Compare faces without imposing an order. A stop can lie inside a neighbouring face's sag.
+                seen = frozenset(seg["end_surface_id"] for path in ray["paths"] for seg in path["segments"]
+                                 if seg["end_surface_id"] is not None)
+                result.append((stopped, seen))
+            return result
 
         try:
-            rim = clipped_at(PUPIL_RIM)
-            if not any(rim):
+            probes = samples(((0.0, 0.0), *PUPIL_RIM))
+            if not probes:
+                return  # no project primary among the traced lines
+            centre, *rim = probes
+            # A rim ray can pass outside an entire lens while rays at smaller radii meet its wall. Check
+            # radial samples on a clipped meridian or one missing faces visited by the centre ray.
+            direction = next((i for i, (at, _) in enumerate(rim) if at), None)
+            if direction is None:
+                direction = next((i for i, (_, seen) in enumerate(rim) if centre[0] or centre[1] - seen), None)
+            if direction is None:
                 return
-            dx, dy = next(point for point, at in zip(PUPIL_RIM, rim) if at)
-            ladder = [k / PUPIL_STEPS for k in range(1, PUPIL_STEPS + 1)]
-            steps = clipped_at([(dx * k, dy * k) for k in ladder])
+            dx, dy = PUPIL_RIM[direction]
+            inner = samples([(dx * (k / PUPIL_STEPS), dy * (k / PUPIL_STEPS)) for k in range(1, PUPIL_STEPS)])
+            steps = [centre[0], *(at for at, _ in inner), rim[direction][0]]
         except ValueError as exc:
             self.refuse(C.APERTURE_UNDEFINED, f"the declared entrance pupil cannot be traced through the optics: {exc}", "system_aperture")
             return
-        first = next((i for i, at in enumerate(steps) if at), len(steps) - 1)
         wavelength = "the primary wavelength" if primary_nm is None else f"{primary_nm:g} nm"
-        surface = steps[first] or next(at for at in rim if at)
-        self.add(C.PUPIL_CLIPPED, DEGRADED, f"natively the declared entrance pupil is clipped: traced from {probe} at {wavelength}, "
-                 f"rays from {ladder[first]:.0%} of the pupil radius outward (along ({dx:g}, {dy:g})) end at {surface}, while the "
-                 "file's target fills the declared pupil (its semi-diameters do not clip)", surface, "clear_radius_mm")
+        for surface, group in groupby(enumerate(steps), key=lambda row: row[1]):
+            if surface is None:
+                continue
+            indices = [index for index, _ in group]
+            first, last = indices[0] / PUPIL_STEPS, indices[-1] / PUPIL_STEPS
+            if first == last:
+                extent = f"the ray at {first:.0%} of the pupil radius ends"
+            elif last == 1.0:
+                extent = f"the sampled rays from {first:.0%} of the pupil radius outward end"
+            else:
+                extent = f"the sampled rays from {first:.0%} to {last:.0%} of the pupil radius end"
+            self.add(C.PUPIL_CLIPPED, DEGRADED,
+                     f"The native optics clip the entrance pupil. Traced from {probe} at {wavelength} in "
+                     f"{1 / PUPIL_STEPS:.0%} radial steps along ({dx:g}, {dy:g}), {extent} at {surface}. "
+                     "The file's target fills the declared pupil because its semi-diameters do not clip.",
+                     surface, "clear_radius_mm")
 
     def float_order(self, ordered: list[_Element], stop_element: str) -> None:
         """A floating aperture is projected through the optics before the stop in the Project's component order (the
@@ -779,16 +824,36 @@ class _Extraction:
         """The shortest decimals of the two field angles whose import (``illumination``) rebuilds ``quaternion`` exactly."""
 
         target = tuple(float(q) for q in quaternion)
+
+        def rebuilds(pair: tuple[Decimal, Decimal]) -> bool:
+            try:
+                dx, dy = (slope(c, None) for c in pair)
+            except ValueError:
+                return False  # a coarse trial can round a valid field to grazing incidence
+            length = math.hypot(dx, dy, 1.0)
+            return normalize_quaternion((1.0 + 1.0 / length, -dy / length, dx / length, 0.0)) == target
+
         for digits in range(1, MAX_ANGLE_DIGITS + 1):
             candidate = tuple(Decimal(f"{a:.{digits}g}") for a in angles)
-            try:
-                dx, dy = (slope(c, None) for c in candidate)
-            except ValueError:
-                return None
-            length = math.hypot(dx, dy, 1.0)
-            if tuple(normalize_quaternion((1.0 + 1.0 / length, -dy / length, dx / length, 0.0))) == target:
+            if rebuilds(candidate):
                 return candidate[0] + 0, candidate[1] + 0
-        return None
+
+        # Inverting the normalized quaternion and taking atan can land a few floats from the original input.
+        # Printing ever more digits of that one result misses nearby exact preimages of the forward calculation.
+        def nearby(angle: float) -> list[Decimal]:
+            values = [_d(angle)]
+            if angle:
+                lower = upper = angle
+                for _ in range(ANGLE_NEIGHBOURS):
+                    lower = math.nextafter(lower, -math.inf)
+                    upper = math.nextafter(upper, math.inf)
+                    values.extend((_d(lower), _d(upper)))
+            return values
+
+        xs, ys = map(nearby, angles)
+        trials = [(x, y) for x in xs for y in ys]
+        trials.sort(key=lambda pair: sum(len(a.as_tuple().digits) for a in pair))
+        return next((pair for pair in trials if rebuilds(pair)), None)
 
     # --- image
 

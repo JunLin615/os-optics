@@ -8,14 +8,13 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from .._vendor.shared_contracts.design_catalog import PublicOpticalCatalogV2
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from . import DESCRIPTION_MAX, PrescriptionImport, _contract_text, _import_models
 from .aperture import validate_aperture
-from .errors import PrescriptionErrorCode as E, PrescriptionImportError, SourceLocation, refuse
-from .glass import UNKNOWN_GLASS, CatalogSource, _Catalog
+from .errors import PrescriptionErrorCode as E, PrescriptionImportError, ProblemList, SourceLocation, refuse
+from .glass import UNKNOWN_GLASS, Catalog, CatalogSource, _Catalog
 from .illumination import illumination
-from .ir import ImportWarning
+from .ir import ImportWarning, Prescription
 from .len_reader import read_len
 from .seq import read_seq
 from .zmx import read_zmx
@@ -56,6 +55,7 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
     carried: list[str] = []
     substituted: dict[str, list[str]] = {}
     guessed: set[str] = set()
+    explicit: set[str] = set()
     across: dict[str, str] = {}  # a substitute of another maker than the file names (unknown_glass substitute_any_maker)
     renamed: dict[str, str] = {}
     for glass in imported.report["glasses"]:
@@ -63,7 +63,10 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
         # release publishes nothing under that name and the closest record stood in (``GLASS_SUBSTITUTED``).
         if glass.get("outside_catalogue_order") or glass.get("substituted_for"):
             if glass.get("substituted_for"):
-                guessed.add(str(glass["written"]))
+                if glass.get("explicit_substitution"):
+                    explicit.add(str(glass["written"]))
+                else:
+                    guessed.add(str(glass["written"]))
                 if glass.get("cross_maker"):
                     across[str(glass["written"])] = str(glass.get("manufacturer") or "no stated maker")
             substituted.setdefault(str(glass["written"]), []).append(str(glass["material_id"]))
@@ -82,6 +85,16 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
         for surface in surfaces:
             if surface.is_stop:
                 description += f" Aperture stop at surface {surface.label}."
+        for edge in detail.get("profiled_edges", ()):
+            radius = edge["mechanical_semi_diameter_mm"]
+            reach = edge["model_outline_radius_mm"]
+            if radius is not None and radius != reach:
+                description += (f" Surface {edge['surface']} has a source mechanical radius of {radius} mm. "
+                                f"The model ends at {reach} mm. Check the outer flat land separately.")
+        for warning in rx.warnings:
+            if (warning.code == "PROFILE_EXTENT_AMBIGUOUS" and warning.location
+                    and warning.location.surface in detail["surfaces"]):
+                description += f" {warning.message}"
         solves = sorted({w.location.column for w in rx.warnings if w.code == "FROZEN_SURFACE_SOLVE" and w.location
                          and w.location.surface in detail["surfaces"]})
         if solves:
@@ -89,7 +102,9 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
         for surface in surfaces:
             if surface.material and surface.material.key in substituted:
                 published = ", ".join(substituted[surface.material.key])
-                if surface.material.key in across:
+                if surface.material.key in explicit:
+                    description += f" Glass {surface.material.key} explicitly replaced with {published} in the AGF mapping."
+                elif surface.material.key in across:
                     description += (f" Glass {surface.material.key}: its maker publishes nothing close; opened with {published} "
                                     f"({across[surface.material.key]}), another maker's substitute.")
                 elif surface.material.key in guessed:
@@ -207,11 +222,56 @@ def _configuration(base: ProjectDocumentV2, state: ProjectDocumentV2, imported: 
             **({"system_aperture": state.system_aperture} if state.system_aperture != base.system_aperture else {})}
 
 
-def read_prescription_project(path: str | Path, *, catalog: PublicOpticalCatalogV2 | CatalogSource | None = None,
-                             unknown_glass: str = "substitute", report: dict | None = None) -> ProjectDocumentV2:
+def _check_options(unknown_glass: str, require_full_rims: bool) -> None:
+    if unknown_glass not in UNKNOWN_GLASS:
+        raise refuse(E.OPTIONS_INVALID, f"unknown_glass must be one of {', '.join(UNKNOWN_GLASS)}, got {unknown_glass!r}")
+    if not isinstance(require_full_rims, bool):
+        raise refuse(E.OPTIONS_INVALID, "require_full_rims must be true or false")
+
+
+def _project_state(rx: Prescription, catalog, unknown_glass: str, require_full_rims: bool):
+    imported = _import_models(rx, catalog=catalog, unknown_glass=unknown_glass)
+    if require_full_rims:
+        problems = ProblemList()
+        for warning in imported.report["warnings"]:
+            if warning["code"] in {"MECHANICAL_RIM_NOT_MODELLED", "PROFILE_EXTENT_AMBIGUOUS"}:
+                problems.add(E.UNSUPPORTED_FEATURE, warning["message"], SourceLocation(**warning["location"]))
+        problems.raise_if_any()
+    return _standalone(imported), imported
+
+
+def project_from_prescription(rx: Prescription, *, catalog: Catalog | CatalogSource | None = None,
+                              unknown_glass: str = "refuse", report: dict | None = None,
+                              require_full_rims: bool = False) -> ProjectDocumentV2:
+    """Lower a single, already parsed millimetre prescription with the file reader's checks and report.
+
+    A format adapter supplies a complete ``Prescription``, including source locations and the source digest. Its
+    inline material definitions are used first. No catalog is loaded unless supplied explicitly. By default an
+    unknown glass is refused. Set ``require_full_rims`` to refuse changes to a declared mechanical outline or
+    an ambiguous profile extent in a ZMX file.
+    """
+    _check_options(unknown_glass, require_full_rims)
+    if not isinstance(rx, Prescription) or not rx.surfaces:
+        raise refuse(E.SURFACE_ORDER_INVALID, "supply a Prescription with at least one optical surface")
+    for surface in rx.surfaces[:-1]:
+        if surface.thickness_mm is None:
+            raise refuse(E.THICKNESS_INVALID, "an interior surface needs a finite spacing", surface.location)
+    try:
+        project, imported = _project_state(rx, catalog, unknown_glass, require_full_rims)
+    except ValidationError as exc:
+        raise refuse(E.PROJECT_INVALID, f"Cannot construct the optical Project. {_contract_text(exc)}") from None
+    if report is not None:
+        report.update(imported.report)
+    return project
+
+
+def read_prescription_project(path: str | Path, *, catalog: Catalog | CatalogSource | None = None,
+                             unknown_glass: str = "substitute", report: dict | None = None,
+                             require_full_rims: bool = False) -> ProjectDocumentV2:
     """Read a supported file, resolving named glasses once. Save the returned Project with ``project.payload()``.
 
-    ``catalog`` may be a public catalog or a callable that loads one. By default the active local catalog is used
+    ``catalog`` may be a public catalog, an explicit local AGF selection or a callable that loads one.
+    The AGF path requires exact record selection or explicit substitutions. By default the active local catalog is used
     when a glass needs it. ``PrescriptionImportError.problems`` locates unsupported features in the input.
 
     ``unknown_glass`` decides what happens to a material the catalog does not publish and the file does not define:
@@ -224,9 +284,12 @@ def read_prescription_project(path: str | Path, *, catalog: PublicOpticalCatalog
     ``report``: a dict the reader fills with the import report of the active state -- every warning it raised (with its
     source location), how each glass resolved, and the members. The Project keeps the ones that speak about the
     elements; the rest, such as the read-out dispensations, are only here.
+
+    ``require_full_rims=True`` refuses a mechanical outline the native surface sequence cannot preserve and
+    ambiguous ZMX profile extents. Otherwise the report locates each affected surface with
+    ``MECHANICAL_RIM_NOT_MODELLED`` or ``PROFILE_EXTENT_AMBIGUOUS``.
     """
-    if unknown_glass not in UNKNOWN_GLASS:
-        raise refuse(E.OPTIONS_INVALID, f"unknown_glass must be one of {', '.join(UNKNOWN_GLASS)}, got {unknown_glass!r}")
+    _check_options(unknown_glass, require_full_rims)
     path = Path(path)
     extension = path.suffix.lower()
     reader = _READERS.get(extension)
@@ -257,8 +320,7 @@ def read_prescription_project(path: str | Path, *, catalog: PublicOpticalCatalog
                 rx = replace(rx, aperture_location=aperture_locations[number])
             if dropped:
                 rx = replace(rx, warnings=rx.warnings + dropped)
-            imported = _import_models(rx, catalog=materials, unknown_glass=unknown_glass)
-            states.append((_standalone(imported), imported))
+            states.append(_project_state(rx, materials, unknown_glass, require_full_rims))
         except PrescriptionImportError as exc:
             if len(texts) == 1:
                 raise

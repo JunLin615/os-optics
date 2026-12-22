@@ -14,8 +14,10 @@ Grouping (in surface order; the medium before the first and after the last surfa
 * a stop on a refracting surface is that surface's clear aperture (reported).
 
 Outline rule: each window or uninterrupted run of glass has its own outline: the largest of its surfaces' mechanical
-semi-diameters, using the clear semi-diameter where the mechanical one is missing. A surface with a mechanical
-semi-diameter is edged there. A surface without one reaches its window's outline, except where its profile ends sooner
+semi-diameters, using the clear semi-diameter where the mechanical one is missing. An explicit profile end takes
+precedence. Where all the profiles end inside the stated body, the native outline ends at the largest profile and the
+residual flat land is reported per surface. A surface with just a mechanical semi-diameter is edged there. A
+surface without one reaches its window's outline, except where its profile ends sooner
 or leaves no glass there: it is edged at its own clear semi-diameter when that makes the element a valid solid (reported
 per surface in ``members[].derived_edges``). The sequence's ``edge_radius_mm`` is the largest window outline. Each
 smaller surface edge is stated on its surface. Beyond its edge a surface is held flat at its rim height out to the outline
@@ -76,6 +78,7 @@ from ..optical_solids.report import ERROR
 from .errors import ImportWarning, PrescriptionErrorCode as E, ProblemList, SourceLocation
 from .glass import ResolvedMaterials
 from .ir import IrSagShape, IrSurface, Prescription
+from .profile_bounds import ENVELOPE_QUANTUM, radial_quadratic, radial_sag_range
 
 LENS_MEMBER_PREFIX = "L"
 #: The rim an import sizes around a stop opening whose row states no plate.
@@ -83,8 +86,6 @@ _STOP_RIM_FRACTION = Decimal("0.02")
 STOP_MEMBER = "STOP"
 #: Radial samples (0 .. outline) of the outline, overlap and plate-clearance checks.
 RADIAL_SAMPLES = 64
-#: The envelope is rounded outward to this step (mm).
-ENVELOPE_QUANTUM = Decimal("0.000001")
 #: A derived aperture-stop plate radius is rounded down to this step (mm).
 PLATE_QUANTUM = Decimal("0.001")
 #: Reported edge facts (mm, and ratios) are rounded to this step.
@@ -115,6 +116,7 @@ class _Group:
     profiles: list[PrescriptionSurfaceV1] = field(default_factory=list)
     edge_thickness: list[dict] = field(default_factory=list)
     mechanical_to_clear: list[dict] = field(default_factory=list)
+    profiled_edges: list[dict] = field(default_factory=list)
     #: (0-based) surfaces without a mechanical semi-diameter that are edged at their own clear semi-diameter
     derived_edges: set[int] = field(default_factory=set)
 
@@ -212,6 +214,46 @@ def _held(group: _Group, index: int, rho: Decimal, along) -> Decimal | None:
         return None
 
 
+def _contact_radius(group: _Group, index: int, position: tuple[float, ...]) -> Decimal | None:
+    """Recheck a knife-edge candidate with decimal sags. The solids report rounds positions and values to six
+    decimal places in mm, so a reported zero alone cannot distinguish a contact from a thin positive gap."""
+
+    with localcontext(DECIMAL_CONTEXT):
+        x, y = (Decimal(str(value)) for value in position[:2])
+        radius = (x * x + y * y).sqrt()
+        direction = (x / radius, y / radius) if radius else AXIS_DIRECTIONS[0]
+        reach = group.model.gap_outline_mm(index)[0]  # type: ignore[union-attr]
+        step = max(reach / RADIAL_SAMPLES, Decimal("0.000001"))
+        low, high = max(Decimal(0), radius - step), min(reach, radius + step)
+        marks = {low, high}
+        for face in (index, index + 1):
+            edge = group.model.surface_edge_mm(face)[0]  # type: ignore[union-attr]
+            if low < edge < high:
+                marks.add(edge)
+
+        def thickness(rho: Decimal) -> Decimal:
+            return (group.z[index + 1] - group.z[index]
+                    + _held(group, index + 1, rho, direction) - _held(group, index, rho, direction))  # type: ignore[operator]
+
+        # A held profile changes slope at its own edge. Search the smooth intervals separately.
+        points = sorted(marks)
+        for rho in points:
+            if thickness(rho) <= 0:
+                return rho
+        for a, b in zip(points, points[1:]):
+            for _ in range(3 * DECIMAL_CONTEXT.prec):
+                delta = (b - a) / 3
+                left, right = a + delta, b - delta
+                first, second = thickness(left), thickness(right)
+                if min(first, second) <= 0:
+                    return left if first <= second else right
+                if first < second:
+                    b = right
+                else:
+                    a = left
+    return None
+
+
 def _sag_document(shape: IrSagShape | None) -> dict | None:
     """An IR sag shape as the native contract's document."""
 
@@ -277,13 +319,25 @@ class _Lowering:
         index = 0
         while index < len(surfaces):
             surface = surfaces[index]
-            while (index + 1 < len(surfaces) and surface.material is None and not surface.is_mirror and not surface.is_stop
+            while (index + 1 < len(surfaces) and surface.material is None and not surface.is_mirror
                    and surface.thickness_mm == 0 and _same_profile(surface, surfaces[index + 1])
                    and surfaces[index + 1].material is not None and not surfaces[index + 1].is_mirror):
+                # A stop in free space is a plate, even if the next interface is at its vertex.
+                if surface.is_stop and (not merged or self.medium(merged[-1]) in (AIR, VACUUM)):
+                    break
                 following = surfaces[index + 1]
+                if (surface.profile_semi_diameter_mm is not None or following.profile_semi_diameter_mm is not None) and (
+                        surface.profile_semi_diameter_mm != following.profile_semi_diameter_mm
+                        or surface.mechanical_semi_diameter_mm != following.mechanical_semi_diameter_mm):
+                    self.problems.add(E.UNSUPPORTED_FEATURE, "the two halves of a cemented interface specify different "
+                                      "profile ends or mechanical outlines", following.profile_location or following.location)
+                    return
                 notes.append(f"surface {following.label} repeats {surface.label}'s profile at the same vertex with the spacing that "
                              "follows it: the file splits one cemented interface in two, and it is read as one")
-                surface = replace(surface, thickness_mm=following.thickness_mm, material=following.material,
+                # Keep the marked row's label and location. The original prescription uses that label
+                # to place the floating pupil on the merged native face, including on a return pass.
+                surface = replace(following if following.is_stop else surface,
+                                  thickness_mm=following.thickness_mm, material=following.material,
                                   coating=surface.coating or following.coating,
                                   mechanical_semi_diameter_mm=(surface.mechanical_semi_diameter_mm
                                                                or following.mechanical_semi_diameter_mm),
@@ -346,7 +400,10 @@ class _Lowering:
                 before = after
                 continue
             if before == after and before in (AIR, VACUUM):
-                if surface.coating is not None:  # a coating needs a substrate; a stop's opening has none (never dropped silently)
+                if surface.profile_semi_diameter_mm is not None:
+                    self.problems.add(E.UNSUPPORTED_FEATURE, "a stop or reference plane cannot carry a separate profile end",
+                                      surface.profile_location or surface.location)
+                elif surface.coating is not None:  # a coating needs a substrate; a stop's opening has none (never dropped silently)
                     what = "an aperture stop's opening" if surface.is_stop else "a coated plane without substrate"
                     self.problems.add(E.UNSUPPORTED_FEATURE, f"a coated surface with {before.lower()} on both sides ({what}) is not imported; "
                                       "leave the coating blank, or give the substrate as glass between two surfaces",
@@ -427,11 +484,18 @@ class _Lowering:
                 self.problems.add(E.EDGE_INVALID, f"mech_semi_diameter {_s(mechanical)} mm is smaller than the clear semi-diameter "
                                   f"{_s(surface.clear_semi_diameter_mm)} mm", surface.location.at("mech_semi_diameter"))
                 edges_valid = False
-            edges.append(mechanical if mechanical is not None else surface.clear_semi_diameter_mm)
+            profile = surface.profile_semi_diameter_mm
+            if profile is not None and (profile < surface.clear_semi_diameter_mm or mechanical is not None and profile > mechanical):
+                self.problems.add(E.EDGE_INVALID, "the profile end must cover the clear aperture and lie inside the mechanical "
+                                  "outline", surface.profile_location or surface.location)
+                edges_valid = False
+            edges.append(profile if profile is not None else mechanical or surface.clear_semi_diameter_mm)
         if not edges_valid:
             return
         group.edge = max(edges)
-        if VACUUM in group.media:
+        if any(s.profile_semi_diameter_mm is not None for s in group.surfaces):
+            group.edge_basis = "the largest surface profile edge"
+        elif VACUUM in group.media:
             group.edge_basis = "the largest window outline, based on each window's mechanical or clear semi-diameters"
         else:
             group.edge_basis = ("the largest mechanical semi-diameter of its surfaces" if any(
@@ -450,8 +514,7 @@ class _Lowering:
             profiles: list[PrescriptionSurfaceV1] = []
             for index, surface in enumerate(group.surfaces):
                 coating = surface.coating.coating_id if surface.coating is not None else None
-                mechanical = surface.mechanical_semi_diameter_mm
-                edge = mechanical if mechanical is not None else default_edges[index]
+                edge = surface.profile_semi_diameter_mm or surface.mechanical_semi_diameter_mm or default_edges[index]
                 if index in group.derived_edges:
                     edge = surface.clear_semi_diameter_mm
                 own_edge = edge if edge < group.edge else None
@@ -493,19 +556,59 @@ class _Lowering:
             # A surface with a smaller clear semi-diameter can fall back from its window's outline to its clear edge.
             # Keep the original finding if no such edge makes the geometry valid.
             derivable = {i for i in involved if i not in group.derived_edges
+                         and group.surfaces[i].profile_semi_diameter_mm is None
                          and (group.surfaces[i].mechanical_semi_diameter_mm is None or group.surfaces[i].automatic_mechanical_edge)
                          and group.surfaces[i].clear_semi_diameter_mm < default_edges[i]}
             if not derivable:
                 self.problems.add(E.EDGE_INVALID, *refusal)
                 return
             group.derived_edges |= derivable
-        if group.derived_edges:
-            # a derived edge is kept only for a valid solid (the optical-solid check every run makes: the profiles of a
-            # glass must not cross inside the clear aperture of either surface)
-            solid, _ = element_issues(body_of(_Element(group.member_id, group.model)))
-            if any(issue.severity == ERROR for issue in solid):
-                self.problems.add(E.EDGE_INVALID, *refusal)  # type: ignore[misc]
+        # Interior minima can fall between outline samples even when both faces have the same clear
+        # radius and the file states no mechanical outline. Check the actual solid after edge inference.
+        if len(group.profiles) > 1 or any(s.profile_semi_diameter_mm is not None for s in group.surfaces):
+            solid, gaps = element_issues(body_of(_Element(group.member_id, group.model)))
+            for issue in solid:
+                if issue.severity == ERROR and refusal is not None:
+                    self.problems.add(E.EDGE_INVALID, *refusal)
+                    return
+                if issue.severity != ERROR and not (issue.code == "KNIFE_EDGE" and issue.local_position_mm):
+                    continue
+                index = next((i for i, p in enumerate(group.profiles) if p.surface_id == issue.surface_id), 0)
+                location = group.surfaces[index].location
+                if issue.code in {"SURFACES_INTERSECT", "KNIFE_EDGE"}:
+                    # The run path also rejects extrapolated profiles crossing in the opposite clear aperture.
+                    # Separate that finding from the thickness of a solid with its actual constant-sag lands.
+                    gap = next(g for g in gaps if g["from_surface"] == issue.surface_id)
+                    minimum = gap["min_thickness_mm"]
+                    if issue.reason == "FINITE_BODY_INTERSECTION":
+                        self.problems.add(E.SURFACES_INTERSECT, issue.message, location)
+                        return
+                    if minimum >= 0:
+                        point = tuple(gap["min_at_mm"])
+                        sections = gap.get("profile_comparison", {}).get("sections", ())
+                        if sections:
+                            section = min(sections, key=lambda s: s["min_thickness_mm"])
+                            point = (section["min_at_radius_mm"], 0)
+                        radius = _contact_radius(group, index, point) if minimum == 0 else None
+                        if radius is None:
+                            if issue.code == "SURFACES_INTERSECT":
+                                self.warnings.append(ImportWarning(
+                                    "PROFILE_EXTRAPOLATION",
+                                    f"element {group.member_id}: the extended profiles cross in a clear aperture. "
+                                    "The held profiles leave positive thickness. The default run rejects this crossing. "
+                                    "Verify the flat land and choose an explicit rim model before tracing.", location))
+                            continue
+                        message = (f"the glass between surfaces {group.surfaces[index].label} and {group.surfaces[index + 1].label} "
+                                   f"has no thickness at radius {radius.normalize():f} mm")
+                        self.problems.add(E.EDGE_INVALID, message, location)
+                    else:
+                        self.problems.add(E.SURFACES_INTERSECT,
+                                          f"element {group.member_id} (surfaces {group.labels}) has minimum thickness "
+                                          f"{minimum:g} mm at {gap['min_at_mm']} mm", location)
+                else:
+                    self.problems.add(E.EDGE_INVALID, f"element {group.member_id} (surfaces {group.labels}): {issue.message}", location)
                 return
+        if group.derived_edges:
             labels = ", ".join(group.surfaces[i].label for i in sorted(group.derived_edges))
             group.edge_basis += (f"; surface{'s' if len(group.derived_edges) > 1 else ''} {labels} edged at "
                                  f"{'their' if len(group.derived_edges) > 1 else 'its'} clear semi-diameter")
@@ -546,15 +649,32 @@ class _Lowering:
             for index, surface in enumerate(group.surfaces):
                 clear = surface.clear_semi_diameter_mm
                 edge = model.surface_edge_mm(index)[0]  # type: ignore[union-attr]
-                ratio = edge / clear
-                group.mechanical_to_clear.append({"surface": surface.label, "clear_semi_diameter_mm": _s(clear), "edge_radius_mm": _s(edge),
-                                                  "ratio": _fact(ratio)})
-                what = f"element {group.member_id}, surface {surface.label}: edged to {_s(edge)} mm with a clear semi-diameter of {_s(clear)} mm, a ratio of {_fact(ratio)}"
+                mechanical = surface.mechanical_semi_diameter_mm
+                radius = mechanical if mechanical is not None else edge
+                ratio = radius / clear
+                group.mechanical_to_clear.append({"surface": surface.label, "clear_semi_diameter_mm": _s(clear),
+                                                  "edge_radius_mm": _s(radius), "ratio": _fact(ratio)})
+                what = (f"element {group.member_id}, surface {surface.label}: edged to {_s(radius)} mm with a clear "
+                        f"semi-diameter of {_s(clear)} mm, a ratio of {_fact(ratio)}")
                 if limits is not None and limits.ratio_min is not None and ratio < limits.ratio_min:
                     self.problems.add(E.EDGE_INVALID, f"{what}, below the declared mech_to_clear_ratio_min {_s(limits.ratio_min)}", surface.location)
                 if limits is not None and limits.ratio_max is not None and ratio > limits.ratio_max:
                     self.problems.add(E.EDGE_INVALID, f"{what}, above the declared mech_to_clear_ratio_max {_s(limits.ratio_max)}", surface.location)
                 reach = model.glass_outline_mm(index)[0]  # type: ignore[union-attr]
+                if surface.profile_semi_diameter_mm is not None or surface.mechanical_location is not None:
+                    where = surface.mechanical_location or surface.profile_location or surface.location
+                    group.profiled_edges.append({
+                        "surface": surface.label, "surface_id": group.profiles[index].surface_id,
+                        "clear_semi_diameter_mm": _s(clear), "profile_semi_diameter_mm": _s(edge),
+                        "mechanical_semi_diameter_mm": _s(mechanical) if mechanical is not None else None,
+                        "model_outline_radius_mm": _s(reach), "location": where.as_dict(),
+                    })
+                    if mechanical is not None and mechanical != reach:
+                        self.warnings.append(ImportWarning(
+                            "MECHANICAL_RIM_NOT_MODELLED",
+                            f"surface {surface.label} states a mechanical radius of {_s(mechanical)} mm. The native glass "
+                            f"outline is {_s(reach)} mm, the largest bounding profile edge. The clear aperture and profile "
+                            "are preserved but the outer flat land differs. Check mechanical clearance separately.", where))
                 if float(reach / clear) > EDGE_TO_CLEAR_RATIO_LIMIT and float(reach - clear) > EDGE_MARGIN_MIN_MM:
                     self.warnings.append(ImportWarning(
                         "EDGE_FAR_BEYOND_CLEAR_APERTURE", f"element {group.member_id}, surface {surface.label}: its glass reaches {_s(reach)} mm "
@@ -571,7 +691,9 @@ class _Lowering:
             for index, (surface, profile) in enumerate(zip(group.surfaces, group.profiles)):
                 edge = model.surface_edge_mm(index)[0]  # type: ignore[union-attr]
                 if any(_sag(profile, edge, along) is None for along in directions):
-                    if surface.mechanical_semi_diameter_mm is not None:
+                    if surface.profile_semi_diameter_mm is not None:
+                        reach = f"its profile edge {_s(edge)} mm"
+                    elif surface.mechanical_semi_diameter_mm is not None:
                         reach = f"its mechanical semi-diameter {_s(edge)} mm"
                     elif index in group.derived_edges:
                         reach = f"its clear semi-diameter {_s(edge)} mm"
@@ -775,6 +897,13 @@ class _Lowering:
                     z_values.append(group.z[0])
                     continue
                 for index, z in enumerate(group.z):
+                    profile = group.profiles[index]
+                    if profile.sag is None or radial_quadratic(profile.sag) is not None:
+                        # The continuation out to the body's outline is flat at the individual rim.
+                        edge = group.model.surface_edge_mm(index)[0]  # type: ignore[union-attr]
+                        z_values.extend(z + group.axis_sign * h for h in radial_sag_range(profile, edge))
+                        continue
+                    # Two-variable freeforms still use the directional search.
                     for rho in _samples(group.edge):
                         for along_y in _directions(group):
                             z_values.append(z + _held(group, index, rho, along_y))  # type: ignore[operator]
@@ -827,13 +956,15 @@ class _Lowering:
         for group in groups:
             model_id = f"{self.model_id}-{group.member_id}"
             rows = group.rows
-            row_text = f"row {rows[0]}" if len(rows) == 1 else f"rows {rows[0]}-{rows[-1]}"
+            row_text = ""
+            if rows:
+                row_text = f"row {rows[0]}, " if len(rows) == 1 else f"rows {rows[0]}-{rows[-1]}, "
             what = "aperture stop" if group.kind == "STOP" else "mirror" if group.kind == "MIRROR" else ("vacuum cell" if VACUUM in group.media else
                                                                  "cemented element" if len(group.surfaces) > 2 else "element")
             try:
                 models.append(ProjectOpticalModelV1(
                     model_id=model_id, display_name=self.display_name(f"{title}: {what} {group.member_id}, surface{'s' if len(group.surfaces) > 1 else ''} "
-                                                                      f"{group.labels} ({row_text}, {self.rx.source_format})"),
+                                                                      f"{group.labels} ({row_text}{self.rx.source_format})"),
                     model=group.model))
             except ValidationError as exc:
                 self.problems.add(E.MODEL_INVALID, f"{what} {group.member_id} (surfaces {group.labels}): {_contract_message(exc)}",
@@ -845,6 +976,8 @@ class _Lowering:
             entry = {"member_id": group.member_id, "model_id": model_id, "model_kind": "APERTURE_STOP" if group.kind == "STOP" else "SURFACE_SEQUENCE",
                      "surfaces": [s.label for s in group.surfaces], "rows": rows, "z_mm": _s(group.z[0]),
                      "edge_radius_mm": _s(group.edge), "edge_basis": group.edge_basis}
+            if group.profiled_edges:
+                entry["profiled_edges"] = group.profiled_edges
             if group.kind == "LENS":
                 entry["media"] = list(group.media)
                 if any(p.has_own_edge for p in group.profiles):  # surface edges differ from the sequence outline

@@ -21,6 +21,7 @@ from ....units import NM_TO_MM
 from ... import apertures
 from ...gaussian import propagate, transmission_fraction
 from ...surfaces import Hits, aperture_miss_distance
+from ...surfaces.conic import bounded_root
 from ...surfaces.freeform import hessian_bound as freeform_hessian_bound
 from ...surfaces.freeform import sag_range as freeform_sag_range
 from ...surfaces.geometry import support_of
@@ -51,6 +52,7 @@ from ..share_bounds import (
     _radius_ranges,
     _sag_range_between,
     _sag_ranges_between,
+    _wall_contact,
 )
 from . import clipping
 
@@ -83,6 +85,8 @@ def _sag_range(surf: SurfaceG, rho_max: float) -> tuple[float, float]:
     ``sag_bounds``; here with products and ``sqrt`` only, so the same bits in every runtime): the conic part is monotonic
     in ``rho``, each polynomial term at most ``|A| rho^(2j+4)``, the axicon term between 0 and ``L rho``; a two-variable
     shape by ``freeform.sag_range``."""
+    if surf.profile_edge is not None:
+        return _sag_range_between(surf, 0.0, rho_max)
     if surf.freeform is not None:
         return freeform_sag_range(surf, 0.0, rho_max)
     k1c2 = (1.0 + surf.conic) * surf.curvature * surf.curvature
@@ -90,7 +94,7 @@ def _sag_range(surf: SurfaceG, rho_max: float) -> tuple[float, float]:
     if not math.isfinite(rho):
         return -math.inf, math.inf
     s = rho * rho
-    big_s = math.sqrt(max(1.0 - k1c2 * s, 0.0))
+    big_s = bounded_root(1.0 - k1c2 * s)
     base = surf.curvature * s / (1.0 + big_s)
     poly, power = 0.0, s * s
     for coefficient in surf.coefficients:
@@ -115,6 +119,8 @@ def _room_in_support(surf: SurfaceG, support: ApertureG, a: float, b: float) -> 
     """How far the point ``(a, b)`` (across a sag surface's axis) lies inside its support and its profile's domain: the
     radius of the largest disc around it within both (0 outside)."""
     room = apertures.room(support, a, b)
+    if surf.profile_edge is not None:
+        room = min(room, apertures.room(surf.profile_edge, a, b))
     k1c2 = (1.0 + surf.conic) * surf.curvature * surf.curvature
     if k1c2 > 0.0:
         rho = abs(a) if surf.cylindrical else math.sqrt(a * a + b * b)
@@ -140,7 +146,7 @@ def _sag_hessian_bound(surf: SurfaceG, rho_first: float, rho_last: float) -> flo
     k1c2 = (1.0 + surf.conic) * surf.curvature * surf.curvature
     smallest = math.inf
     for rho in (rho_first, rho_last):
-        smallest = min(smallest, math.sqrt(max(1.0 - k1c2 * rho * rho, 0.0)))
+        smallest = min(smallest, bounded_root(1.0 - k1c2 * rho * rho))
     if surf.curvature != 0.0 and smallest <= 0.0:
         return math.inf
     curvature = abs(surf.curvature)
@@ -201,7 +207,7 @@ def _sag_region_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg: Nume
     b_c = coefficients(surf.v_axis, float(dot(surf.v_axis, rel)))
     z_c = coefficients(surf.normal, float(dot(surf.normal, rel)))
     k1c2 = (1.0 + surf.conic) * surf.curvature * surf.curvature
-    domain = 1.0 / math.sqrt(k1c2) if k1c2 > 0.0 and surf.freeform is None else math.inf
+    domain = 1.0 / math.sqrt(k1c2) if k1c2 > 0.0 and surf.freeform is None and surf.profile_edge is None else math.inf
     tol = cfg.aperture_edge_tol_mm
     # the finest grid of the profile: cells are index ranges on it, their edges ``-K + i (2K / fine)``
     fine = REGION_GRID * 2 ** REGION_CELL_DEPTH
@@ -238,17 +244,19 @@ def _sag_region_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg: Nume
         straddles_a = (a_lo <= 0.0) & (a_hi >= 0.0)
         near_a = np.where(straddles_a, 0.0, np.minimum(np.abs(a_lo), np.abs(a_hi)))
         far_a = np.maximum(np.abs(a_lo), np.abs(a_hi))
-        if surf.cylindrical:
-            rho_lo, rho_hi = near_a, far_a
-        else:
+        if not surf.cylindrical or surf.walls:
             straddles_b = (b_lo <= 0.0) & (b_hi >= 0.0)
             near_b = np.where(straddles_b, 0.0, np.minimum(np.abs(b_lo), np.abs(b_hi)))
             far_b = np.maximum(np.abs(b_lo), np.abs(b_hi))
-            rho_lo, rho_hi = np.sqrt(near_a * near_a + near_b * near_b), np.sqrt(far_a * far_a + far_b * far_b)
+            r2_lo, r2_hi = near_a * near_a + near_b * near_b, far_a * far_a + far_b * far_b
+        rho_lo, rho_hi = (near_a, far_a) if surf.cylindrical else (np.sqrt(r2_lo), np.sqrt(r2_hi))
         in_domain = rho_lo <= domain + tol
         sag_lo, sag_hi = _sag_ranges_between(surf, rho_lo, rho_hi)
         z_lo, z_hi = _linear_ranges_of(z_c, terms)
-        return before & on_support & in_domain & (z_lo - sag_hi <= tol) & (z_hi - sag_lo >= -tol)
+        meet = on_support & in_domain & (z_lo - sag_hi <= tol) & (z_hi - sag_lo >= -tol)
+        if surf.walls:
+            meet |= _wall_contact(surf, r2_lo, r2_hi, z_lo, z_hi, tol)
+        return before & meet
 
     def last_before(cells: NDArray[np.intp]) -> Array:
         """The farthest chief-ray parameter at which a line of each cell may still lie before the plane (its points over
@@ -400,7 +408,7 @@ def other_root_clear(cfg: NumericalConfig, surf: SurfaceG, point: Array, d: Arra
         return True
     sphere_r = abs(surf.radius)
     support = surf.aperture_radius + surf.mount_margin + cfg.aperture_edge_tol_mm
-    rim = math.sqrt(max(sphere_r * sphere_r - support * support, 0.0))
+    rim = bounded_root(sphere_r * sphere_r - support * support, sphere_r * sphere_r)
     other = point - (2.0 * a) * d
     return float(dot(other - surf.center, surf.cap_axis)) + radius < rim
 
@@ -411,8 +419,8 @@ def inside_cap(surf: SurfaceG, point: Array, radius: float) -> bool:
     which is at least its distance from the rim's plane along the axis, or from the rim's cylinder across it while it
     stays on the cap's side of the centre."""
     sphere_r = abs(surf.radius)
-    support = min(surf.aperture_radius + surf.mount_margin, sphere_r)
-    rim = math.sqrt(max(sphere_r * sphere_r - support * support, 0.0))
+    support = surf.profile_edge.p1 if surf.profile_edge is not None else min(surf.aperture_radius + surf.mount_margin, sphere_r)
+    rim = bounded_root(sphere_r * sphere_r - support * support, sphere_r * sphere_r)
     rel = point - surf.center
     axial = float(dot(rel, surf.cap_axis))
     across = math.sqrt(max(float(dot(rel, rel)) - axial * axial, 0.0))
@@ -425,13 +433,17 @@ def cap_extent(cfg: NumericalConfig, surf: SurfaceG, point: Array, d: Array) -> 
     the cap holds it, else on the rim circle."""
     radius = abs(surf.radius)
     support = surf.aperture_radius + surf.mount_margin + cfg.aperture_edge_tol_mm
-    rim = math.sqrt(max(radius * radius - support * support, 0.0))
+    profile = surf.profile_edge.p1 if surf.profile_edge is not None else support
+    rim = bounded_root(radius * radius - profile * profile, radius * radius)
     axis = surf.cap_axis
     along = float(dot(d, axis))
     across = math.sqrt(max(1.0 - along * along, 0.0))
     ring = math.sqrt(max(radius * radius - rim * rim, 0.0))
     top = radius if along * radius >= rim else rim * along + ring * across
     bottom = -radius if -along * radius >= rim else rim * along - ring * across
+    if surf.profile_edge is not None:
+        top = max(top, rim * along + support * across)
+        bottom = min(bottom, rim * along - support * across)
     offset = float(dot(d, surf.center - point))
     return offset + bottom, offset + top
 
@@ -566,6 +578,8 @@ def sag_tangent(cfg: NumericalConfig, surf: SurfaceG, point: Array, d: Array, re
             trial *= SAG_WINDOW_GROWTH
     if not math.isfinite(radius):
         return None
+    if surf.profile_edge is not None and radius >= apertures.room(surf.profile_edge, a_point, b_point):
+        return None  # a bound from the analytic Hessian cannot cross the seam onto the flange
     gap = deviation(radius) * along / abs(dn_t)
     if not math.isfinite(gap):
         return None
@@ -741,7 +755,7 @@ class FootprintBounds:
                     balls = self.balls[si] = _surface_balls(surf)
                 # (a plane surface lies at least as far from the stretch as its plane when the stretch keeps to one side)
                 plane_gap = 0.0
-                if surf.geometry == "plane":
+                if surf.geometry == "plane" and not surf.walls:
                     f0 = float(dot(a_point - surf.origin, surf.normal))
                     f1 = f0 + span * float(dot(d, surf.normal))
                     plane_gap = min(abs(f0), abs(f1)) if f0 * f1 > 0.0 else 0.0
@@ -881,7 +895,8 @@ class FootprintBounds:
                 continue  # the chief ray meets it (or the beam passes beside this element by construction)
             if surf.geometry == "sphere":
                 support_r = surf.aperture_radius + surf.mount_margin
-                rim = math.sqrt(max(surf.radius * surf.radius - support_r * support_r, 0.0))
+                profile = surf.profile_edge.p1 if surf.profile_edge is not None else support_r
+                rim = bounded_root(surf.radius * surf.radius - profile * profile, surf.radius * surf.radius)
                 normal, origin = surf.cap_axis, surf.center + rim * surf.cap_axis
                 u_axis, v_axis = surf.u_axis, surf.v_axis
                 support = None

@@ -101,9 +101,10 @@ Up to 0.9.0 the package was published as `opensci-engine` (command `opensci-engi
 Then use the `os-optics` command and `import os_optics`. A `uv tool` installation under the
 earlier name installs the new one with `uv tool install os-optics`, then uses `os-optics`.
 
-Projects need no change for 0.17.0, and every engine input is unchanged: a run made with 0.16.0 reports
+Projects need no change for 0.18.0, and every engine input is unchanged: a run made with 0.17.0 or 0.16.0 reports
 `CURRENT` in `os-optics results freshness` (`engine_build_matches` false) and `CONSISTENT` in
-`os-optics project verify`. 0.17.0 adds prescription export (`os-optics project export-prescription`).
+`os-optics project verify`. 0.18.0 adds monitor providers (entry-point group `os_optics.monitor_providers`) and light
+and dark viewer themes; 0.17.0 added prescription export (`os-optics project export-prescription`).
 
 For an upgrade from 0.15.0: a run made with 0.15.0 reports
 `CURRENT` in `os-optics results freshness` (`engine_build_matches` false) and `CONSISTENT` in

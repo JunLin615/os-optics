@@ -57,8 +57,22 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
     monotonic conic part plus `Σ|A| ρ_max^(2j+4)`); each sign change, nearest
     first, is refined by Newton steps kept strictly inside the shrinking
     bracket (bisection otherwise) to `sag_intersection_tol_mm`, until a root
-    lies inside the support. Two intersections closer than one sample spacing
-    along the ray (a ray grazing a local bump) are not separated.
+    lies inside the support. At the boundary of the conic domain the search
+    stops at the actual domain radius. The dimensionless conic radicand
+    within eight machine epsilons of zero is treated as zero to accommodate
+    rounding at the equator. Larger negative values stay outside the domain.
+    On an even asphere the solver bounds the two eigenvalues of the sag
+    Hessian over each interval. This includes a radial quadratic expressed
+    as two matching XY terms, whose physical coefficient is their common
+    value divided by the square of the normalization radius. If the resulting
+    bound on the second derivative of `F` is `B`, linear interpolation on a
+    step `w` errs by at most `B w²/8` and the derivative differs from the
+    secant by at most `B w/2`. Where neither test excludes further roots,
+    bisection looks for additional crossings, even in a sign-changing bracket.
+    This applies when light returns to a face it has already crossed. Axicons,
+    two-variable profiles and azimuth-dependent rims instead check for a turn
+    between equal-sign samples with opposite slopes. Multiple turns between
+    those samples or exact tangencies may escape detection.
   - The clear aperture and the mount ring are measured on `(a, b)` (circle or
     rectangle, optionally decentred: off-axis sections such as off-axis
     paraboloids); the support rule is the planes' one. Hits outside the domain
@@ -439,6 +453,31 @@ grown evenly (a rectangular plate, a decentred aperture, the face of a solid),
 an explicit `mount_outline` in the same in-surface coordinates: a ray inside the
 support but outside the clear aperture is blocked (`CLIPPED`), a ray beyond the
 support passes by.
+
+A finite `profile_edge.edge` marks where the analytic face ends inside that
+support. From that edge outwards the opaque flange holds the rim height along
+each radial half-line. A rotational profile on a circular blank has a planar
+flange. The optional `profile_edge.walls_to` names the other faces delimiting
+opaque walls. The local compiler links the ends of a glass interval at its
+wider outline for unequal edges, and at equal outlines when the model
+declares `EDGE_AS_OPAQUE_RIM`. The nearest forward contact among face,
+flange and wall wins, with face seams included on the end faces. The trace
+reports a blocked contact on its owning surface. No refraction or coating
+interaction takes place on a wall or flange. A wall that cuts through a beam
+cannot be projected onto the end aperture. Where samples pass, their share
+carries the transmitted power on the geometric pupil basis, subject to the
+usual checks on sample resolution and diffraction.
+
+When a side wall stops the whole traced packet, the `CLIPPED` issue identifies
+the owning face, contact position, wall incidence and number of live pupil
+rays hitting the wall. Other samples can stop on the opaque end face.
+The trace records no transmitted Gaussian beam. A probe for light that might
+pass the edge starts at the wall contact with its local normal. The probe
+uses the full incident power as an upper bound because the side contact
+does not determine a Gaussian overlap with the clear aperture.
+An upstream bulk-loss uncertainty already recorded for this light stays
+in the ledger once. An undeclared side wall between equal outlines leaves
+the original local edge and body checks in force.
 
 Catalog solids. The local runtime lowers a public catalog `SURFACE_SET` model
 (a cube splitter, a prism, a wedged plate, an off-axis mirror section) to posed
@@ -2919,8 +2958,12 @@ analysis document (`AnalysisResultV1`, analysis `IMAGING`).
 
 **Rays.** Each field is a spectral line of a beam source of the run. Its light is traced again from the run's own Engine request with the source's pupil rays replaced by a
 square grid over a launch disc (`SourceG.pupil_layout`: the tracer's pupil launch is the only place it is read; the untraced-light probes and interference are not run). The disc
-starts at 2 beam radii and grows by 1.5 until the system's apertures cut rays (up to the request's `max_launch_radius_beam_radii`, default 16), then is fitted to the light that passes: the vignetted pupil
-(`rays.pupil` `APERTURE`). Where no aperture cuts the disc within that reach the system's pupil is not bounded: the field is analysed on the disc of 2 beam radii, exactly as a request that
+starts at 2 beam radii and grows by a factor of 1.5 (up to `max_launch_radius_beam_radii`, default 16). Off axis, one side can be vignetted while the other extends past
+the launch circle. The search therefore requires an outer band one grid pitch wide free of arriving rays before fitting the disc to the outermost arrival plus two pitches
+(`rays.pupil` `APERTURE`). Both final grids are checked when refinement is enabled. A partly blocked disc still touching the rim at the limit or after fitting leaves
+the field `OUT_OF_MODEL_SCOPE` with `PUPIL_UNDERSAMPLED`. An empty band is evidence at the sampled resolution and cannot rule out a disconnected pupil beyond it.
+[The tilted stop test](../../tests/test_imaging_launch_disc.py) checks the [search](../../src/os_optics/results/imaging.py) against the projected pupil area and spot RMS.
+Where no aperture cuts the disc within that reach the system's pupil is not bounded: the field is analysed on the disc of 2 beam radii, exactly as a request that
 states `launch_radius_beam_radii` 2 (`rays.pupil` `LAUNCH_DISC`, `rays.pupil_search_radii`), and every number of the field says it stands on that stand-in pupil -- state `UNKNOWN` with reason
 `PUPIL_NOT_BOUNDED` beside the value and a `value_basis` of kind `ESTIMATE` with the assumption `UNIFORM_PUPIL` (2 beam radii): it is the image of a uniformly lit disc of that size, not of the
 system's pupil and not of the beam's own Gaussian profile. A stated `launch_radius_beam_radii` is the caller's pupil and its numbers are `KNOWN`. The pupil is
@@ -2958,6 +3001,38 @@ not known (`GEOMETRIC_REGIME_UNKNOWN`, `UNKNOWN`). In both cases the geometric c
 `ESTIMATE` holding the regime check (`opd_rms_waves`, minimum 1, the observed value, `within` false or null); it lies above the diffraction MTF below one wave and decides no
 comparison. Only where a source's two polarization components do not form one spot is there no curve. Outside its domain any other quantity is `OUT_OF_MODEL_SCOPE` with that reason;
 the geometric spot, the numerical aperture and (where defined) the wavefront stay. Each field's model bases carry their checks (`models`).
+
+**Polychromatic OTF.** The optional [imaging request](RESULTS_AND_EXPORT.md#imaging-analysis) retains
+the scalar or vector Debye propagation above, including the irradiance of each ray and its polarization
+components. The first selected line in source order on the finest requested grid sets one origin, image
+axis and tangential and sagittal directions. Each line's local reference point is projected onto that
+plane. When the planes differ, [the imaging calculation](../../src/os_optics/results/imaging.py)
+recomputes the direction cosines, solid angles and optical path differences for the shared plane.
+Only piston is removed. The Fourier kernel uses the physical displacement from the shared origin,
+so a line displaced by Δx mm has phase −2π f Δx at f cycles/mm. All lines must traverse the same
+surfaces to the same crossing and propagate forward in the common frame.
+Both the original line and the combined calculation launch the configured source wavefront.
+A finite-conjugate geometric stop calculation does not change that wavefront. The dense trace
+checks coating coverage per live pupil sample, per polarization branch and up to the selected
+crossing. Both the coefficient table and any separately published wavelength bands and
+incidence range must cover each contributing ray. An air-equivalent range uses the incident
+medium's local index and Snell's law. A response outside either domain, a sample retired for missing data or
+an unresolved competing route prevents a resolved spectral sum on that grid.
+
+For each direction, [the OTF sum](../../src/os_optics/results/imaging_otf.py) is
+`Σᵢ wᵢ Σⱼ Iᵢⱼ exp(−2π i f xᵢⱼ) / Σⱼ Iᵢⱼ`, where each line spread `Iᵢ` comes from its sampled PSF
+and the positive spectral weights sum to one. MTF is the magnitude of that sum. Per-line DC
+normalization removes the overall throughput factor while preserving spatial variations across the pupil.
+The result models optical contrast without pixel response. Window truncation still affects the shape.
+The PSF map must resolve the optical cutoff and meet the same light-share and pupil-sampling checks.
+The grid comparison measures sensitivity to launch density at fixed map sampling. It does not bound
+window, spectral or model error.
+
+[The polychromatic tests](../../tests/test_imaging_polychromatic.py) compare full curves with the
+analytic autocorrelation of circular and centrally obscured pupils, including a small aperture.
+Two ideal images separated by 10 µm along the tangential axis acquire opposite OTF phases at
+50 cycles/mm. The sagittal contrast is retained. A two-line refractive singlet exercises the trace,
+the source weights and the archived refinement evidence.
 
 **Validated** (`tests/test_imaging.py`; tolerances set before the first run): an aberration-free F/8 plano-hyperbolic singlet (conic `-n²`) against the Airy pattern -- numerical aperture
 1/16 (2e-3), Strehl 1 (1e-3), the MTF `(2/π)(acos ν - ν sqrt(1 - ν²))` (0.01), the 80 % radius from `1 - J0² - J1²` (1 %). Also checked:
@@ -3652,7 +3727,7 @@ corner, put their `erf` integral over the array on it (1e-6), never more than th
   while going on physically: an interface reflection the trace does not follow (`UNTRACED_REFLECTION`), the
   transmission of a reflector's coating (`UNTRACED_TRANSMISSION`), the Gaussian part inside the opening of a beam whose
   chief ray falls on the rim where no pupil sample passes (booked `CLIPPED` as a whole; where samples pass, the beam goes
-  on as them, P1), the part of a beam beyond an element's support (it passes
+  on as them, P1), the bound for a side-wall clip (P1), the part of a beam beyond an element's support (it passes
   beside the element; inside `APERTURE_TRUNCATION`). On a plane a traced beam of the line reaches, the power's value
   counts the traced beams; every run with an observation plane follows every branch, and the
   untraced light of the line that reaches that plane bounds its power from above as well (a weak traced beam does not
@@ -3745,8 +3820,9 @@ corner, put their `erf` integral over the array on it (1e-6), never more than th
   `crossing_index`) carries the cause (`UNTRACED_LIGHT_BOUNDED` for an untraced reflection / transmission or
   light beside an element the probes followed, whatever else was not followed; `CLIPPED`; `INCOMPLETE_ENVELOPE` for a
   tail), the plane's power is `null`, never 0 W, and
-  `untraced_power_W` states the power of that light where it arrives at the plane (the first-order estimate) plus the
-  power whose fate is not known. That light is detected and not traced: the plane states no power. Where only light the
+  `untraced_power_W` includes power of unknown fate and the crossing bounds for every followed order. A partial
+  crossing can bound the same light on several legs. See the [monitor breakdown](RESULTS_AND_EXPORT.md#conventions) for the
+  separate contributions. Where only light the
   probes followed reaches it under a supported bound the plane reads `BOUNDED` from 0 to `power_upper_bound_W`
   (`power_lower_bound_W` 0, that light in `followed_light`, status `PASS`); with light of unknown fate, or without a
   finite bound, it is `UNKNOWN`, with `power_upper_bound_W` beside its state where a bound is supported. A `power_W` or `coherent_power_W` target there is graded on the

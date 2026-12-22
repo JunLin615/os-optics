@@ -72,6 +72,28 @@ when reproducing the calculation. See the [comparison recipes](https://github.co
 the calculation with an independent optical solution or an experiment. The analytical
 references in the worked cases provide separate checks with stated assumptions.
 
+## Reading untraced power
+
+In `os-optics results monitor run output`, `untraced_power_W` is a diagnostic for the
+`output` plane. The same breakdown appears in `os-optics results monitors run`.
+Read `untraced_power_parts` in watts.
+
+- `unknown_fate_W` covers light whose destination remains unresolved, including probe
+  branches left when a trace budget ran out.
+- `followed_crossings_W` sums the recorded crossing bounds. Its `followed_by_reach_W`
+  breakdown separates arrivals, tails on the active area and partial crossings.
+  The single-plane query lists their sources and paths in `followed_light` where available.
+
+The same beam can contribute bounds on several legs of its path. Their sum can exceed
+the launched power even at an absorbing detector. Never add this diagnostic to
+`total_power_W` or treat it as a loss. Check conservation in `results power-budget`.
+Use `quantity_state` and the reported bounds for the plane. When power is outside model
+scope or `power_upper_bound_W` is missing or null, do not infer transmittance. A finite
+interval still leaves a range, even when all geometric targets are met.
+
+A run that skipped plane bounds has `untraced_power_W` set to null. The breakdown is
+omitted in that case and for older records without enough evidence to separate the parts.
+
 ## Exit codes
 
 `project run`, `workspace run` and `validate` choose their exit code with
@@ -167,6 +189,42 @@ window faces, with a bound on the light of the ghosts not listed. Each prints an
 `opensci.analysis_result` document: quantities with their state, interval and convergence
 evidence, the models used with their validity checks, and a completeness statement.
 
+During an automatic pupil search, if some rays are blocked but others at the launch disc's rim still
+reach the image plane, the analysis expands the disc. If the grid still cannot enclose the pupil,
+the field reports `PUPIL_UNDERSAMPLED`. Increase `max_launch_radius_beam_radii` or `launch_grid`.
+The `rays.launch_rim_arrivals` counts show how many rays within one grid step of the rim arrived
+on each final grid. A stated `launch_radius_beam_radii` fixes the disc size. Its rim counts help
+identify an image that depends on the chosen boundary.
+
+For a source with several spectral lines, set `"polychromatic": true` in the JSON file passed to
+`results imaging` with `--request`. For example, a source with lines at 587.5618 and 600 nm can use
+
+```json
+{"polychromatic": true, "wavelengths_nm": [587.5618, 600], "spectral_weights": [2, 1], "frequencies_cyc_per_mm": [0, 25, 50, 100]}
+```
+
+Omit `spectral_weights` to use the source's relative powers. The `SRC#poly.mtf_tangential` and
+`SRC#poly.mtf_sagittal` curves for source `SRC` combine complex optical transfer functions on the
+first selected source line's image plane. Each line is normalized at zero frequency. This retains
+lateral colour and excludes pixel response. Inspect the quantity's state and convergence before
+using its array. The `SRC#poly.sampling` entries retain the launch grids and their curves, with
+per-frequency differences in `SRC#poly.absolute_difference` when both grids are valid. A null
+sample lies above the shared Nyquist frequency. The individual lines keep their own image planes
+and their original normalization.
+Both modes use the wavefront of the configured source. A finite object distance in a geometric
+aperture calculation does not establish a point-source wavefront for this analysis.
+A coating response outside its range (`COATING_OUT_OF_RANGE`) or an unresolved pupil route
+(`PUPIL_UNRESOLVED`) on the final grid withholds the affected line's geometric MTF and diffraction
+results, including its PSF and MTF. Any polychromatic curve using that line is also unavailable.
+Check `SRC#0.rays.transfer_issues` for the affected grids and coating surfaces on line 0, and
+`SRC#poly.sampling` for the combined calculation. If a run has model checks for a withheld
+transfer quantity, `SRC#0.rays.transfer_validity` records its ID and the checks on that line.
+A failure confined to the coarse grid leaves
+the fine result available with `converged: false`.
+
+To compare the brightest pixel and integrated sensor power under different coating and
+sensor responses, use the [sampled ghost measurement](ghost-radiometry.md).
+
 ```bash
 os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \
   --wavelength-nm 780 --shape 400 600 --pixel-pitch-mm 0.015 --launch-grid 128 \
@@ -185,6 +243,9 @@ the run identity, the uncropped support, chief position and the launched, lost, 
 weights. Pixels are integrated linear weights. Changing the output window preserves the ray
 samples and their weights. For extended scenes and sampling details, see
 [Full-pupil geometric image formation](../engine/GEOMETRIC_IMAGE.md).
+
+For a uniform object cone, [direct radiometry](radiometry.md) traces the full transmitted pupil
+at fixed image radii and independently checks finite annuli from the object side.
 
 | Command | Analysis |
 | --- | --- |

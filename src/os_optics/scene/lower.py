@@ -39,6 +39,7 @@ from ..optics.polarization.partial import partially_polarized
 from ..optics.polarization.phases import PhaseEvaluator
 from ..optics.materials.library import MaterialLibrary
 from ..optics.polarization.faraday import FaradayResponse, RetardanceTable
+from ..optics.surfaces import conic, rim
 from ..optics.surfaces.grating import GratingG, GratingResponse
 from ..optics.surfaces.tabulated_lens import ThinLensTable
 from ..optics.complex_transmission import TransmissionMapG, grid_extent, lower_map
@@ -398,6 +399,94 @@ def facet_patches(owner: str, surf: co.MeshSurface) -> tuple[tuple[str, co.Refra
 def facet_patch_ids(owner: str, surf: co.MeshSurface) -> tuple[str, ...]:
     """The scene ids of a facet surface's planar patches (``<owner>/<surface id>.t<k>``)."""
     return tuple(sid for sid, _inter in facet_patches(owner, surf))
+
+
+def _check_profile_domain(s: SurfaceG, edge: ApertureG) -> None:
+    """An opaque rim still needs a real endpoint on the face. Check walls with implicit edges too."""
+    if s.geometry == "sphere" and not conic.cap_contains(s.radius, edge.p1):
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall exceeds the spherical cap domain", location=s.surface_id)
+    if s.geometry != "sag":
+        return
+    if s.freeform is not None and not s.freeform.form.additive:
+        for a, b in _aperture_samples(edge):
+            height, ok = sag_value(s.freeform.form, a, b)
+            if not ok or not math.isfinite(float(height)):
+                _refuse_shape(f"{SAG_OUTSIDE_DOMAIN}: the {s.freeform.kind} profile is not defined at "
+                              f"({a:.6g}, {b:.6g}) mm on the profile edge", s.surface_id)
+        return
+    reach = _aperture_reach(edge, s.cylindrical)
+    if not conic.sqrt_term(s, np.array([reach * reach]))[1][0]:
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "profile edge exceeds the sag domain", location=s.surface_id)
+
+
+def _profile_edge(s: SurfaceG, profile: co.ProfileEdge, cfg: NumericalConfig) -> SurfaceG:
+    """A centred edge between the clear aperture and the mount. Holes remain open through the finite face."""
+    if profile.edge is None:
+        return s
+    if profile.explicit_flat and not rim.rotational(s):
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "an explicitly flat flange needs a rotational profile", location=s.surface_id)
+    edge = _lower_aperture(profile.edge)
+    outer = s.outline or apertures.dilate(s.aperture, s.mount_margin)
+    tol = cfg.aperture_edge_tol_mm
+    if (not apertures.bounded(s.aperture) or outer.shape != edge.shape or outer.offset_u or outer.offset_v
+            or edge.p1 > outer.p1 + tol or edge.p2 > outer.p2 + tol):
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "profile edge needs a matching centred mount containing it",
+                               location=s.surface_id)
+    if edge.shape == "circle":
+        fits = apertures.rho_range(s.aperture)[1] <= edge.p1 + tol
+    else:
+        x0, x1, y0, y1 = apertures.bounds(s.aperture)
+        fits = max(abs(x0), abs(x1)) <= edge.p1 + tol and max(abs(y0), abs(y1)) <= edge.p2 + tol
+    if not fits:
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "clear aperture exceeds the profile edge", location=s.surface_id)
+    _check_profile_domain(s, edge)
+    flange_z = rim.constant_height(s, edge)
+    if flange_z is not None and not math.isfinite(flange_z):
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "non-finite profile height at the edge", location=s.surface_id)
+    return replace(s, profile_edge=edge, flange_z=flange_z)
+
+
+def _connect_walls(surfaces: list[SurfaceG], links: dict[int, tuple[str, ...]], cfg: NumericalConfig) -> None:
+    """Resolve component-local wall endpoints once. Keep acyclic copies of their geometry."""
+    by_id = {s.surface_id: s for s in surfaces}
+    seen: set[frozenset[str]] = set()
+    for index, names in links.items():
+        s = surfaces[index]
+        walls = []
+        for name in names:
+            face = by_id.get(f"{s.owner_id}/{name}")
+            if face is None or face is s or face.facet is not None:
+                raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"invalid wall endpoint {name!r}", location=s.surface_id)
+            edge = face.profile_edge or face.outline or apertures.dilate(face.aperture, face.mount_margin)
+            own = s.profile_edge or s.outline or apertures.dilate(s.aperture, s.mount_margin)
+            delta = (face.center if face.geometry == "sphere" else face.origin) - (s.center if s.geometry == "sphere" else s.origin)
+            if (edge.shape != own.shape or edge.shape not in ("circle", "rectangle")
+                    or edge.offset_u or edge.offset_v or own.offset_u or own.offset_v
+                    or abs(abs(float(dot(s.normal, face.normal))) - 1.0) > cfg.unit_vector_tol
+                    or abs(float(dot(delta, s.u_axis))) > cfg.aperture_edge_tol_mm
+                    or abs(float(dot(delta, s.v_axis))) > cfg.aperture_edge_tol_mm):
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall endpoints must be coaxial with matching edges", location=s.surface_id)
+            pair = frozenset((s.surface_id, face.surface_id))
+            if pair in seen:
+                raise EngineInputError(ErrorCode.INVALID_INPUT, "a wall belongs to one face only", location=s.surface_id)
+            seen.add(pair)
+            outer = s.outline or apertures.dilate(s.aperture, s.mount_margin)
+            u, v = abs(float(dot(face.u_axis, s.u_axis))), abs(float(dot(face.u_axis, s.v_axis)))
+            if edge.shape == "rectangle" and abs(max(u, v) - 1.0) > cfg.unit_vector_tol:
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "rectangular walls need aligned edges", location=s.surface_id)
+            width, height = (edge.p2, edge.p1) if edge.shape == "rectangle" and v > u else (edge.p1, edge.p2)
+            tol = cfg.aperture_edge_tol_mm
+            if (width < own.p1 - tol or height < own.p2 - tol or width > outer.p1 + tol or height > outer.p2 + tol):
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall must lie between the profile and mount", location=s.surface_id)
+            if s.profile_edge is None:
+                _check_profile_domain(s, own)
+            if face.profile_edge is None:
+                _check_profile_domain(face, edge)
+            wall = rim.wall(s, face, edge)
+            if wall.axial_limits is not None and not all(map(math.isfinite, wall.axial_limits)):
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "non-finite side wall limits", location=s.surface_id)
+            walls.append(wall)
+        surfaces[index] = replace(s, walls=tuple(walls))
 
 
 def _lower_surface(owner: str, surf: co.OpticalSurface, pose: Pose, cfg: NumericalConfig, library: MaterialLibrary,
@@ -768,6 +857,7 @@ def lower_scene(
     another shape, is an ``EngineInputError`` (``INVALID_INPUT``). ``None``: the patterns are not read (``values`` stays
     ``None``; an analysis of the scene's geometry)."""
     scene = Scene()
+    wall_links: dict[int, tuple[str, ...]] = {}
     poses: dict[str, Pose] = {}
     for comp in project.components:
         poses[comp.instance_id] = (component_poses or {}).get(comp.instance_id) or _lower_pose(
@@ -779,7 +869,12 @@ def lower_scene(
             if isinstance(surf, co.MeshSurface):
                 scene.surfaces.extend(_lower_mesh(comp.instance_id, surf, pose, cfg, library, scene.notices))
             else:
-                scene.surfaces.append(_lower_surface(comp.instance_id, surf, pose, cfg, library, scene.notices))
+                lowered = _lower_surface(comp.instance_id, surf, pose, cfg, library, scene.notices)
+                if surf.profile_edge is not None:
+                    lowered = _profile_edge(lowered, surf.profile_edge, cfg)
+                    if surf.profile_edge.walls_to:
+                        wall_links[len(scene.surfaces)] = surf.profile_edge.walls_to
+                scene.surfaces.append(lowered)
         if comp.source is not None:
             scene.sources.append(_lower_source(comp.instance_id, pose, comp.source, cfg, library))
         if comp.emitter is not None:
@@ -800,6 +895,8 @@ def lower_scene(
                                          acceptance_half_angle_deg=obs.acceptance_half_angle_deg, observation_medium=obs.medium),
             )
         )
+    if wall_links:
+        _connect_walls(scene.surfaces, wall_links, cfg)
     if patterns is not None:
         scene.surfaces[:] = [_with_pattern_values(s, patterns) for s in scene.surfaces]
     scene.surface_index = {s.surface_id: i for i, s in enumerate(scene.surfaces)}
