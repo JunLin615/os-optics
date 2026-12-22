@@ -262,6 +262,11 @@ class _SeqWriter:
                         self.reasons[mid] = (f"its designation {found.designation} also names {', '.join(others)} in catalogue "
                                              f"{found.tag}, so the name would not single it out")
                     else:
+                        if found.pinned:
+                            conflict = found.pinned.agf_name_conflict(found.designation, found.material_id, manufacturer=found.tag)
+                            if conflict:
+                                self.add(C.MATERIAL_UNREPRESENTABLE, REFUSED, conflict, mid, "material_id")
+                                continue
                         self.glasses[mid] = token
                         self.add(C.GLASS_CATALOG_NAME, EXACT, f"written as {token}: the Project's material is the public catalog's "
                                  f"copy of that glass ({material.catalog_material_id}, catalog {material.catalog_version}, source "

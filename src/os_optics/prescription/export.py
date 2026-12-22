@@ -33,7 +33,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from .agf import AGF_EDITION_PREFIX, AgfCatalog
+from ..catalog_copy import AGF_EDITION_PREFIX
+from .agf import AgfCatalog
 from .csv_table import FORMAT_ID as CSV_SURFACE_TABLE, read_csv_surface_table
 from .errors import PrescriptionImportError
 from .export_report import DEGRADED, REFUSED, ExportCode as C, ExportEntry, worst
@@ -150,7 +151,8 @@ def _catalog_identity(catalog: _Catalog, project) -> Any:
         holders = names.holders(published)
         return GlassName(designation, tags[0].upper(), record.material_id,
                          {tag: frozenset(by_name.get(designation.upper(), ())) for tag, by_name in holders.items()
-                          if designation.upper() in by_name})
+                          if designation.upper() in by_name},
+                         pinned=catalog if isinstance(published, AgfCatalog) else None)
 
     return identity
 

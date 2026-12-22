@@ -91,6 +91,10 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
             if radius is not None and radius != reach:
                 description += (f" Surface {edge['surface']} has a source mechanical radius of {radius} mm. "
                                 f"The model ends at {reach} mm. Check the outer flat land separately.")
+        for warning in rx.warnings:
+            if (warning.code == "PROFILE_EXTENT_AMBIGUOUS" and warning.location
+                    and warning.location.surface in detail["surfaces"]):
+                description += f" {warning.message}"
         solves = sorted({w.location.column for w in rx.warnings if w.code == "FROZEN_SURFACE_SOLVE" and w.location
                          and w.location.surface in detail["surfaces"]})
         if solves:
@@ -230,7 +234,7 @@ def _project_state(rx: Prescription, catalog, unknown_glass: str, require_full_r
     if require_full_rims:
         problems = ProblemList()
         for warning in imported.report["warnings"]:
-            if warning["code"] == "MECHANICAL_RIM_NOT_MODELLED":
+            if warning["code"] in {"MECHANICAL_RIM_NOT_MODELLED", "PROFILE_EXTENT_AMBIGUOUS"}:
                 problems.add(E.UNSUPPORTED_FEATURE, warning["message"], SourceLocation(**warning["location"]))
         problems.raise_if_any()
     return _standalone(imported), imported
@@ -243,7 +247,8 @@ def project_from_prescription(rx: Prescription, *, catalog: Catalog | CatalogSou
 
     A format adapter supplies a complete ``Prescription``, including source locations and the source digest. Its
     inline material definitions are used first. No catalog is loaded unless supplied explicitly. By default an
-    unknown glass is refused. Set ``require_full_rims`` to refuse a change to any declared mechanical outline.
+    unknown glass is refused. Set ``require_full_rims`` to refuse changes to a declared mechanical outline or
+    an ambiguous profile extent in a ZMX file.
     """
     _check_options(unknown_glass, require_full_rims)
     if not isinstance(rx, Prescription) or not rx.surfaces:
@@ -280,8 +285,9 @@ def read_prescription_project(path: str | Path, *, catalog: Catalog | CatalogSou
     source location), how each glass resolved, and the members. The Project keeps the ones that speak about the
     elements; the rest, such as the read-out dispensations, are only here.
 
-    ``require_full_rims=True`` refuses a mechanical outline the native surface sequence cannot preserve. Otherwise
-    the clear aperture and profile ends are kept and ``MECHANICAL_RIM_NOT_MODELLED`` reports each affected surface.
+    ``require_full_rims=True`` refuses a mechanical outline the native surface sequence cannot preserve and
+    ambiguous ZMX profile extents. Otherwise the report locates each affected surface with
+    ``MECHANICAL_RIM_NOT_MODELLED`` or ``PROFILE_EXTENT_AMBIGUOUS``.
     """
     _check_options(unknown_glass, require_full_rims)
     path = Path(path)

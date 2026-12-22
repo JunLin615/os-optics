@@ -22,6 +22,12 @@ print(result.report["status"], result.report["read_back"])
 机械半径为 2 mm 时，通光范围到 1 mm，最外侧 0.8 mm 的平环保持半径 1.2 mm 处的矢高。
 已给出机械半径时，省略 `OEMA` 表示延伸量为零。
 
+旧版 OS Optics 导出的处方可能用 `MEMA` 表示面形终止半径。折射面满足 `MEMA > DIAM`，且未写
+`OEMA`、`CLAP` 或 `FLAP` 时，读取器会在 `MEMA` 行报告 `PROFILE_EXTENT_AMBIGUOUS`。即使镜片外径一致，
+上例的严格模式也会停止导入。请核对原 Project 或图纸，再修改文件副本。以 `DIAM 1`、`MEMA 2` 为例，
+若曲面延伸到外缘，补写 `OEMA 1`，即按文件长度单位计算 `MEMA - DIAM`。若从半径 1 开始是平环，
+补写 `OEMA 0`。修改后用严格模式重新导入。新导出文件会在这种情况下明确写出延伸量。
+
 Project 取镜片两面中较大的面形终止半径作为玻璃外缘。两面都未延伸到机械外缘时，上例将拒绝导入。
 若只作光学研究，可以省略 `require_full_rims=True`，保留面形并逐面报告 `MECHANICAL_RIM_NOT_MODELLED`。
 检查间隙或装夹前，请核对导入报告中各镜片的 `profiled_edges`。导出和回读比对的是 Project 中的几何，

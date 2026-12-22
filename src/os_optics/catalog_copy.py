@@ -13,9 +13,11 @@ name lookup. (A material without identity -- an earlier catalog -- keeps its ear
 
 Two Project materials with one ``material_id`` are the same material when their physics is the same
 (``physics_difference`` is ``None``): the dispersion (kind and values, compared as numbers), a crystal's extraordinary index
-(an isotropic material has none), the valid band, the bulk absorption (absent counts as 0), the index convention (the law's
-wavelength and index convention, its reference air and source band; absent: vacuum wavelength, absolute index), the
-spectral bulk loss (kind and rows) and the thermo-optic data. The display name, ``basis``, ``copied_from`` and the
+(an isotropic material has none), the valid band, the bulk absorption, the index convention (wavelength, index,
+reference air and source band, defaulting to vacuum wavelength and absolute index), the spectral bulk loss (kind and
+rows) and the thermo-optic data. For pinned AGF copies the comparison checks scalar absorption, scattering and
+anisotropy declarations, including the distinction between absent and zero. Other copies retain the convention that
+absent scalar absorption compares equal to zero. The display name, ``basis``, ``copied_from`` and the
 provenance texts inside the physics (a convention's ``stated_by`` / ``basis``, a loss table's ``basis``, a measured
 table's ``measurement`` and a table's ``max_interpolation_error``) are provenance, not physics, so the same glass copied
 by different routes or from different catalog releases is shared; two copies whose physics differs are refused
@@ -30,6 +32,9 @@ from typing import Any
 
 from ._vendor.shared_contracts.optical_design.optical_model import ProjectModelMaterialV1
 
+# Project copies carry the source edition in the same field as a public-catalog copy. Its prefix distinguishes
+# a local selection when a saved Project is exported on a machine with an unrelated active public release.
+AGF_EDITION_PREFIX = "Local AGF "
 BASIS_MAX = 1000  # the contract's limit on a model material's ``basis``
 #: Keys of the optional physics that are provenance texts, not physics (``physics_difference``).
 PROVENANCE_KEYS = frozenset({"basis", "stated_by", "measurement", "max_interpolation_error", "origin"})
@@ -144,7 +149,13 @@ def physics_difference(a: ProjectModelMaterialV1 | Mapping[str, Any], b: Project
                            else "whether it is a uniaxial crystal")
     if _band(a) != _band(b):
         differences.append("the valid band ({}-{} nm vs {}-{} nm)".format(*(f"{v.normalize():f}" for v in (*_band(a), *_band(b)))))
-    if _absorption(a) != _absorption(b):
+    if any(m.copied_from and m.copied_from.source_edition.startswith(AGF_EDITION_PREFIX) for m in (a, b)):
+        # Unknown absorption yields an upper bound. A stated zero makes a lossless assumption.
+        for name in ("absorption_coefficient_per_mm", "scattering_coefficient_per_mm", "anisotropy_g"):
+            ours, theirs = getattr(a, name), getattr(b, name)
+            if _canonical(ours) != _canonical(theirs):
+                differences.append(f"{name} ({ours or 'not stated'} vs {theirs or 'not stated'})")
+    elif _absorption(a) != _absorption(b):
         differences.append(f"the bulk absorption ({_absorption(a).normalize():f} vs {_absorption(b).normalize():f} per mm)")
     for name, what in (("index_reference", "the index convention (index_reference)"), ("bulk_loss", "the spectral bulk loss"),
                        ("thermo_optic", "the thermo-optic data")):

@@ -24,6 +24,13 @@ to the mechanical radius `MEMA`. A 1 mm clear radius with a 0.2 mm chip zone and
 radius passes light to 1 mm and holds the sag at 1.2 mm across the outer 0.8 mm. With a stated
 mechanical radius, omitting the chip zone means zero extension.
 
+Older OS Optics exports could use `MEMA` as the profile end. If a refracting surface has `MEMA > DIAM`
+and no `OEMA`, `CLAP` or `FLAP`, the reader reports `PROFILE_EXTENT_AMBIGUOUS` at `MEMA`. The strict
+example above stops even when the outer radius matches. Check the original Project or drawing before
+editing a copy of the file. With `DIAM 1` and `MEMA 2`, add `OEMA 1` to restore the curve to the rim
+(the difference `MEMA - DIAM` in file units), or `OEMA 0` to confirm a flat land starting at 1.
+Reopen the corrected file in strict mode. New exports state the extension explicitly in this case.
+
 The Project models each glass to the larger of its two profile radii. When both end short of the outer
 radius, the example above rejects the change. For an optical study, omitting `require_full_rims=True`
 keeps the profiles and reports `MECHANICAL_RIM_NOT_MODELLED` for each affected surface. Compare

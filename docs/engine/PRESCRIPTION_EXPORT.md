@@ -106,7 +106,8 @@ position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or
 
 The [surface table](../../src/os_optics/prescription/surface_table.py) reports `profile_semi_diameter_mm` alongside
 `clear_semi_diameter_mm` and `mechanical_semi_diameter_mm`. The [ZMX writer](../../src/os_optics/prescription/zmx_writer.py)
-writes the outline present in the Project. A rim excluded on import cannot be reconstructed from the Project. For a
+writes the outline present in the Project. When the refractive outline exceeds the clear radius, it writes
+`OEMA` even for a zero-width chip zone. A rim excluded on import cannot be reconstructed from the Project. For a
 full mechanical check, require full rims on import and retain that report. See the [round-trip and ray tests](../../tests/test_zmx_profiles.py).
 CSV and SEQ keep their per-surface edge convention, from which the glass outline is derived.
 
@@ -318,8 +319,12 @@ input text has its own `source_sha256`. None of these hashes establishes indepen
 
 To write a named [AGF selection](PRESCRIPTION_IMPORT.md#pinned-agf-materials), pass the same catalog to the writer.
 An absent selection, missing id, changed file digest, release or material physics causes `MATERIAL_UNREPRESENTABLE` even when read-back
-is disabled. The [round-trip tests](../../tests/test_prescription_agf.py) check a powered element and fixed window
-at five conjugates, comparing spacings, profiles, the aperture and geometric ray intercepts and directions.
+is disabled. This includes changes to scalar absorption, scattering or anisotropy declarations. Before naming a glass,
+the writer checks the [import resolver](../../src/os_optics/prescription/glass.py) with the ZMX designation and
+final `GCAT` order or the SEQ `MAKER:DESIGNATION` lookup key. The writer refuses a name that resolves to a
+different material id. CSV's explicit `ID:` reference bypasses substitutions. The [round-trip tests](../../tests/test_prescription_agf.py)
+check a powered element and fixed window at five conjugates, comparing spacings, profiles, the aperture and
+geometric ray intercepts and directions.
 
 ### Not exported
 

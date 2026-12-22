@@ -168,6 +168,22 @@ class _Catalog:
             self._index = MaterialNameIndex(self.get().materials)  # type: ignore[union-attr]
         return self._index
 
+    def agf_name_conflict(self, name: str, expected: str, *, order: tuple[str, ...] = (),
+                          manufacturer: str | None = None) -> str | None:
+        """Check the actual export name with the same pinned lookup as import, even without a file read-back."""
+        catalog = self.get()
+        assert isinstance(catalog, AgfCatalog)
+        ref = MaterialRef(name.upper(), SourceLocation(), manufacturer=manufacturer)
+        problems = ProblemList()
+        found = _resolve_glass(ref, catalog, self.index(), order, problems, [], "refuse")
+        if found is None:
+            return problems.items[0].message
+        actual = found[1]["material_id"]
+        if actual != expected:
+            return (f"the supplied AGF mapping resolves {ref.key!r} to {actual!r}, but the Project uses {expected!r}. "
+                    "Check the selected records and explicit substitutions.")
+        return None
+
 
 @dataclass(frozen=True)
 class ResolvedMaterials:

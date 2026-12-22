@@ -36,6 +36,13 @@ XY quadratic, A4 through A18 the native even polynomial. State active zero terms
 encodings, unrecognized solve data and orders above the native limit are refused. Conversion rounding is reported.
 The IR retains the original air wavelengths alongside the converted vacuum wavelengths.
 
+Older OS Optics exports carried a refractive profile to `MEMA` without a chip-zone record. For `MEMA > DIAM`
+with no `OEMA`, `CLAP` or `FLAP`, the reader keeps the zero-extension default and reports
+`PROFILE_EXTENT_AMBIGUOUS` on the `MEMA` row. The component description retains the warning. The file's `NAME` cannot
+establish its convention. `require_full_rims=True` refuses the ambiguity even when the other face already
+reaches the declared rim. Verify the intended profile and set `OEMA` to the difference `MEMA - DIAM` in
+file units for the older full profile, or specify `OEMA 0` for a land starting at `DIAM`.
+
 On a physical surface with a stated mechanical radius, the profile ends at `DIAM + OEMA`. An absent `OEMA` adds zero.
 `CLAP` or `FLAP` may limit the light further. A fixed circular aperture is preserved even when its radius is a
 rounding step inside the entrance pupil. The [mechanical semi-diameter](https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v25101/en/OpticStudio_User_Guide/OpticStudio_Help/topics/Mechanical_Semi_Diameter.html)
@@ -416,7 +423,10 @@ this optical import.
 
 `report.glasses` lists the source tag and row, file and record digests, formula and limits. The record digest covers
 the decoded NM block, including auxiliary lines, joined with LF and encoded as UTF-8. The Project copy records
-the file digest in `copied_from.source_edition`. A merge refuses a conflicting existing copy. For two selections
+the file digest in `copied_from.source_edition`. A merge refuses a conflicting existing copy. The
+[material comparison](../../src/os_optics/catalog_copy.py) checks declarations of scalar absorption,
+scattering and anisotropy for pinned AGF copies. Missing absorption data leaves transmitted power bounded
+above, while explicit zero states a lossless absorption model. For two selections
 with common stable ids, `compare_agf_materials(before, after, wavelengths_air_nm=[450, 550, 650])` reports both
 curves, record equality and the maximum absolute index difference. The indices are relative to reference air,
 each at its own stated reference temperature. Missing records yield a null comparison. Out-of-band sampling fails.

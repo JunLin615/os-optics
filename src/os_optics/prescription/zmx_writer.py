@@ -39,6 +39,7 @@ from typing import Callable
 from .._vendor.shared_contracts.design_catalog.material_physics import STANDARD_PRESSURE_PA, air_index_exact
 from .._vendor.shared_contracts.design_catalog.optical_catalog import MAX_ASPHERIC_TERMS
 from .export_report import DEGRADED, EXACT, REFUSED, ExportCode as C, ExportEntry
+from .glass import _Catalog
 from .ir import CONVERSION_DIGITS, NM_PER_UM, VACUUM_WAVELENGTH_QUANTUM_NM, air_to_vacuum_nm, reciprocal
 from .surface_table import SurfaceTable, TableMaterial
 from .zmx import MAX_EVENASPH_TERMS
@@ -63,12 +64,14 @@ def _w(value: Decimal) -> str:
 class GlassName:
     """How a catalog copy is named in the file: its ``designation`` in catalogue ``tag``, and for every catalogue tag of
     the catalog the published records that answer to that designation (``holders``), so the writer can prove the name
-    resolves to this glass under the file's ``GCAT`` list."""
+    resolves to this glass under the file's ``GCAT`` list. With a pinned AGF selection the final name must also pass
+    the import resolver, including explicit substitutions."""
 
     designation: str
     tag: str
     material_id: str
     holders: dict[str, frozenset[str]]
+    pinned: _Catalog | None = None
 
 
 def curvature_text(radius: Decimal) -> str:
@@ -162,6 +165,11 @@ class _Writer:
             nd, vd = _w(material.nd), _w(material.vd)
             if mid in named:
                 n = named[mid]
+                if n.pinned:
+                    conflict = n.pinned.agf_name_conflict(n.designation, n.material_id, order=tuple(self.catalogues))
+                    if conflict:
+                        self.add(C.MATERIAL_UNREPRESENTABLE, REFUSED, conflict, mid, "material_id")
+                        continue
                 self.add(C.GLASS_CATALOG_NAME, EXACT, f"written as {n.tag} {n.designation}: the Project's material is the "
                          f"catalog's copy of that glass ({material.catalog_material_id}, catalog {material.catalog_version}, source "
                          f"edition {material.source_edition}), and no other record of the listed catalogues answers to the name; "
@@ -270,7 +278,8 @@ class _Writer:
             if s.material is not None:
                 emit(f"  GLAS {self.glasses[s.material]}")
             emit(f'  DIAM {_w(s.clear_semi_diameter_mm)} 1 0 0 1 ""')
-            if s.kind == "REFRACTIVE" and s.profile_radius_mm > s.clear_semi_diameter_mm:
+            if s.kind == "REFRACTIVE" and s.mechanical_semi_diameter_mm > s.clear_semi_diameter_mm:
+                # State zero explicitly when the land starts at the clear aperture.
                 zone = s.profile_radius_mm - s.clear_semi_diameter_mm
                 emit(f'  OEMA {_w(zone)} 0 0 0 1 ""')
             emit(f"  MEMA {_w(s.mechanical_semi_diameter_mm)} 1")

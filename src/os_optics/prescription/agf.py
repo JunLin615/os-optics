@@ -32,6 +32,7 @@ from .._vendor.shared_contracts.design_catalog.optical_catalog import (
     PublicMaterialV1,
     SellmeierDispersionV1,
 )
+from ..catalog_copy import AGF_EDITION_PREFIX
 from ..units import NM_PER_UM
 from .air_band import private_vacuum_band
 from .errors import PrescriptionErrorCode as E, SourceLocation, refuse
@@ -42,9 +43,6 @@ _MAX_AGF_EXPONENT = 300
 # Allow the rounding of nominal d-line data in a glass catalogue. Check only lines in the stated law band.
 ND_TOLERANCE = Decimal("0.00005")
 VD_TOLERANCE = Decimal("0.01")
-# Project copies carry the source edition in the same field as a public-catalog copy. Its prefix distinguishes
-# a local selection when a saved Project is exported on a machine with an unrelated active public release.
-AGF_EDITION_PREFIX = "Local AGF "
 
 
 @dataclass(frozen=True)

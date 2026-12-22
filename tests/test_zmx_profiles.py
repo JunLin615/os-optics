@@ -69,9 +69,9 @@ def _extended(norm="2", a2="0"):
     return f"TYPE XASPHERE\nCURV .02\nCONI -.8\n{data}\nDIAM 2\nMEMA 2 1"
 
 
-def _flange(thickness):
+def _flange(thickness, *, oema=""):
     # Regression for #226. For 1 <= r <= 2, t = .05 (r² - 2)² + thickness - .1.
-    return _lens("TYPE EVENASPH\nCURV -.2\nCONI -1\nDIAM 1 1 0 0 1\nMEMA 2 1",
+    return _lens(f"TYPE EVENASPH\nCURV -.2\nCONI -1\nDIAM 1 1 0 0 1\n{oema}\nMEMA 2 1",
                  "TYPE EVENASPH\nCURV -.4\nCONI -1\nPARM 2 .05\nDIAM 2 1 0 0 1\nMEMA 2 1",
                  thickness=thickness, glass="___BLANK 1 0 1.5 60")
 
@@ -89,7 +89,8 @@ def test_zero_chip_zone_reveals_an_interior_crossing(tmp_path, catalog, thicknes
 
 @pytest.mark.parametrize("thickness", [".10000000001", ".100001"])
 def test_a_positive_minimum_near_the_solid_tolerance_is_preserved(catalog, thickness):
-    model = project_from_prescription(read_zmx(_flange(thickness)), catalog=catalog, require_full_rims=True).optical_models[0].model
+    rx = read_zmx(_flange(thickness, oema="OEMA 0"))
+    model = project_from_prescription(rx, catalog=catalog, require_full_rims=True).optical_models[0].model
     radius = D(2).sqrt()
     gap = D(thickness) + model.held_sag_at(1, radius) - model.held_sag_at(0, radius)
     assert 0 < gap <= D(".00000100000000000000000001")
@@ -109,7 +110,7 @@ def test_surfaces_cross_only_when_extrapolated_past_the_profile(catalog):
 
 def test_zero_chip_zone_preserves_the_positive_minimum_and_edge(tmp_path, catalog):
     path = tmp_path / "flange.zmx"
-    path.write_text(_flange(".11"), encoding="ascii")
+    path.write_text(_flange(".11", oema="OEMA 0"), encoding="ascii")
     report = {}
     project = read_prescription_project(path, catalog=catalog, require_full_rims=True, report=report)
     model = project.optical_models[0].model
@@ -141,6 +142,50 @@ def test_separate_aperture_profile_and_outline_round_trip(catalog, oema, edge):
         assert f"OEMA {D(edge) - 1} " in exported.text
 
 
+def test_legacy_profile_needs_an_explicit_extent_even_when_the_glass_outline_matches(tmp_path, catalog):
+    text = _lens('CURV .25\nDIAM 1 1 0 0 1 ""\nMEMA 2 1', thickness="1.5")
+    path = tmp_path / "legacy.zmx"
+    path.write_text(text, encoding="ascii")
+    report = {}
+    project = read_prescription_project(path, catalog=catalog, report=report)
+    model = project.optical_models[0].model
+    assert model.glass_outline_mm(0) == (2, 2)
+    assert model.held_sag_at(0, D(2)) == model.surfaces[0].sag_at(D(1))
+    issue, = [w for w in report["warnings"] if w["code"] == "PROFILE_EXTENT_AMBIGUOUS"]
+    assert issue["location"]["surface"] == "1" and issue["location"]["column"] == "MEMA"
+    assert text.splitlines()[issue["location"]["row"] - 1] == "MEMA 2 1"
+    assert "OEMA 0" in issue["message"] and "MEMA - DIAM" in issue["message"]
+    assert "OEMA" in project.components[-1].custom_part.description
+    with pytest.raises(PrescriptionImportError, match="OEMA") as caught:
+        read_prescription_project(path, catalog=catalog, require_full_rims=True)
+    assert caught.value.problems[0].location.as_dict() == issue["location"]
+    for width in (0, 1):
+        fixed = text.replace("MEMA 2 1", f"OEMA {width}\nMEMA 2 1", 1)
+        restored = project_from_prescription(read_zmx(fixed), catalog=catalog, require_full_rims=True)
+        body = restored.optical_models[0].model
+        assert body.held_sag_at(0, D(2)) == body.surfaces[0].sag_at(D(1 + width))
+        result = export_prescription(restored, catalog=catalog)
+        assert result.ok and result.report["read_back"]["surface_table_equal"]
+        assert result.text.count("OEMA ") == 1 and f"OEMA {width} " in result.text
+        assert not any(w.code == "PROFILE_EXTENT_AMBIGUOUS" for w in read_zmx(result.text).warnings)
+
+
+def test_migration_advice_uses_file_units_and_ignores_the_title():
+    source = _lens("DIAM .1\nMEMA .2 1", unit="CM")
+    rx = read_zmx(source.replace("MODE SEQ", "MODE SEQ\nNAME Exported from an OS Optics Project"))
+    assert rx.surfaces[0].profile_semi_diameter_mm == 1
+    warning, = [w for w in rx.warnings if w.code == "PROFILE_EXTENT_AMBIGUOUS"]
+    assert "OEMA 0.1 " in warning.message
+
+
+@pytest.mark.parametrize("record", ["CLAP 0 1 0", "FLAP 0 1 0"])
+def test_explicit_aperture_does_not_need_a_legacy_profile_warning(record, catalog):
+    text = _lens(f"CURV .25\nDIAM 1 1\nMEMA 2 1\n{record}", thickness="1.5")
+    text = text.replace("MODE SEQ", "MODE SEQ\nNAME Exported from an OS Optics Project")
+    project = project_from_prescription(read_zmx(text), catalog=catalog, require_full_rims=True)
+    assert project.optical_models[0].model.surface_edge_mm(0) == (1, 1)
+
+
 def test_mechanical_ratio_uses_the_outline_instead_of_the_profile_end(catalog):
     rx = read_zmx(_lens("DIAM 1\nOEMA .2\nMEMA 2 1"))
     report = {}
@@ -155,7 +200,7 @@ def test_mechanical_ratio_uses_the_outline_instead_of_the_profile_end(catalog):
 
 
 def test_external_flat_land_is_located_and_can_be_refused(tmp_path, catalog):
-    text = _lens("CURV .05\nDIAM 1\nOEMA .2\nMEMA 3 1", "CURV -.025\nDIAM 2 1\nMEMA 3 1")
+    text = _lens("CURV .05\nDIAM 1\nOEMA .2\nMEMA 3 1", "CURV -.025\nDIAM 2 1\nOEMA 0\nMEMA 3 1")
     path = tmp_path / "land.zmx"
     path.write_text(text, encoding="ascii")
     report = {}

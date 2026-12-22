@@ -65,7 +65,10 @@ def open_design(design_path, agf_path, trusted_sha256):
 来源指纹和参考温度。适用温度区间为空表示原始资料未声明范围。工程包含选中材料的数据，分享前请核对授权范围。
 
 用 `catalog.indices("TEST-A", [450, 550, 650])` 查询材料参考温度下的相对折射率，输入为空气中的波长，单位为 nm。
-按牌号导出时，把同一目录传给 `export_prescription`。核查处方和工程哈希时，也要查看导出状态。参见
+按牌号导出时，把同一目录传给 `export_prescription`。若写出的名称会被替换为另一条材料记录，
+即使设置了 `read_back=False`，导出也会因 `MATERIAL_UNREPRESENTABLE` 停止。请检查该名称对应的替换规则。
+按牌号导出和合并时，固定记录的损耗数据必须保持一致。缺少 `IT` 数据时，显式填写零吸收会引入无吸收假设。
+核查处方和工程哈希时，也要查看导出状态。参见
 [AGF 读取说明](../engine/PRESCRIPTION_IMPORT.md#pinned-agf-materials)和[处方身份说明](../engine/PRESCRIPTION_EXPORT.md#prescription-identity)。
 
 ## 更新已保存的项目

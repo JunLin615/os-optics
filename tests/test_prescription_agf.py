@@ -180,6 +180,56 @@ def test_missing_or_wrong_record_does_not_fall_back_to_saved_or_nearest_index(tm
     assert "explicitly replaced" in next(c.custom_part.description for c in project.components if c.instance_id == "L1")
 
 
+@pytest.mark.parametrize("fmt,redirect", [("zmx", "glass-x"), ("seq", "lab:glass-x")])
+@pytest.mark.parametrize("read_back", [False, True])
+def test_agf_export_refuses_a_redirect_of_the_written_name(tmp_path, fmt, redirect, read_back):
+    catalog = read_agf_catalog(
+        {"LAB-A": _source(_text(name="GLASS-X") + _text(name="GLASS-Y", offset=.1 if fmt == "zmx" else 0))},
+        catalog_version="2025-01-02.1", materials={"X": "LAB-A:GLASS-X", "Y": "LAB-A:GLASS-Y"},
+        substitutions={"TEST-A": "X", redirect: "Y"})
+    project = _project(tmp_path, LENS, catalog)
+    assert project.model_materials[0].material_id == "X"
+    result = export_prescription(project, format=fmt, catalog=catalog, read_back=read_back)
+    assert not result.ok and result.report["refused"] == ["MATERIAL_UNREPRESENTABLE"]
+    assert not any(e["code"] == "GLASS_CATALOG_NAME" for e in result.report["entries"])
+    problem, = [e for e in result.report["entries"] if e["status"] == "REFUSED"]
+    assert problem["where"] == "X" and redirect.upper() in problem["detail"] and "'Y'" in problem["detail"]
+
+
+def test_agf_export_checks_only_the_key_used_by_each_reader(tmp_path):
+    catalog = read_agf_catalog(
+        {"LAB-A": _source(_text(name="GLASS-X") + _text(name="GLASS-Y"))},
+        catalog_version="2025-01-02.1", materials={"X": "LAB-A:GLASS-X", "Y": "LAB-A:GLASS-Y"},
+        substitutions={"TEST-A": "X", "GLASS-X": "X", "LAB-A:GLASS-X": "Y", "X": "Y"})
+    project = _project(tmp_path, LENS, catalog)
+    for fmt, token in (("zmx", "GLAS GLASS-X "), ("seq", "GLASS-X_LAB"), ("csv", "ID:X")):
+        result = export_prescription(project, format=fmt, catalog=catalog)
+        assert result.ok and token in result.text, result.report["entries"]
+        assert result.report["read_back"]["surface_table_equal"]
+        assert any(e["code"] == "GLASS_CATALOG_NAME" and e["status"] == "EXACT" for e in result.report["entries"])
+
+
+@pytest.mark.parametrize("change", [
+    {"absorption_coefficient_per_mm": "0"},
+    {"scattering_coefficient_per_mm": "0"},
+    {"scattering_coefficient_per_mm": "0.25", "anisotropy_g": "0.3"},
+])
+def test_pinned_agf_loss_declarations_cannot_be_replaced_on_export_or_merge(tmp_path, change):
+    catalog = _catalog(_text().split("IT ")[0])
+    project = _project(tmp_path, LENS, catalog).payload()
+    project["model_materials"][0].update(change)
+    for read_back in (False, True):
+        result = export_prescription(project, catalog=catalog, read_back=read_back)
+        assert not result.ok and result.report["refused"] == ["MATERIAL_UNREPRESENTABLE"]
+        problem, = [e for e in result.report["entries"] if e["status"] == "REFUSED"]
+        assert all(key in problem["detail"] for key in change)
+    source = "surface,radius,thickness,material,semi_diameter\n1,20,4,TEST-A,3\n2,-20,12,,3\n"
+    imported = import_prescription(source, catalog=catalog, model_id="second")
+    with pytest.raises(PrescriptionImportError, match="different physics") as caught:
+        merge_into_project(project, imported)
+    assert all(key in str(caught.value) for key in change)
+
+
 def test_same_designation_needs_an_unambiguous_catalogue():
     catalog = read_agf_catalog(
         {"LAB-A": _source(_text()), "LAB-B": _source(_text(2))}, catalog_version="2025-01-02.1",

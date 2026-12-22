@@ -517,6 +517,15 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, inciden
                                           (block.get("CLAP") or block["FLAP"]).where))
     elif material or mirror or incident_glass:
         profile = _profile_edge(block, unit, diameter, clear, mechanical)
+        if not mirror and mechanical is not None and mechanical > diameter and aperture is None and "OEMA" not in block:
+            # Older OS Optics exports used MEMA for both the profile end and the outline. A NAME cannot
+            # establish which convention applies. Preserve the ZMX default and make the choice visible.
+            width = block["MEMA"].number() - diam.number()
+            warnings.append(ImportWarning(
+                "PROFILE_EXTENT_AMBIGUOUS",
+                f"Surface {where.surface} has no OEMA, CLAP or FLAP. The profile ends at DIAM ({diameter} mm). "
+                f"Set OEMA 0 to confirm this, or OEMA {width:f} (MEMA - DIAM in file units) to restore the profile "
+                f"to MEMA ({mechanical} mm) as in older OS Optics exports.", block["MEMA"].where))
     elif "OEMA" in block:
         raise block["OEMA"].unsupported("requires a physical optical surface")
     if clear <= 0 and not automatic:
