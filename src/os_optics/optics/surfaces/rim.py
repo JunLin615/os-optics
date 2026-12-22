@@ -103,7 +103,13 @@ def wall(s: SurfaceG, face: SurfaceG, edge: ApertureG) -> WallG:
 
 
 def flat_time(s: SurfaceG, support: ApertureG, o: Array, d: Array, cfg: NumericalConfig) -> Array:
-    """Plane of a circular flange. The seam belongs to the curved face."""
+    """Intersect the closed annulus, retaining its inner circle as a candidate on the curved face.
+
+    The intersection with the rim plane is independent of the conic branch or sampled residual.
+    At the equator either can round to the wrong side, even for a ray exactly through the seam.
+    Only the outside of the solid gets the aperture tolerance. Growing the inner radius would
+    leave a gap between the real end of the graph and the start of the flange.
+    """
     edge = s.profile_edge
     assert edge is not None
     height = s.flange_z if s.flange_z is not None else constant_height(s, edge)
@@ -116,7 +122,9 @@ def flat_time(s: SurfaceG, support: ApertureG, o: Array, d: Array, cfg: Numerica
     p = rel + np.where(ok, t, 0.0)[:, None] * d
     u, v = dot(p, s.u_axis), dot(p, s.v_axis)
     tol = cfg.aperture_edge_tol_mm
-    return np.where(ok & apertures.inside(support, u, v, tol) & ~apertures.inside(edge, u, v, tol), t, np.inf)
+    r2, inner2 = u * u + v * v, apertures.squared_radius(edge.p1)
+    ok &= apertures.inside(support, u, v, tol) & (r2 >= inner2)
+    return np.where(ok, t, np.inf)
 
 
 class _Projection:
@@ -146,7 +154,7 @@ class _Projection:
 
 
 class RoundFlanges:
-    """Time table for concentric, unobstructed annuli. Keep the seam on the polished face."""
+    """Time table for the same closed annuli as ``flat_time``. Resolve seam normals on selection."""
 
     def __init__(self, entries: list[tuple[SurfaceG, ApertureG]]) -> None:
         fronts, backs = [], []
@@ -159,7 +167,7 @@ class RoundFlanges:
             heights.append(height)
             fronts.append(s.profile_edge.p1)
             backs.append(support.p1)
-        self._inner = np.array(fronts)[:, None]
+        self._inner_sq = np.array([apertures.squared_radius(r) for r in fronts])[:, None]
         self._outer = np.array(backs)[:, None]
         self._height = np.array(heights)[:, None]
         self._origins = np.array([_origin(s) for s in owners])[:, None, :]
@@ -181,8 +189,8 @@ class RoundFlanges:
             p = o - self._origins + ts[:, :, None] * d
             u, v = dot(p, self._u.axes), dot(p, self._v.axes)
         r2 = u * u + v * v
-        inner, outer = self._inner + cfg.aperture_edge_tol_mm, self._outer + cfg.aperture_edge_tol_mm
-        return np.where(ok & (r2 <= outer * outer) & (r2 > inner * inner), t, np.inf)
+        outer = self._outer + cfg.aperture_edge_tol_mm
+        return np.where(ok & (r2 <= outer * outer) & (r2 >= self._inner_sq), t, np.inf)
 
 
 class RoundWalls:
@@ -254,7 +262,7 @@ def _above(s: SurfaceG, point: Array) -> Array:
 
 def opaque_hit(s: SurfaceG, support: ApertureG, o: Array, d: Array, nearest: Array,
                cfg: NumericalConfig) -> tuple[Array, Array, NDArray[np.bool_]]:
-    """First opaque patch ahead of each face hit. Test both wall roots and keep only the part between the faces."""
+    """Nearest of the face, closed flange and walls. Resolve inner seams when constructing the full hit."""
     t = nearest.copy()
     normals = np.broadcast_to(s.normal, o.shape).copy()
     if s.profile_edge is not None and s.geometry != "plane" and not varying(s):

@@ -66,6 +66,25 @@ XY terms keep the general two-dimensional checks.
   local refinement. The [regressions](../../tests/test_finite_rims.py) include a buried conic minimum,
   two adjacent native platforms and a second slab that conceals a narrow overlap.
 
+## Ray contact at a circular join
+
+The [intersection solver](../../src/os_optics/optics/surfaces/geometry.py) compares the nearest
+forward root on the finite graph with contacts on the [flange and walls](../../src/os_optics/optics/surfaces/rim.py).
+The planar annulus starts at the profile radius p. Growing p by the aperture tolerance would leave
+a gap at a vertical tangent. Extending the graph beyond p would let an unphysical root hide a
+flange hit. The tolerance still applies at the outer support and clear aperture.
+
+The annulus includes its inner circle as an independent way to locate the join. A hit on that
+circle uses the face normal and the clear aperture test. It blocks light when p exceeds the clear
+radius. A hit farther out on the flange always blocks light. The scalar solver and the batched
+nearest-surface search use the same inner radius.
+
+At the conic equator the branch test and the sampled endpoint residual can round to either side
+of zero. The solver uses the [conic roundoff convention](../../src/os_optics/optics/surfaces/conic.py)
+for reconstructed coordinates. A sampled endpoint must match both the edge radius and its axial
+height. Earlier roots still compete. The [seam tests](../../tests/test_profile_seams.py) trace both
+directions and check rays one representable step above the graph or outside the circle.
+
 ## Assembly facts
 
 `rim_section(placed, radius_mm=r, axial_band_mm=(lo, hi))` returns the two design-frame circle centres,

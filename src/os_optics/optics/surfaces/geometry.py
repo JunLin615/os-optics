@@ -18,6 +18,7 @@ from .. import apertures
 from . import freeform as ff
 from . import rim
 from . import sag as sg
+from .conic import EQUATOR_ROUNDOFF
 
 Array = NDArray[np.float64]
 
@@ -103,11 +104,32 @@ def _with_rims(surface: SurfaceG, o: Array, d: Array, cfg: NumericalConfig, hit:
     before = t < hit.t
     if not bool(before.any()):
         return hit
-    pt = o + np.where(before, t, 0.0)[:, None] * d
-    rel = pt - (surface.center if surface.geometry == "sphere" else surface.origin)
+    step = np.where(before, t, 0.0)[:, None] * d
+    pt = o + step
+    origin = surface.center if surface.geometry == "sphere" else surface.origin
+    rel = (o - origin) + step  # same projection order as rim.flat_time at the seam
+    if surface.walls and wall.any():
+        rel[wall] = pt[wall] - origin
+    u, v = np.where(before, dot(rel, surface.u_axis), hit.u), np.where(before, dot(rel, surface.v_axis), hit.v)
+    inside = hit.inside & ~before
+    if surface.profile_edge is not None and surface.geometry != "plane":
+        # A contact on the inner circle belongs to the face. At shallow incidence the
+        # plane time may round ahead of a root independently reconstructed at the edge.
+        radius = surface.profile_edge.p1
+        edge2 = radius * radius
+        r2 = u * u + v * v
+        near = np.abs(r2 - edge2) <= EQUATOR_ROUNDOFF * edge2
+        tie = hit.t <= t + EQUATOR_ROUNDOFF * (t + radius + abs(surface.flange_z or 0.0))
+        candidates = before & ~wall & (near | tie)
+        if candidates.any():
+            seam = (r2 == edge2) | (near & (np.abs(dot(d, surface.normal)) < 1.0))
+            tie &= np.abs(hit.u * hit.u + hit.v * hit.v - edge2) <= EQUATOR_ROUNDOFF * edge2
+            rows = np.flatnonzero(candidates & (seam | tie))
+            inside[rows] = aperture_inside(surface.aperture, u[rows], v[rows], cfg.aperture_edge_tol_mm)
+            normal[rows] = (rel[rows] / surface.radius if surface.geometry == "sphere"
+                            else sg.local_normals(surface, u[rows], v[rows]))
     return Hits(t, np.where(before[:, None], pt, hit.point), np.where(before[:, None], normal, hit.normal),
-                hit.inside & ~before, np.where(before, dot(rel, surface.u_axis), hit.u),
-                np.where(before, dot(rel, surface.v_axis), hit.v), wall)
+                inside, u, v, wall)
 
 
 _SHAPE_CODE = {"none": 0, "circle": 1, "rectangle": 2}
@@ -317,6 +339,8 @@ class SphereBatch:
         # The curved cap ends at the profile edge. Its held flange is tested at its own axial height.
         self._ring = np.array([s.profile_edge.p1 if s.profile_edge is not None else s.aperture_radius + s.mount_margin
                                for s in surfaces], dtype=np.float64)[:, None]
+        self._trimmed = np.array([s.profile_edge is not None for s in surfaces], dtype=bool)[:, None]
+        self._trim_error = self._trimmed * self._ring * EQUATOR_ROUNDOFF if self._trimmed.any() else None
 
     def times(self, o: Array, d: Array, cfg: NumericalConfig) -> Array:
         """Include flanges and side walls unless the caller batches them across both face types."""
@@ -350,6 +374,10 @@ class SphereBatch:
         with np.errstate(divide="ignore", invalid="ignore"):
             roots = (np.where(has, q, np.inf), np.where(has & nonzero, cc / np.where(nonzero, q, 1.0), np.inf))
         reach = self._ring + cfg.aperture_edge_tol_mm
+        axial_min = 0.0
+        if self._trim_error is not None:
+            np.copyto(reach, self._ring, where=self._trimmed)
+            reach, axial_min = _cap_limits(reach, self._trim_error, d0 * a0 + d1 * a1 + d2 * a2)
         best: Array | None = None
         for t in roots:
             t = np.where(np.isfinite(t) & (t > cfg.ray_min_advance_mm), t, np.inf)
@@ -363,7 +391,7 @@ class SphereBatch:
             rho_sq = x0 * x0
             rho_sq += x1 * x1
             rho_sq += x2 * x2
-            valid = finite & (axial >= 0.0) & (np.sqrt(rho_sq) <= reach)
+            valid = finite & (axial >= axial_min) & (np.sqrt(rho_sq) <= reach)
             best = np.where(valid, t, np.inf) if best is None else np.where(valid & (t < best), t, best)
         assert best is not None
         return best
@@ -407,24 +435,35 @@ def _sphere_roots(s: SurfaceG, o: Array, d: Array) -> tuple[Array, Array]:
     return t_a, t_b
 
 
+def _cap_limits(reach: float | Array, error: float | Array, dz: Array) -> tuple[Array, Array]:
+    """Reconstructing a cap root can round its radius past the trim or its height past the equator.
+    Only a moving coordinate incurs this error. A parallel ray one float above the cap still misses.
+    """
+    return np.where(np.abs(dz) < 1.0, reach + error, reach), np.where(dz != 0.0, -error, 0.0)
+
+
 def _intersect_sphere(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig, cap_t: Array | None = None) -> Hits:
     best_t = np.full(o.shape[0], np.inf)
     best_pt = np.zeros_like(o)
     best_in = np.ones(o.shape[0], dtype=bool)
     best_u = np.zeros(o.shape[0])
     best_v = np.zeros(o.shape[0])
+    reach = (s.profile_edge.p1 if s.profile_edge is not None
+             else s.aperture_radius + s.mount_margin + cfg.aperture_edge_tol_mm)
+    axial_min = 0.0
+    if s.profile_edge is not None:
+        reach, axial_min = _cap_limits(reach, reach * EQUATOR_ROUNDOFF, dot(d, s.cap_axis))
     roots = _sphere_roots(s, o, d) if cap_t is None else (cap_t,)
     for t in roots:
         t = np.where(np.isfinite(t) & (t > cfg.ray_min_advance_mm), t, np.inf)
         pt = o + np.where(np.isfinite(t), t, 0.0)[:, None] * d
         rel = pt - s.center
         axial = dot(rel, s.cap_axis)
-        on_cap = axial >= 0.0
+        on_cap = axial >= axial_min
         trans = rel - axial[:, None] * s.cap_axis
         rho = np.sqrt(dot(trans, trans))
         inside = rho <= s.aperture_radius + cfg.aperture_edge_tol_mm
-        reach = s.profile_edge.p1 if s.profile_edge is not None else s.aperture_radius + s.mount_margin
-        valid = np.isfinite(t) & on_cap & (rho <= reach + cfg.aperture_edge_tol_mm)
+        valid = np.isfinite(t) & on_cap & (rho <= reach)
         better = valid & (t < best_t)
         best_t = np.where(better, t, best_t)
         best_pt = np.where(better[:, None], pt, best_pt)
@@ -437,6 +476,25 @@ def _intersect_sphere(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig, cap
     hit = np.isfinite(best_t)
     nrm = np.where(hit[:, None], rel / s.radius, s.cap_axis)
     return Hits(best_t, best_pt, nrm, best_in, best_u, best_v)
+
+
+def _equatorial_trim(s: SurfaceG) -> bool:
+    if s.profile_edge is None or s.flange_z is None:
+        return False
+    r2 = s.profile_edge.p1 * s.profile_edge.p1
+    return abs(1.0 - (1.0 + s.conic) * s.curvature * s.curvature * r2) <= EQUATOR_ROUNDOFF
+
+
+def _on_profile(s: SurfaceG, support: ApertureG, u: Array, v: Array, dz: Array, tol: float) -> NDArray[np.bool_]:
+    """An explicit circular trim ends the graph exactly. Extending it could beat a real flange hit."""
+    if s.profile_edge is not None and not rim.varying(s):
+        r2 = apertures.squared_radius(s.profile_edge.p1)
+        r2 = np.where(np.abs(dz) < 1.0, r2 * (1.0 + EQUATOR_ROUNDOFF), r2)
+        on_face = u * u + v * v <= r2
+        if support.holes:
+            on_face &= aperture_inside(support, u, v, tol)
+        return on_face
+    return aperture_inside(support, u, v, tol)
 
 
 def _intersect_sag(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> Hits:
@@ -459,11 +517,17 @@ def _intersect_sag(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> Hit
         tau = _sag_polynomial_root(s, (a0, b0, z0), (da, db, dz), tau_min, support, cfg)
     else:
         tau = np.full(o.shape[0], np.inf)
+        equator = _equatorial_trim(s)
         for root in sg.conic_roots(s, a0, b0, z0, da, db, dz):
             finite = np.isfinite(root)
             rs = np.where(finite, root, 0.0)
-            ok = (finite & (root > tau_min) & sg.on_conic_branch(s, z0 + rs * dz)
-                  & aperture_inside(support, a0 + rs * da, b0 + rs * db, tol))
+            z = z0 + rs * dz
+            branch = sg.on_conic_branch(s, z)
+            if equator:
+                assert s.flange_z is not None
+                branch |= (dz != 0.0) & (np.abs(z - s.flange_z) <= EQUATOR_ROUNDOFF * abs(s.flange_z))
+            ok = (finite & (root > tau_min) & branch
+                  & _on_profile(s, support, a0 + rs * da, b0 + rs * db, dz, tol))
             tau = np.where(ok & (root < tau), root, tau)
     hit = np.isfinite(tau)
     ts = np.where(hit, tau, 0.0)
@@ -500,7 +564,8 @@ def _sag_window(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, Arra
                 support: ApertureG, cfg: NumericalConfig) -> tuple[Array, Array, NDArray[np.bool_]]:
     """``(start, leave, has)``: per ray, the local parameter window ``_sag_polynomial_root`` searches -- the ray's crossing
     of the support's bounding box (transverse bounds widened by ``aperture_edge_tol_mm``, the sag's range over it,
-    ``sag.sag_bounds``, likewise) from ``tau_min`` on -- and whether it is a non-empty finite one."""
+    ``sag.sag_bounds``, likewise) from ``tau_min`` on, clipped to the real domain and any circular profile trim,
+    and whether it is a non-empty finite one."""
     a0, b0, z0 = p
     da, db, dz = d
     tol = cfg.aperture_edge_tol_mm
@@ -510,6 +575,10 @@ def _sag_window(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, Arra
     a_far, b_far = max(abs(a_lo), abs(a_hi)), max(abs(b_lo), abs(b_hi))
     reach = a_far if s.cylindrical else float(np.sqrt(a_far * a_far + b_far * b_far))
     limit = sg.domain_radius(s)
+    if s.profile_edge is not None and s.flange_z is not None:
+        # Include the actual circular trim as a sample. A root found by extrapolating
+        # across it can round outside even though the ray passes through the join.
+        limit = min(limit, s.profile_edge.p1)
     clipped = (s.freeform is None or s.freeform.form.additive) and not rim.varying(s) and reach >= limit
     z_lo, z_hi = sg.sag_bounds(s, reach if s.profile_edge is None else apertures.reach(s.profile_edge) + 2.0 * tol)
     enter, leave = np.full(a0.shape, -np.inf), np.full(a0.shape, np.inf)
@@ -541,7 +610,7 @@ def sag_entry_times(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> Ar
     axicon terms, not a two-variable shape (``s.geometry == "sag"``, ``s.freeform is None`` and ``s.coefficients or
     s.linear != 0.0``): the ray's entry ``shift + start`` into the window ``_sag_polynomial_root`` searches
     (``_sag_window``), or ``inf`` where that window is empty. For finite profiles we take the minimum of this bound
-    and any opaque flange or wall intersections, including ones outside the window. The tracer uses the result
+    and any flange (including its seam) or wall intersections, including ones outside the window. The tracer uses the result
     to leave a surface no ray can meet first uncomputed (``Tracer._other_times``).
 
     Why it bounds the sampled face from below, for every row, bit for bit (``t`` below excludes opaque patches):
@@ -632,7 +701,27 @@ def _sag_polynomial_root(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Ar
     start = np.where(has, start, 0.0)
     span = np.where(has, leave - start, 0.0)
     taus = start[:, None] + span[:, None] * frac[None, :]
+    trimmed = s.profile_edge is not None and s.flange_z is not None
+    if trimmed:
+        taus[has, -1] = leave[has]
     f = _sag_residual(s, a0[:, None] + taus * da[:, None], b0[:, None] + taus * db[:, None], z0[:, None] + taus * dz[:, None])
+    if trimmed:
+        # At a vertical tangent a residual a few ulps to either side of zero
+        # can lose the crossing or move it inward by a whole refinement step, spoiling its normal.
+        # Test only the two endpoints and require both the actual radius and its known height.
+        assert s.profile_edge is not None and s.flange_z is not None
+        r2 = s.profile_edge.p1 * s.profile_edge.p1
+        endpoints = slice(None, None, count - 1)
+        ends = taus[:, endpoints]
+        u, v = a0[:, None] + ends * da[:, None], b0[:, None] + ends * db[:, None]
+        advance = ends * dz[:, None]
+        z = z0[:, None] + advance
+        seam = np.abs(u * u + v * v - r2) <= EQUATOR_ROUNDOFF * r2
+        # Scale axial roundoff by the terms that formed z. A wide, nearly flat face
+        # can have a real clearance much smaller than an ulp of its radius.
+        error = _SAG_RESIDUAL_ROUNDOFF * (np.abs(z0[:, None]) + np.abs(advance))
+        seam &= np.abs(z - s.flange_z) <= np.where(dz[:, None] != 0.0, error, 0.0)
+        f[:, endpoints][seam] = 0.0
     if bool(has.any()):
         taus, f = _split_grazing_roots(s, p, d, taus, f, has, cfg)
     f0, f1 = f[:, :-1], f[:, 1:]
@@ -652,7 +741,7 @@ def _sag_polynomial_root(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Ar
                                 (taus[rows, j], taus[rows, j + 1]), (f[rows, j], f[rows, j + 1]), cfg)
         rs = np.where(np.isfinite(root), root, 0.0)
         ok = (np.isfinite(root) & (root > tau_min[rows])
-              & aperture_inside(support, a0[rows] + rs * da[rows], b0[rows] + rs * db[rows], tol))
+              & _on_profile(s, support, a0[rows] + rs * da[rows], b0[rows] + rs * db[rows], dz[rows], tol))
         result[rows[ok]] = root[ok]
         pending[rows[ok]] = False
         first[rows] = j + 1
