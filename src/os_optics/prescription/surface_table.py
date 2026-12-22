@@ -32,6 +32,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from decimal import Context, Decimal, ROUND_HALF_EVEN, localcontext
+from itertools import groupby
 from typing import Any
 
 from pydantic import ValidationError
@@ -566,27 +567,55 @@ class _Extraction:
         probe = next((c for c in sources if _coaxial(c.nominal_pose)), sources[0]).instance_id
         optics = self.project.model_copy(update={"components": [c for c in self.project.components if c.instance_id not in self.unwritten]})
 
-        def clipped_at(coordinates) -> list[str | None]:
+        def samples(coordinates) -> list[tuple[str | None, frozenset[str]]]:
             traced = trace_system_pupil(optics, source_id=probe, pupil_coordinates=coordinates, wavelength_nm=primary_nm, catalog=None)
-            return [next((p.get("termination_surface_id") or "?" for p in r["paths"] if p["termination"] == "CLIPPED"), None)
-                    for r in traced["rays"] if r["wavelength_nm"] == traced["primary_wavelength_nm"]]
+            result = []
+            for ray in traced["rays"]:
+                if ray["wavelength_nm"] != traced["primary_wavelength_nm"]:
+                    continue
+                stopped = next((path.get("termination_surface_id") or "?" for path in ray["paths"]
+                                if path["termination"] == "CLIPPED"), None)
+                # Compare faces without imposing an order. A stop can lie inside a neighbouring face's sag.
+                seen = frozenset(seg["end_surface_id"] for path in ray["paths"] for seg in path["segments"]
+                                 if seg["end_surface_id"] is not None)
+                result.append((stopped, seen))
+            return result
 
         try:
-            rim = clipped_at(PUPIL_RIM)
-            if not any(rim):
+            probes = samples(((0.0, 0.0), *PUPIL_RIM))
+            if not probes:
+                return  # no project primary among the traced lines
+            centre, *rim = probes
+            # A rim ray can pass outside an entire lens while rays at smaller radii meet its wall. Check
+            # radial samples on a clipped meridian or one missing faces visited by the centre ray.
+            direction = next((i for i, (at, _) in enumerate(rim) if at), None)
+            if direction is None:
+                direction = next((i for i, (_, seen) in enumerate(rim) if centre[0] or centre[1] - seen), None)
+            if direction is None:
                 return
-            dx, dy = next(point for point, at in zip(PUPIL_RIM, rim) if at)
-            ladder = [k / PUPIL_STEPS for k in range(1, PUPIL_STEPS + 1)]
-            steps = clipped_at([(dx * k, dy * k) for k in ladder])
+            dx, dy = PUPIL_RIM[direction]
+            inner = samples([(dx * (k / PUPIL_STEPS), dy * (k / PUPIL_STEPS)) for k in range(1, PUPIL_STEPS)])
+            steps = [centre[0], *(at for at, _ in inner), rim[direction][0]]
         except ValueError as exc:
             self.refuse(C.APERTURE_UNDEFINED, f"the declared entrance pupil cannot be traced through the optics: {exc}", "system_aperture")
             return
-        first = next((i for i, at in enumerate(steps) if at), len(steps) - 1)
         wavelength = "the primary wavelength" if primary_nm is None else f"{primary_nm:g} nm"
-        surface = steps[first] or next(at for at in rim if at)
-        self.add(C.PUPIL_CLIPPED, DEGRADED, f"natively the declared entrance pupil is clipped: traced from {probe} at {wavelength}, "
-                 f"rays from {ladder[first]:.0%} of the pupil radius outward (along ({dx:g}, {dy:g})) end at {surface}, while the "
-                 "file's target fills the declared pupil (its semi-diameters do not clip)", surface, "clear_radius_mm")
+        for surface, group in groupby(enumerate(steps), key=lambda row: row[1]):
+            if surface is None:
+                continue
+            indices = [index for index, _ in group]
+            first, last = indices[0] / PUPIL_STEPS, indices[-1] / PUPIL_STEPS
+            if first == last:
+                extent = f"the ray at {first:.0%} of the pupil radius ends"
+            elif last == 1.0:
+                extent = f"the sampled rays from {first:.0%} of the pupil radius outward end"
+            else:
+                extent = f"the sampled rays from {first:.0%} to {last:.0%} of the pupil radius end"
+            self.add(C.PUPIL_CLIPPED, DEGRADED,
+                     f"The native optics clip the entrance pupil. Traced from {probe} at {wavelength} in "
+                     f"{1 / PUPIL_STEPS:.0%} radial steps along ({dx:g}, {dy:g}), {extent} at {surface}. "
+                     "The file's target fills the declared pupil because its semi-diameters do not clip.",
+                     surface, "clear_radius_mm")
 
     def float_order(self, ordered: list[_Element], stop_element: str) -> None:
         """A floating aperture is projected through the optics before the stop in the Project's component order (the
