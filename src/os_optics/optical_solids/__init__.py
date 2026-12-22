@@ -75,15 +75,17 @@ from __future__ import annotations
 import copy
 import hashlib
 import math
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Any
 
 from pydantic import BaseModel
 
+from ..contracts.request import ValidationRequest
 from ..optical_view.solids import Solid
 from ..run_control import checkpoint
 from .bodies import OpticalBody, body_of, design_solid
+from .rim import RadialRim, RimSelections, RimSpec, rim_section, with_rims
 from .checks import (
     DEFAULT_EDGE_BAND,
     TOLERANCE_MM,
@@ -113,6 +115,8 @@ class PlacedElement:
     member_id: str | None = None
     design_geometry: Any = None
     instance_id: str | None = None
+    #: Optional inspection geometry only, keyed by surface id. Never passed to a trace or the Project cache.
+    rims: Mapping[str, RimSpec] | None = None
 
 
 @dataclass(frozen=True)
@@ -139,6 +143,8 @@ def body_key(item: PlacedElement, edge_band: EdgeThicknessBand = DEFAULT_EDGE_BA
     floats as their shortest round-trip text, ``-0.0`` kept), never the pose. Equal keys read equal inputs, so they give
     equal bodies and findings. ``None`` (the body is not memoized) when a part is not a contract model or a ``Solid``."""
 
+    if item.rims is not None:
+        return None
     element = item.element
     model, solid, design = getattr(element, "model", None), getattr(element, "solid", None), item.design_geometry
     surfaces = tuple(getattr(element, "surfaces", ()) or ())
@@ -153,6 +159,8 @@ def body_key(item: PlacedElement, edge_band: EdgeThicknessBand = DEFAULT_EDGE_BA
 
 def _inspected(item: PlacedElement, edge_band: EdgeThicknessBand) -> InspectedBody:
     body = body_of(item.element, member_id=item.member_id, design_geometry=item.design_geometry, instance_id=item.instance_id)
+    if item.rims is not None:
+        body = with_rims(body, item.rims)
     found, gaps = element_issues(body, edge_band)
     return body, tuple(found), gaps
 
@@ -248,22 +256,54 @@ def placed_elements(elements: Sequence[Any], poses: dict[str, Any]) -> tuple[lis
 
 
 def inspect_elements(elements: Sequence[Any], poses: dict[str, Any], *, edge_band: EdgeThicknessBand = DEFAULT_EDGE_BAND,
-                     memo: BodyMemo | None = None) -> OpticalSolidsReport:
+                     memo: BodyMemo | None = None, rims: RimSelections | None = None) -> OpticalSolidsReport:
     """``inspect_optical_solids`` of compiled elements (catalog products, declared models, compound units) at ``poses``
     (``memo``: as there)."""
 
     placed, units = placed_elements(elements, poses)
+    if rims is not None:
+        pending = dict(rims)
+        if not pending:
+            raise ValueError("name at least one component and surface for rim inspection")
+        for index, item in enumerate(placed):
+            key = (item.instance_id or item.element.instance_id, item.member_id)
+            if key in pending:
+                selected = pending.pop(key)
+                if not isinstance(selected, Mapping) or not selected:
+                    raise ValueError(f"{key!r}: name at least one surface and RimSpec")
+                placed[index] = replace(item, rims=selected)
+        if pending:
+            raise ValueError(f"unknown rim component or member {next(iter(pending))!r}")
     return inspect_optical_solids(placed, units=units, edge_band=edge_band, memo=memo)
 
 
-def inspect_lowered(lowered: Any, project: Any, *, edge_band: EdgeThicknessBand | None = None) -> OpticalSolidsReport:
+def inspect_lowered(lowered: Any, project: Any, *, edge_band: EdgeThicknessBand | None = None,
+                    rims: RimSelections | None = None) -> OpticalSolidsReport:
     """``inspect_optical_solids`` of a ``LoweredProject``'s compiled elements at their Project components' nominal poses
     (the report the lowering computed, when it did and no other ``edge_band`` is asked for)."""
 
-    if getattr(lowered, "solids", None) is not None and edge_band is None:
+    if getattr(lowered, "flat_rims", None) is not None and project.content_hash() != lowered.request.project.revision_id:
+        raise ValueError("the Project differs from the source of this flat-rim request")
+    if getattr(lowered, "solids", None) is not None and edge_band is None and rims is None:
         return lowered.solids
     return inspect_elements(lowered.elements, {c.instance_id: c.nominal_pose for c in project.components},
-                            edge_band=edge_band or DEFAULT_EDGE_BAND)
+                            edge_band=edge_band or DEFAULT_EDGE_BAND, rims=getattr(lowered, "flat_rims", None) if rims is None else rims)
+
+
+def flat_rim_request(project: Any, rims: RimSelections, *, catalog: Any = None,
+                     configuration_id: str | None = None) -> ValidationRequest:
+    """A standalone ValidationRequest for explicitly chosen flat platforms at the original outer radius.
+
+    Run with ``os_optics.validate``. The configured Project hash and the selected surfaces travel in the request.
+    The default Project check, run and stored results are unchanged.
+    """
+
+    from ..local.configurations import configured_project
+    from ..local.lowering import lower_project
+
+    if rims is None:
+        raise ValueError("explicit platform selections are required")
+    return lower_project(configured_project(project, configuration_id), catalog, flat_rims=rims).request
 
 
 __all__ = [
@@ -282,6 +322,9 @@ __all__ = [
     "OpticalSolidsReport",
     "PlacedBody",
     "PlacedElement",
+    "RadialRim",
+    "RimSelections",
+    "RimSpec",
     "SolidIssue",
     "UnitEnvelope",
     "body_key",
@@ -290,10 +333,13 @@ __all__ = [
     "design_solid",
     "element_issues",
     "envelope_issues",
+    "flat_rim_request",
     "inspect_elements",
     "inspect_lowered",
     "inspect_optical_solids",
     "intrusion_issues",
     "pair_issues",
     "placed_elements",
+    "rim_section",
+    "with_rims",
 ]

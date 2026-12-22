@@ -35,6 +35,7 @@ from typing import Any
 from .._vendor.shared_contracts.common.sag_shapes import sag_form
 from ..optical_view.solids import Solid, face_polygon, solid_from_planes
 from ..optical_view.surface_mesh import Circle, Polygon, Profile, held_point, substrate_face_z
+from .rim import RadialRim
 
 Vec3 = tuple[float, float, float]
 AIR = "AIR"
@@ -103,8 +104,21 @@ class CoaxialSurface:
     #: the exact clear region (an ``optics.apertures`` region, holes included) of a surface with a shaped clear aperture
     #: (ellipse, D shape, polygon) or holes; ``None``: ``aperture`` is exact
     region: Any = None
+    #: Explicit finite rim for inspection only. Without one the conservative clear-aperture check still applies.
+    rim: RadialRim | None = None
 
     def z(self, x: float, y: float) -> float | None:
+        if self.rim is not None:
+            r = math.hypot(x, y)
+            if r > self.rim.outer_radius_mm + ON_EDGE_MM:
+                return None
+            if r > self.rim.profile_stop_mm:
+                return self.rim.height_and_cosine(min(r, self.rim.outer_radius_mm))[0]
+        return self.held_z(x, y)
+
+    def held_z(self, x: float, y: float) -> float | None:
+        """Sharp platform at the nominal edge, before any shoulder or bevel."""
+
         sag = self.profile.sag(*held_point(x, y, self.edge, self.round_edge))
         return None if sag is None else self.vertex_z + sag
 
@@ -126,6 +140,8 @@ class CoaxialSurface:
         return np.array([self.aperture.contains(float(x), float(y), margin=margin) for x, y in zip(xs, ys, strict=True)], dtype=bool)
 
     def cos_slope(self, x: float, y: float) -> float:
+        if self.rim is not None and (r := math.hypot(x, y)) > self.rim.profile_stop_mm:
+            return self.rim.height_and_cosine(min(r, self.rim.outer_radius_mm))[1]
         hx, hy = held_point(x, y, self.edge, self.round_edge)
         if (hx, hy) != (x, y):  # the flat flange beyond the edge
             return 1.0
@@ -240,8 +256,20 @@ class Slab:
                 return None
             return (x, y, lo + (hi - lo) * v)
 
-        return [Patch(on(self.front), FACE_GRID, self.front.surface_id), Patch(on(self.back), FACE_GRID, self.back.surface_id),
-                Patch(wall, WALL_GRID, f"edge {self.front.surface_id}-{self.back.surface_id}")]
+        def face(surface: CoaxialSurface) -> Patch:
+            patch = Patch(on(surface), FACE_GRID, surface.surface_id)
+            if surface.rim is None:
+                return patch
+            # A narrow shoulder or bevel can fall between two radial rows of the default grid.
+            rim = surface.rim
+            knots = set(rim.knots_mm)
+            if rim.shoulder is not None:
+                knots.add((rim.profile_stop_mm + rim.platform_start_mm) / 2)
+            turns = FACE_GRID[1]
+            rows = [(r / rim.outer_radius_mm, j / turns) for r in sorted(knots) for j in range(turns)]
+            return replace(patch, samples=tuple(patch.parameters() + rows))
+
+        return [face(self.front), face(self.back), Patch(wall, WALL_GRID, f"edge {self.front.surface_id}-{self.back.surface_id}")]
 
     def reach_xy(self) -> float:
         return self.outline.reach
