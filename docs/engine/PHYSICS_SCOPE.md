@@ -3770,8 +3770,9 @@ corner, put their `erf` integral over the array on it (1e-6), never more than th
   `crossing_index`) carries the cause (`UNTRACED_LIGHT_BOUNDED` for an untraced reflection / transmission or
   light beside an element the probes followed, whatever else was not followed; `CLIPPED`; `INCOMPLETE_ENVELOPE` for a
   tail), the plane's power is `null`, never 0 W, and
-  `untraced_power_W` states the power of that light where it arrives at the plane (the first-order estimate) plus the
-  power whose fate is not known. That light is detected and not traced: the plane states no power. Where only light the
+  `untraced_power_W` includes power of unknown fate and the crossing bounds for every followed order. A partial
+  crossing can bound the same light on several legs. See the [monitor breakdown](RESULTS_AND_EXPORT.md#conventions) for the
+  separate contributions. Where only light the
   probes followed reaches it under a supported bound the plane reads `BOUNDED` from 0 to `power_upper_bound_W`
   (`power_lower_bound_W` 0, that light in `followed_light`, status `PASS`); with light of unknown fate, or without a
   finite bound, it is `UNKNOWN`, with `power_upper_bound_W` beside its state where a bound is supported. A `power_W` or `coherent_power_W` target there is graded on the

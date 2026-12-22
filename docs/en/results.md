@@ -72,6 +72,28 @@ when reproducing the calculation. See the [comparison recipes](https://github.co
 the calculation with an independent optical solution or an experiment. The analytical
 references in the worked cases provide separate checks with stated assumptions.
 
+## Reading untraced power
+
+In `os-optics results monitor run output`, `untraced_power_W` is a diagnostic for the
+`output` plane. The same breakdown appears in `os-optics results monitors run`.
+Read `untraced_power_parts` in watts.
+
+- `unknown_fate_W` covers light whose destination remains unresolved, including probe
+  branches left when a trace budget ran out.
+- `followed_crossings_W` sums the recorded crossing bounds. Its `followed_by_reach_W`
+  breakdown separates arrivals, tails on the active area and partial crossings.
+  The single-plane query lists their sources and paths in `followed_light` where available.
+
+The same beam can contribute bounds on several legs of its path. Their sum can exceed
+the launched power even at an absorbing detector. Never add this diagnostic to
+`total_power_W` or treat it as a loss. Check conservation in `results power-budget`.
+Use `quantity_state` and the reported bounds for the plane. When power is outside model
+scope or `power_upper_bound_W` is missing or null, do not infer transmittance. A finite
+interval still leaves a range, even when all geometric targets are met.
+
+A run that skipped plane bounds has `untraced_power_W` set to null. The breakdown is
+omitted in that case and for older records without enough evidence to separate the parts.
+
 ## Exit codes
 
 `project run`, `workspace run` and `validate` choose their exit code with

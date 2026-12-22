@@ -71,12 +71,12 @@ MONITOR_COLUMNS: tuple[Column, ...] = (
                            "transparent one (empty: no traced beam arrives and the power is not known)"),
     ("power_basis", "", "INCOHERENT_SUM: total_power_W adds the beams' powers, while the superpositions table states the coherent power "
                         "of the same beams; empty where no coherent quantity exists on the plane"),
-    ("power_complete", "", "true: all launched power was traced to a known end, so total_power_W (0 included) is the model's value; "
-                           "false: untraced_power_W was not followed and total_power_W counts the traced light only"),
+    ("power_complete", "", "whether the trace accounts for the plane power within the negligible level. "
+                           "Check quantity_state for model scope and power_upper_bound_W for a supported bound"),
     ("power_upper_bound_W", "W", "supported upper bound including omitted faint light; null when unavailable"),
-    ("untraced_power_W", "W", "launched power whose fate the trace does not follow (trace budget, interaction limit, out of model scope, "
-                              "power floor) plus, on a plane a line's traced beams miss, the power its first-order untraced light arrives with); "
-                              "empty where quantity_state is NOT_COMPUTED"),
+    ("untraced_power_W", "W", "diagnostic sum of power of unknown fate and followed crossing bounds, which may overlap and exceed "
+                              "input power. Do not add to total_power_W or use for loss or transmittance. "
+                              "Empty where quantity_state is NOT_COMPUTED"),
     ("message", "", "status message"),
     ("quantity_state", "", "whether the plane's power is a known quantity: KNOWN, KNOWN_ZERO, BOUNDED, UNKNOWN, OUT_OF_MODEL_SCOPE (the "
                            "power of a beam here, or of light scattered out of one, is out of model scope) or NOT_COMPUTED (the "

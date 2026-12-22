@@ -46,9 +46,10 @@ interaction limit may be stored in a cavity: it is never left out as negligible,
 surfaces on its way past.
 
 "Negligible" is the line's negligible level: at most ``negligible_power_fraction`` x the line's input (an
-untraced branch at or below it is not followed, at any order). The
-power that may reach a plane (``untraced_power_W``) is the first-order light's power where it arrives there (the probe's
-own value, beside an active area its tail) plus the power whose fate is not known; it never adds power to a result. In a
+untraced branch at or below it is not followed, at any order). The plane diagnostic ``untraced_power_W`` combines power
+of unknown fate with the recorded crossing bounds of all followed orders, tails and partial crossings. Bounds on
+successive legs can cover the same light, even on an absorbing plane. Only the separately computed
+``power_upper_bound_W`` accounts for each watt being absorbed at most once where the model applies. In a
 run that follows every untraced branch, the light left out as negligible bounds a plane's power targets too
 (``FAINT_POWER``, ``FAINT_ROOT``): a plane none of the followed light reaches is then not a known zero for them.
 """

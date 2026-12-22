@@ -66,6 +66,24 @@ os-optics results freshness run --project project.json
 `project verify` 检查记录中的文件哈希及一致性，不会与独立光学解或实验进行比较。
 完整案例中的解析参考提供单独的校验，并注明适用假设。
 
+## 如何读未追迹功率
+
+在 `os-optics results monitor run output` 中，`untraced_power_W` 是观测面 `output`
+的诊断值。`os-optics results monitors run` 也会列出各面的分项。`untraced_power_parts`
+中的功率单位为 W。
+
+- `unknown_fate_W` 表示去向尚未确定的光功率，包括追迹预算耗尽时未能继续跟随的探测分支。
+- `followed_crossings_W` 汇总各次交会的功率上界。`followed_by_reach_W` 将同一组记录按到达、
+  落在有效区域内的光束尾部、部分穿越分列。单面查询的 `followed_light` 可用于逐项核对光源和路径。
+
+同一束光可能在多段光路上分别贡献上界。即使观测面吸收光，这些上界的合计也可能超过输入功率。
+请勿将诊断值与 `total_power_W` 相加或当作损耗。核对能量守恒请看 `results power-budget`。
+判断观测面功率时请看 `quantity_state` 和给出的上下界。功率超出模型范围，或
+`power_upper_bound_W` 缺失或为 null 时，不能据此推算透过率。即使几何目标全部满足，
+有界区间也只能说明功率范围。
+
+未计算观测面功率界限时，`untraced_power_W` 为 null，分项省略。旧记录缺少拆分所需证据时也会省略分项。
+
 ## 退出码
 
 `project run`、`workspace run` 和 `validate` 通过 `--status-contract` 选择退出码规则；运行的

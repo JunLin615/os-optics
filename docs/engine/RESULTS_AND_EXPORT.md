@@ -293,6 +293,23 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   trace (`SURFACE_SCATTER`, `BULK_SCATTER`), out-of-model terminations, trace limits; the rays of a surface's traced scatter
   book their own fates in place of `SURFACE_SCATTER`); power counted at a monitor is
   `OBSERVED`, not a sink. `residual = input − Σ sinks`.
+* **Observation power diagnostics.** [Monitor queries](../../src/os_optics/results/model.py) expose
+  `untraced_power_parts` (`usage` is `DIAGNOSTIC_ONLY`) from the stored observation. The single-monitor
+  query includes the individual `followed_light` entries when present. Their `power_W` values give
+  `followed_crossings_W`, with `followed_by_reach_W` showing the same contributions grouped by
+  `ARRIVAL`, `ACTIVE_AREA_TAIL` and `PARTIAL_CROSSING`. The residual of `untraced_power_W` after
+  these contributions is `unknown_fate_W`, to the precision of the stored total. It includes unresolved
+  primary and probe light. A budget notice can describe some of that same light.
+  [Plane reach](../../src/os_optics/validation/untraced.py) records each contribution by source line
+  and kind. The query uses the same grouping when it subtracts the followed part. The diagnostic excludes
+  the separate faint-light allowance used by [plane bounds](../../src/os_optics/validation/observations.py).
+  On several legs after severe clipping each partial crossing can bound the whole remaining beam.
+  Those bounds can overlap even on an absorbing plane. The separate `power_upper_bound_W` accounts
+  for single absorption where the model applies. Withhold transmittance when this bound is missing
+  or null or when power is outside the model's scope.
+  Queries leave the recorded result, manifest, and export columns unchanged. They omit the split when
+  the trace did not compute it or the stored data cannot support it. See the
+  [lossless, reflected, truncated and historical controls](../../tests/test_monitor_untraced_power.py).
 * **Known zero, empty selection, incomplete trace.** `power_by_wavelength` lists every launched wavelength. `complete`
   (per wavelength) and `power_complete` (the plane) say whether all launched power was traced to a known end; if not,
   `untraced_power_W` is the power whose fate is not followed (the budget's `PATH_LIMIT`, `INTERACTION_LIMIT`,
