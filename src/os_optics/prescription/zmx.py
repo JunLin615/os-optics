@@ -126,6 +126,8 @@ def _collect(problems: ProblemList):
 
 
 def _check_records(problems: ProblemList) -> None:
+    # A malformed record can be reached both by the lexical check and by a dependent calculation.
+    problems.items[:] = list(dict.fromkeys(problems.items))
     problems.items.sort(key=lambda p: p.location.row if p.location and p.location.row else 0)
     problems.raise_if_any()
 
@@ -173,7 +175,11 @@ def _blocks(text: str, warnings: list[ImportWarning], problems: ProblemList) -> 
             elif key in _GLOBAL and not surfaces or key in (_SURFACE | _FROZEN_SOLVES) and surfaces:
                 current.add(record)
                 if key == "OEMA":
+                    if record.number() < 0:
+                        raise refuse(E.VALUE_INVALID, "OEMA requires a nonnegative radial chip zone", record.where)
                     _fixed_data(record, 1, (0, 0, 0, 1))
+                elif key in {"DIAM", "MEMA"} and record.number() < 0:
+                    raise refuse(E.VALUE_INVALID, f"{key} cannot be negative", record.where)
                 elif key == "XDAT":
                     _fixed_data(record, 2, (0, 0, 1, 0, 0))
             elif key in _ZERO_VIGNETTING and not surfaces:
@@ -379,8 +385,6 @@ def _profile_edge(block: _Block, unit: str, diameter: Decimal, clear: Decimal, m
         width = Decimal(0)
     else:
         width = to_mm(zone.number(), unit)
-    if width < 0:
-        raise refuse(E.VALUE_INVALID, "OEMA requires a nonnegative radial chip zone", zone.where)
     if diameter <= 0:
         raise zone.unsupported("requires a positive saved DIAM to locate the profile end")
     edge = diameter + width
@@ -492,8 +496,6 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, inciden
     clear = to_mm(diam.number(), unit)
     # Some legacy files save an uncomputed automatic aperture as DIAM 0 1.
     automatic = clear == 0 and len(diam.args) > 1 and diam.integer(1) == 1
-    if clear < 0:
-        raise refuse(E.VALUE_INVALID, "DIAM cannot be negative", diam.where)
     mechanical = to_mm(block["MEMA"].number(), unit) if "MEMA" in block else None
     diameter = clear
     hole = None
@@ -505,7 +507,15 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, inciden
         hole, clear = inner or None, outer
         automatic = False
     profile = None
-    if material or mirror or incident_glass:
+    if mirror and hole and mechanical is None and "OEMA" not in block:
+        # A legacy annular mirror can specify both edges of its reflective area independently of the saved
+        # beam semi-diameter. There is no declared profile end or solid rim to constrain that annulus.
+        if clear > diameter > 0:
+            warnings.append(ImportWarning("MIRROR_APERTURE_OVERRIDES_DIAM",
+                                          f"the annular mirror aperture extends to {clear} mm beyond the saved "
+                                          f"DIAM of {diameter} mm. The explicit annulus is used.",
+                                          (block.get("CLAP") or block["FLAP"]).where))
+    elif material or mirror or incident_glass:
         profile = _profile_edge(block, unit, diameter, clear, mechanical)
     elif "OEMA" in block:
         raise block["OEMA"].unsupported("requires a physical optical surface")

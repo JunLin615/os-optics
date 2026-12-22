@@ -30,6 +30,13 @@ keeps the profiles and reports `MECHANICAL_RIM_NOT_MODELLED` for each affected s
 `profiled_edges` under each report member before using the design for clearance or mounting. Export
 and read-back compare the Project's geometry. They cannot restore a land excluded at import.
 
+Give a physical surface a positive saved semi-diameter when specifying its chip zone or mechanical radius.
+The reader rejects a circular aperture larger than the saved semi-diameter and a chip zone that extends beyond
+the mechanical radius. The glass must stay thicker than zero across the modeled outline, including the land.
+If only the extrapolated curves cross, `PROFILE_EXTRAPOLATION` warns that the default run will still refuse
+the design. Check the real flat land before selecting a rim model. A legacy annular mirror without a
+mechanical outline or chip zone uses the two stated annular radii and reports any extension past `DIAM`.
+
 ## Check even aspheres
 
 `EVENASPH` uses `PARM 1..8` for A2 through A16. An A18 term selects `XASPHERE` on export.

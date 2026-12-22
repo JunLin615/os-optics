@@ -214,6 +214,46 @@ def _held(group: _Group, index: int, rho: Decimal, along) -> Decimal | None:
         return None
 
 
+def _contact_radius(group: _Group, index: int, position: tuple[float, ...]) -> Decimal | None:
+    """Recheck a knife-edge candidate with decimal sags. The solids report rounds positions and values to six
+    decimal places in mm, so a reported zero alone cannot distinguish a contact from a thin positive gap."""
+
+    with localcontext(DECIMAL_CONTEXT):
+        x, y = (Decimal(str(value)) for value in position[:2])
+        radius = (x * x + y * y).sqrt()
+        direction = (x / radius, y / radius) if radius else AXIS_DIRECTIONS[0]
+        reach = group.model.gap_outline_mm(index)[0]  # type: ignore[union-attr]
+        step = max(reach / RADIAL_SAMPLES, Decimal("0.000001"))
+        low, high = max(Decimal(0), radius - step), min(reach, radius + step)
+        marks = {low, high}
+        for face in (index, index + 1):
+            edge = group.model.surface_edge_mm(face)[0]  # type: ignore[union-attr]
+            if low < edge < high:
+                marks.add(edge)
+
+        def thickness(rho: Decimal) -> Decimal:
+            return (group.z[index + 1] - group.z[index]
+                    + _held(group, index + 1, rho, direction) - _held(group, index, rho, direction))  # type: ignore[operator]
+
+        # A held profile changes slope at its own edge. Search the smooth intervals separately.
+        points = sorted(marks)
+        for rho in points:
+            if thickness(rho) <= 0:
+                return rho
+        for a, b in zip(points, points[1:]):
+            for _ in range(3 * DECIMAL_CONTEXT.prec):
+                delta = (b - a) / 3
+                left, right = a + delta, b - delta
+                first, second = thickness(left), thickness(right)
+                if min(first, second) <= 0:
+                    return left if first <= second else right
+                if first < second:
+                    b = right
+                else:
+                    a = left
+    return None
+
+
 def _sag_document(shape: IrSagShape | None) -> dict | None:
     """An IR sag shape as the native contract's document."""
 
@@ -517,13 +557,53 @@ class _Lowering:
                 self.problems.add(E.EDGE_INVALID, *refusal)
                 return
             group.derived_edges |= derivable
-        if group.derived_edges:
-            # a derived edge is kept only for a valid solid (the optical-solid check every run makes: the profiles of a
-            # glass must not cross inside the clear aperture of either surface)
-            solid, _ = element_issues(body_of(_Element(group.member_id, group.model)))
-            if any(issue.severity == ERROR for issue in solid):
-                self.problems.add(E.EDGE_INVALID, *refusal)  # type: ignore[misc]
+        # The coarse outline samples can miss an interior minimum between a profile end and a larger opposite
+        # edge. Use the same solid check as the run path, keeping the original diagnosis for derived edges.
+        profiled = any(s.profile_semi_diameter_mm is not None for s in group.surfaces)
+        if group.derived_edges or profiled:
+            solid, gaps = element_issues(body_of(_Element(group.member_id, group.model)))
+            for issue in solid:
+                if issue.severity == ERROR and refusal is not None:
+                    self.problems.add(E.EDGE_INVALID, *refusal)
+                    return
+                if issue.severity != ERROR and not (profiled and issue.code == "KNIFE_EDGE" and issue.local_position_mm):
+                    continue
+                index = next((i for i, p in enumerate(group.profiles) if p.surface_id == issue.surface_id), 0)
+                location = group.surfaces[index].location
+                if issue.code in {"SURFACES_INTERSECT", "KNIFE_EDGE"}:
+                    # The run path also rejects extrapolated profiles crossing in the opposite clear aperture.
+                    # Separate that finding from the thickness of a solid with its actual constant-sag lands.
+                    gap = next(g for g in gaps if g["from_surface"] == issue.surface_id)
+                    minimum = gap["min_thickness_mm"]
+                    if issue.reason == "FINITE_BODY_INTERSECTION":
+                        self.problems.add(E.SURFACES_INTERSECT, issue.message, location)
+                        return
+                    if minimum >= 0:
+                        point = tuple(gap["min_at_mm"])
+                        sections = gap.get("profile_comparison", {}).get("sections", ())
+                        if sections:
+                            section = min(sections, key=lambda s: s["min_thickness_mm"])
+                            point = (section["min_at_radius_mm"], 0)
+                        radius = _contact_radius(group, index, point) if minimum == 0 else None
+                        if radius is None:
+                            if issue.code == "SURFACES_INTERSECT":
+                                self.warnings.append(ImportWarning(
+                                    "PROFILE_EXTRAPOLATION",
+                                    f"element {group.member_id}: the extended profiles cross in a clear aperture. "
+                                    "The held profiles leave positive thickness. The default run rejects this crossing. "
+                                    "Verify the flat land and choose an explicit rim model before tracing.", location))
+                            continue
+                        message = (f"the glass between surfaces {group.surfaces[index].label} and {group.surfaces[index + 1].label} "
+                                   f"has no thickness at radius {radius.normalize():f} mm")
+                        self.problems.add(E.EDGE_INVALID, message, location)
+                    else:
+                        self.problems.add(E.SURFACES_INTERSECT,
+                                          f"element {group.member_id} (surfaces {group.labels}) has minimum thickness "
+                                          f"{minimum:g} mm at {gap['min_at_mm']} mm", location)
+                else:
+                    self.problems.add(E.EDGE_INVALID, f"element {group.member_id} (surfaces {group.labels}): {issue.message}", location)
                 return
+        if group.derived_edges:
             labels = ", ".join(group.surfaces[i].label for i in sorted(group.derived_edges))
             group.edge_basis += (f"; surface{'s' if len(group.derived_edges) > 1 else ''} {labels} edged at "
                                  f"{'their' if len(group.derived_edges) > 1 else 'its'} clear semi-diameter")

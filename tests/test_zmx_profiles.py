@@ -76,14 +76,35 @@ def _flange(thickness):
                  thickness=thickness, glass="___BLANK 1 0 1.5 60")
 
 
-def test_zero_chip_zone_reveals_an_interior_crossing(tmp_path, catalog):
+@pytest.mark.parametrize("thickness", [".09", ".09999", ".09999999999", ".10"])
+def test_zero_chip_zone_reveals_an_interior_crossing(tmp_path, catalog, thickness):
     path = tmp_path / "intersect.zmx"
-    path.write_text(_flange(".09"), encoding="ascii")
+    path.write_text(_flange(thickness), encoding="ascii")
     with pytest.raises(PrescriptionImportError) as caught:
         read_prescription_project(path, catalog=catalog)
     problem = caught.value.problems[0]
     assert problem.code in {"EDGE_INVALID", "SURFACES_INTERSECT"}
     assert problem.location.row and problem.location.surface in {"1", "2"}
+
+
+@pytest.mark.parametrize("thickness", [".10000000001", ".100001"])
+def test_a_positive_minimum_near_the_solid_tolerance_is_preserved(catalog, thickness):
+    model = project_from_prescription(read_zmx(_flange(thickness)), catalog=catalog, require_full_rims=True).optical_models[0].model
+    radius = D(2).sqrt()
+    gap = D(thickness) + model.held_sag_at(1, radius) - model.held_sag_at(0, radius)
+    assert 0 < gap <= D(".00000100000000000000000001")
+
+
+def test_surfaces_cross_only_when_extrapolated_past_the_profile(catalog):
+    source = _lens("TYPE EVENASPH\nCURV 1\nCONI -1\nDIAM 1\nOEMA 0\nMEMA 2 1",
+                   "TYPE EVENASPH\nCURV .2\nCONI -1\nDIAM 2\nMEMA 2 1", thickness=".8")
+    report = {}
+    project = project_from_prescription(read_zmx(source), catalog=catalog, report=report, require_full_rims=True)
+    model = project.optical_models[0].model
+    assert D(".8") + model.held_sag_at(1, D(1)) - model.held_sag_at(0, D(1)) == D(".4")
+    assert D(".8") + model.held_sag_at(1, D(2)) - model.held_sag_at(0, D(2)) == D(".7")
+    warning, = [w for w in report["warnings"] if w["code"] == "PROFILE_EXTRAPOLATION"]
+    assert warning["location"]["surface"] == "1"
 
 
 def test_zero_chip_zone_preserves_the_positive_minimum_and_edge(tmp_path, catalog):
@@ -268,6 +289,21 @@ def test_unknown_or_inconsistent_profile_data_are_refused(source, column):
         read_zmx(_lens(source))
     where = caught.value.problems[0].location
     assert where.column == column and where.surface == "1" and where.row
+
+
+def test_independent_radius_errors_on_an_extended_surface_are_collected():
+    source = _lens("TYPE XASPHERE\nXDAT 1 1\nXDAT 2 0\nXDAT 3 1\nDIAM 1\nOEMA -1\nMEMA -2 1")
+    with pytest.raises(PrescriptionImportError) as caught:
+        read_zmx(source)
+    assert [p.location.column for p in caught.value.problems] == ["XDAT", "OEMA", "MEMA"]
+
+
+def test_legacy_annular_mirror_without_a_rim_uses_the_explicit_opening():
+    source = _lens("DIAM 1\nCLAP .2 1.2 0", glass="MIRROR")
+    rx = read_zmx(source)
+    front = rx.surfaces[0]
+    assert front.clear_semi_diameter_mm == D("1.2") and front.hole_radius_mm == D(".2")
+    assert any(w.code == "MIRROR_APERTURE_OVERRIDES_DIAM" and w.location.column == "CLAP" for w in rx.warnings)
 
 
 def test_report_multiple_blockers_in_file_order():

@@ -464,7 +464,9 @@ def test_an_image_plane_attached_to_a_component_is_placed_through_it(projects):
 
     exported = export_prescription(_edited(p0, attached), catalog=catalog)
     assert exported.ok
-    assert exported.text.split("\r\n")[exported.text.split("\r\n").index("SURF 9") - 3] == "  DISZ 170"
+    lines = exported.text.splitlines()
+    last_surface = lines[lines.index("SURF 8") + 1:lines.index("SURF 9")]
+    assert [line for line in last_surface if line.startswith("  DISZ ")] == ["  DISZ 170"]
 
 
 def test_a_floating_stop_needs_the_components_listed_in_axial_order(projects):

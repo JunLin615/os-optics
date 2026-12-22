@@ -45,6 +45,15 @@ profile edge as the glass outline. When the declared outline differs, `MECHANICA
 affected surface. `members[].profiled_edges` records source clear, profile, mechanical and modeled outline radii in
 mm. Pass `require_full_rims=True` to reject this difference. The [regression tests](../../tests/test_zmx_profiles.py)
 cover a flange that changes the sign of glass thickness, a positive control, round trips and real pupil rays.
+Mechanical-to-clear limits use the declared mechanical radius, even when a curved profile ends earlier. A chip zone
+or mechanical outline requires a positive saved semi-diameter on a physical surface. A circular aperture larger than
+the saved semi-diameter is refused. The importer checks the solid for interior thickness minima between radial samples.
+When the solid check reports a possible knife edge, the importer re-evaluates the candidate with decimal sags on
+either side of each profile end. A zero or negative gap is refused. A rounded report value alone cannot decide
+whether a thin positive gap remains. When only extrapolated profiles cross inside a clear aperture, the
+importer records `PROFILE_EXTRAPOLATION`. The default run still rejects that case. For a legacy annular
+mirror without a stated outer radius or chip zone, both edges of the explicit annulus are used. A larger
+outer edge than `DIAM` produces `MIRROR_APERTURE_OVERRIDES_DIAM`.
 
 A format adapter with a fully parsed, single-state `ir.Prescription` can use
 `os_optics.prescription.project.project_from_prescription(rx, report=report)` to run the same
