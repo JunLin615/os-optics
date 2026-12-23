@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -36,8 +35,6 @@ DEFAULT_TABLE_THREAD = "M6"
 #: Mechanical codes of a file that cannot be read (a usage error, not a refused input).
 UNREADABLE_CODES = ("MECHANICAL_FILE_UNREADABLE",)
 SUMMARY_SEVERITIES = ("ERROR", "UNKNOWN", "WARNING")
-#: A thread the plan's interface designations can carry (``InterfaceDesignation``).
-DESIGNATION = re.compile(r"^[A-Za-z0-9.\-x]+$")
 
 PLAN_DESCRIPTION = (
     "A local assembly plan of a Project: which mount, post, holder and board hole hold each optic, who supplies each "
@@ -172,13 +169,14 @@ def _derive(args: argparse.Namespace) -> int:
     if args.beam_height_mm is not None:
         options["beam_height_mm"] = args.beam_height_mm
     if args.customer_table:
-        if DESIGNATION.fullmatch(args.table_thread) is None:
-            _note(f"error: --table-thread {args.table_thread!r}: write the thread with letters, digits, '.', '-' or 'x' "
-                  "(e.g. M6, or 1-4-20 for 1/4-20)")
-            return USAGE_ERROR
         options["customer_table"] = {"size_x_mm": args.customer_table[0], "size_y_mm": args.customer_table[1],
                                      "pitch_mm": args.table_pitch_mm, "edge_offset_mm": args.table_edge_offset_mm,
                                      "thread": args.table_thread}
+        if args.table_thickness_mm is not None:
+            options["customer_table"]["thickness_mm"] = args.table_thickness_mm
+    elif args.table_thickness_mm is not None:
+        _note("error: --table-thickness-mm requires --customer-table X Y")
+        return USAGE_ERROR
     if args.customer_owned:
         options["customer_owned"] = sorted(set(args.customer_owned))
     out = args.out if args.out else (args.from_plan if args.from_plan else None)
@@ -193,6 +191,10 @@ def _derive(args: argparse.Namespace) -> int:
         result = derive_plan(data, out_dir=out, run=args.run, from_plan=args.from_plan, mechanical=args.mechanical or None,
                              catalog=_catalog(args), options=options, plan_id=args.plan_id, on_recovery=report_plan_recovery)
     except AssemblyPlanError as exc:
+        if (exc.details or {}).get("location") == "customer_table.thread":
+            _note(f"error: --table-thread {args.table_thread!r}: {exc.message}")
+            _error(exc)
+            return USAGE_ERROR
         if exc.code is AssemblyPlanErrorCode.RUN_HAS_CONFIGURATIONS:
             own = list(dict.fromkeys(args.customer_owned or ()))
             recovery = run_directory_argvs(exc, args.run, "derive", inputs=inputs, from_plan=args.from_plan,
@@ -502,7 +504,10 @@ def register(assembly: Any) -> None:
                         help="place the plan on your own optical table of this size instead of an OpenSci breadboard")
     derive.add_argument("--table-pitch-mm", type=float, default=DEFAULT_TABLE_PITCH_MM)
     derive.add_argument("--table-edge-offset-mm", type=float, default=DEFAULT_TABLE_EDGE_MM)
-    derive.add_argument("--table-thread", default=DEFAULT_TABLE_THREAD)
+    derive.add_argument("--table-thread", default=DEFAULT_TABLE_THREAD,
+                        help="customer table thread (default M6). Write 1/4-20 for a 1-4-20 interface designation")
+    derive.add_argument("--table-thickness-mm", type=float,
+                        help="customer table thickness below the mounting surface at lab z = 0 (default 12.7 mm)")
     derive.add_argument("--time-limit", type=float, default=DEFAULT_TIME_LIMIT_S, metavar="S",
                         help="stop the hardware search after S seconds with the best candidate (SEARCH_BUDGET_EXHAUSTED); "
                              "0 = only the work budget (default 120)")

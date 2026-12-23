@@ -268,7 +268,14 @@ def derive_plan(project: Any, *, out_dir: str | Path | None = None, run: Any = N
         derive_options = options
     else:
         changes = dict(options)
-        derive_options = (DeriveOptionsV1.model_validate(changes) if "budget" in changes else default_options(sources, **changes))
+        try:
+            derive_options = (DeriveOptionsV1.model_validate(changes) if "budget" in changes else default_options(sources, **changes))
+        except ValidationError as exc:
+            first = exc.errors()[0]
+            location = ".".join(str(p) for p in first["loc"])
+            raise AssemblyPlanError(AssemblyPlanErrorCode.PROJECT_REJECTED,
+                                    f"invalid derive option {location}: {first['msg']}"[:MAX_TEXT],
+                                    {"location": location}) from None
     record = read_run_record(run)
     revision_number = 1 if not rederive else base.revision + 1  # type: ignore[union-attr]
     parent = None if not rederive else base.content_digest  # type: ignore[union-attr]

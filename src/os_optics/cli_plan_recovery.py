@@ -10,8 +10,8 @@ printing command are given again to every command that accepts them (``CommandIn
 
 * **Recorded settings** (``settings_argv``). A printed derive repeats the settings the plan's revision records in
   ``derive_options`` (customer table, beam height, board-size limit, time limit) and the customer-owned design instances
-  the caller computes, with values the command line accepts. A setting the command line cannot express (a table thread
-  with ``/``, a number that is not finite) leaves the derives that need it out, and ``next_note`` names it.
+  the caller computes, with values the command line accepts. An invalid thread or a non-finite number leaves out the
+  derives that need it, and ``next_note`` names the affected setting.
 * **Configurations** (``configurations=True``): one ``project run`` of the Project the plan stores into ``RUN_DIR``, then
   per configuration a derive of its Project with its run, from the plan (``--from``), into ``NEW_PLAN_DIR_<id>``.
 * **Drawing at the head** with optics a mount would hold (``mountable``): one guarded edit of the drawn plan
@@ -43,8 +43,8 @@ NEW_PLAN_DIR = "NEW_PLAN_DIR"
 DRAWING_DIR = "DRAWING_DIR"
 #: The ``--time-limit`` default of ``assembly plan derive`` (seconds).
 CLI_TIME_LIMIT_S = 120.0
-#: The threads ``--table-thread`` accepts (``cli_assembly_plan.DESIGNATION``).
-THREAD_HINT = "letters, digits, '.', '-' or 'x', as in 1-4-20"
+#: The thread alphabet of the plan's CustomerTableV1.
+THREAD_HINT = "letters, digits, '.', '/' or '-', as in 1/4-20"
 
 
 @dataclass(frozen=True)
@@ -107,7 +107,9 @@ def settings_argv(options: Mapping[str, Any], *, customer_owned: Sequence[str],
     and ``--customer-owned=I``. ``policy_budget``: the policy's ``max_chain_placements`` / ``max_geometry_checks``, to name
     a recorded budget the command line cannot repeat."""
 
-    from .cli_assembly_plan import DESIGNATION
+    from pydantic import ValidationError
+
+    from .assembly_plan.contract import THREAD_MAX, CustomerTableV1
 
     argv: list[str] = []
     unexpressible: list[str] = []
@@ -126,16 +128,27 @@ def settings_argv(options: Mapping[str, Any], *, customer_owned: Sequence[str],
         pitch = numbers("--table-pitch-mm", "table pitch", table["pitch_mm"])
         edge = numbers("--table-edge-offset-mm", "table edge offset", table["edge_offset_mm"])
         thread = str(table["thread"])
-        if DESIGNATION.fullmatch(thread) is None:
-            unexpressible.append(f"the table thread {thread!r} (--table-thread takes {THREAD_HINT})")
+        try:
+            recorded = CustomerTableV1.model_validate(table)
+        except ValidationError as exc:
+            valid_thread = not any(e["loc"] == ("thread",) for e in exc.errors())
+        else:
+            valid_thread = recorded.at_plan_precision().mate_problem() is None
+        if not valid_thread:
+            unexpressible.append(f"the table thread {thread!r} (--table-thread takes {THREAD_HINT}, "
+                                 f"up to {THREAD_MAX} characters including the grid designation)")
         if size is not None:
             argv += ["--customer-table", *size]
         if pitch is not None:
             argv += _single("--table-pitch-mm", pitch[0])
         if edge is not None:
             argv += _single("--table-edge-offset-mm", edge[0])
-        if DESIGNATION.fullmatch(thread) is not None:
+        if valid_thread:
             argv += _single("--table-thread", thread)
+        if table.get("thickness_mm") is not None:
+            thickness = numbers("--table-thickness-mm", "table thickness", table["thickness_mm"])
+            if thickness is not None:
+                argv += _single("--table-thickness-mm", thickness[0])
     if options.get("beam_height_mm") is not None:
         height = numbers("--beam-height-mm", "beam height", options["beam_height_mm"])
         if height is not None:
@@ -277,9 +290,8 @@ def read_only_tail(plan_dir: str, inputs: CommandInputs, revision: int | None = 
 def _missing_settings(settings: SettingsArgv, what: str) -> list[str]:
     notes = []
     if settings.unexpressible:
-        notes.append(f"{what} left out: the plan records {'; '.join(settings.unexpressible)}, which the command line cannot "
-                     "repeat. Derive with os_optics.assembly_plan.derive_plan and the recorded derive_options (options=...), "
-                     f"or give --table-thread a thread the command line accepts ({THREAD_HINT}).")
+        notes.append(f"{what} left out because the plan records {', '.join(settings.unexpressible)}. "
+                     "Correct the setting before deriving with the command line or os_optics.assembly_plan.derive_plan.")
     if settings.search_only:
         notes.append(f"The printed derive searches with the policy budget: the plan records {'; '.join(settings.search_only)}, "
                      "which the command line cannot repeat (os_optics.assembly_plan.derive_plan with options=... repeats it).")

@@ -97,23 +97,20 @@ from .._vendor.shared_contracts.optical_design import (DofControlIntentV1, Local
 from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1, ChainLinkKindV1, DofResultStatusV1,
                        DofResultV1, ItemIdentityKindV1, ItemRoleV1, MountingV1, PlanFactBasisV1, PlanItemV1,
                        ReservedEnvelopeV1 as PlanEnvelopeV1, SupplyReasonV1, SupplyV1)
+from .designations import interface_thread, metric_designation
 from .glb import Primitive, board_hole_markers, part_glb_bytes, tessellate
 
 PROJECTOR_ID = "os-optics.assembly_plan.projection"
-PROJECTOR_VERSION = "1.0.0"
+PROJECTOR_VERSION = "1.1.0"
 POSITION_DECIMALS = 6
 DIRECTION_DECIMALS = 12
 #: Radius of the dark hole markers drawn on a breadboard's top (mm), as OpenSci's delivered packages draw them.
 BOARD_HOLE_MARKER_RADIUS_MM = 3.0
-#: The customer's own optical table is drawn as a mounting area this thick (mm; the plan does not know the table).
-CUSTOMER_TABLE_THICKNESS_MM = 12.5
 CUSTOMER_TABLE_RGB = (0.32, 0.34, 0.37)
 #: A delivered DOF moves at least this much along the DOF's own axis (cosine) for its travel to be stated.
 PARALLEL_COSINE = 0.999999
 _AXIS_VECTORS = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
 _DOF_ORDER = ("Tx", "Ty", "Tz", "Rx", "Ry", "Rz")
-#: Coarse metric thread pitches: the hole-grid and fastener designations OpenSci's packages print ("M6x1.0").
-METRIC_COARSE_PITCH = {"M3": "0.5", "M4": "0.7", "M5": "0.8", "M6": "1.0", "M8": "1.25"}
 #: The optical role a declared envelope's anchor takes (the customer's part is known only by its envelope).
 DECLARED_ENVELOPE_ROLE = "other_optical"
 
@@ -311,12 +308,6 @@ def design_frame_pose(revision: AssemblyPlanRevisionV1) -> PoseV1:
                   quaternion_wxyz=_unit_q((math.cos(half), 0.0, 0.0, math.sin(half))))
 
 
-def metric_designation(thread: str) -> str:
-    """A metric coarse thread with its pitch (``M6`` -> ``M6x1.0``); any other designation unchanged."""
-
-    return f"{thread}x{METRIC_COARSE_PITCH[thread]}" if thread in METRIC_COARSE_PITCH else thread
-
-
 def envelope_cylinder(envelope: PlanEnvelopeV1) -> tuple[float, float, float]:
     """``(diameter, z_min, z_max)`` of the scene's reserved cylinder about local +Z for a plan envelope: the cylinder
     itself, or the smallest cylinder about local +Z holding a BOX (conservative)."""
@@ -502,7 +493,7 @@ class _Projection:
             table = self.r.derive_options.customer_table
             if table is None:
                 raise _fail(AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT, "a customer table board without its table options")
-            return table.size_x_mm, table.size_y_mm, CUSTOMER_TABLE_THICKNESS_MM
+            return table.size_x_mm, table.size_y_mm, table.thickness_mm
         doc = self._identity_doc(board)
         return doc.size_x_mm, doc.size_y_mm, doc.thickness_mm
 
@@ -545,7 +536,9 @@ class _Projection:
             grid = self._hole_grid()
             pose = item.placement.pose_in_lab  # type: ignore[union-attr]
             origin = _inverse_apply(pose, (grid.origin_xy_mm[0], grid.origin_xy_mm[1], self._board_top()))
-            markers = board_hole_markers((origin[0], origin[1]), grid.pitch_mm, grid.count, origin[2], BOARD_HOLE_MARKER_RADIUS_MM)
+            slab = thickness if item.identity.kind is ItemIdentityKindV1.CUSTOMER_TABLE else None
+            markers = board_hole_markers((origin[0], origin[1]), grid.pitch_mm, grid.count, origin[2], BOARD_HOLE_MARKER_RADIUS_MM,
+                                         slab_thickness_mm=slab)
             return tessellate(primitives + markers, marker_primitives=len(markers))
         return tessellate(tuple(self._identity_doc(item).visual))
 
@@ -633,7 +626,7 @@ class _Projection:
             fastener = None
             if interface is not None and interface.fastener is not None:
                 fastener = MateFastenerV1(kind=interface.fastener.kind.value,
-                                          thread_designation=metric_designation(interface.fastener.thread))
+                                          thread_designation=interface_thread(interface.fastener.thread))
             rows.append((a.item_id, link.datum_a, b.item_id, link.datum_b, _relative(frame_a, frame_b),
                          interface.designation if interface is not None else None, fastener))
         return tuple(MateV1(mate_ref=f"mate-{n}", part_a_ref=a, datum_a=da, part_b_ref=b, datum_b=db, b_in_a=pose,
@@ -654,7 +647,7 @@ class _Projection:
             # the fixing screws are standard hardware, not lines of the design BOM
             rows.append(FixationV1(part_ref=item.item_id, mode=FixationModeV1.SLOT,
                                    board_holes=tuple(tuple(h) for h in fixation.board_holes),
-                                   fastener=FastenerNoteV1(thread_designation=metric_designation(fixation.thread),
+                                   fastener=FastenerNoteV1(thread_designation=interface_thread(fixation.thread),
                                                            on_commercial_bom=False)))
         return tuple(sorted(rows, key=lambda f: f.part_ref))
 
@@ -676,7 +669,7 @@ class _Projection:
         count = tuple(int(round((s - 2.0 * edge) / pitch)) + 1 for s in size)
         return BoardHoleGridV1(origin_xy_mm=(_clean(pose.position_mm[0] + edge, POSITION_DECIMALS),
                                              _clean(pose.position_mm[1] + edge, POSITION_DECIMALS)),
-                               pitch_mm=(pitch, pitch), count=count, thread_designation=metric_designation(thread))
+                               pitch_mm=(pitch, pitch), count=count, thread_designation=interface_thread(thread))
 
     def _breadboard(self) -> BreadboardV1:
         pose = self.board.placement.pose_in_lab  # type: ignore[union-attr]

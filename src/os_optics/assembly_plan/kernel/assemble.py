@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..designations import board_designation
 from .catalog import KBoard, KHolder, KMount, KPost, OpticMechanicsV1
 from .geometry import IDENTITY, Pose, Quat, Vec3, YawBox, q_conj, q_mul, rotate, snap_quat, snap_vec, sub, yaw_quaternion
 from .resolve import _fmt, _metric
@@ -130,7 +131,7 @@ def interface_designations(optic: OpticMechanicsV1, mount: KMount, post: KPost, 
     return {"OPTIC_IN_MOUNT": f"OD{_fmt(optic.size_mm, _DESIGNATION_DIGITS)}-SEAT",
             "MOUNT_ON_POST": _metric(mount.post_thread),
             "POST_IN_HOLDER": f"OD{_fmt(post.diameter_mm, _DESIGNATION_DIGITS)}-POST",
-            "HOLDER_ON_BOARD": f"{_metric(board.thread)}-GRID{_fmt(board.pitch_mm, _DESIGNATION_DIGITS)}"}
+            "HOLDER_ON_BOARD": board_designation(board.thread, board.pitch_mm)}
 
 
 def fixation_thread(holder: KHolder) -> str:
