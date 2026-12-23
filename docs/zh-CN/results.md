@@ -227,6 +227,21 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 
 若要对照不同膜系和传感器反射条件下的最亮像元与全片积分，可使用[鬼像采样测量](ghost-radiometry.md)。
 
+若倾斜或偏心触发 `GAUSSIAN_TWISTED_ASTIGMATISM`，高斯模型已无法沿两个轴独立传播光束。
+诊断中会列出所在表面、路径（`numerical_context.path_id`）以及未满足的对齐条件
+（`numerical_context.failed_alignment`）。如果下游光阑截断全部光瞳采样光线，也可能报告同一错误码。
+此时 `location` 指出无法计算透射功率的位置，`numerical_context.failed_alignment_surface_id`
+标识最初失配的表面，即使中途发生分束也会保留。`power_upper_bound_W` 给出透射功率上限。
+可按 `suggested_action` 的提示查看几何数据。
+对用 `--out-dir` 保存了完整光线数据的运行，将 `results rays` 的 `--path` 设为诊断中的
+`path_id`，查看这条路径穿过观测面时的光线。要分析视场光斑，可在像面上使用 `results imaging`，
+检查几何光斑均方根半径 `geometric_spot_rms_radius` 的状态。若光路分支，`arrays` 中该视场的
+`rays` 条目可能指向另一条路径。几何光斑无法恢复高斯光束宽度，也无法据此判定光强平衡是否达标。
+
+对光栅，`results grating-orders` 给出追迹得到的各衍射级次方向。对晶体、空间光调制器或透射图，
+可用 `results rays` 查看投影后的光线。梯度折射率棒内的两轴发生耦合时，
+高斯模型没有可替代的算法。仍可查看已记录的观测面交点处的主光线和光瞳采样光线。
+
 ```bash
 os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \
   --wavelength-nm 780 --shape 400 600 --pixel-pitch-mm 0.015 --launch-grid 128 \
@@ -242,6 +257,11 @@ NPZ 内的 `uv_mm`、`weights` 和 `pixels` 均为 float64 数组。`metadata_js
 未裁切的覆盖范围、主光线落点，以及发射、损失、窗内和窗外的权重。像素值是线性积分权重。
 更改输出窗口时，原始光线样本和权重保持不变。整图成像和采样方式见
 [全瞳几何成像](../engine/GEOMETRIC_IMAGE.md)。
+
+测量整图对比度时，请核对[亚像素采样误差](../engine/GEOMETRIC_IMAGE.md#contrast-at-subpixel-offsets)。
+在明暗列交替的合成图样中，主光线偏移 9/16 像素时，密集渲染的权重仍然守恒，但调制度从 1 降至 0.875。
+换用棋盘格图样，两个轴都偏移 9/16 像素时，调制度降至 0.765625。
+基准说明给出了在相同像元间距下与逐光线直接累积结果对比的方法。
 
 在均匀物方照明下，[直接照度积分](radiometry.md)可以从固定像高反追整个通光瞳，
 也可以从物方独立发射光线，复核有限宽圆环的平均值。

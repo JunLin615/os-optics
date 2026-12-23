@@ -258,6 +258,23 @@ the fine result available with `converged: false`.
 To compare the brightest pixel and integrated sensor power under different coating and
 sensor responses, use the [sampled ghost measurement](ghost-radiometry.md).
 
+If tilt or decenter produces `GAUSSIAN_TWISTED_ASTIGMATISM`, the Gaussian model cannot propagate the
+two axes independently. The issue names the surface, the path (`numerical_context.path_id`) and the
+failed alignment (`numerical_context.failed_alignment`). A later aperture can report the same code
+when every pupil sample is lost. Its `location` identifies the power measurement that failed,
+`numerical_context.failed_alignment_surface_id` identifies the original surface even after a split,
+and `power_upper_bound_W` bounds the transmitted power. Follow `suggested_action` for geometric data.
+On a run saved with `--out-dir` and full ray data, use `results rays` with `--path` set to the issue's
+`path_id` to inspect that path at monitor crossings. For a field spot, use `results imaging` at the
+image plane and check the state of `geometric_spot_rms_radius`. The field's `rays` entry in `arrays`
+can name a different path after a split. A ray spot cannot recover the Gaussian beam width or settle an
+intensity-balance requirement.
+
+For a grating, `results grating-orders` gives the traced order directions. For a crystal, spatial light
+modulator or transmission map, inspect the projected rays with `results rays`. In a gradient-index rod
+with coupled axes there is no alternative Gaussian calculation. The chief and pupil rays remain
+available at recorded monitor crossings.
+
 ```bash
 os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \
   --wavelength-nm 780 --shape 400 600 --pixel-pitch-mm 0.015 --launch-grid 128 \
@@ -276,6 +293,12 @@ the run identity, the uncropped support, chief position and the launched, lost, 
 weights. Pixels are integrated linear weights. Changing the output window preserves the ray
 samples and their weights. For extended scenes and sampling details, see
 [Full-pupil geometric image formation](../engine/GEOMETRIC_IMAGE.md).
+
+For contrast measurements on extended scenes, check [subpixel sampling error](../engine/GEOMETRIC_IMAGE.md#contrast-at-subpixel-offsets).
+In a synthetic alternating-column target, dense rendering at a 9/16-pixel chief offset reduced
+modulation from 1 to 0.875 while conserving weight. A checkerboard with that offset on both
+axes gave 0.765625. The benchmark shows how to obtain a direct-deposition reference at the
+same detector pitch.
 
 For a uniform object cone, [direct radiometry](radiometry.md) traces the full transmitted pupil
 at fixed image radii and independently checks finite annuli from the object side.
