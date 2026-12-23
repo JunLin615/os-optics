@@ -3,8 +3,10 @@ verdicts of ``verify``."""
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -158,6 +160,8 @@ def modes(plan: dict) -> dict[str, str]:
 ALL_JOBS = list(ci_plan.JOBS)
 FULL = {"3.11-lowest": "full", "3.14": "full"}
 FOCUSED = {"3.11-lowest": "focused", "3.14": "focused"}
+PRIMARY_FULL = {"3.11-lowest": "focused", "3.14": "full"}
+PRIMARY_ONLY = {"3.11-lowest": "none", "3.14": "focused"}
 NO_ENGINE = {"3.11-lowest": "none", "3.14": "none"}
 
 
@@ -184,7 +188,7 @@ def test_prose_beside_an_unchanged_example_in_an_engine_page_runs_nothing(repo):
 
 def test_what_a_program_reads_in_an_engine_page_runs_the_tests_that_read_it(repo):
     table = change(repo, {"docs/engine/GUIDE.md": "# Guide\n\nProse.\n\n| tolerance | 1e-9 |\n"})
-    assert modes(table) == FOCUSED and table["focused"] == ["tests/test_docs.py"]
+    assert modes(table) == PRIMARY_ONLY and table["focused"] == ["tests/test_docs.py"]
     assert "docs" not in table["selected"]
     readme = change(repo, {"docs/engine/README.md": "# Engine reference\n\nSee `tests/test_mid.py`.\n"})
     assert "candidate" not in readme["selected"] and readme["focused"] == ["tests/test_docs.py"]
@@ -287,34 +291,141 @@ def test_a_url_in_the_pypi_description_runs_the_candidate(repo):
     plan = change(repo, {"docs/engine/README.md": readme})
     assert "candidate" in plan["selected"]  # check_dist.py reads the repositories a shipped page names
 
-def test_a_leaf_module_runs_the_tests_that_import_it_on_both_legs(repo):
+#: The quick files of the miniature (one unmeasured test each): the baseline of any change to the package.
+QUICK = ["tests/test_recovery.py", "tests/test_shell_words.py"]
+
+
+def test_a_leaf_module_runs_its_tests_and_the_baseline_and_the_floor_leg_only_the_baseline(repo):
     plan = change(repo, {"src/os_optics/leaf.py": "def leaf():\n    return 1  # same\n"})
     assert modes(plan) == FOCUSED
-    # directly, through a helper and another module, and the test that reads every source file
-    assert plan["focused"] == ["tests/test_leaf.py", "tests/test_mid.py", "tests/test_scan.py"]
+    # directly, through a helper and another module, the test that reads every source file, and the quick files
+    assert plan["focused"] == sorted(["tests/test_leaf.py", "tests/test_mid.py", "tests/test_scan.py", *QUICK])
+    assert plan["floor"] == QUICK
     assert plan["selected"] == ["plan", "public-catalog", "engine", "repository"]
     outputs = plan["outputs"]
-    assert outputs["engine_tests"] == "tests/test_leaf.py tests/test_mid.py tests/test_scan.py"
+    assert outputs["engine_tests"].split() == plan["focused"] and outputs["engine_floor_tests"].split() == QUICK
     assert outputs["engine_markers"] == "not pyodide and not install"
     matrix = json.loads(outputs["engine_matrix"])["include"]
     assert {(entry["python"], entry["scope"], entry["shard"], entry["total"]) for entry in matrix} == {
         ("3.11-lowest", "focused", 1, 1), ("3.14", "focused", 1, 1)}
 
 
-def test_a_module_most_of_the_suite_imports_runs_the_whole_suite(repo):
-    # core.py is not on the shared-core list: test_core (through the package's re-export) and test_big reach it
+def test_a_module_most_of_the_suite_imports_directly_runs_the_whole_suite_on_the_primary_leg(repo):
+    # core.py is not on the shared-core list: test_core (through the package's re-export) and test_big import it
     plan = change(repo, {"src/os_optics/core.py": REPO["src/os_optics/core.py"] + "# more\n"})
-    assert modes(plan) == FULL
-    assert {"engine-pyodide", "evaluation"} <= set(plan["selected"])  # in the parity and benchmark closures
+    assert modes(plan) == PRIMARY_FULL and plan["floor"] == QUICK
     matrix = json.loads(plan["outputs"]["engine_matrix"])["include"]
-    assert len(matrix) == 20 and {entry["scope"] for entry in matrix} == {"full"}
-    assert plan["outputs"]["engine_tests"] == "" and plan["outputs"]["engine_markers"] == "not pyodide"
+    assert [entry["scope"] for entry in matrix if entry["python"] == "3.14"] == ["full"] * 10
+    assert plan["outputs"]["engine_tests"] == ""
+    assert plan["outputs"]["engine_markers"] == "not pyodide and not install"  # the floor leg's: a full leg has none
+    # in the parity closure, not the browser JSON interface: the reduced parity on one shard
+    assert "engine-pyodide" in plan["selected"] and plan["outputs"]["pyodide_tests"]
+    assert json.loads(plan["outputs"]["pyodide_matrix"])["include"] == [{"shard": 1, "total": 1}]
+
+
+def test_the_importers_of_a_module_are_taken_nearest_first_and_the_direct_ones_always():
+    def plan_with(direct: float, far: float) -> ci_plan.Plan:
+        weights = {"tests/test_direct.py": direct, "tests/test_far.py": far, "tests/test_rest.py": 10_000.0}
+        return ci_plan.plan_changes([("M", "src/os_optics/part.py")], ci_plan.Tree.from_files({
+            "src/os_optics/__init__.py": "", "src/os_optics/part.py": "part = 1\n",
+            "src/os_optics/hub.py": "from .part import part\n",
+            "tests/test_direct.py": "from os_optics.part import part\n\ndef test_direct():\n    assert part\n",
+            "tests/test_far.py": "from os_optics.hub import part\n\ndef test_far():\n    assert part\n",
+            "tests/test_rest.py": "def test_rest():\n    pass\n", ci_plan.WEIGHTS: json.dumps(weights)}))
+
+    assert plan_with(100, 100).focused == ["tests/test_direct.py", "tests/test_far.py"]
+    cut = plan_with(100, 2 * ci_plan.NEAR_SECONDS)
+    assert cut.focused == ["tests/test_direct.py"]
+    reason = dict(cut.reasons)["src/os_optics/part.py"]
+    assert "1 test file(s) that reach it from further away are not selected" in reason
+    assert plan_with(2 * ci_plan.NEAR_SECONDS, 100).focused == ["tests/test_direct.py"]
+
+
+def test_a_module_only_a_hub_imports_runs_its_named_tests_and_the_cheapest_nearest_ones():
+    # assembly_plan/bom.py is imported by its package alone, and most tests of the package together exceed the budget
+    names = {"test_part_orders": 30, "test_cheap": 20, "test_costly": 2 * ci_plan.NEAR_SECONDS, "test_apart": 25}
+    tests = {f"tests/{name}.py": f"from os_optics.hub import part\n\ndef {name}():\n    assert part\n"
+             for name in names}
+    tests["tests/test_apart.py"] = "def test_apart():\n    pass\n"  # "part" within another word, and no importer
+    plan = ci_plan.plan_changes([("M", "src/os_optics/part.py")], ci_plan.Tree.from_files({
+        "src/os_optics/__init__.py": "", "src/os_optics/part.py": "part = 1\n",
+        "src/os_optics/hub.py": "from .part import part\n", **tests, "tests/test_rest.py": "def test_rest():\n    pass\n",
+        ci_plan.WEIGHTS: json.dumps({f"tests/{name}.py": cost for name, cost in names.items()}
+                                    | {"tests/test_rest.py": 10_000})}))
+    assert plan.focused == ["tests/test_cheap.py", "tests/test_part_orders.py"]
+
+
+@pytest.fixture(scope="module")
+def this_repository():
+    """The plan of a modified module of this repository; one import index serves every module (it takes seconds)."""
+    root = str(SCRIPT.parents[2])
+    head = ci_plan.resolve("HEAD", root, fetch=False)
+    tree = ci_plan.git_tree(head, head, root)
+    index = ci_plan.Index(tree)
+
+    def plan(module: str) -> ci_plan.Plan:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(ci_plan, "Index", lambda *args: index)
+            return ci_plan.plan_changes([("M", f"src/os_optics/{module}")], tree)
+
+    return plan
+
+
+def test_every_numerical_module_is_in_the_shared_core_or_in_a_physics_domain():
+    source = SCRIPT.parents[2] / "src" / "os_optics"
+    prefixes = tuple(prefix for _, domain, _ in ci_plan.DOMAINS for prefix in domain)
+    numerical = [str(path.relative_to(source.parents[1])) for package in (
+        "optics", "math", "scene", "validation", "results", "diffraction", "evaluation", "network", "control", "layout",
+        "optical_solids") for path in (source / package).rglob("*.py") if path.name != "__init__.py"]
+    assert not [p for p in numerical if not ci_plan._under(p, ci_plan.SHARED_CORE) and not p.startswith(prefixes)]
+
+
+@pytest.mark.parametrize("module", ["_vendor/shared_contracts/optical_design/source.py", "contracts/optics.py",
+                                    "local/lowering.py", "validation/pipeline.py", "optics/surfaces/sag.py"])
+def test_contract_models_and_the_path_of_every_project_run_everything(this_repository, module):
+    plan = this_repository(module)
+    assert {info["mode"] for info in plan.legs.values()} == {"full"}
+    assert {"engine-pyodide", "evaluation"} <= set(plan.selected) and not plan.pyodide_reduced
+
+
+@pytest.mark.parametrize("module, test", [
+    ("assembly_plan/bom.py", "test_plan_bom"), ("cli_prescription.py", "test_prescription_import"),
+    ("cli_native.py", "test_native_library"), ("cli_assembly_plan.py", "test_assembly_plan_journey"),
+    ("cli_project.py", "test_project_configurations"), ("optical_view/solids.py", "test_optical_solids_bodies"),
+    ("local/sample_emission.py", "test_weak_signal_chain"), ("optics/polarization/faraday.py", "test_faraday_rotator"), ("results/modulator_field.py", "test_modulator_system")])
+def test_modules_of_this_repository_behind_a_hub_run_the_tests_written_for_them(this_repository, module, test):
+    plan = this_repository(module)
+    assert plan.legs[ci_plan.PRIMARY]["mode"] == "full" or f"tests/{test}.py" in plan.focused
+
+
+def test_a_physics_module_runs_the_tests_of_its_domain_that_enter_through_a_hub():
+    files = {**SMALL, "src/os_optics/optics/polarization/faraday.py": "def rotate():\n    return 1\n",
+             "tests/test_faraday_rotator.py": "def test_cli_run():\n    pass\n",
+             ci_plan.WEIGHTS: json.dumps({**json.loads(SMALL[ci_plan.WEIGHTS]), "tests/test_faraday_rotator.py": 9})}
+    tree = ci_plan.Tree.from_files(files)
+    assert "tests/test_faraday_rotator.py" in ci_plan.plan_changes(
+        [("M", "src/os_optics/optics/polarization/faraday.py")], tree).focused
+    assert "tests/test_faraday_rotator.py" not in ci_plan.plan_changes([("M", "src/os_optics/other.py")], tree).focused
+
+
+def test_the_anchors_and_domains_name_tests_and_sources_of_this_repository():
+    root = SCRIPT.parents[2]
+    tests = [path.name for path in (root / "tests").glob("test_*.py")]
+    sources = [str(path.relative_to(root)) for path in (root / "src").rglob("*.py")]
+    assert not [path for path in ci_plan.ANCHOR_TESTS if not (root / path).is_file()]
+    for name, prefixes, pattern in ci_plan.DOMAINS:
+        assert any(re.search(pattern, test) for test in tests), name
+        assert not [p for p in prefixes if not any(source.startswith(p) for source in sources)], name
+    for path in (*ci_plan.SHARED_CORE, *ci_plan.EVALUATION_INPUTS, *ci_plan.BROWSER_INTERFACE):
+        assert (root / path).exists(), path
 
 
 def test_a_shared_core_file_runs_both_legs_in_full_with_pyodide_and_evaluation(repo):
     plan = change(repo, {"src/os_optics/config.py": "TOLERANCE = 1e-10\n"})
     assert modes(plan) == FULL
     assert {"engine", "engine-pyodide", "evaluation", "public-catalog"} <= set(plan["selected"])
+    assert plan["outputs"]["pyodide_tests"] == "" and not plan["pyodide_reduced"]
+    assert len(json.loads(plan["outputs"]["pyodide_matrix"])["include"]) == ci_plan.PYODIDE_SHARDS
     assert "candidate" not in plan["selected"]
     version = change(repo, {"src/os_optics/_version.py": '__version__ = "1.1"\n'})
     assert modes(version) == FULL and "candidate" in version["selected"]
@@ -346,6 +457,7 @@ def test_a_deleted_test_file_runs_no_engine_tests(repo):
 
 def test_a_changed_test_file_runs_itself_and_its_marked_jobs(repo):
     plan = change(repo, {"tests/test_leaf.py": REPO["tests/test_leaf.py"] + "\ndef test_more():\n    pass\n"})
+    assert modes(plan) == FOCUSED and plan["floor"] == ["tests/test_leaf.py"]
     assert plan["focused"] == ["tests/test_leaf.py"] and plan["selected"] == ["plan", "public-catalog", "engine",
                                                                                "repository"]
     marked = change(repo, {"tests/test_packaging_and_pyodide.py": REPO["tests/test_packaging_and_pyodide.py"] + "\n"})
@@ -357,7 +469,7 @@ def test_a_changed_test_file_runs_itself_and_its_marked_jobs(repo):
 
 def test_a_fixture_runs_the_tests_that_name_it_or_its_directory(repo):
     plan = change(repo, {"tests/fixtures/designs/one.json": '{"a": 1}\n'})
-    assert plan["focused"] == ["tests/test_fixture.py"] and modes(plan) == FOCUSED
+    assert plan["focused"] == ["tests/test_fixture.py"] and modes(plan) == PRIMARY_ONLY
     added = change(repo, {"tests/fixtures/designs/two.json": "{}\n"})
     assert added["focused"] == ["tests/test_fixture.py"]
 
@@ -473,7 +585,7 @@ def test_other_changes_do_not_run_the_windows_job(repo):
     leaf = change(repo, {"src/os_optics/leaf.py": "def leaf():\n    return 2\n"})
     assert not runs_windows(leaf) and leaf["outputs"]["engine"] == "true"
     core = change(repo, {"src/os_optics/core.py": REPO["src/os_optics/core.py"] + "# more\n"})
-    assert not runs_windows(core) and modes(core) == FULL  # even a module that runs both legs in full
+    assert not runs_windows(core) and modes(core) == PRIMARY_FULL  # even a module that runs the whole suite
     shared = change(repo, {"src/os_optics/config.py": "TOLERANCE = 1e-10\n"})
     assert not runs_windows(shared) and modes(shared) == FULL
     assert not runs_windows(change(repo, {"tests/test_leaf.py": REPO["tests/test_leaf.py"] + "# more\n"}))
@@ -543,8 +655,8 @@ def test_the_github_outputs_are_written(repo, tmp_path_factory):
                                                         "GITHUB_STEP_SUMMARY": str(out / "s")})
     outputs = dict(line.split("=", 1) for line in (out / "o").read_text(encoding="utf-8").splitlines())
     assert set(outputs) == {"selected", "public_catalog", "engine", "pyodide", "browser", "repository", "candidate",
-                            "evaluation", "windows", "docs", "engine_matrix", "engine_tests", "engine_markers",
-                            "windows_tests"}
+                            "evaluation", "windows", "docs", "engine_matrix", "engine_tests", "engine_floor_tests",
+                            "engine_markers", "pyodide_matrix", "pyodide_tests", "windows_tests"}
     assert json.loads(outputs["selected"]) == ["plan", "public-catalog", "engine", "repository"]
     assert outputs["engine"] == "true" and outputs["docs"] == "false"
     assert (out / "s").read_text(encoding="utf-8").strip()
@@ -556,7 +668,7 @@ def test_focused_shards_follow_the_measured_seconds():
     files = {**tests, "tests/test_other.py": "def test_x():\n    pass\n",
              ".github/ci-shard-weights/engine.json": json.dumps(weights)}
     plan = ci_plan.plan_changes([("M", name) for name in list(tests)[:4]], ci_plan.Tree.from_files(files))
-    assert {leg: info["shards"] for leg, info in plan.legs.items()} == {"3.11-lowest": 3, "3.14": 3}  # 800 s / 300 s
+    assert {leg: info["shards"] for leg, info in plan.legs.items()} == {"3.11-lowest": 4, "3.14": 4}  # 800 s / 240 s
     one = ci_plan.plan_changes([("M", "tests/test_0.py")], ci_plan.Tree.from_files(files))
     assert one.legs["3.14"] == {"mode": "focused", "shards": 1}
 
@@ -578,6 +690,7 @@ SMALL = {
     "src/os_optics/other.py": "def other():\n    return 2\n",
     "tests/test_leaf.py": "from os_optics.leaf import leaf\n\ndef test_leaf():\n    assert leaf()\n",
     **{f"tests/test_filler_{index}.py": f"def test_filler_{index}():\n    pass\n" for index in range(20)},
+    ci_plan.WEIGHTS: json.dumps({f"tests/test_filler_{index}.py": 5 for index in range(20)}),
 }
 
 
@@ -617,7 +730,7 @@ def test_a_test_that_scans_the_built_wheel_runs_for_every_packaged_file():
     wheel = ("import subprocess, sys\n\ndef test_wheel_is_clean(tmp_path):\n"
              "    subprocess.run([sys.executable, '-m', 'build', '--wheel', '--outdir', str(tmp_path), '.'])\n")
     module = small_plan([("M", "src/os_optics/other.py")], {"tests/test_wheel_scan.py": wheel})
-    assert module.focused == ["tests/test_wheel_scan.py"]
+    assert "tests/test_wheel_scan.py" in module.focused
     data = small_plan([("M", "src/os_optics/data.json")], {"tests/test_wheel_scan.py": wheel})
     assert {"tests/test_wheel_scan.py", "tests/test_leaf.py"} <= set(data.focused)  # and the reader of its name
     assert "candidate" in data.selected
@@ -713,6 +826,85 @@ def test_a_failing_git_command_selects_everything(repo, monkeypatch, capsys):
     assert ci_plan.main(["plan", "--base", base, "--head", head, "--json"]) == 0
     plan = json.loads(capsys.readouterr().out)
     assert plan["everything"] and plan["selected"] == ALL_JOBS
+
+
+# ---------------------------------------------------------------------------------------------------------- landing
+
+
+def merged(repo: Path, *, stale: bool = False, edited: bool = False) -> tuple[str, str, str]:
+    """main, a topic head and their merge; ``stale``: main moved after the topic left it; ``edited``: the merge commit
+    changes a file of its own."""
+    git(repo, "checkout", "-q", "-b", "topic")
+    write(repo, {"src/os_optics/config.py": "TOLERANCE = 1e-10\n"})
+    topic = commit(repo)
+    git(repo, "checkout", "-q", "main")
+    if stale:
+        write(repo, {"docs/engine/GUIDE.md": "# Guide\n\nMore prose.\n"})
+        commit(repo)
+    base = git(repo, "rev-parse", "HEAD")
+    git(repo, "merge", "-q", "--no-ff", "--no-commit", "topic")
+    if edited:
+        write(repo, {"src/os_optics/leaf.py": "def leaf():\n    return 3\n"})
+    return base, topic, commit(repo)
+
+
+def test_a_merge_of_the_tree_its_pull_request_passed_with_is_proven(repo):
+    base, topic, head = merged(repo)
+    asked = []
+    assert ci_plan.landing_proof(base, head, lambda sha: asked.append(sha) or {7}, str(repo)) == topic
+    assert asked == [topic]
+    assert ci_plan.landing_proof(base, head, lambda sha: set(), str(repo)) is None  # no passed run
+    assert ci_plan.landing_proof(topic, head, lambda sha: {7}, str(repo)) is None  # another base than the push's
+    assert ci_plan.landing_proof(base, topic, lambda sha: {7}, str(repo)) is None  # not a merge
+
+    def unreadable(sha):
+        raise OSError("HTTP 403")
+    assert ci_plan.landing_proof(base, head, unreadable, str(repo)) is None
+
+
+@pytest.mark.parametrize("kind", ["stale", "edited"])
+def test_a_merge_of_a_tree_the_pull_request_did_not_test_is_not_proven(repo, kind):
+    base, _, head = merged(repo, **{kind: True})
+    assert ci_plan.landing_proof(base, head, lambda sha: {7}, str(repo)) is None
+
+
+def test_only_one_run_against_main_with_both_checks_passed_is_a_passed_suite(monkeypatch):
+    def run(name, suite, conclusion="success", app="github-actions"):
+        return {"name": name, "conclusion": conclusion, "app": {"slug": app}, "check_suite": {"id": suite}}
+
+    runs = {"plan": [run("plan", 1), run("plan", 2), run("plan", 4, app="other")],
+            "CI result": [run("CI result", 1), run("CI result", 2, "failure"), run("CI result", 3),
+                          run("CI result", 4)]}
+
+    def answer(request, timeout):
+        name = "plan" if "check_name=plan" in request.full_url else "CI result"
+        return io.BytesIO(json.dumps({"check_runs": runs[name]}).encode())
+
+    for name, value in {"GITHUB_API_URL": "https://api.invalid", "GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(ci_plan.urllib.request, "urlopen", answer)
+    # 2 failed, 3 is a run whose plan was not one against main, 4 is another app's
+    assert ci_plan.passed_suites("0" * 40) == {1}
+
+
+def test_a_proven_landing_runs_the_smoke_and_an_unproven_one_the_selection_of_the_change(repo, monkeypatch, capsys):
+    base, topic, head = merged(repo)
+    monkeypatch.chdir(repo)
+    for name in ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "PLAN_BASE", "GITHUB_EVENT_NAME"):
+        monkeypatch.delenv(name, raising=False)
+
+    def plan(event):
+        assert ci_plan.main(["plan", "--base", base, "--head", head, "--event", event, "--json"]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    monkeypatch.setattr(ci_plan, "landing_proof", lambda before, after: topic)
+    smoke = plan("push")
+    assert smoke["selected"] == ["plan", "public-catalog", "engine", "repository", "candidate"]
+    assert modes(smoke) == PRIMARY_ONLY and smoke["focused"] == QUICK
+    assert topic in smoke["reasons"][0]["reason"]
+    assert modes(plan("pull_request")) == FULL  # a pull request never takes the smoke
+    monkeypatch.setattr(ci_plan, "landing_proof", lambda before, after: None)
+    assert modes(plan("push")) == FULL
 
 
 # ----------------------------------------------------------------------------------------------------------- verify

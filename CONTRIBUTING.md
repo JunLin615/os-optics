@@ -112,30 +112,83 @@ pull request's own CI run, instead of running it again.
 | A copyable command or code example | The check that runs that example. The Python examples in [docs/engine/README.md](docs/engine/README.md) and [COMPOSITION.md](docs/engine/COMPOSITION.md) run in `tests/test_readme_examples.py` and `tests/test_composition.py`. Run the Python example in `README.md`, or a CLI example, from the checkout (`uv run --no-sync python`, `uv run --no-sync os-optics …`) or through the test of that command. `scripts/check_quickstart.py` keeps its own copy of the quickstart steps, which a change to those steps keeps in step. Install a wheel built with `scripts/build_dist.py` into a clean environment only for an example about installation, such as `pip install`, `uv tool install` or an extra. |
 | Repository tools: `scripts/`, `.github/scripts/`, `.github/workflows/` | The `repository tooling` job (changed-line Ruff, `pytest .github/scripts/tests scripts/tests`) and whatever runs the changed tool: `check_docs.py` in `docs`; `build_dist.py`, `check_dist.py`, `check_quickstart.py` and `local_assembly_smoke.py` in `candidate`; `run_browser_tests.py` in the browser job; `ci_evaluation_comparison.sh` in `engine evaluation comparison`; the shard script and its weights in the engine shards; the test of a script that has one, such as `tests/test_release_parity_script.py`. [ci.yml](.github/workflows/ci.yml) and its planner `.github/scripts/ci_plan.py` define and select every job, so a change to either runs all of them. `release.yml` never runs on a pull request: it runs for a published release and for its own manual build-only run. |
 | Tests and shared test inputs | The changed tests, and the jobs that read a changed input: the request fixtures in Pyodide parity, the fixture catalogs in the `candidate` assembly smoke, `benchmarks/bench_evaluation.py` in `tests/test_bench_evaluation.py` and the evaluation comparison, `tests/pyodide/` in the Pyodide jobs. `tests/conftest.py` and `tests/catalog_store_helpers.py` reach every engine test. |
-| One engine module, including one file under a broad directory such as `optics/` or `evaluation/` | Its tests (see the [tracing guide](docs/engine/DEVELOPMENT.md#tracing-decisions-and-their-tests) and the [ray tracer map](docs/engine/DEVELOPMENT.md#working-on-the-ray-tracer)) and the tests of its callers, such as the CLI tests for a CLI change. Add `pytest -m install` when packaging, entry points or installed behavior change, and the evaluation comparison when evaluation time can move. |
+| One engine module, including one file under a broad directory such as `results/` or `validation/` | Its tests (see the [tracing guide](docs/engine/DEVELOPMENT.md#tracing-decisions-and-their-tests) and the [ray tracer map](docs/engine/DEVELOPMENT.md#working-on-the-ray-tracer)) and the tests of its callers, such as the CLI tests for a CLI change. Add `pytest -m install` when packaging, entry points or installed behavior change, and the evaluation comparison when evaluation time can move. |
 | Printed commands and review output: `src/os_optics/client/shell_words.py` and the modules that import it (or stop importing it), `client/bom_review.py`, `output_files.py`, `tests/shell_harness.py`, the tests that import it, the tests in `WINDOWS_TESTS` (`.github/scripts/ci_plan.py`) and the helper modules and `conftest.py` they load | Their tests, and the `engine (Windows shells)` job: on a Windows runner it runs the `WINDOWS_TESTS` and any changed test that uses the harness with `OS_OPTICS_REQUIRE_SHELLS=1`, so the printed commands execute in Git Bash, Windows PowerShell 5.1 and PowerShell 7 and a missing shell fails. Nothing else starts it: not Markdown, other engine modules, the lock or `pyproject.toml`. |
 | The viewer (`src/os_optics/viewer`, `src/os_optics/optical_view`, the bundled three.js) or code that runs in Pyodide | The viewer and optical view tests, `scripts/run_browser_tests.py --require` for the page, and `pytest -m pyodide` for what the [parity harness](docs/engine/PYODIDE_COMPATIBILITY.md) runs: the JSON API, evaluation, assembly and the optical view payload. |
 | Dependencies | Runtime constraints in `pyproject.toml` or `uv.lock`: the native suite on each CI leg whose resolved versions change (3.11 takes the declared floors of numpy, scipy, pydantic and shapely and the rest from the lock, so a lock change reaches both; 3.14 takes the lock), and Pyodide parity when the range of a package Pyodide ships changes. The build and check pins in `scripts/*requirements*.txt`: the `candidate` build and checks, `pytest -m install` (it builds with those pins) and the build-pin test in `repository tooling`. The lint group: `repository tooling`. |
-| An input most results pass through, shown by what imports it, such as the tolerances in `config.py`, canonical hashing in `manifest`, the tracer path every packet takes, the contract models, or the supported Python range | The full native suite on both CI legs, Pyodide parity, and the evaluation comparison when evaluation time can move. |
+| An input most results pass through: the tolerances in `config.py`, `units.py`, canonical hashing in `manifest`, the shared mathematics in `math/`, ray transport in `optics/rays/`, surface geometry in `optics/surfaces/`, the contract models with their vendored bundle, the steps every Project takes (lowering, `scene/`, the validation pipeline and its metrics), the suite's own setup (`SHARED_CORE` in `.github/scripts/ci_plan.py`), or the supported Python range | The full native suite on both CI legs, the whole Pyodide parity, and the evaluation comparison when evaluation time can move. |
 
 [ci.yml](.github/workflows/ci.yml) encodes this table. Its `plan` job reads what the change adds, modifies, deletes or
-renames and selects the jobs that check it and what reads it: a changed module selects the tests whose imports reach it,
-a data file the code that names it, and a file no code names and no distribution holds nothing but the link check. In
+renames and selects the jobs that check it and what reads it: a changed module selects tests as described
+[below](#which-engine-tests-run), a data file the code that names it, and a file no code names and no distribution holds nothing but the link check. In
 Markdown, prose selects nothing; a changed heading, link or page selects the link check, a changed table, code span or
 code block the tests that read the page, and a new or changed command the check that runs it (an install command the
-candidate's clean install, an `os-optics` command the tests and quickstart that run that subcommand). An engine leg runs
-the selected test files in shards sized by their measured time, or the whole suite when they take half of its time. The
+candidate's clean install, an `os-optics` command the tests and quickstart that run that subcommand). The
 run summary lists the selected jobs, the engine legs and the reason for each path. `CI result` checks that every
 selected job succeeded and every other job was skipped; it is the one check the branch rules for `main` wait for, and
 for ordinary prose it follows `plan` alone.
 
 CI runs only for pull requests and after a merge to `main`. A pull request's run checks its current head, merged with
 its base branch, each time the pull request is opened, updated or reopened; a newer push cancels the older run. `main`
-accepts a change only as a pull request's merge commit (branch rules without bypass), so a push to `main` is a merge,
-and its run checks the selection for that merge against the previous `main`. Nothing else starts CI: no schedule, no
+accepts a change only as a pull request's merge commit (branch rules without bypass), so a push to `main` is a merge.
+When the merged tree is the tree the pull request already passed `CI result` with, on the same previous `main`, the run
+is a landing smoke: the distribution of the landed commit with its clean install and quickstart, and the baseline tests
+on Python 3.14. `plan` checks the parents, the trees and the pull request's check runs; if any of them does not match or
+cannot be read, the run makes the full selection for that merge. Nothing else starts CI: no schedule, no
 manual run and no push to another branch. Publishing is a separate operation (see [releases](#releases)).
 Design records under [openspec](openspec) describe checks as they were designed; this section decides which ones a
 change needs.
+
+### Which engine tests run
+
+A change to a package module runs, on Python 3.14 with the locked dependencies:
+
+- the tests that import it directly, then those further away by import distance while they fit 6 measured minutes beyond
+  the baseline (`NEAR_SECONDS`). What is left of that time goes to tests named after the module, then to the first
+  distance that did not fit as a whole, cheapest first;
+- the tests of its physics domain, such as polarization, imaging or optical solids (`DOMAINS`), however they reach it;
+- the baseline: every test file measured at 2 seconds or less, about half of the files, and the anchor tests (source
+  hygiene, references computed another way, reproducibility, one complete Project run).
+
+The oldest supported Python, at the declared dependency floors, runs the quick files and the changed tests. The Pyodide
+job leaves out its full JSON comparison unless the change touches the shared core or the browser JSON interface. When the
+selected tests take half of the suite's time, Python 3.14 runs all of it. The plan's summary says how many tests that
+reach a module from further away were not selected for it.
+
+A change to an input most results pass through, to the dependencies, to `ci.yml` or its planner, or to a path no rule
+covers runs the whole suite on both legs. Every release does too: its pull request changes `_version.py`. That run is
+where the tests left out of ordinary pull requests run before anything is published, so read a failure there as a
+possible regression from any change since the previous release. A change whose effects you know to reach further than its
+imports show needs those tests run locally, with the commands and results in the pull request; if the planner should have
+known, add the rule in the same pull request.
+
+### CI budget
+
+These are targets to design against. They are not a timeout, a merge check or a reason to skip a check a change needs.
+
+| Pull request | Feedback, first job to `CI result` | Runner minutes per revision, all jobs added up |
+| --- | --- | --- |
+| Prose and documentation | 2 minutes | 2 |
+| Ordinary change | median 5 minutes, 90% within 10 | median at most 45, aiming for 30 |
+| Shared core, dependencies, CI, release | about 20 minutes | about 250; expected, and named in the plan's summary |
+| Merge to `main` with the tested tree | 10 minutes | 15 |
+
+**Adding to it.** Price a new recurring job or a slow test in runner minutes in the pull request that adds it. Say what
+it catches that nothing else does, which changes trigger it, how often, and what it replaces. Remove duplicated work
+before adding shards, since each shard repeats about a minute of setup. A pull request that goes over budget for a good
+reason says so with its actual cost.
+
+**Measuring it.** Use the existing Actions records; add no job to measure CI. Group runs by the rows above. Feedback runs
+from the creation of the first applicable workflow run to the end of the last applicable gate, queue included: report the
+median and the nearest-rank 90th percentile of first attempts that succeeded, with the sample size and the retry rate.
+Runner minutes are the sum of all job durations. Track separately what one merged pull request costs over all its
+revisions, retries and its landing run, what cancelled runs waste, and new failures on `main`.
+
+**When it drifts.** Review at each release, and when the 90th percentile of ordinary pull requests stays above 10 minutes
+for two weeks. Look at the slowest steps, repeated work and any regression that got past a pull request. Then refresh
+[the shard weights](.github/ci-shard-weights) from measured times, or adjust the planner's rules. A regression that an
+ordinary pull request missed widens its rule (a domain, an anchor or the shared core), with a planner test that selects
+the missed check.
 
 **What a check asserts.** A blocking check covers behavior a program or a reader relies on: computed results,
 installed behavior, executable examples, valid links and anchors, a page for each supported language, tables generated

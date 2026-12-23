@@ -341,8 +341,9 @@ them in step, `tests/test_python_support.py`). The floor is empirical: the whole
 assembly validation and drawing of every fixture, schemas) is byte-identical across them apart from the descriptive
 `runtime` record. numpy 2.5 / scipy 1.18 need Python 3.12+, so `uv.lock` forks: 3.11 resolves numpy 2.4 / scipy 1.17.
 The dependency floors (`numpy 2.3`, `scipy 1.16`, `pydantic 2.11.5`, `shapely 2.1`) pass the suite on 3.11
-(`pydantic < 2.11.5` changes the generated JSON Schemas, which the contract-freeze test detects). CI runs the suite on
-3.11 with exactly those floors and on 3.14 with the lock. When raising the minimum, change `requires-python`,
+(`pydantic < 2.11.5` changes the generated JSON Schemas, which the contract-freeze test detects). CI tests 3.11 with
+exactly those floors and 3.14 with the lock: a change to the shared core or the dependencies, and every release, runs the
+suite on both, and other changes run it as [the engine test selection](../../CONTRIBUTING.md#which-engine-tests-run) says. When raising the minimum, change `requires-python`,
 `MIN_PYTHON`, the classifiers and the CI legs (`LEGS` in `.github/scripts/ci_plan.py`, and the floor install in
 `ci.yml`) together; before lowering it, repeat the comparison above.
 

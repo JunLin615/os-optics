@@ -5,13 +5,16 @@
 
 ``plan`` reads the changed paths (``git diff --name-status -M BASE HEAD``; a rename is a deletion of the old path and an
 addition of the new one) and gives every path one or more selections with a one-line reason (CONTRIBUTING.md, "Choose
-the checks"). Python modules select the Engine tests that import them, directly or through other modules (a static
-import graph of the head tree: every import statement, ``os_optics.`` module names in strings, the ``os-optics``
-command, and ``.py`` files a test reads by path); other files select the tests whose source names them or a directory
-holding them. The inputs most results pass through, and a test set worth half the suite or more, run the whole suite.
-A path no rule covers, no base, or a base that cannot be read selects everything. File contents come from the head
-commit (``git cat-file``), never from the working tree. The Engine legs run ``full`` (the 10 shards of today) or
-``focused`` (only the selected test files, on as many shards as their measured seconds need) or not at all.
+the checks"). Python modules select the Engine tests that import them, nearest importers first (a static import graph of
+the head tree: every import statement, ``os_optics.`` module names in strings, the ``os-optics`` command, and ``.py``
+files a test reads by path), the tests of their physics domain and the baseline; other files select the tests whose
+source names them or a directory holding them. The shared kernels run the whole suite on both Python legs. A path no
+rule covers, no base, or a base that cannot be read selects everything. File contents come from the head commit
+(``git cat-file``), never from the working tree. An Engine leg runs ``full`` (10 shards) or ``focused`` (only its
+selected test files, on as many shards as their measured seconds need) or not at all.
+
+A push to main whose tree is the tree its pull request already passed ``CI result`` with (``landing_proof``) runs the
+landing smoke; without that proof it runs the same selection as a pull request.
 
 ``verify`` passes when every selected job succeeded and every other job was skipped. Standard library only, Python
 3.11 or newer.
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import http.client
 import json
 import math
 import os
@@ -27,6 +31,8 @@ import re
 import subprocess
 import sys
 import tomllib
+import urllib.parse
+import urllib.request
 import warnings
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -36,10 +42,25 @@ JOBS = ("plan", "public-catalog", "engine", "engine-pyodide", "engine-browser", 
         "evaluation", "windows", "docs")
 #: The Engine legs: the oldest supported Python at the declared dependency floors, and 3.14 with uv.lock.
 LEGS = ("3.11-lowest", "3.14")
+#: The primary leg runs the affected tests; the floor leg runs the quick files and the changed tests, unless a rule
+#: selects both legs in full.
+FLOOR, PRIMARY = LEGS
 FULL_SHARDS = 10
-SECONDS_PER_SHARD = 300.0
-#: A focused set whose measured seconds reach this share of the whole suite runs the whole suite instead.
+SECONDS_PER_SHARD = 240.0
+#: A focused set whose measured seconds reach this share of the whole suite runs the whole suite on the primary leg.
 FULL_SHARE = 0.5
+#: The tests of a changed module are taken outward by import distance while their measured seconds, beyond the baseline,
+#: stay within this; the direct importers are always taken (``_Planner._near``). The hubs (the command line,
+#: ``local/evaluate.py``) join nearly every module to nearly every test, so following them to the end would select the
+#: suite for any change.
+NEAR_SECONDS = 360.0
+#: Every change to the package runs the test files measured at most this long (about half the files, 2 minutes) ...
+QUICK_FILE_SECONDS = 2.0
+#: ... and, on the primary leg, these: source hygiene, references computed another way, reproducible results and one
+#: complete Project run.
+ANCHOR_TESTS = ("tests/test_hygiene.py", "tests/test_optical_view_data_boundary.py", "tests/test_sequential_oracle.py",
+                "tests/test_determinism_manifest.py", "tests/test_local_optical_workflow.py",
+                "tests/test_model_scope_per_beam.py")
 SECONDS_PER_UNMEASURED_TEST = 1.0
 MIN_FILE_SECONDS = 0.5
 WEIGHTS = ".github/ci-shard-weights/engine.json"
@@ -47,11 +68,82 @@ SUMMARY_LINES = 200
 TEST_FILE = re.compile(r"^tests/test_[A-Za-z0-9_]+\.py$")
 ZERO = re.compile(r"^0+$")
 
-#: Inputs most results pass through: a change runs both legs in full, the Pyodide parity and the evaluation comparison.
-SHARED_CORE = ("src/os_optics/config.py", "src/os_optics/manifest/", "src/os_optics/contracts/",
-               "src/os_optics/__init__.py", "src/os_optics/_version.py", "src/os_optics/optics/rays/tracer.py",
+#: Inputs most results pass through (tolerances, hashing, the contract models with their vendored bundle, shared
+#: mathematics, ray transport and surface geometry, the path of every Project from its lowering through the scene to the
+#: evaluated metrics, the suite's setup): a change runs both legs in full, the whole Pyodide parity and the evaluation comparison.
+#: A release changes ``_version.py``, so its pull request runs all of them.
+SHARED_CORE = ("src/os_optics/config.py", "src/os_optics/units.py", "src/os_optics/manifest/",
+               "src/os_optics/contracts/", "src/os_optics/_vendor/", "src/os_optics/__init__.py",
+               "src/os_optics/_version.py", "src/os_optics/scene/", "src/os_optics/local/lowering.py",
+               "src/os_optics/local/compile.py", "src/os_optics/validation/pipeline.py",
+               "src/os_optics/validation/metrics.py", "src/os_optics/optics/radial.py",
+               "src/os_optics/math/", "src/os_optics/optics/rays/", "src/os_optics/optics/surfaces/",
                "tests/conftest.py", "tests/catalog_store_helpers.py")
 SHARED_CORE_IN_WHEEL_IDENTITY = ("src/os_optics/__init__.py", "src/os_optics/_version.py")
+#: Physics domains: a change under a prefix also runs the test files whose name matches, wherever they enter the Engine.
+#: Every module of the numerical packages is in the shared core or in a domain (test_ci_plan.py).
+DOMAINS = (
+    ("modulators", ("src/os_optics/optics/modulator.py", "src/os_optics/results/modulator_",
+                    "src/os_optics/native_library/modulators.py"), r"modulator"),
+    ("polarization", ("src/os_optics/optics/polarization/", "src/os_optics/validation/polarization_mixture.py"),
+     r"polari[sz]|jones|faraday|birefringent|crystal"),
+    ("interference", ("src/os_optics/optics/interference/", "src/os_optics/validation/superposition.py",
+                      "src/os_optics/validation/pair_selection.py", "src/os_optics/validation/window_bound.py"),
+     r"interfer|coheren|visibility|phase|pair|window_bound"),
+    ("nonlinear", ("src/os_optics/optics/nonlinear/", "src/os_optics/validation/nonlinear.py"),
+     r"shg|harmonic|nonlinear|crystal"),
+    ("materials and coatings", ("src/os_optics/optics/materials/", "src/os_optics/validation/coating_use.py",
+                                "src/os_optics/optics/attenuation.py", "src/os_optics/optics/complex_transmission.py"),
+     r"material|coating|crystal|catalog3_physics|tabulated|attenuat|neutral_density|transmission|bulk_loss"),
+    ("gaussian beams", ("src/os_optics/optics/gaussian/", "src/os_optics/optics/apertures.py"),
+     r"gaussian|aperture|astigmati|golden_lenses"),
+    ("fields and diffraction", ("src/os_optics/optics/fields/", "src/os_optics/diffraction/",
+                                "src/os_optics/results/field.py", "src/os_optics/results/focal_field.py",
+                                "src/os_optics/results/pupil_"), r"focal_field|pupil|sampled|irradiance"),
+    ("imaging", ("src/os_optics/results/imaging", "src/os_optics/results/sensor_imaging.py",
+                 "src/os_optics/results/through_focus.py", "src/os_optics/results/train_geometry.py",
+                 "src/os_optics/results/direct_pupil.py", "src/os_optics/local/sensor_imaging.py"),
+     r"imaging|through_focus|train_geometry|direct_pupil"),
+    ("power and radiometry", ("src/os_optics/results/radiometry.py", "src/os_optics/results/irradiance.py",
+                              "src/os_optics/results/ghost", "src/os_optics/validation/power.py",
+                              "src/os_optics/validation/exposures.py", "src/os_optics/validation/rating_conditions.py",
+                              "src/os_optics/validation/untraced.py", "src/os_optics/validation/scattered_light.py",
+                              "src/os_optics/local/sample_emission.py", "src/os_optics/results/detector.py",
+                              "src/os_optics/validation/detection.py", "src/os_optics/validation/observations.py"),
+     r"radiometry|power|rating|exposure|ghost|weak_signal|faint|scatter|detect"),
+    ("sampled light and traced rays", ("src/os_optics/validation/sampled_light.py", "src/os_optics/results/geometric_",
+                                       "src/os_optics/results/rays.py", "src/os_optics/results/sequential.py",
+                                       "src/os_optics/validation/ray_paths.py"),
+     r"sampled|weak_signal|extended_source|geometric|ray_paths|sequential"),
+    ("cavities and return paths", ("src/os_optics/validation/closed_returns.py",
+                                   "src/os_optics/validation/resonance.py", "src/os_optics/validation/return_work.py",
+                                   "src/os_optics/local/cavity"), r"cavity|return|start_and_certain"),
+    ("time and frequency", ("src/os_optics/validation/time_delay.py",), r"delay|pulse|spectral|spectrum"),
+    ("networks", ("src/os_optics/network/",), r"network"),
+    ("control and layout", ("src/os_optics/control/", "src/os_optics/layout/", "src/os_optics/optical_layout/",
+                            "src/os_optics/validation/alignment.py", "src/os_optics/validation/mechanical.py"),
+     r"control|layout|dof|tolerance|alignment"),
+    ("results and verdicts", ("src/os_optics/evaluation/", "src/os_optics/results/basis.py",
+                              "src/os_optics/results/export.py", "src/os_optics/results/handoff.py",
+                              "src/os_optics/results/model.py", "src/os_optics/results/quantity.py",
+                              "src/os_optics/results/tables.py", "src/os_optics/validation/affected.py",
+                              "src/os_optics/validation/descriptors.py", "src/os_optics/validation/outcome.py",
+                              "src/os_optics/validation/quantity_kinds.py", "src/os_optics/validation/scope.py",
+                              "src/os_optics/validation/target_parameters.py"),
+     r"result|evaluation|outcome|target|scope|basis|handoff|quantity|acceptance"),
+    ("optical solids", ("src/os_optics/optical_solids/", "src/os_optics/validation/solid_folds.py",
+                        "src/os_optics/optical_view/solids.py"),
+     r"solid|facet|edge_review|finite_rims|native_library"),
+)
+#: Where evaluation time is spent: a change here, in the benchmark's import closure, runs the evaluation comparison.
+EVALUATION_INPUTS = ("src/os_optics/optics/", "src/os_optics/validation/", "src/os_optics/evaluation/",
+                     "src/os_optics/diffraction/", "src/os_optics/results/", "src/os_optics/optical_solids/",
+                     "src/os_optics/scene/", "src/os_optics/local/")
+#: The browser JSON interface: a change runs the whole Pyodide parity. Other modules in its import closure run the
+#: ``reduced`` one: everything but the full JSON comparison of every case.
+BROWSER_INTERFACE = ("src/os_optics/local/json_api.py", "src/os_optics/local/api_registry.py")
+PYODIDE_SHARDS = 3
+PYODIDE_REDUCED = "not semantically_identical"
 #: The scripts a job runs, so a changed script, or a documented command that runs it, selects that job.
 SCRIPT_JOBS = {"scripts/check_docs.py": "docs", "scripts/build_dist.py": "candidate", "scripts/check_dist.py": "candidate",
                "scripts/release_guard.py": "candidate", "scripts/check_quickstart.py": "candidate",
@@ -759,6 +851,9 @@ class Selection:
     jobs: set[str] = field(default_factory=set)
     full_legs: set[str] = field(default_factory=set)
     focused: set[str] = field(default_factory=set)
+    floor: set[str] = field(default_factory=set)  # the tests of the floor leg besides the quick files
+    package: bool = False  # the package changed: the baseline runs
+    pyodide_full: bool = False
     install: bool = False
     reasons: dict[str, list[str]] = field(default_factory=dict)
     windows_tests: set[str] = field(default_factory=set)  # changed harness tests beyond WINDOWS_TESTS
@@ -769,9 +864,14 @@ class Selection:
         self.full_legs.update(full)
         self.focused.update(focused)
         self.install |= install
+        self.pyodide_full |= "engine-pyodide" in jobs  # the reduced parity is selected with ``reduced_parity``
         self.reasons.setdefault(path, [])
         if reason not in self.reasons[path]:
             self.reasons[path].append(reason)
+
+    def reduced_parity(self, path: str, reason: str) -> None:
+        self.add(path, reason)
+        self.jobs.add("engine-pyodide")
 
     def everything(self, path: str, reason: str, browser: bool = True) -> None:
         jobs = {"engine-pyodide", "candidate", "evaluation", "repository", "docs"}
@@ -790,26 +890,33 @@ class Plan:
     reasons: list[tuple[str, str]]
     everything: bool = False
     windows_tests: list[str] = field(default_factory=lambda: list(WINDOWS_TESTS))
+    floor: list[str] = field(default_factory=list)
+    pyodide_reduced: bool = False
 
     def outputs(self) -> dict[str, str]:
         include = []
         for leg in LEGS:
             mode, shards = self.legs[leg]["mode"], self.legs[leg]["shards"]
             include += [{"python": leg, "shard": k, "total": shards, "scope": mode} for k in range(1, shards + 1)]
-        focused = any(self.legs[leg]["mode"] == "focused" for leg in LEGS)
+        shards = 1 if self.pyodide_reduced else PYODIDE_SHARDS
+        parity = [{"shard": k, "total": shards} for k in range(1, shards + 1)]
         flags = {"public_catalog": "public-catalog", "engine": "engine", "pyodide": "engine-pyodide",
                  "browser": "engine-browser", "repository": "repository", "candidate": "candidate",
                  "evaluation": "evaluation", "windows": "windows", "docs": "docs"}
         result = {"selected": json.dumps(self.selected, separators=(",", ":"))}
         result.update({key: "true" if job in self.selected else "false" for key, job in flags.items()})
         result["engine_matrix"] = json.dumps({"include": include}, separators=(",", ":"))
-        result["engine_tests"] = " ".join(self.focused) if focused else ""
+        result["engine_tests"] = " ".join(self.focused)
+        result["engine_floor_tests"] = " ".join(self.floor)
+        result["pyodide_matrix"] = json.dumps({"include": parity}, separators=(",", ":"))
+        result["pyodide_tests"] = PYODIDE_REDUCED if self.pyodide_reduced else ""
         result["engine_markers"] = self.markers
         result["windows_tests"] = " ".join(self.windows_tests) if "windows" in self.selected else ""
         return result
 
     def as_json(self) -> dict:
         return {"selected": self.selected, "everything": self.everything, "legs": self.legs, "focused": self.focused,
+                "floor": self.floor, "pyodide_reduced": self.pyodide_reduced,
                 "focused_seconds": round(self.focused_seconds, 1), "suite_seconds": round(self.suite_seconds, 1),
                 "engine_markers": self.markers, "outputs": self.outputs(),
                 "reasons": [{"path": p, "reason": r} for p, r in self.reasons]}
@@ -823,6 +930,10 @@ class Plan:
         if self.focused:
             lines.append(f"- Focused: {len(self.focused)} test file(s), estimated {self.focused_seconds:.0f} s of "
                          f"{self.suite_seconds:.0f} s; markers `{self.markers}`")
+        if self.floor:
+            lines.append(f"- Python {FLOOR}: {len(self.floor)} test file(s)")
+        if "engine-pyodide" in self.selected:
+            lines.append(f"- Pyodide parity: {'reduced' if self.pyodide_reduced else 'whole'}")
         lines += ["", "| path | selection |", "| --- | --- |"]
         rows = [f"| `{path}` | {reason} |" for path, reason in self.reasons]
         if len(rows) > SUMMARY_LINES:
@@ -983,26 +1094,71 @@ class _Planner:
                              "engine-browser")
             return
         seeds = set(nodes).union(*(index.direct.get(n, set()) for n in nodes))
+        scanning: set[str] = set()
         if packaged:  # a file of the package: the tests that read every packaged file or a directory holding it
-            seeds |= index.scanners
+            scanning = index.tests_of(index.dependents(index.scanners))
             for directory in index.ancestors(path):
                 seeds |= index.readers_of_dir(directory)
         reached = index.dependents(seeds)
-        tests = index.tests_of(reached)
-        if any(node.startswith("scripts/tests/") for node in reached):
+        tests = self._near(path, seeds)
+        more = len(index.tests_of(reached) - tests - scanning)
+        if packaged or any(node.startswith("scripts/tests/") for node in reached):
             self.sel.add(path, "read by the repository tooling tests", "repository")
         seconds = self._seconds(tests)
         if tests and seconds >= FULL_SHARE * index.suite_seconds:
-            self.sel.add(path, f"{why}: {len(tests)} test files, {seconds:.0f} s, half the suite or more: both legs "
-                         "full", full=LEGS)
+            self.sel.add(path, f"{why}: {len(tests)} test files, {seconds:.0f} s, half the suite or more: "
+                         f"{PRIMARY} full", full=(PRIMARY,))
         elif tests:
             self.sel.add(path, f"{why}: {len(tests)} test file(s) focused, {seconds:.0f} s", focused=tests)
-        if any(n in index.pyodide_closure for n in nodes):
-            self.sel.add(path, "in the Pyodide parity closure", "engine-pyodide")
-        if any(n in index.evaluation_closure for n in nodes):
+        if more and seconds < FULL_SHARE * index.suite_seconds:
+            self.sel.add(path, f"{more} test file(s) that reach it from further away are not selected for it")
+        if scanning:
+            self.sel.add(path, f"{len(scanning)} test file(s) read every packaged file", focused=scanning)
+        if _under(path, BROWSER_INTERFACE):
+            self.sel.add(path, "the browser JSON interface: Pyodide", "engine-pyodide")
+        elif any(n in index.pyodide_closure for n in nodes):
+            self.sel.reduced_parity(path, "in the Pyodide parity closure: reduced parity")
+        if (not path.startswith("src/") or _under(path, EVALUATION_INPUTS)) and any(
+                n in index.evaluation_closure for n in nodes):
             self.sel.add(path, "in the evaluation benchmark closure", "evaluation")
         if not path.startswith("src/") and any(n in index.browser_closure for n in nodes):
             self.sel.add(path, "used by the real-browser tests", "engine-browser")
+
+    def _near(self, path: str, seeds: Iterable[str]) -> set[str]:
+        """The tests to run for ``path`` among those that reach ``seeds``: the tests that read or import them directly,
+        always, and each further import distance while all its tests fit ``NEAR_SECONDS``. What is left of that time goes
+        to the tests named after the file and then to the first distance that did not fit, cheapest first: behind a hub
+        the nearest tests come all at once."""
+        index, reached, layer, distance = self.index, set(seeds), set(seeds), 0
+        tests, beyond = index.tests_of(reached), set()
+        while layer := set().union(*(index.reverse.get(n, ()) for n in layer)) - reached:
+            reached |= layer
+            found = index.tests_of(layer) - tests
+            if distance and self._extra_seconds(tests | found) > NEAR_SECONDS:
+                beyond = found
+                break
+            tests, distance = tests | found, distance + 1
+        stem = path.rpartition("/")[2].split(".")[0].removeprefix("cli_").strip("_")
+        named = {t for t in index.tests_of(index.dependents(seeds)) - tests if re.search(rf"_{re.escape(stem)}[_.]", t)}
+        for candidates in (named, beyond - named):
+            for test in sorted(candidates, key=lambda t: (index.weights[t], t)):
+                if self._extra_seconds(tests | {test}) > NEAR_SECONDS:
+                    break
+                tests.add(test)
+        return tests
+
+    def _extra_seconds(self, tests: Iterable[str]) -> float:
+        """The measured seconds of ``tests`` beyond the baseline, which runs anyway."""
+        return self._seconds(t for t in tests if self.index.weights.get(t, 0) > QUICK_FILE_SECONDS
+                             and t not in ANCHOR_TESTS)
+
+    def _package(self, path: str) -> None:
+        """What any change to the package runs besides the tests that reach it: the baseline and its physics domain."""
+        self.sel.package = True
+        for name, prefixes, pattern in DOMAINS:
+            if path.startswith(prefixes):
+                tests = {t for t in self.index.tests if re.search(pattern, t.rpartition("/")[2])}
+                self.sel.add(path, f"{name}: {len(tests)} test file(s) of the domain", focused=tests)
 
     def _module(self, path: str, node: str, *, packaged: bool = False, why: str = "imported by") -> None:
         self._modules(path, [node], why, packaged=packaged)
@@ -1028,6 +1184,7 @@ class _Planner:
 
     def _install_tests(self, path: str, why: str) -> None:
         self.sel.add(path, f"{why}: install tests focused", focused=self.index.install_tests, install=True)
+        self.sel.floor |= self.index.install_tests  # on both legs: what installs is what each Python resolves
 
     # -- the rules
 
@@ -1305,6 +1462,8 @@ class _Planner:
         sel, index = self.sel, self.index
         deleted = status == "D"
         node = node_of(path)
+        if path.startswith("src/"):
+            self._package(path)
         if path.endswith(".py"):
             in_src = path.startswith("src/")
             why = "importers of the deleted module" if deleted else "imported by"
@@ -1322,6 +1481,7 @@ class _Planner:
                     sel.add(path, "viewer or optical view: browser", "engine-browser")
             elif TEST_FILE.match(path) and not deleted:
                 sel.add(path, "changed test file", focused={path})
+                sel.floor.add(path)
                 if path in index.pyodide_tests:
                     sel.add(path, "has Pyodide tests", "engine-pyodide")
                 if path in index.install_tests:
@@ -1349,24 +1509,28 @@ class _Planner:
         jobs = set(sel.jobs)
         if not _evaluation_allowed(self.event):
             jobs.discard("evaluation")
-        install = sel.install or bool(sel.full_legs)
+        install = sel.install or FLOOR in sel.full_legs  # a full leg runs the install tests whatever the markers
         excluded = set(index.browser_tests) | index.pyodide_only | (set() if install else index.install_only)
-        focused = sorted(f for f in sel.focused if f in index.paths and TEST_FILE.match(f) and f not in excluded)
-        seconds = self._seconds(focused)
-        too_big = bool(focused) and seconds >= FULL_SHARE * index.suite_seconds
-        legs = {}
+        quick = {t for t in index.tests if index.weights[t] <= QUICK_FILE_SECONDS} if sel.package else set()
+        anchors = set(ANCHOR_TESTS) if sel.package else set()
+        wanted = {PRIMARY: sel.focused | quick | anchors, FLOOR: sel.floor | quick}
+        legs, files = {}, {}
         for leg in LEGS:
+            chosen = sorted(f for f in wanted[leg] if f in index.paths and TEST_FILE.match(f) and f not in excluded)
+            seconds = self._seconds(chosen)
+            too_big = leg == PRIMARY and bool(chosen) and seconds >= FULL_SHARE * index.suite_seconds
+            if too_big and leg not in sel.full_legs:
+                sel.reasons.setdefault("*", []).append(f"the focused set is half the suite or more ({seconds:.0f} s): "
+                                                       f"{leg} full")
+            files[leg] = []
             if leg in sel.full_legs or too_big:
                 legs[leg] = {"mode": "full", "shards": FULL_SHARDS}
-            elif focused:
-                shards = min(max(math.ceil(seconds / SECONDS_PER_SHARD), 1), FULL_SHARDS, len(focused))
+            elif chosen:
+                files[leg] = chosen
+                shards = min(max(math.ceil(seconds / SECONDS_PER_SHARD), 1), FULL_SHARDS, len(chosen))
                 legs[leg] = {"mode": "focused", "shards": shards}
             else:
                 legs[leg] = {"mode": "none", "shards": 0}
-        if too_big:
-            install = True
-            sel.reasons.setdefault("*", []).append(f"the focused set is half the suite or more ({seconds:.0f} s): "
-                                                   "both legs full")
         if any(legs[leg]["mode"] != "none" for leg in LEGS):
             jobs.add("engine")
         if jobs & {"engine", "engine-pyodide", "engine-browser"}:
@@ -1374,11 +1538,11 @@ class _Planner:
         jobs.add("plan")
         markers = "not pyodide" if install else "not pyodide and not install"
         reasons = [(path, "; ".join(why) if why else "no job") for path, why in sel.reasons.items()]
-        focused_out = focused if any(legs[leg]["mode"] == "focused" for leg in LEGS) else []
         covered = {test.split("::", 1)[0] for test in WINDOWS_TESTS}
         windows = [*WINDOWS_TESTS, *sorted(t for t in sel.windows_tests if t in index.paths and t not in covered)]
-        return Plan([job for job in JOBS if job in jobs], legs, focused_out, self._seconds(focused_out),
-                    index.suite_seconds, markers, reasons, windows_tests=windows)
+        return Plan([job for job in JOBS if job in jobs], legs, files[PRIMARY], self._seconds(files[PRIMARY]),
+                    index.suite_seconds, markers, reasons, windows_tests=windows, floor=files[FLOOR],
+                    pyodide_reduced="engine-pyodide" in jobs and not sel.pyodide_full)
 
 
 def plan_changes(changes: Sequence[tuple[str, str]], tree: Tree, event: str = "pull_request") -> Plan:
@@ -1391,6 +1555,71 @@ def plan_changes(changes: Sequence[tuple[str, str]], tree: Tree, event: str = "p
             plan.reasons = [(path, "defines or plans every CI job: everything")]
             return plan
     return planner.run()
+
+
+# ------------------------------------------------------------------------------------------------------------ landing
+
+
+def passed_suites(commit: str) -> set[int]:
+    """The check suites of ``commit`` in which this workflow's ``plan`` (named so only for a pull request against main)
+    and ``CI result`` both succeeded, from the checks API. Raises when it cannot be read."""
+    names: dict[int, set[str]] = defaultdict(set)
+    for name in ("plan", "CI result"):
+        query = urllib.parse.urlencode({"check_name": name, "per_page": 100})
+        request = urllib.request.Request(
+            f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/commits/{commit}/check-runs?{query}",
+            headers={"Accept": "application/vnd.github+json", "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}"})
+        with urllib.request.urlopen(request, timeout=20) as response:
+            runs = json.load(response)["check_runs"]
+        for run in runs:
+            if run["name"] == name and run["conclusion"] == "success" and run["app"]["slug"] == "github-actions":
+                names[run["check_suite"]["id"]].add(name)
+    return {suite for suite, found in names.items() if len(found) == 2}
+
+
+def landing_proof(base: str, head: str, suites: Callable[[str], set[int]] = passed_suites,
+                  cwd: str | None = None) -> str | None:
+    """The pull-request head whose passed ``CI result`` covers the pushed merge ``head``, or ``None``.
+
+    The merge must have ``base`` (main before the push) and that head as its parents, the head must already contain
+    ``base`` and the two trees must be equal: then the pull request's trial merge had this same tree and base, so its
+    run made this same selection on these same files. Anything else, or an unreadable answer, is no proof."""
+    try:
+        parents = _git(["rev-list", "--parents", "-n", "1", head], cwd).decode().split()[1:]
+        if len(parents) != 2 or parents[0] != base:
+            return None
+        topic = parents[1]
+        if _git(["merge-base", base, topic], cwd).decode().strip() != base:
+            return None
+        if _git(["rev-parse", f"{head}^{{tree}}"], cwd) != _git(["rev-parse", f"{topic}^{{tree}}"], cwd):
+            return None
+        return topic if suites(topic) else None
+    except (subprocess.CalledProcessError, http.client.HTTPException, OSError, LookupError, TypeError,
+            ValueError) as error:
+        print(f"no landing proof: {type(error).__name__}: {error}", file=sys.stderr)
+        return None
+
+
+def landing_smoke(plan: Plan, tree: Tree, topic: str) -> Plan:
+    """What a proven landing still runs of ``plan``: the link check and tooling as selected and, when anything else was
+    selected, the distribution of the landed commit and the baseline on the primary leg."""
+    jobs = {"plan"} | ({"docs", "repository"} & set(plan.selected))
+    legs = {leg: {"mode": "none", "shards": 0} for leg in LEGS}
+    tests: list[str] = []
+    seconds = 0.0
+    if set(plan.selected) - {"plan", "docs", "repository"}:
+        index = Index(tree)
+        excluded = set(index.browser_tests) | index.pyodide_only | index.install_only
+        tests = sorted(t for t in index.tests if t not in excluded
+                       and (t in ANCHOR_TESTS or index.weights[t] <= QUICK_FILE_SECONDS))
+        seconds = sum(index.weights[t] for t in tests)
+        jobs.add("candidate")
+        if tests:
+            jobs |= {"engine", "public-catalog"}
+            legs[PRIMARY] = {"mode": "focused", "shards": max(math.ceil(seconds / SECONDS_PER_SHARD), 1)}
+    reason = f"this tree passed CI result at the pull request's head {topic}: landing smoke"
+    return Plan([job for job in JOBS if job in jobs], legs, tests, seconds, plan.suite_seconds,
+                "not pyodide and not install", [("*", reason)])
 
 
 # ------------------------------------------------------------------------------------------------------------- verify
@@ -1477,7 +1706,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         plan = plan_everything(f"base {base} cannot be resolved: everything", event)
     else:
         try:
-            plan = plan_changes(git_changes(resolved, head), git_tree(resolved, head), event)
+            tree = git_tree(resolved, head)
+            plan = plan_changes(git_changes(resolved, head), tree, event)
+            if event == "push" and (topic := landing_proof(resolved, head)):
+                plan = landing_smoke(plan, tree, topic)
         except subprocess.CalledProcessError as error:  # the diff or a blob of the commits cannot be read
             plan = plan_everything(f"git failed ({' '.join(map(str, error.cmd[:3]))}): everything", event)
     _write(os.environ.get("GITHUB_OUTPUT"), github_outputs(plan.outputs()))
