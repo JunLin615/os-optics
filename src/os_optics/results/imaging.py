@@ -72,7 +72,9 @@ is its own state and reason (a field that is not a beam source: ``NOT_APPLICABLE
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -766,77 +768,113 @@ def _launch_rim_arrivals(rays: FieldRays) -> int:
     return int(np.count_nonzero(rays.arrived & (np.hypot(x, y) >= rays.grid.radius - rays.grid.step)))
 
 
+#: The rays of every line of a source at the plane: ``(source, preferred, count, radius, crossing) -> {wavelength: FieldRays}``.
+Traces = Callable[[str, dict[tuple[str, float], str], int, float, "int | None"], dict[float, FieldRays]]
+
+
 def imaging(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
     """The imaging analysis of the run ``results`` at the observation plane ``monitor`` (module docstring)."""
 
-    parsed = parse_request(request)
-    if results.request is None:
-        raise ResultsError("REQUEST_NOT_AVAILABLE", "this run carries no Engine request (engine_request.json): its light cannot be traced again")
-    plane = results._observation(monitor).plane
-    lines, preferred, refused = _fields(results, monitor, parsed)
-    spectra = {}
-    if parsed.polychromatic:
-        components = ValidationRequest.model_validate(results.request).project.components
-        sources = {item.source.source_id: item.source for item in components if item.source is not None}
-        wanted = parsed.fields or sorted({source for source, _ in preferred})
-        # The first selected source line fixes the common reference, independent of path or weight ordering.
-        order = {source: pos for pos, source in enumerate(wanted)}
-        lines.sort(key=lambda line: (order[line[0]], line[2]))
-        for source in wanted:
-            if source in refused:
-                continue
-            if source not in sources or source in spectra:
-                raise ImagingError(IMAGING_INVALID, f"polychromatic fields must identify distinct sources of the request ({source})")
-            selected = {i: w for src, w, i in lines if src == source}
-            try:
-                weights = selected_weights(sources[source], parsed, selected, WAVELENGTH_MATCH_NM)
-            except ValueError as exc:
-                raise ImagingError(IMAGING_INVALID, str(exc)) from None
-            spectra[source] = Spectrum(source, weights, by_flux=parsed.spectral_normalization == TRANSMITTED_FLUX)
-    settings = {"request": settings_request(parsed, SELECTION_DEFAULTS), "monitor": monitor, "random_seed": None,
-                "sampling": "a square grid of rays over the launch disc, deterministic"}
-    models: list[ModelBasis] = [ModelBasis(model_id=GEOMETRIC_MODEL_ID, name="geometric ray bundle of the traced rays", version=IMAGING_ANALYSIS_VERSION,
-                                           assumptions=("the traced rays of a uniformly lit pupil; the geometric MTF stands for the MTF where the wavefront error is large",))]
-    quantities: list[Quantity] = []
-    arrays: dict[str, Any] = {"conventions": {
-        "plane": "the point spread function, the spot and the MTF lie on the plane normal to the image-space axis (the rays' mean direction) through the reference point",
-        "axes": "tangential: the projection of the image plane's normal on that plane (the image plane's u axis on axis); sagittal: axis x tangential",
-        "units": "um for positions, cycles/mm for frequencies, waves at the field's wavelength for the wavefront, 1/um^2 for the normalized point spread function",
-    }}
-    for source in refused:
-        quantities.append(Quantity(quantity_id=f"{source}.field", name="imaging field", scope=QuantityScope(source_id=source, observation_id=monitor),
-                                   state=QuantityState.NOT_APPLICABLE, reason="FIELD_NOT_A_BEAM_SOURCE", basis=GEOMETRIC_MODEL_ID,
-                                   message=f"{source} is not a beam source of this run (an extended emitter, or no such source)"))
-    findings = _scope_findings(results, monitor)
-    for source, wavelength, index in lines:
-        start = len(quantities)
-        _analyse_field(results, monitor, parsed, plane, source, wavelength, index, preferred, models, quantities, arrays, spectra.get(source))
-        marks = _field_marks(findings, _field_light(results, monitor, source, index, preferred.get((source, wavelength)),
-                                                    parsed.crossing_index)) if findings else []
+    analysis = ImagingAnalysis(results, monitor, parse_request(request))
+    for line in analysis.lines:
+        analysis.add(*line)
+    return analysis.document()
+
+
+class ImagingAnalysis:
+    """One imaging analysis, line by line: ``add`` every entry of ``lines`` in order, then read ``document``.
+
+    ``traces`` supplies the rays (default: each call traces the run again) and ``plane`` the frame they are read in (default: the
+    run's own plane). ``displacement`` goes into the settings, so an analysis at another position has another settings hash."""
+
+    def __init__(self, results: Any, monitor: str, parsed: ImagingRequestV1, *, traces: Traces | None = None, plane: Any = None,
+                 displacement: dict[str, Any] | None = None) -> None:
+        if results.request is None:
+            raise ResultsError("REQUEST_NOT_AVAILABLE", "this run carries no Engine request (engine_request.json): its light cannot be traced again")
+        self.results, self.monitor, self.request = results, monitor, parsed
+        self.traces: Traces = traces if traces is not None else partial(_trace, results, monitor)
+        self.plane = plane if plane is not None else results._observation(monitor).plane
+        self.lines, self.preferred, refused = _fields(results, monitor, parsed)
+        self.spectra = _spectra(results, parsed, self.lines, self.preferred, refused) if parsed.polychromatic else {}
+        self.settings = {"request": settings_request(parsed, SELECTION_DEFAULTS), "monitor": monitor, "random_seed": None,
+                         "sampling": "a square grid of rays over the launch disc, deterministic", **(displacement or {})}
+        self.models: list[ModelBasis] = [ModelBasis(
+            model_id=GEOMETRIC_MODEL_ID, name="geometric ray bundle of the traced rays", version=IMAGING_ANALYSIS_VERSION,
+            assumptions=("the traced rays of a uniformly lit pupil; the geometric MTF stands for the MTF where the wavefront error is large",))]
+        self.quantities: list[Quantity] = []
+        self.arrays: dict[str, Any] = {"conventions": {
+            "plane": "the point spread function, the spot and the MTF lie on the plane normal to the image-space axis (the rays' mean direction) through the reference point",
+            "axes": "tangential: the projection of the image plane's normal on that plane (the image plane's u axis on axis); sagittal: axis x tangential",
+            "units": "um for positions, cycles/mm for frequencies, waves at the field's wavelength for the wavefront, 1/um^2 for the normalized point spread function",
+        }}
+        for source in refused:
+            self.quantities.append(Quantity(quantity_id=f"{source}.field", name="imaging field", scope=QuantityScope(source_id=source, observation_id=monitor),
+                                            state=QuantityState.NOT_APPLICABLE, reason="FIELD_NOT_A_BEAM_SOURCE", basis=GEOMETRIC_MODEL_ID,
+                                            message=f"{source} is not a beam source of this run (an extended emitter, or no such source)"))
+        self.findings = _scope_findings(results, monitor)
+
+    def add(self, source: str, wavelength: float, index: int) -> None:
+        """Analyse one line."""
+
+        quantities, start = self.quantities, len(self.quantities)
+        _analyse_field(self.results, self.monitor, self.request, self.plane, source, wavelength, index, self.preferred, self.models, quantities,
+                       self.arrays, self.spectra.get(source), traces=self.traces)
+        marks = _field_marks(self.findings, _field_light(self.results, self.monitor, source, index, self.preferred.get((source, wavelength)),
+                                                         self.request.crossing_index)) if self.findings else []
         if marks:
             quantities[start:] = [outside_model(q, marks) for q in quantities[start:]]
             # A withheld curve has no number to which a value_basis could attach. Preserve
             # the run's checks with the affected field, separate from the grid diagnostics.
             withheld = [q.quantity_id for q in quantities[start:] if q.reason in ("COATING_OUT_OF_RANGE", "PUPIL_UNRESOLVED")]
             if withheld:
-                arrays[f"{source}#{index}.rays"]["transfer_validity"] = {
+                self.arrays[f"{source}#{index}.rays"]["transfer_validity"] = {
                     "quantity_ids": withheld,
                     "checks": [c.model_dump(mode="json") for _, kinds, checks in marks if kinds for c in checks],
                 }
-    for spectrum in spectra.values():
-        spectrum.report(parsed, monitor, models, quantities, arrays, MTF_STEPS, MTF_TOLERANCE)
-    identity = results.identity()
-    version = IMAGING_ANALYSIS_VERSION
-    if parsed.polychromatic:
-        version = TRANSMITTED_FLUX_VERSION if parsed.spectral_normalization == TRANSMITTED_FLUX else POLYCHROMATIC_VERSION
-    return document(IMAGING_ANALYSIS, version, settings, completed(), engine_input_hash=identity.get("engine_input_hash"),
-                    run_result_hash=identity.get("result_hash"), models=models, quantities=quantities, arrays=arrays,
-                    engine_build_id=results.engine_build_id, configuration_id=identity.get("configuration_id"))
+
+    def document(self) -> AnalysisResultV1:
+        """The analysis document of the lines added, with the combined spectra."""
+
+        parsed = self.request
+        for spectrum in self.spectra.values():
+            spectrum.report(parsed, self.monitor, self.models, self.quantities, self.arrays, MTF_STEPS, MTF_TOLERANCE)
+        identity = self.results.identity()
+        version = IMAGING_ANALYSIS_VERSION
+        if parsed.polychromatic:
+            version = TRANSMITTED_FLUX_VERSION if parsed.spectral_normalization == TRANSMITTED_FLUX else POLYCHROMATIC_VERSION
+        return document(IMAGING_ANALYSIS, version, self.settings, completed(), engine_input_hash=identity.get("engine_input_hash"),
+                        run_result_hash=identity.get("result_hash"), models=self.models, quantities=self.quantities, arrays=self.arrays,
+                        engine_build_id=self.results.engine_build_id, configuration_id=identity.get("configuration_id"))
+
+
+def _spectra(results: Any, parsed: ImagingRequestV1, lines: list[tuple[str, float, int]], preferred: dict[tuple[str, float], str],
+             refused: list[str]) -> dict[str, Spectrum]:
+    """The combined spectrum of each source asked for, with ``lines`` sorted into the order the sources and lines share a frame in."""
+
+    spectra: dict[str, Spectrum] = {}
+    components = ValidationRequest.model_validate(results.request).project.components
+    sources = {item.source.source_id: item.source for item in components if item.source is not None}
+    wanted = parsed.fields or sorted({source for source, _ in preferred})
+    # The first selected source line fixes the common reference, independent of path or weight ordering.
+    order = {source: pos for pos, source in enumerate(wanted)}
+    lines.sort(key=lambda line: (order[line[0]], line[2]))
+    for source in wanted:
+        if source in refused:
+            continue
+        if source not in sources or source in spectra:
+            raise ImagingError(IMAGING_INVALID, f"polychromatic fields must identify distinct sources of the request ({source})")
+        selected = {i: w for src, w, i in lines if src == source}
+        try:
+            weights = selected_weights(sources[source], parsed, selected, WAVELENGTH_MATCH_NM)
+        except ValueError as exc:
+            raise ImagingError(IMAGING_INVALID, str(exc)) from None
+        spectra[source] = Spectrum(source, weights, by_flux=parsed.spectral_normalization == TRANSMITTED_FLUX)
+    return spectra
 
 
 def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane: Any, source: str, wavelength: float, index: int,
                    preferred: dict[tuple[str, float], str], models: list[ModelBasis], quantities: list[Quantity], arrays: dict[str, Any],
-                   spectrum: Spectrum | None = None) -> None:
+                   spectrum: Spectrum | None = None, *, traces: Traces) -> None:
     # a line's ids carry its spectral index, the run's identity of the line (as in its path ids, <source>#<index>); the wavelength
     # is in the scope at full precision: two lines closer than any display format stay distinct
     prefix = f"{source}#{index}."
@@ -864,7 +902,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
                                    value=None if value is None else _sig(value), values_ref=values_ref, basis=basis, convergence=convergence))
 
     def trace(radius: float, size: int) -> FieldRays | None:
-        return _trace(results, monitor, source, preferred, size, radius, request.crossing_index).get(wavelength)
+        return traces(source, preferred, size, radius, request.crossing_index).get(wavelength)
 
     def undersampled(detail: str) -> None:
         add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.OUT_OF_MODEL_SCOPE,

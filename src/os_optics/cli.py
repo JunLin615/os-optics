@@ -722,11 +722,13 @@ def _design_schema(which: str) -> dict:
     from .contracts.network import LinearOpticalNetworkV1
     from .contracts.sensor_imaging import SensorImagingRequestV1
     from .contracts.source_field import FieldRequestV1
+    from .contracts.through_focus import ThroughFocusImagingRequestV1
 
     model = {"project": ProjectDocumentV2, "local-validation": LocalValidationRecordV1, "catalog": PublicOpticalCatalogV2,
              "optical-scene": OpticalSimulationSceneV1, "assembly-validation": AssemblyLocalValidationV1,
              "linear-optical-network": LinearOpticalNetworkV1, "pupil-field-request": PupilFieldRequestV1, "detector-model": DetectorModelV1,
-             "focal-field-request": FocalFieldRequestV1, "imaging-request": ImagingRequestV1, "sensor-imaging-request": SensorImagingRequestV1, "ghost-request": GhostRequestV1,
+             "focal-field-request": FocalFieldRequestV1, "imaging-request": ImagingRequestV1, "through-focus-imaging-request": ThroughFocusImagingRequestV1,
+             "sensor-imaging-request": SensorImagingRequestV1, "ghost-request": GhostRequestV1,
              "field-request": FieldRequestV1, "modulator-field-request": ModulatorFieldRequestV1, "analysis-result": AnalysisResultV1}[which]
     return model.model_json_schema(by_alias=True)
 
@@ -850,10 +852,10 @@ def _main(argv: list[str] | None, prog: str, started: dict | None = None) -> int
     add_status_contract_argument(p_val)
     p_schema = sub.add_parser("schema", help="print a JSON Schema: design project / local-validation / catalog / optical-scene / "
                                              "assembly-validation / linear-optical-network / pupil-field-request / detector-model, an analysis request "
-                                             "(focal-field-request / imaging-request / sensor-imaging-request / ghost-request / field-request / modulator-field-request) or an analysis-result, or Engine request / result")
+                                             "(focal-field-request / imaging-request / through-focus-imaging-request / sensor-imaging-request / ghost-request / field-request / modulator-field-request) or an analysis-result, or Engine request / result")
     p_schema.add_argument("which", choices=["project", "local-validation", "catalog", "optical-scene", "assembly-validation",
                                             "linear-optical-network", "pupil-field-request", "detector-model", "focal-field-request",
-                                            "imaging-request", "sensor-imaging-request", "ghost-request", "field-request", "modulator-field-request", "analysis-result", "assembly-plan",
+                                            "imaging-request", "through-focus-imaging-request", "sensor-imaging-request", "ghost-request", "field-request", "modulator-field-request", "analysis-result", "assembly-plan",
                                             "assembly-plan-ops", "design-bom", "purchase-bom", "bom-review", "public-mechanical-catalog",
                                             "request", "result"])
     p_cmp = sub.add_parser("compare", help="compare two Engine result JSON files within the cross-runtime tolerances")

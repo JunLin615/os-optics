@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -114,6 +114,8 @@ class FieldRays:
     unknown_transmission: tuple[str, str] | None = None
     # The surfaces met by a line that never reaches the plane because the last of them extinguishes every pupil ray.
     extinguished_routes: tuple[tuple[str, ...], ...] = ()
+    # The medium the light arrives in; None where no leg of the route ends at the plane.
+    medium_id: str | None = None
 
     @property
     def transmitted_area_mm2(self) -> float | None:
@@ -124,6 +126,27 @@ class FieldRays:
         if self.unknown_transmission is not None or self.launch_cell_mm2 is None or self.irradiance is None:
             return None
         return self.launch_cell_mm2 * math.fsum(self.irradiance[self.arrived].tolist())
+
+
+@dataclass(frozen=True)
+class ChiefRoute:
+    """The chief ray of one traced path: its steps (``None``: the source), where it was at each and its direction after it."""
+
+    path_id: str
+    surfaces: tuple[str | None, ...]
+    points: Array
+    directions: Array
+    physical: bool  # the source axis's own ray all along, never a ray promoted in its place
+    ended_at: str | None  # the surface that ended the path
+
+
+@dataclass
+class TraceEvidence:
+    """What ``trace_scene_fields`` also records for a caller that reads its rays at a displaced plane (``results.through_focus``)."""
+
+    launches: list[Array] = field(default_factory=list)
+    routes: list[ChiefRoute] = field(default_factory=list)
+    rays: int = 0  # pupil rays launched, over every line and polarization component
 
 
 def _launch_terms(points: Array, directions: Array, origin: Array, axis: Array, n_source: float) -> Array:
@@ -272,8 +295,9 @@ def trace_fields(request: ValidationRequest | dict, observation_id: str, wanted:
 def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, observation_id: str, wanted: set[str],
                        preferred: dict[tuple[str, float], str], grid: LaunchGrid, crossing_index: int | None,
                        arriving: set[str] | None = None, *, direct_only: bool = False,
-                       geometry_only: bool = False) -> dict[tuple[str, float], FieldRays]:
-    """Trace an already lowered analysis scene with the same recorder as the run's imaging analysis."""
+                       geometry_only: bool = False, evidence: TraceEvidence | None = None) -> dict[tuple[str, float], FieldRays]:
+    """Trace an already lowered analysis scene with the same recorder as the run's imaging analysis. ``evidence``: filled with
+    the launch points and chief rays of every path."""
     sources = [replace(src, pupil_layout=grid.offsets, ring_count=1, points_per_ring=int(grid.offsets.shape[0]))
                for src in scene.sources if src.source_id in wanted]
     scene = replace(scene, sources=sources, emitters=[])
@@ -281,6 +305,13 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
     tracer = (_DirectImagingTracer(scene, library, cfg, recorder=recorder, geometry_only=geometry_only) if direct_only else
               _ImagingTracer(scene, library, cfg, include_pupil=True, recorder=recorder))
     tracer.run()
+    if evidence is not None:
+        for path, rec in recorder.finished:
+            if path.parent_path_id is None:
+                evidence.launches.append(rec.points[0][:1 + rec.pupil_count].copy())
+                evidence.rays += rec.pupil_count
+            evidence.routes.append(ChiefRoute(path.path_id, tuple(rec.surfaces), np.array([p[0] for p in rec.points]),
+                                              np.array([d[0] for d in rec.directions]), all(rec.physical_chief), path.termination_surface_id))
     by_path = {path.path_id: (path, rec) for path, rec in recorder.finished}
     by_source = {src.source_id: src for src in sources}
     surface = OBSERVATION_PREFIX + observation_id
@@ -323,6 +354,7 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
         if rec.pupil_count != count:
             ends = [s for s in path.segments if s.end_surface_id == surface]
             medium = ends[min(index, len(ends) - 1)].refractive_index if ends else 1.0
+            medium_id = ends[min(index, len(ends) - 1)].medium_id if ends else None
             route_surfaces = tuple(s for s in rec.surfaces[:step] if s is not None and not s.startswith(OBSERVATION_PREFIX))
             out[key] = FieldRays(
                 source_id=path.source_id, wavelength_nm=path.wavelength_nm, path_id=path.path_id, crossing_index=index, crossings=len(steps),
@@ -331,7 +363,7 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
                 previous_point=rec.points[step - 1][0].copy() if step > 0 else None, medium_index=float(medium),
                 source_jones=np.array(src.jones, dtype=np.complex128), path_power_W=power, irradiance=np.zeros(count),
                 component_irradiance=(), problem="PUPIL_RAYS_MISSING", physical_chief=rec.physical_chief[step],
-                route_surfaces=route_surfaces)
+                route_surfaces=route_surfaces, medium_id=medium_id)
             continue
         arrived = rec.reached[step][1:1 + count].copy()
         points = rec.points[step][1:1 + count].copy()
@@ -383,6 +415,7 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
             opl = rec.opl[step][1:1 + count] + launch
         ends = [s for s in path.segments if s.end_surface_id == surface]
         medium = ends[min(index, len(ends) - 1)].refractive_index if ends else 1.0
+        medium_id = ends[min(index, len(ends) - 1)].medium_id if ends else None
         route_surfaces = tuple(s for s in rec.surfaces[:step] if s is not None and not s.startswith(OBSERVATION_PREFIX))
         cell = None
         if isinstance(recorder, _ImagingRecorder):
@@ -398,7 +431,8 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
             source_jones=np.array(src.jones, dtype=np.complex128), path_power_W=power, irradiance=irradiance,
             component_irradiance=tuple(parts), problem=problem, physical_chief=rec.physical_chief[step],
             route_surfaces=route_surfaces, unresolved_pupil=unresolved, undefined_power=undefined_power,
-            out_of_range_coatings=tuple(sorted(outside)), launch_cell_mm2=cell, unknown_transmission=unknown_transmission)
+            out_of_range_coatings=tuple(sorted(outside)), launch_cell_mm2=cell, unknown_transmission=unknown_transmission,
+            medium_id=medium_id)
     if isinstance(recorder, _ImagingRecorder):
         for src in sources:
             _add_extinguished(out, src, recorder, grid)
@@ -441,4 +475,4 @@ def _relative_irradiance(fields: NDArray[np.complex128], launched: tuple[complex
     return np.real(np.sum(fields * np.conj(fields), axis=1)) / float(np.real(np.vdot(jones, jones)))
 
 
-__all__ = ["FieldRays", "LaunchGrid", "launch_grid", "trace_fields"]
+__all__ = ["ChiefRoute", "FieldRays", "LaunchGrid", "TraceEvidence", "launch_grid", "trace_fields"]

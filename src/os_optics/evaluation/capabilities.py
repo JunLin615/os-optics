@@ -264,6 +264,12 @@ ANALYSES: tuple[Capability, ...] = (
                "quantities are computed from the traced pupil. A request can leave out the finer grid (convergence false: the "
                "values are then the single grid's, with no convergence) and the point spread function's quantities (diffraction "
                "false)."),
+    Capability("through_focus_imaging", LOCAL, ANALYSIS, "The imaging analysis at several displacements of the image plane along its normal.",
+               requires=(PLANE_READINGS,), entry_point="os_optics.results.RunResults.through_focus_imaging(monitor, request, catalog=None)",
+               command="os-optics results through-focus-imaging RUN --monitor ID --request FILE", request_schema="through-focus-imaging-request",
+               controls=_retrace_controls("pupil_ring_count", "pupil_points_per_ring"),
+               method="One dense trace of each field, moved along every ray to each position that has nothing between it and the plane. "
+               "Any other position is evaluated and traced again with the plane there, or refused with the reason."),
     Capability("sensor_imaging", LOCAL, ANALYSIS, "Polychromatic transfer, relative illumination and distortion at stated sensor "
                "points of a lens that may be tilted or decentred.",
                entry_point="os_optics.local.sensor_imaging(project, request, configuration_id=None, catalog=None, session=None, clock=None), or "

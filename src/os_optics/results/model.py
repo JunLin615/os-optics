@@ -165,7 +165,7 @@ QUERY_REQUIRES: dict[str, tuple[str, ...]] = {
     "superpositions": _READINGS, "sampled_light": _READINGS, "sampled-light": _READINGS, "sampled-crossings": _READINGS,
     "irradiance_map": _READINGS, "irradiance": _READINGS, "detector_response": _READINGS,
     "handoff": _HANDOFF, "focal_field": _HANDOFF, "pupil_field": _HANDOFF,
-    "imaging": _READINGS, "ghosts": _READINGS, "field": _READINGS, "sample_emission": _READINGS,
+    "imaging": _READINGS, "through_focus_imaging": _READINGS, "ghosts": _READINGS, "field": _READINGS, "sample_emission": _READINGS,
     "detection": ("plane_bounds",), "paths": _PATHS, "segments": _PATHS,
     "grating_orders": ("beam_trace",), "grating-orders": ("beam_trace",), "nonlinear": ("beam_trace",),
     "rays": ("ray_paths", "plane_readings"), "wavefront": ("ray_paths", "plane_readings"),
@@ -976,6 +976,17 @@ class RunResults:
         from .imaging import imaging
 
         return imaging(self, monitor, request)
+
+    def through_focus_imaging(self, monitor: str, request: Any, *, catalog: Any = None) -> dict[str, Any]:
+        """The imaging analysis of the plane ``monitor`` at the displacements along its normal a ``ThroughFocusImagingRequestV1``
+        names. Positions with nothing between them and the plane share its trace; the others are evaluated and traced again. The
+        report says which and why. ``catalog``: read only where such an evaluation needs the run's Project. See
+        ``os_optics.results.through_focus``."""
+
+        self._need("through_focus_imaging")
+        from .through_focus import through_focus_imaging
+
+        return through_focus_imaging(self, monitor, request, catalog=catalog)
 
     def field(self, monitor: str, request: Any = None) -> Any:
         """The coherent field of the run's sampled-field or speckle source at the plane ``monitor`` (``FieldRequestV1``; ``None``:

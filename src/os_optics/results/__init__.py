@@ -63,7 +63,8 @@ illumination to the vector focal field at any numerical aperture, as an analysis
 free space, the Collins integral of the source axis's first-order transfer through elements) to its irradiance, power and speckle
 contrast over realizations, as an analysis document; ``RunResults.imaging``
 (``os_optics.results.imaging``) traces a run's fields again with a dense pupil grid to the point spread function, MTF and encircled energy
-of its image plane, as an analysis document; ``RunResults.ghosts`` (``os_optics.results.ghosts``) traces them again with every lens or
+of its image plane, as an analysis document, and ``RunResults.through_focus_imaging`` (``os_optics.results.through_focus``) repeats it at
+displacements of that plane, sharing the trace where that is proven enough; ``RunResults.ghosts`` (``os_optics.results.ghosts``) traces them again with every lens or
 window face's reflection followed up to a bounce order to the ghost images of an image plane, their focus and relative power, with a
 proven bound on the ghosts not listed; ``detector_response`` (``os_optics.results.detector``) takes any irradiance map to detector counts. Both
 are also plain functions of their documents, with no run needed.
@@ -106,6 +107,7 @@ from .ghosts import GHOST_ANALYSIS, GhostError, ghosts
 from .radiometry import RadiometryError, forward_annuli, relative_illumination
 from .sensor_imaging import sensor_imaging
 from .sequential import SequentialError
+from .through_focus import THROUGH_FOCUS_SCHEMA, through_focus_imaging
 from .modulator_field import MODULATOR_FIELD_ANALYSIS, ModulatorFieldError
 from .pupil_field import PUPIL_FIELD_SCHEMA, SCALAR_SINE_LIMIT, PupilFieldError, pupil_field
 from .rays import MIN_WAVEFRONT_RAYS, WAVEFRONT_MODEL, wavefront
@@ -151,6 +153,7 @@ __all__ = [
     "SCALAR_SINE_LIMIT",
     "SequentialError",
     "TABLE_FILTERS",
+    "THROUGH_FOCUS_SCHEMA",
     "WAVEFRONT_MODEL",
     "RadiometryError",
     "ResultsError",
@@ -175,6 +178,7 @@ __all__ = [
     "render_geometric_image",
     "results_from_engine",
     "results_from_files",
+    "through_focus_imaging",
     "trace_geometric_psf_grid",
     "wavefront",
 ]
