@@ -15,6 +15,7 @@ from scipy.optimize import minimize
 
 from os_optics._vendor.shared_contracts.design_catalog.modulator import ModulatorModelV1
 from os_optics.optics.modulator import SubpixelFieldG
+import os_optics.results.modulator_field as modulator_field_module
 from os_optics.results.modulator_field import CollectionPlane, IncidentBeam, modulator_field
 from os_optics.scene.model import ApertureG
 
@@ -78,12 +79,13 @@ def summed(result) -> list[tuple[str, float, list[float] | None]]:
     return out
 
 
-def assert_contains(model, pattern, content, pitch, request, **options):
-    unknown = summed(modulator_field(model, pattern, content, [beam(pitch, polarization_known=False)], request, **options))
+def assert_contains(model, pattern, content, pitch, request, incident=None, **options):
+    incident = incident or {}
+    unknown = summed(modulator_field(model, pattern, content, [beam(pitch, **incident, polarization_known=False)], request, **options))
     assert unknown and all(bounds is not None for _name, _value, bounds in unknown)
     reach = {name: [math.inf, -math.inf] for name, _value, _bounds in unknown}
     for j in polarizations():
-        for name, value, _ in summed(modulator_field(model, pattern, content, [beam(pitch, jones=j)], request, **options)):
+        for name, value, _ in summed(modulator_field(model, pattern, content, [beam(pitch, **incident, jones=j)], request, **options)):
             reach[name] = [min(reach[name][0], value), max(reach[name][1], value)]
     for name, _value, (lower, upper) in unknown:
         assert lower - ROUNDING * upper <= reach[name][0] and reach[name][1] <= upper * (1.0 + ROUNDING), (name, lower, upper, reach[name])
@@ -146,3 +148,101 @@ def test_the_estimate_of_an_unknown_polarization_is_the_mean_of_its_two_incident
     along_b = summed(modulator_field(model, levels, "LEVELS", [beam(pitch, jones=(0j, 1.0 + 0j))], ORDERS))
     for (_n, value, _b), (_na, a, _ba), (_nb, b, _bb) in zip(unknown, along_a, along_b):
         assert value == pytest.approx(0.5 * (a + b), rel=1e-12)
+
+
+def matrix_device(levels: list[np.ndarray], pitch: str, pixels: tuple[int, int]) -> ModulatorModelV1:
+    """A passive table stating each level's whole reflection matrix (to nine decimals)."""
+    columns: dict[str, list[str]] = {key: [] for key in ("phase_rad", "amplitude", "orthogonal_amplitude", "orthogonal_phase_rad",
+                                                         "coupling_ab_amplitude", "coupling_ab_phase_rad", "coupling_ba_amplitude",
+                                                         "coupling_ba_phase_rad")}
+    for m in levels:
+        psi = float(np.angle(m[1, 1]))
+        for key, value in (("amplitude", abs(m[0, 0])), ("phase_rad", np.angle(m[0, 0]) - psi), ("orthogonal_amplitude", abs(m[1, 1])),
+                           ("orthogonal_phase_rad", psi), ("coupling_ab_amplitude", abs(m[0, 1])), ("coupling_ab_phase_rad", np.angle(m[0, 1])),
+                           ("coupling_ba_amplitude", abs(m[1, 0])), ("coupling_ba_phase_rad", np.angle(m[1, 0]))):
+            columns[key].append(f"{float(value):.9f}")
+    table = {"kind": "TABLE", "wavelength_nm": "500", "data_kind": "ASSUMED", **columns}
+    return ModulatorModelV1.model_validate({"mechanism": "LCOS_PHASE", "pixel_count": list(pixels), "pitch_mm": [pitch, pitch], "fill_factor": "1",
+                                            "status": "DECLARED", "modulated_polarization_angle_deg": "0", "phase_responses": [table]})
+
+
+def nearly_rank_one(eps: float | None = None):
+    """The reviewer's case: each level's a output from the incident b nearly proportional to that from the incident a, ``ab = c aa
+    + eps d`` with ``eps`` 6.7e-6, so the a output's propagating form has an eigenvalue ratio of 4.8e-10; a pitch of 0.52 um
+    (about one wavelength) at 3.5 deg incidence. ``eps`` replaces the drawn one. Returns the device, pattern, incident beam and
+    request (the draw is the reviewer's second, of seed 99)."""
+    rng = np.random.default_rng(99)
+    for _draw in range(2):
+        pitch = str(rng.choice(["0.00052", "0.0006", "0.0008", "0.001"]))
+        c = rng.uniform(0.2, 0.8) * np.exp(1j * rng.uniform(0.0, 6.3))
+        drawn = 10.0 ** rng.uniform(-6.5, -4.0)
+        parts = []
+        for _level in range(4):
+            a = rng.uniform(0.2, 0.6) * np.exp(1j * rng.uniform(0.0, 6.3))
+            parts.append((a, rng.normal() + 1j * rng.normal(), 0.2 * np.exp(1j * rng.uniform(0.0, 6.3))))
+        pattern = rng.integers(0, 4, (24, 32))
+        theta = rng.uniform(0.0, 0.4)
+    small = drawn if eps is None else eps
+    levels = [np.array([[a, c * a + small * d], [ba, 0.4]]) for a, d, ba in parts]
+    incident = {"direction": (math.sin(theta), 0.0, -math.cos(theta)), "axis_x": (math.cos(theta), 0.0, math.sin(theta)),
+                "radius_mm": (10.0 * float(pitch),) * 2}
+    request = {"output": {"kind": "ORDERS", "period_px": [32, 24], "max_order": [1, 1]}}
+    return matrix_device(levels, pitch, (32, 24)), pattern, pitch, incident, request
+
+
+def order_extremes(model, pattern, pitch, incident, request, index):
+    """The least and the most of one summed output over the stated polarizations, by an optimizer from both ends' basins."""
+    def value(x, sign):
+        return sign * summed(modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, jones=jones(*x))], request))[index][1]
+    least = minimize(value, (0.8, 1.0), args=(1.0,), method="Nelder-Mead", options={"xatol": 1e-9, "fatol": 1e-15}).fun
+    most = -minimize(value, (0.8, 4.0), args=(-1.0,), method="Nelder-Mead", options={"xatol": 1e-9, "fatol": 1e-15}).fun
+    return least, most
+
+
+def test_a_nearly_rank_one_output_holds_every_stated_polarization():
+    """An output whose two fields are nearly proportional (eigenvalue ratio 4.8e-10) still moves its normalization by about
+    the square root of that ratio: taking it as constant let stated polarizations pass order (-1, 1)'s interval by 1.0e-6 of
+    its scale. Every summed output holds the sweep, and the optimizer's extremes of order (-1, 1), which the interval meets."""
+    model, pattern, pitch, incident, request = nearly_rank_one()
+    unknown, _reach = assert_contains(model, pattern, "LEVELS", pitch, request, incident=incident)
+    index = [name for name, _value, _bounds in unknown].index("order -1,1")
+    lower, upper = unknown[index][2]
+    least, most = order_extremes(model, pattern, pitch, incident, request, index)
+    assert lower <= least * (1.0 + ROUNDING) and most <= upper * (1.0 + ROUNDING)
+    assert least - lower <= 1e-7 * upper and upper - most <= 1e-7 * upper
+
+
+def test_an_output_taken_as_one_field_is_widened_by_how_far_its_normalization_moves(monkeypatch):
+    """Taken as one field (the rank floor raised past its ratio), the same output's constant normalization is widened by an
+    explicit bound on ``|kappa - kappa_1| Q``: the interval still holds the optimizer's extremes, a few 1e-6 of its scale wider.
+    Exactly proportional fields (``eps`` 0, nine-decimal levels) keep it tight."""
+    model, pattern, pitch, incident, request = nearly_rank_one()
+    names = [name for name, _value, _bounds in summed(modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, polarization_known=False)], request))]
+    index = names.index("order -1,1")
+    least, most = order_extremes(model, pattern, pitch, incident, request, index)
+    monkeypatch.setattr(modulator_field_module, "KAPPA_RANK_FLOOR", 1e-6)
+    unknown = summed(modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, polarization_known=False)], request))
+    lower, upper = unknown[index][2]
+    assert lower <= least and most <= upper and upper - lower <= (most - least) + 1e-5 * upper
+    monkeypatch.undo()
+    model, pattern, pitch, incident, request = nearly_rank_one(eps=0.0)
+    widened, _reach = assert_contains(model, pattern, "LEVELS", pitch, request, incident=incident)
+    monkeypatch.setattr(modulator_field_module._Residual, "bound", lambda self, q: 0.0)
+    plain = summed(modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, polarization_known=False)], request))
+    for (_name, _value, (lower, upper)), (_n, _v, (low, high)) in zip(widened, plain):
+        assert low - lower <= 1e-9 * upper and upper - high <= 1e-9 * upper
+
+
+def test_the_rank_floor_leaves_stated_and_uncoupled_beams_bit_identical(monkeypatch):
+    """The floor and the widening touch only the interval of a coupled beam of unknown polarization: a stated polarization
+    through the coupled matrix, and an unknown one through a matrix that does not couple, are the same to the bit."""
+    model, pattern, pitch, incident, request = nearly_rank_one()
+    uncoupled = matrix_device([np.array([[0.5 * np.exp(1j * g), 0.0], [0.0, 0.4]]) for g in range(4)], pitch, (32, 24))
+
+    def runs():
+        return [modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, jones=(0.6 + 0j, 0.8j))], request).scalars,
+                modulator_field(uncoupled, pattern, "LEVELS", [beam(pitch, **incident, polarization_known=False)], request).scalars]
+
+    before = runs()
+    monkeypatch.setattr(modulator_field_module, "KAPPA_RANK_FLOOR", 1.0)
+    assert runs() == before

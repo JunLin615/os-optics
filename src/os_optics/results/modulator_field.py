@@ -910,10 +910,15 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
     return lights
 
 
-#: The relative size of the smaller eigenvalue of an output's propagating form below which ``_ratio`` takes the form as of rank
-#: one (its two incident fields proportional to rounding): the output then carries one field, and its normalization is that
-#: field's.
-KAPPA_RANK_TOL = 1e-9
+#: The relative size, ``lambda_0 / lambda_1``, of the smaller eigenvalue of an output's propagating form ``T`` at or below which
+#: ``_ratio`` takes the output as carrying one field (``_Residual``); above it the pair ``(P, T)`` is positive definite to well
+#: past rounding and ``_ratio`` takes ``kappa`` over its generalized eigenvalues. ``T``'s entries come from four propagating
+#: integrals and carry an absolute error of a few ``eps * lambda_1`` (the cross term by polarization, its Stokes values by
+#: ``m_0 + m . s``), so ``lambda_0`` and ``T(s)`` near its null are meaningful once ``lambda_0`` is hundreds of ``eps
+#: lambda_1``: there a form error ``delta`` moves ``v`` by about ``delta`` times ``kappa`` and ``Q / T``, both of order one, and
+#: ``T`` stays positive on every cell. Below it ``T`` is of rank one to rounding but ``kappa`` still moves by up to about
+#: ``sqrt(lambda_0 / lambda_1)``, which ``_Residual`` bounds explicitly.
+KAPPA_RANK_FLOOR = 512.0 * float(np.finfo(np.float64).eps)
 #: How far, relative to the largest value it can take, a summed power's interval over the polarizations of a beam through a
 #: coupling matrix may exceed that power's exact extremes (``_polarization_extremes``); it never falls inside them.
 POLARIZATION_BOUND_RTOL = 1e-8
@@ -935,15 +940,88 @@ def _stokes(a: Any, b: Any, x: Any) -> Array:
 
 
 @dataclass(frozen=True)
+class _Residual:
+    """How far an output whose propagating form is of rank one to rounding (``_ratio``) moves its normalization from the
+    constant ``kappa_1``. In the frame of ``T``'s eigenvectors, ``J = alpha u_1 + beta u_0`` (``frame`` their columns, ``u_0``
+    then ``u_1``), the output's field is ``alpha h_1 + beta h_0`` and its forms, each recomputed from ``h_1`` and ``h_0`` so
+    that every entry keeps its accuracy relative to the fields it couples, are ``T = [[d_1, t_10], [conj t_10, d_0]]`` and ``N
+    = P - kappa_1 T = [[n_11, n_10], [conj n_10, n_00]]`` (``n_11`` rounding; the fields store the moduli). With ``a =
+    |alpha|``, ``b = |beta|``: ``|kappa(J) -
+    kappa_1| = |N(J)| / T(J) <= (a^2 |n_11| + 2 a b |n_10| + b^2 |n_00|) / (a^2 d_1 + b^2 d_0 - 2 a b |t_10|)`` and at most
+    ``spread`` (the generalized eigenvalues' furthest from ``kappa_1``); ``bound`` takes it times ``Q(J) <= (a sqrt(Q(u_1)) +
+    b sqrt(Q(u_0)))^2`` (``Q`` non-negative) over a partition of ``a`` in ``[0, 1]``, each factor at its worst end of each
+    piece. ``rounding`` (relative to ``kappa_1``) is added where ``h_0`` is only the rounding of the combination that makes it
+    (``RANK_FIELD_ROUNDING``): its forms then no longer say how a stated polarization's own rounding moves ``kappa``, which
+    stays within that."""
+
+    frame: CArray
+    d1: float
+    d0: float
+    t10: float
+    n11: float
+    n10: float
+    n00: float
+    spread: float
+    rounding: float = 0.0
+
+    def bound(self, q: Array) -> float:
+        """The most of ``|kappa(J) - kappa_1| Q(J)`` over the unit polarizations, ``q`` the Stokes form of ``Q`` (``_stokes``)."""
+
+        allowance = RESIDUAL_STOKES_ROUNDING * (abs(float(q[0])) + float(np.sqrt(np.sum(q[1:] ** 2))))
+        root_0, root_1 = (math.sqrt(max(float(q[0] + q[1:] @ _stokes_of(self.frame[:, i])), 0.0) + allowance) for i in (0, 1))
+        noise = self.rounding * (root_0 + root_1) ** 2
+        if self.n11 == 0.0 and self.n10 == 0.0 and self.n00 == 0.0:
+            return noise
+        start = RESIDUAL_FIRST_PIECE * math.sqrt(self.d0 / self.d1) if self.d0 > 0.0 else RESIDUAL_SMALLEST_PIECE
+        a = np.concatenate([[0.0], np.geomspace(max(start, RESIDUAL_SMALLEST_PIECE), 1.0, RESIDUAL_BOUND_PIECES)])
+        b = np.sqrt(np.maximum(1.0 - a * a, 0.0))
+        a_lo, a_hi, b_lo, b_hi = a[:-1], a[1:], b[1:], b[:-1]
+        q_most = (a_hi * root_1 + b_hi * root_0) ** 2
+        n_most = a_hi * a_hi * self.n11 + 2.0 * a_hi * b_hi * self.n10 + b_hi * b_hi * self.n00
+        t_least = a_lo * a_lo * self.d1 + b_lo * b_lo * self.d0 - 2.0 * a_hi * b_hi * self.t10
+        ratio = np.full(a_lo.size, self.spread)
+        positive = t_least > 0.0
+        ratio[positive] = np.minimum(n_most[positive] / t_least[positive], self.spread)
+        return float(np.max(q_most * ratio)) * (1.0 + RESIDUAL_MARGIN) + noise
+
+
+#: How many pieces of ``|alpha|`` in ``[0, 1]`` ``_Residual.bound`` takes: ``[0, a_1]`` and then geometric up to 1, from ``a_1 =
+#: RESIDUAL_FIRST_PIECE sqrt(d_0 / d_1)`` (there ``T(J) >= b^2 d_0 - 2 a_1 |t_10|`` stays near ``d_0``, ``|t_10| <= sqrt(d_1 d_0)``)
+#: or ``RESIDUAL_SMALLEST_PIECE`` where ``d_0`` is zero.
+RESIDUAL_BOUND_PIECES = 400
+RESIDUAL_FIRST_PIECE = 1e-3
+RESIDUAL_SMALLEST_PIECE = 1e-150
+#: The rounding ``_Residual.bound`` allows each value of ``Q`` it evaluates from its Stokes form (a few ``eps`` of its size), and
+#: the relative margin it adds to its bound and to the generalized eigenvalues' reach.
+RESIDUAL_STOKES_ROUNDING = 8.0 * float(np.finfo(np.float64).eps)
+RESIDUAL_MARGIN = 1e-9
+#: The relative size of ``h_0`` (``sqrt(P(h_0) / (P(h_0) + P(h_1)))``) at or below which ``_rank_one`` takes it as the rounding
+#: of the combination ``u_0 . (first, second)``, a few ``eps`` per value (and ``u_0`` itself good to a few ``eps``): the two
+#: fields are then proportional to their own rounding, a stated polarization cannot tell them from one field, and the
+#: normalization is constant to rounding, widened by ``KAPPA_RANK_FLOOR`` of ``kappa_1`` (``_Residual.rounding``).
+RANK_FIELD_ROUNDING = 64.0 * float(np.finfo(np.float64).eps)
+
+
+@dataclass(frozen=True)
 class _Ratio:
     """An output's normalization ``kappa(s) = P(s) / T(s)`` over the polarizations (``_ratio``): ``power`` / ``total`` the Stokes
     forms (``_stokes``) of its power on the apertures and its propagating integral, or ``constant`` where the output carries one
-    field (its propagating form of rank one); ``span`` its least and most over the sphere (the pair's generalized eigenvalues)."""
+    field to rounding (its propagating form of rank one, ``KAPPA_RANK_FLOOR``) with ``residual`` bounding how far ``kappa``
+    still moves from it; ``span`` its least and most over the sphere (the pair's generalized eigenvalues; the constant's for
+    one field, ``residual`` covering the rest)."""
 
     power: Array
     total: Array | None
     constant: float | None
     span: tuple[float, float]
+    residual: _Residual | None = None
+
+
+def _stokes_of(j: CArray) -> Array:
+    """The Stokes vector ``(|j_a|^2 - |j_b|^2, 2 Re(conj j_a j_b), 2 Im(conj j_a j_b))`` of a unit polarization (``_stokes``)."""
+
+    cross = complex(np.conj(j[0]) * j[1])
+    return np.array([float(abs(j[0]) ** 2 - abs(j[1]) ** 2), 2.0 * cross.real, 2.0 * cross.imag])
 
 
 def _field_total(values: CArray, centre: tuple[float, float], device: _Device, aperture: tuple[float, float], wavelength: float,
@@ -984,13 +1062,55 @@ def _ratio(first: CArray, second: CArray, centre: tuple[float, float], device: _
     eigen, vectors = np.linalg.eigh(form_t)
     if eigen[1] <= 0.0:
         return None
-    if eigen[0] <= KAPPA_RANK_TOL * eigen[1]:
-        top = vectors[:, 1]
-        ratio = float((np.conj(top) @ form_p @ top).real) / float(eigen[1])
-        return _Ratio(_stokes(p11, p22, p12), None, ratio, (ratio, ratio))
+    if eigen[0] <= KAPPA_RANK_FLOOR * eigen[1]:
+        return _rank_one(first, second, vectors, area, total, _stokes(p11, p22, p12))
     whiten = vectors / np.sqrt(eigen)[None, :]
     ratios = np.linalg.eigvalsh(np.conj(whiten.T) @ form_p @ whiten)
     return _Ratio(_stokes(p11, p22, p12), _stokes(t11, t22, t12), None, (float(ratios[0]), float(ratios[1])))
+
+
+def _rank_one(first: CArray, second: CArray, frame: CArray, area: float, total: Any, power: Array) -> _Ratio | None:
+    """``_ratio`` of an output whose propagating form is of rank one to rounding: ``kappa`` taken as the constant ``kappa_1 =
+    P(u_1) / T(u_1)`` of the field ``h_1`` along ``T``'s leading eigenvector, with an explicit bound on how far it moves
+    (``_Residual``). Every form entry is recomputed in that frame from ``h_1 = u_1 . (first, second)`` and ``h_0 = u_0 .
+    (first, second)``: ``d_i`` the propagating integral of ``h_i`` alone and ``t_10`` by polarization with ``h_0`` scaled by
+    ``s = sqrt(d_1 / d_0)`` (``T(h_1 + s h_0) = d_1 + s^2 d_0 + 2 s Re t_10``), so that ``d_0`` and ``t_10`` keep their
+    accuracy relative to ``d_0`` and ``sqrt(d_1 d_0)`` however small the ratio, and ``P``'s entries are sums over the fields."""
+
+    h1 = frame[0, 1] * first + frame[1, 1] * second
+    h0 = frame[0, 0] * first + frame[1, 0] * second
+    d1 = total(h1)
+    p1 = float(np.sum((h1 * np.conj(h1)).real)) * area
+    if d1 <= 0.0:
+        return None
+    kappa = p1 / d1
+    constant = _Ratio(power, None, kappa, (kappa, kappa))
+    if not bool(np.any(h0 != 0.0)):  # (the output is exactly one field: kappa is constant)
+        return constant
+    p0 = float(np.sum((h0 * np.conj(h0)).real)) * area
+    if p0 <= RANK_FIELD_ROUNDING * RANK_FIELD_ROUNDING * (p0 + p1):
+        residual = _Residual(np.array(frame), d1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, KAPPA_RANK_FLOOR * kappa)
+        return _Ratio(power, None, kappa, (kappa, kappa), residual)
+    d0 = total(h0)
+    p10 = complex(np.sum(np.conj(h1) * h0)) * area
+    if d0 <= 0.0:  # (h_0 radiates nothing propagating: kappa is not bounded near it)
+        residual = _Residual(np.array(frame), d1, 0.0, 0.0, abs(p1 - kappa * d1), abs(p10), p0, math.inf)
+        return _Ratio(power, None, kappa, (kappa, kappa), residual)
+    scaled = math.sqrt(d1 / d0)
+    both = d1 + scaled * scaled * d0
+    t10 = complex(total(h1 + scaled * h0) - both, -(total(h1 + 1j * scaled * h0) - both)) / (2.0 * scaled)
+    spread = math.inf
+    rho = t10 / math.sqrt(d1 * d0)
+    if abs(rho) < 1.0:
+        within = np.array([[1.0, rho], [rho.conjugate(), 1.0]], dtype=np.complex128)
+        relative = np.array([[p1 / d1, p10 / math.sqrt(d1 * d0)], [p10.conjugate() / math.sqrt(d1 * d0), p0 / d0]], dtype=np.complex128)
+        eigen, vectors = np.linalg.eigh(within)
+        if eigen[0] > 0.0:
+            whiten = vectors / np.sqrt(eigen)[None, :]
+            ratios = np.linalg.eigvalsh(np.conj(whiten.T) @ relative @ whiten)
+            spread = max(float(ratios[1]) - kappa, kappa - float(ratios[0]), 0.0) * (1.0 + RESIDUAL_MARGIN)
+    residual = _Residual(np.array(frame), d1, d0, abs(t10), abs(p1 - kappa * d1), abs(p10 - kappa * t10), abs(p0 - kappa * d0), spread)
+    return _Ratio(power, None, kappa, (kappa, kappa), residual)
 
 
 def _linear_range(m0: Any, mv: Array, centres: Array, radius: Array) -> tuple[Array, Array]:
@@ -1031,8 +1151,11 @@ def _share_on_caps(terms: list[tuple[_Ratio, Array]], centres: Array, radius: Ar
         n_low, n_high = _linear_range(n0, nv, centres, radius)
         q_low, q_high = _linear_range(q[0], q[1:], centres, radius)
         t_low, t_high = _linear_range(t[0], t[1:], centres, radius)
-        w_low, w_high = np.maximum(q_low, 0.0) / t_high, np.maximum(q_high, 0.0) / t_low
-        rest += np.maximum(np.abs(n_low), np.abs(n_high)) * np.maximum(w_high - share, share - w_low)
+        # (``T`` is positive on every cell above ``KAPPA_RANK_FLOOR``; a cell it could not hold positive gets no finite bound)
+        w_low = np.maximum(q_low, 0.0) / t_high
+        w_high = np.divide(np.maximum(q_high, 0.0), t_low, out=np.full(t_low.shape, math.inf), where=t_low > 0.0)
+        reach = np.maximum(np.abs(n_low), np.abs(n_high))
+        rest += np.where(reach > 0.0, reach * np.maximum(w_high - share, share - w_low), 0.0)
     low, high = _linear_range(m0, mv, centres, radius)
     return value, low - rest, high + rest
 
@@ -1044,8 +1167,10 @@ def _polarization_extremes(terms: list[tuple[_Ratio, Array]]) -> tuple[float, fl
     generalized eigenvalues, ``v`` lies between ``sum_o kappa_lo Q_o`` and ``sum_o kappa_hi Q_o``, whose extremes are exact;
     within that, a branch and bound over cells of the sphere (spherical rectangles, each within a cap about its centre) bounds
     ``v`` on each cell (``_share_on_caps``), keeps the best centre value found and refines every cell whose bound still exceeds
-    it by more than ``POLARIZATION_BOUND_RTOL`` of the scale. The result
-    holds every ``v(s)``, and exceeds the exact extremes by at most that tolerance unless the refinement limits stop it."""
+    it by more than ``POLARIZATION_BOUND_RTOL`` of the scale. An output that carries one field to rounding (``KAPPA_RANK_FLOOR``)
+    enters with its constant ``kappa_1``, and the result is widened by the most its ``|kappa_o - kappa_1| Q_o`` can reach
+    (``_Residual.bound``). The result holds every ``v(s)``, and exceeds the exact extremes by at most that tolerance and those
+    widenings unless the refinement limits stop it."""
 
     def combined(kappas: list[float]) -> Array:
         form = np.zeros(4)
@@ -1056,11 +1181,12 @@ def _polarization_extremes(terms: list[tuple[_Ratio, Array]]) -> tuple[float, fl
     low_form, high_form = combined([r.span[0] for r, _q in terms]), combined([r.span[1] for r, _q in terms])
     least = float(low_form[0] - math.sqrt(float(np.sum(low_form[1:] ** 2))))
     most = float(high_form[0] + math.sqrt(float(np.sum(high_form[1:] ** 2))))
+    widen = math.fsum(r.residual.bound(q) for r, q in terms if r.residual is not None)
     scale = max(abs(most), abs(least))
     if scale == 0.0 or all(r.total is None for r, _q in terms):  # (no light, or every normalization constant: v is linear in s)
-        return least, most
+        return least - widen, most + widen
     tolerance = POLARIZATION_BOUND_RTOL * scale
-    return max(least, _search(terms, -1.0, tolerance)), min(most, _search(terms, 1.0, tolerance))
+    return max(least, _search(terms, -1.0, tolerance)) - widen, min(most, _search(terms, 1.0, tolerance)) + widen
 
 
 def _search(terms: list[tuple[_Ratio, Array]], sign: float, tolerance: float) -> float:

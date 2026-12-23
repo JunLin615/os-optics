@@ -3673,10 +3673,25 @@ pitch of two wavelengths). Its interval is `v`'s least and most over the Poincar
 the generalized eigenvalues of `(P_o, T_o)`, which bounds `v` between two quadratic forms with exact extremes, and a branch and bound over
 cells of the sphere bounds `v` on each cell to second order in its size (`kappa_o(s) = kappa_o(c) + N_o(s) / T_o(s)` with `N_o` linear and
 zero at the cell's centre `c`, each linear part's range over the cell exact) until every cell's bound is within `POLARIZATION_BOUND_RTOL`
-(`1e-8` of its scale) of the best value found. The interval holds every stated polarization's value of every summed output (orders, the
-table, a collection, a grid) to rounding, since `v` is exactly the stated path's arithmetic, and exceeds `v`'s exact extremes by at most
-that tolerance (`tests/test_modulator_polarization_bounds.py`); the delivered fraction's interval is the extreme eigenvalues of `fill <M^H
-M>`. DMD: a mirror in state `s` radiates the same envelope about the direction its
+(`1e-8` of its scale) of the best value found. That holds while `T_o` is positive definite past rounding: its entries come from four
+propagating integrals with an absolute error of a few `eps lambda_1`, so above `KAPPA_RANK_FLOOR` (`lambda_0 / lambda_1 > 512 eps`, about
+`1.1e-13`) a form error moves `v` by about that error times `kappa_o` and `Q_o / T_o`, both of order one, and `T_o` stays positive on every
+cell. At or below it the output carries one field to rounding (its two fields from the incident `a` and `b` proportional, `ab = c aa`), yet
+`kappa_o` still moves by up to about `sqrt(lambda_0 / lambda_1)` of its value (first order in the small field `h_0` along `T_o`'s null
+direction): taking it as constant let stated polarizations exceed the interval by `1e-6` of its scale at a ratio of `4.8e-10`. There
+`kappa_o` is taken as the constant `kappa_1` of the leading field `h_1`, with the forms recomputed from `h_1` and `h_0` so that each entry
+keeps its accuracy relative to the fields it couples (`h_0` scaled to `h_1`'s size in the polarization identity), and the interval is
+widened by an explicit bound on `|kappa_o(J) - kappa_1| Q_o(J)`: `|N(J)| / T(J)` with `N = P - kappa_1 T`, each form bounded by its
+entries on a partition of `|J . u_1|` in `[0, 1]`, and never more than the generalized eigenvalues' reach times `Q_o(J)`. Where `h_0`
+is no larger than the rounding of the combination that makes it (`RANK_FIELD_ROUNDING`, `64 eps` of the output's field), the two fields
+are proportional to their own rounding and the widening is `KAPPA_RANK_FLOOR` of `kappa_1` times `Q_o`'s reach. The interval holds
+every stated polarization's value of every summed output (orders, the table, a collection, a grid) to rounding, since `v` is exactly the
+stated path's arithmetic, and exceeds `v`'s exact extremes by at most that tolerance and that widening
+(`tests/test_modulator_polarization_bounds.py`); the delivered fraction's interval is the extreme eigenvalues of `fill <M^H M>`. Through a
+coupling matrix an unpolarized beam, and the estimate of one of unknown polarization, is the mean of the beam all along `a` and all along
+`b`, each half with its own `kappa_o`: since `kappa_o` depends on `J`, another basis for the two incoherent halves (`+-45` deg, or
+circular) gives a slightly different mean (`0.08167`, `0.08030` and `0.08065` for order -1 at a pitch of two wavelengths), each a mean of
+two stated polarizations and so within the interval. DMD: a mirror in state `s` radiates the same envelope about the direction its
 tilted face reflects the beam into, and the two states add coherently, `F = c_on E_on AF_on + c_off E_off AF_off`, each state's amplitude
 factor `c_s` conserving its flux (below). The array factor over the region's
 pixels is a matrix Fourier transform (two matrix products) onto the requested grid: any sampling, no transform-size limit.
