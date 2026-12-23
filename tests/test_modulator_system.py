@@ -150,6 +150,20 @@ def test_dmd_absolute_powers_with_a_stated_reflectance(dmd):
     assert table["state"] == "KNOWN" and table["value"] == pytest.approx(orders["table_relative_power"] * incident["value"] * 0.88, rel=1e-9)
 
 
+def test_mixed_mirror_orders_identify_the_flux_assumption_in_cli_and_json(dmd, workdir):
+    request = {"output": {"kind": "ORDERS", "period_px": [8, 1], "max_order": 1}}
+    for folder in ("RUN", "RUN_all_on", "RUN_all_off"):
+        run_dir = workdir / "dmd-diffraction-orders" / folder
+        files = {p.name: p.read_bytes() for p in run_dir.iterdir() if p.is_file()}
+        reply = run_results(files, {"kind": "modulator", "device": "M", "request": request})
+        assert reply["ok"], reply
+        doc = EVIDENCE.analyse(run_dir, request)
+        assert json.loads(json.dumps(reply["result"])) == doc
+        validity = doc["arrays"]["summary"]["validity"]
+        assert ("micromirror_interception" in validity) == (folder == "RUN")
+        assert any("intercept" in item for item in doc["models"][0]["assumptions"]) == (folder == "RUN")
+
+
 def test_dmd_collection_follows_the_moved_active_area(dmd):
     collection = dmd["collection"]
     # 3 m away: about ten Rayleigh ranges of the beam on the device, the far field the projection of directions needs

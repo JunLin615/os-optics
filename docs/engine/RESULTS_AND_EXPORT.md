@@ -1433,6 +1433,16 @@ the modulated field direction and all along the orthogonal one; the summary stat
 `polarization` and, for such a beam, `fraction_bounds` instead of `fractions`); the maps, the order table and the device-plane field take an
 equal split and are `UNKNOWN` with an estimate's value basis.
 
+**Mixed micromirror states.** When a contributing beam lights both on and off mirrors,
+`arrays.summary.validity.micromirror_interception.beam_indices` lists the zero-based indices into `arrays.summary.beams`
+of all such beams. `power_basis` is `DEVICE_PLANE` and `tilted_area_weighted` is false. The model assumptions explain that
+the local incidence angle on each tilted mirror does not change the incident flux assigned to its state. The field is
+absent for an LCOS and when each beam lights at most one mirror state.
+
+A `KNOWN` order power uses the stated model. In the 24-degree stripe example in [P10n](PHYSICS_SCOPE.md#p10n-modulator-field-focal-pattern-directions-and-orders-of-a-pixelated-modulator),
+weighting by the projected mirror area would change two strong orders by +9.46% and −9.45% at the same total power.
+This example gives no general bound on a device's order powers.
+
 **Document.** An analysis document (`os-optics schema analysis-result`): `identity` (Engine build, the run's `engine_input_hash` and
 `run_result_hash`, `settings_hash`), `models` (basis `scalar_fraunhofer_pixelated_modulator` with its validity checks: `pitch_over_wavelength_x/y`,
 `beam_radius_pitches` (at least 4), `polarization_unknown_beams` for an LCOS, `medium_index`, `marginal_ray_sine` for a focal plane and
