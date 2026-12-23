@@ -357,17 +357,44 @@ def test_a_module_only_a_hub_imports_runs_its_named_tests_and_the_cheapest_neare
 
 @pytest.fixture(scope="module")
 def this_repository():
-    head = ci_plan.resolve("HEAD", str(SCRIPT.parents[2]), fetch=False)
-    return ci_plan.git_tree(head, head, str(SCRIPT.parents[2]))
+    """The plan of a modified module of this repository; one import index serves every module (it takes seconds)."""
+    root = str(SCRIPT.parents[2])
+    head = ci_plan.resolve("HEAD", root, fetch=False)
+    tree = ci_plan.git_tree(head, head, root)
+    index = ci_plan.Index(tree)
+
+    def plan(module: str) -> ci_plan.Plan:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(ci_plan, "Index", lambda *args: index)
+            return ci_plan.plan_changes([("M", f"src/os_optics/{module}")], tree)
+
+    return plan
+
+
+def test_every_numerical_module_is_in_the_shared_core_or_in_a_physics_domain():
+    source = SCRIPT.parents[2] / "src" / "os_optics"
+    prefixes = tuple(prefix for _, domain, _ in ci_plan.DOMAINS for prefix in domain)
+    numerical = [str(path.relative_to(source.parents[1])) for package in (
+        "optics", "math", "scene", "validation", "results", "diffraction", "evaluation", "network", "control", "layout",
+        "optical_solids") for path in (source / package).rglob("*.py") if path.name != "__init__.py"]
+    assert not [p for p in numerical if not ci_plan._under(p, ci_plan.SHARED_CORE) and not p.startswith(prefixes)]
+
+
+@pytest.mark.parametrize("module", ["_vendor/shared_contracts/optical_design/source.py", "contracts/optics.py",
+                                    "local/lowering.py", "validation/pipeline.py", "optics/surfaces/sag.py"])
+def test_contract_models_and_the_path_of_every_project_run_everything(this_repository, module):
+    plan = this_repository(module)
+    assert {info["mode"] for info in plan.legs.values()} == {"full"}
+    assert {"engine-pyodide", "evaluation"} <= set(plan.selected) and not plan.pyodide_reduced
 
 
 @pytest.mark.parametrize("module, test", [
     ("assembly_plan/bom.py", "test_plan_bom"), ("cli_prescription.py", "test_prescription_import"),
     ("cli_native.py", "test_native_library"), ("cli_assembly_plan.py", "test_assembly_plan_journey"),
     ("cli_project.py", "test_project_configurations"), ("optical_view/solids.py", "test_optical_solids_bodies"),
-    ("optics/polarization/faraday.py", "test_faraday_rotator"), ("results/modulator_field.py", "test_modulator_system")])
+    ("local/sample_emission.py", "test_weak_signal_chain"), ("optics/polarization/faraday.py", "test_faraday_rotator"), ("results/modulator_field.py", "test_modulator_system")])
 def test_modules_of_this_repository_behind_a_hub_run_the_tests_written_for_them(this_repository, module, test):
-    plan = ci_plan.plan_changes([("M", f"src/os_optics/{module}")], this_repository)
+    plan = this_repository(module)
     assert plan.legs[ci_plan.PRIMARY]["mode"] == "full" or f"tests/{test}.py" in plan.focused
 
 

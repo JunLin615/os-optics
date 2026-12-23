@@ -68,15 +68,20 @@ SUMMARY_LINES = 200
 TEST_FILE = re.compile(r"^tests/test_[A-Za-z0-9_]+\.py$")
 ZERO = re.compile(r"^0+$")
 
-#: Inputs most results pass through (tolerances, hashing, contracts, shared mathematics, ray transport and surface
-#: geometry, the suite's setup): a change runs both legs in full, the whole Pyodide parity and the evaluation comparison.
+#: Inputs most results pass through (tolerances, hashing, the contract models with their vendored bundle, shared
+#: mathematics, ray transport and surface geometry, the path of every Project from its lowering through the scene to the
+#: evaluated metrics, the suite's setup): a change runs both legs in full, the whole Pyodide parity and the evaluation comparison.
 #: A release changes ``_version.py``, so its pull request runs all of them.
 SHARED_CORE = ("src/os_optics/config.py", "src/os_optics/units.py", "src/os_optics/manifest/",
-               "src/os_optics/contracts/", "src/os_optics/__init__.py", "src/os_optics/_version.py",
+               "src/os_optics/contracts/", "src/os_optics/_vendor/", "src/os_optics/__init__.py",
+               "src/os_optics/_version.py", "src/os_optics/scene/", "src/os_optics/local/lowering.py",
+               "src/os_optics/local/compile.py", "src/os_optics/validation/pipeline.py",
+               "src/os_optics/validation/metrics.py", "src/os_optics/optics/radial.py",
                "src/os_optics/math/", "src/os_optics/optics/rays/", "src/os_optics/optics/surfaces/",
                "tests/conftest.py", "tests/catalog_store_helpers.py")
 SHARED_CORE_IN_WHEEL_IDENTITY = ("src/os_optics/__init__.py", "src/os_optics/_version.py")
 #: Physics domains: a change under a prefix also runs the test files whose name matches, wherever they enter the Engine.
+#: Every module of the numerical packages is in the shared core or in a domain (test_ci_plan.py).
 DOMAINS = (
     ("modulators", ("src/os_optics/optics/modulator.py", "src/os_optics/results/modulator_",
                     "src/os_optics/native_library/modulators.py"), r"modulator"),
@@ -87,8 +92,9 @@ DOMAINS = (
      r"interfer|coheren|visibility|phase|pair|window_bound"),
     ("nonlinear", ("src/os_optics/optics/nonlinear/", "src/os_optics/validation/nonlinear.py"),
      r"shg|harmonic|nonlinear|crystal"),
-    ("materials and coatings", ("src/os_optics/optics/materials/", "src/os_optics/validation/coating_use.py"),
-     r"material|coating|crystal|catalog3_physics|tabulated"),
+    ("materials and coatings", ("src/os_optics/optics/materials/", "src/os_optics/validation/coating_use.py",
+                                "src/os_optics/optics/attenuation.py", "src/os_optics/optics/complex_transmission.py"),
+     r"material|coating|crystal|catalog3_physics|tabulated|attenuat|neutral_density|transmission|bulk_loss"),
     ("gaussian beams", ("src/os_optics/optics/gaussian/", "src/os_optics/optics/apertures.py"),
      r"gaussian|aperture|astigmati|golden_lenses"),
     ("fields and diffraction", ("src/os_optics/optics/fields/", "src/os_optics/diffraction/",
@@ -101,8 +107,30 @@ DOMAINS = (
     ("power and radiometry", ("src/os_optics/results/radiometry.py", "src/os_optics/results/irradiance.py",
                               "src/os_optics/results/ghost", "src/os_optics/validation/power.py",
                               "src/os_optics/validation/exposures.py", "src/os_optics/validation/rating_conditions.py",
-                              "src/os_optics/validation/untraced.py", "src/os_optics/validation/scattered_light.py"),
-     r"radiometry|power|rating|exposure|ghost|weak_signal|faint|scatter"),
+                              "src/os_optics/validation/untraced.py", "src/os_optics/validation/scattered_light.py",
+                              "src/os_optics/local/sample_emission.py", "src/os_optics/results/detector.py",
+                              "src/os_optics/validation/detection.py", "src/os_optics/validation/observations.py"),
+     r"radiometry|power|rating|exposure|ghost|weak_signal|faint|scatter|detect"),
+    ("sampled light and traced rays", ("src/os_optics/validation/sampled_light.py", "src/os_optics/results/geometric_",
+                                       "src/os_optics/results/rays.py", "src/os_optics/results/sequential.py",
+                                       "src/os_optics/validation/ray_paths.py"),
+     r"sampled|weak_signal|extended_source|geometric|ray_paths|sequential"),
+    ("cavities and return paths", ("src/os_optics/validation/closed_returns.py",
+                                   "src/os_optics/validation/resonance.py", "src/os_optics/validation/return_work.py",
+                                   "src/os_optics/local/cavity"), r"cavity|return|start_and_certain"),
+    ("time and frequency", ("src/os_optics/validation/time_delay.py",), r"delay|pulse|spectral|spectrum"),
+    ("networks", ("src/os_optics/network/",), r"network"),
+    ("control and layout", ("src/os_optics/control/", "src/os_optics/layout/", "src/os_optics/optical_layout/",
+                            "src/os_optics/validation/alignment.py", "src/os_optics/validation/mechanical.py"),
+     r"control|layout|dof|tolerance|alignment"),
+    ("results and verdicts", ("src/os_optics/evaluation/", "src/os_optics/results/basis.py",
+                              "src/os_optics/results/export.py", "src/os_optics/results/handoff.py",
+                              "src/os_optics/results/model.py", "src/os_optics/results/quantity.py",
+                              "src/os_optics/results/tables.py", "src/os_optics/validation/affected.py",
+                              "src/os_optics/validation/descriptors.py", "src/os_optics/validation/outcome.py",
+                              "src/os_optics/validation/quantity_kinds.py", "src/os_optics/validation/scope.py",
+                              "src/os_optics/validation/target_parameters.py"),
+     r"result|evaluation|outcome|target|scope|basis|handoff|quantity|acceptance"),
     ("optical solids", ("src/os_optics/optical_solids/", "src/os_optics/validation/solid_folds.py",
                         "src/os_optics/optical_view/solids.py"),
      r"solid|facet|edge_review|finite_rims|native_library"),
