@@ -15,7 +15,7 @@ from pathlib import Path
 import derive_helpers as h
 import pytest
 from mechanical_fixture import fixture_document, fixture_path
-from plan_helpers import catalog
+from plan_helpers import BOARD_150, catalog
 
 from os_optics.assembly_plan.mechanical import canonical_mechanical_bytes, seal_mechanical_document
 from os_optics.cli import main
@@ -141,10 +141,10 @@ def test_mounting_then_reverting_in_one_edit_keeps_the_target_finding(tmp_path, 
 def test_deriving_again_with_a_catalog_that_holds_the_lens_clears_the_finding(tmp_path, inputs):
     project, _ = inputs
     plan, first = derived(tmp_path, inputs)
-    assert first["board"] == "OS-MECH-TEST-BREADBOARD-300X150-M6G25"
+    assert first["board"] == BOARD_150
     code, out = run("assembly", "plan", "derive", project, "--from", plan, "--out", plan, "--mechanical", FULL)
     assert code == 0 and out["revision"] == 2 and mount_finding(out) == [], out
-    assert out["board"] == "OS-MECH-TEST-BREADBOARD-150X150-M6G25"
+    assert out["board"] == first["board"]
     reopened(plan, FULL, out)
     code, shown = run("assembly", "plan", "show", plan, "--items", "--mechanical", FULL)
     items = {i["item_id"]: i for i in shown["items"]}

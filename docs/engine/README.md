@@ -2123,8 +2123,9 @@ hardware.
 
 A plan puts the Project's design +Z axis along lab height. Design items the plan does not mount are checked against the
 board by their origins (`PLACEMENT_BELOW_BOARD`, an error; `PLACEMENT_OUTSIDE_BOARD` and `PLACEMENT_ABOVE_HEIGHT_RANGE`,
-warnings, whose `details.changes` name what can clear them), and a plan with no optic to mount gets the smallest allowed
-board that holds every design origin. On that path an explicit `--beam-height-mm` outside the mechanical policy's
+warnings, whose `details.changes` name what can clear them). Light sources may stand beside the board. With no optic
+to mount, `derive` sizes and centres the board on the XY span of the non-source origins, using all origins only when
+every part is a light source. On the anchor-only path, an explicit `--beam-height-mm` outside the mechanical policy's
 inclusive range is refused before writing a revision (`PROJECT_REJECTED`, with the requested and supported heights).
 The plan of a Project with configurations mounts its base geometry and says so
 (`CONFIGURATION_NOT_SELECTED`); `run-optics` refuses it, and the derive prints the commands that plan one configuration
@@ -2142,12 +2143,28 @@ Preview Package (manifest 3.1, bound to the revision and its design BOM), `draw`
 uploaded. `bom --design` lists every item of the plan; `bom --purchase` writes one `PLAN` line per part number you buy
 and one `SPARE` line per part number with spare units, and leaves out what you own or did not select (listed in its
 report). A plan with your own `USER-MECH` hardware is checked at plan level, but has no preview package or drawing yet.
-A plan with nothing to dimension, where every optic and component stands at its design position without OpenSci
-hardware (an imported prescription, or catalog optics you own), is refused by `draw` with
-`DRAWING_NOTHING_TO_DIMENSION`; its details list those items and, for a catalog optic a mount holds, one printed edit
-of the drawn plan (`--expect-base`, `--require-check`, `set_supply` and `set_mounting CHAIN`) that mounts it on the
-plan's own board and keeps the board, the table, the recorded settings and the bound run; a historical revision gets
-read-only commands. Preview, view and the design BOM work for such a plan.
+
+When the dimension rules yield no dimensions, `draw` exits 65 with `DRAWING_NOTHING_TO_DIMENSION`.
+The [detail projector](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/detail.py)
+returns `error.details.code` = `DETAIL_NOTHING_TO_DIMENSION`. The `reason` is `NO_MOUNTED_PART` for the board alone
+or `NO_DIMENSIONABLE_FEATURE` when other parts are present. `anchor_items` lists the first 64 items outside
+`scene_parts` in item ID order. `anchor_items_total`, `mountable` and `remedy` use the full set of items.
+The [detail tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_plan_detail_drawing.py) cover both
+reasons and an optic beyond the list limit.
+
+Where the context resolves optical products, `mountable` applies the
+[same product eligibility rule as derive](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/optics.py)
+before checking mechanical fit. A [supply or mounting edit](https://github.com/JunLin615/os-optics/blob/main/tests/test_plan_json_api.py)
+can leave a product without its original supply reason. The catalog still determines whether OpenSci offers mounting.
+
+`remedy` is `SET_SUPPLY_OPENSCI` when any `mountable` entry needs a supply change, or `REDERIVE` when all the
+mountable optics already come from OpenSci. With no mountable optics, a `COMPONENT` with reason `NOT_IN_CATALOG`
+suggests a possible Project change (`REPLACE_WITH_CATALOG_OPTIC`). Otherwise `remedy` is JSON `null`.
+The [imported plan tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_imported_project_plans.py)
+cover all four values. The printed commands can mount the optics by editing the drawn plan directly
+(`--expect-base`, `--require-check`, `set_supply` if needed and `set_mounting CHAIN`). The edit preserves the board,
+table, recorded settings and bound run. Historical revisions get read-only commands and a draw of the head.
+Preview, view and the design BOM still work for these plans.
 
 The mechanical catalog in effect is the active release `catalog sync` or `catalog import` stored, or the documents you
 name with `--mechanical FILE` (repeatable) or `OS_OPTICS_MECHANICAL_CATALOG`, including your own hardware (`USER-MECH-*`,
@@ -2317,7 +2334,9 @@ same body with the same idempotency key. The `next_command` of a review is print
 token file by its absolute path, never its contents), so the confirmation and the Order go to the service that made the
 quote, with the same token. A token found through `OPENSCI_TOKEN`, `OPENSCI_TOKEN_FILE` or `~/.opensci/token` is not
 named; the next command finds it the same way, and without `--api-url` it uses `OPENSCI_API_URL`, as the quote did.
-`--address` and `--additional-order` stay the person's choice.
+If the person selects a shipping address, `order quote` accepts `--address ADDRESS_ID` for the commands it prints.
+The sign-in command to resume with, each confirmation and the final `order create` keep that ID. Only the Order
+request sends it. Neither the BOM nor the review file stores it. A quote never adds `--additional-order`.
 
 The service bounds how many confirmation rounds one quote chain can carry. A confirmation of a quote that already
 records the most is refused with `BOM_CONFIRMATION_INVALID` and the problem `TOO_MANY_ROUNDS` (`confirmed_rounds`,
@@ -2333,10 +2352,16 @@ to use. With no address at all, `order create` is refused with `SHIPPING_ADDRESS
 `ADD_SHIPPING_ADDRESS`): add one with `account address add` (editing and deleting addresses is done on the OpenSci
 Account website). The Order keeps a copy of the address. Present the Order Number, the total, the shipping address and
 the bank-transfer instructions to the person who pays. `order create --additional-order` orders a BOM your organization
-already ordered, again. When `order create` was given `--api-url` or `--token-file`, the hints of its refusals
-`DESIGN_ALREADY_ORDERED` and `BOM_CHANGES_UNCONFIRMED` name the next command with the same service and token file: the
-same Order with `--additional-order` and the same `--address`, only if the person wants to buy it again, or
-`order quote BOM.json --confirm REVIEW.json`, where BOM.json and REVIEW.json stand for the quote's files.
+already ordered, again. For `DESIGN_ALREADY_ORDERED` and `BOM_CHANGES_UNCONFIRMED`, read the hint before using
+`error.details.next_argv` (also `next_command`, `next_shells`, `next_commands`). Both commands keep the chosen
+`--address`. Run the first with `--additional-order` only if the person wants to buy again. In the second,
+`order quote BOM.json --confirm REVIEW.json`, replace both placeholders with the quote's files after reviewing
+the changes.
+
+Both commands, the hint to add a missing address and the optional feedback command after an Order keep the
+`--api-url` and `--token-file` supplied to `order create`. Use `feedback.command` in a shell listed in
+`feedback.shells`, choose the text for your shell in `feedback.commands` or use `feedback.argv`. Replace
+`TEXT` and `FILE` before sending feedback. Nothing sends feedback automatically.
 
 To withdraw an Order -- only when the person asks, and only before a transfer is reported:
 

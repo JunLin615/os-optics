@@ -91,6 +91,16 @@ Choose the shipping address in your OpenSci Account. Review the lines, the total
 os-optics order create RESOLUTION_ID
 ```
 
+To use a different address, choose its ID with `os-optics account address list` and add `--address ADDRESS_ID` to `order create`. If the quote needs confirmation, review the changes first. In the command under `error.details.next_argv`, replace `BOM.json` and `REVIEW.json` with your files. For example, if you used the default review file, run
+
+```bash
+os-optics order quote bom.json --confirm bom.review.json --address ADDRESS_ID
+```
+
+The confirmation prints the next command with the same address ID. Only `order create` sends it. The review file does not store it. If the organization already placed an order, check the earlier orders with the person before using `--additional-order` to buy again.
+
+When you specify `--api-url` or `--token-file`, keep those options as printed. They also appear in the command for adding a missing address and in the optional `feedback.command`. The token file appears by path only.
+
 Follow the payment instructions in the order. After the transfer, report it with `os-optics order report-transfer ORDER_ID`. OpenSci confirms receipt and ships the parts.
 
 The assembly drawing comes from your local plan (`os-optics assembly plan draw`), in English or, with `--locale zh-CN`, in Chinese, as SVG and PDF. It is never uploaded. A plan whose parts are all your own has nothing to dimension: draw then exits 65 with `DRAWING_NOTHING_TO_DIMENSION` and names the optics OpenSci can mount, while a plan with blocking findings exits 65 with `PLAN_HAS_FINDINGS`.

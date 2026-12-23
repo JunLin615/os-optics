@@ -87,6 +87,16 @@ OpenSci 逐行审核清单，返回以下三种结果之一。
 os-optics order create RESOLUTION_ID
 ```
 
+如果要换用其他地址，用 `os-optics account address list` 查找地址 ID，再给 `order create` 加上 `--address ADDRESS_ID`。如果报价需要确认，先核对变更，再把 `error.details.next_argv` 命令中的 `BOM.json` 和 `REVIEW.json` 换成实际文件名。使用默认复核文件时，可以运行下面的命令。
+
+```bash
+os-optics order quote bom.json --confirm bom.review.json --address ADDRESS_ID
+```
+
+确认后打印的下一条命令会保留同一个地址 ID。只有 `order create` 会发送该 ID，复核文件中不保存它。如果组织已经下过单，请先向购买人展示已有订单，只有对方确认要再次购买时才使用 `--additional-order`。
+
+如果指定了 `--api-url` 或 `--token-file`，请保留打印出来的这些参数。提示补充收货地址的命令和可选的 `feedback.command` 也会带上这些参数。令牌文件只显示路径。
+
 按订单中的付款说明转账。转账后，用 `os-optics order report-transfer ORDER_ID` 报告。OpenSci 确认收款后发货。
 
 装配图由本地方案生成（`os-optics assembly plan draw`），默认英文，加 `--locale zh-CN` 为中文，格式为 SVG 和 PDF，不会上传。如果方案中的零件全部是你自己的，图纸就没有可标注的尺寸：此时 draw 以退出码 65 和 `DRAWING_NOTHING_TO_DIMENSION` 结束，并列出 OpenSci 可以安装的光学元件；而有阻断性发现项的方案以退出码 65 和 `PLAN_HAS_FINDINGS` 结束。
