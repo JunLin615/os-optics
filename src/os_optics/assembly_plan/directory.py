@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,8 +60,11 @@ def _replace(path: Path, data: bytes) -> None:
         temporary.write_bytes(data)
         temporary.replace(path)
     except OSError:
-        with suppress(OSError):
+        try:
             temporary.unlink(missing_ok=True)
+        except OSError:
+            # Keep the original write failure even when cleanup also fails.
+            pass
         raise
 
 
