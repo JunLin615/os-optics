@@ -79,9 +79,18 @@ os-optics export arrivals run --format csv --out arrivals.csv
 os-optics schema project
 ```
 
-Save edit operations as `ops.json`, for example `set_component_pose` with an `instance_id`
-and `position_mm` (`os-optics project update --help` lists every operation), then preserve
-the original Project while running the revised design:
+To point the first lens's local +Z axis 0.02° below design +X, save this operation as `ops.json`.
+
+```json
+[{"op":"set_component_pose","instance_id":"L1","rotation":{"axis":[0,1,0],"angle_deg":90.02}}]
+```
+
+`set_component_pose` and `set_observation_pose` (with `observation_id`) set an **absolute orientation**.
+Give either `rotation` with a nonzero axis and an angle in degrees, or `quaternion_wxyz`.
+Use the design frame for components and free planes, and the device's local frame for attached planes.
+Add `position_mm` to move the origin as well. To turn an object relative to its current pose, use `transform`.
+
+Run the revised design while keeping the original Project. `os-optics project update --help` lists all operations.
 
 ```bash
 os-optics project update project.json --ops ops.json -o revised.json
@@ -91,8 +100,8 @@ os-optics results targets run-revised
 os-optics results freshness run --project revised.json
 ```
 
-`project update` checks the result like `project check` and writes nothing when an
-operation or the check is refused. The final command identifies how the old run differs
+`project update` reports the result of `project check`. A refused operation writes nothing.
+Add `--require-check` to write the Project only when the check passes. The final command identifies how the old run differs
 from the revised Project. Inspect execution, quantity validity and optional target
 assessments separately. A target-free run can still calculate useful quantities. Keep each
 run for comparison; the [budget recipe](https://github.com/JunLin615/os-optics-kit/blob/main/docs/workflow-recipes.md#computation-budgets)

@@ -305,10 +305,11 @@ QUOTE_DESCRIPTION = (
     "proposed confirmation that keeps the other lines and removes the changed ones; edit its decisions if the person wants "
     "(QUANTITY_CHANGED with a quantity for an ABOVE_LIMIT line, SUBSTITUTED with another part number and quantity, REMOVED) "
     "and send it with 'order quote BOM.json --confirm REVIEW.json' (exit 1 until then; the quote cannot be ordered before "
-    "its changes are confirmed). --confirm needs the BOM the review was written for: the review file records that BOM "
-    "(bom_request_sha256), and a review of another BOM, a missing BOM or a review file of an earlier os-optics is "
-    "refused before anything is sent (CONFIRMATION_BOM_MISMATCH, INPUT_FILE_UNREADABLE, CONFIRMATION_NOT_POSSIBLE). If "
-    "supply changed again, the confirmation is answered with a new review (the second one is BOM.review-2.json, and so on), "
+    "its changes are confirmed). --confirm needs the same BOM. A different BOM (CONFIRMATION_BOM_MISMATCH) or a missing "
+    "file (INPUT_FILE_UNREADABLE) stops the command before it sends anything. A review needs bom_request_sha256 and "
+    "round. From round 3 onward it also needs earlier_decisions. If a required field is missing "
+    "(CONFIRMATION_NOT_POSSIBLE), quote the BOM again without --confirm. If supply changed again, the confirmation "
+    "is answered with a new review (the second one is BOM.review-2.json, and so on), "
     "confirmed the same way with the same BOM. No line suppliable: BOM_NOT_ORDERABLE, the review file is written, nothing "
     "is stored. The confirmation is checked here first, nothing sent: decisions of the wrong shape (a line_id that is "
     "not text, a quantity that is not a whole number of at least 1, an unknown field) are PART_LIST_INVALID "
@@ -316,7 +317,9 @@ QUOTE_DESCRIPTION = (
     "ABOVE_LIMIT line's limit included, are CONFIRMATION_INCONSISTENT (details.problems). The review file is "
     "never written over the BOM or the --confirm file, nor through a temporary name that is one of them "
     "(REVIEW_OUT_COLLISION), and a review output whose directory is missing or that cannot be created is refused "
-    "(REVIEW_OUT_UNWRITABLE); both before anything is sent. Without a token nothing is "
+    "(REVIEW_OUT_UNWRITABLE). Both checks run before sending. The default review location must be writable even when "
+    "the quote is ORDERABLE and no review file is needed. Otherwise choose another location with --review-out FILE. "
+    "Without a token nothing is "
     "sent: the output names the Account registration and sign-in pages and the token file, and the command to resume "
     "with (details.handoff.resume_command, quoted for every shell in resume_shells -- sh, and on Windows also "
     "PowerShell, with paths written with / there; resume_commands has the text for each shell when one text cannot "
@@ -337,8 +340,9 @@ QUOTE_EXIT_HELP = (
     "65 = BOM or confirmation refused locally, e.g. a review of another BOM (nothing sent), 67 = refused by the OpenSci "
     "service (BOM_NOT_ORDERABLE writes "
     "the review file), 69 = the service is unreachable or unavailable, 73 = the request was sent and answered but the "
-    "review file could not be written (review_error; a stored quote's resolution_id is printed: run the same command with "
-    "another --review-out, which replays it), 77 = no token (see the handoff), 78 = OPENSCI_API_URL "
+    "review file could not be written (REVIEW_NOT_WRITTEN in review_error). For a stored quote the command prints its "
+    "resolution_id. Run the same command with another --review-out to replay it. 77 = no token (see the handoff), "
+    "78 = OPENSCI_API_URL "
     "is not set or not usable"
 )
 ORDER_DESCRIPTION = (
@@ -1083,19 +1087,20 @@ def _order_quote(args: argparse.Namespace) -> int:
     looked up, and nothing is sent unless all of them pass."""
 
     from .client import LocalInputError, OpenSciApiError, OpenSciConfigurationError, Recovery
-    from .client.bom_review import (CHANGES_REQUIRED, CONFIRMATION_BOM_MISMATCH, IS_DIRECTORY, ORDERABLE,
-                                    PARENT_MISSING, PARENT_NOT_A_DIRECTORY, READ_ONLY, REVIEW_OUT_COLLISION,
-                                    REVIEW_OUT_UNWRITABLE,
-                                    SAME_AS_BOM, SAME_AS_REVIEW, TOO_MANY_ROUNDS, bom_request_digest, changed_lines,
-                                    check_confirmation_binding,
-                                    check_review_binding, confirmation_body, next_earlier_decisions, purchase_bom_body, review_document,
-                                    review_of, review_out_problem, review_out_unwritable, review_round)
+    from .client.bom_review import (CHANGES_REQUIRED, CONFIRMATION_BOM_MISMATCH, CONFIRMATION_NOT_POSSIBLE, IS_DIRECTORY,
+                                    ORDERABLE, PARENT_MISSING, PARENT_NOT_A_DIRECTORY, READ_ONLY, REVIEW_INCONSISTENT,
+                                    REVIEW_OUT_COLLISION, REVIEW_OUT_UNWRITABLE, SAME_AS_BOM, SAME_AS_REVIEW,
+                                    TOO_MANY_ROUNDS, bom_request_digest, changed_lines, check_confirmation_binding,
+                                    check_review_binding, confirmation_body, next_earlier_decisions, purchase_bom_body,
+                                    review_document, review_of, review_out_problem, review_out_unwritable, review_round)
     from .client.credentials import resume_with
     from .client.errors import (BOM_CONFIRMATION_INVALID, BOM_NOT_ORDERABLE, RESOLUTION_NOT_FOUND, RETIREMENT_CODES,
                                 TOKEN_MISSING)
     from .client.shell_words import command_path, printed_command
 
-    if args.confirm and args.schema_version == "1":
+    # Even JSON null in an explicitly supplied review must go through the binding check.
+    confirming = args.confirm is not None
+    if confirming and args.schema_version == "1":
         print("error: --confirm sends a confirmed BOM in schema version 2; leave out --schema-version 1", file=sys.stderr)
         return USAGE_ERROR
     bom = Path(args.bom)
@@ -1104,17 +1109,21 @@ def _order_quote(args: argparse.Namespace) -> int:
     # phase A: local checks, nothing resolved or sent
     try:
         bom_document = _quote_input(args.bom, "BOM.json")
-        review_file = _quote_input(args.confirm, "--confirm") if args.confirm else None
+        review_file = _quote_input(args.confirm, "--confirm") if confirming else None
     except LocalInputError as exc:
         return _local_refusal(exc)
     bom_body = purchase_bom_body(bom_document, schema_version=args.schema_version)
-    if review_file is not None:
+    if confirming:
         try:
             check_review_binding(bom_document, review_file)
             body = confirmation_body(review_file)
             check_confirmation_binding(bom_document, review_file, body)
         except LocalInputError as exc:
-            if exc.code == CONFIRMATION_BOM_MISMATCH:
+            if exc.details.get("reason") == REVIEW_INCONSISTENT or (
+                    exc.code == CONFIRMATION_NOT_POSSIBLE and exc.details.get("fields")):
+                exc.local_hint = _with_withheld(f"To get a new review, quote the BOM again ({requote}) and check the "
+                                                "proposed changes before confirming them.", selection)
+            elif exc.code == CONFIRMATION_BOM_MISMATCH:
                 exc.local_hint = _with_withheld(f"This review was written for another BOM: quote {args.bom} ({requote}) "
                                                 "or name the BOM this review belongs to.", selection)
             raise

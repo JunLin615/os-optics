@@ -1410,6 +1410,10 @@ def project_update_calls() -> dict[str, list]:
     moved = json_api.update_project(doc, [transform])["project"]
     return {
         "update_project_fields": ["update_project", [doc, fields, {"expected_project_hash": current}]],
+        "update_project_axis_angle": ["update_project", [doc, [
+            {"op": "set_component_pose", "instance_id": "L1", "rotation": {"axis": [1, 0, 0], "angle_deg": 0.02}},
+            {"op": "set_observation_pose", "observation_id": "out", "rotation": {"axis": [1, -2, 3], "angle_deg": -37}},
+        ]]],
         "update_project_transform": ["update_project", [doc, [transform, {"op": "set_design_intent", "design_intent": "OPTICAL_SYSTEM"}]]],
         "update_project_retry_add": ["update_project", [with_extra, [{"op": "add_observation", "observation": extra}]]],
         "update_project_op_refused": ["update_project", [doc, [fields[0], {"op": "remove_target", "target_id": "nope"}]]],

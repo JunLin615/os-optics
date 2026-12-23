@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -286,6 +287,44 @@ def test_cli_project_update_prints_or_writes_and_never_touches_the_input(tmp_pat
     stamp = out.stat().st_mtime_ns
     assert main(["project", "update", str(out), "--ops", ops, "-o", str(out)]) == 0
     assert _printed(capsys)["status"] == "UNCHANGED" and out.stat().st_mtime_ns == stamp
+
+
+@pytest.mark.parametrize("op, collection, pose_key", [
+    ({"op": "set_component_pose", "instance_id": "L1"}, "components", "nominal_pose"),
+    ({"op": "set_observation_pose", "observation_id": "focal_plane"}, "observations", "pose"),
+])
+def test_cli_pose_axis_angle_sets_an_absolute_orientation_and_matches_quaternion(tmp_path, capsys, op, collection, pose_key):
+    assert main(["project", "example", "--kind", "focus"]) == 0
+    doc = _printed(capsys)
+    source = _write(tmp_path / "focus.json", doc)
+    out = tmp_path / "edited.json"
+    rotation = {"axis": [1, 0, 0], "angle_deg": 0.02}
+    ops = _write(tmp_path / "ops.json", [{**op, "rotation": rotation}])
+    assert main(["project", "update", source, "--ops", ops, "-o", str(out)]) == 0
+    report = _printed(capsys)
+    edited = json.loads(out.read_text(encoding="utf-8"))
+    pose = edited[collection][-1][pose_key]
+    assert pose["position_mm"] == doc[collection][-1][pose_key]["position_mm"]
+    half = math.radians(0.02) / 2
+    assert pose["quaternion_wxyz"] == pytest.approx([math.cos(half), math.sin(half), 0, 0], abs=1e-15)
+    direct = json_api.update_project(doc, [{**op, "quaternion_wxyz": pose["quaternion_wxyz"]}])
+    assert edited == direct["project"] and report["project_hash"] == direct["project_hash"]
+    assert main(["project", "update", str(out), "--ops", ops]) == 0
+    assert _printed(capsys)["status"] == "UNCHANGED"
+
+
+def test_cli_bad_pose_rotation_reports_the_operation_and_writes_nothing(tmp_path, capsys):
+    source = _write(tmp_path / "focus.json", project())
+    out = tmp_path / "edited.json"
+    ops = _write(tmp_path / "ops.json", [
+        {"op": "set_component_pose", "instance_id": "L1", "position_mm": [1, 0, 0]},
+        {"op": "set_observation_pose", "observation_id": "focal_plane", "position_mm": [85, 0, 0],
+         "rotation": {"axis": [0, 0, 0], "angle_deg": 1}},
+    ])
+    assert main(["project", "update", source, "--ops", ops, "-o", str(out)]) == 65
+    error = _printed(capsys)["error"]
+    assert (error["code"], error["op_code"], error["op_index"]) == ("PROJECT_OP_INVALID", "BAD_ARGUMENT", 1)
+    assert "rotation.axis" in error["message"] and not out.exists()
 
 
 def test_cli_project_update_refusals_exit_65_and_write_nothing(tmp_path, capsys):

@@ -36,7 +36,7 @@ from .contract import (CUSTOMER_TABLE_SKU, AssemblyPlanContentV1, AssemblyPlanEr
                        PlanOpErrorCode, PlanOriginV1, RangeKindV1, ROTATION_RANGE_KINDS, SupplyReasonV1, SupplyV1, content_payload,
                        item_id_parts, normalize_numbers)
 from .chain import SLOT_TOLERANCE_MM, ChainPlacement, board_holes, hole_xy, place_single_chain, replace_chain
-from .derive import _Builder, _pose, _previous
+from .derive import ChainBuilder, pose_payload
 from .findings import carry_derive_findings
 from .interfaces import board_view, chain_items, frame_pose, lab_pose_of_component, pose_of
 from .kernel import ChainPins, KBoard, KHolder, KMount, KPost, table_board
@@ -211,24 +211,8 @@ class _Edit:
         self.data["retired_item_ids"] = sorted(set(self.data.get("retired_item_ids", ())) | item_ids)
         self.retired |= item_ids
 
-    def builder(self) -> _Builder:
-        model = self.model
-        options = model.derive_options
-        b = _Builder(self.project, self.context.catalog, self.context.kcatalog, options, [], _previous(model))
-        b.board = self.board()
-        b.board_id = model.board_item_id
-        frame = self.frame()
-        b.yaw, b.translation = frame.rotation, frame.position
-        b.design_ids = {i.design_instance_id: i.item_id for i in model.items if i.design_instance_id is not None}
-        b.hardware_ids = {}
-        b.mount_of_instance = {}
-        for item in model.items:
-            if item.role is ItemRoleV1.OPTIC and item.mounting is MountingV1.CHAIN:
-                mount = chain_items(model, item.item_id).get(ItemRoleV1.MOUNT)
-                if mount is not None and mount.placement is not None:
-                    b.mount_of_instance[item.design_instance_id] = mount.item_id
-        b.order_counter = self.next_order()
-        return b
+    def builder(self) -> ChainBuilder:
+        return ChainBuilder(self.project, self.model, self.board())
 
     def build_chain(self, optic: Any, placement: ChainPlacement, hardware_ids: dict[ItemRoleV1, str], *,
                     pinned: set[str] = frozenset()) -> None:  # type: ignore[assignment]
@@ -239,10 +223,7 @@ class _Edit:
         if c.mechanics is None:
             raise self.fail(PlanOpErrorCode.KIND_MISMATCH, f"{optic.item_id}: the optic has no mechanics a mount can hold")
         b = self.builder()
-        b.classified = {instance: c}
-        b.hardware_ids = {instance: hardware_ids}
-        b.design_ids[instance] = optic.item_id
-        b._chain(placement, c, self.component(instance))
+        b.add_chain(placement, c, hardware_ids)
         old = {i.item_id: i for i in self.model.items}
         for item in b.items:
             before = old.get(item["item_id"])
@@ -369,7 +350,7 @@ class _Edit:
         views = views or current
         if views is None or len(hardware) != len(HARDWARE_ROLES):
             item = self.item_dict(optic.item_id)
-            item["placement"]["pose_in_lab"] = _pose(lab)
+            item["placement"]["pose_in_lab"] = pose_payload(lab)
             self.touched.add(optic.item_id)
             return
         holder = hardware[ItemRoleV1.POST_HOLDER]
@@ -415,7 +396,7 @@ def _move(edit: _Edit, optic: Any, design_position: Any, design_quaternion: Any,
     if optic.mounting is MountingV1.CHAIN:
         edit.replace_optic_chain(optic, lab, keep_hole=True, nearest=refix == "NEAREST_HOLE")
     else:
-        edit.item_dict(optic.item_id)["placement"]["pose_in_lab"] = _pose(lab)
+        edit.item_dict(optic.item_id)["placement"]["pose_in_lab"] = pose_payload(lab)
         edit.touched.add(optic.item_id)
 
 
@@ -551,7 +532,7 @@ def op_set_board(edit: _Edit, op: Any) -> None:
         board_item.pop("supply_reason", None)
         if user:
             board_item["supply_reason"] = SupplyReasonV1.USER_HARDWARE.value
-    board_item["placement"]["pose_in_lab"] = _pose(board_pose(new))
+    board_item["placement"]["pose_in_lab"] = pose_payload(board_pose(new))
     board_item["pinned"] = True
     edit.touched.add(board_item["item_id"])
     if op.recentre:
@@ -572,7 +553,7 @@ def _replace_everything(edit: _Edit) -> None:
         lab = edit.lab_of(item.design_instance_id)
         if item.role is ItemRoleV1.OPTIC and item.mounting is MountingV1.CHAIN:
             continue
-        edit.item_dict(item.item_id)["placement"]["pose_in_lab"] = _pose(lab)
+        edit.item_dict(item.item_id)["placement"]["pose_in_lab"] = pose_payload(lab)
         edit.touched.add(item.item_id)
     for holder in [i for i in edit.model.items if i.role is ItemRoleV1.POST_HOLDER and i.placement is not None]:
         edit.item_dict(holder.item_id)["placement"].pop("fixation", None)
@@ -635,8 +616,7 @@ def op_set_mounting(edit: _Edit, op: Any) -> None:
         if optic.supply is SupplyV1.OPENSCI and c.supply_reason is SupplyReasonV1.OPENSCI_SUPPLIED_UNMOUNTED:
             c = replace(c, supply_reason=SupplyReasonV1.OPENSCI_SUPPLIED_UNMOUNTED)
         b = edit.builder()
-        b.classified = {instance: c}
-        b._anchor(c, edit.component(instance).retained_dofs)
+        b.add_anchor(c)
         for item in b.items:
             item["purchase"] = optic.purchase.model_dump(mode="json")
             item["pinned"] = optic.pinned
@@ -713,7 +693,7 @@ def op_declare_envelope(edit: _Edit, op: Any) -> None:
     item = {"item_id": item_id, "role": "DECLARED_ENVELOPE",
             "identity": {"kind": "CUSTOMER_PART", "display_name": op.label}, "supply": "CUSTOMER_OWNED",
             "supply_reason": "NOT_IN_CATALOG", "purchase": _purchase(SupplyV1.CUSTOMER_OWNED),
-            "placement": {"pose_in_lab": _pose(pose), "assembly_order": edit.next_order()},
+            "placement": {"pose_in_lab": pose_payload(pose), "assembly_order": edit.next_order()},
             "envelope": {**local, "basis": "USER_DECLARED", "reserve_column": op.reserve_column}}
     edit.data["items"] = sorted(edit.data["items"] + [item], key=lambda i: i["item_id"])
     edit.touched.add(item_id)
