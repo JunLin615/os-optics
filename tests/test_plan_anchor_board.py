@@ -101,12 +101,19 @@ def test_an_offset_mounted_lens_origin_counts_when_the_customer_optic_already_fi
     assert position(revision, "L1")[0] - position(revision, "HWP")[0] == pytest.approx(200)
 
 
-def test_an_origin_within_placement_tolerance_does_not_move_the_supports():
+@pytest.mark.parametrize("x,y", [(89.300005, 0), (89.300010, 87.500010), (-60.700010, -62.500010)])
+def test_an_origin_within_placement_tolerance_does_not_move_the_supports(x, y):
     base = derive(h.project())
-    revision = derive(custom_lens(89.300005))
+    revision = derive(custom_lens(x, y))
     assert OUTSIDE not in codes(revision)
     assert revision.frame == base.frame
     assert hardware(revision, "opt-1") == hardware(base, "opt-1")
+
+
+def test_an_origin_one_recorded_step_past_tolerance_moves_the_supports():
+    revision = derive(custom_lens(89.300011, 87.500011))
+    check_fit(revision, "CUST", 150)
+    assert hardware(revision, "opt-1")["POST_HOLDER"].placement.fixation.board_holes == ((2, 1),)
 
 
 def test_already_on_board_leaves_the_chain_alone():

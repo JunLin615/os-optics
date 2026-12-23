@@ -1873,10 +1873,15 @@ def _resolve(request: AssemblyResolutionRequestV2, catalog: KernelCatalog, budge
     return _on_anchor_board(first, found, request)
 
 
+def board_overhang(board: KBoard, x: float, y: float) -> tuple[float, float]:
+    """XY distances beyond the board, at kernel precision so a subtraction at the far edge cannot break a tie."""
+
+    return (round(max(-x, x - board.size_x_mm, 0.0), _SNAP_DIGITS),
+            round(max(-y, y - board.size_y_mm, 0.0), _SNAP_DIGITS))
+
+
 def _holds_origins(board: KBoard, origins: Iterable[Vec3], shift: tuple[float, float] = (0.0, 0.0)) -> bool:
-    tol = PLACEMENT_TOLERANCE_MM
-    return all(-tol <= x + shift[0] <= board.size_x_mm + tol and -tol <= y + shift[1] <= board.size_y_mm + tol
-               for x, y, _ in origins)
+    return all(max(board_overhang(board, x + shift[0], y + shift[1])) <= PLACEMENT_TOLERANCE_MM for x, y, _ in origins)
 
 
 def _on_anchor_board(search: _Search, found: AssemblyRealizationV2, request: AssemblyResolutionRequestV2) -> AssemblyRealizationV2:
