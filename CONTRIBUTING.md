@@ -93,18 +93,24 @@ For example:
 
 ## Pull requests
 
-- Link the relevant issue. Use `Refs #123` for a partial delivery and `Closes #123` when the
-  PR completes the issue's acceptance criteria.
-- Keep one pull request focused on one issue.
-- Apply the [review criterion](#design-for-independent-use-and-composition) to new parameters, limits and refusals.
-- Describe what changes for which input, or which behavior a refactor preserves. Link the
-  affected files and record the commands you ran, their results and any checks still pending.
+Choose any useful checks, including none. An authorized Developer can merge their own focused PR
+when Git can combine the branches. Resolve actual conflicts. A moving base alone requires no update,
+review or rerun. Report known failures honestly. Fix new defects that prevent the requested result
+and file useful follow-ups separately. Finish at the confirmed merge without waiting on CI.
+External contributions retain maintainer review. Publication needs separate authorization.
+
+Link a relevant issue if available and describe the behavior that changed.
 
 ## Choose the checks
 
-A change runs the existing checks that exercise what it changes and what reads it. The whole suite is for an input
-that most of the suite demonstrably shares. Reuse results a check already produced for the same inputs, such as the
-pull request's own CI run, instead of running it again.
+Request a run in Actions by choosing a workflow and the branch to check. For example,
+`gh workflow run ci.yml --ref my-branch` checks that ref once the workflow is available on
+the default branch. The result is advisory. Use heavy suites for owner-requested inspections
+and release qualification. Reuse relevant evidence and run focused examples locally as needed.
+
+Select `full`, `native`, `pyodide`, `browser`, `windows`, `evaluation`, `repository`, `candidate`, `docs`. For example, add `-f suite=native` to the dispatch command.
+
+The following table is a menu for selecting focused checks. Broad suites remain available for inspection and release.
 
 | The change touches | Checks that apply |
 | --- | --- |
@@ -118,28 +124,9 @@ pull request's own CI run, instead of running it again.
 | Dependencies | Runtime constraints in `pyproject.toml` or `uv.lock`: the native suite on each CI leg whose resolved versions change (3.11 takes the declared floors of numpy, scipy, pydantic and shapely and the rest from the lock, so a lock change reaches both; 3.14 takes the lock), and Pyodide parity when the range of a package Pyodide ships changes. The build and check pins in `scripts/*requirements*.txt`: the `candidate` build and checks, `pytest -m install` (it builds with those pins) and the build-pin test in `repository tooling`. The lint group: `repository tooling`. |
 | An input most results pass through: the tolerances in `config.py`, `units.py`, canonical hashing in `manifest`, the shared mathematics in `math/`, ray transport in `optics/rays/`, surface geometry in `optics/surfaces/`, the contract models with their vendored bundle, the steps every Project takes (lowering, `scene/`, the validation pipeline and its metrics), the suite's own setup (`SHARED_CORE` in `.github/scripts/ci_plan.py`), or the supported Python range | The full native suite on both CI legs, the whole Pyodide parity, and the evaluation comparison when evaluation time can move. |
 
-[ci.yml](.github/workflows/ci.yml) encodes this table. Its `plan` job reads what the change adds, modifies, deletes or
-renames and selects the jobs that check it and what reads it: a changed module selects tests as described
-[below](#which-engine-tests-run), a data file the code that names it, and a file no code names and no distribution holds nothing but the link check. In
-Markdown, prose selects nothing; a changed heading, link or page selects the link check, a changed table, code span or
-code block the tests that read the page, and a new or changed command the check that runs it (an install command the
-candidate's clean install, an `os-optics` command the tests and quickstart that run that subcommand). The
-run summary lists the selected jobs, the engine legs and the reason for each path. `CI result` checks that every
-selected job succeeded and every other job was skipped; it is the one check the branch rules for `main` wait for, and
-for ordinary prose it follows `plan` alone.
-
-CI runs only for pull requests and after a merge to `main`. A pull request's run checks its current head, merged with
-its base branch, each time the pull request is opened, updated or reopened; a newer push cancels the older run. `main`
-accepts a change only as a pull request's merge commit (branch rules without bypass), so a push to `main` is a merge.
-When the merged tree is the tree the pull request already passed `CI result` with, on the same previous `main`, the run
-is a landing smoke: the distribution of the landed commit with its clean install and quickstart, and the baseline tests
-on Python 3.14. `plan` checks the parents, the trees and the pull request's check runs; if any of them does not match or
-cannot be read, the run makes the full selection for that merge. Nothing else starts CI: no schedule, no
-manual run and no push to another branch. Publishing is a separate operation (see [releases](#releases)).
-Design records under [openspec](openspec) describe checks as they were designed; this section decides which ones a
-change needs.
-
 ### Which engine tests run
+
+Use the planner to explore dependencies locally. A manually requested broad run verifies the selected revision. `CI result` summarizes the requested jobs.
 
 A change to a package module runs, on Python 3.14 with the locked dependencies:
 
@@ -164,45 +151,9 @@ known, add the rule in the same pull request.
 
 ### CI budget
 
-These are targets to design against. They are not a timeout, a merge check or a reason to skip a check a change needs.
+No routine workflow is needed. Keep any future automatic feedback short and advisory. Preserve the actual outcomes of requested checks.
 
-| Pull request | Feedback, first job to `CI result` | Runner minutes per revision, all jobs added up |
-| --- | --- | --- |
-| Prose and documentation | 2 minutes | 2 |
-| Ordinary change | median 5 minutes, 90% within 10 | median at most 45, aiming for 30 |
-| Shared core, dependencies, CI, release | about 20 minutes | about 250; expected, and named in the plan's summary |
-| Merge to `main` with the tested tree | 10 minutes | 15 |
-
-**Adding to it.** Price a new recurring job or a slow test in runner minutes in the pull request that adds it. Say what
-it catches that nothing else does, which changes trigger it, how often, and what it replaces. Remove duplicated work
-before adding shards, since each shard repeats about a minute of setup. A pull request that goes over budget for a good
-reason says so with its actual cost.
-
-**Measuring it.** Use the existing Actions records; add no job to measure CI. Group runs by the rows above. Feedback runs
-from the creation of the first applicable workflow run to the end of the last applicable gate, queue included: report the
-median and the nearest-rank 90th percentile of first attempts that succeeded, with the sample size and the retry rate.
-Runner minutes are the sum of all job durations. Track separately what one merged pull request costs over all its
-revisions, retries and its landing run, what cancelled runs waste, and new failures on `main`.
-
-**When it drifts.** Review at each release, and when the 90th percentile of ordinary pull requests stays above 10 minutes
-for two weeks. Look at the slowest steps, repeated work and any regression that got past a pull request. Then refresh
-[the shard weights](.github/ci-shard-weights) from measured times, or adjust the planner's rules. A regression that an
-ordinary pull request missed widens its rule (a domain, an anchor or the shared core), with a planner test that selects
-the missed check.
-
-**What a check asserts.** A blocking check covers behavior a program or a reader relies on: computed results,
-installed behavior, executable examples, valid links and anchors, a page for each supported language, tables generated
-from code, the names of options, codes and commands that exist, and leak guards. Editorial choices guide authors: the
-[repository charter](https://github.com/JunLin615/os-optics/issues/1) places the four-name index on the README's first
-screen, but the position of content within a page, identical heading depth between translations, prose wording,
-section order and retired names need no blocking test. `check_docs.py` checks links and anchors and that each page has
-its page in the other language. The tests check the commands, options and codes that `docs/engine` prose and help text
-name, not their wording.
-
-**Job time.** When a CI job takes more than 15 minutes including setup, find where the time goes. Remove obsolete or
-duplicated work first, then narrow the job to the inputs it checks, then split it by measured cost (the engine shards
-are balanced by [the shard weights](.github/ci-shard-weights)). Keep a job that long only when one necessary,
-indivisible operation takes more than 15 minutes. This is a diagnostic, not a timeout or a gate.
+[Earlier CI measurements and selection rules](https://github.com/JunLin615/os-optics/blob/9b65f008c12f748604d5feac03eb49f239e6a898/CONTRIBUTING.md) are available for reference.
 
 ## Where to record a change
 

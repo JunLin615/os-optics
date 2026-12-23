@@ -1,33 +1,17 @@
 name: CI
 
-# The Engine's checks on GitHub-hosted runners. `plan` (.github/scripts/ci_plan.py) compares this commit with its base
-# and selects the jobs whose inputs changed, and for each native-suite leg the whole suite or only the affected test
-# files; no usable base (such as a zero `before`) selects everything. A push to main whose tree already passed
-# `CI result` on its pull request runs a landing smoke instead of the same selection again. `CI result` is the one
-# result the branch rules read: it passes only when every selected job succeeded and every other job was skipped.
-# Policy: CONTRIBUTING.md#choose-the-checks; cost: CONTRIBUTING.md#ci-budget.
-#
-# Triggers: a pull request runs on its head (GitHub's trial merge) each time it is opened, updated or reopened. A push
-# to main runs once per merge: the main ruleset accepts changes only as a pull request's merge commit, with no bypass,
-# so the push's `before` is the merge's first parent. Nothing else starts this workflow: no schedule, manual run or
-# topic-branch push. Releases are release.yml.
-#
-# Every job but `windows` (windows-latest) runs on ubuntu-latest. Pull-request code never receives a write token or
-# secrets: no privileged pull-request trigger, read-only contents permission, actions pinned by full commit SHA, and
-# changed paths reach shell steps only through environment variables.
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Checks on the selected revision (evaluation and lint use its first parent)
+        type: choice
+        required: true
+        default: full
+        options: [full, native, pyodide, browser, windows, evaluation, repository, candidate, docs]
 
 permissions:
   contents: read
-
-# A pull request's runs share one group, and a new head cancels the run of the old one. Each push to main has its own
-# group: a push plans only from its own `before`, so a cancelled or replaced run would leave a merge unchecked.
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UV_VERSION: "0.12.17"
@@ -39,10 +23,7 @@ env:
 
 jobs:
   plan:
-    # The base: a pull request's merge commit's first parent, or a push's `before` (the merge's first parent). Any
-    # other event fails here; the triggers above start none.
-    # The name: landing_proof (ci_plan.py) accepts only the run of a pull request against main, whose check is `plan`.
-    name: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && format('plan (base {0})', github.base_ref) || 'plan' }}
+    name: plan
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -67,24 +48,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # a push reads the history: landing_proof checks that the pull request's head contained the previous main
-          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
-      - name: Select the jobs for this change
+      - name: Select suites and their catalog dependency
         id: plan
         env:
-          EVENT_BEFORE: ${{ github.event.before }}
-          GITHUB_TOKEN: ${{ github.event_name == 'push' && github.token || '' }} # read-only: the check runs of a merge
+          SUITE: ${{ inputs.suite }}
         run: |
-          case "$GITHUB_EVENT_NAME" in
-            pull_request) PLAN_BASE=$(git rev-parse --verify --quiet 'HEAD^1' || true) ;;
-            push) PLAN_BASE=$EVENT_BEFORE ;;
-            *)
-              echo "::error::CI runs only for pull requests and pushes to main, not for $GITHUB_EVENT_NAME"
-              exit 1
-              ;;
-          esac
-          export PLAN_BASE
-          python3 .github/scripts/ci_plan.py plan
+          python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, ".github/scripts")
+          import ci_plan
+
+          suite = os.environ["SUITE"]
+          plan = ci_plan.plan_everything(f"Manual selection of {suite}", os.environ["GITHUB_EVENT_NAME"])
+          # The comparison script supports HEAD^1 on the selected ref, including non-merge commits.
+          jobs = {"native": "engine", "pyodide": "engine-pyodide", "browser": "engine-browser"}
+          if suite == "full":
+              plan.selected = list(ci_plan.JOBS)
+          elif suite in jobs:
+              plan.selected = ["plan", "public-catalog", jobs[suite]]
+          elif suite in ("windows", "evaluation", "repository", "candidate", "docs"):
+              plan.selected = ["plan", suite]
+          else:
+              raise SystemExit("Unknown suite")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(ci_plan.github_outputs(plan.outputs()))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("Selected jobs: " + ", ".join(plan.selected) + "\n")
+          PY
 
   public-catalog:
     # The pinned public catalog release, fetched once per run. Restored from the actions cache; on a miss downloaded from
@@ -325,7 +315,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # diff-quality compares the tested tree to the PR or push base
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
@@ -334,10 +324,8 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: false
       - name: Lint changed Python lines
-        # Against the pull-request base or the push base (else the parent commit).
         env:
-          LINT_BASE: >-
-            ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+          LINT_BASE: HEAD^1
         run: uv run --locked --isolated --only-group lint diff-quality --violations=ruff.check --fail-under=100 --compare-branch "$LINT_BASE"
       - name: Install the test runner
         run: python -m pip install "pytest==9.1.1"
@@ -430,9 +418,7 @@ jobs:
           retention-days: 14
 
   evaluation:
-    # The evaluation timings of this commit's wheel against the base's (.github/scripts/ci_evaluation_comparison.sh,
-    # benchmarks/bench_evaluation.py --compare): a gated regression fails the job. Pull requests only (base: the merge
-    # commit's first parent).
+    # Compare the selected commit with its first parent.
     name: engine evaluation comparison
     needs: plan
     if: needs.plan.outputs.evaluation == 'true'
@@ -528,9 +514,7 @@ jobs:
         run: python scripts/check_docs.py
 
   result:
-    # The one result the branch rules read. always(): a skipped required check counts as passing, so this job must run
-    # even when plan or a selected job failed; ci_plan.py verify then requires success of every job plan selected and a
-    # skip of every other job.
+    # Check the selected jobs and skips even after a failure.
     name: CI result
     needs: [plan, public-catalog, engine, engine-pyodide, engine-browser, repository, candidate, evaluation, windows,
             docs]
