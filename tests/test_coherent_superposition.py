@@ -26,6 +26,7 @@ from os_optics.contracts import (
 from os_optics.contracts.optics import InterfacePhases
 from os_optics.config import NumericalConfig
 from os_optics.errors import Status
+from os_optics.optics.interference.coherence import cancelled_power_W
 from os_optics.validation.superposition import irradiance, superpose
 
 from helpers import run
@@ -87,6 +88,29 @@ def test_superposition_matches_the_two_beam_collinear_combination():
     obs = next(o for o in result.observations if o.observation_id == "OUT_Y")
     pair = next(i for i in result.interference if i.observation_id == "OUT_Y")
     assert obs.superpositions[0].total_power_W == pytest.approx(pair.combined_power_collinear_W, rel=1e-9)
+
+
+@pytest.mark.parametrize("scale_W", [1e-18, 1e-3, 1e3])
+def test_coherent_power_cancellation_includes_the_relative_boundary_only(scale_W):
+    limit = 1e-12 * scale_W
+    for power in (-scale_W, 0.0, math.nextafter(limit, 0.0), limit):
+        assert cancelled_power_W(power, scale_W) == 0.0
+    above = math.nextafter(limit, math.inf)
+    assert cancelled_power_W(above, scale_W) == above
+
+
+@pytest.mark.parametrize("phase_rad", [0.0, 1.8e-6, 2.2e-6])
+def test_pair_and_plane_resolve_the_same_side_of_a_dark_fringe(phase_rad):
+    # P_dark = 1 mW sin²(phase / 2), with a cancellation scale of 1 mW cos²(phase / 2).
+    result = run(_mzi(phase_rad))
+    pair = min(result.interference, key=lambda p: p.combined_power_collinear_W)
+    powers = (pair.combined_power_collinear_W, _total(result, pair.observation_id))
+    if phase_rad < 2e-6:
+        assert powers == (0.0, 0.0)
+    else:
+        expected = 1e-3 * math.sin(phase_rad / 2) ** 2
+        for power in powers:
+            assert power == pytest.approx(expected, rel=0.01, abs=0)
 
 
 def test_undeclared_coherence_is_taken_as_monochromatic_with_its_basis():

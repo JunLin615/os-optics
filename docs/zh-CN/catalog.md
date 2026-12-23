@@ -88,6 +88,8 @@ os-optics project run project-updated.json --out-dir run-updated
 
 保留项目和完整运行目录。清单记录引擎标识、目录标识、数值配置和文件摘要。运行 `os-optics project verify RUN_DIRECTORY` 可以校验这些结果文件是否属于同一次完整运行。
 
+导入标有 `wavelengths_in = AIR` 的 [CSV 处方](../engine/PRESCRIPTION_IMPORT.md#wavelength-band)后，可在导入报告中查看 `wavelength_band_nm`。引擎按文件指定的温度和气压将设计波段两端换算为真空波长，保留到 0.000001 nm，使端点谱线落在波段内。若材料或镀膜的有效范围进一步缩小了波段，`BAND_NARROWED` 警告会说明限制来自哪里。
+
 目录和引擎分别发布：产品数据更新不需要重新安装引擎。如果新的目录格式要求更新引擎，按[安装指南](installation.md)升级软件包即可。
 
 ## 红外材料通光预算

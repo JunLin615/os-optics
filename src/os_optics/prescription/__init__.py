@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Any
 
 from pydantic import ValidationError
@@ -33,6 +33,7 @@ from ..catalog_copy import material_conflict
 from ..project_document import parse_project_document
 from .._vendor.shared_contracts.common.geometry import PoseV1
 from .._vendor.shared_contracts.design_catalog import PublicCoatingV1
+from .._vendor.shared_contracts.design_catalog.optical_catalog import DECIMAL_CONTEXT
 from .._vendor.shared_contracts.optical_design import OpticalComponentInstanceV1, ProjectDocumentV2
 from .._vendor.shared_contracts.optical_design.optical_model import (
     DEFAULT_ENVIRONMENT,
@@ -221,11 +222,14 @@ def import_prescription(text: str | bytes, *, format: str = CSV_SURFACE_TABLE, m
                                           or not 0 < edge_review_ratio < float("inf")):
         problems.add(_E.OPTIONS_INVALID, f"edge_review_ratio must be a positive number, got {edge_review_ratio!r}")
     problems.raise_if_any()
-    rx = READERS[format](_text(text), default_unit=unit, requested_unit=None if units is None else unit,  # type: ignore[arg-type]
-                         ignore_columns=tuple(ignore_columns))
-    return _import_models(rx, model_id=model_id, catalog=catalog, glass_source=glass_source,
-                          wavelength_band_nm=wavelength_band_nm, edge_review_ratio=edge_review_ratio,
-                          unknown_glass=unknown_glass)
+    # Keep the catalog's precision through model construction. Normalizing a converted wavelength to a
+    # decimal string with the caller's precision could otherwise move an endpoint a second time.
+    with localcontext(DECIMAL_CONTEXT):
+        rx = READERS[format](_text(text), default_unit=unit, requested_unit=None if units is None else unit,  # type: ignore[arg-type]
+                             ignore_columns=tuple(ignore_columns))
+        return _import_models(rx, model_id=model_id, catalog=catalog, glass_source=glass_source,
+                              wavelength_band_nm=wavelength_band_nm, edge_review_ratio=edge_review_ratio,
+                              unknown_glass=unknown_glass)
 
 
 def _import_models(rx: Prescription, *, model_id: str = DEFAULT_MODEL_ID,
