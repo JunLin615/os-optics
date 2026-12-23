@@ -31,7 +31,7 @@ To restore a plan, use the version in `MECHANICAL_CATALOG_NOT_AVAILABLE`. For ex
 os-optics catalog sync --mechanical-release m1.0123456789ab
 ```
 
-The manifest must still list the requested release. The command stores it alongside other releases and activates it only if there is no active mechanical release. It also keeps a usable active optical release and fetches one if needed. In the response, compare the requested `mechanical.mechanical_version` with the default `mechanical.active`. If the command cannot fetch or verify the named release, it exits with 1. You can combine the option with the optical `--release VERSION`. An optical request alone leaves the mechanical store unchanged.
+The manifest must still list the requested release. The command stores it alongside other releases and activates it only if there is no active mechanical release. It checks the active optical file and fetches the same version again if the file is damaged. On a new device it also downloads the current optical release. In the response, compare the requested `mechanical.mechanical_version` with the default `mechanical.active`. If the command cannot fetch or verify the named release, it exits with 1. You can combine the option with the optical `--release VERSION`. An optical request alone leaves the mechanical store unchanged.
 
 For a static mirror, set `OPENSCI_MECHANICAL_CATALOG_URL` to the mechanical manifest's HTTPS URL. Its `release_path_template` starts at the site's root and contains `{mechanical_version}` once. A manifest at `https://example.org/parts/manifest.json` can use `/parts/releases/{mechanical_version}.json`. An optical mirror's file URL alone causes no mechanical request. Plain HTTP works only on the local machine.
 

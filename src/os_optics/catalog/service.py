@@ -897,7 +897,7 @@ def check_mechanical(*, environ: Any = None, timeout: float = EXPLICIT_TIMEOUT_S
             held = store.state()["stored"].get(active) if active else None
             block.update(offered=True, outcome=MECHANICAL_CHECKED, current=current,
                          up_to_date=active == current["mechanical_version"] and held is not None
-                         and held["sha256"] == current["sha256"])
+                         and held["sha256"] == current["sha256"] and held["size_bytes"] == current["size_bytes"])
     store.record_check({"checked_at": utc_text(time.time()), "outcome": block["outcome"], "manifest_url": block["manifest_url"],
                         "current": block["current"]})
     if block["outcome"] == MECHANICAL_UNAVAILABLE:
@@ -934,13 +934,18 @@ def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = Non
                 entry = retained[mechanical_version]
             block.update(mechanical_version=entry.mechanical_version, sha256=entry.sha256)
             held = store.state()["stored"].get(entry.mechanical_version)
-            intact = False
+            cached = None
             if held is not None and held["sha256"] == entry.sha256:
                 try:
-                    intact = store.release(entry.mechanical_version, expected_sha256=entry.sha256) is not None
+                    cached = store.release(entry.mechanical_version, expected_sha256=entry.sha256)
                 except ValueError:  # MechanicalCatalogError (a damaged file): the release is downloaded again below
-                    intact = False
-            if intact:
+                    pass
+            if cached is not None:
+                if cached.size_bytes != entry.size_bytes:
+                    raise CatalogError(CatalogErrorCode.CATALOG_INTEGRITY_FAILED,
+                                       f"mechanical catalog {entry.mechanical_version} matches the published SHA-256 "
+                                       f"but has {cached.size_bytes} bytes. The manifest lists {entry.size_bytes} bytes",
+                                       {"expected_size_bytes": entry.size_bytes, "size_bytes": cached.size_bytes})
                 store.update_state(lambda state: {**state, "active": entry.mechanical_version}
                                    if mechanical_version is None or state["active"] is None else state)
                 block["outcome"] = MECHANICAL_ALREADY_STORED

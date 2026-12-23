@@ -317,15 +317,17 @@ def _check(args: argparse.Namespace) -> int:
 
 
 def _sync(args: argparse.Namespace) -> int:
-    from .catalog import CatalogError, status, sync
+    from .catalog import CatalogError, CatalogStore, status, sync
     from .catalog.service import MECHANICAL_ALREADY_STORED, MECHANICAL_DOWNLOADED, MECHANICAL_FAILED, sync_mechanical
 
     try:
-        # Recovering a plan should not switch the optical catalog or require its service on a prepared device.
+        # Keep a prepared device on its optical release. Only contact its service if a file needs repair.
         if args.mechanical_release is not None and args.release is None:
             report = status()
             if not report.state.usable_active:
                 report = sync()
+            elif report.active is not None and not CatalogStore(report.store).file_intact(report.active):
+                report = sync(report.active.catalog_version)
         else:
             report = sync(args.release)
     except CatalogError as exc:

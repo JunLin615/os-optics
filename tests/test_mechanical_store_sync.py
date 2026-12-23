@@ -216,6 +216,32 @@ def test_a_plan_can_fetch_its_retained_release_without_switching_the_default(onl
     assert _cli("catalog", "check")[1]["mechanical"]["up_to_date"] is True
 
 
+def test_a_mechanical_request_repairs_a_damaged_active_optical_file(online, stub, empty_catalog_store):
+    stub.state.publish_mechanical(OPENSCI_BYTES)
+    assert _cli("catalog", "sync")[0] == 0
+    version = stub.state.current
+    path = Path(empty_catalog_store) / "releases" / f"{version}.json"
+    path.write_bytes(b"damaged")
+    assert _cli("catalog", "verify", "--deep")[0] != 0
+    code, report = _cli("catalog", "sync", "--mechanical-release", OPENSCI_VERSION)
+    assert code == 0 and report["mechanical"]["outcome"] == "ALREADY_STORED"
+    assert path.read_bytes() == FIXTURE_CATALOG.read_bytes()
+    assert _cli("catalog", "verify", "--deep")[0] == 0
+
+
+def test_a_cached_mechanical_release_must_match_the_manifest_size(online, stub):
+    entry = stub.state.publish_mechanical(OPENSCI_BYTES)
+    assert _cli("catalog", "sync")[0] == 0
+    entry["size_bytes"] += 1
+    code, report = _cli("catalog", "sync", "--mechanical-release", OPENSCI_VERSION)
+    block = report["mechanical"]
+    assert code == 1 and block["outcome"] == "FAILED"
+    assert block["error"]["code"] == "CATALOG_INTEGRITY_FAILED"
+    assert block["error"]["details"] == {"expected_size_bytes": len(OPENSCI_BYTES) + 1, "size_bytes": len(OPENSCI_BYTES)}
+    assert online.release_file(OPENSCI_VERSION).read_bytes() == OPENSCI_BYTES
+    assert _cli("catalog", "check")[1]["mechanical"]["up_to_date"] is False
+
+
 def test_optical_only_and_combined_release_requests_on_a_new_device(online, stub):
     stub.state.publish_mechanical(OPENSCI_BYTES)
     stub.state.publish_mechanical(_release(), published_at="2026-10-02T00:00:00Z")

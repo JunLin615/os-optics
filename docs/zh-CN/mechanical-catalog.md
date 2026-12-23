@@ -23,7 +23,7 @@
 | `ALREADY_STORED` | 本机已有当前版本，并已设为当前使用。 | 0 |
 | `NOT_OFFERED` | 机械清单返回 HTTP 404，或光学镜像没有机械目录地址。 | 取决于光学同步 |
 | `UNAVAILABLE` | 清单返回其他 4xx 响应，或连接失败、超时、服务端出错。标准错误输出会说明本机继续使用哪个版本。 | 取决于光学同步 |
-| `FAILED` | 清单或文件无效、下载校验失败，或服务对清单中列出的文件返回 4xx 响应。 | 1 |
+| `FAILED` | 清单或文件无效、校验失败，或服务对清单中列出的文件返回 4xx 响应。 | 1 |
 
 恢复旧方案时，请使用 `MECHANICAL_CATALOG_NOT_AVAILABLE` 中的版本号。例如，方案绑定了 `m1.0123456789ab`，可运行以下命令。
 
@@ -31,7 +31,7 @@
 os-optics catalog sync --mechanical-release m1.0123456789ab
 ```
 
-清单中须仍有指定版本。命令保存该版本，保留已启用的机械目录，仅在本机尚未启用机械目录时才启用它。已启用的光学目录可用时也保持不变，缺少时会下载。输出中 `mechanical.mechanical_version` 是请求的版本，`mechanical.active` 是默认版本。无法取得指定版本或校验失败时，命令退出码为 1。可以同时传入光学目录的 `--release VERSION`。单独指定光学目录版本不影响机械目录。
+清单中须仍有指定版本。命令保存该版本，保留已启用的机械目录，仅在本机尚未启用机械目录时才启用它。命令还会校验已启用的光学目录文件，损坏时重新下载同一版本。在新设备上，命令也会下载当前光学目录。输出中 `mechanical.mechanical_version` 是请求的版本，`mechanical.active` 是默认版本。无法取得指定版本或校验失败时，命令退出码为 1。可以同时传入光学目录的 `--release VERSION`。单独指定光学目录版本不影响机械目录。
 
 使用静态镜像时，将 `OPENSCI_MECHANICAL_CATALOG_URL` 设为机械清单的 HTTPS 地址。清单的 `release_path_template` 从站点根目录开始，含一个 `{mechanical_version}`。例如，`https://example.org/parts/manifest.json` 可使用 `/parts/releases/{mechanical_version}.json`。只配置光学清单文件的镜像地址时，不会请求机械目录。仅本机地址支持明文 HTTP。
 
