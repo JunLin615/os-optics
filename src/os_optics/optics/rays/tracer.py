@@ -802,10 +802,10 @@ class Tracer:
         must keep to this, or complete the table."""
         cfg, scene = self.cfg, self.scene
         surfaces = scene.surfaces
-        # A reflected or extraordinary branch can lose alignment at birth. Report it before a later aperture
-        # reuses its reason. A branch of an already invalid beam keeps the original surface.
-        if pk.branch_surface_id is not None and pk.gstate.failed_alignment is not None and not self.bounding:
-            self._report_gaussian_state(pk, self._surface_by_id[pk.branch_surface_id])
+        # A branch can lose alignment at the split. Remember where, even if its first reading is much later.
+        # An unused branch that escapes or is dumped has no Gaussian reading to qualify.
+        if pk.branch_surface_id is not None and pk.gstate.failed_alignment is not None:
+            pk.gstate = pk.gstate.located(pk.branch_surface_id)
         # Keep the unfiltered distances while observation-only steps leave the rays on the same leg.
         plane_times: Array | None = None
         sphere_times: Array | None = None
@@ -1294,6 +1294,9 @@ class Tracer:
         else:
             why = f"no pupil ray of it falls on {where}"
         power = pk.chief_power()
+        if pk.gstate.failed_alignment is not None and not self.bounding:
+            # A stop can be the first place the branch needs its Gaussian state.
+            self._report_gaussian_state(pk, surf)
         self._issue(make_issue(
             reason, Status.OUT_OF_MODEL_SCOPE,
             f"the power of beam {pk.path_id} behind {surf.surface_id} is not computed, at most {power:.4g} W: {why}",

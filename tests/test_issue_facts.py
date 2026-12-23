@@ -116,6 +116,37 @@ def test_astigmatic_axes_turned_30_degrees_from_a_fold_plane(radius):
     _twist(result, "surface:M/face", "L#0", "BEAM_AXES_VS_INCIDENCE_PLANE")
 
 
+@pytest.mark.parametrize("branch", ["escape", "dump", "wide", "partial", "blocked", "monitor"])
+def test_a_twisted_reflection_only_qualifies_the_arm_that_reads_it(branch):
+    """An unused reflected arm cannot change the run status of a valid transmitted beam."""
+    from os_optics.contracts import Target
+    from test_golden_astigmatism import _rotated_source_project
+
+    source = _rotated_source_project(30.0, 0.3, 0.6, 200.0).components[0]
+    axis = 1 / math.sqrt(2)
+    split = B.npbs("BS", position=(50, 0, 20), normal=(-axis, axis, 0))
+    through = B.observation_plane("T", position=(110, 0, 20), normal=(-1, 0, 0), radius_mm=20)
+    reflected = B.observation_plane("R", position=(50, 68, 20), normal=(0, -1, 0), radius_mm=20)
+    parts = [source, split]
+    if branch == "dump":
+        parts.append(B.beam_dump("D", position=(50, 40, 20), axis=(0, 1, 0)))
+    if branch in ("wide", "partial", "blocked"):
+        aperture = {"wide": 12.0, "partial": 0.22, "blocked": 0.02}[branch]
+        x = 52 if branch == "blocked" else 50
+        parts.append(B.aperture_stop("STOP", position=(x, 24, 20), axis=(0, 1, 0), radius_mm=aperture))
+    target = Target(target_id="radius", metric="beam_radius_mm", observation_id="T", maximum=1.0, unit="mm")
+    observations = (through, reflected) if branch in ("monitor", "blocked") else (through,)
+    result = run(ProjectSnapshot(components=tuple(parts), observations=observations, targets=(target,)))
+    assert result.targets[0].status.value == "PASS"
+    assert result.targets[0].value == pytest.approx(0.4309627296494909)
+    if branch == "monitor":
+        assert result.status.value == "OUT_OF_MODEL_SCOPE"
+        _twist(result, "surface:BS/coating", "L#0.0", "BEAM_AXES_VS_INCIDENCE_PLANE")
+    else:
+        assert not any(i.code == ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM for i in result.issues)
+        assert result.status.value == ("WARNING" if branch in ("partial", "blocked") else "PASS")
+
+
 @pytest.mark.parametrize("split", [False, True])
 def test_a_power_refusal_at_a_later_stop_identifies_the_original_misalignment(split):
     """A fold invalidates the Gaussian state. A later stop cuts all samples used for geometric power."""
