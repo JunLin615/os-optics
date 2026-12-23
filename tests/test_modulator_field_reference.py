@@ -309,10 +309,11 @@ def test_striped_mirrors_diffract_by_the_grating_equation_with_array_factor_time
     assert (strongest["p"], strongest["q"]) == (16, -4)  # the order nearest the on mirrors' reflection (the normal)
 
 
-def test_local_incidence_changes_the_two_brightest_orders_even_at_the_same_total_power():
+def test_local_incidence_changes_two_strong_orders_even_at_the_same_total_power():
     """Change only the incident flux weights. This compares two assumptions about illumination."""
     plane = plane_wave_orders(DMD_FILL)
     tilted = plane_wave_orders(DMD_FILL, tilted_faces=True)
+    assert len(plane) == len(tilted) == 2545
     assert math.fsum(plane.values()) == pytest.approx(DMD_FILL, abs=1e-12)
     assert math.fsum(tilted.values()) == pytest.approx(DMD_FILL, abs=1e-12)
     assert tilted[16, -4] / plane[16, -4] == pytest.approx(1.0946, abs=1e-4)
@@ -366,7 +367,9 @@ def test_removing_the_reflectance_bounds_the_absolute_powers_and_keeps_the_relat
     stated = modulator_field(dmd("0.88"), stripes(), "BINARY", [dmd_beam(0.1)], ORDERS_REQUEST)
     unstated = modulator_field(dmd(None), stripes(), "BINARY", [dmd_beam(0.1)], ORDERS_REQUEST)
     unknown = modulator_field(dmd("0.88"), stripes(), "BINARY", [dmd_beam(0.1, power_w=None, upper_w=3e-3)], ORDERS_REQUEST)
-    for result in (stated, unstated, unknown):
+    unavailable = modulator_field(dmd("0.88"), stripes(), "BINARY", [dmd_beam(0.1, power_w=None)], ORDERS_REQUEST)
+    assert unavailable.scalars["normalization"]["absolute_state"] == "UNAVAILABLE"
+    for result in (stated, unstated, unknown, unavailable):
         assert result.scalars["validity"]["micromirror_interception"] == {
             "beam_indices": [0], "power_basis": "DEVICE_PLANE", "tilted_area_weighted": False,
         }
