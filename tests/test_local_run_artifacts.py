@@ -411,6 +411,8 @@ def test_cli_and_manifest_explain_status_beside_passing_targets(kind, status, ta
     assert {t["target_id"]: t["status"] for t in summary["targets"]} == targets
     note = summary["status_note"]
     assert note.strip() and len(note.splitlines()) == 1
+    assert "diagnostic severity" in note and "no design verdict" in note
+    assert "targets[].assessment in the run summary" in note
 
     out = tmp_path / "run"
     assert main([*args, "--status-contract", "execution", "--out-dir", str(out)]) == 0
@@ -420,6 +422,9 @@ def test_cli_and_manifest_explain_status_beside_passing_targets(kind, status, ta
     assert written["status"] == manifest["status"]["validation_status"] == status
     assert written["engine_status"] == manifest["status"]["simulation_status"] == status
     assert {t["target_id"]: t["status"] for t in manifest["status"]["targets"]} == targets
+    record = json.loads((out / "local_validation.json").read_bytes())
+    assert {t["target_id"]: t["assessment"] for t in written["targets"]} == {
+        t["target_id"]: t["assessment"] for t in record["simulation"]["target_outcomes"]}
     assert verify_run_artifacts(out) == ()
 
 

@@ -14,8 +14,9 @@ ghost and field analyses trace the run's own request again with their own sampli
 The [run summary](../../src/os_optics/local/run.py) and [manifest](../../src/os_optics/local/artifacts.py) share a
 top-level `status_note`. It explains why a passing target can appear beside a more severe run status. The summary's
 `engine_status` matches `status.simulation_status` in the manifest. The summary's `status` matches
-`status.validation_status`, which also accounts for local model-scope findings. Each target's `assessment` in the
-summary tells whether that requirement was met. [Run artifact tests](../../tests/test_local_run_artifacts.py)
+`status.validation_status`, which also accounts for local model-scope findings. The summary's `targets[].assessment`
+and `local_validation.json`'s `simulation.target_outcomes[].assessment` tell whether each requirement was met.
+[Run artifact tests](../../tests/test_local_run_artifacts.py)
 cover both outputs and verification of manifests without the note.
 
 `os-optics project verify RUN` / `verify_run_artifacts(RUN)` check every hash and cross-reference, including that

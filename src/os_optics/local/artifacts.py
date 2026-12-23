@@ -158,8 +158,8 @@ RUN_NOTICE = (
     "the Optical Simulation View of the design (optical elements, Engine-traced beams, observation planes)."
 )
 RUN_STATUS_NOTE = (
-    "Status summarizes the worst diagnostic severity across targets, physics issues and enabled stages. "
-    "It gives no design verdict. See each target's assessment."
+    "Status summarizes the worst diagnostic severity across targets, physics issues, model scope and enabled stages. "
+    "It gives no design verdict. See targets[].assessment in the run summary."
 )
 
 

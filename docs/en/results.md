@@ -57,7 +57,8 @@ Read these dimensions separately:
 
 The run summary and `manifest.json` include a `status_note` explaining the overall diagnostic severity.
 For example, if one target fails and another passes, the run can show `FAIL` beside the passing target.
-Read each target's `assessment` to find out whether it met its requirement.
+Read `targets[].assessment` in the run summary to see which requirements were met.
+In a saved run, look for `simulation.target_outcomes[].assessment` in `local_validation.json`.
 
 An aggregate `PASS` does not answer all five questions. A completed run can have an
 unmet optional target and still contain useful quantities. Read applicability on the
