@@ -1,0 +1,466 @@
+{
+ "schema": "opensci.project",
+ "project_schema_version": "2.0",
+ "components": [
+  {
+   "instance_id": "SRC",
+   "optical_role": "source",
+   "custom_part": {
+    "custom_part_key": "user-laser",
+    "description": "Axial alignment beam. Sensor imaging does not use it."
+   },
+   "nominal_pose": {
+    "position_mm": [
+     0,
+     0,
+     -20
+    ],
+    "quaternion_wxyz": [
+     1,
+     0,
+     0,
+     0
+    ]
+   },
+   "selected_parameters": [],
+   "retained_dofs": [],
+   "source_model": {
+    "model_kind": "GAUSSIAN_BEAM",
+    "wavelength_nm": 587.56,
+    "power_w": 0.001,
+    "waist_radius_mm": 1.0,
+    "waist_position_mm": 0.0,
+    "m2": 1.0,
+    "polarization": {
+     "kind": "LINEAR",
+     "angle_deg": 0.0
+    }
+   }
+  },
+  {
+   "instance_id": "DOUBLET",
+   "optical_role": "lens",
+   "custom_part": {
+    "custom_part_key": "doublet",
+    "description": "Imported prescription: imported from a csv-surface-table/1 prescription (1 element, 1 aperture stop)"
+   },
+   "nominal_pose": {
+    "position_mm": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "quaternion_wxyz": [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "selected_parameters": [],
+   "retained_dofs": [],
+   "optical_model_id": "doublet"
+  },
+  {
+   "instance_id": "POLYMER",
+   "optical_role": "lens",
+   "custom_part": {
+    "custom_part_key": "polymer",
+    "description": "Imported prescription: imported from a csv-surface-table/1 prescription (1 element, 0 aperture stops)"
+   },
+   "nominal_pose": {
+    "position_mm": [
+     0.03,
+     0.0,
+     22.26284
+    ],
+    "quaternion_wxyz": [
+     0.9999965730559848,
+     0.0,
+     0.0026179908874179934,
+     0.0
+    ]
+   },
+   "selected_parameters": [],
+   "retained_dofs": [],
+   "optical_model_id": "polymer"
+  }
+ ],
+ "observations": [
+  {
+   "observation_id": "sensor",
+   "pose": {
+    "position_mm": [
+     0,
+     0,
+     35.81984
+    ],
+    "quaternion_wxyz": [
+     1,
+     0,
+     0,
+     0
+    ]
+   },
+   "aperture": {
+    "shape": "rectangle",
+    "half_width_mm": 6,
+    "half_height_mm": 6
+   },
+   "absorbing": false,
+   "medium": "air"
+  }
+ ],
+ "targets": [],
+ "materials": [],
+ "optical_models": [
+  {
+   "model_id": "doublet",
+   "display_name": "Imported prescription (csv-surface-table/1, source SHA-256 2653d053be12c792a5eddd3b583d2f338b5221a680f7378e8d7a587308ded858)",
+   "model": {
+    "model_kind": "COMPOUND",
+    "model_version": "1",
+    "members": [
+     {
+      "member_id": "STOP",
+      "model_id": "doublet-STOP",
+      "pose": {
+       "position_mm": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "quaternion_wxyz": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+       ]
+      }
+     },
+     {
+      "member_id": "L1",
+      "model_id": "doublet-L1",
+      "pose": {
+       "position_mm": [
+        0.0,
+        0.0,
+        11.0
+       ],
+       "quaternion_wxyz": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+       ]
+      }
+     }
+    ],
+    "envelope": {
+     "kind": "CYLINDER",
+     "diameter_mm": "11.2",
+     "z_min_mm": "0",
+     "z_max_mm": "16.473622",
+     "status": "DERIVED"
+    },
+    "ports": [
+     {
+      "port_id": "IN",
+      "role": "INPUT",
+      "point_mm": [
+       "0",
+       "0",
+       "0"
+      ],
+      "direction": [
+       "0",
+       "0",
+       "1"
+      ],
+      "status": "DERIVED"
+     },
+     {
+      "port_id": "OUT",
+      "role": "OUTPUT",
+      "point_mm": [
+       "0",
+       "0",
+       "16.473622"
+      ],
+      "direction": [
+       "0",
+       "0",
+       "1"
+      ],
+      "status": "DERIVED"
+     }
+    ]
+   }
+  },
+  {
+   "model_id": "doublet-STOP",
+   "display_name": "Imported prescription: aperture stop STOP, surface STO (row 8, csv-surface-table/1)",
+   "model": {
+    "model_kind": "APERTURE_STOP",
+    "model_version": "1",
+    "opening_radius_mm": "3.5",
+    "edge_radius_mm": "3.9",
+    "plane_z_mm": "0",
+    "status": "SPECIFIED"
+   }
+  },
+  {
+   "model_id": "doublet-L1",
+   "display_name": "Imported prescription: cemented element L1, surfaces 1-3 (rows 9-11, csv-surface-table/1)",
+   "model": {
+    "model_kind": "SURFACE_SEQUENCE",
+    "model_version": "2",
+    "fidelity": "SURFACE_PRESCRIPTION",
+    "surfaces": [
+     {
+      "surface_id": "S1",
+      "vertex_z_mm": "0",
+      "radius_mm": "9.800942850702237555252815321",
+      "clear_radius_mm": "5.2",
+      "traced": "TRANSMITTED",
+      "status": "SPECIFIED"
+     },
+     {
+      "surface_id": "S2",
+      "vertex_z_mm": "3.5",
+      "radius_mm": "-19.18432103810198001377434251",
+      "clear_radius_mm": "5.2",
+      "traced": "TRANSMITTED",
+      "status": "SPECIFIED"
+     },
+     {
+      "surface_id": "S3",
+      "vertex_z_mm": "5",
+      "radius_mm": "33.34344751241209833649540361",
+      "clear_radius_mm": "5.2",
+      "traced": "TRANSMITTED",
+      "status": "SPECIFIED"
+     }
+    ],
+    "media": [
+     "CROWN",
+     "FLINT"
+    ],
+    "edge_radius_mm": "5.6",
+    "valid_band_nm": {
+     "min_nm": "450",
+     "max_nm": "700",
+     "status": "DERIVED"
+    },
+    "approximations": [
+     "EDGE_AS_OPAQUE_RIM",
+     "GHOST_REFLECTIONS_NOT_TRACED",
+     "IDEAL_SURFACE_FIGURE",
+     "NOMINAL_PRESCRIPTION"
+    ],
+    "status": "SPECIFIED"
+   }
+  },
+  {
+   "model_id": "polymer",
+   "display_name": "Imported prescription (csv-surface-table/1, source SHA-256 09d5efdebeada3f56e3bff8d2fdd688df44c8f77ad303f9896e4fb77d101de0c)",
+   "model": {
+    "model_kind": "COMPOUND",
+    "model_version": "1",
+    "members": [
+     {
+      "member_id": "L1",
+      "model_id": "polymer-L1",
+      "pose": {
+       "position_mm": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "quaternion_wxyz": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+       ]
+      }
+     }
+    ],
+    "envelope": {
+     "kind": "CYLINDER",
+     "diameter_mm": "12.8",
+     "z_min_mm": "0",
+     "z_max_mm": "4.645372",
+     "status": "DERIVED"
+    },
+    "ports": [
+     {
+      "port_id": "IN",
+      "role": "INPUT",
+      "point_mm": [
+       "0",
+       "0",
+       "0"
+      ],
+      "direction": [
+       "0",
+       "0",
+       "1"
+      ],
+      "status": "DERIVED"
+     },
+     {
+      "port_id": "OUT",
+      "role": "OUTPUT",
+      "point_mm": [
+       "0",
+       "0",
+       "4.645372"
+      ],
+      "direction": [
+       "0",
+       "0",
+       "1"
+      ],
+      "status": "DERIVED"
+     }
+    ]
+   }
+  },
+  {
+   "model_id": "polymer-L1",
+   "display_name": "Imported prescription: element L1, surfaces 1-2 (rows 8-9, csv-surface-table/1)",
+   "model": {
+    "model_kind": "SURFACE_SEQUENCE",
+    "model_version": "2",
+    "fidelity": "SURFACE_PRESCRIPTION",
+    "surfaces": [
+     {
+      "surface_id": "S1",
+      "vertex_z_mm": "0",
+      "radius_mm": "9.429158730458068531125652969",
+      "aspheric_coefficients": [
+       "0.0000835554",
+       "-0.00000394055",
+       "-0.00000006",
+       "-0.0000000006",
+       "-0.000000000006",
+       "-0.00000000000006",
+       "-0.0000000000000006"
+      ],
+      "clear_radius_mm": "6",
+      "traced": "TRANSMITTED",
+      "status": "SPECIFIED"
+     },
+     {
+      "surface_id": "S2",
+      "vertex_z_mm": "3",
+      "radius_mm": "20.26732603034018706741926004",
+      "aspheric_coefficients": [
+       "0.0006",
+       "-0.000006",
+       "-0.0000000354696",
+       "0.0000000006",
+       "0.000000000006",
+       "0.00000000000006",
+       "0.0000000000000006"
+      ],
+      "clear_radius_mm": "6",
+      "traced": "TRANSMITTED",
+      "status": "SPECIFIED"
+     }
+    ],
+    "media": [
+     "POLYMER"
+    ],
+    "edge_radius_mm": "6.4",
+    "valid_band_nm": {
+     "min_nm": "450",
+     "max_nm": "700",
+     "status": "DERIVED"
+    },
+    "approximations": [
+     "EDGE_AS_OPAQUE_RIM",
+     "GHOST_REFLECTIONS_NOT_TRACED",
+     "IDEAL_SURFACE_FIGURE",
+     "NOMINAL_PRESCRIPTION"
+    ],
+    "status": "SPECIFIED"
+   }
+  }
+ ],
+ "model_materials": [
+  {
+   "material_id": "CROWN",
+   "display_name": "CROWN",
+   "dispersion": {
+    "kind": "SELLMEIER",
+    "b": [
+     "1.03961212",
+     "0.231792344",
+     "1.01046945"
+    ],
+    "c_um2": [
+     "0.00600069867",
+     "0.0200179144",
+     "103.560653"
+    ]
+   },
+   "valid_band_nm": {
+    "min_nm": "450",
+    "max_nm": "700",
+    "status": "SPECIFIED"
+   },
+   "absorption_coefficient_per_mm": "0",
+   "basis": "N-BK7 Sellmeier terms with zero absorption assumed"
+  },
+  {
+   "material_id": "FLINT",
+   "display_name": "FLINT",
+   "dispersion": {
+    "kind": "SELLMEIER",
+    "b": [
+     "1.52481889",
+     "0.187085527",
+     "1.42729015"
+    ],
+    "c_um2": [
+     "0.011254756",
+     "0.0588995392",
+     "129.141675"
+    ]
+   },
+   "valid_band_nm": {
+    "min_nm": "450",
+    "max_nm": "700",
+    "status": "SPECIFIED"
+   },
+   "absorption_coefficient_per_mm": "0",
+   "basis": "SF5 type Sellmeier terms with zero absorption assumed"
+  },
+  {
+   "material_id": "POLYMER",
+   "display_name": "POLYMER",
+   "dispersion": {
+    "kind": "SELLMEIER",
+    "b": [
+     "1.1819",
+     "0",
+     "0"
+    ],
+    "c_um2": [
+     "0.011313",
+     "0",
+     "0"
+    ]
+   },
+   "valid_band_nm": {
+    "min_nm": "450",
+    "max_nm": "700",
+    "status": "SPECIFIED"
+   },
+   "absorption_coefficient_per_mm": "0",
+   "basis": "PMMA one-term Sellmeier fit with zero absorption assumed"
+  }
+ ]
+}

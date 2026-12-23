@@ -21,6 +21,26 @@ from ..contracts.imaging import ImagingRequestV1
 from ..errors.status import QuantityState
 
 POLYCHROMATIC_VERSION = "1.3"
+#: The spectral sum weighted by the light each line brings to the plane (``spectral_normalization`` TRANSMITTED_FLUX).
+TRANSMITTED_FLUX = "TRANSMITTED_FLUX"
+TRANSMITTED_FLUX_VERSION = "1.4"
+#: No selected line brings light to the plane, so the ratio sum(w D H) / sum(w D) does not exist.
+NO_TRANSMITTED_FLUX = "NO_TRANSMITTED_FLUX"
+DC_REFERENCE = ("power through the image plane per unit irradiance on the launch plane, mm^2: the launch-plane integral of each ray's "
+                "transmitted share (interfaces, coatings, samples and bulk loss along its own path)")
+#: What the two spectral sums assume, after the statements both share.
+LINE_DC_ASSUMPTIONS = (
+    "The first selected source line on the finest grid defines the plane, origin and tangential and sagittal axes for every grid.",
+    "The Fourier kernel exp(-2 pi i f x) includes each line's displacement in mm. Each line is normalized by its sampled DC.",
+    "The complex OTFs add with normalized relative weights before taking the modulus. No extra throughput factor or pixel response.",
+)
+FLUX_ASSUMPTIONS = (
+    "The first selected source line that reaches the plane defines, on the finest grid, its origin and tangential and sagittal axes.",
+    "The Fourier kernel exp(-2 pi i f x) includes each line's displacement in mm. Each line's transfer H has unit value at zero frequency.",
+    "Each weight w is an incident power per unit area, uniform over that line's launch disc. The transmitted DC D is the launch-plane "
+    "integral of the rays' transmitted share, in mm^2.",
+    "The curves are sum(w D H) / sum(w D), with the modulus taken last. The source power enters once, through w. No pixel response.",
+)
 DIRECTIONS = ("tangential", "sagittal")
 
 
@@ -47,6 +67,40 @@ def selected_weights(source: SourceSpec, request: ImagingRequestV1, lines: dict[
     return {i: (weights[i] / largest) / total for i in lines}
 
 
+def flux_shares(weights: np.ndarray, dc: np.ndarray) -> np.ndarray:
+    """Each line's share w D / sum(w D) of the light that reaches the plane, from its incident weight and transmitted DC."""
+
+    weights, dc = np.asarray(weights, dtype=float), np.asarray(dc, dtype=float)
+    if weights.ndim != 1 or weights.shape != dc.shape or not weights.size:
+        raise ValueError("weights and dc must be 1-D with one entry per spectral line")
+    if not all(np.isfinite(v).all() and (v >= 0.0).all() for v in (weights, dc)):
+        raise ValueError("weights and dc must be finite and nonnegative")
+    # Only ratios matter. Scale each factor and their product by the largest so a common rescaling neither overflows nor vanishes.
+    if weights.max() == 0.0 or dc.max() == 0.0:
+        raise ValueError("no spectral line transmits flux, so the combined transfer is undefined")
+    flux = (weights / weights.max()) * (dc / dc.max())
+    if flux.max() == 0.0:
+        raise ValueError("no spectral line transmits flux, so the combined transfer is undefined")
+    flux = flux / flux.max()
+    return flux / math.fsum(flux)
+
+
+def combine_transfer(weights: np.ndarray, dc: np.ndarray, transfers: np.ndarray) -> np.ndarray:
+    """Complex transfer sum(w D H) / sum(w D) of mutually incoherent spectral lines on one plane. Take its modulus afterwards.
+
+    ``weights`` (lines,) are the incident powers per unit area, ``dc`` (lines,) the transmitted DC per unit incident power per unit
+    area, ``transfers`` (lines, ...) each line's complex transfer normalized to one at zero frequency, all in one image frame. A line
+    of zero DC adds nothing whatever finite transfer it carries. Zero total flux has no transfer and raises ``ValueError``."""
+
+    transfers = np.asarray(transfers, dtype=np.complex128)
+    shares = flux_shares(weights, dc)
+    if transfers.ndim < 1 or transfers.shape[0] != shares.size:
+        raise ValueError("transfers must have one leading entry per spectral line")
+    if not np.isfinite(transfers).all():
+        raise ValueError("transfers must be finite")
+    return np.asarray(np.tensordot(shares, transfers, axes=(0, 0)), dtype=np.complex128)
+
+
 @dataclass(frozen=True)
 class ImageFrame:
     """The selected reference point and axes of one line on the finest requested launch grid."""
@@ -67,6 +121,8 @@ class LineSpread:
     evidence: dict[str, Any]
     coordinates_mm: np.ndarray | None = None
     distributions: np.ndarray | None = None
+    # With transmitted-flux weighting: the line's DC in mm^2 (0: a dark line, without distributions), None when not established.
+    dc_mm2: float | None = None
 
     def otf(self, frequencies: np.ndarray) -> np.ndarray:
         """Both directions at the requested frequencies, normalized by each distribution's sampled DC."""
@@ -92,10 +148,56 @@ class Spectrum:
     weights: dict[int, float]
     frame: ImageFrame | None = None
     samples: dict[int, list[LineSpread]] = field(default_factory=dict)
+    by_flux: bool = False
+    # Lines that end at a surface which extinguishes every ray: the surfaces of those routes, last the extinguishing one.
+    extinguished: dict[int, tuple[tuple[str, ...], ...]] = field(default_factory=dict)
+
+    def _add_dark_lines(self, grids: int) -> None:
+        """A line extinguished on the route the image forms along brings no light to it. On another route its fate is open."""
+
+        for index, routes in self.extinguished.items():
+            route = next((r for r in routes if self.frame is None or r == self.frame.route[:len(r)]), None)
+            if route is not None:
+                evidence = {"line_id": f"{self.source}#{index}", "extinguished_at": route[-1], "transmitted_dc_mm2": 0.0}
+                self.samples[index] = [LineSpread(evidence, dc_mm2=0.0) for _ in range(grids)]
+
+    def _flux(self, level: int) -> tuple[np.ndarray, np.ndarray]:
+        """Incident weights and transmitted DC (mm^2) of the selected lines at one grid, in the order of the records."""
+
+        return np.array(list(self.weights.values())), np.array([self.samples[index][level].dc_mm2 for index in self.weights], dtype=float)
+
+    def _weigh(self, level: int, row: dict[str, Any]) -> bool:
+        """Record each line's share w D / sum(w D) of the light at one grid. False when the grid cannot give them."""
+
+        if any(line.get("transmission_reason") for line in row["lines"]):
+            return False
+        try:
+            shares = flux_shares(*self._flux(level))
+        except ValueError:
+            return False
+        for line, share in zip(row["lines"], shares.tolist(), strict=True):
+            line["effective_weight"] = share
+        return True
+
+    def _combine_flux(self, level: int, row: dict[str, Any], frequencies: np.ndarray, resolved: np.ndarray) -> np.ndarray:
+        """Archive the unit-DC transfer of every lit line and the flux-weighted complex sum."""
+
+        transfers = np.zeros((len(self.weights), 2, len(frequencies)), dtype=np.complex128)
+        for transfer, index, record in zip(transfers, self.weights, row["lines"], strict=True):
+            spread = self.samples[index][level]
+            if spread.dc_mm2 == 0.0:
+                continue
+            transfer[:, resolved] = spread.otf(frequencies[resolved])
+            transfer[:, frequencies == 0] = 1.0
+            for axis, direction in enumerate(DIRECTIONS):
+                record["otf_" + direction] = _curve(transfer[axis], resolved)
+        return self._archive(combine_transfer(*self._flux(level), transfers), row, frequencies, resolved)
 
     def _combine(self, level: int, row: dict[str, Any], frequencies: np.ndarray, resolved: np.ndarray) -> np.ndarray:
         """Archive the signed per-line contributions and their sum before taking any magnitude."""
 
+        if self.by_flux:
+            return self._combine_flux(level, row, frequencies, resolved)
         combined = np.zeros((2, len(frequencies)), dtype=np.complex128)
         for (index, weight), record in zip(self.weights.items(), row["lines"], strict=True):
             transfer = np.zeros_like(combined)
@@ -104,6 +206,10 @@ class Spectrum:
             for axis, direction in enumerate(DIRECTIONS):
                 record["otf_" + direction] = _curve(transfer[axis], resolved)
             combined += weight * transfer
+        return self._archive(combined, row, frequencies, resolved)
+
+    @staticmethod
+    def _archive(combined: np.ndarray, row: dict[str, Any], frequencies: np.ndarray, resolved: np.ndarray) -> np.ndarray:
         combined[:, frequencies == 0] = 1.0
         for axis, direction in enumerate(DIRECTIONS):
             row["otf_" + direction] = _curve(combined[axis], resolved)
@@ -116,12 +222,11 @@ class Spectrum:
         model_id = prefix + "diffraction"
         scope = QuantityScope(source_id=self.source, observation_id=monitor)
         models.append(ModelBasis(
-            model_id=model_id, name="polychromatic optical transfer on a common image plane", version=POLYCHROMATIC_VERSION,
+            model_id=model_id, name="polychromatic optical transfer on a common image plane",
+            version=TRANSMITTED_FLUX_VERSION if self.by_flux else POLYCHROMATIC_VERSION,
             assumptions=(
                 "The line models supply their pupil irradiances, direction-space optical paths and incoherent polarization components.",
-                "The first selected source line on the finest grid defines the plane, origin and tangential and sagittal axes for every grid.",
-                "The Fourier kernel exp(-2 pi i f x) includes each line's displacement in mm. Each line is normalized by its sampled DC.",
-                "The complex OTFs add with normalized relative weights before taking the modulus. No extra throughput factor or pixel response.",
+                *(FLUX_ASSUMPTIONS if self.by_flux else LINE_DC_ASSUMPTIONS),
             ),
         ))
         by_id = {q.quantity_id: q for q in quantities}
@@ -134,8 +239,10 @@ class Spectrum:
             lines.append({"line_id": line_id, "wavelength_nm": q.scope.wavelength_nm, "weight": weight})
         arrays[prefix + "spectrum"] = {
             "lines": lines, "weight_basis": "REQUEST" if request.spectral_weights else "SOURCE_POWER",
-            "normalization": "PER_LINE_DC", "pixel_response": "NONE",
+            "normalization": TRANSMITTED_FLUX if self.by_flux else "PER_LINE_DC", "pixel_response": "NONE",
         }
+        if self.by_flux:
+            arrays[prefix + "spectrum"]["transmitted_dc_reference"] = DC_REFERENCE
 
         def unavailable(reason: str, message: str, state: QuantityState = QuantityState.OUT_OF_MODEL_SCOPE) -> None:
             for direction in DIRECTIONS:
@@ -146,11 +253,27 @@ class Spectrum:
                     ))
 
         grids = [request.launch_grid, 2 * request.launch_grid] if request.convergence else [request.launch_grid]
+        if self.by_flux:
+            self._add_dark_lines(len(grids))
         sampling = [{"launch_grid": grid, "lines": [
             self.samples[i][level].evidence.copy() if i in self.samples else {"line_id": line["line_id"], "reason": q.reason}
             for i, line, q in zip(self.weights, lines, inputs, strict=True)
         ]} for level, grid in enumerate(grids)]
         arrays[prefix + "sampling"] = sampling
+        dark: set[str] = set()
+        no_flux = (NO_TRANSMITTED_FLUX, "no selected spectral line brings light to the image plane, so there is no image to take a "
+                   "transfer function of", QuantityState.NOT_APPLICABLE)
+        if self.by_flux:
+            unknown = next((line for line in sampling[-1]["lines"] if line.get("transmission_reason")), None)
+            if unknown is not None:
+                unavailable(unknown["transmission_reason"], f"{unknown['line_id']}: {unknown['transmission_message']}, so its share of "
+                            "the light at the plane is not known", QuantityState.UNKNOWN)
+                return
+            dark = {f"{self.source}#{index}" for index in self.weights if index in self.samples and self.samples[index][-1].dc_mm2 == 0.0}
+            inputs = [q for q, line in zip(inputs, lines, strict=True) if line["line_id"] not in dark]
+            if not inputs:
+                unavailable(*no_flux)
+                return
         missing = next((q for q in inputs if q.values_ref is None), None)
         if missing is not None:
             unavailable(missing.reason, f"{missing.quantity_id}: {missing.message}", missing.state)
@@ -166,16 +289,22 @@ class Spectrum:
         if failed is not None:
             unavailable(failed["reason"], f"{failed['line_id']} cannot be resolved on the common image plane")
             return
-        cutoff = max(line["cutoff_cyc_per_mm"] for line in sampling[-1]["lines"])
+        lit = [line for line in sampling[-1]["lines"] if line["line_id"] not in dark]
+        usable = [not any(line.get("reason") for line in row["lines"]) for row in sampling]
+        if self.by_flux:
+            usable = [ok and self._weigh(level, row) for level, (ok, row) in enumerate(zip(usable, sampling, strict=True))]
+            if not usable[-1]:  # (the weight of every lit line vanishes beside those of the dark ones)
+                unavailable(*no_flux)
+                return
+        cutoff = max(line["cutoff_cyc_per_mm"] for line in lit)
         frequencies = (np.linspace(0.0, cutoff, steps + 1) if request.frequencies_cyc_per_mm is None else
                        np.asarray(request.frequencies_cyc_per_mm, dtype=float))
         arrays[prefix + "frequencies_cyc_per_mm"] = frequencies.tolist()
-        resolved = frequencies <= min(line["mtf_nyquist_cyc_per_mm"] for line in sampling[-1]["lines"])
+        resolved = frequencies <= min(line["mtf_nyquist_cyc_per_mm"] for line in lit)
         if not resolved.any():
             unavailable("BEYOND_NYQUIST", "all requested frequencies exceed the shared PSF sampling limit")
             return
-        curves = [self._combine(level, row, frequencies, resolved) for level, row in enumerate(sampling)
-                  if not any(line.get("reason") for line in row["lines"])]
+        curves = [self._combine(level, row, frequencies, resolved) for level, row in enumerate(sampling) if usable[level]]
 
         basis = merge_bases(*(q.value_basis for q in inputs), monotone=None)
         outside = next((q for q in inputs if q.state is QuantityState.OUT_OF_MODEL_SCOPE), None)

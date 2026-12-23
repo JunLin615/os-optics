@@ -260,7 +260,15 @@ using its array. The `SRC#poly.sampling` entries retain the launch grids and the
 per-frequency differences in `SRC#poly.absolute_difference` when both grids are valid. A null
 sample lies above the shared Nyquist frequency. The individual lines keep their own image planes
 and their original normalization.
-Both modes use the wavefront of the configured source. A finite object distance in a geometric
+
+To weigh each line by the light that also passes the system, add `"spectral_normalization": "TRANSMITTED_FLUX"`.
+The weights are then incident power per unit area. Each is multiplied by the line's transmitted DC, which includes the
+coatings, interfaces and bulk absorption along every ray. `SRC#poly.sampling` lists `transmitted_dc_mm2` and
+`effective_weight` for each line. A blocked line counts as zero and leaves the others. Every glass on the
+way needs a stated bulk loss. Otherwise the combined curves are withheld with `BULK_LOSS_NOT_ESTABLISHED`.
+The default `PER_LINE_DC` uses the spectral weights alone.
+
+Both polychromatic and single-line analyses use the wavefront of the configured source. A finite object distance in a geometric
 aperture calculation does not establish a point-source wavefront for this analysis.
 A coating response outside its range (`COATING_OUT_OF_RANGE`) or an unresolved pupil route
 (`PUPIL_UNRESOLVED`) on the final grid withholds the affected line's geometric MTF and diffraction
@@ -318,6 +326,9 @@ same detector pitch.
 
 For a uniform object cone, [direct radiometry](radiometry.md) traces the full transmitted pupil
 at fixed image radii and independently checks finite annuli from the object side.
+For the MTF, relative illumination and distortion of a lens with tilted or decentred elements, use
+[sensor imaging](sensor-imaging.md). To repeat `results imaging` at several focus positions, use
+[through-focus imaging](through-focus.md).
 
 | Command | Analysis |
 | --- | --- |

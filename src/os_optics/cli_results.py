@@ -19,7 +19,7 @@ RESULTS_DESCRIPTION = (
     "'paths', 'power-budget', 'rays', 'wavefront', 'irradiance', 'sampled-light', 'sample-emission', 'detection', "
     "'handoff', 'exposures', 'grating-orders', 'nonlinear' and 'configurations' read what the run computed; 'readings' "
     "reads named quantities of the run without a requirement; "
-    "'pupil-field', 'focal-field', 'imaging', 'geometric-psf', 'radiometry', 'field', 'ghosts', 'cavity', 'modulator' and 'detector' compute an analysis from the "
+    "'pupil-field', 'focal-field', 'imaging', 'through-focus-imaging', 'sensor-imaging', 'geometric-psf', 'radiometry', 'field', 'ghosts', 'cavity', 'modulator' and 'detector' compute an analysis from the "
     "run's light; 'metrics' and 'columns' describe the target metrics and the export columns. A run answers separately "
     "whether the calculation completed (outcome.execution), whether the targets are met (outcome.requirements and each "
     "target's assessment: MET, UNMET, INDETERMINATE or NOT_APPLICABLE) and whether each number is usable (the quantity's "
@@ -97,8 +97,14 @@ RESULT_COMMAND_DESCRIPTIONS = {
                "energy and the wavefront of every field at an image plane: the run's light traced again with a dense "
                "pupil grid. Each quantity states its model basis, validity and convergence; a quantity outside its model "
                "states why and the others are reported.",
+    "through-focus-imaging": "The imaging analysis at several displacements of the image plane along its normal. One dense trace serves "
+                             "every position with nothing between it and the plane. The others are traced again there. Each "
+                             "position says which it was and why.",
     "radiometry": "Integrate direct illumination of a centred refracting train under uniform unpolarized radiance. "
                   "A reverse query samples image-plane radii in mm. A forward query averages over finite annuli.",
+    "sensor-imaging": "Polychromatic MTF, relative illumination and distortion at the fields of a request, retraced through the "
+                      "run's own lens. Elements may be tilted or decentred, and opposite fields are computed separately. Every "
+                      "number is repeated at increasing pupil density until it agrees within the request's tolerances.",
     "geometric-psf": "Retrace the direct geometric image of an infinity point object at one field and wavelength. "
                      "Write float64 pupil crossings and detector pixels to an NPZ archive, and print the same energy ledger "
                      "and complete support metadata stored in the archive.",
@@ -529,6 +535,32 @@ def _imaging(args: argparse.Namespace) -> int:
     return _analysis_exit(doc)
 
 
+def _through_focus_imaging(args: argparse.Namespace) -> int:
+    from .results import ImagingError, ResultsError
+
+    try:
+        request = _read_json(args.request)
+    except (OSError, ValueError) as exc:
+        return _error("USAGE", f"cannot read the through-focus request: {exc}")
+    try:
+        catalog = Path(args.catalog).read_bytes() if args.catalog else None
+    except OSError as exc:
+        return _error("USAGE", f"cannot read the catalog file: {exc}")
+    results = None
+    try:
+        results = _load(args.run_dir, args.verify)
+        doc = results.through_focus_imaging(args.monitor, request, catalog=catalog)
+    except ImagingError as exc:
+        _json_out({"status": "ERROR", "error": {"code": exc.code, "message": exc.message}})
+        return ANALYSIS_REFUSED
+    except ResultsError as exc:
+        return _error(exc.code, exc.message)
+    except UNEXPECTED_STRUCTURE as exc:
+        return _failed(exc, results, args.run_dir)
+    _json_out(doc)
+    return 0 if all(position["analysis"] is not None for position in doc["positions"]) else NOT_EVALUATED
+
+
 def _radiometry(args: argparse.Namespace) -> int:
     from .results import RadiometryError, ResultsError
 
@@ -559,6 +591,29 @@ def _radiometry(args: argparse.Namespace) -> int:
     except UNEXPECTED_STRUCTURE as exc:
         return _failed(exc, results, args.run_dir)
     return NOT_EVALUATED if missing else 0
+
+
+def _sensor_imaging(args: argparse.Namespace) -> int:
+    from .results import ResultsError, SequentialError
+    from .results.sensor_imaging import unavailable_quantities
+
+    try:
+        request = _read_json(args.request)
+    except (OSError, ValueError) as exc:
+        return _error("USAGE", f"cannot read the sensor-imaging request: {exc}")
+    results = None
+    try:
+        results = _load(args.run_dir, args.verify)
+        doc = results.sensor_imaging(request)
+    except SequentialError as exc:
+        _json_out({"status": "ERROR", "error": exc.as_dict()})
+        return ANALYSIS_REFUSED
+    except ResultsError as exc:
+        return _error(exc.code, exc.message)
+    except UNEXPECTED_STRUCTURE as exc:
+        return _failed(exc, results, args.run_dir)
+    _json_out(doc)
+    return NOT_EVALUATED if unavailable_quantities(doc) else 0
 
 
 def _geometric_psf(args: argparse.Namespace) -> int:
@@ -1002,6 +1057,15 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     image.add_argument("--format", choices=("json", "text"), default="json",
                        help="full JSON document (default) or one text line per array quantity, with MTF and OTF at 50 and 100 cycles/mm where available")
     image.set_defaults(handler=_imaging)
+    focus = sub.add_parser("through-focus-imaging", help="the imaging analysis at several displacements of the image plane along its normal, with one "
+                                                         "trace for every position that has nothing between it and the plane",
+                           description=_described("through-focus-imaging"),
+                           epilog="exit codes: 0 = every position analysed, 2 = a position was refused, 1 = refused request, 64 = file or usage error")
+    focus.add_argument("run_dir", help=RUN_HELP)
+    focus.add_argument("--monitor", required=True, help="the image plane (an observation plane id)")
+    focus.add_argument("--request", required=True, help="the request JSON file ('os-optics schema through-focus-imaging-request' prints its schema)")
+    focus.add_argument("--catalog", help="the public optical catalog JSON the run was made with ('project run --catalog'), where its release is not on this device")
+    focus.set_defaults(handler=_through_focus_imaging)
     radiometry = sub.add_parser(
         "radiometry", help="integrate direct relative illumination at image radii or over annuli",
         description=_described("radiometry"),
@@ -1013,6 +1077,14 @@ def register(subparsers: argparse._SubParsersAction) -> None:
                             "optional half_angle_deg, hood and sampling settings")
     radiometry.add_argument("--out", help="write the JSON report outside the run and print a summary")
     radiometry.set_defaults(handler=_radiometry)
+    sensor = sub.add_parser(
+        "sensor-imaging", help="MTF, relative illumination and distortion at stated sensor points, tilts and decentres included",
+        description=_described("sensor-imaging"),
+        epilog="exit codes: 0 = every quantity stated, 2 = some unavailable, 1 = refused analysis, 64 = file or usage error",
+    )
+    sensor.add_argument("run_dir", help=RUN_HELP)
+    sensor.add_argument("--request", required=True, help="the request JSON file ('os-optics schema sensor-imaging-request' prints its schema)")
+    sensor.set_defaults(handler=_sensor_imaging)
     geometric_psf = sub.add_parser(
         "geometric-psf", help="export a floating-point geometric PSF and energy ledger",
         description=_described("geometric-psf"), epilog=ANALYSIS_EPILOG,

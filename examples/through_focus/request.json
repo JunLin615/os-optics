@@ -1,0 +1,30 @@
+{
+ "schema_version": "1.0",
+ "focus_offsets_mm": [
+  -0.04,
+  0.0,
+  0.04
+ ],
+ "imaging": {
+  "polychromatic": true,
+  "spectral_normalization": "TRANSMITTED_FLUX",
+  "spectral_weights": [
+   0.25,
+   0.5,
+   0.25
+  ],
+  "wavelengths_nm": [
+   486.13,
+   587.56,
+   656.27
+  ],
+  "frequencies_cyc_per_mm": [
+   0.0,
+   25.0,
+   50.0
+  ],
+  "launch_grid": 48,
+  "psf_samples": 32,
+  "psf_half_width_um": 25.0
+ }
+}

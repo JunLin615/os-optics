@@ -10,6 +10,7 @@ from pathlib import Path
 
 USAGE_ERROR = 64
 REFUSED = 65
+NOT_EVALUATED = 2
 PARAXIAL_DESCRIPTION = (
     "Paraxial analysis of components of a Project that lie on one optical axis, with each element's real prescription and "
     "material dispersion at the given wavelength (the Engine's own thick-lens matrices): per element and for the system the "
@@ -111,6 +112,14 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
     pupil.add_argument("--catalog", help="public optical catalog JSON")
     add_pattern_dir_argument(pupil)
     pupil.set_defaults(handler=_pupil)
+    sensor = project_commands.add_parser(
+        "sensor-imaging", help="MTF, relative illumination and distortion at stated sensor points of a lens, tilts and decentres included",
+        epilog="exit codes: 0 = every quantity stated, 2 = some unavailable, 65 = refused, 64 = file or usage error")
+    sensor.add_argument("project", help="path to a Project JSON file")
+    sensor.add_argument("--request", required=True, help="the request JSON file ('os-optics schema sensor-imaging-request' prints its schema)")
+    sensor.add_argument("--configuration", help="configuration id of a Project with multiple states")
+    sensor.add_argument("--catalog", help="public optical catalog JSON")
+    sensor.set_defaults(handler=_sensor_imaging)
     cavity = project_commands.add_parser("cavity", help="stability, Gaussian eigenmode, Gouy phase, free spectral range, transverse-mode spacing, finesse, "
                                                         "mode matching and the resonant build-up of injected light of a linear cavity of placed mirrors",
                                          description=CAVITY_DESCRIPTION, epilog=CAVITY_EPILOG)
@@ -185,6 +194,24 @@ def _pupil(args: argparse.Namespace) -> int:
         return REFUSED
     print(json.dumps(result, indent=2, ensure_ascii=True))
     return 0
+
+
+def _sensor_imaging(args: argparse.Namespace) -> int:
+    from .local.json_api import sensor_imaging
+    from .results.sensor_imaging import unavailable_quantities
+
+    try:
+        document, request = (json.loads(Path(p).read_bytes()) for p in (args.project, args.request))
+        catalog = Path(args.catalog).read_bytes() if args.catalog else None
+    except (OSError, ValueError) as exc:
+        print(f"error: cannot read the input: {exc}")
+        return USAGE_ERROR
+    reply = sensor_imaging(document, request, configuration_id=args.configuration, catalog=catalog)
+    if not reply["ok"]:
+        print(json.dumps({"status": "ERROR", "error": reply["error"]}, indent=2, ensure_ascii=True))
+        return REFUSED
+    print(json.dumps({key: value for key, value in reply.items() if key != "ok"}, indent=2, ensure_ascii=True))
+    return NOT_EVALUATED if unavailable_quantities(reply) else 0
 
 
 def _paraxial(args: argparse.Namespace) -> int:

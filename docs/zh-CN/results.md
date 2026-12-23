@@ -230,6 +230,13 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 结果保留横向色差，不含像素响应。读取数组前先检查物理量的状态和收敛性。
 `SRC#poly.sampling` 保存各档网格和曲线，两档均有效时可在 `SRC#poly.absolute_difference`
 查看逐频绝对差。超出共同奈奎斯特频率的样本为 `null`。单色曲线仍沿用各自的像面和归一方式。
+
+若要按实际透过系统的光量为各谱线加权，可加入 `"spectral_normalization": "TRANSMITTED_FLUX"`。
+此时权重表示单位面积上的入射功率，再乘以该谱线的透射直流量，其中计入每条光线经过的镀膜、界面和材料体吸收。
+`SRC#poly.sampling` 逐条列出 `transmitted_dc_mm2` 和 `effective_weight`。被完全阻挡的谱线按零计，不影响其余谱线。
+光路上的每种玻璃都要给出体损耗，否则合成曲线不出数，原因为 `BULK_LOSS_NOT_ESTABLISHED`。
+默认的 `PER_LINE_DC` 只使用光谱权重。
+
 单色和多色成像都沿用光源设定的波前。几何孔径分析中的有限物距不会自动设置本分析的点物波前。
 若最终网格上有光瞳样本所需的镀膜响应越域（`COATING_OUT_OF_RANGE`）或光路无法确定
 （`PUPIL_UNRESOLVED`），受影响谱线的几何 MTF 和衍射结果（含 PSF 与 MTF）均不出数，
@@ -278,6 +285,8 @@ NPZ 内的 `uv_mm`、`weights` 和 `pixels` 均为 float64 数组。`metadata_js
 
 在均匀物方照明下，[直接照度积分](radiometry.md)可以从固定像高反追整个通光瞳，
 也可以从物方独立发射光线，复核有限宽圆环的平均值。
+若镜片带有倾斜或偏心，可用[传感器成像分析](sensor-imaging.md)计算 MTF、相对照度和畸变。
+若要在多个像面位置重复 `results imaging` 的分析，可使用[离焦成像分析](through-focus.md)。
 
 | 命令 | 分析内容 |
 | --- | --- |

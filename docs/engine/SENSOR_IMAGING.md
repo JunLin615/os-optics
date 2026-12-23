@@ -1,0 +1,151 @@
+# Sensor imaging of an assembled lens
+
+[`sensor_imaging`](../../src/os_optics/results/sensor_imaging.py) gives the polychromatic transfer function, relative
+illumination and distortion at stated points of a sensor. It traces the lens as built. Elements may be tilted or
+decentred, so opposite fields are computed separately. [Direct radiometry](RADIOMETRY.md) remains the reference for a
+centred train, and [`results imaging`](RESULTS_AND_EXPORT.md) for the beams of a run.
+See the [user guide](../en/sensor-imaging.md) for a first request.
+
+## Entry points
+
+| Caller | Call |
+| --- | --- |
+| Project | `os_optics.local.sensor_imaging(project, request, *, configuration_id, catalog, session, clock)` |
+| JSON or browser | `json_api.sensor_imaging(document, request)`, and `run_results` with `{"kind": "sensor_imaging", "request": ...}` |
+| Saved run | `RunResults.sensor_imaging(request)` |
+| Engine request | `os_optics.results.sensor_imaging(request, sensor_request, *, clock)` |
+| Command line | `os-optics project sensor-imaging PROJECT --request FILE`, `os-optics results sensor-imaging RUN --request FILE` |
+
+The request is [`SensorImagingRequestV1`](../../src/os_optics/contracts/sensor_imaging.py)
+(`os-optics schema sensor-imaging-request`). The report is JSON with the schema `os-optics.sensor-imaging`, version 1.0.
+A Project call adds `project`, with the Project hash, the Engine input hash, the catalog version and the configuration.
+`request_hash` identifies the lowered Engine request. Two calls with the same inputs give the same report apart from the
+timings, which appear only when the caller passes a `clock`. A [runnable example](../../examples/sensor_imaging/evaluate.py)
+keeps its Project, request and report beside it.
+
+## Frames and units
+
+- Lengths are in mm, wavelengths are vacuum wavelengths in nm, and frequencies are in cycles/mm on the sensor.
+- `optical_axis` is the nominal axis from object to image. It defaults to the sensor normal, so state it for a tilted
+  sensor. Field angles, focus shifts and the surface order refer to it.
+- A field at angle `t` and azimuth `p` sends light along `cos t · a + sin t (cos p · x + sin p · y)`. With a positive
+  focal length its image lies towards `+x` at azimuth 0. `azimuth_axis` sets `x` and defaults to the sensor's x axis.
+- Meridional is the frequency vector along the field's azimuth, sagittal the one across it. Each field lists both as
+  `meridional_axis_uv` and `sagittal_axis_uv` in the sensor's `(u, v)` axes. The axial field uses the same convention at
+  its own azimuth.
+- The transfer kernel is `exp(-2πi f·r)`, with `r` from the field's reference chief-ray point. Lateral colour
+  therefore stays in the phase of each colour before the colours are added.
+- `sensor_shifts_mm` moves the sensor along the axis, positive away from the lens. The lens stays fixed.
+
+## Model
+
+**Rays.** [`sequential.py`](../../src/os_optics/results/sequential.py) traces every field and colour through the faces in
+order with the Engine's own intersection, refraction and power transmission. It accepts planes, sphere caps, conics and even
+aspheres up to the order the surface contract allows, cemented interfaces, planar stops with an aperture, opaque obstructions
+and element walls. Light starts at infinity, so a body anywhere ahead of the lens can block it. Every ray that does not arrive carries
+one reason:
+
+| `lost[].reason` | Meaning |
+| --- | --- |
+| `OUTSIDE_CLEAR_APERTURE` | it crosses a face or stop outside its clear aperture |
+| `MISSED_ELEMENT` | it meets no point of the next face |
+| `OCCULTED` | an opaque body, a wall or another part of the lens is in its way |
+| `TOTAL_INTERNAL_REFLECTION`, `TURNED_BACK` | it does not continue towards the sensor |
+| `INTERSECTION_NOT_CONVERGED` | its intersection stays undetermined, which withholds the result |
+
+A Newton step replaces the sampled intersection search only where one crossing is certain: the ray must be steeper than a
+bound on the slope of the profile over the part of the face it can meet. Other rays take the ordinary search.
+
+**Finding the light.** Absorbers and central obstructions can split a pupil into separate parts, and a grid that meets one part says
+nothing about the others. The search therefore boxes the light that the openings alone would pass, which is one connected
+part, and samples the real lens inside that box. An obstructed pupil fills less of its box, so it needs more samples.
+
+**Transfer.** Let `q` label a ray on a plane across the incoming light, `p = n(d·u, d·v)` be its direction cosines on the
+sensor, and `W = OPL − p·(r − r_ref)`. The intensity spectrum of one colour is the autocorrelation of the pupil,
+
+```text
+F(f) = ∫ a(p)·a*(p − λf) exp(i k₀[W(p) − W(p − λf)]) d²p,   |a|² d²p = T d²q
+```
+
+Both rays of a pair are real traces, each clipped on its own. A polynomial map aims the partner ray only, and the path is
+corrected to first order for the remaining aiming error. `T` contains the interface and bulk losses that the request
+leaves switched on. `a` is the three-dimensional field of either of two incoherent inputs, so the object light is unpolarized.
+`D = F(0)` is the transmitted area in mm² (`transmitted_dc_mm2`).
+
+**Colours.** The combined transfer is `Σ w D H / Σ w D` with `H = F/D`, and its modulus is taken last. The weight `w` is
+incident power per unit area. Losses enter once, through `D`. There is no pixel response.
+
+**Relative illumination.** The projected irradiance at the reference chief-ray point is `Σ w ∫ T du dv` over the
+direction cosines on the sensor, for uniform unpolarized object radiance. The colours are added before the sum is divided by
+the same sum at this assembly's own axial image point.
+
+**Distortion.** The chief ray passes the centre of the stop's opening at the reference wavelength. Its displacement from the axial
+image is compared with the vector `f tan(angle)` along the field's azimuth. `value` is the relative error along that
+vector, `across` the one perpendicular to it. `measured_focal_length` uses the parabasal focal length of the traced assembly.
+`prescribed_focal_length` appears when the request states a nominal one. The two are never mixed. The measured focal length is
+the geometric mean of the two principal values, which are both listed.
+
+**Focus.** Moving the sensor by `δ` changes the path of a ray by exactly `δ n (d·a)`. All shifts share one trace when no
+body lies in the range. Otherwise each position is traced again and its blockage is judged on its own. `fields[].traces`
+lists the ray evidence once per trace, with the shifts it serves and the status `LIT`, `BLOCKED` or `PUPIL_NOT_FOUND`.
+
+## Refinement and status
+
+Every number is computed at successive `pupil_samples` until its last change is within `convergence`. A field also refines
+when a value moves across one of the caller's `crossing_levels`. The Engine reports the crossing and gives no
+verdict. `numerical` holds the densities, values, differences, tolerance and crossed levels. Each sensor position, axis and
+frequency is judged on its own. `projected_irradiance` must also settle, to the illumination tolerance taken as a fraction of
+its value (`relative_differences`), because its ratio to the axis can settle earlier.
+
+A quantity is either `MODELED` with a `value`, or `UNAVAILABLE` with a `reason`, a `message` and one `cause`:
+
+| `cause` | Reasons | Reading |
+| --- | --- | --- |
+| `PHYSICAL` | `FIELD_BLOCKED` | a named aperture or absorber is proven to stop all of the field's light |
+| `MODEL` | `BULK_LOSS_NOT_ESTABLISHED`, `INTERFACE_RESPONSE_NOT_ESTABLISHED`, `MODEL_WAVELENGTH_OUTSIDE_BAND`, `MODEL_BAND_NOT_RECORDED`, `ZERO_FLUX`, `FOCAL_LENGTH_UNDEFINED`, `ON_AXIS` | data or physics are missing, or the quantity is undefined |
+| `NUMERICAL` | `NOT_CONVERGED`, `CONVERGENCE_NOT_CHECKED`, `PHASE_UNDERSAMPLED`, `PUPIL_NOT_FOUND`, `PUPIL_NOT_SAMPLED`, `PUPIL_FRAME_OPEN`, `PUPIL_MAP_NOT_RESOLVED`, `PUPIL_FOLDED`, `CHIEF_RAY_UNDEFINED`, `INTERSECTION_NOT_CONVERGED` | the answer is not resolved and stays unknown |
+
+`NO_AXIS_REFERENCE` takes the cause of the axial point. Only `PHYSICAL` states a failure of the lens. The proof covers
+circular clear apertures and flat circular absorbers: the bundle that passes the other faces must miss the opening as a whole.
+Other blocked fields remain `PUPIL_NOT_FOUND`. A request or train the model cannot take is an error instead:
+`SENSOR_IMAGING_INVALID`, `SEQUENTIAL_OUT_OF_SCOPE`, `STOP_REQUIRED`, `STOP_UNKNOWN`, `OBSERVATION_UNKNOWN` or
+`MATERIAL_OUT_OF_RANGE`. `extremes` names the field with the lowest transfer, the lowest illumination and the largest
+distortion, and lists the fields without a value.
+
+## Geometry of the train
+
+`geometry` comes from [`train_geometry`](../../src/os_optics/results/train_geometry.py). It bounds thickness, air gaps, stop
+clearances, track length and rear clearance over the full radial interval, on the clear aperture and on the mechanical support.
+
+Each extremum has a `value_mm`, reached at the listed points, and a `bound_mm`, which no point of the surface passes. Compare a limit
+with `bound_mm` to show that it holds and with `value_mm` to show that it is broken. `summary.status` is `CLEAR`,
+`CONFLICT`, `INVALID_SURFACE` or `UNRESOLVED`. Two faces on one axis are measured along that axis, others along the train axis.
+`nonadjacent` compares faces, and a stop's plate with a face, that meet where no face between them reaches, because that face
+is smaller or decentred. `summary.not_compared` names the contacts that no status covers. `ELEMENT_SIDES` are the sides of an element
+between its rims: a tilted side can reach past the rear rim and meet a stop plate there. That depth grows with the square of the
+tilt, to about 0.5 µm for a 5 mm thick, 20 mm wide element at 0.5° and 8 µm at 2°. `STOP_PLATE_PAIRS` are the plates of two stops.
+Contacts within the aperture tolerance are `TOUCHING`. Rounding allowances are floating-point estimates, not directed rounding.
+
+## Not covered
+
+- Mirrors, gratings, gradient or birefringent media, and freeform, axicon, cylindrical and toroidal faces.
+- An `A2` coefficient. The surface contract starts at order 4, so a term in `r²` belongs in the curvature.
+- Ghosts, scattered light, pixel response and polarized object light.
+- Finite object distances. Every field is collimated.
+- Diffraction inside the lens. The field on the last pupil is geometric.
+- A proof of blockage by non-circular apertures.
+- Holes through a stop or a face.
+
+## Checks
+
+- [The oracle comparison](../../tests/test_sensor_imaging_oracle.py) runs a cemented doublet with two tilted and decentred
+  order-16 aspheres at four azimuths against [a tracer that shares no code with the Engine](../../tests/sequential_oracle.py).
+  At 129 samples the transfers agree within 1e-3 and the chief rays within 1e-9 mm. The illumination error falls with density.
+- [The model tests](../../tests/test_sensor_imaging.py) cover the symmetric limit, obstruction, blocked fields, forced
+  nonconvergence, crossing levels, losses, focus reuse against fresh traces, and the shortcuts against plain intersections.
+- [The geometry tests](../../tests/test_train_geometry.py) compare extrema with closed forms and dense scans.
+- [The interface tests](../../tests/test_sensor_imaging_interfaces.py) compare every entry point and the stored example.
+
+[The benchmark](../../benchmarks/bench_sensor_imaging.py) times any Project. Its times and memory do not qualify a lens.
+Time grows with the square of the density and with the number of fields and colours. A trace runs in fixed batches, and the
+kept pupil arrays grow with the square of the density.

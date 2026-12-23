@@ -45,7 +45,7 @@ FORBIDDEN_PHRASES = (
 )
 
 JSON_SCHEMA_KINDS = ("project", "local-validation", "catalog", "optical-scene", "view-settings", "linear-optical-network", "focal-field-request",
-                     "analysis-result", "imaging-request", "ghost-request")
+                     "analysis-result", "imaging-request", "through-focus-imaging-request", "ghost-request")
 CLI_HELP_ARGV = (
     ["--help"], ["catalog", "--help"], ["catalog", "list", "--help"], ["catalog", "show", "--help"], ["project", "--help"],
     ["project", "example", "--help"], ["project", "run", "--help"], ["project", "verify", "--help"], ["schema", "--help"],

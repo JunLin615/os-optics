@@ -21,6 +21,8 @@ Repository-only notes for working on the package source. The package's reference
   [linear optical networks](LINEAR_OPTICAL_NETWORK.md) and [interoperability](INTEROP.md) cover specialized outputs.
 * [Finite lens rims](FINITE_RIMS.md) defines the boundary between a surface and its surrounding glass.
   [Direct radiometry](RADIOMETRY.md) describes the accepted pupil, angular domain and two directions of integration.
+  [Sensor imaging](SENSOR_IMAGING.md) covers transfer, illumination and distortion of a lens with tilted or decentred elements.
+  [Through-focus imaging](THROUGH_FOCUS.md) repeats the imaging analysis at several positions of the image plane.
 * [Pyodide compatibility](PYODIDE_COMPATIBILITY.md) covers the browser runtime and its parity tests.
 
 Every low-level example request is an [executable fixture](../../tests/fixtures/requests), built by

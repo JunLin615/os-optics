@@ -225,7 +225,7 @@ def _zoom_configurations_case() -> dict:
 
 def _ghost_singlet_case() -> dict:
     """A biconvex N-BK7 singlet focusing on its image plane, whose ghost-path analysis (every face's reflections up to two
-    bounces, ``test_ghosts``) the harness also runs: ``run_results`` kind ``ghosts``."""
+    bounces, ``test_ghosts``) the harness also runs: ``run_results`` kind ``ghosts``, and ``through_focus_imaging`` of the same plane."""
     from test_ghosts import _paraxial_ghost_focus, _prescription
     from test_imaging import _lens_project, _nbk7
 
@@ -1179,6 +1179,17 @@ def _close(browser: object, native: object, where: str) -> None:
         assert browser == native, where
 
 
+def _sensor_imaging_calls() -> dict[str, list]:
+    """The tilted and decentred example lens at its axis and one side, at a low pupil density, and a request for an unknown plane."""
+
+    folder = Path(__file__).resolve().parents[1] / "examples" / "sensor_imaging"
+    project, request = (json.loads((folder / name).read_text(encoding="utf-8")) for name in ("project.json", "request.json"))
+    request.update(fields=request["fields"][:2], pupil_samples=[33, 65],
+                   convergence={"mtf_absolute": 0.05, "relative_illumination_absolute": 0.05})
+    return {"sensor_imaging": ["sensor_imaging", [project, request]],
+            "sensor_imaging_refused": ["sensor_imaging", [project, {**request, "observation_id": "nowhere"}]]}
+
+
 def json_api_calls() -> dict[str, list]:
     """json_api entry points other than Project runs that a browser host / Agent calls, as
     ``{name: [function, args]}``: both prescription fixtures (mm and inch) and two refusals, every native component class
@@ -1203,6 +1214,7 @@ def json_api_calls() -> dict[str, list]:
         "import_refused_units": ["import_prescription", [inch, {"units": "mm"}]],
         "native_components": ["native_components", []],
         **_field_calls(),
+        **_sensor_imaging_calls(),
     }
     native = json.loads(json.dumps(ALL_CLASSES))  # the native library's own cases, with a coating the seed catalog publishes
     native["plate.window"]["ar_coating"] = "AR_400-1100R0.01T0.99_AOI0-10"
@@ -2267,6 +2279,16 @@ def test_the_browser_json_api_is_semantically_identical_to_native(pyodide_run, t
             native_results["ghosts"] = json_api.run_results(want["files"], {"kind": "ghosts", "monitor": "image"})
         if name == "ghost_on_a_plane":
             native_results["imaging"] = json_api.run_results(want["files"], {"kind": "imaging", "monitor": "T", "request": {"wavelengths_nm": [780.0, 779.0]}})
+        if name == "ghost_singlet":  # the same analysis with the plane moved, as the harness asks for it
+            native_focus = json_api.run_results(want["files"], {"kind": "through_focus_imaging", "monitor": "image", "request": {
+                "focus_offsets_mm": [-0.05, 0.05, -40.0], "imaging": {"launch_grid": 24, "psf_samples": 24, "frequencies_cyc_per_mm": [0, 20]}}})
+            assert [p["execution"]["path"] for p in native_focus["result"]["positions"]] == ["SHARED", "SHARED", "RETRACED"]
+            # Sums over a pupil round differently in the two runtimes. The fitted peak of a flat maximum moves most, by under a picometre.
+            browser_focus, native_focus = got["results"].pop("through_focus"), json.loads(json.dumps(native_focus))
+            peaks = [[position["analysis"]["arrays"]["SRC#0.psf"].pop("peak_um") for position in reply["result"]["positions"][:2]]
+                     for reply in (browser_focus, native_focus)]
+            assert _close_documents(*peaks, rel=0.0, abs_tol=1e-6), (name, peaks)
+            assert _close_documents(browser_focus, native_focus, rel=1e-7, abs_tol=1e-9), name
         if name.startswith("field_"):  # the field propagation of a sampled field, as the harness asks for it
             native_results["field"] = json_api.run_results(want["files"], {"kind": "field", "monitor": "P"})
         assert _close_documents(got.pop("results"), json.loads(json.dumps(native_results))), name
@@ -2553,6 +2575,8 @@ def test_the_other_json_api_entry_points_in_pyodide_are_identical_to_native(pyod
         native = json.loads(json.dumps(reply, default=digest))
         if name.startswith("field_"):
             _close(browser[name], native, name)
+        elif name == "sensor_imaging":  # sums over a pupil round differently in the two runtimes
+            assert _close_documents(browser[name], native, rel=1e-8, abs_tol=1e-9), name
         else:
             assert browser[name] == native, name
     assert browser["bom_remove"]["ok"] and [line["line_id"] for line in browser["bom_remove"]["confirmation"]["lines"]] == ["L1"]
@@ -2568,7 +2592,8 @@ def test_the_other_json_api_entry_points_in_pyodide_are_identical_to_native(pyod
     camera = browser["field_detector"]
     assert camera["status"] == "OK" and camera["unavailable_quantities"] == [] and camera["quantities"]["snr"]["values"][4][4] == pytest.approx(134.5, rel=0.02)
     assert "photons" in browser["field_detector_partial"]["unavailable_quantities"]
-    refused = {"import_refused_label", "import_refused_units", "native_refused", "check_solids_invalid", "native_convex_mirror_refused", "field_refused", "field_detector_refused", "field_focal_refused",
+    assert {t["status"] for f in browser["sensor_imaging"]["fields"] for t in f["traces"]} == {"LIT"}
+    refused = {"sensor_imaging_refused", "import_refused_label", "import_refused_units", "native_refused", "check_solids_invalid", "native_convex_mirror_refused", "field_refused", "field_detector_refused", "field_focal_refused",
                "network_selected_out_of_band", "interop_unknown", "paraxial_refused", "cavity_refused", *COMPOSITION_REFUSED, *PROJECT_UPDATE_REFUSED,
                "bom_extra_field", *EVALUATION_REFUSED}
     assert not any(browser[name]["ok"] for name in refused)

@@ -160,6 +160,10 @@ behind it. Section letters are kept so that references to them stay valid.
 * **Imaging analysis.** `results imaging` is monochromatic per field, for a uniformly lit pupil (a point object), and traces the run's request again with a dense pupil grid.
   A source beam whose chief ray an aperture cuts ends there, so such a field reports `NO_ARRIVAL`; a beam that fills the stop around its chief ray arrives (on the
   geometric pupil-sample basis when it has no valid Gaussian state) and is analysed. Extended emitters are not fields. Partial coherence and image simulation are not modelled.
+  One request names at most 32 fields and a launch grid of at most 256. See [the routes for larger studies](THROUGH_FOCUS.md#studies-with-many-fields-or-a-dense-pupil).
+* **Sensor imaging.** `project sensor-imaging` and `results sensor-imaging` follow direct light from infinity through refracting faces in order. Mirrors, gratings, freeform and
+  toroidal faces, gradient or birefringent media, ghosts, scattered light and pixel response are outside the model. A field counts as blocked only when circular
+  apertures or flat circular absorbers are proven to stop all of it. Otherwise a field without light stays unknown. See [its limits](SENSOR_IMAGING.md#not-covered).
 * **Central obstruction.** A chief ray on a central obstruction transmits the annulus with its exact Gaussian power; behind it the annulus is traced as geometric
   rays with the chief ray as reference axis, bounded paraxially by the envelope of the unobstructed Gaussian beam and by the image of the opening that cut it.
   Its Gaussian metrics and the phase on the axis are out of model scope, diffraction by the obstruction (annular PSF, Poisson spot) is not modelled, and when a
