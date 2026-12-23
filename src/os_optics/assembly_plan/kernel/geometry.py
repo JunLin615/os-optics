@@ -11,6 +11,7 @@ plan rectangles overlap (2-D separating-axis test on the four edge normals).
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -289,9 +290,14 @@ def segment_box_hit(p0: Vec3, p1: Vec3, box: YawBox, *, margin: float = 0.0) -> 
     return (t1 - t0) * norm(d)
 
 
-def plan_bounds(boxes: list[YawBox]) -> tuple[tuple[float, float], tuple[float, float]]:
+def plan_bounds(boxes: list[YawBox], *, origins: Iterable[Vec3] = ()) -> tuple[tuple[float, float], tuple[float, float]]:
+    """XY bounds of the bodies and any additional design origins, all in the same frame."""
+
     xs: list[float] = []
     ys: list[float] = []
+    for x, y, _ in origins:
+        xs.append(x)
+        ys.append(y)
     for box in boxes:
         for x, y in box.plan_corners():
             xs.append(x)
