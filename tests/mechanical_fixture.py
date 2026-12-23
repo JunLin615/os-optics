@@ -226,3 +226,13 @@ def fixture_document(name: str = OPENSCI_FIXTURE) -> dict[str, Any]:
     """The committed fixture parsed as JSON (a fresh, mutable copy)."""
 
     return json.loads(fixture_path(name).read_bytes())
+
+
+def solid_xy_document() -> dict[str, Any]:
+    """Recreate the pre-bore fixture for the obstruction and historical plan identity checks."""
+
+    document = fixture_document()
+    mount = next(i for i in document["identities"] if i["opensci_sku"] == "OS-MECH-TEST-LENS-MOUNT-XY-D25")
+    plate = [_box((-4, -22, 0), (4, 22, 42)), _cyl((-14, 0, 20), "x", 28, 15, "DARK", inner=11)]
+    mount["visual"] = [p.payload() for p in canonical_visual(VisualPrimitiveV1.model_validate(v) for v in plate)]
+    return seal_mechanical_document(document)

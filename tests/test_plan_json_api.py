@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 import derive_helpers as h
-from mechanical_fixture import fixture_document, fixture_path
+from mechanical_fixture import fixture_document, fixture_path, solid_xy_document
 
 from os_optics.assembly_plan.mechanical import canonical_mechanical_bytes, seal_mechanical_document
 from os_optics.local import json_api
@@ -56,13 +56,8 @@ def test_derive_check_edit_bom_preview_and_drawing():
 def test_a_solid_xy_mount_still_obstructs_the_focus_beam():
     """Close the bore with the original 8 mm plate. The warning must identify the mount and the blocked length."""
 
-    cat, project, mechanical = _inputs()
-    (document,) = mechanical
-    mount = next(i for i in document["identities"] if i["opensci_sku"] == "OS-MECH-TEST-LENS-MOUNT-XY-D25")
-    mount["visual"] = [p for p in mount["visual"] if p["kind"] == "CYLINDER"]
-    mount["visual"].append({"kind": "BOX", "finish": "BODY", "min_mm": [-4, -22, 0], "max_mm": [4, 22, 42],
-                            "inner_radius_mm": 0.0})
-    blocked = [seal_mechanical_document(document)]
+    cat, project, _ = _inputs()
+    blocked = [solid_xy_document()]
     derived = json_api.derive_assembly_plan(project, blocked, catalog=cat)
     assert derived["ok"] and derived["status"]["state"] == "READY_WITH_WARNINGS"
     (warning,) = [f for f in derived["findings"] if f["severity"] != "INFO"]
