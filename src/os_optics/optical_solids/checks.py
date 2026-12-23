@@ -56,6 +56,8 @@ ON_APERTURE_MM = 1e-9
 #: gaps, the median is 0.12 and 93 % are at most 0.35.
 EDGE_THICKNESS_RATIO_LIMIT = 1.5
 EDGE_THICKNESS_REVIEW_RATIO = 0.35
+_PERCENT = 100
+EDGE_THICKNESS_REFERENCE = "For comparison, a typical mounted lens has an edge thickness of 4% to 12% of its clear diameter."
 EDGE_TO_CLEAR_RATIO_LIMIT = 3.0
 EDGE_MARGIN_MIN_MM = 2.0
 
@@ -74,6 +76,26 @@ class EdgeThicknessBand:
 
 
 DEFAULT_EDGE_BAND = EdgeThicknessBand()
+
+
+def edge_ratio_above(ratio: float, limit: float, *, position_roundoff: float = 0.0) -> bool:
+    """Allow one rounding step for each of thickness, diameter, their quotient and the limit.
+
+    A decimal 2.1 mm edge on a 6 mm diameter is exactly 35%. Binary division alone can put it just above.
+    Solids also subtract two binary z positions. The importer uses decimal positions instead.
+    This allowance applies only to the review levels. Crossings and specified thickness limits are separate.
+    """
+
+    return ratio - limit > 4 * math.ulp(limit) + position_roundoff
+
+
+def edge_ratio_text(ratio: float, limit: float) -> str:
+    """Keep extra digits when the rounded ratio would read as the threshold it exceeded."""
+
+    if f"{ratio:.0%}" != f"{limit:.0%}":
+        return f"{ratio:.0%}"
+    value, threshold = f"{_PERCENT * ratio:.10g}%", f"{_PERCENT * limit:.10g}%"
+    return value if value != threshold else f"just over {threshold}"
 
 
 def _r(value: float, digits: int = 6) -> float:
@@ -652,21 +674,28 @@ def _thickness_issues(body: OpticalBody, band: EdgeThicknessBand = DEFAULT_EDGE_
         elif glass and info["edge"] is not None:
             diameter = 2.0 * min(_clear_half(surfaces[k].aperture), _clear_half(surfaces[k + 1].aperture))
             limit = band.limit(body.catalog)
-            if diameter > 0.0 and info["edge"] > band.catalog_ratio * diameter:
+            if diameter <= 0.0:
+                continue
+            ratio = info["edge"] / diameter
+            # Moving both faces away from the origin can cost more precision than the division itself.
+            position_roundoff = (math.ulp(slab.front.vertex_z) + math.ulp(slab.back.vertex_z)) / diameter
+            if edge_ratio_above(ratio, band.catalog_ratio, position_roundoff=position_roundoff):
                 # beyond every published product: the sign of an outline that is not the element's edge
                 issues.append(SolidIssue(
                     "EDGE_THICKNESS_IMPLAUSIBLE", WARNING,
-                    f"{_element(body)}: {what} is {_r(info['edge'], 4):g} mm thick at its edge, {info['edge'] / diameter:.0%} of its clear "
-                    f"diameter {_r(diameter, 4):g} mm (more than {band.catalog_ratio:.0%}); a surface edged smaller "
+                    f"{_element(body)}: {what} is {_r(info['edge'], 4):g} mm thick at its edge, "
+                    f"{edge_ratio_text(ratio, band.catalog_ratio)} of its clear diameter {_r(diameter, 4):g} mm "
+                    f"(more than {_PERCENT * band.catalog_ratio:.10g}%). {EDGE_THICKNESS_REFERENCE} A surface edged smaller "
                     f"than the outline states its own {'edge_radius_mm' if isinstance(body.outline, Circle) else 'edge_half_widths_mm'}",
                     body.instance_id, body.member_id, surfaces[k].surface_id, other_surface_id=surfaces[k + 1].surface_id,
                     value_mm=_r(info["edge"]), limit_mm=_r(band.catalog_ratio * diameter)))
-            elif diameter > 0.0 and info["edge"] > limit * diameter:
+            elif edge_ratio_above(ratio, limit, position_roundoff=position_roundoff):
                 # a declared model above the review ratio: a fact for review, not a warning
                 issues.append(SolidIssue(
                     "EDGE_THICKNESS_IMPLAUSIBLE", INFO,
-                    f"{_element(body)}: {what} is {_r(info['edge'], 4):g} mm thick at its edge, {info['edge'] / diameter:.0%} of its clear "
-                    f"diameter {_r(diameter, 4):g} mm, above the review ratio {limit:.0%}",
+                    f"{_element(body)}: {what} is {_r(info['edge'], 4):g} mm thick at its edge, "
+                    f"{edge_ratio_text(ratio, limit)} of its clear diameter {_r(diameter, 4):g} mm, "
+                    f"above the review ratio {_PERCENT * limit:.10g}%. {EDGE_THICKNESS_REFERENCE}",
                     body.instance_id, body.member_id, surfaces[k].surface_id, other_surface_id=surfaces[k + 1].surface_id,
                     value_mm=_r(info["edge"]), limit_mm=_r(limit * diameter)))
     issues += _edge_margin_issues(body)
