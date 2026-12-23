@@ -40,11 +40,11 @@ The format:
   ``STO`` or any other printable-ASCII label), ``radius`` or ``curvature``, ``thickness``, ``material``, ``semi_diameter`` (required),
   and optionally ``mech_semi_diameter`` or ``edge_semi_diameter`` (one column, two names: the radius the surface is edged
   to; the element's outline is the largest one),
-  ``conic``, ``a4`` .. ``a18``, ``linear_sag`` (the axicon term, dimensionless;
+  ``conic``, ``a2`` .. ``a18`` (even powers of r), ``linear_sag`` (the axicon term, dimensionless;
   also ``a1`` / ``axicon``), ``cylinder_axis``, ``stop``, ``coating``, ``type``, ``glass_manufacturer`` (also
   ``manufacturer``, ``glass_maker``, ``glass_catalog``: the maker or catalogue of the row's glass),
   ``comment``, ``norm_radius``, ``sag_terms``, ``radius_x``, ``conic_x``, ``radius_of_rotation`` (two-variable sag shapes, below)
-  and ``decenter_x`` / ``decenter_y`` / ``tilt_x`` / ``tilt_y`` / ``tilt_z`` / ``a2`` (accepted only when blank or zero);
+  and ``decenter_x`` / ``decenter_y`` / ``tilt_x`` / ``tilt_y`` / ``tilt_z`` (accepted only when blank or zero);
 * two-variable sag shapes, chosen by ``type``:
 
   - ``ZERNIKE`` (also ``SZERNSAG``, ``ZERNIKE_STANDARD``: Noll indices, each term of unit RMS) and ``FZERNSAG`` (also
@@ -146,12 +146,12 @@ CATALOGUE_TAG_MAX = 64
 IGNORED_DECLARED, IGNORED_BLANK = "DECLARED", "BLANK"
 #: Even-asphere columns (A4 .. A18: the native model's eight polynomial terms).
 ASPHERIC_COLUMNS = ("a4", "a6", "a8", "a10", "a12", "a14", "a16", "a18")
-#: Columns accepted only when blank or zero (coaxial, no a2 term).
-ZERO_ONLY_COLUMNS = ("decenter_x", "decenter_y", "tilt_x", "tilt_y", "tilt_z", "a2")
+#: Columns accepted only when blank or zero (coaxial).
+ZERO_ONLY_COLUMNS = ("decenter_x", "decenter_y", "tilt_x", "tilt_y", "tilt_z")
 #: Columns of the two-variable sag shapes.
 SHAPE_COLUMNS = ("norm_radius", "sag_terms", "radius_x", "conic_x", "radius_of_rotation")
 SURFACE_COLUMNS = ("surface", "type", "radius", "curvature", "thickness", "material", "semi_diameter", "mech_semi_diameter",
-                   "conic", *ASPHERIC_COLUMNS, "linear_sag", "cylinder_axis", "stop", "coating", "comment", *SHAPE_COLUMNS, *ZERO_ONLY_COLUMNS,
+                   "conic", "a2", *ASPHERIC_COLUMNS, "linear_sag", "cylinder_axis", "stop", "coating", "comment", *SHAPE_COLUMNS, *ZERO_ONLY_COLUMNS,
                    "glass_manufacturer")
 SURFACE_ALIASES = {
     "surf": "surface", "label": "surface", "surface_type": "type", "r": "radius", "roc": "radius", "c": "curvature",
@@ -199,8 +199,9 @@ XY_TYPES = frozenset({"XY_POLY", "XY_POLYNOMIAL"})
 BICONIC_TYPES = frozenset({"BICONIC"})
 TOROID_TYPES = frozenset({"TOROIDAL", "TOROID"})
 SHAPE_TYPES = ZERNIKE_NOLL_TYPES | ZERNIKE_FRINGE_TYPES | XY_TYPES | BICONIC_TYPES | TOROID_TYPES
-SUPPORTED_TYPES = frozenset({"", "STANDARD", "SPHERE", "SPHERICAL", "PLANE", "FLAT", "CONIC", "EVENASPH", "EVEN_ASPHERE",
-                             "ASPHERE", "ASPHERIC", "CYLINDER", "CYLINDRICAL", "AXICON", "CONE"}) | SHAPE_TYPES
+EVEN_TYPES = frozenset({"EVENASPH", "EVEN_ASPHERE", "ASPHERE", "ASPHERIC"})
+SUPPORTED_TYPES = frozenset({"", "STANDARD", "SPHERE", "SPHERICAL", "PLANE", "FLAT", "CONIC",
+                             "CYLINDER", "CYLINDRICAL", "AXICON", "CONE"}) | EVEN_TYPES | SHAPE_TYPES
 AXICON_TYPES = frozenset({"AXICON", "CONE"})
 CYLINDER_TYPES = frozenset({"CYLINDER", "CYLINDRICAL"})
 PLANE_TYPES = frozenset({"PLANE", "FLAT"})
@@ -648,7 +649,7 @@ def _type_contradiction(kind: str, radius: Decimal | None, conic: Decimal | None
         reasons.append(f"a {kind.lower()} surface has a radius or an axicon term (linear_sag)")
     if kind in AXICON_TYPES and linear is None:
         reasons.append("an axicon surface has an axicon term (linear_sag)")
-    if kind in SPHERE_TYPES | {"STANDARD", "CONIC", "EVENASPH", "EVEN_ASPHERE", "ASPHERE", "ASPHERIC"} and linear is not None:
+    if kind in SPHERE_TYPES | {"STANDARD", "CONIC"} | EVEN_TYPES and linear is not None:
         reasons.append("an axicon term (linear_sag) belongs to type AXICON")
     if kind in SPHERE_TYPES and conic is not None:
         reasons.append(f"a sphere has no conic constant (conic {conic})")
@@ -674,6 +675,7 @@ class _SurfaceReader:
     def __init__(self, reader: _Reader, unit: str) -> None:
         self.reader = reader
         self.unit = unit
+        self.a1_alias = any(_header_name(cell) == "a1" for cell in reader.tables[SURFACES][0])
 
     def length(self, row: _Row, column: str, value: Decimal | None) -> Decimal | None:
         return None if value is None else to_mm(value, self.unit)
@@ -705,6 +707,19 @@ class _SurfaceReader:
             row.problems.add(E.VALUE_INVALID, "radius 0 is not a surface; leave the cell blank or write inf for a plane", row.at("radius"))
             return None
         return self.length(row, "radius", radius)
+
+    def quadratic(self, row: _Row, kind: str, axis: str | None, linear: Decimal | None) -> IrSagShape | None:
+        value = row.number("a2", what="the coefficient of r^2 in inverse lens units")
+        if not value:
+            return None
+        if (kind and kind not in EVEN_TYPES) or axis is not None or linear is not None:
+            row.problems.add(E.UNSUPPORTED_FEATURE, "a2 multiplies r^2. Use a blank type or EVENASPH without cylinder_axis "
+                             "or linear_sag. For XY_POLY, include the quadratic terms in sag_terms.", row.at("a2"))
+            return None
+        coefficient, exact = power_to_mm(value, self.unit, -1)
+        if not exact:
+            self.rounded(row, "a2", row.raw("a2"), coefficient)
+        return IrSagShape.quadratic(coefficient)
 
     def aspheric(self, row: _Row) -> tuple[Decimal, ...]:
         terms: list[Decimal] = []
@@ -772,9 +787,8 @@ class _SurfaceReader:
         for column in ZERO_ONLY_COLUMNS:
             value = row.number(column)
             if value is not None and value != 0:
-                what = "an a2 (r^2) polynomial term" if column == "a2" else "a decentre or tilt"
-                row.problems.add(E.UNSUPPORTED_FEATURE, f"{column} = {row.raw(column)} is {what}; this import is coaxial (put the "
-                                 "curvature in radius, and place a decentred or tilted group as its own component)", row.at(column))
+                row.problems.add(E.UNSUPPORTED_FEATURE, f"{column} = {row.raw(column)} is a decentre or tilt. This import is coaxial. "
+                                 "Place a decentred or tilted group as its own component.", row.at(column))
 
     def _terms(self, row: _Row) -> list[tuple[str, Decimal, str]]:
         """The ``name=value`` entries of ``sag_terms``, separated by ``;``."""
@@ -869,6 +883,10 @@ class _SurfaceReader:
         linear = row.number("linear_sag", what="an axicon term (the cone slope dz / dr, dimensionless)")
         if linear is not None and linear == 0:
             linear = None
+        if linear is not None and self.a1_alias:
+            self.reader.warnings.append(ImportWarning(
+                "A1_IS_LINEAR_SAG", "CSV a1 means linear_sag (cone slope multiplying r). For a drawing with "
+                "a1, a2, a3 multiplying r^2, r^4, r^6, use CSV columns a2, a4, a6.", row.at("a1")))
         axis_raw = row.raw("cylinder_axis").upper()
         axis = None
         if axis_raw in ("X", "Y"):
@@ -879,6 +897,7 @@ class _SurfaceReader:
         if kind in CYLINDER_TYPES and axis is None and axis_raw == "":
             row.problems.add(E.FIELD_MISSING, "a cylindrical surface needs cylinder_axis (X or Y)", row.at("cylinder_axis"))
         shape = self.shape(row, kind, radius, conic)
+        shape = self.quadratic(row, kind, axis, linear) or shape
         if shape is not None:
             if axis is not None or linear is not None:
                 row.problems.add(E.UNSUPPORTED_FEATURE, f"{SAG_COMBINATION_NOT_SUPPORTED}: surface type {row.raw('type')} does not combine with "

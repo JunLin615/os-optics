@@ -29,6 +29,8 @@ The reader accepts sequential text in UTF-8 or byte-order-marked UTF-16. It supp
 
 The [ZMX guide](../en/zmx.md) covers the aperture, profile and rim settings. The [reader](../../src/os_optics/prescription/zmx.py)
 collects independent record and surface errors with source rows. `EVENASPH` uses `PARM 1..8` for A2 through A16.
+`PARM 1` adds A2 times r². The reader represents it as an `XY_POLYNOMIAL` with equal (2, 0) and (0, 2)
+terms at a normalization radius of 1 mm, preserving both principal curvatures.
 For [extended aspheres](https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v251/en/OpticStudio_User_Guide/OpticStudio_Help/topics/Extended_Asphere.html),
 `XDAT 1` gives the term count and `XDAT 2` the positive normalization radius. Term i in `XDAT i+2` contributes
 αᵢ (r/R)²ⁱ. Convert both αᵢ and R from lens units to mm before forming A₂ᵢ = αᵢ / R²ⁱ. A2 uses the additive
@@ -182,6 +184,7 @@ One row per surface, in the order light meets them. Header names are not case-se
 | `semi_diameter` | yes | radius of the surface's clear aperture |
 | `mech_semi_diameter` | no | the radius this surface is edged to (its mechanical semi-diameter); also accepted as `edge_semi_diameter` |
 | `conic` | no | conic constant k |
+| `a2` | no | coefficient of r², in inverse lens units. Use a blank type or `EVENASPH`. See the drawing example below. |
 | `a4`, `a6`, ..., `a18` | no | even-asphere coefficients (a4 multiplies r^4, ...) |
 | `linear_sag` | no | the axicon term a (multiplies r: a cone of slope dz/dr = a, dimensionless); also accepted as `a1` or `axicon` |
 | `cylinder_axis` | no | `X` or `Y`: the axis a cylindrical surface is straight along |
@@ -193,18 +196,48 @@ One row per surface, in the order light meets them. Header names are not case-se
 | `radius_x`, `conic_x` | with `BICONIC` | the radius and conic constant of the section along X |
 | `radius_of_rotation` | with `TOROIDAL` | the distance from the vertex to the axis the curve turns about; blank or `inf`: no rotation |
 | `comment` | no | free text, not imported |
-| `decenter_x`, `decenter_y`, `tilt_x`, `tilt_y`, `tilt_z`, `a2` | no | accepted only when blank or zero |
+| `decenter_x`, `decenter_y`, `tilt_x`, `tilt_y`, `tilt_z` | no | accepted only when blank or zero |
 
 Accepted alternative header names: `glass` or `medium` for `material`; `sd` or `clear_semi_diameter` for
 `semi_diameter` (also `sdia`); `r` for `radius`; `t` for `thickness`; `k` for `conic`; `mech_sd`, `mech` or `edge_sd` for
 `mech_semi_diameter`.
 
-The surface profile is `z(r) = c r^2 / (1 + sqrt(1 - (1 + k) c^2 r^2)) + a4 r^4 + a6 r^6 + ... + a r` with
+The surface profile is `z(r) = c r^2 / (1 + sqrt(1 - (1 + k) c^2 r^2)) + a2 r^2 + a4 r^4 + a6 r^6 + ... + a r` with
 `c = 1 / radius` and `a` = `linear_sag`. A cone alone (an axicon face) has `linear_sag` and no radius: a face of base
 angle alpha (between the cone and a plane normal to the axis) rising toward +Z has `linear_sag = tan(alpha)`, falling
 toward +Z `-tan(alpha)`. An odd-asphere prescription whose only term is r^1 (`.zmx` `ODDASPHE` with only its first
 coefficient) is this axicon term. On a cylinder (`cylinder_axis`) r is the distance across the straight axis: a conic
 and aspheric terms give an acylinder, `linear_sag` a roof.
+
+**Match the powers printed on the drawing.** If a drawing uses a1, a2 and a3 for r², r⁴ and r⁶,
+use the CSV columns `a2,a4,a6`. A nonzero `a1` column still gives a cone slope and now produces
+`A1_IS_LINEAR_SAG`. The native `aspheric_coefficients` tuple starts at A4. The quadratic term changes
+the vertex curvature from c to c + 2 A2. It uses the same additive XY pair as `EVENASPH` in ZMX.
+A nonzero `a2` requires a blank type or an even asphere without `linear_sag` or `cylinder_axis`.
+When specifying `XY_POLY` explicitly, include the quadratic pair in `sag_terms` and leave `a2` blank.
+Zero and blank values leave the existing profile unchanged.
+
+A front surface with a 15 mm clear radius and a plane back, in mm, can be written as
+
+```csv
+surface,type,radius,thickness,material,semi_diameter,conic,a2,a4,a6
+S1,EVENASPH,48.81649,5,N-BK7,15,-0.3901432,-3.4000e-4,5.160633e-6,-3.3022e-11
+S2,,inf,,,15,,,,
+```
+
+After placing the imported lens in a Project, check the [drawing values](../../tests/test_asphere_vendor_power_convention.py)
+without tracing rays.
+
+```console
+os-optics surface sag project.json --surface S1 --at 0,3,6,9,12,13.8,14.2
+```
+
+The JSON arrays `at_mm` and `sag_mm` stay in input order. The last sag here is 2.233636 mm to six decimals.
+Coordinates run from the vertex along local Y by default. Use `--axis X` for the other section, or
+`--at=-3,0,3` to sample both sides. A point outside the clear aperture rejects the whole list.
+Use `--component LENS` to select the instance and the full `--surface L1-S1` to select a compound member.
+The command reads surface sequences and surface sets, including members. It accepts the same `--catalog`
+and `--configuration` options as `project solids`.
 
 The `type` column is a cross-check, refused (`VALUE_INVALID`) when the row contradicts it: `PLANE` with a radius, a conic
 or a `cylinder_axis` or `linear_sag`; `SPHERE` or `CONIC` without a radius; `CYLINDER` without a radius or `linear_sag`;
@@ -299,7 +332,7 @@ MY_AR,,900,30,0.022,0.006,0.968,0.993,0.2,0.5
   has it before the surface. This is the usual convention of lens design programs and of OpenSci's own models, so
   radii are copied unchanged.
 - **Units.** Lengths are converted to millimetres exactly (1 in = 25.4 mm, 1 cm = 10 mm, 1 m = 1000 mm). Aspheric
-  coefficients scale with the length unit (a4 by unit^-3, ...). A converted value that has no finite decimal form (a
+  coefficients scale with the length unit (a2 by unit^-1, a4 by unit^-3, ...). A converted value that has no finite decimal form (a
   curvature or an inch-based aspheric coefficient) is rounded to 28 significant digits, and the report says so.
   Wavelengths are always in nm; `absorption_per_mm` is always per mm.
 - **Object and image.** The object row is not geometry: its distance (`inf`, a number, or blank) is recorded in the
@@ -470,7 +503,7 @@ These are refused with an `UNSUPPORTED_FEATURE` error naming the row:
 - reflecting surfaces in the sequence (`MIRROR`): import the lens groups on each side and place a mirror component;
 - non-sequential surfaces, gradient-index media, diffractive surfaces, ideal paraxial surfaces;
 - profiles other than plane, sphere, conic, even asphere, axicon, cylinder, Zernike, XY polynomial, biconic and toroid
-  (extended polynomial, Chebyshev, Q-type, odd asphere beyond its r^1 term, ...), and an `a2` term;
+  (extended polynomial, Chebyshev, Q-type, odd asphere beyond its r^1 term, ...).
 - an object or image space that is not air;
 - a coated surface with air on both sides, an aperture stop included (its coating would have no substrate);
 - more than 16 surfaces in one element or more than 64 elements and stops in one lens.

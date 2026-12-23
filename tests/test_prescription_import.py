@@ -795,7 +795,7 @@ ERROR_CASES = [
      "4,40,4,N-BK7,8,\n5,-40,20,,8,\n", {}, E.BODIES_INTERSECT, {"row": 4}),
     ("decenter", singlet(extra_header=",decenter_x", extra1=",0.1", extra2=","), {}, E.UNSUPPORTED_FEATURE, {"row": 2, "column": "decenter_x"}),
     ("tilt", singlet(extra_header=",tilt_y", extra1=",", extra2=",2"), {}, E.UNSUPPORTED_FEATURE, {"row": 3, "column": "tilt_y"}),
-    ("a2", singlet(extra_header=",a2", extra1=",0.001", extra2=","), {}, E.UNSUPPORTED_FEATURE, {"column": "a2"}),
+    ("a2-cone", singlet(extra_header=",a2,linear_sag", extra1=",0.001,0.2", extra2=",,"), {}, E.UNSUPPORTED_FEATURE, {"column": "a2"}),
     ("coordinate-break", singlet(extra_header=",type", extra1=",COORDBRK", extra2=","), {}, E.UNSUPPORTED_FEATURE, {"column": "type"}),
     ("grin", singlet(extra_header=",type", extra1=",GRINSUR1", extra2=","), {}, E.UNSUPPORTED_FEATURE, {"column": "type"}),
     ("diffractive", singlet(extra_header=",type", extra1=",DIFFRACTION_GRATING", extra2=","), {}, E.UNSUPPORTED_FEATURE, {"column": "type"}),

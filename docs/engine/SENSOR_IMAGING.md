@@ -192,7 +192,7 @@ Contacts within the aperture tolerance are `TOUCHING`. Rounding allowances are f
 ## Not covered
 
 - Mirrors, gratings, gradient or birefringent media, and freeform, axicon, cylindrical and toroidal faces.
-- An `A2` coefficient. The surface contract starts at order 4, so a term in `r²` belongs in the curvature.
+- A term in `r²` (`A2`). [Prescription import](PRESCRIPTION_IMPORT.md) keeps it exactly, as an XY polynomial, which counts as freeform here.
 - Ghosts, scattered light, pixel response and polarized object light.
 - Finite object distances. Every field is collimated.
 - Diffraction inside the lens. The field on the last pupil is geometric.
