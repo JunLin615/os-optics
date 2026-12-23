@@ -491,3 +491,113 @@ def test_a_resolved_normalization_states_no_flag():
                                              "status": "DECLARED", "modulated_polarization_angle_deg": "0"})
     blaze = (np.arange(32)[None, :] % 4) * (math.pi / 2) * np.ones((24, 1))
     assert not flagged(modulator_field(ideal, blaze, "PHASE_RAD", [beam("0.001")], ORDERS).scalars)
+
+
+def oblique_blaze():
+    """The reviewer's case: a passive ten-level blaze along x at a wavelength's pitch (0.5 um at 500 nm), lit at 65.5 deg
+    (``s_0 = 0.91``) over 16 pitches. The pixel envelope is centred on the specular direction, far from the normal, so the
+    lattice replica near the normal carries almost nothing and the a output's null field is nearly evanescent although the
+    pitch is not below the wavelength."""
+    levels = [np.array([[0.1, 0.6 * np.exp(2j * math.pi * g / 10)], [0.1, 0.3]]) for g in range(10)]
+    pitch = "0.0005"
+    _rows, columns = np.mgrid[0:64, 0:96]
+    s0 = 0.91
+    incident = {"direction": (s0, 0.0, -math.sqrt(1.0 - s0 * s0)), "axis_x": (0.0, 1.0, 0.0), "radius_mm": (16.0 * float(pitch),) * 2}
+    request = {"output": {"kind": "ORDERS", "period_px": [10, 1], "max_order": [24, 1]}}
+    return matrix_device(levels, pitch, (96, 64)), (columns % 10).astype(int), pitch, incident, request
+
+
+def test_an_oblique_blaze_at_a_wavelengths_pitch_flags_its_stated_polarizations(monkeypatch):
+    """At oblique incidence a pitch of a wavelength does not keep every field propagating: the quadrature's floor
+    (``_propagating_floor``) is below ``NORMALIZATION_FORMS_FLOOR``, the stated polarizations' forms are computed and their
+    a output's null field is flagged, as for the beam of unknown polarization (a stated table there exceeds the delivered
+    fraction, which no passive device's orders do)."""
+    floors = []
+    original = modulator_field_module._propagating_floor
+
+    def spy(*args):
+        floors.append(original(*args))
+        return floors[-1]
+
+    monkeypatch.setattr(modulator_field_module, "_propagating_floor", spy)
+    model, pattern, pitch, incident, request = oblique_blaze()
+    unknown = modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, polarization_known=False)], request).scalars
+    assert "a" in [r.get("output") for r in unknown["validity"]["normalization_unresolved"] if r["cause"] == "NULL_FIELD_NOT_PROPAGATING"]
+    for polarization in ((0.3 + 0j, 0.95 + 0j), (0.6 + 0j, 0.8j)):
+        stated = modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, jones=polarization)], request).scalars
+        records = stated["validity"]["normalization_unresolved"]
+        (record,) = [r for r in records if r["cause"] == "NULL_FIELD_NOT_PROPAGATING"]
+        assert record["output"] == "a" and record["null_over_leading"] < 0.0 and stated["validity"]["normalization_intervals_hold"] is False
+        assert stated["table_relative_power"] > stated["delivered_relative_power"]  # (not a power: hence the flag)
+    assert len(floors) == 2 and all(floor < modulator_field_module.NORMALIZATION_FORMS_FLOOR for floor in floors)
+
+
+def test_a_stated_polarization_skips_the_forms_only_where_every_field_provably_propagates(monkeypatch):
+    """Far above the wavelength (4 um at 500 nm, normal and oblique incidence) the floor is near the delivered share, so a
+    stated polarization computes no forms (``_ratio``), while a beam of unknown polarization always does; at the reviewer's
+    oblique blaze it does compute them."""
+    calls = []
+    original = modulator_field_module._ratio
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(modulator_field_module, "_ratio", counting)
+    for s0 in (0.0, 0.6):
+        incident = {"direction": (s0, 0.0, -math.sqrt(1.0 - s0 * s0)), "axis_x": (0.0, 1.0, 0.0)}
+        calls.clear()
+        modulator_field(device("0.004"), shown(), "LEVELS", [beam("0.004", **incident, jones=(0.6 + 0j, 0.8j))], ORDERS)
+        assert calls == []
+        modulator_field(device("0.004"), shown(), "LEVELS", [beam("0.004", **incident, polarization_known=False)], ORDERS)
+        assert len(calls) == 2
+    model, pattern, pitch, incident, request = oblique_blaze()
+    calls.clear()
+    modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, jones=(0.6 + 0j, 0.8j))], request)
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("pitch,s0,fill,oversampling", [("0.0004", 0.0, "1", 1), ("0.0005", 0.5, "0.7", 1), ("0.0005", 0.91, "1", 1),
+                                                        ("0.002", 0.91, "0.7", 1), ("0.004", 0.3, "0.8", 2), ("0.001", 0.0, "0.8", 2),
+                                                        ("0.008", 0.91, "0.8", 3)])
+def test_the_quadrature_floor_bounds_every_fields_propagating_share(monkeypatch, pitch, s0, fill, oversampling):
+    """``_propagating_floor`` is a lower bound of what the quadrature computes for any field over its power: random fields,
+    plane waves across the order cell (each near one phase of the weights' series) and alternating ones, on the pixel
+    lattice and on sub-pixel samples, never fall below it."""
+    captured = []
+    original = modulator_field_module._propagating_floor
+
+    def spy(*args):
+        captured.append((args, original(*args)))
+        return captured[-1][1]
+
+    monkeypatch.setattr(modulator_field_module, "_propagating_floor", spy)
+    rng = np.random.default_rng(11)
+    columns, rows = 10, 8
+    incident = {"direction": (s0, 0.0, -math.sqrt(1.0 - s0 * s0)), "axis_x": (0.0, 1.0, 0.0), "radius_mm": (6.0 * float(pitch),) * 2,
+                "jones": (0.6 + 0j, 0.8j)}
+    if oversampling == 1:
+        levels = [np.array([[0.1, 0.6 * np.exp(0.5j * math.pi * g)], [0.1, 0.3]]) for g in range(4)]
+        document = matrix_device(levels, pitch, (columns, rows)).model_dump()
+        document["fill_factor"] = fill
+        modulator_field(ModulatorModelV1.model_validate(document), rng.integers(0, 4, (rows, columns)), "LEVELS", [beam(pitch, **incident)], ORDERS)
+    else:
+        s = oversampling
+        values = np.array([[0.6, 0.4], [0.2, 0.5]])[None, None] * np.exp(1j * rng.uniform(0.0, math.tau, (rows * s, columns * s, 2, 2)))
+        buffer = io.BytesIO()
+        np.save(buffer, values, allow_pickle=False)
+        field = SubpixelFieldG(500.0, (s, s), hashlib.sha256(buffer.getvalue()).hexdigest(), "assumed", values=values)
+        model = ModulatorModelV1.model_validate({"mechanism": "LCOS_PHASE", "pixel_count": [columns, rows], "pitch_mm": [pitch, pitch],
+                                                 "fill_factor": fill, "status": "DECLARED", "modulated_polarization_angle_deg": "0"})
+        modulator_field(model, 0.0, "PHASE_RAD", [beam(pitch, **incident)], ORDERS, subpixel_fields=(field,))
+    ((centre, dev, aperture, wavelength, k, sub), floor), = captured
+    s = 1 if sub is None else oversampling
+    grid_y, grid_x = np.mgrid[0:rows * s, 0:columns * s]
+    fields = [rng.normal(size=grid_x.shape) + 1j * rng.normal(size=grid_x.shape) for _ in range(8)]
+    for theta in rng.uniform(0.0, math.tau, (24, 2)):
+        wave = np.exp(1j * (theta[0] * (grid_y // s) + theta[1] * (grid_x // s)))
+        within = np.exp(1j * rng.uniform(0.0, math.tau, (s, s)))[grid_y % s, grid_x % s]
+        fields += [wave * within, wave * within * (1 - 2 * ((grid_x + grid_y) % 2))]
+    for h in fields:
+        share = modulator_field_module._field_total(h, centre, dev, aperture, wavelength, k, sub) / (float(np.sum(np.abs(h) ** 2)) * aperture[0] * aperture[1])
+        assert share >= floor - 1e-12, (share, floor)

@@ -3700,7 +3700,8 @@ valid JSON, never `inf` or `nan` (`0 * inf` is zero where a form is), and the ru
 rather than raise. The intervals stay rigorous enclosures of the physical value there, but a stated polarization's own value may not
 be: its normalization takes `T_o(J) = |alpha|^2 d_1 + |beta|^2 d_0 + 2 Re(conj alpha beta t_10)` (`beta = J . u_0`) with the computed
 `d_0`, whose error is at least `|d_0|` since the true integral is not negative, so its normalization, and that output's share of every
-value, is too large by a factor of about `1 + |d_0| |beta|^2 / T_o(J)`: off by about `|d_0| |beta|^2 / T_o(J)` of itself. That error decays slowly with the angle from `h_0`, as `|beta|^2 / T_o(J)`, with no cone beyond which it vanishes, and `-d_0 /
+value, is too large, relative to the true value, by a factor of at least about `1 + |d_0| |beta|^2 / T_o(J)`: off by at least about
+`|d_0| |beta|^2 / T_o(J)` of itself (a lower estimate of the error, not a bound on it). That error decays slowly with the angle from `h_0`, as `|beta|^2 / T_o(J)`, with no cone beyond which it vanishes, and `-d_0 /
 d_1` is not tied to rounding: a plain passive checkerboard at a sub-`lambda / sqrt 2` pitch (`aa` 0.1 on every pixel, `ab` `+-0.6`,
 `ba` 0.1, `bb` 0.3, 0.3 um at 500 nm) puts it at `1.5e-3` on 32 x 24 pixels lit over six pitches and at `0.134` on `512^2` lit over a
 quarter of the array, where stated tables exceed the intervals by `1.8e-3` to 31 % of their scale and exceed the stated delivered
@@ -3708,12 +3709,41 @@ fraction (or 1, for a passive device), at five times `sqrt(-d_0 / d_1)` from `h_
 not resolved (`validity.normalization_unresolved`, reason `MODULATOR_NORMALIZATION_UNRESOLVED`, present only then): each output whose
 `d_0` is at or below `NORMALIZATION_ROUNDING` (`512 eps`) of `h_0`'s power on the apertures (`NULL_FIELD_NOT_PROPAGATING`: `u_0`,
 `d_0 / d_1`, and for a stated polarization its share `|beta|^2` and the estimate `|d_0| |beta|^2 / T_o(J)`; a stated polarization's
-forms are computed for this only where a pixel or sample pitch is below the wavelength, since at a wavelength or more every frequency
-of a field has an order within a sine of `sqrt 2 / 2` of the normal and no field is nearly evanescent), and each field whose own
+forms serve only this check and are skipped only where it provably cannot fire, below), and each field whose own
 propagating integral, a stated `T_o(J)` included, is at or below that of its power (`FIELD_NOT_PROPAGATING`); `intervals_hold` says
 whether the intervals still enclose (a beam of unknown polarization through the coupling matrix) and the run path names the failed check
 (`normalization_unresolved_outputs`) and states every value that rests on such a normalization, but not those intervals, as an estimate
-out of the model's scope. The values are not changed or clamped. A positive `d_0` within the quadrature's error of zero is not detected.
+out of the model's scope. The values are not changed or clamped.
+
+A stated polarization skips its output forms only where the quadrature itself finds every field on the beam's lattice propagating
+by at least `NORMALIZATION_FORMS_FLOOR` (`1e-6`) of its power (`_propagating_floor`), so that no null field can be at or below
+`NORMALIZATION_ROUNDING`. The pitch alone does not settle it: the pixel envelope is centred on the specular direction `(alpha_0,
+beta_0)`, not on the normal, so at oblique incidence the replica of a frequency nearest the normal can carry almost nothing (a
+passive ten-level blaze at 0.5 um pitch and 500 nm, lit at 65.5 deg, `s_0 = 0.91`, has `d_0 / d_1 = -0.147`, and a stated
+polarization's table is 4.43 against a delivered fraction of 0.343, flagged). Nor does the specular replica's geometry alone: if the
+replica within `lambda / (2 p)` per axis of `(alpha_0, beta_0)` lies inside `|sin| <= sqrt(1 - m)`, its `sinc^2` weight is at least
+`4 / pi^2` per axis for any aperture up to the pitch, and the exact integral of every field is at least `(16 / pi^4) sqrt(m)
+a_x a_y / (p_x p_y)` of its power (`sum_m sinc^2` over the replicas is `p / a` per axis), but the quadrature's own error near the
+horizon is not bounded by that. The bound is therefore taken on the quadrature: its total is `sum_{|l| <= 15} R_l w_l` (`R` the
+field's autocorrelation, `w` the weights' coefficients), which is exactly the mean over the zero-padded correlation's `2 N` phases
+per axis of `|A(theta)|^2 V(theta)`, `V` the weights' truncated series (for `N > 15` the continuous mean), so it is at least `min Re
+V` times `R_0`: `min Re V a_x a_y / (p_x p_y)` of the field's power `R_0 a_x a_y`, for every field, whatever its pattern or
+polarization. `min Re V` is bounded below on a grid of `NORMALIZATION_FLOOR_GRID` (512) phases per axis less `(pi / 512) sum_l (|l_x|
++ |l_y|) |w_l|`, the most the series can fall between grid phases. On the sub-pixel path the field is a vector of its samples' array
+factors and the quadrature a Hermitian form in it, `B_{s', s}(theta) = V_{s - s'}(theta)`; the bound is the least eigenvalue of the
+lag-0 matrix's Hermitian part less the sum, over the other lags and the offsets, of the coefficients' moduli (each lag's matrix
+depends on the offset alone, so its norm is at most that sum), which is looser. `1e-6` is far above the rounding of the quadrature's
+sums (below `1e-11` of the power for any field and oversampling) and above `NORMALIZATION_ROUNDING`, so a skipped check is one that
+would not have fired. Far above the wavelength the floor is near the delivered share (0.92 at 8 wavelengths' pitch at normal
+incidence, 0.31 at 65.5 deg; 0.15 at 4 wavelengths and 65.5 deg), so a stated 1920 x 1080 run at 8 um stays as fast as before
+(about 2 s; with the forms computed it took about 9 s); at a wavelength's pitch and 65.5 deg it is below zero and the forms are computed, and below
+a wavelength at near-normal incidence it can be positive (0.30 at 0.4 um, normal), where the forms are skipped too. The forms of a
+beam of unknown polarization are computed, and checked, always.
+
+The flag fires only at `NORMALIZATION_ROUNDING` (`512 eps`) of the field's power, while the quadrature's error near the horizon can
+be about `1e-4` to `1e-2` of the power. A positive `d_0` within that error of zero is not detected, and such unflagged values can be
+badly wrong: the passive checkerboard above at 0.32 um on 32 x 24 pixels lit over 8 pitches states a table of 1.52 (delivered 0.449)
+for a stated polarization 0.02 rad from `b`, with no flag.
 The scalar path has the same limit: its propagating integral of a field that is nearly evanescent (a near-`pi` checkerboard at the same
 pitch) is a quadrature too, and its stated tables can leave `[0, 1]` (1.02 at `pi - 0.1`, `-2.20` at `pi - 0.01`); only an integral at
 or below rounding is flagged there. Where `h_0` is no larger than the rounding of the combination that makes it (`RANK_FIELD_ROUNDING`,

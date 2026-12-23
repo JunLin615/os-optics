@@ -249,7 +249,7 @@ COLLECTION_NOT_FAR_FIELD = "COLLECTION_NOT_FAR_FIELD"
 # reason of values that rest on a normalization the propagating integral's quadrature does not resolve
 # (``validity.normalization_unresolved``, present only then): a field whose propagating integral is at or below
 # ``NORMALIZATION_ROUNDING`` of its power (FIELD_NOT_PROPAGATING), or an output through a coupling matrix whose null field's is
-# (NULL_FIELD_NOT_PROPAGATING; a stated polarization ``J`` there is off by about ``|d_0| |J . u_0|^2 / T(J)`` of itself). Each
+# (NULL_FIELD_NOT_PROPAGATING; a stated polarization ``J`` there is off by at least about ``|d_0| |J . u_0|^2 / T(J)`` of itself). Each
 # record's ``intervals_hold`` says whether the intervals still enclose the physical values (a beam of unknown polarization
 # through a coupling matrix: they come from its output forms, ``_Residual``); a stated polarization's values, and the maps'
 # estimates, may not be powers.
@@ -257,10 +257,16 @@ NORMALIZATION_UNRESOLVED = "MODULATOR_NORMALIZATION_UNRESOLVED"
 #: A propagating integral at or below this fraction of its field's power on the apertures is not resolved: a sum of terms of
 #: that field's size, it is then zero to rounding or below it (``NORMALIZATION_UNRESOLVED``).
 NORMALIZATION_ROUNDING = 512.0 * float(np.finfo(np.float64).eps)
-# A stated polarization's output forms are checked for an unresolved null field only where a pixel's (or a sub-pixel
-# sample's) pitch is below the wavelength along an axis: at a pitch of a wavelength or more each frequency of a field has an
-# order within half the order spacing of the normal, at a sine of at most ``sqrt 2 / 2``, so no field is nearly evanescent (the
-# forms of a beam of unknown polarization are computed, and checked, at every pitch).
+#: A stated polarization's output forms through a coupling matrix serve only to say whether an output's null field is resolved
+#: (``NULL_FIELD_NOT_PROPAGATING``); they are skipped where the quadrature provably finds every field on the beam's lattice
+#: propagating by at least this fraction of its power (``_propagating_floor``), so that no null field can be at or below
+#: ``NORMALIZATION_ROUNDING``. The fraction is far above the rounding of the quadrature's sums (a few eps times the lags'
+#: and the samples' counts and the FFT's depth, below 1e-11 of the power for any field and oversampling) and above
+#: ``NORMALIZATION_ROUNDING`` itself, so a skipped check is one that would not have flagged. The forms of a beam of unknown
+#: polarization are computed, and checked, always.
+NORMALIZATION_FORMS_FLOOR = 1e-6
+#: Phases per axis of the grid on which ``_propagating_floor`` bounds the weights' truncated series from below.
+NORMALIZATION_FLOOR_GRID = 512
 FIELD_NOT_PROPAGATING = "FIELD_NOT_PROPAGATING"
 NULL_FIELD_NOT_PROPAGATING = "NULL_FIELD_NOT_PROPAGATING"
 # states of the absolute values and of the beam weights
@@ -688,11 +694,11 @@ def _array_factor(values: CArray, x: Array, y: Array, s_alpha: Array, s_beta: Ar
     return (e_beta @ values) @ e_alpha.T
 
 
-def _propagating_terms(states: list[_State], light_dir: tuple[float, float], device: _Device, aperture: tuple[float, float],
-                       wavelength: float, k: float) -> dict[tuple[int, int], complex]:
-    """``T_ij = integral over alpha^2 + beta^2 < 1 of gamma E_i AF_i conj(E_j AF_j)`` for every pair of ``states`` (their
-    ``scale`` not applied): ``sum_ij scale_i scale_j T_ij`` is the propagating total of ``gamma |sum_s scale_s E_s AF_s|^2``
-    and ``T_ii`` that of state ``i`` alone (module docstring, power normalization)."""
+def _lattice_weights(centres: list[tuple[float, float]], pairs: list[tuple[int, int]], light_dir: tuple[float, float],
+                     device: _Device, aperture: tuple[float, float], wavelength: float) -> dict[tuple[int, int], Array]:
+    """The obliquity-weighted envelope products summed over every lattice replica, ``sum_m gamma E_i conj(E_j)``, sampled at
+    ``NORMALIZATION_ZONE_SAMPLES`` points per lattice period along each axis from the light's direction, for each pair of
+    envelope ``centres`` (``_propagating_terms``)."""
 
     zone = NORMALIZATION_ZONE_SAMPLES
     gx, gy = wavelength / device.pitch_mm[0], wavelength / device.pitch_mm[1]
@@ -702,9 +708,7 @@ def _propagating_terms(states: list[_State], light_dir: tuple[float, float], dev
     mx = np.arange(math.floor((-1.0 - alpha0) / gx) - 1, math.ceil((1.0 - alpha0) / gx) + 2)
     my = np.arange(math.floor((-1.0 - beta0) / gy) - 1, math.ceil((1.0 - beta0) / gy) + 2)
     alpha = alpha0 + xi[:, None] + gx * mx[None, :]
-    prefactor = aperture[0] * aperture[1] / wavelength
-    env_x = [_envelope(alpha, s.centre[0], aperture[0], wavelength) for s in states]
-    pairs = [(i, j) for i in range(len(states)) for j in range(len(states))]
+    env_x = [_envelope(alpha, centre[0], aperture[0], wavelength) for centre in centres]
     weights = {pair: np.zeros((zone, zone)) for pair in pairs}
     alpha2 = alpha * alpha
     for m in my.tolist():
@@ -713,9 +717,21 @@ def _propagating_terms(states: list[_State], light_dir: tuple[float, float], dev
         if not bool(np.any(gamma2 > 0.0)):
             continue
         gamma = np.sqrt(np.maximum(gamma2, 0.0))
-        env_y = [_envelope(beta, s.centre[1], aperture[1], wavelength) for s in states]
+        env_y = [_envelope(beta, centre[1], aperture[1], wavelength) for centre in centres]
         for i, j in pairs:
             weights[(i, j)] += (env_y[i] * env_y[j])[:, None] * np.sum(gamma * (env_x[i] * env_x[j])[None, :, :], axis=2)
+    return weights
+
+
+def _propagating_terms(states: list[_State], light_dir: tuple[float, float], device: _Device, aperture: tuple[float, float],
+                       wavelength: float, k: float) -> dict[tuple[int, int], complex]:
+    """``T_ij = integral over alpha^2 + beta^2 < 1 of gamma E_i AF_i conj(E_j AF_j)`` for every pair of ``states`` (their
+    ``scale`` not applied): ``sum_ij scale_i scale_j T_ij`` is the propagating total of ``gamma |sum_s scale_s E_s AF_s|^2``
+    and ``T_ii`` that of state ``i`` alone (module docstring, power normalization)."""
+
+    zone = NORMALIZATION_ZONE_SAMPLES
+    pairs = [(i, j) for i in range(len(states)) for j in range(len(states))]
+    weights = _lattice_weights([s.centre for s in states], pairs, light_dir, device, aperture, wavelength)
     rows, columns = states[0].values.shape
     shape = (2 * rows, 2 * columns)
     spectra = [np.fft.fft2(s.values, s=shape) for s in states]
@@ -777,16 +793,10 @@ def _fine_values(states: list[_State], sub: _Sub) -> CArray:
     return out
 
 
-def _subpixel_propagating_total(states: list[_State], light_dir: tuple[float, float], device: _Device, sub: _Sub, wavelength: float,
-                                k: float) -> float:
-    """``integral over alpha^2 + beta^2 < 1 of gamma |E_s AF|^2`` for a field stated at ``(s_x, s_y)`` samples per pixel: the
-    lattice quadrature of ``_propagating_terms`` with each sample of a pixel a state of its own. Sample ``(i, j)`` sits at
-    ``(dx_j, dy_i)`` from its pixel's centre, so its array factor is the pixel lattice's times ``exp(-i k ((alpha - alpha_0)
-    dx_j + (beta - beta_0) dy_i))``: a pair of samples ``(i, j)``, ``(i', j')`` takes the weights of the obliquity-weighted
-    sample envelope ``E_s^2`` times ``exp(-i k ((alpha - alpha_0) (j - j') a_x / s_x - (beta - beta_0) (i - i') a_y / s_y))``,
-    which depend on the offset between the two alone: the cross spectra of the pairs are summed per offset, one inverse
-    transform each. For a field equal on every sample of a pixel the samples' envelopes sum to the pixel's (``sum_j E_s
-    exp(...) = E``) and the total is the per-pixel one, term by term."""
+def _subpixel_weights(light_dir: tuple[float, float], device: _Device, sub: _Sub, wavelength: float, k: float) -> dict[tuple[int, int], CArray]:
+    """The weights of ``_subpixel_propagating_total`` for each offset ``(d_i, d_j)`` between two samples of a pixel: the
+    obliquity-weighted sample envelope ``E_s^2`` times the offset's phase, summed over every lattice replica and sampled at
+    ``NORMALIZATION_ZONE_SAMPLES`` points per lattice period along each axis."""
 
     zone = NORMALIZATION_ZONE_SAMPLES
     gx, gy = wavelength / device.pitch_mm[0], wavelength / device.pitch_mm[1]
@@ -815,6 +825,24 @@ def _subpixel_propagating_total(states: list[_State], light_dir: tuple[float, fl
             along_y = env_y2 * np.exp(-1j * k * (beta - beta0) * (-di * ay))  # (sample rows run along -y)
             for dj in columns_apart:
                 weights[(di, dj)] += along_y[:, None] * along_x[dj]
+    return weights
+
+
+def _subpixel_propagating_total(states: list[_State], light_dir: tuple[float, float], device: _Device, sub: _Sub, wavelength: float,
+                                k: float) -> float:
+    """``integral over alpha^2 + beta^2 < 1 of gamma |E_s AF|^2`` for a field stated at ``(s_x, s_y)`` samples per pixel: the
+    lattice quadrature of ``_propagating_terms`` with each sample of a pixel a state of its own. Sample ``(i, j)`` sits at
+    ``(dx_j, dy_i)`` from its pixel's centre, so its array factor is the pixel lattice's times ``exp(-i k ((alpha - alpha_0)
+    dx_j + (beta - beta_0) dy_i))``: a pair of samples ``(i, j)``, ``(i', j')`` takes the weights of the obliquity-weighted
+    sample envelope ``E_s^2`` times ``exp(-i k ((alpha - alpha_0) (j - j') a_x / s_x - (beta - beta_0) (i - i') a_y / s_y))``,
+    which depend on the offset between the two alone: the cross spectra of the pairs are summed per offset, one inverse
+    transform each. For a field equal on every sample of a pixel the samples' envelopes sum to the pixel's (``sum_j E_s
+    exp(...) = E``) and the total is the per-pixel one, term by term."""
+
+    zone = NORMALIZATION_ZONE_SAMPLES
+    gx, gy = wavelength / device.pitch_mm[0], wavelength / device.pitch_mm[1]
+    ax, ay = sub.aperture
+    weights = _subpixel_weights(light_dir, device, sub, wavelength, k)
     rows, columns = states[0].values.shape
     shape = (2 * rows, 2 * columns)
     spectra = [np.fft.fft2(s.values, s=shape) for s in states]
@@ -833,6 +861,59 @@ def _subpixel_propagating_total(states: list[_State], light_dir: tuple[float, fl
         total += complex(np.sum(correlation[lag_r % shape[0], lag_c % shape[1]] * coefficients[(-lag_r) % zone, lag_c % zone]))
     prefactor = ax * ay / wavelength
     return float(total.real) * gx * gy * prefactor * prefactor
+
+
+def _propagating_floor(centre: tuple[float, float], device: _Device, aperture: tuple[float, float], wavelength: float, k: float,
+                       sub: _Sub | None) -> float:
+    """A lower bound, over every field on the lattice of one envelope centred at ``centre`` (an output's of a beam, whatever
+    its polarization), of the propagating integral the quadrature computes for it over its power on the apertures:
+    ``_field_total(h) >= floor P(h)`` for every ``h``, in exact arithmetic (``NORMALIZATION_FORMS_FLOOR``).
+
+    The quadrature is ``sum_l R_l w_l`` over the lags ``|l| <= L`` (``L = NORMALIZATION_ZONE_SAMPLES / 2 - 1`` per axis), ``R``
+    the field's autocorrelation and ``w`` the coefficients of its weights (``_propagating_terms``). It is exactly the mean, over
+    the ``2 N`` phases per axis of the zero-padded correlation (``N`` the field's pixels along that axis), of ``|A(theta)|^2
+    V(theta)``, ``A`` the field's array factor and ``V(theta) = sum_{|l| <= L} w_l exp(-i l . theta)`` the weights' truncated
+    series: the phases pick each lag ``l`` with ``R`` at ``l`` modulo ``2 N``, as the correlation is indexed (for ``N > L`` the
+    continuous mean). Of the real part, which the total takes, ``V`` enters by its real part, so the total is at least ``min Re
+    V`` times the mean of ``|A|^2``, which is ``R_0`` (``|A|^2`` has lags below ``N``); with the total's factors that is ``min Re
+    V a_x a_y / (p_x p_y)`` of the power ``R_0 a_x a_y``. ``min Re V`` over every phase is bounded below from ``V`` on a grid of
+    ``NORMALIZATION_FLOOR_GRID`` phases per axis (an FFT of its coefficients): every phase is within ``pi / M`` per axis of a
+    grid phase and ``|d Re V / d theta_1| <= sum_l |l_1| |w_l|`` (likewise ``theta_2``), so ``min Re V >= min_grid Re V - (pi /
+    M) sum_l (|l_1| + |l_2|) |w_l|``.
+
+    A field stated at ``(s_x, s_y)`` samples per pixel (``sub``, ``_subpixel_propagating_total``) is a vector ``a(theta)`` of
+    its samples' array factors and its quadrature the mean of ``a^H B a``, ``B_{s', s}(theta) = V_{s - s'}(theta)`` the
+    truncated series of the weights of the samples' offset; its real part takes the Hermitian part ``H`` of ``B``, so the bound
+    is ``min lambda_min(H)``, here taken as ``lambda_min(H_0) - sum_{l != 0} sum_offsets |w_{offset, l}|`` (``H_0`` the
+    Hermitian part of the lag-0 matrix; each lag's matrix depends on the samples' offset alone, so its norm is at most the sum
+    of its offsets' coefficients). The samples of a field that leaves some dark take a principal submatrix, whose least
+    eigenvalue is no smaller."""
+
+    zone = NORMALIZATION_ZONE_SAMPLES
+    lags = np.arange(-(zone // 2) + 1, zone // 2)
+    pick = np.ix_((-lags) % zone, lags % zone)  # (as _propagating_terms pairs a lag with a coefficient; a reflection of V)
+    origin = zone // 2 - 1  # (lag 0)
+    if sub is None:
+        weights = _lattice_weights([centre], [(0, 0)], centre, device, aperture, wavelength)[(0, 0)]
+        w = (np.fft.fft2(weights) / (zone * zone))[pick]
+        grid = NORMALIZATION_FLOOR_GRID
+        padded = np.zeros((grid, grid), dtype=np.complex128)
+        padded[np.ix_(lags % grid, lags % grid)] = w
+        on_grid = np.fft.fft2(padded).real  # (V at the phases 2 pi g / M: sum_l w_l exp(-2 pi i l g / M))
+        modulus = np.abs(w)
+        slope = float(np.sum(modulus * np.abs(lags)[:, None]) + np.sum(modulus * np.abs(lags)[None, :]))
+        lowest = float(np.min(on_grid)) - math.pi / grid * slope
+        area = aperture[0] * aperture[1]
+    else:
+        coefficients = {key: (np.fft.fft2(w) / (zone * zone))[pick] for key, w in _subpixel_weights(centre, device, sub, wavelength, k).items()}
+        sx, sy = sub.oversampling
+        order = [(i, j) for i in range(sy) for j in range(sx)]
+        lag0 = np.array([[coefficients[(a[0] - b[0], a[1] - b[1])][origin, origin] for a in order] for b in order], dtype=np.complex128)
+        hermitian = 0.5 * (lag0 + np.conj(lag0.T))
+        rest = sum(float(np.sum(np.abs(c))) - abs(complex(c[origin, origin])) for c in coefficients.values())
+        lowest = float(np.linalg.eigvalsh(hermitian)[0]) - rest
+        area = sub.aperture[0] * sub.aperture[1]
+    return lowest * area / (device.pitch_mm[0] * device.pitch_mm[1])
 
 
 def _null_record(label: str, output: str, ratio: _Ratio, jones: tuple[complex, complex] | None, stated_total: float | None) -> dict[str, Any]:
@@ -955,12 +1036,16 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
                 # (a field the quadrature finds no propagating light in: its kappa, and every value it scales, is not a power)
                 light.unresolved.append({"beam": beam.label, "field": f.name, "cause": FIELD_NOT_PROPAGATING,
                                          "propagating_over_power": totals[f.name] / f.power, "intervals_hold": False})
-        stated_check = polarization == "STATED" and min(sample_pitch) < wavelength
-        if device.mechanism == LCOS and matrix is not None and matrix.coupled and (light.open_split or stated_check):
-            # (each output's kappa depends on the polarization: its range bounds the summed powers, _maps; for a stated one the
-            # forms only say whether its normalization is resolved, which they can fail to only below a wavelength's pitch:
-            # FIELD_NOT_PROPAGATING's note)
-            centre = (alpha0, beta0)
+        coupled = device.mechanism == LCOS and matrix is not None and matrix.coupled
+        centre = (alpha0, beta0)
+        if coupled and not light.open_split and polarization == "STATED":
+            # (for a stated polarization the forms only say whether an output's null field is resolved, which they cannot fail
+            # to where the quadrature finds every field propagating: NORMALIZATION_FORMS_FLOOR)
+            stated_check = _propagating_floor(centre, device, aperture, wavelength, k, sub) < NORMALIZATION_FORMS_FLOOR
+        else:
+            stated_check = False
+        if coupled and (light.open_split or stated_check):
+            # (each output's kappa depends on the polarization: its range bounds the summed powers, _maps)
             ratios = {output: _ratio(first * g, second * g, centre, device, aperture, wavelength, k, sub)
                       for output, first, second in (("a", matrix.aa, matrix.ab), ("b", matrix.ba, matrix.bb))}
             if light.open_split:
@@ -1202,8 +1287,8 @@ class _Ratio:
     apertures (the beam's weight over its power on the array, set by ``_output_forms``), which bounds its share of any summed
     power (``_Residual``). ``unresolved``: the output's null field ``h_0`` has a propagating integral ``d_0`` the quadrature
     does not resolve (at or below ``NORMALIZATION_ROUNDING`` of its power on the apertures, zero or negative included): the
-    intervals still enclose the physical value, but a stated polarization's normalization near ``h_0`` is off by about
-    ``|d_0| |J . u_0|^2 / T(J)`` of itself (``NORMALIZATION_UNRESOLVED``)."""
+    intervals still enclose the physical value, but a stated polarization's normalization near ``h_0`` is off by at least about
+    ``|d_0| |J . u_0|^2 / T(J)`` of itself, relative to the true value (``NORMALIZATION_UNRESOLVED``)."""
 
     power: Array
     total: Array | None
