@@ -910,7 +910,7 @@ def _propagating_floor(centre: tuple[float, float], device: _Device, aperture: t
         order = [(i, j) for i in range(sy) for j in range(sx)]
         lag0 = np.array([[coefficients[(a[0] - b[0], a[1] - b[1])][origin, origin] for a in order] for b in order], dtype=np.complex128)
         hermitian = 0.5 * (lag0 + np.conj(lag0.T))
-        rest = sum(float(np.sum(np.abs(c))) - abs(complex(c[origin, origin])) for c in coefficients.values())
+        rest = math.fsum(float(np.sum(np.abs(c))) - abs(complex(c[origin, origin])) for c in coefficients.values())
         lowest = float(np.linalg.eigvalsh(hermitian)[0]) - rest
         area = sub.aperture[0] * sub.aperture[1]
     return lowest * area / (device.pitch_mm[0] * device.pitch_mm[1])
