@@ -381,6 +381,20 @@ def test_review_without_binding_is_refused(env, capsys, stub, tmp_path):
     assert stub.state.requests == []
 
 
+@pytest.mark.parametrize(("path", "status", "expected"), [
+    ("review.json", 65, "CONFIRMATION_NOT_POSSIBLE"),
+    ("", 64, "INPUT_FILE_UNREADABLE"),
+])
+def test_invalid_confirm_never_starts_a_new_quote(env, capsys, stub, tmp_path, path, status, expected):
+    bom = write_bom(tmp_path / "bom.json", TWO_LINES)
+    if path:
+        (tmp_path / path).write_text("null", encoding="utf-8")
+    code, refused = cli(capsys, "order", "quote", str(bom), "--confirm", str(tmp_path / path) if path else "")
+    assert code == status and refused["error"]["code"] == expected
+    assert stub.state.requests == []
+    assert not (tmp_path / "bom.review.json").exists()
+
+
 def test_confirm_valid_pair_sends_proposed_confirmation(env, capsys, stub, tmp_path):
     bom, review = quoted_with_changes(capsys, stub, tmp_path / "bom.json")
     proposed = json.loads(review.read_text(encoding="utf-8"))["proposed_confirmation"]

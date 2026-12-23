@@ -1098,7 +1098,9 @@ def _order_quote(args: argparse.Namespace) -> int:
                                 TOKEN_MISSING)
     from .client.shell_words import command_path, printed_command
 
-    if args.confirm and args.schema_version == "1":
+    # Even JSON null in an explicitly supplied review must go through the binding check.
+    confirming = args.confirm is not None
+    if confirming and args.schema_version == "1":
         print("error: --confirm sends a confirmed BOM in schema version 2; leave out --schema-version 1", file=sys.stderr)
         return USAGE_ERROR
     bom = Path(args.bom)
@@ -1107,11 +1109,11 @@ def _order_quote(args: argparse.Namespace) -> int:
     # phase A: local checks, nothing resolved or sent
     try:
         bom_document = _quote_input(args.bom, "BOM.json")
-        review_file = _quote_input(args.confirm, "--confirm") if args.confirm else None
+        review_file = _quote_input(args.confirm, "--confirm") if confirming else None
     except LocalInputError as exc:
         return _local_refusal(exc)
     bom_body = purchase_bom_body(bom_document, schema_version=args.schema_version)
-    if review_file is not None:
+    if confirming:
         try:
             check_review_binding(bom_document, review_file)
             body = confirmation_body(review_file)
