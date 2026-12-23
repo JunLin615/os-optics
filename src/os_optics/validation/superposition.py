@@ -50,7 +50,7 @@ Where those dispersions differ the phase of the degree of coherence also moves w
 cross term at every phase up to that end: within ``+- 2 top |(e_j* . e_k) Integral| (cos a_j + cos a_k) / 2``.
 
 Where the beams cancel (a dark port), the sum is a residue of a few units in the last place of the powers it adds, of
-either sign: a sum or an end of its range within ``CANCELLATION_REL_TOL`` (1e-12) of the beams' powers and the
+either sign. A sum or an end of its range within ``coherence.CANCELLATION_REL_TOL`` (1e-12) of the beams' powers and the
 magnitudes of their cross terms reads 0 W, and ``interference_power_W`` is then ``-incoherent_power_W``.
 
 On an absorbing plane the power is the power the plane detects: ``P_j`` is each beam's detected power
@@ -332,7 +332,7 @@ def superpose(members: list[ArrivalResult], plane: ObservationPlaneFrame, cfg: N
     open_terms = 0.0  # the largest magnitude of the cross terms whose phase is open (module docstring)
     open_passes: set[str] = set()  # the passes that leave those phases open
     at_convention = 0.0  # those cross terms at the trace's default interface phases
-    added = incoherent  # the powers the sum adds: the beams' and the magnitudes of the cross terms (``_cancelled``)
+    added = incoherent  # Scale for cancelled_power_W includes the beams' powers and the magnitudes of the cross terms.
     assumed: list[Assumed] = []  # the conventions the sum stands on (value_basis)
     delayed = False  # a pair's degree of coherence is at its traced delay within a range (bounded or unbounded passes)
     bounded_at: set[str] = set()  # the passes of bounded group delay the pairs meet differently (the traced delay stands there)
