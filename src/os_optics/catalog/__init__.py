@@ -35,10 +35,11 @@ Python::
     catalog.mechanical_status()     # local: the stored public mechanical catalog releases (no network)
     catalog.check_mechanical()      # ask the service: CHECKED, NOT_OFFERED, UNAVAILABLE or FAILED
     catalog.sync_mechanical()       # download the current mechanical release when the service offers it
+    catalog.sync_mechanical(version)  # store the mechanical release a plan binds, keeping an existing active release
     catalog.verify_mechanical()     # re-check every stored mechanical release (no network)
     catalog.import_mechanical("public_mechanical_catalog.json")   # add a mechanical release from a file
 
-Shell: ``os-optics catalog status|check|sync [--release V]|verify|import FILE|use V`` and ``os-optics catalog
+Shell: ``os-optics catalog status|check|sync [--release V] [--mechanical-release M]|verify|import FILE|use V`` and ``os-optics catalog
 mechanical list|show|status``. Failures raise
 ``CatalogError`` with a stable ``CatalogErrorCode`` (``CATALOG_NOT_AVAILABLE``, ``ENGINE_UPGRADE_REQUIRED``,
 ``CATALOG_INTEGRITY_FAILED``, ...). The browser runtime never uses the network: its host installs the catalog with
@@ -46,7 +47,7 @@ mechanical list|show|status``. Failures raise
 """
 
 from .errors import CatalogError, CatalogErrorCode
-from .remote import ENV_API_URL, ENV_CATALOG_URL, manifest_url
+from .remote import ENV_API_URL, ENV_CATALOG_URL, ENV_MECHANICAL_CATALOG_URL, manifest_url
 from .service import (
     DEFAULT_CHECK_INTERVAL_SECONDS,
     ENV_CHECK_INTERVAL,
@@ -83,6 +84,7 @@ __all__ = [
     "ENV_CATALOG_DIR",
     "ENV_CATALOG_URL",
     "ENV_CHECK_INTERVAL",
+    "ENV_MECHANICAL_CATALOG_URL",
     "SUPPORTED_SCHEMA_VERSIONS",
     "CatalogError",
     "CatalogErrorCode",
