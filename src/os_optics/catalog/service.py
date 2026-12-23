@@ -30,11 +30,11 @@ Policy (offline-first):
 * the browser runtime (Pyodide) never uses the network: its host installs the catalog (``json_api.install_catalog``).
 
 The public mechanical catalog (``opensci.public_mechanical_catalog``, ``catalog.mechanical``) is synchronized only
-by an explicit ``catalog sync`` (``sync_mechanical``, after the optical release): the service's mechanical manifest is
-asked for once; ``404`` means the service does not offer it (``NOT_OFFERED``, not an error); a release not on this
-device is downloaded (SHA-256, size and content verified) and made active. A connection failure, a timeout or a ``5xx``
-answer is ``UNAVAILABLE``: one line on stderr says so and the stored active mechanical release stays in use; the
-mechanical route never fails an optical synchronization. Automatic checks never touch the mechanical catalog.
+by an explicit request. An ordinary ``catalog sync`` activates the current release. A named mechanical release is
+stored for the plans that bind it, keeping any active release. A manifest 404 means ``NOT_OFFERED``. Other 4xx
+manifest answers, connection failures, timeouts and server errors give ``UNAVAILABLE`` with a notice on stderr.
+Neither outcome changes an ordinary optical sync's exit code. Downloads must pass SHA-256, size and content
+checks. Automatic checks never touch the mechanical catalog.
 
 Concurrency: network requests run without the store lock; what they learned is then merged into the *current* index
 under the lock (``CatalogStore.update_state``). A check never overwrites what a newer check recorded, and a
@@ -104,7 +104,8 @@ MECHANICAL_NOT_OFFERED = "NOT_OFFERED"
 MECHANICAL_FAILED = "FAILED"
 MECHANICAL_UNAVAILABLE = "UNAVAILABLE"
 MECHANICAL_CHECKED = "CHECKED"
-#: The lowest HTTP status of a service-side failure (a transient condition for the mechanical route).
+#: The first client and server HTTP error codes.
+HTTP_CLIENT_ERROR = 400
 HTTP_SERVER_ERROR = 500
 
 
@@ -834,27 +835,29 @@ def mechanical_status(*, environ: Any = None) -> dict[str, Any]:
             "last_check": state["last_check"]}
 
 
-def _mechanical_transient(error: CatalogError) -> bool:
-    """A failure that says nothing about the mechanical release: no answer, a timeout, or a ``5xx`` (``UNAVAILABLE``)."""
+def _mechanical_transient(error: CatalogError, *, manifest: bool) -> bool:
+    """A refused manifest says nothing about a release. A refused file advertised by that manifest does."""
 
     if error.code is CatalogErrorCode.CATALOG_SERVICE_UNREACHABLE:
         return True
     status = error.details.get("http_status")
-    return error.code is CatalogErrorCode.CATALOG_SERVICE_ERROR and isinstance(status, int) and status >= HTTP_SERVER_ERROR
+    if error.code is not CatalogErrorCode.CATALOG_SERVICE_ERROR or not isinstance(status, int):
+        return False
+    return status >= HTTP_SERVER_ERROR or (manifest and HTTP_CLIENT_ERROR <= status < HTTP_SERVER_ERROR and status != remote.HTTP_NOT_FOUND)
 
 
 def _mechanical_manifest(environ: Any, timeout: float) -> tuple[str | None, Any]:
-    """``(manifest URL, manifest)`` of the configured service: ``(None, None)`` for a mirror's manifest URL (no
-    mechanical route), ``(url, None)`` when the service answered 404 (not offered)."""
+    """Return the manifest URL and document, with None for a missing route or document."""
 
-    url = remote.mechanical_manifest_url(remote.manifest_url(_environ(environ)))
+    url = remote.configured_mechanical_manifest_url(_environ(environ))
     if url is None:
         return None, None
     return url, remote.fetch_mechanical_manifest(url, timeout=timeout)
 
 
 def _mechanical_failure(block: dict[str, Any], error: CatalogError | Exception) -> dict[str, Any]:
-    transient = isinstance(error, CatalogError) and _mechanical_transient(error)
+    # The manifest is still pending until "offered" is known. Never downgrade a 4xx on the advertised file.
+    transient = isinstance(error, CatalogError) and _mechanical_transient(error, manifest=block["offered"] is None)
     detail = error.as_dict() if hasattr(error, "as_dict") else {"code": type(error).__name__, "message": str(error)}
     return {**block, "outcome": MECHANICAL_UNAVAILABLE if transient else MECHANICAL_FAILED, "error": detail}
 
@@ -894,7 +897,7 @@ def check_mechanical(*, environ: Any = None, timeout: float = EXPLICIT_TIMEOUT_S
             held = store.state()["stored"].get(active) if active else None
             block.update(offered=True, outcome=MECHANICAL_CHECKED, current=current,
                          up_to_date=active == current["mechanical_version"] and held is not None
-                         and held["sha256"] == current["sha256"])
+                         and held["sha256"] == current["sha256"] and held["size_bytes"] == current["size_bytes"])
     store.record_check({"checked_at": utc_text(time.time()), "outcome": block["outcome"], "manifest_url": block["manifest_url"],
                         "current": block["current"]})
     if block["outcome"] == MECHANICAL_UNAVAILABLE:
@@ -902,37 +905,56 @@ def check_mechanical(*, environ: Any = None, timeout: float = EXPLICIT_TIMEOUT_S
     return block
 
 
-def sync_mechanical(*, environ: Any = None, timeout: float = EXPLICIT_TIMEOUT_SECONDS) -> dict[str, Any]:
-    """The mechanical part of ``catalog sync`` (module docstring): ``{offered, mechanical_version, sha256, outcome,
-    active, error?}`` with outcome ``DOWNLOADED`` / ``ALREADY_STORED`` (either way the service's current release is the
-    active one now), ``NOT_OFFERED``, ``UNAVAILABLE`` or ``FAILED`` (integrity or validation; nothing stored). Never
-    raises for the service's answer."""
+def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = None,
+                    timeout: float = EXPLICIT_TIMEOUT_SECONDS) -> dict[str, Any]:
+    """Store the current release or a specific retained release. A named release becomes active only on first use.
+
+    ``outcome`` is ``DOWNLOADED``, ``ALREADY_STORED``, ``NOT_OFFERED``, ``UNAVAILABLE`` or ``FAILED``. A failed
+    download leaves the previous release in place. The service's answer is reported in the block.
+    """
 
     _require_network()
     store = _mechanical_store(environ)
-    block: dict[str, Any] = {"offered": None, "mechanical_version": None, "sha256": None, "active": store.active_version()}
+    block: dict[str, Any] = {"offered": None, "mechanical_version": mechanical_version, "sha256": None, "active": store.active_version()}
     try:
+        if mechanical_version is not None:
+            store.release_file(mechanical_version)  # validate the requested version before making a request
         url, manifest = _mechanical_manifest(environ, timeout)
         if manifest is None:
             block.update(offered=False, outcome=MECHANICAL_NOT_OFFERED)
         else:
+            block["offered"] = True
             entry = manifest.current
-            block.update(offered=True, mechanical_version=entry.mechanical_version, sha256=entry.sha256)
+            if mechanical_version is not None:
+                retained = {item.mechanical_version: item for item in manifest.retained}
+                if mechanical_version not in retained:
+                    raise CatalogError(CatalogErrorCode.CATALOG_RELEASE_NOT_FOUND,
+                                       f"the service does not distribute mechanical catalog {mechanical_version}",
+                                       {"mechanical_version": mechanical_version, "retained": list(retained)})
+                entry = retained[mechanical_version]
+            block.update(mechanical_version=entry.mechanical_version, sha256=entry.sha256)
             held = store.state()["stored"].get(entry.mechanical_version)
-            intact = False
+            cached = None
             if held is not None and held["sha256"] == entry.sha256:
                 try:
-                    intact = store.release(entry.mechanical_version, expected_sha256=entry.sha256) is not None
+                    cached = store.release(entry.mechanical_version, expected_sha256=entry.sha256)
                 except ValueError:  # MechanicalCatalogError (a damaged file): the release is downloaded again below
-                    intact = False
-            if intact:
-                store.update_state(lambda state: {**state, "active": entry.mechanical_version})
+                    pass
+            if cached is not None:
+                if cached.size_bytes != entry.size_bytes:
+                    raise CatalogError(CatalogErrorCode.CATALOG_INTEGRITY_FAILED,
+                                       f"mechanical catalog {entry.mechanical_version} matches the published SHA-256 "
+                                       f"but has {cached.size_bytes} bytes. The manifest lists {entry.size_bytes} bytes",
+                                       {"expected_size_bytes": entry.size_bytes, "size_bytes": cached.size_bytes})
+                store.update_state(lambda state: {**state, "active": entry.mechanical_version}
+                                   if mechanical_version is None or state["active"] is None else state)
                 block["outcome"] = MECHANICAL_ALREADY_STORED
             else:
                 location = remote.release_url(url, manifest.release_path(entry.mechanical_version))
                 data = remote.fetch_release(location, entry, timeout=timeout)
                 store.add_release(data, source=MECHANICAL_SOURCE_SYNC, expected_sha256=entry.sha256,
-                                  expected_size=entry.size_bytes, expected_version=entry.mechanical_version, activate=True)
+                                  expected_size=entry.size_bytes, expected_version=entry.mechanical_version,
+                                  activate=mechanical_version is None)
                 block["outcome"] = MECHANICAL_DOWNLOADED
     except CatalogError as exc:
         block = _mechanical_failure(block, exc)

@@ -31,6 +31,7 @@ for lens in lenses[:5]:
 | `os-optics catalog status` | 查看本地当前版本与已保存版本 |
 | `os-optics catalog check` | 向服务查询当前发布版本 |
 | `os-optics catalog sync` | 下载并启用当前发布版本 |
+| `os-optics catalog sync --mechanical-release VERSION` | 获取方案绑定的[机械目录版本](mechanical-catalog.md)，保留已启用的版本 |
 | `os-optics catalog verify` | 校验本地文件 |
 | `os-optics catalog use VERSION` | 启用一个已保存的版本 |
 | `os-optics catalog import catalog.json` | 导入目录发布文件，供离线使用 |

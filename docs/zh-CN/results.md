@@ -203,6 +203,19 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 超出频率范围或缺少所需采样值时会跳过该频率。若几何 MTF 标有 `OUT_OF_MODEL_SCOPE` 和 `ESTIMATE`，
 同一行会保留原因和阅读建议。使用 `--format json` 可查看全部采样值和标量。
 
+成像分析显示 `COMPLETED` 但缺少谱线时，用 `--format json` 查看 `arrays` 中的两个可选列表。旧版文档可能没有这两项。
+
+- 省略 `fields` 或设为 null 时，若主光线落在像面有效区外，`omitted_fields` 会为因此漏掉的每条
+  请求谱线记录 `OUTSIDE_ACTIVE_AREA`。可根据 `source_id`、`wavelength_nm`、`uv_mm` 和
+  `miss_distance_mm` 核对视场，再扩大像面口径或在 `fields` 中指定光源，显式重新追迹。
+- 对于 `wavelengths_nm` 中在 1e-6 nm 容差内找不到谱线的每个请求值，`unmatched_wavelengths`
+  都会记录 `WAVELENGTH_NOT_MATCHED`。例如，输入 587 nm 无法选中 587.5618 nm。
+  可核对 `nearest_line_id` 和 `nearest_wavelength_nm` 后重新提交。没有候选谱线时，两者均为 null。
+  引擎不会自动替换为最近的谱线。
+
+多色成像要求每个选中光源的每个请求波长都能唯一匹配谱线。若缺少所需谱线，请求会返回
+`IMAGING_INVALID`，无法生成成像文档。
+
 自动搜索光瞳时，如果部分光线被挡，发射盘外缘仍有光线到达像面，分析会增大发射半径。
 若网格仍无法包住光瞳，该视场会返回 `PUPIL_UNDERSAMPLED`。可增大
 `max_launch_radius_beam_radii` 或 `launch_grid` 再检查。
