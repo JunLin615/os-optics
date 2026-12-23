@@ -1034,6 +1034,33 @@ def test_a_first_review_whose_recorded_review_was_edited_is_refused_before_sendi
     assert code == 0 and confirmed["status"] == "ORDERABLE" and len(posts(stub)) == 2
 
 
+def test_first_review_checks_the_submitted_confirmation_and_has_no_prior_rounds(env, capsys, stub, tmp_path):
+    from os_optics.local import json_api
+
+    bom, first = quoted_with_changes(capsys, stub, tmp_path / "original.json")
+    original = json.loads(bom.read_bytes())
+    review = json.loads(first.read_bytes())
+    removed = {"decision": "REMOVED", "line_id": "L9"}
+    changes = {"resolution_id": "00000000-0000-4000-8000-000000000116", "decisions": [removed]}
+    # A plain quote of a confirmed BOM can itself start a first review when availability changes again.
+    confirmed = {**original, "confirmed_changes": changes}
+    assert json_api.check_bom_review(confirmed, {**review, "submitted": confirmed})["ok"]
+    assert json_api.check_bom_review(original, review)["ok"]
+    stub.state.requests.clear()
+    for patch in ({"earlier_decisions": [[removed]]}, {"earlier_decisions": None},
+                  {"submitted": {**original, "confirmed_changes": {**changes, "resolution_id": "not-a-uuid"}}},
+                  {"submitted": {**original, "confirmed_changes": {**changes, "decisions": [{**removed, "quantity": 3}]}}}):
+        document = {**review, **patch}
+        edited = tmp_path / "invalid-first.json"
+        edited.write_text(json.dumps(document), encoding="utf-8")
+        before = {p: p.read_bytes() for p in (bom, first, edited)}
+        code, reply = cli(capsys, "order", "quote", str(bom), "--confirm", str(edited))
+        assert code == 65 and reply["error"]["code"] == "CONFIRMATION_BOM_MISMATCH"
+        assert reply["error"]["details"]["reason"] == "REVIEW_INCONSISTENT"
+        assert json_api.check_bom_review(original, document)["error"]["code"] == "CONFIRMATION_BOM_MISMATCH"
+        assert not stub.state.requests and all(p.read_bytes() == raw for p, raw in before.items())
+
+
 def test_check_confirmation_binding_replays_every_recorded_decision():
     """The body checked last is the BOM with the decisions of every round applied, its own included."""
 

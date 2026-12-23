@@ -462,12 +462,14 @@ def _submitted_is_the_bom(bom_document: Mapping[str, Any], review_file: Mapping[
     if not isinstance(submitted, Mapping):
         return False
     try:
-        if round_number == FIRST_ROUND:
-            return bom_request_digest(submitted) == bom_request_digest(bom_document)
         lines = purchase_bom_body(submitted, schema_version="2")["lines"]
     except BomReviewError:
         return False
-    earlier, own = review_file.get("earlier_decisions", []), _decisions_of(submitted)
+    earlier = review_file.get("earlier_decisions", [])
+    if round_number == FIRST_ROUND:
+        # A plain quote can already carry a confirmation, but no earlier round belongs to this review.
+        return earlier == [] and bom_request_digest(submitted) == bom_request_digest(bom_document)
+    own = _decisions_of(submitted)
     if not isinstance(earlier, list) or len(earlier) != round_number - 2 or own is None:
         return False
     if any("line_id" not in line for line in lines):
