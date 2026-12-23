@@ -67,6 +67,20 @@ OpenSci reviews each line and returns one of three results.
   - If OpenSci stored the quote but the command could not write its review (`REVIEW_NOT_WRITTEN`, exit 73), the command prints the quote's `resolution_id`. Repeat the same command with another `--review-out FILE` to replay that quote and save the review.
 - **No line can be supplied** (`BOM_NOT_ORDERABLE`, exit 67). The review file is written, nothing is stored, and you change the BOM before quoting again.
 
+Keep the quote's `resolution_id` (lowercase UUID) and the original `line_id` of each remaining line. In
+`confirmed_changes`, give one decision per changed line. Both quote commands check the fields before sending.
+
+| Decision | Required fields | What to put in the confirmed BOM |
+|---|---|---|
+| `REMOVED` | `decision`, `line_id` | Omit the line. |
+| `QUANTITY_CHANGED` | `decision`, `line_id`, `quantity` | Keep the line with its new positive whole quantity. |
+| `SUBSTITUTED` | `decision`, `line_id`, `quantity`, `opensci_sku` | Keep the line with its replacement part number and quantity. |
+
+Use only the listed fields. For a malformed decision, `details.decision` counts from 1 and `details.fields`
+names the fields to fix. In Python or a browser, pass the original BOM and edited review as objects to
+`json_api.check_bom_review(bom, review)`. A successful offline check returns the request body in
+`confirmation`. The service checks availability again when you send it.
+
 `--schema-version 1` sends the earlier part-list form to a service that does not quote BOMs yet. That form has no `purpose` and no confirmation.
 
 ## Place the order

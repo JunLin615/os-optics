@@ -2186,7 +2186,7 @@ print([(line["opensci_sku"], line["quantity"], line["purpose"]) for line in body
 ```
 
 A host that is not a Python program uses the JSON API methods `derive_assembly_plan`, `check_assembly_plan`,
-`apply_assembly_plan_ops`, `assembly_plan_preview`, `assembly_plan_drawing`, `assembly_plan_bom` and
+`apply_assembly_plan_ops`, `assembly_plan_preview`, `assembly_plan_drawing`, `assembly_plan_bom`, `check_bom_review` and
 `mechanical_catalog`; `os-optics schema assembly-plan` (also `assembly-plan-ops`, `design-bom`, `purchase-bom`,
 `bom-review`, `public-mechanical-catalog`) prints each document's JSON Schema.
 
@@ -2257,6 +2257,12 @@ sent), 67 when the service refuses it (`BOM_NOT_ORDERABLE` when no line can be s
 without a token (the other codes: `order quote --help`). `--schema-version 1` sends the earlier part-list body to a
 service that does not quote BOMs yet (no `purpose`, no confirmation); `resolve-parts PARTS.json` also sends that body.
 
+For a local preflight use `json_api.check_bom_review(bom, review)` with the original purchase BOM and the
+edited review document. The registered JSON API method accepts the same two objects as `bom` and `review`.
+It returns `{"ok": true, "confirmation": ...}` with the checked version-2 body, or
+`{"ok": false, "error": {"code": ..., "message": ..., "details": ...}}`. It reads no token or files and
+makes no request. The service checks current availability when it receives the confirmation.
+
 `--confirm REVIEW.json` is bound to its BOM. The review file records the purchase request it belongs to
 (`bom_request_sha256`, the SHA-256 of the BOM's normal form, and `round`), and every check runs before the token is
 looked up or anything is sent:
@@ -2264,7 +2270,7 @@ looked up or anything is sent:
 - a missing or unreadable BOM or review file: `INPUT_FILE_UNREADABLE` (`details.argument`, `details.reason`), exit 64;
 - A review of another BOM gives `CONFIRMATION_BOM_MISMATCH`, exit 65. A review missing its BOM binding, or missing
   `earlier_decisions` from round 3 onward, gives `CONFIRMATION_NOT_POSSIBLE`, exit 65. Quote the BOM again without
-  `--confirm` and use the new review. The [binding check](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/client/bom_review.py)
+  `--confirm` and use the new review. The [binding check](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/local/bom_review.py)
   and [quote tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_bom_quote_cli.py) cover both cases.
 - a review whose `submitted` body is not that BOM: `CONFIRMATION_BOM_MISMATCH` with `details.reason`
   `REVIEW_INCONSISTENT`, exit 65. For the first review `submitted` is the BOM itself; for a later one it is the
@@ -2274,12 +2280,13 @@ looked up or anything is sent:
   request order), and the confirmation that would be sent must be the BOM's lines with every recorded decision and
   its own applied -- the same refusal otherwise, so the body sent is always the named BOM changed only by recorded
   decisions;
-- the shape of the proposed confirmation's `confirmed_changes` is checked before anything else of it:
-  `confirmed_changes` is an object with `resolution_id` and `decisions`, `decisions` is a list, and each decision is
-  an object with only `decision`, `line_id`, `quantity` and `opensci_sku`, a non-empty text `line_id`, a text
-  `decision`, and, when present, a whole `quantity` of at least 1 and a non-empty text `opensci_sku`. Otherwise:
-  `PART_LIST_INVALID`, exit 65, with `details.decision` (the decision's position, from 1), `details.fields` and,
-  when it is a valid text, `details.line_id`. A hand-written BOM with `confirmed_changes` is checked the same way;
+- Both quote paths check `confirmed_changes` locally. It contains the quote's `resolution_id` (lowercase hyphenated
+  UUID) and a list of `decisions`. Each non-empty text `line_id` occurs at most once in that list. `REMOVED`
+  takes exactly `decision` and `line_id`. `QUANTITY_CHANGED` also needs `quantity` (a whole number of at least 1).
+  `SUBSTITUTED` needs all three fields and `opensci_sku` (non-empty text). A malformed decision gives
+  `PART_LIST_INVALID`, exit 65, with `details.decision` (position from 1) and `details.fields`. Even without
+  `--confirm`, a BOM carrying those decisions must state every remaining line id. A removed line must be absent
+  and a changed or substituted line must be present.
 - the proposed confirmation is checked by the service's rule (`CONFIRMATION_INCONSISTENT`, exit 65, `details.problems`).
   Editing its decisions and lines is how a person changes a quantity or substitutes a part number. A quantity change
   does not resolve a line that cannot be supplied, and a `QUANTITY_CHANGED` or `SUBSTITUTED` quantity on an

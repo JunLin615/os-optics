@@ -900,6 +900,14 @@ def test_third_confirmation_round_with_edited_decisions_end_to_end(env, capsys, 
     assert round3.submitted == round2["proposed_confirmation"]
     assert [(l["line_id"], l["opensci_sku"]) for l in round3.submitted["lines"]] == [
         ("L1", OPTIC), ("L2", "OS-OPT-MIRROR"), ("L4", "OS-MECH-PH-40")]
+    # A quantity attached to a previous removal would leave the same lines, but it is not a valid decision.
+    count = len(stub.state.requests)
+    invalid = edit_review(third, tmp_path / "invalid-history.json",
+                          lambda d: d["earlier_decisions"][0][0].update(quantity=3))
+    code, refused = cli(capsys, "order", "quote", str(bom), "--confirm", str(invalid))
+    assert code == 65 and refused["error"]["code"] == "CONFIRMATION_BOM_MISMATCH"
+    assert refused["error"]["details"]["reason"] == "REVIEW_INCONSISTENT"
+    assert len(stub.state.requests) == count
     stub.state.bom_unavailable = set()
     code, confirmed = cli(capsys, "order", "quote", str(bom), "--confirm", str(third))
     assert code == 0 and confirmed["status"] == "ORDERABLE"
@@ -1024,6 +1032,33 @@ def test_a_first_review_whose_recorded_review_was_edited_is_refused_before_sendi
     assert {path: path.read_bytes() for path in inputs} == inputs
     code, confirmed = cli(capsys, "order", "quote", str(bom), "--confirm", str(first))
     assert code == 0 and confirmed["status"] == "ORDERABLE" and len(posts(stub)) == 2
+
+
+def test_first_review_checks_the_submitted_confirmation_and_has_no_prior_rounds(env, capsys, stub, tmp_path):
+    from os_optics.local import json_api
+
+    bom, first = quoted_with_changes(capsys, stub, tmp_path / "original.json")
+    original = json.loads(bom.read_bytes())
+    review = json.loads(first.read_bytes())
+    removed = {"decision": "REMOVED", "line_id": "L9"}
+    changes = {"resolution_id": "00000000-0000-4000-8000-000000000116", "decisions": [removed]}
+    # A plain quote of a confirmed BOM can itself start a first review when availability changes again.
+    confirmed = {**original, "confirmed_changes": changes}
+    assert json_api.check_bom_review(confirmed, {**review, "submitted": confirmed})["ok"]
+    assert json_api.check_bom_review(original, review)["ok"]
+    stub.state.requests.clear()
+    for patch in ({"earlier_decisions": [[removed]]}, {"earlier_decisions": None},
+                  {"submitted": {**original, "confirmed_changes": {**changes, "resolution_id": "not-a-uuid"}}},
+                  {"submitted": {**original, "confirmed_changes": {**changes, "decisions": [{**removed, "quantity": 3}]}}}):
+        document = {**review, **patch}
+        edited = tmp_path / "invalid-first.json"
+        edited.write_text(json.dumps(document), encoding="utf-8")
+        before = {p: p.read_bytes() for p in (bom, first, edited)}
+        code, reply = cli(capsys, "order", "quote", str(bom), "--confirm", str(edited))
+        assert code == 65 and reply["error"]["code"] == "CONFIRMATION_BOM_MISMATCH"
+        assert reply["error"]["details"]["reason"] == "REVIEW_INCONSISTENT"
+        assert json_api.check_bom_review(original, document)["error"]["code"] == "CONFIRMATION_BOM_MISMATCH"
+        assert not stub.state.requests and all(p.read_bytes() == raw for p, raw in before.items())
 
 
 def test_check_confirmation_binding_replays_every_recorded_decision():
@@ -1291,6 +1326,99 @@ def test_an_above_limit_confirmation_above_the_limit_is_refused_before_sending(e
 
 def _decisions(document: dict[str, Any]) -> list[Any]:
     return document["proposed_confirmation"]["confirmed_changes"]["decisions"]
+
+
+def test_a_plain_confirmation_keeps_the_surviving_line_ids_and_can_send_a_removal(env, capsys, stub, tmp_path):
+    _, review = quoted_with_changes(capsys, stub, tmp_path / "original.json")
+    proposal = json.loads(review.read_bytes())["proposed_confirmation"]
+    path = tmp_path / "confirmed.json"
+    path.write_text(json.dumps(proposal), encoding="utf-8")
+    before = path.read_bytes()
+    stub.state.requests.clear()
+    code, answer = cli(capsys, "order", "quote", str(path))
+    assert code == 0 and answer["status"] == "ORDERABLE"
+    assert len(posts(stub)) == 1 and json.loads(posts(stub)[0]["body"]) == proposal
+    assert path.read_bytes() == before
+
+
+def test_plain_confirmation_checks_the_uuid_and_line_rule_before_any_request(env, capsys, stub, tmp_path):
+    _, review = quoted_with_changes(capsys, stub, tmp_path / "original.json")
+    original = review.read_bytes()
+    stub.state.requests.clear()
+    removed = {"decision": "REMOVED", "line_id": "L3"}
+    for field, update in [
+        ("decision", {"resolution_id": "not-a-uuid", "decisions": [{"line_id": "L9", "decision": "BOGUS"}]}),
+        ("resolution_id", {"resolution_id": "not-a-uuid"}),
+        ("resolution_id", {"resolution_id": ["x"]}),
+        ("resolution_id", {"resolution_id": None}),
+        ("line_id", {"decisions": [{**removed, "line_id": "L1"}]}),
+        ("line_id", {"decisions": [removed, removed]}),
+        ("line_id", {"decisions": [{"line_id": "L9", "decision": "QUANTITY_CHANGED", "quantity": 2}]}),
+        ("line_id", {"decisions": [{"line_id": "L9", "decision": "SUBSTITUTED", "quantity": 2, "opensci_sku": OPTIC}]}),
+        ("line_id", None),
+    ]:
+        proposal = json.loads(original)["proposed_confirmation"]
+        if update is None:
+            for line in proposal["lines"]:
+                del line["line_id"]
+        else:
+            proposal["confirmed_changes"].update(update)
+        path = tmp_path / "plain.json"
+        path.write_text(json.dumps(proposal), encoding="utf-8")
+        before = path.read_bytes()
+        code, reply = cli(capsys, "order", "quote", str(path))
+        assert code == 65 and reply["error"]["code"] == "PART_LIST_INVALID", update
+        details = reply["error"]["details"]
+        assert details["fields"] == [field]
+        if update and "decisions" in update:
+            assert details["decision"] == len(update["decisions"])
+        assert stub.state.requests == [] and path.read_bytes() == before and review.read_bytes() == original
+
+
+@pytest.mark.parametrize(("change", "fields"), [
+    ({"quantity": 3}, ["quantity"]),
+    ({"opensci_sku": OPTIC}, ["opensci_sku"]),
+    ({"decision": "QUANTITY_CHANGED"}, ["quantity"]),
+    ({"decision": "QUANTITY_CHANGED", "quantity": 2, "opensci_sku": OPTIC}, ["opensci_sku"]),
+    ({"decision": "SUBSTITUTED", "quantity": 2}, ["opensci_sku"]),
+    ({"decision": "SUBSTITUTED", "opensci_sku": OPTIC}, ["quantity"]),
+    ({"decision": "SUBSTITUTED"}, ["opensci_sku", "quantity"]),
+    ({"decision": "other"}, ["decision"]),
+])
+def test_decision_fields_match_the_kind_on_either_quote_path(env, capsys, stub, tmp_path, change, fields):
+    from commerce_stub import _confirmation_problems
+
+    bom, review = quoted_with_changes(capsys, stub, tmp_path / "original.json")
+    edited = edit_review(review, tmp_path / "edit.json", lambda d: _decisions(d)[0].update(change))
+    doc = json.loads(edited.read_bytes())
+    proposal = doc["proposed_confirmation"]
+    plain = tmp_path / "plain.json"
+    plain.write_text(json.dumps(proposal), encoding="utf-8")
+    before = {path: path.read_bytes() for path in (bom, review, edited, plain)}
+    stub.state.requests.clear()
+    for args in ([str(plain)], [str(bom), "--confirm", str(edited)]):
+        code, reply = cli(capsys, "order", "quote", *args)
+        assert code == 65 and reply["error"]["code"] == "PART_LIST_INVALID"
+        details = reply["error"]["details"]
+        assert details["decision"] == 1 and details["fields"] == fields
+        assert not stub.state.requests and all(path.read_bytes() == raw for path, raw in before.items())
+    assert _confirmation_problems(doc["bom_review"], proposal)
+
+
+def test_stub_refuses_invalid_confirmations_even_without_the_client_checks():
+    from commerce_stub import Refusal, _part_list_v2
+
+    state = new_state()
+    state.bom_reviews[RESOLUTION_ID] = {"status": "CHANGES_REQUIRED", "lines": [
+        {**line, "purpose": "PLAN", "status": "NOT_ORDERABLE" if line["line_id"] == "L3" else "OK"} for line in THREE]}
+    removed = {"line_id": "L3", "decision": "REMOVED"}
+    for rid, decisions in [(RESOLUTION_ID, [{**removed, "quantity": 3}]), (RESOLUTION_ID, [removed, removed]),
+                           (RESOLUTION_ID, [None]), ("not-a-uuid", [removed]), ([], [removed])]:
+        body = {"schema": SCHEMA, "schema_version": "2", "lines": THREE[:2],
+                "confirmed_changes": {"resolution_id": rid, "decisions": decisions}}
+        with pytest.raises(Refusal) as refused:
+            _part_list_v2(state, {"Idempotency-Key": "rejected"}, json.dumps(body).encode(), body)
+        assert refused.value.status == 422 and state.part_list_submissions == 0
 
 
 MALFORMED = {
