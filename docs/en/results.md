@@ -203,6 +203,22 @@ linearly interpolates each component between adjacent samples. It skips frequenc
 range and gaps with missing values. A geometric MTF marked `OUT_OF_MODEL_SCOPE` and `ESTIMATE`
 keeps its reason and guidance on the same line. Use `--format json` for all samples and scalar quantities.
 
+If an imaging run is `COMPLETED` but a line is missing, use `--format json` to check two
+optional lists in `arrays`. Older documents may lack both lists.
+
+- With `fields` omitted or null, `omitted_fields` gives one `OUTSIDE_ACTIVE_AREA` record
+  per requested spectral line left out because the chief ray missed the active area. Use
+  `source_id`, `wavelength_nm`, `uv_mm` and `miss_distance_mm` to check the field. Widen
+  the plane aperture or name the source in `fields` to retrace it explicitly.
+- `unmatched_wavelengths` reports each `wavelengths_nm` entry with no matching line within
+  1e-6 nm as `WAVELENGTH_NOT_MATCHED`. For example, 587 nm does not select 587.5618 nm.
+  Check `nearest_line_id` and `nearest_wavelength_nm` before resubmitting. Both are null
+  if there is no candidate. The analysis never substitutes the nearest line.
+
+A polychromatic request needs an unambiguous match for each requested wavelength on each
+selected beam source. If a wavelength is missing, the request fails with `IMAGING_INVALID`
+before the engine writes an imaging document.
+
 During an automatic pupil search, if some rays are blocked but others at the launch disc's rim still
 reach the image plane, the analysis expands the disc. If the grid still cannot enclose the pupil,
 the field reports `PUPIL_UNDERSAMPLED`. Increase `max_launch_radius_beam_radii` or `launch_grid`.
