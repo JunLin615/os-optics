@@ -831,6 +831,22 @@ class _PlanBuilder(ChainBuilder):
                 return board, True
         return allowed[-1], False
 
+    def _supports_fit(self, board: KBoard, placements: Iterable[ChainPlacement]) -> bool:
+        """Check the actual fork directions after a candidate shift changes the nearest holes."""
+
+        space = kernel._Placement(board, self.kcatalog.policy, ())
+        for p in placements:
+            if not p.resolved:
+                continue
+            if p.hole is None:
+                return False
+            bodies = chain_bodies(p.mount, p.post, p.holder, p.poses)  # type: ignore[arg-type]
+            boxes = [b for group in bodies.values() for b in group]
+            if not space.inside(boxes) or space.clash(boxes, p.instance_id) is not None:
+                return False
+            space._place(p.instance_id, {p.instance_id: boxes})
+        return True
+
     def fallback(self, request: Any, refusal: AssemblyResolutionRefusal) -> None:
         """The per-chain candidate of a refused derivation (module docstring, step 6)."""
 
@@ -866,28 +882,36 @@ class _PlanBuilder(ChainBuilder):
             x, y, _ = self._centre(candidate, [(x0, y0, 0.0), (x1, y1, 0.0)], lift)
             return candidate, holds, size, (x, y)
 
+        def place(board: KBoard, shift: tuple[float, float]) -> dict[str, ChainPlacement]:
+            occupied: set[tuple[int, int]] = set()
+            placements: dict[str, ChainPlacement] = {}
+            for optic, placed in chosen:
+                moved = Pose(snap_vec((placed.optic_pose.position[0] + shift[0], placed.optic_pose.position[1] + shift[1],
+                                       placed.optic_pose.position[2])), placed.optic_pose.rotation)
+                if placed.resolved:
+                    again = replace_chain(optic.instance_id, placed.optic, moved, placed.mount, placed.post, placed.holder, board,  # type: ignore[arg-type]
+                                          occupied_holes=occupied, dofs=placed.dofs)
+                    again = ChainPlacement(**{**again.__dict__, "assumptions": placed.assumptions, "fell_back": placed.fell_back})
+                    if again.hole is not None:
+                        occupied.add(again.hole)
+                    placements[optic.instance_id] = again
+                else:
+                    placements[optic.instance_id] = ChainPlacement(**{**placed.__dict__, "optic_pose": moved})
+            return placements
+
         board, fits, footprint, shift = fit(()) if boxes else fit(points)
+        placements = place(board, shift)
         if boxes and not kernel._holds_origins(board, points, shift):
-            # Keep the supports on the allowed board if the anchors cannot fit. Placement reports the missing origins.
-            larger = fit(points)
-            if larger[1]:
-                board, fits, footprint, shift = larger
+            # A refused plan can still have working supports. The extra footprint must respect the customer's
+            # limit even when every catalog board exceeds it, and the new pose must leave each holder a hole.
+            alternative, holds, size, offset = fit(points)
+            if holds and self._allowed(alternative):
+                trial = place(alternative, offset)
+                if self._supports_fit(alternative, trial.values()):
+                    board, fits, footprint, shift = alternative, holds, size, offset
+                    placements = trial
         self.translation = (shift[0], shift[1], lift)
         self._board(board)
-        occupied: set[tuple[int, int]] = set()
-        placements: dict[str, ChainPlacement] = {}
-        for optic, placed in chosen:
-            moved = Pose(snap_vec((placed.optic_pose.position[0] + shift[0], placed.optic_pose.position[1] + shift[1],
-                                   placed.optic_pose.position[2])), placed.optic_pose.rotation)
-            if placed.resolved:
-                again = replace_chain(optic.instance_id, placed.optic, moved, placed.mount, placed.post, placed.holder, board,  # type: ignore[arg-type]
-                                      occupied_holes=occupied, dofs=placed.dofs)
-                again = ChainPlacement(**{**again.__dict__, "assumptions": placed.assumptions, "fell_back": placed.fell_back})
-                if again.hole is not None:
-                    occupied.add(again.hole)
-                placements[optic.instance_id] = again
-            else:
-                placements[optic.instance_id] = ChainPlacement(**{**placed.__dict__, "optic_pose": moved})
         self._allocate(i for i, p in placements.items() if p.resolved)
         for instance in self.order:
             c = self.classified[instance]

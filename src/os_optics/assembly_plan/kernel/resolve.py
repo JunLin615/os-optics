@@ -52,7 +52,7 @@ Customer-supplied components (``ExternalRequest``) are external design anchors: 
 starts the nominal beam; a customer-supplied optical component of known category is visited by it like an OpenSci optic,
 and its known envelope is RESERVED: every OpenSci body keeps the inter-chain clearance from it and from the column below it
 down to the board top (the customer's own support), and the reserved space must lie on the board like any body.
-If a non-source anchor's origin still lies outside the board, try the same hardware again with all non-source
+If an optic or other non-source origin still lies outside the board, try the same hardware again with all non-source
 origins in the footprint. Keep the first layout when the retry cannot fit them within the board and work limits.
 
 Observation planes (``ObservationRequest``, the Project's virtual ``ObservationV1``) are design intent, not hardware:
@@ -174,6 +174,8 @@ _UNIT_DIGITS = 12
 
 
 SIZE_TOL = 1e-6
+#: The plan's placement checks use the same tolerance for a design origin at a board edge (mm).
+PLACEMENT_TOLERANCE_MM = 1e-5
 _AXES: dict[str, Vec3] = {"Tx": (1.0, 0.0, 0.0), "Ty": (0.0, 1.0, 0.0), "Tz": (0.0, 0.0, 1.0),
                           "Rx": (1.0, 0.0, 0.0), "Ry": (0.0, 1.0, 0.0), "Rz": (0.0, 0.0, 1.0)}
 
@@ -1855,7 +1857,8 @@ def _resolve(request: AssemblyResolutionRequestV2, catalog: KernelCatalog, budge
 
 
 def _holds_origins(board: KBoard, origins: Iterable[Vec3], shift: tuple[float, float] = (0.0, 0.0)) -> bool:
-    return all(-_EPS <= x + shift[0] <= board.size_x_mm + _EPS and -_EPS <= y + shift[1] <= board.size_y_mm + _EPS
+    tol = PLACEMENT_TOLERANCE_MM
+    return all(-tol <= x + shift[0] <= board.size_x_mm + tol and -tol <= y + shift[1] <= board.size_y_mm + tol
                for x, y, _ in origins)
 
 
@@ -1869,7 +1872,9 @@ def _on_anchor_board(search: _Search, found: AssemblyRealizationV2, request: Ass
     if not search.diagnose or search.first_layout:
         return found
     anchors = [e for e in request.externals if e.role != "source"]
-    if _holds_origins(found.board.board, (found.external_lab_poses[e.instance_id].position for e in anchors)):
+    positions = [pose.position for pose in found.optic_lab_poses.values()]
+    positions.extend(found.external_lab_poses[e.instance_id].position for e in anchors)
+    if _holds_origins(found.board.board, positions):
         return found
     origins = tuple(o.position_design for o in (*request.optics, *anchors))
     retry = replace(search, fit_origins=origins, share=None, backtracking=True)

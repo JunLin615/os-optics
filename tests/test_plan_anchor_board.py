@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import derive_helpers as h
 import pytest
-from plan_helpers import BOARD_300, MECHANICAL, codes, finding, hardware
+from plan_helpers import BOARD_300, LENS, MECHANICAL, codes, finding, hardware
 
 from os_optics import assembly_plan as ap
 
@@ -88,6 +88,26 @@ def test_folded_design_with_a_customer_owned_end_lens_keeps_a_unit_slot_axis():
     assert sum(c * c for c in slot.axis_lab) == pytest.approx(1.0, abs=1e-9)
 
 
+def test_an_offset_mounted_lens_origin_counts_when_the_customer_optic_already_fits():
+    project = h.with_hwp(h.project(), gap_mm=200.0)
+    next(c for c in project["components"] if c["instance_id"] == "SRC")["nominal_pose"]["position_mm"] = [-400, 0, 0]
+    catalog = h.optical_catalog(**{LENS: {"design_geometry": {
+        "diameter_mm": "25.4", "kind": "CYLINDER", "status": "NOMINAL", "z_min_mm": "-155", "z_max_mm": "-151.4",
+    }}})
+    revision = derive(project, catalog=catalog, customer_owned=("HWP",))
+    check_fit(revision, "HWP", 300)
+    assert "DERIVE_FELL_BACK" not in codes(revision)
+    assert position(revision, "L1")[0] - position(revision, "HWP")[0] == pytest.approx(200)
+
+
+def test_an_origin_within_placement_tolerance_does_not_move_the_supports():
+    base = derive(h.project())
+    revision = derive(custom_lens(89.300005))
+    assert OUTSIDE not in codes(revision)
+    assert revision.frame == base.frame
+    assert hardware(revision, "opt-1") == hardware(base, "opt-1")
+
+
 def test_already_on_board_leaves_the_chain_alone():
     base = derive(h.project())
     revision = derive(custom_lens(60))
@@ -120,6 +140,34 @@ def test_infeasible_retry_keeps_valid_chain_and_names_outside_anchor(x, options,
     assert hardware(revision, "opt-1")["POST_HOLDER"].placement.fixation.board_holes == ((3, 2),)
     warning, = finding(revision, OUTSIDE)
     assert set(warning.item_ids) == {revision.board_item_id, h.item(revision, instance="CUST").item_id}
+
+
+@pytest.mark.parametrize("limits", [{}, {"budget": {"max_chain_placements": 1, "max_geometry_checks": 1}}])
+def test_refused_candidate_does_not_enlarge_a_board_excluded_by_the_limit(limits):
+    # If every catalog board exceeds the limit, the refused plan still shows the original candidate.
+    revision = derive(custom_lens(), max_board_size_mm=(100, 100), **limits)
+    assert "DERIVE_FELL_BACK" in codes(revision)
+    assert board(revision).identity.opensci_sku == BOARD_150
+    assert OUTSIDE in codes(revision)
+
+
+@pytest.mark.parametrize("x,edge", [(170, 25), (200, 12.5)])
+def test_refused_candidate_does_not_lose_a_fixing_hole_to_centre_an_anchor(x, edge):
+    table = {"size_x_mm": 300, "size_y_mm": 150, "pitch_mm": 50, "edge_offset_mm": edge, "thread": "M6"}
+    revision = derive(custom_lens(x), customer_table=table, budget={"max_chain_placements": 1, "max_geometry_checks": 1})
+    assert {"DERIVE_FELL_BACK", "SEARCH_BUDGET_EXHAUSTED"} <= codes(revision)
+    assert "NO_FIXING_HOLE" not in codes(revision)
+    assert hardware(revision, "opt-1")["POST_HOLDER"].placement.fixation.board_holes
+    assert (OUTSIDE in codes(revision)) == (position(revision, "CUST")[0] > table["size_x_mm"])
+
+
+def test_refused_candidate_keeps_the_turned_holder_on_the_board():
+    project = h.with_hwp(h.project(), gap_mm=-105.0)
+    revision = derive(project, customer_owned=("HWP",), budget={"max_chain_placements": 1, "max_geometry_checks": 1})
+    assert "SEARCH_BUDGET_EXHAUSTED" in codes(revision)
+    assert revision.status.state.value == "INCOMPLETE"
+    assert "PART_OUTSIDE_BREADBOARD" not in codes(revision)
+    assert hardware(revision, "opt-1")["POST_HOLDER"].placement.fixation.board_holes
 
 
 def test_rederive_respects_board_and_mount_pins(tmp_path):

@@ -40,7 +40,7 @@ from .kernel import KBoard, KHolder, KMount, KPost, table_board
 from .chain import slot_offset
 from .kernel.assemble import ChainPoses, chain_bodies
 from .kernel.geometry import IDENTITY, Pose, YawBox, overlap_depth, q_mul, rotate, snap_vec
-from .kernel.resolve import SIZE_TOL
+from .kernel.resolve import PLACEMENT_TOLERANCE_MM, SIZE_TOL
 from .mechanical.model import OpticShapeV1
 
 #: A position (mm) and a unit-quaternion dot product this close agree: the plan's number rule rounds positions to 1e-6 mm
@@ -53,9 +53,6 @@ CLOSURE_TOLERANCE_MM = 2e-6
 CUSTOMER_TABLE_THICKNESS_MM = 12.7
 #: Declared-envelope clearance: a penetration deeper than this is an intrusion (mm).
 INTRUSION_TOLERANCE_MM = 1e-6
-#: A design item's origin this far (mm) below the board top, outside its rectangle or above the hardware's highest beam
-#: height is misplaced (the same bound as ``POSITION_TOLERANCE_MM``).
-PLACEMENT_TOLERANCE_MM = 1e-5
 
 _I = PlanFindingCodeV1
 
