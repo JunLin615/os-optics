@@ -257,6 +257,8 @@ os-optics project check start.project.json
 | 文档 | 简体中文 | English |
 | --- | --- | --- |
 | 项目主页 | [opensci-optics.com](https://opensci-optics.com/) | [opensci-optics.com](https://opensci-optics.com/en/) |
+| 在线文档 | — | [OS Optics documentation](https://os-optics.org/docs/) |
+| 镜头专利基准 | — | [Prescriptions, layouts and MTF data](https://os-optics.org/patents/) |
 | 用 Agent 运行光学设计 | — | [AGENT_GUIDE.md](AGENT_GUIDE.md) |
 | 参与引擎开发 | — | [仓库导览](AGENTS.md) |
 | 安装与升级 | [阅读](docs/zh-CN/installation.md) | [Read](docs/en/installation.md) |
