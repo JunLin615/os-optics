@@ -116,14 +116,15 @@ def inputs(catalog: str | None = None, *, mechanical: bool = True) -> list[str]:
     return out + (["--catalog", command_path(catalog)] if catalog else [])
 
 
-def today_next(plan_dir: str, catalog: str | None = None) -> list[list[str]]:
+def expected_next(plan_dir: str, catalog: str | None = None, *, drawable: bool) -> list[list[str]]:
     """The summary's commands of a plan derived with the fixture mechanical document (and ``catalog``): show, check,
-    view (left out with ``--catalog``: it has none), draw, purchase BOM."""
+    view (left out with ``--catalog``: it has none), draw when available, purchase BOM."""
 
     p = command_path(plan_dir)
     view = [] if catalog else [["os-optics", "view", p, *inputs()]]
+    draw = [[*PLAN, "draw", p, "--out", "DRAWING_DIR", *inputs(catalog)]] if drawable else []
     return [[*PLAN, "show", p, "--items", *inputs(catalog)], [*PLAN, "check", p, *inputs(catalog)], *view,
-            [*PLAN, "draw", p, "--out", "DRAWING_DIR", *inputs(catalog)],
+            *draw,
             [*PLAN, "bom", p, "--purchase", "--out", "BOM.json", *inputs(catalog)]]
 
 
@@ -207,7 +208,11 @@ def test_derive_of_a_project_with_configurations_reports_its_base_geometry(zoom)
     assert len(finding["message"]) <= 400 and "--configuration" not in finding["message"]
     nxt = zoom.derived["next_argv"]
     assert nxt[:4] == recovery_next(zoom.plan_dir, zoom.project_hash)
-    assert nxt[4:] == today_next(zoom.plan_dir, ZOOM_CATALOG)
+    assert nxt[4:] == expected_next(zoom.plan_dir, ZOOM_CATALOG, drawable=False)
+    for result in (zoom.derived, zoom.c1):
+        assert result["drawable"] is False and result["drawing_refusal"] == "DRAWING_NOTHING_TO_DIMENSION"
+        assert result["remedy"] == "REPLACE_WITH_CATALOG_OPTIC"
+        assert all(command[:4] != [*PLAN, "draw"] for command in result["next_argv"])
     assert "catalog import" in zoom.derived["next_note"]  # view has no --catalog: the missing input is named
     assert len(zoom.derived["next"]) == len(nxt) and all(parses(command) for command in nxt)
 
@@ -218,6 +223,7 @@ def test_reopen_show_and_check_agree_on_the_configuration_finding(zoom):
     assert code == 0 and "next" not in shown
     code, checked = run("assembly", "plan", "check", zoom.plan, catalog=ZOOM_CATALOG)
     assert code == 0 and "next" not in checked and checked["recorded_status"] == checked["status"] == "READY_WITH_WARNINGS"
+    assert checked["drawable"] is False and checked["remedy"] == zoom.derived["remedy"]
     for summary in (shown, checked):
         assert [f["finding_id"] for f in summary["findings"] if f["code"] == FINDING] == [recorded["finding_id"]]
         assert summary["status"] == "READY_WITH_WARNINGS"
@@ -383,7 +389,8 @@ def test_projects_without_configurations_and_ordinary_plans_are_unchanged(ordina
         assert FINDING not in {f["code"] for f in case.derived["findings"]}
         document = plan_document(case.plan)
         assert finding_of(document) is None
-        assert case.derived["next_argv"] == today_next(case.derived["plan_dir"], case.catalog)
+        assert case.derived["drawable"] is (name == "focus")
+        assert case.derived["next_argv"] == expected_next(case.derived["plan_dir"], case.catalog, drawable=name == "focus")
     # an ordinary run: directory freshness, as before
     run_dir = (ordinary.tmp / "ks-run").as_posix()
     code, _ = run("project", "run", ordinary.kingslake.project, "--out-dir", run_dir, mechanical=False, catalog=KINGSLAKE_CATALOG)

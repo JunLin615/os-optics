@@ -2236,7 +2236,8 @@ def _plan_record(run: Any) -> Any:
 def _plan_reply(revision: Any, check: Any) -> dict[str, Any]:
     return {"findings": [f.model_dump(mode="json", exclude_none=True) for f in revision.findings],
             "status": revision.status.model_dump(mode="json", exclude_none=True),
-            "layout_validation": None if check is None or check.validation is None else check.validation.payload()}
+            "layout_validation": None if check is None or check.validation is None else check.validation.payload(),
+            **({} if check is None else check.drawability)}
 
 
 @api_method("assembly")
@@ -2248,8 +2249,9 @@ def derive_assembly_plan(project: Any, mechanical: Any, options: Any = None, run
     run of a Project's configurations (its files with ``manifest.json``) is refused with ``RUN_HAS_CONFIGURATIONS``
     (``details.run_configurations``: bind one configuration's run, ``configurations/<id>``, to the plan of that
     configuration's ``project.json``). A Project that declares configurations is planned on its base geometry
-    (finding ``CONFIGURATION_NOT_SELECTED``). Returns ``{"ok", "plan" (revision 1), "project", "findings", "status",
-    "layout_validation"}``."""
+    (finding ``CONFIGURATION_NOT_SELECTED``). A successful reply includes the plan (revision 1), project, findings,
+    status, layout_validation and drawable. If drawable is false, see drawing_refusal. A scene without dimensions
+    also reports drawing_reason and remedy. diagnostic_available is true when a diagnostic sheet is possible."""
 
     from ..assembly_plan import AssemblyPlanError, MechanicalCatalogError
     from ..assembly_plan.workflow import derive_plan
@@ -2269,7 +2271,8 @@ def derive_assembly_plan(project: Any, mechanical: Any, options: Any = None, run
 def check_assembly_plan(plan: Any, project: Any, mechanical: Any, options: Any = None, *, catalog: Any = None) -> dict[str, Any]:
     """Check a plan revision with this Engine: ``options``: ``{"run": record}`` (optional, the run to judge the optics
     freshness against; a run of a Project's configurations is refused with ``RUN_HAS_CONFIGURATIONS``, as by
-    ``derive_assembly_plan``). Returns ``{"ok", "findings", "status", "layout_validation"}``."""
+    ``derive_assembly_plan``). Returns the findings, status, layout_validation and drawing eligibility fields of
+    ``derive_assembly_plan`` for this revision."""
 
     from ..assembly_plan import AssemblyPlanError, MechanicalCatalogError
     from ..assembly_plan.check import check_content
@@ -2289,8 +2292,7 @@ def check_assembly_plan(plan: Any, project: Any, mechanical: Any, options: Any =
 def apply_assembly_plan_ops(plan: Any, project: Any, ops: Any, mechanical: Any, options: Any = None, *,
                             catalog: Any = None) -> dict[str, Any]:
     """Apply plan ops to a revision (``revert_to`` needs a plan directory): ``options``: ``{"require_check": bool}``.
-    Returns ``{"ok", "plan" (the next revision), "project", "project_changed", "op_results", "findings", "status",
-    "layout_validation"}``."""
+    Returns the next plan revision, project, project_changed, op_results and the fields of ``check_assembly_plan``."""
 
     from ..assembly_plan import AssemblyPlanError, MechanicalCatalogError
     from ..assembly_plan.workflow import apply_plan_ops
@@ -2381,6 +2383,24 @@ def assembly_plan_bom(plan: Any, options: Any = None) -> dict[str, Any]:
     except ValueError as exc:
         return _drawing_error("INPUT_INVALID", str(exc))
     return {"ok": True, "bom": bom, "report": report}
+
+
+@api_method("assembly")
+def check_bom_review(bom: Any, review: Any) -> dict[str, Any]:
+    """Check an edited order review against its original purchase BOM offline. Return the checked confirmation
+    body or the local refusal of ``order quote BOM.json --confirm REVIEW.json``. Availability can still change."""
+
+    from .bom_review import (BomReviewError, check_confirmation_binding, check_review_binding, confirmation_body,
+                             purchase_bom_body)
+
+    try:
+        purchase_bom_body(bom)
+        check_review_binding(bom, review)
+        body = confirmation_body(review)
+        check_confirmation_binding(bom, review, body)
+    except BomReviewError as exc:
+        return {"ok": False, "error": {"code": exc.code, "message": str(exc), "details": exc.details}}
+    return {"ok": True, "confirmation": body}
 
 
 @api_method("assembly")

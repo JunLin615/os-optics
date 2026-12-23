@@ -26,7 +26,8 @@ DERIVE). Steps:
    kernel's design yaw, centred on the smallest board that holds its footprint (none within the limit: the largest
    allowed and ``BOARD_TOO_SMALL``), each holder on the nearest free hole its slot reaches (``NO_FIXING_HOLE`` when
    none); a chain no hardware reaches keeps unresolved hardware (``HEIGHT_NOT_REACHABLE`` / ``MOUNT_NOT_FOUND`` /
-   ``BEAM_CLIPPED_AT_INCIDENCE``).
+   ``BEAM_CLIPPED_AT_INCIDENCE``). If a non-source origin falls outside the candidate board, retry with all
+   non-source origins in the footprint before choosing the fixing holes.
 
 Without a time limit the outcome depends on the inputs only: the same Project, catalogs and options give the same
 content (and plan digest) on every run.
@@ -43,10 +44,10 @@ from .. import run_control
 from ..run_monitor import RunMonitor
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from .._vendor.shared_contracts.optical_design.optical_model import DesignIntentV1
-from .contract import (CUSTOMER_TABLE_SKU, DISPLAY_TEXT_MAX, PLAN_SCHEMA_ID, PLAN_SCHEMA_VERSION, AssemblyPlanContentV1,
-                       AssemblyPlanError, AssemblyPlanErrorCode, ChainLinkKindV1, DeriveOptionsV1, FindingCheckV1, FindingSourceV1,
-                       FindingV1, ItemPrefixV1, ItemRoleV1, MountingV1, PlanFindingCodeV1, RangeKindV1, SupplyReasonV1, SupplyV1,
-                       derived_plan_id, normalize_numbers)
+from .contract import (CUSTOMER_TABLE_SKU, DISPLAY_TEXT_MAX, PLAN_SCHEMA_ID, PLAN_SCHEMA_VERSION, UNIT_AXIS_TOLERANCE,
+                       AssemblyPlanContentV1, AssemblyPlanError, AssemblyPlanErrorCode, ChainLinkKindV1, DeriveOptionsV1,
+                       FindingCheckV1, FindingSourceV1, FindingV1, ItemPrefixV1, ItemRoleV1, MountingV1, PlanFindingCodeV1,
+                       RangeKindV1, SupplyReasonV1, SupplyV1, derived_plan_id, normalize_numbers)
 from .findings import FINDING_RULES, kernel_refusal_code, make_finding
 from .chain import ChainPlacement, place_single_chain, replace_chain, slot_offset
 from .interfaces import frame_pose
@@ -54,7 +55,7 @@ from .kernel import (AssemblyRealizationV2, AssemblyResolutionRefusal, ChainPins
                      trace_beam_paths)
 from .kernel.assemble import ChainPoses, board_pose, chain_bodies, fixation_thread, interface_designations, link_poses
 from .kernel.catalog import FACT_BASES
-from .kernel.geometry import IDENTITY, Pose, Quat, Vec3, plan_bounds, q_mul, rotate, snap_quat, snap_vec, yaw_direction
+from .kernel.geometry import IDENTITY, Pose, Quat, Vec3, plan_bounds, q_mul, rotate, snap_quat, snap_vec, unit, yaw_direction
 from .kernel import resolve as kernel
 from .request import ClassifiedComponent, classify, kernel_request
 
@@ -607,6 +608,10 @@ class ChainBuilder:
         def add(kind: RangeKindV1, axis: Vec3, lo: float, hi: float, provider: str, moves: list[str], basis: str, adjustment: str,
                 pivot: Vec3 | None = None, mechanism: str | None = None, which: str = "") -> None:
             range_id = f"rng-{optic_id}-{kind.value.lower().replace('_', '-')}"
+            # Snapping an oblique direction to the kernel grid can exceed the plan's unit-axis tolerance.
+            # Preserve already valid directions and their revision digests.
+            if abs(sum(c * c for c in axis) - 1.0) > UNIT_AXIS_TOLERANCE:
+                axis = unit(axis)
             entry = {"range_id": range_id, "kind": kind.value, "axis_lab": list(axis), "min": min(round(lo, SETTING_DECIMALS), 0.0) + 0.0,
                      "max": max(round(hi, SETTING_DECIMALS), 0.0) + 0.0, "unit": "deg" if pivot is not None else "mm",
                      "provided_by": provider, "moves": sorted(moves), "basis": basis, "adjustment": adjustment}
@@ -826,6 +831,23 @@ class _PlanBuilder(ChainBuilder):
                 return board, True
         return allowed[-1], False
 
+    @staticmethod
+    def _supports_fit(space: kernel._Placement, placements: Iterable[ChainPlacement]) -> bool:
+        """Check the actual fork directions after a candidate shift changes the nearest holes."""
+
+        for index, p in enumerate(placements, start=1):
+            if not p.resolved:
+                continue
+            if p.hole is None:
+                return False
+            bodies = chain_bodies(p.mount, p.post, p.holder, p.poses)  # type: ignore[arg-type]
+            boxes = [b for group in bodies.values() for b in group]
+            chain = f"c{index}"  # disjoint from the reserved x* keys, even for a design instance named x1
+            if not space.inside(boxes) or space.clash(boxes, chain) is not None or space.blocked(boxes, p.instance_id) is not None:
+                return False
+            space._place(chain, {chain: boxes})
+        return True
+
     def fallback(self, request: Any, refusal: AssemblyResolutionRefusal) -> None:
         """The per-chain candidate of a refused derivation (module docstring, step 6)."""
 
@@ -852,31 +874,48 @@ class _PlanBuilder(ChainBuilder):
                                         incidence_offset_mm=0.0 if incidence is None else incidence.offset_mm)
             chosen.append((optic, placed))
         boxes = [b for _, p in chosen if p.resolved for bs in chain_bodies(p.mount, p.post, p.holder, p.poses).values() for b in bs]  # type: ignore[arg-type]
-        if boxes:
-            (x0, y0), (x1, y1) = plan_bounds(boxes)
-        else:
-            # A draw recovery can request a mounting height no chain reaches. No hardware stands on the board.
-            points = [snap_vec(rotate(self.yaw, p)) for p in self._board_origins()]
-            x0, y0, x1, y1 = (min(p[0] for p in points), min(p[1] for p in points), max(p[0] for p in points), max(p[1] for p in points))
-        footprint = (round(x1 - x0, SETTING_DECIMALS), round(y1 - y0, SETTING_DECIMALS))
-        board, fits = self._smallest_board(footprint)
-        shift = (round(board.size_x_mm / 2.0 - (x0 + x1) / 2.0, SETTING_DECIMALS), round(board.size_y_mm / 2.0 - (y0 + y1) / 2.0, SETTING_DECIMALS))
+        points = [snap_vec(rotate(self.yaw, p)) for p in self._board_origins()]
+
+        def fit(origins: Iterable[Vec3]) -> tuple[KBoard, bool, tuple[float, float], tuple[float, float]]:
+            (x0, y0), (x1, y1) = plan_bounds(boxes, origins=origins)
+            size = (round(x1 - x0, SETTING_DECIMALS), round(y1 - y0, SETTING_DECIMALS))
+            candidate, holds = self._smallest_board(size)
+            x, y, _ = self._centre(candidate, [(x0, y0, 0.0), (x1, y1, 0.0)], lift)
+            return candidate, holds, size, (x, y)
+
+        def place(board: KBoard, shift: tuple[float, float]) -> dict[str, ChainPlacement]:
+            occupied: set[tuple[int, int]] = set()
+            placements: dict[str, ChainPlacement] = {}
+            for optic, placed in chosen:
+                moved = Pose(snap_vec((placed.optic_pose.position[0] + shift[0], placed.optic_pose.position[1] + shift[1],
+                                       placed.optic_pose.position[2])), placed.optic_pose.rotation)
+                if placed.resolved:
+                    again = replace_chain(optic.instance_id, placed.optic, moved, placed.mount, placed.post, placed.holder, board,  # type: ignore[arg-type]
+                                          occupied_holes=occupied, dofs=placed.dofs)
+                    again = ChainPlacement(**{**again.__dict__, "assumptions": placed.assumptions, "fell_back": placed.fell_back})
+                    if again.hole is not None:
+                        occupied.add(again.hole)
+                    placements[optic.instance_id] = again
+                else:
+                    placements[optic.instance_id] = ChainPlacement(**{**placed.__dict__, "optic_pose": moved})
+            return placements
+
+        board, fits, footprint, shift = fit(()) if boxes else fit(points)
+        placements = place(board, shift)
+        if boxes and not kernel._holds_origins(board, points, shift):
+            # A refused plan can still have working supports. The extra footprint must respect the customer's
+            # limit even when every catalog board exceeds it, and the new pose must leave each holder a hole.
+            alternative, holds, size, offset = fit(points)
+            if holds and self._allowed(alternative):
+                trial = place(alternative, offset)
+                reserved = kernel._reserved_bodies(request.externals, self.yaw, lift)
+                beams = kernel._beam_segments(paths, self.yaw, lift)
+                space = kernel._Placement(alternative, policy, kernel._shifted_segments(beams, offset))
+                if space.reserve(kernel._shifted(reserved, offset)) and self._supports_fit(space, trial.values()):
+                    board, fits, footprint, shift = alternative, holds, size, offset
+                    placements = trial
         self.translation = (shift[0], shift[1], lift)
         self._board(board)
-        occupied: set[tuple[int, int]] = set()
-        placements: dict[str, ChainPlacement] = {}
-        for optic, placed in chosen:
-            moved = Pose(snap_vec((placed.optic_pose.position[0] + shift[0], placed.optic_pose.position[1] + shift[1],
-                                   placed.optic_pose.position[2])), placed.optic_pose.rotation)
-            if placed.resolved:
-                again = replace_chain(optic.instance_id, placed.optic, moved, placed.mount, placed.post, placed.holder, board,  # type: ignore[arg-type]
-                                      occupied_holes=occupied, dofs=placed.dofs)
-                again = ChainPlacement(**{**again.__dict__, "assumptions": placed.assumptions, "fell_back": placed.fell_back})
-                if again.hole is not None:
-                    occupied.add(again.hole)
-                placements[optic.instance_id] = again
-            else:
-                placements[optic.instance_id] = ChainPlacement(**{**placed.__dict__, "optic_pose": moved})
         self._allocate(i for i, p in placements.items() if p.resolved)
         for instance in self.order:
             c = self.classified[instance]

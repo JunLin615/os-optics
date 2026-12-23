@@ -2093,9 +2093,16 @@ os-optics assembly plan bom plan --purchase --out bom.json   # what you buy: exa
 
 `derive` places each catalog optic in a mount, post and post holder at its design height and fixes the holder on the
 nearest free hole of the smallest breadboard that holds the layout (`--max-board-size-mm X Y`, `--customer-table X Y`
-for your own optical table, `--customer-owned INSTANCE_ID` for an optic you already have, `--beam-height-mm H`). A light
-source or a part that is not an OpenSci product keeps its design position as your own component, with space reserved
-around it. When no hardware fits, the plan is still written and its findings say what did not fit and why. The plan
+for your own optical table, `--customer-owned INSTANCE_ID` for an optic you already have, `--beam-height-mm H`). Your own
+components keep their design positions. The kernel reserves known optical envelopes. If a non-source origin falls
+outside the board, it retries the chosen supports with every non-source origin in the footprint. This adds no collision
+volume. The retry respects the search budget, board limits, pins, fixation checks and delivered adjustments. If it fails,
+the first layout stands and `PLACEMENT_OUTSIDE_BOARD` identifies each affected anchor. A refused search's per-chain
+candidate retries missing origins only on an allowed board. It retains the original candidate if the new fixing holes
+leave a holder unfixed or the turned supports cross the board edge, clash, obstruct a beam or intrude into a
+customer's reserved space. Light sources may stand beside the board.
+
+When no hardware fits, the plan is still written and its findings say what did not fit and why. The plan
 directory keeps every revision (`revisions/r0001.json` ...), the Projects they bind, the journal (`history.jsonl`) and
 `plan.json`, a copy of the head. When only that copy is stale or missing, `open_plan` verifies again under the write
 lock, restores the copy and sets `OpenPlan.recovered_revision`. A normal open leaves that field at `None`.
@@ -2136,13 +2143,22 @@ as `{shell: [text, ...]}`, one text per command; `order quote` gives `{shell: te
 Each finding names its part or pair of parts, the interface when it is about one, the check that found it and its
 basis (`CONSERVATIVE_PROFILE` when the hardware rests on a conservative profile of the mechanical catalog). The status and
 exit code of every `assembly plan` command: 0 `READY` or `READY_WITH_WARNINGS`, 1 `HAS_ERRORS` (written), 2 `INCOMPLETE`
-(written: a check could not be evaluated; `draw`: a diagnostic sheet), 64 usage or file error, 65 refused (nothing
-written), 66 inconsistent plan directory, 70 internal error. `preview --out preview.zip` writes the plan's Assembly
+(written: a check could not be evaluated; `draw`: a diagnostic sheet), 64 usage or file error, 65 refused (no new
+revision or drawing files, though opening a plan can restore `plan.json`), 66 inconsistent plan directory,
+70 internal error. `preview --out preview.zip` writes the plan's Assembly
 Preview Package (manifest 3.1, bound to the revision and its design BOM), `draw` the Detailed drawing 4.2 (title
 "Assembly drawing of your design", its parts legend from the design BOM with who supplies each row); neither is ever
 uploaded. `bom --design` lists every item of the plan; `bom --purchase` writes one `PLAN` line per part number you buy
 and one `SPARE` line per part number with spare units, and leaves out what you own or did not select (listed in its
 report). A plan with your own `USER-MECH` hardware is checked at plan level, but has no preview package or drawing yet.
+
+The `derive` summary, `check`, `derive_assembly_plan` and `check_assembly_plan` report `drawable` for an ordinary
+drawing of the checked revision. Only a drawable revision gets a `draw` command in the derive summary.
+If false, `drawing_refusal` gives the code. Missing dimensions also give `drawing_reason` and `remedy`.
+The check reuses the projection and lays out the default-language sheet in memory, including dimension lines,
+part numbers and assembly steps. It generates no SVG or PDF. If only layout validation blocks delivery,
+`diagnostic_available` is true.
+The revision schema and `derive --json` stay unchanged.
 
 When the dimension rules yield no dimensions, `draw` exits 65 with `DRAWING_NOTHING_TO_DIMENSION`.
 The [detail projector](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/detail.py)
@@ -2186,7 +2202,7 @@ print([(line["opensci_sku"], line["quantity"], line["purpose"]) for line in body
 ```
 
 A host that is not a Python program uses the JSON API methods `derive_assembly_plan`, `check_assembly_plan`,
-`apply_assembly_plan_ops`, `assembly_plan_preview`, `assembly_plan_drawing`, `assembly_plan_bom` and
+`apply_assembly_plan_ops`, `assembly_plan_preview`, `assembly_plan_drawing`, `assembly_plan_bom`, `check_bom_review` and
 `mechanical_catalog`; `os-optics schema assembly-plan` (also `assembly-plan-ops`, `design-bom`, `purchase-bom`,
 `bom-review`, `public-mechanical-catalog`) prints each document's JSON Schema.
 
@@ -2257,6 +2273,12 @@ sent), 67 when the service refuses it (`BOM_NOT_ORDERABLE` when no line can be s
 without a token (the other codes: `order quote --help`). `--schema-version 1` sends the earlier part-list body to a
 service that does not quote BOMs yet (no `purpose`, no confirmation); `resolve-parts PARTS.json` also sends that body.
 
+For a local preflight use `json_api.check_bom_review(bom, review)` with the original purchase BOM and the
+edited review document. The registered JSON API method accepts the same two objects as `bom` and `review`.
+It returns `{"ok": true, "confirmation": ...}` with the checked version-2 body, or
+`{"ok": false, "error": {"code": ..., "message": ..., "details": ...}}`. It reads no token or files and
+makes no request. The service checks current availability when it receives the confirmation.
+
 `--confirm REVIEW.json` is bound to its BOM. The review file records the purchase request it belongs to
 (`bom_request_sha256`, the SHA-256 of the BOM's normal form, and `round`), and every check runs before the token is
 looked up or anything is sent:
@@ -2264,7 +2286,7 @@ looked up or anything is sent:
 - a missing or unreadable BOM or review file: `INPUT_FILE_UNREADABLE` (`details.argument`, `details.reason`), exit 64;
 - A review of another BOM gives `CONFIRMATION_BOM_MISMATCH`, exit 65. A review missing its BOM binding, or missing
   `earlier_decisions` from round 3 onward, gives `CONFIRMATION_NOT_POSSIBLE`, exit 65. Quote the BOM again without
-  `--confirm` and use the new review. The [binding check](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/client/bom_review.py)
+  `--confirm` and use the new review. The [binding check](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/local/bom_review.py)
   and [quote tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_bom_quote_cli.py) cover both cases.
 - a review whose `submitted` body is not that BOM: `CONFIRMATION_BOM_MISMATCH` with `details.reason`
   `REVIEW_INCONSISTENT`, exit 65. For the first review `submitted` is the BOM itself; for a later one it is the
@@ -2274,12 +2296,13 @@ looked up or anything is sent:
   request order), and the confirmation that would be sent must be the BOM's lines with every recorded decision and
   its own applied -- the same refusal otherwise, so the body sent is always the named BOM changed only by recorded
   decisions;
-- the shape of the proposed confirmation's `confirmed_changes` is checked before anything else of it:
-  `confirmed_changes` is an object with `resolution_id` and `decisions`, `decisions` is a list, and each decision is
-  an object with only `decision`, `line_id`, `quantity` and `opensci_sku`, a non-empty text `line_id`, a text
-  `decision`, and, when present, a whole `quantity` of at least 1 and a non-empty text `opensci_sku`. Otherwise:
-  `PART_LIST_INVALID`, exit 65, with `details.decision` (the decision's position, from 1), `details.fields` and,
-  when it is a valid text, `details.line_id`. A hand-written BOM with `confirmed_changes` is checked the same way;
+- Both quote paths check `confirmed_changes` locally. It contains the quote's `resolution_id` (lowercase hyphenated
+  UUID) and a list of `decisions`. Each non-empty text `line_id` occurs at most once in that list. `REMOVED`
+  takes exactly `decision` and `line_id`. `QUANTITY_CHANGED` also needs `quantity` (a whole number of at least 1).
+  `SUBSTITUTED` needs all three fields and `opensci_sku` (non-empty text). A malformed decision gives
+  `PART_LIST_INVALID`, exit 65, with `details.decision` (position from 1) and `details.fields`. Even without
+  `--confirm`, a BOM carrying those decisions must state every remaining line id. A removed line must be absent
+  and a changed or substituted line must be present.
 - the proposed confirmation is checked by the service's rule (`CONFIRMATION_INCONSISTENT`, exit 65, `details.problems`).
   Editing its decisions and lines is how a person changes a quantity or substitutes a part number. A quantity change
   does not resolve a line that cannot be supplied, and a `QUANTITY_CHANGED` or `SUBSTITUTED` quantity on an
