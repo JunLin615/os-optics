@@ -44,10 +44,10 @@ from .. import run_control
 from ..run_monitor import RunMonitor
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from .._vendor.shared_contracts.optical_design.optical_model import DesignIntentV1
-from .contract import (CUSTOMER_TABLE_SKU, DISPLAY_TEXT_MAX, PLAN_SCHEMA_ID, PLAN_SCHEMA_VERSION, AssemblyPlanContentV1,
-                       AssemblyPlanError, AssemblyPlanErrorCode, ChainLinkKindV1, DeriveOptionsV1, FindingCheckV1, FindingSourceV1,
-                       FindingV1, ItemPrefixV1, ItemRoleV1, MountingV1, PlanFindingCodeV1, RangeKindV1, SupplyReasonV1, SupplyV1,
-                       derived_plan_id, normalize_numbers)
+from .contract import (CUSTOMER_TABLE_SKU, DISPLAY_TEXT_MAX, PLAN_SCHEMA_ID, PLAN_SCHEMA_VERSION, UNIT_AXIS_TOLERANCE,
+                       AssemblyPlanContentV1, AssemblyPlanError, AssemblyPlanErrorCode, ChainLinkKindV1, DeriveOptionsV1,
+                       FindingCheckV1, FindingSourceV1, FindingV1, ItemPrefixV1, ItemRoleV1, MountingV1, PlanFindingCodeV1,
+                       RangeKindV1, SupplyReasonV1, SupplyV1, derived_plan_id, normalize_numbers)
 from .findings import FINDING_RULES, kernel_refusal_code, make_finding
 from .chain import ChainPlacement, place_single_chain, replace_chain, slot_offset
 from .interfaces import frame_pose
@@ -55,7 +55,7 @@ from .kernel import (AssemblyRealizationV2, AssemblyResolutionRefusal, ChainPins
                      trace_beam_paths)
 from .kernel.assemble import ChainPoses, board_pose, chain_bodies, fixation_thread, interface_designations, link_poses
 from .kernel.catalog import FACT_BASES
-from .kernel.geometry import IDENTITY, Pose, Quat, Vec3, plan_bounds, q_mul, rotate, snap_quat, snap_vec, yaw_direction
+from .kernel.geometry import IDENTITY, Pose, Quat, Vec3, plan_bounds, q_mul, rotate, snap_quat, snap_vec, unit, yaw_direction
 from .kernel import resolve as kernel
 from .request import ClassifiedComponent, classify, kernel_request
 
@@ -608,6 +608,10 @@ class ChainBuilder:
         def add(kind: RangeKindV1, axis: Vec3, lo: float, hi: float, provider: str, moves: list[str], basis: str, adjustment: str,
                 pivot: Vec3 | None = None, mechanism: str | None = None, which: str = "") -> None:
             range_id = f"rng-{optic_id}-{kind.value.lower().replace('_', '-')}"
+            # Snapping an oblique direction to the kernel grid can exceed the plan's unit-axis tolerance.
+            # Preserve already valid directions and their revision digests.
+            if abs(sum(c * c for c in axis) - 1.0) > UNIT_AXIS_TOLERANCE:
+                axis = unit(axis)
             entry = {"range_id": range_id, "kind": kind.value, "axis_lab": list(axis), "min": min(round(lo, SETTING_DECIMALS), 0.0) + 0.0,
                      "max": max(round(hi, SETTING_DECIMALS), 0.0) + 0.0, "unit": "deg" if pivot is not None else "mm",
                      "provided_by": provider, "moves": sorted(moves), "basis": basis, "adjustment": adjustment}

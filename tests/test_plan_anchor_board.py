@@ -78,6 +78,16 @@ def test_missing_envelope_refits_on_the_grid_and_can_turn_the_design(x, y, width
         assert hardware(revision, "opt-1")["POST_HOLDER"].placement.fixation.board_holes == ((2, 2),)
 
 
+def test_folded_design_with_a_customer_owned_end_lens_keeps_a_unit_slot_axis():
+    # Rounding the mirror holder's oblique slot to the kernel grid can put its length outside plan tolerance.
+    revision = derive(h.project("folded"), customer_owned=("L1",))
+    assert OUTSIDE not in codes(revision)
+    assert h.item(revision, instance="L1").supply.value == "CUSTOMER_OWNED"
+    mirror = h.item(revision, instance="M1")
+    slot = next(r for r in mirror.placement.ranges if r.kind.value == "SLOT_TRAVEL")
+    assert sum(c * c for c in slot.axis_lab) == pytest.approx(1.0, abs=1e-9)
+
+
 def test_already_on_board_leaves_the_chain_alone():
     base = derive(h.project())
     revision = derive(custom_lens(60))
