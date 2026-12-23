@@ -334,6 +334,25 @@ def test_only_beams_lighting_both_mirror_states_share_the_interception_limit():
     assert together.scalars["validity"]["micromirror_interception"]["beam_indices"] == [2]
 
 
+@pytest.mark.parametrize("offset", [0.8, 0.9, 1.1])
+def test_a_weak_tail_on_the_other_mirror_state_keeps_a_finite_flux_scale(offset):
+    """In the opposite half the amplitude survives where its square can underflow."""
+    half = np.zeros((1080, 1920), dtype=np.int8)
+    half[:, :960] = 1
+    left, right = (replace(dmd_beam(0.04), position_mm=(x, 0.0)) for x in (-offset, offset))
+    request = {"output": {"kind": "DIRECTIONS", "samples": 41, "half_extent_sine": 0.69}}
+    result = modulator_field(dmd(), half, "BINARY", [left, right], request)
+    assert result.scalars["validity"]["micromirror_interception"]["beam_indices"] == [0, 1]
+    for beam in result.scalars["beams"]:
+        assert beam["state_scale"]["on"] == 1.0
+        assert 1.22 < beam["state_scale"]["off"] < 1.25
+    # Compare with two uniform patterns at the same pixel coordinates. A zero-power beam keeps the same region.
+    on = modulator_field(dmd(), 1, "BINARY", [left, replace(right, power_w=0.0)], request)
+    off = modulator_field(dmd(), 0, "BINARY", [replace(left, power_w=0.0), right], request)
+    expected = 0.5 * (on.arrays["relative_density"] + off.arrays["relative_density"])
+    assert np.max(np.abs(result.arrays["relative_density"] - expected)) < 1e-12 * np.max(expected)
+
+
 def test_each_mirror_state_sends_out_the_power_its_mirrors_receive():
     """A half-on / half-off array with the beam centred on the boundary: each state's mirrors receive half of the delivered
     light, and each state's cluster of lattice orders (the orders nearer its reflected direction) carries it, within the

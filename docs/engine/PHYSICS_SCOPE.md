@@ -3641,6 +3641,10 @@ total power fixed and changes just those weights. It sums all 2,545 propagating 
 These changes measure sensitivity to the illumination assumption in this example. They give no experimental error bound.
 For a single lit state, normalizing the total to the fill factor cancels the common weight.
 
+A beam can illuminate one state with only a weak Gaussian tail. If squaring the field gives a subnormal or zero
+power for a nonzero amplitude, the calculation rescales that state's amplitudes by a common power of two to evaluate
+`P_s / T_ss`. Both terms scale by the same factor. The coherent sum still uses the original amplitudes.
+
 **Validity.** Scalar diffraction of a thin pixelated plane: no fringing fields, pixel crosstalk or polarization change besides the LCOS
 projection. Each beam's radius along each pixel axis is at least four pitches (`beam_radius_pitches`); below, the field varies within a pixel and
 every value but the incident power is `OUT_OF_MODEL_SCOPE` (`BEAM_BELOW_PIXEL_SCALE`), an estimate. At four pitches a uniform pattern's strongest

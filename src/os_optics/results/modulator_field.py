@@ -602,7 +602,7 @@ def _array_factor(values: CArray, x: Array, y: Array, s_alpha: Array, s_beta: Ar
 
 
 def _propagating_terms(states: list[_State], light_dir: tuple[float, float], device: _Device, aperture: tuple[float, float],
-                       wavelength: float, k: float) -> dict[tuple[int, int], complex]:
+                       wavelength: float) -> dict[tuple[int, int], complex]:
     """``T_ij = integral over alpha^2 + beta^2 < 1 of gamma E_i AF_i conj(E_j AF_j)`` for every pair of ``states`` (their
     ``scale`` not applied): ``sum_ij scale_i scale_j T_ij`` is the propagating total of ``gamma |sum_s scale_s E_s AF_s|^2``
     and ``T_ii`` that of state ``i`` alone (module docstring, power normalization)."""
@@ -615,7 +615,6 @@ def _propagating_terms(states: list[_State], light_dir: tuple[float, float], dev
     mx = np.arange(math.floor((-1.0 - alpha0) / gx) - 1, math.ceil((1.0 - alpha0) / gx) + 2)
     my = np.arange(math.floor((-1.0 - beta0) / gy) - 1, math.ceil((1.0 - beta0) / gy) + 2)
     alpha = alpha0 + xi[:, None] + gx * mx[None, :]
-    prefactor = aperture[0] * aperture[1] / wavelength
     env_x = [_envelope(alpha, s.centre[0], aperture[0], wavelength) for s in states]
     pairs = [(i, j) for i in range(len(states)) for j in range(len(states))]
     weights = {pair: np.zeros((zone, zone)) for pair in pairs}
@@ -660,12 +659,25 @@ def _state_power(state: _State, aperture: tuple[float, float]) -> float:
     return float(np.sum((state.values * np.conj(state.values)).real)) * aperture[0] * aperture[1]
 
 
-def _conserve_per_state(states: list[_State], terms: dict[tuple[int, int], complex], aperture: tuple[float, float]) -> None:
+def _conserve_per_state(states: list[_State], terms: dict[tuple[int, int], complex], light_dir: tuple[float, float],
+                        device: _Device, aperture: tuple[float, float], wavelength: float) -> None:
     """Scale the states of one coherent field so that each state alone sends into the propagating directions the power on
     its own active apertures (module docstring, power normalization): ``scale_s^2`` proportional to ``P_s / T_ss``, taken
     relative to the smallest of these (that state keeps ``scale`` 1 exactly; the common factor is the field's ``kappa``)."""
 
-    factors = [_state_power(s, aperture) / terms[(i, i)].real for i, s in enumerate(states)]
+    factors = []
+    for i, state in enumerate(states):
+        power = _state_power(state, aperture)
+        integral = terms[(i, i)].real
+        if min(power, integral) < np.finfo(float).tiny:
+            # A Gaussian tail can have nonzero amplitude where its square underflows. Both parts of P_s / T_ss
+            # are quadratic in amplitude. Rescale only this ratio, keeping the original field for interference.
+            shift = -math.frexp(float(np.max(np.abs(state.values))))[1]
+            values = np.ldexp(state.values.real, shift) + 1j * np.ldexp(state.values.imag, shift)
+            scaled = _State(values, state.centre)
+            power = _state_power(scaled, aperture)
+            integral = _propagating_terms([scaled], light_dir, device, aperture, wavelength)[(0, 0)].real
+        factors.append(power / integral)
     reference = min(factors)
     for s, factor in zip(states, factors):
         s.scale = 1.0 if factor == reference else math.sqrt(factor / reference)
@@ -736,9 +748,9 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
             f.power = float(np.sum(np.concatenate([(s.values * np.conj(s.values)).real.ravel() for s in f.states]))) * aperture[0] * aperture[1]
             if f.power > 0.0:
                 f.states = [s for s in f.states if bool(np.any(s.values != 0.0))]
-                terms = _propagating_terms(f.states, (alpha0, beta0), device, aperture, wavelength, k)
+                terms = _propagating_terms(f.states, (alpha0, beta0), device, aperture, wavelength)
                 if len(f.states) > 1:
-                    _conserve_per_state(f.states, terms, aperture)
+                    _conserve_per_state(f.states, terms, (alpha0, beta0), device, aperture, wavelength)
                 f.kappa = f.power / _propagating_total(f.states, terms, device, aperture, wavelength)
         light.fields = [f for f in light.fields if f.power > 0.0]
         lights.append(light)
