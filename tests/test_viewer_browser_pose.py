@@ -289,6 +289,31 @@ def test_cross_page_restore_matches_a_resize_before_the_first_draw(browser, page
         context.close()
 
 
+def test_orbit_controls_preserve_a_saved_eye_and_target_one_float_apart(browser, page_url):
+    context, page, errors = _open(browser, page_url, WINDOWS[0], 1)
+    try:
+        for view in ("front", "plane_xy"):
+            page.evaluate("name => window.__opensciViewer.setView(name)", view)
+            pose = page.evaluate(GET_POSE)
+            pose.update(position=[math.nextafter(14.0, math.inf), 2, 3], target=[14, 2, 3], up=[0, 0, 1],
+                        auto_frame=None, view=None)
+            page.evaluate(RESTORE_POSE, pose)
+            actual = page.evaluate(GET_POSE)
+            assert actual["target"] == pose["target"] and actual["position"] == pose["position"]
+            page.evaluate(RESTORE_POSE, actual)
+        # The same rounding can occur on an orthographic refit at a large world offset.
+        anchor = [7e16, 2e16, 3e16]
+        pose["auto_frame"] = {"min": anchor, "max": [7e16, 2e16 + 4, 3e16], "dir": [1, 0, 0], "up": [0, 0, 1], "aim": anchor}
+        page.evaluate(RESTORE_POSE, pose)
+        _resize(page, WINDOWS[1])
+        actual = page.evaluate(GET_POSE)
+        assert actual["target"] == anchor and actual["position"] != anchor
+        page.evaluate(RESTORE_POSE, actual)
+        assert not errors
+    finally:
+        context.close()
+
+
 def test_the_up_direction_has_the_same_orbit_for_any_scale(browser, page_url):
     context, page, errors = _open(browser, page_url, WINDOWS[1], 1)
     try:

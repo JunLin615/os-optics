@@ -907,7 +907,8 @@
     c.position.copy(pose.position);
     applyProjection(c, viewer.width / viewer.height, pose);
     viewer.controls.update();
-    // OrbitControls clamps polar angles during an update. Preserve the exact saved eye even near the orbit axis.
+    // OrbitControls clamps polar angles and can round the target onto a nearby eye.
+    viewer.controls.target.copy(pose.target);
     c.position.copy(pose.position);
     c.lookAt(pose.target);
   }
