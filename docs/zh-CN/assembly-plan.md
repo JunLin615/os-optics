@@ -20,7 +20,11 @@ os-optics assembly plan derive project.json --out plan
 
 没有需要 OpenSci 安装的光学元件时，`--beam-height-mm` 必须在机械目录规定的范围内，两个端点均可取。超出范围时，`derive` 返回 `PROJECT_REJECTED` 并列出允许的高度范围，不写入新修订。
 
-方案把 Project 的设计 +Z 轴放在实验室高度方向：设计 z = 0 位于面包板顶面以上 `--beam-height-mm` 处。没有可由 OpenSci 安装的光学元件时，`derive` 让每个零件留在设计位置，并选择能容纳所有设计原点 XY 范围的最小允许面包板；`--max-board-size-mm` 限制这一选择。你自己放置的零件按其原点与面包板比对：低于面包板顶面是错误（`PLACEMENT_BELOW_BOARD`），超出面包板是警告（`PLACEMENT_OUTSIDE_BOARD`；光源可以放在面包板旁边），高于面包板硬件能达到的最高光束高度是警告（`PLACEMENT_ABOVE_HEIGHT_RANGE`）。`details.changes` 列出能消除各发现项的改动：
+方案把 Project 的设计 +Z 轴放在实验室高度方向。设计 z = 0 位于面包板顶面以上 `--beam-height-mm` 处。没有可由 OpenSci 安装的光学元件时，`derive` 保持所有零件的相对位置，并将光源以外所有零件原点的 XY 范围居中放在面包板上。若只有光源，则使用全部光源的原点。在 `--max-board-size-mm` 允许的尺寸内，`derive` 选择能容纳该范围并留足两侧边距的最小面包板。如果都容纳不下，则使用允许的最小面包板，并报告越界的非光源零件。
+
+若尺寸上限排除了所有可用面包板，这条推导路径会重新考虑全部可用面包板。请在采购前核对所选尺寸。对只有锚点的方案，`set_board` 的 `recentre: true` 也按非光源零件的原点居中，只有光源时才使用全部原点。若安装失败且没有支架落位，候选方案也按同样的原点范围选板，并保留安装错误。
+
+你自己放置的零件按其原点与面包板比对。低于面包板顶面是错误（`PLACEMENT_BELOW_BOARD`），超出面包板是警告（`PLACEMENT_OUTSIDE_BOARD`，光源可以放在面包板旁边），高于面包板硬件能达到的最高光束高度是警告（`PLACEMENT_ABOVE_HEIGHT_RANGE`）。`details.changes` 列出能消除各发现项的改动。
 
 - `PROJECT_POSE`：在 Project 中转动或移动设计，然后重新推导。对于沿 +Z 排列的导入透镜组：`os-optics project update project.json --ops turn.json -o project.json`，其中 `turn.json` 为 `[{"op": "transform", "selector": {"ids": ["SRC1", "L1", "L2"]}, "rotation": {"axis": [0, 1, 0], "angle_deg": 90}, "pivot": "selection_centroid"}]`（列出所有部件），然后运行 `os-optics assembly plan derive project.json --from plan`；
 - `BEAM_HEIGHT`（仅当单独改变光束高度就能消除该发现项时列出）：`os-optics assembly plan derive project.json --from plan --beam-height-mm H`；
