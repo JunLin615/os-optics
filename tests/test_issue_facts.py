@@ -4,17 +4,20 @@ structured keys rather than parsing human-readable sentences."""
 
 from __future__ import annotations
 
+import json
 import math
 import re
 
 import pytest
 
 from os_optics import builders as B
+from os_optics import validate
+from os_optics.cli import main as cli
 from os_optics.config import NumericalConfig
 from os_optics.contracts import ProjectSnapshot
 from os_optics.errors import ErrorCode
 from os_optics.errors.issue_facts import ISSUE_FACTS, issue_fact_keys
-from os_optics.local import run_optical_project
+from os_optics.local import apply_project_ops, example_project_of_kind, run_optical_project
 from os_optics.optics.attenuation import ND_FOOTPRINT_OD_TOLERANCE
 
 from helpers import run
@@ -89,3 +92,232 @@ def test_an_attenuator_whose_density_varies_across_the_beam_states_the_densities
     assert ctx["od_min"] == pytest.approx(0.5, abs=0.01) and ctx["od_max"] == pytest.approx(3.5, abs=0.01)
     assert ctx["od_variation"] == pytest.approx(ctx["od_max"] - ctx["od_min"], abs=1e-12)
     assert ctx["od_variation_tolerance"] == ND_FOOTPRINT_OD_TOLERANCE
+
+
+def _twist(result, location, path, alignment, command="results imaging"):
+    code = ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM
+    (issue,) = _issues(result, code)
+    assert issue.location == location
+    assert {"failed_alignment", "failed_alignment_surface_id"} <= set(issue_fact_keys(code))
+    assert issue.numerical_context["path_id"] == path
+    assert issue.numerical_context["failed_alignment"] == alignment
+    assert issue.numerical_context["failed_alignment_surface_id"] == location.removeprefix("surface:")
+    assert command in issue.suggested_action
+    if command != "results grating-orders":
+        assert "results grating-orders" not in issue.suggested_action
+
+
+@pytest.mark.parametrize("radius", [None, 200.0])
+def test_astigmatic_axes_turned_30_degrees_from_a_fold_plane(radius):
+    """A 45 degree fold cannot transport an elliptical beam rotated off its tangential and sagittal axes."""
+    from test_golden_astigmatism import _rotated_source_project
+
+    result = run(_rotated_source_project(30.0, 0.3, 0.6, radius))
+    _twist(result, "surface:M/face", "L#0", "BEAM_AXES_VS_INCIDENCE_PLANE")
+
+
+@pytest.mark.parametrize("branch", ["escape", "dump", "wide", "partial", "blocked", "monitor", "miss", "miss_absorbing",
+                                     "outside_cone", "miss_then_hit"])
+def test_a_twisted_reflection_only_qualifies_the_arm_that_reads_it(branch):
+    """An unused reflected arm cannot change the run status of a valid transmitted beam."""
+    from os_optics.contracts import Target
+    from test_golden_astigmatism import _rotated_source_project
+
+    source = _rotated_source_project(30.0, 0.3, 0.6, 200.0).components[0]
+    axis = 1 / math.sqrt(2)
+    split = B.npbs("BS", position=(50, 0, 20), normal=(-axis, axis, 0))
+    through = B.observation_plane("T", position=(110, 0, 20), normal=(-1, 0, 0), radius_mm=20)
+    missed = branch in ("miss", "miss_absorbing", "miss_then_hit")
+    reflected = B.observation_plane("R", position=(80 if missed else 50, 68, 20), radius_mm=2, absorbing=branch == "miss_absorbing",
+                                    normal=(axis, -axis, 0) if branch == "outside_cone" else (0, -1, 0),
+                                    acceptance_half_angle_deg=1.0 if branch == "outside_cone" else None)
+    parts = [source, split]
+    if branch == "dump":
+        parts.append(B.beam_dump("D", position=(50, 40, 20), axis=(0, 1, 0)))
+    if branch in ("wide", "partial", "blocked"):
+        aperture = {"wide": 12.0, "partial": 0.22, "blocked": 0.02}[branch]
+        x = 52 if branch == "blocked" else 50
+        parts.append(B.aperture_stop("STOP", position=(x, 24, 20), axis=(0, 1, 0), radius_mm=aperture))
+    target = Target(target_id="radius", metric="beam_radius_mm", observation_id="T", maximum=1.0, unit="mm")
+    observations = (through, reflected) if missed or branch in ("monitor", "blocked", "outside_cone") else (through,)
+    if branch == "miss_then_hit":
+        observations += (B.observation_plane("R2", position=(50, 90, 20), normal=(0, -1, 0), radius_mm=2),)
+    result = run(ProjectSnapshot(components=tuple(parts), observations=observations, targets=(target,)))
+    assert result.targets[0].status.value == "PASS"
+    assert result.targets[0].value == pytest.approx(0.4309627296494909)
+    if missed:
+        plane = next(o for o in result.observations if o.observation_id == "R")
+        assert not plane.arrivals and len(plane.outside_active_area) == 1
+    if branch in ("monitor", "outside_cone", "miss_then_hit"):
+        assert result.status.value == "OUT_OF_MODEL_SCOPE"
+        _twist(result, "surface:BS/coating", "L#0.0", "BEAM_AXES_VS_INCIDENCE_PLANE")
+    else:
+        assert not any(i.code == ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM for i in result.issues)
+        assert result.status.value == ("WARNING" if branch in ("partial", "blocked") else "PASS")
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_a_power_refusal_at_a_later_stop_identifies_the_original_misalignment(split):
+    """A fold invalidates the Gaussian state. A later stop cuts all samples used for geometric power."""
+    from test_golden_astigmatism import _rotated_source_project
+
+    project = _rotated_source_project(30.0, 0.3, 0.6, 200.0)
+    source, fold = project.components
+    if split:
+        axis = 1 / math.sqrt(2)
+        fold = B.npbs("BS", position=(50, 0, 20), normal=(-axis, axis, 0))
+    stop = B.aperture_stop("STOP", position=(50, 20, 20), axis=(0, 1, 0), radius_mm=0.02)
+    result = run(project.model_copy(update={"components": (source, fold, stop)}))
+    code = ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM
+    first, later = _issues(result, code)
+    surface, path = ("BS/coating", "L#0.0") if split else ("M/face", "L#0")
+    assert first.location == f"surface:{surface}" and later.location == "surface:STOP/stop"
+    for issue in (first, later):
+        facts = issue.numerical_context
+        assert set(issue_fact_keys(code)) <= set(facts)
+        assert facts["failed_alignment"] == "BEAM_AXES_VS_INCIDENCE_PLANE"
+        assert facts["failed_alignment_surface_id"] == surface and facts["path_id"] == path
+        assert "results rays" in issue.suggested_action
+    assert later.numerical_context["pupil_rays_cut"] == 96
+    assert later.numerical_context["power_upper_bound_W"] == pytest.approx(0.0005 if split else 0.001)
+    assert "power_upper_bound_W" in later.suggested_action
+
+
+def test_a_reflected_branch_inherits_the_first_loss_of_alignment():
+    from test_golden_astigmatism import _rotated_source_project
+
+    project = _rotated_source_project(30.0, 0.3, 0.6, 200.0)
+    axis = 1 / math.sqrt(2)
+    split = B.npbs("BS", position=(50, 20, 20), normal=(axis, -axis, 0))
+    mirror = B.mirror("M2", position=(80, 20, 20), normal=(-axis, axis, 0))
+    result = run(project.model_copy(update={"components": (*project.components, split, mirror)}))
+    issues = _issues(result, ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM)
+    assert {i.numerical_context["path_id"] for i in issues} == {"L#0", "L#0.0"}
+    assert {i.location for i in issues} == {"surface:M/face"}
+
+
+def test_a_dmd_mirror_reports_a_projection_failure_and_an_existing_ray_path(tmp_path, capsys):
+    from test_modulator_run import DMD_PARAMETERS, native_project
+
+    project = native_project("modulator.dmd_tilt", DMD_PARAMETERS, {"kind": "UNIFORM", "content": "BINARY", "value": "1"})
+    project["components"][0]["source_model"]["waist_radius_y_mm"] = 0.6
+    result = run_optical_project(project, catalog=None, output_dir=tmp_path).result
+    _twist(result, "surface:M/modulator", "SRC#0", "PROJECTION_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES", "results rays")
+    assert cli(["results", "rays", str(tmp_path), "--path", "SRC#0"]) == 0
+    assert any(r["observation_id"] == "OUT" and r["chief"] for r in json.loads(capsys.readouterr().out))
+
+
+def test_a_crystal_projection_is_lost_at_the_extraordinary_branch_entrance():
+    from test_birefringent_crystals import displacer, out_plane, project, source
+
+    material, body = displacer((1, 1, 1))
+    result = run(project([material], [source(waist_radius_y_mm=0.6), body], out_plane()))
+    _twist(result, "surface:X/front", "L#0.0", "PROJECTION_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES", "results rays")
+
+
+def test_a_diagonal_phase_ramp_on_a_transmission_map_projects_the_beam():
+    from os_optics.contracts import ComplexTransmissionInteraction, LinearPhaseRamp
+    from test_complex_transmission_sample import _scene
+
+    ramp = LinearPhaseRamp(gradient_rad_per_mm=(50.0, 50.0))
+    sample = _scene(ComplexTransmissionInteraction(phase_terms=(ramp,)))
+    src = B.laser("S", wavelength_nm=633.0, waist_radius_mm=1.0, waist_radius_y_mm=0.6, position=(0, 0, -100), direction=(0, 0, 1))
+    result = run(sample.model_copy(update={"components": (src, sample.components[1])}))
+    _twist(result, "surface:SAMPLE/t", "S#0", "PROJECTION_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES", "results rays")
+
+
+def test_a_diagonal_phase_ramp_on_a_modulator_projects_the_beam():
+    from os_optics import EngineConfiguration, ValidationRequest, evaluate
+    from os_optics.contracts import EngineeringComponentSnapshot, JonesVector, ModulatorPattern
+    from test_modulator_trace import DIGEST, _blaze, face, lcos, plane
+
+    surface = face(lcos(pattern=ModulatorPattern(content="phase_rad", sha256=DIGEST)))
+    src = B.laser("S", wavelength_nm=532.0, waist_radius_mm=0.3, waist_radius_y_mm=0.4, position=(0, 0, 30),
+                  direction=(0, 0, -1), up=(0, 1, 0), polarization=JonesVector.linear(180.0))
+    device = EngineeringComponentSnapshot(instance_id="SLM", role="other_optical", surfaces=(surface,))
+    project = ProjectSnapshot(components=(src, device), observations=(plane("D", 60.0, absorbing=True),))
+    request = ValidationRequest(project=project, configuration=EngineConfiguration(run_layout=False, run_control=False))
+    ramp = (_blaze("x", 1.0) + _blaze("y", 1.0)) % (2 * math.pi)
+    result = evaluate(request, patterns={DIGEST: ramp})
+    _twist(result, "surface:SLM/modulator", "S#0", "PROJECTION_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES", "results rays")
+
+
+def test_principal_directions_are_checked_against_different_axes_at_normal_and_oblique_incidence():
+    """At normal incidence a cylinder turned 30 degrees misses the elliptical beam axes. At the off-axis
+    Zernike hit even a round beam sees the principal axes turned from the plane of incidence."""
+    from fixture_scenes import trace_freeform_surfaces
+    from test_sag_surfaces import _cyl_project
+
+    cylinder, _ = _cyl_project(w0x=0.4, w0y=0.6, rotation_deg=30.0)
+    _twist(run(cylinder), "surface:Cyl/front", "L#0", "SURFACE_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES")
+    _twist(validate(trace_freeform_surfaces()), "surface:Z/back", "L#0", "SURFACE_PRINCIPAL_DIRECTIONS_VS_INCIDENCE_PLANE")
+
+
+def test_grating_order_identifies_the_anamorphic_axes(tmp_path, capsys):
+    """At normal incidence the first order stretches along a grating vector 45 degrees from the elliptical beam axes."""
+    from declared_helpers import declared_component
+    from local_helpers import ALONG_X
+    from test_diffraction_grating import grating, laser, run as grating_run
+
+    src = laser(550.0)
+    src["source_model"]["waist_radius_y_mm"] = 0.6
+    model = grating(mode="TRANSMISSION", density="300", orders=(1,), grating_vector_angle_deg="45")
+    part = declared_component("G", "other_optical", "g", (0, 0, 0), ALONG_X)
+    result = grating_run([src, part], [], [model], output_dir=tmp_path).result
+    _twist(result, "surface:G/grating", "SRC#0.0", "GRATING_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES", "results grating-orders")
+    assert cli(["results", "grating-orders", str(tmp_path)]) == 0
+    order = next(row for row in json.loads(capsys.readouterr().out) if row["order"] == 1)
+    assert order["order_path_id"] == "SRC#0.0" and order["direction"] is not None
+
+
+@pytest.mark.parametrize("round_in_rod", [False, True])
+def test_skew_rod_identifies_coupling_before_or_after_the_meridional_retry(round_in_rod, tmp_path, capsys):
+    """A 0.2 mm offset across the entrance tilt gives a skew ray. For a round beam inside the rod, compensate
+    the entrance's tangential magnification cos(t)/cos(i) at the waist. Even the meridional frame couples."""
+    from test_gradient_index_axial_faces import G, N0, radial_material, rod_project, slanted_rod
+
+    rod = rod_project(slanted_rod("GRIN", 8.0), radial_material(), start=(0.2, 0.0))
+    if round_in_rod:
+        angle = math.radians(8.0)
+        n = N0 * math.sqrt(1 - (G * 0.2)**2)
+        cos_t = math.sqrt(1 - (math.sin(angle) / n)**2)
+        rod["components"][0]["source_model"]["waist_radius_y_mm"] = 0.05 * math.cos(angle) / cos_t
+    expected = "GRIN_TRANSFER_COUPLES_MERIDIONAL_AXES" if round_in_rod else "GRIN_TRANSFER_COUPLES_BEAM_AXES"
+    result = run_optical_project(rod, catalog=None, output_dir=tmp_path).result
+    _twist(result, "surface:G1/S2", "SRC#0", expected, "results rays")
+    assert cli(["results", "rays", str(tmp_path), "--path", "SRC#0"]) == 0
+    assert any(row["observation_id"] == "OUT" and row["chief"] for row in json.loads(capsys.readouterr().out))
+
+
+def test_tilted_mirror_reports_the_ray_traced_route_in_the_cli_and_saved_result(tmp_path, capsys):
+    """Tilting M1 rotates the fold plane away from the beam axes. Its Gaussian state is unavailable,
+    but retracing the rays still measures the geometric spot at the crossing plane."""
+    from test_local_run_artifacts import _artifact_catalog_file
+
+    project = example_project_of_kind("two_beam_interference").payload()
+    tilted = apply_project_ops(project, [{"op": "transform", "selector": {"ids": ["M1"]},
+                                          "rotation": {"axis": [0, 1, 0], "angle_deg": 0.002}}])
+    path, out = tmp_path / "tilted.json", tmp_path / "run"
+    path.write_text(json.dumps(tilted), encoding="utf-8")
+    assert cli(["project", "run", str(path), "--catalog", str(_artifact_catalog_file(tmp_path)), "--out-dir", str(out),
+                "--status-contract", "requirements"]) == 2
+    summary = json.loads(capsys.readouterr().out)
+    saved = json.loads((out / "simulation_result.json").read_bytes())
+    (issue,) = [i for i in summary["issues"] if i["code"] == "GAUSSIAN_TWISTED_ASTIGMATISM"]
+    assert issue in saved["issues"] and issue["location"] == "surface:M1/S1"
+    assert issue["numerical_context"]["failed_alignment"] == "BEAM_AXES_VS_INCIDENCE_PLANE"
+    assert issue["numerical_context"]["path_id"] == "SRC#0"
+    assert "results imaging" in issue["suggested_action"] and "results rays" in issue["suggested_action"]
+    assert next(t for t in summary["targets"] if t["target_id"] == "intensity_balance")["status"] == "OUT_OF_MODEL_SCOPE"
+
+    path_id = issue["numerical_context"]["path_id"]
+    assert cli(["results", "rays", str(out), "--path", path_id]) == 0
+    rays = json.loads(capsys.readouterr().out)
+    assert {r["path_id"] for r in rays} == {path_id}
+    assert any(r["observation_id"] == "crossing_plane" and r["chief"] for r in rays)
+    request = tmp_path / "imaging.json"
+    request.write_text(json.dumps({"launch_grid": 16, "diffraction": False, "convergence": False}), encoding="utf-8")
+    assert cli(["results", "imaging", str(out), "--monitor", "crossing_plane", "--request", str(request)]) == 0
+    quantities = json.loads(capsys.readouterr().out)["quantities"]
+    spot = next(q for q in quantities if q["quantity_id"] == "SRC#0.geometric_spot_rms_radius")
+    assert spot["state"] == "KNOWN" and spot["basis"] == "geometric_ray_bundle"

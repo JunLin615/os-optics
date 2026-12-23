@@ -15,6 +15,7 @@ from ...config import DEFAULT_NUMERICAL_CONFIG, NumericalConfig
 from ...contracts.basis import WHOLE_RECORD, ValidityCheck, ValueBasis
 from ...contracts.optics import GaussianBeamState
 from ...errors import ErrorCode, Status
+from ...errors.issue_facts import GaussianAlignment
 from ...errors.status import ValueKind
 from ...units import NM_TO_MM
 
@@ -74,6 +75,8 @@ class GState:
     # With a limit set by the caller (not the Engine default): the checks the state passed, the largest value observed per
     # setting (``to_contract`` states them with a valid state: the validity holds under those settings).
     passed: tuple[Limit, ...] = ()
+    failed_alignment: GaussianAlignment | None = None
+    failed_alignment_at: str | None = None
 
     # --- derived quantities (mm, rad) ------------------------------------------------------------
     def _lam_mm(self) -> float:
@@ -125,10 +128,20 @@ class GState:
     def with_(self, **changes: object) -> GState:
         return replace(self, **changes)  # type: ignore[arg-type]
 
-    def invalidated(self, code: ErrorCode, text: str, status: Status = Status.OUT_OF_MODEL_SCOPE) -> GState:
+    def invalidated(self, code: ErrorCode, text: str, status: Status = Status.OUT_OF_MODEL_SCOPE, *,
+                    failed_alignment: GaussianAlignment | None = None) -> GState:
         """No first-order state exists from here on (twisted astigmatism, a surface without usable curvature, an
         anisotropic medium, a profile that is not a beam's)."""
-        return replace(self, valid=False, status=status, reason=code, reason_text=text, limit=None, passed=())
+        return replace(self, valid=False, status=status, reason=code, reason_text=text, limit=None, passed=(),
+                       failed_alignment=failed_alignment, failed_alignment_at=None)
+
+    def twisted(self, alignment: GaussianAlignment) -> GState:
+        """Keep the first refusal while the packet continues along its geometric path."""
+        if not self.valid:
+            return self
+        return self.invalidated(ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM,
+                                "twisted astigmatism is outside the x/y-independent Gaussian model",
+                                failed_alignment=alignment)
 
     def limited(self, limit: Limit, text: str) -> GState:
         """An accuracy limit of the first-order model is exceeded: the state leaves the model's scope with the limit's code and
@@ -138,10 +151,18 @@ class GState:
         return replace(self, valid=False, status=Status.OUT_OF_MODEL_SCOPE, reason=limit.code, reason_text=text, limit=limit, passed=())
 
     def located(self, at: str) -> GState:
-        """Place the limit it exceeded (the first place only)."""
+        """Keep the first surface of a limit or a loss of alignment, also when the path branches."""
+        if self.failed_alignment is not None and self.failed_alignment_at is None:
+            return replace(self, failed_alignment_at=at)
         if self.limit is None or self.limit.at is not None:
             return self
         return replace(self, limit=replace(self.limit, at=at))
+
+    def alignment_facts(self, surface_id: str) -> dict[str, str]:
+        """A later failure to measure power can reuse the original Gaussian refusal code."""
+        if self.failed_alignment is None:
+            return {}
+        return {"failed_alignment": self.failed_alignment.value, "failed_alignment_surface_id": self.failed_alignment_at or surface_id}
 
     def within(self, limit: Limit, cfg: NumericalConfig) -> GState:
         """Note a check the valid state passed against a limit the caller set (not the Engine default)."""

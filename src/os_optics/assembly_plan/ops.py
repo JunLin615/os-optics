@@ -32,7 +32,7 @@ from typing import Any
 
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from .contract import (CUSTOMER_TABLE_SKU, AssemblyPlanContentV1, AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1,
-                       FindingSourceV1, FrameBasisV1, ItemIdentityKindV1, ItemPrefixV1, ItemRoleV1, MountingV1, OpResultV1,
+                       CustomerTableV1, FindingSourceV1, FrameBasisV1, ItemIdentityKindV1, ItemPrefixV1, ItemRoleV1, MountingV1, OpResultV1,
                        PlanOpErrorCode, PlanOriginV1, RangeKindV1, ROTATION_RANGE_KINDS, SupplyReasonV1, SupplyV1, content_payload,
                        item_id_parts, normalize_numbers)
 from .chain import SLOT_TOLERANCE_MM, ChainPlacement, board_holes, hole_xy, place_single_chain, replace_chain
@@ -49,7 +49,6 @@ ROLE_KIND = {ItemRoleV1.MOUNT: "MOUNT", ItemRoleV1.POST: "POST", ItemRoleV1.POST
              ItemRoleV1.BREADBOARD: "BREADBOARD"}
 HARDWARE_ROLES = (ItemRoleV1.MOUNT, ItemRoleV1.POST, ItemRoleV1.POST_HOLDER)
 HARDWARE_PREFIX = {ItemRoleV1.MOUNT: ItemPrefixV1.MNT, ItemRoleV1.POST: ItemPrefixV1.PST, ItemRoleV1.POST_HOLDER: ItemPrefixV1.HLD}
-CUSTOMER_TABLE_THICKNESS_MM = 12.7
 #: Two chains' bodies closer than this penetration (mm) clear each other when a holder is re-fixed.
 CLEARANCE_TOLERANCE_MM = 1e-6
 CUSTOMER_TABLE_NAME = "Customer optical table"
@@ -211,6 +210,10 @@ class _Edit:
         self.data["retired_item_ids"] = sorted(set(self.data.get("retired_item_ids", ())) | item_ids)
         self.retired |= item_ids
 
+    def require_table_mate(self, table: CustomerTableV1 | None) -> None:
+        if table is not None and (problem := table.mate_problem()):
+            raise self.fail(PlanOpErrorCode.OP_MALFORMED, problem, location="customer_table.thread")
+
     def builder(self) -> ChainBuilder:
         return ChainBuilder(self.project, self.model, self.board())
 
@@ -223,6 +226,7 @@ class _Edit:
         if c.mechanics is None:
             raise self.fail(PlanOpErrorCode.KIND_MISMATCH, f"{optic.item_id}: the optic has no mechanics a mount can hold")
         b = self.builder()
+        self.require_table_mate(self.model.derive_options.customer_table)
         b.add_chain(placement, c, hardware_ids)
         old = {i.item_id: i for i in self.model.items}
         for item in b.items:
@@ -516,9 +520,10 @@ def _footprint(edit: _Edit) -> tuple[float, float, float, float]:
 def op_set_board(edit: _Edit, op: Any) -> None:
     board_item = edit.item_dict(edit.data["board_item_id"])
     if op.customer_table is not None:
-        table = op.customer_table
+        table = op.customer_table.at_plan_precision()
+        edit.require_table_mate(table)
         new = table_board(CUSTOMER_TABLE_SKU, size_x_mm=table.size_x_mm, size_y_mm=table.size_y_mm, pitch_mm=table.pitch_mm,
-                          edge_offset_mm=table.edge_offset_mm, thread=table.thread, thickness_mm=CUSTOMER_TABLE_THICKNESS_MM)
+                          edge_offset_mm=table.edge_offset_mm, thread=table.thread, thickness_mm=table.thickness_mm)
         edit.data["derive_options"]["customer_table"] = table.model_dump(mode="json")
         board_item.update(identity={"kind": "CUSTOMER_TABLE", "opensci_sku": CUSTOMER_TABLE_SKU, "display_name": CUSTOMER_TABLE_NAME},
                           supply="CUSTOMER_OWNED", supply_reason="CUSTOMER_TABLE", purchase=_purchase(SupplyV1.CUSTOMER_OWNED))

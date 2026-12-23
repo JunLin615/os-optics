@@ -511,20 +511,18 @@ def _capture_derive(argv: list[str]):
 
 
 def test_an_unexpressible_recorded_setting_is_named_not_printed(zoom_table):
-    """A thread with ``/`` (the contract's ``Thread`` admits it, the command line's ``--table-thread`` does not) cannot
-    be recorded through the command line, ``set_board`` or ``derive_plan`` today (the board's hole grid refuses it), so
-    the recorded value is set on the head in memory and the operation called directly."""
+    """Exercise a malformed recorded thread by bypassing the table contract in memory."""
 
     z = zoom_table
     plan = ap.open_plan(z.plan, catalog=ZOOM_CATALOG, mechanical=MECHANICAL)
     head = plan.head
     options = head.derive_options
     odd = head.model_copy(update={"derive_options": options.model_copy(update={
-        "customer_table": options.customer_table.model_copy(update={"thread": "1/4-20"})})})
+        "customer_table": options.customer_table.model_copy(update={"thread": "1_4-20"})})})
     recovery = recovery_argvs(z.plan, head=odd, project=plan.project(head), configurations=True,
                               inputs=CommandInputs(catalog=ZOOM_CATALOG, mechanical=tuple(MECHANICAL)))
     assert [argv[:3] for argv in recovery.argvs] == [["os-optics", "project", "run"]]  # no config derive
-    for needle in ("'1/4-20'", "--table-thread", "1-4-20", "derive_plan"):
+    for needle in ("'1_4-20'", "--table-thread", "1/4-20", "derive_plan"):
         assert needle in recovery.note, needle
     payload = next_payload(recovery.argvs, recovery.note)
     assert payload["next_argv"] == recovery.argvs and payload["next_note"] == recovery.note
@@ -537,6 +535,10 @@ def test_an_unexpressible_recorded_setting_is_named_not_printed(zoom_table):
              ({"budget": budget}, ["-k"], ["--customer-owned=-k"]),
              ({"budget": {**budget, "time_limit_s": 0.5}}, [], ["--time-limit", "0.5"]),
              ({"budget": {"max_chain_placements": 1, "max_geometry_checks": 1}}, [], ["--time-limit", "0"]),
+             ({"customer_table": {"size_x_mm": 600.0, "size_y_mm": 450.0, "pitch_mm": 25.4, "edge_offset_mm": 12.7,
+                                  "thread": "1/4-20", "thickness_mm": 31.75}, "budget": budget}, [],
+              ["--customer-table", "600", "450", "--table-pitch-mm", "25.4", "--table-edge-offset-mm", "12.7",
+               "--table-thread", "1/4-20", "--table-thickness-mm", "31.75"]),
              ({"customer_table": {"size_x_mm": 600.0, "size_y_mm": 300.5, "pitch_mm": 25.4, "edge_offset_mm": 12.7,
                                   "thread": "-x"}, "budget": budget}, [],
               ["--customer-table", "600", "300.5", "--table-pitch-mm", "25.4", "--table-edge-offset-mm", "12.7",
@@ -555,6 +557,7 @@ def test_an_unexpressible_recorded_setting_is_named_not_printed(zoom_table):
             table = options_payload["customer_table"]
             assert ns.customer_table == [table["size_x_mm"], table["size_y_mm"]] and ns.table_pitch_mm == table["pitch_mm"]
             assert ns.table_edge_offset_mm == table["edge_offset_mm"] and ns.table_thread == table["thread"]
+            assert ns.table_thickness_mm == table.get("thickness_mm")
     assert settings_argv({"beam_height_mm": float("inf"), "budget": budget}, customer_owned=[]).unexpressible
     searched = settings_argv({"budget": {**budget, "max_chain_placements": 7}}, customer_owned=[],
                              policy_budget={"max_chain_placements": 9, "max_geometry_checks": 1})
@@ -633,7 +636,7 @@ def test_printed_recovery_runs_verbatim_in_shells(runner, tmp_path):
         return shown(root / name, *extra, "--catalog", str(root / "zoom cat.json"))
 
     code, derived, err = sh(typed("assembly", "plan", "derive", "zoom.project.json", "--out", "zoom plan", *TABLE_FLAGS[:3],
-                                  *given))
+                                  "--table-thread", "1/4-20", "--table-pitch-mm", "25.4", "--table-thickness-mm", "31.75", *given))
     assert code == 0 and derived["board"] == TABLE, err
     # the derive summary: the project run of every configuration, then the config-1 derive
     places = {"RUN_DIR": "run1", "NEW_PLAN_DIR_config-1": "c1", "NEW_PLAN_DIR_config-2": "c2", "NEW_PLAN_DIR_config-3": "c3",
@@ -643,6 +646,8 @@ def test_printed_recovery_runs_verbatim_in_shells(runner, tmp_path):
         assert code == 0, (text, err)
     c1 = reopen("c1")
     assert c1["status"]["optics_results"] == "CURRENT" and board(c1)["identity"]["opensci_sku"] == TABLE
+    table = c1["derive_options"]["customer_table"]
+    assert table["thread"] == "1/4-20" and table["pitch_mm"] == 25.4 and table["thickness_mm"] == 31.75
     code, checked = run(*PLAN[1:], "check", root / "c1", "--run", root / "run1/configurations/config-2", "--catalog",
                         root / "zoom cat.json", *mech())
     assert code == 0 and checked["optics_results"] == "STALE"

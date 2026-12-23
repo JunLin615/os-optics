@@ -802,6 +802,10 @@ class Tracer:
         must keep to this, or complete the table."""
         cfg, scene = self.cfg, self.scene
         surfaces = scene.surfaces
+        # A branch can lose alignment at the split. Remember where, even if its first reading is much later.
+        # An unused branch that escapes or is dumped has no Gaussian reading to qualify.
+        if pk.branch_surface_id is not None and pk.gstate.failed_alignment is not None:
+            pk.gstate = pk.gstate.located(pk.branch_surface_id)
         # Keep the unfiltered distances while observation-only steps leave the rays on the same leg.
         plane_times: Array | None = None
         sphere_times: Array | None = None
@@ -1290,12 +1294,17 @@ class Tracer:
         else:
             why = f"no pupil ray of it falls on {where}"
         power = pk.chief_power()
+        if pk.gstate.failed_alignment is not None and not self.bounding:
+            # A stop can be the first place the branch needs its Gaussian state.
+            self._report_gaussian_state(pk, surf)
         self._issue(make_issue(
             reason, Status.OUT_OF_MODEL_SCOPE,
             f"the power of beam {pk.path_id} behind {surf.surface_id} is not computed, at most {power:.4g} W: {why}",
             location=f"surface:{surf.surface_id}", path_id=pk.path_id, power_upper_bound_W=power, untraced_power_W=power,
-            reason_code=reason.value, **ctx,
-            suggested_action="enlarge the clear apertures so the beam passes whole, or read the power at a plane before this surface"))
+            reason_code=reason.value, **pk.gstate.alignment_facts(surf.surface_id), **ctx,
+            suggested_action="Read numerical_context.power_upper_bound_W as a bound. For geometry at monitor crossings, "
+                             "use 'os-optics results rays RUN --path PATH_ID' on a saved run with full ray data. "
+                             "The transmitted power remains unknown."))
         self._power_not_computed(pk, surf, TRUNCATED_NOT_FOLLOWED)
         return None
 
@@ -1316,7 +1325,12 @@ class Tracer:
             key = (pk.path_id, g.reason.value)
             if key not in self.power.gaussian_reported:
                 self.power.gaussian_reported.add(key)
-                self._issue(make_issue(g.reason, g.status, g.reason_text, location=f"surface:{surf.surface_id}", path_id=key[0]))
+                details = g.alignment_facts(surf.surface_id)
+                if g.failed_alignment is not None:
+                    pk.gstate = g.located(surf.surface_id)
+                    details["suggested_action"] = g.failed_alignment.suggested_action
+                self._issue(make_issue(g.reason, g.status, g.reason_text, location=f"surface:{g.failed_alignment_at or surf.surface_id}",
+                                       path_id=key[0], **details))
 
     # Extension points shared by sampled, ghost and imaging traces.
     def _extinction(self, pk: _Packet, medium: str | None = None, wavelength_nm: float | None = None) -> float:

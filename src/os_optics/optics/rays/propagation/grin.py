@@ -12,6 +12,7 @@ from numpy.typing import NDArray
 from ....config import NumericalConfig
 from ....contracts.optics import RaySegment
 from ....errors import ErrorCode, Status, ValidationIssue, make_issue
+from ....errors.issue_facts import GaussianAlignment
 from ....math.exact_linalg import Array
 from ....math.exact_trig import cos_sin
 from ....math.vectors import dot
@@ -309,8 +310,7 @@ def gradient_gaussian(cfg: NumericalConfig, pk: _Packet, profile: gradient.Profi
         across = across - float(dot(across, d_in)) * d_in
         norm = math.sqrt(float(dot(across, across)))
         if norm == 0.0 or not _is_round_state(g0, cfg):
-            return g0.invalidated(ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM, "the gradient-index rod's first-order transfer couples the "
-                                  "beam's two axes (a skew chief ray): twisted astigmatism is outside the x/y-independent model")
+            return g0.twisted(GaussianAlignment.GRIN_TRANSFER_COUPLES_BEAM_AXES)
         mx = across / norm
         my = np.cross(d_in, mx)
         mx_out = carried(mx)
@@ -320,8 +320,7 @@ def gradient_gaussian(cfg: NumericalConfig, pk: _Packet, profile: gradient.Profi
         jac, bx, by, bx_out = transfer
         coupling = max(abs(jac[i, j]) for i, j in ((0, 1), (0, 3), (1, 0), (1, 2), (2, 1), (2, 3), (3, 0), (3, 2)))
         if coupling > cfg.gaussian_astig_align_tol * max(1.0, float(np.max(np.abs(jac)))):
-            return g0.invalidated(ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM, "the gradient-index rod's first-order transfer couples the "
-                                  "beam's two axes (a skew chief ray): twisted astigmatism is outside the x/y-independent model")
+            return g0.twisted(GaussianAlignment.GRIN_TRANSFER_COUPLES_MERIDIONAL_AXES)
     n_in = g0.n
     r_out = exit_point - grin.origin
     if axial:

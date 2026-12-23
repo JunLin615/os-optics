@@ -2063,6 +2063,9 @@ beam), click a part for its id, name, SKU and size, toggle classes and beams, an
 * The page takes the same camera from its address, `...#camera=86,8&focus=L2` (also `,ROLL,DISTANCE_MM` and
   `&projection=orthographic`), and from a script: `window.__opensciViewer.setCamera({angle_to_axis_deg: 86,
   elevation_deg: 8})`, `setView("iso")` and `frame(direction, up, box)` (three.js vectors and box).
+* To carry the reader's camera to another page, use `window.__opensciViewer.getCameraPose()` and
+  `setCameraPose(pose)`. The [camera pose](VIEWER_MATERIALS.md#camera-pose) is a JSON object that includes the
+  projection, zoom and any region to refit on resize.
 
 From Python: `os_optics.viewer.view_run("run")`, `render_snapshots("run", "shots")`, `scene_summary("run")`.
 `os-optics view PLAN_DIR` (or a plan's preview package `.zip`) shows the assembly of a local assembly plan (next
@@ -2117,6 +2120,15 @@ stops abruptly, a remaining `plan.lock` prevents repair. Remove a leftover lock 
 that no process uses the plan, then retry `os-optics assembly plan show PLAN`.
 `history` prints the journal, and every item keeps its id (`opt-1`, `mnt-1`, `pst-1`, `hld-1`, `brd-1`,
 `cmp-1`, `env-1`) across revisions.
+
+For a customer table, `--table-thread 1/4-20 --table-pitch-mm 25.4 --table-thickness-mm 31.75` records the input thread
+and a 31.75 mm slab below lab z = 0. [CustomerTableV1](../../src/os_optics/assembly_plan/contract.py) defaults to
+12.7 mm and preserves the payload of older plans that omitted thickness. The maximum thickness is 31,999.95 mm.
+The 0.05 mm marker tops then stay within 32 m of the base, where float32 GLB coordinates meet the preview's
+1 micrometre tolerance. On thin slabs the markers stop at the underside. [Thread designations](../../src/os_optics/assembly_plan/designations.py)
+encode the grid as `1-4-20` and the holder mate as `1-4-20-GRID25.4`. The
+[customer table tests](../../tests/test_plan_customer_table.py) check the board height against exported GLB vertices,
+board replacements, revision history, JSON API refusals and the drawing package.
 
 `edit` applies operations as one new revision or writes nothing: `move_optic`, `adjust` (within a declared range),
 `set_hardware` (another `OS-MECH-*` or your own `USER-MECH-*` identity), `set_fixation`, `set_board`, `set_supply`,
