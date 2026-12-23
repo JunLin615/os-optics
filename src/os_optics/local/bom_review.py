@@ -24,10 +24,10 @@ and lines before ``order quote BOM.json --confirm REVIEW.json`` sends it. ``conf
 service's own rule: every decision names a changed line, every changed line has exactly one decision, a quantity change
 alone does not resolve a line that cannot be supplied and a replacement quantity on an ``ABOVE_LIMIT`` line is at most
 its limit, every line states its id, and the decisions turn the reviewed lines into exactly the submitted lines
-(``CONFIRMATION_INCONSISTENT``; nothing is sent). Before that, the shape of ``confirmed_changes`` is checked
-(``PART_LIST_INVALID``, ``details.decision`` and ``details.fields``; nothing is sent): an object with ``resolution_id``
-and ``decisions``, a list of decisions, each an object with a non-empty text ``line_id``, a text ``decision``, and,
-when present, a whole ``quantity`` of at least 1 and a non-empty text ``opensci_sku``.
+(``CONFIRMATION_INCONSISTENT``). Both quote paths first check the reviewed quote's UUID and each decision's
+exact fields and values (``PART_LIST_INVALID``, ``details.decision`` and ``details.fields`` for a decision).
+Each line has at most one decision. Even without a review file, the confirmed BOM must keep the line ids
+of changed quantities and substitutions and omit those of removals.
 
 A review file also names the purchase request it belongs to, so a confirmation is only ever sent for its own BOM:
 
@@ -62,6 +62,9 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
+
+from .._vendor.shared_contracts.common import UuidString
 from .submission import canonical_json_bytes
 
 PART_LIST_SCHEMA = "opensci.commercial.part_list_submission"
@@ -80,14 +83,19 @@ CHANGES_REQUIRED = "CHANGES_REQUIRED"
 OK = "OK"
 #: Line statuses a quantity change alone does not resolve (the part cannot be supplied at all right now).
 UNSUPPLIABLE = ("NOT_ORDERABLE", "TEMPORARILY_UNAVAILABLE")
-DECISIONS = ("REMOVED", "QUANTITY_CHANGED", "SUBSTITUTED")
+DECISION_FIELDS = {
+    "REMOVED": {"decision", "line_id"},
+    "QUANTITY_CHANGED": {"decision", "line_id", "quantity"},
+    "SUBSTITUTED": {"decision", "line_id", "quantity", "opensci_sku"},
+}
+DECISIONS = tuple(DECISION_FIELDS)
 #: The line status whose replacement quantity must stay within the line's ``limit``.
 ABOVE_LIMIT = "ABOVE_LIMIT"
 #: The decisions that carry a replacement quantity.
 QUANTITY_DECISIONS = ("QUANTITY_CHANGED", "SUBSTITUTED")
-#: The fields of ``confirmed_changes`` and of one of its decisions.
+#: The fields of ``confirmed_changes`` and the service's wire identity of the reviewed quote.
 CONFIRMED_CHANGES_FIELDS = ("resolution_id", "decisions")
-DECISION_FIELDS = ("decision", "line_id", "quantity", "opensci_sku")
+_RESOLUTION_ID = TypeAdapter(UuidString)
 #: Local refusal codes (nothing is sent).
 BOM_INVALID = "PART_LIST_INVALID"
 CONFIRMATION_INCONSISTENT = "CONFIRMATION_INCONSISTENT"
@@ -146,10 +154,9 @@ def _whole_quantity(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
 
 
-def _check_confirmed_changes(changes: Any) -> None:
-    """Refuse ``confirmed_changes`` whose shape cannot be a confirmation (``PART_LIST_INVALID``, the first failure:
-    ``details.fields``, and ``details.decision``, 1-based, for a decision), before any decision is looked up. Which
-    decision kinds and lines it names is for ``confirmation_problems`` to judge."""
+def _check_confirmed_changes(changes: Any, lines: list[dict[str, Any]], *, with_review: bool) -> None:
+    """On a plain quote check membership against the lines left after the changes. With a review the full
+    replay in ``confirmation_problems`` also knows which lines were flagged and why a line differs."""
 
     if not isinstance(changes, Mapping):
         raise _invalid("confirmed_changes is an object with resolution_id and decisions", fields=["confirmed_changes"])
@@ -157,23 +164,49 @@ def _check_confirmed_changes(changes: Any) -> None:
     if unknown:
         raise _invalid(f"confirmed_changes has unknown fields: {', '.join(unknown)} (it has "
                        f"{', '.join(CONFIRMED_CHANGES_FIELDS)})", fields=unknown)
-    decisions = changes.get("decisions")
+    _check_decisions(changes.get("decisions"))
+    try:
+        _RESOLUTION_ID.validate_python(changes.get("resolution_id"))
+    except ValidationError:
+        raise _invalid("confirmed_changes: resolution_id is the lowercase UUID of the reviewed quote",
+                       fields=["resolution_id"]) from None
+    if with_review:
+        return
+    if any("line_id" not in line for line in lines):
+        raise _invalid("a confirmed BOM keeps the line_id of every remaining line", fields=["line_id"])
+    remaining = {line["line_id"] for line in lines}
+    for index, decision in enumerate(changes["decisions"], start=1):
+        line_id, kind = decision["line_id"], decision["decision"]
+        if (line_id in remaining) == (kind == "REMOVED"):
+            rule = "must be absent from" if kind == "REMOVED" else "must appear in"
+            raise _invalid(f"confirmed_changes decision {index}: a {kind} line {rule} the confirmed BOM",
+                           decision=index, fields=["line_id"], line_id=line_id)
+
+
+def _check_decisions(decisions: Any) -> None:
+    """Check the fields and values in one round, including rounds kept in a later review."""
+
     if not isinstance(decisions, list):
         raise _invalid("confirmed_changes: decisions is a list", fields=["decisions"])
+    seen: set[str] = set()
     for index, decision in enumerate(decisions, start=1):
         where = f"confirmed_changes decision {index}"
         if not isinstance(decision, Mapping):
             raise _invalid(f"{where} is not an object", decision=index, fields=[])
-        unknown = sorted(str(name) for name in set(decision) - set(DECISION_FIELDS))
-        if unknown:
-            raise _invalid(f"{where} has unknown fields: {', '.join(unknown)} (a decision has "
-                           f"{', '.join(DECISION_FIELDS)})", decision=index, fields=unknown)
         line_id = decision.get("line_id")
         if not isinstance(line_id, str) or not line_id:
             raise _invalid(f"{where}: line_id is a non-empty text", decision=index, fields=["line_id"])
-        if not isinstance(decision.get("decision"), str):
-            raise _invalid(f"{where}: decision is a text ({', '.join(DECISIONS)})", decision=index, fields=["decision"],
+        kind = decision.get("decision")
+        if kind not in DECISIONS:
+            raise _invalid(f"{where}: decision is one of {', '.join(DECISIONS)}", decision=index, fields=["decision"],
                            line_id=line_id)
+        allowed = DECISION_FIELDS[kind]
+        wrong = sorted(str(field) for field in allowed.symmetric_difference(decision))
+        if wrong:
+            raise _invalid(f"{where}: {kind} requires exactly {', '.join(sorted(allowed))}", decision=index, fields=wrong)
+        if line_id in seen:
+            raise _invalid(f"{where}: a line has at most one decision", decision=index, fields=["line_id"], line_id=line_id)
+        seen.add(line_id)
         if "quantity" in decision and not _whole_quantity(decision["quantity"]):
             raise _invalid(f"{where}: quantity is a whole number of at least 1", decision=index, fields=["quantity"],
                            line_id=line_id)
@@ -184,10 +217,14 @@ def _check_confirmed_changes(changes: Any) -> None:
 
 def purchase_bom_body(document: Mapping[str, Any], *, schema_version: str = "2") -> dict[str, Any]:
     """The request body of ``POST /api/v1/part-list-submissions`` for a purchase BOM document, in version ``2`` (the
-    file as it is, after the local check of its lines and of the shape of ``confirmed_changes``) or ``1`` (module
+    file as it is, after the local check of its lines and any ``confirmed_changes``) or ``1`` (module
     docstring). Raises ``BomReviewError`` ``PART_LIST_INVALID`` for a document that cannot be sent (nothing is
     sent)."""
 
+    return _purchase_body(document, schema_version=schema_version, with_review=False)
+
+
+def _purchase_body(document: Mapping[str, Any], *, schema_version: str, with_review: bool) -> dict[str, Any]:
     if schema_version not in BOM_SCHEMA_VERSIONS:
         raise ValueError(f"schema_version must be one of {', '.join(BOM_SCHEMA_VERSIONS)}")
     if not isinstance(document, Mapping):
@@ -208,7 +245,7 @@ def purchase_bom_body(document: Mapping[str, Any], *, schema_version: str = "2")
     if schema_version == "2":
         body: dict[str, Any] = {"schema": PART_LIST_SCHEMA, "schema_version": "2", "lines": lines}
         if document.get("confirmed_changes") is not None:
-            _check_confirmed_changes(document["confirmed_changes"])
+            _check_confirmed_changes(document["confirmed_changes"], lines, with_review=with_review)
             body["confirmed_changes"] = document["confirmed_changes"]
         if "mechanical_supply" in document:
             body["mechanical_supply"] = MECHANICAL_SUPPLY_NONE
@@ -401,27 +438,20 @@ def _replayed_lines(bom_document: Mapping[str, Any], rounds: Sequence[Any]) -> l
 
     current = {line["line_id"]: dict(line) for line in bom_normal_form(bom_document)["lines"]}
     for decisions in rounds:
-        if not isinstance(decisions, list):
+        try:
+            _check_decisions(decisions)
+        except BomReviewError:
             return None
-        seen: set[Any] = set()
         for decision in decisions:
-            line_id = decision.get("line_id") if isinstance(decision, Mapping) else None
-            kind = decision.get("decision") if isinstance(decision, Mapping) else None
-            if not isinstance(line_id, str) or line_id not in current or line_id in seen or kind not in DECISIONS:
+            line_id, kind = decision["line_id"], decision["decision"]
+            if line_id not in current:
                 return None
-            seen.add(line_id)
-            quantity = decision.get("quantity")
             if kind == "REMOVED":
                 del current[line_id]
                 continue
-            if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity < 1:
-                return None
-            current[line_id]["quantity"] = quantity
+            current[line_id]["quantity"] = decision["quantity"]
             if kind == "SUBSTITUTED":
-                sku = decision.get("opensci_sku")
-                if not isinstance(sku, str) or not sku:
-                    return None
-                current[line_id]["opensci_sku"] = sku
+                current[line_id]["opensci_sku"] = decision["opensci_sku"]
     return [_line_key(line) for line in current.values()]
 
 
@@ -536,7 +566,7 @@ def confirmation_body(review_file: Mapping[str, Any]) -> dict[str, Any]:
         raise BomReviewError(CONFIRMATION_NOT_POSSIBLE, "this review has no quote to confirm: no line of the BOM could be "
                               "supplied, so nothing was stored; change the BOM and quote it again",
                               details={"resolution_id": resolution_id})
-    body = purchase_bom_body(proposed, schema_version="2")
+    body = _purchase_body(proposed, schema_version="2", with_review=True)
     changes = body.get("confirmed_changes")
     if not isinstance(changes, Mapping) or changes.get("resolution_id") != resolution_id:
         raise BomReviewError(CONFIRMATION_INCONSISTENT, "the confirmation names another quote than the review",

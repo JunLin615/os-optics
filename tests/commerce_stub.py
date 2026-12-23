@@ -459,9 +459,45 @@ def _review_lines(state: StubState, lines: list[dict[str, Any]]) -> list[dict[st
     return reviewed
 
 
+def _valid_confirmation(changes: Any) -> bool:
+    """Validate the wire fields independently of the client before looking up a quote."""
+
+    if not isinstance(changes, dict) or set(changes) != {"resolution_id", "decisions"}:
+        return False
+    rid = changes["resolution_id"]
+    if not isinstance(rid, str) or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", rid):
+        return False
+    if not isinstance(changes["decisions"], list):
+        return False
+    seen = set()
+    for d in changes["decisions"]:
+        if not isinstance(d, dict) or d.get("decision") not in ("REMOVED", "QUANTITY_CHANGED", "SUBSTITUTED"):
+            return False
+        line_id = d.get("line_id")
+        if not isinstance(line_id, str) or not line_id or line_id in seen:
+            return False
+        seen.add(line_id)
+        required = {"decision", "line_id"}
+        if d["decision"] != "REMOVED":
+            required.add("quantity")
+            if type(d.get("quantity")) is not int or d["quantity"] < 1:
+                return False
+        if d["decision"] == "SUBSTITUTED":
+            required.add("opensci_sku")
+            if not isinstance(d.get("opensci_sku"), str) or not d["opensci_sku"]:
+                return False
+        if set(d) != required:
+            return False
+    return True
+
+
 def _confirmation_problems(review: dict[str, Any], request: dict[str, Any]) -> list[dict[str, Any]]:
     """DESIGN_P 1.5 ``verify_confirmation``: the decisions must turn the reviewed lines into the submitted lines."""
 
+    if not _valid_confirmation(request.get("confirmed_changes")):
+        return [{"reason": "INVALID_CONFIRMATION"}]
+    if any("line_id" not in line for line in request["lines"]):
+        return [{"reason": "LINE_IDS_REQUIRED"}]
     lines = {l["line_id"]: l for l in review["lines"]}
     decisions = {d["line_id"]: d for d in request["confirmed_changes"]["decisions"]}
     problems = []
@@ -502,6 +538,9 @@ def _part_list_v2(state: StubState, headers: dict[str, str], body: bytes, docume
             raise Refusal(422, "ORDER_OPTION_RETIRED", "OpenSci no longer selects mounting hardware",
                           {"option": "mechanical_supply", "value": "DERIVED"})
         raise Refusal(422, "SUBMISSION_SCHEMA_INVALID", "the part-list submission is invalid")
+    changes = document.get("confirmed_changes")
+    if changes is not None and not _valid_confirmation(changes):
+        raise Refusal(422, "SUBMISSION_SCHEMA_INVALID", "the confirmed changes are invalid")
     lines = [dict(line) for line in document["lines"]]
     if all("line_id" not in line for line in lines):
         if document.get("confirmed_changes"):
@@ -509,7 +548,6 @@ def _part_list_v2(state: StubState, headers: dict[str, str], body: bytes, docume
                           {"problems": [{"reason": "LINE_IDS_REQUIRED"}]})
         for index, line in enumerate(lines):
             line["line_id"] = f"L{index + 1}"
-    changes = document.get("confirmed_changes")
     rounds = 0
     if changes:
         reviewed = state.bom_reviews.get(changes.get("resolution_id"))

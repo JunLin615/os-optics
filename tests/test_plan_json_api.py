@@ -27,6 +27,45 @@ def test_the_plan_methods_are_registered_assembly_methods():
     assert described["apply_assembly_plan_ops"]["required"] == ["plan", "project", "ops", "mechanical"]
 
 
+def test_check_bom_review_replays_the_original_request_and_returns_only_the_checked_body():
+    from copy import deepcopy
+
+    from os_optics.local.bom_review import review_document
+
+    method = "check_bom_review"
+    descriptor = json_api.capabilities()["json_api_methods"][method]
+    assert descriptor["category"] == "assembly" and descriptor["required"] == ["bom", "review"]
+    lines = [{"line_id": "L1", "opensci_sku": "OS-OPT-TEST", "quantity": 6},
+             {"line_id": "L2", "opensci_sku": "OS-MECH-KM-1", "quantity": 1}]
+    bom = {"lines": lines}
+    answer = {"status": "CHANGES_REQUIRED", "lines": [{**lines[0], "status": "ABOVE_LIMIT", "limit": 2},
+                                                       {**lines[1], "status": "OK"}]}
+    review = review_document(bom, answer, "00000000-0000-4000-8000-000000000116")
+    proposal = review["proposed_confirmation"]
+    proposal["lines"].insert(0, {**lines[0], "quantity": 2})
+    decision = proposal["confirmed_changes"]["decisions"][0]
+    decision.update(decision="QUANTITY_CHANGED", quantity=2)
+
+    def check(document):
+        params = {"bom": document, "review": review}
+        saved = deepcopy(params)
+        direct = json_api.check_bom_review(**params)
+        reply, files = json_api.call_method(method, params)
+        assert reply == direct and files is None and params == saved
+        return reply
+
+    assert check(bom) == {"ok": True, "confirmation": proposal}
+    assert check({"lines": lines[1:]})["error"]["code"] == "CONFIRMATION_BOM_MISMATCH"
+    decision["quantity"] = 3
+    assert check(bom)["error"]["details"]["problems"] == [{"reason": "DOES_NOT_RESOLVE", "line_id": "L1", "limit": 2}]
+    decision.update(quantity=2, opensci_sku="OS-OPT-OTHER")
+    bad = check(bom)
+    assert not bad["ok"] and bad["error"]["code"] == "PART_LIST_INVALID" and "confirmation" not in bad
+    assert bad["error"]["details"]["decision"] == 1 and bad["error"]["details"]["fields"] == ["opensci_sku"]
+    assert check([])["error"]["code"] == "PART_LIST_INVALID"
+    assert json_api.check_bom_review(bom, None)["error"]["code"] == "CONFIRMATION_NOT_POSSIBLE"
+
+
 def test_derive_check_edit_bom_preview_and_drawing():
     cat, project, mechanical = _inputs()
     derived = json_api.derive_assembly_plan(project, mechanical, catalog=cat)
