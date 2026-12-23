@@ -109,7 +109,9 @@ def test_a_bound_release_that_is_not_stored_or_a_missing_copy_is_not_available(t
     with pytest.raises(MechanicalCatalogError) as caught:
         resolve_sources((), {}, MechanicalPlanBinding((opensci.ref(),)), store=store)
     assert caught.value.code is E.MECHANICAL_CATALOG_NOT_AVAILABLE
-    assert caught.value.details["mechanical_version"] == OPENSCI_VERSION and "catalog sync" in caught.value.message
+    command = f"os-optics catalog sync --mechanical-release {OPENSCI_VERSION}"
+    assert caught.value.details["mechanical_version"] == OPENSCI_VERSION and command in caught.value.message
+    assert caught.value.details["recovery"] == [command, "--mechanical FILE"]
     user = load_mechanical_document(fixture_path(USER_FIXTURE).read_bytes())
     with pytest.raises(MechanicalCatalogError) as caught:
         resolve_sources([fixture_path(OPENSCI_FIXTURE)], {}, MechanicalPlanBinding((user.ref(),), tmp_path), store=store)

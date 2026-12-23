@@ -60,7 +60,6 @@ MECHANICAL_STATE_FILE = "state.json"
 MECHANICAL_RELEASES_DIR = "releases"
 MECHANICAL_STATE_SCHEMA = "opensci.engine.mechanical_store"
 MECHANICAL_STATE_VERSION = "1"
-RECOVERY = ("os-optics catalog sync", "--mechanical FILE")
 SOURCE_SYNC = "sync"
 SOURCE_IMPORT = "import"
 SOURCES = (SOURCE_SYNC, SOURCE_IMPORT)
@@ -112,8 +111,21 @@ class MechanicalStore:
         """The store index; an absent or unreadable index reads as an empty store (nothing active)."""
 
         try:
+            return self._read_state()
+        except PermissionError:
+            # On Windows a concurrent writer can briefly deny access while replacing the index.
+            try:
+                with self._catalog_store().lock():
+                    return self._read_state()
+            except (OSError, CatalogError):
+                return empty_state()
+        except OSError:
+            return empty_state()
+
+    def _read_state(self) -> dict[str, Any]:
+        try:
             document = json.loads((self.root / MECHANICAL_STATE_FILE).read_bytes().decode("utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+        except (FileNotFoundError, UnicodeDecodeError, ValueError, RecursionError):
             return empty_state()
         if not isinstance(document, dict) or document.get("schema") != MECHANICAL_STATE_SCHEMA:
             return empty_state()
@@ -150,7 +162,7 @@ class MechanicalStore:
                 raise MechanicalCatalogError(
                     MechanicalErrorCode.MECHANICAL_CATALOG_DIGEST_MISMATCH,
                     f"stored mechanical release {mechanical_version} differs from the release it was recorded as; "
-                    "run 'os-optics catalog sync' to repair it",
+                    f"run 'os-optics catalog sync --mechanical-release {mechanical_version}' to repair it",
                     {"mechanical_version": mechanical_version, "expected_sha256": expected, "sha256": digest})
         loaded = load_mechanical_document(data, source=MechanicalSourceKind.STORE, location=path, publisher=PUBLISHER_OPENSCI)
         if loaded.document.mechanical_version != mechanical_version:
@@ -176,7 +188,11 @@ class MechanicalStore:
 
         store = self._catalog_store()
         with store.lock():
-            current = self.state()
+            try:
+                current = self._read_state()
+            except OSError as exc:
+                raise CatalogError(CatalogErrorCode.CATALOG_STORE_ERROR,
+                                   f"cannot read the mechanical catalog index at {self.root}: {exc}") from None
             updated = change(current)
             if updated != current:
                 data = (json.dumps(updated, indent=2, sort_keys=True) + "\n").encode("utf-8")
@@ -318,11 +334,13 @@ def resolve_sources(cli_files: Iterable[str | Path] = (), environ: Mapping[str, 
         if bound is not None:
             loaded = store.release(bound.mechanical_version, expected_sha256=bound.sha256)
             if loaded is None:
+                command = f"os-optics catalog sync --mechanical-release {bound.mechanical_version}"
                 raise MechanicalCatalogError(
                     MechanicalErrorCode.MECHANICAL_CATALOG_NOT_AVAILABLE,
                     f"the plan binds mechanical catalog {bound.mechanical_version}, which is not on this device: "
-                    "run 'os-optics catalog sync' or pass --mechanical FILE",
-                    {"mechanical_version": bound.mechanical_version, "sha256": bound.sha256, "recovery": list(RECOVERY)})
+                    f"run '{command}' or pass --mechanical FILE",
+                    {"mechanical_version": bound.mechanical_version, "sha256": bound.sha256,
+                     "recovery": [command, "--mechanical FILE"]})
             documents.append(loaded)
         else:
             active = store.active()

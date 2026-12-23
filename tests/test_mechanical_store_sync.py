@@ -164,6 +164,202 @@ def test_a_mirror_manifest_url_makes_no_mechanical_request(online, stub, monkeyp
     assert code == 0 and synced["mechanical"]["outcome"] == "NOT_OFFERED" and _mechanical_paths(stub) == []
 
 
+@pytest.mark.parametrize("status", [400, 401, 403, 405, 408, 429, 499])
+def test_a_refused_manifest_keeps_the_optical_sync_and_the_current_mechanical_release(online, stub, capsys, status):
+    stub.state.publish_mechanical(OPENSCI_BYTES)
+    assert _cli("catalog", "sync")[0] == 0
+    capsys.readouterr()
+    stub.state.mechanical_status = status
+    for command in ("sync", "check"):
+        code, report = _cli("catalog", command)
+        block = report["mechanical"]
+        assert code == 0 and report["active"] is not None and block["outcome"] == "UNAVAILABLE"
+        assert block["error"]["details"]["http_status"] == status and block["active"] == OPENSCI_VERSION
+        assert capsys.readouterr().err.count("mechanical catalog could not be checked") == 1
+        assert online.release_file(OPENSCI_VERSION).read_bytes() == OPENSCI_BYTES
+
+
+def test_a_refused_download_is_still_a_failure(online, stub, monkeypatch):
+    from os_optics.catalog import remote
+
+    stub.state.publish_mechanical(OPENSCI_BYTES)
+    get = remote._get
+
+    def refuse_file(url, *args, **kwargs):
+        if url.endswith(f"/{OPENSCI_VERSION}.json"):
+            return 429, {}, b""
+        return get(url, *args, **kwargs)
+
+    monkeypatch.setattr(remote, "_get", refuse_file)
+    code, report = _cli("catalog", "sync")
+    assert code == 1 and report["mechanical"]["outcome"] == "FAILED"
+    assert report["mechanical"]["error"]["details"]["http_status"] == 429 and online.state()["stored"] == {}
+
+
+def test_a_plan_can_fetch_its_retained_release_without_switching_the_default(online, stub):
+    stub.state.publish_mechanical(OPENSCI_BYTES)
+    stub.state.publish_mechanical(_release(), published_at="2026-10-02T00:00:00Z")
+    assert _cli("catalog", "sync")[1]["mechanical"]["active"] == NEXT_VERSION
+    prior = len(stub.state.paths())
+    requested = ("catalog", "sync", "--mechanical-release", OPENSCI_VERSION)
+    for outcome in ("DOWNLOADED", "ALREADY_STORED"):
+        code, report = _cli(*requested)
+        block = report["mechanical"]
+        assert code == 0 and block["outcome"] == outcome and block["active"] == NEXT_VERSION
+        assert block["mechanical_version"] == OPENSCI_VERSION and block["sha256"] == stub.state.mechanical_entries[1]["sha256"]
+        assert online.release_file(OPENSCI_VERSION).read_bytes() == OPENSCI_BYTES
+    assert _mechanical_paths(stub).count(f"/api/v1/catalog/mechanical/{OPENSCI_VERSION}.json") == 1
+    online.release_file(OPENSCI_VERSION).write_bytes(b"damaged")
+    assert _cli(*requested)[1]["mechanical"]["outcome"] == "DOWNLOADED"
+    assert online.release_file(OPENSCI_VERSION).read_bytes() == OPENSCI_BYTES and online.active_version() == NEXT_VERSION
+    assert all(path.startswith("/api/v1/catalog/mechanical") for path in stub.state.paths()[prior:])
+    assert _cli("catalog", "check")[1]["mechanical"]["up_to_date"] is True
+
+
+def test_a_mechanical_request_repairs_a_damaged_active_optical_file(online, stub, empty_catalog_store):
+    stub.state.publish_mechanical(OPENSCI_BYTES)
+    assert _cli("catalog", "sync")[0] == 0
+    version = stub.state.current
+    path = Path(empty_catalog_store) / "releases" / f"{version}.json"
+    path.write_bytes(b"damaged")
+    assert _cli("catalog", "verify", "--deep")[0] != 0
+    code, report = _cli("catalog", "sync", "--mechanical-release", OPENSCI_VERSION)
+    assert code == 0 and report["mechanical"]["outcome"] == "ALREADY_STORED"
+    assert path.read_bytes() == FIXTURE_CATALOG.read_bytes()
+    assert _cli("catalog", "verify", "--deep")[0] == 0
+
+
+def test_a_retained_request_waits_for_a_mechanical_index_replacement(online, stub, monkeypatch):
+    stub.state.publish_mechanical(OPENSCI_BYTES)
+    assert _cli("catalog", "sync")[0] == 0
+    read = Path.read_bytes
+    attempts = 0
+
+    def interrupted(path):
+        nonlocal attempts
+        if path == online.root / "state.json":
+            attempts += 1
+            if attempts == 1:
+                raise PermissionError("index being replaced")
+        return read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", interrupted)
+    assert online.active_version() == OPENSCI_VERSION
+    assert attempts == 2
+    assert _cli("catalog", "sync", "--mechanical-release", OPENSCI_VERSION)[1]["mechanical"]["outcome"] == "ALREADY_STORED"
+
+
+def test_a_retained_request_cannot_overwrite_an_unreadable_index(online, stub, monkeypatch):
+    stub.state.publish_mechanical(OPENSCI_BYTES)
+    stub.state.publish_mechanical(_release(), published_at="2026-10-02T00:00:00Z")
+    assert _cli("catalog", "sync")[0] == 0
+    index = online.root / "state.json"
+    before = index.read_bytes()
+    read = Path.read_bytes
+
+    def inaccessible(path):
+        if path == index:
+            raise PermissionError("cannot read the active version")
+        return read(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", inaccessible)
+        code, report = _cli("catalog", "sync", "--mechanical-release", OPENSCI_VERSION)
+    assert index.read_bytes() == before and online.active_version() == NEXT_VERSION
+    assert not online.release_file(OPENSCI_VERSION).exists()
+    assert code == 1 and report["mechanical"]["error"]["code"] == "CATALOG_STORE_ERROR"
+
+
+def test_a_cached_mechanical_release_must_match_the_manifest_size(online, stub):
+    entry = stub.state.publish_mechanical(OPENSCI_BYTES)
+    assert _cli("catalog", "sync")[0] == 0
+    entry["size_bytes"] += 1
+    code, report = _cli("catalog", "sync", "--mechanical-release", OPENSCI_VERSION)
+    block = report["mechanical"]
+    assert code == 1 and block["outcome"] == "FAILED"
+    assert block["error"]["code"] == "CATALOG_INTEGRITY_FAILED"
+    assert block["error"]["details"] == {"expected_size_bytes": len(OPENSCI_BYTES) + 1, "size_bytes": len(OPENSCI_BYTES)}
+    assert online.release_file(OPENSCI_VERSION).read_bytes() == OPENSCI_BYTES
+    assert _cli("catalog", "check")[1]["mechanical"]["up_to_date"] is False
+
+
+def test_optical_only_and_combined_release_requests_on_a_new_device(online, stub):
+    stub.state.publish_mechanical(OPENSCI_BYTES)
+    stub.state.publish_mechanical(_release(), published_at="2026-10-02T00:00:00Z")
+    optical = ("catalog", "sync", "--release", json.loads(FIXTURE_CATALOG.read_bytes())["catalog_version"])
+    code, report = _cli(*optical)
+    assert code == 0 and "mechanical" not in report and _mechanical_paths(stub) == []
+    code, report = _cli(*optical, "--mechanical-release", OPENSCI_VERSION)
+    assert code == 0 and report["mechanical"]["active"] == OPENSCI_VERSION
+    assert not online.release_file(NEXT_VERSION).exists()
+    assert _cli("catalog", "sync")[1]["mechanical"]["active"] == NEXT_VERSION
+
+
+def test_an_explicit_request_cannot_succeed_without_the_named_release(online, stub):
+    args = ("catalog", "sync", "--mechanical-release", OPENSCI_VERSION)
+    code, report = _cli(*args)
+    assert code == 1 and report["mechanical"]["outcome"] == "NOT_OFFERED"
+    stub.state.mechanical_status = 429
+    code, report = _cli(*args)
+    assert code == 1 and report["mechanical"]["outcome"] == "UNAVAILABLE"
+    stub.state.mechanical_status = 200
+    stub.state.publish_mechanical(_release())
+    code, report = _cli(*args)
+    block = report["mechanical"]
+    assert code == 1 and block["outcome"] == "FAILED" and block["error"]["code"] == "CATALOG_RELEASE_NOT_FOUND"
+    assert block["error"]["details"]["retained"] == [NEXT_VERSION]
+    assert online.state()["stored"] == {} and all(p.endswith("/mechanical") for p in _mechanical_paths(stub))
+
+
+def test_a_static_mechanical_mirror_has_its_own_manifest_and_release_paths(online, stub, monkeypatch, tmp_path):
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    stub.state.publish_mechanical(OPENSCI_BYTES)
+    manifest = stub.state.mechanical_manifest()
+    manifest["release_path_template"] = "/files/{mechanical_version}.json"
+    (tmp_path / "files").mkdir()
+    (tmp_path / "files" / f"{OPENSCI_VERSION}.json").write_bytes(OPENSCI_BYTES)
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setenv("OPENSCI_CATALOG_URL", stub.url + "/mirror/manifest.json")
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(tmp_path))) as mirror:
+        url = f"http://127.0.0.1:{mirror.server_port}/manifest.json"
+        monkeypatch.setenv("OPENSCI_MECHANICAL_CATALOG_URL", url)
+        worker = threading.Thread(target=mirror.serve_forever, daemon=True)
+        worker.start()
+        try:
+            report = _cli("catalog", "check")[1]["mechanical"]
+            assert report["manifest_url"] == url and report["outcome"] == "CHECKED" and online.state()["stored"] == {}
+            code, synced = _cli("catalog", "sync")
+            assert code == 0 and synced["mechanical"]["outcome"] == "DOWNLOADED"
+            assert online.release_file(OPENSCI_VERSION).read_bytes() == OPENSCI_BYTES and _mechanical_paths(stub) == []
+        finally:
+            mirror.shutdown()
+            worker.join()
+
+
+@pytest.mark.parametrize("url", ["file:///manifest.json", "http://example.org/manifest.json", "https://[broken/",
+                                 "https://example.org/manifest.json?x=1", "https://example.org/manifest.json#fragment",
+                                 "https://user@example.org/file", "http://localhost:invalid/file", "http://localhost/bad path"])
+def test_the_mechanical_manifest_uses_the_same_origin_rules_as_the_optical_one(online, stub, monkeypatch, url):
+    monkeypatch.setenv("OPENSCI_MECHANICAL_CATALOG_URL", url)
+    result = catalog_service.check_mechanical()
+    assert result["outcome"] == "FAILED" and result["error"]["code"] == "CATALOG_ORIGIN_INVALID"
+    assert result["error"]["details"]["variable"] == "OPENSCI_MECHANICAL_CATALOG_URL"
+    assert stub.state.paths() == []
+
+
+@pytest.mark.parametrize("path", ["//other.example.org/files/", "/bad path/"])
+def test_a_mechanical_mirror_needs_a_release_path_on_the_manifest_host(online, stub, monkeypatch, path):
+    stub.state.publish_mechanical(OPENSCI_BYTES)
+    manifest = stub.state.mechanical_manifest()
+    manifest["release_path_template"] = path + "{mechanical_version}.json"
+    monkeypatch.setattr(stub.state, "mechanical_manifest", lambda: manifest)
+    report = catalog_service.check_mechanical()
+    assert report["outcome"] == "FAILED" and report["error"]["code"] == "CATALOG_SERVICE_ERROR"
+    assert online.state()["stored"] == {}
+
+
 def test_status_reports_the_store_without_the_network(online, stub):
     stub.state.publish_mechanical(OPENSCI_BYTES)
     _cli("catalog", "sync")

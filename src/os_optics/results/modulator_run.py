@@ -403,7 +403,7 @@ def _analysis(results: Any, device_id: str, surf: SurfaceG, request: Any, out: k
         domain_check = ValidityCheck(parameter="marginal_ray_sine", maximum=validity["limit"], observed=_sig(validity["marginal_ray_sine"]),
                                      within=bool(validity["in_domain"]), code=validity["reason"] if not validity["in_domain"] else None)
         checks.append(domain_check)
-    models = [ModelBasis(model_id=MODEL_ID, name=MODEL_NAME, version=MODULATOR_FIELD_ANALYSIS_VERSION, assumptions=kernel.ASSUMPTIONS,
+    models = [ModelBasis(model_id=MODEL_ID, name=MODEL_NAME, version=MODULATOR_FIELD_ANALYSIS_VERSION, assumptions=tuple(scalars["assumptions"]),
                          validity=tuple(checks))]
     scope = QuantityScope(surface_id=surf.surface_id, wavelength_nm=wavelength)
     quantities: list[Quantity] = []

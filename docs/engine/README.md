@@ -132,6 +132,11 @@ catalog corrections arrive without a new engine release:
   fix); `catalog sync --release V` fetches one release the service still distributes (it becomes active only when no
   release is active); `catalog use V` selects a release already stored on this computer; `catalog import FILE` adds a
   release file on a computer without access to the service.
+* **Mechanical releases.** `catalog sync --mechanical-release VERSION` and `catalog.sync_mechanical(version)` fetch
+  a retained release for a plan. A named release becomes active only if none is active. Use `OPENSCI_MECHANICAL_CATALOG_URL`
+  for a separate manifest or service origin. A manifest HTTP 404 means `NOT_OFFERED`. Other 4xx manifest answers
+  mean `UNAVAILABLE`. Neither fails an ordinary optical sync. An explicit mechanical request needs the requested
+  release to succeed. See [mechanical catalogs](../en/mechanical-catalog.md).
 * **Offline computers.** Copy a catalog release file to the computer and run `os-optics catalog import
   public_optical_catalog.json`.
 * **Several programs at once.** Agents and commands on one computer may share the catalog store; its changes are
@@ -459,6 +464,7 @@ os-optics project update project.json --ops ops.json --expect-hash HASH -o edite
 os-optics project run edited.json --out-dir run2
 os-optics results targets run2                        # every target: assessment, value, unit, bounds, status; in_model_scope
 os-optics results freshness run --project edited.json # HISTORICAL (PHYSICS_CHANGED): the design's optics, sources, planes or compute_budget changed
+os-optics surface sag PROJECT --surface S1 --at 0,3,6  # local profile along +Y, in mm
 os-optics capabilities                                # versions, metrics with units, operations, result queries (JSON)
 ```
 
@@ -2540,7 +2546,7 @@ print(result.status.value, result.targets[0].value)    # the focused 1/e² beam 
 | `ValidationResult`, `ValidationIssue`, `ValidationManifest` | outputs (finite numbers only, structured issues, hashes) |
 | `os_optics.builders` | element factories producing contract objects |
 | `os_optics.compare.compare_results` | cross-runtime comparison within `cross_runtime_rel_tol/abs_tol` |
-| `os-optics doctor` / `capabilities` / `catalog` / `project` / `native` / `workspace` / `interop` / `results` / `export` / `view` / `layout` / `account` / `products` / `resolve` / `resolve-parts` / `resolution` / `order` / `assembly` / `artifacts` / `feedback` / `schema` / `validate` / `compare` | command line: every top-level command (`os-optics --help`, `os-optics COMMAND --help`) |
+| `os-optics doctor` / `capabilities` / `catalog` / `project` / `surface` / `native` / `workspace` / `interop` / `results` / `export` / `view` / `layout` / `account` / `products` / `resolve` / `resolve-parts` / `resolution` / `order` / `assembly` / `artifacts` / `feedback` / `schema` / `validate` / `compare` | command line: every top-level command (`os-optics --help`, `os-optics COMMAND --help`) |
 
 Status vocabulary: `PASS`, `WARNING`, `FAIL`, `UNKNOWN`, `NOT_APPLICABLE`, `OUT_OF_MODEL_SCOPE`.
 
