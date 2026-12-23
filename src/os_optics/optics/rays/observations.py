@@ -353,8 +353,8 @@ class Observations:
         if earlier and pk.power_bound_W is None:
             taken_at = (*taken_at, *dict.fromkeys(at for at, _ in earlier if at not in taken_at))
             taken_upper_W = min(incident_W, correctly_rounded_sum([taken_upper_W or 0.0, *(bound_W for _, bound_W in earlier)]))
-        if pk.gstate.failed_alignment is not None and not pk.chief_obstructed and not self.bounding:
-            # This arrival carries the branch's failed Gaussian state, even with no intervening optic.
+        if counted and pk.gstate.failed_alignment is not None and not pk.chief_obstructed and not self.bounding:
+            # Only a crossing on the active area contributes the failed state to the observation.
             self.accounting.report_gaussian_state(pk, surf)
         self.out.arrivals.append(
             ArrivalRecord(

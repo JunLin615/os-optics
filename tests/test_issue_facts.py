@@ -116,7 +116,8 @@ def test_astigmatic_axes_turned_30_degrees_from_a_fold_plane(radius):
     _twist(result, "surface:M/face", "L#0", "BEAM_AXES_VS_INCIDENCE_PLANE")
 
 
-@pytest.mark.parametrize("branch", ["escape", "dump", "wide", "partial", "blocked", "monitor"])
+@pytest.mark.parametrize("branch", ["escape", "dump", "wide", "partial", "blocked", "monitor", "miss", "miss_absorbing",
+                                     "outside_cone", "miss_then_hit"])
 def test_a_twisted_reflection_only_qualifies_the_arm_that_reads_it(branch):
     """An unused reflected arm cannot change the run status of a valid transmitted beam."""
     from os_optics.contracts import Target
@@ -126,7 +127,10 @@ def test_a_twisted_reflection_only_qualifies_the_arm_that_reads_it(branch):
     axis = 1 / math.sqrt(2)
     split = B.npbs("BS", position=(50, 0, 20), normal=(-axis, axis, 0))
     through = B.observation_plane("T", position=(110, 0, 20), normal=(-1, 0, 0), radius_mm=20)
-    reflected = B.observation_plane("R", position=(50, 68, 20), normal=(0, -1, 0), radius_mm=20)
+    missed = branch in ("miss", "miss_absorbing", "miss_then_hit")
+    reflected = B.observation_plane("R", position=(80 if missed else 50, 68, 20), radius_mm=2, absorbing=branch == "miss_absorbing",
+                                    normal=(axis, -axis, 0) if branch == "outside_cone" else (0, -1, 0),
+                                    acceptance_half_angle_deg=1.0 if branch == "outside_cone" else None)
     parts = [source, split]
     if branch == "dump":
         parts.append(B.beam_dump("D", position=(50, 40, 20), axis=(0, 1, 0)))
@@ -135,11 +139,16 @@ def test_a_twisted_reflection_only_qualifies_the_arm_that_reads_it(branch):
         x = 52 if branch == "blocked" else 50
         parts.append(B.aperture_stop("STOP", position=(x, 24, 20), axis=(0, 1, 0), radius_mm=aperture))
     target = Target(target_id="radius", metric="beam_radius_mm", observation_id="T", maximum=1.0, unit="mm")
-    observations = (through, reflected) if branch in ("monitor", "blocked") else (through,)
+    observations = (through, reflected) if missed or branch in ("monitor", "blocked", "outside_cone") else (through,)
+    if branch == "miss_then_hit":
+        observations += (B.observation_plane("R2", position=(50, 90, 20), normal=(0, -1, 0), radius_mm=2),)
     result = run(ProjectSnapshot(components=tuple(parts), observations=observations, targets=(target,)))
     assert result.targets[0].status.value == "PASS"
     assert result.targets[0].value == pytest.approx(0.4309627296494909)
-    if branch == "monitor":
+    if missed:
+        plane = next(o for o in result.observations if o.observation_id == "R")
+        assert not plane.arrivals and len(plane.outside_active_area) == 1
+    if branch in ("monitor", "outside_cone", "miss_then_hit"):
         assert result.status.value == "OUT_OF_MODEL_SCOPE"
         _twist(result, "surface:BS/coating", "L#0.0", "BEAM_AXES_VS_INCIDENCE_PLANE")
     else:
