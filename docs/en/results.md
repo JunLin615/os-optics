@@ -260,8 +260,9 @@ samples and their weights. For extended scenes and sampling details, see
 
 For contrast measurements on extended scenes, check [subpixel sampling error](../engine/GEOMETRIC_IMAGE.md#contrast-at-subpixel-offsets).
 In a synthetic alternating-column target, dense rendering at a 9/16-pixel chief offset reduced
-modulation from 1 to 0.875 while conserving weight. The benchmark shows how to obtain a
-direct-deposition reference at the same detector pitch.
+modulation from 1 to 0.875 while conserving weight. A checkerboard with that offset on both
+axes gave 0.765625. The benchmark shows how to obtain a direct-deposition reference at the
+same detector pitch.
 
 For a uniform object cone, [direct radiometry](radiometry.md) traces the full transmitted pupil
 at fixed image radii and independently checks finite annuli from the object side.

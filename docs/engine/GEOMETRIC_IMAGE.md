@@ -77,8 +77,9 @@ Conservation alone cannot establish contrast accuracy.
 
 Run the [benchmark](../../benchmarks/bench_geometric_scene.py) from the repository root.
 It prints the envelope and saves the direct and dense measurements for each of
-544 phase and frequency pairs. The [regression tests](../../tests/test_bench_geometric_scene.py)
-check the full scan against the analytical response.
+544 phase and frequency pairs, plus one checkerboard with offsets on both axes.
+The [regression tests](../../tests/test_bench_geometric_scene.py) compare
+the full scan with the analytical response.
 
 ```sh
 python benchmarks/bench_geometric_scene.py --json contrast.json
@@ -122,9 +123,19 @@ each hit at offsets `−t/8` and `(1−t)/8` with weights `1−t` and `t`.
 Linear deposition moves a fraction `a = t(1−t)/8` into each neighboring
 column, leaving `1−2a` in the center. For these interior sinusoids the
 resulting fractional loss in nonzero modulation is `4a sin²(π f)`.
-It peaks halfway between nodes at `sin²(π f)/8`. This envelope applies to
-this horizontal, integer-hit scene. It gives no bound for arbitrary PSFs,
-two-axis offsets, detector edges or comparisons with other optical software.
+It peaks halfway between nodes at `sin²(π f)/8`. This one-axis envelope
+applies to the horizontal, integer-hit scene.
+
+The same interpolation on both axes can lose more contrast. In the
+`checkerboard_9_16` case, illuminate pixels where the row and column sum
+is even and move the chief by 9/16 pixel on each axis. The two interior
+responses multiply. Direct deposition still gives modulation 1, while the
+dense result is `0.875² = 0.765625` (bright/dark 0.8828125/0.1171875).
+The edge spill rises from 32 to 34.9677734375 units. Both ledgers close at
+2048. These synthetic examples give no general accuracy bound for other
+PSFs or detector crops and do not explain differences with other software.
+
+### Choosing a reference
 
 For a quantitative result, compare the contrast difference with the measurement's
 error budget. To obtain a direct reference on a small scene, keep the full source
@@ -132,7 +143,11 @@ shape and field extent. Render disjoint groups of source pixels with all other
 values set to zero, then add the linear detector arrays. Keep the number of
 active pixels per group times the largest ray count in any cell at or below
 the [current direct limit](../../src/os_optics/results/geometric_scene.py) of
-1,000,000 pairs. Eight source rows per group suffice here.
+1,000,000 pairs. With 512 copies of each ray, a group of eight complete
+source rows has at most `8 × 64 × 1024 = 524,288` pairs per cell. For both
+9/16-pixel targets the benchmark checks the summed image, including the
+edges, and all four weight totals against the two-ray direct reference.
+The JSON records the largest errors under `grouped`.
 
 The current API selects the path automatically. For quantitative work we
 recommend adding an **optional direct mode** that processes rays in batches

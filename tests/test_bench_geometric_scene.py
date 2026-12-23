@@ -34,6 +34,31 @@ def test_nyquist_bright_dark_pair_and_weight_ledger(scan):
     assert scan["max_weight_residual"] < 1e-9
 
 
+def test_nyquist_on_both_axes_and_grouped_direct_reference(scan):
+    case = scan["checkerboard_9_16"]
+    expected = (1 - 1 / 8) ** 2
+    assert case["direct"]["modulation"] == pytest.approx(1, abs=1e-12)
+    assert case["dense"]["modulation"] == pytest.approx(expected, abs=1e-12)
+    np.testing.assert_allclose(case["direct"]["pixels"], [1, 0] * 3, atol=1e-12, rtol=0)
+    np.testing.assert_allclose(case["dense"]["pixels"], [(1 + expected) / 2, (1 - expected) / 2] * 3, atol=1e-12, rtol=0)
+    # With a share a displaced to each neighbor, the effective widths after cropping are 63-a
+    # columns (mean over the two hits) and 64-2a rows. Half the checkerboard is lit.
+    a = 1 / 32
+    inside = (63 - a) * (64 - 2 * a) / 2
+    for mode, captured in (("direct", 2016), ("dense", inside)):
+        row = case[mode]
+        assert [row[k] for k in ("launched", "transmitted", "inside", "outside")] == pytest.approx(
+            [2048, 2048, captured, 2048 - captured], abs=1e-9
+        )
+    # A fully lit row group stays below the limit even with every ray copy. Both whole patterns exceed it.
+    for name in ("nyquist_9_16", "checkerboard_9_16"):
+        group = scan[name]["grouped"]
+        assert group["rows_per_group"] == 8
+        assert 8 * 64 * 1024 <= scan["direct_pair_limit"] < 2048 * 1024
+        assert group["max_pixel_error"] < 1e-12
+        assert group["max_weight_error"] < 1e-9
+
+
 def test_phase_and_frequency_envelope(scan):
     phases = np.arange(32) / 32
     np.testing.assert_array_equal(scan["chief_phases_px"], phases)
