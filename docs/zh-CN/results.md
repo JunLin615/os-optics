@@ -30,6 +30,11 @@ os-optics project verify run
 运行摘要和 `manifest.json` 的 `element_models` 列出各元件的光学模型。无论空间光调制器（`MODULATOR`）采用目录模型还是
 项目中声明的模型，其 `fidelity` 均为 `IDEAL_THIN_ELEMENT`（理想薄元件）。
 
+分析微镜阵列时，可查看 `results modulator` 输出的 `arrays.summary.validity.micromirror_interception`。
+它列出同时照亮开、关两种状态的光束。模型按器件平面上的照明分配入射功率。
+在 [24° 入射的条纹示例](../engine/PHYSICS_SCOPE.md#p10n-modulator-field-focal-pattern-directions-and-orders-of-a-pixelated-modulator) 中，
+改按倾斜镜面的投影面积分配后，两个强衍射级次的功率分别增加和减少约 9.5%。即使级次功率标为 `KNOWN`，也依赖这项模型假设。
+
 ## 理解结果
 
 当某个科学量超出元件模型声明的波长、角度或光束范围时，依赖它的目标判定为 `INDETERMINATE`，
