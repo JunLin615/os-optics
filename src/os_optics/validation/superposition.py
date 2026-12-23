@@ -50,7 +50,7 @@ Where those dispersions differ the phase of the degree of coherence also moves w
 cross term at every phase up to that end: within ``+- 2 top |(e_j* . e_k) Integral| (cos a_j + cos a_k) / 2``.
 
 Where the beams cancel (a dark port), the sum is a residue of a few units in the last place of the powers it adds, of
-either sign: a sum or an end of its range within ``CANCELLATION_REL_TOL`` (1e-12) of the beams' powers and the
+either sign. A sum or an end of its range within ``coherence.CANCELLATION_REL_TOL`` (1e-12) of the beams' powers and the
 magnitudes of their cross terms reads 0 W, and ``interference_power_W`` is then ``-incoherent_power_W``.
 
 On an absorbing plane the power is the power the plane detects: ``P_j`` is each beam's detected power
@@ -76,9 +76,9 @@ from ..math.exact_linalg import abs2, cmul, cvdot, det2, solve2
 from ..math.exact_trig import cis
 from ..math.exact_trig import exp as exact_exp
 from ..math.vectors import correctly_rounded_sum, dot, matvec
-from ..optics.interference.coherence import (REVIVAL_NEGLIGIBLE, delay_bound_fs, delays_agree, differing_passes,
-                                              mixed_open_passes, pass_id, phase_open, relative_delay_bound,
-                                              unstated_delay_passes)
+from ..optics.interference.coherence import (REVIVAL_NEGLIGIBLE, cancelled_power_W, delay_bound_fs, delays_agree,
+                                              differing_passes, mixed_open_passes, pass_id, phase_open,
+                                              relative_delay_bound, unstated_delay_passes)
 from ..optics.interference.source_coherence import (LineCoherence, SourceCoherence, SpectrumCoherence, abs_complex,
                                                      pair_model)
 from ..optics.interference.two_beam import listed_passes, open_pass_ids
@@ -91,17 +91,6 @@ CArray = NDArray[np.complex128]
 # A beam whose active-area fraction is below this has part of its power outside the active area, which the whole-plane
 # superposition integral still counts: the result is then flagged.
 FULL_CAPTURE_FRACTION = 1.0 - 1e-6
-#: A coherent sum (or an end of its range) within this fraction of the powers it adds -- the beams' powers and the
-#: magnitudes of their cross terms -- is 0: the cancellation residue of a dark port is a few units in the last place of
-#: those powers, of either sign, and follows the last bits of the poses. Below it the sum reads 0 W, never a negative power.
-CANCELLATION_REL_TOL = 1e-12
-
-
-def _cancelled(power_W: float, scale_W: float) -> float:
-    """``power_W``, or 0 where it lies within the cancellation residue of a sum whose added powers total ``scale_W``
-    (``CANCELLATION_REL_TOL``) or below 0."""
-
-    return 0.0 if power_W <= CANCELLATION_REL_TOL * scale_W else power_W
 
 
 def received_power_W(arrival: ArrivalResult) -> float:
@@ -343,7 +332,7 @@ def superpose(members: list[ArrivalResult], plane: ObservationPlaneFrame, cfg: N
     open_terms = 0.0  # the largest magnitude of the cross terms whose phase is open (module docstring)
     open_passes: set[str] = set()  # the passes that leave those phases open
     at_convention = 0.0  # those cross terms at the trace's default interface phases
-    added = incoherent  # the powers the sum adds: the beams' and the magnitudes of the cross terms (``_cancelled``)
+    added = incoherent  # Scale for cancelled_power_W includes the beams' powers and the magnitudes of the cross terms.
     assumed: list[Assumed] = []  # the conventions the sum stands on (value_basis)
     delayed = False  # a pair's degree of coherence is at its traced delay within a range (bounded or unbounded passes)
     bounded_at: set[str] = set()  # the passes of bounded group delay the pairs meet differently (the traced delay stands there)
@@ -430,7 +419,8 @@ def superpose(members: list[ArrivalResult], plane: ObservationPlaneFrame, cfg: N
     total = incoherent + interference
     # (the ends of the range: a cancellation residue of the powers they add, the bounds' included, reads 0)
     ranged = added + below + above + open_terms
-    least, most = _cancelled(total - below - open_terms, ranged), _cancelled(total + above + open_terms, ranged)
+    least = cancelled_power_W(total - below - open_terms, ranged)
+    most = cancelled_power_W(total + above + open_terms, ranged)
     path_known = all(m.beam.optical_path_length_mm is not None for m in members)
     if open_terms > 0.0 and not path_known:
         # (a cross term of open phase behind an element that states no optical path: no phase is formed, so no value; the
@@ -452,7 +442,7 @@ def superpose(members: list[ArrivalResult], plane: ObservationPlaneFrame, cfg: N
     entry = ValueBasis(kind=ValueKind.ESTIMATE, assumed=_merged(assumed)) if assumed else None
     # (the sum at its conventions; within the cancellation residue it reads 0 and its cross terms the beams' powers back)
     value = total + at_convention
-    cancelled = _cancelled(value, added)
+    cancelled = cancelled_power_W(value, added)
     interference_W = interference + at_convention if cancelled == value else cancelled - incoherent
     return CoherentSuperposition(status=worst(statuses, empty=Status.PASS), total_power_W=cancelled,
                                  interference_power_W=interference_W, issue_codes=tuple(sorted(codes)), **bounds, **base,

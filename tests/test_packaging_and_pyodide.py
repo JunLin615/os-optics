@@ -1203,8 +1203,11 @@ def json_api_calls() -> dict[str, list]:
     fixtures = Path(__file__).resolve().parent / "fixtures" / "prescriptions"
     cooke = (fixtures / "cooke_triplet.csv").read_text(encoding="utf-8")
     inch = (fixtures / "doublet_singlet_inch.csv").read_text(encoding="utf-8")
+    air_band = ("#! wavelengths_in = AIR\n#! temperature_c = 20\n#! pressure_pa = 101325\n"
+                "#! wavelength_min_nm = 486.1327\n#! wavelength_max_nm = 656.2725\n")
     calls: dict[str, list] = {
         "import_cooke": ["import_prescription", [cooke, {"model_id": "cooke"}]],
+        "import_air_band": ["import_prescription", [air_band + cooke, {"model_id": "fc"}]],
         "import_inch": ["import_prescription", [inch, {"model_id": "ds"}]],
         "import_refused_label": ["import_prescription", ["surface,radius,thickness,material,semi_diameter\nFl\u00e4che1,50,5,N-BK7,10\n"
                                                          "2,-50,5,,10\n", {}]],
@@ -2573,6 +2576,8 @@ def test_the_other_json_api_entry_points_in_pyodide_are_identical_to_native(pyod
     assert browser["solids_invalid"]["status"] == "INVALID" and browser["section_import_xz_svg"]["svg"].startswith("<svg")
     assert browser["import_refused_label"]["error"]["problems"][0]["code"] == "VALUE_INVALID"
     assert browser["import_refused_units"]["error"]["problems"][0]["code"] == "UNITS_CONFLICT"
+    band = browser["import_air_band"]["report"]["wavelength_band_nm"]
+    assert (band["min_nm"], band["max_nm"]) == ("486.266176", "656.450687")
     # (an answered analysis completed, the unstable cavity too: its quantities outside the model say so themselves)
     assert browser["cavity_stable"]["execution"]["outcome"] == "COMPLETED" and browser["cavity_unstable"]["execution"]["outcome"] == "COMPLETED"
     assert browser["cavity_refused"]["error"]["code"] == "CAVITY_ANALYSIS_INVALID"

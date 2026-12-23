@@ -55,6 +55,11 @@ Read these dimensions separately:
 | Freshness | `CURRENT`, `HISTORICAL` or `UNDETERMINED`, with reason codes | Whether the saved run corresponds to the supplied Project |
 | Commercial result | The response to configuration or order commands | What can be purchased or ordered under that operation's conditions |
 
+The run summary and `manifest.json` include a `status_note` explaining the overall diagnostic severity.
+For example, if one target fails and another passes, the run can show `FAIL` beside the passing target.
+Read `targets[].assessment` in the run summary to see which requirements were met.
+In a saved run, look for `simulation.target_outcomes[].assessment` in `local_validation.json`.
+
 An aggregate `PASS` does not answer all five questions. A completed run can have an
 unmet optional target and still contain useful quantities. Read applicability on the
 quantity or target you use: an unrelated scope issue does not invalidate every
@@ -180,14 +185,23 @@ Exports include monitors, arrivals, rays, paths, segments, power budgets, superp
 os-optics project example --kind focus > focus.json
 os-optics project run focus.json --out-dir run-focus
 os-optics results imaging run-focus --monitor focal_plane
+os-optics results imaging run-focus --monitor focal_plane --format text
 os-optics results ghosts run-focus --monitor focal_plane
 ```
 
 `results imaging` gives the point spread function, MTF and encircled energy of every field
-at an image plane; `results ghosts` lists the ghost images formed by reflections at lens and
-window faces, with a bound on the light of the ghosts not listed. Each prints an
-`opensci.analysis_result` document: quantities with their state, interval and convergence
-evidence, the models used with their validity checks, and a completeness statement.
+at an image plane. `results ghosts` lists the ghost images formed by reflections at lens and
+window faces, with a bound on the light of the ghosts not listed. Both commands default to an
+`opensci.analysis_result` JSON document with each quantity's state, interval and convergence
+evidence, model validity checks and a completeness statement.
+
+To read the MTF at 50 or 100 cycles/mm, use `results imaging` with `--format text`.
+Each quantity with a `values_ref` gets one line with its state and point count. MTF and OTF
+lines show the frequency range and `@50` and `@100` values where available. Each polychromatic
+OTF sample counts once and appears as `(real,imaginary)`. The command uses exact samples or
+linearly interpolates each component between adjacent samples. It skips frequencies outside the
+range and gaps with missing values. A geometric MTF marked `OUT_OF_MODEL_SCOPE` and `ESTIMATE`
+keeps its reason and guidance on the same line. Use `--format json` for all samples and scalar quantities.
 
 During an automatic pupil search, if some rays are blocked but others at the launch disc's rim still
 reach the image plane, the analysis expands the disc. If the grid still cannot enclose the pupil,
