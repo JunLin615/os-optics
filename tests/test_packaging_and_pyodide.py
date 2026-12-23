@@ -2265,6 +2265,8 @@ def test_the_browser_json_api_is_semantically_identical_to_native(pyodide_run, t
                                                                              "monitor": monitors["result"][0]["observation_id"]})
         if name.startswith("ghost_"):  # the ghost-path analysis, as the harness asks for it
             native_results["ghosts"] = json_api.run_results(want["files"], {"kind": "ghosts", "monitor": "image"})
+        if name == "ghost_on_a_plane":
+            native_results["imaging"] = json_api.run_results(want["files"], {"kind": "imaging", "monitor": "T", "request": {"wavelengths_nm": [780.0, 779.0]}})
         if name.startswith("field_"):  # the field propagation of a sampled field, as the harness asks for it
             native_results["field"] = json_api.run_results(want["files"], {"kind": "field", "monitor": "P"})
         assert _close_documents(got.pop("results"), json.loads(json.dumps(native_results))), name
@@ -2447,6 +2449,12 @@ def test_the_browser_reports_the_plane_states_the_marker_and_the_withheld_bound(
         assert (outcome["target_id"], outcome["assessment"], outcome["value"]) == (target, assessment, None)
     (row,) = summary("ghost_on_a_plane")["observations"]
     assert row["power_upper_bound_W"] <= 1e-3
+    imaging = cases["ghost_on_a_plane"]["results"]["imaging"]["result"]
+    assert not imaging["quantities"]
+    (outside,) = imaging["arrays"]["omitted_fields"]
+    assert (outside["reason"], outside["line_id"]) == ("OUTSIDE_ACTIVE_AREA", "SRC#0")
+    (unmatched,) = imaging["arrays"]["unmatched_wavelengths"]
+    assert (unmatched["reason"], unmatched["wavelength_nm"], unmatched["nearest_wavelength_nm"]) == ("WAVELENGTH_NOT_MATCHED", 779.0, 780.0)
     (row,) = summary("tail_energy_flow")["observations"]
     assert 2.71e-7 <= row["power_upper_bound_W"] <= 2.76e-7
 

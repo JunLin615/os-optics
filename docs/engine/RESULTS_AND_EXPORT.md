@@ -1432,6 +1432,16 @@ the modulated field direction and all along the orthogonal one; the summary stat
 `polarization` and, for such a beam, `fraction_bounds` instead of `fractions`); the maps, the order table and the device-plane field take an
 equal split and are `UNKNOWN` with an estimate's value basis.
 
+**Mixed micromirror states.** When a contributing beam lights both on and off mirrors,
+`arrays.summary.validity.micromirror_interception.beam_indices` lists the zero-based indices into `arrays.summary.beams`
+of all such beams. `power_basis` is `DEVICE_PLANE` and `tilted_area_weighted` is false. The model assumptions explain that
+the local incidence angle on each tilted mirror does not change the incident flux assigned to its state. The field is
+absent for an LCOS and when each beam lights at most one mirror state.
+
+A `KNOWN` order power uses the stated model. In the 24-degree stripe example in [P10n](PHYSICS_SCOPE.md#p10n-modulator-field-focal-pattern-directions-and-orders-of-a-pixelated-modulator),
+weighting by the projected mirror area would change two strong orders by +9.46% and −9.45% at the same total power.
+This example gives no general bound on a device's order powers.
+
 **Document.** An analysis document (`os-optics schema analysis-result`): `identity` (Engine build, the run's `engine_input_hash` and
 `run_result_hash`, `settings_hash`), `models` (basis `scalar_fraunhofer_pixelated_modulator` with its validity checks: `pitch_over_wavelength_x/y`,
 `beam_radius_pitches` (at least 4), `polarization_unknown_beams` for an LCOS, `medium_index`, `marginal_ray_sine` for a focal plane and
@@ -1495,6 +1505,27 @@ The reply is an analysis document (`os-optics schema analysis-result`) bound to 
 its model basis (`models`: the geometric ray bundle, the geometric MTF and the scalar or vector Debye integral with their validity checks) and its convergence against twice the rays
 per axis (with `convergence` true). `arrays` holds per field `rays` (launch disc, `pupil` -- `APERTURE` or `LAUNCH_DISC` -- and `pupil_search_radii`, rays arrived, path and crossing, reference point, axes, sphere radius), `psf` (window share of the light, half width, samples,
 peak, Nyquist and cut-off frequencies, kernel; with `include_psf_map` the map in 1/µm²) and `encircled_energy`. `settings.random_seed` is null: the sampling is deterministic.
+
+Imaging also writes two selection lists under `arrays` when nonempty. Older documents may omit both even when a line was left out.
+Neither list changes the settings hash, adds a measurement or changes the execution outcome.
+
+- `omitted_fields` records `reason` `OUTSIDE_ACTIVE_AREA` only for default fields (`fields` absent or null).
+  A source with any arrival at this plane already has all its requested lines retraced.
+  For the remaining sources, the plane's `outside_active_area` supplies one record per line
+  matching the wavelength and crossing filters. Each record gives `line_id`, `source_id`, `spectral_index`,
+  `wavelength_nm`, `observation_id`, `path_id`, `crossing_index`, `uv_mm` and `miss_distance_mm`.
+  Branches and polarization components share a line. The example hit is the last matching crossing
+  on the lexicographically first matching path. A named source is retraced explicitly.
+  A named non-beam source keeps its `<source>.field` quantity with reason `FIELD_NOT_A_BEAM_SOURCE`.
+- `unmatched_wavelengths` gives `reason` `WAVELENGTH_NOT_MATCHED` and the requested `wavelength_nm`
+  for each entry with no line within 1e-6 nm, in request order including repetitions.
+  Matching considers the named sources, or by default the sources with arrivals and the clipped lines
+  above, before filtering by wavelength. A clipped match therefore counts only as an aperture omission.
+  `nearest_line_id` and `nearest_wavelength_nm` identify the closest candidate and are both null
+  when none exists. Ties prefer the lower wavelength, then a selected line, then source id and spectral
+  index. The nearest line is advisory and never selected implicitly. In polychromatic mode,
+  a missing or ambiguous wavelength for a selected beam source still fails the request with
+  `IMAGING_INVALID` before an analysis document is available.
 
 For each grid, `rays.launch_rim_arrivals` counts arrivals within one pitch of the launch circle. A stated radius fixes the incident disc even when this count is positive.
 Automatic sampling expands a partly vignetted disc until the rim clears. If it cannot establish that margin, `<source>#<index>.field` gives

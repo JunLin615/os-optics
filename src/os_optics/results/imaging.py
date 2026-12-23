@@ -57,7 +57,8 @@ value's convergence is ``NONE`` (not checked). With ``diffraction`` false the po
 diffraction quantities are ``NOT_COMPUTED`` (reason ``NOT_REQUESTED``) and the geometric and wavefront quantities are those of
 the full analysis, with their states and reasons where a field lacks its wavefront or its geometric quantities (a thin
 ideal lens, a source's two polarization components that part). A request that keeps both at their defaults is the full
-analysis, and its settings do not name them.
+analysis, and its settings do not name them. The arrays name default lines left out by the plane aperture
+(``omitted_fields``) and requests with no matching line (``unmatched_wavelengths``) where either occurs.
 
 With ``polychromatic`` true, the first selected source line sets a shared frame. The per-line curves above keep their own
 frames. A second set of transfer curves combines the DC-normalized complex OTFs in the shared frame and reports both pupil
@@ -80,6 +81,7 @@ from ..contracts.analysis import AnalysisResultV1, Convergence, ConvergenceMetho
 from ..contracts.basis import Assumed, ValueBasis, merge_bases
 from ..contracts.imaging import LAUNCH_SEARCH_DEFAULT_RADII, MAX_LAUNCH_GRID, MAX_PSF_SAMPLES, ImagingRequestV1
 from ..contracts.request import ValidationRequest
+from ..contracts.results import ObservationResult, OutsideCrossing
 from ..diffraction.debye import scattered_at_points, scattered_on_grid
 from ..diffraction.metrics import maximize, radius_for_fraction
 from ..diffraction.objective import sphere_field
@@ -580,9 +582,55 @@ def _encircled(image: np.ndarray, a: np.ndarray, centre: tuple[float, float], re
 # ---------------------------------------------------------------------------------------------- the analysis
 
 
-def _fields(results: Any, monitor: str, request: ImagingRequestV1) -> tuple[list[tuple[str, float, int]], dict[tuple[str, float], str], list[str]]:
-    """The (source, wavelength, spectral index) lines to analyse, the run's strongest path of each at the plane, and the sources
-    asked for that are not beam sources."""
+#: A requested wavelength matches a spectral line within this, in nm.
+WAVELENGTH_MATCH_NM = 1e-6
+_Line = tuple[str, float, int]  # source, wavelength (nm), spectral index
+
+
+def _matches(wavelength: float, requested: tuple[float, ...] | None) -> bool:
+    return requested is None or any(abs(wavelength - w) <= WAVELENGTH_MATCH_NM for w in requested)
+
+
+def _selection_notes(results: Any, observation: ObservationResult, request: ImagingRequestV1, candidates: list[_Line]) -> dict[str, Any]:
+    """Explain omissions without changing the lines traced or substituting the nearest wavelength."""
+
+    notes: dict[str, Any] = {}
+    outside: dict[_Line, OutsideCrossing] = {}
+    if request.fields is None and observation.outside_active_area:
+        # A source with any arrival is already retraced at *all* its requested wavelengths. Join by the full path id:
+        # source ids may contain punctuation, and branches and polarization components belong to the same line.
+        selected = {source for source, _, _ in candidates}
+        paths = {p.path_id: p for p in results.result.paths}
+        for hit in sorted(observation.outside_active_area, key=lambda h: (h.path_id, -h.crossing_index)):
+            if request.crossing_index is not None and hit.crossing_index != request.crossing_index:
+                continue
+            path = paths.get(hit.path_id)
+            if path is not None and path.source_id not in selected:
+                outside.setdefault((path.source_id, path.wavelength_nm, path.spectral_index), hit)
+        for (source, wavelength, index), hit in sorted(outside.items()):
+            if _matches(wavelength, request.wavelengths_nm):
+                notes.setdefault("omitted_fields", []).append({
+                    "reason": "OUTSIDE_ACTIVE_AREA", "line_id": root_path_id(source, index), "source_id": source,
+                    "spectral_index": index, "wavelength_nm": wavelength, "observation_id": observation.observation_id,
+                    "path_id": hit.path_id, "crossing_index": hit.crossing_index, "uv_mm": list(hit.uv_mm),
+                    "miss_distance_mm": hit.miss_distance_mm,
+                })
+    if request.wavelengths_nm is not None:
+        # An exact match to a clipped line is an aperture omission only. Prefer a selected line at the same wavelength.
+        available = [*candidates, *outside]
+        for target in request.wavelengths_nm:
+            nearest = min(available, key=lambda line: (abs(line[1] - target), line[1], line in outside, line[0], line[2]), default=None)
+            if nearest is None or abs(nearest[1] - target) > WAVELENGTH_MATCH_NM:
+                notes.setdefault("unmatched_wavelengths", []).append({
+                    "reason": "WAVELENGTH_NOT_MATCHED", "wavelength_nm": target,
+                    "nearest_line_id": root_path_id(nearest[0], nearest[2]) if nearest else None,
+                    "nearest_wavelength_nm": nearest[1] if nearest else None,
+                })
+    return notes
+
+
+def _fields(results: Any, monitor: str, request: ImagingRequestV1) -> tuple[list[_Line], dict[tuple[str, float], str], list[str], dict[str, Any]]:
+    """Lines to analyse, the strongest path of each at the plane, named non-beam sources and selection diagnostics."""
 
     observation = results._observation(monitor)
     preferred: dict[tuple[str, float], str] = {}
@@ -597,20 +645,18 @@ def _fields(results: Any, monitor: str, request: ImagingRequestV1) -> tuple[list
     for path in results.result.paths:  # the run's beam paths: its Gaussian sources' spectral lines (an extended emitter has none)
         beam_sources.setdefault(path.source_id, {}).setdefault(path.wavelength_nm, path.spectral_index)
     wanted = list(request.fields) if request.fields is not None else sorted({source for source, _ in preferred})
-    lines = []
+    candidates = []
     refused = []
     for source in wanted:
         if source not in beam_sources:
             refused.append(source)
             continue
         for wavelength, index in beam_sources[source].items():
-            if request.wavelengths_nm is None or any(abs(wavelength - w) <= WAVELENGTH_MATCH_NM for w in request.wavelengths_nm):
-                lines.append((source, wavelength, index))
-    return lines, preferred, refused
+            candidates.append((source, wavelength, index))
+    lines = [line for line in candidates if _matches(line[1], request.wavelengths_nm)]
+    return lines, preferred, refused, _selection_notes(results, observation, request, candidates)
 
 
-#: A requested wavelength matches a spectral line within this, in nm.
-WAVELENGTH_MATCH_NM = 1e-6
 #: The quantities of a field fixed by the traced geometry alone (the image-space cone; the spot, an unweighted mean over the
 #: rays that arrive; the wavefront, a sum of indices times lengths): a finding about a coefficient -- a coating's power or
 #: polarization data (``local.validity.MODEL_SCOPE_AFFECTS``) -- leaves them as the trace computed them. Every other
@@ -731,7 +777,7 @@ def imaging(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
     if results.request is None:
         raise ResultsError("REQUEST_NOT_AVAILABLE", "this run carries no Engine request (engine_request.json): its light cannot be traced again")
     plane = results._observation(monitor).plane
-    lines, preferred, refused = _fields(results, monitor, parsed)
+    lines, preferred, refused, selection_notes = _fields(results, monitor, parsed)
     spectra = {}
     if parsed.polychromatic:
         components = ValidationRequest.model_validate(results.request).project.components
@@ -761,6 +807,7 @@ def imaging(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
         "axes": "tangential: the projection of the image plane's normal on that plane (the image plane's u axis on axis); sagittal: axis x tangential",
         "units": "um for positions, cycles/mm for frequencies, waves at the field's wavelength for the wavefront, 1/um^2 for the normalized point spread function",
     }}
+    arrays.update(selection_notes)
     for source in refused:
         quantities.append(Quantity(quantity_id=f"{source}.field", name="imaging field", scope=QuantityScope(source_id=source, observation_id=monitor),
                                    state=QuantityState.NOT_APPLICABLE, reason="FIELD_NOT_A_BEAM_SOURCE", basis=GEOMETRIC_MODEL_ID,

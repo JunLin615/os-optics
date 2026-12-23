@@ -31,6 +31,7 @@ for lens in lenses[:5]:
 | `os-optics catalog status` | Read the local store's active and saved releases |
 | `os-optics catalog check` | Check the service for the current release |
 | `os-optics catalog sync` | Download and activate the current release |
+| `os-optics catalog sync --mechanical-release VERSION` | Fetch the [mechanical release](mechanical-catalog.md) bound to a plan and keep the active release |
 | `os-optics catalog verify` | Verify the locally stored files |
 | `os-optics catalog use VERSION` | Activate an already stored release |
 | `os-optics catalog import catalog.json` | Import a catalog release file for offline use |
