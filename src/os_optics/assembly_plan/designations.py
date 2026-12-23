@@ -20,7 +20,7 @@ def interface_thread(thread: str) -> str:
 
 
 def same_board_thread(first: str, second: str) -> bool:
-    """Match the two spellings of an imperial fraction without equating arbitrary supplier codes."""
+    """Treat slash and hyphen spellings of a numeric imperial thread as equivalent."""
 
     if first == second:
         return True
