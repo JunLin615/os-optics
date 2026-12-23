@@ -41,8 +41,9 @@ keeps its Project, request and report beside it.
 
 **Rays.** [`sequential.py`](../../src/os_optics/results/sequential.py) traces every field and colour through the faces in
 order with the Engine's own intersection, refraction and power transmission. It accepts planes, sphere caps, conics and even
-aspheres up to the order the surface contract allows, cemented interfaces, one aperture stop, rotationally symmetric opaque
-obstructions and element walls. Every ray that does not arrive carries one reason:
+aspheres up to the order the surface contract allows, cemented interfaces, planar stops with an aperture, opaque obstructions
+and element walls. Light starts at infinity, so a body anywhere ahead of the lens can block it. Every ray that does not arrive carries
+one reason:
 
 | `lost[].reason` | Meaning |
 | --- | --- |
@@ -119,7 +120,8 @@ clearances, track length and rear clearance over the full radial interval, on th
 Each extremum has a `value_mm`, reached at the listed points, and a `bound_mm`, which no point of the surface passes. Compare a limit
 with `bound_mm` to show that it holds and with `value_mm` to show that it is broken. `summary.status` is `CLEAR`,
 `CONFLICT`, `INVALID_SURFACE` or `UNRESOLVED`. Two faces on one axis are measured along that axis, others along the train axis.
-`nonadjacent` compares faces, and a stop's plate with a face, that extend past a smaller element between them.
+`nonadjacent` compares faces, and a stop's plate with a face, that meet where no face between them reaches, because that face
+is smaller or decentred.
 Contacts within the aperture tolerance are `TOUCHING`. Rounding allowances are floating-point estimates, not directed rounding.
 
 ## Not covered

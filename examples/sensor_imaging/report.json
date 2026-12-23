@@ -1329,8 +1329,8 @@
      "colours": [
       {
        "wavelength_nm": 486.13,
-       "transmitted_dc_mm2": 31.65033849067128,
-       "clear_area_mm2": 38.46173719466684,
+       "transmitted_dc_mm2": 31.65033849067125,
+       "clear_area_mm2": 38.461737194666796,
        "rays": {
         "launched": 16641,
         "passed": 11945,
@@ -1348,14 +1348,14 @@
         ]
        },
        "lit_samples": 11945.0,
-       "aim_error_pitch": 0.009738680301295153,
-       "partner_error_pitch": 0.009790096345744894,
-       "largest_phase_step_rad": 0.08702860003842838
+       "aim_error_pitch": 0.009738680301328257,
+       "partner_error_pitch": 0.009790096345796587,
+       "largest_phase_step_rad": 0.08702860013026559
       },
       {
        "wavelength_nm": 587.56,
-       "transmitted_dc_mm2": 31.807856050299367,
-       "clear_area_mm2": 38.46173719466684,
+       "transmitted_dc_mm2": 31.807856050299332,
+       "clear_area_mm2": 38.461737194666796,
        "rays": {
         "launched": 16641,
         "passed": 11945,
@@ -1373,14 +1373,14 @@
         ]
        },
        "lit_samples": 11945.0,
-       "aim_error_pitch": 0.008139003652039565,
-       "partner_error_pitch": 0.008138043994684896,
-       "largest_phase_step_rad": 0.0684801910868924
+       "aim_error_pitch": 0.008139003651973368,
+       "partner_error_pitch": 0.008138043994560732,
+       "largest_phase_step_rad": 0.06848019131484218
       },
       {
        "wavelength_nm": 656.27,
-       "transmitted_dc_mm2": 31.873619197698744,
-       "clear_area_mm2": 38.46173719466684,
+       "transmitted_dc_mm2": 31.87361919769871,
+       "clear_area_mm2": 38.461737194666796,
        "rays": {
         "launched": 16641,
         "passed": 11945,
@@ -1398,9 +1398,9 @@
         ]
        },
        "lit_samples": 11945.0,
-       "aim_error_pitch": 0.007549798691039049,
-       "partner_error_pitch": 0.007614329971958928,
-       "largest_phase_step_rad": 0.07483663293220133
+       "aim_error_pitch": 0.007549798691121805,
+       "partner_error_pitch": 0.007614329971990011,
+       "largest_phase_step_rad": 0.07483663286417341
       }
      ]
     }
@@ -1445,8 +1445,8 @@
      "colours": [
       {
        "wavelength_nm": 486.13,
-       "transmitted_dc_mm2": 31.545315573509082,
-       "clear_area_mm2": 38.34582069914503,
+       "transmitted_dc_mm2": 31.54531557350905,
+       "clear_area_mm2": 38.34582069914499,
        "rays": {
         "launched": 16641,
         "passed": 11909,
@@ -1464,14 +1464,14 @@
         ]
        },
        "lit_samples": 11909.0,
-       "aim_error_pitch": 0.0009917226993176177,
-       "partner_error_pitch": 0.0010054512340145075,
-       "largest_phase_step_rad": 0.0981516320617112
+       "aim_error_pitch": 0.000991722699110738,
+       "partner_error_pitch": 0.0010054512338272365,
+       "largest_phase_step_rad": 0.0981516316943345
       },
       {
        "wavelength_nm": 587.56,
-       "transmitted_dc_mm2": 31.702400701586278,
-       "clear_area_mm2": 38.34582069914503,
+       "transmitted_dc_mm2": 31.702400701586242,
+       "clear_area_mm2": 38.34582069914499,
        "rays": {
         "launched": 16641,
         "passed": 11909,
@@ -1489,14 +1489,14 @@
         ]
        },
        "lit_samples": 11909.0,
-       "aim_error_pitch": 0.0016215541803890855,
-       "partner_error_pitch": 0.0017336916225102752,
-       "largest_phase_step_rad": 0.10741244261141758
+       "aim_error_pitch": 0.0016215541803063342,
+       "partner_error_pitch": 0.0017336916223957943,
+       "largest_phase_step_rad": 0.1074124426874008
       },
       {
        "wavelength_nm": 656.27,
-       "transmitted_dc_mm2": 31.767982196768674,
-       "clear_area_mm2": 38.34582069914503,
+       "transmitted_dc_mm2": 31.767982196768642,
+       "clear_area_mm2": 38.34582069914499,
        "rays": {
         "launched": 16641,
         "passed": 11909,
@@ -1514,9 +1514,9 @@
         ]
        },
        "lit_samples": 11909.0,
-       "aim_error_pitch": 0.001842782095761455,
-       "partner_error_pitch": 0.0018955577874190759,
-       "largest_phase_step_rad": 0.09857501291304771
+       "aim_error_pitch": 0.0018427820957531808,
+       "partner_error_pitch": 0.0018955577873461678,
+       "largest_phase_step_rad": 0.09857501298107563
       }
      ]
     }
@@ -1561,8 +1561,8 @@
      "colours": [
       {
        "wavelength_nm": 486.13,
-       "transmitted_dc_mm2": 31.544739490762783,
-       "clear_area_mm2": 38.34582069914503,
+       "transmitted_dc_mm2": 31.54473949076275,
+       "clear_area_mm2": 38.34582069914499,
        "rays": {
         "launched": 16641,
         "passed": 11909,
@@ -1580,14 +1580,14 @@
         ]
        },
        "lit_samples": 11909.0,
-       "aim_error_pitch": 0.0009407442817209181,
-       "partner_error_pitch": 0.0008086383017402445,
-       "largest_phase_step_rad": 0.2582712336265054
+       "aim_error_pitch": 0.0009407442817522541,
+       "partner_error_pitch": 0.0008086383019387021,
+       "largest_phase_step_rad": 0.2582712339938533
       },
       {
        "wavelength_nm": 587.56,
-       "transmitted_dc_mm2": 31.701831248819076,
-       "clear_area_mm2": 38.34582069914503,
+       "transmitted_dc_mm2": 31.701831248819047,
+       "clear_area_mm2": 38.34582069914499,
        "rays": {
         "launched": 16641,
         "passed": 11909,
@@ -1605,14 +1605,14 @@
         ]
        },
        "lit_samples": 11909.0,
-       "aim_error_pitch": 0.0015426704328628821,
-       "partner_error_pitch": 0.0015450831856878536,
-       "largest_phase_step_rad": 0.14074998912023942
+       "aim_error_pitch": 0.0015426704327792982,
+       "partner_error_pitch": 0.001545083185677406,
+       "largest_phase_step_rad": 0.14074998919622267
       },
       {
        "wavelength_nm": 656.27,
-       "transmitted_dc_mm2": 31.767414659712966,
-       "clear_area_mm2": 38.34582069914503,
+       "transmitted_dc_mm2": 31.76741465971293,
+       "clear_area_mm2": 38.34582069914499,
        "rays": {
         "launched": 16641,
         "passed": 11909,
@@ -1630,9 +1630,9 @@
         ]
        },
        "lit_samples": 11909.0,
-       "aim_error_pitch": 0.001803771124481527,
-       "partner_error_pitch": 0.0018360929149895714,
-       "largest_phase_step_rad": 0.13073793268784947
+       "aim_error_pitch": 0.0018037711244980785,
+       "partner_error_pitch": 0.0018360929149477483,
+       "largest_phase_step_rad": 0.13073793248376558
       }
      ]
     }
@@ -1677,8 +1677,8 @@
      "colours": [
       {
        "wavelength_nm": 486.13,
-       "transmitted_dc_mm2": 31.545036476585388,
-       "clear_area_mm2": 38.34582069914503,
+       "transmitted_dc_mm2": 31.545036476585366,
+       "clear_area_mm2": 38.34582069914499,
        "rays": {
         "launched": 16641,
         "passed": 11909,
@@ -1696,14 +1696,14 @@
         ]
        },
        "lit_samples": 11909.0,
-       "aim_error_pitch": 0.0009545322819470858,
-       "partner_error_pitch": 0.0009266097727392765,
-       "largest_phase_step_rad": 0.17274425234136181
+       "aim_error_pitch": 0.0009545322819575092,
+       "partner_error_pitch": 0.0009266097726142003,
+       "largest_phase_step_rad": 0.1727442522495246
       },
       {
        "wavelength_nm": 587.56,
-       "transmitted_dc_mm2": 31.702124878811443,
-       "clear_area_mm2": 38.34582069914503,
+       "transmitted_dc_mm2": 31.70212487881141,
+       "clear_area_mm2": 38.34582069914499,
        "rays": {
         "launched": 16641,
         "passed": 11909,
@@ -1721,14 +1721,14 @@
         ]
        },
        "lit_samples": 11909.0,
-       "aim_error_pitch": 0.0015970793996060277,
-       "partner_error_pitch": 0.001699832766274943,
+       "aim_error_pitch": 0.0015970793995312325,
+       "partner_error_pitch": 0.0016998327661498288,
        "largest_phase_step_rad": 0.1260842671226311
       },
       {
        "wavelength_nm": 656.27,
-       "transmitted_dc_mm2": 31.767707324087866,
-       "clear_area_mm2": 38.34582069914503,
+       "transmitted_dc_mm2": 31.767707324087834,
+       "clear_area_mm2": 38.34582069914499,
        "rays": {
         "launched": 16641,
         "passed": 11909,
@@ -1746,9 +1746,9 @@
         ]
        },
        "lit_samples": 11909.0,
-       "aim_error_pitch": 0.001841470573828697,
-       "partner_error_pitch": 0.0018903786766118998,
-       "largest_phase_step_rad": 0.11673071659581924
+       "aim_error_pitch": 0.0018414705736874508,
+       "partner_error_pitch": 0.0018903786764553876,
+       "largest_phase_step_rad": 0.11673071652779127
       }
      ]
     }
@@ -1814,52 +1814,52 @@
         "status": "MODELED",
         "unit": "1",
         "basis": "modulus of the flux-weighted complex transfer over all colours",
-        "value": 0.49461181850330105,
+        "value": 0.49461181850387603,
         "numerical": {
          "pupil_samples": [
           65,
           129
          ],
          "values": [
-          0.4917957534351995,
-          0.49461181850330105
+          0.4917957534346751,
+          0.49461181850387603
          ],
          "differences": [
-          0.0028160650681015587
+          0.002816065069200957
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
          "converged": true
         },
         "transfer": [
-         0.4742115113125325,
-         0.1405855381674314
+         0.4742115113127292,
+         0.14058553816879077
         ]
        },
        "sagittal": {
         "status": "MODELED",
         "unit": "1",
         "basis": "modulus of the flux-weighted complex transfer over all colours",
-        "value": 0.5010840938439095,
+        "value": 0.5010840938433021,
         "numerical": {
          "pupil_samples": [
           65,
           129
          ],
          "values": [
-          0.49900116852766,
-          0.5010840938439095
+          0.4990011685271314,
+          0.5010840938433021
          ],
          "differences": [
-          0.0020829253162494843
+          0.002082925316170714
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
          "converged": true
         },
         "transfer": [
-         0.5010840278416948,
-         -0.0002571873160739797
+         0.5010840278410874,
+         -0.00025718731609243806
         ]
        }
       }
@@ -1968,52 +1968,52 @@
         "status": "MODELED",
         "unit": "1",
         "basis": "modulus of the flux-weighted complex transfer over all colours",
-        "value": 0.6903229164782123,
+        "value": 0.6903229164790413,
         "numerical": {
          "pupil_samples": [
           65,
           129
          ],
          "values": [
-          0.6896961087410457,
-          0.6903229164782123
+          0.6896961087413204,
+          0.6903229164790413
          ],
          "differences": [
-          0.0006268077371666125
+          0.0006268077377209469
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
          "converged": true
         },
         "transfer": [
-         0.6745469866638415,
-         0.14673817430279035
+         0.6745469866648491,
+         0.14673817430205827
         ]
        },
        "sagittal": {
         "status": "MODELED",
         "unit": "1",
         "basis": "modulus of the flux-weighted complex transfer over all colours",
-        "value": 0.8562362065256724,
+        "value": 0.8562362065253287,
         "numerical": {
          "pupil_samples": [
           65,
           129
          ],
          "values": [
-          0.8578058196989302,
-          0.8562362065256724
+          0.8578058196991569,
+          0.8562362065253287
          ],
          "differences": [
-          0.0015696131732577667
+          0.0015696131738281993
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
          "converged": true
         },
         "transfer": [
-         0.8562362038066131,
-         6.823718919860499e-05
+         0.8562362038062694,
+         6.823719017629332e-05
         ]
        }
       }
@@ -2122,52 +2122,52 @@
         "status": "MODELED",
         "unit": "1",
         "basis": "modulus of the flux-weighted complex transfer over all colours",
-        "value": 0.18052100367240795,
+        "value": 0.1805210036734609,
         "numerical": {
          "pupil_samples": [
           65,
           129
          ],
          "values": [
-          0.1798808926346857,
-          0.18052100367240795
+          0.17988089263343474,
+          0.1805210036734609
          ],
          "differences": [
-          0.0006401110377222408
+          0.0006401110400261756
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
          "converged": true
         },
         "transfer": [
-         0.05675455721752458,
-         0.1713673043551081
+         0.056754557218857485,
+         0.17136730435577588
         ]
        },
        "sagittal": {
         "status": "MODELED",
         "unit": "1",
         "basis": "modulus of the flux-weighted complex transfer over all colours",
-        "value": 0.704131092175514,
+        "value": 0.7041310921757535,
         "numerical": {
          "pupil_samples": [
           65,
           129
          ],
          "values": [
-          0.7056048261357064,
-          0.704131092175514
+          0.7056048261362978,
+          0.7041310921757535
          ],
          "differences": [
-          0.0014737339601924582
+          0.0014737339605442878
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
          "converged": true
         },
         "transfer": [
-         0.704131090232226,
-         -5.23130866118328e-05
+         0.7041310902324656,
+         -5.2313085779135536e-05
         ]
        }
       }
@@ -2276,52 +2276,52 @@
         "status": "MODELED",
         "unit": "1",
         "basis": "modulus of the flux-weighted complex transfer over all colours",
-        "value": 0.2701102980145665,
+        "value": 0.2701102980154697,
         "numerical": {
          "pupil_samples": [
           65,
           129
          ],
          "values": [
-          0.2688953159323376,
-          0.2701102980145665
+          0.2688953159324509,
+          0.2701102980154697
          ],
          "differences": [
-          0.001214982082228866
+          0.0012149820830187896
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
          "converged": true
         },
         "transfer": [
-         0.26997043178822605,
-         0.008691320589916889
+         0.2699704317891413,
+         0.008691320589556857
         ]
        },
        "sagittal": {
         "status": "MODELED",
         "unit": "1",
         "basis": "modulus of the flux-weighted complex transfer over all colours",
-        "value": 0.7590694535026266,
+        "value": 0.7590694535026076,
         "numerical": {
          "pupil_samples": [
           65,
           129
          ],
          "values": [
-          0.7603811639479808,
-          0.7590694535026266
+          0.7603811639481947,
+          0.7590694535026076
          ],
          "differences": [
-          0.001311710445354275
+          0.0013117104455870887
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
          "converged": true
         },
         "transfer": [
-         0.6992731234855938,
-         -0.2953024449805278
+         0.6992731234856524,
+         -0.29530244498034014
         ]
        }
       }
@@ -2383,12 +2383,12 @@
       "frequency_cyc_per_mm": 50.0,
       "meridional": {
        "field_id": "-x",
-       "value": 0.18052100367240795,
+       "value": 0.1805210036734609,
        "fields_without_value": []
       },
       "sagittal": {
        "field_id": "axis",
-       "value": 0.5010840938439095,
+       "value": 0.5010840938433021,
        "fields_without_value": []
       }
      }
@@ -2446,52 +2446,52 @@
         "status": "MODELED",
         "unit": "1",
         "basis": "modulus of the flux-weighted complex transfer over all colours",
-        "value": 0.7446003167848847,
+        "value": 0.7446003167854789,
         "numerical": {
          "pupil_samples": [
           65,
           129
          ],
          "values": [
-          0.7416624233683741,
-          0.7446003167848847
+          0.7416624233680994,
+          0.7446003167854789
          ],
          "differences": [
-          0.0029378934165106285
+          0.002937893417379489
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
          "converged": true
         },
         "transfer": [
-         0.6858258868389666,
-         0.28995255594268454
+         0.6858258868391678,
+         0.2899525559437347
         ]
        },
        "sagittal": {
         "status": "MODELED",
         "unit": "1",
         "basis": "modulus of the flux-weighted complex transfer over all colours",
-        "value": 0.7654389705011893,
+        "value": 0.765438970500787,
         "numerical": {
          "pupil_samples": [
           65,
           129
          ],
          "values": [
-          0.762743009326193,
-          0.7654389705011893
+          0.7627430093257557,
+          0.765438970500787
          ],
          "differences": [
-          0.002695961174996264
+          0.0026959611750313472
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
          "converged": true
         },
         "transfer": [
-         0.7654389587612409,
-         -0.00013406128363202112
+         0.7654389587608386,
+         -0.00013406128416495666
         ]
        }
       }
@@ -2552,7 +2552,7 @@
        0.0
       ],
       "direction": [
-       0.02605472275474065,
+       0.026054722754740658,
        0.0,
        0.9996605180871022
       ],
@@ -2600,52 +2600,52 @@
         "status": "MODELED",
         "unit": "1",
         "basis": "modulus of the flux-weighted complex transfer over all colours",
-        "value": 0.7833273889326412,
+        "value": 0.7833273889331017,
         "numerical": {
          "pupil_samples": [
           65,
           129
          ],
          "values": [
-          0.783428362033079,
-          0.7833273889326412
+          0.7834283620347332,
+          0.7833273889331017
          ],
          "differences": [
-          0.00010097310043777341
+          0.00010097310163148521
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
          "converged": true
         },
         "transfer": [
-         0.7629534623215074,
-         0.17749313390566293
+         0.7629534623221998,
+         0.1774931339047185
         ]
        },
        "sagittal": {
         "status": "MODELED",
         "unit": "1",
         "basis": "modulus of the flux-weighted complex transfer over all colours",
-        "value": 0.7215478302807107,
+        "value": 0.7215478302804369,
         "numerical": {
          "pupil_samples": [
           65,
           129
          ],
          "values": [
-          0.7227804731006905,
-          0.7215478302807107
+          0.7227804731005156,
+          0.7215478302804369
          ],
          "differences": [
-          0.0012326428199798123
+          0.0012326428200787332
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
          "converged": true
         },
         "transfer": [
-         0.7215478178741431,
-         0.0001338053196796272
+         0.7215478178738693,
+         0.0001338053200878527
         ]
        }
       }
@@ -2702,11 +2702,11 @@
       "unit": "mm",
       "basis": "geometric ray through the stop centre at the reference wavelength",
       "value": [
-       -1.7360270751593991,
+       -1.736027075159399,
        0.0
       ],
       "direction": [
-       -0.024892526303065536,
+       -0.02489252630306554,
        0.0,
        0.999690133058365
       ],
@@ -2718,15 +2718,15 @@
        "status": "MODELED",
        "unit": "1",
        "basis": "(displacement - ideal) / |ideal|, split along and across the ideal image vector",
-       "value": 0.0012482320202546826,
+       "value": 0.0012482320202545558,
        "across": 0.0,
-       "magnitude": 0.0012482320202546826,
+       "magnitude": 0.0012482320202545556,
        "ideal_mm": [
         -1.7490792569159448,
         0.0
        ],
        "displacement_mm": [
-        -1.7512625136503905,
+        -1.7512625136503903,
         0.0
        ]
       },
@@ -2734,15 +2734,15 @@
        "status": "MODELED",
        "unit": "1",
        "basis": "(displacement - ideal) / |ideal|, split along and across the ideal image vector",
-       "value": 0.0008511063444632312,
+       "value": 0.0008511063444631042,
        "across": 0.0,
-       "magnitude": 0.0008511063444632311,
+       "magnitude": 0.0008511063444631042,
        "ideal_mm": [
         -1.74977327051848,
         0.0
        ],
        "displacement_mm": [
-        -1.7512625136503905,
+        -1.7512625136503903,
         0.0
        ]
       }
@@ -2754,52 +2754,52 @@
         "status": "MODELED",
         "unit": "1",
         "basis": "modulus of the flux-weighted complex transfer over all colours",
-        "value": 0.20132291106250325,
+        "value": 0.20132291106376976,
         "numerical": {
          "pupil_samples": [
           65,
           129
          ],
          "values": [
-          0.19994806087445507,
-          0.20132291106250325
+          0.19994806087536598,
+          0.20132291106376976
          ],
          "differences": [
-          0.0013748501880481712
+          0.0013748501884037756
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
          "converged": true
         },
         "transfer": [
-         0.19824672174723126,
-         0.0350592617600036
+         0.19824672174843685,
+         0.035059261760459204
         ]
        },
        "sagittal": {
         "status": "MODELED",
         "unit": "1",
         "basis": "modulus of the flux-weighted complex transfer over all colours",
-        "value": 0.7836659921096295,
+        "value": 0.7836659921098886,
         "numerical": {
          "pupil_samples": [
           65,
           129
          ],
          "values": [
-          0.785423292112378,
-          0.7836659921096295
+          0.7854232921127768,
+          0.7836659921098886
          ],
          "differences": [
-          0.0017573000027485408
+          0.0017573000028882069
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
          "converged": true
         },
         "transfer": [
-         0.7836659917051789,
-         2.5177537940854323e-05
+         0.7836659917054379,
+         2.5177539184600735e-05
         ]
        }
       }
@@ -2857,11 +2857,11 @@
       "basis": "geometric ray through the stop centre at the reference wavelength",
       "value": [
        0.014923873623329833,
-       1.750151748252239
+       1.7501517482522395
       ],
       "direction": [
        0.0006305449554082172,
-       0.025473415724347335,
+       0.025473415724347345,
        0.9996753010374888
       ],
       "incidence_deg": 1.4601243132204023,
@@ -2872,32 +2872,32 @@
        "status": "MODELED",
        "unit": "1",
        "basis": "(displacement - ideal) / |ideal|, split along and across the ideal image vector",
-       "value": 0.0006131748072899474,
+       "value": 0.0006131748072902013,
        "across": 0.00017813078877336472,
-       "magnitude": 0.0006385248015575317,
+       "magnitude": 0.0006385248015577756,
        "ideal_mm": [
         0.0,
         1.7490792569159448
        ],
        "displacement_mm": [
         -0.0003115648676615679,
-        1.750151748252239
+        1.7501517482522395
        ]
       },
       "prescribed_focal_length": {
        "status": "MODELED",
        "unit": "1",
        "basis": "(displacement - ideal) / |ideal|, split along and across the ideal image vector",
-       "value": 0.00021630101461478975,
+       "value": 0.00021630101461504357,
        "across": 0.00017806013665373185,
-       "magnitude": 0.0002801634187193844,
+       "magnitude": 0.00028016341871958043,
        "ideal_mm": [
         0.0,
         1.74977327051848
        ],
        "displacement_mm": [
         -0.0003115648676615679,
-        1.750151748252239
+        1.7501517482522395
        ]
       }
      },
@@ -2908,52 +2908,52 @@
         "status": "MODELED",
         "unit": "1",
         "basis": "modulus of the flux-weighted complex transfer over all colours",
-        "value": 0.5290722816784096,
+        "value": 0.5290722816789792,
         "numerical": {
          "pupil_samples": [
           65,
           129
          ],
          "values": [
-          0.5280877028615222,
-          0.5290722816784096
+          0.528087702861786,
+          0.5290722816789792
          ],
          "differences": [
-          0.0009845788168874048
+          0.0009845788171932712
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
          "converged": true
         },
         "transfer": [
-         0.5224512480459309,
-         -0.0834396348005402
+         0.5224512480465345,
+         -0.08343963480037278
         ]
        },
        "sagittal": {
         "status": "MODELED",
         "unit": "1",
         "basis": "modulus of the flux-weighted complex transfer over all colours",
-        "value": 0.7367925093456545,
+        "value": 0.7367925093458474,
         "numerical": {
          "pupil_samples": [
           65,
           129
          ],
          "values": [
-          0.7377908482786463,
-          0.7367925093456545
+          0.7377908482785546,
+          0.7367925093458474
          ],
          "differences": [
-          0.000998338932991727
+          0.0009983389327071768
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
          "converged": true
         },
         "transfer": [
-         0.6799536831025386,
-         -0.2837713704078674
+         0.6799536831027753,
+         -0.2837713704078009
         ]
        }
       }
@@ -2962,7 +2962,7 @@
       "status": "MODELED",
       "unit": "1",
       "basis": "colour-summed projected irradiance over the same sum at the axial image point",
-      "value": 0.9839633689590715,
+      "value": 0.9839633689590717,
       "numerical": {
        "pupil_samples": [
         65,
@@ -2970,10 +2970,10 @@
        ],
        "values": [
         0.9825910766682387,
-        0.9839633689590715
+        0.9839633689590717
        ],
        "differences": [
-        0.0013722922908327995
+        0.0013722922908329105
        ],
        "tolerance": 0.01,
        "levels_crossed": [],
@@ -2983,7 +2983,7 @@
        "status": "MODELED",
        "unit": "sr",
        "basis": "weighted sum over colours of the integral of T du dv",
-       "value": 0.07812737041065583,
+       "value": 0.07812737041065584,
        "numerical": {
         "pupil_samples": [
          65,
@@ -2991,10 +2991,10 @@
         ],
         "values": [
          0.07816063983704435,
-         0.07812737041065583
+         0.07812737041065584
         ],
         "relative_differences": [
-         0.0004258357373818192
+         0.0004258357373816415
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
@@ -3007,7 +3007,7 @@
    "extremes": {
     "distortion": {
      "field_id": "-x",
-     "value": 0.0012482320202546826,
+     "value": 0.0012482320202545558,
      "fields_without_value": []
     },
     "mtf": [
@@ -3015,12 +3015,12 @@
       "frequency_cyc_per_mm": 50.0,
       "meridional": {
        "field_id": "-x",
-       "value": 0.20132291106250325,
+       "value": 0.20132291106376976,
        "fields_without_value": []
       },
       "sagittal": {
        "field_id": "+x",
-       "value": 0.7215478302807107,
+       "value": 0.7215478302804369,
        "fields_without_value": []
       }
      }

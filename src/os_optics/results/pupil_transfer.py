@@ -28,7 +28,6 @@ from numpy.typing import NDArray
 from ..math.vectors import dot
 from ..optics.apertures import CIRCLE
 from ..optics.surfaces import sag as sg
-from ..optics.surfaces.geometry import support_of
 from ..scene.model import ApertureG
 from .sequential import (
     LOSS_NAMES,
@@ -39,7 +38,6 @@ from .sequential import (
     Rays,
     SequentialError,
     SequentialTrain,
-    _reach,
     field_frame,
 )
 
@@ -172,12 +170,7 @@ def _locate(train: SequentialTrain, trace: Callable[[SequentialTrain, Array], Ra
 def launch_frame(train: SequentialTrain) -> Box:
     """All launch coordinates that can meet the front element."""
 
-    extent = train._extents[0]
-    size = _reach(support_of(train.faces[0]))
-    if not math.isfinite(size):
-        size = max((r for r in (_reach(support_of(s)) for s in train.faces) if math.isfinite(r)), default=0.0)
-    if math.isfinite(extent.high):
-        size += extent.high - extent.low
+    size = train.launch_reach
     return Box(np.array([-size, -size]), np.array([size, size]))
 
 

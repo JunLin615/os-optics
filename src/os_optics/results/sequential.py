@@ -16,6 +16,7 @@ Two traces serve different purposes:
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field, fields, replace
 
 import numpy as np
@@ -257,8 +258,23 @@ class SequentialTrain:
         return min((e.low for e in self._extents if math.isfinite(e.low)), default=0.0)
 
     @property
-    def rear(self) -> float:
-        return max((e.high for e in self._extents if math.isfinite(e.high)), default=0.0)
+    def launch_reach(self) -> float:
+        """Half width of the launch frame: every coordinate whose light can meet the front face lies within it."""
+
+        extent = self._extents[0]
+        return _reach(support_of(self.faces[0])) + extent.high - extent.low
+
+    def before_sensor(self, shifts_mm: Sequence[float]) -> bool:
+        """Does every body lie wholly on the lens side of the sensor plane at each of these displacements?
+
+        Depths are measured across the sensor plane, which may be tilted. A body of unbounded extent never qualifies."""
+
+        image = self.image
+        facing = float(dot(image.normal, self.axis))
+        normal = math.copysign(1.0, facing) * image.normal
+        tol = self.cfg.aperture_edge_tol_mm
+        nearest = min(0.0, *shifts_mm) * abs(facing)
+        return all(_extent(e.face, image.origin, normal, tol).high < nearest for e in self._extents)
 
     @property
     def openings(self) -> SequentialTrain:
@@ -293,7 +309,7 @@ class SequentialTrain:
 
     # ------------------------------------------------------------------------------------------------ clipped light
 
-    def _clear(self, p: Array, d: Array, source: SurfaceG | None, target: SurfaceG, hit: Hits | None) -> tuple[Mask, Mask]:
+    def _clear(self, p: Array, d: Array, source: SurfaceG | None, target: SurfaceG | None, hit: Hits | None) -> tuple[Mask, Mask]:
         """``(clear, undetermined)``: does anything else intercept each leg before its end (``hit``, or infinity)?"""
 
         count = len(p)
@@ -375,6 +391,22 @@ class SequentialTrain:
         if count > _BATCH:
             return _joined([self.trace(medium, points[i:i + _BATCH], directions[i:i + _BATCH], reverse=reverse, power=power)
                             for i in range(0, count, _BATCH)])
+        if not reverse and any(math.isinf(e.low) for e in self._extents):
+            return self._from_infinity(medium, points, directions, power)
+        return self._follow(medium, points, directions, reverse, power)
+
+    def _from_infinity(self, medium: Medium, points: Array, directions: Array, power: bool) -> Rays:
+        """Launch planes clear every bounded body. One of unbounded extent can still lie upstream, so light must reach the plane."""
+
+        clear, open_ = self._clear(points, -directions, None, None, None)
+        rays = self._follow(medium, points, directions, False, power)
+        loss = np.where(open_, UNDETERMINED, np.where(clear, rays.loss, OCCULTED)).astype(np.int8)
+        late = clear & ~open_
+        point, direction, uv = (np.where(late[:, None], x, 0.0) for x in (rays.point, rays.direction, rays.uv))
+        return replace(rays, loss=loss, lost_at=np.where(late, rays.lost_at, 0).astype(np.int16), point=point, direction=direction, uv=uv)
+
+    def _follow(self, medium: Medium, points: Array, directions: Array, reverse: bool, power: bool) -> Rays:
+        count = len(points)
         loss, lost_at = np.zeros(count, dtype=np.int8), np.full(count, -1, dtype=np.int16)
         opl, depth = np.zeros(count), np.zeros(count)
         transmission = _Transmission(directions, self.cfg) if power else None
@@ -610,6 +642,8 @@ def sequential_train(request: ValidationRequest, observation_id: str, *, optical
     for i, s in enumerate(faces):
         refracting = s.interaction.kind == "refract"
         problem = _rotational(s) if refracting else None if s.geometry == "plane" else "expected a planar stop"
+        if problem is None and not apertures.bounded(s.aperture):
+            problem = "a stop needs an aperture"
         if problem is None and s.aperture.holes:
             problem = "holes through a stop are outside the model"
         if problem is not None:
@@ -676,10 +710,9 @@ def field_frame(train: SequentialTrain, axes: tuple[Array, Array], angle_deg: fl
     direction = math.cos(theta) * train.axis + math.sin(theta) * radial
     ex = math.cos(theta) * radial - math.sin(theta) * train.axis
     front = _vertex(train.faces[0])
-    # Far enough upstream that a tilted launch plane clears every body over the whole front aperture.
+    # Every point of the tilted launch frame lies upstream of the front-most bounded body.
     depth = float(dot(front - train.image.origin, train.axis)) - train.front
-    reach = _reach(support_of(train.faces[0]))
-    back = depth + 2.0 * (reach if math.isfinite(reach) else 0.0) - _UPSTREAM * train.front
+    back = (depth + train.launch_reach * math.sin(theta) - _UPSTREAM * train.front) / math.cos(theta)
     return FieldFrame(direction, ex, across, front - back * direction)
 
 

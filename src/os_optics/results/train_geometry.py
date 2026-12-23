@@ -805,7 +805,9 @@ class _Pair:
                     "reason": gap or "no material is declared here", "minimum": None}
         if not self.upright:
             return {"status": UNRESOLVED, "reason": "a face lies along the measuring direction", "minimum": None}
-        engine = self._coaxial if self.common else self._spatial
+        concentric = beyond is None or _side(beyond[0].normal, self.front.normal) <= COAXIAL_ROUNDOFF \
+            and _side(beyond[0].vertex - self.front.vertex, self.front.normal) <= COAXIAL_ROUNDOFF
+        engine = self._coaxial if self.common and concentric else self._spatial
         lowest, highest, edges, partial = engine(first, second, rims, maximum, beyond)
         if lowest is None:
             return {"status": UNRESOLVED if gap or partial else NOT_APPLICABLE,
@@ -837,7 +839,7 @@ class _Pair:
     def _report(self, x: _Extreme | None, covered: bool, first: _Region, second: _Region) -> Json | None:
         if x is None:
             return None
-        if self.common:
+        if len(x.at) == 1:  # found along a common axis
             rho = x.at[0]
             lateral = rho * self.front.surface.u_axis
             points = [_height_on(region, face, lateral, rho) for region, face in ((first, self.front), (second, self.rear))]
@@ -851,6 +853,27 @@ class _Pair:
             place = "EDGE" if edge >= 1.0 - PLACE_TOLERANCE else "CENTRE" if rho <= PLACE_TOLERANCE * first.reach else "INTERIOR"
         return {"value_mm": x.value, "bound_mm": _number(x.bound) if covered else None, "converged": x.converged and covered,
                 "radius_mm": rho, "place": place, "front_point_mm": _vector(points[0]), "rear_point_mm": _vector(points[1])}
+
+    def covered(self, first: _Region, second: _Region, face: _Face, radius: float) -> bool:
+        """Does ``face`` hide one of the two regions entirely from the other, seen along the measuring direction?"""
+        cover = self._rim(face, radius, self.origin)
+        if cover is None:
+            return False
+        for region in (first, second):
+            last = max(region.pieces, key=lambda p: p.hi)
+            rim = _Placed(last, self.frame, self.origin).rim(last.hi)
+            apart = math.hypot(*(rim.centre - cover.centre)[:2])
+            if apart + rim.r <= cover.r * cover.cosine + self.cfg.aperture_edge_tol_mm:
+                return True
+        return False
+
+    def _rim(self, face: _Face, radius: float, origin: Array) -> _Ellipse | None:
+        """The outline of a face at ``radius``, or ``None`` when it is seen edge-on."""
+        if abs(float(dot(face.normal, self.direction))) <= self.cfg.parallel_dot_tol:
+            return None
+        height = np.zeros(ORDERS)
+        height[0] = face.mechanical().pieces[-1].height.at(radius)
+        return _Placed(face.piece(_Radial(height), 0.0, radius), self.frame, origin).rim(radius)
 
     # ---- a common axis: one variable
 
@@ -921,11 +944,9 @@ class _Pair:
             "a face turns too steeply towards the measuring direction to be read along it everywhere"
         extra = []
         if beyond is not None:
-            face, radius = beyond
-            height = np.zeros(ORDERS)
-            height[0] = face.mechanical().pieces[-1].height.at(radius)
-            if abs(float(dot(face.normal, self.direction))) > self.cfg.parallel_dot_tol:
-                extra.append(_Placed(face.piece(_Radial(height), 0.0, radius), self.frame, origin).rim(radius))
+            rim = self._rim(*beyond, origin)
+            if rim is not None:
+                extra.append(rim)
         couples = []
         for a in sides[0]:
             for b in sides[1]:
@@ -945,10 +966,13 @@ class _Pair:
             return None, None, None, partial
 
         def run(sign: float, rim: bool) -> _Extreme | None:
+            nonlocal partial
             found = _Search(self.tol, sign)
             for couple in couples:
                 if not rim or any(couple.outer):
                     found.run(couple, rim)
+            if not rim and found.at is None and not found.converged:
+                partial = partial or "the common region is too narrow to search"
             return found.result()
 
         lowest, highest = run(1.0, False), run(-1.0, False) if maximum else None
@@ -1247,8 +1271,8 @@ def _stop_gap(front: _Face, rear: _Face, axis: Array, cfg: NumericalConfig) -> J
 
 
 def _nonadjacent(faces: list[_Face], axis: Array, cfg: NumericalConfig) -> list[Json]:
-    """Faces, or a stop's plate and a face, that meet outside a smaller face between them. The consecutive gaps and the
-    stops' own neighbours say nothing there."""
+    """Faces, or a stop's plate and a face, that meet where no face between them reaches. The consecutive gaps and the
+    stops' own neighbours say nothing there. A face between two others that hides one of them orders them by its own gaps."""
     out = []
     for i, front in enumerate(faces):
         for j in range(i + 2, len(faces)):
@@ -1259,9 +1283,11 @@ def _nonadjacent(faces: list[_Face], axis: Array, cfg: NumericalConfig) -> list[
             regions = [f.plate() if f.stop else f.mechanical() for f in (front, rear)]
             radii = [region.reach if f.stop and region.pieces else None if f.stop else f.support_radius
                      for f, region in zip((front, rear), regions, strict=True)] + [widest.support_radius]
-            if any(f.refused for f in (front, rear, *between)) or None in radii or radii[2] >= min(radii[:2]):
+            if any(f.refused for f in (front, rear, *between)) or None in radii:
                 continue
             pair = _Pair(front, rear, axis, cfg)
+            if pair.upright and any(pair.covered(*regions, f, f.support_radius) for f in between if f.support_radius):
+                continue
             found = pair.compare(*regions, rims=False, maximum=False, beyond=(widest, radii[2]))
             out.append({**_head(front, rear, pair), "outside_surface_id": widest.id, "status": found["status"],
                         "mechanical_support": found})

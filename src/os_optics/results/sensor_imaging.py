@@ -153,10 +153,7 @@ def _prepare(request: ValidationRequest, ask: SensorImagingRequestV1, run: _RunR
     train = sequential_train(request, ask.observation_id, optical_axis=ask.optical_axis, stop_surface_id=ask.stop_surface_id)
     if train.stop is None:
         raise SequentialError("STOP_REQUIRED", "name stop_surface_id: the chief ray needs exactly one aperture stop")
-    image = train.image
-    tilt = math.sqrt(max(0.0, 1.0 - float(dot(image.normal, train.axis)) ** 2))
-    slack = tilt * apertures.reach(image.aperture) if apertures.bounded(image.aperture) else 0.0
-    clear = train.rear + slack < min(0.0, *ask.sensor_shifts_mm)
+    clear = train.before_sensor(ask.sensor_shifts_mm)
     colours = [(s.wavelength_nm, s.weight) for s in ask.spectrum]
     limits = _model_limits(run, train, [*colours, (ask.reference_wavelength_nm, 1.0)]) if run is not None else {}
     each = tuple(range(len(ask.sensor_shifts_mm)))
@@ -453,7 +450,8 @@ def _chief_doc(ready: _Ready, chief: Chief | None) -> dict[str, Any]:
     if chief is None:
         return _missing("mm", NUMERICAL, CHIEF_RAY_UNDEFINED, "no ray through the stop centre reaches the sensor")
     image = ready.train.image
-    inside = bool(apertures.inside(image.aperture, chief.uv[0:1], chief.uv[1:2], ready.train.cfg.aperture_edge_tol_mm)[0])
+    area = image.interaction.active_aperture or image.aperture
+    inside = bool(apertures.inside(area, chief.uv[0:1], chief.uv[1:2], ready.train.cfg.aperture_edge_tol_mm)[0])
     cosine = abs(float(dot(chief.direction, image.normal)))
     return {**modeled("mm", "geometric ray through the stop centre at the reference wavelength", value=chief.uv.tolist()),
             "direction": chief.direction.tolist(), "incidence_deg": math.degrees(math.acos(min(1.0, cosine))), "inside_sensor": inside}

@@ -554,3 +554,74 @@ def test_a_stop_with_holes_is_refused():
     with pytest.raises(sq.SequentialError) as refused:
         _train(request)
     assert refused.value.code == "SEQUENTIAL_OUT_OF_SCOPE"
+
+
+def test_a_stop_without_an_aperture_is_refused():
+    plane = {"surface_id": "plane", "geometry": "plane", "origin_mm": [0, 0, -60], "normal": [0, 0, 1], "interaction": {"kind": "aperture_stop"}}
+    with pytest.raises(sq.SequentialError) as refused:
+        _train(objective(extra=[{"instance_id": "open", "surfaces": [plane]}]))
+    assert refused.value.code == "SEQUENTIAL_OUT_OF_SCOPE"
+
+
+# ------------------------------------------------------------------------------------- bodies far ahead or near the sensor
+
+
+def _absorber(z, y=0.0, **surface):
+    plate = {"surface_id": "plate", "geometry": "plane", "origin_mm": [0, y, z], "normal": [0, 0, 1], "interaction": {"kind": "absorber"}}
+    return {"instance_id": "absorber", "surfaces": [{**plate, **surface}]}
+
+
+def _hood(z):
+    return _absorber(z, aperture={"shape": "circle", "radius_mm": 400}, holes=[{"shape": "circle", "radius_mm": 20}])
+
+
+def _light(request, angle, azimuth=0.0):
+    """Samples of the launch frame that pass, and the train's launch plane."""
+    train, medium, axes = _train(request)
+    frame = sq.field_frame(train, axes, angle, azimuth)
+    q = launch_frame(train).grid(65)
+    return train, frame.points(q), train.trace(medium, frame.points(q), frame.directions(len(q)), power=False)
+
+
+@pytest.mark.parametrize("angle", [30.0, 60.0, 80.0])
+def test_light_starts_ahead_of_every_body_at_any_angle(angle):
+    train, points, rays = _light(objective(extra=[_hood(-50.0)]), angle)
+    assert ((points - train.image.origin) @ train.axis).max() < train.front
+    assert set(rays.loss) == {sq.MISSED, sq.OCCULTED}  # beside the stop, or behind the hood
+
+
+@pytest.mark.parametrize("body", [
+    dict(),
+    dict(geometry="sag", u_axis=[1, 0, 0], curvature_per_mm=0.001, conic=0.0, cylindrical=True, medium_negative="air", medium_positive="air",
+         aperture={"shape": "circle", "radius_mm": 30}),
+], ids=["unbounded plane", "cylinder"])
+def test_a_body_of_unbounded_extent_ahead_of_the_lens_blocks_it(body):
+    assert _light(objective(), 0.0)[2].passed.any()
+    _, _, rays = _light(objective(extra=[_absorber(-60.0, **body)]), 0.0)
+    assert not rays.passed.any()
+    assert not rays.point[~rays.passed].any() and (rays.lost_at[rays.loss == sq.OCCULTED] == 0).any()
+
+
+@pytest.mark.parametrize("tilt_deg, body, field", [
+    (0.0, dict(z=0.2), (0, 0)),  # an unbounded wall
+    (15.0, dict(z=-0.4, y=-3.5, aperture={"shape": "circle", "radius_mm": 1.5}), (10, 270)),  # behind one side of a tilted sensor only
+], ids=["wall", "tilted sensor"])
+def test_positions_share_rays_only_without_a_body_between_the_sensor_planes(tilt_deg, body, field):
+    z = objective()["project"]["observations"][0]["pose"]["position_mm"][2]
+    request = objective(extra=[_absorber(**{**body, "z": z + body["z"]})])
+    half = math.radians(tilt_deg) / 2
+    request["project"]["observations"][0]["pose"]["quaternion_wxyz"] = [math.cos(half), math.sin(half), 0, 0]
+    options = dict(samples=(33, 65), lines=((587.56, 1.0),), frequencies=(5.0,), mtf=0.05, illumination=0.1)
+    doc = sensor_imaging(request, ask(field, shifts=(0.0, 1.5), **options))
+    alone = sensor_imaging(request, ask(field, shifts=(1.5,), **options))
+    near, far = doc["positions"]
+    assert _rows(doc) and near["fields"][0]["mtf"][0]["meridional"]["status"] == "MODELED"
+    assert far["fields"][0]["mtf"][0]["meridional"]["status"] == "UNAVAILABLE"
+    assert far["fields"][0]["mtf"] == alone["positions"][0]["fields"][0]["mtf"]
+
+
+def test_the_chief_ray_is_compared_with_the_declared_sensor_area():
+    request = objective()
+    request["project"]["observations"][0]["aperture"] = {"shape": "rectangle", "half_width_mm": 1, "half_height_mm": 1}
+    rows = _rows(sensor_imaging(request, ask((0, 0), (10, 0), samples=(33, 65), mtf=0.5, illumination=0.5)))
+    assert [rows[name]["chief_ray"]["inside_sensor"] for name in ("0/0", "10/0")] == [True, False]

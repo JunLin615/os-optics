@@ -597,3 +597,32 @@ def test_a_rigid_rotation_of_the_whole_train_changes_no_clearance():
         moved = SimpleNamespace(faces=tuple(turned(s) for s in parts), media=plain.media, image=turned(plain.image), axis=turn @ Z, cfg=plain.cfg)
         found = [row["mechanical_support"]["minimum"]["value_mm"] for row in train_geometry(moved)["gaps"]]
         assert found == pytest.approx(expected, abs=2e-5)
+
+
+@pytest.mark.parametrize("radius, aside", [(5.0, 1.5), (5.0, 3.0), (5.3, 3.0), (4.9, 3.0)])
+def test_a_decentred_element_does_not_hide_the_faces_on_either_side_of_it(radius, aside):
+    # The rim of the tilted third plate dips below the first one where the second plate, moved aside, no longer reaches.
+    tilt = math.radians(6.0)
+    normal = (-math.sin(tilt), 0.0, math.cos(tilt))
+    z = 2.0 + 5.0 * math.sin(tilt) - 0.05
+    parts = [face("a", 1.0, r=5.0), face("b", 2.0, r=5.0), face("c", 2.02, r=radius, xy=(aside, 0.0)), face("d", 2.1, r=radius, xy=(aside, 0.0)),
+             face("e", z, r=5.0, normal=normal), face("f", z + 1.0, r=5.0, normal=normal)]
+    doc = train_geometry(train(*parts))
+    found, = [row for row in doc["nonadjacent"] if (row["front_surface_id"], row["rear_surface_id"]) == ("b", "e")]
+    assert found["status"] == "OVERLAP" and doc["summary"]["status"] == "CONFLICT"
+    assert found["mechanical_support"]["minimum"]["value_mm"] == pytest.approx(-0.05, abs=1e-4)
+
+
+def test_only_a_decentred_element_opens_a_common_axis_pair_to_each_other():
+    # The bent outer faces share an axis. Seen past the middle plate they cross near the rim.
+    outer = face("a", 0.0, r=5.0), face("b", 1.0, 0.02, r=5.0), face("e", 1.2, r=5.0), face("f", 3.0, r=5.0)
+
+    def summary(aside):
+        middle = face("c", 1.1, r=5.0, xy=(aside, 0.0)), face("d", 1.15, r=5.0, xy=(aside, 0.0))
+        return train_geometry(train(*outer[:2], *middle, *outer[2:]))
+
+    centred, moved = summary(0.0), summary(2.0)
+    assert centred["nonadjacent"] == []
+    found, = [row for row in moved["nonadjacent"] if (row["front_surface_id"], row["rear_surface_id"]) == ("b", "e")]
+    sag_at_rim = 50.0 - math.sqrt(50.0**2 - 5.0**2)
+    assert found["mechanical_support"]["minimum"]["value_mm"] == pytest.approx(0.2 - sag_at_rim, abs=1e-4)
