@@ -572,18 +572,19 @@ def _continue_to(face: SurfaceG, p: Array, d: Array) -> tuple[Array, Array, Arra
     ok = np.isfinite(tau)
     if face.coefficients:
         done = np.zeros(len(p), dtype=bool)
-        for _ in range(_CONTINUE_STEPS):
-            a, b = a0 + tau * da, b0 + tau * db
-            s = a * a + b * b
-            root, inside = sqrt_term(face, s)
-            z, _ = sg.sag(face, s)
-            residual = z0 + tau * dz - z
-            done = inside & (np.abs(residual) <= _CONTINUE_TOL_MM * np.maximum(1.0, np.abs(z)))
-            if done[ok].all():
-                break
-            change = residual / (dz - sg.sag_ds(face, s, root) * 2.0 * (a * da + b * db))
-            tau = np.where(done, tau, tau - change)
-            ok &= np.isfinite(tau)
+        with np.errstate(invalid="ignore", over="ignore"):  # a ray that diverges is not finite, and leaves through ok
+            for _ in range(_CONTINUE_STEPS):
+                a, b = a0 + tau * da, b0 + tau * db
+                s = a * a + b * b
+                root, inside = sqrt_term(face, s)
+                z, _ = sg.sag(face, s)
+                residual = z0 + tau * dz - z
+                done = inside & (np.abs(residual) <= _CONTINUE_TOL_MM * np.maximum(1.0, np.abs(z)))
+                if done[ok].all():
+                    break
+                change = residual / (dz - sg.sag_ds(face, s, root) * 2.0 * (a * da + b * db))
+                tau = np.where(done, tau, tau - change)
+                ok &= np.isfinite(tau)
         ok &= done
     a, b = a0 + tau * da, b0 + tau * db
     if face.curvature != 0.0:
