@@ -1462,12 +1462,17 @@ Rayleigh ranges (`pi w^2 / lambda`, `w` the beam's radius on the device; more fo
 532 nm needs about 2 m (the focal plane of a lens is `FOURIER_LENS`'s). Where the propagating integral that normalizes a field is not
 resolved (a nearly evanescent field, such as a checkerboard below `lambda / sqrt 2` pitch, or the null field of an output through a
 coupling matrix: P10n), `summary.validity` states `normalization_resolved` false, `normalization_reason`
-`MODULATOR_NORMALIZATION_UNRESOLVED`, `normalization_intervals_hold` and the records `normalization_unresolved` (each with its beam,
+`MODULATOR_NORMALIZATION_UNRESOLVED`, `normalization_intervals_hold` and the records `normalization_unresolved` (per field, with the beam,
 field or output, cause and, for a stated polarization, the estimate `stated_relative_error_estimate` of its relative error); the check
 `normalization_unresolved_outputs` fails, and the values that rest on such a normalization (the maps, the order table and the grid, table
 and collected powers) are `OUT_OF_MODEL_SCOPE` (`MODULATOR_NORMALIZATION_UNRESOLVED`), an estimate, unless every record is of a beam of
-unknown polarization through the coupling matrix, whose intervals still enclose the physical values and stay `BOUNDED`. None of these
-entries is present otherwise.
+unknown polarization through the coupling matrix, whose intervals still enclose the physical values and stay `BOUNDED`.
+
+For a reflection matrix or sub-pixel field, a further check compares the integrated power in the order table, grid or collection
+with the delivered fraction. A negative total or an excess over 0.2% of that fraction after the rounding check passed produces
+`OUTPUT_POWER_OUTSIDE_BUDGET` in `normalization_unresolved`. This record names the output and gives both relative powers.
+The affected results carry `OUT_OF_MODEL_SCOPE` and `normalization_intervals_hold` is false. The delivered fraction itself
+is independent of this normalization. A result within the budget may still be inaccurate near grazing incidence.
 
 Exit codes: 0 the analysis ran to its end (each quantity states its own state and reason), 2 a budget stopped it early, 1 refused (the reply's
 `error.code`: `MODULATOR_FIELD_INVALID`, `MODULATOR_FIELD_NOT_A_MODULATOR` (a component of the run without a modulator face),

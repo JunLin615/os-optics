@@ -144,6 +144,15 @@ def test_a_malformed_field_is_refused(values, message):
     assert message in _refusal(small_scene([a_field(data)]), {"field.npy": data})
 
 
+@pytest.mark.parametrize("value", [1e79, 1e308j])
+def test_an_oversized_finite_subpixel_response_is_refused_without_overflow(value):
+    from os_optics.optics.modulator import subpixel_problem
+
+    with np.errstate(over="raise", invalid="raise"):
+        for field in (np.array([[value]]), (value * np.eye(2))[None, None, :, :]):
+            assert "not passive" in subpixel_problem(field, (1, 1), (1, 1), 1e-8)
+
+
 def test_a_field_whose_bytes_differ_from_its_digest_or_that_is_missing_is_refused():
     data = npy(SMOOTH)
     assert "has SHA-256" in _refusal(small_scene([a_field(data)]), {"field.npy": npy(SMOOTH * 0.5)})

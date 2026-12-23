@@ -3560,7 +3560,9 @@ stays the a-a phase relative to the b-b element, `psi` and the coupling phases a
 omitted when unset). The contracts refuse a field whose length is not the table's, an amplitude outside `[0, 1]`, a
 coupling amplitude without its phase and a level whose largest singular value exceeds `1 + JONES_PASSIVITY_TOL` (`1e-8`:
 decimals on a `1e-9` grid round a passive matrix to within a few `1e-9`); a level within that tolerance above 1 is scaled
-to 1 (`level_jones`), so no level reflects more power than it receives. The element stays `IDEAL_THIN_ELEMENT`: a Jones
+to 1 (`level_jones`), so no level reflects more power than it receives. For nearly lossless rotations the validation and
+propagation paths compute the gap between squared singular values from the diagonal difference and the off-diagonal
+element of `M M^H`. This avoids cancellation when the two gains are nearly equal. The element stays `IDEAL_THIN_ELEMENT`: a Jones
 matrix at one plane, which that fidelity names, applied at every angle the light meets it. A `PHASE_RAD` pattern has no
 response and is always the ideal element.
 
@@ -3755,10 +3757,15 @@ incidence, 0.31 at 65.5 deg; 0.15 at 4 wavelengths and 65.5 deg), so a stated 19
 a wavelength at near-normal incidence it can be positive (0.30 at 0.4 um, normal), where the forms are skipped too. The forms of a
 beam of unknown polarization are computed, and checked, always.
 
-The flag fires only at `NORMALIZATION_ROUNDING` (`512 eps`) of the field's power, while the quadrature's error near the horizon can
-be about `1e-4` to `1e-2` of the power. A positive `d_0` within that error of zero is not detected, and such unflagged values can be
-badly wrong: the passive checkerboard above at 0.32 um on 32 x 24 pixels lit over 8 pitches states a table of 1.52 (delivered 0.449)
-for a stated polarization 0.02 rad from `b`, with no flag.
+The quadrature error near the horizon can reach `1e-4` to `1e-2` of the power. A small positive `d_0` can pass the
+`512 eps` rounding check even when the output violates energy conservation. For example, the passive checkerboard above at
+0.32 um on 32 x 24 pixels lit over 8 pitches gives an order sum of 1.52 against a delivered fraction of 0.449 for a polarization
+0.02 rad from `b`. For a matrix response or sub-pixel field that passed the rounding check, the engine compares the integrated
+orders, grid or collection with the delivered fraction under the same illumination. Unknown polarization uses the equal split
+on both sides. A negative result or an excess over 0.2% of the delivered fraction gives `OUTPUT_POWER_OUTSIDE_BUDGET`.
+The affected powers remain available as estimates. The allowance comes from the reference hemisphere examples below.
+Passing this check gives no error bound. In particular, a positive result below the budget can still be inaccurate.
+
 The scalar path has the same limit: its propagating integral of a field that is nearly evanescent (a near-`pi` checkerboard at the same
 pitch) is a quadrature too, and its stated tables can leave `[0, 1]` (1.02 at `pi - 0.1`, `-2.20` at `pi - 0.01`); only an integral at
 or below rounding is flagged there. Where `h_0` is no larger than the rounding of the combination that makes it (`RANK_FIELD_ROUNDING`,
@@ -3797,9 +3804,9 @@ makes the state alone carry `P_s` = its share of the lit mirrors x `fill_factor`
 lattice orders are kept, and one common factor brings the total to the delivered fraction (`arrays.summary.beams[].state_scale`). A uniform
 pattern (one state) and an LCOS are unchanged by it. The propagating integral uses the lattice's periodicity (the field's
 autocorrelation by FFT against the Fourier coefficients of the obliquity-weighted envelope summed over all lattice replicas, resolved with 32
-samples per lattice period): a quadrature. Against a sum over every propagating order the hemisphere holds the delivered fraction within
+samples per lattice period). In the reference cases the sum over all propagating orders matches the delivered fraction within
 1e-4 (relative) near normal incidence, 5e-4 up to 40 deg and 2e-3 up to 60 deg for pitches of 1.9 wavelengths and more, less for a coarser
-pitch (6e-4 at 60 deg for 3.8 wavelengths). `absolute` values
+pitch (6e-4 at 60 deg for 3.8 wavelengths). A steep blaze near the horizon can have much larger errors. `absolute` values
 multiply by the incident power on the array and the reflectance: known when both are stated, else an upper bound (`REFLECTANCE_NOT_STATED`: the
 reflectance taken as 1; `INCIDENT_POWER_UNKNOWN`: a beam's power bound), else unavailable. Several beams add in irradiance, weighted by their
 power on the array.

@@ -370,12 +370,15 @@ def subpixel_problem(values: NDArray, oversampling: tuple[int, int], pixel_count
         field_values = np.asarray(values, dtype=np.complex128)
         if not bool(np.all(np.isfinite(field_values.real)) and np.all(np.isfinite(field_values.imag))):
             return "its values are not all finite"
+    # Each component is bounded by the largest singular value. Reject extreme inputs before squaring.
+    if any(np.any(np.abs(part) > 1.0 + tolerance) for part in (field_values.real, field_values.imag)):
+        return "it is not passive: a sample has a field component above unit magnitude"
     if field_values.ndim == 2:
         largest = float(np.max(field_values.real ** 2 + field_values.imag ** 2)) if field_values.size else 0.0
     else:
         gains, _ = field_gains(JonesLevels(field_values[..., 0, 0], field_values[..., 0, 1], field_values[..., 1, 0], field_values[..., 1, 1]))
         largest = float(np.max(gains)) if gains.size else 0.0
-    if math.sqrt(largest) > 1.0 + tolerance:
+    if not math.isfinite(largest) or math.sqrt(largest) > 1.0 + tolerance:
         return f"it is not passive: a sample reflects up to {math.sqrt(largest):.12g} of the field (above 1)"
     return None
 
@@ -423,15 +426,16 @@ def subpixel_trace(values: CArray, oversampling: tuple[int, int]) -> SubpixelTra
 
 
 def field_gains(m: JonesLevels) -> tuple[Array, Array]:
-    """``(largest, smallest)`` power gains of each matrix (its squared singular values): ``(F +- sqrt(F^2 - 4 |det|^2)) / 2``
-    with ``F`` the squared Frobenius norm; the smallest as ``|det|^2`` over the largest (0 where both are 0)."""
+    """Power gains from the row Gram matrix. Its diagonal difference and off-diagonal entry give the eigenvalue gap
+    even near a lossless rotation. Use the determinant for the smaller gain to retain precision near rank one."""
 
     def norm2(z: CArray) -> Array:
         return z.real * z.real + z.imag * z.imag
 
-    frobenius = norm2(m.aa) + norm2(m.ab) + norm2(m.ba) + norm2(m.bb)
+    p, q = norm2(m.aa) + norm2(m.ab), norm2(m.ba) + norm2(m.bb)
+    cross = m.aa * np.conj(m.ba) + m.ab * np.conj(m.bb)
+    largest = 0.5 * (p + q + np.sqrt((p - q) ** 2 + 4.0 * norm2(cross)))
     det2 = norm2(m.aa * m.bb - m.ab * m.ba)
-    largest = 0.5 * (frobenius + np.sqrt(np.maximum(frobenius * frobenius - 4.0 * det2, 0.0)))
     smallest = np.where(largest > 0.0, det2 / np.where(largest > 0.0, largest, 1.0), 0.0)
     return largest, np.minimum(smallest, largest)
 

@@ -379,9 +379,8 @@ def _scope_message(check: ValidityCheck) -> str:
                 f"by {check.observed} of the delivered light, above the model's {check.maximum} (move the plane farther, beyond about "
                 f"{kernel.COLLECTION_FAR_FIELD_RAYLEIGH_RANGES:g} Rayleigh ranges of the beam on the device, or use a FOURIER_LENS output)")
     if check.code == kernel.NORMALIZATION_UNRESOLVED:
-        return ("a field's propagating integral, which normalizes its power, is not resolved by the quadrature (zero, negative or "
-                "within rounding: a nearly evanescent field or null field, summary validity.normalization_unresolved): the value is "
-                "the stated arithmetic's and may not be a power")
+        return ("The propagating integral is unresolved or the integrated output violates the device power budget. "
+                "Treat the reported value as an estimate. See arrays.summary.validity.normalization_unresolved.")
     if check.code == kernel.BEAM_BELOW_PIXEL_SCALE:
         return (f"a beam's radius along a pixel axis is {check.observed} pitches, below the model's {check.minimum}: the field varies "
                 "within a pixel and the value is the scalar model's estimate (widen the beam on the device)")

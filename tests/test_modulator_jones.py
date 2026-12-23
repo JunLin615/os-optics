@@ -137,6 +137,26 @@ def test_a_lossless_polarization_rotation_is_passive_within_the_rounding_toleran
     assert max(response.largest_field_gains()) == pytest.approx(1.0, abs=1e-11)
 
 
+def test_a_nearly_unitary_rotation_uses_the_same_gain_for_validation_and_propagation():
+    from os_optics.optics.modulator import ModulatorResponseG, field_gains, level_jones
+
+    # A passive rotation sampled on a nine-decimal grid. Its singular values differ by less than 3e-11.
+    a, b = "0.054373654", "0.998520659"
+    fields = {"amplitude": (a,) * 2, "orthogonal_amplitude": (a,) * 2, "phase_rad": ("0",) * 2,
+              "coupling_ab_amplitude": (b,) * 2, "coupling_ba_amplitude": (b,) * 2,
+              "coupling_ab_phase_rad": ("0",) * 2, "coupling_ba_phase_rad": ("3.141592654",) * 2}
+    expected = np.linalg.svd(matrices(fields, 2), compute_uv=False)
+    assert 1.0 < expected[0, 0] < 1.0 + 1e-8
+    response = TabulatedPhaseResponseV1.model_validate(table(**fields))
+    np.testing.assert_allclose(response.largest_field_gains(), expected[:, 0], rtol=1e-14)
+    floats = {name: tuple(map(float, values)) for name, values in fields.items()}
+    ModulatorTableResponse(wavelength_nm=500.0, data_kind="assumed", **floats)
+    levels = level_jones(np.arange(2), ModulatorResponseG(kind="table", wavelength_nm=500.0, levels=2, data_kind="assumed", **floats))
+    largest, smallest = field_gains(levels)
+    np.testing.assert_allclose(largest, 1.0, rtol=1e-14)
+    np.testing.assert_allclose(smallest, (expected[:, 1] / expected[:, 0]) ** 2, rtol=1e-14)
+
+
 # ------------------------------------------------------------------------------------------------ MODULATOR_FIELD
 
 

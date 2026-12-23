@@ -98,16 +98,17 @@ is lost to evanescent waves or to the obliquity factor. The propagating integral
 w_lag`` with ``R`` the autocorrelation of the pixel field (a zero-padded FFT) and ``w`` the Fourier coefficients of the
 obliquity-weighted envelope summed over all lattice replicas (``G = lambda / pitch``). ``w`` is resolved with
 ``NORMALIZATION_ZONE_SAMPLES`` (32) samples per lattice period and its lags truncated at half of that, so the integral is
-a quadrature, not exact. Against a sum over every propagating order, the hemisphere holds the delivered fraction within
+a quadrature. In the reference examples the sum over every propagating order matches the delivered fraction within
 1e-4 (relative) near normal incidence, 5e-4 up to 40 deg and 2e-3 up to 60 deg for pitches of 1.9 wavelengths and more;
-the error falls with a coarser pitch (6e-4 at 60 deg for 3.8 wavelengths): the obliquity's root at the horizon is what the
-samples resolve least. A field that is nearly evanescent (a checkerboard below ``lambda / sqrt 2`` pitch) has a propagating
+these examples give 6e-4 at 60 deg for 3.8 wavelengths. Near grazing incidence, obliquity varies rapidly and the
+error can be much larger. A field that is nearly evanescent (a checkerboard below ``lambda / sqrt 2`` pitch) has a propagating
 integral of the size of that error, which can put it at or below zero; its ``kappa``, and every value it scales, is then no
 power. The scalars say so (``validity.normalization_unresolved``, ``NORMALIZATION_UNRESOLVED``, present only then): each field
 whose integral is at or below ``NORMALIZATION_ROUNDING`` of its power, and each output through a coupling matrix whose null
 field's is (``_Ratio.unresolved``), with the estimate ``|d_0| |J . u_0|^2 / T(J)`` of a stated polarization's relative error
 (``_null_record``). The values are not changed; the intervals of a beam of unknown polarization through the matrix still
-enclose the physical ones (``intervals_hold``). Several beams add in irradiance, weighted by their power on the array.
+enclose the physical ones (``intervals_hold``). For matrix and sub-pixel inputs a positive integral can also fail the output
+power check (``OUTPUT_POWER_OUTSIDE_BUDGET``). Several beams add in irradiance, weighted by their power on the array.
 
 ``absolute`` values are the relative values times the incident power on the array times the reflectance: ``KNOWN`` when
 every beam's power and the reflectance are stated, else an upper bound with the reason ``REFLECTANCE_NOT_STATED`` (the
@@ -252,11 +253,15 @@ COLLECTION_NOT_FAR_FIELD = "COLLECTION_NOT_FAR_FIELD"
 # (NULL_FIELD_NOT_PROPAGATING; a stated polarization ``J`` there is off by at least about ``|d_0| |J . u_0|^2 / T(J)`` of itself). Each
 # record's ``intervals_hold`` says whether the intervals still enclose the physical values (a beam of unknown polarization
 # through a coupling matrix: they come from its output forms, ``_Residual``); a stated polarization's values, and the maps'
-# estimates, may not be powers.
+# estimates, may not be powers. The independent output budget check also covers positive integrals.
 NORMALIZATION_UNRESOLVED = "MODULATOR_NORMALIZATION_UNRESOLVED"
 #: A propagating integral at or below this fraction of its field's power on the apertures is not resolved: a sum of terms of
 #: that field's size, it is then zero to rounding or below it (``NORMALIZATION_UNRESOLVED``).
 NORMALIZATION_ROUNDING = 512.0 * float(np.finfo(np.float64).eps)
+#: Check the integrated output of a matrix or sampled field against the delivered power. The 0.2% allowance
+#: matches the largest discrepancy in the reference hemisphere tests. It is a diagnostic, not an error bound.
+OUTPUT_POWER_RTOL = 2e-3
+OUTPUT_POWER_OUTSIDE_BUDGET = "OUTPUT_POWER_OUTSIDE_BUDGET"
 #: A stated polarization's output forms through a coupling matrix serve only to say whether an output's null field is resolved
 #: (``NULL_FIELD_NOT_PROPAGATING``); they are skipped where the quadrature provably finds every field on the beam's lattice
 #: propagating by at least this fraction of its power (``_propagating_floor``), so that no null field can be at or below
@@ -851,6 +856,11 @@ def _subpixel_propagating_total(states: list[_State], light_dir: tuple[float, fl
     which depend on the offset between the two alone: the cross spectra of the pairs are summed per offset, one inverse
     transform each. For a field equal on every sample of a pixel the samples' envelopes sum to the pixel's (``sum_j E_s
     exp(...) = E``) and the total is the per-pixel one, term by term."""
+
+    if sub.oversampling == (1, 1):
+        # Identical sampling should use the same arithmetic on every platform.
+        terms = _propagating_terms(states, light_dir, device, sub.aperture, wavelength)
+        return _propagating_total(states, terms, device, sub.aperture, wavelength)
 
     zone = NORMALIZATION_ZONE_SAMPLES
     gx, gy = wavelength / device.pitch_mm[0], wavelength / device.pitch_mm[1]
@@ -2287,11 +2297,6 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
                 "When a beam lights both mirror states, each state receives its share of the power on the device plane. "
                 "It omits the change in intercepted power with the angle of incidence on each tilted mirror."
             )
-    unresolved = [record for light in lights for record in light.unresolved]
-    if unresolved:  # (only then: a resolved analysis keeps its payload and hash)
-        scalars["validity"].update({"normalization_resolved": False, "normalization_reason": NORMALIZATION_UNRESOLVED,
-                                    "normalization_intervals_hold": all(record["intervals_hold"] for record in unresolved),
-                                    "normalization_unresolved": unresolved})
     if unknown:
         scalars["delivered_relative_power_bounds"] = _bounds(delivered, delivered_spread)
     arrays: dict[str, NDArray[Any]] = {}
@@ -2318,6 +2323,21 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
         _collection(output, collection, lights, ctx, scalars)
     else:
         _device_plane(lights, ctx, arrays)
+
+    unresolved = [record for light in lights for record in light.unresolved]
+    if not unresolved and (jones is not None or sub is not None):
+        # A small positive integral can pass the rounding test yet give an impossible power. Compare the
+        # same illumination on both sides (the equal split for unknown polarization), before any rounding.
+        power = scalars.get("table_relative_power", scalars.get("grid_relative_power"))
+        if "collection" in scalars:
+            power = scalars["collection"]["relative_power"]
+        if power is not None and (power < 0.0 or power > delivered * (1.0 + OUTPUT_POWER_RTOL)):
+            unresolved.append({"output": output.kind, "cause": OUTPUT_POWER_OUTSIDE_BUDGET, "intervals_hold": False,
+                               "relative_power": power, "delivered_relative_power": delivered})
+    if unresolved:  # (only then: a resolved analysis keeps its payload and hash)
+        scalars["validity"].update({"normalization_resolved": False, "normalization_reason": NORMALIZATION_UNRESOLVED,
+                                    "normalization_intervals_hold": all(record["intervals_hold"] for record in unresolved),
+                                    "normalization_unresolved": unresolved})
     return ModulatorFieldResult(scalars=scalars, arrays=arrays)
 
 

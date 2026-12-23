@@ -325,9 +325,9 @@ def test_an_order_without_light_beside_an_evanescent_null_field_states_zero():
     assert all(math.isfinite(b) for _name, _value, bounds in unknown for b in bounds)
 
 
-def coupled_run(monkeypatch, **polarization):
+def coupled_run(monkeypatch, *, pitch=0.0003, radius_pitches=6, response=None, **polarization):
     """The run path's ``MODULATOR_FIELD`` document of the evanescent null field's device (``evanescent_null``) on a checkerboard,
-    the trace's beams narrowed to six pitches with ``polarization`` (``polarization_known`` false, or a stated ``jones``)."""
+    the trace's beams narrowed to the requested radius with ``polarization`` (``polarization_known`` false, or a stated ``jones``)."""
     import test_modulator_field_light as light
     import os_optics.results.modulator_run as modulator_run
     from os_optics import EngineConfiguration, ValidationRequest
@@ -335,10 +335,11 @@ def coupled_run(monkeypatch, **polarization):
     from os_optics.contracts import EngineeringComponentSnapshot, JonesVector, ModulatorPattern, ModulatorTableResponse, Observation, Pose3D, ProjectSnapshot
     from os_optics.contracts.optics import CircularAperture
 
-    pitch, count = 0.0003, (32, 24)
-    response = ModulatorTableResponse(wavelength_nm=500.0, phase_rad=(0.0, 0.0), amplitude=(0.55, 0.55), orthogonal_amplitude=(0.3, 0.3),
-                                      orthogonal_phase_rad=(0.0, 0.0), coupling_ab_amplitude=(0.375, 0.175), coupling_ab_phase_rad=(0.0, 0.0),
-                                      coupling_ba_amplitude=(0.1, 0.1), coupling_ba_phase_rad=(0.0, 0.0), data_kind="assumed")
+    count = (32, 24)
+    if response is None:
+        response = ModulatorTableResponse(wavelength_nm=500.0, phase_rad=(0.0, 0.0), amplitude=(0.55, 0.55), orthogonal_amplitude=(0.3, 0.3),
+                                          orthogonal_phase_rad=(0.0, 0.0), coupling_ab_amplitude=(0.375, 0.175), coupling_ab_phase_rad=(0.0, 0.0),
+                                          coupling_ba_amplitude=(0.1, 0.1), coupling_ba_phase_rad=(0.0, 0.0), data_kind="assumed")
     source = builders.laser("S", wavelength_nm=500.0, power_W=1.0, waist_radius_mm=0.5, position=(0.0, 0.0, 30.0), direction=(0.0, 0.0, -1.0),
                             up=(0.0, 1.0, 0.0), polarization=JonesVector.linear(45.0))
     surface = light.face(light.lcos(ModulatorPattern(content="levels", sha256=light.DIGEST), fill_factor=1.0, responses=(response,),
@@ -350,8 +351,8 @@ def coupled_run(monkeypatch, **polarization):
     rows, columns = np.mgrid[0:count[1], 0:count[0]]
     traced = modulator_run._beams
 
-    def narrow(tracer, surf):  # (the trace's beams, narrowed to six pitches, with the polarization asked for)
-        return [IncidentBeam(position_mm=(0.0, 0.0), direction=(0.0, 0.0, -1.0), radius_mm=(6 * pitch, 6 * pitch), axis_x=(1.0, 0.0, 0.0),
+    def narrow(tracer, surf):  # the trace's beams at the specified radius and polarization
+        return [IncidentBeam(position_mm=(0.0, 0.0), direction=(0.0, 0.0, -1.0), radius_mm=(radius_pitches * pitch,) * 2, axis_x=(1.0, 0.0, 0.0),
                              wavelength_nm=500.0, power_w=b.power_w, label=b.label, **polarization) for b in traced(tracer, surf)]
 
     monkeypatch.setattr(modulator_run, "_beams", narrow)
@@ -426,6 +427,28 @@ def evanescent_checkerboard(columns: int = 32, rows: int = 24):
     pitch = "0.0003"
     grid_rows, grid_columns = np.mgrid[0:rows, 0:columns]
     return matrix_device(levels, pitch, (columns, rows)), ((grid_rows + grid_columns) % 2).astype(int), pitch, {"radius_mm": (6.0 * float(pitch),) * 2}
+
+
+@pytest.mark.parametrize("polarization", [{"jones": beam_jones((math.sin(-0.02), math.cos(-0.02)))},
+                                            {"polarization_known": False}, {"jones": None}])
+def test_a_positive_normalization_can_still_put_more_light_in_orders_than_the_device_delivers(monkeypatch, polarization):
+    from os_optics.contracts import ModulatorTableResponse
+
+    response = ModulatorTableResponse(wavelength_nm=500.0, phase_rad=(0.0, 0.0), amplitude=(0.1, 0.1),
+                                      orthogonal_amplitude=(0.3, 0.3), coupling_ab_amplitude=(0.6, 0.6),
+                                      coupling_ab_phase_rad=(0.0, 3.141592654), coupling_ba_amplitude=(0.1, 0.1),
+                                      coupling_ba_phase_rad=(0.0, 0.0), data_kind="assumed")
+    document = coupled_run(monkeypatch, pitch=0.00032, radius_pitches=8, response=response, **polarization)
+    summary = document.arrays["summary"]
+    assert summary["table_relative_power"] > 3 * summary["delivered_relative_power"]
+    assert summary["validity"]["normalization_intervals_hold"] is False
+    assert summary["validity"]["normalization_unresolved"][0]["cause"] == "OUTPUT_POWER_OUTSIDE_BUDGET"
+    quantities = {q.quantity_id: q for q in document.quantities}
+    for name in ("table_relative_power", "table_power_W", "order_relative_powers"):
+        assert quantities[name].state.value == "OUT_OF_MODEL_SCOPE"
+        assert quantities[name].reason == "MODULATOR_NORMALIZATION_UNRESOLVED"
+    assert quantities["delivered_relative_power"].state.value == ("BOUNDED" if "polarization_known" in polarization else "KNOWN")
+    json.dumps(document.model_dump(mode="json"), allow_nan=False)
 
 
 def test_an_unresolved_null_field_flags_the_stated_values_whose_error_it_estimates():

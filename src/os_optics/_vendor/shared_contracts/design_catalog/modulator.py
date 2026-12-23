@@ -224,8 +224,8 @@ def jones_largest_field_gains(phase_rad: Sequence[float], amplitude: Sequence[fl
                               coupling_ab_phase_rad: Sequence[float] | None, coupling_ba_amplitude: Sequence[float] | None,
                               coupling_ba_phase_rad: Sequence[float] | None) -> tuple[float, ...]:
     """Per level, the largest singular value of the reflection matrix ``M_g`` (module docstring; an absent sequence takes
-    its default), in binary64: ``s^2 = (F + sqrt(F^2 - 4 |det|^2)) / 2`` with ``F`` the squared Frobenius norm and ``|det|^2
-    = (A B)^2 + (C^ab C^ba)^2 - 2 A B C^ab C^ba cos(phi + 2 psi - chi^ab - chi^ba)``."""
+    its default). For nearly equal singular values compute the gap between their squares from the row Gram matrix. Its diagonal
+    entries are the row powers p and q. Only the magnitude of the off-diagonal entry matters, so omit its common phase."""
 
     n = len(phase_rad)
 
@@ -238,10 +238,13 @@ def jones_largest_field_gains(phase_rad: Sequence[float], amplitude: Sequence[fl
     cba, xba = given(coupling_ba_amplitude, 0.0), given(coupling_ba_phase_rad, 0.0)
     gains = []
     for g in range(n):
-        frobenius = a[g] * a[g] + b[g] * b[g] + cab[g] * cab[g] + cba[g] * cba[g]
-        diagonal, cross = a[g] * b[g], cab[g] * cba[g]
-        det2 = max(diagonal * diagonal + cross * cross - 2.0 * diagonal * cross * math.cos(phase_rad[g] + 2.0 * psi[g] - xab[g] - xba[g]), 0.0)
-        gains.append(math.sqrt(0.5 * (frobenius + math.sqrt(max(frobenius * frobenius - 4.0 * det2, 0.0)))))
+        p = a[g] * a[g] + cab[g] * cab[g]
+        q = cba[g] * cba[g] + b[g] * b[g]
+        angle = phase_rad[g] + 2.0 * psi[g] - xab[g] - xba[g]
+        real = a[g] * cba[g] * math.cos(angle) + cab[g] * b[g]
+        imag = a[g] * cba[g] * math.sin(angle)
+        gap = math.hypot(p - q, 2.0 * real, 2.0 * imag)
+        gains.append(math.sqrt(0.5 * (p + q + gap)))
     return tuple(gains)
 
 
