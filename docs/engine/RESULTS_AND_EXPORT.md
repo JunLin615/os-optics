@@ -1471,7 +1471,9 @@ unknown polarization through the coupling matrix, whose intervals still enclose 
 For a reflection matrix or sub-pixel field, a further check compares the integrated power in the order table, grid or collection
 with the delivered fraction. A negative total or an excess over 0.2% of that fraction after the rounding check passed produces
 `OUTPUT_POWER_OUTSIDE_BUDGET` in `normalization_unresolved`. This record names the output and gives both relative powers.
-The affected results carry `OUT_OF_MODEL_SCOPE` and `normalization_intervals_hold` is false. The delivered fraction itself
+If the equal split is unresolved but the polarization intervals still hold, the same check compares the lowest output
+with the highest delivery and checks for a wholly negative interval. The affected results carry `OUT_OF_MODEL_SCOPE`
+and `normalization_intervals_hold` is false. The delivered fraction itself
 is independent of this normalization. A result within the budget may still be inaccurate near grazing incidence.
 
 Exit codes: 0 the analysis ran to its end (each quantity states its own state and reason), 2 a budget stopped it early, 1 refused (the reply's

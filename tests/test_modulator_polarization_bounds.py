@@ -418,13 +418,12 @@ def test_a_residual_bound_is_finite_and_never_nan_however_its_null_field_radiate
     assert math.isfinite(tilted.bound(q, 0.5)) and tilted.bound(np.zeros(4), 0.5) == 0.0
 
 
-def evanescent_checkerboard(columns: int = 32, rows: int = 24):
+def evanescent_checkerboard(columns: int = 32, rows: int = 24, *, pitch: str = "0.0003"):
     """The reviewer's passive checkerboard whose null field dominates near ``b``: ``aa`` 0.1 on every pixel, ``ab`` +/-0.6, ``ba``
     0.1, ``bb`` 0.3, pitch 0.3 um at 500 nm, normal incidence, a beam of six pitches. The a output's null field is the ``ab``
     checkerboard (``u_0`` about ``b``), evanescent but for the beam's tails, and the quadrature puts its propagating integral at
     ``d_0 = -1.5e-3 d_1`` (``-4.2e-5`` of its power): ``-d_0 / d_1`` is no ``1e-6``."""
     levels = [np.array([[0.1, 0.6], [0.1, 0.3]]), np.array([[0.1, -0.6], [0.1, 0.3]])]
-    pitch = "0.0003"
     grid_rows, grid_columns = np.mgrid[0:rows, 0:columns]
     return matrix_device(levels, pitch, (columns, rows)), ((grid_rows + grid_columns) % 2).astype(int), pitch, {"radius_mm": (6.0 * float(pitch),) * 2}
 
@@ -449,6 +448,21 @@ def test_a_positive_normalization_can_still_put_more_light_in_orders_than_the_de
         assert quantities[name].reason == "MODULATOR_NORMALIZATION_UNRESOLVED"
     assert quantities["delivered_relative_power"].state.value == ("BOUNDED" if "polarization_known" in polarization else "KNOWN")
     json.dumps(document.model_dump(mode="json"), allow_nan=False)
+
+
+@pytest.mark.parametrize("radius,weight", [(4, 1e-5), (4.2, 0.1)])
+def test_a_weak_unresolved_beam_cannot_hide_an_impossible_order_interval(radius, weight):
+    model, pattern, pitch, _ = evanescent_checkerboard(pitch="0.000283")
+    bright = beam(pitch, radius_mm=(radius * float(pitch),) * 2, power_w=1.0, label="bright",
+                  jones=beam_jones((math.sin(-0.02), math.cos(-0.02))))
+    faint = beam(pitch, radius_mm=(5 * float(pitch),) * 2, power_w=weight, label="faint", polarization_known=False)
+    for beams in ([bright, faint], [faint, bright]):
+        summary = modulator_field(model, pattern, "LEVELS", beams, ORDERS_2X2).scalars
+        assert summary["table_relative_power_bounds"][0] > summary["delivered_relative_power_bounds"][1]
+        validity = summary["validity"]
+        assert any(record.get("beam") == "faint" for record in validity["normalization_unresolved"])
+        assert validity["normalization_intervals_hold"] is False
+        assert validity["normalization_unresolved"][-1]["cause"] == "OUTPUT_POWER_OUTSIDE_BUDGET"
 
 
 def test_an_unresolved_null_field_flags_the_stated_values_whose_error_it_estimates():

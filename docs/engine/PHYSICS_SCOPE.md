@@ -3763,6 +3763,8 @@ The quadrature error near the horizon can reach `1e-4` to `1e-2` of the power. A
 0.02 rad from `b`. For a matrix response or sub-pixel field that passed the rounding check, the engine compares the integrated
 orders, grid or collection with the delivered fraction under the same illumination. Unknown polarization uses the equal split
 on both sides. A negative result or an excess over 0.2% of the delivered fraction gives `OUTPUT_POWER_OUTSIDE_BUDGET`.
+When a beam's equal split already failed the rounding check but its bounds still hold, compare intervals instead.
+The output cannot lie entirely below zero or entirely above the delivered upper bound with the same allowance.
 The affected powers remain available as estimates. The allowance comes from the reference hemisphere examples below.
 Passing this check gives no error bound. In particular, a positive result below the budget can still be inaccurate.
 

@@ -1813,6 +1813,32 @@ def _bounds(value: float, reach: float | tuple[float, float]) -> list[float | No
     return [max(0.0, lower) if math.isfinite(lower) else 0.0, upper if math.isfinite(upper) else None]
 
 
+def _check_output_budget(scalars: dict[str, Any], unresolved: list[dict[str, Any]]) -> None:
+    """A positive propagating integral can still give an impossible output. Keep the computed power for inspection."""
+
+    if any(not record["intervals_hold"] for record in unresolved):
+        return  # already an estimate
+    if "collection" in scalars:
+        source, key = scalars["collection"], "relative_power"
+    elif "table_relative_power" in scalars:
+        source, key = scalars, "table_relative_power"
+    elif "grid_relative_power" in scalars:
+        source, key = scalars, "grid_relative_power"
+    else:
+        return  # the device plane has no integrated output
+    power, delivered = source[key], scalars["delivered_relative_power"]
+    lo = hi = power
+    limit = delivered
+    if unresolved:
+        # The equal split may be unreliable while its polarization bounds still hold. Test the intervals
+        # themselves so one beam's unresolved field cannot hide an impossible total from other beams.
+        lo, hi = source.get(key + "_bounds", (power, power))
+        limit = scalars.get("delivered_relative_power_bounds", (delivered, delivered))[1]
+    if (hi is not None and hi < 0.0) or (limit is not None and lo > limit * (1.0 + OUTPUT_POWER_RTOL)):
+        unresolved.append({"output": scalars["output"], "cause": OUTPUT_POWER_OUTSIDE_BUDGET, "intervals_hold": False,
+                           "relative_power": power, "delivered_relative_power": delivered})
+
+
 def _padded(present: list[CArray], lights: list[_Light], name: str) -> CArray:
     """One field map per beam (axis 0): a beam without that field (no light in it) has zeros."""
 
@@ -2325,15 +2351,8 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
         _device_plane(lights, ctx, arrays)
 
     unresolved = [record for light in lights for record in light.unresolved]
-    if not unresolved and (jones is not None or sub is not None):
-        # A small positive integral can pass the rounding test yet give an impossible power. Compare the
-        # same illumination on both sides (the equal split for unknown polarization), before any rounding.
-        power = scalars.get("table_relative_power", scalars.get("grid_relative_power"))
-        if "collection" in scalars:
-            power = scalars["collection"]["relative_power"]
-        if power is not None and (power < 0.0 or power > delivered * (1.0 + OUTPUT_POWER_RTOL)):
-            unresolved.append({"output": output.kind, "cause": OUTPUT_POWER_OUTSIDE_BUDGET, "intervals_hold": False,
-                               "relative_power": power, "delivered_relative_power": delivered})
+    if jones is not None or sub is not None:
+        _check_output_budget(scalars, unresolved)
     if unresolved:  # (only then: a resolved analysis keeps its payload and hash)
         scalars["validity"].update({"normalization_resolved": False, "normalization_reason": NORMALIZATION_UNRESOLVED,
                                     "normalization_intervals_hold": all(record["intervals_hold"] for record in unresolved),
