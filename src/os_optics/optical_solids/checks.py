@@ -56,6 +56,7 @@ ON_APERTURE_MM = 1e-9
 #: gaps, the median is 0.12 and 93 % are at most 0.35.
 EDGE_THICKNESS_RATIO_LIMIT = 1.5
 EDGE_THICKNESS_REVIEW_RATIO = 0.35
+_PERCENT = 100
 EDGE_THICKNESS_REFERENCE = "For comparison, a typical mounted lens has an edge thickness of 4% to 12% of its clear diameter."
 EDGE_TO_CLEAR_RATIO_LIMIT = 3.0
 EDGE_MARGIN_MIN_MM = 2.0
@@ -82,7 +83,7 @@ def edge_ratio_text(ratio: float, limit: float) -> str:
 
     if f"{ratio:.0%}" != f"{limit:.0%}":
         return f"{ratio:.0%}"
-    value, threshold = f"{100 * ratio:.10g}%", f"{100 * limit:.10g}%"
+    value, threshold = f"{_PERCENT * ratio:.10g}%", f"{_PERCENT * limit:.10g}%"
     return value if value != threshold else f"just over {threshold}"
 
 
@@ -668,7 +669,7 @@ def _thickness_issues(body: OpticalBody, band: EdgeThicknessBand = DEFAULT_EDGE_
                     "EDGE_THICKNESS_IMPLAUSIBLE", WARNING,
                     f"{_element(body)}: {what} is {_r(info['edge'], 4):g} mm thick at its edge, "
                     f"{edge_ratio_text(info['edge'] / diameter, band.catalog_ratio)} of its clear diameter {_r(diameter, 4):g} mm "
-                    f"(more than {100 * band.catalog_ratio:.10g}%). {EDGE_THICKNESS_REFERENCE} A surface edged smaller "
+                    f"(more than {_PERCENT * band.catalog_ratio:.10g}%). {EDGE_THICKNESS_REFERENCE} A surface edged smaller "
                     f"than the outline states its own {'edge_radius_mm' if isinstance(body.outline, Circle) else 'edge_half_widths_mm'}",
                     body.instance_id, body.member_id, surfaces[k].surface_id, other_surface_id=surfaces[k + 1].surface_id,
                     value_mm=_r(info["edge"]), limit_mm=_r(band.catalog_ratio * diameter)))
@@ -678,7 +679,7 @@ def _thickness_issues(body: OpticalBody, band: EdgeThicknessBand = DEFAULT_EDGE_
                     "EDGE_THICKNESS_IMPLAUSIBLE", INFO,
                     f"{_element(body)}: {what} is {_r(info['edge'], 4):g} mm thick at its edge, "
                     f"{edge_ratio_text(info['edge'] / diameter, limit)} of its clear diameter {_r(diameter, 4):g} mm, "
-                    f"above the review ratio {100 * limit:.10g}%. {EDGE_THICKNESS_REFERENCE}",
+                    f"above the review ratio {_PERCENT * limit:.10g}%. {EDGE_THICKNESS_REFERENCE}",
                     body.instance_id, body.member_id, surfaces[k].surface_id, other_surface_id=surfaces[k + 1].surface_id,
                     value_mm=_r(info["edge"]), limit_mm=_r(limit * diameter)))
     issues += _edge_margin_issues(body)
