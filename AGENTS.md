@@ -46,6 +46,10 @@ Editor settings live in [.editorconfig](.editorconfig). Dependency constraints a
 [pyproject.toml](pyproject.toml). When you change a dependency, run `uv lock` and include the updated
 [lockfile](uv.lock) in the PR.
 
+For changes to shared tools, follow the [design principles for independent use and composition](CONTRIBUTING.md#design-for-independent-use-and-composition).
+Check that a workflow preset leaves other valid combinations available, and apply the review criterion there to every new
+required parameter, limit, default or refusal.
+
 ## Update the project
 
 When a change affects a public interface, model assumption or result, update the

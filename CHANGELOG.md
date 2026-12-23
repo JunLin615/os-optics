@@ -20,6 +20,16 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 - Measure direct [relative illumination](docs/en/radiometry.md) with a reverse pupil integral and a forward
   annulus check. Compare [sampled ghosts](docs/en/ghost-radiometry.md) using separate masks, sensor
   integrals and pixel peaks. Monitor queries explain overlapping bounds on untraced power.
+- Evaluate the MTF, relative illumination and distortion of a lens with tilted or decentred elements at stated
+  sensor points with [sensor imaging](docs/en/sensor-imaging.md). With tolerances, a number is refined over the pupil
+  density or stays unknown. Without them, the report gives its reading at each chosen density. The report also bounds
+  element thickness and air gaps over their full radius and measures the F-number. `colour_evidence` lists each colour's
+  transmitted light, complex transfer and irradiance for other programs.
+- Weigh the lines of a polychromatic imaging analysis by the light each one transmits with
+  `spectral_normalization: TRANSMITTED_FLUX`. The default is unchanged.
+- Repeat the imaging analysis at several positions of the image plane with [through-focus imaging](docs/en/through-focus.md).
+  Positions share one dense trace of the lens where nothing lies between them, and the report says where a new trace was needed.
+  `reuse_rays: false` traces every position on its own.
 - An LCOS `TABLE` phase response may state each drive level's whole reflection matrix (`orthogonal_amplitude`,
   `orthogonal_phase_rad` and the `coupling_ab_*` / `coupling_ba_*` elements), for example from
   [os-optics-lc](https://github.com/JunLin615/os-optics-lc/issues/27). `results modulator` then maps each pixel's field by its

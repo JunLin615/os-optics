@@ -8,6 +8,29 @@ live in [os-optics-kit](https://github.com/JunLin615/os-optics-kit).
 
 Start with the [repository guide](AGENTS.md) for the package layout, local setup and documentation map.
 
+## Design for independent use and composition
+
+Expose the full range of supported operations and make meaningful parameters selectable.
+Let callers use each operation independently and combine compatible operations freely.
+Keep application choices in optional, versioned presets. A study or competition can require
+a particular workflow for its own results. General tools must remain usable without that preset.
+
+The Engine owns physical models, numerical methods and their limits. Explain restrictions
+in terms of physics, mathematics, supported model domains or a concrete implementation limit.
+Keep study thresholds and acceptance decisions with the caller. A sampling request may ask
+for a single density. Report the available measurements, units and actual sampling, and say
+which checks ran. A single reading cannot establish convergence across densities. Preserve
+unresolved numerical results, physical failures and unsupported cases as distinct outcomes.
+
+**Review criterion.** For each new required parameter, limit, default or refusal, a reviewer checks that:
+
+- one named operation needs it, for a physical, mathematical or implementation reason, and it applies to that operation only;
+- a valid use outside the motivating workflow runs, for example a single density, another set of fields or one quantity alone;
+- a case that the model cannot settle still withholds the conclusion and says why;
+- existing defaults and stored results stay reproducible.
+
+A restriction that fails one of these belongs in the caller or in an optional preset.
+
 ## Language
 
 Write issue titles, issue bodies, pull request titles and pull request descriptions in
@@ -73,6 +96,7 @@ For example:
 - Link the relevant issue. Use `Refs #123` for a partial delivery and `Closes #123` when the
   PR completes the issue's acceptance criteria.
 - Keep one pull request focused on one issue.
+- Apply the [review criterion](#design-for-independent-use-and-composition) to new parameters, limits and refusals.
 - Describe what changes for which input, or which behavior a refactor preserves. Link the
   affected files and record the commands you ran, their results and any checks still pending.
 

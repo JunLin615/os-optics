@@ -12,24 +12,27 @@ The grid is regular, so each ray keeps its grid index for the solid angle its tu
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
 from ..config import NumericalConfig
+from ..contracts.optics import OpticalPath
 from ..contracts.request import ValidationRequest
+from ..errors.codes import ErrorCode
 from ..math.vectors import dot
 from ..optics.materials.coatings import CoatingCoefficients, CoatingEvaluator
 from ..optics.materials.library import MaterialLibrary
 from ..optics.polarization.partial import source_components
 from ..optics.rays.path_ids import root_path_id
 from ..optics.rays.propagation.grin import gradient_rays
+from ..optics.rays.records import ZERO_POWER
 from ..optics.rays.tracer import Tracer, _Packet
 from ..scene.lower import lower_scene
-from ..scene.model import Scene, SurfaceG
+from ..scene.model import Scene, SourceG, SurfaceG
 from ..validation.ray_paths import _RayPathRecorder
 from .rays import FORWARD_COS_MIN, OBSERVATION_PREFIX
 
@@ -89,7 +92,8 @@ class FieldRays:
     source_jones: NDArray[np.complex128]
     path_power_W: float | None
     # each launched ray's irradiance where it crosses the plane relative to its launch (|J|^2 of the field the trace carries
-    # over that of the source's Jones vector: a sample's amplitude, the interfaces' and coatings' s and p transmissions); for
+    # over that of the source's Jones vector: a sample's amplitude, the interfaces' and coatings' s and p transmissions, and
+    # the bulk extinction exp(-alpha L) along the ray's own path in each medium of known loss); for
     # a partially polarized or unpolarized source the sum over its two incoherent components, each by its share of the line
     irradiance: NDArray[np.float64] | None = None
     # the same per component that reaches the plane (each times its share of the line): mutually incoherent, each
@@ -104,6 +108,50 @@ class FieldRays:
     undefined_power: str | None = None
     # Coating data held for rays reaching this crossing, or missing for a ray retired by the coating.
     out_of_range_coatings: tuple[str, ...] = ()
+    # The launch-plane area one grid cell covers. Offsets count beam radii at the source plane, which differ between lines.
+    launch_cell_mm2: float | None = None
+    # Why ``irradiance`` is only an upper bound on the transmission: (reason, detail); None when every loss is established.
+    unknown_transmission: tuple[str, str] | None = None
+    # The surfaces met by a line that never reaches the plane because the last of them extinguishes every pupil ray.
+    extinguished_routes: tuple[tuple[str, ...], ...] = ()
+    # The medium the light arrives in; None where no leg of the route ends at the plane.
+    medium_id: str | None = None
+
+    @property
+    def transmitted_area_mm2(self) -> float | None:
+        """Power at the plane per unit launch irradiance: the transmitted share of each ray integrated over the launch plane.
+
+        A lossless pupil gives its own area there. The factor of a ray already holds its interfaces, coatings and bulk path."""
+
+        if self.unknown_transmission is not None or self.launch_cell_mm2 is None or self.irradiance is None:
+            return None
+        return self.launch_cell_mm2 * math.fsum(self.irradiance[self.arrived].tolist())
+
+
+@dataclass(frozen=True)
+class ChiefRoute:
+    """The chief ray of one traced path: its steps (``None``: the source), where it was at each and its direction after it."""
+
+    path_id: str
+    surfaces: tuple[str | None, ...]
+    points: Array
+    directions: Array
+    physical: bool  # the source axis's own ray all along, never a ray promoted in its place
+    ended_at: str | None  # the surface that ended the path
+
+
+@dataclass
+class TraceEvidence:
+    """What ``trace_scene_fields`` also records for a caller that reads its rays at a displaced plane (``results.through_focus``).
+
+    ``events``: for every step of every path, its surface (``None``: the source) and the range of ``(x - origin) . normal`` over
+    the points ``x`` of its rays."""
+
+    origin: Array
+    normal: Array
+    events: list[tuple[str | None, float, float]] = field(default_factory=list)
+    routes: list[ChiefRoute] = field(default_factory=list)
+    rays: int = 0  # pupil rays launched, over every line and polarization component
 
 
 def _launch_terms(points: Array, directions: Array, origin: Array, axis: Array, n_source: float) -> Array:
@@ -119,6 +167,10 @@ def _launch_terms(points: Array, directions: Array, origin: Array, axis: Array, 
 
 #: Two polarization components share a route when their rays cross the plane at the same points within this distance.
 ROUTE_TOLERANCE_MM = 1e-9
+#: A line whose every pupil ray keeps at most this share of its launch irradiance is dark: rounding of the incident light.
+DARK_SHARE = float(np.finfo(float).eps)
+#: The beam ends up with a power the trace only bounds (a response the elements' data do not give).
+TRANSMITTED_POWER_UNKNOWN = "TRANSMITTED_POWER_UNKNOWN"
 
 
 def _outside_coating(pk: _Packet, coating: CoatingEvaluator, aoi_deg: Array, tracer: Tracer | None = None) -> NDArray[np.intp]:
@@ -141,20 +193,40 @@ class _ImagingRecorder(_RayPathRecorder):
         self.surface = surface
         self.outside: dict[str, list[tuple[str, NDArray[np.intp], bool]]] = {}
         self.at_plane: dict[str, list[tuple[str, ...]]] = {}
+        # What the transmitted flux needs besides the rays' fields: beam radii at the source plane, the media on the way,
+        # whether the power is only bounded at each crossing and the paths a surface extinguishes.
+        self.launch_radii: dict[str, tuple[float, float]] = {}
+        self.media: dict[str, tuple[str, ...]] = {}
+        self.power_at_plane: dict[str, list[tuple[tuple[str, ...], bool]]] = {}
+        self.extinguished: set[str] = set()
 
     def packet_started(self, pk: _Packet, surface_id: str | None) -> None:
         super().packet_started(pk, surface_id)
+        if surface_id is None:
+            self.launch_radii[pk.path_id] = (pk.gstate.radius("x"), pk.gstate.radius("y"))
+        self.media[pk.path_id] = self.media.get(pk.parent_path_id or "", ())
+        self.power_at_plane[pk.path_id] = []
         self.outside[pk.path_id] = self.outside.get(pk.parent_path_id or "", []).copy()
         self.at_plane[pk.path_id] = []
 
     def packet_advanced(self, pk: _Packet, surface_id: str | None) -> None:
         super().packet_advanced(pk, surface_id)
+        if pk.medium not in self.media[pk.path_id]:
+            self.media[pk.path_id] += (pk.medium,)
         if surface_id == self.surface:
+            self.power_at_plane[pk.path_id].append((self.media[pk.path_id], pk.power_bound_W is not None))
             # A later stop can remove every held sample. Samples retired by missing data,
             # however, have no established transmission and cannot count as ordinary vignetting.
             self.at_plane[pk.path_id].append(tuple(
                 surface for surface, indices, retired in self.outside[pk.path_id] if retired or pk.alive[indices].any()
             ))
+
+    def path_finished(self, pk: _Packet, path: OpticalPath) -> None:
+        super().path_finished(pk, path)
+        if path.termination == ZERO_POWER and pk.power_bound_W is None:
+            live = 1 + np.flatnonzero(pk.alive[1:1 + pk.pupil_total])
+            if live.size and _relative_irradiance(pk.jones[live], pk.src.jones).max() <= DARK_SHARE:
+                self.extinguished.add(path.path_id)
 
 
 class _ImagingTracer(Tracer):
@@ -194,6 +266,13 @@ class _DirectImagingTracer(Tracer):
         return super()._live_coating(pk, surf, coating, aoi_deg)
 
 
+def _unknown_loss(library: MaterialLibrary, media: Iterable[str], wavelength_nm: float) -> str | None:
+    """The first of ``media`` whose bulk loss is neither stated nor covered by its data at this wavelength."""
+
+    return next((medium for medium in media if library.loss_unstated(medium) or
+                 not library.evaluator(medium).loss_established(wavelength_nm)), None)
+
+
 def trace_fields(request: ValidationRequest | dict, observation_id: str, wanted: set[str], preferred: dict[tuple[str, float], str],
                  grid: LaunchGrid, crossing_index: int | None, arriving: set[str] | None = None, *,
                  patterns: Mapping[str, Any] | None = None) -> dict[tuple[str, float], FieldRays]:
@@ -221,8 +300,9 @@ def trace_fields(request: ValidationRequest | dict, observation_id: str, wanted:
 def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, observation_id: str, wanted: set[str],
                        preferred: dict[tuple[str, float], str], grid: LaunchGrid, crossing_index: int | None,
                        arriving: set[str] | None = None, *, direct_only: bool = False,
-                       geometry_only: bool = False) -> dict[tuple[str, float], FieldRays]:
-    """Trace an already lowered analysis scene with the same recorder as the run's imaging analysis."""
+                       geometry_only: bool = False, evidence: TraceEvidence | None = None) -> dict[tuple[str, float], FieldRays]:
+    """Trace an already lowered analysis scene with the same recorder as the run's imaging analysis. ``evidence``: filled with
+    the events and chief ray of every path."""
     sources = [replace(src, pupil_layout=grid.offsets, ring_count=1, points_per_ring=int(grid.offsets.shape[0]))
                for src in scene.sources if src.source_id in wanted]
     scene = replace(scene, sources=sources, emitters=[])
@@ -230,6 +310,16 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
     tracer = (_DirectImagingTracer(scene, library, cfg, recorder=recorder, geometry_only=geometry_only) if direct_only else
               _ImagingTracer(scene, library, cfg, include_pupil=True, recorder=recorder))
     tracer.run()
+    if evidence is not None:
+        for path, rec in recorder.finished:
+            if path.parent_path_id is None:
+                evidence.rays += rec.pupil_count
+            for name, points, reached in zip(rec.surfaces, rec.points, rec.reached, strict=True):
+                z = dot(points[reached] - evidence.origin, evidence.normal)
+                if len(z):
+                    evidence.events.append((name, float(z.min()), float(z.max())))
+            evidence.routes.append(ChiefRoute(path.path_id, tuple(rec.surfaces), np.array([p[0] for p in rec.points]),
+                                              np.array([d[0] for d in rec.directions]), all(rec.physical_chief), path.termination_surface_id))
     by_path = {path.path_id: (path, rec) for path, rec in recorder.finished}
     by_source = {src.source_id: src for src in sources}
     surface = OBSERVATION_PREFIX + observation_id
@@ -272,6 +362,7 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
         if rec.pupil_count != count:
             ends = [s for s in path.segments if s.end_surface_id == surface]
             medium = ends[min(index, len(ends) - 1)].refractive_index if ends else 1.0
+            medium_id = ends[min(index, len(ends) - 1)].medium_id if ends else None
             route_surfaces = tuple(s for s in rec.surfaces[:step] if s is not None and not s.startswith(OBSERVATION_PREFIX))
             out[key] = FieldRays(
                 source_id=path.source_id, wavelength_nm=path.wavelength_nm, path_id=path.path_id, crossing_index=index, crossings=len(steps),
@@ -280,12 +371,13 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
                 previous_point=rec.points[step - 1][0].copy() if step > 0 else None, medium_index=float(medium),
                 source_jones=np.array(src.jones, dtype=np.complex128), path_power_W=power, irradiance=np.zeros(count),
                 component_irradiance=(), problem="PUPIL_RAYS_MISSING", physical_chief=rec.physical_chief[step],
-                route_surfaces=route_surfaces)
+                route_surfaces=route_surfaces, medium_id=medium_id)
             continue
         arrived = rec.reached[step][1:1 + count].copy()
         points = rec.points[step][1:1 + count].copy()
         parts: list[NDArray[np.float64]] = []
         undefined_power = None
+        unknown_transmission: tuple[str, str] | None = None
         outside: set[str] = set()
         for c in present or [reference]:
             other_path, other, other_steps = members[c]
@@ -293,8 +385,7 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
                 undefined_power = undefined_power or tracer.unavailable_response.get(other_path.path_id)
                 if not geometry_only:
                     media = dict.fromkeys(seg.medium_id for seg in other_path.segments if seg.length_mm)
-                    unknown = next((medium for medium in media if library.loss_unstated(medium) or
-                                    not library.evaluator(medium).loss_established(path.wavelength_nm)), None)
+                    unknown = _unknown_loss(library, media, path.wavelength_nm)
                     if unknown is not None:
                         undefined_power = undefined_power or f"bulk loss of {unknown} is not established"
                 if any(event.endswith(":tir") for event in other_path.lineage):
@@ -311,6 +402,12 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
                 other_step = step
             if isinstance(recorder, _ImagingRecorder):
                 outside.update(recorder.at_plane[other_path.path_id][index])
+                crossed, bounded = recorder.power_at_plane[other_path.path_id][index]
+                lossy = _unknown_loss(library, crossed, path.wavelength_nm)
+                if lossy is not None:
+                    unknown_transmission = (ErrorCode.BULK_LOSS_NOT_ESTABLISHED.value, f"the bulk loss of {lossy} is not established")
+                elif bounded and unknown_transmission is None:
+                    unknown_transmission = (TRANSMITTED_POWER_UNKNOWN, "the trace only bounds the power this line brings to the plane")
             component_src, share = components[c] if c < len(components) else components[0]
             parts.append(share * _relative_irradiance(other.fields[other_step][1:1 + count], component_src.jones))
         irradiance = np.sum(parts, axis=0) if parts else np.zeros(count)
@@ -326,7 +423,12 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
             opl = rec.opl[step][1:1 + count] + launch
         ends = [s for s in path.segments if s.end_surface_id == surface]
         medium = ends[min(index, len(ends) - 1)].refractive_index if ends else 1.0
+        medium_id = ends[min(index, len(ends) - 1)].medium_id if ends else None
         route_surfaces = tuple(s for s in rec.surfaces[:step] if s is not None and not s.startswith(OBSERVATION_PREFIX))
+        cell = None
+        if isinstance(recorder, _ImagingRecorder):
+            radii = recorder.launch_radii.get(root_path_id(source_id, spectral_index, reference))
+            cell = None if radii is None else grid.step * grid.step * radii[0] * radii[1]
         unresolved = any(1 <= ray <= count and overlaps and not arrived[ray - 1]
                          for c in present for ray, (_, overlaps) in members[c][1].diverged_to.items())
         out[key] = FieldRays(
@@ -337,8 +439,41 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
             source_jones=np.array(src.jones, dtype=np.complex128), path_power_W=power, irradiance=irradiance,
             component_irradiance=tuple(parts), problem=problem, physical_chief=rec.physical_chief[step],
             route_surfaces=route_surfaces, unresolved_pupil=unresolved, undefined_power=undefined_power,
-            out_of_range_coatings=tuple(sorted(outside)))
+            out_of_range_coatings=tuple(sorted(outside)), launch_cell_mm2=cell, unknown_transmission=unknown_transmission,
+            medium_id=medium_id)
+    if isinstance(recorder, _ImagingRecorder):
+        for src in sources:
+            _add_extinguished(out, src, recorder, grid)
     return out
+
+
+def _add_extinguished(out: dict[tuple[str, float], FieldRays], src: SourceG, recorder: _ImagingRecorder, grid: LaunchGrid) -> None:
+    """Lines of ``src`` that do not reach the plane but are followed, in every polarization component, to a surface that
+    extinguishes them. They carry no arrival, only the surfaces of those routes."""
+
+    components = range(len(source_components(src)))
+    routes: dict[tuple[float, int, str], dict[int, tuple[OpticalPath, tuple[str, ...]]]] = {}
+    for path, rec in recorder.finished:
+        if path.source_id != src.source_id or path.path_id not in recorder.extinguished or (src.source_id, path.wavelength_nm) in out:
+            continue
+        second = root_path_id(src.source_id, path.spectral_index, 1)
+        component = 1 if path.path_id.startswith(second) else 0
+        branch = path.path_id[len(root_path_id(src.source_id, path.spectral_index, component)):]
+        surfaces = tuple(s for s in rec.surfaces if s is not None and not s.startswith(OBSERVATION_PREFIX))
+        routes.setdefault((path.wavelength_nm, path.spectral_index, branch), {})[component] = (path, surfaces)
+    count = grid.offsets.shape[0]
+    for (wavelength, _, _), members in sorted(routes.items(), key=lambda item: item[0]):
+        if len(members) != len(components):
+            continue
+        path, surfaces = members[0]
+        key = (src.source_id, wavelength)
+        earlier = out[key].extinguished_routes if key in out else ()
+        out[key] = FieldRays(
+            source_id=src.source_id, wavelength_nm=wavelength, path_id=path.path_id, crossing_index=0, crossings=0, grid=grid,
+            arrived=np.zeros(count, dtype=bool), points=np.zeros((count, 3)), directions=np.zeros((count, 3)), opl=None, opl_defined=False,
+            chief_point=np.array(src.position, dtype=np.float64), chief_direction=np.array(src.direction, dtype=np.float64),
+            previous_point=None, medium_index=1.0, source_jones=np.array(src.jones, dtype=np.complex128), path_power_W=0.0,
+            irradiance=np.zeros(count), extinguished_routes=(*earlier, surfaces))
 
 
 def _relative_irradiance(fields: NDArray[np.complex128], launched: tuple[complex, complex]) -> NDArray[np.float64]:
@@ -348,4 +483,4 @@ def _relative_irradiance(fields: NDArray[np.complex128], launched: tuple[complex
     return np.real(np.sum(fields * np.conj(fields), axis=1)) / float(np.real(np.vdot(jones, jones)))
 
 
-__all__ = ["FieldRays", "LaunchGrid", "launch_grid", "trace_fields"]
+__all__ = ["ChiefRoute", "FieldRays", "LaunchGrid", "TraceEvidence", "launch_grid", "trace_fields"]

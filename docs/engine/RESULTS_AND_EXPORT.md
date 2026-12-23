@@ -46,6 +46,7 @@ results = load_run("run")            # a run directory, its {file name: bytes}, 
 | `detector_response(monitor, detector, composition, **irradiance)` | photons, electrons, ADU, saturation, noise and SNR per pixel of a stated detector, from this plane's irradiance map (see *Detector response*) |
 | `pupil_field(monitor, request, mask_files)` | the scalar low-NA focal field of a pupil mask lit by the beams at this plane (see *Focal field of a pupil mask*) |
 | `imaging(monitor, request=None)` | point spread function, MTF, encircled energy and wavefront of every field at an image plane, an analysis document bound to the run (see *Imaging analysis*) |
+| `through_focus_imaging(monitor, request)` | the imaging analysis at several displacements of the image plane along its normal, with how each position got its rays (see [Through-focus imaging](THROUGH_FOCUS.md)) |
 | `ghosts(monitor, request=None)` | the ghost images of every lens or window face's reflections at an image plane, up to a bounce order: bounce surfaces, direction, focus, relative power and irradiance, with a bound on the ghosts not listed (proven where every ghost surface met a valid Gaussian beam on a plane or a sphere); an analysis document bound to the run (see *Ghost paths*) |
 | `focal_field(monitor, request)` | the vector focal field of an ideal aplanatic objective lit by the beams at this plane, an analysis document bound to the run (see *Vector focal field of an objective*) |
 | `modulator_field(device_id, request=None)` | the light a spatial light modulator of the run returns from its pixels (focal plane of an ideal lens, directions, diffraction orders, the power through an observation plane's active area, or the reflected field on the device), an analysis document bound to the run (see *Modulator field*) |
@@ -60,7 +61,7 @@ project evaluate`) gives its results from memory: `evaluation.results()` is a `R
 objects, without writing or parsing a file. It answers every query of what the evaluation computed; a query of a part it
 did not compute raises `ResultsError` with code `NOT_COMPUTED`, whose message names each capability to request
 (`os_optics.results.QUERY_REQUIRES`, every capability a query reads: `monitors` / `monitor` / `arrivals` /
-`superpositions` / `irradiance_map` / `imaging` / `ghosts` / `field` read `plane_readings`; `handoff`, and
+`superpositions` / `irradiance_map` / `imaging` / `through_focus_imaging` / `ghosts` / `field` read `plane_readings`; `handoff`, and
 `focal_field` / `pupil_field` lit by it, `plane_readings`, `power_ledger` and `plane_bounds` (a beam's validity reads the
 truncations the ledger books and the plane bounds' issues); `paths` / `segments` `beam_trace` and `secondary_rays` (the
 rays of an extended emitter and of scattered light are paths of the result; the secondary rays do no work in a design
@@ -1504,6 +1505,11 @@ lens; the orders of a striped micromirror array and an observation plane moved a
 [Direct radiometry of a rotationally symmetric train](RADIOMETRY.md) covers uniform object radiance,
 reverse pupil integration at a fixed image point, and independent forward annulus estimates.
 
+## Sensor imaging
+
+[Sensor imaging of an assembled lens](SENSOR_IMAGING.md) covers the polychromatic transfer, relative illumination and
+distortion at stated fields of a lens with tilted or decentred elements, with its request, report, status rules and limits.
+
 ## Imaging analysis
 
 `RunResults.imaging(monitor, request=None)`, `os-optics results imaging RUN --monitor ID [--request R.json] [--format json|text]` and `json_api.run_results(files, {"kind": "imaging", "monitor", "request"})`
@@ -1582,6 +1588,35 @@ An unusable coarse grid leaves the fine result available with `converged: false`
 With `convergence: false` there is one sample grid and no refinement check. See
 [the physical model](PHYSICS_SCOPE.md#p10h-imaging-analysis-point-spread-function-and-mtf-from-the-trace).
 
+`spectral_normalization` selects how the lines are weighed. `PER_LINE_DC`, the default, uses the spectral
+weights alone. `TRANSMITTED_FLUX` (analysis version 1.4) needs `polychromatic: true`. It reads each weight as
+an incident power per unit area of the launch plane and multiplies it by the line's transmitted DC. The quantity
+ids and the per-line quantities stay the same. `spectrum.normalization` names the mode and
+`spectrum.transmitted_dc_reference` defines the DC. Each line under `sampling` adds:
+
+| Key | Meaning |
+| --- | --- |
+| `transmitted_dc_mm2` | power through the image plane per unit irradiance on the launch plane, mm² |
+| `launch_cell_mm2` | launch-plane area of one ray for this line and grid |
+| `effective_weight` | `wD / Σ(wD)`, present when the grid gives a usable image and flux for every line |
+| `extinguished_at` | the surface where every ray of a dark line loses its light |
+| `transmission_reason`, `transmission_message` | why the line's transmission is not established |
+
+A dark line has a DC of 0, no OTF and no influence on the other lines. A line is dark when its rays reach the
+plane without light, or when a surface on the image's route extinguishes all of them. A line that is
+missing for another reason still withholds the combined curves. These states are specific to this mode:
+
+| Reason | State | Cause |
+| --- | --- | --- |
+| `BULK_LOSS_NOT_ESTABLISHED` | `UNKNOWN` | a medium on the way states no bulk loss, or its data do not cover the wavelength |
+| `TRANSMITTED_POWER_UNKNOWN` | `UNKNOWN` | the trace only bounds the power, for example after an element without response data |
+| `LAUNCH_AREA_UNKNOWN` | `UNKNOWN` | the traced rays carry no launch-cell area, which happens only for ray sets built outside a run |
+| `NO_TRANSMITTED_FLUX` | `NOT_APPLICABLE` | every selected line is dark |
+
+When any of them applies to the coarse grid alone, the fine curves remain, with `converged: false`.
+`results.imaging_otf.combine_transfer(weights, dc, transfers)` is the same sum for transfers computed elsewhere.
+It raises `ValueError` when no line carries flux.
+
 Model scope: where the run found a field's light outside an element's published model (a `model_scope_issues` finding whose `affected_arrivals` on the plane include the arrivals the field analyses: the line's strongest route at the plane, in both polarization components, at the `crossing_index` asked for, else its last crossing), every number of the field that reads what the finding touches is `OUT_OF_MODEL_SCOPE` (reason the finding's code), keeps its value, and carries a `value_basis` of kind `ESTIMATE` with the finding's validity checks of that light (`parameter`, `minimum` / `maximum` as published, `observed`, `within` false, `setting` of a single point's tolerance, `at` the element, `code`). A finding about a coating's or polarization element's coefficients leaves `image_space_na`, `geometric_spot_rms_radius`, `opd_rms_waves` and `opd_pv_waves` as they are. Another line on the same plane whose light the model covers keeps its quantities.
 
 The CLI defaults to the full JSON document. The [text view](../../src/os_optics/cli_imaging.py) prints one line for each
@@ -1595,6 +1630,8 @@ cover the focus example, custom grids, estimates and maps. Errors remain JSON in
 Execution: the analysis has no resource budget of its own, so it runs to its end (`COMPLETED`); a field or a quantity that is not available says so in its own state and reason (a requested field that is not a beam source: one `NOT_APPLICABLE` row).
 
 Exit codes: 0 the analysis ran to its end, 1 an invalid request (`IMAGING_INVALID`), 64 usage error, unknown plane or unreadable run.
+
+[Through-focus imaging](THROUGH_FOCUS.md) repeats this analysis at stated displacements of the plane and shares one dense trace where it can.
 
 ## Ghost paths
 

@@ -344,6 +344,7 @@ from .example import (
 )
 from .network import export_linear_optical_network, export_request_network
 from .paraxial import ParaxialError, paraxial_analysis
+from .sensor_imaging import sensor_imaging
 from .system_aperture import SystemApertureV1, system_aperture_analysis, trace_system_pupil
 from .cavity import CavityError, cavity_analysis
 from .freshness import RunNotReadable, run_freshness
@@ -446,6 +447,7 @@ __all__ = [
     "SurfaceEnvelope",
     "SurfaceSequenceModelV1",
     "SystemApertureV1",
+    "sensor_imaging",
     "system_aperture_analysis",
     "trace_system_pupil",
     "TargetV1",

@@ -191,6 +191,9 @@ def json_api_cases(cases_json):
                 reply["results"]["ghosts"] = json_api.run_results(files, {"kind": "ghosts", "monitor": "image"})
             if name == "ghost_on_a_plane":  # main beam outside T, one requested wavelength absent
                 reply["results"]["imaging"] = json_api.run_results(files, {"kind": "imaging", "monitor": "T", "request": {"wavelengths_nm": [780.0, 779.0]}})
+            if name == "ghost_singlet":  # its image plane moved to both sides (shared rays) and into the lens (evaluated and traced again)
+                reply["results"]["through_focus"] = json_api.run_results(files, {"kind": "through_focus_imaging", "monitor": "image", "request": {
+                    "focus_offsets_mm": [-0.05, 0.05, -40.0], "imaging": {"launch_grid": 24, "psf_samples": 24, "frequencies_cyc_per_mm": [0, 20]}}})
             if name.startswith("field_"):  # the field propagation of a sampled field (json_api.run_results kind "field")
                 reply["results"]["field"] = json_api.run_results(files, {"kind": "field", "monitor": "P"})
         reply["files"] = {k: {"sha256": hashlib.sha256(v).hexdigest(), "base64": base64.b64encode(v).decode()} for k, v in files.items()}

@@ -468,9 +468,8 @@ def sag_extent(cfg: NumericalConfig, surf: SurfaceG, point: Array, d: Array, rea
     du, dv = float(dot(d, u_axis)), float(dot(d, v_axis))
     # the box: every point of the support, its sag within the range
     centre = float(dot(d, surf.origin - point)) + ou * du + ov * dv
-    spread = apertures.spread(support, du, dv)
-    lo = centre - spread + min(z_lo * dn, z_hi * dn)
-    hi = centre + spread + max(z_lo * dn, z_hi * dn)
+    lo = centre - apertures.spread(support, -du, -dv) + min(z_lo * dn, z_hi * dn)
+    hi = centre + apertures.spread(support, du, dv) + max(z_lo * dn, z_hi * dn)
     if abs(dn) > cfg.parallel_dot_tol and math.isfinite(z_hi - z_lo):  # the slab, over the window
         side = n - dn * d
         across = math.sqrt(max(float(dot(side, side)), 0.0))

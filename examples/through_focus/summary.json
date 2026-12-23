@@ -1,0 +1,256 @@
+{
+ "schema": "os-optics.through-focus-imaging",
+ "schema_version": "1.0",
+ "request": {
+  "schema_version": "1.0",
+  "focus_offsets_mm": [
+   -0.04,
+   0.0,
+   0.04
+  ],
+  "reuse_rays": true,
+  "imaging": {
+   "fields": null,
+   "wavelengths_nm": [
+    486.13,
+    587.56,
+    656.27
+   ],
+   "crossing_index": null,
+   "launch_grid": 48,
+   "launch_radius_beam_radii": null,
+   "max_launch_radius_beam_radii": 16.0,
+   "psf_samples": 32,
+   "psf_half_width_um": 25.0,
+   "frequencies_cyc_per_mm": [
+    0.0,
+    25.0,
+    50.0
+   ],
+   "reference": "CENTROID",
+   "include_psf_map": false,
+   "polychromatic": true,
+   "spectral_weights": [
+    0.25,
+    0.5,
+    0.25
+   ],
+   "spectral_normalization": "TRANSMITTED_FLUX",
+   "convergence": true,
+   "diffraction": true
+  }
+ },
+ "plane": {
+  "origin_mm": [
+   0.0,
+   0.0,
+   35.81984
+  ],
+  "normal": [
+   0.0,
+   0.0,
+   1.0
+  ],
+  "u_axis": [
+   1.0,
+   0.0,
+   0.0
+  ]
+ },
+ "convention": "focus_offset_mm displaces the observation plane along its own normal and nothing else",
+ "traces": {
+  "nominal": {
+   "trace_calls": 10,
+   "rays_launched": 86688,
+   "bundles_read": 90
+  },
+  "retraced": {
+   "evaluations": 0,
+   "trace_calls": 0,
+   "rays_launched": 0,
+   "bundles_read": 0
+  }
+ },
+ "positions": [
+  {
+   "focus_offset_mm": -0.04,
+   "plane_origin_mm": [
+    0.0,
+    0.0,
+    35.77984
+   ],
+   "status": "AVAILABLE",
+   "execution": {
+    "path": "SHARED",
+    "reasons": []
+   },
+   "problem": null,
+   "fields": {
+    "AXIS": {
+     "mtf_tangential": {
+      "state": "KNOWN",
+      "reason": null,
+      "converged": true,
+      "values": [
+       1.0,
+       0.5191165296760762,
+       0.15276311204237467
+      ]
+     },
+     "mtf_sagittal": {
+      "state": "KNOWN",
+      "reason": null,
+      "converged": true,
+      "values": [
+       1.0,
+       0.5213212964081798,
+       0.09125840568437862
+      ]
+     }
+    },
+    "EDGE": {
+     "mtf_tangential": {
+      "state": "KNOWN",
+      "reason": null,
+      "converged": true,
+      "values": [
+       1.0,
+       0.6737604170310683,
+       0.135412313494528
+      ]
+     },
+     "mtf_sagittal": {
+      "state": "KNOWN",
+      "reason": null,
+      "converged": true,
+      "values": [
+       1.0,
+       0.8416726591535106,
+       0.5294300177791682
+      ]
+     }
+    }
+   }
+  },
+  {
+   "focus_offset_mm": 0.0,
+   "plane_origin_mm": [
+    0.0,
+    0.0,
+    35.81984
+   ],
+   "status": "AVAILABLE",
+   "execution": {
+    "path": "NOMINAL",
+    "reasons": []
+   },
+   "problem": null,
+   "fields": {
+    "AXIS": {
+     "mtf_tangential": {
+      "state": "KNOWN",
+      "reason": null,
+      "converged": true,
+      "values": [
+       1.0,
+       0.8257475440902468,
+       0.49737521899531345
+      ]
+     },
+     "mtf_sagittal": {
+      "state": "KNOWN",
+      "reason": null,
+      "converged": true,
+      "values": [
+       1.0,
+       0.8325041971002926,
+       0.5054025133808324
+      ]
+     }
+    },
+    "EDGE": {
+     "mtf_tangential": {
+      "state": "KNOWN",
+      "reason": null,
+      "converged": true,
+      "values": [
+       1.0,
+       0.8955118181573215,
+       0.6871340487529589
+      ]
+     },
+     "mtf_sagittal": {
+      "state": "KNOWN",
+      "reason": null,
+      "converged": true,
+      "values": [
+       1.0,
+       0.9396174271813955,
+       0.8490416624401355
+      ]
+     }
+    }
+   }
+  },
+  {
+   "focus_offset_mm": 0.04,
+   "plane_origin_mm": [
+    0.0,
+    0.0,
+    35.85984
+   ],
+   "status": "AVAILABLE",
+   "execution": {
+    "path": "SHARED",
+    "reasons": []
+   },
+   "problem": null,
+   "fields": {
+    "AXIS": {
+     "mtf_tangential": {
+      "state": "KNOWN",
+      "reason": null,
+      "converged": true,
+      "values": [
+       1.0,
+       0.9372424377886434,
+       0.8417921470400948
+      ]
+     },
+     "mtf_sagittal": {
+      "state": "KNOWN",
+      "reason": null,
+      "converged": true,
+      "values": [
+       1.0,
+       0.9435397868879131,
+       0.8598485688331388
+      ]
+     }
+    },
+    "EDGE": {
+     "mtf_tangential": {
+      "state": "KNOWN",
+      "reason": null,
+      "converged": true,
+      "values": [
+       1.0,
+       0.882695114537113,
+       0.6830113811624873
+      ]
+     },
+     "mtf_sagittal": {
+      "state": "KNOWN",
+      "reason": null,
+      "converged": true,
+      "values": [
+       1.0,
+       0.7906567183870697,
+       0.4656421973158584
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

@@ -136,3 +136,23 @@ def test_unmatched_wavelengths_keep_request_order_and_respect_named_fields():
     assert empty.arrays["unmatched_wavelengths"] == [{
         "reason": "WAVELENGTH_NOT_MATCHED", "wavelength_nm": 584.0, "nearest_line_id": None, "nearest_wavelength_nm": None,
     }]
+
+
+@pytest.mark.parametrize("selection, paths", [
+    ({"wavelengths_nm": [587.0, D_LINE]}, ("RETRACED", "NOMINAL", "RETRACED")),  # FIELD1 could reach the displaced plane
+    ({"fields": ["SRC"], "wavelengths_nm": [587.0, D_LINE]}, ("SHARED", "NOMINAL", "SHARED")),
+])
+def test_a_displaced_plane_states_its_own_omissions(selection, paths):
+    doc, request = _lens(), {**GRID, **selection}
+    report = load_run(run(doc)).through_focus_imaging("image", {"focus_offsets_mm": [-30.0, 0.0, 0.05], "imaging": request})
+    assert tuple(p["execution"]["path"] for p in report["positions"]) == paths
+    for position in report["positions"]:
+        there = _lens()
+        there["observations"][0]["pose"]["position_mm"][0] += position["focus_offset_mm"]
+        fresh = load_run(run(there)).imaging("image", request).model_dump(mode="json", by_alias=True)
+        shown = position["analysis"]["arrays"]
+        for note in ("omitted_fields", "unmatched_wavelengths"):
+            assert shown.get(note) == fresh["arrays"].get(note)
+        # 30 mm nearer the lens, the second field falls inside the area and is analysed.
+        assert ("omitted_fields" in shown) == ("fields" not in selection and position["focus_offset_mm"] != -30.0)
+        assert [q["quantity_id"] for q in position["analysis"]["quantities"]] == [q["quantity_id"] for q in fresh["quantities"]]
