@@ -168,6 +168,25 @@ os-optics view run --snapshot shots
 
 The browser viewer includes camera presets, selectable components, beam visibility controls, and English/Chinese labels. It follows the system's light or dark appearance, 3D scene included; add `?theme=light` or `?theme=dark` to the page address to choose one. On the light scene each beam keeps its wavelength's colour, darkened only as far as it needs to stay readable. **Save PNG** and `--snapshot` always draw the run's own figure colours, whichever theme the page shows. Snapshots include orthographic PNG views, `scene_summary.json`, and a legend.
 
+### Save and restore a camera view
+
+Once the page has loaded, run this JavaScript in the viewer to save the current view, switch to the top view and
+restore the original one.
+
+```js
+const viewer = window.__opensciViewer
+const saved = JSON.stringify(viewer.getCameraPose())
+viewer.setView("top")
+viewer.setCameraPose(JSON.parse(saved))
+```
+
+You can pass the saved pose to another viewer when it is ready. The pose includes `projection`, eye `position`,
+`target`, `up`, `near`, `far`, `zoom`, the selected `view` and orthographic bounds where applicable.
+The viewer refits the `auto_frame` region on resize and when restoring to a different viewport aspect ratio.
+A value of `null` keeps the manual camera. The viewer normalizes the camera's up direction for orbit controls.
+If the new window dimensions prevent a valid fit, the viewer keeps the last valid camera.
+`setCameraPose` draws the restored view immediately and returns `true`. Invalid poses return `false` without changing the view.
+
 ## Export tables
 
 ```bash
@@ -254,6 +273,23 @@ the fine result available with `converged: false`.
 
 To compare the brightest pixel and integrated sensor power under different coating and
 sensor responses, use the [sampled ghost measurement](ghost-radiometry.md).
+
+If tilt or decenter produces `GAUSSIAN_TWISTED_ASTIGMATISM`, the Gaussian model cannot propagate the
+two axes independently. The issue names the surface, the path (`numerical_context.path_id`) and the
+failed alignment (`numerical_context.failed_alignment`). A later aperture can report the same code
+when every pupil sample is lost. Its `location` identifies the power measurement that failed,
+`numerical_context.failed_alignment_surface_id` identifies the original surface even after a split,
+and `power_upper_bound_W` bounds the transmitted power. Follow `suggested_action` for geometric data.
+On a run saved with `--out-dir` and full ray data, use `results rays` with `--path` set to the issue's
+`path_id` to inspect that path at monitor crossings. For a field spot, use `results imaging` at the
+image plane and check the state of `geometric_spot_rms_radius`. The field's `rays` entry in `arrays`
+can name a different path after a split. A ray spot cannot recover the Gaussian beam width or settle an
+intensity-balance requirement.
+
+For a grating, `results grating-orders` gives the traced order directions. For a crystal, spatial light
+modulator or transmission map, inspect the projected rays with `results rays`. In a gradient-index rod
+with coupled axes there is no alternative Gaussian calculation. The chief and pupil rays remain
+available at recorded monitor crossings.
 
 ```bash
 os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \

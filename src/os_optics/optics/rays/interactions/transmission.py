@@ -201,7 +201,7 @@ class Transmission:
                         "go on")
                 pk.gstate = pk.gstate.invalidated(ErrorCode.TRANSMISSION_MAP_PHASE_STRUCTURE, text)
         if pk.gstate.valid:
-            pk.gstate = apply_grating(pk.gstate, d_in[0], d_out[0], normal, pk.n, pk.n, cfg)
+            pk.gstate = apply_grating(pk.gstate, d_in[0], d_out[0], normal, pk.n, pk.n, cfg, diffraction_order=False)
         self.accounting.report_gaussian_state(pk, surf)
         scale = amp.astype(np.complex128)
         scale[0] = math.sqrt(factor)

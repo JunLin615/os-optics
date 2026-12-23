@@ -35,7 +35,7 @@ PERMUTATION_TOLERANCE = 1e-12
 #: The ``|1 - |q||`` up to which a quaternion an operation is given is used unchanged (the Engine's tolerance); beyond it
 #: the quaternion is normalized (``stated_quaternion``).
 UNIT_TOLERANCE = 1e-6
-#: A rotation axis whose length is outside this range is scaled by its largest component before it is normalized (its
+#: A rotation axis or quaternion with length outside this range is scaled by its largest component first (its
 #: squares would otherwise overflow or lose precision).
 SCALE_FREE_NORM = (1e-100, 1e100)
 _DEG_TO_RAD = math.pi / 180.0
@@ -94,8 +94,12 @@ def normalize_quaternion(q: Sequence[float]) -> Quaternion:
 
     w, x, y, z = (float(c) for c in q)
     n = math.sqrt(w * w + x * x + y * y + z * z)
-    if n == 0.0 or not math.isfinite(n):
-        raise ValueError("the quaternion must be non-zero and finite")
+    if not SCALE_FREE_NORM[0] <= n <= SCALE_FREE_NORM[1]:
+        largest = max(abs(w), abs(x), abs(y), abs(z))
+        if largest == 0.0 or not all(math.isfinite(c) for c in (w, x, y, z)):
+            raise ValueError("the quaternion must be non-zero and finite")
+        w, x, y, z = w / largest, x / largest, y / largest, z / largest
+        n = math.sqrt(w * w + x * x + y * y + z * z)
     unit = (w / n, x / n, y / n, z / n)
     leading = next((c for c in unit if c != 0.0), 0.0)
     return tuple(0.0 - c for c in unit) if leading < 0.0 else unit  # type: ignore[return-value]  # (0.0 - c: never -0.0)

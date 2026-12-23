@@ -148,6 +148,24 @@ os-optics view run --snapshot shots
 
 浏览器查看器提供预设视角、元件选择、光束显隐和中英文标签。它跟随系统的浅色或深色外观，3D 场景也一起切换；在页面地址后加 `?theme=light` 或 `?theme=dark` 可指定其一。浅色场景中每条光束保留其波长的颜色，只在需要保持清晰可读时加深。**保存 PNG** 和 `--snapshot` 始终按运行本身的图像配色绘制，与页面当前的主题无关。截图输出包含正交视图 PNG、`scene_summary.json` 和图例。
 
+### 保存和恢复相机视角
+
+页面加载完成后，在查看器中运行以下 JavaScript，即可保存当前视角，切换至俯视图，再恢复原来的视角。
+
+```js
+const viewer = window.__opensciViewer
+const saved = JSON.stringify(viewer.getCameraPose())
+viewer.setView("top")
+viewer.setCameraPose(JSON.parse(saved))
+```
+
+另一个查看器加载完成后，也可以用保存的姿态恢复视角。姿态包括投影方式 `projection`、相机位置 `position`、
+目标点 `target`、向上方向 `up`、近远裁剪距离 `near` 和 `far`、缩放倍数 `zoom`、选中的预设 `view`，以及正交投影的边界。
+窗口大小改变或恢复到宽高比不同的视口时，查看器按 `auto_frame` 中保存的区域重新取景。
+值为 `null` 时保留手动调整的视角。查看器会将相机的朝上方向归一化，供鼠标旋转视角使用。
+如果新的窗口尺寸导致取景计算无效，查看器会保留上一次有效的视角。
+`setCameraPose` 会立即绘制恢复的视图并返回 `true`。若姿态无效，则返回 `false`，当前视图保持不变。
+
 ## 导出表格
 
 ```bash
@@ -221,6 +239,21 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 若仅粗网格出现问题，细网格结果仍可用，收敛标记为 `converged: false`。
 
 若要对照不同膜系和传感器反射条件下的最亮像元与全片积分，可使用[鬼像采样测量](ghost-radiometry.md)。
+
+若倾斜或偏心触发 `GAUSSIAN_TWISTED_ASTIGMATISM`，高斯模型已无法沿两个轴独立传播光束。
+诊断中会列出所在表面、路径（`numerical_context.path_id`）以及未满足的对齐条件
+（`numerical_context.failed_alignment`）。如果下游光阑截断全部光瞳采样光线，也可能报告同一错误码。
+此时 `location` 指出无法计算透射功率的位置，`numerical_context.failed_alignment_surface_id`
+标识最初失配的表面，即使中途发生分束也会保留。`power_upper_bound_W` 给出透射功率上限。
+可按 `suggested_action` 的提示查看几何数据。
+对用 `--out-dir` 保存了完整光线数据的运行，将 `results rays` 的 `--path` 设为诊断中的
+`path_id`，查看这条路径穿过观测面时的光线。要分析视场光斑，可在像面上使用 `results imaging`，
+检查几何光斑均方根半径 `geometric_spot_rms_radius` 的状态。若光路分支，`arrays` 中该视场的
+`rays` 条目可能指向另一条路径。几何光斑无法恢复高斯光束宽度，也无法据此判定光强平衡是否达标。
+
+对光栅，`results grating-orders` 给出追迹得到的各衍射级次方向。对晶体、空间光调制器或透射图，
+可用 `results rays` 查看投影后的光线。梯度折射率棒内的两轴发生耦合时，
+高斯模型没有可替代的算法。仍可查看已记录的观测面交点处的主光线和光瞳采样光线。
 
 ```bash
 os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \
