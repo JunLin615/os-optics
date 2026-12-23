@@ -339,9 +339,12 @@ MY_AR,,900,30,0.022,0.006,0.968,0.993,0.2,0.5
   The import and the optical-solid check (`project check`, `project solids`) warn with the same limits
   (`EDGE_THICKNESS_IMPLAUSIBLE`, `EDGE_FAR_BEYOND_CLEAR_APERTURE`) when an element's edge is more than 1.5 clear
   diameters thick (beyond every published product: its molded aspheres with wide flanges reach 1.30) or its glass reaches
-  beyond 3 clear radii: the element and the ratio are named. Between the review ratio (0.35 by default) and 1.5 the
-  import marks the element's `edge_thickness` row `above_review_ratio: true` and the optical-solid check lists an INFO
-  finding; of the published catalog's glass, half sits below 0.12 of its clear diameter and 93 % at or below 0.35. The
+  beyond 3 clear radii. Each warning identifies the element and the ratio. For a declared lens above the review
+  ratio (0.35 by default) and up to and including 1.5, the import marks the `edge_thickness` row
+  `above_review_ratio: true` and the optical-solid check reports INFO. Catalog models skip this review tier.
+  A typical mounted lens has an edge thickness of 4% to 12% of the smaller clear diameter. In optical catalog
+  `2026-12-03.1`, 945 of 1,872 glass gaps fell in this range. Seven exceeded one clear diameter, including
+  wide-flange aspheres. A ratio over 1 alone therefore does not establish an invalid solid. The
   review ratio is `edge_review_ratio` of the import (`import_prescription`, JSON option), of `inspect_optical_solids` /
   `check_project`, and `os-optics project solids --edge-review-ratio R`; declare a range with the directives above to
   have anything outside it refused.

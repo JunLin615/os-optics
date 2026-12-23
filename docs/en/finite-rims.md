@@ -21,6 +21,17 @@ A `SURFACES_INTERSECT` finding with reason `FINITE_BODY_INTERSECTION` identifies
 body. With `PROFILE_EXTRAPOLATION`, the default check found a crossing beyond a profile edge.
 Either error refuses the original Project.
 
+## Review the edge thickness
+
+Compare the glass thickness at the outline with the smaller clear diameter of the two faces.
+For a mounted lens, 4% to 12% is a typical range. Use the limits on the drawing for acceptance.
+A wide flange can make a sound asphere thicker at the edge than its clear diameter.
+
+For your own lens, `EDGE_THICKNESS_IMPLAUSIBLE` is an `INFO` finding above 35% through 150%.
+Use `--edge-review-ratio 0.6` with `project solids` to start review above 60% instead.
+Above 150% any model gets a `WARNING`. Check the units, thicknesses and edge dimensions.
+A crossing inside the clear aperture still gives a `SURFACES_INTERSECT` error.
+
 ## Check a specified finish
 
 Suppose component `E` contains a round singlet named `LENS`. Its front profile `S1` ends at 1 mm,

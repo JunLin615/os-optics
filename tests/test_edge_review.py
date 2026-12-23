@@ -122,11 +122,34 @@ def _thick(thickness: str) -> SurfaceSequenceModelV1:
         sequence([surface(1, "0", radius="200", clear="2.95"), surface(2, thickness, clear="2.95")], ["N-BK7"], edge="4"))
 
 
+@pytest.mark.parametrize("ratio", [0.04, 0.08, 0.12])
+def test_a_typical_mounted_lens_edge_has_no_finding(ratio):
+    # Choose the centre thickness so the curved front leaves the target fraction at the 4 mm outline.
+    centre = _sag(200.0, 4.0) + ratio * 5.9
+    issues, gaps = _issues(_thick(_d(centre)))
+    assert gaps[0]["edge_thickness_mm"] / 5.9 == pytest.approx(ratio, abs=1e-6)
+    assert not issues
+
+
+@pytest.mark.parametrize("thickness,severity", [("7", None), ("10", "INFO"), ("20.1", "INFO"), ("30", "INFO"), ("30.1", "WARNING")])
+def test_review_thresholds_are_strict_and_a_thick_positive_edge_is_valid(thickness, severity):
+    model = SurfaceSequenceModelV1.model_validate(
+        sequence([surface(1, "0", clear="10"), surface(2, thickness, clear="10")], ["N-BK7"], edge="10"))
+    issues, _ = _issues(model)
+    assert [i.severity for i in issues] == ([severity] if severity else [])
+    if severity:
+        assert issues[0].code == "EDGE_THICKNESS_IMPLAUSIBLE"
+        assert "4% to 12%" in issues[0].message
+    catalog, _ = _issues(model, catalog=True)
+    assert [i.severity for i in catalog] == (["WARNING"] if severity == "WARNING" else [])
+
+
 def test_a_declared_model_above_the_review_band_is_a_fact_with_its_ratio_and_warned_beyond_the_catalog_limit():
     issues, _ = _issues(_thick("3.1"))  # 3.06 mm at the edge, 52 % of 5.9 mm: inside every published product's range
     (found,) = [i for i in issues if i.code == "EDGE_THICKNESS_IMPLAUSIBLE"]
     assert found.severity == "INFO" and found.instance_id == "C3"
-    assert found.message.startswith("element C3: ") and found.message.endswith("52% of its clear diameter 5.9 mm, above the review ratio 35%")
+    assert found.message.startswith("element C3: ") and "52% of its clear diameter 5.9 mm, above the review ratio 35%" in found.message
+    assert "mounted lens" in found.message and "4% to 12%" in found.message
     assert found.value_mm == pytest.approx(3.1 - _sag(200.0, 4.0), abs=1e-9)  # the glass at the 4 mm outline (closed-form sag)
     assert found.limit_mm == pytest.approx(EDGE_THICKNESS_REVIEW_RATIO * 5.9)
     assert not [i for i in _issues(_thick("1.9"))[0] if i.code == "EDGE_THICKNESS_IMPLAUSIBLE"]  # 31 %
@@ -134,7 +157,16 @@ def test_a_declared_model_above_the_review_band_is_a_fact_with_its_ratio_and_war
     # beyond the catalog-calibrated 1.5 (no published product): a warning for a declared model too
     (beyond,) = [i for i in _issues(_thick("12.2"))[0] if i.code == "EDGE_THICKNESS_IMPLAUSIBLE"]
     assert beyond.severity == "WARNING" and "206%" in beyond.message and "(more than 150%)" in beyond.message
+    assert "4% to 12%" in beyond.message and beyond.message.endswith("states its own edge_radius_mm")
     assert beyond.limit_mm == pytest.approx(EDGE_THICKNESS_RATIO_LIMIT * 5.9)
+
+
+@pytest.mark.parametrize("thickness,expected", [("7.000001", "35.000005%"), ("30.00001", "150.00005%")])
+def test_a_ratio_just_above_a_threshold_does_not_read_as_the_threshold(thickness, expected):
+    model = SurfaceSequenceModelV1.model_validate(
+        sequence([surface(1, "0", clear="10"), surface(2, thickness, clear="10")], ["N-BK7"], edge="10"))
+    (issue,), _ = _issues(model)
+    assert expected in issue.message
 
 
 def test_a_catalog_product_keeps_the_catalog_calibrated_limit():
@@ -164,6 +196,15 @@ def test_the_project_check_refuses_the_reconstructed_case_and_names_the_crossing
     (problem,) = [p for p in reply["error"]["problems"] if p["code"] == "SURFACES_INTERSECT"]
     assert "cross inside the clear aperture of S1" in problem["message"] and problem["details"]["value_mm"] == pytest.approx(-1.18, abs=5e-3)
     assert reply["optical_solids"]["status"] == "INVALID"
+
+
+def test_prescription_import_gives_the_same_comparison_and_keeps_its_remedy():
+    text = ("surface,radius,thickness,material,semi_diameter,mech_semi_diameter\n"
+            "1,200,12.2,GLASS,2.95,4\n2,inf,10,,2.95,4\n" + SINGLE_MATERIALS)
+    report = import_prescription(text, model_id="thick", glass_source="inline").report
+    (warning,) = [w for w in report["warnings"] if w["code"] == "EDGE_THICKNESS_IMPLAUSIBLE"]
+    assert "206%" in warning["message"] and "4% to 12%" in warning["message"]
+    assert "thicknesses and semi-diameters" in warning["message"]
 
 
 def test_project_solids_takes_another_review_ratio(tmp_path, capsys):
