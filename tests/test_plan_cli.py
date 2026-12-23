@@ -8,7 +8,7 @@ from contextlib import redirect_stderr, redirect_stdout
 
 import derive_helpers as h
 import pytest
-from plan_helpers import MECHANICAL, ROTATION_MOUNT, USER_MECHANICAL, catalog
+from plan_helpers import BOARD_150, MECHANICAL, ROTATION_MOUNT, USER_MECHANICAL, catalog
 
 from os_optics.cli import main
 from os_optics.client.shell_words import command_path
@@ -208,7 +208,6 @@ def test_a_thread_the_designations_cannot_carry_is_a_usage_error_not_a_crash(tmp
 
 # ------------------------------------------------------------------------------------------------ nothing to dimension
 
-BOARD_300X150 = "OS-MECH-TEST-BREADBOARD-300X150-M6G25"
 LEN_DIR = h.ROOT / "fixtures" / "len"
 
 
@@ -238,8 +237,7 @@ def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimen
     project.write_text(json.dumps(h.project("focus", catalog()).payload()))
     plan = (tmp_path / "plan").as_posix()
     code, doc, _ = run("assembly", "plan", "derive", str(project), "--out", plan, "--customer-owned", "L1")
-    # the in-bounds scene: the plain derive chooses a board that holds both design origins of the 200 mm design
-    assert code == 0 and doc["status"] == "READY" and doc["board"] == BOARD_300X150, doc
+    assert code == 0 and doc["status"] == "READY" and doc["board"] == BOARD_150, doc
     assert not any(f["code"].startswith("PLACEMENT_") for f in doc["findings"]), doc
     assert doc["drawable"] is False and doc["remedy"] == "SET_SUPPLY_OPENSCI"
     assert not any(cmd[:4] == ["os-optics", "assembly", "plan", "draw"] for cmd in doc["next_argv"])
@@ -247,11 +245,12 @@ def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimen
     code, revision, _ = run("assembly", "plan", "show", plan, "--json")
     assert code == 0
     x0, y0, x1, y1 = _board_rectangle(revision, MECHANICAL[0])
-    placed = [i for i in revision["items"] if i.get("design_instance_id") is not None]
-    assert {i["design_instance_id"] for i in placed} == {"SRC", "L1"}
-    for item in placed:
-        x, y, z = item["placement"]["pose_in_lab"]["position_mm"]
-        assert x0 <= x <= x1 and y0 <= y <= y1 and z > 0, item
+    placed = {i["design_instance_id"]: i["placement"]["pose_in_lab"]["position_mm"]
+              for i in revision["items"] if i.get("design_instance_id") is not None}
+    assert set(placed) == {"SRC", "L1"}
+    x, y, z = placed["L1"]
+    assert x == (x0 + x1) / 2 and y == (y0 + y1) / 2 and z > 0
+    assert placed["SRC"] == [x - 200, y, z] and placed["SRC"][0] < x0
     code, doc, _ = run("assembly", "plan", "check", plan)
     assert code == 0 and doc["status"] == "READY" and doc["findings"] == []  # no ERROR / UNKNOWN / WARNING
     assert doc["drawable"] is False and doc["drawing_refusal"] == "DRAWING_NOTHING_TO_DIMENSION"
@@ -283,7 +282,7 @@ def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimen
     code, items, _ = run("assembly", "plan", "show", plan, "--items")
     lens = next(i for i in items["items"] if i["item_id"] == "opt-1")
     assert lens["mounting"] == "CHAIN" and lens["supply"] == "OPENSCI" and len(lens["chain"]) == 3
-    assert items["board"] == BOARD_300X150  # the edit keeps the board the derive chose
+    assert items["board"] == BOARD_150  # the edit keeps the board the derive chose
     code, checked, _ = run("assembly", "plan", "check", plan)
     assert code == 0 and checked["recorded_status"] == checked["status"] == "READY" and checked["findings"] == []
     code, doc, _ = run(*draw, mechanical=None)

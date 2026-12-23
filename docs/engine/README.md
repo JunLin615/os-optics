@@ -2123,8 +2123,9 @@ hardware.
 
 A plan puts the Project's design +Z axis along lab height. Design items the plan does not mount are checked against the
 board by their origins (`PLACEMENT_BELOW_BOARD`, an error; `PLACEMENT_OUTSIDE_BOARD` and `PLACEMENT_ABOVE_HEIGHT_RANGE`,
-warnings, whose `details.changes` name what can clear them), and a plan with no optic to mount gets the smallest allowed
-board that holds every design origin. On that path an explicit `--beam-height-mm` outside the mechanical policy's
+warnings, whose `details.changes` name what can clear them). Light sources may stand beside the board. With no optic
+to mount, `derive` sizes and centres the board on the XY span of the non-source origins, using all origins only when
+every part is a light source. On the anchor-only path, an explicit `--beam-height-mm` outside the mechanical policy's
 inclusive range is refused before writing a revision (`PROJECT_REJECTED`, with the requested and supported heights).
 The plan of a Project with configurations mounts its base geometry and says so
 (`CONFIGURATION_NOT_SELECTED`); `run-optics` refuses it, and the derive prints the commands that plan one configuration
@@ -2194,7 +2195,7 @@ print([(line["opensci_sku"], line["quantity"], line["purpose"]) for line in body
 ```
 
 A host that is not a Python program uses the JSON API methods `derive_assembly_plan`, `check_assembly_plan`,
-`apply_assembly_plan_ops`, `assembly_plan_preview`, `assembly_plan_drawing`, `assembly_plan_bom` and
+`apply_assembly_plan_ops`, `assembly_plan_preview`, `assembly_plan_drawing`, `assembly_plan_bom`, `check_bom_review` and
 `mechanical_catalog`; `os-optics schema assembly-plan` (also `assembly-plan-ops`, `design-bom`, `purchase-bom`,
 `bom-review`, `public-mechanical-catalog`) prints each document's JSON Schema.
 
@@ -2265,6 +2266,12 @@ sent), 67 when the service refuses it (`BOM_NOT_ORDERABLE` when no line can be s
 without a token (the other codes: `order quote --help`). `--schema-version 1` sends the earlier part-list body to a
 service that does not quote BOMs yet (no `purpose`, no confirmation); `resolve-parts PARTS.json` also sends that body.
 
+For a local preflight use `json_api.check_bom_review(bom, review)` with the original purchase BOM and the
+edited review document. The registered JSON API method accepts the same two objects as `bom` and `review`.
+It returns `{"ok": true, "confirmation": ...}` with the checked version-2 body, or
+`{"ok": false, "error": {"code": ..., "message": ..., "details": ...}}`. It reads no token or files and
+makes no request. The service checks current availability when it receives the confirmation.
+
 `--confirm REVIEW.json` is bound to its BOM. The review file records the purchase request it belongs to
 (`bom_request_sha256`, the SHA-256 of the BOM's normal form, and `round`), and every check runs before the token is
 looked up or anything is sent:
@@ -2272,7 +2279,7 @@ looked up or anything is sent:
 - a missing or unreadable BOM or review file: `INPUT_FILE_UNREADABLE` (`details.argument`, `details.reason`), exit 64;
 - A review of another BOM gives `CONFIRMATION_BOM_MISMATCH`, exit 65. A review missing its BOM binding, or missing
   `earlier_decisions` from round 3 onward, gives `CONFIRMATION_NOT_POSSIBLE`, exit 65. Quote the BOM again without
-  `--confirm` and use the new review. The [binding check](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/client/bom_review.py)
+  `--confirm` and use the new review. The [binding check](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/local/bom_review.py)
   and [quote tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_bom_quote_cli.py) cover both cases.
 - a review whose `submitted` body is not that BOM: `CONFIRMATION_BOM_MISMATCH` with `details.reason`
   `REVIEW_INCONSISTENT`, exit 65. For the first review `submitted` is the BOM itself; for a later one it is the
@@ -2282,12 +2289,13 @@ looked up or anything is sent:
   request order), and the confirmation that would be sent must be the BOM's lines with every recorded decision and
   its own applied -- the same refusal otherwise, so the body sent is always the named BOM changed only by recorded
   decisions;
-- the shape of the proposed confirmation's `confirmed_changes` is checked before anything else of it:
-  `confirmed_changes` is an object with `resolution_id` and `decisions`, `decisions` is a list, and each decision is
-  an object with only `decision`, `line_id`, `quantity` and `opensci_sku`, a non-empty text `line_id`, a text
-  `decision`, and, when present, a whole `quantity` of at least 1 and a non-empty text `opensci_sku`. Otherwise:
-  `PART_LIST_INVALID`, exit 65, with `details.decision` (the decision's position, from 1), `details.fields` and,
-  when it is a valid text, `details.line_id`. A hand-written BOM with `confirmed_changes` is checked the same way;
+- Both quote paths check `confirmed_changes` locally. It contains the quote's `resolution_id` (lowercase hyphenated
+  UUID) and a list of `decisions`. Each non-empty text `line_id` occurs at most once in that list. `REMOVED`
+  takes exactly `decision` and `line_id`. `QUANTITY_CHANGED` also needs `quantity` (a whole number of at least 1).
+  `SUBSTITUTED` needs all three fields and `opensci_sku` (non-empty text). A malformed decision gives
+  `PART_LIST_INVALID`, exit 65, with `details.decision` (position from 1) and `details.fields`. Even without
+  `--confirm`, a BOM carrying those decisions must state every remaining line id. A removed line must be absent
+  and a changed or substituted line must be present.
 - the proposed confirmation is checked by the service's rule (`CONFIRMATION_INCONSISTENT`, exit 65, `details.problems`).
   Editing its decisions and lines is how a person changes a quantity or substitutes a part number. A quantity change
   does not resolve a line that cannot be supplied, and a `QUANTITY_CHANGED` or `SUBSTITUTED` quantity on an
@@ -2335,7 +2343,9 @@ same body with the same idempotency key. The `next_command` of a review is print
 token file by its absolute path, never its contents), so the confirmation and the Order go to the service that made the
 quote, with the same token. A token found through `OPENSCI_TOKEN`, `OPENSCI_TOKEN_FILE` or `~/.opensci/token` is not
 named; the next command finds it the same way, and without `--api-url` it uses `OPENSCI_API_URL`, as the quote did.
-`--address` and `--additional-order` stay the person's choice.
+If the person selects a shipping address, `order quote` accepts `--address ADDRESS_ID` for the commands it prints.
+The sign-in command to resume with, each confirmation and the final `order create` keep that ID. Only the Order
+request sends it. Neither the BOM nor the review file stores it. A quote never adds `--additional-order`.
 
 The service bounds how many confirmation rounds one quote chain can carry. A confirmation of a quote that already
 records the most is refused with `BOM_CONFIRMATION_INVALID` and the problem `TOO_MANY_ROUNDS` (`confirmed_rounds`,
@@ -2351,10 +2361,16 @@ to use. With no address at all, `order create` is refused with `SHIPPING_ADDRESS
 `ADD_SHIPPING_ADDRESS`): add one with `account address add` (editing and deleting addresses is done on the OpenSci
 Account website). The Order keeps a copy of the address. Present the Order Number, the total, the shipping address and
 the bank-transfer instructions to the person who pays. `order create --additional-order` orders a BOM your organization
-already ordered, again. When `order create` was given `--api-url` or `--token-file`, the hints of its refusals
-`DESIGN_ALREADY_ORDERED` and `BOM_CHANGES_UNCONFIRMED` name the next command with the same service and token file: the
-same Order with `--additional-order` and the same `--address`, only if the person wants to buy it again, or
-`order quote BOM.json --confirm REVIEW.json`, where BOM.json and REVIEW.json stand for the quote's files.
+already ordered, again. For `DESIGN_ALREADY_ORDERED` and `BOM_CHANGES_UNCONFIRMED`, read the hint before using
+`error.details.next_argv` (also `next_command`, `next_shells`, `next_commands`). Both commands keep the chosen
+`--address`. Run the first with `--additional-order` only if the person wants to buy again. In the second,
+`order quote BOM.json --confirm REVIEW.json`, replace both placeholders with the quote's files after reviewing
+the changes.
+
+Both commands, the hint to add a missing address and the optional feedback command after an Order keep the
+`--api-url` and `--token-file` supplied to `order create`. Use `feedback.command` in a shell listed in
+`feedback.shells`, choose the text for your shell in `feedback.commands` or use `feedback.argv`. Replace
+`TEXT` and `FILE` before sending feedback. Nothing sends feedback automatically.
 
 To withdraw an Order -- only when the person asks, and only before a transfer is reported:
 

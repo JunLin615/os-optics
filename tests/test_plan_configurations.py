@@ -24,6 +24,7 @@ from plan_helpers import MECHANICAL
 
 from os_optics import assembly_plan as ap
 from os_optics._vendor.shared_contracts.optical_design import ProjectDocumentV2
+from os_optics.assembly_plan.contract import plan_content_digest
 from os_optics.assembly_plan.mechanical import canonical_mechanical_bytes
 from os_optics.cli import main
 from os_optics.client.shell_words import command_path
@@ -355,7 +356,7 @@ def test_a_run_of_another_geometry_never_becomes_current(zoom):
 # ------------------------------------------------------------------------------------------------ unchanged plans
 
 
-def test_projects_without_configurations_keep_their_original_plan_identities(ordinary, tmp_path):
+def test_projects_without_configurations_keep_their_identities_except_for_source_centring(ordinary, tmp_path):
     # Both identifiers bind the mechanical catalog digest, even for a plan with no mounted optics.
     # Derive with the exact fixture that produced BASELINE, including its solid XY plate.
     original = tmp_path / "solid.json"
@@ -365,7 +366,21 @@ def test_projects_without_configurations_keep_their_original_plan_identities(ord
         code, derived = run("assembly", "plan", "derive", case.project, "--out", (tmp_path / name).as_posix(),
                             "--mechanical", original.as_posix(), mechanical=False, catalog=case.catalog)
         assert code == 0, derived
-        assert (derived["plan_id"], derived["content_digest"]) == expected
+        assert derived["plan_id"] == expected[0]
+        if name == "kingslake":
+            # #142 centres L1..L4 and STOP at y=75. The old centre included the off-axis source SRC2.
+            # Reversing just this translation must recover the exact original decision digest.
+            plan = plan_document(tmp_path / name)
+            assert plan["frame"]["translation_mm"] == [75, 75, 125]
+            assert derived["content_digest"] == "54ea29bd739398934a02d6708349b3747fb3d217ad4243ae1faa1587665ba798"
+            plan["frame"]["translation_mm"][1] = 77.059044
+            for item in plan["items"]:
+                if item.get("design_instance_id") is not None:
+                    xyz = item["placement"]["pose_in_lab"]["position_mm"]
+                    xyz[1] = round(xyz[1] + 2.059044, 6)
+            assert plan_content_digest(plan) == expected[1]
+        else:
+            assert derived["content_digest"] == expected[1]
 
 
 def test_projects_without_configurations_and_ordinary_plans_are_unchanged(ordinary):

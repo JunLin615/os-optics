@@ -23,6 +23,12 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 - The Engine request schema advances to 1.14.0 and the ray geometry model to 1.3. The new finite surface
   limits are optional. The native Project schema and package dependencies are unchanged.
 
+- **Anchor-only assembly plans** (#142). When OpenSci mounts no optic, `derive` now sizes and centres the board
+  on the non-source origins. A light source can stand beside the board without increasing the purchase size or
+  shifting the optics off the board. Recentring an anchor-only plan uses the same rule. Plans with only
+  light sources still use all origins. A failed mounting attempt with no hardware placed also excludes
+  light sources from the candidate board footprint.
+
 ## 0.18.0
 
 Projects need no change: the Engine schema (1.13.0), numerical config (1.7.0), json_api (1.9) and every Project and

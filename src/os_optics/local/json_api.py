@@ -2386,6 +2386,24 @@ def assembly_plan_bom(plan: Any, options: Any = None) -> dict[str, Any]:
 
 
 @api_method("assembly")
+def check_bom_review(bom: Any, review: Any) -> dict[str, Any]:
+    """Check an edited order review against its original purchase BOM offline. Return the checked confirmation
+    body or the local refusal of ``order quote BOM.json --confirm REVIEW.json``. Availability can still change."""
+
+    from .bom_review import (BomReviewError, check_confirmation_binding, check_review_binding, confirmation_body,
+                             purchase_bom_body)
+
+    try:
+        purchase_bom_body(bom)
+        check_review_binding(bom, review)
+        body = confirmation_body(review)
+        check_confirmation_binding(bom, review, body)
+    except BomReviewError as exc:
+        return {"ok": False, "error": {"code": exc.code, "message": str(exc), "details": exc.details}}
+    return {"ok": True, "confirmation": body}
+
+
+@api_method("assembly")
 def mechanical_catalog(mechanical: Any, options: Any = None) -> dict[str, Any]:
     """The identities of public mechanical catalog documents: ``options``: ``{"kind": POST | POST_HOLDER | MOUNT |
     BREADBOARD, "sku": ...}`` (optional filters). Returns ``{"ok", "documents" (publisher, version, sha256), "identities"}``."""

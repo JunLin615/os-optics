@@ -16,7 +16,7 @@ from pathlib import Path
 import derive_helpers as h
 import pytest
 from mechanical_fixture import fixture_document
-from plan_helpers import MECHANICAL, catalog
+from plan_helpers import BOARD_150, MECHANICAL, catalog
 
 from os_optics.assembly_plan.mechanical import canonical_mechanical_bytes, seal_mechanical_document
 from os_optics.cli import main
@@ -32,18 +32,16 @@ IMPORTS = {
              (FIXTURES / "zmx" / "zoom" / "catalog.json").as_posix()),
     "5000548a": (FIXTURES / "zmx" / "5000548a.zmx", GLASSES),
 }
-BOARD_150 = "OS-MECH-TEST-BREADBOARD-150X150-M6G25"
-BOARD_300X150 = "OS-MECH-TEST-BREADBOARD-300X150-M6G25"
 BELOW, OUTSIDE, ABOVE = "PLACEMENT_BELOW_BOARD", "PLACEMENT_OUTSIDE_BOARD", "PLACEMENT_ABOVE_HEIGHT_RANGE"
 CONFIGURATION = "CONFIGURATION_NOT_SELECTED"
 NOTHING = "DRAWING_NOTHING_TO_DIMENSION"
 
 #: case -> (status, exit of derive and check, board, multiset of the WARNING / ERROR / UNKNOWN codes, draw error code).
 EXPECTED = {
-    "keck": ("HAS_ERRORS", 1, BOARD_150, {BELOW: 2, OUTSIDE: 2, ABOVE: 2}, "PLAN_HAS_FINDINGS"),
+    "keck": ("HAS_ERRORS", 1, BOARD_150, {BELOW: 2, ABOVE: 2}, "PLAN_HAS_FINDINGS"),
     "kingslake": ("READY", 0, BOARD_150, {}, NOTHING),
     "zoom": ("READY_WITH_WARNINGS", 0, BOARD_150, {CONFIGURATION: 1}, NOTHING),
-    "focus-customer-owned": ("READY", 0, BOARD_300X150, {}, NOTHING),
+    "focus-customer-owned": ("READY", 0, BOARD_150, {}, NOTHING),
     "5000548a": ("READY", 0, BOARD_150, {}, NOTHING),
 }
 
@@ -140,9 +138,11 @@ def test_a_placement_warning_does_not_mask_nothing_to_dimension(projects, tmp_pa
     plan = (tmp_path / "plan").as_posix()
     code, derived = run("assembly", "plan", "derive", str(project), "--out", plan, *options,
                         "--max-board-size-mm", "150", "150")
-    assert code == 0 and derived["status"] == "READY_WITH_WARNINGS" and derived["board"] == BOARD_150, derived
-    assert codes(derived) == Counter({OUTSIDE: 1})
-    (outside,) = derived["findings"]
+    assert code == 0 and derived["status"] == "READY" and derived["board"] == BOARD_150, derived
+    move = {"op": "move_optic", "item_id": "opt-1", "delta_design_mm": [100.0, 0.0, 0.0]}
+    code, edited = run("assembly", "plan", "edit", plan, "--op", json.dumps(move))
+    assert code == 0 and edited["status"] == "READY_WITH_WARNINGS" and codes(edited) == Counter({OUTSIDE: 1})
+    (outside,) = edited["findings"]
     assert sorted(outside["item_ids"]) == ["brd-1", "opt-1"]
     code, checked = run("assembly", "plan", "check", plan)
     assert code == 0 and codes(checked) == Counter({OUTSIDE: 1})

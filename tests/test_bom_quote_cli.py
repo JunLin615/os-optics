@@ -900,6 +900,14 @@ def test_third_confirmation_round_with_edited_decisions_end_to_end(env, capsys, 
     assert round3.submitted == round2["proposed_confirmation"]
     assert [(l["line_id"], l["opensci_sku"]) for l in round3.submitted["lines"]] == [
         ("L1", OPTIC), ("L2", "OS-OPT-MIRROR"), ("L4", "OS-MECH-PH-40")]
+    # A quantity attached to a previous removal would leave the same lines, but it is not a valid decision.
+    count = len(stub.state.requests)
+    invalid = edit_review(third, tmp_path / "invalid-history.json",
+                          lambda d: d["earlier_decisions"][0][0].update(quantity=3))
+    code, refused = cli(capsys, "order", "quote", str(bom), "--confirm", str(invalid))
+    assert code == 65 and refused["error"]["code"] == "CONFIRMATION_BOM_MISMATCH"
+    assert refused["error"]["details"]["reason"] == "REVIEW_INCONSISTENT"
+    assert len(stub.state.requests) == count
     stub.state.bom_unavailable = set()
     code, confirmed = cli(capsys, "order", "quote", str(bom), "--confirm", str(third))
     assert code == 0 and confirmed["status"] == "ORDERABLE"
@@ -1024,6 +1032,33 @@ def test_a_first_review_whose_recorded_review_was_edited_is_refused_before_sendi
     assert {path: path.read_bytes() for path in inputs} == inputs
     code, confirmed = cli(capsys, "order", "quote", str(bom), "--confirm", str(first))
     assert code == 0 and confirmed["status"] == "ORDERABLE" and len(posts(stub)) == 2
+
+
+def test_first_review_checks_the_submitted_confirmation_and_has_no_prior_rounds(env, capsys, stub, tmp_path):
+    from os_optics.local import json_api
+
+    bom, first = quoted_with_changes(capsys, stub, tmp_path / "original.json")
+    original = json.loads(bom.read_bytes())
+    review = json.loads(first.read_bytes())
+    removed = {"decision": "REMOVED", "line_id": "L9"}
+    changes = {"resolution_id": "00000000-0000-4000-8000-000000000116", "decisions": [removed]}
+    # A plain quote of a confirmed BOM can itself start a first review when availability changes again.
+    confirmed = {**original, "confirmed_changes": changes}
+    assert json_api.check_bom_review(confirmed, {**review, "submitted": confirmed})["ok"]
+    assert json_api.check_bom_review(original, review)["ok"]
+    stub.state.requests.clear()
+    for patch in ({"earlier_decisions": [[removed]]}, {"earlier_decisions": None},
+                  {"submitted": {**original, "confirmed_changes": {**changes, "resolution_id": "not-a-uuid"}}},
+                  {"submitted": {**original, "confirmed_changes": {**changes, "decisions": [{**removed, "quantity": 3}]}}}):
+        document = {**review, **patch}
+        edited = tmp_path / "invalid-first.json"
+        edited.write_text(json.dumps(document), encoding="utf-8")
+        before = {p: p.read_bytes() for p in (bom, first, edited)}
+        code, reply = cli(capsys, "order", "quote", str(bom), "--confirm", str(edited))
+        assert code == 65 and reply["error"]["code"] == "CONFIRMATION_BOM_MISMATCH"
+        assert reply["error"]["details"]["reason"] == "REVIEW_INCONSISTENT"
+        assert json_api.check_bom_review(original, document)["error"]["code"] == "CONFIRMATION_BOM_MISMATCH"
+        assert not stub.state.requests and all(p.read_bytes() == raw for p, raw in before.items())
 
 
 def test_check_confirmation_binding_replays_every_recorded_decision():
@@ -1291,6 +1326,99 @@ def test_an_above_limit_confirmation_above_the_limit_is_refused_before_sending(e
 
 def _decisions(document: dict[str, Any]) -> list[Any]:
     return document["proposed_confirmation"]["confirmed_changes"]["decisions"]
+
+
+def test_a_plain_confirmation_keeps_the_surviving_line_ids_and_can_send_a_removal(env, capsys, stub, tmp_path):
+    _, review = quoted_with_changes(capsys, stub, tmp_path / "original.json")
+    proposal = json.loads(review.read_bytes())["proposed_confirmation"]
+    path = tmp_path / "confirmed.json"
+    path.write_text(json.dumps(proposal), encoding="utf-8")
+    before = path.read_bytes()
+    stub.state.requests.clear()
+    code, answer = cli(capsys, "order", "quote", str(path))
+    assert code == 0 and answer["status"] == "ORDERABLE"
+    assert len(posts(stub)) == 1 and json.loads(posts(stub)[0]["body"]) == proposal
+    assert path.read_bytes() == before
+
+
+def test_plain_confirmation_checks_the_uuid_and_line_rule_before_any_request(env, capsys, stub, tmp_path):
+    _, review = quoted_with_changes(capsys, stub, tmp_path / "original.json")
+    original = review.read_bytes()
+    stub.state.requests.clear()
+    removed = {"decision": "REMOVED", "line_id": "L3"}
+    for field, update in [
+        ("decision", {"resolution_id": "not-a-uuid", "decisions": [{"line_id": "L9", "decision": "BOGUS"}]}),
+        ("resolution_id", {"resolution_id": "not-a-uuid"}),
+        ("resolution_id", {"resolution_id": ["x"]}),
+        ("resolution_id", {"resolution_id": None}),
+        ("line_id", {"decisions": [{**removed, "line_id": "L1"}]}),
+        ("line_id", {"decisions": [removed, removed]}),
+        ("line_id", {"decisions": [{"line_id": "L9", "decision": "QUANTITY_CHANGED", "quantity": 2}]}),
+        ("line_id", {"decisions": [{"line_id": "L9", "decision": "SUBSTITUTED", "quantity": 2, "opensci_sku": OPTIC}]}),
+        ("line_id", None),
+    ]:
+        proposal = json.loads(original)["proposed_confirmation"]
+        if update is None:
+            for line in proposal["lines"]:
+                del line["line_id"]
+        else:
+            proposal["confirmed_changes"].update(update)
+        path = tmp_path / "plain.json"
+        path.write_text(json.dumps(proposal), encoding="utf-8")
+        before = path.read_bytes()
+        code, reply = cli(capsys, "order", "quote", str(path))
+        assert code == 65 and reply["error"]["code"] == "PART_LIST_INVALID", update
+        details = reply["error"]["details"]
+        assert details["fields"] == [field]
+        if update and "decisions" in update:
+            assert details["decision"] == len(update["decisions"])
+        assert stub.state.requests == [] and path.read_bytes() == before and review.read_bytes() == original
+
+
+@pytest.mark.parametrize(("change", "fields"), [
+    ({"quantity": 3}, ["quantity"]),
+    ({"opensci_sku": OPTIC}, ["opensci_sku"]),
+    ({"decision": "QUANTITY_CHANGED"}, ["quantity"]),
+    ({"decision": "QUANTITY_CHANGED", "quantity": 2, "opensci_sku": OPTIC}, ["opensci_sku"]),
+    ({"decision": "SUBSTITUTED", "quantity": 2}, ["opensci_sku"]),
+    ({"decision": "SUBSTITUTED", "opensci_sku": OPTIC}, ["quantity"]),
+    ({"decision": "SUBSTITUTED"}, ["opensci_sku", "quantity"]),
+    ({"decision": "other"}, ["decision"]),
+])
+def test_decision_fields_match_the_kind_on_either_quote_path(env, capsys, stub, tmp_path, change, fields):
+    from commerce_stub import _confirmation_problems
+
+    bom, review = quoted_with_changes(capsys, stub, tmp_path / "original.json")
+    edited = edit_review(review, tmp_path / "edit.json", lambda d: _decisions(d)[0].update(change))
+    doc = json.loads(edited.read_bytes())
+    proposal = doc["proposed_confirmation"]
+    plain = tmp_path / "plain.json"
+    plain.write_text(json.dumps(proposal), encoding="utf-8")
+    before = {path: path.read_bytes() for path in (bom, review, edited, plain)}
+    stub.state.requests.clear()
+    for args in ([str(plain)], [str(bom), "--confirm", str(edited)]):
+        code, reply = cli(capsys, "order", "quote", *args)
+        assert code == 65 and reply["error"]["code"] == "PART_LIST_INVALID"
+        details = reply["error"]["details"]
+        assert details["decision"] == 1 and details["fields"] == fields
+        assert not stub.state.requests and all(path.read_bytes() == raw for path, raw in before.items())
+    assert _confirmation_problems(doc["bom_review"], proposal)
+
+
+def test_stub_refuses_invalid_confirmations_even_without_the_client_checks():
+    from commerce_stub import Refusal, _part_list_v2
+
+    state = new_state()
+    state.bom_reviews[RESOLUTION_ID] = {"status": "CHANGES_REQUIRED", "lines": [
+        {**line, "purpose": "PLAN", "status": "NOT_ORDERABLE" if line["line_id"] == "L3" else "OK"} for line in THREE]}
+    removed = {"line_id": "L3", "decision": "REMOVED"}
+    for rid, decisions in [(RESOLUTION_ID, [{**removed, "quantity": 3}]), (RESOLUTION_ID, [removed, removed]),
+                           (RESOLUTION_ID, [None]), ("not-a-uuid", [removed]), ([], [removed])]:
+        body = {"schema": SCHEMA, "schema_version": "2", "lines": THREE[:2],
+                "confirmed_changes": {"resolution_id": rid, "decisions": decisions}}
+        with pytest.raises(Refusal) as refused:
+            _part_list_v2(state, {"Idempotency-Key": "rejected"}, json.dumps(body).encode(), body)
+        assert refused.value.status == 422 and state.part_list_submissions == 0
 
 
 MALFORMED = {
@@ -1567,9 +1695,10 @@ def test_order_refusal_hints_keep_the_chosen_service_and_token_file(two_services
         assert code == 67 and error["code"] == code_name and error["recovery"] == "CONFIRM_ADDITIONAL_ORDER"
         assert [order["order_id"] for order in error["details"]["orders"]] == earlier
         expected = ["os-optics", "order", "create", rid, "--address", ADDRESS_2, "--additional-order", *services.selection]
+        assert error["details"]["next_argv"] == expected
         assert "only if they want to buy it again, run the same command with --additional-order: " in error["hint"]
         assert all(text in error["hint"] for text in hint_texts(expected)), error["hint"]
-        code, placed = run_cli(capsys, *expected[1:])
+        code, placed = run_cli(capsys, *error["details"]["next_argv"][1:])
         assert code == 0 and placed["order"]["integrity"]["commercial_resolution_id"] == rid
         assert placed["order"]["order_id"] not in earlier and len(chosen.state.orders) == len(earlier) + 1
         assert order_body(chosen) == {"resolution_id": rid, "shipping_address_id": ADDRESS_2, "additional_order": True}
@@ -1594,6 +1723,72 @@ def test_order_refusal_hints_keep_the_chosen_service_and_token_file(two_services
     assert not any(secret in error["hint"] for secret in SECRETS)
     assert {label for _, _, label in token_labels(chosen)} == {CHOSEN_LABEL}
     assert services.default.state.requests == []
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_chosen_address_survives_the_refusal_and_confirmation(two_services, capsys, monkeypatch, explicit):
+    services = two_services
+    use_default_source(services, "token_file_env", monkeypatch)
+    server, other = (services.chosen, services.default) if explicit else (services.default, services.chosen)
+    args, selection = (services.chosen_argv, services.selection) if explicit else ([], [])
+    server.state.addresses.append({**server.state.addresses[0], "address_id": ADDRESS_2, "is_default": False,
+                                   "recipient_name": "Lab 2"})
+    server.state.bom_unavailable = {POST}
+    bom = write_bom(services.folder / "input.json", [*TWO_LINES, {"opensci_sku": POST, "quantity": 1}])
+    code, review = run_cli(capsys, "order", "quote", str(bom), *args)
+    assert code == 1
+    address = ["--address", ADDRESS_2]
+    if explicit:
+        # Even a request to repeat the old order cannot authorize another purchase of the revised BOM.
+        server.state.already_ordered.add(review["resolution_id"])
+    repeat = ["--additional-order"] if explicit else []
+    code, refused = run_cli(capsys, "order", "create", review["resolution_id"], *address, *repeat, *args)
+    error = refused["error"]
+    assert code == 67 and error["code"] == "BOM_CHANGES_UNCONFIRMED"
+    details = error["details"]
+    assert details["resolution_id"] == review["resolution_id"] and details["line_ids"]
+    expected = ["os-optics", "order", "quote", "BOM.json", "--confirm", "REVIEW.json", *address, *selection]
+    assert details["next_argv"] == expected and all(t in error["hint"] for t in hint_texts(expected))
+    assert (details["next_command"], details["next_shells"], details["next_commands"]) == tuple(printed_command(expected))
+    server.state.bom_unavailable = {MOUNT}
+    files = {"BOM.json": str(bom), "REVIEW.json": review["review"]}
+    code, second = run_cli(capsys, *(files.get(a, a) for a in details["next_argv"][1:]))
+    assert code == 1 and second["round"] == 2
+    assert second["next_argv"] == ["os-optics", "order", "quote", command_path(bom), "--schema-version", "2",
+                                   "--confirm", command_path(second["review"]), *address, *selection]
+    server.state.bom_unavailable = set()
+    code, confirmed = run_cli(capsys, *second["next_argv"][1:])
+    assert code == 0 and confirmed["confirmed"] is True
+    rid = confirmed["resolution_id"]
+    assert confirmed["next_argv"] == ["os-optics", "order", "create", rid, *address, *selection]
+    code, placed = run_cli(capsys, *confirmed["next_argv"][1:])
+    assert code == 0 and order_body(server) == {"resolution_id": rid, "shipping_address_id": ADDRESS_2}
+    assert placed["order"]["shipping_address"]["recipient_name"] == "Lab 2"
+    feedback = placed["feedback"]
+    argv = ["os-optics", "feedback", "submit", "--category", "PROBLEM", "--summary", "TEXT", "--details-file", "FILE",
+            "--order-id", placed["order"]["order_id"], *selection]
+    assert feedback["argv"] == argv and ADDRESS_2 not in json.dumps(feedback)
+    assert (feedback["command"], feedback["shells"], feedback["commands"]) == tuple(printed_command(argv))
+    for path in (bom, Path(review["review"]), Path(second["review"])):
+        assert ADDRESS_2 not in path.read_text(encoding="utf-8")
+    assert all(ADDRESS_2 not in str(r["body"]) for r in server.state.requests if r["path"].endswith("/part-list-submissions"))
+    assert {label for _, _, label in token_labels(server)} == {CHOSEN_LABEL if explicit else DEFAULT_LABEL}
+    assert len(posts(server)) == 3 and len(order_posts(server)) == 2
+    assert not any(r["path"].endswith("/feedback") for r in server.state.requests) and not other.state.requests
+
+
+def test_missing_address_hint_keeps_both_selectors(two_services, capsys, monkeypatch):
+    services = two_services
+    use_default_source(services, "token_env", monkeypatch)
+    services.chosen.state.addresses.clear()
+    bom = write_bom(services.folder / "input.json", TWO_LINES)
+    code, quote = run_cli(capsys, "order", "quote", str(bom), *services.chosen_argv)
+    assert code == 0
+    code, refused = run_cli(capsys, *quote["next_argv"][1:])
+    assert code == 67 and refused["error"]["recovery"] == "ADD_SHIPPING_ADDRESS"
+    argv = ["os-optics", "account", "address", "add", *services.selection]
+    assert all(t in refused["error"]["hint"] for t in hint_texts(argv))
+    assert not services.chosen.state.orders and not services.default.state.requests
 
 
 def test_without_selectors_refusal_hints_and_next_commands_are_unchanged(two_services, capsys, tmp_path, monkeypatch):

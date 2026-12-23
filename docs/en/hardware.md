@@ -67,6 +67,20 @@ OpenSci reviews each line and returns one of three results.
   - If OpenSci stored the quote but the command could not write its review (`REVIEW_NOT_WRITTEN`, exit 73), the command prints the quote's `resolution_id`. Repeat the same command with another `--review-out FILE` to replay that quote and save the review.
 - **No line can be supplied** (`BOM_NOT_ORDERABLE`, exit 67). The review file is written, nothing is stored, and you change the BOM before quoting again.
 
+Keep the quote's `resolution_id` (lowercase UUID) and the original `line_id` of each remaining line. In
+`confirmed_changes`, give one decision per changed line. Both quote commands check the fields before sending.
+
+| Decision | Required fields | What to put in the confirmed BOM |
+|---|---|---|
+| `REMOVED` | `decision`, `line_id` | Omit the line. |
+| `QUANTITY_CHANGED` | `decision`, `line_id`, `quantity` | Keep the line with its new positive whole quantity. |
+| `SUBSTITUTED` | `decision`, `line_id`, `quantity`, `opensci_sku` | Keep the line with its replacement part number and quantity. |
+
+Use only the listed fields. For a malformed decision, `details.decision` counts from 1 and `details.fields`
+names the fields to fix. In Python or a browser, pass the original BOM and edited review as objects to
+`json_api.check_bom_review(bom, review)`. A successful offline check returns the request body in
+`confirmation`. The service checks availability again when you send it.
+
 `--schema-version 1` sends the earlier part-list form to a service that does not quote BOMs yet. That form has no `purpose` and no confirmation.
 
 ## Place the order
@@ -76,6 +90,16 @@ Choose the shipping address in your OpenSci Account. Review the lines, the total
 ```bash
 os-optics order create RESOLUTION_ID
 ```
+
+To use a different address, choose its ID with `os-optics account address list` and add `--address ADDRESS_ID` to `order create`. If the quote needs confirmation, review the changes first. In the command under `error.details.next_argv`, replace `BOM.json` and `REVIEW.json` with your files. For example, if you used the default review file, run
+
+```bash
+os-optics order quote bom.json --confirm bom.review.json --address ADDRESS_ID
+```
+
+The confirmation prints the next command with the same address ID. Only `order create` sends it. The review file does not store it. If the organization already placed an order, check the earlier orders with the person before using `--additional-order` to buy again.
+
+When you specify `--api-url` or `--token-file`, keep those options as printed. They also appear in the command for adding a missing address and in the optional `feedback.command`. The token file appears by path only.
 
 Follow the payment instructions in the order. After the transfer, report it with `os-optics order report-transfer ORDER_ID`. OpenSci confirms receipt and ships the parts.
 
