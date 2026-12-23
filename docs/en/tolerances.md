@@ -32,10 +32,12 @@ axes of the offset. For a displacement in design coordinates, use `"frame":"desi
 | Axial spacing | `translation_mm: [0,0,Δ]` | mm along local Z. Select the downstream group together to preserve its internal gaps. |
 | Tilt | `rotation: {"axis":[0,1,0],"angle_deg":Δ}` and `pivot: {"component":"L2"}` | Right-hand degrees about local Y through L2's origin. Use `[1,0,0]` for local X. Convert mrad by multiplying by `180/(1000π)`. |
 
-For an absolute pose, give `set_component_pose` the `instance_id` and either `position_mm` in
-the design frame, `quaternion_wxyz` (active Hamilton rotation), or both. For a relative tilt,
-apply `transform` once to the nominal pose. Successive local turns use the axes left by the
-previous turn. A surface's `aperture_center_mm` shifts only its clear aperture.
+For an absolute pose, give `set_component_pose` the `instance_id` and specify `position_mm`,
+an orientation, or both in the design frame. Use one orientation form, either `quaternion_wxyz`
+(active Hamilton rotation) or `"rotation":{"axis":[0,1,0],"angle_deg":0.02}`. An absolute angle
+of zero sets the identity orientation. For a relative tilt, apply `transform` once to the
+nominal pose. A zero tilt preserves that pose. Successive local turns use the axes left by
+the previous turn. A surface's `aperture_center_mm` shifts only its clear aperture.
 
 To move an attached observation plane relative to its component, select only the plane in
 `selector.ids` and set `frame.component` to its `device_instance_id`. Zero displacement and

@@ -32,8 +32,10 @@ os-optics results targets run-trial
 | 轴向间距 | `translation_mm: [0,0,Δ]` | 沿局部 Z 平移 Δ mm。要保持后续元件之间的间距，选中它们一起平移。 |
 | 倾斜 | `rotation: {"axis":[0,1,0],"angle_deg":Δ}` 和 `pivot: {"component":"L2"}` | 以 L2 原点为支点，绕局部 Y 按右手定则旋转 Δ 度。绕局部 X 时用 `[1,0,0]`。将 mrad 乘以 `180/(1000π)` 换算成度。 |
 
-设置绝对姿态时，给 `set_component_pose` 提供 `instance_id`，并在设计坐标系中指定
-`position_mm`、`quaternion_wxyz`（Hamilton 主动旋转）或两者。追加相对倾角时，从名义姿态应用一次 `transform`。
+设置绝对姿态时，给 `set_component_pose` 提供 `instance_id`，并在设计坐标系中指定位置 `position_mm`、朝向或两者。
+朝向只能选一种写法，可用 `quaternion_wxyz`（Hamilton 主动旋转），也可用
+`"rotation":{"axis":[0,1,0],"angle_deg":0.02}`。绝对角度为零时，朝向设为单位旋转。
+追加相对倾角时，从名义姿态应用一次 `transform`。相对倾角为零时保留名义姿态。
 连续绕局部坐标轴旋转时，每一步都使用上一步旋转后的坐标轴。表面的 `aperture_center_mm` 只平移通光孔径。
 
 要让观察面相对所附着的元件移动，在 `selector.ids` 中只选观察面，并将 `frame.component`

@@ -87,6 +87,31 @@ def test_local_tilt_preserves_the_pivot_and_rotates_about_local_y(sign):
     assert json_api.update_project(doc, [absolute])["project"] == out
 
 
+@pytest.mark.parametrize("scale", [1e-160, -1e-300, 1e300])
+@pytest.mark.parametrize("frame", ["design", FRAME])
+def test_the_length_of_a_relative_rotation_quaternion_does_not_change_the_motion(scale, frame):
+    doc = _objective()
+    doc["components"][1]["nominal_pose"]["quaternion_wxyz"] = [-0.5] * 4
+    request = {"selector": {"ids": ["OBJ"]}, "frame": frame}
+    for q in ([1, 0, 0, 0], [1, 0, 1, 0]):
+        full = json_api.workspace_transform(doc, {**request, "rotation": {"quaternion_wxyz": q}})
+        op = {**request, "rotation": {"quaternion_wxyz": [v * scale for v in q]}}
+        scaled = json_api.workspace_transform(doc, op)
+        assert full["ok"] and scaled["ok"]
+        assert scaled["result"]["rotation_quaternion_wxyz"] == full["result"]["rotation_quaternion_wxyz"]
+        assert scaled["workspace"]["project"] == full["workspace"]["project"]
+        edit = json_api.update_project(doc, [{"op": "transform", **op}])
+        assert edit["ok"] and edit["changed"] == bool(q[2])
+        assert edit["project"] == full["workspace"]["project"]
+
+
+@pytest.mark.parametrize(("magnitude", "code"), [(0, "ROTATION_INVALID"), (10**400, "REQUEST_INVALID")], ids=["zero", "overflow"])
+def test_invalid_relative_quaternion_is_refused(magnitude, code):
+    request = {"selector": {"ids": ["OBJ"]}, "rotation": {"quaternion_wxyz": [magnitude, 0, 0, 0]}}
+    result = json_api.workspace_transform(_objective(), request)
+    assert not result["ok"] and result["error"]["problems"][0]["code"] == code
+
+
 def test_explicit_zero_turn_preserves_translation_and_reports_the_identity_rotation():
     doc = _objective()
     doc["components"][1]["nominal_pose"]["quaternion_wxyz"] = [-0.5] * 4
@@ -115,6 +140,15 @@ def test_attached_plane_preserves_its_local_pose_only_at_zero_error(tilt):
     expected = [70 * math.sin(angle), 0, 70 * math.cos(angle)] if tilt else [0.02, 0, 70]
     assert out["observations"][0]["pose"]["position_mm"] == pytest.approx(expected)
     assert out["components"][1]["nominal_pose"] == doc["components"][1]["nominal_pose"]
+
+
+def test_zero_turn_keeps_the_sign_of_an_attached_pose_even_at_extreme_scale():
+    doc = _attached_focus()
+    doc["components"][1]["nominal_pose"]["quaternion_wxyz"] = [1, 0, 0, 0]
+    op = {"op": "transform", "selector": {"ids": ["focus"]}, "frame": FRAME, "rotation": {"quaternion_wxyz": [1e-160, 0, 0, 0]}}
+    result = json_api.update_project(doc, [op])
+    assert result["ok"] and not result["changed"]
+    assert result["project"]["observations"][0]["pose"] == doc["observations"][0]["pose"]
 
 
 def test_attached_plane_reports_its_original_pose_at_zero_and_follows_a_moved_host():
