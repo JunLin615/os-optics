@@ -36,7 +36,7 @@ class SensorSpectralLineV1(StrictModel):
 
 class SensorFieldV1(StrictModel):
     """One object direction at infinity. Its light travels along ``cos(angle) a + sin(angle) (cos(azimuth) x + sin(azimuth) y)``, with
-    ``a`` the optical axis towards the image and ``x``, ``y`` the azimuth axes, so a positive-focal-length lens images it towards ``+x`` at
+    ``a`` the optical axis towards the image, ``x`` the azimuth axis and ``y`` the vector product of ``a`` and ``x``, so a positive-focal-length lens images it towards ``+x`` at
     azimuth 0."""
 
     field_id: str = Field(min_length=1, max_length=128)

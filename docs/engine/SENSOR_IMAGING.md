@@ -30,6 +30,7 @@ keeps its Project, request and report beside it.
   sensor. Field angles, focus shifts and the surface order refer to it.
 - A field at angle `t` and azimuth `p` sends light along `cos t · a + sin t (cos p · x + sin p · y)`. With a positive
   focal length its image lies towards `+x` at azimuth 0. `azimuth_axis` sets `x` and defaults to the sensor's x axis.
+  `y` is the vector product of `a` and `x`, so with a stated `azimuth_axis` the field directions do not depend on how the sensor is turned.
 - Meridional is the frequency vector along the field's azimuth, sagittal the one across it. Each field lists both as
   `meridional_axis_uv` and `sagittal_axis_uv` in the sensor's `(u, v)` axes. The axial field uses the same convention at
   its own azimuth.
@@ -168,6 +169,8 @@ Contacts within the aperture tolerance are `TOUCHING`. Rounding allowances are f
 - Diffraction inside the lens. The field on the last pupil is geometric.
 - A proof of blockage by non-circular apertures.
 - Holes through a stop or a face.
+- Slow cones at steep incidence, such as f/100 at 45° or f/25 at 65° on the sensor. The search for the light can miss them, and
+  the illumination is then `PUPIL_NOT_FOUND` at every density.
 
 ## Checks
 

@@ -698,7 +698,7 @@ class FieldFrame:
 
 
 def azimuth_axes(train: SequentialTrain, reference: tuple[float, float, float] | None) -> tuple[Array, Array]:
-    """Directions of azimuth 0 and 90 degrees across the optical axis. By default they follow the sensor's x and y."""
+    """Directions of azimuth 0 and 90 degrees across the optical axis, right-handed about it whichever way the sensor is turned."""
 
     raw = train.image.u_axis if reference is None else np.asarray(reference, dtype=np.float64)
     x = raw - float(dot(raw, train.axis)) * train.axis
@@ -706,8 +706,7 @@ def azimuth_axes(train: SequentialTrain, reference: tuple[float, float, float] |
     if not math.isfinite(length) or length <= train.cfg.zero_vector_tol:
         raise SequentialError("SENSOR_IMAGING_INVALID", "the azimuth reference must not be parallel to the optical axis")
     x = x / length
-    y = np.cross(train.axis, x)
-    return x, y if float(dot(y, train.image.v_axis)) >= 0 else -y
+    return x, np.cross(train.axis, x)
 
 
 def field_frame(train: SequentialTrain, axes: tuple[Array, Array], angle_deg: float, azimuth_deg: float) -> FieldFrame:

@@ -151,3 +151,24 @@ def test_two_apertures_that_share_no_light_are_a_proven_block():
 @pytest.mark.parametrize("x", [6.15, 6.2])
 def test_a_sliver_or_a_touching_edge_is_never_called_blocked(x):
     assert _blocked(_displaced_stop(x)) is None
+
+
+# ------------------------------------------------------------------------------------------------- field directions
+
+
+@pytest.mark.parametrize("w, z", [(1.0, 0.0), (1.0, 1.0), (0.7071067811865476, 0.7071067811865475), (0.7, 0.72), (0.0, 1.0)])
+def test_a_turned_sensor_keeps_the_stated_field_directions(w, z):
+    # At a quarter turn the sensor's own axes cannot tell the two sides of the lens apart.
+    request = asymmetric()
+    size = math.hypot(w, z)
+    request["project"]["observations"][0]["pose"]["quaternion_wxyz"] = [w / size, 0, 0, z / size]
+    asked = ask((5, 90), samples=(33,), lines=((587.56, 1.0),), azimuth_axis=[1, 0, 0], colour_evidence=True)
+    doc = sensor_imaging(request, asked)
+    (field,) = doc["fields"]
+    assert field["direction"] == pytest.approx([0.0, math.sin(math.radians(5)), math.cos(math.radians(5))], abs=1e-12)
+    u, v = (np.array(doc["sensor"][name]) for name in ("u_axis", "v_axis"))
+    chief = _rows(doc)["5/90"]["chief_ray"]["value"]
+    still = sensor_imaging(asymmetric(), asked)
+    assert chief[0] * u + chief[1] * v == pytest.approx([*_rows(still)["5/90"]["chief_ray"]["value"], 0.0], abs=1e-9)
+    turned, fixed = (_rows(d)["5/90"]["levels"][0]["colours"][0]["transfer"][0]["meridional"] for d in (doc, still))
+    assert turned == pytest.approx(fixed, abs=1e-9)
