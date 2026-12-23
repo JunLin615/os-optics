@@ -111,8 +111,21 @@ class MechanicalStore:
         """The store index; an absent or unreadable index reads as an empty store (nothing active)."""
 
         try:
+            return self._read_state()
+        except PermissionError:
+            # On Windows a concurrent writer can briefly deny access while replacing the index.
+            try:
+                with self._catalog_store().lock():
+                    return self._read_state()
+            except (OSError, CatalogError):
+                return empty_state()
+        except OSError:
+            return empty_state()
+
+    def _read_state(self) -> dict[str, Any]:
+        try:
             document = json.loads((self.root / MECHANICAL_STATE_FILE).read_bytes().decode("utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+        except (FileNotFoundError, UnicodeDecodeError, ValueError, RecursionError):
             return empty_state()
         if not isinstance(document, dict) or document.get("schema") != MECHANICAL_STATE_SCHEMA:
             return empty_state()
@@ -175,7 +188,11 @@ class MechanicalStore:
 
         store = self._catalog_store()
         with store.lock():
-            current = self.state()
+            try:
+                current = self._read_state()
+            except OSError as exc:
+                raise CatalogError(CatalogErrorCode.CATALOG_STORE_ERROR,
+                                   f"cannot read the mechanical catalog index at {self.root}: {exc}") from None
             updated = change(current)
             if updated != current:
                 data = (json.dumps(updated, indent=2, sort_keys=True) + "\n").encode("utf-8")

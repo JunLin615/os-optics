@@ -229,6 +229,47 @@ def test_a_mechanical_request_repairs_a_damaged_active_optical_file(online, stub
     assert _cli("catalog", "verify", "--deep")[0] == 0
 
 
+def test_a_retained_request_waits_for_a_mechanical_index_replacement(online, stub, monkeypatch):
+    stub.state.publish_mechanical(OPENSCI_BYTES)
+    assert _cli("catalog", "sync")[0] == 0
+    read = Path.read_bytes
+    attempts = 0
+
+    def interrupted(path):
+        nonlocal attempts
+        if path == online.root / "state.json":
+            attempts += 1
+            if attempts == 1:
+                raise PermissionError("index being replaced")
+        return read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", interrupted)
+    assert online.active_version() == OPENSCI_VERSION
+    assert attempts == 2
+    assert _cli("catalog", "sync", "--mechanical-release", OPENSCI_VERSION)[1]["mechanical"]["outcome"] == "ALREADY_STORED"
+
+
+def test_a_retained_request_cannot_overwrite_an_unreadable_index(online, stub, monkeypatch):
+    stub.state.publish_mechanical(OPENSCI_BYTES)
+    stub.state.publish_mechanical(_release(), published_at="2026-10-02T00:00:00Z")
+    assert _cli("catalog", "sync")[0] == 0
+    index = online.root / "state.json"
+    before = index.read_bytes()
+    read = Path.read_bytes
+
+    def inaccessible(path):
+        if path == index:
+            raise PermissionError("cannot read the active version")
+        return read(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", inaccessible)
+        code, report = _cli("catalog", "sync", "--mechanical-release", OPENSCI_VERSION)
+    assert index.read_bytes() == before and online.active_version() == NEXT_VERSION
+    assert not online.release_file(OPENSCI_VERSION).exists()
+    assert code == 1 and report["mechanical"]["error"]["code"] == "CATALOG_STORE_ERROR"
+
+
 def test_a_cached_mechanical_release_must_match_the_manifest_size(online, stub):
     entry = stub.state.publish_mechanical(OPENSCI_BYTES)
     assert _cli("catalog", "sync")[0] == 0
