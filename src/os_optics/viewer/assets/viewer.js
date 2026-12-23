@@ -903,14 +903,18 @@
     // OrbitControls builds its rotation from a unit up direction.
     c.up.copy(pose.up).normalize();
     if (!c.up.equals(viewer.controlsUp) || viewer.controls.object !== c) viewer.makeControls();
-    viewer.controls.target.copy(pose.target);
-    c.position.copy(pose.position);
     applyProjection(c, viewer.width / viewer.height, pose);
+    setOrbit(viewer, pose.position, pose.target);
+  }
+
+  function setOrbit(viewer, eye, target) {
+    viewer.controls.target.copy(target);
+    viewer.camera.position.copy(eye);
     viewer.controls.update();
     // OrbitControls clamps polar angles and can round the target onto a nearby eye.
-    viewer.controls.target.copy(pose.target);
-    c.position.copy(pose.position);
-    c.lookAt(pose.target);
+    viewer.controls.target.copy(target);
+    viewer.camera.position.copy(eye);
+    viewer.camera.lookAt(target);
   }
 
   Viewer.prototype.setCameraPose = function (pose) {
@@ -997,8 +1001,9 @@
   Viewer.prototype.afterTurn = function () {
     this.autoFrame = null;
     this.markView(null);
+    var eye = this.camera.position.clone(), target = this.controls.target.clone();
     this.makeControls();
-    this.controls.update();
+    setOrbit(this, eye, target);
     this.requestRender();
   };
 

@@ -314,6 +314,28 @@ def test_orbit_controls_preserve_a_saved_eye_and_target_one_float_apart(browser,
         context.close()
 
 
+def test_a_roll_keeps_the_view_restorable_even_at_a_large_offset(browser, page_url):
+    context, page, errors = _open(browser, page_url, WINDOWS[1], 1)
+    try:
+        page.evaluate("() => window.__opensciViewer.setView('plane_yz')")
+        pose = page.evaluate(GET_POSE)
+        anchor = [6e15, 0, 5e15]
+        pose.update(position=[6e15 + 1, 0, 5e15], target=anchor, up=[0, 0, 1], view=None, viewport_aspect=0.3)
+        for height in (0, 0.25):
+            pose["auto_frame"] = {"min": anchor, "max": [6e15, height, 5e15], "dir": [1, 0, 0], "up": [0, 0, 1], "aim": anchor}
+            page.evaluate(RESTORE_POSE, pose)
+            before = page.evaluate(GET_POSE)
+            for button in ("#roll-plus", "#roll-minus"):
+                page.locator(button).click()
+                rolled = page.evaluate(GET_POSE)
+                assert rolled["target"] == before["target"] and rolled["position"] == before["position"]
+                assert rolled["auto_frame"] is None
+                page.evaluate(RESTORE_POSE, rolled)
+        assert not errors
+    finally:
+        context.close()
+
+
 def test_the_up_direction_has_the_same_orbit_for_any_scale(browser, page_url):
     context, page, errors = _open(browser, page_url, WINDOWS[1], 1)
     try:
