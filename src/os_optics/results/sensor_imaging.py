@@ -43,9 +43,11 @@ from .pupil_transfer import (
     blocked_by,
     chief_ray,
     direction_box,
+    entrance_pupil,
     focal_length,
     irradiance,
     launch_box,
+    launch_frame,
     line_transfer,
 )
 from .quantity import modeled, unavailable
@@ -64,7 +66,12 @@ NOT_CHECKED = "CONVERGENCE_NOT_CHECKED"
 CHIEF_RAY_UNDEFINED = "CHIEF_RAY_UNDEFINED"
 PHASE_UNDERSAMPLED = "PHASE_UNDERSAMPLED"
 NO_AXIS_REFERENCE = "NO_AXIS_REFERENCE"
+STOP_NOT_LIMITING = "STOP_NOT_LIMITING"
+ENTRANCE_PUPIL_UNDEFINED = "ENTRANCE_PUPIL_UNDEFINED"
 MTF_AXES = ("meridional", "sagittal")
+_UNDERSAMPLED = "the path difference changes by more than half a wave between samples"
+#: Reasons that leave a colour without a transfer while the light it transmits is still known.
+_TRANSFER_ONLY = frozenset({"PUPIL_MAP_NOT_RESOLVED", "PUPIL_FOLDED", "ZERO_FLUX"})
 
 Clock = Callable[[], float]
 
@@ -94,9 +101,13 @@ class _Level:
     known: NDArray[np.bool_]  # shifts with a transfer
     coarse: NDArray[np.bool_]  # like ``transfer``: the phase of some colour changes too fast between samples
     transfer_issues: list[Issues]
+    colours: NDArray[np.complex128]  # (colour, shift, axis, frequency), each over its own DC
+    colours_known: NDArray[np.bool_]  # like ``colours``: a usable number
+    colour_issues: dict[tuple[int, int], Issues] = field(default_factory=dict)  # (colour, shift), of its transfer
     lines: dict[tuple[int, int], LineTransfer] = field(default_factory=dict)  # (trace, colour)
     irradiance: list[float | None] = field(default_factory=list)
     irradiance_issues: list[Issues] = field(default_factory=list)
+    colour_light: list[list[tuple[float | None, Issues]]] = field(default_factory=list)  # per shift and colour: projected sr
     traced: int = 0
     seconds: float | None = None
 
@@ -108,7 +119,7 @@ class _Level:
     def issues(self, shift: int, axis: int, frequency: int) -> Issues:
         found = self.transfer_issues[shift]
         if found.clean and self.coarse[shift, axis, frequency]:
-            return Issues(numerical={PHASE_UNDERSAMPLED: "the path difference changes by more than half a wave between samples"})
+            return Issues(numerical={PHASE_UNDERSAMPLED: _UNDERSAMPLED})
         return found
 
 
@@ -246,7 +257,12 @@ def _trace_transfer(ready: _Ready, item: _Field, level: _Level, trace: int, pupi
             failed |= not dark
         else:
             values[k] = line.values
-            level.coarse[shifts] |= line.phase_steps > math.pi
+            coarse = line.phase_steps > math.pi
+            level.coarse[shifts] |= coarse
+            level.colours[k, shifts] = line.values
+            level.colours_known[k, shifts] = ~coarse & line.issues.clean
+        for shift in shifts:
+            level.colour_issues[k, shift] = line.issues
     if not failed and issues.clean and ask.mtf:
         if flux.max() > 0.0:
             level.transfer[shifts], level.known[shifts] = combine_transfer(ready.weights, flux, values), True
@@ -261,7 +277,9 @@ def _irradiance(ready: _Ready, item: _Field, level: _Level) -> None:
 
     for i, train in enumerate(ready.moved):
         issues, light, chief = Issues(), [], item.chief[i]
+        colours: list[tuple[float | None, Issues]] = []
         level.irradiance_issues.append(issues)
+        level.colour_light.append(colours)
         if chief is None:
             issues.numerical[CHIEF_RAY_UNDEFINED] = "no ray through the stop centre reaches the sensor"
             level.irradiance.append(None)
@@ -272,10 +290,13 @@ def _irradiance(ready: _Ready, item: _Field, level: _Level) -> None:
                 item.reverse[key] = direction_box(train, medium, chief.uv)[0]
             box = item.reverse[key]
             if box is None:
-                issues.numerical[PUPIL_NOT_FOUND] = f"{medium.wavelength_nm:g} nm: no sampled direction reaches this sensor point"
+                nothing = Issues(numerical={PUPIL_NOT_FOUND: "no sampled direction reaches this sensor point"})
+                _merge(issues, nothing, f"{medium.wavelength_nm:g} nm")
+                colours.append((None, nothing))
                 continue
             row = irradiance(train, medium, chief.uv, box, level.samples, ready.losses)
             light.append(row)
+            colours.append((row.projected_sr if row.issues.clean else None, row.issues))
             level.traced += row.traced
             _merge(issues, row.issues, f"{medium.wavelength_nm:g} nm")
         complete = issues.clean and len(light) == len(ready.media)
@@ -284,8 +305,9 @@ def _irradiance(ready: _Ready, item: _Field, level: _Level) -> None:
 
 def _compute(ready: _Ready, item: _Field, samples: int, clock: Clock | None, *, transfer: bool) -> _Level:
     shape = len(ready.moved), len(MTF_AXES), len(ready.ask.frequencies_cyc_per_mm)
+    each = len(ready.media), *shape
     level = _Level(samples, np.zeros(shape, dtype=np.complex128), np.zeros(len(ready.moved), dtype=bool), np.zeros(shape, dtype=bool),
-                   [Issues() for _ in ready.moved])
+                   [Issues() for _ in ready.moved], np.zeros(each, dtype=np.complex128), np.zeros(each, dtype=bool))
     start = clock() if clock is not None else 0.0
     item.levels.append(level)
     if ready.outside is not None:
@@ -485,6 +507,8 @@ def _position(ready: _Ready, items: list[_Field], axis: _Field, shift: int, efl:
                 row["mtf"].append(entry)
         if ask.relative_illumination:
             row["relative_illumination"] = _illumination(ready, item, axis, shift)
+        if ask.colour_evidence:
+            row["levels"] = _evidence(ready, item, shift)
         rows.append(row)
     return {"sensor_shift_mm": ask.sensor_shifts_mm[shift], "fields": rows, "extremes": _extremes(ask, rows)}
 
@@ -502,6 +526,55 @@ def _illumination(ready: _Ready, item: _Field, axis: _Field, shift: int) -> dict
     doc["projected_irradiance"] = _stated(_irradiance_series(ready, item, shift), issues,
                                           "weighted sum over colours of the integral of T du dv", "sr")
     return doc
+
+
+def _evidence(ready: _Ready, item: _Field, shift: int) -> list[dict[str, Any]]:
+    """The terms of the sums over colours at every density, converged or not. ``None`` where a term is unusable, with the reason."""
+
+    trace = next(i for i, members in enumerate(ready.traces) if shift in members)
+    return [{"pupil_samples": level.samples, "colours": [_colour(ready, item, level, trace, shift, k) for k in range(len(ready.media))]}
+            for level in item.levels]
+
+
+def _colour(ready: _Ready, item: _Field, level: _Level, trace: int, shift: int, colour: int) -> dict[str, Any]:
+    ask, missing = ready.ask, []
+
+    def note(quantity: str, issues: Issues, **where: Any) -> None:
+        for cause, found in ((MODEL, issues.model), (NUMERICAL, issues.numerical)):
+            missing.extend({"quantity": quantity, **where, "cause": cause, "reason": code, "message": message} for code, message in found.items())
+
+    line, issues = level.lines.get((trace, colour)), level.colour_issues.get((colour, shift), level.transfer_issues[shift])
+    dark = bool(item.pupils) and item.pupils[trace].blocked[colour] is not None
+    if dark:  # proven: the colour adds nothing to the sums, so its transfer is not missing from them
+        flux: float | None = 0.0
+    elif line is None or not {*issues.model, *issues.numerical} <= _TRANSFER_ONLY:
+        flux = None
+        note("transmitted_dc", issues)
+    else:
+        flux = line.flux_mm2
+    row: dict[str, Any] = {
+        "wavelength_nm": ready.media[colour].wavelength_nm, "weight": float(ready.weights[colour]), "transmitted_dc_mm2": flux,
+        "transmitted_dc": None if flux is None else flux / _incident_area(ready.train),
+        "clear_area_mm2": 0.0 if dark else None if line is None else line.clear_area_mm2,
+        "rays": _names(ready.moved[shift], item.pupils[trace].searches[colour] if line is None else line.tally) if item.pupils else None}
+    if ask.mtf:
+        row["transfer"] = []
+        if not dark:
+            note("transfer", issues)
+        for f, frequency in enumerate(ask.frequencies_cyc_per_mm):
+            entry: dict[str, Any] = {"frequency_cyc_per_mm": frequency}
+            for a, name in enumerate(MTF_AXES):
+                value, usable = level.colours[colour, shift, a, f], bool(level.colours_known[colour, shift, a, f])
+                entry[name] = [float(value.real), float(value.imag)] if usable else None
+                if not usable and not dark and issues.clean:
+                    note("transfer", Issues(numerical={PHASE_UNDERSAMPLED: _UNDERSAMPLED}), axis=name, frequency_cyc_per_mm=frequency)
+            row["transfer"].append(entry)
+    if ask.relative_illumination:
+        row["projected_sr"], light = level.colour_light[shift][colour] if level.colour_light and level.colour_light[shift] else (
+            None, level.irradiance_issues[shift])
+        note("projected_sr", light)
+    row["unavailable"] = missing
+    return row
 
 
 def _extremes(ask: SensorImagingRequestV1, rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -546,6 +619,30 @@ def _field_doc(ready: _Ready, item: _Field) -> dict[str, Any]:
             "sagittal_axis_uv": item.directions[1].tolist(),
             "traces": [_trace_doc(ready, item, i, pupil) for i, pupil in enumerate(item.pupils)],
             "levels": [{"pupil_samples": v.samples, "rays_traced": v.traced, "seconds": v.seconds} for v in item.levels]}
+
+
+def _incident_area(train: SequentialTrain) -> float:
+    """The part of the launch plane that holds every ray that can meet the lens (mm^2). The same for all fields, colours and densities."""
+
+    frame = launch_frame(train)
+    return float(np.prod(frame.hi - frame.lo))
+
+
+def _f_number(ready: _Ready, efl: dict[str, float] | None) -> dict[str, Any]:
+    """Measured focal length over the diameter of the axial entrance pupil, both at the reference wavelength."""
+
+    if ready.outside is not None:
+        return _missing("1", MODEL, *ready.outside)
+    if efl is None:
+        return _missing("1", MODEL, "FOCAL_LENGTH_UNDEFINED", "no finite first-order focal length about the axial chief ray")
+    pupil = entrance_pupil(ready.train, ready.reference, ready.axes)
+    if pupil is None:
+        return _missing("1", MODEL, ENTRANCE_PUPIL_UNDEFINED, "no axial bundle outlines a circular stop")
+    if not pupil.limiting:
+        return _missing("1", MODEL, STOP_NOT_LIMITING, "another aperture or body takes axial light that would pass the stop",
+                        stop_entrance_pupil_diameter_mm=pupil.diameter_mm)
+    return {**modeled("1", "|measured focal length| / diameter of the circle with the area of the axial entrance pupil",
+                      value=abs(efl["efl_mm"]) / pupil.diameter_mm), "entrance_pupil_diameter_mm": pupil.diameter_mm}
 
 
 def _sensor_doc(train: SequentialTrain) -> dict[str, Any]:
@@ -602,6 +699,8 @@ def sensor_imaging(request: ValidationRequest | Mapping[str, Any] | _RunRequest,
         "focal_length": _outside(ready, "mm") or ({**modeled("mm", "parabasal, about the axial chief ray at the reference wavelength", value=efl["efl_mm"]),
                           "principal_mm": [efl["shortest_mm"], efl["longest_mm"]]} if efl else
                          _missing("mm", MODEL, "FOCAL_LENGTH_UNDEFINED", "no finite first-order focal length about the axial chief ray")),
+        "f_number": _f_number(ready, efl),
+        "incident_area_mm2": _incident_area(train),
         "fields": [_field_doc(ready, item) for item in items],
         "positions": [_position(ready, items, axis, i, efl) for i in range(len(ask.sensor_shifts_mm))],
     }

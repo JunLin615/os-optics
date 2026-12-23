@@ -60,6 +60,7 @@ for row in report["positions"][0]["fields"]:
 - `relative_illumination` 以同一支镜头的轴上像点为基准。乘以 100 即得百分数。
 - `distortion` 将主光线位置与 `f tan(angle)` 比较，焦距取镜头的实测值。设置
   `prescribed_focal_length_mm` 可另外给出与标称焦距的比较。
+- `f_number` 是实测焦距与入瞳直径之比。
 - `extremes` 指出各项指标最差的视场。
 - `geometry` 给出每片镜片和每个间隔的最薄与最厚处，并报告重叠。比较对象是镜面和光阑板，不包括镜片侧壁。
 
@@ -80,6 +81,12 @@ for row in report["positions"][0]["fields"]:
 加入 `"sensor_shifts_mm": [-0.02, 0, 0.02]`。正值表示传感器远离镜头。报告的 `positions` 为每个位置保留一项。
 光线通常只追迹一次，增加位置对 MTF 的计算量影响很小。
 若要查看弥散斑、波前或点扩散函数随离焦的变化，可使用[离焦成像分析](through-focus.md)。
+
+## 供其他程序使用
+
+加入 `"colour_evidence": true`，报告会在 `levels` 下列出每档光瞳采样中各颜色的透过光量、复数传递函数和投影照度。
+这些是未经收敛判断的原始项，使用它们的程序需要自行检查收敛。示例会用这些项重新合成 MTF。
+各字段和约定见[数据说明](../engine/SENSOR_IMAGING.md#data-for-another-program)。
 
 本计算针对远处物体经折射面直接成像的光线，不含鬼像、散射光和像素响应。
 详见[模型与限制](../engine/SENSOR_IMAGING.md)及[其他分析](results.md)。

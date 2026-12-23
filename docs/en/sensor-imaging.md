@@ -61,6 +61,7 @@ The [complete example](../../examples/sensor_imaging/evaluate.py) has a small le
 - `relative_illumination` compares each point with the axial image point of the same lens. Multiply by 100 for percent.
 - `distortion` compares the chief ray with `f tan(angle)`. The focal length is measured on the lens. Set
   `prescribed_focal_length_mm` to add a comparison with a nominal value.
+- `f_number` is the measured focal length over the entrance pupil diameter.
 - `extremes` names the weakest field for each quantity.
 - `geometry` gives the thinnest and thickest points of each element and gap, and any overlap.
   It compares faces and stop plates, not the sides of elements.
@@ -82,6 +83,12 @@ Treat `MODEL` and `NUMERICAL` as unknown. They do not show that the lens fails.
 Add `"sensor_shifts_mm": [-0.02, 0, 0.02]`. Positive values move the sensor away from the lens. The report has
 one entry in `positions` for each. The light is normally traced once, so more positions cost little for MTF.
 For the spot, wavefront or point spread function through focus, use [through-focus imaging](through-focus.md).
+
+## Use the numbers in another program
+
+Add `"colour_evidence": true` to list each colour's transmitted light, complex transfer and projected irradiance at every pupil
+density under `levels`. These terms are raw: a program that uses them must check convergence itself. The example rebuilds the MTF
+from them. See [the keys and conventions](../engine/SENSOR_IMAGING.md#data-for-another-program).
 
 The calculation covers direct light from a distant object through refracting surfaces. It leaves out ghosts, scattered light and
 pixel response. See [the model and its limits](../engine/SENSOR_IMAGING.md) and [other analyses](results.md).

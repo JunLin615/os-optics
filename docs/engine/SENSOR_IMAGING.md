@@ -102,15 +102,48 @@ A quantity is either `MODELED` with a `value`, or `UNAVAILABLE` with a `reason`,
 | `cause` | Reasons | Reading |
 | --- | --- | --- |
 | `PHYSICAL` | `FIELD_BLOCKED` | a named aperture or absorber is proven to stop all of the field's light |
-| `MODEL` | `BULK_LOSS_NOT_ESTABLISHED`, `INTERFACE_RESPONSE_NOT_ESTABLISHED`, `MODEL_WAVELENGTH_OUTSIDE_BAND`, `MODEL_BAND_NOT_RECORDED`, `ZERO_FLUX`, `FOCAL_LENGTH_UNDEFINED`, `ON_AXIS` | data or physics are missing, or the quantity is undefined |
+| `MODEL` | `BULK_LOSS_NOT_ESTABLISHED`, `INTERFACE_RESPONSE_NOT_ESTABLISHED`, `MODEL_WAVELENGTH_OUTSIDE_BAND`, `MODEL_BAND_NOT_RECORDED`, `ZERO_FLUX`, `FOCAL_LENGTH_UNDEFINED`, `ENTRANCE_PUPIL_UNDEFINED`, `STOP_NOT_LIMITING`, `ON_AXIS` | data or physics are missing, or the quantity is undefined |
 | `NUMERICAL` | `NOT_CONVERGED`, `CONVERGENCE_NOT_CHECKED`, `PHASE_UNDERSAMPLED`, `PUPIL_NOT_FOUND`, `PUPIL_NOT_SAMPLED`, `PUPIL_FRAME_OPEN`, `PUPIL_MAP_NOT_RESOLVED`, `PUPIL_FOLDED`, `CHIEF_RAY_UNDEFINED`, `INTERSECTION_NOT_CONVERGED` | the answer is not resolved and stays unknown |
 
 `NO_AXIS_REFERENCE` takes the cause of the axial point. Only `PHYSICAL` states a failure of the lens. The proof covers
-circular clear apertures and flat circular absorbers: the bundle that passes the other faces must miss the opening as a whole.
+circular clear apertures and flat circular absorbers. Each cell of the launch plane must miss one opening, or meet one absorber,
+as a whole, and a cell on an edge is divided. Light that passes beside an element counts as stopped by its holder.
 Other blocked fields remain `PUPIL_NOT_FOUND`. A request or train the model cannot take is an error instead:
 `SENSOR_IMAGING_INVALID`, `SEQUENTIAL_OUT_OF_SCOPE`, `STOP_REQUIRED`, `STOP_UNKNOWN`, `OBSERVATION_UNKNOWN` or
 `MATERIAL_OUT_OF_RANGE`. `extremes` names the field with the lowest transfer, the lowest illumination and the largest
 distortion, and lists the fields without a value.
+
+## Data for another program
+
+With `colour_evidence: true` every field of every position also has `levels`, one entry per computed density. They are
+the terms of the sums above, given whether or not the density has converged. A request with one density states no result, because
+nothing confirms it, and still gives these terms. `levels[].colours[]` holds, per colour:
+
+| Key | Meaning |
+| --- | --- |
+| `weight` | the request's incident power per unit area |
+| `transmitted_dc_mm2` | `D`: the launch area times its transmission |
+| `transmitted_dc` | `D / incident_area_mm2`: transmitted over incident power, between 0 and 1 |
+| `clear_area_mm2`, `rays` | the area and the rays that pass, and why the others do not |
+| `transfer[].meridional`, `.sagittal` | `[re, im]` of `H`, one at zero frequency, about the field's reference chief-ray point |
+| `projected_sr` | the integral of `T du dv` at that point, before weighting |
+| `unavailable` | `quantity`, `cause`, `reason` and `message` of each term that is `null` |
+
+- `incident_area_mm2` is a square across the light that holds every ray able to meet the first face. All fields, colours
+  and densities of a report share it, so it cancels from the sums. Do not divide `transmitted_dc_mm2` by `clear_area_mm2`
+  instead. Colours can be clipped differently, and that ratio loses the difference.
+- `|Σ w D H / Σ w D|` equals the density's entry in `numerical.values`. `Σ w · projected_sr` equals the one of `projected_irradiance`.
+- A colour that is proven blocked has `transmitted_dc` 0, a `null` transfer and nothing in `unavailable`. Any other `null` is
+  unknown. In particular, `PHASE_UNDERSAMPLED` gives no transfer, not zero.
+- To compare all fields at the same densities, send one request per density. A request with several densities stops
+  refining each field when it has settled.
+- The axial field has the axes of its own azimuth. For the sensor's `u` and `v`, give the azimuth at which `meridional_axis_uv` is
+  `[1, 0]`. Reversing an axis conjugates the transfer and leaves its modulus.
+
+`f_number` is the measured focal length over the diameter of the axial entrance pupil at the reference wavelength. Rays aimed at the
+stop's rim outline that pupil, and the diameter is that of the circle of equal area, so it does not depend on `pupil_samples`. It is
+`UNAVAILABLE` with `STOP_NOT_LIMITING` when another aperture takes part of that light, and with `ENTRANCE_PUPIL_UNDEFINED` when the stop is
+not circular or its rim is not reached.
 
 ## Geometry of the train
 
@@ -143,6 +176,8 @@ Contacts within the aperture tolerance are `TOUCHING`. Rounding allowances are f
   At 129 samples the transfers agree within 1e-3 and the chief rays within 1e-9 mm. The illumination error falls with density.
 - [The model tests](../../tests/test_sensor_imaging.py) cover the symmetric limit, obstruction, blocked fields, forced
   nonconvergence, crossing levels, losses, focus reuse against fresh traces, and the shortcuts against plain intersections.
+- [The evidence tests](../../tests/test_sensor_imaging_evidence.py) rebuild the combined numbers from the colours' terms, and check
+  the F-number against a bisected pupil edge and the proof of blockage on both sides of its limit.
 - [The geometry tests](../../tests/test_train_geometry.py) compare extrema with closed forms and dense scans.
 - [The interface tests](../../tests/test_sensor_imaging_interfaces.py) compare every entry point and the stored example.
 

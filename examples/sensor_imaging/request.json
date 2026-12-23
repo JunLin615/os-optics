@@ -72,5 +72,6 @@
   "bulk_loss": true,
   "mtf": true,
   "relative_illumination": true,
+  "colour_evidence": true,
   "prescribed_focal_length_mm": 20
 }

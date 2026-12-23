@@ -86,6 +86,8 @@ class SensorImagingRequestV1(StrictModel):
     bulk_loss: bool = Field(True, description="Weigh light by the internal transmission along each ray's path.")
     mtf: bool = True
     relative_illumination: bool = True
+    colour_evidence: bool = Field(False, description="Also list what each colour contributes at every pupil density: transmitted DC, complex "
+                                  "transfer and projected irradiance. These are the terms of the sums, not values with established convergence.")
     prescribed_focal_length_mm: float | None = Field(
         None, gt=0, description="Nominal focal length. When stated, distortion is also given against it, next to the one against the measured focal length.")
 

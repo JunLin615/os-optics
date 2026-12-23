@@ -76,6 +76,7 @@
   "bulk_loss": true,
   "mtf": true,
   "relative_illumination": true,
+  "colour_evidence": true,
   "prescribed_focal_length_mm": 20.0
  },
  "model": {
@@ -1305,6 +1306,14 @@
    19.99212329240647
   ]
  },
+ "f_number": {
+  "status": "MODELED",
+  "unit": "1",
+  "basis": "|measured focal length| / diameter of the circle with the area of the axial entrance pupil",
+  "value": 2.8560096268892803,
+  "entrance_pupil_diameter_mm": 6.999999999999731
+ },
+ "incident_area_mm2": 60.84000006239974,
  "fields": [
   {
    "field_id": "axis",
@@ -1911,7 +1920,247 @@
         "converged": true
        }
       }
-     }
+     },
+     "levels": [
+      {
+       "pupil_samples": 65,
+       "colours": [
+        {
+         "wavelength_nm": 486.13,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.736646407568834,
+         "transmitted_dc": 0.5216411304243682,
+         "clear_area_mm2": 38.566645814703286,
+         "rays": {
+          "launched": 4225,
+          "passed": 3041,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 584
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 600
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.5079335911935215,
+            0.12141518837052274
+           ],
+           "sagittal": [
+            0.5274560579776304,
+            0.0009714987206290241
+           ]
+          }
+         ],
+         "projected_sr": 0.07967128316943452,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 587.56,
+         "weight": 0.5,
+         "transmitted_dc_mm2": 31.89459374750011,
+         "transmitted_dc": 0.5242372405454938,
+         "clear_area_mm2": 38.566645814703286,
+         "rays": {
+          "launched": 4225,
+          "passed": 3041,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 584
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 600
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.5085613860197217,
+            0.17555138535318554
+           ],
+           "sagittal": [
+            0.5490002510243329,
+            0.0013699039935977852
+           ]
+          }
+         ],
+         "projected_sr": 0.07955178206659591,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 656.27,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.96053632896195,
+         "transmitted_dc": 0.5253211094047017,
+         "clear_area_mm2": 38.566645814703286,
+         "rays": {
+          "launched": 4225,
+          "passed": 3041,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 584
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 600
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.36087251103949947,
+            0.0884110480753558
+           ],
+           "sagittal": [
+            0.3709496160118964,
+            0.0003664383354016888
+           ]
+          }
+         ],
+         "projected_sr": 0.07961283549638845,
+         "unavailable": []
+        }
+       ]
+      },
+      {
+       "pupil_samples": 129,
+       "colours": [
+        {
+         "wavelength_nm": 486.13,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.65033849067125,
+         "transmitted_dc": 0.520222525611596,
+         "clear_area_mm2": 38.461737194666796,
+         "rays": {
+          "launched": 16641,
+          "passed": 11945,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2336
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.5107557830836574,
+            0.12156343773501804
+           ],
+           "sagittal": [
+            0.5298065559225311,
+            -0.00030204319308041645
+           ]
+          }
+         ],
+         "projected_sr": 0.07934033460003824,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 587.56,
+         "weight": 0.5,
+         "transmitted_dc_mm2": 31.807856050299332,
+         "transmitted_dc": 0.5228115716251812,
+         "clear_area_mm2": 38.461737194666796,
+         "rays": {
+          "launched": 16641,
+          "passed": 11945,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2336
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.5117189369713041,
+            0.17608741656547822
+           ],
+           "sagittal": [
+            0.551319111313818,
+            -0.00019774233128561265
+           ]
+          }
+         ],
+         "projected_sr": 0.07953864000647784,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 656.27,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.87361919769871,
+         "transmitted_dc": 0.5238924912065739,
+         "clear_area_mm2": 38.461737194666796,
+         "rays": {
+          "launched": 16641,
+          "passed": 11945,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2336
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.3630631618955644,
+            0.08861712669635663
+           ],
+           "sagittal": [
+            0.3722998342992179,
+            -0.0003312903332201752
+           ]
+          }
+         ],
+         "projected_sr": 0.0794733556423388,
+         "unavailable": []
+        }
+       ]
+      }
+     ]
     },
     {
      "field_id": "+x",
@@ -2065,7 +2314,247 @@
         "converged": true
        }
       }
-     }
+     },
+     "levels": [
+      {
+       "pupil_samples": 65,
+       "colours": [
+        {
+         "wavelength_nm": 486.13,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.455807564581452,
+         "transmitted_dc": 0.5170251073688235,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.49730532353461626,
+            0.4946337737513686
+           ],
+           "sagittal": [
+            0.8831628344362129,
+            -0.00030811967567270825
+           ]
+          }
+         ],
+         "projected_sr": 0.07829714283999595,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 587.56,
+         "weight": 0.5,
+         "transmitted_dc_mm2": 31.61244631849233,
+         "transmitted_dc": 0.519599708844008,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.7721735334087709,
+            0.14733375009143374
+           ],
+           "sagittal": [
+            0.8510757549263219,
+            -0.00021245849371653129
+           ]
+          }
+         ],
+         "projected_sr": 0.07843335433077053,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 656.27,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.677841446371424,
+         "transmitted_dc": 0.5206745794523581,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.6536528643722789,
+            -0.20227934580546525
+           ],
+           "sagittal": [
+            0.8460588394815711,
+            0.0002158814639218205
+           ]
+          }
+         ],
+         "projected_sr": 0.0784431927906386,
+         "unavailable": []
+        }
+       ]
+      },
+      {
+       "pupil_samples": 129,
+       "colours": [
+        {
+         "wavelength_nm": 486.13,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.54531557350905,
+         "transmitted_dc": 0.518496310669872,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.49771810838540054,
+            0.49572133571073007
+           ],
+           "sagittal": [
+            0.8821430018248405,
+            8.093463071656733e-05
+           ]
+          }
+         ],
+         "projected_sr": 0.07808706681440075,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 587.56,
+         "weight": 0.5,
+         "transmitted_dc_mm2": 31.702400701586242,
+         "transmitted_dc": 0.5210782489985387,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.7727091521950215,
+            0.1475910173771782
+           ],
+           "sagittal": [
+            0.8495475980337853,
+            3.365520931286516e-05
+           ]
+          }
+         ],
+         "projected_sr": 0.07839855245897487,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 656.27,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.767982196768642,
+         "transmitted_dc": 0.5221561828432977,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.6542174032839828,
+            -0.2015010759518888
+           ],
+           "sagittal": [
+            0.8438605862460674,
+            0.0001246499282864731
+           ]
+          }
+         ],
+         "projected_sr": 0.07840597677936353,
+         "unavailable": []
+        }
+       ]
+      }
+     ]
     },
     {
      "field_id": "-x",
@@ -2219,7 +2708,247 @@
         "converged": true
        }
       }
-     }
+     },
+     "levels": [
+      {
+       "pupil_samples": 65,
+       "colours": [
+        {
+         "wavelength_nm": 486.13,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.455233011410787,
+         "transmitted_dc": 0.5170156636941017,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            -0.05442929413322399,
+            0.24939153080597076
+           ],
+           "sagittal": [
+            0.6777401370469595,
+            0.000845091703044281
+           ]
+          }
+         ],
+         "projected_sr": 0.07787509597134147,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 587.56,
+         "weight": 0.5,
+         "transmitted_dc_mm2": 31.61187837936714,
+         "transmitted_dc": 0.5195903738814076,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.09561495188836429,
+            0.1471681594974161
+           ],
+           "sagittal": [
+            0.744185959415049,
+            0.00024311001747347692
+           ]
+          }
+         ],
+         "projected_sr": 0.07795070426717396,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 656.27,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.67727542126978,
+         "transmitted_dc": 0.5206652759497108,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.08644650171445081,
+            0.14053814466083528
+           ],
+           "sagittal": [
+            0.6562708564151821,
+            0.0001266624118733209
+           ]
+          }
+         ],
+         "projected_sr": 0.07806111567657863,
+         "unavailable": []
+        }
+       ]
+      },
+      {
+       "pupil_samples": 129,
+       "colours": [
+        {
+         "wavelength_nm": 486.13,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.54473949076275,
+         "transmitted_dc": 0.5184868418541964,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            -0.05423722528588459,
+            0.24918747732831584
+           ],
+           "sagittal": [
+            0.6764130882622493,
+            -0.00010920295313129041
+           ]
+          }
+         ],
+         "projected_sr": 0.07782933252218195,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 587.56,
+         "weight": 0.5,
+         "transmitted_dc_mm2": 31.701831248819047,
+         "transmitted_dc": 0.5210688891568784,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.09691138994457335,
+            0.14737078155610733
+           ],
+           "sagittal": [
+            0.7427319262773486,
+            3.960276896750932e-05
+           ]
+          }
+         ],
+         "projected_sr": 0.078075775814082,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 656.27,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.76741465971293,
+         "transmitted_dc": 0.5221468544893344,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.08682047872500251,
+            0.141986580087349
+           ],
+           "sagittal": [
+            0.6546125113297745,
+            -0.0001792741819354845
+           ]
+          }
+         ],
+         "projected_sr": 0.07814703133710721,
+         "unavailable": []
+        }
+       ]
+      }
+     ]
     },
     {
      "field_id": "+y",
@@ -2373,7 +3102,247 @@
         "converged": true
        }
       }
-     }
+     },
+     "levels": [
+      {
+       "pupil_samples": 65,
+       "colours": [
+        {
+         "wavelength_nm": 486.13,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.45552921727251,
+         "transmitted_dc": 0.517020532298004,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.13888658379688468,
+            0.24624095375596974
+           ],
+           "sagittal": [
+            0.7137987251755791,
+            -0.2540603044374126
+           ]
+          }
+         ],
+         "projected_sr": 0.0780809276245045,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 587.56,
+         "weight": 0.5,
+         "transmitted_dc_mm2": 31.612171237200307,
+         "transmitted_dc": 0.5195951874552548,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.3678969556475388,
+            -0.03839372627668556
+           ],
+           "sagittal": [
+            0.7115060280806625,
+            -0.3141867899424735
+           ]
+          }
+         ],
+         "projected_sr": 0.07830614687163046,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 656.27,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.67756731418876,
+         "transmitted_dc": 0.520670073663693,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.19995173955182946,
+            -0.13693989840415113
+           ],
+           "sagittal": [
+            0.6649559802839943,
+            -0.30130597366429857
+           ]
+          }
+         ],
+         "projected_sr": 0.07829031348750964,
+         "unavailable": []
+        }
+       ]
+      },
+      {
+       "pupil_samples": 129,
+       "colours": [
+        {
+         "wavelength_nm": 486.13,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.545036476585366,
+         "transmitted_dc": 0.5184917232779688,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.14016142686041838,
+            0.24725323023498913
+           ],
+           "sagittal": [
+            0.7127856762863303,
+            -0.2535585178915964
+           ]
+          }
+         ],
+         "projected_sr": 0.07799271443111662,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 587.56,
+         "weight": 0.5,
+         "transmitted_dc_mm2": 31.70212487881141,
+         "transmitted_dc": 0.5210737154223627,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.3688789013129,
+            -0.03768111686751411
+           ],
+           "sagittal": [
+            0.71036965342494,
+            -0.3137298321734249
+           ]
+          }
+         ],
+         "projected_sr": 0.07821788035422346,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 656.27,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.767707324087834,
+         "transmitted_dc": 0.5221516648833943,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.20146100216113136,
+            -0.1356450172050942
+           ],
+           "sagittal": [
+            0.6637080411466443,
+            -0.29997508443792603
+           ]
+          }
+         ],
+         "projected_sr": 0.0782765082771429,
+         "unavailable": []
+        }
+       ]
+      }
+     ]
     }
    ],
    "extremes": {
@@ -2543,7 +3512,247 @@
         "converged": true
        }
       }
-     }
+     },
+     "levels": [
+      {
+       "pupil_samples": 65,
+       "colours": [
+        {
+         "wavelength_nm": 486.13,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.736646407568834,
+         "transmitted_dc": 0.5216411304243682,
+         "clear_area_mm2": 38.566645814703286,
+         "rays": {
+          "launched": 4225,
+          "passed": 3041,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 584
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 600
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.7268060439334805,
+            0.273159911108848
+           ],
+           "sagittal": [
+            0.799190780878414,
+            0.0007794425306530047
+           ]
+          }
+         ],
+         "projected_sr": 0.07951721513477761,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 587.56,
+         "weight": 0.5,
+         "transmitted_dc_mm2": 31.89459374750011,
+         "transmitted_dc": 0.5242372405454938,
+         "clear_area_mm2": 38.566645814703286,
+         "rays": {
+          "launched": 4225,
+          "passed": 3041,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 584
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 600
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.7046088742938903,
+            0.3126325749583243
+           ],
+           "sagittal": [
+            0.7924727250713268,
+            0.0004885054186157036
+           ]
+          }
+         ],
+         "projected_sr": 0.07955173115321218,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 656.27,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.96053632896195,
+         "transmitted_dc": 0.5253211094047017,
+         "clear_area_mm2": 38.566645814703286,
+         "rays": {
+          "launched": 4225,
+          "passed": 3041,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 584
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 600
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.5960782811673326,
+            0.25862250299416006
+           ],
+           "sagittal": [
+            0.6672131278030662,
+            0.000288249932397453
+           ]
+          }
+         ],
+         "projected_sr": 0.07956108379388177,
+         "unavailable": []
+        }
+       ]
+      },
+      {
+       "pupil_samples": 129,
+       "colours": [
+        {
+         "wavelength_nm": 486.13,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.65033849067125,
+         "transmitted_dc": 0.520222525611596,
+         "clear_area_mm2": 38.461737194666796,
+         "rays": {
+          "launched": 16641,
+          "passed": 11945,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2336
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.7298921767739884,
+            0.2737262992431829
+           ],
+           "sagittal": [
+            0.802206630781765,
+            -0.00017003692352714314
+           ]
+          }
+         ],
+         "projected_sr": 0.07928814569872421,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 587.56,
+         "weight": 0.5,
+         "transmitted_dc_mm2": 31.807856050299332,
+         "transmitted_dc": 0.5228115716251812,
+         "clear_area_mm2": 38.461737194666796,
+         "rays": {
+          "launched": 16641,
+          "passed": 11945,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2336
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.7075907067429631,
+            0.3135126748759113
+           ],
+           "sagittal": [
+            0.7955716560038762,
+            -7.978446002085997e-05
+           ]
+          }
+         ],
+         "projected_sr": 0.07944034413787598,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 656.27,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.87361919769871,
+         "transmitted_dc": 0.5238924912065739,
+         "clear_area_mm2": 38.461737194666796,
+         "rays": {
+          "launched": 16641,
+          "passed": 11945,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2336
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.5986284621555277,
+            0.25904212748171185
+           ],
+           "sagittal": [
+            0.6687877991138566,
+            -0.00020666733623893156
+           ]
+          }
+         ],
+         "projected_sr": 0.07943392594658172,
+         "unavailable": []
+        }
+       ]
+      }
+     ]
     },
     {
      "field_id": "+x",
@@ -2697,7 +3906,247 @@
         "converged": true
        }
       }
-     }
+     },
+     "levels": [
+      {
+       "pupil_samples": 65,
+       "colours": [
+        {
+         "wavelength_nm": 486.13,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.455807564581452,
+         "transmitted_dc": 0.5170251073688235,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.6195658519462132,
+            0.6130203715109219
+           ],
+           "sagittal": [
+            0.7515012082433815,
+            -0.0008124463881098648
+           ]
+          }
+         ],
+         "projected_sr": 0.0782465417195635,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 587.56,
+         "weight": 0.5,
+         "transmitted_dc_mm2": 31.61244631849233,
+         "transmitted_dc": 0.519599708844008,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.8242949527309882,
+            0.16388726125728784
+           ],
+           "sagittal": [
+            0.6828655331720445,
+            -0.00016110332708231374
+           ]
+          }
+         ],
+         "projected_sr": 0.07843323258650615,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 656.27,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.677841446371424,
+         "transmitted_dc": 0.5206745794523581,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.7822607929823102,
+            -0.223288203772591
+           ],
+           "sagittal": [
+            0.7739260113617592,
+            0.00031631449681702924
+           ]
+          }
+         ],
+         "projected_sr": 0.07839234426146567,
+         "unavailable": []
+        }
+       ]
+      },
+      {
+       "pupil_samples": 129,
+       "colours": [
+        {
+         "wavelength_nm": 486.13,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.54531557350905,
+         "transmitted_dc": 0.518496310669872,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.6205579346068092,
+            0.6120394511312124
+           ],
+           "sagittal": [
+            0.7506536301698964,
+            0.0001639433903617492
+           ]
+          }
+         ],
+         "projected_sr": 0.0780485276653946,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 587.56,
+         "weight": 0.5,
+         "transmitted_dc_mm2": 31.702400701586242,
+         "transmitted_dc": 0.5210782489985387,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.8240839530751443,
+            0.1624646599529095
+           ],
+           "sagittal": [
+            0.6817183502833958,
+            6.305946603248365e-05
+           ]
+          }
+         ],
+         "projected_sr": 0.07833408767410543,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 656.27,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.767982196768642,
+         "transmitted_dc": 0.5221561828432977,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.7823423309117854,
+            -0.22401248338331092
+           ],
+           "sagittal": [
+            0.772140500742788,
+            0.00024507810622254793
+           ]
+          }
+         ],
+         "projected_sr": 0.07836714444052324,
+         "unavailable": []
+        }
+       ]
+      }
+     ]
     },
     {
      "field_id": "-x",
@@ -2851,7 +4300,247 @@
         "converged": true
        }
       }
-     }
+     },
+     "levels": [
+      {
+       "pupil_samples": 65,
+       "colours": [
+        {
+         "wavelength_nm": 486.13,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.455233011410787,
+         "transmitted_dc": 0.5170156636941017,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.12447618344022762,
+            0.27165992126451904
+           ],
+           "sagittal": [
+            0.7673605248452481,
+            4.8665836346330104e-05
+           ]
+          }
+         ],
+         "projected_sr": 0.07777234738729483,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 587.56,
+         "weight": 0.5,
+         "transmitted_dc_mm2": 31.61187837936714,
+         "transmitted_dc": 0.5195903738814076,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.2559276134627591,
+            -0.033850006822732454
+           ],
+           "sagittal": [
+            0.791389322689831,
+            -0.0005485203610260711
+           ]
+          }
+         ],
+         "projected_sr": 0.07795058400337766,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 656.27,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.67727542126978,
+         "transmitted_dc": 0.5206652759497108,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.15015798654143503,
+            -0.05875391269312511
+           ],
+           "sagittal": [
+            0.7914518488837742,
+            9.694976664119166e-06
+           ]
+          }
+         ],
+         "projected_sr": 0.07801017074710512,
+         "unavailable": []
+        }
+       ]
+      },
+      {
+       "pupil_samples": 129,
+       "colours": [
+        {
+         "wavelength_nm": 486.13,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.54473949076275,
+         "transmitted_dc": 0.5184868418541964,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.12638662022089886,
+            0.2706332995666405
+           ],
+           "sagittal": [
+            0.7658447688501683,
+            -0.00015678905500272067
+           ]
+          }
+         ],
+         "projected_sr": 0.07776412768628618,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 587.56,
+         "weight": 0.5,
+         "transmitted_dc_mm2": 31.701831248819047,
+         "transmitted_dc": 0.5210688891568784,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.2576117602515738,
+            -0.034913464421666825
+           ],
+           "sagittal": [
+            0.7897457889209799,
+            0.00010980374790428158
+           ]
+          }
+         ],
+         "projected_sr": 0.07804994237207143,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 656.27,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.76741465971293,
+         "transmitted_dc": 0.5221468544893344,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.15111815623615094,
+            -0.059206972069693525
+           ],
+           "sagittal": [
+            0.7892278047632715,
+            3.696563203239495e-05
+           ]
+          }
+         ],
+         "projected_sr": 0.07809537975571977,
+         "unavailable": []
+        }
+       ]
+      }
+     ]
     },
     {
      "field_id": "+y",
@@ -3005,7 +4694,247 @@
         "converged": true
        }
       }
-     }
+     },
+     "levels": [
+      {
+       "pupil_samples": 65,
+       "colours": [
+        {
+         "wavelength_nm": 486.13,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.45552921727251,
+         "transmitted_dc": 0.517020532298004,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.41813215825445343,
+            0.2835565013901225
+           ],
+           "sagittal": [
+            0.6928149361795202,
+            -0.26569898293103666
+           ]
+          }
+         ],
+         "projected_sr": 0.07796863363463419,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 587.56,
+         "weight": 0.5,
+         "transmitted_dc_mm2": 31.612171237200307,
+         "transmitted_dc": 0.5195951874552548,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.6280632559923363,
+            -0.13375654340565546
+           ],
+           "sagittal": [
+            0.6669106917114044,
+            -0.27634217374849945
+           ]
+          }
+         ],
+         "projected_sr": 0.07822997933653689,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 656.27,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.67756731418876,
+         "transmitted_dc": 0.520670073663693,
+         "clear_area_mm2": 38.23690796821125,
+         "rays": {
+          "launched": 4225,
+          "passed": 3015,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 606
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 604
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.4114694780206581,
+            -0.3462131094793399
+           ],
+           "sagittal": [
+            0.6966381042107849,
+            -0.3186813034620426
+           ]
+          }
+         ],
+         "projected_sr": 0.07821396704046947,
+         "unavailable": []
+        }
+       ]
+      },
+      {
+       "pupil_samples": 129,
+       "colours": [
+        {
+         "wavelength_nm": 486.13,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.545036476585366,
+         "transmitted_dc": 0.5184917232779688,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.4200572428702014,
+            0.2837159821877754
+           ],
+           "sagittal": [
+            0.6921902945314448,
+            -0.2651780520089576
+           ]
+          }
+         ],
+         "projected_sr": 0.07793279475668781,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 587.56,
+         "weight": 0.5,
+         "transmitted_dc_mm2": 31.70212487881141,
+         "transmitted_dc": 0.5210737154223627,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.6285852716529224,
+            -0.1346442870920656
+           ],
+           "sagittal": [
+            0.666308902779116,
+            -0.276053705162848
+           ]
+          }
+         ],
+         "projected_sr": 0.07817916469316542,
+         "unavailable": []
+        },
+        {
+         "wavelength_nm": 656.27,
+         "weight": 0.25,
+         "transmitted_dc_mm2": 31.767707324087834,
+         "transmitted_dc": 0.5221516648833943,
+         "clear_area_mm2": 38.34582069914499,
+         "rays": {
+          "launched": 16641,
+          "passed": 11909,
+          "lost": [
+           {
+            "reason": "OUTSIDE_CLEAR_APERTURE",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2360
+           },
+           {
+            "reason": "MISSED_ELEMENT",
+            "at": "DOUBLET/STOP-stop",
+            "rays": 2372
+           }
+          ]
+         },
+         "transfer": [
+          {
+           "frequency_cyc_per_mm": 50.0,
+           "meridional": [
+            0.41229770512477637,
+            -0.34582384411028877
+           ],
+           "sagittal": [
+            0.6950360653714732,
+            -0.3176378270227934
+           ]
+          }
+         ],
+         "projected_sr": 0.0782183574996047,
+         "unavailable": []
+        }
+       ]
+      }
+     ]
     }
    ],
    "extremes": {

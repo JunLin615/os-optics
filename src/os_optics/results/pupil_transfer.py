@@ -63,6 +63,11 @@ _DIFFERENCE = 1e-5
 _CHIEF_TOL = 1e-12
 #: An optical power below this many reciprocal track lengths counts as afocal.
 _AFOCAL = 1e-9
+#: Points on the stop's rim that outline the entrance pupil, and how far inside them the light must pass (fraction of the radius).
+_RIM_POINTS = 64
+_RIM_INSIDE = 1e-6
+#: Launch cells that a proof of blockage leaves open are quartered this often at most.
+_PROOF_SPLITS = 4
 #: Reverse direction boxes grow by this fraction before they are checked at their border.
 _GROW = 0.04
 
@@ -265,6 +270,62 @@ def focal_length(train: SequentialTrain, medium: Medium, axes: tuple[Array, Arra
     sign = -math.copysign(1.0, float(np.trace(power)))
     return {"efl_mm": sign / math.sqrt(float(singular[0] * singular[1])), "shortest_mm": sign / float(singular[0]),
             "longest_mm": sign / float(singular[1])}
+
+
+@dataclass(frozen=True)
+class EntrancePupil:
+    """The axial light that fills the stop, measured across the incoming light."""
+
+    diameter_mm: float  # of the circle of equal area
+    limiting: bool  # all of it passes the rest of the lens
+
+
+def entrance_pupil(train: SequentialTrain, medium: Medium, axes: tuple[Array, Array]) -> EntrancePupil | None:
+    """The axial bundle bounded by the rim of a circular stop. ``None`` where the stop is not circular or its rim is not reached.
+
+    Rays are aimed at points of the rim. Their launch coordinates outline the pupil, whose area follows from the outline's Fourier
+    coefficients ``c_n`` as ``pi sum(n |c_n|^2)``. It does not depend on a sampling grid."""
+
+    chief = chief_ray(train, medium, axes, 0.0, 0.0)
+    if chief is None or train.stop is None:
+        return None
+    opening = train.faces[train.stop].aperture
+    if opening.shape != CIRCLE:
+        return None
+    frame = field_frame(train, axes, 0.0, 0.0)
+    turn = 2.0 * math.pi * np.arange(_RIM_POINTS) / _RIM_POINTS
+    centre = np.array([opening.offset_u, opening.offset_v])
+    rim = centre + opening.p1 * np.column_stack((np.cos(turn), np.sin(turn)))
+    step = _DIFFERENCE * _length(train)
+    offsets = np.array([[0.0, 0.0], [step, 0.0], [-step, 0.0], [0.0, step], [0.0, -step]])
+
+    def aimed(q: Array) -> tuple[Array, Array] | None:
+        rays = train.continue_rays(medium, frame.points((q[:, None] + offsets).reshape(-1, 2)), frame.directions(5 * len(q)))
+        if not rays.ok.all():
+            return None
+        h = rays.hits[train.stop].reshape(len(q), 5, 2)  # type: ignore[index]
+        return h[:, 0], np.stack((h[:, 1] - h[:, 2], h[:, 3] - h[:, 4]), axis=2) / (2.0 * step)
+
+    q = chief.launch[None, :]
+    for share in (0.0, 0.25, 0.5, 0.75, 1.0):  # out from the chief ray, so that a strongly aberrated pupil is followed
+        goal = centre + share * (rim - centre)
+        q = np.broadcast_to(q, goal.shape).copy()
+        for _ in range(_CHIEF_STEPS):
+            found = aimed(q)
+            if found is None or not (np.abs(np.linalg.det(found[1])) > np.finfo(float).eps).all():
+                return None
+            miss = found[0] - goal
+            if float(np.abs(miss).max()) <= _CHIEF_TOL * _length(train):
+                break
+            q = q - np.linalg.solve(found[1], miss[:, :, None])[:, :, 0]
+        else:
+            return None
+    outline = np.fft.fft(q[:, 0] + 1j * q[:, 1]) / len(q)
+    order = np.fft.fftfreq(len(q), 1.0 / len(q))
+    area = abs(float(np.sum(order * np.abs(outline) ** 2)))  # over pi
+    inside = chief.launch + (1.0 - _RIM_INSIDE) * (q - chief.launch)
+    rays = train.trace(medium, frame.points(inside), frame.directions(len(inside)), power=False)
+    return EntrancePupil(2.0 * math.sqrt(area), bool(rays.passed.all()))
 
 
 # ----------------------------------------------------------------------------------------------- polynomial aiming
@@ -597,12 +658,29 @@ def blocked_by(train: SequentialTrain, medium: Medium, frame: FieldFrame) -> dic
     """Prove that no light of a field passes, or return ``None``.
 
     Each launch cell is followed without clipping by its centre and corners. It is dark once one clear aperture, or one flat
-    absorber, stops all of them by a margin above the cell's whole footprint there. The result gives the share of cells each
-    body stops. Cells that are not settled this way leave the question open."""
+    absorber, stops all of them by a margin above the cell's whole footprint there. A cell that straddles two edges is quartered and
+    judged again. The result gives the share of the launch frame each body stops. A cell that is still open leaves the question open."""
 
-    count, whole = _SEARCH, launch_frame(train)
-    pitch = whole.pitch(count)
-    centres = whole.grid(count)
+    whole = launch_frame(train)
+    pitch, centres = whole.pitch(_SEARCH), whole.grid(_SEARCH)
+    cells = len(centres)
+    shares: dict[str, float] = {}
+    for depth in range(_PROOF_SPLITS + 1):
+        dark = _dark_cells(train, medium, frame, centres, pitch, 1.0 / (cells * 4**depth), shares)
+        centres = centres[~dark]
+        if not len(centres):
+            return shares
+        if 4 * len(centres) > cells:
+            return None
+        pitch = 0.5 * pitch
+        centres = (centres[:, None, :] + 0.5 * pitch * np.array([[-1, -1], [-1, 1], [1, -1], [1, 1]])).reshape(-1, 2)
+    return None
+
+
+def _dark_cells(train: SequentialTrain, medium: Medium, frame: FieldFrame, centres: Array, pitch: Array, share: float,
+                shares: dict[str, float]) -> NDArray[np.bool_]:
+    """Which launch cells one body stops as a whole. Adds ``share`` per cell to the body's entry in ``shares``."""
+
     corners = np.array([[0, 0], [-1, -1], [-1, 1], [1, -1], [1, 1]]) * 0.5
     q = (centres[:, None, :] + corners * pitch).reshape(-1, 2)
     start = frame.points(q)
@@ -610,13 +688,12 @@ def blocked_by(train: SequentialTrain, medium: Medium, frame: FieldFrame) -> dic
     shape = (len(centres), len(corners))
     slack = train.cfg.aperture_edge_tol_mm
     dark = np.zeros(shape[0], dtype=bool)
-    shares: dict[str, float] = {}
 
     def stop(cells: NDArray[np.bool_], name: str) -> None:
         fresh = cells & ~dark
         dark[fresh] = True
         if fresh.any():
-            shares[name] = shares.get(name, 0.0) + float(fresh.sum()) / shape[0]
+            shares[name] = shares.get(name, 0.0) + float(fresh.sum()) * share
 
     points = [start]
     for face, hit in zip(train._smooth, route.hits, strict=True):
@@ -642,8 +719,8 @@ def blocked_by(train: SequentialTrain, medium: Medium, frame: FieldFrame) -> dic
                 cells = _outside(train.faces[i].aperture, route.hits[i].reshape(*shape, 2), slack)
                 if cells is not None:
                     stop(cells, train.faces[i].surface_id)
-    return shares if dark.all() else None
+    return dark
 
 
-__all__ = ["Box", "Chief", "Issues", "LineIrradiance", "LineTransfer", "Losses", "Tally", "blocked_by", "chief_ray",
-           "direction_box", "focal_length", "irradiance", "launch_box", "line_transfer"]
+__all__ = ["Box", "Chief", "EntrancePupil", "Issues", "LineIrradiance", "LineTransfer", "Losses", "Tally", "blocked_by", "chief_ray",
+           "direction_box", "entrance_pupil", "focal_length", "irradiance", "launch_box", "line_transfer"]

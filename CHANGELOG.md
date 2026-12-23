@@ -22,7 +22,8 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   integrals and pixel peaks. Monitor queries explain overlapping bounds on untraced power.
 - Evaluate the MTF, relative illumination and distortion of a lens with tilted or decentred elements at stated
   sensor points with [sensor imaging](docs/en/sensor-imaging.md). Every number is refined over the pupil density or
-  stays unknown, and the report bounds element thickness and air gaps over their full radius.
+  stays unknown, and the report bounds element thickness and air gaps over their full radius. It measures the
+  F-number, and `colour_evidence` lists each colour's transmitted light, complex transfer and irradiance for other programs.
 - Weigh the lines of a polychromatic imaging analysis by the light each one transmits with
   `spectral_normalization: TRANSMITTED_FLUX`. The default is unchanged.
 - Repeat the imaging analysis at several positions of the image plane with [through-focus imaging](docs/en/through-focus.md).
