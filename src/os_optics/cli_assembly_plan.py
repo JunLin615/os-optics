@@ -54,10 +54,11 @@ PLAN_DESCRIPTION = (
     "records (customer table, beam height, board-size limit), and next_note says what they cannot do."
 )
 PLAN_EPILOG = ("exit codes: 0 = done, plan READY or READY_WITH_WARNINGS; 1 = plan HAS_ERRORS (written); 2 = plan INCOMPLETE "
-               "(written; draw: diagnostic sheet); 64 = usage / unreadable or unwritable file; 65 = refused, nothing written; "
+               "(written; draw: diagnostic sheet); 64 = usage / unreadable or unwritable file; 65 = refused, no new revision; "
                "66 = plan directory inconsistent; 70 = internal error; 130 = interrupted")
 DRAW_EPILOG = ("exit codes: 0 = the Detailed drawing; 2 = a diagnostic sheet (--diagnostic, the layout check did not pass); "
-               "64 = usage / unreadable or unwritable file; 65 = refused, nothing written: error.code PLAN_HAS_FINDINGS "
+               "64 = usage / unreadable or unwritable file; 65 = refused, no drawing files written (opening the plan may "
+               "restore plan.json). See error.code PLAN_HAS_FINDINGS "
                "(the plan has ERROR or UNKNOWN findings, listed in error.details.findings), "
                "PLAN_USER_HARDWARE_NOT_PROJECTABLE (the plan holds your own hardware), DRAWING_NOTHING_TO_DIMENSION "
                "(only the board remains or no feature matches a drawing rule. See error.details.reason and "
@@ -203,8 +204,9 @@ def _derive(args: argparse.Namespace) -> int:
         _out(revision.payload())
     else:
         recovery = recovery_argvs(result.plan_dir, head=revision, project=result.project, inputs=inputs, configurations=True)
-        recovery.extend(summary_tail(result.plan_dir, inputs))
-        _out(_summary(revision, result.plan_dir, extra=next_payload(recovery.argvs, recovery.note)))
+        drawing = result.check.drawability
+        recovery.extend(summary_tail(result.plan_dir, inputs, drawable=drawing["drawable"]))
+        _out(_summary(revision, result.plan_dir, extra={**drawing, **next_payload(recovery.argvs, recovery.note)}))
     return _state_exit(revision)
 
 
@@ -267,16 +269,17 @@ def _check(args: argparse.Namespace) -> int:
             exc.details.update(next_payload(recovery.argvs, recovery.note))
         raise
     revision = outcome.revision(target)
+    drawing = outcome.drawability
     document = {"plan": {"plan_dir": str(plan.path), "plan_id": revision.plan_id, "revision": revision.revision,
                          "content_digest": revision.content_digest},
                 "status": revision.status.model_dump(mode="json", exclude_none=True),
                 "findings": [f.model_dump(mode="json", exclude_none=True) for f in revision.findings],
                 "layout_validation": None if outcome.validation is None else outcome.validation.payload(),
-                "optics_freshness": outcome.freshness}
+                "optics_freshness": outcome.freshness, **drawing}
     if args.out:
         Path(args.out).write_text(json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True) + "\n", encoding="utf-8")
     _out(document if args.json else _summary(revision, plan.path, extra={"recorded_status": target.status.state.value,
-                                                                        "out": args.out}))
+                                                                        "out": args.out, **drawing}))
     return _state_exit(revision)
 
 
@@ -504,7 +507,8 @@ def register(assembly: Any) -> None:
                         help="stop the hardware search after S seconds with the best candidate (SEARCH_BUDGET_EXHAUSTED); "
                              "0 = only the work budget (default 120)")
     derive.add_argument("--plan-id", help="the plan id (default: derived from the inputs)")
-    derive.add_argument("--json", action="store_true", help="print the whole revision document")
+    derive.add_argument("--json", action="store_true", help="print the revision document. The default summary reports "
+                        "drawable and offers draw only when true. See drawing_refusal and, for missing dimensions, remedy.")
     _common(derive, revision=False)
 
     show = add("show", "verify the plan directory and print a revision (default the head)", _show)
@@ -517,7 +521,8 @@ def register(assembly: Any) -> None:
     check.add_argument("plan_dir")
     check.add_argument("--run", metavar="RUN_DIR", help="report the optics freshness against this run (a run of a Project's "
                                                         "configurations: give one configuration's RUN_DIR/configurations/ID)")
-    check.add_argument("--out", help="write the check result (plan, status, findings, layout validation) to this file")
+    check.add_argument("--out", help="write the check result to this file. Both outputs report drawable, with drawing_refusal "
+                       "if false and remedy for missing dimensions.")
     check.add_argument("--json", action="store_true", help="print the whole check result")
     add_tolerance_argument(check)
     _common(check)

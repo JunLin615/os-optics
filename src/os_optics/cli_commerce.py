@@ -113,12 +113,12 @@ INPUT_FILE_UNREADABLE = "INPUT_FILE_UNREADABLE"
 #: and the ones it leaves out (a new option must be added to one of the two: test_token_handoff). The sign-in handoff
 #: happens only when no ``--token-file`` was given (a named file that cannot be read is ``TOKEN_FILE_UNREADABLE``), and
 #: the resumed command reads the newly issued token from the handoff's ``token_file``.
-RESUME_PRESERVED = ("--schema-version", "--confirm", "--review-out", "--api-url", "--json")
+RESUME_PRESERVED = ("--schema-version", "--confirm", "--review-out", "--address", "--api-url", "--json")
 RESUME_EXCLUDED = ("--help", "--token-file")
 #: The options of ``order quote`` that its next commands (the confirmation and ``order create``) repeat, in this order:
 #: the service and the token file the quote was given go on together, so the confirmation and the Order are sent to
 #: the service that quoted, with the same token (the file by its path, never its contents).
-NEXT_PRESERVED = ("--schema-version", "--confirm", "--review-out", "--api-url", "--token-file", "--json")
+NEXT_PRESERVED = ("--schema-version", "--confirm", "--review-out", "--address", "--api-url", "--token-file", "--json")
 #: The input a printed command leaves out when ``--token-file`` was given a value that has the form of a token (the
 #: value is never printed, not even as a path: ``credentials.read_token_file``).
 TOKEN_FILE_WITHHELD = ("The --token-file value has the form of a token and is not repeated: write the token to a file "
@@ -311,8 +311,9 @@ QUOTE_DESCRIPTION = (
     "(CONFIRMATION_NOT_POSSIBLE), quote the BOM again without --confirm. If supply changed again, the confirmation "
     "is answered with a new review (the second one is BOM.review-2.json, and so on), "
     "confirmed the same way with the same BOM. No line suppliable: BOM_NOT_ORDERABLE, the review file is written, nothing "
-    "is stored. The confirmation is checked here first, nothing sent: decisions of the wrong shape (a line_id that is "
-    "not text, a quantity that is not a whole number of at least 1, an unknown field) are PART_LIST_INVALID "
+    "is stored. A BOM with confirmed_changes keeps the lowercase resolution UUID and the surviving line ids. "
+    "Use one decision per changed line. REMOVED takes only decision and line_id. QUANTITY_CHANGED adds quantity "
+    "(a whole number of at least 1). SUBSTITUTED adds both quantity and opensci_sku. Wrong fields are PART_LIST_INVALID "
     "(details.decision, details.fields), and decisions that do not resolve the reviewed lines, a quantity above an "
     "ABOVE_LIMIT line's limit included, are CONFIRMATION_INCONSISTENT (details.problems). The review file is "
     "never written over the BOM or the --confirm file, nor through a temporary name that is one of them "
@@ -329,6 +330,8 @@ QUOTE_DESCRIPTION = (
     "same way (next_shells, next_commands, next_argv) and repeat --api-url and --token-file when they were given (the "
     "token file by its path, never its contents), so the confirmation and the Order go to the service that quoted, with "
     "the same token; a token from OPENSCI_TOKEN, OPENSCI_TOKEN_FILE or ~/.opensci/token is found the same way again. "
+    "If you give --address, the printed commands keep the address ID through sign-in and each confirmation. "
+    "Only 'order create' sends it. The review file does not store it. "
     "--schema-version 1 sends "
     "the earlier part-list body for a service before BOM-only ordering (line ids filled in, no purpose, no confirmation). "
     + CONNECTION_HELP
@@ -350,6 +353,9 @@ ORDER_DESCRIPTION = (
     "'create' creates the Order directly: the token (commercial:order:place) authorizes it. "
     "It ships to --address ADDRESS_ID ('account address list') or, without it, to the default address; with no "
     "address at all it is refused (recovery ADD_SHIPPING_ADDRESS: 'account address add'). "
+    "The address and feedback commands keep --api-url and --token-file. For BOM_CHANGES_UNCONFIRMED, replace "
+    "BOM.json and REVIEW.json in error.details.next_argv with the original files. Confirmation carries --address "
+    "to the printed 'order create' command. "
     "The Order of a design and of a part list is created the same way. "
     "When the organization already has an Order of the same design or part list (the resolution's design_orders), "
     "'create' is "
@@ -878,20 +884,28 @@ def _order_layout(args: argparse.Namespace) -> int:
     return write_layout(package, args.out, locale=args.locale, extra={"order_id": args.order_id}, save_package=True)
 
 
-def _with_feedback_hint(document: dict[str, Any]) -> dict[str, Any]:
+def _with_feedback_hint(document: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
     """The Order as the service returned it, plus the command for feedback about ordering (optional; nothing is sent)."""
+
+    from .client.shell_words import printed_command
 
     order_id = (document.get("order") or {}).get("order_id") if isinstance(document, dict) else None
     if not order_id:
         return document
     order_number = (document.get("order") or {}).get("order_number")
+    selection = _selection_argv(args.api_url, args.token_file)
+    feedback: dict[str, Any] = {"message": TOKEN_FILE_WITHHELD}
+    if not selection.token_file_withheld:
+        argv = ["os-optics", "feedback", "submit", "--category", "PROBLEM", "--summary", "TEXT", "--details-file",
+                "FILE", "--order-id", str(order_id), *selection.argv]
+        command, shells, commands = printed_command(argv)
+        feedback = {"message": "To send OpenSci feedback about ordering, use this command (optional).",
+                    "command": command, "shells": shells, "commands": commands, "argv": argv}
     return {**document, "account_handoff": {
         "path": f"/orders/{order_id}",
         "order_number": order_number,
         "message": f"Open Account → Orders → {order_number} to read the quotation, contract, payment instructions and status."},
-        "feedback": {
-        "message": "To send OpenSci feedback about ordering, use this command (optional).",
-        "command": f"os-optics feedback submit --category PROBLEM --summary TEXT --details-file FILE --order-id {order_id}"}}
+        "feedback": feedback}
 
 
 #: The hint of each refusal of ``order create`` that names a local step (by code).
@@ -909,32 +923,42 @@ def _create_order(client: Any, args: argparse.Namespace) -> dict[str, Any]:
     try:
         return client.create_order(args.resolution_id, shipping_address_id=args.address, additional_order=args.additional_order)
     except OpenSciApiError as exc:
-        exc.local_hint = _order_create_hint(exc.code, args)
+        exc.local_hint = _order_create_hint(exc, args)
         raise
 
 
-def _order_create_hint(code: str, args: argparse.Namespace) -> str | None:
-    """The hint of a refused ``order create``. Without ``--api-url`` / ``--token-file`` the two refusals that need the
-    person's next step keep their usual text (``CONFIRM_BOM_HINT``; ``DESIGN_ALREADY_ORDERED`` the recovery's hint);
-    with them, the hint names the next command with the same service and token file (``_selection_argv``), so it is
-    sent where this one was: the confirmation of the quote (``BOM.json`` / ``REVIEW.json`` are the files this command
-    cannot know), or the same Order with ``--additional-order`` and the same ``--address``, only if the person wants to
-    buy it again."""
+def _order_create_hint(exc: Any, args: argparse.Namespace) -> str | None:
+    """Keep the selected account and destination through a refusal. Only an explicit repeat purchase can
+    use ``--additional-order``. The quote cannot infer either file name or authorize a repeat purchase."""
 
-    from .client.errors import BOM_CHANGES_UNCONFIRMED, CONFIRM_BOM_HINT
+    from .client.errors import BOM_CHANGES_UNCONFIRMED, CONFIRM_BOM_HINT, Recovery
 
-    selected = bool(getattr(args, "api_url", None) or getattr(args, "token_file", None))
-    if code not in (BOM_CHANGES_UNCONFIRMED, DESIGN_ALREADY_ORDERED) or not selected:
-        return CONFIRM_BOM_HINT if code == BOM_CHANGES_UNCONFIRMED else ORDER_CREATE_HINTS.get(code)
+    code = exc.code
     selection = _selection_argv(args.api_url, args.token_file)
+    if exc.recovery is Recovery.ADD_SHIPPING_ADDRESS or code == "SHIPPING_ADDRESS_REQUIRED":
+        if not selection.argv and not selection.token_file_withheld:
+            return None
+        command = _hint_command(["os-optics", "account", "address", "add", *selection.argv])
+        return _with_withheld("Ask the person for a shipping address in mainland China. Add it with "
+                              f"{command}, then create the Order again.", selection)
+    if code not in (BOM_CHANGES_UNCONFIRMED, DESIGN_ALREADY_ORDERED):
+        return ORDER_CREATE_HINTS.get(code)
     if code == BOM_CHANGES_UNCONFIRMED:
-        command = _hint_command(["os-optics", "order", "quote", "BOM.json", "--confirm", "REVIEW.json", *selection.argv])
+        argv = ["os-optics", "order", "quote", "BOM.json", "--confirm", "REVIEW.json",
+                *_address_argv(args.address), *selection.argv]
+    else:
+        argv = _order_create_argv(args.resolution_id, api_url=args.api_url, token_file=args.token_file,
+                                  address=args.address, additional_order=True)
+    if not selection.token_file_withheld:
+        exc.details.update(_next(argv))
+        if not selection.argv and not args.address:
+            return CONFIRM_BOM_HINT if code == BOM_CHANGES_UNCONFIRMED else None
+    command = _hint_command(argv)
+    if code == BOM_CHANGES_UNCONFIRMED:
         text = ("This quote has changed lines that are not confirmed yet: review them and confirm the review file "
                 "'order quote' wrote for this quote, with the same BOM (BOM.json and REVIEW.json stand for those files), "
                 f"then run the order command that confirmation prints: {command}")
     else:
-        command = _hint_command(_order_create_argv(args.resolution_id, api_url=args.api_url, token_file=args.token_file,
-                                                   address=args.address, additional_order=True))
         text = ("Your organization already has an Order of this BOM or design (details.orders). Show it to the person; "
                 f"only if they want to buy it again, run the same command with --additional-order: {command}")
     return _with_withheld(text, selection)
@@ -983,8 +1007,15 @@ def _quote_input(path: str, argument: str) -> Any:
         raise unreadable("NOT_JSON", f"is not JSON: {exc.msg} (line {exc.lineno})") from None
 
 
+def _address_argv(address: str | None) -> list[str]:
+    """The shipping choice travels in the printed commands, outside the quote and review documents."""
+
+    return ["--address", address] if address else []
+
+
 def _quote_argv(bom: str, *, schema_version: str, confirm: str | None = None, review_out: str | None = None,
-                api_url: str | None = None, token_file: str | None = None, as_json: bool = False) -> list[str]:
+                address: str | None = None, api_url: str | None = None, token_file: str | None = None,
+                as_json: bool = False) -> list[str]:
     """The argument list of an ``order quote`` command (``NEXT_PRESERVED``, in that order; the command to resume with
     after sign-in passes no ``token_file``: ``RESUME_PRESERVED``), its paths absolute so it runs from any directory
     (``shell_words.command_path``: written with ``/`` on Windows)."""
@@ -996,6 +1027,7 @@ def _quote_argv(bom: str, *, schema_version: str, confirm: str | None = None, re
         argv += ["--confirm", command_path(confirm)]
     if review_out:
         argv += ["--review-out", command_path(review_out)]
+    argv += _address_argv(address)
     argv += _selection_argv(api_url, token_file).argv
     if as_json:
         argv.append("--json")
@@ -1052,14 +1084,9 @@ def _hint_command(argv: list[str]) -> str:
 
 def _order_create_argv(resolution_id: str, *, api_url: str | None = None, token_file: str | None = None,
                        address: str | None = None, additional_order: bool = False) -> list[str]:
-    """The argument list of an ``order create`` command against the service and with the token file the command that
-    prints it was given (``_selection_argv``). The quote's next command passes no ``address`` and no
-    ``additional_order``: those are the person's choice for the Order; the ``DESIGN_ALREADY_ORDERED`` hint repeats
-    the refused command's ``--address`` with ``--additional-order``."""
+    """Keep the destination and account. Only the DESIGN_ALREADY_ORDERED hint offers an additional Order."""
 
-    argv = ["os-optics", "order", "create", resolution_id]
-    if address:
-        argv += ["--address", address]
+    argv = ["os-optics", "order", "create", resolution_id, *_address_argv(address)]
     if additional_order:
         argv.append("--additional-order")
     return [*argv, *_selection_argv(api_url, token_file).argv]
@@ -1105,7 +1132,8 @@ def _order_quote(args: argparse.Namespace) -> int:
         return USAGE_ERROR
     bom = Path(args.bom)
     selection = _selection_argv(args.api_url, args.token_file)
-    requote = printed_command(["os-optics", "order", "quote", command_path(bom), *selection.argv])[0]
+    continuation = [*_address_argv(args.address), *selection.argv]
+    requote = printed_command(["os-optics", "order", "quote", command_path(bom), *continuation])[0]
     # phase A: local checks, nothing resolved or sent
     try:
         bom_document = _quote_input(args.bom, "BOM.json")
@@ -1160,7 +1188,7 @@ def _order_quote(args: argparse.Namespace) -> int:
         if exc.code == TOKEN_MISSING and isinstance(exc.details.get("handoff"), dict):
             resume_with(exc.details["handoff"], _quote_argv(args.bom, schema_version=args.schema_version,
                                                             confirm=args.confirm, review_out=args.review_out,
-                                                            api_url=args.api_url, as_json=args.json))
+                                                            address=args.address, api_url=args.api_url, as_json=args.json))
             return _error(exc, kept=kept, repeat_note=QUOTE_REPEAT_NOTE)
         raise
     # phase C: the request
@@ -1184,7 +1212,7 @@ def _order_quote(args: argparse.Namespace) -> int:
         problems = exc.details.get("problems") if isinstance(exc.details.get("problems"), list) else []
         if exc.code == BOM_CONFIRMATION_INVALID and any(isinstance(problem, dict) and problem.get("reason") ==
                                                         TOO_MANY_ROUNDS for problem in problems):
-            new_quote = printed_command(["os-optics", "order", "quote", "NEW_BOM.json", *selection.argv])[0]
+            new_quote = printed_command(["os-optics", "order", "quote", "NEW_BOM.json", *continuation])[0]
             # The hint names the review and BOM files in the quoted form every other printed command uses, so a path
             # with a space, an apostrophe or a backslash can be copied into sh and PowerShell (``command_path`` alone
             # does not quote).
@@ -1235,7 +1263,7 @@ def _order_quote(args: argparse.Namespace) -> int:
                                                   "adjust the proposed confirmation in the review file if they want, then "
                                                   "confirm it; this quote cannot be ordered before.", selection))
             if not selection.token_file_withheld:
-                summary.update(_next(_quote_argv(args.bom, schema_version="2", confirm=str(written),
+                summary.update(_next(_quote_argv(args.bom, schema_version="2", confirm=str(written), address=args.address,
                                                  api_url=args.api_url, token_file=args.token_file, as_json=args.json)))
             code = QUOTE_CHANGES_REQUIRED
     elif selection.token_file_withheld:
@@ -1243,7 +1271,8 @@ def _order_quote(args: argparse.Namespace) -> int:
         # select another credential source, so none is printed)
         summary.update(message=TOKEN_FILE_WITHHELD)
     else:
-        summary.update(_next(_order_create_argv(str(resolution_id), api_url=args.api_url, token_file=args.token_file)))
+        summary.update(_next(_order_create_argv(str(resolution_id), address=args.address,
+                                                api_url=args.api_url, token_file=args.token_file)))
     if args.json:
         summary["response"] = response
     _out(summary)
@@ -1254,7 +1283,7 @@ def _order(args: argparse.Namespace) -> int:
     client = _client(args)
     command = args.order_command
     if command == "create":
-        _out(_with_feedback_hint(_create_order(client, args)))
+        _out(_with_feedback_hint(_create_order(client, args), args))
     elif command == "show":
         _out(client.order_presentation(args.order_id, locale=args.locale, document=args.document) if args.locale
              else client.order(args.order_id))
@@ -1578,6 +1607,8 @@ def register(sub: Any, *, assembly: Any) -> None:
                  "with --confirm)", QUOTE_DESCRIPTION)
     quote.epilog = QUOTE_EXIT_HELP
     quote.add_argument("bom", metavar="BOM.json", help="the purchase BOM (assembly plan bom PLAN --purchase, or by hand)")
+    quote.add_argument("--address", metavar="ADDRESS_ID", help="keep this shipping address ID in the printed commands "
+                                                               "until 'order create' sends it")
     quote.add_argument("--confirm", metavar="REVIEW.json",
                        help="send the proposed confirmation of this review file (as written by order quote for this "
                             "BOM, optionally with edited decisions); refused when the review belongs to another BOM")

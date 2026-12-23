@@ -1260,6 +1260,18 @@ def json_api_calls() -> dict[str, list]:
     two_sources = retarder_two_source_project(("GOOD", 633, 0), ("OTHER", 800, 3))
     calls["network_selected_in_band"] = ["linear_optical_network", [two_sources, {"source_ids": ["GOOD"], "wavelength_nm": 633}]]
     calls["network_selected_out_of_band"] = ["linear_optical_network", [two_sources, {"source_ids": ["OTHER"], "wavelength_nm": 800}]]
+    # A review can be edited and checked locally in a browser without importing the commercial client.
+    from os_optics.local.bom_review import review_document
+
+    lines = [{"line_id": "L1", "opensci_sku": "OS-OPT-TEST", "quantity": 1},
+             {"line_id": "L2", "opensci_sku": "OS-MECH-TR-40", "quantity": 1}]
+    review = {"status": "CHANGES_REQUIRED", "lines": [{**lines[0], "status": "OK"}, {**lines[1], "status": "NOT_ORDERABLE"}]}
+    for label in ("bom_remove", "bom_extra_field"):
+        edited = review_document({"lines": lines}, review, "00000000-0000-4000-8000-000000000116")
+        if label == "bom_extra_field":
+            edited["proposed_confirmation"]["confirmed_changes"]["decisions"][0]["quantity"] = 3
+        calls[label] = ["check_bom_review", [{"lines": lines}, edited]]
+
     # the interop capability catalog (whole, one entry, an unknown id) and the paraxial analysis of declared lenses (BB1-02's
     # afocal pair, a collimation with a source, a refusal)
     from test_paraxial_analysis import _bb102_project
@@ -2535,6 +2547,9 @@ def test_the_other_json_api_entry_points_in_pyodide_are_identical_to_native(pyod
             _close(browser[name], native, name)
         else:
             assert browser[name] == native, name
+    assert browser["bom_remove"]["ok"] and [line["line_id"] for line in browser["bom_remove"]["confirmation"]["lines"]] == ["L1"]
+    assert browser["bom_extra_field"]["error"]["code"] == "PART_LIST_INVALID"
+    assert browser["bom_extra_field"]["error"]["details"]["fields"] == ["quantity"]
     # the browser runtime's own reading of the worked chain (test_modulator_chain derives the numbers)
     assert browser["field_ramp"]["status"] == "OK" and browser["field_above_limit"]["status"] == "PARTIAL"
     assert browser["field_deflector_tones"]["status"] == "OK" and browser["field_deflector_tones"]["spots"][0]["u_mm"] == pytest.approx(6.55385, rel=1e-5)
@@ -2547,7 +2562,7 @@ def test_the_other_json_api_entry_points_in_pyodide_are_identical_to_native(pyod
     assert "photons" in browser["field_detector_partial"]["unavailable_quantities"]
     refused = {"import_refused_label", "import_refused_units", "native_refused", "check_solids_invalid", "native_convex_mirror_refused", "field_refused", "field_detector_refused", "field_focal_refused",
                "network_selected_out_of_band", "interop_unknown", "paraxial_refused", "cavity_refused", *COMPOSITION_REFUSED, *PROJECT_UPDATE_REFUSED,
-               *EVALUATION_REFUSED}
+               "bom_extra_field", *EVALUATION_REFUSED}
     assert not any(browser[name]["ok"] for name in refused)
     # (a transform that makes two bodies overlap is applied, and its check names the overlap)
     check = browser["ws_transform_overlap"]["result"]["check"]

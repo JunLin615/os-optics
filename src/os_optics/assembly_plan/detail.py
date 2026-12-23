@@ -28,6 +28,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from pydantic import ValidationError
+
 from .._vendor.shared_contracts.assembly_detail import (
     MEASURE_TOLERANCE_MM,
     AssemblyDetailPackageError,
@@ -48,6 +50,7 @@ from .._vendor.shared_contracts.assembly_detail import (
 from .._vendor.shared_contracts.assembly_preview import AssemblyPreviewPackageV1
 from .._vendor.shared_contracts.assembly_preview.scene import (OPTICAL_CENTRE_DATUM, AssemblyPreviewSceneV1, PartCategoryV1,
                                                                 SettingKindV1, SupportRelationV1)
+from ..assembly_drawing.errors import AssemblyDrawingError, DrawingErrorCode
 from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1, ItemIdentityKindV1, ItemRoleV1,
                        MountingV1, PlanFactBasisV1, PlanItemV1, SupplyReasonV1, SupplyV1)
 from .projection import SETTING_BASIS
@@ -293,6 +296,22 @@ def nothing_to_dimension(package: AssemblyPreviewPackageV1, revision: AssemblyPl
     return AssemblyPlanError(AssemblyPlanErrorCode.DRAWING_NOTHING_TO_DIMENSION, message, details)
 
 
+def plan_dimensions(package: AssemblyPreviewPackageV1, revision: AssemblyPlanRevisionV1, context: Any) -> tuple[DimensionV1, ...]:
+    """The dimensions of this revision's scene, or its refusal with the catalog-specific remedy."""
+
+    try:
+        dimensions = assembly_detail_dimensions(package.scene)
+    except ValidationError as exc:
+        # A valid preview can refer to a hole beyond the detail format's index range.
+        problem = exc.errors(include_input=False, include_url=False)[0]
+        field = ".".join(map(str, problem["loc"]))
+        raise AssemblyDrawingError(DrawingErrorCode.DETAIL_DIMENSION_INVALID,
+                                   (f"Cannot represent {exc.title}.{field} in a drawing: {problem['msg']}",)) from None
+    if not dimensions:
+        raise nothing_to_dimension(package, revision, context)
+    return dimensions
+
+
 def project_plan_detail(package: AssemblyPreviewPackageV1, revision: AssemblyPlanRevisionV1, context: Any) -> AssemblyDetailPackageV1:
     """The Assembly Detail Package (3.2) of a verified LOCAL_PLAN preview ``package`` of ``revision``. ``context`` gives
     the revision's design BOM (``context.design_bom``) and the optics' mechanics (``context.optic_mechanics``, read for
@@ -311,9 +330,7 @@ def project_plan_detail(package: AssemblyPreviewPackageV1, revision: AssemblyPla
                 f"setting {setting.kind.value} of {setting.part_ref!r} has basis {setting.basis.value} in the preview but "
                 f"{recorded.get((setting.part_ref, setting.kind.value))!r} in the plan revision",
                 {"code": "DETAIL_PROVENANCE_MISMATCH", "part_ref": setting.part_ref, "kind": setting.kind.value})
-    dimensions = assembly_detail_dimensions(package.scene)
-    if not dimensions:
-        raise nothing_to_dimension(package, revision, context)
+    dimensions = plan_dimensions(package, revision, context)
     design_bom = getattr(context, "design_bom", None) or {}
     try:
         return build_assembly_detail(preview=package, release=LOCAL_RELEASE, dimensions=dimensions,

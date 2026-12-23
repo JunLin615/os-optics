@@ -67,6 +67,16 @@ OpenSci 逐行审核清单，返回以下三种结果之一。
   - 如果 OpenSci 已保存报价，但命令未能写出审核文件（`REVIEW_NOT_WRITTEN`，退出码 73），输出会给出该报价的 `resolution_id`。用 `--review-out FILE` 更换输出位置，重复运行同一条命令即可取回原报价并保存审核文件。
 - **没有任何一行可以供应**（`BOM_NOT_ORDERABLE`，退出码 67）。审核文件已写出，服务不保存任何内容；修改清单后再报价。
 
+保留报价的 `resolution_id`（小写 UUID）和剩余各行原有的 `line_id`。在 `confirmed_changes` 里，每个有变化的行只填一项决定。两种报价命令都会在发送前检查字段。
+
+| 决定 | 必填字段 | 确认后的清单 |
+|---|---|---|
+| `REMOVED` | `decision`、`line_id` | 删除该行。 |
+| `QUANTITY_CHANGED` | `decision`、`line_id`、`quantity` | 保留该行，数量改为新的正整数。 |
+| `SUBSTITUTED` | `decision`、`line_id`、`quantity`、`opensci_sku` | 保留该行，写入替代料号及数量。 |
+
+每项决定只能使用表中列出的字段。出错时，`details.decision` 给出从 1 开始的决定序号，`details.fields` 给出需修正的字段。在 Python 或浏览器中，可以将原清单和编辑后的审核文件作为两个对象传给 `json_api.check_bom_review(bom, review)`。离线检查通过后，`confirmation` 返回待发送的请求体。发送时服务会再次检查供应情况。
+
 `--schema-version 1` 向尚不支持清单报价的服务发送旧的零件清单格式。该格式没有 `purpose`，也没有确认步骤。
 
 ## 创建订单
@@ -76,6 +86,16 @@ OpenSci 逐行审核清单，返回以下三种结果之一。
 ```bash
 os-optics order create RESOLUTION_ID
 ```
+
+如果要换用其他地址，用 `os-optics account address list` 查找地址 ID，再给 `order create` 加上 `--address ADDRESS_ID`。如果报价需要确认，先核对变更，再把 `error.details.next_argv` 命令中的 `BOM.json` 和 `REVIEW.json` 换成实际文件名。使用默认复核文件时，可以运行下面的命令。
+
+```bash
+os-optics order quote bom.json --confirm bom.review.json --address ADDRESS_ID
+```
+
+确认后打印的下一条命令会保留同一个地址 ID。只有 `order create` 会发送该 ID，复核文件中不保存它。如果组织已经下过单，请先向购买人展示已有订单，只有对方确认要再次购买时才使用 `--additional-order`。
+
+如果指定了 `--api-url` 或 `--token-file`，请保留打印出来的这些参数。提示补充收货地址的命令和可选的 `feedback.command` 也会带上这些参数。令牌文件只显示路径。
 
 按订单中的付款说明转账。转账后，用 `os-optics order report-transfer ORDER_ID` 报告。OpenSci 确认收款后发货。
 

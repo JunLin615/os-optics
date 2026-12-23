@@ -5,6 +5,9 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 
 ## Unreleased
 
+- Check `drawable` before requesting an [assembly drawing](docs/en/assembly-plan.md). The derive summary
+  offers `draw` only when available. Both derive and check report the remedy for an empty dimension list.
+
 - Trace finite lens profiles, opaque flanges, side walls and close asphere intersections. Inspect
   [rim diagnostics](docs/en/finite-rims.md) and specify a flat platform explicitly when the part calls for one.
   Recheck intervening minima and undefined endpoints before accepting a solid.
