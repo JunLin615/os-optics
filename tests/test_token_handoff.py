@@ -260,20 +260,21 @@ def test_resume_preserves_every_quote_option(env, tmp_path, capsys, monkeypatch)
     assert main(["order", "quote", "bom.json", "--review-out", "o.json", "--api-url", "http://127.0.0.1:9", "--json"]) == 64
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "INPUT_FILE_UNREADABLE"  # (relative to another cwd)
     monkeypatch.chdir(tmp_path)  # relative paths become absolute: the command runs from any directory after sign-in
-    assert main(["order", "quote", "bom.json", "--review-out", "o.json", "--api-url", "http://127.0.0.1:9", "--json"]) == 77
+    assert main(["order", "quote", "bom.json", "--review-out", "o.json", "--address", "ADDR-2",
+                 "--api-url", "http://127.0.0.1:9", "--json"]) == 77
     handoff = json.loads(capsys.readouterr().out)["error"]["details"]["handoff"]
     assert handoff["resume_argv"] == ["os-optics", "order", "quote", command_path(bom), "--schema-version", "2",
-                                      "--review-out", command_path(out), "--api-url", "http://127.0.0.1:9", "--json"]
+                                      "--review-out", command_path(out), "--address", "ADDR-2", "--api-url", "http://127.0.0.1:9", "--json"]
     from os_optics.cli_commerce import _quote_argv
 
     argv = _quote_argv(str(bom), schema_version="2", confirm=str(review), review_out=str(out), api_url="http://h:1",
-                       as_json=True)
+                       address="ADDR-2", as_json=True)
     assert argv == ["os-optics", "order", "quote", command_path(bom), "--schema-version", "2", "--confirm",
-                    command_path(review), "--review-out", command_path(out), "--api-url", "http://h:1", "--json"]
+                    command_path(review), "--review-out", command_path(out), "--address", "ADDR-2", "--api-url", "http://h:1", "--json"]
     assert [a for a in argv if a.startswith("--")] == list(RESUME_PRESERVED)
     token = tmp_path / "token file.txt"
     argv = _quote_argv(str(bom), schema_version="2", confirm=str(review), review_out=str(out), api_url="http://h:1",
-                       token_file=str(token), as_json=True)
+                       address="ADDR-2", token_file=str(token), as_json=True)
     assert argv[-5:] == ["--api-url", "http://h:1", "--token-file", command_path(token), "--json"]
     assert [a for a in argv if a.startswith("--")] == list(NEXT_PRESERVED)
     assert "--token-file" not in handoff["resume_argv"]  # (the sign-in handoff happens only without one)

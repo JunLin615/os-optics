@@ -778,15 +778,10 @@ def route(state: StubState, method: str, path: str, query: dict[str, list[str]],
                               {"resolution_id": request["resolution_id"],
                                "line_ids": [l["line_id"] for l in review["lines"] if l["status"] != "OK"]})
             if review is not None:
-                bom_rid = request["resolution_id"]
-                status, document = _idempotent(state, headers, "order", body, lambda: {"order": _order_for(
-                    state, bom_rid, next(a for a in state.addresses if a["is_default"]))},
-                    digest=hashlib.sha256(bom_rid.encode("utf-8")).hexdigest())
-                return status, {"schema": "opensci.commercial.order_placement", "schema_version": "1",
-                                "replayed": document["replayed"], "order": state.orders[document["order"]["order_id"]]}, None
-            if state.retired and request.get("resolution_id") == rid:
+                rid = request["resolution_id"]
+            elif state.retired and request.get("resolution_id") == rid:
                 raise Refusal(410, "ORDERING_BASIS_RETIRED", "Design resolutions can no longer be ordered")
-            if request.get("resolution_id") != rid:
+            elif request.get("resolution_id") != rid:
                 raise Refusal(404, "RESOLUTION_NOT_FOUND", "no such resolution")
 
             def place() -> dict[str, Any]:

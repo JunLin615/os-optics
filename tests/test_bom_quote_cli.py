@@ -1567,9 +1567,10 @@ def test_order_refusal_hints_keep_the_chosen_service_and_token_file(two_services
         assert code == 67 and error["code"] == code_name and error["recovery"] == "CONFIRM_ADDITIONAL_ORDER"
         assert [order["order_id"] for order in error["details"]["orders"]] == earlier
         expected = ["os-optics", "order", "create", rid, "--address", ADDRESS_2, "--additional-order", *services.selection]
+        assert error["details"]["next_argv"] == expected
         assert "only if they want to buy it again, run the same command with --additional-order: " in error["hint"]
         assert all(text in error["hint"] for text in hint_texts(expected)), error["hint"]
-        code, placed = run_cli(capsys, *expected[1:])
+        code, placed = run_cli(capsys, *error["details"]["next_argv"][1:])
         assert code == 0 and placed["order"]["integrity"]["commercial_resolution_id"] == rid
         assert placed["order"]["order_id"] not in earlier and len(chosen.state.orders) == len(earlier) + 1
         assert order_body(chosen) == {"resolution_id": rid, "shipping_address_id": ADDRESS_2, "additional_order": True}
@@ -1594,6 +1595,72 @@ def test_order_refusal_hints_keep_the_chosen_service_and_token_file(two_services
     assert not any(secret in error["hint"] for secret in SECRETS)
     assert {label for _, _, label in token_labels(chosen)} == {CHOSEN_LABEL}
     assert services.default.state.requests == []
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_chosen_address_survives_the_refusal_and_confirmation(two_services, capsys, monkeypatch, explicit):
+    services = two_services
+    use_default_source(services, "token_file_env", monkeypatch)
+    server, other = (services.chosen, services.default) if explicit else (services.default, services.chosen)
+    args, selection = (services.chosen_argv, services.selection) if explicit else ([], [])
+    server.state.addresses.append({**server.state.addresses[0], "address_id": ADDRESS_2, "is_default": False,
+                                   "recipient_name": "Lab 2"})
+    server.state.bom_unavailable = {POST}
+    bom = write_bom(services.folder / "input.json", [*TWO_LINES, {"opensci_sku": POST, "quantity": 1}])
+    code, review = run_cli(capsys, "order", "quote", str(bom), *args)
+    assert code == 1
+    address = ["--address", ADDRESS_2]
+    if explicit:
+        # Even a request to repeat the old order cannot authorize another purchase of the revised BOM.
+        server.state.already_ordered.add(review["resolution_id"])
+    repeat = ["--additional-order"] if explicit else []
+    code, refused = run_cli(capsys, "order", "create", review["resolution_id"], *address, *repeat, *args)
+    error = refused["error"]
+    assert code == 67 and error["code"] == "BOM_CHANGES_UNCONFIRMED"
+    details = error["details"]
+    assert details["resolution_id"] == review["resolution_id"] and details["line_ids"]
+    expected = ["os-optics", "order", "quote", "BOM.json", "--confirm", "REVIEW.json", *address, *selection]
+    assert details["next_argv"] == expected and all(t in error["hint"] for t in hint_texts(expected))
+    assert (details["next_command"], details["next_shells"], details["next_commands"]) == tuple(printed_command(expected))
+    server.state.bom_unavailable = {MOUNT}
+    files = {"BOM.json": str(bom), "REVIEW.json": review["review"]}
+    code, second = run_cli(capsys, *(files.get(a, a) for a in details["next_argv"][1:]))
+    assert code == 1 and second["round"] == 2
+    assert second["next_argv"] == ["os-optics", "order", "quote", command_path(bom), "--schema-version", "2",
+                                   "--confirm", command_path(second["review"]), *address, *selection]
+    server.state.bom_unavailable = set()
+    code, confirmed = run_cli(capsys, *second["next_argv"][1:])
+    assert code == 0 and confirmed["confirmed"] is True
+    rid = confirmed["resolution_id"]
+    assert confirmed["next_argv"] == ["os-optics", "order", "create", rid, *address, *selection]
+    code, placed = run_cli(capsys, *confirmed["next_argv"][1:])
+    assert code == 0 and order_body(server) == {"resolution_id": rid, "shipping_address_id": ADDRESS_2}
+    assert placed["order"]["shipping_address"]["recipient_name"] == "Lab 2"
+    feedback = placed["feedback"]
+    argv = ["os-optics", "feedback", "submit", "--category", "PROBLEM", "--summary", "TEXT", "--details-file", "FILE",
+            "--order-id", placed["order"]["order_id"], *selection]
+    assert feedback["argv"] == argv and ADDRESS_2 not in json.dumps(feedback)
+    assert (feedback["command"], feedback["shells"], feedback["commands"]) == tuple(printed_command(argv))
+    for path in (bom, Path(review["review"]), Path(second["review"])):
+        assert ADDRESS_2 not in path.read_text(encoding="utf-8")
+    assert all(ADDRESS_2 not in str(r["body"]) for r in server.state.requests if r["path"].endswith("/part-list-submissions"))
+    assert {label for _, _, label in token_labels(server)} == {CHOSEN_LABEL if explicit else DEFAULT_LABEL}
+    assert len(posts(server)) == 3 and len(order_posts(server)) == 2
+    assert not any(r["path"].endswith("/feedback") for r in server.state.requests) and not other.state.requests
+
+
+def test_missing_address_hint_keeps_both_selectors(two_services, capsys, monkeypatch):
+    services = two_services
+    use_default_source(services, "token_env", monkeypatch)
+    services.chosen.state.addresses.clear()
+    bom = write_bom(services.folder / "input.json", TWO_LINES)
+    code, quote = run_cli(capsys, "order", "quote", str(bom), *services.chosen_argv)
+    assert code == 0
+    code, refused = run_cli(capsys, *quote["next_argv"][1:])
+    assert code == 67 and refused["error"]["recovery"] == "ADD_SHIPPING_ADDRESS"
+    argv = ["os-optics", "account", "address", "add", *services.selection]
+    assert all(t in refused["error"]["hint"] for t in hint_texts(argv))
+    assert not services.chosen.state.orders and not services.default.state.requests
 
 
 def test_without_selectors_refusal_hints_and_next_commands_are_unchanged(two_services, capsys, tmp_path, monkeypatch):
