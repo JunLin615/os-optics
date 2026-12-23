@@ -42,12 +42,13 @@ from .. import run_control
 from ..run_monitor import RunMonitor
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from .._vendor.shared_contracts.optical_design.optical_model import DesignIntentV1
-from .contract import (CUSTOMER_TABLE_SKU, DISPLAY_TEXT_MAX, PLAN_SCHEMA_ID, PLAN_SCHEMA_VERSION, AssemblyPlanError, AssemblyPlanErrorCode,
-                       ChainLinkKindV1, DeriveOptionsV1, FindingCheckV1, FindingSourceV1, FindingV1, ItemPrefixV1,
-                       ItemRoleV1, MountingV1, PlanFindingCodeV1, RangeKindV1, SupplyReasonV1, SupplyV1, derived_plan_id,
-                       normalize_numbers)
+from .contract import (CUSTOMER_TABLE_SKU, DISPLAY_TEXT_MAX, PLAN_SCHEMA_ID, PLAN_SCHEMA_VERSION, AssemblyPlanContentV1,
+                       AssemblyPlanError, AssemblyPlanErrorCode, ChainLinkKindV1, DeriveOptionsV1, FindingCheckV1, FindingSourceV1,
+                       FindingV1, ItemPrefixV1, ItemRoleV1, MountingV1, PlanFindingCodeV1, RangeKindV1, SupplyReasonV1, SupplyV1,
+                       derived_plan_id, normalize_numbers)
 from .findings import FINDING_RULES, kernel_refusal_code, make_finding
 from .chain import ChainPlacement, place_single_chain, replace_chain, slot_offset
+from .interfaces import frame_pose
 from .kernel import (AssemblyRealizationV2, AssemblyResolutionRefusal, ChainPins, KBoard, KernelCatalog, OpticRequest, ResolutionBudget, beam_trace_settings, mount_incompatibility, resolve_assembly, table_board,
                      trace_beam_paths)
 from .kernel.assemble import ChainPoses, board_pose, chain_bodies, fixation_thread, interface_designations, link_poses
@@ -188,7 +189,9 @@ def _yaw_deg(q: Quat) -> float:
     return kernel._deg(yaw_direction(q))
 
 
-def _pose(pose: Pose) -> dict[str, Any]:
+def pose_payload(pose: Pose) -> dict[str, Any]:
+    """Serialize a kernel pose with the same position and quaternion rounding for derivations and edits."""
+
     return {"position_mm": list(snap_vec(pose.position)), "quaternion_wxyz": list(snap_quat(pose.rotation))}
 
 
@@ -214,7 +217,7 @@ def _purchase(supply: SupplyV1) -> dict[str, Any]:
 def _bounded(details: Mapping[str, Any], keys: Iterable[str] = _REFUSAL_DETAIL_KEYS) -> dict[str, Any]:
     """The refusal ``details`` a finding keeps: the named keys in order while the finding's size and depth bounds hold."""
 
-    from .contract import FINDING_DETAILS_MAX_BYTES, FINDING_DETAILS_MAX_DEPTH, _depth, canonical_bytes
+    from .contract import FINDING_DETAILS_MAX_BYTES, FINDING_DETAILS_MAX_DEPTH, canonical_bytes, json_depth
 
     out: dict[str, Any] = {}
     for key in keys:
@@ -222,7 +225,7 @@ def _bounded(details: Mapping[str, Any], keys: Iterable[str] = _REFUSAL_DETAIL_K
             continue
         trial = normalize_numbers({**out, key: details[key]})
         try:
-            ok = _depth(trial) <= FINDING_DETAILS_MAX_DEPTH and len(canonical_bytes(trial)) <= FINDING_DETAILS_MAX_BYTES
+            ok = json_depth(trial) <= FINDING_DETAILS_MAX_DEPTH and len(canonical_bytes(trial)) <= FINDING_DETAILS_MAX_BYTES
         except ValueError:
             ok = False
         if ok:
@@ -328,7 +331,7 @@ def derive_plan_content(project: Any, catalog: Any, sources: Any, options: Deriv
         except AssemblyResolutionRefusal as caught:
             refusal = caught
             refusal.details.setdefault("_deadline_hit", budget.exhausted_by == "DEADLINE")
-    builder = _Builder(project, catalog, kcatalog, options, classified, previous)
+    builder = _PlanBuilder(project, catalog, kcatalog, options, classified, previous)
     if realization is not None:
         builder.from_realization(realization)
     elif refusal is not None:
@@ -344,17 +347,32 @@ def derive_plan_content(project: Any, catalog: Any, sources: Any, options: Deriv
 # ------------------------------------------------------------------------------------------------ the builder
 
 
-class _Builder:
-    """Builds the items, links and findings of one derived revision."""
+class ChainBuilder:
+    """Build the items, links and DERIVE findings for chains and anchors in a plan.
 
-    def __init__(self, project: Any, catalog: Any, kcatalog: KernelCatalog, options: DeriveOptionsV1,
-                 classified: list[ClassifiedComponent], previous: _Previous) -> None:
-        self.project, self.catalog, self.kcatalog, self.options = project, catalog, kcatalog, options
-        self.classified = {c.instance_id: c for c in classified}
-        self.order = [c.instance_id for c in classified]
-        self.previous = previous
-        counters = previous.revision.id_counters.model_dump() if previous.revision is not None else None
-        self.ids = _Ids(counters)
+    For an edit, pass the current Project, plan content and kernel board. The plan supplies the design ids, lab
+    frame and existing hardware choices. Each call to ``add_chain`` or ``add_anchor`` appends only the rebuilt parts
+    to ``items``, ``links`` and ``findings``, leaving the inputs unchanged. Assembly order starts after the existing
+    placements. The editor restores the original order for parts it replaces in place.
+
+    A full derivation allocates ids for all components first, then uses the same methods to record its placements.
+    """
+
+    def __init__(self, project: ProjectDocumentV2, plan: AssemblyPlanContentV1, board: KBoard) -> None:
+        self._start(project, _previous(plan))
+        self.board, self.board_id = board, plan.board_item_id
+        frame = frame_pose(plan)
+        self.yaw, self.translation = frame.rotation, frame.position
+        self.design_ids = {instance: item.item_id for instance, item in self.previous.optic.items()}
+        self.mount_of_instance: dict[str, str] = {}
+        for instance, hardware in self.previous.chain.items():
+            mount = hardware.get(ItemRoleV1.MOUNT)
+            if self.previous.optic[instance].mounting is MountingV1.CHAIN and mount is not None and mount.placement is not None:
+                self.mount_of_instance[instance] = mount.item_id
+        self.order_counter = max((i.placement.assembly_order for i in plan.items if i.placement is not None), default=1)
+
+    def _start(self, project: ProjectDocumentV2, previous: _Previous) -> None:
+        self.project, self.previous = project, previous
         self.items: list[dict[str, Any]] = []
         self.links: list[dict[str, Any]] = []
         self.findings: list[FindingV1] = []
@@ -389,25 +407,6 @@ class _Builder:
                                missing_data=missing)
         if all(f.finding_id != finding.finding_id for f in self.findings):
             self.findings.append(finding)
-
-    # ---------------------------------------------------------------------------- board
-    def _board(self, board: KBoard) -> None:
-        self.board = board
-        previous = self.previous.board
-        table = board.identity == CUSTOMER_TABLE_SKU
-        self.board_id = self.ids.keep_or_new(ItemPrefixV1.BRD, previous.item_id if previous is not None else None)
-        member = self.kcatalog.member(board.identity) if not table else None
-        user = member is not None and member.publisher == "USER"
-        supply = SupplyV1.CUSTOMER_OWNED if table or user else SupplyV1.OPENSCI
-        reason = SupplyReasonV1.CUSTOMER_TABLE if table else (SupplyReasonV1.USER_HARDWARE if user else None)
-        identity = {"kind": "CUSTOMER_TABLE" if table else ("USER_MECH" if user else "OS_MECH"), "opensci_sku": board.identity,
-                    "display_name": _display(board.display_name, "Breadboard")}
-        item = {"item_id": self.board_id, "role": "BREADBOARD", "identity": identity, "supply": supply.value,
-                "placement": {"pose_in_lab": _pose(board_pose(board)), "assembly_order": 1}, "purchase": _purchase(supply)}
-        if reason is not None:
-            item["supply_reason"] = reason.value
-        self._carry(item, previous)
-        self.items.append(item)
 
     def _carry(self, item: dict[str, Any], old: Any) -> None:
         """Keep an earlier plan's supply choice, purchase and pin on a matched item of the same identity."""
@@ -456,11 +455,15 @@ class _Builder:
         self.item_of_instance[c.instance_id] = item_id
         return item_id
 
-    def _anchor(self, c: ClassifiedComponent, retained: Iterable[Any]) -> None:
-        placement = {"pose_in_lab": _pose(self._lab(self._component(c.instance_id))), "assembly_order": self._next_order()}
+    def add_anchor(self, c: ClassifiedComponent) -> None:
+        """Append a component in the plan frame, including its envelope and any undelivered optic DOFs."""
+
+        component = self._component(c.instance_id)
+        placement = {"pose_in_lab": pose_payload(self._lab(component)), "assembly_order": self._next_order()}
         if c.item_role == "OPTIC":
             placement["dofs"] = [{"axis": d.axis.value, "requested_control": d.control.value, "status": "NOT_DELIVERED",
-                                  "mechanism": "NONE", "not_delivered_reason": "NO_COMPATIBLE_HARDWARE"} for d in retained]
+                                  "mechanism": "NONE", "not_delivered_reason": "NO_COMPATIBLE_HARDWARE"}
+                                 for d in component.retained_dofs]
         item_id = self._design_item(c, placement)
         if c.missing is not None and c.supply is SupplyV1.OPENSCI and c.supply_reason is None:
             self._finding(PlanFindingCodeV1.MISSING_MECHANICAL_DATA, (item_id,), missing=(c.missing.missing_data,),
@@ -468,33 +471,18 @@ class _Builder:
         if c.demoted is not None:
             self._finding(PlanFindingCodeV1(c.demoted), (item_id,), details=c.demoted_details)
 
-    def _allocate(self, resolved: Iterable[str] = ()) -> None:
-        """Every item id of the revision, before any item is built: kept from the earlier plan when matched, else new, in
-        design order (each CHAIN optic's mount, post and holder after it). ``resolved``: the CHAIN optics whose hardware
-        is placed (a blocked DOF then names the other chain's mount)."""
-
-        self.design_ids: dict[str, str] = {}
-        self.hardware_ids: dict[str, dict[ItemRoleV1, str]] = {}
-        for instance in self.order:
-            c = self.classified[instance]
-            old = self.previous.optic.get(instance)
-            prefix = ItemPrefixV1.OPT if c.item_role == "OPTIC" else ItemPrefixV1.CMP
-            kept = old.item_id if old is not None and old.item_id.startswith(prefix.value + "-") else None
-            self.design_ids[instance] = self.ids.keep_or_new(prefix, kept)
-            if c.chain:
-                old_hardware = self.previous.chain.get(instance, {})
-                self.hardware_ids[instance] = {
-                    role: self.ids.keep_or_new(hw_prefix, old_hardware[role].item_id if role in old_hardware else None)
-                    for role, hw_prefix in ((ItemRoleV1.MOUNT, ItemPrefixV1.MNT), (ItemRoleV1.POST, ItemPrefixV1.PST),
-                                            (ItemRoleV1.POST_HOLDER, ItemPrefixV1.HLD))}
-        self.mount_of_instance = {i: self.hardware_ids[i][ItemRoleV1.MOUNT] for i in resolved if i in self.hardware_ids}
-
     def _next_order(self) -> int:
         self.order_counter += 1
         return self.order_counter
 
     # ---------------------------------------------------------------------------- chains
-    def _chain(self, placement: ChainPlacement, c: ClassifiedComponent, component: Any) -> None:
+    def add_chain(self, placement: ChainPlacement, c: ClassifiedComponent, hw_ids: Mapping[ItemRoleV1, str]) -> None:
+        """Append the classified optic and its mount, post and holder using the supplied ids by role.
+
+        A resolved placement records settings, links, ranges and DOFs. A refusal keeps all three hardware ids
+        as unresolved items and records the reason on the optic.
+        """
+
         self.placements.append(placement)
         old_hardware = self.previous.chain.get(c.instance_id, {})
         resolved = placement.resolved
@@ -503,9 +491,8 @@ class _Builder:
             for role in (ItemRoleV1.POST_HOLDER, ItemRoleV1.POST, ItemRoleV1.MOUNT):
                 orders[role] = self._next_order()
         optic_order = self._next_order()
-        optic_placement: dict[str, Any] = {"pose_in_lab": _pose(placement.optic_pose), "assembly_order": optic_order}
+        optic_placement: dict[str, Any] = {"pose_in_lab": pose_payload(placement.optic_pose), "assembly_order": optic_order}
         optic_id = self._design_item(c, optic_placement)
-        hw_ids = self.hardware_ids[c.instance_id]
         self.holder_of_instance[c.instance_id] = hw_ids[ItemRoleV1.POST_HOLDER]
         chain_ids = [optic_id, hw_ids[ItemRoleV1.MOUNT], hw_ids[ItemRoleV1.POST], hw_ids[ItemRoleV1.POST_HOLDER], self.board_id]
         kinds = list(ChainLinkKindV1)
@@ -517,6 +504,7 @@ class _Builder:
                 self.items.append({"item_id": hw_ids[role], "role": role.value,
                                    "identity": {"kind": "NONE", "display_name": UNRESOLVED_NAMES[role]},
                                    "supply": "UNRESOLVED", "supply_reason": "NO_COMPATIBLE_HARDWARE", "purchase": _purchase(SupplyV1.UNRESOLVED)})
+            component = self._component(c.instance_id)
             optic_placement["dofs"] = [{"axis": d.axis.value, "requested_control": d.control.value, "status": "NOT_DELIVERED",
                                         "mechanism": "NONE", "not_delivered_reason": "NO_COMPATIBLE_HARDWARE"}
                                        for d in component.retained_dofs]
@@ -537,7 +525,7 @@ class _Builder:
         self._finding(code, (optic_id,), details=_bounded(refusal.details))
 
     def _resolved_chain(self, placement: ChainPlacement, c: ClassifiedComponent, optic_placement: dict[str, Any],
-                        hw_ids: dict[ItemRoleV1, str], orders: dict[ItemRoleV1, int], link_ids: list[str], old_hardware: dict) -> None:
+                        hw_ids: Mapping[ItemRoleV1, str], orders: dict[ItemRoleV1, int], link_ids: list[str], old_hardware: dict) -> None:
         mount, post, holder, poses, board = placement.mount, placement.post, placement.holder, placement.poses, self.board
         assert mount is not None and post is not None and holder is not None and poses is not None and board is not None
         optic_id = self.item_of_instance[c.instance_id]
@@ -557,7 +545,7 @@ class _Builder:
                 settings.append({"kind": "BASE_YAW", "value": _fmt(_yaw_deg(pose.rotation)), "unit": "deg", "basis": "RESOLVED"})
                 settings.append({"kind": "FIXATION_THREAD", "value": fixation_thread(holder), "unit": "NONE", "basis": "RESOLVED"})
             item_placement: dict[str, Any] = {
-                "pose_in_lab": _pose(pose), "assembly_order": orders[role], "settings": sorted(settings, key=lambda s: s["kind"]),
+                "pose_in_lab": pose_payload(pose), "assembly_order": orders[role], "settings": sorted(settings, key=lambda s: s["kind"]),
                 "support": {"parent_item_id": parents[k], "relation": relations[k], "link_id": link_ids[k]}}
             if role is ItemRoleV1.POST_HOLDER and placement.hole is not None:
                 item_placement["fixation"] = {"mode": "SLOT", "board_holes": [list(placement.hole)], "thread": fixation_thread(holder),
@@ -592,7 +580,7 @@ class _Builder:
         for k, kind in enumerate(ChainLinkKindV1):
             self.links.append({"link_id": link_ids[k], "kind": kind.value, "a_item_id": chain_ids[k], "b_item_id": chain_ids[k + 1],
                                "datum_a": datums[k][0], "datum_b": datums[k][1], "interface": interfaces[kind.value],
-                               "b_in_a": _pose(b_in_a[kind.value])})
+                               "b_in_a": pose_payload(b_in_a[kind.value])})
         ranges, by_mechanism = self._ranges(placement, optic_id, hw_ids)
         dofs = self._dofs(placement, optic_id, ranges, by_mechanism)
         for r in ranges:
@@ -601,7 +589,7 @@ class _Builder:
         optic_placement["ranges"] = sorted(ranges, key=lambda r: r["range_id"])
         optic_placement["dofs"] = dofs
 
-    def _ranges(self, placement: ChainPlacement, optic_id: str, hw_ids: dict[ItemRoleV1, str]) -> tuple[list[dict], dict]:
+    def _ranges(self, placement: ChainPlacement, optic_id: str, hw_ids: Mapping[ItemRoleV1, str]) -> tuple[list[dict], dict]:
         mount, post, holder, poses = placement.mount, placement.post, placement.holder, placement.poses
         assert mount is not None and post is not None and holder is not None and poses is not None
         depth = poses.insertion_depth_mm
@@ -690,6 +678,59 @@ class _Builder:
             out.append(entry)
         return out
 
+
+class _PlanBuilder(ChainBuilder):
+    """Allocate a complete revision, including the board and all components in design order."""
+
+    def __init__(self, project: ProjectDocumentV2, catalog: Any, kcatalog: KernelCatalog, options: DeriveOptionsV1,
+                 classified: list[ClassifiedComponent], previous: _Previous) -> None:
+        self._start(project, previous)
+        self.catalog, self.kcatalog, self.options = catalog, kcatalog, options
+        self.classified = {c.instance_id: c for c in classified}
+        self.order = [c.instance_id for c in classified]
+        counters = previous.revision.id_counters.model_dump() if previous.revision is not None else None
+        self.ids = _Ids(counters)
+
+    # ---------------------------------------------------------------------------- board
+    def _board(self, board: KBoard) -> None:
+        self.board = board
+        previous = self.previous.board
+        table = board.identity == CUSTOMER_TABLE_SKU
+        self.board_id = self.ids.keep_or_new(ItemPrefixV1.BRD, previous.item_id if previous is not None else None)
+        member = self.kcatalog.member(board.identity) if not table else None
+        user = member is not None and member.publisher == "USER"
+        supply = SupplyV1.CUSTOMER_OWNED if table or user else SupplyV1.OPENSCI
+        reason = SupplyReasonV1.CUSTOMER_TABLE if table else (SupplyReasonV1.USER_HARDWARE if user else None)
+        identity = {"kind": "CUSTOMER_TABLE" if table else ("USER_MECH" if user else "OS_MECH"), "opensci_sku": board.identity,
+                    "display_name": _display(board.display_name, "Breadboard")}
+        item = {"item_id": self.board_id, "role": "BREADBOARD", "identity": identity, "supply": supply.value,
+                "placement": {"pose_in_lab": pose_payload(board_pose(board)), "assembly_order": 1}, "purchase": _purchase(supply)}
+        if reason is not None:
+            item["supply_reason"] = reason.value
+        self._carry(item, previous)
+        self.items.append(item)
+
+    def _allocate(self, resolved: Iterable[str] = ()) -> None:
+        """Every item id of the revision, before any item is built: kept from the earlier plan when matched, else new, in
+        design order (each CHAIN optic's mount, post and holder after it). ``resolved``: the CHAIN optics whose hardware
+        is placed (a blocked DOF then names the other chain's mount)."""
+
+        self.design_ids: dict[str, str] = {}
+        self.hardware_ids: dict[str, dict[ItemRoleV1, str]] = {}
+        for instance in self.order:
+            c = self.classified[instance]
+            old = self.previous.optic.get(instance)
+            prefix = ItemPrefixV1.OPT if c.item_role == "OPTIC" else ItemPrefixV1.CMP
+            kept = old.item_id if old is not None and old.item_id.startswith(prefix.value + "-") else None
+            self.design_ids[instance] = self.ids.keep_or_new(prefix, kept)
+            if c.chain:
+                old_hardware = self.previous.chain.get(instance, {})
+                self.hardware_ids[instance] = {
+                    role: self.ids.keep_or_new(hw_prefix, old_hardware[role].item_id if role in old_hardware else None)
+                    for role, hw_prefix in ((ItemRoleV1.MOUNT, ItemPrefixV1.MNT), (ItemRoleV1.POST, ItemPrefixV1.PST),
+                                            (ItemRoleV1.POST_HOLDER, ItemPrefixV1.HLD))}
+        self.mount_of_instance = {i: self.hardware_ids[i][ItemRoleV1.MOUNT] for i in resolved if i in self.hardware_ids}
+
     # ---------------------------------------------------------------------------- the three outcomes
     def from_realization(self, realization: AssemblyRealizationV2) -> None:
         self.yaw = snap_quat(realization.design_yaw)
@@ -700,7 +741,6 @@ class _Builder:
         traces = {t.instance_id: t for t in realization.chains}
         for instance in self.order:
             c = self.classified[instance]
-            component = self._component(instance)
             if not c.chain:
                 continue
             trace = traces[instance]
@@ -720,14 +760,14 @@ class _Builder:
                 poses=poses, hole=fixation.hole, holder_yaw=holder_pose.rotation, slot_offset_mm=along,
                 dofs=tuple(d for d in realization.dofs if d.instance_id == instance),
                 fallback_causes=trace.fallback_causes)
-            self._chain(placement, c, component)
+            self.add_chain(placement, c, self.hardware_ids[instance])
         self._anchors()
 
     def _anchors(self) -> None:
         for instance in self.order:
             c = self.classified[instance]
             if not c.chain:
-                self._anchor(c, self._component(instance).retained_dofs if c.item_role == "OPTIC" else ())
+                self.add_anchor(c)
 
     def anchors_only(self, request: Any) -> None:
         """No CHAIN optic: the anchors at their design poses (no yaw), centred on the smallest allowed board that holds the
@@ -833,7 +873,7 @@ class _Builder:
         for instance in self.order:
             c = self.classified[instance]
             if c.chain:
-                self._chain(placements[instance], c, self._component(instance))
+                self.add_chain(placements[instance], c, self.hardware_ids[instance])
         self._anchors()
         for instance, placement in placements.items():
             if placement.resolved and placement.hole is None:
@@ -923,5 +963,5 @@ class _Builder:
         }
 
 
-__all__ = ["CUSTOMER_TABLE_THICKNESS_MM", "DeriveOutcome", "TimeLimitMonitor", "derive_plan_content"]
+__all__ = ["CUSTOMER_TABLE_THICKNESS_MM", "ChainBuilder", "DeriveOutcome", "TimeLimitMonitor", "derive_plan_content", "pose_payload"]
 

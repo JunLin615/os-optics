@@ -1013,7 +1013,7 @@ class FindingV1(StrictContractModel):
             raise ValueError("finding item_ids must be unique and sorted")
         if not _sorted_unique(self.missing_data):
             raise ValueError("finding missing_data must be unique and sorted")
-        if _depth(self.details) > FINDING_DETAILS_MAX_DEPTH:
+        if json_depth(self.details) > FINDING_DETAILS_MAX_DEPTH:
             raise ValueError(f"finding details nest deeper than {FINDING_DETAILS_MAX_DEPTH}")
         try:
             size = len(canonical_bytes(self.details))
@@ -1033,11 +1033,13 @@ def canonical_bytes(value: Any) -> bytes:
     return canonicalize_osc1_bytes(value)
 
 
-def _depth(value: Any) -> int:
+def json_depth(value: Any) -> int:
+    """Count nested JSON objects and arrays in finding details, with scalar values at depth zero."""
+
     if isinstance(value, dict):
-        return 1 + max((_depth(v) for v in value.values()), default=0)
+        return 1 + max((json_depth(v) for v in value.values()), default=0)
     if isinstance(value, (list, tuple)):
-        return 1 + max((_depth(v) for v in value), default=0)
+        return 1 + max((json_depth(v) for v in value), default=0)
     return 0
 
 
