@@ -26,6 +26,10 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   light sources still use all origins. A failed mounting attempt with no hardware placed also excludes
   light sources from the candidate board footprint.
 
+- **Customer tables** (#109). Enter imperial threads such as `1/4-20` with `--table-thread`. The preview
+  uses `1-4-20` for the grid. Set `--table-thickness-mm` to match the slab below the mounting face.
+  Without a thickness, the preview and the height checks both use 12.7 mm. Older plans keep their digests.
+
 ## 0.18.0
 
 Projects need no change: the Engine schema (1.13.0), numerical config (1.7.0), json_api (1.9) and every Project and

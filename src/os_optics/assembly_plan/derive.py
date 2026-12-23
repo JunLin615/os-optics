@@ -43,8 +43,8 @@ from .. import run_control
 from ..run_monitor import RunMonitor
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from .._vendor.shared_contracts.optical_design.optical_model import DesignIntentV1
-from .contract import (CUSTOMER_TABLE_SKU, DISPLAY_TEXT_MAX, PLAN_SCHEMA_ID, PLAN_SCHEMA_VERSION, AssemblyPlanContentV1,
-                       AssemblyPlanError, AssemblyPlanErrorCode, ChainLinkKindV1, DeriveOptionsV1, FindingCheckV1, FindingSourceV1,
+from .contract import (CUSTOMER_TABLE_SKU, CUSTOMER_TABLE_THICKNESS_MM, DISPLAY_TEXT_MAX, PLAN_SCHEMA_ID, PLAN_SCHEMA_VERSION,
+                       AssemblyPlanContentV1, AssemblyPlanError, AssemblyPlanErrorCode, ChainLinkKindV1, DeriveOptionsV1, FindingCheckV1, FindingSourceV1,
                        FindingV1, ItemPrefixV1, ItemRoleV1, MountingV1, PlanFindingCodeV1, RangeKindV1, SupplyReasonV1, SupplyV1,
                        derived_plan_id, normalize_numbers)
 from .findings import FINDING_RULES, kernel_refusal_code, make_finding
@@ -60,8 +60,6 @@ from .request import ClassifiedComponent, classify, kernel_request
 
 #: The hash subject of the Project a plan binds (``ProjectBindingV1``).
 PROJECT_BINDING_SUBJECT = "project"
-#: The thickness given to a customer's optical table (its top is the lab origin plane; the table below it is not modelled).
-CUSTOMER_TABLE_THICKNESS_MM = 12.7
 #: Decimals of a recorded setting value (mm / deg) and of a yaw in degrees.
 SETTING_DECIMALS = 6
 #: Display names of plan items without a catalog name.
@@ -240,8 +238,10 @@ def _bounded(details: Mapping[str, Any], keys: Iterable[str] = _REFUSAL_DETAIL_K
 def _catalog_boards(kcatalog: KernelCatalog, options: DeriveOptionsV1, previous: _Previous) -> tuple[KBoard, ...]:
     table = options.customer_table
     if table is not None:
+        if problem := table.mate_problem():
+            raise AssemblyPlanError(AssemblyPlanErrorCode.PROJECT_REJECTED, problem, {"location": "customer_table.thread"})
         return (table_board(CUSTOMER_TABLE_SKU, size_x_mm=table.size_x_mm, size_y_mm=table.size_y_mm, pitch_mm=table.pitch_mm,
-                            edge_offset_mm=table.edge_offset_mm, thread=table.thread, thickness_mm=CUSTOMER_TABLE_THICKNESS_MM,
+                            edge_offset_mm=table.edge_offset_mm, thread=table.thread, thickness_mm=table.thickness_mm,
                             display_name=CUSTOMER_TABLE_NAME),)
     board_item = previous.board
     if board_item is not None and board_item.pinned and board_item.identity.opensci_sku:

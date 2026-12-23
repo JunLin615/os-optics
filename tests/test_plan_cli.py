@@ -185,14 +185,42 @@ def test_assembly_draw_of_a_plan_package_takes_its_design_bom(tmp_path, project_
 
 
 def test_a_thread_the_designations_cannot_carry_is_a_usage_error_not_a_crash(tmp_path, project_file):
-    code, _, err = run("assembly", "plan", "derive", str(project_file), "--out", str(tmp_path / "plan"), "--customer-table", "600",
-                       "300", "--table-thread", "1/4-20")
+    code, doc, err = run("assembly", "plan", "derive", str(project_file), "--out", str(tmp_path / "plan"), "--customer-table", "600",
+                         "300", "--table-thread", "1_4-20")
     assert code == 64 and "--table-thread" in err
+    assert doc["error"]["code"] == "PROJECT_REJECTED" and doc["error"]["details"]["location"] == "customer_table.thread"
+    assert not (tmp_path / "plan").exists()
     run("assembly", "plan", "derive", str(project_file), "--out", str(tmp_path / "plan"))
-    table = {"size_x_mm": 600.0, "size_y_mm": 300.0, "pitch_mm": 25.4, "edge_offset_mm": 12.7, "thread": "1/4-20"}
+    table = {"size_x_mm": 600.0, "size_y_mm": 300.0, "pitch_mm": 25.4, "edge_offset_mm": 12.7, "thread": "1_4-20"}
     code, doc, _ = run("assembly", "plan", "edit", str(tmp_path / "plan"), "--op",
                        json.dumps({"op": "set_board", "customer_table": table}))
     assert code == 65 and doc["error"]["code"] == "PLAN_OP_INVALID" and doc["error"]["details"]["op_code"] == "OP_MALFORMED"
+
+
+def test_imperial_table_derive_and_board_edit_keep_the_input_and_serialize_the_mate(tmp_path, project_file):
+    plan = str(tmp_path / "plan")
+    code, revision, _ = run("assembly", "plan", "derive", str(project_file), "--out", plan, "--customer-table", "600", "450",
+                            "--table-pitch-mm", "25.4", "--table-thread", "1/4-20", "--table-thickness-mm", "31.75", "--json")
+    assert code == 1  # a plan is written, the fixture's M6 holder is incompatible
+    table = revision["derive_options"]["customer_table"]
+    assert table["thread"] == "1/4-20" and table["thickness_mm"] == 31.75
+    assert any(link["interface"]["designation"] == "1-4-20-GRID25.4" for link in revision["links"])
+    op = {"op": "set_board", "customer_table": {**table, "thickness_mm": 18.25}}
+    code, _, _ = run("assembly", "plan", "edit", plan, "--op", json.dumps(op))
+    assert code == 1
+    _, edited, _ = run("assembly", "plan", "show", plan, "--json")
+    assert edited["derive_options"]["customer_table"] == op["customer_table"]
+    assert any(link["interface"]["designation"] == "1-4-20-GRID25.4" for link in edited["links"])
+
+
+def test_table_thickness_requires_a_table_and_a_positive_length(tmp_path, project_file):
+    plan = tmp_path / "plan"
+    derive = ("assembly", "plan", "derive", str(project_file), "--out", str(plan))
+    code, _, err = run(*derive, "--table-thickness-mm", "31.75")
+    assert code == 64 and "--customer-table" in err
+    code, doc, _ = run(*derive, "--customer-table", "600", "450", "--table-thickness-mm", "0")
+    assert code == 65 and doc["error"]["details"]["location"] == "customer_table.thickness_mm"
+    assert not plan.exists()
 
 
 # ------------------------------------------------------------------------------------------------ nothing to dimension

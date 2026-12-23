@@ -35,6 +35,7 @@ from .._vendor.shared_contracts.assembly_preview.validation import AssemblyIssue
 from .contract import (CUSTOMER_TABLE_SKU, AssemblyPlanContentV1, ChainLinkKindV1, FindingCheckV1, FindingSourceV1, FindingV1,
                        ItemIdentityKindV1, ItemRoleV1, MountingV1, PlanFindingCodeV1, PlanItemV1, SettingKindV1, SupplyReasonV1,
                        SupplyV1)
+from .designations import same_board_thread
 from .findings import make_finding
 from .kernel import KBoard, KHolder, KMount, KPost, table_board
 from .chain import slot_offset
@@ -49,8 +50,6 @@ POSITION_TOLERANCE_MM = 1e-5
 ROTATION_DOT_TOLERANCE = 1e-9
 #: A recorded insertion depth closes the optic's height when it is this close to the depth the poses give (mm).
 CLOSURE_TOLERANCE_MM = 2e-6
-#: The thickness given to a customer's optical table in the kernel (its top is the lab origin plane).
-CUSTOMER_TABLE_THICKNESS_MM = 12.7
 #: Declared-envelope clearance: a penetration deeper than this is an intrusion (mm).
 INTRUSION_TOLERANCE_MM = 1e-6
 #: A design item's origin this far (mm) below the board top, outside its rectangle or above the hardware's highest beam
@@ -77,7 +76,7 @@ def board_view(content: AssemblyPlanContentV1, context: Any) -> KBoard | None:
         if table is None:
             return None
         return table_board(CUSTOMER_TABLE_SKU, size_x_mm=table.size_x_mm, size_y_mm=table.size_y_mm, pitch_mm=table.pitch_mm,
-                           edge_offset_mm=table.edge_offset_mm, thread=table.thread, thickness_mm=CUSTOMER_TABLE_THICKNESS_MM)
+                           edge_offset_mm=table.edge_offset_mm, thread=table.thread, thickness_mm=table.thickness_mm)
     view = context.kcatalog.member(board.identity.opensci_sku)
     return view if isinstance(view, KBoard) else None
 
@@ -204,7 +203,7 @@ def _chain_findings(chain: ResolvedChain, board: KBoard | None, board_id: str, c
     if recorded_mm is not None and abs(recorded_mm - depth) > CLOSURE_TOLERANCE_MM:
         out.append(_finding(_I.HEIGHT_CLOSURE_MISMATCH, (chain.optic.item_id, p.item_id), FindingCheckV1.PLAN_INTERFACES,
                             details={"recorded_insertion_depth_mm": recorded_mm, "closing_insertion_depth_mm": depth}))
-    if board is not None and holder.base.thread != board.thread:
+    if board is not None and not same_board_thread(holder.base.thread, board.thread):
         out.append(_finding(_I.INTERFACE_MISMATCH, (h.item_id, board_id), FindingCheckV1.PLAN_INTERFACES,
                             interface=ChainLinkKindV1.HOLDER_ON_BOARD,
                             details={"rule": "BOARD_THREAD", "expected": board.thread, "found": holder.base.thread}))

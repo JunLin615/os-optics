@@ -74,6 +74,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from ..designations import board_designation, format_number as _fmt, interface_thread as _metric
 from .beam import AXIAL_COSINE, PLATE_CATEGORIES, PORTED_CATEGORIES, trace_beam_paths
 from .catalog import (
     FACT_BASES,
@@ -227,11 +228,6 @@ def _bulk(mount: KMount) -> float:
 
 
 # ------------------------------------------------------------------------------------------------ helpers
-
-
-def _fmt(value: float, digits: int = 6) -> str:
-    text = f"{round(value, digits) + 0.0:.{digits}f}".rstrip("0")
-    return text + "0" if text.endswith(".") else text
 
 
 def _deg(direction: tuple[float, float]) -> float:
@@ -4121,13 +4117,6 @@ def _pose_in(parent: Pose, child_world: Pose) -> Pose:
     return Pose(snap_vec(rotate(inv, sub(child_world.position, parent.position))), snap_quat(q_mul(inv, child_world.rotation)))
 
 
-def _metric(thread: str) -> str:
-    """ISO 261 coarse pitch for a bare metric designation (M4 -> M4x0.7); other designations unchanged."""
-
-    coarse = {"M2": "0.4", "M2.5": "0.45", "M3": "0.5", "M4": "0.7", "M5": "0.8", "M6": "1.0", "M8": "1.25"}
-    return f"{thread}x{coarse[thread]}" if thread in coarse else thread
-
-
 def _assemble(
     request: AssemblyResolutionRequestV2,
     catalog: KernelCatalog,
@@ -4204,7 +4193,7 @@ def _assemble(
         mates.append(RealizedMateV2(pk(key, "post"), "bottom", pk(key, "holder"), "bore_top", _pose_in(post_pose, bore_top_world),
                                     f"OD{_fmt(stack.post.diameter_mm, 3)}-POST"))
         mates.append(RealizedMateV2(pk(key, "holder"), "bottom", BOARD_KEY, "board_top", _pose_in(holder_pose, board_top_world),
-                                    f"{_metric(board.thread)}-GRID{_fmt(board.pitch_mm, 3)}"))
+                                    board_designation(board.thread, board.pitch_mm)))
         engagement_assumed = not _is_fact(stack.holder, "insertion_min_mm", "insertion_max_mm")
         if engagement_assumed:
             assumptions.add(f"{key}.holder.insertion_interval")

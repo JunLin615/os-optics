@@ -18,6 +18,24 @@ os-optics assembly plan derive project.json --out plan
 
 选项：`--max-board-size-mm X Y` 限制面包板尺寸，`--beam-height-mm H` 设定设计平面的高度，`--customer-table X Y` 把方案放到你自己的光学平台上，`--customer-owned INSTANCE_ID` 标记你已有的光学元件，`--run RUN_DIR` 绑定一次光学运行，`--from PLAN` 从已有方案重新推导，保留其条目 ID、供应方、采购选择和已固定的硬件。`--mechanical FILE`（可重复）或 `OS_OPTICS_MECHANICAL_CATALOG` 使用你指定的机械文档，包括你自己的 `USER-MECH-*` 硬件。
 
+对于尺寸为 600 × 450 mm、孔距为一英寸、螺纹为 1/4-20 的光学平台，可以用毫米指定实际厚度。
+
+```bash
+os-optics assembly plan derive project.json --out plan --customer-table 600 450 --table-pitch-mm 25.4 --table-edge-offset-mm 12.7 --table-thread 1/4-20 --table-thickness-mm 31.75
+```
+
+`derive_plan(..., options=...)` 和 `set_board` 编辑都使用同样的 `customer_table` 对象。
+
+```json
+{"op":"set_board","customer_table":{"size_x_mm":600,"size_y_mm":450,"pitch_mm":25.4,"edge_offset_mm":12.7,"thread":"1/4-20","thickness_mm":31.75}}
+```
+
+安装面始终位于实验室坐标 z = 0。校验和预览中的平台从安装面向下延伸，厚度 `thickness_mm` 必须为正数。省略时采用 12.7 mm，旧版方案也使用这个默认值。方案和恢复命令保留输入的螺纹写法。孔阵列标识为 `1-4-20`，杆座与平台的接口标识为 `1-4-20-GRID25.4`。旧写法 `1-4-20` 也可继续使用。若固定螺钉为 M6，方案仍会按 `BOARD_THREAD` 规则报告 `INTERFACE_MISMATCH`。
+
+螺纹允许使用 ASCII 字母、数字、英文句点、连字符和斜杠。含孔距的完整接口标识最长为 40 个字符。螺纹无效时，推导返回 `PROJECT_REJECTED`，编辑返回 `PLAN_OP_INVALID`，都不会写入修订版。
+
+部分没有支撑链的旧方案使用了较长的螺纹标识，单独用于孔阵列时符合长度限制。这些修订版仍能打开、校验和预览，已记录的编辑也能重放。添加支撑链或重新推导前，请先用 `set_board` 指定较短的有效螺纹标识。
+
 没有需要 OpenSci 安装的光学元件时，`--beam-height-mm` 必须在机械目录规定的范围内，两个端点均可取。超出范围时，`derive` 返回 `PROJECT_REJECTED` 并列出允许的高度范围，不写入新修订。
 
 方案把 Project 的设计 +Z 轴放在实验室高度方向。设计 z = 0 位于面包板顶面以上 `--beam-height-mm` 处。没有可由 OpenSci 安装的光学元件时，`derive` 保持所有零件的相对位置，并将光源以外所有零件原点的 XY 范围居中放在面包板上。若只有光源，则使用全部光源的原点。在 `--max-board-size-mm` 允许的尺寸内，`derive` 选择能容纳该范围并留足两侧边距的最小面包板。如果都容纳不下，则使用允许的最小面包板，并报告越界的非光源零件。
@@ -46,7 +64,7 @@ os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --ru
 
 用 `--from` 推导的方案保留基础方案的 `plan_id` 和条目 ID，其 `content_digest` 不同。配置运行把每个配置的运行放在 `RUN_DIR/configurations/<id>`，旁边是它运行的 `project.json`：把该目录作为 `--run`。整个运行目录作为方案的运行会被拒绝（`RUN_HAS_CONFIGURATIONS`，退出码 65），其 `details.next` 给出每个配置的目录。
 
-打印的命令有三种形式：`next`（你的默认 shell 的文本）、`next_argv`（参数列表，供不经 shell 运行的 Agent 使用）和 `next_commands`（每个 shell 一组文本：`posix`，在 Windows 上还有 `powershell`；`next_shells` 说明 `next` 的文本适用于哪些 shell）。只需把 `RUN_DIR`、`NEW_PLAN_DIR_<id>`、`NEW_PLAN_DIR` 和 `DRAWING_DIR` 换成你自己的目录。在 `next` 或 `next_commands` 的文本中，使用不含空格和引号的名称或相对路径，例如 `run1` 或 `runs/zoom`：占位符可能是更长参数的开头（`RUN_DIR/configurations/config-1`），在那里加引号的路径在 Windows PowerShell 中不会保持为一个参数。目录路径含空格时，在 `next_argv` 的参数中替换占位符，并不经 shell 运行该列表；`preview.zip` 和 `BOM.json` 写在当前目录。这些命令带上你给出的 `--catalog` 和 `--mechanical` 文件，并重复方案记录的设置：客户光学平台（尺寸、孔距、边距、螺纹）、光束高度、面包板尺寸上限、时间限制，以及仍归你所有的光学元件（`--customer-owned`；之后改为 OpenSci 供货的不会重复）。命令行无法表达的记录设置（含 `/` 的平台螺纹）不会被猜测：需要它的推导命令被省略，由 `next_note` 指出，并说明可用 Python API `os_optics.assembly_plan.derive_plan(..., options=...)` 重复它。`os-optics view` 没有 `--catalog`；给了 `--catalog` 时省略 `view`，`next_note` 说明先用 `os-optics catalog import FILE` 导入该文件（这也会把该版本设为本设备的当前版本）。含 `"` 的参数（JSON `--op`）的 PowerShell 文本按 PowerShell 版本和 `$PSNativeCommandArgumentPassing` 选择引号写法，因此在 Windows PowerShell 5.1 和 PowerShell 7 中都能运行；以 `\` 结尾且含空格的参数也是如此。没有 PowerShell 文本时（这样的参数含换行），所有文本只适用于 `posix`，`next_note` 会说明。
+打印的命令有三种形式：`next`（你的默认 shell 的文本）、`next_argv`（参数列表，供不经 shell 运行的 Agent 使用）和 `next_commands`（每个 shell 一组文本：`posix`，在 Windows 上还有 `powershell`；`next_shells` 说明 `next` 的文本适用于哪些 shell）。只需把 `RUN_DIR`、`NEW_PLAN_DIR_<id>`、`NEW_PLAN_DIR` 和 `DRAWING_DIR` 换成你自己的目录。在 `next` 或 `next_commands` 的文本中，使用不含空格和引号的名称或相对路径，例如 `run1` 或 `runs/zoom`：占位符可能是更长参数的开头（`RUN_DIR/configurations/config-1`），在那里加引号的路径在 Windows PowerShell 中不会保持为一个参数。目录路径含空格时，在 `next_argv` 的参数中替换占位符，并不经 shell 运行该列表；`preview.zip` 和 `BOM.json` 写在当前目录。这些命令带上你给出的 `--catalog` 和 `--mechanical` 文件，并重复方案记录的设置：客户光学平台（尺寸、孔距、边距、螺纹和指定的厚度）、光束高度、面包板尺寸上限、时间限制，以及仍归你所有的光学元件（`--customer-owned`；之后改为 OpenSci 供货的不会重复）。如果记录的设置无效，`next_note` 会指出该设置，并省略依赖它的命令。`os-optics view` 没有 `--catalog`；给了 `--catalog` 时省略 `view`，`next_note` 说明先用 `os-optics catalog import FILE` 导入该文件（这也会把该版本设为本设备的当前版本）。含 `"` 的参数（JSON `--op`）的 PowerShell 文本按 PowerShell 版本和 `$PSNativeCommandArgumentPassing` 选择引号写法，因此在 Windows PowerShell 5.1 和 PowerShell 7 中都能运行；以 `\` 结尾且含空格的参数也是如此。没有 PowerShell 文本时（这样的参数含换行），所有文本只适用于 `posix`，`next_note` 会说明。
 
 ## 方案目录
 
