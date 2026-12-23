@@ -257,6 +257,8 @@ Spatial light modulators need only the engine and the kit: an LCOS phase modulat
 | Guide | English | 简体中文 |
 | --- | --- | --- |
 | Project website | [opensci-optics.com](https://opensci-optics.com/en/) | [opensci-optics.com](https://opensci-optics.com/) |
+| Online documentation | [OS Optics documentation](https://os-optics.org/docs/) | — |
+| Lens patent benchmarks | [Prescriptions, layouts and MTF data](https://os-optics.org/patents/) | — |
 | Run a design with an agent | [AGENT_GUIDE.md](AGENT_GUIDE.md) | — |
 | Develop the engine | [Repository guide](AGENTS.md) | — |
 | Installation and upgrades | [Read](docs/en/installation.md) | [阅读](docs/zh-CN/installation.md) |

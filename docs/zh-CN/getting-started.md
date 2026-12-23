@@ -78,9 +78,18 @@ os-optics export arrivals run --format csv --out arrivals.csv
 os-optics schema project
 ```
 
-将编辑操作保存为 `ops.json`，例如带
-`instance_id` 和 `position_mm` 的 `set_component_pose`（`os-optics project update --help`
-列出全部操作），然后保留原始 Project，运行修改后的设计：
+要让第一片透镜的局部 +Z 轴指向设计坐标系 +X 方向下方 0.02°，将下面的操作保存为 `ops.json`。
+
+```json
+[{"op":"set_component_pose","instance_id":"L1","rotation":{"axis":[0,1,0],"angle_deg":90.02}}]
+```
+
+`set_component_pose` 和使用 `observation_id` 的 `set_observation_pose` 都设置**绝对朝向**。
+可用 `rotation` 指定非零旋转轴和角度（单位为度），也可用 `quaternion_wxyz`，两者只选其一。
+元件和独立观察面使用设计坐标系，附着在器件上的观察面使用该器件的局部坐标系。
+如需同时移动原点，加入 `position_mm`。要在当前姿态上追加旋转，使用 `transform`。
+
+保留原始 Project，运行修改后的设计。`os-optics project update --help` 列出全部操作。
 
 ```bash
 os-optics project update project.json --ops ops.json -o revised.json
@@ -90,7 +99,8 @@ os-optics results targets run-revised
 os-optics results freshness run --project revised.json
 ```
 
-`project update` 按 `project check` 的规则检查结果；任一操作或检查被拒绝时不写入文件。
+`project update` 会报告 `project check` 的检查结果。任一操作被拒绝时都不会写入文件。
+加上 `--require-check` 可要求检查通过后才写入 Project。
 最后一条命令说明旧运行与修改后 Project 的关系。分别读取执行情况、科学量有效性和可选目标判定。
 未配置目标的运行仍可计算有用的科学量。保留每次运行以便比较；os-optics-kit 的
 [预算示例](https://github.com/JunLin615/os-optics-kit/blob/main/docs/workflow-recipes.md#computation-budgets)说明限额如何影响完成情况与可用结果，
