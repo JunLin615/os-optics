@@ -336,8 +336,39 @@ def test_the_importers_of_a_module_are_taken_nearest_first_and_the_direct_ones_a
     assert plan_with(100, 100).focused == ["tests/test_direct.py", "tests/test_far.py"]
     cut = plan_with(100, 2 * ci_plan.NEAR_SECONDS)
     assert cut.focused == ["tests/test_direct.py"]
-    assert "1 more reach it only from further away" in dict(cut.reasons)["src/os_optics/part.py"]
+    reason = dict(cut.reasons)["src/os_optics/part.py"]
+    assert "1 test file(s) that reach it from further away are not selected" in reason
     assert plan_with(2 * ci_plan.NEAR_SECONDS, 100).focused == ["tests/test_direct.py"]
+
+
+def test_a_module_only_a_hub_imports_runs_its_named_tests_and_the_cheapest_nearest_ones():
+    # assembly_plan/bom.py is imported by its package alone, and most tests of the package together exceed the budget
+    names = {"test_part_orders": 30, "test_cheap": 20, "test_costly": 2 * ci_plan.NEAR_SECONDS, "test_apart": 25}
+    tests = {f"tests/{name}.py": f"from os_optics.hub import part\n\ndef {name}():\n    assert part\n"
+             for name in names}
+    tests["tests/test_apart.py"] = "def test_apart():\n    pass\n"  # "part" within another word, and no importer
+    plan = ci_plan.plan_changes([("M", "src/os_optics/part.py")], ci_plan.Tree.from_files({
+        "src/os_optics/__init__.py": "", "src/os_optics/part.py": "part = 1\n",
+        "src/os_optics/hub.py": "from .part import part\n", **tests, "tests/test_rest.py": "def test_rest():\n    pass\n",
+        ci_plan.WEIGHTS: json.dumps({f"tests/{name}.py": cost for name, cost in names.items()}
+                                    | {"tests/test_rest.py": 10_000})}))
+    assert plan.focused == ["tests/test_cheap.py", "tests/test_part_orders.py"]
+
+
+@pytest.fixture(scope="module")
+def this_repository():
+    head = ci_plan.resolve("HEAD", str(SCRIPT.parents[2]), fetch=False)
+    return ci_plan.git_tree(head, head, str(SCRIPT.parents[2]))
+
+
+@pytest.mark.parametrize("module, test", [
+    ("assembly_plan/bom.py", "test_plan_bom"), ("cli_prescription.py", "test_prescription_import"),
+    ("cli_native.py", "test_native_library"), ("cli_assembly_plan.py", "test_assembly_plan_journey"),
+    ("cli_project.py", "test_project_configurations"), ("optical_view/solids.py", "test_optical_solids_bodies"),
+    ("optics/polarization/faraday.py", "test_faraday_rotator"), ("results/modulator_field.py", "test_modulator_system")])
+def test_modules_of_this_repository_behind_a_hub_run_the_tests_written_for_them(this_repository, module, test):
+    plan = ci_plan.plan_changes([("M", f"src/os_optics/{module}")], this_repository)
+    assert plan.legs[ci_plan.PRIMARY]["mode"] == "full" or f"tests/{test}.py" in plan.focused
 
 
 def test_a_physics_module_runs_the_tests_of_its_domain_that_enter_through_a_hub():

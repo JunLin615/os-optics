@@ -143,16 +143,17 @@ change needs.
 
 A change to a package module runs, on Python 3.14 with the locked dependencies:
 
-- the tests that import it directly, then those further away by import distance while they fit 10 measured minutes
-  (`NEAR_SECONDS`);
+- the tests that import it directly, then those further away by import distance while they fit 6 measured minutes beyond
+  the baseline (`NEAR_SECONDS`). What is left of that time goes to tests named after the module, then to the first
+  distance that did not fit as a whole, cheapest first;
 - the tests of its physics domain, such as polarization, imaging or optical solids (`DOMAINS`), however they reach it;
 - the baseline: every test file measured at 2 seconds or less, about half of the files, and the anchor tests (source
   hygiene, references computed another way, reproducibility, one complete Project run).
 
 The oldest supported Python, at the declared dependency floors, runs the quick files and the changed tests. The Pyodide
 job leaves out its full JSON comparison unless the change touches the shared core or the browser JSON interface. When the
-selected tests take half of the suite's time, Python 3.14 runs all of it. The plan's summary says how many tests reach a
-module only from further away; they did not run for that change.
+selected tests take half of the suite's time, Python 3.14 runs all of it. The plan's summary says how many tests that
+reach a module from further away were not selected for it.
 
 A change to an input most results pass through, to the dependencies, to `ci.yml` or its planner, or to a path no rule
 covers runs the whole suite on both legs. Every release does too: its pull request changes `_version.py`. That run is

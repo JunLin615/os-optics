@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import http.client
 import json
 import math
 import os
@@ -48,10 +49,11 @@ FULL_SHARDS = 10
 SECONDS_PER_SHARD = 240.0
 #: A focused set whose measured seconds reach this share of the whole suite runs the whole suite on the primary leg.
 FULL_SHARE = 0.5
-#: The tests of a changed module are taken outward by import distance while their measured seconds stay within this;
-#: the direct importers are always taken. The hubs (the command line, ``local/evaluate.py``) join nearly every module
-#: to nearly every test, so following them to the end would select the suite for any change.
-NEAR_SECONDS = 600.0
+#: The tests of a changed module are taken outward by import distance while their measured seconds, beyond the baseline,
+#: stay within this; the direct importers are always taken (``_Planner._near``). The hubs (the command line,
+#: ``local/evaluate.py``) join nearly every module to nearly every test, so following them to the end would select the
+#: suite for any change.
+NEAR_SECONDS = 360.0
 #: Every change to the package runs the test files measured at most this long (about half the files, 2 minutes) ...
 QUICK_FILE_SECONDS = 2.0
 #: ... and, on the primary leg, these: source hygiene, references computed another way, reproducible results and one
@@ -101,7 +103,8 @@ DOMAINS = (
                               "src/os_optics/validation/exposures.py", "src/os_optics/validation/rating_conditions.py",
                               "src/os_optics/validation/untraced.py", "src/os_optics/validation/scattered_light.py"),
      r"radiometry|power|rating|exposure|ghost|weak_signal|faint|scatter"),
-    ("optical solids", ("src/os_optics/optical_solids/", "src/os_optics/validation/solid_folds.py"),
+    ("optical solids", ("src/os_optics/optical_solids/", "src/os_optics/validation/solid_folds.py",
+                        "src/os_optics/optical_view/solids.py"),
      r"solid|facet|edge_review|finite_rims|native_library"),
 )
 #: Where evaluation time is spent: a change here, in the benchmark's import closure, runs the evaluation comparison.
@@ -1063,23 +1066,26 @@ class _Planner:
                              "engine-browser")
             return
         seeds = set(nodes).union(*(index.direct.get(n, set()) for n in nodes))
+        scanning: set[str] = set()
         if packaged:  # a file of the package: the tests that read every packaged file or a directory holding it
-            seeds |= index.scanners
+            scanning = index.tests_of(index.dependents(index.scanners))
             for directory in index.ancestors(path):
                 seeds |= index.readers_of_dir(directory)
         reached = index.dependents(seeds)
-        every = index.tests_of(reached)
-        tests, distance = self._near(seeds)
-        if any(node.startswith("scripts/tests/") for node in reached):
+        tests = self._near(path, seeds)
+        more = len(index.tests_of(reached) - tests - scanning)
+        if packaged or any(node.startswith("scripts/tests/") for node in reached):
             self.sel.add(path, "read by the repository tooling tests", "repository")
         seconds = self._seconds(tests)
         if tests and seconds >= FULL_SHARE * index.suite_seconds:
             self.sel.add(path, f"{why}: {len(tests)} test files, {seconds:.0f} s, half the suite or more: "
                          f"{PRIMARY} full", full=(PRIMARY,))
         elif tests:
-            near = "" if len(tests) == len(every) else (f" (import distance {distance}; {len(every) - len(tests)} more "
-                                                        "reach it only from further away)")
-            self.sel.add(path, f"{why}: {len(tests)} test file(s) focused, {seconds:.0f} s{near}", focused=tests)
+            self.sel.add(path, f"{why}: {len(tests)} test file(s) focused, {seconds:.0f} s", focused=tests)
+        if more and seconds < FULL_SHARE * index.suite_seconds:
+            self.sel.add(path, f"{more} test file(s) that reach it from further away are not selected for it")
+        if scanning:
+            self.sel.add(path, f"{len(scanning)} test file(s) read every packaged file", focused=scanning)
         if _under(path, BROWSER_INTERFACE):
             self.sel.add(path, "the browser JSON interface: Pyodide", "engine-pyodide")
         elif any(n in index.pyodide_closure for n in nodes):
@@ -1090,18 +1096,33 @@ class _Planner:
         if not path.startswith("src/") and any(n in index.browser_closure for n in nodes):
             self.sel.add(path, "used by the real-browser tests", "engine-browser")
 
-    def _near(self, seeds: Iterable[str]) -> tuple[set[str], int]:
-        """The tests among ``seeds`` and their importers, outward by import distance: the direct importers, then each
-        further distance whose tests all fit ``NEAR_SECONDS``. Returns them and the last distance taken."""
+    def _near(self, path: str, seeds: Iterable[str]) -> set[str]:
+        """The tests to run for ``path`` among those that reach ``seeds``: the tests that read or import them directly,
+        always, and each further import distance while all its tests fit ``NEAR_SECONDS``. What is left of that time goes
+        to the tests named after the file and then to the first distance that did not fit, cheapest first: behind a hub
+        the nearest tests come all at once."""
         index, reached, layer, distance = self.index, set(seeds), set(seeds), 0
-        tests = index.tests_of(reached)
+        tests, beyond = index.tests_of(reached), set()
         while layer := set().union(*(index.reverse.get(n, ()) for n in layer)) - reached:
             reached |= layer
-            wider = index.tests_of(reached)
-            if distance and self._seconds(wider) > NEAR_SECONDS:
+            found = index.tests_of(layer) - tests
+            if distance and self._extra_seconds(tests | found) > NEAR_SECONDS:
+                beyond = found
                 break
-            tests, distance = wider, distance + 1
-        return tests, distance
+            tests, distance = tests | found, distance + 1
+        stem = path.rpartition("/")[2].split(".")[0].removeprefix("cli_").strip("_")
+        named = {t for t in index.tests_of(index.dependents(seeds)) - tests if re.search(rf"_{re.escape(stem)}[_.]", t)}
+        for candidates in (named, beyond - named):
+            for test in sorted(candidates, key=lambda t: (index.weights[t], t)):
+                if self._extra_seconds(tests | {test}) > NEAR_SECONDS:
+                    break
+                tests.add(test)
+        return tests
+
+    def _extra_seconds(self, tests: Iterable[str]) -> float:
+        """The measured seconds of ``tests`` beyond the baseline, which runs anyway."""
+        return self._seconds(t for t in tests if self.index.weights.get(t, 0) > QUICK_FILE_SECONDS
+                             and t not in ANCHOR_TESTS)
 
     def _package(self, path: str) -> None:
         """What any change to the package runs besides the tests that reach it: the baseline and its physics domain."""
@@ -1545,7 +1566,8 @@ def landing_proof(base: str, head: str, suites: Callable[[str], set[int]] = pass
         if _git(["rev-parse", f"{head}^{{tree}}"], cwd) != _git(["rev-parse", f"{topic}^{{tree}}"], cwd):
             return None
         return topic if suites(topic) else None
-    except (subprocess.CalledProcessError, OSError, KeyError, TypeError, ValueError) as error:
+    except (subprocess.CalledProcessError, http.client.HTTPException, OSError, LookupError, TypeError,
+            ValueError) as error:
         print(f"no landing proof: {type(error).__name__}: {error}", file=sys.stderr)
         return None
 
