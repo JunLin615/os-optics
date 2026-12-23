@@ -34,12 +34,14 @@ from typing import Any
 from .._vendor.shared_contracts.assembly_detail import ASSEMBLY_DETAIL_FILE_NAME, AssemblyDetailPackageV1, detail_file_bytes
 from .._vendor.shared_contracts.assembly_preview import AssemblyLocalValidationV1, AssemblyPreviewPackageV1
 from ..assembly import validate_assembly_layout
-from ..assembly_drawing.generate import AssemblyDrawing, generate_assembly_drawing
+from ..assembly_drawing.errors import AssemblyDrawingError
+from ..assembly_drawing.generate import (AssemblyDrawing, generate_assembly_drawing, layout_sheet, legend_supply_of,
+                                         load_assembly_detail_package, validation_refusal)
 from ..output_files import replace_files
 from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1, FindingCheckV1, FindingSeverityV1,
                        FindingV1)
 from .detail import project_plan_detail
-from .projection import ProjectionContext, project_plan
+from .projection import PlanProjection, ProjectionContext, project_plan
 
 PREVIEW_ARCHIVE_NAME = "preview.zip"
 #: Exit codes of ``assembly plan draw`` (DESIGN 3.1): the Detailed drawing, a diagnostic sheet.
@@ -83,6 +85,37 @@ def blocking_findings(findings: Iterable[FindingV1]) -> list[FindingV1]:
     return [f for f in findings if f.severity in BLOCKING_SEVERITIES and f.check is not FindingCheckV1.LAYOUT_VALIDATION]
 
 
+def drawability(revision: AssemblyPlanRevisionV1, context: ProjectionContext, projection: PlanProjection | None,
+                validation: AssemblyLocalValidationV1 | None) -> dict[str, Any]:
+    """Can an ordinary draw proceed? Reuse the checked scene without rendering files or projecting again."""
+
+    # An unavailable projection contributes an UNKNOWN plan finding. As in plan_drawing, those findings take
+    # precedence over a missing dimension, which in turn takes precedence over a failed layout.
+    if blocking_findings(revision.findings) or projection is None or validation is None:
+        return {"drawable": False, "drawing_refusal": AssemblyPlanErrorCode.PLAN_HAS_FINDINGS.value}
+    try:
+        detail = project_plan_detail(projection.package, revision, context)
+        verified = load_assembly_detail_package(detail_file_bytes(detail), projection.package)
+        supply = legend_supply_of(projection.package, context.design_bom)
+    except AssemblyDrawingError as exc:
+        return {"drawable": False, "drawing_refusal": exc.code.value}
+    except AssemblyPlanError as exc:
+        if exc.code is not AssemblyPlanErrorCode.DRAWING_NOTHING_TO_DIMENSION:
+            return {"drawable": False, "drawing_refusal": exc.code.value}
+        return {"drawable": False, "drawing_refusal": exc.code.value,
+                "drawing_reason": exc.details["reason"], "remedy": exc.details["remedy"]}
+    refusal = validation_refusal(validation)
+    # Ordinary drawing refuses a failed layout before checking geometry. A diagnostic still needs usable
+    # geometry and a sheet on which the views and assembly notes fit.
+    try:
+        layout_sheet(verified, validation, supply)
+    except AssemblyDrawingError as exc:
+        return {"drawable": False, "drawing_refusal": (refusal or exc.code).value}
+    if refusal is not None:
+        return {"drawable": False, "drawing_refusal": refusal.value, "diagnostic_available": True}
+    return {"drawable": True}
+
+
 def plan_drawing(revision: AssemblyPlanRevisionV1, out_dir: str | Path | None = None, *, context: ProjectionContext,
                  locale: str = "en", diagnostic: bool = False, findings: Iterable[FindingV1] | None = None,
                  validation: AssemblyLocalValidationV1 | None = None) -> DrawingOutcome:
@@ -111,4 +144,5 @@ def plan_drawing(revision: AssemblyPlanRevisionV1, out_dir: str | Path | None = 
                           written=tuple(directory / name for name in sorted(outcome.files())))
 
 
-__all__ = ["DrawingOutcome", "EXIT_DIAGNOSTIC", "EXIT_DRAWING", "PREVIEW_ARCHIVE_NAME", "blocking_findings", "plan_drawing"]
+__all__ = ["DrawingOutcome", "EXIT_DIAGNOSTIC", "EXIT_DRAWING", "PREVIEW_ARCHIVE_NAME", "blocking_findings", "drawability",
+           "plan_drawing"]
