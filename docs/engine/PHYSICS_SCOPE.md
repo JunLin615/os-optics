@@ -3028,6 +3028,23 @@ The PSF map must resolve the optical cutoff and meet the same light-share and pu
 The grid comparison measures sensitivity to launch density at fixed map sampling. It does not bound
 window, spectral or model error.
 
+**Transmitted-flux weighting.** With `spectral_normalization: TRANSMITTED_FLUX` the sum is
+`Σᵢ wᵢ Dᵢ Hᵢ(f) / Σᵢ wᵢ Dᵢ`, where `Hᵢ` is the unit-DC transfer above and the modulus is again taken last. The
+weight `wᵢ` is an incident irradiance on the launch plane, uniform over the pupil and defined on the same area
+scale for every line. The transmitted DC `Dᵢ = ∫ Tᵢ dA` is the power through the image plane per unit of that
+irradiance, in mm². It is evaluated as `Dᵢ = aᵢ Σⱼ Tᵢⱼ` over the rays that arrive. The area `aᵢ` of a grid cell is the
+squared grid step times the two beam radii at the source plane, which can differ between lines. `Tᵢⱼ` is the
+squared field of the ray relative to its launch: interface, coating and sample transmissions times `exp(−α L)`
+for the ray's own path in each medium. The same field sets the pupil amplitude of `Hᵢ`, which therefore includes
+`exp(−α L / 2)` in both normalizations. Source power enters through `wᵢ` alone. When the launch disc itself is the pupil,
+its area is part of `Dᵢ`, so lines with different beam radii then carry different flux.
+Omitted bulk loss gives no `Dᵢ`. A stated absorption of 0 is a lossless assumption. Each PSF is normalized over the map window
+before weighting, so light beyond the window counts in `Dᵢ` but not in the shape of `Hᵢ`.
+
+[The throughput tests](../../tests/test_imaging_throughput.py) compare the curves with the Fourier transform
+of a weighted sum of point images computed on one plane, and with an absorbing plano-hyperbolic lens whose
+transmitted share is integrated over its thickness profile.
+
 [The polychromatic tests](../../tests/test_imaging_polychromatic.py) compare full curves with the
 analytic autocorrelation of circular and centrally obscured pupils, including a small aperture.
 Two ideal images separated by 10 µm along the tangential axis acquire opposite OTF phases at

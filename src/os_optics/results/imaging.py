@@ -12,7 +12,8 @@ radii, exactly as a request that states that radius (``rays.pupil`` ``LAUNCH_DIS
 number of the field is then that of a uniformly lit disc of that size, not of the system's pupil and not of the beam's own
 Gaussian profile, and says so -- state ``UNKNOWN`` with reason ``PUPIL_NOT_BOUNDED`` beside the value, and a ``value_basis``
 of kind ``ESTIMATE`` with the assumption ``UNIFORM_PUPIL`` (the radius used). Each ray then carries the irradiance its field keeps to the plane (a sample's amplitude,
-the interfaces' and coatings' transmissions). The two mutually incoherent components of a partially polarized or unpolarized
+the interfaces' and coatings' transmissions, and the bulk loss along its own path where the media state one). The two mutually
+incoherent components of a partially polarized or unpolarized
 source each give their own field on the same rays and optical paths (the trace carries no coating or interface phase), and
 their point spread functions add in irradiance. The rays that reach the image plane define, per field:
 
@@ -61,7 +62,8 @@ analysis, and its settings do not name them.
 
 With ``polychromatic`` true, the first selected source line sets a shared frame. The per-line curves above keep their own
 frames. A second set of transfer curves combines the DC-normalized complex OTFs in the shared frame and reports both pupil
-grids and their absolute differences (``results.imaging_otf``).
+grids and their absolute differences (``results.imaging_otf``). ``spectral_normalization`` ``TRANSMITTED_FLUX`` also weighs
+each line by its transmitted DC, the launch-plane integral of its rays' transmission.
 
 Execution. The analysis has no resource budget of its own: its execution is ``COMPLETED``, and what is known of each quantity
 is its own state and reason (a field that is not a beam source: ``NOT_APPLICABLE``).
@@ -70,6 +72,7 @@ is its own state and reason (a field that is not a beam source: ``NOT_APPLICABLE
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -88,7 +91,15 @@ from ..errors.status import AssumedInput, QuantityState, ValueKind
 from ..math.vectors import dot
 from ..optics.rays.path_ids import root_path_id
 from ..units import NM_TO_MM
-from .imaging_otf import POLYCHROMATIC_VERSION, ImageFrame, LineSpread, Spectrum, selected_weights
+from .imaging_otf import (
+    POLYCHROMATIC_VERSION,
+    TRANSMITTED_FLUX,
+    TRANSMITTED_FLUX_VERSION,
+    ImageFrame,
+    LineSpread,
+    Spectrum,
+    selected_weights,
+)
 from .imaging_trace import FieldRays, launch_grid, trace_fields
 from .model import ResultsError
 from .pupil_field import SCALAR_SINE_LIMIT
@@ -157,7 +168,7 @@ NOT_CHECKED = Convergence(method=ConvergenceMethod.NONE)
 #: The request's selections at their defaults (the full analysis): the settings name a selection only when it narrows the
 #: analysis, so the full analysis' settings and their hash do not depend on the selections existing.
 SELECTION_DEFAULTS = {"convergence": True, "diffraction": True, "max_launch_radius_beam_radii": LAUNCH_SEARCH_DEFAULT_RADII,
-                      "polychromatic": False, "spectral_weights": None}
+                      "polychromatic": False, "spectral_weights": None, "spectral_normalization": "PER_LINE_DC"}
 
 #: Why a source's two polarization components (a partially polarized or unpolarized source) cannot be read together on the plane.
 COMPONENT_MESSAGES = {
@@ -489,6 +500,26 @@ def _line_spread(level: _Level, result: dict[str, Any], request: ImagingRequestV
     return LineSpread(evidence, coordinates + displacement[:, None], np.stack((image.sum(axis=0), image.sum(axis=1))))
 
 
+def _with_throughput(spread: LineSpread, level: _Level) -> LineSpread:
+    """``spread`` with the light its line brings to the plane per unit launch irradiance, or why that is not established.
+
+    The pupil amplitudes behind the spread already include each ray's bulk loss, so the transfer and its DC agree."""
+
+    rays = level.rays
+    if rays.unknown_transmission is not None:
+        reason, message = rays.unknown_transmission
+        return replace(spread, evidence={**spread.evidence, "transmission_reason": reason, "transmission_message": message})
+    dc = rays.transmitted_area_mm2
+    if dc is None:
+        return replace(spread, evidence={**spread.evidence, "transmission_reason": "LAUNCH_AREA_UNKNOWN",
+                                         "transmission_message": "the launch area of its rays is not known"})
+    evidence = {**spread.evidence, "launch_cell_mm2": rays.launch_cell_mm2, "transmitted_dc_mm2": dc}
+    if evidence.get("reason") == "NO_LIGHT_ON_PUPIL" and rays.problem is None:
+        # Rays reach the plane without a field: a dark line, which needs no transfer.
+        del evidence["reason"]
+    return replace(spread, evidence=evidence, dc_mm2=None if "reason" in evidence else dc)
+
+
 def _field_result(level: _Level, request: ImagingRequestV1, half: float, samples: int, frequencies: np.ndarray) -> dict[str, Any]:
     """The diffraction and geometric quantities of one field at one ray grid, on a map of half width ``half`` (mm)."""
 
@@ -641,6 +672,17 @@ def _scope_findings(results: Any, monitor: str) -> list[tuple[dict[str, Any], se
     return found
 
 
+def _finding_without_light(results: Any, route: tuple[str, ...]) -> bool:
+    """Whether a model-scope finding on an element of ``route`` names light that reaches no plane. A line that ends on the
+    route may have met the element outside its model, which then does not establish that the line is dark."""
+
+    for finding in results._scope_findings() or ():
+        reached = [finding.get("affected_arrivals"), *(met.get("affected_arrivals") for met in finding.get("validity_reach") or ())]
+        if not all(reached) and any(surface.startswith(finding["instance_id"] + "/") for surface in route):
+            return True
+    return False
+
+
 def _field_light(results: Any, monitor: str, source: str, index: int, preferred: str | None, crossing: int | None) -> set[Arrival]:
     """The arrivals at ``monitor`` the field of the line (``source``, spectral ``index``) analyses: the route the trace
     follows (``imaging_trace.trace_fields``: the run's strongest path of the line at the plane, ``preferred``, in both of the
@@ -750,7 +792,7 @@ def imaging(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
                 weights = selected_weights(sources[source], parsed, selected, WAVELENGTH_MATCH_NM)
             except ValueError as exc:
                 raise ImagingError(IMAGING_INVALID, str(exc)) from None
-            spectra[source] = Spectrum(source, weights)
+            spectra[source] = Spectrum(source, weights, by_flux=parsed.spectral_normalization == TRANSMITTED_FLUX)
     settings = {"request": settings_request(parsed, SELECTION_DEFAULTS), "monitor": monitor, "random_seed": None,
                 "sampling": "a square grid of rays over the launch disc, deterministic"}
     models: list[ModelBasis] = [ModelBasis(model_id=GEOMETRIC_MODEL_ID, name="geometric ray bundle of the traced rays", version=IMAGING_ANALYSIS_VERSION,
@@ -784,7 +826,9 @@ def imaging(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
     for spectrum in spectra.values():
         spectrum.report(parsed, monitor, models, quantities, arrays, MTF_STEPS, MTF_TOLERANCE)
     identity = results.identity()
-    version = POLYCHROMATIC_VERSION if parsed.polychromatic else IMAGING_ANALYSIS_VERSION
+    version = IMAGING_ANALYSIS_VERSION
+    if parsed.polychromatic:
+        version = TRANSMITTED_FLUX_VERSION if parsed.spectral_normalization == TRANSMITTED_FLUX else POLYCHROMATIC_VERSION
     return document(IMAGING_ANALYSIS, version, settings, completed(), engine_input_hash=identity.get("engine_input_hash"),
                     run_result_hash=identity.get("result_hash"), models=models, quantities=quantities, arrays=arrays,
                     engine_build_id=results.engine_build_id, configuration_id=identity.get("configuration_id"))
@@ -858,6 +902,12 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
         undersampled("enlarging the launch disc lost the sampled pupil boundary")
         return
     if traced is None or not bool(traced.arrived.any()):
+        if spectrum is not None and spectrum.by_flux and traced is not None and traced.extinguished_routes:
+            # Dark needs every ray of the pupil extinguished, also those the search for its edge would have reached.
+            wider = traced if stated else trace(limit, count)
+            spectrum.extinguished[index] = () if wider is None else tuple(
+                route for route in traced.extinguished_routes
+                if route in wider.extinguished_routes and not _finding_without_light(results, route))
         add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.UNKNOWN, reason="NO_ARRIVAL",
             message="no traced ray of this field reaches the image plane: its path ends before it (a beam an aperture truncates is not followed), "
                     "or it reaches another plane")
@@ -958,6 +1008,8 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
             _line_spread(lv, result, request, plane, spectrum.frame, half, samples, prefix[:-1])
             for lv, result in zip(levels, results_by_level, strict=True)
         ]
+        if spectrum.by_flux:
+            spectrum.samples[index] = [_with_throughput(spread, lv) for spread, lv in zip(spectrum.samples[index], levels, strict=True)]
 
     # the wavefront
     if fine_level.opd_waves is not None and coarse_level.opd_waves is not None:

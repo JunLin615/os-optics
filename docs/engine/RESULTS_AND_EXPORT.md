@@ -1529,6 +1529,35 @@ Model scope: where the run found a field's light outside an element's published 
 Execution: the analysis has no resource budget of its own, so it runs to its end (`COMPLETED`); a field or a quantity that is not available says so in its own state and reason (a requested field that is not a beam source: one `NOT_APPLICABLE` row).
 
 Exit codes: 0 the analysis ran to its end, 1 an invalid request (`IMAGING_INVALID`), 64 usage error, unknown plane or unreadable run.
+`spectral_normalization` selects how the lines are weighed. `PER_LINE_DC`, the default, uses the spectral
+weights alone. `TRANSMITTED_FLUX` (analysis version 1.4) needs `polychromatic: true`. It reads each weight as
+an incident power per unit area of the launch plane and multiplies it by the line's transmitted DC. The quantity
+ids and the per-line quantities stay the same. `spectrum.normalization` names the mode and
+`spectrum.transmitted_dc_reference` defines the DC. Each line under `sampling` adds:
+
+| Key | Meaning |
+| --- | --- |
+| `transmitted_dc_mm2` | power through the image plane per unit irradiance on the launch plane, mm² |
+| `launch_cell_mm2` | launch-plane area of one ray for this line and grid |
+| `effective_weight` | `wD / Σ(wD)`, present when the grid gives a usable image and flux for every line |
+| `extinguished_at` | the surface where every ray of a dark line loses its light |
+| `transmission_reason`, `transmission_message` | why the line's transmission is not established |
+
+A dark line has a DC of 0, no OTF and no influence on the other lines. A line is dark when its rays reach the
+plane without light, or when a surface on the image's route extinguishes all of them. A line that is
+missing for another reason still withholds the combined curves. These states are specific to this mode:
+
+| Reason | State | Cause |
+| --- | --- | --- |
+| `BULK_LOSS_NOT_ESTABLISHED` | `UNKNOWN` | a medium on the way states no bulk loss, or its data do not cover the wavelength |
+| `TRANSMITTED_POWER_UNKNOWN` | `UNKNOWN` | the trace only bounds the power, for example after an element without response data |
+| `LAUNCH_AREA_UNKNOWN` | `UNKNOWN` | the traced rays carry no launch-cell area, which happens only for ray sets built outside a run |
+| `NO_TRANSMITTED_FLUX` | `NOT_APPLICABLE` | every selected line is dark |
+
+When any of them applies to the coarse grid alone, the fine curves remain, with `converged: false`.
+`results.imaging_otf.combine_transfer(weights, dc, transfers)` is the same sum for transfers computed elsewhere.
+It raises `ValueError` when no line carries flux.
+
 
 ## Ghost paths
 

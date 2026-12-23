@@ -59,6 +59,10 @@ class ImagingRequestV1(StrictModel):
     spectral_weights: tuple[Annotated[float, Field(gt=0, strict=True)], ...] | None = Field(
         None, min_length=1, description="Positive relative weights in wavelengths_nm order for polychromatic imaging. "
         "Omitted: the source's relative powers, normalized over the selected lines.")
+    spectral_normalization: Literal["PER_LINE_DC", "TRANSMITTED_FLUX"] = Field(
+        "PER_LINE_DC", description="How polychromatic imaging weighs the lines. PER_LINE_DC: the spectral weights alone, each line "
+        "normalized at zero frequency. TRANSMITTED_FLUX: the weights are incident power per unit area of the launch plane and each "
+        "line also counts by the area-integrated transmission of its pupil (interfaces, coatings, samples and bulk loss along each ray).")
     convergence: bool = Field(
         True, description="Repeat the analysis with twice the rays per axis: each value is the finer grid's, with how far the two "
         "grids differ (its convergence). False: the analysis runs once, on launch_grid rays: the values are that grid's, each "
@@ -77,6 +81,8 @@ class ImagingRequestV1(StrictModel):
             raise ValueError("include_psf_map needs the diffraction quantities (diffraction true)")
         if self.polychromatic and not self.diffraction:
             raise ValueError("polychromatic needs diffraction true")
+        if self.spectral_normalization != "PER_LINE_DC" and not self.polychromatic:
+            raise ValueError("spectral_normalization TRANSMITTED_FLUX needs polychromatic true")
         if self.spectral_weights is not None:
             if not self.polychromatic or self.wavelengths_nm is None or len(self.wavelengths_nm) != len(self.spectral_weights):
                 raise ValueError("spectral_weights needs polychromatic true and one weight per entry in wavelengths_nm")
