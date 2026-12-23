@@ -28,15 +28,25 @@ def _finite(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _components(sample: object, otf: bool) -> tuple[float, ...] | None:
+    """An OTF sample is one (real, imaginary) pair. A missing component leaves a gap."""
+    if otf:
+        if isinstance(sample, (list, tuple)) and len(sample) == 2 and all(_finite(x) for x in sample):
+            return tuple(sample)
+        return None
+    return (sample,) if _finite(sample) else None
+
+
 def _curve(ref: str, arrays: dict[str, object]) -> str:
     values = arrays[ref]
-    count = _point_count(values)
-    parts = ["1 pt" if count == 1 else f"{count} pts"]
     prefix, dot, name = ref.rpartition(".")
+    tokens = name.split("_")
+    otf = "otf" in tokens
+    transfer = (otf or "mtf" in tokens) and isinstance(values, (list, tuple))
+    count = len(values) if transfer else _point_count(values)
+    parts = ["1 pt" if count == 1 else f"{count} pts"]
     axis = arrays.get(f"{prefix}{dot}frequencies_cyc_per_mm")
-    if not ("mtf" in name.split("_")
-            and isinstance(axis, (list, tuple)) and axis and all(_finite(f) for f in axis)
-            and isinstance(values, (list, tuple)) and len(values) == len(axis)):
+    if not (transfer and isinstance(axis, (list, tuple)) and axis and len(axis) == count and all(_finite(f) for f in axis)):
         return parts[0]
 
     # The request can specify frequencies in any order. Keep null samples in place so interpolation
@@ -47,15 +57,21 @@ def _curve(ref: str, arrays: dict[str, object]) -> str:
         i = next((j for j, (x, _) in enumerate(samples) if x >= frequency), None)
         if i is None:
             continue
-        x, y = samples[i]
-        if not _finite(y):
+        x, sample = samples[i]
+        components = _components(sample, otf)
+        if components is None:
             continue
         if x != frequency:
-            if i == 0 or not _finite(samples[i - 1][1]):
+            if i == 0:
                 continue
-            left, previous = samples[i - 1]
-            y = previous + (y - previous) * (frequency - left) / (x - left)
-        parts.append(f"@{frequency}={y:.6g}")
+            left, sample = samples[i - 1]
+            previous = _components(sample, otf)
+            if previous is None:
+                continue
+            weight = (frequency - left) / (x - left)
+            components = tuple(a + (b - a) * weight for a, b in zip(previous, components))
+        value = ",".join(f"{y:.6g}" for y in components)
+        parts.append(f"@{frequency}=({value})" if otf else f"@{frequency}={value}")
     return ", ".join(parts)
 
 

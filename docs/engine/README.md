@@ -947,9 +947,10 @@ response computed from its liquid-crystal cell comes from os-optics-lc (see *Com
 os-optics results imaging RUN --monitor image [--request imaging.json] > imaging.json
 ```
 
-For a short MTF report, add `--format text` and omit the file redirection. Each curve's line gives its state,
+For a short MTF and OTF report, add `--format text` and omit the file redirection. Each curve's line gives its state,
 point count, frequency range and values at 50 and 100 cycles/mm when available, with linear interpolation
-between adjacent samples. The default `--format json` keeps the complete analysis.
+between adjacent samples. An OTF pair `(real,imaginary)` counts as one sample. The default `--format json`
+keeps the complete analysis.
 
 `imaging` traces every field of a run (each beam source's spectral line) again with a dense square grid of rays that fills the
 system's aperture stop uniformly -- a point object -- and reads the rays at the image plane. Per field it reports the image-space

@@ -191,10 +191,11 @@ window faces, with a bound on the light of the ghosts not listed. Both commands 
 evidence, model validity checks and a completeness statement.
 
 To read the MTF at 50 or 100 cycles/mm, use `results imaging` with `--format text`.
-Each quantity with a `values_ref` gets one line with its state and point count. MTF lines show
-the frequency range and `@50` and `@100` values where available. The command uses exact samples
-or linearly interpolates between adjacent samples. It skips frequencies outside the range
-and gaps with missing values. A geometric MTF marked `OUT_OF_MODEL_SCOPE` and `ESTIMATE`
+Each quantity with a `values_ref` gets one line with its state and point count. MTF and OTF
+lines show the frequency range and `@50` and `@100` values where available. Each polychromatic
+OTF sample counts once and appears as `(real,imaginary)`. The command uses exact samples or
+linearly interpolates each component between adjacent samples. It skips frequencies outside the
+range and gaps with missing values. A geometric MTF marked `OUT_OF_MODEL_SCOPE` and `ESTIMATE`
 keeps its reason and guidance on the same line. Use `--format json` for all samples and scalar quantities.
 
 During an automatic pupil search, if some rays are blocked but others at the launch disc's rim still

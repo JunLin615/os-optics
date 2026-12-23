@@ -14,7 +14,8 @@ from os_optics.contracts.analysis import Quantity
 from os_optics.contracts.basis import ValidityCheck, ValueBasis
 
 
-def test_focus_imaging_default_json_and_text_curves(tmp_path, capsys):
+def test_focus_imaging_default_json_and_text_curves(tmp_path, capsys, real_catalog_store):
+    # The small fixture catalog puts the focus lens coating outside its range on the dense pupil.
     project, run = tmp_path / "focus.json", tmp_path / "run"
     assert main(["project", "example", "--kind", "focus"]) == 0
     project.write_text(capsys.readouterr().out, encoding="utf-8")
@@ -75,6 +76,19 @@ def test_summary_omits_samples_outside_the_resolved_range(axis, values):
                    arrays={"A#0.frequencies_cyc_per_mm": axis, q.values_ref: values})
     text = imaging_summary(doc)
     assert f"{len(values)} pts" in text and "cyc/mm" in text and "@" not in text
+
+
+def test_complex_transfer_samples_interpolate_as_pairs_and_keep_missing_points():
+    ref = "S.light#poly.otf_sagittal"
+    q = Quantity(quantity_id=ref, name="OTF", state="KNOWN", values_ref=ref)
+    doc = document("IMAGING", "1", {}, completed(), quantities=(q,), arrays={
+        "S.light#poly.frequencies_cyc_per_mm": [110, 25, 120, 75, 95],
+        ref: [[0.1, -0.2], [0.0, 0.5], None, [-0.5, -0.25], None],
+    })
+    before = doc.model_dump_json()
+    line = imaging_summary(doc)
+    assert "5 pts, 25-120 cyc/mm, @50=(-0.25,0.125)" in line and "@100" not in line
+    assert doc.model_dump_json() == before
 
 
 def test_focal_field_pixels_are_counted_once_without_an_mtf_axis():

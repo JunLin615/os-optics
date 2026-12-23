@@ -1000,7 +1000,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     image.add_argument("--monitor", required=True, help="the image plane (an observation plane id)")
     image.add_argument("--request", help="the request JSON file ('os-optics schema imaging-request' prints its schema); omitted: every field with the defaults")
     image.add_argument("--format", choices=("json", "text"), default="json",
-                       help="full JSON document (default) or one text line per array quantity, with MTF at 50 and 100 cycles/mm where available")
+                       help="full JSON document (default) or one text line per array quantity, with MTF and OTF at 50 and 100 cycles/mm where available")
     image.set_defaults(handler=_imaging)
     radiometry = sub.add_parser(
         "radiometry", help="integrate direct relative illumination at image radii or over annuli",
