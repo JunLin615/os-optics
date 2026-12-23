@@ -210,13 +210,15 @@ def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimen
     places = {"DRAWING_DIR": str(tmp_path / "remedy-drawing")}
     edit, draw, preview, view, bom = (_command(argv, **places) for argv in doc["next_argv"])
     code, doc, _ = run(*edit, mechanical=None)
-    assert code == 0 and doc["revision"] == 2 and doc["status"] in ("READY", "READY_WITH_WARNINGS"), doc
+    assert code == 0 and doc["revision"] == 2 and doc["status"] == "READY" and doc["findings"] == [], doc
     code, items, _ = run("assembly", "plan", "show", plan, "--items")
     lens = next(i for i in items["items"] if i["item_id"] == "opt-1")
     assert lens["mounting"] == "CHAIN" and lens["supply"] == "OPENSCI" and len(lens["chain"]) == 3
     assert items["board"] == BOARD_300X150  # the edit keeps the board the derive chose
+    code, checked, _ = run("assembly", "plan", "check", plan)
+    assert code == 0 and checked["recorded_status"] == checked["status"] == "READY" and checked["findings"] == []
     code, doc, _ = run(*draw, mechanical=None)
-    assert code in (0, 2), doc  # the revision-2 drawing
+    assert code == 0 and doc["drawing_status"] == "DETAILED_ASSEMBLY_DRAWING" and doc["delivery_ready"], doc
     assert (tmp_path / "remedy-drawing" / "assembly_drawing.svg").is_file()
     code, doc, _ = run(*preview, mechanical=None)
     assert code == 0 and doc["parts"] > 1 and (tmp_path / "preview.zip").is_file()

@@ -107,14 +107,19 @@ def test_ordinary_journey_with_a_declared_envelope(shell, tmp_path):
     project.write_text(json.dumps(example), encoding="utf-8")
     plan = tmp_path / "plan"
     derived = shell("assembly", "plan", "derive", str(project), "--out", str(plan))
-    assert derived["revision"] == 1 and derived["status"] in ("READY", "READY_WITH_WARNINGS")
+    assert derived["revision"] == 1 and derived["status"] == "READY" and derived["findings"] == []
     shown = shell("assembly", "plan", "show", str(plan), "--items")
     assert shown["content_digest"] == derived["content_digest"]
+    lens = next(i for i in shown["items"] if i.get("design_instance_id") == "L1")
+    assert (lens["supply"], lens["mounting"], lens["chain"]) == ("OPENSCI", "CHAIN", ["mnt-1", "pst-1", "hld-1"])
+    checked = shell("assembly", "plan", "check", str(plan))
+    assert checked["recorded_status"] == checked["status"] == "READY" and checked["findings"] == []
     preview = shell("assembly", "plan", "preview", str(plan), "--out", str(tmp_path / "preview.zip"))
     assert preview["manifest_schema_version"] == "3.1" and (tmp_path / "preview.zip").is_file()
     shell("view", str(plan), "--snapshot", str(tmp_path / "snap"))
     assert (tmp_path / "snap" / "iso.png").is_file()
     drawn = shell("assembly", "plan", "draw", str(plan), "--out", str(tmp_path / "drawing"))
+    assert drawn["drawing_status"] == "DETAILED_ASSEMBLY_DRAWING" and drawn["validation_status"] == "PASS"
     assert drawn["delivery_ready"] and (tmp_path / "drawing" / "assembly_drawing.pdf").is_file()
     shell("assembly", "plan", "bom", str(plan), "--purchase", "--out", str(tmp_path / "bom.json"))
     body = PurchaseBomV2.model_validate(json.loads((tmp_path / "bom.json").read_bytes()))
@@ -131,7 +136,7 @@ def test_ordinary_journey_with_a_declared_envelope(shell, tmp_path):
     intrusions = [f for f in into["findings"] if f["code"] == "RESERVED_SPACE_INTRUSION"]
     assert ["env-1", "hld-1"] in [f["item_ids"] for f in intrusions] and into["project_changed"]
     back = shell.edit(plan, {"op": "move_optic", "item_id": "opt-1", "delta_design_mm": [0.0, -25.0, 0.0]})
-    assert "RESERVED_SPACE_INTRUSION" not in _codes(back)
+    assert back["status"] == "READY" and back["findings"] == []
     design = DesignBomV1.model_validate(shell("assembly", "plan", "bom", str(plan), "--design"))
     envelope = next(line for line in design.lines if line.role == "DECLARED_ENVELOPE")
     assert envelope.supply == "CUSTOMER_OWNED" and envelope.item_ids == ("env-1",)

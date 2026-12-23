@@ -71,7 +71,7 @@ def test_readme_python_block_runs(index, monkeypatch, capsys, tmp_path):
         return
     if "derive_plan" in BLOCKS[index]:  # the local plan: derived, edited, checked, drawn, and its purchase BOM
         lines = out.splitlines()
-        assert lines[0].split()[0] in ("READY", "READY_WITH_WARNINGS")
+        assert lines[0].split()[0] == "READY"
         purchased = ast.literal_eval(lines[1])
         assert [purpose for _, _, purpose in purchased].count("SPARE") == 1 and purchased[-1][1:] == (1, "SPARE")
         assert namespace["drawing"].written and namespace["report"]["source"]["revision"] == 2

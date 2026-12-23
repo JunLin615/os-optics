@@ -188,8 +188,8 @@ def test_reference_plan_light_source_beside_board_has_no_placement_finding(tmp_p
     source = next(i for i in revision.items if i.supply_reason is not None and i.supply_reason.value == "CUSTOMER_LIGHT_SOURCE")
     assert not on_board(revision, source)  # the source stands beside the board: exempt
     assert not placement(revision.findings)
-    assert revision.status.state.value == "READY_WITH_WARNINGS"  # as before: the layout check's beam-axis warning only
-    assert {f.code.value for f in revision.findings if f.severity.value != "INFO"} == {"BEAM_AXIS_OBSTRUCTED"}
+    assert revision.status.state.value == "READY"
+    assert all(f.severity.value == "INFO" for f in revision.findings)
 
 
 # ------------------------------------------------------------------------------------------------ the levers

@@ -27,6 +27,21 @@ def test_committed_fixtures_equal_the_builder():
         assert (FIXTURE_DIR / name).read_bytes() == data, f"{name} is stale: run python tests/generate_fixtures.py mechanical"
 
 
+def test_xy_mount_visual_keeps_the_full_clear_aperture():
+    """An unobstructed axis alone would also pass with a pinhole. Check clearance across the 22 mm opening."""
+
+    catalog = load_mechanical_catalog((FIXTURE_DIR / OPENSCI_FIXTURE).read_bytes())
+    mount = catalog.identity("OS-MECH-TEST-LENS-MOUNT-XY-D25")
+    (sleeve,) = [p for p in mount.visual if p.kind == "CYLINDER"]
+    assert sleeve.axis == "x" and tuple(sleeve.base_mm[1:]) == (0, mount.centre_height_mm)
+    assert 2 * sleeve.inner_radius_mm == mount.holds.clear_aperture_mm == 22
+    for bar in (p for p in mount.visual if p.kind == "BOX"):
+        # Distance from the optical axis to the closest point of this bar in the yz plane.
+        dy = max(0, bar.min_mm[1], -bar.max_mm[1])
+        dz = max(0, bar.min_mm[2] - mount.centre_height_mm, mount.centre_height_mm - bar.max_mm[2])
+        assert dy**2 + dz**2 >= sleeve.inner_radius_mm**2
+
+
 def test_fixtures_are_synthetic_and_carry_no_private_vocabulary():
     for name in (OPENSCI_FIXTURE, USER_FIXTURE):
         document = json.loads((FIXTURE_DIR / name).read_bytes())
