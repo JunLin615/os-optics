@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import derive_helpers as h
+import kernel_fixture as k
 import pytest
 from plan_helpers import BOARD_300, LENS, MECHANICAL, codes, finding, hardware
 
@@ -168,6 +169,38 @@ def test_refused_candidate_keeps_the_turned_holder_on_the_board():
     assert revision.status.state.value == "INCOMPLETE"
     assert "PART_OUTSIDE_BREADBOARD" not in codes(revision)
     assert hardware(revision, "opt-1")["POST_HOLDER"].placement.fixation.board_holes
+
+
+@pytest.mark.parametrize("z", [-110, 0])
+def test_refused_candidate_keeps_turned_holders_out_of_customer_reserved_space(z):
+    project = h.with_hwp(h.project(), gap_mm=-19)
+    next(c for c in project["components"] if c["instance_id"] == "HWP")["nominal_pose"]["position_mm"] = [19, 38, z]
+    project["components"].append(custom_lens()["components"][-1])
+    revision = derive(project, customer_owned=("HWP",), budget={"max_chain_placements": 1, "max_geometry_checks": 1})
+    assert {"DERIVE_FELL_BACK", "SEARCH_BUDGET_EXHAUSTED"} <= codes(revision)
+    assert "RESERVED_SPACE_INTRUSION" not in codes(revision)
+    assert revision.status.state.value == "INCOMPLETE"
+
+
+def test_refused_candidate_keeps_the_turned_holder_out_of_a_second_beam():
+    project = custom_lens()
+    axis = list(k.look((0.0, -1.0, 0.0)))
+    project["components"].append({
+        **project["components"][0], "instance_id": "SRC2",
+        "nominal_pose": {"position_mm": [18, 120, -122], "quaternion_wxyz": axis},
+    })
+    project["observations"].append({
+        **project["observations"][0], "observation_id": "low_beam",
+        "pose": {"position_mm": [18, -120, -122], "quaternion_wxyz": axis},
+        "aperture": {"center_offset_mm": [0, 0], "shape": "circle", "radius_mm": 1.0},
+    })
+    refused = derive(project, budget={"max_chain_placements": 1, "max_geometry_checks": 1})
+    assert {"DERIVE_FELL_BACK", "SEARCH_BUDGET_EXHAUSTED"} <= codes(refused)
+    assert "BEAM_AXIS_OBSTRUCTED" not in codes(refused)
+    assert refused.status.state.value == "INCOMPLETE"
+    placed = derive(project)
+    check_fit(placed, "CUST", 300)
+    assert "BEAM_AXIS_OBSTRUCTED" not in codes(placed)
 
 
 def test_rederive_respects_board_and_mount_pins(tmp_path):

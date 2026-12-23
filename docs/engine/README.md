@@ -2099,7 +2099,8 @@ outside the board, it retries the chosen supports with every non-source origin i
 volume. The retry respects the search budget, board limits, pins, fixation checks and delivered adjustments. If it fails,
 the first layout stands and `PLACEMENT_OUTSIDE_BOARD` identifies each affected anchor. A refused search's per-chain
 candidate retries missing origins only on an allowed board. It retains the original candidate if the new fixing holes
-leave a holder unfixed or the turned supports cross the board edge or clash. Light sources may stand beside the board.
+leave a holder unfixed or the turned supports cross the board edge, clash, obstruct a beam or intrude into a
+customer's reserved space. Light sources may stand beside the board.
 
 When no hardware fits, the plan is still written and its findings say what did not fit and why. The plan
 directory keeps every revision (`revisions/r0001.json` ...), the Projects they bind, the journal (`history.jsonl`) and

@@ -831,20 +831,21 @@ class _PlanBuilder(ChainBuilder):
                 return board, True
         return allowed[-1], False
 
-    def _supports_fit(self, board: KBoard, placements: Iterable[ChainPlacement]) -> bool:
+    @staticmethod
+    def _supports_fit(space: kernel._Placement, placements: Iterable[ChainPlacement]) -> bool:
         """Check the actual fork directions after a candidate shift changes the nearest holes."""
 
-        space = kernel._Placement(board, self.kcatalog.policy, ())
-        for p in placements:
+        for index, p in enumerate(placements, start=1):
             if not p.resolved:
                 continue
             if p.hole is None:
                 return False
             bodies = chain_bodies(p.mount, p.post, p.holder, p.poses)  # type: ignore[arg-type]
             boxes = [b for group in bodies.values() for b in group]
-            if not space.inside(boxes) or space.clash(boxes, p.instance_id) is not None:
+            chain = f"c{index}"  # disjoint from the reserved x* keys, even for a design instance named x1
+            if not space.inside(boxes) or space.clash(boxes, chain) is not None or space.blocked(boxes, p.instance_id) is not None:
                 return False
-            space._place(p.instance_id, {p.instance_id: boxes})
+            space._place(chain, {chain: boxes})
         return True
 
     def fallback(self, request: Any, refusal: AssemblyResolutionRefusal) -> None:
@@ -907,7 +908,10 @@ class _PlanBuilder(ChainBuilder):
             alternative, holds, size, offset = fit(points)
             if holds and self._allowed(alternative):
                 trial = place(alternative, offset)
-                if self._supports_fit(alternative, trial.values()):
+                reserved = kernel._reserved_bodies(request.externals, self.yaw, lift)
+                beams = kernel._beam_segments(paths, self.yaw, lift)
+                space = kernel._Placement(alternative, policy, kernel._shifted_segments(beams, offset))
+                if space.reserve(kernel._shifted(reserved, offset)) and self._supports_fit(space, trial.values()):
                     board, fits, footprint, shift = alternative, holds, size, offset
                     placements = trial
         self.translation = (shift[0], shift[1], lift)

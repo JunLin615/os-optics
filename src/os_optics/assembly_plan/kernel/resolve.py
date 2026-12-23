@@ -872,6 +872,23 @@ def reserved_key(n: int) -> str:
     return pk(f"x{n}", RESERVED)
 
 
+def _beam_segments(paths: Sequence[BeamPathV2], orientation: Quat, lift: float) -> list[tuple[Vec3, Vec3, frozenset[str]]]:
+    """Beam axes and their endpoints' instance ids before the board translation."""
+
+    segments = []
+    for path in paths:
+        points = [rotate(orientation, point) for point in path.points_design]
+        points = [(p[0], p[1], p[2] + lift) for p in points]
+        for k in range(len(points) - 1):
+            segments.append((points[k], points[k + 1], frozenset({path.through[k], path.through[k + 1]})))
+    return segments
+
+
+def _shifted_segments(segments: Sequence[tuple[Vec3, Vec3, frozenset[str]]], t: tuple[float, float]) -> list[tuple[Vec3, Vec3, frozenset[str]]]:
+    shift = (t[0], t[1], 0.0)
+    return [(add(p0, shift), add(p1, shift), ends) for p0, p1, ends in segments]
+
+
 def _reserved_bodies(externals: Sequence[ExternalRequest], orientation: Quat, lift: float) -> dict[str, list[YawBox]]:
     """The reserved space of every customer-supplied component with a known envelope, before the plan translation:
     its envelope cylinder (as a box) and the column below it down to the board top (lab z = 0). A component whose axis
@@ -1585,7 +1602,7 @@ def _layout_at(
     if not search.budget.admit():
         raise _BudgetExhausted()
     search.charge(len(beam_segments))
-    shifted_segments = [(add(p0, (t[0], t[1], 0.0)), add(p1, (t[0], t[1], 0.0)), ends) for p0, p1, ends in beam_segments]
+    shifted_segments = _shifted_segments(beam_segments, t)
     ctx = (board, yaw, lift, t, tuple(plans), tuple(beam_segments), reserved or {})
     if search.backtracking and (bucket, sigs) not in search.unbounded_placed:
         # first on the hole lattice continued without edge: when no placement exists there, none exists on any board of
@@ -2305,15 +2322,11 @@ def _relayout_on(search: _Search, failure: dict[str, Any], catalog: KernelCatalo
             moved_plans.append(_plan_chain(_optic_with_yaw(optic, plan.optic.chain_key, yaw), plan.mount, lift, catalog))
         except _ChainFailure:
             return None
-    relative = []
-    for path in paths:
-        points = [rotate(yaw, point) for point in path.points_design]
-        points = [(point[0], point[1], point[2] + lift) for point in points]
-        relative.extend((points[k], points[k + 1], frozenset({path.through[k], path.through[k + 1]})) for k in range(len(points) - 1))
+    relative = _beam_segments(paths, yaw, lift)
     reserved = _reserved_bodies(request.externals, yaw, lift)
 
     def place(at: tuple[float, float]) -> tuple[bool, dict[str, Any] | None]:
-        segments = [(add(p0, (at[0], at[1], 0.0)), add(p1, (at[0], at[1], 0.0)), ends) for p0, p1, ends in relative]
+        segments = _shifted_segments(relative, at)
         state = _Placement(board, policy, segments, charge)
         state.unbounded = True
         state.reserve(_shifted(reserved, at))
@@ -3052,11 +3065,7 @@ def _fit_board(search: _Search, failure: dict[str, Any], catalog: KernelCatalog,
             except _ChainFailure:
                 variants[orientation] = None
                 return None
-            relative = []
-            for path in paths:
-                points = [rotate(orientation, point) for point in path.points_design]
-                points = [(point[0], point[1], point[2] + lift) for point in points]
-                relative.extend((points[k], points[k + 1], frozenset({path.through[k], path.through[k + 1]})) for k in range(len(points) - 1))
+            relative = _beam_segments(paths, orientation, lift)
             reserved = _reserved_bodies(request.externals, orientation, lift)
             boxes = [b for plan in plans for bs in _chain_bodies(plan, (0.0, 0.0), None).values() for b in bs] + [b for bs in reserved.values() for b in bs]
             variants[orientation] = (plans, relative, reserved, plan_bounds(boxes))
@@ -3072,7 +3081,7 @@ def _fit_board(search: _Search, failure: dict[str, Any], catalog: KernelCatalog,
             if (x1 - x0) + margin > board.size_x_mm + _EPS or (y1 - y0) + margin > board.size_y_mm + _EPS:
                 continue
             for at in _translation_candidates(plans, board, bounds, charge, limit=search.catalog.policy.max_translations)[:FIT_TRANSLATIONS]:
-                segments = [(add(p0, (at[0], at[1], 0.0)), add(p1, (at[0], at[1], 0.0)), ends) for p0, p1, ends in relative]
+                segments = _shifted_segments(relative, at)
                 state = _Placement(board, policy, segments, charge)
                 if not state.reserve(_shifted(reserved, at)) or not _DepthFirst(plans, at, board, state, _no_charge_placement, FIT_BACKTRACKS).run():
                     continue
@@ -4075,12 +4084,7 @@ def _realize(
             if search.conflicts[memo]:
                 raise _ChainFailure(optic.chain_key, "INTRA_CHAIN_COLLISION", {"pairs": search.conflicts[memo]})
             plans.append(search.plans[memo])
-        segments: list[tuple[Vec3, Vec3, frozenset[str]]] = []
-        for path in paths:
-            pts = [rotate(orientation, p) for p in path.points_design]
-            pts = [(p[0], p[1], p[2] + lift) for p in pts]
-            for k in range(len(pts) - 1):
-                segments.append((pts[k], pts[k + 1], frozenset({path.through[k], path.through[k + 1]})))
+        segments = _beam_segments(paths, orientation, lift)
         return plans, segments, _reserved_bodies(request.externals, orientation, lift)
 
     turned = snap_quat(q_mul(QUARTER_TURN, yaw))
