@@ -187,13 +187,14 @@ def _cylinder(group: _Group, prim: Any, segments: int) -> None:
 
 
 def board_hole_markers(origin_xy_mm: tuple[float, float], pitch_mm: tuple[float, float], count: tuple[int, int],
-                       top_z_local_mm: float, radius_mm: float) -> tuple[Primitive, ...]:
-    """Thin dark discs flush with the board top, one per grid hole, in the board's own frame."""
+                       top_z_local_mm: float, radius_mm: float, *, slab_thickness_mm: float | None = None) -> tuple[Primitive, ...]:
+    """Thin dark discs on the board top. Keep the marker bases inside even a very thin customer slab."""
 
+    depth = HOLE_MARKER_DEPTH_MM if slab_thickness_mm is None else min(HOLE_MARKER_DEPTH_MM, slab_thickness_mm)
+    height = HOLE_MARKER_HEIGHT_MM - (HOLE_MARKER_DEPTH_MM - depth)
     return tuple(
-        Primitive(kind="CYLINDER", finish=FinishV1.DARK.value, axis="z", length_mm=HOLE_MARKER_HEIGHT_MM, radius_mm=radius_mm,
-                  base_mm=(origin_xy_mm[0] + i * pitch_mm[0], origin_xy_mm[1] + j * pitch_mm[1],
-                           top_z_local_mm - HOLE_MARKER_DEPTH_MM))
+        Primitive(kind="CYLINDER", finish=FinishV1.DARK.value, axis="z", length_mm=height, radius_mm=radius_mm,
+                  base_mm=(origin_xy_mm[0] + i * pitch_mm[0], origin_xy_mm[1] + j * pitch_mm[1], top_z_local_mm - depth))
         for i in range(count[0]) for j in range(count[1])
     )
 
