@@ -58,6 +58,7 @@ os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --ru
 `os-optics assembly plan show PLAN` 先检查整个目录。`--items` 列出每个条目的供应方、采购、链、面包板孔和调整范围。`--revision N` 显示较早的修订版，`--json` 打印修订版文档。`history PLAN` 打印日志。
 
 写入中断可能导致 `plan.json` 缺失或落后于日志。如果仅此副本不符，打开方案时会在写锁下再次核验目录，恢复副本并在标准错误流中报告恢复的修订号。
+如果进程突然退出后留下 `plan.lock`，先等待使用该方案的命令结束。确认没有进程使用该方案后，才可移除遗留的锁文件，再运行 `os-optics assembly plan show PLAN`。
 若副本无法写入，命令以 66 退出并给出恢复说明。确认所有写入进程均已停止后，将日志最后一条记录指定的修订文件（例如 `revisions/r0002.json`）复制到 `plan.json`。
 若日志、修订文件或绑定的 Project 校验失败，命令以 66 退出，不会尝试上述修复。
 

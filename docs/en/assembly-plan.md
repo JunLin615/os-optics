@@ -59,6 +59,9 @@ The printed commands come in three forms: `next` (texts for your default shell),
 
 An interrupted write can leave `plan.json` missing or behind the journal. If only this copy differs, opening the plan
 checks it again under the write lock and restores the copy. The command reports the restored revision on stderr.
+If a process stopped abruptly and left `plan.lock`, wait for any command using the plan to finish.
+Only remove the leftover lock once you have confirmed that no process is using the plan. Then run
+`os-optics assembly plan show PLAN` again.
 If the copy cannot be written, exit 66 includes recovery instructions. Once all writers have stopped, copy the
 revision named by the last journal entry (for example `revisions/r0002.json`) to `plan.json`. If the journal,
 revisions or bound Projects fail verification, the command exits 66 without attempting this repair.

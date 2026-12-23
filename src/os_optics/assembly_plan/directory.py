@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -57,7 +58,12 @@ def _replace(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.partial")
     temporary.write_bytes(data)
-    temporary.replace(path)
+    try:
+        temporary.replace(path)
+    except OSError:
+        with suppress(OSError):
+            temporary.unlink(missing_ok=True)
+        raise
 
 
 def revision_bytes(revision: AssemblyPlanRevisionV1) -> bytes:
@@ -214,11 +220,21 @@ class PlanDirectory:
         except AssemblyPlanError as exc:
             return exc.problems, None
         head = lines[-1].result_revision
+        last_write = 0
         for seq, line in enumerate(lines, start=1):
             if line.seq != seq:
                 problems.append(f"{HISTORY_FILE}: line {seq} has seq {line.seq}")
-            if line.result_revision > head:
-                problems.append(f"{HISTORY_FILE}: line {seq} names revision {line.result_revision} above the head {head}")
+            # A replay can report an earlier revision but cannot create a missing one.
+            if line.result.replayed:
+                if line.result_revision > last_write:
+                    problems.append(f"{HISTORY_FILE}: line {seq} replays an unwritten revision")
+            else:
+                last_write += 1
+                if line.result_revision != last_write:
+                    problems.append(f"{HISTORY_FILE}: line {seq} must record revision {last_write}")
+        if last_write != head:
+            problems.append(f"{HISTORY_FILE}: the last entry does not name the head revision {last_write}")
+            return problems, None
         parent: str | None = None
         revisions: dict[int, AssemblyPlanRevisionV1] = {}
         head_bytes: bytes | None = None
@@ -252,7 +268,7 @@ class PlanDirectory:
                 expected_base = revision.revision - 1 if revision.revision > 1 else None
                 if (line.base_revision, line.base_digest) != (expected_base, revision.parent_digest):
                     problems.append(f"{HISTORY_FILE}: line {line.seq} does not name the revision's parent")
-                if (line.result.base_digest != line.base_digest or line.result.revision != line.result_revision
+                if (line.kind != revision.origin or line.result.base_digest != line.base_digest or line.result.revision != line.result_revision
                         or line.result.content_digest != line.result_digest or line.result.plan_id != revision.plan_id
                         or line.project_hash != revision.bindings.project.project_hash.digest
                         or line.result.project_hash != line.project_hash or line.result.op_id != line.op_id):

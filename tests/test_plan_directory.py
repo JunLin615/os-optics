@@ -174,6 +174,14 @@ def test_a_recovery_never_overwrites_a_newer_writer_or_an_unsafe_staging_path(tm
     assert caught.value.code is AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT
     assert copy.read_bytes() == b"{}" and staging.is_dir()
     staging.rmdir()
+    unrelated = tmp_path / "unrelated"
+    unrelated.write_bytes(b"kept")
+    staging.hardlink_to(unrelated)
+    with pytest.raises(ap.AssemblyPlanError) as caught:
+        ap.open_plan(plan.path)
+    assert caught.value.code is AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT
+    assert staging.samefile(unrelated) and unrelated.read_bytes() == b"kept" and copy.read_bytes() == b"{}"
+    staging.unlink()
     enter = PlanLock.__enter__
 
     def another_writer(lock):
@@ -206,6 +214,56 @@ def test_repair_checks_the_journal_parent_and_copies_verified_bytes(tmp_path):
     head.write_bytes(head.read_bytes() + b"\n")
     assert ap.open_plan(plan.path).verify() == []
     assert copy.read_bytes() == head.read_bytes()
+
+
+def test_recovery_needs_a_contiguous_journal_of_actual_writes(tmp_path):
+    plan = derive(tmp_path)
+    for pinned in (True, False):
+        plan.edit([{"op": "pin", "item_id": "mnt-1", "pinned": pinned}])
+    root = plan.path
+    journal = root / "history.jsonl"
+    first, second, third = map(json.loads, journal.read_bytes().splitlines())
+    copy = root / "plan.json"
+    previous = (root / "revisions" / "r0002.json").read_bytes()
+    copy.write_bytes(previous)
+
+    def write(*lines):
+        journal.write_bytes(b"".join(json.dumps(dict(line, seq=i)).encode() + b"\n" for i, line in enumerate(lines, 1)))
+
+    for entries in ((second, third), (first, third), (second, first, third), (first, second, second, third),
+                    (first, dict(second, kind=first["kind"]), third)):
+        write(*entries)
+        with pytest.raises(ap.AssemblyPlanError) as caught:
+            ap.open_plan(root)
+        assert caught.value.code is AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT
+        assert copy.read_bytes() == previous
+    # A replay reports an existing revision and advances only the line number.
+    write(first, second, dict(second, result=dict(second["result"], replayed=True)), third)
+    assert ap.open_plan(root).recovered_revision == 3
+    assert copy.read_bytes() == (root / "revisions" / "r0003.json").read_bytes()
+
+
+def test_failed_head_replace_releases_the_lock_and_its_staging_file(tmp_path, monkeypatch):
+    plan = derive(tmp_path)
+    copy = plan.path / "plan.json"
+    copy.write_bytes(b"{}")
+    temporary = plan.path / ".plan.json.partial"
+    replace = type(copy).replace
+
+    def refuse(path, target):
+        if path == temporary:
+            assert target == copy and (plan.path / "plan.lock").exists()
+            raise PermissionError("read-only destination")
+        return replace(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(copy), "replace", refuse)
+        with pytest.raises(ap.AssemblyPlanError) as caught:
+            ap.open_plan(plan.path)
+    assert "revisions/r0001.json" in caught.value.details["recovery"]
+    assert copy.read_bytes() == b"{}" and not (plan.path / "plan.lock").exists()
+    assert not temporary.exists()
+    assert ap.open_plan(plan.path).recovered_revision == 1
 
 
 def test_recovery_rechecks_the_journal_after_taking_the_lock(tmp_path, monkeypatch):

@@ -2096,6 +2096,9 @@ directory keeps every revision (`revisions/r0001.json` ...), the Projects they b
 lock, restores the copy and sets `OpenPlan.recovered_revision`. A normal open leaves that field at `None`.
 Use `open_plan(path, verify=False).verify()` for a read-only inspection. The `show` command reports a repair
 on stderr. Damage to the journal, a revision or a bound Project still gives exit 66.
+Each journal write advances the revision by one. A replay can refer to a recorded revision. If a writer
+stops abruptly, a remaining `plan.lock` prevents repair. Remove a leftover lock only after confirming
+that no process uses the plan, then retry `os-optics assembly plan show PLAN`.
 `history` prints the journal, and every item keeps its id (`opt-1`, `mnt-1`, `pst-1`, `hld-1`, `brd-1`,
 `cmp-1`, `env-1`) across revisions.
 
