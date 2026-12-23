@@ -53,6 +53,10 @@ os-optics results freshness run --project project.json
 | 结果时效 | `CURRENT`、`HISTORICAL` 或 `UNDETERMINED` 及原因代码 | 保存的运行是否对应给定 Project |
 | 商业结果 | 配置或订单命令的响应 | 在该操作条件下哪些内容可以采购或下单 |
 
+运行摘要和 `manifest.json` 中的 `status_note` 说明了整体诊断的严重程度。例如，一个目标未通过、另一个目标通过时，
+运行的 `status` 可以是 `FAIL`，同时有目标显示 `PASS`。要判断各项目标是否达标，请查看运行摘要中的
+`targets[].assessment`。在已保存的运行中，可查看 `local_validation.json` 中的 `simulation.target_outcomes[].assessment`。
+
 一个汇总 `PASS` 不能同时回答这五个问题。计算完成时，可选目标可能未满足，但仍有可用的科学量。
 应读取所用科学量或目标的适用性：无关的模型范围问题不会使所有结果失效。
 有界量应保留为区间；如果区间无法确定比较结果，目标应保留为无法判定。
