@@ -344,7 +344,11 @@ MY_AR,,900,30,0.022,0.006,0.968,0.993,0.2,0.5
   `above_review_ratio: true` and the optical-solid check reports INFO. Catalog models skip this review tier.
   A typical mounted lens has an edge thickness of 4% to 12% of the smaller clear diameter. In optical catalog
   `2026-12-03.1`, 945 of 1,872 glass gaps fell in this range. Seven exceeded one clear diameter, including
-  wide-flange aspheres. A ratio over 1 alone therefore does not establish an invalid solid. The
+  wide-flange aspheres. A ratio over 1 alone therefore does not establish an invalid solid.
+  The two review thresholds include equality. For these comparisons only, both import and solid checks allow
+  four units in the last place of the threshold for binary rounding. This keeps a 2.1 mm edge on a 6 mm clear
+  diameter at 35%. Solid checks also allow for rounding each vertex position when subtracting the two
+  coordinates. Explicit manufacturing limits and surface-crossing checks are unaffected. The
   review ratio is `edge_review_ratio` of the import (`import_prescription`, JSON option), of `inspect_optical_solids` /
   `check_project`, and `os-optics project solids --edge-review-ratio R`; declare a range with the directives above to
   have anything outside it refused.

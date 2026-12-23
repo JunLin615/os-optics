@@ -169,6 +169,38 @@ def test_a_ratio_just_above_a_threshold_does_not_read_as_the_threshold(thickness
     assert expected in issue.message
 
 
+@pytest.mark.parametrize("radius,thickness,review,severity", [
+    ("3", "2.1", 0.35, None), ("92.57", "64.799", 0.35, None), ("0.7", "0.4907", 0.3505, None),
+    ("1.4", "4.2", 0.35, "INFO"), ("3", "2.1000000001", 0.35, "INFO"), ("1.4", "4.2000000001", 0.35, "WARNING"),
+])
+def test_decimal_review_boundaries_agree_on_import_and_project_check(radius, thickness, review, severity):
+    text = ("surface,radius,thickness,material,semi_diameter\n"
+            f"1,inf,{thickness},GLASS,{radius}\n2,inf,10,,{radius}\n" + SINGLE_MATERIALS)
+    imported = import_prescription(text, model_id="thick", glass_source="inline", edge_review_ratio=review)
+    (row,) = imported.report["members"][0]["edge_thickness"]
+    assert row.get("above_review_ratio", False) == (severity == "INFO")
+    warnings = [w for w in imported.report["warnings"] if w["code"] == "EDGE_THICKNESS_IMPLAUSIBLE"]
+    assert bool(warnings) == (severity == "WARNING")
+    project = _gallery().project_compound({"ok": True, **imported.as_dict()})
+    report = json_api.check_project(project, edge_review_ratio=review)["optical_solids"]
+    assert report["status"] == "VALID"
+    found = [i for i in report["issues"] if i["code"] == "EDGE_THICKNESS_IMPLAUSIBLE"]
+    assert [i["severity"] for i in found] == ([severity] if severity else [])
+
+
+@pytest.mark.parametrize("radius,back,expected", [
+    ("3", "33.1", None), ("3", "33.1000000001", "INFO"),
+    ("1.4", "35.2", "INFO"), ("1.4", "35.2000000001", "WARNING"),
+])
+def test_review_levels_survive_subtracting_shifted_vertex_positions(radius, back, expected):
+    model = SurfaceSequenceModelV1.model_validate(
+        sequence([surface(1, "31", clear=radius), surface(2, back, clear=radius)], ["N-BK7"], edge=radius))
+    issues, _ = _issues(model)
+    assert [i.severity for i in issues] == ([expected] if expected else [])
+    catalog, _ = _issues(model, catalog=True)
+    assert [i.severity for i in catalog] == (["WARNING"] if expected == "WARNING" else [])
+
+
 def test_a_catalog_product_keeps_the_catalog_calibrated_limit():
     assert not [i for i in _issues(_thick("3.1"), catalog=True)[0] if i.code == "EDGE_THICKNESS_IMPLAUSIBLE"]
     (found,) = [i for i in _issues(_thick("12.2"), catalog=True)[0] if i.code == "EDGE_THICKNESS_IMPLAUSIBLE"]

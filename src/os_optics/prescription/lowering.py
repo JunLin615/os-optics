@@ -73,7 +73,7 @@ from .._vendor.shared_contracts.common.geometry import PoseV1
 from ..optical_solids.bodies import body_of
 from ..optical_solids.checks import (
     EDGE_MARGIN_MIN_MM, EDGE_THICKNESS_RATIO_LIMIT, EDGE_THICKNESS_REFERENCE, EDGE_THICKNESS_REVIEW_RATIO,
-    EDGE_TO_CLEAR_RATIO_LIMIT, edge_ratio_text, element_issues,
+    EDGE_TO_CLEAR_RATIO_LIMIT, edge_ratio_above, edge_ratio_text, element_issues,
 )
 from ..optical_solids.report import ERROR
 from .errors import ImportWarning, PrescriptionErrorCode as E, ProblemList, SourceLocation
@@ -633,11 +633,12 @@ class _Lowering:
                 ratio = thickness / diameter
                 fact = {"surfaces": [a.label, b.label], "medium": medium, "edge_thickness_mm": _fact(thickness),
                         "clear_diameter_mm": _s(diameter), "ratio_to_clear_diameter": _fact(ratio)}
-                if self.edge_review_ratio < float(ratio) <= EDGE_THICKNESS_RATIO_LIMIT:
+                beyond_catalog = edge_ratio_above(float(ratio), EDGE_THICKNESS_RATIO_LIMIT)
+                if not beyond_catalog and edge_ratio_above(float(ratio), self.edge_review_ratio):
                     fact["above_review_ratio"] = True  # a fact for review (stated only when it holds)
                 group.edge_thickness.append(fact)
                 what = f"element {group.member_id} (surfaces {group.labels}): the {medium} between surfaces {a.label} and {b.label}"
-                if float(ratio) > EDGE_THICKNESS_RATIO_LIMIT:  # beyond every published product: the outline is not the edge
+                if beyond_catalog:
                     self.warnings.append(ImportWarning(
                         "EDGE_THICKNESS_IMPLAUSIBLE", f"{what} is {_fact(thickness)} mm thick at its edge, "
                         f"{edge_ratio_text(float(ratio), EDGE_THICKNESS_RATIO_LIMIT)} of its clear diameter "
