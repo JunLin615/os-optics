@@ -45,9 +45,14 @@ Field model (scalar, Fraunhofer):
    bounded and no field, or with an open relative phase) is taken as an equal split for the maps, which are then an
    estimate, and every summed relative power states its bounds over every polarization (``*_bounds``, reason
    ``POLARIZATION_UNKNOWN``): its two components add in irradiance, so the value lies between the beam all along ``a_t``
-   and all along ``b_t``, ``value +/- sum |P_a - P_b| / 2`` over such beams. Each pixel's aperture radiates about the
-   specular direction: ``E(alpha, beta) = (a_x a_y / lambda) sinc(a_x (alpha - alpha_0) / lambda) sinc(a_y (beta - beta_0)
-   / lambda)``.
+   and all along ``b_t``, ``value +/- sum |P_a - P_b| / 2`` over such beams. A table response that states each level's
+   reflection matrix ``M`` (``optics.modulator.level_jones``) maps every pixel's ``(a_t, b_t)`` field by its level's ``M``
+   instead (``_matrix_fields``): a stated polarization leaves as the coherent ``field_a`` / ``field_b`` outputs, an
+   unpolarized beam as the incoherent halves from each incident polarization (``field_ab`` / ``field_ba`` too where ``M``
+   couples them), and a beam of unknown polarization is bounded by the least and the most over every polarization of the
+   share a stated one would put there, each output with its own normalization ``kappa_o(J)`` as a stated polarization takes
+   it (``_Spread``, ``_polarization_extremes``). Each pixel's aperture radiates about the specular direction: ``E(alpha,
+   beta) = (a_x a_y / lambda) sinc(a_x (alpha - alpha_0) / lambda) sinc(a_y (beta - beta_0) / lambda)``.
 5. ``DMD_BINARY_TILT``: a mirror in state ``s`` (1: on, 0: off) radiates its aperture's pattern about the direction the
    tilted mirror reflects the beam into (``reflect(d, n_s)``, ``n_s`` from ``optics.modulator.dmd_normals``):
    ``E_s(alpha, beta) = (a_x a_y / lambda) sinc(a_x (alpha - alpha_s) / lambda) sinc(a_y (beta - beta_s) / lambda)``; the
@@ -56,6 +61,17 @@ Field model (scalar, Fraunhofer):
 6. The array factor ``AF_s(alpha, beta) = sum_n c_n exp(-i k ((alpha - alpha_0) x_n + (beta - beta_0) y_n))`` over the
    region's pixels is a matrix Fourier transform onto the requested grid: two matrix products, ``E_beta C E_alpha^T``,
    any grid, no transform-size limit.
+7. ``LCOS_PHASE`` with a pattern's sub-pixel field at the light's wavelength (``optics.modulator.SubpixelFieldG``: ``(s_x,
+   s_y)`` samples per pixel, ``_Sub``): the samples take the pixels' place. They tile each pixel's active aperture in equal
+   parts ``a / s`` wide, centred at ``x_c + ((j + 1/2) / s_x - 1/2) a_x``, ``y_r + (1/2 - (i + 1/2) / s_y) a_y``; each beam is
+   sampled at the sample centres (step 2 on a lattice of ``pitch / s``, each sample lit over that share of the pitch
+   cell), each sample's field is its a-a element times the ``a_t`` component (the ``b_t`` component unmodulated) or its
+   matrix times ``(a_t, b_t)`` as in step 4, and it radiates its own aperture's envelope from its own position, one
+   matrix Fourier transform over the sample positions. The normalization's propagating integral takes each sample of a
+   pixel as a state on the pixel lattice (``_subpixel_propagating_total``). A field equal on every sample of a pixel is
+   the per-pixel model's: the samples' envelopes sum to the pixel's, ``sum_j (a / s) sinc(a alpha / (s lambda)) exp(-i k
+   alpha dx_j) = a sinc(a alpha / lambda)``, so only the incident beam's sampling differs. The domain (step 2) stays four
+   pixel pitches.
 
 Power normalization. ``relative`` values are fractions of the power incident on the pixel array (the region's pixel-sampled
 power of each beam). The density over direction cosines is the obliquity-weighted scalar Fraunhofer density
@@ -82,10 +98,17 @@ is lost to evanescent waves or to the obliquity factor. The propagating integral
 w_lag`` with ``R`` the autocorrelation of the pixel field (a zero-padded FFT) and ``w`` the Fourier coefficients of the
 obliquity-weighted envelope summed over all lattice replicas (``G = lambda / pitch``). ``w`` is resolved with
 ``NORMALIZATION_ZONE_SAMPLES`` (32) samples per lattice period and its lags truncated at half of that, so the integral is
-a quadrature, not exact. Against a sum over every propagating order, the hemisphere holds the delivered fraction within
+a quadrature. In the reference examples the sum over every propagating order matches the delivered fraction within
 1e-4 (relative) near normal incidence, 5e-4 up to 40 deg and 2e-3 up to 60 deg for pitches of 1.9 wavelengths and more;
-the error falls with a coarser pitch (6e-4 at 60 deg for 3.8 wavelengths): the obliquity's root at the horizon is what the
-samples resolve least. Several beams add in irradiance, weighted by their power on the array.
+these examples give 6e-4 at 60 deg for 3.8 wavelengths. Near grazing incidence, obliquity varies rapidly and the
+error can be much larger. A field that is nearly evanescent (a checkerboard below ``lambda / sqrt 2`` pitch) has a propagating
+integral of the size of that error, which can put it at or below zero; its ``kappa``, and every value it scales, is then no
+power. The scalars say so (``validity.normalization_unresolved``, ``NORMALIZATION_UNRESOLVED``, present only then): each field
+whose integral is at or below ``NORMALIZATION_ROUNDING`` of its power, and each output through a coupling matrix whose null
+field's is (``_Ratio.unresolved``), with the estimate ``|d_0| |J . u_0|^2 / T(J)`` of a stated polarization's relative error
+(``_null_record``). The values are not changed; the intervals of a beam of unknown polarization through the matrix still
+enclose the physical ones (``intervals_hold``). For matrix and sub-pixel inputs a positive integral can also fail the output
+power check (``OUTPUT_POWER_OUTSIDE_BUDGET``). Several beams add in irradiance, weighted by their power on the array.
 
 ``absolute`` values are the relative values times the incident power on the array times the reflectance: ``KNOWN`` when
 every beam's power and the reflectance are stated, else an upper bound with the reason ``REFLECTANCE_NOT_STATED`` (the
@@ -102,7 +125,8 @@ the plane's aperture (bins of ``lambda / (N pitch)``, finer where the aperture's
 ``COLLECTION_MIN_BINS_ACROSS`` of them; ``step`` per beam), valid in the far field only (below); ``DEVICE_PLANE`` the reflected relative field at the pixel centres,
 normalized so that ``sum |E|^2 a_x a_y`` is the delivered relative power (LCOS ``field_a`` / ``field_b`` along ``a_t`` /
 ``b_t``; ``field_x`` / ``field_y`` the x and y of the field, its z following as for ``jones``, where every beam states its
-polarization). Maps are ``[rows][columns]`` with rows along v
+polarization; with a sub-pixel field, at the samples, ``[sample rows][sample columns]`` at ``x_mm`` / ``y_mm``, with
+``a / s`` in that sum and the samples' elements ``subpixel_aa`` .. ``subpixel_bb``). Maps are ``[rows][columns]`` with rows along v
 (beta) ascending and columns along u (alpha) ascending. Complex fields carry ``sqrt`` of their share of ``rho`` (the
 focal field also the lens factor ``-i / f``), one per beam (axis 0) and per field (LCOS ``field_a`` / ``field_b``, DMD
 ``field``).
@@ -130,14 +154,14 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import ValidationError
 
-from .._vendor.shared_contracts.design_catalog.modulator import LinearPhaseResponseV1, ModulatorModelV1
+from .._vendor.shared_contracts.design_catalog.modulator import JONES_PASSIVITY_TOL, LinearPhaseResponseV1, ModulatorModelV1
 from ..contracts.modulator_field import (
     CollectionOutputV1,
     DevicePlaneOutputV1,
@@ -150,17 +174,25 @@ from ..contracts.optics import ModulatorInteraction, ModulatorLinearResponse
 from ..manifest.canonical import hash_exact
 from ..optics import apertures
 from ..optics.modulator import (
+    JONES_FIELDS,
+    JonesLevels,
     ModulatorResponseG,
     PixelRoi,
+    SubpixelFieldG,
     crop,
     dmd_normals,
     illuminated_roi,
     in_plane_axis,
     levels_problem,
     modulated_basis,
+    pattern_jones,
     pattern_phases,
     pixel_centers,
     response_at,
+    subpixel_at,
+    subpixel_jones,
+    subpixel_offsets,
+    subpixel_problem,
 )
 from ..scene.model import ApertureG, ModulatorG
 from ..units import NM_TO_MM
@@ -183,6 +215,15 @@ ASSUMPTIONS = (
     "each micromirror state sends into the propagating directions the power its mirrors receive (flux conserved per state)",
     "beams add in irradiance; an LCOS's modulated and orthogonal components add in irradiance",
 )
+#: What a field stated finer than one pixel puts in place of ``ASSUMPTIONS``' first and third (``_assumptions``).
+SUBPIXEL_ASSUMPTIONS = (
+    "scalar diffraction of a thin plane whose reflected field the pattern's sub-pixel field states at s_x x s_y samples per pixel: "
+    "the fringing and crosstalk it states enter, structure finer than a sample does not",
+    "the incident field is taken at the sample centres, constant over a sample apart from the incident tilt (a beam radius of at least four pitches)",
+)
+#: The assumption a response that states its reflection matrix adds (``ASSUMPTIONS``' first holds for the rest).
+JONES_ASSUMPTION = ("each pixel maps the incident (a, b) field by its level's stated reflection matrix, relative to an ideal mirror: "
+                    "the polarization change is the stated one, the same at every angle the light meets the device")
 
 # refusal codes (ModulatorFieldError.code)
 MODULATOR_FIELD_INVALID = "MODULATOR_FIELD_INVALID"
@@ -206,6 +247,33 @@ POLARIZATION_UNKNOWN = "POLARIZATION_UNKNOWN"
 BEAM_BELOW_PIXEL_SCALE = "BEAM_BELOW_PIXEL_SCALE"
 # reason of collected values outside the model's domain: the plane lies in the near field of a beam (_far_field_error)
 COLLECTION_NOT_FAR_FIELD = "COLLECTION_NOT_FAR_FIELD"
+# reason of values that rest on a normalization the propagating integral's quadrature does not resolve
+# (``validity.normalization_unresolved``, present only then): a field whose propagating integral is at or below
+# ``NORMALIZATION_ROUNDING`` of its power (FIELD_NOT_PROPAGATING), or an output through a coupling matrix whose null field's is
+# (NULL_FIELD_NOT_PROPAGATING; a stated polarization ``J`` there is off by at least about ``|d_0| |J . u_0|^2 / T(J)`` of itself). Each
+# record's ``intervals_hold`` says whether the intervals still enclose the physical values (a beam of unknown polarization
+# through a coupling matrix: they come from its output forms, ``_Residual``); a stated polarization's values, and the maps'
+# estimates, may not be powers. The independent output budget check also covers positive integrals.
+NORMALIZATION_UNRESOLVED = "MODULATOR_NORMALIZATION_UNRESOLVED"
+#: A propagating integral at or below this fraction of its field's power on the apertures is not resolved: a sum of terms of
+#: that field's size, it is then zero to rounding or below it (``NORMALIZATION_UNRESOLVED``).
+NORMALIZATION_ROUNDING = 512.0 * float(np.finfo(np.float64).eps)
+#: Check the integrated output of a matrix or sampled field against the delivered power. The 0.2% allowance
+#: matches the largest discrepancy in the reference hemisphere tests. It is a diagnostic, not an error bound.
+OUTPUT_POWER_RTOL = 2e-3
+OUTPUT_POWER_OUTSIDE_BUDGET = "OUTPUT_POWER_OUTSIDE_BUDGET"
+#: A stated polarization's output forms through a coupling matrix serve only to say whether an output's null field is resolved
+#: (``NULL_FIELD_NOT_PROPAGATING``); they are skipped where the quadrature provably finds every field on the beam's lattice
+#: propagating by at least this fraction of its power (``_propagating_floor``), so that no null field can be at or below
+#: ``NORMALIZATION_ROUNDING``. The fraction is far above the rounding of the quadrature's sums (a few eps times the lags'
+#: and the samples' counts and the FFT's depth, below 1e-11 of the power for any field and oversampling) and above
+#: ``NORMALIZATION_ROUNDING`` itself, so a skipped check is one that would not have flagged. The forms of a beam of unknown
+#: polarization are computed, and checked, always.
+NORMALIZATION_FORMS_FLOOR = 1e-6
+#: Phases per axis of the grid on which ``_propagating_floor`` bounds the weights' truncated series from below.
+NORMALIZATION_FLOOR_GRID = 512
+FIELD_NOT_PROPAGATING = "FIELD_NOT_PROPAGATING"
+NULL_FIELD_NOT_PROPAGATING = "NULL_FIELD_NOT_PROPAGATING"
 # states of the absolute values and of the beam weights
 KNOWN = "KNOWN"
 BOUNDED = "BOUNDED"
@@ -347,6 +415,8 @@ class _State:
     values: CArray
     centre: tuple[float, float]
     scale: float = 1.0
+    # (a field stated finer than one pixel: the sample (i, j) of every pixel these values are, ``_Sub``)
+    sub_index: tuple[int, int] | None = None
 
 
 @dataclass
@@ -355,6 +425,26 @@ class _Field:
     states: list[_State]
     kappa: float = 1.0
     power: float = 0.0
+
+
+@dataclass(frozen=True)
+class _Sub:
+    """A field stated finer than one pixel over the region (``SubpixelFieldG``): ``(s_x, s_y)`` samples per pixel, each
+    sample's aperture (``a / s`` per axis) and its offsets from the pixel centre (along x per sample column, along y per
+    sample row: row 0 at +y), the samples' x and y over the region, and its values cropped to the region."""
+
+    stated: SubpixelFieldG
+    oversampling: tuple[int, int]
+    aperture: tuple[float, float]
+    offsets_x: Array
+    offsets_y: Array
+    xs: Array
+    ys: Array
+    values: CArray
+
+    @property
+    def whole_matrix(self) -> bool:
+        return self.values.ndim == 4
 
 
 @dataclass
@@ -374,9 +464,16 @@ class _Light:
     # STATED, UNPOLARIZED or UNKNOWN; for UNKNOWN on an LCOS the fractions' bounds over every polarization
     polarization: str = "STATED"
     fraction_bounds: dict[str, list[float]] = field(default_factory=dict)
+    # LCOS of unknown polarization through a stated reflection matrix: half the width of its delivered fraction's interval
+    delivered_half_width: float | None = None
+    # LCOS of unknown polarization through a stated matrix that couples the polarizations: per output (``a``, ``b``) its
+    # normalization ``kappa(J)`` as a function of the polarization ``J`` (``_ratio``; ``None``: that output carries no light)
+    ratios: dict[str, _Ratio | None] | None = None
     # irradiance samples per pixel along x and y (1: the pixel centre), the beam's radius along x and y in pitches
     samples: tuple[int, int] = (1, 1)
     radius_pitches: tuple[float, float] = (math.inf, math.inf)
+    # the normalizations the quadrature does not resolve (``NORMALIZATION_UNRESOLVED``; empty: every one resolved)
+    unresolved: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def open_split(self) -> bool:
@@ -403,8 +500,9 @@ def _response_of(response: Any) -> ModulatorResponseG:
     if linear:
         return ModulatorResponseG("linear", float(response.wavelength_nm), int(response.levels), data_kind, stroke_rad=float(response.stroke_rad))
     amplitude = None if response.amplitude is None else tuple(float(a) for a in response.amplitude)
+    jones = {name: tuple(float(v) for v in getattr(response, name)) for name in JONES_FIELDS if getattr(response, name) is not None}
     return ModulatorResponseG("table", float(response.wavelength_nm), len(response.phase_rad), data_kind,
-                              phase_rad=tuple(float(p) for p in response.phase_rad), amplitude=amplitude)
+                              phase_rad=tuple(float(p) for p in response.phase_rad), amplitude=amplitude, **jones)
 
 
 def device_of(model: ModulatorModelV1 | ModulatorInteraction | ModulatorG) -> _Device:
@@ -601,11 +699,11 @@ def _array_factor(values: CArray, x: Array, y: Array, s_alpha: Array, s_beta: Ar
     return (e_beta @ values) @ e_alpha.T
 
 
-def _propagating_terms(states: list[_State], light_dir: tuple[float, float], device: _Device, aperture: tuple[float, float],
-                       wavelength: float) -> dict[tuple[int, int], complex]:
-    """``T_ij = integral over alpha^2 + beta^2 < 1 of gamma E_i AF_i conj(E_j AF_j)`` for every pair of ``states`` (their
-    ``scale`` not applied): ``sum_ij scale_i scale_j T_ij`` is the propagating total of ``gamma |sum_s scale_s E_s AF_s|^2``
-    and ``T_ii`` that of state ``i`` alone (module docstring, power normalization)."""
+def _lattice_weights(centres: list[tuple[float, float]], pairs: list[tuple[int, int]], light_dir: tuple[float, float],
+                     device: _Device, aperture: tuple[float, float], wavelength: float) -> dict[tuple[int, int], Array]:
+    """The obliquity-weighted envelope products summed over every lattice replica, ``sum_m gamma E_i conj(E_j)``, sampled at
+    ``NORMALIZATION_ZONE_SAMPLES`` points per lattice period along each axis from the light's direction, for each pair of
+    envelope ``centres`` (``_propagating_terms``)."""
 
     zone = NORMALIZATION_ZONE_SAMPLES
     gx, gy = wavelength / device.pitch_mm[0], wavelength / device.pitch_mm[1]
@@ -615,8 +713,7 @@ def _propagating_terms(states: list[_State], light_dir: tuple[float, float], dev
     mx = np.arange(math.floor((-1.0 - alpha0) / gx) - 1, math.ceil((1.0 - alpha0) / gx) + 2)
     my = np.arange(math.floor((-1.0 - beta0) / gy) - 1, math.ceil((1.0 - beta0) / gy) + 2)
     alpha = alpha0 + xi[:, None] + gx * mx[None, :]
-    env_x = [_envelope(alpha, s.centre[0], aperture[0], wavelength) for s in states]
-    pairs = [(i, j) for i in range(len(states)) for j in range(len(states))]
+    env_x = [_envelope(alpha, centre[0], aperture[0], wavelength) for centre in centres]
     weights = {pair: np.zeros((zone, zone)) for pair in pairs}
     alpha2 = alpha * alpha
     for m in my.tolist():
@@ -625,9 +722,21 @@ def _propagating_terms(states: list[_State], light_dir: tuple[float, float], dev
         if not bool(np.any(gamma2 > 0.0)):
             continue
         gamma = np.sqrt(np.maximum(gamma2, 0.0))
-        env_y = [_envelope(beta, s.centre[1], aperture[1], wavelength) for s in states]
+        env_y = [_envelope(beta, centre[1], aperture[1], wavelength) for centre in centres]
         for i, j in pairs:
             weights[(i, j)] += (env_y[i] * env_y[j])[:, None] * np.sum(gamma * (env_x[i] * env_x[j])[None, :, :], axis=2)
+    return weights
+
+
+def _propagating_terms(states: list[_State], light_dir: tuple[float, float], device: _Device, aperture: tuple[float, float],
+                       wavelength: float) -> dict[tuple[int, int], complex]:
+    """``T_ij = integral over alpha^2 + beta^2 < 1 of gamma E_i AF_i conj(E_j AF_j)`` for every pair of ``states`` (their
+    ``scale`` not applied): ``sum_ij scale_i scale_j T_ij`` is the propagating total of ``gamma |sum_s scale_s E_s AF_s|^2``
+    and ``T_ii`` that of state ``i`` alone (module docstring, power normalization)."""
+
+    zone = NORMALIZATION_ZONE_SAMPLES
+    pairs = [(i, j) for i in range(len(states)) for j in range(len(states))]
+    weights = _lattice_weights([s.centre for s in states], pairs, light_dir, device, aperture, wavelength)
     rows, columns = states[0].values.shape
     shape = (2 * rows, 2 * columns)
     spectra = [np.fft.fft2(s.values, s=shape) for s in states]
@@ -683,16 +792,199 @@ def _conserve_per_state(states: list[_State], terms: dict[tuple[int, int], compl
         s.scale = 1.0 if factor == reference else math.sqrt(factor / reference)
 
 
+def _split(state: _State, sub: _Sub) -> list[_State]:
+    """A field's values over the samples as one state per sample of a pixel (``_State.sub_index``), each on the pixel
+    lattice: sample ``(i, j)`` of every pixel is ``values[i::s_y, j::s_x]``."""
+
+    sx, sy = sub.oversampling
+    return [_State(np.ascontiguousarray(state.values[i::sy, j::sx]), state.centre, sub_index=(i, j)) for i in range(sy) for j in range(sx)]
+
+
+def _fine_values(states: list[_State], sub: _Sub) -> CArray:
+    """The values over the samples of the states ``_split`` made (a state left out: zeros)."""
+
+    sx, sy = sub.oversampling
+    out = np.zeros((sub.ys.size, sub.xs.size), dtype=np.complex128)
+    for s in states:
+        i, j = s.sub_index  # type: ignore[misc]
+        out[i::sy, j::sx] = s.values
+    return out
+
+
+def _subpixel_weights(light_dir: tuple[float, float], device: _Device, sub: _Sub, wavelength: float, k: float) -> dict[tuple[int, int], CArray]:
+    """The weights of ``_subpixel_propagating_total`` for each offset ``(d_i, d_j)`` between two samples of a pixel: the
+    obliquity-weighted sample envelope ``E_s^2`` times the offset's phase, summed over every lattice replica and sampled at
+    ``NORMALIZATION_ZONE_SAMPLES`` points per lattice period along each axis."""
+
+    zone = NORMALIZATION_ZONE_SAMPLES
+    gx, gy = wavelength / device.pitch_mm[0], wavelength / device.pitch_mm[1]
+    alpha0, beta0 = light_dir
+    sx, sy = sub.oversampling
+    ax, ay = sub.aperture
+    xi = np.arange(zone) * (gx / zone)
+    eta = np.arange(zone) * (gy / zone)
+    mx = np.arange(math.floor((-1.0 - alpha0) / gx) - 1, math.ceil((1.0 - alpha0) / gx) + 2)
+    my = np.arange(math.floor((-1.0 - beta0) / gy) - 1, math.ceil((1.0 - beta0) / gy) + 2)
+    alpha = alpha0 + xi[:, None] + gx * mx[None, :]
+    env_x2 = _envelope(alpha, alpha0, ax, wavelength) ** 2
+    columns_apart, rows_apart = range(-(sx - 1), sx), range(-(sy - 1), sy)
+    shifted_x = {dj: env_x2 * np.exp(-1j * k * (alpha - alpha0) * (dj * ax)) for dj in columns_apart}
+    weights = {(di, dj): np.zeros((zone, zone), dtype=np.complex128) for di in rows_apart for dj in columns_apart}
+    alpha2 = alpha * alpha
+    for m in my.tolist():
+        beta = beta0 + eta + gy * m
+        gamma2 = 1.0 - alpha2[None, :, :] - (beta * beta)[:, None, None]
+        if not bool(np.any(gamma2 > 0.0)):
+            continue
+        gamma = np.sqrt(np.maximum(gamma2, 0.0))
+        env_y2 = _envelope(beta, beta0, ay, wavelength) ** 2
+        along_x = {dj: np.sum(gamma * shifted[None, :, :], axis=2) for dj, shifted in shifted_x.items()}
+        for di in rows_apart:
+            along_y = env_y2 * np.exp(-1j * k * (beta - beta0) * (-di * ay))  # (sample rows run along -y)
+            for dj in columns_apart:
+                weights[(di, dj)] += along_y[:, None] * along_x[dj]
+    return weights
+
+
+def _subpixel_propagating_total(states: list[_State], light_dir: tuple[float, float], device: _Device, sub: _Sub, wavelength: float,
+                                k: float) -> float:
+    """``integral over alpha^2 + beta^2 < 1 of gamma |E_s AF|^2`` for a field stated at ``(s_x, s_y)`` samples per pixel: the
+    lattice quadrature of ``_propagating_terms`` with each sample of a pixel a state of its own. Sample ``(i, j)`` sits at
+    ``(dx_j, dy_i)`` from its pixel's centre, so its array factor is the pixel lattice's times ``exp(-i k ((alpha - alpha_0)
+    dx_j + (beta - beta_0) dy_i))``: a pair of samples ``(i, j)``, ``(i', j')`` takes the weights of the obliquity-weighted
+    sample envelope ``E_s^2`` times ``exp(-i k ((alpha - alpha_0) (j - j') a_x / s_x - (beta - beta_0) (i - i') a_y / s_y))``,
+    which depend on the offset between the two alone: the cross spectra of the pairs are summed per offset, one inverse
+    transform each. For a field equal on every sample of a pixel the samples' envelopes sum to the pixel's (``sum_j E_s
+    exp(...) = E``) and the total is the per-pixel one, term by term."""
+
+    if sub.oversampling == (1, 1):
+        # Identical sampling should use the same arithmetic on every platform.
+        terms = _propagating_terms(states, light_dir, device, sub.aperture, wavelength)
+        return _propagating_total(states, terms, device, sub.aperture, wavelength)
+
+    zone = NORMALIZATION_ZONE_SAMPLES
+    gx, gy = wavelength / device.pitch_mm[0], wavelength / device.pitch_mm[1]
+    ax, ay = sub.aperture
+    weights = _subpixel_weights(light_dir, device, sub, wavelength, k)
+    rows, columns = states[0].values.shape
+    shape = (2 * rows, 2 * columns)
+    spectra = [np.fft.fft2(s.values, s=shape) for s in states]
+    cross: dict[tuple[int, int], CArray] = {}
+    for first, spectrum in zip(states, spectra):
+        for second, other in zip(states, spectra):
+            key = (first.sub_index[0] - second.sub_index[0], first.sub_index[1] - second.sub_index[1])  # type: ignore[index]
+            product = spectrum * np.conj(other)
+            cross[key] = product if key not in cross else cross[key] + product
+    lags = np.arange(-(zone // 2) + 1, zone // 2)
+    lag_r, lag_c = lags[:, None], lags[None, :]
+    total = 0.0 + 0.0j
+    for key, spectrum in cross.items():
+        correlation = np.fft.ifft2(spectrum)
+        coefficients = np.fft.fft2(weights[key]) / (zone * zone)
+        total += complex(np.sum(correlation[lag_r % shape[0], lag_c % shape[1]] * coefficients[(-lag_r) % zone, lag_c % zone]))
+    prefactor = ax * ay / wavelength
+    return float(total.real) * gx * gy * prefactor * prefactor
+
+
+def _propagating_floor(centre: tuple[float, float], device: _Device, aperture: tuple[float, float], wavelength: float, k: float,
+                       sub: _Sub | None) -> float:
+    """A lower bound, over every field on the lattice of one envelope centred at ``centre`` (an output's of a beam, whatever
+    its polarization), of the propagating integral the quadrature computes for it over its power on the apertures:
+    ``_field_total(h) >= floor P(h)`` for every ``h``, in exact arithmetic (``NORMALIZATION_FORMS_FLOOR``).
+
+    The quadrature is ``sum_l R_l w_l`` over the lags ``|l| <= L`` (``L = NORMALIZATION_ZONE_SAMPLES / 2 - 1`` per axis), ``R``
+    the field's autocorrelation and ``w`` the coefficients of its weights (``_propagating_terms``). It is exactly the mean, over
+    the ``2 N`` phases per axis of the zero-padded correlation (``N`` the field's pixels along that axis), of ``|A(theta)|^2
+    V(theta)``, ``A`` the field's array factor and ``V(theta) = sum_{|l| <= L} w_l exp(-i l . theta)`` the weights' truncated
+    series: the phases pick each lag ``l`` with ``R`` at ``l`` modulo ``2 N``, as the correlation is indexed (for ``N > L`` the
+    continuous mean). Of the real part, which the total takes, ``V`` enters by its real part, so the total is at least ``min Re
+    V`` times the mean of ``|A|^2``, which is ``R_0`` (``|A|^2`` has lags below ``N``); with the total's factors that is ``min Re
+    V a_x a_y / (p_x p_y)`` of the power ``R_0 a_x a_y``. ``min Re V`` over every phase is bounded below from ``V`` on a grid of
+    ``NORMALIZATION_FLOOR_GRID`` phases per axis (an FFT of its coefficients): every phase is within ``pi / M`` per axis of a
+    grid phase and ``|d Re V / d theta_1| <= sum_l |l_1| |w_l|`` (likewise ``theta_2``), so ``min Re V >= min_grid Re V - (pi /
+    M) sum_l (|l_1| + |l_2|) |w_l|``.
+
+    A field stated at ``(s_x, s_y)`` samples per pixel (``sub``, ``_subpixel_propagating_total``) is a vector ``a(theta)`` of
+    its samples' array factors and its quadrature the mean of ``a^H B a``, ``B_{s', s}(theta) = V_{s - s'}(theta)`` the
+    truncated series of the weights of the samples' offset; its real part takes the Hermitian part ``H`` of ``B``, so the bound
+    is ``min lambda_min(H)``, here taken as ``lambda_min(H_0) - sum_{l != 0} sum_offsets |w_{offset, l}|`` (``H_0`` the
+    Hermitian part of the lag-0 matrix; each lag's matrix depends on the samples' offset alone, so its norm is at most the sum
+    of its offsets' coefficients). The samples of a field that leaves some dark take a principal submatrix, whose least
+    eigenvalue is no smaller."""
+
+    zone = NORMALIZATION_ZONE_SAMPLES
+    lags = np.arange(-(zone // 2) + 1, zone // 2)
+    pick = np.ix_((-lags) % zone, lags % zone)  # (as _propagating_terms pairs a lag with a coefficient; a reflection of V)
+    origin = zone // 2 - 1  # (lag 0)
+    if sub is None:
+        weights = _lattice_weights([centre], [(0, 0)], centre, device, aperture, wavelength)[(0, 0)]
+        w = (np.fft.fft2(weights) / (zone * zone))[pick]
+        grid = NORMALIZATION_FLOOR_GRID
+        padded = np.zeros((grid, grid), dtype=np.complex128)
+        padded[np.ix_(lags % grid, lags % grid)] = w
+        on_grid = np.fft.fft2(padded).real  # (V at the phases 2 pi g / M: sum_l w_l exp(-2 pi i l g / M))
+        modulus = np.abs(w)
+        slope = float(np.sum(modulus * np.abs(lags)[:, None]) + np.sum(modulus * np.abs(lags)[None, :]))
+        lowest = float(np.min(on_grid)) - math.pi / grid * slope
+        area = aperture[0] * aperture[1]
+    else:
+        coefficients = {key: (np.fft.fft2(w) / (zone * zone))[pick] for key, w in _subpixel_weights(centre, device, sub, wavelength, k).items()}
+        sx, sy = sub.oversampling
+        order = [(i, j) for i in range(sy) for j in range(sx)]
+        lag0 = np.array([[coefficients[(a[0] - b[0], a[1] - b[1])][origin, origin] for a in order] for b in order], dtype=np.complex128)
+        hermitian = 0.5 * (lag0 + np.conj(lag0.T))
+        rest = math.fsum(float(np.sum(np.abs(c))) - abs(complex(c[origin, origin])) for c in coefficients.values())
+        lowest = float(np.linalg.eigvalsh(hermitian)[0]) - rest
+        area = sub.aperture[0] * sub.aperture[1]
+    return lowest * area / (device.pitch_mm[0] * device.pitch_mm[1])
+
+
+def _null_record(label: str, output: str, ratio: _Ratio, jones: tuple[complex, complex] | None, stated_total: float | None) -> dict[str, Any]:
+    """The ``NORMALIZATION_UNRESOLVED`` record of an output whose null field ``h_0`` the quadrature does not resolve
+    (``_Ratio.unresolved``): ``null_polarization`` ``u_0`` in ``(a_t, b_t)`` as ``[re, im]`` pairs, ``d_0`` over ``h_0``'s power
+    on the apertures and over ``d_1``, and for a stated polarization ``J`` its share ``|J . u_0|^2`` of the null field and the
+    estimate ``|d_0| |J . u_0|^2 / T(J)`` of how far off its normalization, and so each of that output's values, is (relative:
+    the true integral is not negative, so at least about this much where ``d_0 < 0``; ``None`` where ``T(J)`` is not positive).
+    ``intervals_hold``: true for a beam of unknown polarization, whose intervals come from the output's forms."""
+
+    residual = ratio.residual
+    assert residual is not None
+    u0 = residual.frame[:, 0]
+    record: dict[str, Any] = {"beam": label, "output": output, "cause": NULL_FIELD_NOT_PROPAGATING,
+                              "null_polarization": [[float(c.real), float(c.imag)] for c in u0],
+                              "null_propagating_over_power": residual.d0 / residual.p0, "null_over_leading": residual.d0 / residual.d1,
+                              "intervals_hold": jones is None}
+    if jones is not None:
+        beta = abs(complex(np.conj(u0[0]) * jones[0] + np.conj(u0[1]) * jones[1]))
+        record["null_share"] = beta * beta
+        record["stated_relative_error_estimate"] = (abs(residual.d0) * beta * beta / stated_total
+                                                    if stated_total is not None and stated_total > 0.0 else None)
+    return record
+
+
 def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray[Any], content: str, response: ModulatorResponseG | None,
             roi: PixelRoi, frames: list[tuple[IncidentBeam, Array, Array, Array]], wavelength: float, k: float,
-            x: Array, y: Array) -> list[_Light]:
+            x: Array, y: Array, sub: _Sub | None = None) -> list[_Light]:
     area = device.pitch_mm[0] * device.pitch_mm[1]
     fill = device.fill_factor
     aperture = (device.pitch_mm[0] * math.sqrt(fill), device.pitch_mm[1] * math.sqrt(fill))
     values = crop(pattern, roi)
-    if device.mechanism == LCOS:
+    xs, ys, sample_pitch = x, y, device.pitch_mm
+    if sub is not None:  # (the samples: each a part of a pixel's aperture, lit over its part of the pitch cell)
+        sx, sy = sub.oversampling
+        area, aperture, xs, ys = area / (sx * sy), sub.aperture, sub.xs, sub.ys
+        sample_pitch = (device.pitch_mm[0] / sx, device.pitch_mm[1] / sy)
+    if device.mechanism == LCOS and sub is not None:
+        matrix: JonesLevels | None = subpixel_jones(sub.values)
+        if not sub.whole_matrix:  # (the a-a form: the b axis reflected unmodulated, the ideal element's arithmetic)
+            transmission = matrix.aa  # type: ignore[union-attr]
+            amplitude = np.sqrt(transmission.real * transmission.real + transmission.imag * transmission.imag)
+            matrix = None
+        axis_a = in_plane_axis(np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), device.modulated_angle_deg or 0.0)
+    elif device.mechanism == LCOS:
         phase, amplitude = pattern_phases(content, values, response)
         transmission = amplitude * np.exp(1j * phase)
+        matrix = pattern_jones(content, np.asarray(values), response)  # (None: the ideal element)
         axis_a = in_plane_axis(np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), device.modulated_angle_deg or 0.0)
     else:
         state = np.asarray(values) != 0
@@ -701,7 +993,9 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
                                          device.on_tilt_deg, device.off_tilt_deg)  # type: ignore[arg-type]
     lights = []
     for beam, d, a1, a2 in frames:
-        g, samples, radius_pitches = _incident(beam, d, a1, a2, x, y, k, device.pitch_mm)
+        g, samples, radius_pitches = _incident(beam, d, a1, a2, xs, ys, k, sample_pitch)
+        if sub is not None:  # (the domain is stated in pixel pitches)
+            radius_pitches = (radius_pitches[0] / sub.oversampling[0], radius_pitches[1] / sub.oversampling[1])
         intensity = (g * np.conj(g)).real
         power = float(np.sum(intensity)) * area
         alpha0, beta0 = float(d[0]), float(d[1])
@@ -727,15 +1021,18 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
                     raise ModulatorFieldError(BEAM_INVALID, f"beam {beam.label!r}: its Jones vector is zero")
                 ja = (jx * light.basis[0][0] + jy * light.basis[0][1] + jz * light.basis[0][2]) / norm
                 jb = (jx * light.basis[1][0] + jy * light.basis[1][1] + jz * light.basis[1][2]) / norm
-            candidates = [("field_a", ja * transmission * g), ("field_b", jb * g)]
-            for name, c in candidates:
-                light.fields.append(_Field(name, [_State(c, (alpha0, beta0))]))
-            weighted = float(np.sum(intensity * (amplitude * amplitude))) / float(np.sum(intensity)) if power > 0.0 else 0.0
-            if light.open_split:
-                light.fractions = {"modulated": None, "orthogonal": None}
-                light.fraction_bounds = {"modulated": [0.0, fill * weighted], "orthogonal": [0.0, fill]}
+            if matrix is not None:
+                _matrix_fields(light, matrix, ja, jb, g, intensity, fill, power)
             else:
-                light.fractions = {"modulated": fill * abs(ja) ** 2 * weighted, "orthogonal": fill * abs(jb) ** 2}
+                candidates = [("field_a", ja * transmission * g), ("field_b", jb * g)]
+                for name, c in candidates:
+                    light.fields.append(_Field(name, [_State(c, (alpha0, beta0))]))
+                weighted = float(np.sum(intensity * (amplitude * amplitude))) / float(np.sum(intensity)) if power > 0.0 else 0.0
+                if light.open_split:
+                    light.fractions = {"modulated": None, "orthogonal": None}
+                    light.fraction_bounds = {"modulated": [0.0, fill * weighted], "orthogonal": [0.0, fill]}
+                else:
+                    light.fractions = {"modulated": fill * abs(ja) ** 2 * weighted, "orthogonal": fill * abs(jb) ** 2}
         else:
             outgoing = {"on": _reflect(d, on_n), "off": _reflect(d, off_n)}
             light.directions.update({name: [float(o[0]), float(o[1]), float(o[2])] for name, o in outgoing.items()})
@@ -744,17 +1041,573 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
             light.fields.append(_Field("field", states))
             on = float(np.sum(intensity * state)) / float(np.sum(intensity)) if power > 0.0 else 0.0
             light.fractions = {"on": fill * on, "off": fill * (1.0 - on)}
+        totals: dict[str, float] = {}
         for f in light.fields:
             f.power = float(np.sum(np.concatenate([(s.values * np.conj(s.values)).real.ravel() for s in f.states]))) * aperture[0] * aperture[1]
-            if f.power > 0.0:
+            if f.power > 0.0 and sub is not None:
+                f.states = [s for s in _split(f.states[0], sub) if bool(np.any(s.values != 0.0))]
+                totals[f.name] = _subpixel_propagating_total(f.states, (alpha0, beta0), device, sub, wavelength, k)
+                f.kappa = f.power / totals[f.name]
+            elif f.power > 0.0:
                 f.states = [s for s in f.states if bool(np.any(s.values != 0.0))]
                 terms = _propagating_terms(f.states, (alpha0, beta0), device, aperture, wavelength)
                 if len(f.states) > 1:
                     _conserve_per_state(f.states, terms, (alpha0, beta0), device, aperture, wavelength)
-                f.kappa = f.power / _propagating_total(f.states, terms, device, aperture, wavelength)
+                totals[f.name] = _propagating_total(f.states, terms, device, aperture, wavelength)
+                f.kappa = f.power / totals[f.name]
+            if f.power > 0.0 and totals[f.name] <= NORMALIZATION_ROUNDING * f.power:
+                # (a field the quadrature finds no propagating light in: its kappa, and every value it scales, is not a power)
+                light.unresolved.append({"beam": beam.label, "field": f.name, "cause": FIELD_NOT_PROPAGATING,
+                                         "propagating_over_power": totals[f.name] / f.power, "intervals_hold": False})
+        coupled = device.mechanism == LCOS and matrix is not None and matrix.coupled
+        centre = (alpha0, beta0)
+        if coupled and not light.open_split and polarization == "STATED":
+            # (for a stated polarization the forms only say whether an output's null field is resolved, which they cannot fail
+            # to where the quadrature finds every field propagating: NORMALIZATION_FORMS_FLOOR)
+            stated_check = _propagating_floor(centre, device, aperture, wavelength, k, sub) < NORMALIZATION_FORMS_FLOOR
+        else:
+            stated_check = False
+        if coupled and (light.open_split or stated_check):
+            # (each output's kappa depends on the polarization: its range bounds the summed powers, _maps)
+            ratios = {output: _ratio(first * g, second * g, centre, device, aperture, wavelength, k, sub)
+                      for output, first, second in (("a", matrix.aa, matrix.ab), ("b", matrix.ba, matrix.bb))}
+            if light.open_split:
+                # (its intervals come from these forms, not from its halves' own kappas: they hold whatever those are)
+                light.ratios = ratios
+                for record in light.unresolved:
+                    record["intervals_hold"] = True
+            for output, ratio in ratios.items():
+                if ratio is not None and ratio.unresolved:
+                    light.unresolved.append(_null_record(beam.label, output, ratio, (ja, jb) if polarization == "STATED" else None,
+                                                         totals.get(f"field_{output}")))
         light.fields = [f for f in light.fields if f.power > 0.0]
         lights.append(light)
     return lights
+
+
+#: The relative size, ``lambda_0 / lambda_1``, of the smaller eigenvalue of an output's propagating form ``T`` at or below which
+#: ``_ratio`` takes the output as carrying one field (``_Residual``); above it the pair ``(P, T)`` is positive definite to well
+#: past rounding and ``_ratio`` takes ``kappa`` over its generalized eigenvalues. ``T``'s entries come from four propagating
+#: integrals and carry an absolute error of a few ``eps * lambda_1`` (the cross term by polarization, its Stokes values by
+#: ``m_0 + m . s``), so ``lambda_0`` and ``T(s)`` near its null are meaningful once ``lambda_0`` is hundreds of ``eps
+#: lambda_1``: there a form error ``delta`` moves ``v`` by about ``delta`` times ``kappa`` and ``Q / T``, both of order one, and
+#: ``T`` stays positive on every cell. Below it ``T`` is of rank one to rounding but ``kappa`` still moves by up to about
+#: ``sqrt(lambda_0 / lambda_1)``, which ``_Residual`` bounds explicitly.
+KAPPA_RANK_FLOOR = 512.0 * float(np.finfo(np.float64).eps)
+#: How far, relative to the largest value it can take, a summed power's interval over the polarizations of a beam through a
+#: coupling matrix may exceed that power's exact extremes (``_polarization_extremes``); it never falls inside them.
+POLARIZATION_BOUND_RTOL = 1e-8
+#: The most sphere cells ``_polarization_extremes`` refines at once, and the most refinements: past either it stops refining and
+#: keeps the bound it holds (still an enclosure, only less tight).
+POLARIZATION_BOUND_MAX_CELLS = 4096
+POLARIZATION_BOUND_MAX_LEVELS = 30
+#: The cells ``_polarization_extremes`` starts from: rows in the polar angle by columns in the azimuth of the Stokes sphere.
+POLARIZATION_BOUND_START_CELLS = (8, 16)
+
+
+def _stokes(a: Any, b: Any, x: Any) -> Array:
+    """The Hermitian form ``[[a, x], [conj x, b]]`` of a unit polarization ``J = (j_a, j_b)`` as a function of its Stokes vector
+    ``s = (|j_a|^2 - |j_b|^2, 2 Re(conj j_a j_b), 2 Im(conj j_a j_b))`` on the unit sphere: ``J^H Q J = m_0 + m . s`` with
+    ``m = (0.5 (a + b), 0.5 (a - b), Re x, -Im x)`` (returned as ``(m_0, m_1, m_2, m_3)``)."""
+
+    a, b, x = float(np.real(a)), float(np.real(b)), complex(x)
+    return np.array([0.5 * (a + b), 0.5 * (a - b), x.real, -x.imag])
+
+
+@dataclass(frozen=True)
+class _Residual:
+    """How far an output whose propagating form is of rank one to rounding (``_ratio``) moves its share ``v_o(J) = kappa(J)
+    Q(J)`` of a summed power from ``kappa_1 Q(J)``, ``kappa_1`` the constant it is taken at. In the frame of ``T``'s
+    eigenvectors, ``J = alpha u_1 + beta u_0`` (``frame`` their columns, ``u_0`` then ``u_1``), the output's field is ``alpha
+    h_1 + beta h_0`` and its forms, each recomputed from ``h_1`` and ``h_0`` so that every entry keeps its accuracy relative to
+    the fields it couples, are ``T = [[d_1, t_10], [conj t_10, d_0]]``, ``P = [[p_1, p_10], [conj p_10, p_0]]`` and ``N = P -
+    kappa_1 T = [[n_11, n_10], [conj n_10, n_00]]`` (``n_11`` rounding; the fields store the moduli of the off-diagonal entries).
+    With ``a = |alpha|``, ``b = |beta|``, on each piece of a partition of ``a`` in ``[0, 1]`` (each factor at its worst end of
+    the piece) the least of two bounds holds:
+
+    * the forms': ``|kappa(J) - kappa_1| = |N(J)| / T(J) <= (a^2 |n_11| + 2 a b |n_10| + b^2 |n_00|) / (a^2 d_1 + b^2 d_0 - 2 a
+      b |t_10|)``, at most ``spread`` (the generalized eigenvalues' furthest from ``kappa_1``), times ``Q(J) <= (a sqrt(Q(u_1)) +
+      b sqrt(Q(u_0)))^2`` (``Q`` non-negative). Where ``d_0`` is not positive, ``T`` cannot resolve ``h_0`` (its quadrature
+      puts ``h_0``'s propagating integral at or below zero; ``-d_0`` is at least how far it is from the non-negative form it
+      approximates) and ``|d_0|`` is taken off ``T(J)`` once more; a piece on which that lower bound of ``T`` is not positive has
+      no finite forms' bound;
+    * power conservation's: the normalization makes the output's propagating total its power on the apertures, so a summed
+      power never holds more of the output than all of it, ``0 <= v_o(J) <= delivered P(J)`` (``delivered`` the factor that
+      turns the output's power on the apertures into its relative power, ``_output_forms``), whatever ``T`` and ``Q`` are near
+      ``h_0``; with ``0 <= kappa_1 Q(J)``, ``|v_o(J) - kappa_1 Q(J)| <= max(delivered P(J), kappa_1 Q(J))``, ``P(J) <= a^2 p_1 + 2
+      a b |p_10| + b^2 p_0``.
+
+    The second keeps the bound finite where ``T(J)`` vanishes near ``u_0`` (an ``h_0`` that is nearly evanescent, ``d_0`` zero
+    or not resolved), where the first does not: there ``v_o`` is the output's power ``P(J)`` times the share of its own few
+    propagating directions in the summed power, which ``T`` and ``Q`` cannot resolve. ``rounding`` (relative to ``kappa_1``) is
+    added where ``h_0`` is only the rounding of the combination that makes it (``RANK_FIELD_ROUNDING``): its forms then no
+    longer say how a stated polarization's own rounding moves ``kappa``, which stays within that."""
+
+    frame: CArray
+    kappa: float
+    d1: float
+    d0: float
+    t10: float
+    p1: float
+    p0: float
+    p10: float
+    n11: float
+    n10: float
+    n00: float
+    spread: float
+    rounding: float = 0.0
+    cross: complex = 0j  # (t_10 itself: T(J) = a^2 d_1 + b^2 d_0 + 2 Re(conj(alpha) beta t_10))
+
+    @property
+    def moves(self) -> bool:
+        """Whether the forms say ``kappa`` moves at all (else only ``rounding`` widens ``kappa_1``)."""
+
+        return not (self.n11 == 0.0 and self.n10 == 0.0 and self.n00 == 0.0)
+
+    def roots(self, q: Array) -> tuple[float, float, float]:
+        """``(sqrt(Q(u_0)), sqrt(Q(u_1)), allowance)``: ``Q`` at ``T``'s eigenvectors from its Stokes form ``q``, each with the
+        rounding allowance ``RESIDUAL_STOKES_ROUNDING`` of ``q``'s size (the allowance itself is the third)."""
+
+        allowance = RESIDUAL_STOKES_ROUNDING * (abs(float(q[0])) + float(np.sqrt(np.sum(q[1:] ** 2))))
+        root_0, root_1 = (math.sqrt(max(float(q[0] + q[1:] @ _stokes_of(self.frame[:, i])), 0.0) + allowance) for i in (0, 1))
+        return root_0, root_1, allowance
+
+    def reach(self, a_lo: Array, a_hi: Array, q_most: Array) -> Array:
+        """The forms' bound on ``|kappa(J) - kappa_1| Q(J)`` over the polarizations with ``a = |J . u_1|`` in ``[a_lo, a_hi]``,
+        ``q_most`` the most ``Q`` takes there: ``inf`` where ``T``'s lower bound there is not positive and ``spread`` is not
+        finite, ``0`` where ``q_most`` is (``v_o = kappa Q`` is then zero whatever ``kappa`` is: never ``0 * inf``)."""
+
+        b_hi = np.sqrt(np.maximum(1.0 - a_lo * a_lo, 0.0))
+        n_most = a_hi * a_hi * self.n11 + 2.0 * a_hi * b_hi * self.n10 + b_hi * b_hi * self.n00
+        t_least = self.t_least(a_lo, a_hi)
+        ratio = np.full(np.shape(t_least), self.spread)
+        positive = t_least > 0.0
+        ratio[positive] = np.minimum(n_most[positive] / t_least[positive], self.spread)
+        moved = np.zeros(np.shape(t_least))
+        lit = q_most > 0.0
+        moved[lit] = q_most[lit] * ratio[lit]
+        return moved
+
+    def power_most(self, a_lo: Array, a_hi: Array) -> Array:
+        """The most of the output's power on the apertures, ``P(J) <= a^2 p_1 + 2 a b |p_10| + b^2 p_0``, over ``a`` in ``[a_lo,
+        a_hi]``, widened by ``RESIDUAL_MARGIN``."""
+
+        b_hi = np.sqrt(np.maximum(1.0 - a_lo * a_lo, 0.0))
+        return (a_hi * a_hi * self.p1 + 2.0 * a_hi * b_hi * self.p10 + b_hi * b_hi * self.p0) * (1.0 + RESIDUAL_MARGIN)
+
+    def bound(self, q: Array, delivered: float) -> float:
+        """The most of ``|v_o(J) - kappa_1 Q(J)|`` over the unit polarizations, ``q`` the Stokes form of ``Q`` (``_stokes``) and
+        ``delivered`` the output's relative power per unit of its power on the apertures (``_Ratio.delivered``): on each piece
+        of a partition of ``a`` the least of the forms' bound (``reach``) and power conservation's, ``max(delivered P(J),
+        kappa_1 Q(J))``. Finite whenever ``delivered`` is; never ``nan``."""
+
+        root_0, root_1, _allowance = self.roots(q)
+        noise = self.rounding * (root_0 + root_1) ** 2
+        if not self.moves:
+            return noise
+        if self.d0 > 0.0:
+            start = RESIDUAL_FIRST_PIECE * math.sqrt(self.d0 / self.d1)
+        else:  # (T(J) > 0 needs a^2 d_1 above |d_0| and rounding: start well below that)
+            start = RESIDUAL_FIRST_PIECE * math.sqrt(max(-self.d0, KAPPA_RANK_FLOOR * self.d1) / self.d1)
+        a = np.concatenate([[0.0], np.geomspace(max(start, RESIDUAL_SMALLEST_PIECE), 1.0, RESIDUAL_BOUND_PIECES)])
+        a_lo, a_hi = a[:-1], a[1:]
+        q_most = (a_hi * root_1 + np.sqrt(np.maximum(1.0 - a_lo * a_lo, 0.0)) * root_0) ** 2
+        conserved = np.maximum(delivered * self.power_most(a_lo, a_hi) if math.isfinite(delivered) else np.full(a_lo.size, math.inf),
+                               self.kappa * q_most)
+        return float(np.max(np.minimum(self.reach(a_lo, a_hi, q_most), conserved))) * (1.0 + RESIDUAL_MARGIN) + noise
+
+    def on_caps(self, q: Array, delivered: float, power: Array, centres: Array, radius: Array, widen: float) -> dict[str, Array]:
+        """``v_o`` on each cap (``_share_on_caps``; ``q`` / ``power`` the Stokes forms of ``Q`` and ``P``) as ``v_o = P(J) w(J)``,
+        ``w = Q / T`` the share of the output's propagating light in the summed power: ``w = w_1 + M(J) / (d_1 T(J))`` with ``w_1
+        = Q(u_1) / d_1`` and ``M = d_1 Q - Q(u_1) T`` (zero on ``u_1``; ``|M(J)| <= 2 a b |m_10| + b^2 |m_00|``, its entries in
+        ``T``'s frame), so ``v_o = w_1 P(J) + P(J) (w(J) - w_1)``: linear in the Stokes vector (``linear``, exact over the cap)
+        plus at most ``P``'s most times ``|M| / (d_1 T)`` over the cap (``slack``, ``a``'s range over the cap exact from ``a^2 =
+        |J . u_1|^2``, linear in the Stokes vector). A cap takes instead ``kappa_1 Q(J)`` with ``widen`` (``bound``, over the
+        whole sphere) where that slack is the smaller (``constant``), and where neither is finite (``T`` not bounded below on the
+        cap) or less than power conservation's ``0 <= v_o <= delivered P`` (``P``'s range exact), the latter (``held``: ``high``).
+        ``centre_low`` / ``centre_high`` bound ``v_o`` at each centre by all three. Never ``nan``."""
+
+        u1, u0 = self.frame[:, 1], self.frame[:, 0]
+        along = _stokes(abs(u1[0]) ** 2, abs(u1[1]) ** 2, u1[0] * np.conj(u1[1]))
+        form = np.array([[q[0] + q[1], q[2] - 1j * q[3]], [q[2] + 1j * q[3], q[0] - q[1]]], dtype=np.complex128)
+        q11, q00 = float((np.conj(u1) @ form @ u1).real), float((np.conj(u0) @ form @ u0).real)
+        q10 = complex(np.conj(u1) @ form @ u0)
+        _root_0, _root_1, allowance = self.roots(q)
+        share = q11 / self.d1
+        m10, m00 = abs(self.d1 * q10 - q11 * self.cross), abs(self.d1 * q00 - q11 * self.d0)
+        error = 2.0 * (self.d1 * allowance + abs(q11) * RESIDUAL_STOKES_ROUNDING * (self.d1 + self.p1 + self.p0))
+        cap = delivered * (1.0 + RESIDUAL_MARGIN)
+
+        def deviation(c: Array, r: Any) -> tuple[Array, Array, Array, Array]:
+            a2_low, a2_high = _linear_range(along[0], along[1:], c, r)
+            a_lo, a_hi = np.sqrt(np.clip(a2_low, 0.0, 1.0)), np.sqrt(np.clip(a2_high, 0.0, 1.0))
+            b_hi = np.sqrt(np.maximum(1.0 - a_lo * a_lo, 0.0))
+            m_most = 2.0 * a_hi * b_hi * m10 + b_hi * b_hi * m00 + error
+            t_least = self.t_least(a_lo, a_hi)
+            e = np.full(np.shape(m_most), math.inf)
+            e[m_most == 0.0] = 0.0
+            fine = (m_most > 0.0) & (t_least > 0.0)
+            e[fine] = m_most[fine] / (self.d1 * t_least[fine]) * (1.0 + RESIDUAL_MARGIN)
+            p_low, p_high = _linear_range(power[0], power[1:], c, r)
+            return e, np.maximum(p_low, 0.0), np.maximum(p_high, 0.0), share * (power[0] + c @ power[1:])
+
+        e, _p_low, p_high, _at = deviation(centres, radius)
+        slack = np.full(np.shape(e), math.inf)
+        finite = np.isfinite(e)
+        slack[finite] = p_high[finite] * e[finite]
+        constant = widen < slack
+        slack = np.minimum(slack, widen)
+        held_high = cap * p_high if math.isfinite(cap) else np.full(np.shape(e), math.inf)
+        held = ~np.isfinite(slack) | (slack >= held_high)
+        e_c, p_c, _p_c, linear_c = deviation(centres, 0.0)
+        reach_c = np.full(np.shape(e_c), math.inf)
+        finite_c = np.isfinite(e_c)
+        reach_c[finite_c] = p_c[finite_c] * e_c[finite_c]
+        kept_c = self.kappa * (q[0] + centres @ q[1:])
+        most_c = cap * p_c if math.isfinite(cap) else np.full(np.shape(p_c), math.inf)
+        centre_low = np.maximum(np.maximum(linear_c - reach_c, kept_c - widen), 0.0)
+        centre_high = np.minimum(np.minimum(linear_c + reach_c, kept_c + widen), most_c)
+        return {"share": np.array(share), "kappa": np.array(self.kappa), "held": held, "constant": constant & ~held,
+                "slack": np.where(held, 0.0, slack), "high": np.where(held, held_high, 0.0),
+                "centre_low": np.minimum(centre_low, centre_high), "centre_high": np.maximum(centre_low, centre_high)}
+
+    def t_least(self, a_lo: Array, a_hi: Array) -> Array:
+        """The least of ``T(J)`` over ``a`` in ``[a_lo, a_hi]`` (``reach``)."""
+
+        b_lo, b_hi = np.sqrt(np.maximum(1.0 - a_hi * a_hi, 0.0)), np.sqrt(np.maximum(1.0 - a_lo * a_lo, 0.0))
+        rounding_t = RESIDUAL_STOKES_ROUNDING * (self.d1 + self.p1 + self.p0)
+        if self.d0 > 0.0:
+            return a_lo * a_lo * self.d1 + b_lo * b_lo * self.d0 - 2.0 * a_hi * b_hi * self.t10 - rounding_t
+        # (the computed d_0, at or below zero, taken off T once more: -d_0 is at least its quadrature's error there)
+        return a_lo * a_lo * self.d1 + 2.0 * self.d0 - 2.0 * a_hi * b_hi * self.t10 - rounding_t
+
+
+#: How many pieces of ``|alpha|`` in ``[0, 1]`` ``_Residual.bound`` takes: ``[0, a_1]`` and then geometric up to 1, from ``a_1 =
+#: RESIDUAL_FIRST_PIECE sqrt(d_0 / d_1)`` (there ``T(J) >= b^2 d_0 - 2 a_1 |t_10|`` stays near ``d_0``, ``|t_10| <= sqrt(d_1 d_0)``)
+#: or, where ``d_0`` is not positive, from ``RESIDUAL_FIRST_PIECE`` times the square root of ``max(-d_0, KAPPA_RANK_FLOOR d_1) /
+#: d_1`` (below it ``T(J)`` is not resolved and power conservation bounds the share), never below ``RESIDUAL_SMALLEST_PIECE``.
+RESIDUAL_BOUND_PIECES = 400
+RESIDUAL_FIRST_PIECE = 1e-3
+RESIDUAL_SMALLEST_PIECE = 1e-150
+#: The rounding ``_Residual.bound`` allows each value of ``Q`` it evaluates from its Stokes form (a few ``eps`` of its size), and
+#: the relative margin it adds to its bound and to the generalized eigenvalues' reach.
+RESIDUAL_STOKES_ROUNDING = 8.0 * float(np.finfo(np.float64).eps)
+RESIDUAL_MARGIN = 1e-9
+#: The relative size of ``h_0`` (``sqrt(P(h_0) / (P(h_0) + P(h_1)))``) at or below which ``_rank_one`` takes it as the rounding
+#: of the combination ``u_0 . (first, second)``, a few ``eps`` per value (and ``u_0`` itself good to a few ``eps``): the two
+#: fields are then proportional to their own rounding, a stated polarization cannot tell them from one field, and the
+#: normalization is constant to rounding, widened by ``KAPPA_RANK_FLOOR`` of ``kappa_1`` (``_Residual.rounding``).
+RANK_FIELD_ROUNDING = 64.0 * float(np.finfo(np.float64).eps)
+
+
+@dataclass(frozen=True)
+class _Ratio:
+    """An output's normalization ``kappa(s) = P(s) / T(s)`` over the polarizations (``_ratio``): ``power`` / ``total`` the Stokes
+    forms (``_stokes``) of its power on the apertures and its propagating integral, or ``constant`` where the output carries one
+    field to rounding (its propagating form of rank one, ``KAPPA_RANK_FLOOR``) with ``residual`` bounding how far ``kappa``
+    still moves from it; ``span`` its least and most over the sphere (the pair's generalized eigenvalues; the constant's for
+    one field, ``residual`` covering the rest); ``delivered`` the output's relative power per unit of its power on the
+    apertures (the beam's weight over its power on the array, set by ``_output_forms``), which bounds its share of any summed
+    power (``_Residual``). ``unresolved``: the output's null field ``h_0`` has a propagating integral ``d_0`` the quadrature
+    does not resolve (at or below ``NORMALIZATION_ROUNDING`` of its power on the apertures, zero or negative included): the
+    intervals still enclose the physical value, but a stated polarization's normalization near ``h_0`` is off by at least about
+    ``|d_0| |J . u_0|^2 / T(J)`` of itself, relative to the true value (``NORMALIZATION_UNRESOLVED``)."""
+
+    power: Array
+    total: Array | None
+    constant: float | None
+    span: tuple[float, float]
+    residual: _Residual | None = None
+    delivered: float = math.inf
+    unresolved: bool = False
+
+
+def _stokes_of(j: CArray) -> Array:
+    """The Stokes vector ``(|j_a|^2 - |j_b|^2, 2 Re(conj j_a j_b), 2 Im(conj j_a j_b))`` of a unit polarization (``_stokes``)."""
+
+    cross = complex(np.conj(j[0]) * j[1])
+    return np.array([float(abs(j[0]) ** 2 - abs(j[1]) ** 2), 2.0 * cross.real, 2.0 * cross.imag])
+
+
+def _field_total(values: CArray, centre: tuple[float, float], device: _Device, aperture: tuple[float, float], wavelength: float,
+                 k: float, sub: _Sub | None) -> float:
+    """A field's propagating integral exactly as ``_lights`` takes it for its normalization (zero for a field without light)."""
+
+    if not bool(np.any(values != 0.0)):
+        return 0.0
+    if sub is not None:
+        states = [s for s in _split(_State(values, centre), sub) if bool(np.any(s.values != 0.0))]
+        return _subpixel_propagating_total(states, centre, device, sub, wavelength, k)
+    states = [_State(values, centre)]
+    return _propagating_total(states, _propagating_terms(states, centre, device, aperture, wavelength), device, aperture, wavelength)
+
+
+def _ratio(first: CArray, second: CArray, centre: tuple[float, float], device: _Device, aperture: tuple[float, float],
+           wavelength: float, k: float, sub: _Sub | None) -> _Ratio | None:
+    """The normalization ``kappa(J) = P(J) / T(J)`` over every unit polarization ``J`` of the output field ``j_1 first + j_2
+    second`` (an LCOS output through a stated matrix, ``first`` / ``second`` its fields from the incident ``a`` / ``b``), as a
+    stated polarization takes it (``_lights``): its power on the apertures ``P(J) = J^H P J`` and its propagating integral ``T(J)
+    = J^H T J`` are both Hermitian forms in ``J`` (``T`` the real part of a sesquilinear quadrature, recovered from four
+    integrals by polarization), so ``kappa`` ranges over the generalized eigenvalues of the pair ``(P, T)``. ``None``: the output
+    carries no light."""
+
+    area = aperture[0] * aperture[1]
+    p11 = float(np.sum((first * np.conj(first)).real)) * area
+    p22 = float(np.sum((second * np.conj(second)).real)) * area
+    p12 = complex(np.sum(np.conj(first) * second)) * area
+
+    def total(values: CArray) -> float:
+        return _field_total(values, centre, device, aperture, wavelength, k, sub)
+
+    t11, t22 = total(first), total(second)
+    both = t11 + t22
+    t12 = complex(0.5 * (total(first + second) - both), -0.5 * (total(first + 1j * second) - both))
+    form_t = np.array([[t11, t12], [t12.conjugate(), t22]], dtype=np.complex128)
+    form_p = np.array([[p11, p12], [p12.conjugate(), p22]], dtype=np.complex128)
+    eigen, vectors = np.linalg.eigh(form_t)
+    if eigen[1] <= 0.0:
+        return None
+    if eigen[0] <= KAPPA_RANK_FLOOR * eigen[1]:
+        return _rank_one(first, second, vectors, area, total, _stokes(p11, p22, p12))
+    whiten = vectors / np.sqrt(eigen)[None, :]
+    ratios = np.linalg.eigvalsh(np.conj(whiten.T) @ form_p @ whiten)
+    return _Ratio(_stokes(p11, p22, p12), _stokes(t11, t22, t12), None, (float(ratios[0]), float(ratios[1])))
+
+
+def _rank_one(first: CArray, second: CArray, frame: CArray, area: float, total: Any, power: Array) -> _Ratio | None:
+    """``_ratio`` of an output whose propagating form is of rank one to rounding: ``kappa`` taken as the constant ``kappa_1 =
+    P(u_1) / T(u_1)`` of the field ``h_1`` along ``T``'s leading eigenvector, with an explicit bound on how far it moves
+    (``_Residual``). Every form entry is recomputed in that frame from ``h_1 = u_1 . (first, second)`` and ``h_0 = u_0 .
+    (first, second)``: ``d_i`` the propagating integral of ``h_i`` alone and ``t_10`` by polarization with ``h_0`` scaled by
+    ``s = sqrt(d_1 / d_0)`` (``T(h_1 + s h_0) = d_1 + s^2 d_0 + 2 s Re t_10``), so that ``d_0`` and ``t_10`` keep their
+    accuracy relative to ``d_0`` and ``sqrt(d_1 d_0)`` however small the ratio, and ``P``'s entries are sums over the fields."""
+
+    h1 = frame[0, 1] * first + frame[1, 1] * second
+    h0 = frame[0, 0] * first + frame[1, 0] * second
+    d1 = total(h1)
+    p1 = float(np.sum((h1 * np.conj(h1)).real)) * area
+    if d1 <= 0.0:
+        return None
+    kappa = p1 / d1
+    constant = _Ratio(power, None, kappa, (kappa, kappa))
+    if not bool(np.any(h0 != 0.0)):  # (the output is exactly one field: kappa is constant)
+        return constant
+    p0 = float(np.sum((h0 * np.conj(h0)).real)) * area
+    if p0 <= RANK_FIELD_ROUNDING * RANK_FIELD_ROUNDING * (p0 + p1):
+        residual = _Residual(np.array(frame), kappa, d1, 0.0, 0.0, p1, p0, 0.0, 0.0, 0.0, 0.0, 0.0, KAPPA_RANK_FLOOR * kappa)
+        return _Ratio(power, None, kappa, (kappa, kappa), residual)
+    d0 = total(h0)
+    p10 = complex(np.sum(np.conj(h1) * h0)) * area
+    unresolved = d0 <= NORMALIZATION_ROUNDING * p0  # (h_0's propagating integral not resolved: NORMALIZATION_UNRESOLVED)
+    if d0 <= 0.0:
+        # (h_0 radiates nothing propagating that T resolves: kappa has no finite bound near u_0, but the share does, by power
+        # conservation, _Residual. t_10 by polarization at h_0's own size, an absolute error of a few eps of d_1 and p_0.)
+        both = d1 + d0
+        t10 = complex(total(h1 + h0) - both, -(total(h1 + 1j * h0) - both)) / 2.0
+        residual = _Residual(np.array(frame), kappa, d1, d0, abs(t10), p1, p0, abs(p10), abs(p1 - kappa * d1), abs(p10 - kappa * t10),
+                             abs(p0 - kappa * d0), math.inf, cross=t10)
+        return _Ratio(power, None, kappa, (kappa, kappa), residual, unresolved=unresolved)
+    scaled = math.sqrt(d1 / d0)
+    both = d1 + scaled * scaled * d0
+    t10 = complex(total(h1 + scaled * h0) - both, -(total(h1 + 1j * scaled * h0) - both)) / (2.0 * scaled)
+    spread = math.inf
+    rho = t10 / math.sqrt(d1 * d0)
+    if abs(rho) < 1.0:
+        within = np.array([[1.0, rho], [rho.conjugate(), 1.0]], dtype=np.complex128)
+        relative = np.array([[p1 / d1, p10 / math.sqrt(d1 * d0)], [p10.conjugate() / math.sqrt(d1 * d0), p0 / d0]], dtype=np.complex128)
+        eigen, vectors = np.linalg.eigh(within)
+        if eigen[0] > 0.0:
+            whiten = vectors / np.sqrt(eigen)[None, :]
+            ratios = np.linalg.eigvalsh(np.conj(whiten.T) @ relative @ whiten)
+            spread = max(float(ratios[1]) - kappa, kappa - float(ratios[0]), 0.0) * (1.0 + RESIDUAL_MARGIN)
+    residual = _Residual(np.array(frame), kappa, d1, d0, abs(t10), p1, p0, abs(p10), abs(p1 - kappa * d1), abs(p10 - kappa * t10),
+                         abs(p0 - kappa * d0), spread, cross=t10)
+    return _Ratio(power, None, kappa, (kappa, kappa), residual, unresolved=unresolved)
+
+
+def _linear_range(m0: Any, mv: Array, centres: Array, radius: Array) -> tuple[Array, Array]:
+    """The least and the most of ``m0 + m . s`` over each spherical cap (unit ``centres`` ``(n, 3)``, angular ``radius``): ``m .
+    s = |m| cos(angle(m, s))``, and the angle from ``m`` ranges over the cap's angle from it plus or minus its radius. ``m0`` /
+    ``mv`` one form (``()`` / ``(3,)``) or one per cap (``(n,)`` / ``(n, 3)``)."""
+
+    norm = np.sqrt(np.sum(mv * mv, axis=-1))
+    safe = np.where(norm > 0.0, norm, 1.0)
+    angle = np.arccos(np.clip(np.sum(centres * mv, axis=-1) / safe, -1.0, 1.0))
+    return m0 + norm * np.cos(np.minimum(angle + radius, math.pi)), m0 + norm * np.cos(np.maximum(angle - radius, 0.0))
+
+
+def _share_on_caps(terms: list[tuple[_Ratio, Array]], centres: Array, radius: Array) -> tuple[Array, Array, Array, Array]:
+    """``v``'s least and most at each cap's centre ``c`` and over the cap (``_polarization_extremes``). With ``kappa(s) =
+    kappa(c) + N(s) / T(s)``, ``N = P - kappa(c) T`` linear in ``s`` and zero at ``c``, and ``w = Q / T``, each output's share is
+    exactly ``kappa(c) Q(s) + w(c) N(s) + N(s) (w(s) - w(c))``: the first two terms are linear in ``s`` (their sum's range over
+    the cap is exact, ``_linear_range``) and the last is bounded by ``max |N|`` times ``max |w - w(c)|`` (``Q`` and ``T`` each in
+    its exact range, ``T`` positive), of second order in the cap's radius. An output taken as one field whose normalization
+    still moves (``_Residual.moves``) enters with its own least and most (``_Residual.on_caps``); every other output's value at
+    ``c`` is exact."""
+
+    count = centres.shape[0]
+    value, m0, mv, rest = np.zeros(count), np.zeros(count), np.zeros((count, 3)), np.zeros(count)
+    value_low, value_high, extra_low, extra_high = np.zeros(count), np.zeros(count), np.zeros(count), np.zeros(count)
+    for ratio, q in terms:
+        q_at = q[0] + centres @ q[1:]
+        if ratio.total is None and ratio.residual is not None and ratio.residual.moves:
+            cells = ratio.residual.on_caps(q, ratio.delivered, ratio.power, centres, radius, ratio.residual.bound(q, ratio.delivered))
+            constant = cells["constant"]
+            linear = ~cells["held"] & ~constant
+            value_low += cells["centre_low"]
+            value_high += cells["centre_high"]
+            m0[linear] += float(cells["share"]) * ratio.power[0]
+            mv[linear] += float(cells["share"]) * ratio.power[1:][None, :]
+            m0[constant] += float(cells["kappa"]) * q[0]
+            mv[constant] += float(cells["kappa"]) * q[1:][None, :]
+            rest += cells["slack"]
+            extra_high += cells["high"]  # (held: between zero and delivered P on the cap)
+            continue
+        if ratio.total is None:
+            value += ratio.constant * q_at
+            m0 += ratio.constant * q[0]
+            mv += ratio.constant * q[1:][None, :]
+            continue
+        p, t = ratio.power, ratio.total
+        t_at = t[0] + centres @ t[1:]
+        kappa = (p[0] + centres @ p[1:]) / t_at
+        share = q_at / t_at
+        n0, nv = p[0] - kappa * t[0], p[1:][None, :] - kappa[:, None] * t[1:][None, :]
+        value += kappa * q_at
+        m0 += kappa * q[0] + share * n0
+        mv += kappa[:, None] * q[1:][None, :] + share[:, None] * nv
+        n_low, n_high = _linear_range(n0, nv, centres, radius)
+        q_low, q_high = _linear_range(q[0], q[1:], centres, radius)
+        t_low, t_high = _linear_range(t[0], t[1:], centres, radius)
+        # (``T`` is positive on every cell above ``KAPPA_RANK_FLOOR``; a cell it could not hold positive gets no finite bound)
+        w_low = np.maximum(q_low, 0.0) / t_high
+        w_high = np.divide(np.maximum(q_high, 0.0), t_low, out=np.full(t_low.shape, math.inf), where=t_low > 0.0)
+        reach = np.maximum(np.abs(n_low), np.abs(n_high))
+        # (no reach: N is zero on the cell and so is that term, whatever w does; never 0 * inf)
+        rest += np.multiply(reach, np.maximum(w_high - share, share - w_low), out=np.zeros(count), where=reach > 0.0)
+    low, high = _linear_range(m0, mv, centres, radius)
+    return value + value_low, value + value_high, low - rest + extra_low, high + rest + extra_high
+
+
+def _polarization_extremes(terms: list[tuple[_Ratio, Array]]) -> tuple[float, float]:
+    """The least and the most over every unit polarization (Stokes ``s`` on the sphere) of ``v(s) = sum_o kappa_o(s) Q_o(s)``,
+    the share an LCOS beam through a coupling matrix puts into a summed power: each output ``o`` with its normalization
+    ``kappa_o`` (``_Ratio``) and its summed form ``Q_o`` (``_stokes``, non-negative). An enclosure: with ``kappa_o`` between its
+    generalized eigenvalues, ``v`` lies between ``sum_o kappa_lo Q_o`` and ``sum_o kappa_hi Q_o``, whose extremes are exact;
+    within that, a branch and bound over cells of the sphere (spherical rectangles, each within a cap about its centre) bounds
+    ``v`` on each cell (``_share_on_caps``), keeps the best centre value found and refines every cell whose bound still exceeds
+    it by more than ``POLARIZATION_BOUND_RTOL`` of the scale. An output that carries one field to rounding (``KAPPA_RANK_FLOOR``)
+    enters with its constant ``kappa_1``, and the result is widened by the most its ``|kappa_o - kappa_1| Q_o`` can reach
+    (``_Residual.bound``). The result holds every ``v(s)``, and exceeds the exact extremes by at most that tolerance and those
+    widenings unless the refinement limits stop it."""
+
+    def combined(kappas: list[float]) -> Array:
+        form = np.zeros(4)
+        for kappa, (_ratio_o, q) in zip(kappas, terms):
+            form = form + kappa * q
+        return form
+
+    low_form, high_form = combined([r.span[0] for r, _q in terms]), combined([r.span[1] for r, _q in terms])
+    least = float(low_form[0] - math.sqrt(float(np.sum(low_form[1:] ** 2))))
+    most = float(high_form[0] + math.sqrt(float(np.sum(high_form[1:] ** 2))))
+    widen = math.fsum(r.residual.bound(q, r.delivered) for r, q in terms if r.residual is not None)
+    scale = max(abs(most), abs(least))
+    moving = any(r.residual is not None and r.residual.moves for r, _q in terms)
+    if scale == 0.0 or (all(r.total is None for r, _q in terms) and not moving):  # (no light, or v linear in s)
+        return least - widen, most + widen
+    # (the search takes a moving output with its own bounds on each cell, so it only adds the rounding widenings)
+    fixed = math.fsum(r.residual.bound(q, r.delivered) for r, q in terms if r.residual is not None and not r.residual.moves)
+    tolerance = POLARIZATION_BOUND_RTOL * scale
+    return (max(least - widen, _search(terms, -1.0, tolerance) - fixed), min(most + widen, _search(terms, 1.0, tolerance) + fixed))
+
+
+def _search(terms: list[tuple[_Ratio, Array]], sign: float, tolerance: float) -> float:
+    """The most of ``v`` (``sign`` 1) or the least (``sign`` -1) over the sphere, from above / below (``_polarization_extremes``)."""
+
+    rows, columns = POLARIZATION_BOUND_START_CELLS
+    theta = np.repeat(np.arange(rows) * (math.pi / rows), columns)
+    phi = np.tile(np.arange(columns) * (math.tau / columns), rows)
+    d_theta, d_phi = np.full(theta.size, math.pi / rows), np.full(theta.size, math.tau / columns)
+    best, settled = -math.inf, -math.inf
+    for level in range(POLARIZATION_BOUND_MAX_LEVELS):
+        mid_t, mid_p = theta + 0.5 * d_theta, phi + 0.5 * d_phi
+        sin_t = np.sin(mid_t)
+        centres = np.stack([np.cos(mid_t), sin_t * np.cos(mid_p), sin_t * np.sin(mid_p)], axis=1)
+        # (a point of the cell is within d_theta / 2 along its meridian, then within sin(theta) d_phi / 2 along its parallel)
+        top = np.where((theta <= 0.5 * math.pi) & (theta + d_theta >= 0.5 * math.pi), 1.0, np.maximum(np.sin(theta), np.sin(theta + d_theta)))
+        radius = 0.5 * d_theta + 0.5 * d_phi * top
+        value_low, value_high, low_v, high_v = _share_on_caps(terms, centres, radius)
+        # (best: a value v certainly reaches, at a centre: the least there that the centre's bounds allow)
+        bound = high_v if sign > 0.0 else -low_v
+        best = max(best, float(np.max(value_low if sign > 0.0 else -value_high)))
+        keep = bound > best + tolerance
+        if not bool(np.all(keep)):
+            settled = max(settled, float(np.max(bound[~keep])))
+        if not bool(np.any(keep)):
+            break
+        if 4 * int(np.count_nonzero(keep)) > POLARIZATION_BOUND_MAX_CELLS or level == POLARIZATION_BOUND_MAX_LEVELS - 1:
+            settled = max(settled, float(np.max(bound[keep])))
+            break
+        theta, phi, d_theta, d_phi = theta[keep], phi[keep], 0.5 * d_theta[keep], 0.5 * d_phi[keep]
+        theta = np.concatenate([theta, theta + d_theta, theta, theta + d_theta])
+        phi = np.concatenate([phi, phi, phi + d_phi, phi + d_phi])
+        d_theta, d_phi = np.tile(d_theta, 4), np.tile(d_phi, 4)
+    return sign * max(best, settled)
+
+
+def _row_interval(first: CArray, second: CArray, weight: Array) -> tuple[float, float, float]:
+    """``(lower, upper, mean)``: the extreme eigenvalues of the weighted Hermitian form ``<r^H r>`` of the rows ``r = (first,
+    second)`` over the pixels (``weight`` the incident irradiance) and its mean eigenvalue (half its trace): the share of the
+    incident power a unit polarization ``J`` puts into ``r . J`` ranges over ``[lower, upper]``."""
+
+    total = float(np.sum(weight))
+    p = float(np.sum(weight * (first * np.conj(first)).real)) / total
+    q = float(np.sum(weight * (second * np.conj(second)).real)) / total
+    off = complex(np.sum(weight * np.conj(first) * second)) / total
+    mean, half = 0.5 * (p + q), math.sqrt(0.25 * (p - q) ** 2 + abs(off) ** 2)
+    return max(mean - half, 0.0), mean + half, mean
+
+
+def _matrix_fields(light: _Light, matrix: JonesLevels, ja: complex, jb: complex, g: CArray, intensity: Array, fill: float, power: float) -> None:
+    """The fields and fractions of an LCOS beam on pixels that state their reflection matrices (module docstring, step 4):
+    of a stated polarization, the coherent outputs ``field_a = (aa j_a + ab j_b) g`` and ``field_b = (ba j_a + bb j_b) g``;
+    of an unpolarized beam, or one of unknown polarization (taken as unpolarized, its sums bounded), the incoherent
+    halves from each incident polarization: ``field_a = aa g / sqrt 2`` and ``field_b = bb g / sqrt 2`` and, where the matrix
+    couples them, ``field_ab = ab g / sqrt 2`` (the a output from the incident b) and ``field_ba = ba g / sqrt 2``."""
+
+    centre = (float(light.direction[0]), float(light.direction[1]))
+    if light.polarization == "STATED":
+        outputs = [("field_a", (matrix.aa * ja + matrix.ab * jb) * g), ("field_b", (matrix.ba * ja + matrix.bb * jb) * g)]
+    else:
+        half = math.sqrt(0.5)
+        outputs = [("field_a", half * matrix.aa * g), ("field_b", half * matrix.bb * g)]
+        if matrix.coupled:
+            outputs += [("field_ab", half * matrix.ab * g), ("field_ba", half * matrix.ba * g)]
+    for name, values in outputs:
+        light.fields.append(_Field(name, [_State(values, centre)]))
+    if power <= 0.0:
+        light.fractions = {"modulated": 0.0, "orthogonal": 0.0}
+        return
+
+    def share(values: CArray) -> float:
+        return float(np.sum(intensity * (values * np.conj(values)).real)) / float(np.sum(intensity))
+
+    if light.polarization == "STATED":
+        light.fractions = {"modulated": fill * share(matrix.aa * ja + matrix.ab * jb), "orthogonal": fill * share(matrix.ba * ja + matrix.bb * jb)}
+        return
+    low_a, high_a, mean_a = _row_interval(matrix.aa, matrix.ab, intensity)
+    low_b, high_b, mean_b = _row_interval(matrix.ba, matrix.bb, intensity)
+    if not light.open_split:
+        light.fractions = {"modulated": fill * mean_a, "orthogonal": fill * mean_b}
+        return
+    light.fractions = {"modulated": None, "orthogonal": None}
+    light.fraction_bounds = {"modulated": [fill * low_a, fill * high_a], "orthogonal": [fill * low_b, fill * high_b]}
+    # (the delivered share J^H <M^H M> J: its columns' form)
+    total = float(np.sum(intensity))
+    col_a = float(np.sum(intensity * ((matrix.aa * np.conj(matrix.aa)).real + (matrix.ba * np.conj(matrix.ba)).real))) / total
+    col_b = float(np.sum(intensity * ((matrix.ab * np.conj(matrix.ab)).real + (matrix.bb * np.conj(matrix.bb)).real))) / total
+    cross = complex(np.sum(intensity * (np.conj(matrix.aa) * matrix.ab + np.conj(matrix.ba) * matrix.bb))) / total
+    light.delivered_half_width = fill * math.sqrt(0.25 * (col_a - col_b) ** 2 + abs(cross) ** 2)
 
 
 def _weights(lights: list[_Light]) -> str:
@@ -808,14 +1661,19 @@ def _normalization(lights: list[_Light], device: _Device) -> dict[str, Any]:
             "incident_power_on_array_upper_W": incident_upper}
 
 
-def _absolute(relative: float, normalization: dict[str, Any], bounds: list[float] | None = None) -> dict[str, Any]:
-    """The absolute power of a relative one; of one bounded over the polarization (``bounds``) its interval."""
+def _absolute(relative: float, normalization: dict[str, Any], bounds: list[float | None] | None = None) -> dict[str, Any]:
+    """The absolute power of a relative one; of one bounded over the polarization (``bounds``, an open side ``None``) its
+    interval."""
+
+    def scaled(side: float | None, scale: float) -> float | None:
+        return None if side is None else side * scale
 
     if bounds is not None:
         if normalization["absolute_state"] == KNOWN:
-            return {"absolute_lower_W": bounds[0] * normalization["absolute_scale_W"], "absolute_upper_W": bounds[1] * normalization["absolute_scale_W"]}
+            return {"absolute_lower_W": scaled(bounds[0], normalization["absolute_scale_W"]),
+                    "absolute_upper_W": scaled(bounds[1], normalization["absolute_scale_W"])}
         if normalization["absolute_state"] == BOUNDED:
-            return {"absolute_upper_W": bounds[1] * normalization["absolute_upper_scale_W"]}
+            return {"absolute_upper_W": scaled(bounds[1], normalization["absolute_upper_scale_W"])}
         return {}
     if normalization["absolute_state"] == KNOWN:
         return {"absolute_W": relative * normalization["absolute_scale_W"]}
@@ -824,25 +1682,68 @@ def _absolute(relative: float, normalization: dict[str, Any], bounds: list[float
     return {}
 
 
+@dataclass
+class _Spread:
+    """How far an LCOS beam of unknown polarization can put a summed density from its estimate (``_maps``). Without coupling,
+    ``diff`` the density of its light from the incident ``a`` less that from the incident ``b`` (``0.5 (A - B)`` of ``_spread``).
+    Through a stated matrix that couples the polarizations, ``mean`` the beam's estimate density and per output its
+    normalization (``_Ratio``) and the densities ``(A, B, X)`` of its 2 x 2 form ``Q_o = [[A, X], [conj X, B]]`` in the
+    polarization (``_output_forms``)."""
+
+    diff: Array | None = None
+    mean: Array | None = None
+    outputs: list[tuple[_Ratio, tuple[Array, Array, CArray]]] = field(default_factory=list)
+
+    def interval(self, select: Any = None, scale: float = 1.0) -> tuple[float, float]:
+        """How far below and above its estimate the sum over ``select`` (all of the grid when ``None``; a cell's index) can lie
+        over every polarization: ``|sum diff|`` each way; through a coupling matrix the estimate less the least of the summed
+        share over the polarizations, and its most less the estimate (``_polarization_extremes``)."""
+
+        def summed(values: Any) -> Any:
+            return np.sum(values if select is None else values[select]) * scale
+
+        if self.mean is None:
+            half = abs(float(summed(self.diff)))
+            return half, half
+        mean = float(summed(self.mean))
+        if not self.outputs:
+            return 0.0, 0.0
+        least, most = _polarization_extremes([(ratio, _stokes(*(summed(v) for v in form))) for ratio, form in self.outputs])
+        return max(mean - least, 0.0), max(most - mean, 0.0)
+
+    def binned(self, fold: Any) -> _Spread:
+        """Every density through ``fold`` (a sum into cells)."""
+
+        return _Spread(None if self.diff is None else fold(self.diff), None if self.mean is None else fold(self.mean),
+                       [(ratio, (fold(form[0]), fold(form[1]), fold(form[2]))) for ratio, form in self.outputs])
+
+
 def _maps(lights: list[_Light], alpha: Array, beta: Array, device: _Device, wavelength: float, k: float, x: Array, y: Array,
-          want_fields: bool) -> tuple[Array, dict[str, CArray], list[Array]]:
+          want_fields: bool, sub: _Sub | None = None) -> tuple[Array, dict[str, CArray], list[_Spread]]:
     """The relative density ``rho`` on the grid ``[beta][alpha]``, when asked each beam's complex fields (module docstring),
-    and per LCOS beam of unknown polarization the difference of its modulated and orthogonal densities (``_spread``)."""
+    and per LCOS beam of unknown polarization the difference of its modulated and orthogonal densities (``_spread``). A
+    field stated finer than one pixel (``sub``) radiates from its samples, each with its own aperture's envelope."""
 
     fill = device.fill_factor
-    aperture = (device.pitch_mm[0] * math.sqrt(fill), device.pitch_mm[1] * math.sqrt(fill))
+    aperture = (device.pitch_mm[0] * math.sqrt(fill), device.pitch_mm[1] * math.sqrt(fill)) if sub is None else sub.aperture
     prefactor = aperture[0] * aperture[1] / wavelength
     gamma = np.sqrt(np.maximum(1.0 - (alpha * alpha)[None, :] - (beta * beta)[:, None], 0.0))
     density = np.zeros((beta.size, alpha.size))
     fields: dict[str, list[CArray]] = {}
-    spreads: list[Array] = []
+    spreads: list[_Spread] = []
     for light in lights:
         alpha0, beta0 = float(light.direction[0]), float(light.direction[1])
+        coupled = light.ratios is not None and any(f.name in ("field_ab", "field_ba") for f in light.fields)
+        far: dict[str, CArray] = {}  # (coupled: each half's far field, without its normalization, for the output forms)
         if light.open_split:
-            spreads.append(np.zeros((beta.size, alpha.size)))
+            spreads.append(_Spread(mean=np.zeros((beta.size, alpha.size))) if coupled else _Spread(np.zeros((beta.size, alpha.size))))
         for f in light.fields:
             total = np.zeros((beta.size, alpha.size), dtype=np.complex128)
-            for s in f.states:
+            if sub is not None:  # (every sample shares its envelope: one transform over the sample positions)
+                centre = f.states[0].centre
+                envelope = _envelope(beta, centre[1], aperture[1], wavelength)[:, None] * _envelope(alpha, centre[0], aperture[0], wavelength)[None, :]
+                total += envelope * _array_factor(_fine_values(f.states, sub), sub.xs, sub.ys, alpha - alpha0, beta - beta0, k)
+            for s in f.states if sub is None else ():
                 envelope = _envelope(beta, s.centre[1], aperture[1], wavelength)[:, None] * _envelope(alpha, s.centre[0], aperture[0], wavelength)[None, :]
                 term = envelope * _array_factor(s.values, x, y, alpha - alpha0, beta - beta0, k)
                 total += term if s.scale == 1.0 else s.scale * term
@@ -851,26 +1752,91 @@ def _maps(lights: list[_Light], alpha: Array, beta: Array, device: _Device, wave
             part = share * gamma * (total * np.conj(total)).real
             density += part
             if light.open_split:
-                spreads[-1] += part if f.name == "field_a" else -part
+                if coupled:
+                    spreads[-1].mean += part  # type: ignore[operator]
+                    far[f.name] = total
+                else:
+                    spreads[-1].diff += part if f.name == "field_a" else -part  # type: ignore[operator]
             if want_fields:
                 fields.setdefault(f.name, []).append(np.sqrt(share * gamma) * total)
+        if light.open_split and coupled:
+            spreads[-1].outputs = _output_forms(light, far, gamma)
     names = [f.name for light in lights for f in light.fields]
     stacked = {name: np.stack(fields[name]) if len(fields[name]) == len(lights) else _padded(fields[name], lights, name)
                for name in dict.fromkeys(names)} if want_fields else {}
     return density, stacked, spreads
 
 
-def _spread(spreads: list[Array], select: Any = None, scale: float = 1.0) -> float:
+def _output_forms(light: _Light, far: dict[str, CArray], gamma: Array) -> list[tuple[_Ratio, tuple[Array, Array, CArray]]]:
+    """Per output of an LCOS beam through a stated matrix that couples the polarizations, its normalization and the densities of
+    its form (``_Spread.outputs``). A stated unit polarization ``J`` puts the output ``o``'s field ``sqrt 2 (j_a F_1 + j_b F_2)``
+    there (``F_1`` / ``F_2`` the far fields of its halves from the incident ``a`` / ``b``, ``_matrix_fields``), taken with its
+    own normalization ``kappa_o(J)`` (``_lights``): its share of the density is ``kappa_o(J) J^H Q_o J`` with ``Q_o = 2 (w / P)
+    gamma [[|F_1|^2, conj F_1 F_2], [F_1 conj F_2, |F_2|^2]]`` (``w`` the beam's weight, ``P`` its power on the array), a
+    non-negative form, so any sum of it over directions is ``kappa_o(J)`` times the summed form."""
+
+    zero = np.zeros(gamma.shape, dtype=np.complex128)
+    weight = 2.0 * light.weight / light.power_on_array * gamma
+    outputs = []
+    for output, (from_a, from_b) in (("a", ("field_a", "field_ab")), ("b", ("field_ba", "field_b"))):
+        ratio = light.ratios.get(output) if light.ratios is not None else None
+        if ratio is None or (from_a not in far and from_b not in far):
+            continue
+        # (over every propagating direction the output's share is its kappa times its propagating integral in these units:
+        # light.weight / light.power_on_array times its power on the apertures, P(J), the bound on any summed share)
+        ratio = replace(ratio, delivered=light.weight / light.power_on_array)
+        first, second = far.get(from_a, zero), far.get(from_b, zero)
+        outputs.append((ratio, (weight * (first * np.conj(first)).real, weight * (second * np.conj(second)).real, weight * np.conj(first) * second)))
+    return outputs
+
+
+def _spread(spreads: list[_Spread], select: Any = None, scale: float = 1.0) -> tuple[float, float]:
     """How far a relative power summed over ``select`` of the grid (all of it when ``None``) can lie from its value, over
     every polarization of the LCOS beams whose polarization is not known: the value takes each such beam as an equal split
     (``0.5 (A + B)``, ``A`` / ``B`` the power it would put there all modulated / all orthogonal) and the beam's true share
-    lies between ``A`` and ``B``, so ``sum |0.5 A - 0.5 B|`` over the beams; ``scale`` is the bin's measure."""
+    lies between ``A`` and ``B``, so ``sum |0.5 A - 0.5 B|`` over the beams, below and above; ``scale`` is the bin's measure.
+    Through a stated matrix that couples the polarizations the light from the incident ``a`` and ``b`` interferes and each
+    output's normalization depends on the polarization (``_output_forms``): the reach below / above is the estimate less the
+    least of the share over the polarizations / its most less the estimate (``_Spread.interval``). Returns ``(below, above)``, summed over the beams (their polarizations are independent)."""
 
-    return math.fsum(abs(float(np.sum(d if select is None else d[select]))) * scale for d in spreads)
+    reaches = [d.interval(select, scale) for d in spreads]
+    return math.fsum(r[0] for r in reaches), math.fsum(r[1] for r in reaches)
 
 
-def _bounds(value: float, half_width: float) -> list[float]:
-    return [max(0.0, value - half_width), value + half_width]
+def _bounds(value: float, reach: float | tuple[float, float]) -> list[float | None]:
+    """The interval of ``value`` that can lie ``reach`` (a half width, or how far ``(below, above)``) from it. A relative power
+    is never negative, so a lower side that is not finite is zero; an upper side that is not finite is open (``None``), never
+    ``inf`` or ``nan`` (a last resort: the bounds are finite by construction, ``_Residual.bound``)."""
+
+    below, above = (reach, reach) if isinstance(reach, float) else reach
+    lower, upper = value - below, value + above
+    return [max(0.0, lower) if math.isfinite(lower) else 0.0, upper if math.isfinite(upper) else None]
+
+
+def _check_output_budget(scalars: dict[str, Any], unresolved: list[dict[str, Any]]) -> None:
+    """A positive propagating integral can still give an impossible output. Keep the computed power for inspection."""
+
+    if any(not record["intervals_hold"] for record in unresolved):
+        return  # already an estimate
+    if "collection" in scalars:
+        source, key = scalars["collection"], "relative_power"
+    elif "table_relative_power" in scalars:
+        source, key = scalars, "table_relative_power"
+    elif "grid_relative_power" in scalars:
+        source, key = scalars, "grid_relative_power"
+    else:
+        return  # the device plane has no integrated output
+    power, delivered = source[key], scalars["delivered_relative_power"]
+    lo = hi = power
+    limit = delivered
+    if unresolved:
+        # The equal split may be unreliable while its polarization bounds still hold. Test the intervals
+        # themselves so one beam's unresolved field cannot hide an impossible total from other beams.
+        lo, hi = source.get(key + "_bounds", (power, power))
+        limit = scalars.get("delivered_relative_power_bounds", (delivered, delivered))[1]
+    if (hi is not None and hi < 0.0) or (limit is not None and lo > limit * (1.0 + OUTPUT_POWER_RTOL)):
+        unresolved.append({"output": scalars["output"], "cause": OUTPUT_POWER_OUTSIDE_BUDGET, "intervals_hold": False,
+                           "relative_power": power, "delivered_relative_power": delivered})
 
 
 def _padded(present: list[CArray], lights: list[_Light], name: str) -> CArray:
@@ -912,7 +1878,8 @@ def _fourier_lens(output: FourierLensOutputV1, lights: list[_Light], reference: 
     n_u, n_v = _pair(output.samples)
     u, v = _grid(half_u, n_u), _grid(half_v, n_v)
     alpha0, beta0 = float(reference.direction[0]), float(reference.direction[1])
-    density, fields, spreads = _maps(lights, alpha0 + u / f, beta0 + v / f, ctx["device"], ctx["wavelength"], ctx["k"], ctx["x"], ctx["y"], want_fields)
+    density, fields, spreads = _maps(lights, alpha0 + u / f, beta0 + v / f, ctx["device"], ctx["wavelength"], ctx["k"], ctx["x"], ctx["y"], want_fields,
+                                     ctx.get("sub"))
     irradiance = density / (f * f)
     du, dv = u[1] - u[0], v[1] - v[0]
     arrays.update({"u_mm": u, "v_mm": v, "relative_irradiance_per_mm2": irradiance})
@@ -938,7 +1905,8 @@ def _directions(output: DirectionsOutputV1, lights: list[_Light], reference: _Li
     n_a, n_b = _pair(output.samples)
     sa, sb = _grid(half_a, n_a), _grid(half_b, n_b)
     alpha0, beta0 = float(reference.direction[0]), float(reference.direction[1])
-    density, fields, spreads = _maps(lights, alpha0 + sa, beta0 + sb, ctx["device"], ctx["wavelength"], ctx["k"], ctx["x"], ctx["y"], want_fields)
+    density, fields, spreads = _maps(lights, alpha0 + sa, beta0 + sb, ctx["device"], ctx["wavelength"], ctx["k"], ctx["x"], ctx["y"], want_fields,
+                                     ctx.get("sub"))
     da, db = sa[1] - sa[0], sb[1] - sb[0]
     arrays.update({"alpha": alpha0 + sa, "beta": beta0 + sb, "relative_density": density, "relative_bin_power": density * (da * db)})
     arrays.update(fields)
@@ -949,7 +1917,7 @@ def _directions(output: DirectionsOutputV1, lights: list[_Light], reference: _Li
     scalars["validity"]["output_marginal_sine"] = _sine(alpha0 + sa, beta0 + sb)
 
 
-def _grid_power(scalars: dict[str, Any], grid_power: float, spreads: list[Array], bin_measure: float) -> None:
+def _grid_power(scalars: dict[str, Any], grid_power: float, spreads: list[_Spread], bin_measure: float) -> None:
     bounds = _bounds(grid_power, _spread(spreads, scale=bin_measure)) if spreads else None
     scalars["grid_relative_power"] = grid_power
     if bounds is not None:
@@ -971,11 +1939,11 @@ def _orders(output: OrdersOutputV1, lights: list[_Light], reference: _Light, ctx
     sa = (np.arange(cells_x * per_x) + 0.5) * (step_x / per_x) - (max_p + 0.5) * step_x
     sb = (np.arange(cells_y * per_y) + 0.5) * (step_y / per_y) - (max_q + 0.5) * step_y
     alpha0, beta0 = float(reference.direction[0]), float(reference.direction[1])
-    density, _, spreads = _maps(lights, alpha0 + sa, beta0 + sb, device, wavelength, ctx["k"], ctx["x"], ctx["y"], False)
+    density, _, spreads = _maps(lights, alpha0 + sa, beta0 + sb, device, wavelength, ctx["k"], ctx["x"], ctx["y"], False, ctx.get("sub"))
     measure = (step_x / per_x) * (step_y / per_y)
     cells = density.reshape(cells_y, per_y, cells_x, per_x).sum(axis=(1, 3)) * measure
     # (per beam of unknown polarization, the difference of its modulated and orthogonal powers in each cell)
-    cell_spreads = [d.reshape(cells_y, per_y, cells_x, per_x).sum(axis=(1, 3)) * measure for d in spreads]
+    cell_spreads = [d.binned(lambda a: a.reshape(cells_y, per_y, cells_x, per_x).sum(axis=(1, 3)) * measure) for d in spreads]
     rows = []
     for iq in range(cells_y):
         for ip in range(cells_x):
@@ -985,12 +1953,12 @@ def _orders(output: OrdersOutputV1, lights: list[_Light], reference: _Light, ctx
             power = float(cells[iq, ip])
             row = {"p": p, "q": q, "alpha": alpha, "beta": beta, "gamma": math.sqrt(gamma2) if gamma2 > 0.0 else None,
                    "propagating": gamma2 > 0.0, "relative_power": power}
-            bounds = _bounds(power, math.fsum(abs(float(c[iq, ip])) for c in cell_spreads)) if spreads else None
+            bounds = _bounds(power, _spread(cell_spreads, (iq, ip))) if spreads else None
             if bounds is not None:
                 row["relative_power_bounds"] = bounds
             rows.append({**row, **_absolute(power, scalars["normalization"], bounds)})
     table_power = float(np.sum(cells))
-    table_bounds = _bounds(table_power, math.fsum(abs(float(np.sum(c))) for c in cell_spreads)) if spreads else None
+    table_bounds = _bounds(table_power, _spread(cell_spreads)) if spreads else None
     scalars["orders"] = rows
     scalars["order_grid"] = {"period_px": [period_x, period_y], "max_order": [max_p, max_q], "step": [step_x, step_y],
                              "samples_per_order": [per_x, per_y],
@@ -1019,7 +1987,7 @@ def _collection(output: CollectionOutputV1, plane: CollectionPlane | None, light
     edge = origin[None, :] + edge_u[:, None] * u_axis[None, :] + edge_v[:, None] * v_axis[None, :]
     lattice_a = wavelength / (roi.columns * device.pitch_mm[0])
     lattice_b = wavelength / (roi.rows * device.pitch_mm[1])
-    collected, half_widths, bins, steps = [], [], 0, []
+    collected, reaches, bins, steps = [], [], 0, []
     for light in lights:
         start = np.array([light.beam.position_mm[0], light.beam.position_mm[1], 0.0])
         towards = edge - start[None, :]
@@ -1050,12 +2018,13 @@ def _collection(output: CollectionOutputV1, plane: CollectionPlane | None, light
         pu = offset[0] * u_axis[0] + offset[1] * u_axis[1] + offset[2] * u_axis[2]
         pv = offset[0] * v_axis[0] + offset[1] * v_axis[1] + offset[2] * v_axis[2]
         inside = (s > 0.0) & (gamma > 0.0) & apertures.inside(plane.aperture, pu, pv, 0.0)
-        density, _, spreads = _maps([light], alpha, beta, device, wavelength, ctx["k"], ctx["x"], ctx["y"], False)
+        density, _, spreads = _maps([light], alpha, beta, device, wavelength, ctx["k"], ctx["x"], ctx["y"], False, ctx.get("sub"))
         collected.append(float(np.sum(density[inside])) * step_a * step_b)
-        half_widths.append(_spread(spreads, inside, step_a * step_b))
+        reaches.append(_spread(spreads, inside, step_a * step_b))
         bins += n_a * n_b
     power = math.fsum(collected)
-    bounds = _bounds(power, math.fsum(half_widths)) if any(light.open_split for light in lights) else None
+    bounds = (_bounds(power, (math.fsum(r[0] for r in reaches), math.fsum(r[1] for r in reaches))) if any(light.open_split for light in lights)
+              else None)
     far_field = _far_field(lights, plane, origin, normal, u_axis, v_axis, edge, wavelength)
     scalars["collection"] = {"observation_id": output.observation_id, "relative_power": power, **_absolute(power, scalars["normalization"], bounds),
                              "per_beam_relative_power": collected, "bins": bins, "step": steps,
@@ -1139,18 +2108,24 @@ def _device_plane(lights: list[_Light], ctx: dict[str, Any], arrays: dict[str, N
     roi: PixelRoi = ctx["roi"]
     arrays["columns"] = np.arange(roi.column0, roi.column0 + roi.columns)
     arrays["rows"] = np.arange(roi.row0, roi.row0 + roi.rows)
-    arrays["x_mm"], arrays["y_mm"] = ctx["x"], ctx["y"]
+    sub: _Sub | None = ctx.get("sub")
+    xs, ys = (ctx["x"], ctx["y"]) if sub is None else (sub.xs, sub.ys)  # (a field finer than one pixel: at its samples)
+    arrays["x_mm"], arrays["y_mm"] = xs, ys
     polarized = all(light.polarization == "STATED" for light in lights)
+    coupled = any(f.name in ("field_ab", "field_ba") for light in lights for f in light.fields)
     components: dict[str, list[CArray]] = {}
     for light in lights:
-        tilt = np.exp(1j * ctx["k"] * (light.direction[0] * ctx["x"][None, :] + light.direction[1] * ctx["y"][:, None])) * light.phase_constant
+        tilt = np.exp(1j * ctx["k"] * (light.direction[0] * xs[None, :] + light.direction[1] * ys[:, None])) * light.phase_constant
         scale = math.sqrt(light.weight / light.power_on_array) if light.power_on_array > 0.0 else 0.0
-        by_name = {f.name: _sum_states(f) * tilt * scale for f in light.fields}
+        by_name = {f.name: (_sum_states(f) if sub is None else _fine_values(f.states, sub)) * tilt * scale for f in light.fields}
         if device.mechanism == LCOS:
             fa = by_name.get("field_a", np.zeros(tilt.shape, dtype=np.complex128))
             fb = by_name.get("field_b", np.zeros(tilt.shape, dtype=np.complex128))
             components.setdefault("field_a", []).append(fa)
             components.setdefault("field_b", []).append(fb)
+            if coupled:  # (the incoherent halves a stated coupling sends from the incident b into a, and from a into b)
+                for name in ("field_ab", "field_ba"):
+                    components.setdefault(name, []).append(by_name.get(name, np.zeros(tilt.shape, dtype=np.complex128)))
             if polarized:  # (the x and y components of fa a_t + fb b_t)
                 basis_a, basis_b = light.basis  # type: ignore[misc]
                 components.setdefault("field_x", []).append(fa * basis_a[0] + fb * basis_b[0])
@@ -1169,6 +2144,14 @@ def _device_plane(lights: list[_Light], ctx: dict[str, Any], arrays: dict[str, N
         arrays["state"] = (np.asarray(ctx["values"]) != 0).astype(np.int8)
     else:
         arrays["phase_rad"], arrays["amplitude"] = ctx["phase"], ctx["amplitude"]
+        matrix: JonesLevels | None = ctx.get("jones")
+        if matrix is not None:  # (each pixel's stated reflection matrix, [rows][columns])
+            arrays.update({"jones_aa": matrix.aa, "jones_ab": matrix.ab, "jones_ba": matrix.ba, "jones_bb": matrix.bb})
+        if sub is not None:  # (each sample's stated element or matrix, [sample rows][sample columns])
+            finer = subpixel_jones(sub.values)
+            arrays["subpixel_aa"] = finer.aa
+            if sub.whole_matrix:
+                arrays.update({"subpixel_ab": finer.ab, "subpixel_ba": finer.ba, "subpixel_bb": finer.bb})
 
 
 def _sum_states(f: _Field) -> CArray:
@@ -1196,13 +2179,72 @@ def _response_record(response: ModulatorResponseG | None) -> dict[str, Any] | No
     else:
         record["phase_rad"] = list(response.phase_rad)
         record["amplitude"] = None if response.amplitude is None else list(response.amplitude)
+        record.update({name: list(values) for name, values in response.jones_fields().items()})  # (stated only: else as before)
     return record
 
 
+def _subpixel(fields: tuple[SubpixelFieldG, ...], wavelength_nm: float, device: _Device, response: ModulatorResponseG | None,
+              roi: PixelRoi, x: Array, y: Array) -> _Sub | None:
+    """The field stated finer than one pixel at the light's wavelength, over the region (``None``: none is stated there),
+    checked (``optics.modulator.subpixel_problem``; its a-a form beside a response that states its reflection matrix is
+    refused: the two would leave each sample's b row undefined)."""
+
+    stated = subpixel_at(fields, wavelength_nm)
+    if stated is None:
+        return None
+    if device.mechanism != LCOS:
+        raise ModulatorFieldError(PATTERN_CONTENT_UNSUPPORTED, "a field stated finer than one pixel is an LCOS_PHASE pattern's")
+    if stated.values is None:
+        raise ModulatorFieldError(PATTERN_INVALID, f"the sub-pixel field {stated.sha256} at {wavelength_nm:g} nm was not given its array")
+    problem = subpixel_problem(stated.values, stated.oversampling, device.pixel_count, JONES_PASSIVITY_TOL)
+    if problem is not None:
+        raise ModulatorFieldError(PATTERN_INVALID, f"the sub-pixel field at {wavelength_nm:g} nm: {problem}")
+    values = np.asarray(stated.values, dtype=np.complex128)
+    if values.ndim == 2 and response is not None and response.states_jones:
+        raise ModulatorFieldError(PATTERN_INVALID, f"the sub-pixel field at {wavelength_nm:g} nm states the a-a element alone, and the response there "
+                                                   "states its reflection matrix: state each sample's whole matrix")
+    sx, sy = stated.oversampling
+    fill = device.fill_factor
+    full = (device.pitch_mm[0] * math.sqrt(fill), device.pitch_mm[1] * math.sqrt(fill))
+    offsets_x, offsets_y = subpixel_offsets(sx, full[0]), -subpixel_offsets(sy, full[1])  # (sample row 0 at the pixel's +y side)
+    region = values[roi.row0 * sy:(roi.row0 + roi.rows) * sy, roi.column0 * sx:(roi.column0 + roi.columns) * sx]
+    return _Sub(stated=stated, oversampling=(sx, sy), aperture=(full[0] / sx, full[1] / sy), offsets_x=offsets_x, offsets_y=offsets_y,
+                xs=(x[:, None] + offsets_x[None, :]).ravel(), ys=(y[:, None] + offsets_y[None, :]).ravel(), values=region)
+
+
+def _subpixel_record(sub: _Sub, phase: Array, amplitude: Array, jones: JonesLevels | None) -> dict[str, Any]:
+    """The summary's account of a field stated finer than one pixel: its wavelength, sampling, form, digest and origin, the
+    samples' aperture, and the RMS over the region's pixels of the difference between each pixel's mean a-a sample and the
+    a-a element its pattern value states per pixel (how far the field's pixel means stray from the per-pixel model)."""
+
+    sx, sy = sub.oversampling
+    aa = subpixel_jones(sub.values).aa
+    total = np.zeros(phase.shape, dtype=np.complex128)
+    for i in range(sy):
+        for j in range(sx):
+            total = total + aa[i::sy, j::sx]
+    per_pixel = jones.aa if jones is not None else amplitude * np.exp(1j * phase)
+    difference = total / (sx * sy) - per_pixel
+    rms = math.sqrt(float(np.mean(difference.real * difference.real + difference.imag * difference.imag))) if difference.size else 0.0
+    return {"wavelength_nm": sub.stated.wavelength_nm, "oversampling": [sx, sy], "form": "MATRIX" if sub.whole_matrix else "AA",
+            "sha256": sub.stated.sha256, "data_kind": sub.stated.data_kind, "sample_aperture_mm": [sub.aperture[0], sub.aperture[1]],
+            "pixel_mean_rms_difference": rms}
+
+
+def subpixel_assumptions(assumptions: Sequence[str]) -> list[str]:
+    """``assumptions`` with ``SUBPIXEL_ASSUMPTIONS`` in place of the per-pixel field's (``ASSUMPTIONS``' first and third)."""
+
+    swap = {ASSUMPTIONS[0]: SUBPIXEL_ASSUMPTIONS[0], ASSUMPTIONS[2]: SUBPIXEL_ASSUMPTIONS[1]}
+    return [swap.get(a, a) for a in assumptions]
+
+
 def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG, pattern: Any, content: str, beams: Sequence[IncidentBeam],
-                    request: Any, *, collection: CollectionPlane | None = None) -> ModulatorFieldResult:
+                    request: Any, *, collection: CollectionPlane | None = None,
+                    subpixel_fields: Sequence[SubpixelFieldG] = ()) -> ModulatorFieldResult:
     """The light ``device`` showing ``pattern`` (``content`` ``PHASE_RAD`` / ``LEVELS`` / ``BINARY``) returns from ``beams``,
-    as ``request`` asks (module docstring). Raises ``ModulatorFieldError`` when no field can be built."""
+    as ``request`` asks (module docstring). ``subpixel_fields``: the fields the pattern produces finer than one pixel (each
+    with its array, ``SubpixelFieldG.values``); the one at the light's wavelength takes the place of the pixels' values
+    (module docstring, step 7). Raises ``ModulatorFieldError`` when no field can be built."""
 
     req = parse_request(request)
     dev = device_of(device)
@@ -1223,7 +2265,8 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
     rows = np.arange(roi.row0, roi.row0 + roi.rows)
     x, _ = pixel_centers(columns, np.zeros(columns.size), dev.pixel_count, dev.pitch_mm)
     _, y = pixel_centers(np.zeros(rows.size), rows, dev.pixel_count, dev.pitch_mm)
-    lights = _lights(chosen, dev, values, content, response, roi, frames, wavelength, k, x, y)
+    sub = _subpixel(tuple(subpixel_fields), wavelength_nm, dev, response, roi, x, y)
+    lights = _lights(chosen, dev, values, content, response, roi, frames, wavelength, k, x, y, sub)
     weights = _weights(lights)
     lights_with_light = [light for light in lights if light.fields]
     reference = max(lights, key=lambda light: light.weight)
@@ -1237,7 +2280,8 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
     # (a beam of unknown polarization delivers between its all-modulated and all-orthogonal fractions; its value is their mean)
     delivered = math.fsum(light.weight * (math.fsum(bound for pair in light.fraction_bounds.values() for bound in pair) * 0.5 if light.open_split
                                           else math.fsum(light.fractions.values())) for light in lights)  # type: ignore[arg-type]
-    delivered_spread = math.fsum(light.weight * 0.5 * abs(light.fraction_bounds["modulated"][1] - light.fraction_bounds["orthogonal"][1])
+    delivered_spread = math.fsum(light.weight * (0.5 * abs(light.fraction_bounds["modulated"][1] - light.fraction_bounds["orthogonal"][1])
+                                                 if light.delivered_half_width is None else light.delivered_half_width)
                                  for light in lights if light.open_split)
     unknown = [light.beam.label for light in lights if light.open_split]
     radius_pitches = min(min(light.radius_pitches) for light in lights)
@@ -1283,8 +2327,15 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
         scalars["delivered_relative_power_bounds"] = _bounds(delivered, delivered_spread)
     arrays: dict[str, NDArray[Any]] = {}
     phase, amplitude = (pattern_phases(content, roi_values, response) if dev.mechanism == LCOS else (None, None))
+    jones = pattern_jones(content, np.asarray(roi_values), response) if dev.mechanism == LCOS else None
+    if jones is not None:
+        scalars["reflection_matrix"] = "STATED"
+        scalars["assumptions"].append(JONES_ASSUMPTION)
+    if sub is not None:
+        scalars["subpixel_field"] = _subpixel_record(sub, phase, amplitude, jones)  # type: ignore[arg-type]
+        scalars["assumptions"] = subpixel_assumptions(scalars["assumptions"])
     ctx = {"device": dev, "wavelength": wavelength, "k": k, "x": x, "y": y, "roi": roi, "corners": corners, "values": roi_values,
-           "phase": phase, "amplitude": amplitude}
+           "phase": phase, "amplitude": amplitude, "jones": jones, "sub": sub}
     output = req.output
     if not lights_with_light and not isinstance(output, DevicePlaneOutputV1):
         raise ModulatorFieldError(NO_LIGHT_ON_ARRAY, "the modulator delivers no light from these beams")
@@ -1298,13 +2349,21 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
         _collection(output, collection, lights, ctx, scalars)
     else:
         _device_plane(lights, ctx, arrays)
+
+    unresolved = [record for light in lights for record in light.unresolved]
+    if jones is not None or sub is not None:
+        _check_output_budget(scalars, unresolved)
+    if unresolved:  # (only then: a resolved analysis keeps its payload and hash)
+        scalars["validity"].update({"normalization_resolved": False, "normalization_reason": NORMALIZATION_UNRESOLVED,
+                                    "normalization_intervals_hold": all(record["intervals_hold"] for record in unresolved),
+                                    "normalization_unresolved": unresolved})
     return ModulatorFieldResult(scalars=scalars, arrays=arrays)
 
 
 __all__ = [
-    "ASSUMPTIONS", "BEAM_BELOW_PIXEL_SCALE", "BEAM_RADIUS_MIN_PITCHES", "BOUNDED", "COLLECTION_FAR_FIELD_MAX_ERROR",
+    "ASSUMPTIONS", "BEAM_BELOW_PIXEL_SCALE", "JONES_ASSUMPTION", "BEAM_RADIUS_MIN_PITCHES", "BOUNDED", "COLLECTION_FAR_FIELD_MAX_ERROR",
     "COLLECTION_FAR_FIELD_RAYLEIGH_RANGES", "COLLECTION_NOT_FAR_FIELD", "CollectionPlane", "INCIDENT_POWER_UNKNOWN", "IncidentBeam",
     "KNOWN", "MODEL_ID", "MODULATOR_FIELD_ANALYSIS", "MODULATOR_FIELD_ANALYSIS_VERSION", "ModulatorFieldError", "ModulatorFieldResult",
-    "POLARIZATION_UNKNOWN", "REFLECTANCE_NOT_STATED", "UNAVAILABLE",
-    "device_of", "modulator_field", "parse_request",
+    "NORMALIZATION_UNRESOLVED", "POLARIZATION_UNKNOWN", "REFLECTANCE_NOT_STATED", "SUBPIXEL_ASSUMPTIONS", "UNAVAILABLE",
+    "device_of", "modulator_field", "parse_request", "subpixel_assumptions",
 ]

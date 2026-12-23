@@ -100,7 +100,7 @@
       "sha256": "c574fa7533affe98bb8e7570d32ca07eeff86256c182196573d96038cf849df5"
     },
     "shared_contracts/design_catalog/modulator.py": {
-      "sha256": "19d69eee1d21a8da9bffd202b9dd6b5635bb1776444e69a875468d1e8fee50c6"
+      "sha256": "dda8f59e304a3d04dea3c76a38bb6461433517f7af2a0056a22d4bb8452c2787"
     },
     "shared_contracts/design_catalog/optical_catalog.py": {
       "sha256": "3a0934d92bbbf9d4d4bff489e4bc282bd332d73a27fe39ea1356755d1db6b711"

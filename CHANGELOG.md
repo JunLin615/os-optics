@@ -30,8 +30,19 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 - Repeat the imaging analysis at several positions of the image plane with [through-focus imaging](docs/en/through-focus.md).
   Positions share one dense trace of the lens where nothing lies between them, and the report says where a new trace was needed.
   `reuse_rays: false` traces every position on its own.
+- An LCOS `TABLE` phase response may state each drive level's whole reflection matrix (`orthogonal_amplitude`,
+  `orthogonal_phase_rad` and the `coupling_ab_*` / `coupling_ba_*` elements), for example from
+  [os-optics-lc](https://github.com/JunLin615/os-optics-lc/issues/27). `results modulator` then maps each pixel's field by its
+  matrix, and the ray trace reflects a uniform level by it and keeps the coupled light in a pattern's power bounds
+  (`MODULATOR_POLARIZATION_COUPLED`). A response without these fields keeps its payload, hashes and results.
+- An LCOS modulator pattern may state `subpixel_fields`: the reflected field at `s_x x s_y` samples per pixel and one
+  wavelength, a complex `.npy` file bound by its SHA-256, for example the fringing fields that
+  [os-optics-lc](https://github.com/JunLin615/os-optics-lc/issues/10) computes. `results modulator` then samples the beam
+  at the samples and propagates them, so the lower efficiency of short-period gratings and their zero order appear; the
+  ray trace takes such a device as patterned and bounds its beams (`MODULATOR_SUBPIXEL_FIELD`). A pattern without them
+  keeps its payload, hashes and results.
 - The Engine request schema advances to 1.14.0 and the ray geometry model to 1.3. The new finite surface
-  limits are optional. The native Project schema and package dependencies are unchanged.
+  limits, modulator matrix fields and sub-pixel fields are optional. The native Project schema and package dependencies are unchanged.
 
 - **Board fit for customer-supplied optics** (#154). If a customer-supplied optic lies beside the board,
   `derive` tries the same supports again with every non-source origin included. When no allowed layout

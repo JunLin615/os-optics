@@ -109,6 +109,7 @@ from .optics import (
     ModulatorInteraction,
     ModulatorLinearResponse,
     ModulatorPattern,
+    ModulatorSubpixelField,
     ModulatorTableResponse,
     PhaseStep,
     SampledTransmissionMap,

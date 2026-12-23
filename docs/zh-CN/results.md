@@ -35,6 +35,12 @@ os-optics project verify run
 在 [24° 入射的条纹示例](../engine/PHYSICS_SCOPE.md#p10n-modulator-field-focal-pattern-directions-and-orders-of-a-pixelated-modulator) 中，
 改按倾斜镜面的投影面积分配后，两个强衍射级次的功率分别增加和减少约 9.5%。即使级次功率标为 `KNOWN`，也依赖这项模型假设。
 
+对于 LCOS，`arrays.summary.reflection_matrix` 表示各驱动级使用完整的偏振响应矩阵，
+`arrays.summary.subpixel_field` 记录像素内的场采样。使用功率结果前，请检查
+`arrays.summary.validity.normalization_unresolved`。若出现 `OUTPUT_POWER_OUTSIDE_BUDGET`，
+说明积分功率为负，或比器件送出的功率高出 0.2% 以上。受影响的结果只能作为估算值。
+详见[调制器输出参考](../engine/RESULTS_AND_EXPORT.md#modulator-field)。
+
 ## 理解结果
 
 当某个科学量超出元件模型声明的波长、角度或光束范围时，依赖它的目标判定为 `INDETERMINATE`，

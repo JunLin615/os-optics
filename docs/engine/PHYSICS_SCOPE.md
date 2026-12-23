@@ -3572,6 +3572,65 @@ spreads every beam into orders `lambda / pitch` apart: each beam's power is then
   phase, and a ramp that turns the chief ray evanescent has no direction: that beam is not followed
   (`MODULATOR_BEAM_NOT_FOLLOWED`).
 
+**Stated reflection matrix.** A `TABLE` response may state the rest of each drive level's reflection matrix
+(`TabulatedPhaseResponseV1` / `ModulatorTableResponse`: `orthogonal_amplitude`, `orthogonal_phase_rad`, `coupling_ab_*`,
+`coupling_ba_*`, one entry per level). Level `g` maps the incident `(E_a, E_b)` to `sqrt(R) M_g (E_a, E_b)` along the
+directions an ideal mirror reflects `a_t` and `b_t` into, `M_g = [[A cis(phi + psi), C_ab], [C_ba, B cis(psi)]]`: `phi`
+stays the a-a phase relative to the b-b element, `psi` and the coupling phases are relative to the ideal mirror. Absent,
+`M_g = diag(A cis(phi), 1)` and every payload, Engine input hash and result is the ideal element's (the fields are
+omitted when unset). The contracts refuse a field whose length is not the table's, an amplitude outside `[0, 1]`, a
+coupling amplitude without its phase and a level whose largest singular value exceeds `1 + JONES_PASSIVITY_TOL` (`1e-8`:
+decimals on a `1e-9` grid round a passive matrix to within a few `1e-9`); a level within that tolerance above 1 is scaled
+to 1 (`level_jones`), so no level reflects more power than it receives. For nearly lossless rotations the validation and
+propagation paths compute the gap between squared singular values from the diagonal difference and the off-diagonal
+element of `M M^H`. This avoids cancellation when the two gains are nearly equal. The element stays `IDEAL_THIN_ELEMENT`: a Jones
+matrix at one plane, which that fidelity names, applied at every angle the light meets it. A `PHASE_RAD` pattern has no
+response and is always the ideal element.
+
+* A uniform level reflects one beam with `M_g (j_a, j_b)`. Its power is known under the ideal element's conditions
+  (`R` stated, fill factor 1, a phase at the light's wavelength) and, for a beam whose polarization is open, only where
+  `M_g` neither couples the components nor reflects them by different amounts; otherwise it is bounded by
+  `fill_factor R s_max^2` (`s_max` the largest singular value), with `polarization_coupling`
+  `MODULATOR_POLARIZATION_COUPLED` when a coupling caused the bound. Twin crystal waves meeting it mix by its
+  diattenuation `s_max^2 - s_min^2`.
+* Under a pattern the trace still splits the light into the modulated and the orthogonal beam, and keeps the coupled
+  light in their bounds instead of dropping it. The modulated beam is bounded by the most `|aa_g j_a + ab_g j_b|^2`
+  over the levels the pattern shows (Parseval: its orders together carry the mean of that over the pixels); its
+  ramp follows the a-a element's phase `phi + psi`. The orthogonal beam reflects specularly with `ba j_a + bb j_b` and
+  keeps a known power when every level shown has the same b row (that output is the same on every pixel); otherwise the
+  pattern diffracts it too and it is bounded by the most `|ba_g j_a + bb_g j_b|^2` over those levels (reason
+  `MODULATOR_DIFFRACTION_IN_ANALYSIS`, `polarization_coupling` `MODULATOR_POLARIZATION_COUPLED`). Of an open
+  polarization each beam is bounded by the incident power times the largest norm of its row. `results modulator`
+  computes how the coupled light divides among the orders (P10n). Not traced: a response that depends on the angle of
+  incidence (a table holds at one angle).
+
+**Sub-pixel field.** An `LCOS_PHASE` pattern may state the field it produces finer than one pixel, one per wavelength
+(`SubpixelFieldV1` / `ModulatorSubpixelField` in `subpixel_fields`: `wavelength_nm`, `oversampling` `(s_x, s_y)` of 1 to
+16, a `.npy` file beside the Project bound by its SHA-256, `data_kind`), for example the fringing field and lateral
+director elasticity a liquid-crystal cell model resolves ([os-optics-lc #10](https://github.com/JunLin615/os-optics-lc/issues/10)).
+The samples tile each pixel's active aperture (`a = pitch sqrt(fill_factor)`) in `s_x x s_y` equal parts: sample `(i,
+j)` of pixel `(r, c)` is entry `[r s_y + i][c s_x + j]`, centred at `x_c + ((j + 1/2) / s_x - 1/2) a_x`, `y_r + (1/2 - (i +
+1/2) / s_y) a_y` (sample columns along `+X`, sample rows along `-Y`, as the pixels). The gaps of a fill factor below 1
+stay dark; a field over the whole pitch cell, gaps included, is a device of fill factor 1 whose field states the gaps'
+amplitude. The array is complex (or real): `(rows s_y, columns s_x)` states each sample's a-a element (the b axis
+reflected unmodulated), `(rows s_y, columns s_x, 2, 2)` each sample's whole matrix `[[aa, ab], [ba, bb]]`, relative to an
+ideal mirror scaled by `sqrt(R)` as `M_g` is. At the light's wavelength the field takes the place of the pixels' values;
+elsewhere the per-pixel model holds. It combines with a stated reflection matrix only as a whole matrix per sample: an
+a-a field beside a response that states `M_g` at its wavelength is refused, since it would leave each sample's b row
+undefined; the local workflow (`local/patterns.py`), the Engine's lowering of a request (`scene/lower.py`, `INVALID_INPUT`) and the
+analysis refuse it. The lowering (`local/patterns.py`) and the analysis refuse a field of another shape, with values that are
+not finite, or with a sample that is not passive (a modulus or a largest singular value above `1 + JONES_PASSIVITY_TOL`;
+within it a sample is scaled to 1, `subpixel_jones`). A run copies the file beside `project.json`; absent, every payload,
+Engine input hash and result is as before (the field is omitted when unset).
+
+* The trace takes such a device as patterned, whatever its pixels show: the structure inside each pixel diffracts too.
+  The modulated beam follows the ramp of each pixel's mean a-a sample (the phase its zero order carries,
+  `subpixel_trace`) and is bounded by the most a sample's a output carries, `fill R aa_max^2 |j_a|^2` (with coupling,
+  by Cauchy-Schwarz, `fill R min(1, aa_max^2 + ab_max^2) |J|^2`). The orthogonal beam keeps a known specular power
+  where every sample's b row is the same (the a-a form's ideal `(0, 1)`), else it is bounded by `|J|^2` times the
+  largest squared b row norm. Their issues carry `subpixel_field` `MODULATOR_SUBPIXEL_FIELD`; how the light divides
+  among the orders is `results modulator`'s (P10n).
+
 A beam whose optical path is undefined passes an unstated delay (`modulator_open_<kind>`): two beams' phase difference
 through it is open, and network exports through any modulator are refused (`PHASE_UNDEFINED_MODULATOR`). Each issue is
 reported once per surface, wavelength and cause. Not traced: diffraction by the pixel grid and by the pattern into other
@@ -3592,6 +3651,16 @@ its thickness.
   by the lattice's diffraction; without a stated reflectance every power is a bound.
 * Every run closes its ledger; `tests/fixtures/requests/trace_modulator_beams.json` runs the same arithmetic in every
   runtime.
+* A stated reflection matrix (`tests/test_modulator_jones.py`): a uniform level lit all along `a` or all along `b`
+  reflects `R |M e|^2` and turns linear light to the angle of `M e` (`1e-12`); a pattern bounds the modulated beam by
+  `R max |aa|^2` and the orthogonal one by `R max |ba|^2` with the coupling named, and a b row the same on every level
+  keeps the orthogonal power known; a Project without the fields keeps the Engine input and Project hashes recorded
+  before they existed.
+* A sub-pixel field (`tests/test_modulator_subpixel.py`): a uniform phase whose field holds two values within each pixel
+  bounds the modulated beam by `fill R aa_max^2` and names the field, a blaze stated only by its field steers by its
+  ramp (`1e-6`), a field whose array the trace was not given is refused, and the lowering refuses a field of the wrong
+  shape, non-finite, not passive, of another digest, missing, or of the a-a form beside a stated matrix; a request that reaches
+  the Engine without the local workflow is refused that a-a form too (`tests/test_modulator_subpixel_contract.py`).
 
 ## P10n. Modulator field: focal pattern, directions and orders of a pixelated modulator
 
@@ -3610,10 +3679,131 @@ delivered. LCOS: the field across the beam splits as in the trace (P10m): along 
 beam's field z component following from its x and y (the field is transverse). The `a_t` component is multiplied by `amplitude exp(+i
 phase)` (a `LEVELS` pattern through the phase response at the light's wavelength), the `b_t` component is reflected unmodulated, the two add
 in irradiance; each pixel radiates `sinc(a_x (alpha - alpha_0) / lambda) sinc(a_y (beta - beta_0) / lambda)` about the specular direction.
+A response that states its reflection matrix (P10m) maps each pixel's field by its level's `M_g`: a stated polarization leaves as the
+coherent `field_a = (aa j_a + ab j_b) g` and `field_b = (ba j_a + bb j_b) g`; unpolarized light as the incoherent halves from each incident
+polarization, `field_a`, `field_b` and, where `M` couples them, `field_ab = ab g / sqrt 2` (the a output from the incident b) and
+`field_ba`; `DEVICE_PLANE` adds the matrices (`jones_aa`, `jones_ab`, `jones_ba`, `jones_bb`), the summary `reflection_matrix`
+`STATED` and the assumption of a stated polarization change.
+A pattern's sub-pixel field at the light's wavelength (P10m) takes the place of the pixels' values: each beam is sampled at the field's
+sample centres instead of the pixel centres (each sample lit over its `pitch / s` share of the pitch cell, so the incident power on the
+array and every relative value keep their meaning), each sample multiplies it by its a-a element (or maps it by its matrix, as `M_g`
+above) and radiates its part of the aperture, `sinc(a_x (alpha - alpha_0) / (s_x lambda)) sinc(a_y (beta - beta_0) / (s_y lambda))`, from
+its own position. The power normalization takes each sample of a pixel as a state on the pixel lattice: a pair of samples weights the
+lattice's Fourier coefficients of the obliquity-weighted sample envelope by `exp(-i k ((alpha - alpha_0) dx + (beta - beta_0) dy))` of
+their offset, so the hemisphere still holds the delivered fraction (`fill_factor (|J_a|^2 <|aa|^2> + |J_b|^2)` over the samples). A field
+equal on every sample of a pixel is the per-pixel model's by construction: the samples' envelopes sum to the pixel's, `sum_j (a / s)
+sinc(a alpha / (s lambda)) exp(-i k alpha dx_j) = a sinc(a alpha / lambda)`, term by term in the normalization too; what differs is the
+incident beam, taken at the samples instead of held over each pixel. The beam-radius domain stays four pixel pitches. `DEVICE_PLANE`
+maps are then `[sample rows][sample columns]` at the samples' `x_mm` / `y_mm` with the samples' elements (`subpixel_aa`, and
+`subpixel_ab` / `subpixel_ba` / `subpixel_bb` of a whole matrix); the summary's `subpixel_field` states the wavelength, sampling, form
+(`AA` or `MATRIX`), digest, the samples' aperture and the RMS difference between each pixel's mean a-a sample and the pattern's per-pixel
+a-a element over the region, the analysis's settings and conventions name the field, and the assumptions read the stated field's in place
+of "no fringing fields" and "the incident field taken at the pixel centres".
 Unpolarized light puts half its power in each. A beam whose polarization the run does not know (followed with its power bounded and no
 field, or with an open relative phase) is not taken as unpolarized: every summed relative power states its interval over every
 polarization, `[min(P_a, P_b), max(P_a, P_b)]` per such beam (its two components add in irradiance, so the interval is exact), with
-`POLARIZATION_UNKNOWN`; the maps take an equal split and are an estimate. DMD: a mirror in state `s` radiates the same envelope about the direction its
+`POLARIZATION_UNKNOWN`; the maps take an equal split and are an estimate. Through a stated matrix that couples them the light from the
+incident `a` and `b` interferes in each output `o`, and a stated polarization `J` normalizes each output by its own `kappa_o(J) = P_o(J) /
+T_o(J)` (its power on the apertures over its propagating integral, both Hermitian forms in `J`), so a summed power is `v(J) = sum_o
+kappa_o(J) J^H Q_o J` with `Q_o` the summed non-negative form of the output's far fields from the incident `a` and `b`: not one quadratic
+form (one normalization per half would give the interval of a different function, which stated polarizations exceeded by up to 0.8 % at a
+pitch of two wavelengths). Its interval is `v`'s least and most over the Poincare sphere (`_polarization_extremes`): `kappa_o` lies within
+the generalized eigenvalues of `(P_o, T_o)`, which bounds `v` between two quadratic forms with exact extremes, and a branch and bound over
+cells of the sphere bounds `v` on each cell to second order in its size (`kappa_o(s) = kappa_o(c) + N_o(s) / T_o(s)` with `N_o` linear and
+zero at the cell's centre `c`, each linear part's range over the cell exact) until every cell's bound is within `POLARIZATION_BOUND_RTOL`
+(`1e-8` of its scale) of the best value found. That holds while `T_o` is positive definite past rounding: its entries come from four
+propagating integrals with an absolute error of a few `eps lambda_1`, so above `KAPPA_RANK_FLOOR` (`lambda_0 / lambda_1 > 512 eps`, about
+`1.1e-13`) a form error moves `v` by about that error times `kappa_o` and `Q_o / T_o`, both of order one, and `T_o` stays positive on every
+cell. At or below it the output carries one field to rounding (its two fields from the incident `a` and `b` proportional, `ab = c aa`), yet
+`kappa_o` still moves by up to about `sqrt(lambda_0 / lambda_1)` of its value (first order in the small field `h_0` along `T_o`'s null
+direction): taking it as constant let stated polarizations exceed the interval by `1e-6` of its scale at a ratio of `4.8e-10`. There
+`kappa_o` is taken as the constant `kappa_1` of the leading field `h_1`, with the forms recomputed from `h_1` and `h_0` so that each entry
+keeps its accuracy relative to the fields it couples (`h_0` scaled to `h_1`'s size in the polarization identity), and the interval is
+widened by an explicit bound on `|v_o(J) - kappa_1 Q_o(J)|` (`_Residual.bound`), on each piece of a partition of `a = |J . u_1|` in `[0, 1]`
+the least of two: the forms', `|N(J)| / T(J)` times `Q_o(J)` with `N = P - kappa_1 T`, each form bounded by its entries and never more
+than the generalized eigenvalues' reach times `Q_o(J)`; and power conservation's. The normalization makes an output's propagating total its
+power on the apertures, so no summed power holds more of the output than all of it: `0 <= v_o(J) <= D_o(J)`, `D_o` the output's delivered
+relative power (`weight / P_array` times `P_o(J)`), and `|v_o - kappa_1 Q_o| <= max(D_o(J), kappa_1 Q_o(J))`, whatever `T_o` and `Q_o`
+say near `h_0`. The second keeps the bound finite where `T_o(J)` vanishes: an `h_0` that is evanescent, its propagating integral `d_0`
+computed at or below zero (the quadrature resolves it no better than about `-d_0`, here `1e-6` of `d_1`, which the forms' bound takes off
+`T` once more). There `kappa_o` has no finite bound near `h_0`, yet `v_o` does, and its reach is real: at `J` within `1e-2` of `h_0`,
+where `T(J)` is a hundred times that error, order (-1, -1) of a checkerboard at a pitch of 0.6 wavelengths takes `1.5e-6` of the incident
+power, though a constant `kappa_1` put its most at `9.2e-9` (the share of `h_0`'s own few propagating directions, amplified by its
+normalization), and order (0, 0) of a dense sample exceeds the constant's most by `2e-4`. The branch and bound takes such an output on each
+cell as `v_o = P(J) w(J)` with `w = Q_o / T_o = w_1 + M(J) / (d_1 T(J))`, `w_1 = Q_o(u_1) / d_1` and `M = d_1 Q_o - Q_o(u_1) T` zero on
+`u_1`: `w_1 P(J)` is linear in the Stokes vector and the rest at most `P`'s most times `|M| / (d_1 T)` over the cell, or `kappa_1 Q_o` and
+the widening where that is smaller, or `[0, D_o]` on the cells around `h_0` where neither is finite or below `D_o`; near `h_0` the interval
+then reaches `D_o(h_0)` of every summed power it may hold (the output's power in that field, `0.008` of the incident there): finite and
+valid JSON, never `inf` or `nan` (`0 * inf` is zero where a form is), and the run path states an upper side that is not finite as open
+rather than raise. The intervals stay rigorous enclosures of the physical value there, but a stated polarization's own value may not
+be: its normalization takes `T_o(J) = |alpha|^2 d_1 + |beta|^2 d_0 + 2 Re(conj alpha beta t_10)` (`beta = J . u_0`) with the computed
+`d_0`, whose error is at least `|d_0|` since the true integral is not negative, so its normalization, and that output's share of every
+value, is too large, relative to the true value, by a factor of at least about `1 + |d_0| |beta|^2 / T_o(J)`: off by at least about
+`|d_0| |beta|^2 / T_o(J)` of itself (a lower estimate of the error, not a bound on it). That error decays slowly with the angle from `h_0`, as `|beta|^2 / T_o(J)`, with no cone beyond which it vanishes, and `-d_0 /
+d_1` is not tied to rounding: a plain passive checkerboard at a sub-`lambda / sqrt 2` pitch (`aa` 0.1 on every pixel, `ab` `+-0.6`,
+`ba` 0.1, `bb` 0.3, 0.3 um at 500 nm) puts it at `1.5e-3` on 32 x 24 pixels lit over six pitches and at `0.134` on `512^2` lit over a
+quarter of the array, where stated tables exceed the intervals by `1.8e-3` to 31 % of their scale and exceed the stated delivered
+fraction (or 1, for a passive device), at five times `sqrt(-d_0 / d_1)` from `h_0` too. The analysis states where its normalization is
+not resolved (`validity.normalization_unresolved`, reason `MODULATOR_NORMALIZATION_UNRESOLVED`, present only then): each output whose
+`d_0` is at or below `NORMALIZATION_ROUNDING` (`512 eps`) of `h_0`'s power on the apertures (`NULL_FIELD_NOT_PROPAGATING`: `u_0`,
+`d_0 / d_1`, and for a stated polarization its share `|beta|^2` and the estimate `|d_0| |beta|^2 / T_o(J)`; a stated polarization's
+forms serve only this check and are skipped only where it provably cannot fire, below), and each field whose own
+propagating integral, a stated `T_o(J)` included, is at or below that of its power (`FIELD_NOT_PROPAGATING`); `intervals_hold` says
+whether the intervals still enclose (a beam of unknown polarization through the coupling matrix) and the run path names the failed check
+(`normalization_unresolved_outputs`) and states every value that rests on such a normalization, but not those intervals, as an estimate
+out of the model's scope. The values are not changed or clamped.
+
+A stated polarization skips its output forms only where the quadrature itself finds every field on the beam's lattice propagating
+by at least `NORMALIZATION_FORMS_FLOOR` (`1e-6`) of its power (`_propagating_floor`), so that no null field can be at or below
+`NORMALIZATION_ROUNDING`. The pitch alone does not settle it: the pixel envelope is centred on the specular direction `(alpha_0,
+beta_0)`, not on the normal, so at oblique incidence the replica of a frequency nearest the normal can carry almost nothing (a
+passive ten-level blaze at 0.5 um pitch and 500 nm, lit at 65.5 deg, `s_0 = 0.91`, has `d_0 / d_1 = -0.147`, and a stated
+polarization's table is 4.43 against a delivered fraction of 0.343, flagged). Nor does the specular replica's geometry alone: if the
+replica within `lambda / (2 p)` per axis of `(alpha_0, beta_0)` lies inside `|sin| <= sqrt(1 - m)`, its `sinc^2` weight is at least
+`4 / pi^2` per axis for any aperture up to the pitch, and the exact integral of every field is at least `(16 / pi^4) sqrt(m)
+a_x a_y / (p_x p_y)` of its power (`sum_m sinc^2` over the replicas is `p / a` per axis), but the quadrature's own error near the
+horizon is not bounded by that. The bound is therefore taken on the quadrature: its total is `sum_{|l| <= 15} R_l w_l` (`R` the
+field's autocorrelation, `w` the weights' coefficients), which is exactly the mean over the zero-padded correlation's `2 N` phases
+per axis of `|A(theta)|^2 V(theta)`, `V` the weights' truncated series (for `N > 15` the continuous mean), so it is at least `min Re
+V` times `R_0`: `min Re V a_x a_y / (p_x p_y)` of the field's power `R_0 a_x a_y`, for every field, whatever its pattern or
+polarization. `min Re V` is bounded below on a grid of `NORMALIZATION_FLOOR_GRID` (512) phases per axis less `(pi / 512) sum_l (|l_x|
++ |l_y|) |w_l|`, the most the series can fall between grid phases. On the sub-pixel path the field is a vector of its samples' array
+factors and the quadrature a Hermitian form in it, `B_{s', s}(theta) = V_{s - s'}(theta)`; the bound is the least eigenvalue of the
+lag-0 matrix's Hermitian part less the sum, over the other lags and the offsets, of the coefficients' moduli (each lag's matrix
+depends on the offset alone, so its norm is at most that sum), which is looser. `1e-6` is far above the rounding of the quadrature's
+sums (below `1e-11` of the power for any field and oversampling) and above `NORMALIZATION_ROUNDING`, so a skipped check is one that
+would not have fired. Far above the wavelength the floor is near the delivered share (0.92 at 8 wavelengths' pitch at normal
+incidence, 0.31 at 65.5 deg; 0.15 at 4 wavelengths and 65.5 deg), so a stated 1920 x 1080 run at 8 um stays as fast as before
+(about 2 s; with the forms computed it took about 9 s); at a wavelength's pitch and 65.5 deg it is below zero and the forms are computed, and below
+a wavelength at near-normal incidence it can be positive (0.30 at 0.4 um, normal), where the forms are skipped too. The forms of a
+beam of unknown polarization are computed, and checked, always.
+
+The quadrature error near the horizon can reach `1e-4` to `1e-2` of the power. A small positive `d_0` can pass the
+`512 eps` rounding check even when the output violates energy conservation. For example, the passive checkerboard above at
+0.32 um on 32 x 24 pixels lit over 8 pitches gives an order sum of 1.52 against a delivered fraction of 0.449 for a polarization
+0.02 rad from `b`. For a matrix response or sub-pixel field that passed the rounding check, the engine compares the integrated
+orders, grid or collection with the delivered fraction under the same illumination. Unknown polarization uses the equal split
+on both sides. A negative result or an excess over 0.2% of the delivered fraction gives `OUTPUT_POWER_OUTSIDE_BUDGET`.
+When a beam's equal split already failed the rounding check but its bounds still hold, compare intervals instead.
+The output cannot lie entirely below zero or entirely above the delivered upper bound with the same allowance.
+The affected powers remain available as estimates. The allowance comes from the reference hemisphere examples below.
+Passing this check gives no error bound. In particular, a positive result below the budget can still be inaccurate.
+
+The scalar path has the same limit: its propagating integral of a field that is nearly evanescent (a near-`pi` checkerboard at the same
+pitch) is a quadrature too, and its stated tables can leave `[0, 1]` (1.02 at `pi - 0.1`, `-2.20` at `pi - 0.01`); only an integral at
+or below rounding is flagged there. Where `h_0` is no larger than the rounding of the combination that makes it (`RANK_FIELD_ROUNDING`,
+`64 eps` of the output's field), the two fields are proportional to their own rounding and the widening is `KAPPA_RANK_FLOOR` of `kappa_1`
+times `Q_o`'s reach. Where every normalization is resolved, the interval holds every stated polarization's value of every summed output
+(orders, the table, a collection, a grid) to rounding relative to that output's own power, since `v` is exactly the stated path's
+arithmetic (near an unresolved `h_0` it holds the physical value, not necessarily the stated one, above). It exceeds `v`'s exact extremes by at
+most that tolerance and those widenings while the branch and bound settles; at its cell limits (`POLARIZATION_BOUND_MAX_CELLS` cells at
+once, `POLARIZATION_BOUND_MAX_LEVELS` refinements) it keeps the bound it holds, which may stay as wide as the generalized eigenvalues'
+envelope, and an interval near an evanescent `h_0` stays as wide as power conservation allows
+(`tests/test_modulator_polarization_bounds.py`); the delivered fraction's interval is the extreme eigenvalues of `fill <M^H M>`. Through a
+coupling matrix an unpolarized beam, and the estimate of one of unknown polarization, is the mean of the beam all along `a` and all along
+`b`, each half with its own `kappa_o`: since `kappa_o` depends on `J`, another basis for the two incoherent halves (`+-45` deg, or
+circular) gives a slightly different mean (`0.08167`, `0.08030` and `0.08065` for order -1 at a pitch of two wavelengths), each a mean of
+two stated polarizations and so within the interval. DMD: a mirror in state `s` radiates the same envelope about the direction its
 tilted face reflects the beam into, and the two states add coherently, `F = c_on E_on AF_on + c_off E_off AF_off`, each state's amplitude
 factor `c_s` conserving its flux (below). The array factor over the region's
 pixels is a matrix Fourier transform (two matrix products) onto the requested grid: any sampling, no transform-size limit.
@@ -3637,9 +3827,9 @@ makes the state alone carry `P_s` = its share of the lit mirrors x `fill_factor`
 lattice orders are kept, and one common factor brings the total to the delivered fraction (`arrays.summary.beams[].state_scale`). A uniform
 pattern (one state) and an LCOS are unchanged by it. The propagating integral uses the lattice's periodicity (the field's
 autocorrelation by FFT against the Fourier coefficients of the obliquity-weighted envelope summed over all lattice replicas, resolved with 32
-samples per lattice period): a quadrature. Against a sum over every propagating order the hemisphere holds the delivered fraction within
+samples per lattice period). In the reference cases the sum over all propagating orders matches the delivered fraction within
 1e-4 (relative) near normal incidence, 5e-4 up to 40 deg and 2e-3 up to 60 deg for pitches of 1.9 wavelengths and more, less for a coarser
-pitch (6e-4 at 60 deg for 3.8 wavelengths). `absolute` values
+pitch (6e-4 at 60 deg for 3.8 wavelengths). A steep blaze near the horizon can have much larger errors. `absolute` values
 multiply by the incident power on the array and the reflectance: known when both are stated, else an upper bound (`REFLECTANCE_NOT_STATED`: the
 reflectance taken as 1; `INCIDENT_POWER_UNKNOWN`: a beam's power bound), else unavailable. Several beams add in irradiance, weighted by their
 power on the array.
@@ -3667,7 +3857,7 @@ power for a nonzero amplitude, the calculation rescales that state's amplitudes 
 `P_s / T_ss`. Both terms scale by the same factor. The coherent sum still uses the original amplitudes.
 
 **Validity.** Scalar diffraction of a thin pixelated plane: no fringing fields, pixel crosstalk or polarization change besides the LCOS
-projection. Each beam's radius along each pixel axis is at least four pitches (`beam_radius_pitches`); below, the field varies within a pixel and
+projection, apart from what a pattern's sub-pixel field states at its samples (finer structure is not resolved). Each beam's radius along each pixel axis is at least four pitches (`beam_radius_pitches`); below, the field varies within a pixel and
 every value but the incident power is `OUT_OF_MODEL_SCOPE` (`BEAM_BELOW_PIXEL_SCALE`), an estimate. At four pitches a uniform pattern's strongest
 order lies within 1 % of its wide-beam value (fill factor 0.9: 0.9 %; 3.6 % at two pitches, 0.4 % at six, 0.13 % at ten). `FOURIER_LENS` is paraxial about the reference direction: a marginal sine (region half diagonal over `f` plus the grid's largest
 sine) above 0.2 puts its maps out of the model's domain (`NA_ABOVE_SCALAR_LIMIT`). `COLLECTION` holds in the far field only: it
@@ -3697,7 +3887,21 @@ far field, out of its domain inside a Rayleigh range; the hemisphere total again
 incidence the analysis's orthogonal fraction times the reflectance equals the trace's known orthogonal power (1e-9); a beam of unknown
 polarization bounded exactly by the beam all modulated and all orthogonal (1e-9), and in a run (an upstream device without a stated
 reflectance) the order table not known and the stated case inside the bounds; beams of 2 to 20 um on 8 um pixels, on a pixel centre and on a
-corner, put their `erf` integral over the array on it (1e-6), never more than their power.
+corner, put their `erf` integral over the array on it (1e-6), never more than their power. `tests/test_modulator_subpixel.py`: a field
+at one sample per pixel equal to the pixels' values reproduces `DEVICE_PLANE`, `ORDERS` and `FOURIER_LENS` bit for bit, and a whole
+matrix per sample the per-level matrix's fields (1e-13); a piecewise-constant field at 2 x 2, 4 x 4 and 3 x 2 samples per pixel gives the
+per-pixel propagating integral and far field to rounding (1e-13, 1e-12), and end to end, under a beam whose field changes by at most 2e-7
+across a pixel, the per-pixel orders and focal map within 1e-6; the samples' lattice quadrature against a direct sum over the hemisphere
+for a random field (1e-4); the documented sample positions and the device-plane power; an 8-pixel blaze at 4 x 4 samples, 2 um pixels,
+500 nm: the staircase's orders against the samples' Fourier series (5e-6, first order 0.9604 renormalized), and the staircase smoothed
+by a Gaussian of 0.8 um across its flyback loses 0.22 of its first order (0.7400) and puts 0.031 in the zero order, as the series predicts
+(5e-6); the per-pixel model, holding the beam over each pixel, is within 5e-4 of the staircase's samples. `tests/test_modulator_polarization_bounds.py`: the
+reviewer's checkerboard (`aa` 0.1, `ab` `+-0.6`, 32 x 24, 0.3 um at 500 nm) is flagged `NULL_FIELD_NOT_PROPAGATING` with `d_0 / d_1` near
+`-1.5e-3`, its intervals finite and holding; each stated polarization from 0.1 to 1.2 rad of `u_0` is flagged with an estimate within a
+factor of two of how far its table exceeds its own delivered fraction (3.9 % at 0.2 rad), and its table over one plus the estimate lies
+in the interval; along `u_0` the a output itself is flagged `FIELD_NOT_PROPAGATING`; the run path fails the check and states such a stated
+polarization's values as estimates, the unknown one's intervals `BOUNDED`; ordinary devices (the coupled matrix at one and two
+wavelengths' pitch, the nearly rank-one output, an uncoupled matrix, the ideal element) carry no flag.
 
 ## P10. Tracer semantics
 

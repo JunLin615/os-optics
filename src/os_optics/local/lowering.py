@@ -1066,7 +1066,8 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
         if (not isinstance(flat_rims, Mapping) or not flat_rims
                 or any(not isinstance(choices, Mapping) for choices in flat_rims.values())):
             raise fail(LocalRunErrorCode.OPTICAL_MODEL_INVALID, "name the component, member and surfaces to finish", "flat_rims")
-        if any(getattr(c.modulator_pattern, "kind", None) == "FILE" for c in project.components):
+        if any(getattr(c.modulator_pattern, "kind", None) == "FILE" or getattr(c.modulator_pattern, "subpixel_fields", None)
+               for c in project.components):
             raise fail(LocalRunErrorCode.SIMULATION_MODEL_UNSUPPORTED,
                        "a standalone flat-rim request cannot replay external pattern files", "flat_rims")
         flat_rims = {key: dict(choices) for key, choices in flat_rims.items()}

@@ -36,6 +36,13 @@ Using the projected area of each tilted mirror instead changes two strong orders
 [24-degree stripe example](../engine/PHYSICS_SCOPE.md#p10n-modulator-field-focal-pattern-directions-and-orders-of-a-pixelated-modulator).
 Even a `KNOWN` order power depends on that assumption.
 
+For LCOS, `arrays.summary.reflection_matrix` indicates a full per-level polarization response.
+`arrays.summary.subpixel_field` describes the field sampled within each pixel. Check
+`arrays.summary.validity.normalization_unresolved` before using the power. If it reports
+`OUTPUT_POWER_OUTSIDE_BUDGET`, the integrated power is negative or exceeds the delivered power
+by more than 0.2%. Treat the affected result as an estimate. See the
+[modulator output reference](../engine/RESULTS_AND_EXPORT.md#modulator-field).
+
 ## Interpret the result
 
 When a quantity lies outside a component model's declared wavelength, angle or beam

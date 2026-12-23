@@ -12,7 +12,7 @@ from ..optics.attenuation import AttenuatorG
 from ..optics.complex_transmission import TransmissionMapG
 from ..optics.fields.source_fields import PatternG
 from ..optics.materials.coatings import CoatingEvaluator
-from ..optics.modulator import ModulatorResponseG
+from ..optics.modulator import ModulatorResponseG, SubpixelFieldG
 from ..optics.polarization.phases import PhaseEvaluator
 
 if TYPE_CHECKING:  # the scene model is imported by the surface modules
@@ -57,12 +57,14 @@ class ModulatorPatternG:
     every pixel ``uniform_value``, or the array with the SHA-256 ``sha256`` (``rows x columns``), which the run reads from its
     pattern store by that digest: ``values``, the read-only ``float64`` array ``[row][column]`` (``None``: a uniform pattern,
     or a scene lowered without the pattern store -- an analysis that does not read the pattern; a trace that meets such a
-    pattern file refuses it, ``tracer.MODULATOR_PATTERN_NOT_SUPPLIED``)."""
+    pattern file refuses it, ``tracer.MODULATOR_PATTERN_NOT_SUPPLIED``). ``subpixel_fields``: the field it produces finer
+    than one pixel, one per wavelength (``optics.modulator.SubpixelFieldG``; empty: the per-pixel model)."""
 
     content: str
     uniform_value: float | None = None
     sha256: str | None = None
     values: NDArray[np.float64] | None = field(default=None, compare=False, repr=False)
+    subpixel_fields: tuple[SubpixelFieldG, ...] = ()
 
 
 @dataclass(frozen=True)
