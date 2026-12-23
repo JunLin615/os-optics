@@ -137,6 +137,77 @@ uv run --no-sync python benchmarks/bench_evaluation.py --analyses --exercise-sto
     --json "evaluation-benchmark-$(git rev-parse HEAD).json"
 ```
 
+### Batch readings and scaling
+
+The [batch benchmark](../../benchmarks/bench_evaluation_batch.py) compares one
+[`ParametricSession.evaluate_batch`](../../src/os_optics/local/parametric.py) call with a loop of
+`ParametricSession.evaluate` calls on the same inputs. Both evaluate `readings` sequentially in one process.
+The batch can group equal prescriptions and return results in input order. To repeat the measurement in the
+checkout's environment, run
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 BLIS_NUM_THREADS=1 \
+VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 \
+python benchmarks/bench_evaluation_batch.py --sizes 6 24 96 192 384 --repeats 5 \
+    --json evaluation-batches.json --markdown evaluation-batches.md
+```
+
+One untimed evaluation warms up the process. Each timed method gets a fresh session. Wall time includes
+the first lowering and retaining the whole result list, plus grouping for the batch. Session construction,
+input generation and result checks are outside the timer. Alternate passes reverse both the order of methods
+and the order of cases. Every pair must agree exactly on each Engine input hash and serialized result. The
+[tests](../../tests/test_bench_evaluation.py) cover the reported distributions and rejection of missing,
+reordered, changed or incomplete results. The JSON also records process CPU seconds and candidate counts
+by path (`lowered`, `reposed`, `identical`).
+
+The [original sets](../../benchmarks/evaluation/candidates.json) move the lens, change one radius or repeat a
+single design. The mixed sweep interleaves three first-surface radii (26.58, 27.08 and 27.58 mm) at each of
+2, 8, 32, 64 or 128 lens positions spaced evenly from −0.5 to +0.5 mm around nominal. The
+[double Gauss](../../benchmarks/evaluation/double_gauss/project.json) has six glass elements in one lens
+component, an on-axis source and one image plane. The [larger design](../../benchmarks/evaluation/double_gauss_field/project.json)
+adds a second source at 5°. This changes the component count from two to three.
+
+#### Measured range
+
+The [raw samples](../../benchmarks/evaluation/batch-samples.json) use Engine sources at
+[9181791](https://github.com/JunLin615/os-optics/commit/9181791265a484fb2d1750298a0a4a0c1796a764)
+on Windows 11, CPython 3.14.8 and a Core i9-13900HX. The six thread settings above were set to one.
+Other jobs shared the host. The table gives medians over five pairs, with the minimum and maximum in
+brackets. Throughput uses elapsed time. Each ratio divides batch wall time by serial wall time in the
+same pass. Its median can differ from the ratio of the two medians.
+
+| Set | Sources | Candidates | Batch ms/candidate | Batch candidates/s | Serial ms/candidate | CPU ms/candidate, batch / serial | Batch/serial |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| pose | 1 | 11 | 36.49 [30.93–41.06] | 27.40 | 36.67 | 35.51 / 36.93 | 0.917 [0.841–1.168] |
+| prescription | 1 | 11 | 44.39 [41.28–48.90] | 22.53 | 44.97 | 44.03 / 44.03 | 1.013 [0.887–1.168] |
+| identical | 1 | 11 | 7.10 [6.43–8.50] | 140.86 | 7.87 | 7.10 / 7.10 | 0.982 [0.732–1.106] |
+| mixed | 1 | 6 | 39.09 [32.97–46.24] | 25.58 | 37.82 | 39.06 / 39.06 | 0.935 [0.849–1.136] |
+| mixed | 2 | 6 | 62.45 [53.73–73.63] | 16.01 | 59.09 | 62.50 / 57.29 | 1.008 [0.884–1.095] |
+| mixed | 1 | 24 | 33.35 [27.48–39.51] | 29.99 | 36.22 | 33.20 / 36.46 | 0.890 [0.730–1.095] |
+| mixed | 2 | 24 | 54.93 [50.54–68.89] | 18.21 | 61.76 | 54.69 / 61.85 | 0.898 [0.829–1.061] |
+| mixed | 1 | 96 | 31.94 [28.66–36.41] | 31.31 | 35.79 | 31.90 / 35.48 | 0.955 [0.801–1.002] |
+| mixed | 2 | 96 | 55.86 [51.45–64.59] | 17.90 | 59.20 | 55.50 / 58.76 | 0.951 [0.844–1.063] |
+| mixed | 1 | 192 | 30.88 [30.10–34.87] | 32.39 | 33.58 | 30.76 / 33.28 | 0.898 [0.868–0.976] |
+| mixed | 2 | 192 | 57.00 [55.71–63.35] | 17.54 | 56.37 | 56.64 / 56.07 | 1.008 [0.947–1.037] |
+| mixed | 1 | 384 | 30.50 [29.71–34.26] | 32.79 | 34.39 | 30.35 / 34.10 | 0.893 [0.843–0.955] |
+| mixed | 2 | 384 | 54.93 [52.14–56.93] | 18.21 | 57.81 | 54.69 / 57.29 | 0.945 [0.903–0.985] |
+
+**Design size.** Adding the second source multiplied the median batch wall time per candidate by
+1.60–1.85 and median process CPU time by 1.60–1.84 across the five mixed sizes. The cost for one source
+already underestimates the work at six candidates. The lens and the number of image planes stayed fixed.
+
+**Candidate count.** With one source, the median batch cost fell from 39.09 ms per candidate at six
+candidates to 30.50 ms at 384. With two sources, it fell from 62.45 ms to 54.93 ms at 24, then stayed
+between 54.92 and 57.01 ms. At 384 candidates, the batch used three full lowerings and 381 pose updates.
+The serial loop used 384 full lowerings. The batch still evaluated every candidate and kept every result
+in memory. These measurements cover sequential readings up to 384 candidates. They leave larger batches,
+other prescriptions, complete evaluations and parallel workers unmeasured.
+
+**Timing uncertainty.** The 14,370 timed evaluations took 647.1 elapsed seconds and 642.0 process CPU
+seconds. At 192 candidates the two-source paired ratios ranged from 0.947 to 1.037. At 384 all five
+pairs favoured the batch for each source count. Five pairs on a shared host do not establish a general
+break-even size.
+
 ## Working on the ray tracer
 
 A request enters `Tracer.run → _drain → _trace → _interact`. The kernel decides when to advance a packet, call an
