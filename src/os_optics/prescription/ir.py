@@ -85,7 +85,7 @@ def power_to_mm(value: Decimal, unit: str, exponent: int) -> tuple[Decimal, bool
     return result, not context.flags[Inexact]
 
 
-#: Air wavelengths are converted to vacuum wavelengths on this grid (nm); a band is rounded inward to ``BAND_QUANTUM_NM``.
+#: Air wavelengths, including the endpoints of a design band, are converted to vacuum on this grid (nm).
 VACUUM_WAVELENGTH_QUANTUM_NM = Decimal("0.000001")
 #: The arithmetic of the air-to-vacuum conversion (the air model's own: 34 digits).
 _AIR_CONTEXT = Context(prec=34, rounding=ROUND_HALF_EVEN)
@@ -105,6 +105,12 @@ def air_to_vacuum_nm(air_nm: Decimal, temperature_c: Decimal, pressure_pa: Decim
         for _ in range(6):
             vacuum = air_nm * air_index_exact(vacuum, temperature_c, pressure_pa)
     return vacuum
+
+
+def rounded_vacuum_nm(vacuum_nm: Decimal) -> Decimal:
+    """Round a converted spectral line with the air model's precision and rounding, independent of the caller."""
+
+    return _AIR_CONTEXT.copy().quantize(vacuum_nm, VACUUM_WAVELENGTH_QUANTUM_NM)
 
 
 def reciprocal(value: Decimal) -> tuple[Decimal, bool]:
@@ -396,6 +402,7 @@ __all__ = [
     "VACUUM_WAVELENGTH_QUANTUM_NM",
     "ReferenceEnvironment",
     "air_to_vacuum_nm",
+    "rounded_vacuum_nm",
     "CoatingDefinition",
     "CoatingNode",
     "CoatingRef",

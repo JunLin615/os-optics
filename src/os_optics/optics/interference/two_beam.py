@@ -43,13 +43,17 @@ from ...units import NM_TO_MM
 from ..gaussian.state import GState
 from ..polarization import field_3d, polarization_overlap
 from ..rays.tracer import ArrivalRecord
-from .coherence import (REVIVAL_NEGLIGIBLE, delay_bound_fs, differing_passes, mixed_open_passes, pass_id, pass_phase_stated,
-                        path_open, phase_open, relative_delay_bound, unstated_delay_passes)
+from .coherence import (REVIVAL_NEGLIGIBLE, cancelled_power_W, delay_bound_fs, differing_passes, mixed_open_passes,
+                        pass_id, pass_phase_stated, path_open, phase_open, relative_delay_bound, unstated_delay_passes)
 from .source_coherence import (MIXED_SPECTRA, LineCoherence, SourceCoherence, SpectrumCoherence, abs_complex, in_phase,
                                pair_model)
 from .spectrum import PAIR_MAX_INTERVALS
 
 Array = NDArray[np.float64]
+
+#: Allow for independent rounding of the complex rotation, projection, envelope factors and coherence magnitude.
+#: Measure it on the sum of magnitudes, since a dark endpoint can be much smaller than either summand.
+PAIR_ENDPOINT_ULPS = 16
 
 
 def _s_matrix_plane(g: GState, u: Array, v: Array) -> Array:
@@ -486,17 +490,18 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
             # the power the plane receives from each beam (none from a beam outside its acceptance cone)
             pa = a.detected_power_W if a.detected_power_W is not None else (0.0 if a.within_acceptance is False else a.power_W)
             pb = b.detected_power_W if b.detected_power_W is not None else (0.0 if b.within_acceptance is False else b.power_W)
+            received = pa + pb
+            term = None
             if counter_propagating:
-                fields["combined_power_collinear_W"] = pa + pb
+                fields["combined_power_collinear_W"] = received
             elif not opd_open or not open_ids:
                 # (at the traced phase: the default interface phases where a differing pass states none, the basis says so)
                 if complex_gamma is not None:
                     carrier = cis(phase_difference)
-                    fields["combined_power_collinear_W"] = pa + pb + (
-                        2.0 * math.sqrt(pa * pb) * eta_pol * eta_sp * in_phase(complex_gamma, carrier.real, carrier.imag))
+                    term = 2.0 * math.sqrt(pa * pb) * eta_pol * eta_sp * in_phase(complex_gamma, carrier.real, carrier.imag)
                 else:
-                    fields["combined_power_collinear_W"] = pa + pb + (
-                        2.0 * math.sqrt(pa * pb) * eta_pol * gamma * eta_sp * cis(phase_difference).real)
+                    term = 2.0 * math.sqrt(pa * pb) * eta_pol * gamma * eta_sp * cis(phase_difference).real
+                fields["combined_power_collinear_W"] = cancelled_power_W(received + term, received + abs(term))
                 # (its degree of coherence's entry: the stored one, or -- behind bounded coating delays, where the value is
                 # at the traced delay -- the derived ESTIMATE, ``results/basis.py`` ``_coherence``)
                 coherence_entry = bases.get("coherence_factor")
@@ -505,13 +510,13 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
                 power_basis = merge_bases(coherence_entry, phase_basis, monotone=None)
                 if power_basis is not None:
                     bases["combined_power_collinear_W"] = power_basis
+            largest = None
             if open_ids and not counter_propagating:
                 # the phase is open: the power's range over every phase, cos(phi) in [-1, 1], at the largest degree of
                 # coherence the coatings' group-delay bounds allow (1 where a differing pass bounds no delay) and the largest
                 # polarization overlap the unstated phases allow (1 where a pass mixes s and p)
                 g_max = fields.get("coherence_factor_max", share if unstated else gamma)
                 largest = 2.0 * math.sqrt(pa * pb) * (1.0 if mixed else eta_pol) * g_max * eta_sp
-                fields.update(combined_power_collinear_min_W=max(0.0, pa + pb - largest), combined_power_collinear_max_W=pa + pb + largest)
                 if opd_open:
                     fields["phase_statement"] = _phase_statement(open_ids, ranged=True, path_known=False)
             elif (not counter_propagating and isinstance(model, LineCoherence) and model.open_length
@@ -523,7 +528,21 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
                 # share where a differing pass bounds no delay)
                 g_max = fields.get("coherence_factor_max", share if unstated else gamma)
                 largest = 2.0 * math.sqrt(pa * pb) * eta_pol * g_max * eta_sp
-                fields.update(combined_power_collinear_min_W=max(0.0, pa + pb - largest), combined_power_collinear_max_W=pa + pb + largest)
+            if largest is not None:
+                # A projection cannot exceed the magnitude. Enclose a last-bit overshoot at the reached end only,
+                # before rounding a possible cancellation to zero. A larger discrepancy invalidates the projection.
+                low_term, high_term = -largest, largest
+                if term is not None and abs(term) > largest:
+                    if abs(term) - largest <= PAIR_ENDPOINT_ULPS * math.ulp(received + largest):
+                        low_term, high_term = min(low_term, term), max(high_term, term)
+                    else:
+                        issue(ErrorCode.NUMERICAL_FAILURE, Status.FAIL,
+                              "the projected interference term exceeds its maximum magnitude beyond rounding",
+                              cross_term_W=term, maximum_magnitude_W=largest)
+                        fields.pop("combined_power_collinear_W")
+                # The lower endpoint can have the same cancellation residue as the value at the traced phase.
+                fields.update(combined_power_collinear_min_W=cancelled_power_W(received + low_term, received - low_term),
+                              combined_power_collinear_max_W=received + high_term)
     elif counter_propagating:
         # (the power through the plane of beams crossing it in opposite directions has no cross term, whatever their
         # coherence: their powers add)

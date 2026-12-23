@@ -77,19 +77,26 @@ def _marker_sets(source: str, registered: set[str]) -> list[tuple[str, ...]]:
     return [tuple(sorted(module))] + [tuple(sorted(module | {name})) for name in sorted(used - module)]
 
 
-class _PublicCatalogMissing(pytest.File):
-    """A test module that needs the pinned public release when it cannot be obtained: failing items, not imported.
+class _PublicCatalogModule(pytest.Module):
+    """Load the release just before collecting a selected module. Pytest also creates nodes for unselected siblings.
 
-    The items carry the module's registered markers (``install``, ``pyodide``, ``golden``), so ``-m install`` or
+    If the release is unavailable, report failing items without importing the module.
+    They carry the module's registered markers (``install``, ``pyodide``, ``golden``), so ``-m install`` or
     ``-m pyodide`` selects and fails them instead of deselecting the module's tests silently."""
 
-    reason = ""
-
     def collect(self):
+        try:
+            _real_store()
+        except RuntimeError as exc:
+            reason = str(exc)
+        else:
+            yield from super().collect()
+            return
+
         registered = {line.split(":", 1)[0].strip() for line in self.config.getini("markers")}
         for marks in _marker_sets(self.path.read_text(encoding="utf-8"), registered):
             name = "public_catalog_missing" + (f"[{'-'.join(marks)}]" if marks else "")
-            item = _PublicCatalogMissingItem.from_parent(self, name=name, reason=self.reason)
+            item = _PublicCatalogMissingItem.from_parent(self, name=name, reason=reason)
             for mark in marks:
                 item.add_marker(mark)
             yield item
@@ -98,13 +105,7 @@ class _PublicCatalogMissing(pytest.File):
 def pytest_pycollect_makemodule(module_path: Path, parent):
     if module_path.parent != TESTS_DIR or module_path.stem not in _modules_needing_the_public_catalog():
         return None
-    try:
-        _real_store()
-    except RuntimeError as exc:
-        node = _PublicCatalogMissing.from_parent(parent, path=module_path)
-        node.reason = str(exc)
-        return node
-    return None
+    return _PublicCatalogModule.from_parent(parent, path=module_path)
 
 
 def pytest_configure(config: pytest.Config) -> None:

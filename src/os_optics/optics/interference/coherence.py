@@ -96,6 +96,16 @@ from ...math.exact_trig import cis
 from ...math.exact_trig import exp as exact_exp
 
 SQRT_PI = math.sqrt(math.pi)
+#: At a dark port the cancellation residue can have either sign and follows the last bits of the poses.
+CANCELLATION_REL_TOL = 1e-12
+
+
+def cancelled_power_W(power_W: float, scale_W: float) -> float:
+    """A coherent sum or range endpoint within the cancellation residue (or below zero) reads 0 W.
+
+    The scale is the sum of the received powers and the magnitudes of the cross terms and bounds being added.
+    """
+    return 0.0 if power_W <= CANCELLATION_REL_TOL * scale_W else power_W
 
 
 def degree_of_coherence(group_difference_mm: float, dispersion_difference_mm2: float, length_mm: float) -> float:
