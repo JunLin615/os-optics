@@ -87,8 +87,12 @@ class _Extent:
         return self.slopes[np.minimum(cell, len(self.slopes) - 1).astype(np.intp)]
 
 
-def _slope_table(face: SurfaceG, radius: float) -> tuple[Array, float]:
-    """Slope bounds on nested discs: the larger end of each radial cell plus half a cell of the largest curvature in it."""
+def _profile_table(face: SurfaceG, radius: float) -> tuple[Array, float, tuple[float, float]]:
+    """Slope bounds on nested discs, their radial step, and the range of the height over the whole disc.
+
+    In a radial cell the slope is at most the larger end plus half a cell of the largest curvature. The height leaves the chord
+    between the ends by at most that curvature times the squared cell over 8. The terms of a strong asphere cancel, so the sum of
+    their sizes can exceed its height a thousandfold."""
 
     step = radius / _SLOPE_CELLS
     r = step * np.arange(_SLOPE_CELLS + 1)
@@ -101,8 +105,13 @@ def _slope_table(face: SurfaceG, radius: float) -> tuple[Array, float]:
         bend = np.abs(face.curvature) * np.maximum(1.0, root**-3)
         bend += _polynomial_bend(size, r)
         cells = np.maximum(slope[1:], slope[:-1]) + 0.5 * step * bend[1:]
+        bulge = 0.5 * (0.5 * step) ** 2 * bend[1:]
+        height = sg.sag(face, s)[0]
+        low, high = float(np.min(np.minimum(height[1:], height[:-1]) - bulge)), float(np.max(np.maximum(height[1:], height[:-1]) + bulge))
+    rough = sg.sag_bounds(face, radius)
+    span = (max(low, rough[0]), min(high, rough[1])) if ok.all() and math.isfinite(high - low) else rough
     cells = np.where(ok[1:] & np.isfinite(cells), cells, np.inf)
-    return np.maximum.accumulate(np.concatenate(([0.0], cells))), step
+    return np.maximum.accumulate(np.concatenate(([0.0], cells))), step, span
 
 
 def _polynomial_bend(face: SurfaceG, r: Array) -> Array:
@@ -121,7 +130,7 @@ def _reach(ap: ApertureG) -> float:
     return apertures.reach(ap) + math.hypot(ap.offset_u, ap.offset_v)
 
 
-def _extent(face: SurfaceG, origin: Array, axis: Array, tol: float) -> _Extent:
+def axial_extent(face: SurfaceG, origin: Array, axis: Array, tol: float) -> _Extent:
     """Bound the whole mounted face, including a flat flange. Unbounded or unusual obstacles are always tested."""
 
     support = _reach(support_of(face))
@@ -131,14 +140,13 @@ def _extent(face: SurfaceG, origin: Array, axis: Array, tol: float) -> _Extent:
     lo = hi = 0.0
     if face.geometry == "sphere":
         lo = bounded_root(face.radius**2 - r**2, face.radius**2) - face.radius
-    elif face.geometry == "sag":
-        lo, hi = sg.sag_bounds(face, r)
-    if face.geometry == "plane":
-        slopes, step = np.zeros(1), 0.0
-    elif face.profile_edge is not None and face.profile_edge.shape != apertures.CIRCLE:
-        slopes, step = np.empty(0), 0.0  # the held flange has no single radial profile
-    else:
-        slopes, step = _slope_table(_as_sag(face), r)
+    slopes, step = np.zeros(1), 0.0
+    if face.geometry != "plane":
+        slopes, step, span = _profile_table(_as_sag(face), r)
+        if face.geometry == "sag":
+            lo, hi = span
+        if face.profile_edge is not None and face.profile_edge.shape != apertures.CIRCLE:
+            slopes, step = np.empty(0), 0.0  # the held flange has no single radial profile
     centre = float(dot(_vertex(face) - origin, axis))
     axial = float(dot(face.normal, axis))
     spread = tol + (support + tol) * float(np.linalg.norm(np.cross(face.normal, axis)))
@@ -251,7 +259,7 @@ class SequentialTrain:
     def __post_init__(self) -> None:
         tol = self.cfg.aperture_edge_tol_mm
         bodies = (*self.faces, *self.obstacles)
-        object.__setattr__(self, "_extents", tuple(_extent(s, self.image.origin, self.axis, tol) for s in bodies))
+        object.__setattr__(self, "_extents", tuple(axial_extent(s, self.image.origin, self.axis, tol) for s in bodies))
         object.__setattr__(self, "_smooth", tuple(_as_sag(s) for s in self.faces))
         owners = [replace(s, walls=(w,)) for s in bodies for w in s.walls]
         table = [s for s in owners if s.walls[0].edge.shape == apertures.CIRCLE and s.walls[0].axial_limits is not None]
@@ -281,7 +289,7 @@ class SequentialTrain:
         normal = math.copysign(1.0, facing) * image.normal
         tol = self.cfg.aperture_edge_tol_mm
         nearest = min(0.0, *shifts_mm) * abs(facing)
-        return all(_extent(e.face, image.origin, normal, tol).high < nearest for e in self._extents)
+        return all(axial_extent(e.face, image.origin, normal, tol).high < nearest for e in self._extents)
 
     @property
     def openings(self) -> SequentialTrain:

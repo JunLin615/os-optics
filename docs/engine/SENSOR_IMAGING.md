@@ -93,7 +93,8 @@ its tilts and decentres. To judge a perturbed assembly against its centred form,
 limits refer to.
 
 **Focus.** Moving the sensor by `δ` changes the path of a ray by exactly `δ n (d·a)`. All shifts share one trace when no
-body lies in the range. Otherwise each position is traced again and its blockage is judged on its own. `fields[].traces`
+body lies in the range. Each face is bounded over its whole mounted radius from its profile and curvature, so a strong asphere whose large terms
+cancel does not count as reaching the sensor. Otherwise each position is traced again and its blockage is judged on its own. `fields[].traces`
 lists the ray evidence once per trace, with the shifts it serves and the status `LIT`, `BLOCKED` or `PUPIL_NOT_FOUND`.
 `reuse_rays: false` traces every position separately. Only the transfer shares rays. Illumination, chief rays and distortion are always traced per
 position. Shared and separate transfers differ by the square of the partner rays' small aiming error: at most 8e-8 at 32 samples and 1e-9

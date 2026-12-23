@@ -66,6 +66,8 @@ _AFOCAL = 1e-9
 #: Points on the stop's rim that outline the entrance pupil, and how far inside them the light must pass (fraction of the radius).
 _RIM_POINTS = 64
 _RIM_INSIDE = 1e-6
+#: Shares of the way from the chief ray to the rim that are aimed at in turn, so that a strongly aberrated pupil is followed.
+_RIM_STAGES = (0.0, 0.25, 0.5, 0.75, 1.0)
 #: Launch cells that a proof of blockage leaves open are quartered this often at most.
 _PROOF_SPLITS = 4
 #: Reverse direction boxes grow by this fraction before they are checked at their border.
@@ -307,7 +309,7 @@ def entrance_pupil(train: SequentialTrain, medium: Medium, axes: tuple[Array, Ar
         return h[:, 0], np.stack((h[:, 1] - h[:, 2], h[:, 3] - h[:, 4]), axis=2) / (2.0 * step)
 
     q = chief.launch[None, :]
-    for share in (0.0, 0.25, 0.5, 0.75, 1.0):  # out from the chief ray, so that a strongly aberrated pupil is followed
+    for share in _RIM_STAGES:
         goal = centre + share * (rim - centre)
         q = np.broadcast_to(q, goal.shape).copy()
         for _ in range(_CHIEF_STEPS):

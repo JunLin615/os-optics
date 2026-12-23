@@ -5,10 +5,14 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pytest
 
+from os_optics import ValidationRequest
+from os_optics.optics.surfaces.sag import sag
 from os_optics.results import sensor_imaging
 from os_optics.results.sensor_imaging import MTF_AXES, unavailable_quantities
+from os_optics.results.sequential import axial_extent, sequential_train
 from sensor_imaging_cases import LINES, asymmetric, ask, objective
 
 GREEN = ((587.56, 1.0),)
@@ -132,6 +136,43 @@ def test_shared_rays_equal_a_separate_trace_of_every_position(tilt_deg):
                 one, two = (r[name]["distortion"]["measured_focal_length"][part] for r in (a, b))
                 assert one == pytest.approx(two, rel=0, abs=1e-12)
             assert a[name]["chief_ray"]["value"] == pytest.approx(b[name]["chief_ray"]["value"], rel=0, abs=1e-12)
+
+
+def rippled(amplitude_mm=0.002, radius_mm=6.0):
+    """Coefficients A4 to A16 of a ripple ``r^4 T(r^2)`` with a shifted Chebyshev polynomial ``T`` of degree 6. Its terms cancel: each is
+    thousands of times larger than the ripple."""
+
+    polynomial = np.polynomial.Chebyshev([0] * 6 + [1], domain=[0.0, 1.0]).convert(kind=np.polynomial.Polynomial).coef
+    return tuple(float(amplitude_mm * c / radius_mm ** (2 * k + 4)) for k, c in enumerate(polynomial))
+
+
+@pytest.mark.parametrize("coefficients", [rippled(), rippled(-0.02), (1e-3, -2e-5, 1e-7)])
+@pytest.mark.parametrize("conic, curvature", [(0.0, 0.05), (-3.0, -0.1), (0.8, 0.09)])
+def test_the_span_of_an_asphere_holds_its_profile_and_stays_close(coefficients, conic, curvature):
+    request = objective()
+    face = request["project"]["components"][2]["surfaces"][1]
+    face.update(curvature_per_mm=curvature, conic=conic, aspheric_coefficients=list(coefficients))
+    train = sequential_train(ValidationRequest.model_validate(request), "sensor")
+    surface, r = train.faces[-1], np.linspace(0.0, 6.0, 40001)
+    height = sag(surface, r * r)[0]
+    extent = axial_extent(surface, surface.origin, surface.normal, 1e-9)
+    assert extent.low <= height.min() and extent.high >= height.max()
+    assert extent.high - extent.low < np.ptp(height) + 5e-3
+
+
+def test_a_strong_asphere_before_the_sensor_does_not_prevent_sharing():
+    """The sizes of the terms add up to 39 mm, more than the 10 mm to the sensor. The face stays within 1 mm of its vertex plane."""
+
+    request = asymmetric()
+    face = request["project"]["components"][2]["surfaces"][1]
+    face["aspheric_coefficients"] = [a + b for a, b in zip(face["aspheric_coefficients"], rippled(), strict=True)]
+    assert sum(abs(a) * 6.0 ** (2 * k + 4) for k, a in enumerate(face["aspheric_coefficients"])) > 30
+    asked = fixed((5, 0), samples=(48,), shifts=(-0.02, 0.0, 0.03), lines=GREEN)
+    shared, separate = (sensor_imaging(request, {**asked, "reuse_rays": reuse}) for reuse in (True, False))
+    assert len(shared["fields"][0]["traces"]) == 1 and len(separate["fields"][0]["traces"]) == 3
+    for k in range(3):
+        for one, two in zip(measured(rows(shared, k)["5/0"]), measured(rows(separate, k)["5/0"]), strict=True):
+            assert one["numerical"]["values"] == pytest.approx(two["numerical"]["values"], rel=0, abs=1e-7)
 
 
 def test_geometry_at_a_shift_is_the_built_one_plus_the_shift():

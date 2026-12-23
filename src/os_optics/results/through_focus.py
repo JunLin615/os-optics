@@ -63,6 +63,7 @@ from .imaging import IMAGING_INVALID, ImagingAnalysis, ImagingError, _matches
 from .imaging_trace import Array, ChiefRoute, FieldRays, TraceEvidence, launch_grid, trace_scene_fields
 from .model import RUN_INPUT_MISMATCH, RUN_NOT_READABLE, ResultsError
 from .rays import OBSERVATION_PREFIX
+from .sequential import axial_extent
 
 THROUGH_FOCUS_SCHEMA = "os-optics.through-focus-imaging"
 #: How a position got its rays.
@@ -122,7 +123,8 @@ def _surface_extent(surf: SurfaceG, origin: Array, n: Array, cfg: NumericalConfi
     if surf.geometry == "sphere":
         parts = [cap_extent(cfg, surf, origin, n)]
     elif surf.geometry == "sag":
-        parts = [sag_extent(cfg, surf, origin, n, math.inf)]
+        (low, high), whole = sag_extent(cfg, surf, origin, n, math.inf), axial_extent(surf, origin, n, cfg.aperture_edge_tol_mm)
+        parts = [(max(low, whole.low), min(high, whole.high))]  # both hold. The second stays close to a strong asphere
     else:
         parts = [_plane_extent(surf, support, origin, n, cfg.parallel_dot_tol)]
     if surf.flange_z is not None and surf.geometry != "sphere":
