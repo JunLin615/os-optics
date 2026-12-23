@@ -143,7 +143,8 @@ RUN_FILES = (
     ("optical_scene", SCENE_FILE, JSON_MEDIA_TYPE, "the Optical Simulation View of the run (renderer-independent)"),
     ("optical_scene_glb", GLB_FILE, GLB_MEDIA_TYPE, "glTF 2.0 binary rendering of the optical scene"),
 )
-#: A modulator pattern file of the Project (``design_catalog`` ``FilePatternV1.file_name``): a run copies each beside its
+#: A modulator pattern file of the Project (``design_catalog`` ``FilePatternV1.file_name``, or a pattern's
+#: ``SubpixelFieldV1.file_name``): a run copies each beside its
 #: ``project.json`` under its file name and lists it with role ``modulator_pattern/<file name>``, so ``RUN/project.json``
 #: reopens and reruns with its patterns (``local/patterns.py``).
 PATTERN_FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.npy$")
@@ -367,10 +368,15 @@ def _pattern_files(run: LocalOpticalRun) -> dict[str, bytes]:
 
 
 def _file_project_patterns(project: Any) -> dict[str, str]:
-    """The ``FILE`` modulator patterns of a Project: file name -> the SHA-256 it states."""
+    """The ``FILE`` modulator patterns of a Project, and the sub-pixel field files of its patterns: file name -> the SHA-256
+    it states."""
 
-    return {c.modulator_pattern.file_name: c.modulator_pattern.sha256 for c in project.components
-            if c.modulator_pattern is not None and getattr(c.modulator_pattern, "kind", None) == "FILE"}
+    files = {c.modulator_pattern.file_name: c.modulator_pattern.sha256 for c in project.components
+             if c.modulator_pattern is not None and getattr(c.modulator_pattern, "kind", None) == "FILE"}
+    for c in project.components:
+        for stated in getattr(c.modulator_pattern, "subpixel_fields", None) or ():
+            files[stated.file_name] = stated.sha256
+    return files
 
 
 def _view_files(run: LocalOpticalRun) -> dict[str, bytes]:

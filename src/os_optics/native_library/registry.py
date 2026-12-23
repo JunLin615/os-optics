@@ -484,7 +484,9 @@ def _registry() -> dict[str, NativeClass]:
                 P("phase_responses", T.JSON, 'drive level to phase, one per wavelength: [{"kind": "LINEAR", "wavelength_nm", "levels", "stroke_rad", "data_kind", '
                   '"source"?} | {"kind": "TABLE", "wavelength_nm", "phase_rad": [...], "amplitude"?: [...], "data_kind", "source"?}, ...]; data_kind '
                   '"MEASURED" | "DATASHEET" | "INDEPENDENTLY_COMPUTED" | "ASSUMED", source: where the response comes from (a datasheet, a measurement, '
-                  'or a liquid-crystal cell calculation such as os-optics-lc)',
+                  'or a liquid-crystal cell calculation such as os-optics-lc). A TABLE may also state the rest of each level\'s reflection matrix, '
+                  'one entry per level: "orthogonal_amplitude"?, "orthogonal_phase_rad"?, "coupling_ab_amplitude"? with "coupling_ab_phase_rad"?, '
+                  '"coupling_ba_amplitude"? with "coupling_ba_phase_rad"? (absent: the orthogonal axis reflected unmodulated)',
                   default_rule="not stated: a LEVELS pattern is refused, a PHASE_RAD pattern needs none"),
                 _d("reflectance", "power reflectance of the face (the device's stated value)", unit=None, exclusive_minimum=POSITIVE, maximum=UNIT)),
                "Ray model: the face reflects specularly; the reflected power is fill_factor x reflectance, the rest the element's unmodelled response. "
