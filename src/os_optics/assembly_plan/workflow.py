@@ -528,28 +528,30 @@ def open_plan_view(plan_dir: str | Path, *, revision: int | None = None,
     return check.revision(target), context.for_revision(target), check.findings
 
 
-def _target(plan_or_dir: Any, revision: int | None) -> tuple[OpenPlan, AssemblyPlanRevisionV1]:
-    plan = plan_or_dir if isinstance(plan_or_dir, OpenPlan) else open_plan(plan_or_dir)
+def _target(plan_or_dir: Any, revision: int | None,
+            on_recovery: Callable[[int], None] | None) -> tuple[OpenPlan, AssemblyPlanRevisionV1]:
+    plan = plan_or_dir if isinstance(plan_or_dir, OpenPlan) else open_plan(plan_or_dir, on_recovery=on_recovery)
     return plan, plan.revision(revision)
 
 
 def check_plan(plan_or_dir: Any, *, revision: int | None = None, mechanical: Any = None, run: Any = None,
-               tolerances: Any = None) -> CheckOutcome:
-    """The check of a plan revision (default the head) with this Engine; nothing is written."""
+               tolerances: Any = None, on_recovery: Callable[[int], None] | None = None) -> CheckOutcome:
+    """Check a revision (default the head) without changing history. Opening a path may restore the head copy
+    and report its revision to ``on_recovery``."""
 
-    plan, target = _target(plan_or_dir, revision)
+    plan, target = _target(plan_or_dir, revision, on_recovery)
     return plan.check(target.revision, mechanical=mechanical, run=run, tolerances=tolerances)
 
 
 def plan_preview(plan_or_dir: Any, *, revision: int | None = None, out: str | Path | None = None, as_directory: bool = False,
-                 mechanical: Any = None) -> Any:
+                 mechanical: Any = None, on_recovery: Callable[[int], None] | None = None) -> Any:
     """The LOCAL_PLAN Assembly Preview Package of a revision (``PLAN_USER_HARDWARE_NOT_PROJECTABLE`` for a plan holding the
     user's own hardware); with ``out`` also written there (the archive, or the package files with ``as_directory``)."""
 
     from ..output_files import replace_files
     from .projection import project_plan_package
 
-    plan, target = _target(plan_or_dir, revision)
+    plan, target = _target(plan_or_dir, revision, on_recovery)
     package = project_plan_package(target, plan.context(target, mechanical=mechanical))
     if out is not None:
         if as_directory:
@@ -560,14 +562,14 @@ def plan_preview(plan_or_dir: Any, *, revision: int | None = None, out: str | Pa
 
 
 def plan_drawing(plan_or_dir: Any, out_dir: str | Path | None = None, *, locale: str = "en", diagnostic: bool = False,
-                 revision: int | None = None, mechanical: Any = None) -> Any:
+                 revision: int | None = None, mechanical: Any = None, on_recovery: Callable[[int], None] | None = None) -> Any:
     """The assembly drawing of a revision (``drawing.plan_drawing``), judged by the findings this Engine computes now.
     Refusals (``AssemblyPlanError``): ``PLAN_HAS_FINDINGS``, ``PLAN_USER_HARDWARE_NOT_PROJECTABLE``,
     ``DRAWING_NOTHING_TO_DIMENSION`` (see the ``drawing`` module docstring)."""
 
     from .drawing import plan_drawing as draw
 
-    plan, target = _target(plan_or_dir, revision)
+    plan, target = _target(plan_or_dir, revision, on_recovery)
     context = plan.context(target, mechanical=mechanical)
     carried = [f for f in target.findings if f.source.value == "DERIVE"]
     check = check_content(target, context, derive_findings=carried)
@@ -575,24 +577,26 @@ def plan_drawing(plan_or_dir: Any, out_dir: str | Path | None = None, *, locale:
                 validation=check.validation)
 
 
-def design_bom(plan_or_dir: Any, *, revision: int | None = None) -> dict[str, Any]:
+def design_bom(plan_or_dir: Any, *, revision: int | None = None,
+               on_recovery: Callable[[int], None] | None = None) -> dict[str, Any]:
     """The design BOM of a revision (``bom.design_bom``)."""
 
     from .bom import design_bom as build
 
     if isinstance(plan_or_dir, AssemblyPlanRevisionV1):
         return build(plan_or_dir)
-    return build(_target(plan_or_dir, revision)[1])
+    return build(_target(plan_or_dir, revision, on_recovery)[1])
 
 
-def purchase_bom(plan_or_dir: Any, *, revision: int | None = None, schema_version: str = "2") -> tuple[dict[str, Any], dict[str, Any]]:
+def purchase_bom(plan_or_dir: Any, *, revision: int | None = None, schema_version: str = "2",
+                 on_recovery: Callable[[int], None] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """``(body, report)``: the purchase BOM of a revision (``bom.purchase_bom``)."""
 
     from .bom import purchase_bom as build
 
     if isinstance(plan_or_dir, AssemblyPlanRevisionV1):
         return build(plan_or_dir, schema_version=schema_version)
-    return build(_target(plan_or_dir, revision)[1], schema_version=schema_version)
+    return build(_target(plan_or_dir, revision, on_recovery)[1], schema_version=schema_version)
 
 
 #: Characters of a refusal text kept.

@@ -2094,6 +2094,10 @@ around it. When no hardware fits, the plan is still written and its findings say
 directory keeps every revision (`revisions/r0001.json` ...), the Projects they bind, the journal (`history.jsonl`) and
 `plan.json`, a copy of the head. When only that copy is stale or missing, `open_plan` verifies again under the write
 lock, restores the copy and sets `OpenPlan.recovered_revision`. A normal open leaves that field at `None`.
+To receive the restored revision number, pass `on_recovery=callback` to `open_plan` or to a function
+that opens the directory for you (`check_plan`, `plan_preview`, `plan_drawing`, `design_bom`,
+`purchase_bom`, `open_plan_view` or `derive_plan` with `from_plan`). The callback runs once after
+the lock is released, only when that call restores the copy.
 Use `open_plan(path, verify=False).verify()` for a read-only inspection. The `show` command reports a repair
 on stderr. Damage to the journal, a revision or a bound Project still gives exit 66.
 Each journal write advances the revision by one. A replay can refer to a recorded revision. If a writer

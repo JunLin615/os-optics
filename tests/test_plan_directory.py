@@ -161,6 +161,19 @@ def test_verified_open_repairs_only_the_head_copy_under_the_lock(tmp_path, monke
     assert before == {p: p.read_bytes() for p in root.rglob("*") if p.is_file() and p != copy}
 
 
+@pytest.mark.parametrize("reader", [ap.check_plan, ap.plan_preview, ap.plan_drawing, ap.design_bom, ap.purchase_bom])
+def test_path_readers_report_only_the_repair_they_perform(tmp_path, reader):
+    plan = derive(tmp_path)
+    copy = plan.path / "plan.json"
+    copy.unlink()
+    reports = []
+    options = {} if reader in (ap.design_bom, ap.purchase_bom) else {"mechanical": MECHANICAL}
+    reader(plan.path, on_recovery=reports.append, **options)
+    assert reports == [1] and copy.read_bytes() == revision_bytes(plan.head)
+    reader(plan.path, on_recovery=reports.append, **options)
+    assert reports == [1]
+
+
 def test_a_recovery_never_overwrites_a_newer_writer_or_an_unsafe_staging_path(tmp_path, monkeypatch):
     from os_optics.assembly_plan.directory import PlanLock
 
@@ -216,6 +229,25 @@ def test_repair_checks_the_journal_parent_and_copies_verified_bytes(tmp_path):
     assert copy.read_bytes() == head.read_bytes()
 
 
+@pytest.mark.parametrize("failure", ["ok", "status"])
+def test_recovery_rejects_a_journal_result_that_disagrees_with_the_write(tmp_path, failure):
+    plan = derive(tmp_path)
+    copy = plan.path / "plan.json"
+    journal = plan.path / "history.jsonl"
+    entry = json.loads(journal.read_bytes())
+    if failure == "ok":
+        entry["result"]["ok"] = False
+    else:
+        entry["result"]["status"]["purchase"]["selected_lines"] += 1
+    journal.write_bytes(json.dumps(entry).encode() + b"\n")
+    copy.unlink()
+    with pytest.raises(ap.AssemblyPlanError) as caught:
+        ap.open_plan(plan.path)
+    assert caught.value.code is AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT
+    assert any("inconsistent result" in problem for problem in caught.value.problems)
+    assert not copy.exists()
+
+
 def test_recovery_needs_a_contiguous_journal_of_actual_writes(tmp_path):
     plan = derive(tmp_path)
     for pinned in (True, False):
@@ -243,21 +275,26 @@ def test_recovery_needs_a_contiguous_journal_of_actual_writes(tmp_path):
     assert copy.read_bytes() == (root / "revisions" / "r0003.json").read_bytes()
 
 
-def test_failed_head_replace_releases_the_lock_and_its_staging_file(tmp_path, monkeypatch):
+@pytest.mark.parametrize("failure", ["write_bytes", "replace"])
+def test_failed_head_replace_releases_the_lock_and_its_staging_file(tmp_path, monkeypatch, failure):
     plan = derive(tmp_path)
     copy = plan.path / "plan.json"
     copy.write_bytes(b"{}")
     temporary = plan.path / ".plan.json.partial"
-    replace = type(copy).replace
+    original = getattr(type(copy), failure)
 
-    def refuse(path, target):
+    def refuse(path, value):
         if path == temporary:
-            assert target == copy and (plan.path / "plan.lock").exists()
+            assert (plan.path / "plan.lock").exists()
+            if failure == "write_bytes":
+                original(path, value[:10])
+                raise OSError("interrupted write")
+            assert value == copy
             raise PermissionError("read-only destination")
-        return replace(path, target)
+        return original(path, value)
 
     with monkeypatch.context() as patch:
-        patch.setattr(type(copy), "replace", refuse)
+        patch.setattr(type(copy), failure, refuse)
         with pytest.raises(ap.AssemblyPlanError) as caught:
             ap.open_plan(plan.path)
     assert "revisions/r0001.json" in caught.value.details["recovery"]

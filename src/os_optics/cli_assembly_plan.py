@@ -512,7 +512,7 @@ def register(assembly: Any) -> None:
     show.add_argument("--json", action="store_true", help="print the whole revision document")
     _common(show)
 
-    check = add("check", "re-check a revision with this Engine and the catalogs supplied now (nothing is written)", _check)
+    check = add("check", "re-check a revision with this Engine and the supplied catalogs (history is unchanged)", _check)
     check.add_argument("plan_dir")
     check.add_argument("--run", metavar="RUN_DIR", help="report the optics freshness against this run (a run of a Project's "
                                                         "configurations: give one configuration's RUN_DIR/configurations/ID)")

@@ -57,8 +57,8 @@ def _replace(path: Path, data: bytes) -> None:
 
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.partial")
-    temporary.write_bytes(data)
     try:
+        temporary.write_bytes(data)
         temporary.replace(path)
     except OSError:
         with suppress(OSError):
@@ -268,7 +268,8 @@ class PlanDirectory:
                 expected_base = revision.revision - 1 if revision.revision > 1 else None
                 if (line.base_revision, line.base_digest) != (expected_base, revision.parent_digest):
                     problems.append(f"{HISTORY_FILE}: line {line.seq} does not name the revision's parent")
-                if (line.kind != revision.origin or line.result.base_digest != line.base_digest or line.result.revision != line.result_revision
+                if (not line.result.ok or line.result.status != revision.status or line.kind != revision.origin
+                        or line.result.base_digest != line.base_digest or line.result.revision != line.result_revision
                         or line.result.content_digest != line.result_digest or line.result.plan_id != revision.plan_id
                         or line.project_hash != revision.bindings.project.project_hash.digest
                         or line.result.project_hash != line.project_hash or line.result.op_id != line.op_id):
