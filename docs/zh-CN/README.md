@@ -11,7 +11,7 @@
 5. [规划装配](assembly-plan.md)：在本机推导、编辑、检查、绘制装配方案并采购所需零件。
 6. [继续完成硬件实现](hardware.md)：本地装配方案、采购清单、报价和下单。
 7. [机械目录](mechanical-catalog.md)：本地装配方案使用的镜架、立杆、杆座和面包板。
-8. [设计研究与工作流程](https://github.com/JunLin615/os-optics-kit/blob/main/docs/zh-CN/workflows.md)（os-optics-kit）：按标识修改项目、参数扫描、运行比较、绘图、报告、灵敏度与公差分析，以及三个参数化光学工作流程。
+8. [用 Project 编辑表示光学公差](tolerances.md)，再用 os-optics-kit [开展设计研究](https://github.com/JunLin615/os-optics-kit/blob/main/docs/zh-CN/workflows.md)，包括按标识修改项目、参数扫描、运行比较、绘图、报告、灵敏度与公差分析，以及三个参数化光学工作流程。
 9. [分析测量数据](https://github.com/JunLin615/os-optics-kit/blob/main/docs/zh-CN/measurements.md)（os-optics-kit）：背景扣除、参考归一化、线性拟合及残差图。
 10. [联用外部科学工具](https://github.com/JunLin615/os-optics-kit/blob/main/docs/zh-CN/interop.md)（os-optics-kit）：用 SciPy、Optuna、SALib、LightPipes、prysm、POPPY、Perceval、Piquasso 和 grcwa 完成优化、衍射、量子光子学和超表面元件计算。
 

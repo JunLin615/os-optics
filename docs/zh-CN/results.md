@@ -148,6 +148,24 @@ os-optics view run --snapshot shots
 
 浏览器查看器提供预设视角、元件选择、光束显隐和中英文标签。它跟随系统的浅色或深色外观，3D 场景也一起切换；在页面地址后加 `?theme=light` 或 `?theme=dark` 可指定其一。浅色场景中每条光束保留其波长的颜色，只在需要保持清晰可读时加深。**保存 PNG** 和 `--snapshot` 始终按运行本身的图像配色绘制，与页面当前的主题无关。截图输出包含正交视图 PNG、`scene_summary.json` 和图例。
 
+### 保存和恢复相机视角
+
+页面加载完成后，在查看器中运行以下 JavaScript，即可保存当前视角，切换至俯视图，再恢复原来的视角。
+
+```js
+const viewer = window.__opensciViewer
+const saved = JSON.stringify(viewer.getCameraPose())
+viewer.setView("top")
+viewer.setCameraPose(JSON.parse(saved))
+```
+
+另一个查看器加载完成后，也可以用保存的姿态恢复视角。姿态包括投影方式 `projection`、相机位置 `position`、
+目标点 `target`、向上方向 `up`、近远裁剪距离 `near` 和 `far`、缩放倍数 `zoom`、选中的预设 `view`，以及正交投影的边界。
+窗口大小改变或恢复到宽高比不同的视口时，查看器按 `auto_frame` 中保存的区域重新取景。
+值为 `null` 时保留手动调整的视角。查看器会将相机的朝上方向归一化，供鼠标旋转视角使用。
+如果新的窗口尺寸导致取景计算无效，查看器会保留上一次有效的视角。
+`setCameraPose` 会立即绘制恢复的视图并返回 `true`。若姿态无效，则返回 `false`，当前视图保持不变。
+
 ## 导出表格
 
 ```bash
@@ -179,6 +197,19 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 命令优先使用对应的采样值，必要时对各分量分别在相邻采样点之间线性插值。
 超出频率范围或缺少所需采样值时会跳过该频率。若几何 MTF 标有 `OUT_OF_MODEL_SCOPE` 和 `ESTIMATE`，
 同一行会保留原因和阅读建议。使用 `--format json` 可查看全部采样值和标量。
+
+成像分析显示 `COMPLETED` 但缺少谱线时，用 `--format json` 查看 `arrays` 中的两个可选列表。旧版文档可能没有这两项。
+
+- 省略 `fields` 或设为 null 时，若主光线落在像面有效区外，`omitted_fields` 会为因此漏掉的每条
+  请求谱线记录 `OUTSIDE_ACTIVE_AREA`。可根据 `source_id`、`wavelength_nm`、`uv_mm` 和
+  `miss_distance_mm` 核对视场，再扩大像面口径或在 `fields` 中指定光源，显式重新追迹。
+- 对于 `wavelengths_nm` 中在 1e-6 nm 容差内找不到谱线的每个请求值，`unmatched_wavelengths`
+  都会记录 `WAVELENGTH_NOT_MATCHED`。例如，输入 587 nm 无法选中 587.5618 nm。
+  可核对 `nearest_line_id` 和 `nearest_wavelength_nm` 后重新提交。没有候选谱线时，两者均为 null。
+  引擎不会自动替换为最近的谱线。
+
+多色成像要求每个选中光源的每个请求波长都能唯一匹配谱线。若缺少所需谱线，请求会返回
+`IMAGING_INVALID`，无法生成成像文档。
 
 自动搜索光瞳时，如果部分光线被挡，发射盘外缘仍有光线到达像面，分析会增大发射半径。
 若网格仍无法包住光瞳，该视场会返回 `PUPIL_UNDERSAMPLED`。可增大

@@ -11,7 +11,7 @@ Start with a working optical design, then explore its results and adapt it to yo
 5. [Plan the assembly](assembly-plan.md) — derive, edit, check, draw and buy your build on your own computer.
 6. [Continue to hardware](hardware.md) — local assembly plan, purchase BOM, quote and order.
 7. [The mechanical catalog](mechanical-catalog.md) — mounts, posts, holders and breadboards for local assembly plans.
-8. [Run design studies and workflows](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/workflows.md) (os-optics-kit) — edit by ID, parameter sweeps, run comparison, plots, reports, sensitivity and tolerance studies, and three parameterized optical workflows.
+8. [Map optical tolerances to Project edits](tolerances.md), then [run design studies and workflows](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/workflows.md) (os-optics-kit) — edit by ID, parameter sweeps, run comparison, plots, reports, sensitivity and tolerance studies, and three parameterized optical workflows.
 9. [Analyze measurements](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/measurements.md) (os-optics-kit) — background subtraction, reference normalization, linear fits and residual plots.
 10. [Use external scientific tools](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/interop.md) (os-optics-kit) — optimization, diffraction, quantum photonics and metasurface components with SciPy, Optuna, SALib, LightPipes, prysm, POPPY, Perceval, Piquasso and grcwa.
 

@@ -2068,6 +2068,9 @@ beam), click a part for its id, name, SKU and size, toggle classes and beams, an
 * The page takes the same camera from its address, `...#camera=86,8&focus=L2` (also `,ROLL,DISTANCE_MM` and
   `&projection=orthographic`), and from a script: `window.__opensciViewer.setCamera({angle_to_axis_deg: 86,
   elevation_deg: 8})`, `setView("iso")` and `frame(direction, up, box)` (three.js vectors and box).
+* To carry the reader's camera to another page, use `window.__opensciViewer.getCameraPose()` and
+  `setCameraPose(pose)`. The [camera pose](VIEWER_MATERIALS.md#camera-pose) is a JSON object that includes the
+  projection, zoom and any region to refit on resize.
 
 From Python: `os_optics.viewer.view_run("run")`, `render_snapshots("run", "shots")`, `scene_summary("run")`.
 `os-optics view PLAN_DIR` (or a plan's preview package `.zip`) shows the assembly of a local assembly plan (next

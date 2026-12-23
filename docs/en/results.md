@@ -168,6 +168,25 @@ os-optics view run --snapshot shots
 
 The browser viewer includes camera presets, selectable components, beam visibility controls, and English/Chinese labels. It follows the system's light or dark appearance, 3D scene included; add `?theme=light` or `?theme=dark` to the page address to choose one. On the light scene each beam keeps its wavelength's colour, darkened only as far as it needs to stay readable. **Save PNG** and `--snapshot` always draw the run's own figure colours, whichever theme the page shows. Snapshots include orthographic PNG views, `scene_summary.json`, and a legend.
 
+### Save and restore a camera view
+
+Once the page has loaded, run this JavaScript in the viewer to save the current view, switch to the top view and
+restore the original one.
+
+```js
+const viewer = window.__opensciViewer
+const saved = JSON.stringify(viewer.getCameraPose())
+viewer.setView("top")
+viewer.setCameraPose(JSON.parse(saved))
+```
+
+You can pass the saved pose to another viewer when it is ready. The pose includes `projection`, eye `position`,
+`target`, `up`, `near`, `far`, `zoom`, the selected `view` and orthographic bounds where applicable.
+The viewer refits the `auto_frame` region on resize and when restoring to a different viewport aspect ratio.
+A value of `null` keeps the manual camera. The viewer normalizes the camera's up direction for orbit controls.
+If the new window dimensions prevent a valid fit, the viewer keeps the last valid camera.
+`setCameraPose` draws the restored view immediately and returns `true`. Invalid poses return `false` without changing the view.
+
 ## Export tables
 
 ```bash
@@ -202,6 +221,22 @@ OTF sample counts once and appears as `(real,imaginary)`. The command uses exact
 linearly interpolates each component between adjacent samples. It skips frequencies outside the
 range and gaps with missing values. A geometric MTF marked `OUT_OF_MODEL_SCOPE` and `ESTIMATE`
 keeps its reason and guidance on the same line. Use `--format json` for all samples and scalar quantities.
+
+If an imaging run is `COMPLETED` but a line is missing, use `--format json` to check two
+optional lists in `arrays`. Older documents may lack both lists.
+
+- With `fields` omitted or null, `omitted_fields` gives one `OUTSIDE_ACTIVE_AREA` record
+  per requested spectral line left out because the chief ray missed the active area. Use
+  `source_id`, `wavelength_nm`, `uv_mm` and `miss_distance_mm` to check the field. Widen
+  the plane aperture or name the source in `fields` to retrace it explicitly.
+- `unmatched_wavelengths` reports each `wavelengths_nm` entry with no matching line within
+  1e-6 nm as `WAVELENGTH_NOT_MATCHED`. For example, 587 nm does not select 587.5618 nm.
+  Check `nearest_line_id` and `nearest_wavelength_nm` before resubmitting. Both are null
+  if there is no candidate. The analysis never substitutes the nearest line.
+
+A polychromatic request needs an unambiguous match for each requested wavelength on each
+selected beam source. If a wavelength is missing, the request fails with `IMAGING_INVALID`
+before the engine writes an imaging document.
 
 During an automatic pupil search, if some rays are blocked but others at the launch disc's rim still
 reach the image plane, the analysis expands the disc. If the grid still cannot enclose the pupil,
