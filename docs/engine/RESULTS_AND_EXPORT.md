@@ -11,9 +11,17 @@ ghost and field analyses trace the run's own request again with their own sampli
 | `ray_data.json` | `opensci.ray_data` 2.0: per beam path, the chief ray and every pupil ray at each step of the trace (source or branch point, every surface reached): point, direction, optical path length, surface id; ring layout, launch offsets, equal power weight, how each ray ended. Bound to the result by `input_hash` / `trace_hash` |
 | `manifest.json` | schema 1.2: status, identities (`engine_run.engine_package`: the distribution that produced the run, `os-optics`), every file with its SHA-256, the ray data's trace hash; a 1.1 manifest (os-optics 0.10.0 / 0.11.0, without `engine_package`) still verifies |
 
+The [run summary](../../src/os_optics/local/run.py) and [manifest](../../src/os_optics/local/artifacts.py) share a
+top-level `status_note`. It explains why a passing target can appear beside a more severe run status. The summary's
+`engine_status` matches `status.simulation_status` in the manifest. The summary's `status` matches
+`status.validation_status`, which also accounts for local model-scope findings. The summary's `targets[].assessment`
+and `local_validation.json`'s `simulation.target_outcomes[].assessment` tell whether each requirement was met.
+[Run artifact tests](../../tests/test_local_run_artifacts.py)
+cover both outputs and verification of manifests without the note.
+
 `os-optics project verify RUN` / `verify_run_artifacts(RUN)` check every hash and cross-reference, including that
-the ray data belongs to the Engine result. A run directory of manifest 1.0 (written before `ray_data.json` existed)
-still verifies; its ray-based results (`rays`, `wavefront`) answer `RAY_DATA_NOT_AVAILABLE`.
+the ray data belongs to the Engine result. The verifier accepts manifests 1.1 and 1.2 with or without
+`status_note`. It rejects version 1.0, which predates `ray_data.json`.
 
 ## Python
 
@@ -1469,7 +1477,7 @@ reverse pupil integration at a fixed image point, and independent forward annulu
 
 ## Imaging analysis
 
-`RunResults.imaging(monitor, request=None)`, `os-optics results imaging RUN --monitor ID [--request R.json]` and `json_api.run_results(files, {"kind": "imaging", "monitor", "request"})`
+`RunResults.imaging(monitor, request=None)`, `os-optics results imaging RUN --monitor ID [--request R.json] [--format json|text]` and `json_api.run_results(files, {"kind": "imaging", "monitor", "request"})`
 trace the run's fields again with a dense pupil grid (`os-optics schema imaging-request`; `PHYSICS_SCOPE.md`, P10h). The request states `fields` (source ids), `wavelengths_nm`,
 `crossing_index`, `launch_grid`, `launch_radius_beam_radii` (the pupil, when stated), `max_launch_radius_beam_radii` (how far the search for the system's aperture grows the launch disc, default 16 beam radii; where
 nothing cuts it the field is analysed on a disc of 2 beam radii and each number carries `value_basis` `ESTIMATE` / `UNIFORM_PUPIL` beside the state `UNKNOWN`, `PUPIL_NOT_BOUNDED`), `psf_samples`, `psf_half_width_um`, `frequencies_cyc_per_mm`, `reference` (`CENTROID`, `CHIEF`) and `include_psf_map`,
@@ -1525,6 +1533,14 @@ With `convergence: false` there is one sample grid and no refinement check. See
 [the physical model](PHYSICS_SCOPE.md#p10h-imaging-analysis-point-spread-function-and-mtf-from-the-trace).
 
 Model scope: where the run found a field's light outside an element's published model (a `model_scope_issues` finding whose `affected_arrivals` on the plane include the arrivals the field analyses: the line's strongest route at the plane, in both polarization components, at the `crossing_index` asked for, else its last crossing), every number of the field that reads what the finding touches is `OUT_OF_MODEL_SCOPE` (reason the finding's code), keeps its value, and carries a `value_basis` of kind `ESTIMATE` with the finding's validity checks of that light (`parameter`, `minimum` / `maximum` as published, `observed`, `within` false, `setting` of a single point's tolerance, `at` the element, `code`). A finding about a coating's or polarization element's coefficients leaves `image_space_na`, `geometric_spot_rms_radius`, `opd_rms_waves` and `opd_pv_waves` as they are. Another line on the same plane whose light the model covers keeps its quantities.
+
+The CLI defaults to the full JSON document. The [text view](../../src/os_optics/cli_imaging.py) prints one line for each
+`values_ref` with its quantity ID, state, point count and any value basis kind, reason and message. MTF and OTF curves use
+the field's own `frequencies_cyc_per_mm` array for the range and the readings at 50 and 100 cycles/mm. Each complex OTF
+pair `(real,imaginary)` and each null slot counts as one point. The display sorts by frequency and interpolates each
+component linearly between adjacent defined samples. It never extrapolates
+or crosses a null sample. Arrays without a frequency axis retain their point count. The [CLI tests](../../tests/test_cli_imaging.py)
+cover the focus example, custom grids, estimates and maps. Errors remain JSON in either format.
 
 Execution: the analysis has no resource budget of its own, so it runs to its end (`COMPLETED`); a field or a quantity that is not available says so in its own state and reason (a requested field that is not a beam source: one `NOT_APPLICABLE` row).
 

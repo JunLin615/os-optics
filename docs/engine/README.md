@@ -25,7 +25,7 @@ assembly detail after confirming receipt. The product site is <https://opensci-o
   `scipy`, `pydantic>=2` and `shapely` (the `protected` extra adds `cryptography`). No compiler, GPU or account is needed
   to design.
 * You, or your own Agent, operate this package. OpenSci does not provide, host or embed an Agent; any coding Agent that
-  can run Python or a shell can drive the commands and functions below. Every command prints JSON.
+  can run Python or a shell can drive the commands and functions below. Results commands print JSON by default.
 
 ## Install
 
@@ -946,6 +946,11 @@ response computed from its liquid-crystal cell comes from os-optics-lc (see *Com
 ```bash
 os-optics results imaging RUN --monitor image [--request imaging.json] > imaging.json
 ```
+
+For a short MTF and OTF report, add `--format text` and omit the file redirection. Each curve's line gives its state,
+point count, frequency range and values at 50 and 100 cycles/mm when available, with linear interpolation
+between adjacent samples. An OTF pair `(real,imaginary)` counts as one sample. The default `--format json`
+keeps the complete analysis.
 
 `imaging` traces every field of a run (each beam source's spectral line) again with a dense square grid of rays that fills the
 system's aperture stop uniformly -- a point object -- and reads the rays at the image plane. Per field it reports the image-space

@@ -391,6 +391,30 @@ def _stored_result(name: str, s: float, settings: tuple[tuple[str, float | str],
     return dict(_leaves(run.result.model_dump(mode="json"))), run.local_validation.result_hash.digest
 
 
+def _pair_cancellation_residue(power_W, beams_W):
+    """PAIR_CANCELLATION_RESIDUE allows only these nonzero combined powers and lower limits to move to 0 W.
+
+    Both fixtures receive the full beam powers, so the magnitude of the cross term is |power_W - beams_W|.
+    """
+    return power_W != 0.0 and abs(power_W) <= 1e-12 * (beams_W + abs(power_W - beams_W))
+
+
+def _assert_collinear_powers(result, dark_port):
+    suffix = ".combined_power_collinear_W"
+    pairs = {p.removesuffix(suffix): v for p, v in result.items() if p.endswith(suffix) and v is not None}
+    for pair, power in pairs.items():
+        least = result[f"{pair}.combined_power_collinear_min_W"]
+        most = result[f"{pair}.combined_power_collinear_max_W"]
+        assert 0.0 <= least <= power <= most, (pair, least, power, most)
+        for value in (power, least):
+            assert not _pair_cancellation_residue(value, result[f"{pair}.incoherent_power_sum_W"]), (pair, value)
+    # This port has just two arrivals. Later cells of the cascade can have many pairs on the same plane.
+    (dark_pair,) = [v for p, v in pairs.items() if result[f"{p}.observation_id"] == dark_port]
+    (plane,) = [p.removesuffix(".observation_id") for p, v in result.items()
+                if p.startswith(".observations[") and p.endswith(".observation_id") and v == dark_port]
+    assert dark_pair == result[f"{plane}.superpositions[0].total_power_W"] == 0.0
+
+
 @pytest.mark.parametrize("s", SCALES)
 def test_eight_imported_interferometer_cells_with_every_pose_scaled_report_their_unit_result(s):
     """``mzi_cascade_x8`` (eight Mach-Zehnder cells imported into one Project, 480 mm across) with every quaternion scaled
@@ -398,8 +422,10 @@ def test_eight_imported_interferometer_cells_with_every_pose_scaled_report_their
     coordinate within 128 units in the last place of the system's extent (``_extent_floor_mm``: 1.4e-11 mm)."""
 
     reference, reference_hash = _stored_result("mzi_cascade_x8", 1.0)
-    _assert_unit_result(*_stored_result("mzi_cascade_x8", s), reference, reference_hash,
-                        coordinate_floor_mm=_extent_floor_mm(reference))
+    scaled, scaled_hash = _stored_result("mzi_cascade_x8", s)
+    _assert_unit_result(scaled, scaled_hash, reference, reference_hash, coordinate_floor_mm=_extent_floor_mm(reference))
+    for result in (reference, scaled):
+        _assert_collinear_powers(result, "s0_DUMP")
 
 
 @pytest.mark.parametrize("s", SCALES)
@@ -464,6 +490,7 @@ def test_a_dark_port_reports_a_coherent_power_of_zero_under_a_scaled_pose(s):
     scaled, scaled_hash = _stored_result("module_B", s)
     _assert_unit_result(scaled, scaled_hash, reference, reference_hash)
     for result in (reference, scaled):
+        _assert_collinear_powers(result, "SCREEN_Y")
         (index,) = [p.removesuffix(".target_id") for p, v in result.items() if p.endswith(".target_id") and v == "T_OUTY_COHERENT_POWER"]
         assert result[f"{index}.value"] == 0.0
         assert "is 0 W" in result[f"{index}.message"] and "between 0 W and 0.000995 W" in result[f"{index}.message"]

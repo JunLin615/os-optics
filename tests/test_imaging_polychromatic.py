@@ -12,6 +12,7 @@ import pytest
 
 from os_optics import validate
 from os_optics.cli import main as cli_main
+from os_optics.cli_imaging import imaging_summary
 from os_optics.contracts.request import ValidationRequest
 from os_optics.errors.status import QuantityState
 from os_optics.results import ImagingError, RunResults, load_run
@@ -37,6 +38,21 @@ def _two_line_singlet():
 @pytest.fixture(scope="module")
 def results():
     return load_run(run(_two_line_singlet()))
+
+
+def test_text_summary_counts_frequencies_for_complex_transfer_curves(results):
+    frequencies = [0, 10, 25, 50, 75, 100, 125, 150, 175, 200, 400]
+    doc = results.imaging("image", {**SETTINGS, "frequencies_cyc_per_mm": frequencies})
+    lines = {line.split()[0]: line for line in imaging_summary(doc).splitlines()}
+    assert len(lines) == sum(q.values_ref is not None for q in doc.quantities)
+    for direction in ("tangential", "sagittal"):
+        key = POLY + "otf_" + direction
+        samples = doc.arrays[key]
+        assert samples[-1] is None
+        assert "11 pts, 0.0-400.0 cyc/mm" in lines[key]
+        for frequency in (50, 100):
+            real, imag = samples[frequencies.index(frequency)]
+            assert f"@{frequency}=({real:.6g},{imag:.6g})" in lines[key]
 
 
 def test_real_singlet_keeps_line_results_and_archives_both_grids(results):
