@@ -39,7 +39,7 @@ URLS = {
     "Homepage": "https://opensci-optics.com/",
     "Source": "https://github.com/JunLin615/os-optics",
     "Issues": "https://github.com/JunLin615/os-optics/issues",
-    "Documentation": "https://github.com/JunLin615/os-optics/blob/main/docs/engine/README.md",
+    "Documentation": "https://os-optics.org/docs/",
 }
 MIT_MARKERS = ("MIT License", "Copyright (c) 2026 JunLin615", "Permission is hereby granted, free of charge")
 THREE_NOTICE = "os_optics/viewer/assets/THREE_LICENSE.txt"

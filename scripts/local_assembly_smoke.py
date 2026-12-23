@@ -71,10 +71,13 @@ def journey(smoke: Smoke, catalog: Path, mechanical: Path) -> dict:
     plan = work / "plan"
     derived = smoke.run("assembly", "plan", "derive", str(project), "--out", str(plan))
     smoke.check("derived revision 1", derived.get("revision") == 1, derived)
-    smoke.check("derived plan is ready", derived.get("status") in ("READY", "READY_WITH_WARNINGS"), derived.get("status"))
+    smoke.check("derived plan is ready", derived.get("status") == "READY" and derived.get("findings") == [], derived)
     shown = smoke.run("assembly", "plan", "show", str(plan), "--items")
     smoke.check("the plan reopens", shown.get("content_digest") == derived.get("content_digest"))
     items = {i["item_id"]: i for i in shown.get("items", [])}
+    lens = items.get("opt-1", {})
+    smoke.check("the focus lens is mounted in OpenSci hardware",
+                lens.get("supply") == "OPENSCI" and lens.get("mounting") == "CHAIN" and lens.get("chain") == ["mnt-1", "pst-1", "hld-1"], lens)
     post = items.get("pst-1", {})
     smoke.check("the lens stands on a post", post.get("role") == "POST", sorted(items))
     full = json.loads((plan / "plan.json").read_bytes())
@@ -88,12 +91,15 @@ def journey(smoke: Smoke, catalog: Path, mechanical: Path) -> dict:
     smoke.check("the same op id replays", replay.get("replayed") is True)
     checked = smoke.run("assembly", "plan", "check", str(plan), "--out", str(work / "check.json"))
     smoke.check("check result written", (work / "check.json").is_file() and checked.get("revision") == 2)
+    smoke.check("edited plan checks cleanly", checked.get("recorded_status") == checked.get("status") == "READY"
+                and checked.get("findings") == [], checked)
     preview = smoke.run("assembly", "plan", "preview", str(plan), "--out", str(work / "preview.zip"))
     smoke.check("a LOCAL_PLAN preview package", preview.get("manifest_schema_version") == "3.1", preview)
     smoke.run("view", str(plan), "--snapshot", str(work / "snapshot"))
     smoke.check("view snapshot written", (work / "snapshot" / "iso.png").is_file())
     drawn = smoke.run("assembly", "plan", "draw", str(plan), "--out", str(work / "drawing"))
-    smoke.check("the Detailed drawing", drawn.get("delivery_ready") is True and drawn.get("schema_version") == "4.2", drawn)
+    smoke.check("the Detailed drawing", drawn.get("delivery_ready") is True and drawn.get("schema_version") == "4.2"
+                and drawn.get("drawing_status") == "DETAILED_ASSEMBLY_DRAWING" and drawn.get("validation_status") == "PASS", drawn)
     design = smoke.run("assembly", "plan", "bom", str(plan), "--design")
     roles = {line.get("role") for line in design.get("lines", [])}
     smoke.check("the design BOM lists the declared envelope", "DECLARED_ENVELOPE" in roles, roles)

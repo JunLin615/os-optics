@@ -153,14 +153,21 @@ def _pixels(page, png: bytes) -> np.ndarray:
     return np.frombuffer(base64.b64decode(got["base64"]), dtype=np.uint8).reshape(got["height"], got["width"], 4)
 
 
+def _keep_png(name: str, png: bytes) -> None:
+    """Keep the bytes we checked, even when Playwright downloads to a different drive."""
+
+    if SCREENSHOT_DIR:
+        directory = Path(SCREENSHOT_DIR)
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / f"{name}.png").write_bytes(png)
+
+
 def _screen(page, name: str) -> np.ndarray:
     """What the page shows, in CSS pixels (height, width, 3) floats in [0, 1]."""
 
     page.wait_for_timeout(200)
     png = page.screenshot(scale="css")
-    if SCREENSHOT_DIR:
-        Path(SCREENSHOT_DIR).mkdir(parents=True, exist_ok=True)
-        (Path(SCREENSHOT_DIR) / f"{name}.png").write_bytes(png)
+    _keep_png(name, png)
     return _pixels(page, png)[:, :, :3].astype(float) / 255.0
 
 
@@ -368,9 +375,9 @@ def test_save_png_writes_the_document_look_in_both_themes(browser, page_url):
             page.wait_for_function(f"{APPLIED} === '{theme}'", timeout=SWITCH_TIMEOUT_MS)
             with page.expect_download() as download:
                 page.click("#snapshot")
-            saved[theme] = _pixels(page, Path(download.value.path()).read_bytes())
-            if SCREENSHOT_DIR:
-                Path(download.value.path()).replace(Path(SCREENSHOT_DIR) / f"save-png-in-{theme}.png")
+            png = Path(download.value.path()).read_bytes()
+            saved[theme] = _pixels(page, png)
+            _keep_png(f"save-png-in-{theme}", png)
             shown = page.evaluate(READ_BUFFER)
             shown = np.frombuffer(base64.b64decode(shown["base64"]), dtype=np.uint8).reshape(shown["height"], shown["width"], 4)
             stage = float(np.median(_luminance(shown[:, :, :3].reshape(-1, 3) / 255.0)))
