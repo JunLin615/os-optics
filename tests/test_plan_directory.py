@@ -103,7 +103,7 @@ def test_a_derive_refuses_a_plan_written_into_its_directory_while_it_was_compute
     assert reopened.head.plan_id == "ap-first-plan" and reopened.head.content_digest == written[0].revision.content_digest
 
 
-@pytest.mark.parametrize("damage", ["revision", "plan_json", "project", "history"])
+@pytest.mark.parametrize("damage", ["revision", "project", "history"])
 def test_an_inconsistent_directory_is_refused_with_its_problems(tmp_path, damage):
     plan = derive(tmp_path)
     plan.edit([{"op": "pin", "item_id": "mnt-1", "pinned": True}])
@@ -112,8 +112,6 @@ def test_an_inconsistent_directory_is_refused_with_its_problems(tmp_path, damage
         document = json.loads((root / "revisions" / "r0001.json").read_bytes())
         document["frame"]["yaw_deg"] = 1.0
         (root / "revisions" / "r0001.json").write_text(json.dumps(document))
-    elif damage == "plan_json":
-        (root / "plan.json").write_bytes((root / "revisions" / "r0001.json").read_bytes())
     elif damage == "project":
         next((root / "projects").iterdir()).unlink()
     else:
@@ -121,6 +119,208 @@ def test_an_inconsistent_directory_is_refused_with_its_problems(tmp_path, damage
     with pytest.raises(ap.AssemblyPlanError) as caught:
         ap.open_plan(root)
     assert caught.value.code is AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT and caught.value.problems
+    previous = (root / "revisions" / "r0001.json").read_bytes()
+    (root / "plan.json").write_bytes(previous)
+    with pytest.raises(ap.AssemblyPlanError) as caught:
+        ap.open_plan(root)
+    assert caught.value.code is AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT
+    assert (root / "plan.json").read_bytes() == previous
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_verified_open_repairs_only_the_head_copy_under_the_lock(tmp_path, monkeypatch, missing):
+    from os_optics.assembly_plan import directory
+
+    plan = derive(tmp_path)
+    plan.edit([{"op": "pin", "item_id": "mnt-1", "pinned": True}])
+    root = plan.path
+    copy = root / "plan.json"
+    if missing:
+        copy.unlink()
+    else:
+        copy.write_bytes((root / "revisions" / "r0001.json").read_bytes())
+    before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file() and p != copy}
+    unchecked = ap.open_plan(root, verify=False)
+    assert unchecked.verify() == ["plan.json is not the head revision 2"]
+    assert copy.exists() is not missing
+    with plan.directory.locked(), pytest.raises(ap.AssemblyPlanError) as caught:
+        ap.open_plan(root)
+    assert caught.value.code is AssemblyPlanErrorCode.PLAN_DIR_LOCKED
+    assert plan.verify()
+    replace = directory._replace
+
+    def require_lock(path, data):
+        assert path == copy and (root / "plan.lock").is_file()
+        replace(path, data)
+
+    monkeypatch.setattr(directory, "_replace", require_lock)
+    opened = ap.open_plan(root)
+    assert opened.recovered_revision == 2 and opened.verify() == []
+    assert copy.read_bytes() == (root / "revisions" / "r0002.json").read_bytes()
+    assert ap.open_plan(root).recovered_revision is None
+    assert before == {p: p.read_bytes() for p in root.rglob("*") if p.is_file() and p != copy}
+
+
+@pytest.mark.parametrize("reader", [ap.check_plan, ap.plan_preview, ap.plan_drawing, ap.design_bom, ap.purchase_bom])
+def test_path_readers_report_only_the_repair_they_perform(tmp_path, reader):
+    plan = derive(tmp_path)
+    copy = plan.path / "plan.json"
+    copy.unlink()
+    reports = []
+    options = {} if reader in (ap.design_bom, ap.purchase_bom) else {"mechanical": MECHANICAL}
+    reader(plan.path, on_recovery=reports.append, **options)
+    assert reports == [1] and copy.read_bytes() == revision_bytes(plan.head)
+    reader(plan.path, on_recovery=reports.append, **options)
+    assert reports == [1]
+
+
+def test_a_recovery_never_overwrites_a_newer_writer_or_an_unsafe_staging_path(tmp_path, monkeypatch):
+    from os_optics.assembly_plan.directory import PlanLock
+
+    plan = derive(tmp_path)
+    copy = plan.path / "plan.json"
+    copy.write_bytes(b"{}")
+    staging = plan.path / ".plan.json.partial"
+    staging.mkdir()
+    with pytest.raises(ap.AssemblyPlanError) as caught:
+        ap.open_plan(plan.path)
+    assert caught.value.code is AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT
+    assert copy.read_bytes() == b"{}" and staging.is_dir()
+    staging.rmdir()
+    unrelated = tmp_path / "unrelated"
+    unrelated.write_bytes(b"kept")
+    staging.hardlink_to(unrelated)
+    with pytest.raises(ap.AssemblyPlanError) as caught:
+        ap.open_plan(plan.path)
+    assert caught.value.code is AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT
+    assert staging.samefile(unrelated) and unrelated.read_bytes() == b"kept" and copy.read_bytes() == b"{}"
+    staging.unlink()
+    enter = PlanLock.__enter__
+
+    def another_writer(lock):
+        monkeypatch.setattr(PlanLock, "__enter__", enter)
+        plan.edit([{"op": "pin", "item_id": "mnt-1", "pinned": True}])
+        return enter(lock)
+
+    monkeypatch.setattr(PlanLock, "__enter__", another_writer)
+    opened = ap.open_plan(plan.path)
+    assert opened.head.revision == 2 and opened.recovered_revision is None
+    assert copy.read_bytes() == revision_bytes(opened.head)
+
+
+def test_repair_checks_the_journal_parent_and_copies_verified_bytes(tmp_path):
+    plan = derive(tmp_path)
+    plan.edit([{"op": "pin", "item_id": "mnt-1", "pinned": True}])
+    journal = plan.path / "history.jsonl"
+    history = journal.read_bytes()
+    first, last = map(json.loads, history.splitlines())
+    last["base_digest"] = "a" * 64
+    journal.write_text(json.dumps(first) + "\n" + json.dumps(last) + "\n")
+    copy = plan.path / "plan.json"
+    copy.unlink()
+    with pytest.raises(ap.AssemblyPlanError) as caught:
+        ap.open_plan(plan.path)
+    assert caught.value.code is AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT
+    assert not copy.exists()
+    journal.write_bytes(history)
+    head = plan.directory.revision_file(2)
+    head.write_bytes(head.read_bytes() + b"\n")
+    assert ap.open_plan(plan.path).verify() == []
+    assert copy.read_bytes() == head.read_bytes()
+
+
+@pytest.mark.parametrize("failure", ["ok", "status"])
+def test_recovery_rejects_a_journal_result_that_disagrees_with_the_write(tmp_path, failure):
+    plan = derive(tmp_path)
+    copy = plan.path / "plan.json"
+    journal = plan.path / "history.jsonl"
+    entry = json.loads(journal.read_bytes())
+    if failure == "ok":
+        entry["result"]["ok"] = False
+    else:
+        entry["result"]["status"]["purchase"]["selected_lines"] += 1
+    journal.write_bytes(json.dumps(entry).encode() + b"\n")
+    copy.unlink()
+    with pytest.raises(ap.AssemblyPlanError) as caught:
+        ap.open_plan(plan.path)
+    assert caught.value.code is AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT
+    assert any("inconsistent result" in problem for problem in caught.value.problems)
+    assert not copy.exists()
+
+
+def test_recovery_needs_a_contiguous_journal_of_actual_writes(tmp_path):
+    plan = derive(tmp_path)
+    for pinned in (True, False):
+        plan.edit([{"op": "pin", "item_id": "mnt-1", "pinned": pinned}])
+    root = plan.path
+    journal = root / "history.jsonl"
+    first, second, third = map(json.loads, journal.read_bytes().splitlines())
+    copy = root / "plan.json"
+    previous = (root / "revisions" / "r0002.json").read_bytes()
+    copy.write_bytes(previous)
+
+    def write(*lines):
+        journal.write_bytes(b"".join(json.dumps(dict(line, seq=i)).encode() + b"\n" for i, line in enumerate(lines, 1)))
+
+    for entries in ((second, third), (first, third), (second, first, third), (first, second, second, third),
+                    (first, dict(second, kind=first["kind"]), third)):
+        write(*entries)
+        with pytest.raises(ap.AssemblyPlanError) as caught:
+            ap.open_plan(root)
+        assert caught.value.code is AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT
+        assert copy.read_bytes() == previous
+    # A replay reports an existing revision and advances only the line number.
+    write(first, second, dict(second, result=dict(second["result"], replayed=True)), third)
+    assert ap.open_plan(root).recovered_revision == 3
+    assert copy.read_bytes() == (root / "revisions" / "r0003.json").read_bytes()
+
+
+@pytest.mark.parametrize("failure", ["write_bytes", "replace"])
+def test_failed_head_replace_releases_the_lock_and_its_staging_file(tmp_path, monkeypatch, failure):
+    plan = derive(tmp_path)
+    copy = plan.path / "plan.json"
+    copy.write_bytes(b"{}")
+    temporary = plan.path / ".plan.json.partial"
+    original = getattr(type(copy), failure)
+
+    def refuse(path, value):
+        if path == temporary:
+            assert (plan.path / "plan.lock").exists()
+            if failure == "write_bytes":
+                original(path, value[:10])
+                raise OSError("interrupted write")
+            assert value == copy
+            raise PermissionError("read-only destination")
+        return original(path, value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(copy), failure, refuse)
+        with pytest.raises(ap.AssemblyPlanError) as caught:
+            ap.open_plan(plan.path)
+    assert "revisions/r0001.json" in caught.value.details["recovery"]
+    assert copy.read_bytes() == b"{}" and not (plan.path / "plan.lock").exists()
+    assert not temporary.exists()
+    assert ap.open_plan(plan.path).recovered_revision == 1
+
+
+def test_recovery_rechecks_the_journal_after_taking_the_lock(tmp_path, monkeypatch):
+    from os_optics.assembly_plan.directory import PlanLock
+
+    plan = derive(tmp_path)
+    copy = plan.path / "plan.json"
+    copy.unlink()
+    enter = PlanLock.__enter__
+
+    def break_history(lock):
+        directory = enter(lock)
+        (directory.path / "history.jsonl").write_bytes(b"{")
+        return directory
+
+    monkeypatch.setattr(PlanLock, "__enter__", break_history)
+    with pytest.raises(ap.AssemblyPlanError) as caught:
+        ap.open_plan(plan.path)
+    assert caught.value.code is AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT
+    assert not copy.exists() and not (plan.path / "plan.lock").exists()
 
 
 def test_an_interrupted_write_leaves_a_revision_file_that_is_ignored_and_overwritten(tmp_path):

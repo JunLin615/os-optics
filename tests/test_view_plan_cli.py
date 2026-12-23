@@ -164,7 +164,8 @@ def test_view_plan_dir_through_the_plan_opener(tmp_path, capsys, monkeypatch, pl
     finding = _finding(PlanFindingCodeV1.INTERFACE_MISMATCH, ("mnt-1", "pst-1"), rule="THREAD", expected="M4", found="M3")
     seen = {}
 
-    def opener(plan_dir, *, revision=None, mechanical=()):
+    def opener(plan_dir, *, revision=None, mechanical=(), on_recovery=None):
+        on_recovery(2)
         seen.update(plan_dir=plan_dir, revision=revision, mechanical=mechanical)
         return rev, ctx, (finding,)
 
@@ -173,10 +174,11 @@ def test_view_plan_dir_through_the_plan_opener(tmp_path, capsys, monkeypatch, pl
     plan_dir.mkdir()
     (plan_dir / "plan.json").write_text("{}", encoding="utf-8")
     (plan_dir / "history.jsonl").write_text("", encoding="utf-8")
-    code, out, _ = _run(capsys, str(plan_dir), "--revision", "1", "--finding", finding.finding_id,
+    code, out, err = _run(capsys, str(plan_dir), "--revision", "1", "--finding", finding.finding_id,
                         "--snapshot", str(tmp_path / "shots"), "--views", "iso")
     assert code == 0, out
     assert seen == {"plan_dir": str(plan_dir), "revision": 1, "mechanical": ()}
+    assert "restored plan.json" in err and "revision 2" in err
     summary = json.loads((tmp_path / "shots" / "scene_summary.json").read_text(encoding="utf-8"))
     assert summary["identity"]["focus_items"] == ["mnt-1", "pst-1"]
     assert summary["parts_by_class"]["POST"][0]["highlighted"] is True

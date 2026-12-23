@@ -32,7 +32,7 @@ from ..optical_view import OpticalViewBindingError, build_optical_simulation_sce
 from ..validation.pipeline import NUMERICAL_FAILURE_MESSAGE
 from ..validation.pipeline import evaluate, quadrature_refusal
 from ..validation.ray_paths import RAY_DATA_FULL, RAY_DATA_LEVELS, RayPathTrace, recorded_ray_paths
-from .artifacts import RunArtifacts, committed_run, fixed_run_file_bytes, record_stopped_run, write_run_artifacts
+from .artifacts import RUN_STATUS_NOTE, RunArtifacts, committed_run, fixed_run_file_bytes, record_stopped_run, write_run_artifacts
 from .catalog import _raw, _validation_message, load_project, load_public_catalog, pinned_catalog_version, resolved_release
 from .errors import LocalRunError, LocalRunErrorCode, LocalRunProblem, fail
 from .patterns import project_directory
@@ -129,6 +129,7 @@ class LocalOpticalRun:
             **outcome_lead(self.local_validation.simulation.outcome, self.status.value),
             "status": self.status.value,
             "engine_status": self.result.status.value,
+            "status_note": RUN_STATUS_NOTE,
             "outcome": None if self.local_validation.simulation.outcome is None else self.local_validation.simulation.outcome.model_dump(mode="json"),
             "project_hash": self.local_validation.project.project_hash.digest,
             "design_intent": self.project.effective_design_intent.value,
