@@ -153,14 +153,21 @@ def _pixels(page, png: bytes) -> np.ndarray:
     return np.frombuffer(base64.b64decode(got["base64"]), dtype=np.uint8).reshape(got["height"], got["width"], 4)
 
 
+def _keep_png(name: str, png: bytes) -> None:
+    """Keep the bytes we checked, even when Playwright downloads to a different drive."""
+
+    if SCREENSHOT_DIR:
+        directory = Path(SCREENSHOT_DIR)
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / f"{name}.png").write_bytes(png)
+
+
 def _screen(page, name: str) -> np.ndarray:
     """What the page shows, in CSS pixels (height, width, 3) floats in [0, 1]."""
 
     page.wait_for_timeout(200)
     png = page.screenshot(scale="css")
-    if SCREENSHOT_DIR:
-        Path(SCREENSHOT_DIR).mkdir(parents=True, exist_ok=True)
-        (Path(SCREENSHOT_DIR) / f"{name}.png").write_bytes(png)
+    _keep_png(name, png)
     return _pixels(page, png)[:, :, :3].astype(float) / 255.0
 
 
@@ -368,9 +375,9 @@ def test_save_png_writes_the_document_look_in_both_themes(browser, page_url):
             page.wait_for_function(f"{APPLIED} === '{theme}'", timeout=SWITCH_TIMEOUT_MS)
             with page.expect_download() as download:
                 page.click("#snapshot")
-            saved[theme] = _pixels(page, Path(download.value.path()).read_bytes())
-            if SCREENSHOT_DIR:
-                Path(download.value.path()).replace(Path(SCREENSHOT_DIR) / f"save-png-in-{theme}.png")
+            png = Path(download.value.path()).read_bytes()
+            saved[theme] = _pixels(page, png)
+            _keep_png(f"save-png-in-{theme}", png)
             shown = page.evaluate(READ_BUFFER)
             shown = np.frombuffer(base64.b64decode(shown["base64"]), dtype=np.uint8).reshape(shown["height"], shown["width"], 4)
             stage = float(np.median(_luminance(shown[:, :, :3].reshape(-1, 3) / 255.0)))
@@ -382,6 +389,76 @@ def test_save_png_writes_the_document_look_in_both_themes(browser, page_url):
         backdrop = page.evaluate("window.__opensciViewer.doc.shading.backdrop")
         assert backdrop["dark"] is True
         assert saved["light"][0, 0, :3] == pytest.approx([round(c * 255) for c in backdrop["top"]], abs=2)  # the document's own backdrop
+        assert not errors
+    finally:
+        context.close()
+
+
+def test_iso_labels_stay_on_the_canvas_when_the_pane_resizes(browser, tmp_path):
+    """The expander's output marker approaches the right edge of the narrow Inspect pane."""
+
+    from catalog_store_helpers import REAL_CATALOG
+    from os_optics.local import example_project_of_kind
+
+    project = example_project_of_kind("beam_expander", REAL_CATALOG)
+    run_optical_project(project, catalog=REAL_CATALOG, output_dir=tmp_path / "run")
+    html = tmp_path / "view.html"
+    assert cli_main(["view", str(tmp_path / "run"), "--write-html", str(html)]) == 0
+    context, page, errors = _open(browser, html.as_uri(), size=(1280, 950))
+    try:
+        for theme in ("light", "dark"):
+            # A pointer interaction takes over the camera. Refit the preset before each resize sequence.
+            page.evaluate("window.__opensciViewer.setView('iso')")
+            page.evaluate("(t) => document.documentElement.setAttribute('data-os-optics-theme', t)", theme)
+            page.wait_for_function(f"{APPLIED} === '{theme}'", timeout=SWITCH_TIMEOUT_MS)
+            for width in (554, 365, 1280, 539):
+                page.set_viewport_size({"width": width, "height": 850})
+                page.wait_for_function("window.__opensciViewer.width === document.querySelector('#stage').clientWidth")
+                boxes = page.evaluate("""() => {
+                  const canvas = window.__opensciViewer.renderer.domElement.getBoundingClientRect();
+                  return Array.from(document.querySelectorAll("#labels .label"), el => {
+                    // Measure the actual text separately. The leader extends outside the label by design.
+                    const range = document.createRange();
+                    range.selectNodeContents(el);
+                    return [el.textContent, ...[el.getBoundingClientRect(), range.getBoundingClientRect()].map(r =>
+                      [r.left - canvas.left, r.top - canvas.top, canvas.right - r.right, canvas.bottom - r.bottom,
+                       r.width, r.height])];
+                  });
+                }""")
+                assert {box[0] for box in boxes} == {"SRC", "L1", "L2", "output"}
+                for name, frame, text in boxes:
+                    for left, top, right, bottom, w, h in (frame, text):
+                        assert w > 0 and h > 0, (theme, width, name)
+                        assert min(left, top, right, bottom) >= 0, (theme, width, name, boxes)
+            page.locator("#labels .label", has_text="output").click()
+            assert page.evaluate(READ_STATE)["selected"] == "output"
+        assert not errors
+    finally:
+        context.close()
+
+
+def test_crowded_zx_labels_remain_individually_clickable(browser, page_url):
+    """In the ZX view the six field markers have nearly coincident projections."""
+
+    context, page, errors = _open(browser, page_url, size=(365, 660))
+    try:
+        page.evaluate("window.__opensciViewer.setView('plane_zx')")
+        for width, height in ((365, 660), (539, 650)):
+            page.set_viewport_size({"width": width, "height": height})
+            page.wait_for_function("window.__opensciViewer.width === document.querySelector('#stage').clientWidth")
+            labels = page.evaluate("""() => {
+              const viewer = window.__opensciViewer;
+              viewer.renderNow();
+              const canvas = viewer.renderer.domElement.getBoundingClientRect();
+              return Array.from(document.querySelectorAll("#labels .label"), el => {
+                const r = el.getBoundingClientRect();
+                const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                return [el.textContent, r.width > 0 && r.height > 0 && r.left >= canvas.left &&
+                        r.top >= canvas.top && r.right <= canvas.right && r.bottom <= canvas.bottom, hit === el];
+              });
+            }""")
+            assert {f"FIELD{i}" for i in range(6)} <= {name for name, _, _ in labels}
+            assert all(inside and clickable for _, inside, clickable in labels), (width, labels)
         assert not errors
     finally:
         context.close()

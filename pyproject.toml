@@ -48,7 +48,7 @@ lint = ["ruff==0.17.6", "diff-cover==11.0.5"]
 
 [project.urls]
 Homepage = "https://opensci-optics.com/"
-Documentation = "https://github.com/JunLin615/os-optics/blob/main/docs/engine/README.md"
+Documentation = "https://os-optics.org/docs/"
 Source = "https://github.com/JunLin615/os-optics"
 Issues = "https://github.com/JunLin615/os-optics/issues"
 

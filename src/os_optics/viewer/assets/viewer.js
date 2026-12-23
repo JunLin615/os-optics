@@ -1178,20 +1178,56 @@
       var v = it.anchor.clone().project(self.camera);
       it.x = (v.x + 1) / 2 * w;
       it.y = (1 - v.y) / 2 * h;
-      it.show = it.visible && v.z < 1 && v.z > -1;
+      // A panned-out marker must not leave a label pinned to the edge of the drawing.
+      it.show = it.visible && v.z < 1 && v.z > -1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1;
+      it.el.style.display = it.show ? "block" : "none";
+    });
+    // Measure the visible labels together, before moving any of them.
+    items.forEach(function (it) {
+      if (it.show) it.box = it.el.getBoundingClientRect();
     });
     items.sort(function (a, b) { return a.y - b.y; });
-    items.forEach(function (it) {
-      it.el.style.display = it.show ? "block" : "none";
-      if (!it.show) return;
-      var rw = it.el.offsetWidth || 60, rh = it.el.offsetHeight || 16, y = it.y - 4;
-      for (var k = 0; k < 8; k++) {
-        var clash = placed.some(function (r) { return Math.abs(r.x - it.x) < (r.w + rw) / 2 && Math.abs(r.y - y) < rh; });
-        if (!clash) break;
-        y -= rh + 1;
+    // The placed rectangles are ordered by top. Search every free vertical interval
+    // in this column, including the space above and below a dense stack.
+    function nearestTop(x, rw, rh, preferred) {
+      var start = 0, best = null;
+      function consider(end) {
+        if (end < start) return;
+        var top = Math.max(start, Math.min(preferred, end));
+        if (best === null || Math.abs(top - preferred) < Math.abs(best - preferred)) best = top;
       }
-      placed.push({ x: it.x, y: y, w: rw });
-      it.el.style.left = it.x + "px";
+      for (var i = 0; i < placed.length; i++) {
+        var r = placed[i];
+        if (x >= r.right + 1 || x + rw + 1 <= r.left) continue;
+        consider(r.top - rh - 1);
+        start = Math.max(start, r.bottom + 1);
+      }
+      consider(h - rh - 1);
+      return best;
+    }
+    items.forEach(function (it) {
+      if (!it.show) return;
+      var rw = it.box.width, rh = it.box.height, gap = 14;
+      var flip = it.x + gap + rw > w - 1 && it.x > w / 2;
+      var x = Math.max(0, Math.min(w - rw - 1, flip ? it.x - gap - rw : it.x + gap));
+      var bottom = h - rh - 1, preferred = Math.max(0, Math.min(bottom, it.y - 4 - rh / 2));
+      var y = nearestTop(x, rw, rh, preferred);
+      var otherX = flip ? it.x + gap : it.x - gap - rw;
+      if (y !== preferred && otherX >= 0 && otherX + rw <= w - 1) {
+        var otherY = nearestTop(otherX, rw, rh, preferred);
+        if (otherY !== null && (y === null || Math.abs(otherY - preferred) < Math.abs(y - preferred))) {
+          x = otherX; y = otherY; flip = !flip;
+        }
+      }
+      if (y === null) y = preferred;
+      var index = placed.findIndex(function (r) { return r.top > y; });
+      placed.splice(index < 0 ? placed.length : index, 0, { left: x, right: x + rw, top: y, bottom: y + rh });
+      // The leader still ends on the projected part when a neighbouring label moved this one vertically.
+      var dx = it.x - (flip ? x + rw : x), dy = it.y - (y + rh / 2);
+      it.el.classList.toggle("before-anchor", flip);
+      it.el.style.setProperty("--leader-length", Math.hypot(dx, dy) + "px");
+      it.el.style.setProperty("--leader-angle", Math.atan2(dy, dx) + "rad");
+      it.el.style.left = x + "px";
       it.el.style.top = y + "px";
     });
   };
