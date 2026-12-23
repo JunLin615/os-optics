@@ -55,6 +55,11 @@ Read these dimensions separately:
 | Freshness | `CURRENT`, `HISTORICAL` or `UNDETERMINED`, with reason codes | Whether the saved run corresponds to the supplied Project |
 | Commercial result | The response to configuration or order commands | What can be purchased or ordered under that operation's conditions |
 
+The run summary and `manifest.json` include a `status_note` explaining the overall diagnostic severity.
+For example, if one target fails and another passes, the run can show `FAIL` beside the passing target.
+Read `targets[].assessment` in the run summary to see which requirements were met.
+In a saved run, look for `simulation.target_outcomes[].assessment` in `local_validation.json`.
+
 An aggregate `PASS` does not answer all five questions. A completed run can have an
 unmet optional target and still contain useful quantities. Read applicability on the
 quantity or target you use: an unrelated scope issue does not invalidate every

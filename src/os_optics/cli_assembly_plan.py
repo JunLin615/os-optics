@@ -59,13 +59,14 @@ PLAN_EPILOG = ("exit codes: 0 = done, plan READY or READY_WITH_WARNINGS; 1 = pla
 DRAW_EPILOG = ("exit codes: 0 = the Detailed drawing; 2 = a diagnostic sheet (--diagnostic, the layout check did not pass); "
                "64 = usage / unreadable or unwritable file; 65 = refused, nothing written: error.code PLAN_HAS_FINDINGS "
                "(the plan has ERROR or UNKNOWN findings, listed in error.details.findings), "
-               "PLAN_USER_HARDWARE_NOT_PROJECTABLE (the plan holds your own hardware), DRAWING_NOTHING_TO_DIMENSION (only "
-               "the board would be drawn: every optic and component is your own or stands without OpenSci hardware; "
-               "error.details.mountable names the optics a re-derive with the same --mechanical catalog would mount; "
-               "next / next_argv / next_commands give the commands: one edit of the drawn plan (--expect-base its "
+               "PLAN_USER_HARDWARE_NOT_PROJECTABLE (the plan holds your own hardware), DRAWING_NOTHING_TO_DIMENSION "
+               "(only the board remains or no feature matches a drawing rule. See error.details.reason and "
+               "error.details.remedy, which is null if there is no suggested change. "
+               "error.details.mountable names the optics a re-derive with the same --mechanical catalog would mount. "
+               "Follow next / next_argv / next_commands. They can offer an edit of the drawn plan (--expect-base its "
                "content_digest, --require-check) that lets OpenSci supply and mount them on the plan's own board, keeping "
-               "the board, the recorded derive settings, each optic's place and the bound optics run, then the draw; with "
-               "--revision N other than the head, read-only commands for revision N and the draw of the head), "
+               "the board, recorded derive settings, each optic's place and bound optics run, then the draw. With "
+               "--revision N other than the head, only read-only commands for revision N and a draw of the head appear), "
                "DRAWING_REFUSED_VALIDATION_FAILED / DRAWING_REFUSED_VALIDATION_INCONCLUSIVE (the layout check, without "
                "--diagnostic); 66 = plan directory inconsistent; 70 = internal error; 130 = interrupted")
 
@@ -143,10 +144,14 @@ def _catalog(args: argparse.Namespace) -> Any:
     return data
 
 
+def report_plan_recovery(number: int) -> None:
+    _note(f"restored plan.json from the journal's head revision {number}")
+
+
 def _open(args: argparse.Namespace) -> Any:
     from .assembly_plan import open_plan
 
-    return open_plan(args.plan_dir, catalog=_catalog(args))
+    return open_plan(args.plan_dir, catalog=_catalog(args), on_recovery=report_plan_recovery)
 
 
 # ------------------------------------------------------------------------------------------------ commands
@@ -185,7 +190,7 @@ def _derive(args: argparse.Namespace) -> int:
     inputs = inputs_of(args)
     try:
         result = derive_plan(data, out_dir=out, run=args.run, from_plan=args.from_plan, mechanical=args.mechanical or None,
-                             catalog=_catalog(args), options=options, plan_id=args.plan_id)
+                             catalog=_catalog(args), options=options, plan_id=args.plan_id, on_recovery=report_plan_recovery)
     except AssemblyPlanError as exc:
         if exc.code is AssemblyPlanErrorCode.RUN_HAS_CONFIGURATIONS:
             own = list(dict.fromkeys(args.customer_owned or ()))
@@ -508,7 +513,7 @@ def register(assembly: Any) -> None:
     show.add_argument("--json", action="store_true", help="print the whole revision document")
     _common(show)
 
-    check = add("check", "re-check a revision with this Engine and the catalogs supplied now (nothing is written)", _check)
+    check = add("check", "re-check a revision with this Engine and the supplied catalogs (history is unchanged)", _check)
     check.add_argument("plan_dir")
     check.add_argument("--run", metavar="RUN_DIR", help="report the optics freshness against this run (a run of a Project's "
                                                         "configurations: give one configuration's RUN_DIR/configurations/ID)")

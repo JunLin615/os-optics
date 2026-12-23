@@ -2097,8 +2097,18 @@ for your own optical table, `--customer-owned INSTANCE_ID` for an optic you alre
 source or a part that is not an OpenSci product keeps its design position as your own component, with space reserved
 around it. When no hardware fits, the plan is still written and its findings say what did not fit and why. The plan
 directory keeps every revision (`revisions/r0001.json` ...), the Projects they bind, the journal (`history.jsonl`) and
-`plan.json`, a copy of the head; `show` verifies the whole directory first (exit 66 when a file was changed or is
-missing), `history` prints the journal, and every item keeps its id (`opt-1`, `mnt-1`, `pst-1`, `hld-1`, `brd-1`,
+`plan.json`, a copy of the head. When only that copy is stale or missing, `open_plan` verifies again under the write
+lock, restores the copy and sets `OpenPlan.recovered_revision`. A normal open leaves that field at `None`.
+To receive the restored revision number, pass `on_recovery=callback` to `open_plan` or to a function
+that opens the directory for you (`check_plan`, `plan_preview`, `plan_drawing`, `design_bom`,
+`purchase_bom`, `open_plan_view` or `derive_plan` with `from_plan`). The callback runs once after
+the lock is released, only when that call restores the copy.
+Use `open_plan(path, verify=False).verify()` for a read-only inspection. The `show` command reports a repair
+on stderr. Damage to the journal, a revision or a bound Project still gives exit 66.
+Each journal write advances the revision by one. A replay can refer to a recorded revision. If a writer
+stops abruptly, a remaining `plan.lock` prevents repair. Remove a leftover lock only after confirming
+that no process uses the plan, then retry `os-optics assembly plan show PLAN`.
+`history` prints the journal, and every item keeps its id (`opt-1`, `mnt-1`, `pst-1`, `hld-1`, `brd-1`,
 `cmp-1`, `env-1`) across revisions.
 
 `edit` applies operations as one new revision or writes nothing: `move_optic`, `adjust` (within a declared range),
@@ -2133,12 +2143,28 @@ Preview Package (manifest 3.1, bound to the revision and its design BOM), `draw`
 uploaded. `bom --design` lists every item of the plan; `bom --purchase` writes one `PLAN` line per part number you buy
 and one `SPARE` line per part number with spare units, and leaves out what you own or did not select (listed in its
 report). A plan with your own `USER-MECH` hardware is checked at plan level, but has no preview package or drawing yet.
-A plan with nothing to dimension, where every optic and component stands at its design position without OpenSci
-hardware (an imported prescription, or catalog optics you own), is refused by `draw` with
-`DRAWING_NOTHING_TO_DIMENSION`; its details list those items and, for a catalog optic a mount holds, one printed edit
-of the drawn plan (`--expect-base`, `--require-check`, `set_supply` and `set_mounting CHAIN`) that mounts it on the
-plan's own board and keeps the board, the table, the recorded settings and the bound run; a historical revision gets
-read-only commands. Preview, view and the design BOM work for such a plan.
+
+When the dimension rules yield no dimensions, `draw` exits 65 with `DRAWING_NOTHING_TO_DIMENSION`.
+The [detail projector](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/detail.py)
+returns `error.details.code` = `DETAIL_NOTHING_TO_DIMENSION`. The `reason` is `NO_MOUNTED_PART` for the board alone
+or `NO_DIMENSIONABLE_FEATURE` when other parts are present. `anchor_items` lists the first 64 items outside
+`scene_parts` in item ID order. `anchor_items_total`, `mountable` and `remedy` use the full set of items.
+The [detail tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_plan_detail_drawing.py) cover both
+reasons and an optic beyond the list limit.
+
+Where the context resolves optical products, `mountable` applies the
+[same product eligibility rule as derive](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/optics.py)
+before checking mechanical fit. A [supply or mounting edit](https://github.com/JunLin615/os-optics/blob/main/tests/test_plan_json_api.py)
+can leave a product without its original supply reason. The catalog still determines whether OpenSci offers mounting.
+
+`remedy` is `SET_SUPPLY_OPENSCI` when any `mountable` entry needs a supply change, or `REDERIVE` when all the
+mountable optics already come from OpenSci. With no mountable optics, a `COMPONENT` with reason `NOT_IN_CATALOG`
+suggests a possible Project change (`REPLACE_WITH_CATALOG_OPTIC`). Otherwise `remedy` is JSON `null`.
+The [imported plan tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_imported_project_plans.py)
+cover all four values. The printed commands can mount the optics by editing the drawn plan directly
+(`--expect-base`, `--require-check`, `set_supply` if needed and `set_mounting CHAIN`). The edit preserves the board,
+table, recorded settings and bound run. Historical revisions get read-only commands and a draw of the head.
+Preview, view and the design BOM still work for these plans.
 
 The mechanical catalog in effect is the active release `catalog sync` or `catalog import` stored, or the documents you
 name with `--mechanical FILE` (repeatable) or `OS_OPTICS_MECHANICAL_CATALOG`, including your own hardware (`USER-MECH-*`,

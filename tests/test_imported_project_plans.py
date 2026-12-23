@@ -119,6 +119,8 @@ def test_imported_cases_statuses(case, projects, tmp_path):
         assert all(f["changes"] == ["PROJECT_POSE"] for f in _details(plan, catalog_file, BELOW))
     else:
         assert drawn["error"]["details"]["reason"] == "NO_MOUNTED_PART"
+        expected = "SET_SUPPLY_OPENSCI" if case == "focus-customer-owned" else "REPLACE_WITH_CATALOG_OPTIC"
+        assert drawn["error"]["details"]["remedy"] == expected
         mountable = [entry["item_id"] for entry in drawn["error"]["details"]["mountable"]]
         assert mountable == (["opt-1"] if case == "focus-customer-owned" else [])
 
@@ -205,12 +207,14 @@ def test_an_optic_no_mount_holds_is_not_offered_for_mounting(projects, mirror_mo
     code, drawn = run("assembly", "plan", "draw", plan, "--out", str(tmp_path / "drawing"), *mechanical, mechanical=False)
     assert code == 65 and drawn["error"]["code"] == NOTHING, drawn
     assert drawn["error"]["details"]["mountable"] == []
+    assert drawn["error"]["details"]["remedy"] is None
     assert drawn["next_argv"] and not any(word in c[:4] for c in drawn["next_argv"] for word in ("edit", "derive", "draw"))
     # with a catalog whose mount holds the lens, the same plan is offered for mounting (only you own the lens)
     code, drawn = run("assembly", "plan", "draw", plan, "--out", str(tmp_path / "drawing"))
     assert code == 65 and drawn["error"]["code"] == NOTHING, drawn
     expected = [{"item_id": "opt-1", "ops": [{"op": "set_supply", "item_id": "opt-1", "supply": "OPENSCI"}] if options else []}]
     assert drawn["error"]["details"]["mountable"] == expected
+    assert drawn["error"]["details"]["remedy"] == ("SET_SUPPLY_OPENSCI" if options else "REDERIVE")
     # the guarded edit of the drawn head (no derive), then the draw
     (edit,) = [c for c in drawn["next_argv"] if c[:4] == ["os-optics", "assembly", "plan", "edit"]]
     assert "--expect-base" in edit and "--require-check" in edit

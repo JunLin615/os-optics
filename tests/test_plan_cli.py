@@ -93,11 +93,64 @@ def test_refusals_and_inconsistent_directories(tmp_path, project_file):
     code, doc, _ = run("assembly", "plan", "derive", str(project_file), "--out", str(tmp_path / "other"),
                        mechanical=[str(tmp_path / "missing.json")])
     assert code == 64 and doc["error"]["details"]["mechanical_code"] == "MECHANICAL_FILE_UNREADABLE"
-    (plan / "plan.json").write_text("{}")
+    (plan / "revisions" / "r0001.json").write_text("{}")
     code, doc, _ = run("assembly", "plan", "show", str(plan))
     assert code == 66 and doc["error"]["code"] == "PLAN_DIR_INCONSISTENT"
     code, _, _ = run("assembly", "plan", "show", str(tmp_path / "nowhere"))
     assert code == 66
+
+
+def test_show_recovers_a_write_interrupted_after_the_journal(tmp_path, project_file, monkeypatch):
+    from os_optics.assembly_plan import directory
+
+    plan = tmp_path / "plan"
+    run("assembly", "plan", "derive", str(project_file), "--out", str(plan))
+    copy = plan / "plan.json"
+    old = copy.read_bytes()
+    replace = directory._replace
+
+    def interrupt(path, data):
+        if path == copy:
+            raise PermissionError("head copy unavailable")
+        replace(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(directory, "_replace", interrupt)
+        op = json.dumps({"op": "pin", "item_id": "mnt-1", "pinned": True})
+        assert run("assembly", "plan", "edit", str(plan), "--op", op)[0] != 0
+        code, doc, _ = run("assembly", "plan", "show", str(plan))
+        assert code == 66 and doc["error"]["code"] == "PLAN_DIR_INCONSISTENT"
+        assert "revisions/r0002.json" in doc["error"]["details"]["recovery"]
+        assert copy.read_bytes() == old and not (plan / "plan.lock").exists()
+    code, doc, err = run("assembly", "plan", "show", str(plan), "--json")
+    assert code == 0 and doc["revision"] == 2 and "restored plan.json" in err
+    assert copy.read_bytes() == (plan / "revisions" / "r0002.json").read_bytes()
+    assert "restored" not in run("assembly", "plan", "show", str(plan))[2]
+
+
+def test_view_opens_a_real_plan_and_reports_a_missing_copy(tmp_path, project_file):
+    plan = tmp_path / "plan"
+    assert run("assembly", "plan", "derive", str(project_file), "--out", str(plan))[0] == 0
+    for name in ("healthy", "missing"):
+        if name == "missing":
+            (plan / "plan.json").unlink()
+        html = tmp_path / f"{name}.html"
+        code, doc, err = run("view", str(plan), "--write-html", str(html))
+        assert code == 0 and html.is_file(), (doc, err)
+        assert ("restored plan.json" in err) == (name == "missing")
+        assert (plan / "plan.json").read_bytes() == (plan / "revisions" / "r0001.json").read_bytes()
+
+
+def test_rederive_reports_repair_even_when_the_output_is_refused(tmp_path, project_file):
+    source = tmp_path / "source"
+    run("assembly", "plan", "derive", str(project_file), "--out", str(source))
+    out = tmp_path / "out"
+    for expected in (0, 65):
+        (source / "plan.json").unlink()
+        code, _, err = run("assembly", "plan", "derive", str(project_file), "--from", str(source), "--out", str(out))
+        assert code == expected
+        assert "restored plan.json" in err and "revision 1" in err
+        assert (source / "plan.json").read_bytes() == (source / "revisions" / "r0001.json").read_bytes()
 
 
 def test_user_hardware_makes_the_plan_incomplete_and_preview_refused(tmp_path, project_file):
