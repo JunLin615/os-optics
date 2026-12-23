@@ -18,7 +18,7 @@ import pytest
 
 import material_catalog36 as M
 from os_optics.local import json_api
-from os_optics.prescription import PrescriptionImportError, import_prescription, merge_into_project
+from os_optics.prescription import PrescriptionImportError, import_prescription, merge_into_project, project_from_prescription
 from os_optics.prescription.csv_table import read_csv_surface_table
 from test_material_resolution_import import base_project
 
@@ -115,6 +115,26 @@ def test_air_endpoints_are_independent_of_the_callers_decimal_context(precision,
     assert (band["min_nm"], band["max_nm"]) == ("486.266176", "656.450687")
     (model_band,) = [m.model.valid_band_nm for m in result.optical_models if m.model.model_kind == "SURFACE_SEQUENCE"]
     assert (model_band.min_nm, model_band.max_nm) == (band["min_nm"], band["max_nm"])
+
+
+@pytest.mark.parametrize("rounding", [ROUND_HALF_EVEN, ROUND_FLOOR, ROUND_CEILING])
+def test_already_parsed_air_prescription_retains_both_lines_in_the_standalone_project(rounding):
+    parsed = read_csv_surface_table(rx(*AIR_F_C, body=(
+        "surface,radius,thickness,material,semi_diameter,stop\n1,60,6,N-BK7,10,yes\n2,-60,90,,10,\nIMA,,,,,\n")))
+    expected = project_from_prescription(parsed, catalog=CATALOG)
+    report = {}
+    with localcontext(prec=8, rounding=rounding):
+        project = project_from_prescription(parsed, catalog=CATALOG, report=report)
+    band = report["wavelength_band_nm"]
+    assert (band["min_nm"], band["max_nm"]) == ("486.266176", "656.450687")
+    assert project.payload() == expected.payload()
+    for wavelength in (486.266176, 656.450687):
+        document = project.payload()
+        document["components"][0]["source_model"]["wavelength_nm"] = wavelength
+        reply = json_api.evaluate_project(document, readings=[
+            {"reading_id": "height", "metric": "position_u_mm", "observation_id": "image"}])
+        assert reply["ok"] and not reply["model_scope_issues"], reply
+        assert reply["readings"][0]["quantity"]["state"] == "KNOWN"
 
 
 def test_csv_reader_keeps_fractional_atmospheres_at_low_caller_precision():

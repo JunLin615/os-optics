@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 
 from pydantic import ValidationError
 
+from .._vendor.shared_contracts.design_catalog.optical_catalog import DECIMAL_CONTEXT
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from . import DESCRIPTION_MAX, PrescriptionImport, _contract_text, _import_models
 from .aperture import validate_aperture
@@ -230,14 +231,16 @@ def _check_options(unknown_glass: str, require_full_rims: bool) -> None:
 
 
 def _project_state(rx: Prescription, catalog, unknown_glass: str, require_full_rims: bool):
-    imported = _import_models(rx, catalog=catalog, unknown_glass=unknown_glass)
-    if require_full_rims:
-        problems = ProblemList()
-        for warning in imported.report["warnings"]:
-            if warning["code"] in {"MECHANICAL_RIM_NOT_MODELLED", "PROFILE_EXTENT_AMBIGUOUS"}:
-                problems.add(E.UNSUPPORTED_FEATURE, warning["message"], SourceLocation(**warning["location"]))
-        problems.raise_if_any()
-    return _standalone(imported), imported
+    # Parsed prescriptions bypass import_prescription. Keep the same precision while building their models and Project.
+    with localcontext(DECIMAL_CONTEXT):
+        imported = _import_models(rx, catalog=catalog, unknown_glass=unknown_glass)
+        if require_full_rims:
+            problems = ProblemList()
+            for warning in imported.report["warnings"]:
+                if warning["code"] in {"MECHANICAL_RIM_NOT_MODELLED", "PROFILE_EXTENT_AMBIGUOUS"}:
+                    problems.add(E.UNSUPPORTED_FEATURE, warning["message"], SourceLocation(**warning["location"]))
+            problems.raise_if_any()
+        return _standalone(imported), imported
 
 
 def project_from_prescription(rx: Prescription, *, catalog: Catalog | CatalogSource | None = None,
