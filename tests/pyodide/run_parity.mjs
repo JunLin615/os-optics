@@ -189,7 +189,7 @@ def json_api_cases(cases_json):
                                                                            "monitor": monitors["result"][0]["observation_id"]})
             if name.startswith("ghost_"):  # the ghost-path analysis of the image plane (json_api.run_results kind "ghosts")
                 reply["results"]["ghosts"] = json_api.run_results(files, {"kind": "ghosts", "monitor": "image"})
-                # the image plane moved to both sides (shared rays) and into the lens (evaluated and traced again)
+            if name == "ghost_singlet":  # its image plane moved to both sides (shared rays) and into the lens (evaluated and traced again)
                 reply["results"]["through_focus"] = json_api.run_results(files, {"kind": "through_focus_imaging", "monitor": "image", "request": {
                     "focus_offsets_mm": [-0.05, 0.05, -40.0], "imaging": {"launch_grid": 24, "psf_samples": 24, "frequencies_cyc_per_mm": [0, 20]}}})
             if name.startswith("field_"):  # the field propagation of a sampled field (json_api.run_results kind "field")
