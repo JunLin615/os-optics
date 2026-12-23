@@ -34,6 +34,14 @@ What a lowering checks (``resolve_patterns``), each a ``LocalRunProblem`` at ``c
 
 An accepted array is kept as a read-only ``float64`` array of shape ``(rows, columns)`` (``[row][column]``, row 0 at the
 device's +Y: ``optics/modulator.py``) under its SHA-256.
+
+An ``LCOS_PHASE`` pattern (uniform or a file) may state ``subpixel_fields``: the field it produces finer than one pixel, one
+per wavelength (``design_catalog.modulator.SubpixelFieldV1``), each a ``.npy`` file found, named, bound and copied as a
+pattern file is. Its array is refused (``MODULATOR_PATTERN_INVALID``) when ``optics.modulator.subpixel_problem`` refuses it
+(a shape other than ``(rows s_y, columns s_x)`` or that and ``(2, 2)``, values that are not finite complex or real numbers,
+a sample that is not passive) and, in its a-a form, when the modulator's phase response at its wavelength states a
+reflection matrix (state each sample's whole matrix then). An accepted field is kept as a read-only ``complex128`` array
+under its SHA-256.
 """
 
 from __future__ import annotations
@@ -46,7 +54,8 @@ from typing import Any
 import numpy as np
 
 from .._vendor.shared_contracts.design_catalog import PATTERN_CONTENTS_BY_MECHANISM, FilePatternV1, ModulatorModelV1
-from ..optics.modulator import RESPONSE_WAVELENGTH_REL_TOL
+from .._vendor.shared_contracts.design_catalog.modulator import JONES_PASSIVITY_TOL
+from ..optics.modulator import RESPONSE_WAVELENGTH_REL_TOL, subpixel_problem
 from .errors import LocalRunErrorCode, LocalRunProblem
 
 #: The kinds of NumPy array a pattern of each content may hold (``numpy.dtype.kind``): floating-point phases, integer drive
@@ -202,6 +211,10 @@ def resolve_patterns(project: Any, elements: Iterable[Any], wavelengths_nm: Iter
                        "(show PHASE_RAD values, or state the response)", where)
                 continue
             levels = min(_levels(r) for r in used)
+        for stated in pattern.subpixel_fields or ():
+            why_field = _subpixel_problem(element, model, stated, names, files, directory, require_files, store, file_bytes)
+            if why_field is not None:
+                refuse(why_field[0], why_field[1], where)
         if not isinstance(pattern, FilePatternV1):
             if levels is not None and int(float(pattern.value)) >= levels:
                 refuse(LocalRunErrorCode.MODULATOR_PATTERN_INVALID,
@@ -242,3 +255,47 @@ def resolve_patterns(project: Any, elements: Iterable[Any], wavelengths_nm: Iter
             store[digest] = kept
     return store, file_bytes, problems
 
+
+def _subpixel_problem(element: Any, model: ModulatorModelV1, stated: Any, names: dict[str, str], files: Mapping[str, bytes] | None,
+                      directory: Path | str | None, require_files: bool, store: dict[str, np.ndarray],
+                      file_bytes: dict[str, bytes]) -> tuple[LocalRunErrorCode, str] | None:
+    """Check and read one sub-pixel field of a pattern (module docstring): ``(code, message)`` when it is refused, else
+    ``None`` with its array in ``store`` and its bytes in ``file_bytes`` (a file found nowhere with ``require_files`` false:
+    neither)."""
+
+    name = stated.file_name
+    why_name = _file_name_problem(name, names)
+    if why_name is not None:
+        return LocalRunErrorCode.MODULATOR_PATTERN_INVALID, why_name
+    data = pattern_bytes(name, files, directory)
+    if data is None:
+        if not require_files:
+            return None
+        beside = "the given pattern files" if directory is None else f"the given pattern files or {Path(directory) / name}"
+        return (LocalRunErrorCode.MODULATOR_PATTERN_MISSING,
+                f"the sub-pixel field file {name!r} is in none of {beside} (put it beside the Project, name its directory, or pass its bytes)")
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != stated.sha256:
+        return (LocalRunErrorCode.MODULATOR_PATTERN_HASH_MISMATCH,
+                f"the sub-pixel field file {name!r} has SHA-256 {digest}; the Project states {stated.sha256}")
+    try:
+        array = pattern_array(data)
+    except ValueError as exc:
+        return LocalRunErrorCode.MODULATOR_PATTERN_INVALID, f"the sub-pixel field file {name!r}: {exc}"
+    why = subpixel_problem(array, tuple(stated.oversampling), (model.pixel_count[0], model.pixel_count[1]), JONES_PASSIVITY_TOL)
+    if why is None and array.ndim == 2:
+        wavelength = float(stated.wavelength_nm)
+        (surface,) = element.surfaces
+        for response in surface.interaction.responses or ():
+            if (abs(response.wavelength_nm - wavelength) <= RESPONSE_WAVELENGTH_REL_TOL * response.wavelength_nm
+                    and getattr(response, "states_jones", False)):
+                why = (f"it states the a-a element alone, and the modulator's phase response at {wavelength:g} nm states its reflection "
+                       "matrix: state each sample's whole matrix (shape (rows s_y, columns s_x, 2, 2))")
+    if why is not None:
+        return LocalRunErrorCode.MODULATOR_PATTERN_INVALID, f"the sub-pixel field file {name!r}: {why}"
+    file_bytes[name] = data
+    if digest not in store:
+        kept = np.array(array, dtype=np.complex128)
+        kept.setflags(write=False)
+        store[digest] = kept
+    return None
