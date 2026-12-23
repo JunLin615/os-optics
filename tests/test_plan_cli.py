@@ -218,9 +218,10 @@ def test_table_thickness_requires_a_table_and_a_positive_length(tmp_path, projec
     derive = ("assembly", "plan", "derive", str(project_file), "--out", str(plan))
     code, _, err = run(*derive, "--table-thickness-mm", "31.75")
     assert code == 64 and "--customer-table" in err
-    code, doc, _ = run(*derive, "--customer-table", "600", "450", "--table-thickness-mm", "0")
-    assert code == 65 and doc["error"]["details"]["location"] == "customer_table.thickness_mm"
-    assert not plan.exists()
+    for thickness in ("0", "31999.95165", "1e308"):
+        code, doc, _ = run(*derive, "--customer-table", "600", "450", "--table-thickness-mm", thickness)
+        assert code == 65 and doc["error"]["details"]["location"] == "customer_table.thickness_mm"
+        assert not plan.exists()
 
 
 # ------------------------------------------------------------------------------------------------ nothing to dimension

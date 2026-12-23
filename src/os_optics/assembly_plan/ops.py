@@ -520,7 +520,7 @@ def _footprint(edit: _Edit) -> tuple[float, float, float, float]:
 def op_set_board(edit: _Edit, op: Any) -> None:
     board_item = edit.item_dict(edit.data["board_item_id"])
     if op.customer_table is not None:
-        table = op.customer_table
+        table = op.customer_table.at_plan_precision()
         edit.require_table_mate(table)
         new = table_board(CUSTOMER_TABLE_SKU, size_x_mm=table.size_x_mm, size_y_mm=table.size_y_mm, pitch_mm=table.pitch_mm,
                           edge_offset_mm=table.edge_offset_mm, thread=table.thread, thickness_mm=table.thickness_mm)

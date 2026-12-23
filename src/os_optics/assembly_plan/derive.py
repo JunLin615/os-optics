@@ -238,6 +238,7 @@ def _bounded(details: Mapping[str, Any], keys: Iterable[str] = _REFUSAL_DETAIL_K
 def _catalog_boards(kcatalog: KernelCatalog, options: DeriveOptionsV1, previous: _Previous) -> tuple[KBoard, ...]:
     table = options.customer_table
     if table is not None:
+        table = table.at_plan_precision()
         if problem := table.mate_problem():
             raise AssemblyPlanError(AssemblyPlanErrorCode.PROJECT_REJECTED, problem, {"location": "customer_table.thread"})
         return (table_board(CUSTOMER_TABLE_SKU, size_x_mm=table.size_x_mm, size_y_mm=table.size_y_mm, pitch_mm=table.pitch_mm,

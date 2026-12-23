@@ -57,6 +57,19 @@ def _check_table(plan, number, table):
     assert not finding(revision, "HEIGHT_CLOSURE_MISMATCH")
 
 
+@pytest.mark.parametrize("thickness", [0.01, 31_999.95])
+def test_table_mesh_stays_above_its_base_and_within_glb_precision(tmp_path, thickness):
+    plan = derive(tmp_path, customer_table={**TABLE, "thickness_mm": thickness})
+    package = ap.plan_preview(plan)
+    part = package.scene.part(plan.head.board_item_id)
+    glb = package.files[part.geometry.asset_path]
+    assert _slab_height(glb) == pytest.approx(thickness, rel=0, abs=0.001)
+    doc, _ = parse_glb(glb)
+    positions = [doc["accessors"][p["attributes"]["POSITION"]] for p in doc["meshes"][0]["primitives"]]
+    assert min(a["min"][2] for a in positions) == 0
+    assert max(a["max"][2] for a in positions) * 1000 == pytest.approx(thickness + 0.05, rel=0, abs=0.001)
+
+
 def test_customer_table_default_and_custom_thickness_survive_board_changes_and_history(tmp_path):
     plan = derive(tmp_path, customer_table=TABLE)
     _check_table(plan, 1, TABLE)
@@ -96,6 +109,20 @@ def test_table_without_a_thickness_preserves_previous_revision_and_edit_digests(
     assert reopened.revision(1).content_digest == original["content_digest"]
     assert reopened.edit([op], op_id="legacy-table").revision.content_digest == edited.content_digest
     assert len(reopened.history()) == 2 and reopened.verify() == []
+
+
+@pytest.mark.parametrize("dimension", ["pitch_mm", "thickness_mm"])
+def test_customer_table_rejects_unrounded_lengths_in_stored_history(tmp_path, dimension):
+    plan = derive(tmp_path, customer_table={**TABLE, "thickness_mm": 44.45})
+    plan.edit([{"op": "set_board", "opensci_sku": BOARD_300}])
+    first = plan.path / "revisions/r0001.json"
+    payload = json.loads(first.read_bytes())
+    payload["derive_options"]["customer_table"][dimension] += 0.0000001
+    first.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ap.AssemblyPlanError) as bad:
+        ap.open_plan(plan.path, catalog=catalog(), mechanical=MECHANICAL)
+    assert bad.value.code.value == "PLAN_DIR_INCONSISTENT"
+    assert any("numbers are not normalized" in problem for problem in bad.value.problems)
 
 
 def test_sub_micrometre_rounding_keeps_the_table_top_at_zero_on_derive_and_edit(tmp_path):
@@ -189,7 +216,8 @@ def test_invalid_table_options_are_refused_before_a_plan_is_written_or_edited(tm
     project = plan.project()
     for change in ({"thread": ""}, {"thread": "M6!"}, {"thread": "1 4-20"}, {"thread": "A" * 32},
                    {"thread": "A" * 31, "pitch_mm": 12.0004999},  # recorded pitch 12.0005 formats as 12.001
-                   {"thread": 42}, {"thickness_mm": 0}, {"thickness_mm": -1}, {"thickness_mm": 1e-8}):
+                   {"thread": 42}, {"thickness_mm": 0}, {"thickness_mm": -1}, {"thickness_mm": 1e-8},
+                   {"thickness_mm": 31_999.95165}, {"thickness_mm": 1e308}):
         table = {**TABLE, **change}
         with pytest.raises(ap.AssemblyPlanError) as bad:
             ap.derive_plan(project, out_dir=tmp_path / "bad", mechanical=MECHANICAL, catalog=plan.catalog,

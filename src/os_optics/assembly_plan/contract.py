@@ -141,6 +141,9 @@ UNIT_AXIS_TOLERANCE = 1e-9
 CUSTOMER_TABLE_SKU = "OS-CUSTOMER-OPTICAL-TABLE"
 #: Default slab depth below the customer table's mounting surface at lab z = 0.
 CUSTOMER_TABLE_THICKNESS_MM = 12.7
+#: The GLB stores coordinates in float32 metres. At 32 m the worst rounding error below that boundary is
+#: 0.954 micrometres, within the preview's 1 micrometre tolerance. Reserve 0.05 mm for the grid marker tops.
+MAX_TABLE_THICKNESS_MM = 32_000.0 - 0.05
 #: Short display text (zh-CN names) of an item identity.
 DISPLAY_TEXT_MAX = 160
 #: Lengths of the plan's identifiers and designations.
@@ -645,17 +648,22 @@ class CustomerTableV1(StrictContractModel):
     pitch_mm: PositiveMm
     edge_offset_mm: NonNegativeMm
     thread: Thread
-    thickness_mm: PositiveMm = Field(default=CUSTOMER_TABLE_THICKNESS_MM, description="Table thickness below lab z = 0.")
+    thickness_mm: PositiveMm = Field(default=CUSTOMER_TABLE_THICKNESS_MM, le=MAX_TABLE_THICKNESS_MM,
+                                     description="Table thickness below lab z = 0.")
 
     @field_validator("pitch_mm", "thickness_mm")
     @classmethod
     def _table_length(cls, value: float) -> float:
-        # Use the recorded lengths before snapping poses or formatting the grid designation. Rounding twice
-        # could otherwise move the mounting face or change the length of a designation on the next edit.
-        recorded = round(value, LENGTH_DECIMALS)
-        if recorded <= 0:
+        if round(value, LENGTH_DECIMALS) <= 0:
             raise ValueError("customer table length must be positive at plan precision")
-        return recorded
+        return value
+
+    def at_plan_precision(self) -> CustomerTableV1:
+        """Round new inputs before computing poses and mates. Stored revisions must pass the original
+        number check unchanged. Preserve the absence of an implicit thickness in older payloads."""
+
+        return self.model_copy(update={key: round(getattr(self, key), LENGTH_DECIMALS)
+                                       for key in ("pitch_mm", "thickness_mm") if key in self.model_fields_set})
 
     def mate_problem(self) -> str | None:
         """Check before creating a table or a chain. Older anchor-only plans only needed the bare grid thread."""

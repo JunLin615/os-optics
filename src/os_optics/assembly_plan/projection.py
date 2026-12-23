@@ -536,7 +536,9 @@ class _Projection:
             grid = self._hole_grid()
             pose = item.placement.pose_in_lab  # type: ignore[union-attr]
             origin = _inverse_apply(pose, (grid.origin_xy_mm[0], grid.origin_xy_mm[1], self._board_top()))
-            markers = board_hole_markers((origin[0], origin[1]), grid.pitch_mm, grid.count, origin[2], BOARD_HOLE_MARKER_RADIUS_MM)
+            slab = thickness if item.identity.kind is ItemIdentityKindV1.CUSTOMER_TABLE else None
+            markers = board_hole_markers((origin[0], origin[1]), grid.pitch_mm, grid.count, origin[2], BOARD_HOLE_MARKER_RADIUS_MM,
+                                         slab_thickness_mm=slab)
             return tessellate(primitives + markers, marker_primitives=len(markers))
         return tessellate(tuple(self._identity_doc(item).visual))
 

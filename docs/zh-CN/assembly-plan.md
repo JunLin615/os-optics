@@ -30,7 +30,7 @@ os-optics assembly plan derive project.json --out plan --customer-table 600 450 
 {"op":"set_board","customer_table":{"size_x_mm":600,"size_y_mm":450,"pitch_mm":25.4,"edge_offset_mm":12.7,"thread":"1/4-20","thickness_mm":31.75}}
 ```
 
-安装面始终位于实验室坐标 z = 0。校验和预览中的平台从安装面向下延伸，厚度 `thickness_mm` 必须为正数。省略时采用 12.7 mm，旧版方案也使用这个默认值。方案和恢复命令保留输入的螺纹写法。孔阵列标识为 `1-4-20`，杆座与平台的接口标识为 `1-4-20-GRID25.4`。旧写法 `1-4-20` 也可继续使用。若固定螺钉为 M6，方案仍会按 `BOARD_THREAD` 规则报告 `INTERFACE_MISMATCH`。
+安装面始终位于实验室坐标 z = 0。校验和预览中的平台从安装面向下延伸，厚度 `thickness_mm` 必须为正数，最大为 31,999.95 mm，以保证预览中孔位标记的精度。省略时采用 12.7 mm，旧版方案也使用这个默认值。方案和恢复命令保留输入的螺纹写法。孔阵列标识为 `1-4-20`，杆座与平台的接口标识为 `1-4-20-GRID25.4`。旧写法 `1-4-20` 也可继续使用。若固定螺钉为 M6，方案仍会按 `BOARD_THREAD` 规则报告 `INTERFACE_MISMATCH`。
 
 螺纹允许使用 ASCII 字母、数字、英文句点、连字符和斜杠。含孔距的完整接口标识最长为 40 个字符。螺纹无效时，推导返回 `PROJECT_REJECTED`，编辑返回 `PLAN_OP_INVALID`，都不会写入修订版。
 

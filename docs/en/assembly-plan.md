@@ -30,7 +30,7 @@ Use the same `customer_table` object in `derive_plan(..., options=...)` or in a 
 {"op":"set_board","customer_table":{"size_x_mm":600,"size_y_mm":450,"pitch_mm":25.4,"edge_offset_mm":12.7,"thread":"1/4-20","thickness_mm":31.75}}
 ```
 
-The mounting surface stays at lab z = 0. The checked table and the preview slab extend down by the positive `thickness_mm`, which defaults to 12.7 mm, including in older plans. The plan and recovery commands keep the thread spelling you entered. The hole grid uses `1-4-20` and the holder-to-board interface uses `1-4-20-GRID25.4`. The older input `1-4-20` works too. An M6 fastener still gives an `INTERFACE_MISMATCH` finding with rule `BOARD_THREAD`.
+The mounting surface stays at lab z = 0. The checked table and the preview slab extend down by `thickness_mm`. It defaults to 12.7 mm, including in older plans. Enter a positive thickness up to 31,999.95 mm so the preview can represent the grid markers accurately. The plan and recovery commands keep the thread spelling you entered. The hole grid uses `1-4-20` and the holder-to-board interface uses `1-4-20-GRID25.4`. The older input `1-4-20` works too. An M6 fastener still gives an `INTERFACE_MISMATCH` finding with rule `BOARD_THREAD`.
 
 Threads accept ASCII letters and digits, periods, hyphens and slashes. The interface designation including the grid pitch must fit in 40 characters. An invalid thread gives `PROJECT_REJECTED` on derive or `PLAN_OP_INVALID` on edit, with no revision written.
 

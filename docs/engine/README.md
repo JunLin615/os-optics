@@ -2113,7 +2113,9 @@ that no process uses the plan, then retry `os-optics assembly plan show PLAN`.
 
 For a customer table, `--table-thread 1/4-20 --table-pitch-mm 25.4 --table-thickness-mm 31.75` records the input thread
 and a 31.75 mm slab below lab z = 0. [CustomerTableV1](../../src/os_optics/assembly_plan/contract.py) defaults to
-12.7 mm and preserves the payload of older plans that omitted thickness. [Thread designations](../../src/os_optics/assembly_plan/designations.py)
+12.7 mm and preserves the payload of older plans that omitted thickness. The maximum thickness is 31,999.95 mm.
+The 0.05 mm marker tops then stay within 32 m of the base, where float32 GLB coordinates meet the preview's
+1 micrometre tolerance. On thin slabs the markers stop at the underside. [Thread designations](../../src/os_optics/assembly_plan/designations.py)
 encode the grid as `1-4-20` and the holder mate as `1-4-20-GRID25.4`. The
 [customer table tests](../../tests/test_plan_customer_table.py) check the board height against exported GLB vertices,
 board replacements, revision history, JSON API refusals and the drawing package.

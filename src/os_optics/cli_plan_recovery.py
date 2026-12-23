@@ -133,7 +133,7 @@ def settings_argv(options: Mapping[str, Any], *, customer_owned: Sequence[str],
         except ValidationError as exc:
             valid_thread = not any(e["loc"] == ("thread",) for e in exc.errors())
         else:
-            valid_thread = recorded.mate_problem() is None
+            valid_thread = recorded.at_plan_precision().mate_problem() is None
         if not valid_thread:
             unexpressible.append(f"the table thread {thread!r} (--table-thread takes {THREAD_HINT}, "
                                  f"up to {THREAD_MAX} characters including the grid designation)")
