@@ -110,7 +110,7 @@ def test_a_declared_envelope_is_a_customer_supplied_anchor_the_layout_check_keep
     envelope = supply.reserved_envelope
     assert envelope.basis == "PROJECT_DECLARED_GEOMETRY" and (envelope.z_min_mm, envelope.z_max_mm) == (0.0, 40.0)
     assert envelope.diameter_mm == pytest.approx(2 * (10.0 ** 2 * 2) ** 0.5, abs=1e-6)  # the box's circumscribed cylinder
-    assert validate_assembly_layout(projection.package).status.value == "WARNING"
+    assert validate_assembly_layout(projection.package).status.value == "PASS"
     # moved onto the post, the envelope's space is intruded on by the chain
     entry = fx.item(data, "env-1")
     entry["placement"]["pose_in_lab"]["position_mm"] = [fx.LENS_AT[0] + fx.LENS_HALF_THICKNESS, fx.LENS_AT[1] + 15.0, 0.0]

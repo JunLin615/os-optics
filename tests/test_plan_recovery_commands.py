@@ -159,9 +159,10 @@ def test_drawing_recovery_keeps_the_customer_table_and_settings(tmp_path, monkey
         [*PLAN, "draw"], [*PLAN, "preview"], ["os-optics", "view", p, "--mechanical"], [*PLAN, "bom"]]
     for argv in drawn["next_argv"]:
         code, doc = follow(argv, tmp_path, DRAWING_DIR=str(tmp_path / "drawing"))
-        assert code in ((0, 2) if is_command(argv, "draw") else (0,)), (argv, doc)
+        assert code == 0, (argv, doc)
     assert (tmp_path / "drawing" / "assembly_drawing.svg").is_file()
     after = shown(plan)
+    assert after["status"]["state"] == "READY"
     assert after["revision"] == before["revision"] + 1 and after["origin"] == "EDIT"
     assert board(after)["item_id"] == board(before)["item_id"]
     assert board(after)["identity"] == board(before)["identity"] and board(after)["placement"] == board(before)["placement"]
@@ -185,8 +186,9 @@ def test_drawing_recovery_on_a_catalog_board_still_mounts_the_optic(tmp_path, mo
     assert code == 65 and drawn["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION"
     for argv in drawn["next_argv"]:
         code, doc = follow(argv, tmp_path, DRAWING_DIR=str(tmp_path / "drawing"))
-        assert code in ((0, 2) if is_command(argv, "draw") else (0,)), (argv, doc)
+        assert code == 0, (argv, doc)
     after = shown(plan)
+    assert after["status"]["state"] == "READY"
     assert board(after)["identity"]["opensci_sku"] == BOARD_300X150 and board(after)["placement"] == board(before)["placement"]
     assert item(after, "opt-1")["mounting"] == "CHAIN"
     code, skus = purchase_skus(plan)
@@ -633,9 +635,9 @@ def test_printed_recovery_runs_verbatim_in_shells(runner, tmp_path):
     assert code == 65 and drawn["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION", err
     edit, draw = texts(drawn)[:2]
     code, doc, err = sh(edit)
-    assert code == 0 and doc["revision"] == 2, (edit, err)
+    assert code == 0 and doc["revision"] == 2 and doc["status"] == "READY" and doc["findings"] == [], (edit, doc, err)
     code, doc, err = sh(_substituted(draw, **places))
-    assert code in (0, 2), (draw, err)
+    assert code == 0 and doc["drawing_status"] == "DETAILED_ASSEMBLY_DRAWING" and doc["delivery_ready"], (draw, doc, err)
     assert (root / "drawing" / "assembly_drawing.svg").is_file()
     after = shown(root / "p 4")
     assert board(after)["identity"]["opensci_sku"] == TABLE and after["derive_options"] == before["derive_options"]
