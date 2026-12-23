@@ -61,7 +61,7 @@ for row in report["positions"][0]["fields"]:
 - `distortion` 将主光线位置与 `f tan(angle)` 比较，焦距取镜头的实测值。设置
   `prescribed_focal_length_mm` 可另外给出与标称焦距的比较。
 - `extremes` 指出各项指标最差的视场。
-- `geometry` 给出每片镜片和每个间隔的最薄与最厚处，并报告重叠。
+- `geometry` 给出每片镜片和每个间隔的最薄与最厚处，并报告重叠。比较对象是镜面和光阑板，不包括镜片侧壁。
 
 ## 数值缺失时
 

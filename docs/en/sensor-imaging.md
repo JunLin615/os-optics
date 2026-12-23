@@ -63,6 +63,7 @@ The [complete example](../../examples/sensor_imaging/evaluate.py) has a small le
   `prescribed_focal_length_mm` to add a comparison with a nominal value.
 - `extremes` names the weakest field for each quantity.
 - `geometry` gives the thinnest and thickest points of each element and gap, and any overlap.
+  It compares faces and stop plates, not the sides of elements.
 
 ## When a number is missing
 

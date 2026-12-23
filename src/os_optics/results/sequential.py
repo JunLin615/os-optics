@@ -125,8 +125,7 @@ def _extent(face: SurfaceG, origin: Array, axis: Array, tol: float) -> _Extent:
     """Bound the whole mounted face, including a flat flange. Unbounded or unusual obstacles are always tested."""
 
     support = _reach(support_of(face))
-    odd_edge = face.profile_edge is not None and face.profile_edge.shape != apertures.CIRCLE
-    if not math.isfinite(support) or face.cylindrical or face.freeform is not None or face.linear or odd_edge:
+    if not math.isfinite(support) or face.cylindrical or face.freeform is not None or face.linear:
         return _Extent(face, -math.inf, math.inf, np.empty(0), 0.0)
     r = (_reach(face.profile_edge) if face.profile_edge is not None else support) + tol
     lo = hi = 0.0
@@ -134,7 +133,12 @@ def _extent(face: SurfaceG, origin: Array, axis: Array, tol: float) -> _Extent:
         lo = bounded_root(face.radius**2 - r**2, face.radius**2) - face.radius
     elif face.geometry == "sag":
         lo, hi = sg.sag_bounds(face, r)
-    slopes, step = (np.zeros(1), 0.0) if face.geometry == "plane" else _slope_table(_as_sag(face), r)
+    if face.geometry == "plane":
+        slopes, step = np.zeros(1), 0.0
+    elif face.profile_edge is not None and face.profile_edge.shape != apertures.CIRCLE:
+        slopes, step = np.empty(0), 0.0  # the held flange has no single radial profile
+    else:
+        slopes, step = _slope_table(_as_sag(face), r)
     centre = float(dot(_vertex(face) - origin, axis))
     axial = float(dot(face.normal, axis))
     spread = tol + (support + tol) * float(np.linalg.norm(np.cross(face.normal, axis)))
@@ -242,14 +246,17 @@ class SequentialTrain:
     _extents: tuple[_Extent, ...] = field(init=False, repr=False, compare=False)
     _smooth: tuple[SurfaceG, ...] = field(init=False, repr=False, compare=False)
     _walls: RoundWalls | None = field(init=False, repr=False, compare=False)
+    _other_walls: tuple[SurfaceG, ...] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         tol = self.cfg.aperture_edge_tol_mm
         bodies = (*self.faces, *self.obstacles)
         object.__setattr__(self, "_extents", tuple(_extent(s, self.image.origin, self.axis, tol) for s in bodies))
         object.__setattr__(self, "_smooth", tuple(_as_sag(s) for s in self.faces))
-        owners = [replace(s, walls=(w,)) for s in self.faces for w in s.walls]
-        object.__setattr__(self, "_walls", RoundWalls(owners) if owners else None)
+        owners = [replace(s, walls=(w,)) for s in bodies for w in s.walls]
+        table = [s for s in owners if s.walls[0].edge.shape == apertures.CIRCLE and s.walls[0].axial_limits is not None]
+        object.__setattr__(self, "_walls", RoundWalls(table) if table else None)
+        object.__setattr__(self, "_other_walls", tuple(s for s in owners if not any(s is t for t in table)))
 
     @property
     def front(self) -> float:
@@ -319,6 +326,8 @@ class SequentialTrain:
         end = hit.t if hit is not None else np.full(count, np.inf)
         if self._walls is not None:
             clear &= (self._walls.times(p, d, self.cfg) >= end).all(axis=0)
+        for s in self._other_walls:
+            clear &= ~opaque_hit(s, support_of(s), p, d, end, self.cfg)[2]
         z0 = dot(p - self.image.origin, self.axis)
         speed = dot(d, self.axis)
         z1 = z0 + np.where(np.isfinite(end), end, 0.0) * speed

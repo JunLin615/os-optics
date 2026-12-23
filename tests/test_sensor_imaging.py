@@ -625,3 +625,45 @@ def test_the_chief_ray_is_compared_with_the_declared_sensor_area():
     request["project"]["observations"][0]["aperture"] = {"shape": "rectangle", "half_width_mm": 1, "half_height_mm": 1}
     rows = _rows(sensor_imaging(request, ask((0, 0), (10, 0), samples=(33, 65), mtf=0.5, illumination=0.5)))
     assert [rows[name]["chief_ray"]["inside_sensor"] for name in ("0/0", "10/0")] == [True, False]
+
+
+# ------------------------------------------------------------------------------------------------- side walls and edges
+
+
+def _ring(name, z, inner, outer, partner=None):
+    plate = {"surface_id": name, "geometry": "plane", "origin_mm": [0, 0, z], "normal": [0, 0, 1], "interaction": {"kind": "absorber"},
+             "aperture": {"shape": "circle", "radius_mm": outer}, "holes": [{"shape": "circle", "radius_mm": inner}]}
+    return {**plate, "profile_edge": {"walls_to": [partner]}} if partner else plate
+
+
+def test_a_barrel_blocks_alike_whichever_end_declares_its_wall():
+    def light(front, rear):
+        rings = [_ring("a", 17.5, 4.8, 5.0, front), _ring("b", 30.0, 4.99, 5.0, rear)]
+        return _light(objective(extra=[{"instance_id": "barrel", "surfaces": rings}]), 16.0)[2].passed
+
+    open_, by_front, by_rear = light(None, None), light("b", None), light(None, "a")
+    assert (by_front == by_rear).all() and by_front.any()
+    assert (open_ & ~by_front).any() and not (by_front & ~open_).any()
+
+
+def _slot(name, z, **surface):
+    return {"surface_id": name, "geometry": "plane", "origin_mm": [0, 0, z], "normal": [0, 0, 1], "aperture_u_axis": [1, 0, 0],
+            "aperture": {"shape": "rectangle", "half_width_mm": 1.0, "half_height_mm": 4.0}, "interaction": {"kind": "aperture_stop"}, **surface}
+
+
+@pytest.mark.parametrize("plain, dressed", [
+    # A ray through both ends of a straight rectangular tube never meets its wall.
+    ([_slot("a", -20.0), _slot("b", -5.0)], [_slot("a", -20.0, profile_edge={"walls_to": ["b"]}), _slot("b", -5.0)]),
+    # The end of a flat profile changes nothing.
+    ([_slot("a", -20.0)], [_slot("a", -20.0, mount_outline={"shape": "rectangle", "half_width_mm": 3.0, "half_height_mm": 6.0},
+                                 profile_edge={"edge": {"shape": "rectangle", "half_width_mm": 2.0, "half_height_mm": 5.0}})]),
+], ids=["tube", "edge"])
+def test_rectangular_walls_and_edges_keep_their_shape(plain, dressed):
+    def light(surfaces):
+        train, medium, axes = _train(objective(extra=[{"instance_id": "slots", "surfaces": surfaces}]))
+        frame = sq.field_frame(train, axes, 5.0, 90.0)
+        q = pt.Box(np.array([-1.5, -4.5]), np.array([1.5, 4.5])).grid(65)  # the same rays for both
+        return train.trace(medium, frame.points(q), frame.directions(len(q)), power=False)
+
+    a, b = light(plain), light(dressed)
+    assert a.passed.any() and (a.passed == b.passed).all()

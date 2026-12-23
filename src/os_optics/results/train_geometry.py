@@ -1307,6 +1307,10 @@ def _obscuration(faces: list[_Face]) -> Json:
     return {"central": central, "noncircular_or_decentred": shaped}
 
 
+#: Contacts that no status covers: the sides of elements between their rims, and one stop's plate against another's.
+NOT_COMPARED = ("ELEMENT_SIDES", "STOP_PLATE_PAIRS")
+
+
 def _summary(geometry: Json) -> Json:
     conflicts, unresolved, touching = [], [], []
 
@@ -1338,7 +1342,7 @@ def _summary(geometry: Json) -> Json:
     status = "CONFLICT" if conflicts else "INVALID_SURFACE" if any(row["status"] == "INVALID" for row in invalid) \
         else UNRESOLVED if unresolved or invalid else CLEAR
     return {"status": status, "proven_conflicts": conflicts, "unresolved": unresolved, "touching": touching,
-            "invalid_surfaces": invalid}
+            "invalid_surfaces": invalid, "not_compared": list(NOT_COMPARED)}
 
 
 def _rank(status: str) -> int:
@@ -1352,7 +1356,7 @@ def train_geometry(train: Train) -> Json:
     below a minimum's bound or above a maximum's). ``bound_mm`` is null where part of the region has no defined surface.
     ``status`` is OVERLAP for an attained separation below zero, CLEAR for a positive bound, TOUCHING within the aperture
     tolerance and UNRESOLVED otherwise. Compare a limit with ``bound_mm`` to prove that it is met and with ``value_mm`` to
-    prove that it is not.
+    prove that it is not. The statuses compare faces and stop plates. ``summary.not_compared`` names the contacts they leave out.
     """
     cfg, axis = train.cfg, train.axis
     faces = [_Face(s) for s in train.faces]

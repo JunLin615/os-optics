@@ -626,3 +626,8 @@ def test_only_a_decentred_element_opens_a_common_axis_pair_to_each_other():
     found, = [row for row in moved["nonadjacent"] if (row["front_surface_id"], row["rear_surface_id"]) == ("b", "e")]
     sag_at_rim = 50.0 - math.sqrt(50.0**2 - 5.0**2)
     assert found["mechanical_support"]["minimum"]["value_mm"] == pytest.approx(0.2 - sag_at_rim, abs=1e-4)
+
+
+def test_the_summary_names_the_contacts_it_leaves_out():
+    summary = train_geometry(train(face("a", 0.0), face("b", 3.0)))["summary"]
+    assert summary["status"] == "CLEAR" and summary["not_compared"] == ["ELEMENT_SIDES", "STOP_PLATE_PAIRS"]

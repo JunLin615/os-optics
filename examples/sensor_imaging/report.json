@@ -1288,7 +1288,11 @@
    "proven_conflicts": [],
    "unresolved": [],
    "touching": [],
-   "invalid_surfaces": []
+   "invalid_surfaces": [],
+   "not_compared": [
+    "ELEMENT_SIDES",
+    "STOP_PLATE_PAIRS"
+   ]
   }
  },
  "focal_length": {

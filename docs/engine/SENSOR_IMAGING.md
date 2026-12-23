@@ -121,7 +121,9 @@ Each extremum has a `value_mm`, reached at the listed points, and a `bound_mm`, 
 with `bound_mm` to show that it holds and with `value_mm` to show that it is broken. `summary.status` is `CLEAR`,
 `CONFLICT`, `INVALID_SURFACE` or `UNRESOLVED`. Two faces on one axis are measured along that axis, others along the train axis.
 `nonadjacent` compares faces, and a stop's plate with a face, that meet where no face between them reaches, because that face
-is smaller or decentred.
+is smaller or decentred. `summary.not_compared` names the contacts that no status covers. `ELEMENT_SIDES` are the sides of an element
+between its rims: a tilted side can reach past the rear rim and meet a stop plate there. That depth grows with the square of the
+tilt, to about 0.5 µm for a 5 mm thick, 20 mm wide element at 0.5° and 8 µm at 2°. `STOP_PLATE_PAIRS` are the plates of two stops.
 Contacts within the aperture tolerance are `TOUCHING`. Rounding allowances are floating-point estimates, not directed rounding.
 
 ## Not covered
