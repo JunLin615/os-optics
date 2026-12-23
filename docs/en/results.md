@@ -254,6 +254,8 @@ samples and their weights. For extended scenes and sampling details, see
 
 For a uniform object cone, [direct radiometry](radiometry.md) traces the full transmitted pupil
 at fixed image radii and independently checks finite annuli from the object side.
+For the MTF, relative illumination and distortion of a lens with tilted or decentred elements, use
+[sensor imaging](sensor-imaging.md).
 
 | Command | Analysis |
 | --- | --- |

@@ -951,6 +951,22 @@ class RunResults:
         doc["run"] = identity
         return doc
 
+    def sensor_imaging(self, request: Any) -> dict[str, Any]:
+        """Transfer, relative illumination and distortion at the sensor points a ``SensorImagingRequestV1`` names, retraced
+        through the run's own lens without assuming symmetry. See ``results.sensor_imaging``."""
+        from .radiometry import _RunRequest
+        from .sensor_imaging import sensor_imaging
+
+        if self.request is None or self.integrity_problems:
+            raise ResultsError(RUN_NOT_READABLE, "sensor imaging needs the original Engine request of an intact run")
+        identity = self.identity()
+        inputs = _RunRequest(self.request, _objects(self._facts().get("element_models")), self.project, self._scope_findings() or [])
+        doc = sensor_imaging(inputs, request)
+        if doc["request_hash"] != identity["input_hash"]:
+            raise ResultsError(RUN_INPUT_MISMATCH, "the Engine request differs from this run's input")
+        doc["run"] = identity
+        return doc
+
     def imaging(self, monitor: str, request: Any = None) -> Any:
         """The imaging analysis of the plane ``monitor`` (``ImagingRequestV1``; ``None``: the defaults): point spread function, MTF and
         encircled energy per field from a dense trace of the run's own request, an ``AnalysisResultV1`` bound to this run. See

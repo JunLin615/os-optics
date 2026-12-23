@@ -369,6 +369,7 @@ from ..contracts.analysis import AnalysisResultV1
 from ..contracts.focal_field import FocalFieldRequestV1
 from ..contracts.modulator_field import ModulatorFieldRequestV1
 from ..contracts.imaging import ImagingRequestV1
+from ..contracts.sensor_imaging import SensorImagingRequestV1
 from ..contracts.ghosts import MAX_BOUNCE_ORDER, GhostRequestV1
 from ..contracts.source_field import FieldRequestV1
 from ..results.focal_field import FOCAL_FIELD_ANALYSIS, FocalFieldError
@@ -481,6 +482,7 @@ SCHEMA_MODELS = {
     "pupil-field-request": PupilFieldRequestV1,
     "focal-field-request": FocalFieldRequestV1,
     "imaging-request": ImagingRequestV1,
+    "sensor-imaging-request": SensorImagingRequestV1,
     "ghost-request": GhostRequestV1,
     "field-request": FieldRequestV1,
     "modulator-field-request": ModulatorFieldRequestV1,
@@ -679,6 +681,7 @@ def capabilities() -> dict[str, Any]:
                                            "polarizations": ["LINEAR", "CIRCULAR", "JONES", "UNPOLARIZED"]},
                            "imaging": {"call": "run_results(files, {'kind': 'imaging', 'monitor', 'request'})", "schema_kind": "imaging-request",
                                        "analysis": "IMAGING", "result_schema_kind": "analysis-result", "scalar_sine_limit": SCALAR_SINE_LIMIT},
+                           "sensor_imaging": {"call": API_METHODS["sensor_imaging"].signature(), "schema_kind": "sensor-imaging-request"},
                            "ghost_paths": {"call": "run_results(files, {'kind': 'ghosts', 'monitor', 'request'})", "schema_kind": "ghost-request",
                                            "analysis": "GHOST_PATHS", "result_schema_kind": "analysis-result", "max_bounce_order": MAX_BOUNCE_ORDER,
                                            "reflections": ["FRESNEL", "COATING"]},
@@ -1984,7 +1987,7 @@ def _plan_schema_kinds() -> tuple[str, ...]:
 @api_method("runtime")
 def json_schema(kind: str) -> dict[str, Any]:
     """The JSON Schema of a contract: ``project``, ``local-validation``, ``catalog``, ``optical-scene``,
-    ``view-settings``, ``optical-workspace``, ``assembly-validation``, ``linear-optical-network``, ``pupil-field-request``, ``focal-field-request``, ``imaging-request``, ``ghost-request``, ``field-request``, ``modulator-field-request``, ``analysis-result`` or ``detector-model``."""
+    ``view-settings``, ``optical-workspace``, ``assembly-validation``, ``linear-optical-network``, ``pupil-field-request``, ``focal-field-request``, ``imaging-request``, ``sensor-imaging-request``, ``ghost-request``, ``field-request``, ``modulator-field-request``, ``analysis-result`` or ``detector-model``."""
 
     if kind == NETWORK_SCHEMA_KIND:
         return {"ok": True, "kind": kind, "schema": LinearOpticalNetworkV1.model_json_schema(by_alias=True)}
@@ -2482,7 +2485,7 @@ def commercial_submission(run_files: Any, customer_constraints: Any = None) -> d
 
 RESULTS_QUERY_INVALID = "RESULTS_QUERY_INVALID"
 RESULT_QUERIES = ("describe", "targets", "monitors", "monitor", "paths", "power_budget", "rays", "wavefront", "irradiance", "sampled_light",
-                  "superpositions", "handoff", "exposures", "grating_orders", "nonlinear", "imaging", "radiometry", "ghosts", "field", "cavity", "columns", "export",
+                  "superpositions", "handoff", "exposures", "grating_orders", "nonlinear", "imaging", "radiometry", "sensor_imaging", "ghosts", "field", "cavity", "columns", "export",
                   "detection", "sample_emission", "readings", "modulator")
 # Query fields each result query accepts (besides "kind" and "verify").
 EXPORT_FILTERS = ("monitor", "path", "crossing_index", "reference", "center", "min_rays", "wavelength_nm", "half_extent_mm", "samples",
@@ -2495,6 +2498,7 @@ RESULT_QUERY_FIELDS = {
     "sampled_light": ("monitor",), "superpositions": ("monitor",),
     "handoff": ("monitor", "path", "crossing_index", "element"), "exposures": ("element",), "grating_orders": ("element",),
     "nonlinear": ("element",), "imaging": ("monitor", "request"), "radiometry": ("monitor", "request"),
+    "sensor_imaging": ("request",),
     "ghosts": ("monitor", "request"),
     "field": ("monitor", "request"),
     "cavity": ("request",),
@@ -2593,6 +2597,8 @@ def _run_query(results: Any, kind: str, query: dict[str, Any]) -> Any:
         return results.columns(get("export_kind"))
     if kind == "radiometry":
         return results.radiometry(get("monitor"), get("request"))
+    if kind == "sensor_imaging":
+        return results.sensor_imaging(get("request"))
     if kind == "imaging":
         return results.imaging(get("monitor"), get("request")).model_dump(mode="json", by_alias=True)
     if kind == "ghosts":
@@ -3076,6 +3082,22 @@ def paraxial_analysis(document: Any, request: Any, *, catalog: Any = None) -> di
     try:
         return {"ok": True, **analyse(document, request, catalog=catalog)}
     except ParaxialError as exc:
+        return {"ok": False, "error": exc.as_dict()}
+    except LocalRunError as exc:
+        return _error(exc.problems)
+
+
+@api_method("analysis")
+def sensor_imaging(document: Any, request: Any, *, configuration_id: str | None = None, catalog: Any = None) -> dict[str, Any]:
+    """Transfer, relative illumination and distortion at the sensor points of a ``sensor-imaging-request``
+    (``os_optics.results.sensor_imaging``), for a Project's own lens with its stated tilts and decentres."""
+
+    from ..results.sequential import SequentialError
+    from .sensor_imaging import sensor_imaging as analyse
+
+    try:
+        return {"ok": True, **analyse(document, request, configuration_id=configuration_id, catalog=catalog)}
+    except SequentialError as exc:
         return {"ok": False, "error": exc.as_dict()}
     except LocalRunError as exc:
         return _error(exc.problems)

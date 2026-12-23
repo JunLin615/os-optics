@@ -1,0 +1,76 @@
+{
+  "schema_version": "1.0",
+  "observation_id": "sensor",
+  "spectrum": [
+    {
+      "wavelength_nm": 486.13,
+      "weight": 0.25
+    },
+    {
+      "wavelength_nm": 587.56,
+      "weight": 0.5
+    },
+    {
+      "wavelength_nm": 656.27,
+      "weight": 0.25
+    }
+  ],
+  "reference_wavelength_nm": 587.56,
+  "fields": [
+    {
+      "field_id": "axis",
+      "angle_deg": 0,
+      "azimuth_deg": 0
+    },
+    {
+      "field_id": "+x",
+      "angle_deg": 5,
+      "azimuth_deg": 0
+    },
+    {
+      "field_id": "-x",
+      "angle_deg": 5,
+      "azimuth_deg": 180
+    },
+    {
+      "field_id": "+y",
+      "angle_deg": 5,
+      "azimuth_deg": 90
+    }
+  ],
+  "optical_axis": [
+    0,
+    0,
+    1
+  ],
+  "azimuth_axis": [
+    1,
+    0,
+    0
+  ],
+  "stop_surface_id": null,
+  "frequencies_cyc_per_mm": [
+    50
+  ],
+  "pupil_samples": [
+    65,
+    129
+  ],
+  "sensor_shifts_mm": [
+    0,
+    0.02
+  ],
+  "convergence": {
+    "mtf_absolute": 0.005,
+    "relative_illumination_absolute": 0.01
+  },
+  "crossing_levels": {
+    "mtf": [],
+    "relative_illumination": []
+  },
+  "interface_loss": true,
+  "bulk_loss": true,
+  "mtf": true,
+  "relative_illumination": true,
+  "prescribed_focal_length_mm": 20
+}

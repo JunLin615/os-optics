@@ -1,0 +1,3042 @@
+{
+ "schema": "os-optics.sensor-imaging",
+ "schema_version": "1.0",
+ "request_hash": "f24308dcd8094e045daeb9c9241bc5d739e2cf2fe4d4e66e9283aa2c9fa7737a",
+ "sensor_request": {
+  "schema_version": "1.0",
+  "observation_id": "sensor",
+  "spectrum": [
+   {
+    "wavelength_nm": 486.13,
+    "weight": 0.25
+   },
+   {
+    "wavelength_nm": 587.56,
+    "weight": 0.5
+   },
+   {
+    "wavelength_nm": 656.27,
+    "weight": 0.25
+   }
+  ],
+  "reference_wavelength_nm": 587.56,
+  "fields": [
+   {
+    "field_id": "axis",
+    "angle_deg": 0.0,
+    "azimuth_deg": 0.0
+   },
+   {
+    "field_id": "+x",
+    "angle_deg": 5.0,
+    "azimuth_deg": 0.0
+   },
+   {
+    "field_id": "-x",
+    "angle_deg": 5.0,
+    "azimuth_deg": 180.0
+   },
+   {
+    "field_id": "+y",
+    "angle_deg": 5.0,
+    "azimuth_deg": 90.0
+   }
+  ],
+  "optical_axis": [
+   0.0,
+   0.0,
+   1.0
+  ],
+  "azimuth_axis": [
+   1.0,
+   0.0,
+   0.0
+  ],
+  "stop_surface_id": null,
+  "frequencies_cyc_per_mm": [
+   50.0
+  ],
+  "pupil_samples": [
+   65,
+   129
+  ],
+  "convergence": {
+   "mtf_absolute": 0.005,
+   "relative_illumination_absolute": 0.01
+  },
+  "crossing_levels": {
+   "mtf": [],
+   "relative_illumination": []
+  },
+  "sensor_shifts_mm": [
+   0.0,
+   0.02
+  ],
+  "interface_loss": true,
+  "bulk_loss": true,
+  "mtf": true,
+  "relative_illumination": true,
+  "prescribed_focal_length_mm": 20.0
+ },
+ "model": {
+  "propagation": "direct sequential rays, geometric pupil field, scalar path and 3-D polarization overlap",
+  "throughput": {
+   "interfaces": true,
+   "bulk": true,
+   "clipping": true
+  },
+  "not_included": [
+   "ghost and scattered light",
+   "pixel response",
+   "diffraction at stops before the last pupil",
+   "polarized object light"
+  ],
+  "transfer_kernel": "exp(-2 pi i f . r), r from each field's reference chief-ray point",
+  "positive_sensor_shift": "away from the lens"
+ },
+ "train": {
+  "surfaces": [
+   "DOUBLET/STOP-stop",
+   "DOUBLET/L1-S1",
+   "DOUBLET/L1-S2",
+   "DOUBLET/L1-S3",
+   "POLYMER/L1-S1",
+   "POLYMER/L1-S2"
+  ],
+  "media": [
+   "air",
+   "air",
+   "project:CROWN",
+   "project:FLINT",
+   "air",
+   "project:POLYMER",
+   "air"
+  ],
+  "obstacles": [],
+  "stop_surface_id": "DOUBLET/STOP-stop",
+  "optical_axis": [
+   0.0,
+   0.0,
+   1.0
+  ],
+  "azimuth_axes": [
+   [
+    1.0,
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    1.0,
+    0.0
+   ]
+  ]
+ },
+ "sensor": {
+  "origin_mm": [
+   0.0,
+   0.0,
+   35.81984
+  ],
+  "u_axis": [
+   1.0,
+   0.0,
+   0.0
+  ],
+  "v_axis": [
+   0.0,
+   1.0,
+   0.0
+  ],
+  "normal": [
+   0.0,
+   0.0,
+   1.0
+  ]
+ },
+ "geometry": {
+  "length_unit": "mm",
+  "axis": [
+   0.0,
+   0.0,
+   1.0
+  ],
+  "track_length": {
+   "definition": "distance along the train axis to the sensor plane",
+   "first_vertex_mm": 24.81984,
+   "first_vertex_surface_id": "DOUBLET/L1-S1",
+   "front_most_refracting_point": {
+    "value_mm": 24.81984,
+    "bound_mm": 24.819840000000177,
+    "converged": true,
+    "surface_id": "DOUBLET/L1-S1",
+    "point_mm": [
+     0.0,
+     0.0,
+     10.999999999999998
+    ],
+    "radius_mm": 0.0
+   },
+   "front_most_point": {
+    "value_mm": 35.81984,
+    "bound_mm": 35.819840000000255,
+    "converged": true,
+    "surface_id": "DOUBLET/STOP-stop",
+    "point_mm": [
+     3.5,
+     0.0,
+     0.0
+    ],
+    "radius_mm": 3.5
+   }
+  },
+  "rear_clearance": {
+   "definition": "smallest signed distance along the train axis from a refracting face's mechanical support to the sensor plane",
+   "status": "CLEAR",
+   "minimum": {
+    "value_mm": 8.878182285325382,
+    "bound_mm": 8.87818228532528,
+    "converged": true,
+    "surface_id": "POLYMER/L1-S2",
+    "point_mm": [
+     -6.345589274672443,
+     0.0,
+     26.941657714674747
+    ],
+    "radius_mm": 6.4
+   },
+   "vertex_back_distance_mm": 10.557041123257719,
+   "vertex_surface_id": "POLYMER/L1-S2",
+   "faces": [
+    {
+     "value_mm": 23.06243373233953,
+     "bound_mm": 23.062433732339333,
+     "converged": true,
+     "surface_id": "DOUBLET/L1-S1",
+     "point_mm": [
+      0.0,
+      5.6000000000000005,
+      12.757406267660464
+     ],
+     "radius_mm": 5.6000000000000005
+    },
+    {
+     "value_mm": 21.31984,
+     "bound_mm": 21.319839999999846,
+     "converged": true,
+     "surface_id": "DOUBLET/L1-S2",
+     "point_mm": [
+      0.0,
+      0.0,
+      14.5
+     ],
+     "radius_mm": 0.0
+    },
+    {
+     "value_mm": 19.346218955231148,
+     "bound_mm": 19.346218955231,
+     "converged": true,
+     "surface_id": "DOUBLET/L1-S3",
+     "point_mm": [
+      0.0,
+      5.6000000000000005,
+      16.47362104476885
+     ],
+     "radius_mm": 5.6000000000000005
+    },
+    {
+     "value_mm": 11.432247580606663,
+     "bound_mm": 11.432247580606528,
+     "converged": true,
+     "surface_id": "POLYMER/L1-S1",
+     "point_mm": [
+      -6.35896245149782,
+      0.0,
+      24.387592419393467
+     ],
+     "radius_mm": 6.4
+    },
+    {
+     "value_mm": 8.878182285325382,
+     "bound_mm": 8.87818228532528,
+     "converged": true,
+     "surface_id": "POLYMER/L1-S2",
+     "point_mm": [
+      -6.345589274672443,
+      0.0,
+      26.941657714674747
+     ],
+     "radius_mm": 6.4
+    }
+   ]
+  },
+  "gaps": [
+   {
+    "front_surface_id": "DOUBLET/L1-S1",
+    "rear_surface_id": "DOUBLET/L1-S2",
+    "measured_along": "COMMON_AXIS",
+    "direction": [
+     -0.0,
+     -0.0,
+     1.0
+    ],
+    "kind": "ELEMENT",
+    "medium": "project:CROWN",
+    "centre_mm": 3.5000000000000018,
+    "status": "CLEAR",
+    "clear_aperture": {
+     "status": "CLEAR",
+     "minimum": {
+      "value_mm": 1.2886081733488133,
+      "bound_mm": 1.2886081733487573,
+      "converged": true,
+      "radius_mm": 5.2,
+      "place": "EDGE",
+      "front_point_mm": [
+       0.0,
+       5.2,
+       12.493206651066904
+      ],
+      "rear_point_mm": [
+       0.0,
+       5.2,
+       13.781814824415717
+      ]
+     },
+     "maximum": {
+      "value_mm": 3.5000000000000018,
+      "bound_mm": 3.5000000000000266,
+      "converged": true,
+      "radius_mm": 0.0,
+      "place": "CENTRE",
+      "front_point_mm": [
+       0.0,
+       0.0,
+       10.999999999999998
+      ],
+      "rear_point_mm": [
+       0.0,
+       0.0,
+       14.5
+      ]
+     },
+     "edge": {
+      "minimum": {
+       "value_mm": 1.2886081733488133,
+       "bound_mm": 1.2886081733487573,
+       "converged": true,
+       "radius_mm": 5.2,
+       "place": "EDGE",
+       "front_point_mm": [
+        0.0,
+        5.2,
+        12.493206651066904
+       ],
+       "rear_point_mm": [
+        0.0,
+        5.2,
+        13.781814824415717
+       ]
+      },
+      "maximum": {
+       "value_mm": 1.2886081733488133,
+       "bound_mm": 1.2886081733488692,
+       "converged": true,
+       "radius_mm": 5.2,
+       "place": "EDGE",
+       "front_point_mm": [
+        0.0,
+        5.2,
+        12.493206651066904
+       ],
+       "rear_point_mm": [
+        0.0,
+        5.2,
+        13.781814824415717
+       ]
+      }
+     }
+    },
+    "mechanical_support": {
+     "status": "CLEAR",
+     "minimum": {
+      "value_mm": 0.9070648532043748,
+      "bound_mm": 0.9070648532043137,
+      "converged": true,
+      "radius_mm": 5.6000000000000005,
+      "place": "EDGE",
+      "front_point_mm": [
+       0.0,
+       5.6000000000000005,
+       12.757406267660464
+      ],
+      "rear_point_mm": [
+       0.0,
+       5.6000000000000005,
+       13.664471120864839
+      ]
+     },
+     "maximum": {
+      "value_mm": 3.5000000000000018,
+      "bound_mm": 3.5000000000000266,
+      "converged": true,
+      "radius_mm": 0.0,
+      "place": "CENTRE",
+      "front_point_mm": [
+       0.0,
+       0.0,
+       10.999999999999998
+      ],
+      "rear_point_mm": [
+       0.0,
+       0.0,
+       14.5
+      ]
+     },
+     "edge": {
+      "minimum": {
+       "value_mm": 0.9070648532043748,
+       "bound_mm": 0.9070648532043137,
+       "converged": true,
+       "radius_mm": 5.6000000000000005,
+       "place": "EDGE",
+       "front_point_mm": [
+        0.0,
+        5.6000000000000005,
+        12.757406267660464
+       ],
+       "rear_point_mm": [
+        0.0,
+        5.6000000000000005,
+        13.664471120864839
+       ]
+      },
+      "maximum": {
+       "value_mm": 0.9070648532043748,
+       "bound_mm": 0.9070648532044359,
+       "converged": true,
+       "radius_mm": 5.6000000000000005,
+       "place": "EDGE",
+       "front_point_mm": [
+        0.0,
+        5.6000000000000005,
+        12.757406267660464
+       ],
+       "rear_point_mm": [
+        0.0,
+        5.6000000000000005,
+        13.664471120864839
+       ]
+      }
+     }
+    }
+   },
+   {
+    "front_surface_id": "DOUBLET/L1-S2",
+    "rear_surface_id": "DOUBLET/L1-S3",
+    "measured_along": "COMMON_AXIS",
+    "direction": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "kind": "ELEMENT",
+    "medium": "project:FLINT",
+    "centre_mm": 1.5,
+    "status": "CLEAR",
+    "clear_aperture": {
+     "status": "CLEAR",
+     "minimum": {
+      "value_mm": 1.5,
+      "bound_mm": 1.4999999999999893,
+      "converged": true,
+      "radius_mm": 0.0,
+      "place": "CENTRE",
+      "front_point_mm": [
+       0.0,
+       0.0,
+       14.5
+      ],
+      "rear_point_mm": [
+       0.0,
+       0.0,
+       16.0
+      ]
+     },
+     "maximum": {
+      "value_mm": 2.6261580138250586,
+      "bound_mm": 2.6261580138250857,
+      "converged": true,
+      "radius_mm": 5.2,
+      "place": "EDGE",
+      "front_point_mm": [
+       0.0,
+       -5.2,
+       13.781814824415717
+      ],
+      "rear_point_mm": [
+       0.0,
+       -5.2,
+       16.407972838240777
+      ]
+     },
+     "edge": {
+      "minimum": {
+       "value_mm": 2.6261580138250586,
+       "bound_mm": 2.6261580138250316,
+       "converged": true,
+       "radius_mm": 5.2,
+       "place": "EDGE",
+       "front_point_mm": [
+        0.0,
+        -5.2,
+        13.781814824415717
+       ],
+       "rear_point_mm": [
+        0.0,
+        -5.2,
+        16.407972838240777
+       ]
+      },
+      "maximum": {
+       "value_mm": 2.6261580138250586,
+       "bound_mm": 2.6261580138250857,
+       "converged": true,
+       "radius_mm": 5.2,
+       "place": "EDGE",
+       "front_point_mm": [
+        0.0,
+        -5.2,
+        13.781814824415717
+       ],
+       "rear_point_mm": [
+        0.0,
+        -5.2,
+        16.407972838240777
+       ]
+      }
+     }
+    },
+    "mechanical_support": {
+     "status": "CLEAR",
+     "minimum": {
+      "value_mm": 1.5,
+      "bound_mm": 1.4999999999999893,
+      "converged": true,
+      "radius_mm": 0.0,
+      "place": "CENTRE",
+      "front_point_mm": [
+       0.0,
+       0.0,
+       14.5
+      ],
+      "rear_point_mm": [
+       0.0,
+       0.0,
+       16.0
+      ]
+     },
+     "maximum": {
+      "value_mm": 2.809149923904012,
+      "bound_mm": 2.809149923904042,
+      "converged": true,
+      "radius_mm": 5.6000000000000005,
+      "place": "EDGE",
+      "front_point_mm": [
+       0.0,
+       -5.6000000000000005,
+       13.664471120864839
+      ],
+      "rear_point_mm": [
+       0.0,
+       -5.6000000000000005,
+       16.47362104476885
+      ]
+     },
+     "edge": {
+      "minimum": {
+       "value_mm": 2.809149923904012,
+       "bound_mm": 2.8091499239039823,
+       "converged": true,
+       "radius_mm": 5.6000000000000005,
+       "place": "EDGE",
+       "front_point_mm": [
+        0.0,
+        -5.6000000000000005,
+        13.664471120864839
+       ],
+       "rear_point_mm": [
+        0.0,
+        -5.6000000000000005,
+        16.47362104476885
+       ]
+      },
+      "maximum": {
+       "value_mm": 2.809149923904012,
+       "bound_mm": 2.809149923904042,
+       "converged": true,
+       "radius_mm": 5.6000000000000005,
+       "place": "EDGE",
+       "front_point_mm": [
+        0.0,
+        -5.6000000000000005,
+        13.664471120864839
+       ],
+       "rear_point_mm": [
+        0.0,
+        -5.6000000000000005,
+        16.47362104476885
+       ]
+      }
+     }
+    }
+   },
+   {
+    "front_surface_id": "DOUBLET/L1-S3",
+    "rear_surface_id": "POLYMER/L1-S1",
+    "measured_along": "TRAIN_AXIS",
+    "direction": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "kind": "AIR",
+    "medium": "air",
+    "centre_mm": 6.262840000000001,
+    "status": "CLEAR",
+    "clear_aperture": {
+     "status": "CLEAR",
+     "minimum": {
+      "value_mm": 6.262579038925589,
+      "bound_mm": 6.262569080864098,
+      "converged": true,
+      "radius_mm": 0.11040840367087419,
+      "place": "INTERIOR",
+      "front_point_mm": [
+       0.11040837119566456,
+       -8.468217672338813e-05,
+       16.000182795270504
+      ],
+      "rear_point_mm": [
+       0.11040837119566456,
+       -8.468217672338813e-05,
+       22.26276183419605
+      ]
+     },
+     "maximum": {
+      "value_mm": 7.405754300355299,
+      "bound_mm": 7.405764251942928,
+      "converged": true,
+      "radius_mm": 5.2,
+      "place": "EDGE",
+      "front_point_mm": [
+       -5.199999994025339,
+       0.00024927187793649625,
+       16.407972838240777
+      ],
+      "rear_point_mm": [
+       -5.199999994025339,
+       0.00024927187793649625,
+       23.813727138596164
+      ]
+     },
+     "edge": {
+      "minimum": {
+       "value_mm": 7.31005998617873,
+       "bound_mm": 7.310050009574391,
+       "converged": true,
+       "radius_mm": 5.2,
+       "place": "EDGE",
+       "front_point_mm": [
+        5.199999904405432,
+        -0.0009970875060155032,
+        16.407972838240777
+       ],
+       "rear_point_mm": [
+        5.199999904405432,
+        -0.0009970875060155032,
+        23.718032824419417
+       ]
+      },
+      "maximum": {
+       "value_mm": 7.405754299529684,
+       "bound_mm": 7.405764276134022,
+       "converged": true,
+       "radius_mm": 5.2,
+       "place": "EDGE",
+       "front_point_mm": [
+        -5.199999904405432,
+        0.0009970875060149854,
+        16.407972838240777
+       ],
+       "rear_point_mm": [
+        -5.199999904405432,
+        0.0009970875060149854,
+        23.81372713777055
+       ]
+      }
+     }
+    },
+    "mechanical_support": {
+     "status": "CLEAR",
+     "minimum": {
+      "value_mm": 6.262579041634509,
+      "bound_mm": 6.262569106240993,
+      "converged": true,
+      "radius_mm": 0.11029430682233253,
+      "place": "INTERIOR",
+      "front_point_mm": [
+       0.11029427438068301,
+       -8.459466554515764e-05,
+       16.000182417660756
+      ],
+      "rear_point_mm": [
+       0.11029427438068301,
+       -8.459466554515764e-05,
+       22.26276145929522
+      ]
+     },
+     "maximum": {
+      "value_mm": 7.558953551014007,
+      "bound_mm": 7.558963451361336,
+      "converged": true,
+      "radius_mm": 5.6000000000000005,
+      "place": "EDGE",
+      "front_point_mm": [
+       -5.599999993565751,
+       0.0002684466377777652,
+       16.47362104476885
+      ],
+      "rear_point_mm": [
+       -5.599999993565751,
+       0.0002684466377777652,
+       24.032574595782954
+      ]
+     },
+     "edge": {
+      "minimum": {
+       "value_mm": 7.458740490881238,
+       "bound_mm": 7.45873055469546,
+       "converged": true,
+       "radius_mm": 5.6000000000000005,
+       "place": "EDGE",
+       "front_point_mm": [
+        5.599999993565751,
+        -0.00026844663777707945,
+        16.47362104476885
+       ],
+       "rear_point_mm": [
+        5.599999993565751,
+        -0.00026844663777707945,
+        23.932361535649996
+       ]
+      },
+      "maximum": {
+       "value_mm": 7.558953551014007,
+       "bound_mm": 7.5589634896974935,
+       "converged": true,
+       "radius_mm": 5.6000000000000005,
+       "place": "EDGE",
+       "front_point_mm": [
+        -5.599999993565751,
+        0.0002684466377777652,
+        16.47362104476885
+       ],
+       "rear_point_mm": [
+        -5.599999993565751,
+        0.0002684466377777652,
+        24.032574595782954
+       ]
+      }
+     }
+    }
+   },
+   {
+    "front_surface_id": "POLYMER/L1-S1",
+    "rear_surface_id": "POLYMER/L1-S2",
+    "measured_along": "COMMON_AXIS",
+    "direction": [
+     0.00523596383141958,
+     0.0,
+     0.9999862922474267
+    ],
+    "kind": "ELEMENT",
+    "medium": "project:POLYMER",
+    "centre_mm": 2.9999999999999996,
+    "status": "CLEAR",
+    "clear_aperture": {
+     "status": "CLEAR",
+     "minimum": {
+      "value_mm": 2.4656338369235242,
+      "bound_mm": 2.4656338369218314,
+      "converged": true,
+      "radius_mm": 5.691031911007497,
+      "place": "INTERIOR",
+      "front_point_mm": [
+       5.73020885492454,
+       0.0,
+       24.00059204668982
+      ],
+      "rear_point_mm": [
+       5.743118824516196,
+       0.0,
+       26.466192085314773
+      ]
+     },
+     "maximum": {
+      "value_mm": 2.9999999999999996,
+      "bound_mm": 3.0000000000432636,
+      "converged": true,
+      "radius_mm": 0.0,
+      "place": "CENTRE",
+      "front_point_mm": [
+       0.03,
+       0.0,
+       22.26284
+      ],
+      "rear_point_mm": [
+       0.04570789149425874,
+       0.0,
+       25.26279887674228
+      ]
+     },
+     "edge": {
+      "minimum": {
+       "value_mm": 2.479089639768786,
+       "bound_mm": 2.479089639768716,
+       "converged": true,
+       "radius_mm": 6.0,
+       "place": "EDGE",
+       "front_point_mm": [
+        6.039987688411093,
+        0.0,
+        24.15462254583283
+       ],
+       "rear_point_mm": [
+        6.052968112099769,
+        0.0,
+        26.633678202854227
+       ]
+      },
+      "maximum": {
+       "value_mm": 2.479089639768786,
+       "bound_mm": 2.479089639768856,
+       "converged": true,
+       "radius_mm": 6.0,
+       "place": "EDGE",
+       "front_point_mm": [
+        6.039987688411093,
+        0.0,
+        24.15462254583283
+       ],
+       "rear_point_mm": [
+        6.052968112099769,
+        0.0,
+        26.633678202854227
+       ]
+      }
+     }
+    },
+    "mechanical_support": {
+     "status": "CLEAR",
+     "minimum": {
+      "value_mm": 2.465633836923524,
+      "bound_mm": 2.4656338369218997,
+      "converged": true,
+      "radius_mm": 5.69103167841625,
+      "place": "INTERIOR",
+      "front_point_mm": [
+       5.730208621697238,
+       0.0,
+       24.000591925822334
+      ],
+      "rear_point_mm": [
+       5.743118591288893,
+       0.0,
+       26.466191964447287
+      ]
+     },
+     "maximum": {
+      "value_mm": 2.9999999999999996,
+      "bound_mm": 3.0000000000560005,
+      "converged": true,
+      "radius_mm": 0.0,
+      "place": "CENTRE",
+      "front_point_mm": [
+       0.03,
+       0.0,
+       22.26284
+      ],
+      "rear_point_mm": [
+       0.04570789149425874,
+       0.0,
+       25.26279887674228
+      ]
+     },
+     "edge": {
+      "minimum": {
+       "value_mm": 2.554100306256327,
+       "bound_mm": 2.554100306256248,
+       "converged": true,
+       "radius_mm": 6.4,
+       "place": "EDGE",
+       "front_point_mm": [
+        6.440862089269244,
+        0.0,
+        24.320572082351166
+       ],
+       "rear_point_mm": [
+        6.45423526609462,
+        0.0,
+        26.874637377632446
+       ]
+      },
+      "maximum": {
+       "value_mm": 2.554100306256327,
+       "bound_mm": 2.554100306256406,
+       "converged": true,
+       "radius_mm": 6.4,
+       "place": "EDGE",
+       "front_point_mm": [
+        6.440862089269244,
+        0.0,
+        24.320572082351166
+       ],
+       "rear_point_mm": [
+        6.45423526609462,
+        0.0,
+        26.874637377632446
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "stops": [
+   {
+    "front_surface_id": "DOUBLET/STOP-stop",
+    "rear_surface_id": "DOUBLET/L1-S1",
+    "measured_along": "COMMON_AXIS",
+    "direction": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "stop_surface_id": "DOUBLET/STOP-stop",
+    "centre_mm": 10.999999999999998,
+    "status": "CLEAR",
+    "opening": {
+     "status": "CLEAR",
+     "minimum": {
+      "value_mm": 10.999999999999998,
+      "bound_mm": 10.99999999999992,
+      "converged": true,
+      "radius_mm": 0.0,
+      "place": "CENTRE",
+      "front_point_mm": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rear_point_mm": [
+       0.0,
+       0.0,
+       10.999999999999998
+      ]
+     },
+     "maximum": {
+      "value_mm": 11.646245654031485,
+      "bound_mm": 11.646245654031572,
+      "converged": true,
+      "radius_mm": 3.5,
+      "place": "EDGE",
+      "front_point_mm": [
+       3.5,
+       0.0,
+       0.0
+      ],
+      "rear_point_mm": [
+       3.5,
+       0.0,
+       11.646245654031485
+      ]
+     },
+     "edge": {
+      "minimum": {
+       "value_mm": 11.646245654031485,
+       "bound_mm": 11.646245654031398,
+       "converged": true,
+       "radius_mm": 3.5,
+       "place": "EDGE",
+       "front_point_mm": [
+        3.5,
+        0.0,
+        0.0
+       ],
+       "rear_point_mm": [
+        3.5,
+        0.0,
+        11.646245654031485
+       ]
+      },
+      "maximum": {
+       "value_mm": 11.646245654031485,
+       "bound_mm": 11.646245654031572,
+       "converged": true,
+       "radius_mm": 3.5,
+       "place": "EDGE",
+       "front_point_mm": [
+        3.5,
+        0.0,
+        0.0
+       ],
+       "rear_point_mm": [
+        3.5,
+        0.0,
+        11.646245654031485
+       ]
+      }
+     }
+    },
+    "plate": {
+     "status": "CLEAR",
+     "minimum": {
+      "value_mm": 11.646245654031485,
+      "bound_mm": 11.646245654031398,
+      "converged": true,
+      "radius_mm": 3.5,
+      "place": "INNER_EDGE",
+      "front_point_mm": [
+       3.5,
+       0.0,
+       0.0
+      ],
+      "rear_point_mm": [
+       3.5,
+       0.0,
+       11.646245654031485
+      ]
+     },
+     "maximum": {
+      "value_mm": 11.80936452636277,
+      "bound_mm": 11.80936452636286,
+      "converged": true,
+      "radius_mm": 3.9,
+      "place": "EDGE",
+      "front_point_mm": [
+       3.9,
+       0.0,
+       0.0
+      ],
+      "rear_point_mm": [
+       3.9,
+       0.0,
+       11.80936452636277
+      ]
+     },
+     "edge": {
+      "minimum": {
+       "value_mm": 11.80936452636277,
+       "bound_mm": 11.809364526362682,
+       "converged": true,
+       "radius_mm": 3.9,
+       "place": "EDGE",
+       "front_point_mm": [
+        3.9,
+        0.0,
+        0.0
+       ],
+       "rear_point_mm": [
+        3.9,
+        0.0,
+        11.80936452636277
+       ]
+      },
+      "maximum": {
+       "value_mm": 11.80936452636277,
+       "bound_mm": 11.80936452636286,
+       "converged": true,
+       "radius_mm": 3.9,
+       "place": "EDGE",
+       "front_point_mm": [
+        3.9,
+        0.0,
+        0.0
+       ],
+       "rear_point_mm": [
+        3.9,
+        0.0,
+        11.80936452636277
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "nonadjacent": [],
+  "surface_validity": [
+   {
+    "surface_id": "DOUBLET/STOP-stop",
+    "geometry": "plane",
+    "role": "APERTURE_STOP",
+    "status": "VALID"
+   },
+   {
+    "surface_id": "DOUBLET/L1-S1",
+    "geometry": "sphere",
+    "role": "REFRACTING",
+    "vertex_curvature_per_mm": -0.10203100000000001,
+    "conic": 0.0,
+    "polynomial_terms": 0,
+    "highest_order": 2,
+    "domain_radius_mm": 9.800942850702237,
+    "clear_aperture": {
+     "radius_mm": 5.2,
+     "profile_radius_mm": 5.2,
+     "defined": true,
+     "smallest_radicand": 0.7185048130545599,
+     "steepest_slope": {
+      "value_deg": 32.0433806955746,
+      "bound_deg": 32.04338069557482,
+      "radius_mm": 5.2,
+      "converged": true
+     }
+    },
+    "mechanical_support": {
+     "radius_mm": 5.6000000000000005,
+     "profile_radius_mm": 5.6000000000000005,
+     "defined": true,
+     "smallest_radicand": 0.6735322092230399,
+     "steepest_slope": {
+      "value_deg": 34.84606670605577,
+      "bound_deg": 34.846066706056014,
+      "radius_mm": 5.6000000000000005,
+      "converged": true
+     }
+    },
+    "turning_points": {
+     "radii_mm": [],
+     "complete": true
+    },
+    "status": "VALID"
+   },
+   {
+    "surface_id": "DOUBLET/L1-S2",
+    "geometry": "sphere",
+    "role": "REFRACTING",
+    "vertex_curvature_per_mm": -0.052125899999999996,
+    "conic": 0.0,
+    "polynomial_terms": 0,
+    "highest_order": 2,
+    "domain_radius_mm": 19.18432103810198,
+    "clear_aperture": {
+     "radius_mm": 5.2,
+     "profile_radius_mm": 5.2,
+     "defined": true,
+     "smallest_radicand": 0.9265293604500976,
+     "steepest_slope": {
+      "value_deg": 15.727036088807653,
+      "bound_deg": 15.727036088807777,
+      "radius_mm": 5.2,
+      "converged": true
+     }
+    },
+    "mechanical_support": {
+     "radius_mm": 5.6000000000000005,
+     "profile_radius_mm": 5.6000000000000005,
+     "defined": true,
+     "smallest_radicand": 0.9147914476225985,
+     "steepest_slope": {
+      "value_deg": 16.972042462718665,
+      "bound_deg": 16.972042462718797,
+      "radius_mm": 5.6000000000000005,
+      "converged": true
+     }
+    },
+    "turning_points": {
+     "radii_mm": [],
+     "complete": true
+    },
+    "status": "VALID"
+   },
+   {
+    "surface_id": "DOUBLET/L1-S3",
+    "geometry": "sphere",
+    "role": "REFRACTING",
+    "vertex_curvature_per_mm": -0.0299909,
+    "conic": 0.0,
+    "polynomial_terms": 0,
+    "highest_order": 2,
+    "domain_radius_mm": 33.3434475124121,
+    "clear_aperture": {
+     "radius_mm": 5.2,
+     "profile_radius_mm": 5.2,
+     "defined": true,
+     "smallest_radicand": 0.9756787616008176,
+     "steepest_slope": {
+      "value_deg": 8.972052738551639,
+      "bound_deg": 8.972052738551712,
+      "radius_mm": 5.2,
+      "converged": true
+     }
+    },
+    "mechanical_support": {
+     "radius_mm": 5.6000000000000005,
+     "profile_radius_mm": 5.6000000000000005,
+     "defined": true,
+     "smallest_radicand": 0.9717931199630784,
+     "steepest_slope": {
+      "value_deg": 9.668593264836504,
+      "bound_deg": 9.668593264836579,
+      "radius_mm": 5.6000000000000005,
+      "converged": true
+     }
+    },
+    "turning_points": {
+     "radii_mm": [],
+     "complete": true
+    },
+    "status": "VALID"
+   },
+   {
+    "surface_id": "POLYMER/L1-S1",
+    "geometry": "sag",
+    "role": "REFRACTING",
+    "vertex_curvature_per_mm": 0.106054,
+    "conic": 0.0,
+    "polynomial_terms": 7,
+    "highest_order": 16,
+    "domain_radius_mm": 9.429158730458068,
+    "clear_aperture": {
+     "radius_mm": 6.0,
+     "profile_radius_mm": 6.0,
+     "defined": true,
+     "smallest_radicand": 0.595091767024,
+     "steepest_slope": {
+      "value_deg": 28.584606376039183,
+      "bound_deg": 28.584606393114967,
+      "radius_mm": 5.262377816924004,
+      "converged": true
+     }
+    },
+    "mechanical_support": {
+     "radius_mm": 6.4,
+     "profile_radius_mm": 6.4,
+     "defined": true,
+     "smallest_radicand": 0.53930441048064,
+     "steepest_slope": {
+      "value_deg": 28.58460637607332,
+      "bound_deg": 28.584606376713126,
+      "radius_mm": 5.262381205960332,
+      "converged": true
+     }
+    },
+    "turning_points": {
+     "radii_mm": [],
+     "sag_mm": [],
+     "complete": true
+    },
+    "status": "VALID"
+   },
+   {
+    "surface_id": "POLYMER/L1-S2",
+    "geometry": "sag",
+    "role": "REFRACTING",
+    "vertex_curvature_per_mm": 0.0493405,
+    "conic": 0.0,
+    "polynomial_terms": 7,
+    "highest_order": 16,
+    "domain_radius_mm": 20.267326030340186,
+    "clear_aperture": {
+     "radius_mm": 6.0,
+     "profile_radius_mm": 6.0,
+     "defined": true,
+     "smallest_radicand": 0.912358542151,
+     "steepest_slope": {
+      "value_deg": 29.728033893302882,
+      "bound_deg": 29.728033893303294,
+      "radius_mm": 6.0,
+      "converged": true
+     }
+    },
+    "mechanical_support": {
+     "radius_mm": 6.4,
+     "profile_radius_mm": 6.4,
+     "defined": true,
+     "smallest_radicand": 0.90028349684736,
+     "steepest_slope": {
+      "value_deg": 32.98735046327048,
+      "bound_deg": 32.98735046327097,
+      "radius_mm": 6.4,
+      "converged": true
+     }
+    },
+    "turning_points": {
+     "radii_mm": [],
+     "sag_mm": [],
+     "complete": true
+    },
+    "status": "VALID"
+   }
+  ],
+  "obscuration": {
+   "central": [],
+   "noncircular_or_decentred": []
+  },
+  "summary": {
+   "status": "CLEAR",
+   "proven_conflicts": [],
+   "unresolved": [],
+   "touching": [],
+   "invalid_surfaces": []
+  }
+ },
+ "focal_length": {
+  "status": "MODELED",
+  "unit": "mm",
+  "basis": "parabasal, about the axial chief ray at the reference wavelength",
+  "value": 19.992067388224193,
+  "principal_mm": [
+   19.992011484198237,
+   19.99212329240647
+  ]
+ },
+ "fields": [
+  {
+   "field_id": "axis",
+   "angle_deg": 0.0,
+   "azimuth_deg": 0.0,
+   "direction": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "meridional_axis_uv": [
+    1.0,
+    0.0
+   ],
+   "sagittal_axis_uv": [
+    -0.0,
+    1.0
+   ],
+   "traces": [
+    {
+     "sensor_shifts_mm": [
+      0.0,
+      0.02
+     ],
+     "status": "LIT",
+     "colours": [
+      {
+       "wavelength_nm": 486.13,
+       "transmitted_dc_mm2": 31.65033849067128,
+       "clear_area_mm2": 38.46173719466684,
+       "rays": {
+        "launched": 16641,
+        "passed": 11945,
+        "lost": [
+         {
+          "reason": "OUTSIDE_CLEAR_APERTURE",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2360
+         },
+         {
+          "reason": "MISSED_ELEMENT",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2336
+         }
+        ]
+       },
+       "lit_samples": 11945.0,
+       "aim_error_pitch": 0.009738680301295153,
+       "partner_error_pitch": 0.009790096345744894,
+       "largest_phase_step_rad": 0.08702860003842838
+      },
+      {
+       "wavelength_nm": 587.56,
+       "transmitted_dc_mm2": 31.807856050299367,
+       "clear_area_mm2": 38.46173719466684,
+       "rays": {
+        "launched": 16641,
+        "passed": 11945,
+        "lost": [
+         {
+          "reason": "OUTSIDE_CLEAR_APERTURE",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2360
+         },
+         {
+          "reason": "MISSED_ELEMENT",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2336
+         }
+        ]
+       },
+       "lit_samples": 11945.0,
+       "aim_error_pitch": 0.008139003652039565,
+       "partner_error_pitch": 0.008138043994684896,
+       "largest_phase_step_rad": 0.0684801910868924
+      },
+      {
+       "wavelength_nm": 656.27,
+       "transmitted_dc_mm2": 31.873619197698744,
+       "clear_area_mm2": 38.46173719466684,
+       "rays": {
+        "launched": 16641,
+        "passed": 11945,
+        "lost": [
+         {
+          "reason": "OUTSIDE_CLEAR_APERTURE",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2360
+         },
+         {
+          "reason": "MISSED_ELEMENT",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2336
+         }
+        ]
+       },
+       "lit_samples": 11945.0,
+       "aim_error_pitch": 0.007549798691039049,
+       "partner_error_pitch": 0.007614329971958928,
+       "largest_phase_step_rad": 0.07483663293220133
+      }
+     ]
+    }
+   ],
+   "levels": [
+    {
+     "pupil_samples": 65,
+     "rays_traced": 55715,
+     "seconds": null
+    },
+    {
+     "pupil_samples": 129,
+     "rays_traced": 218765,
+     "seconds": null
+    }
+   ]
+  },
+  {
+   "field_id": "+x",
+   "angle_deg": 5.0,
+   "azimuth_deg": 0.0,
+   "direction": [
+    0.08715574274765817,
+    0.0,
+    0.9961946980917455
+   ],
+   "meridional_axis_uv": [
+    1.0,
+    0.0
+   ],
+   "sagittal_axis_uv": [
+    -0.0,
+    1.0
+   ],
+   "traces": [
+    {
+     "sensor_shifts_mm": [
+      0.0,
+      0.02
+     ],
+     "status": "LIT",
+     "colours": [
+      {
+       "wavelength_nm": 486.13,
+       "transmitted_dc_mm2": 31.545315573509082,
+       "clear_area_mm2": 38.34582069914503,
+       "rays": {
+        "launched": 16641,
+        "passed": 11909,
+        "lost": [
+         {
+          "reason": "OUTSIDE_CLEAR_APERTURE",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2360
+         },
+         {
+          "reason": "MISSED_ELEMENT",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2372
+         }
+        ]
+       },
+       "lit_samples": 11909.0,
+       "aim_error_pitch": 0.0009917226993176177,
+       "partner_error_pitch": 0.0010054512340145075,
+       "largest_phase_step_rad": 0.0981516320617112
+      },
+      {
+       "wavelength_nm": 587.56,
+       "transmitted_dc_mm2": 31.702400701586278,
+       "clear_area_mm2": 38.34582069914503,
+       "rays": {
+        "launched": 16641,
+        "passed": 11909,
+        "lost": [
+         {
+          "reason": "OUTSIDE_CLEAR_APERTURE",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2360
+         },
+         {
+          "reason": "MISSED_ELEMENT",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2372
+         }
+        ]
+       },
+       "lit_samples": 11909.0,
+       "aim_error_pitch": 0.0016215541803890855,
+       "partner_error_pitch": 0.0017336916225102752,
+       "largest_phase_step_rad": 0.10741244261141758
+      },
+      {
+       "wavelength_nm": 656.27,
+       "transmitted_dc_mm2": 31.767982196768674,
+       "clear_area_mm2": 38.34582069914503,
+       "rays": {
+        "launched": 16641,
+        "passed": 11909,
+        "lost": [
+         {
+          "reason": "OUTSIDE_CLEAR_APERTURE",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2360
+         },
+         {
+          "reason": "MISSED_ELEMENT",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2372
+         }
+        ]
+       },
+       "lit_samples": 11909.0,
+       "aim_error_pitch": 0.001842782095761455,
+       "partner_error_pitch": 0.0018955577874190759,
+       "largest_phase_step_rad": 0.09857501291304771
+      }
+     ]
+    }
+   ],
+   "levels": [
+    {
+     "pupil_samples": 65,
+     "rays_traced": 55489,
+     "seconds": null
+    },
+    {
+     "pupil_samples": 129,
+     "rays_traced": 218571,
+     "seconds": null
+    }
+   ]
+  },
+  {
+   "field_id": "-x",
+   "angle_deg": 5.0,
+   "azimuth_deg": 180.0,
+   "direction": [
+    -0.08715574274765817,
+    0.0,
+    0.9961946980917455
+   ],
+   "meridional_axis_uv": [
+    -1.0,
+    0.0
+   ],
+   "sagittal_axis_uv": [
+    -0.0,
+    -1.0
+   ],
+   "traces": [
+    {
+     "sensor_shifts_mm": [
+      0.0,
+      0.02
+     ],
+     "status": "LIT",
+     "colours": [
+      {
+       "wavelength_nm": 486.13,
+       "transmitted_dc_mm2": 31.544739490762783,
+       "clear_area_mm2": 38.34582069914503,
+       "rays": {
+        "launched": 16641,
+        "passed": 11909,
+        "lost": [
+         {
+          "reason": "OUTSIDE_CLEAR_APERTURE",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2360
+         },
+         {
+          "reason": "MISSED_ELEMENT",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2372
+         }
+        ]
+       },
+       "lit_samples": 11909.0,
+       "aim_error_pitch": 0.0009407442817209181,
+       "partner_error_pitch": 0.0008086383017402445,
+       "largest_phase_step_rad": 0.2582712336265054
+      },
+      {
+       "wavelength_nm": 587.56,
+       "transmitted_dc_mm2": 31.701831248819076,
+       "clear_area_mm2": 38.34582069914503,
+       "rays": {
+        "launched": 16641,
+        "passed": 11909,
+        "lost": [
+         {
+          "reason": "OUTSIDE_CLEAR_APERTURE",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2360
+         },
+         {
+          "reason": "MISSED_ELEMENT",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2372
+         }
+        ]
+       },
+       "lit_samples": 11909.0,
+       "aim_error_pitch": 0.0015426704328628821,
+       "partner_error_pitch": 0.0015450831856878536,
+       "largest_phase_step_rad": 0.14074998912023942
+      },
+      {
+       "wavelength_nm": 656.27,
+       "transmitted_dc_mm2": 31.767414659712966,
+       "clear_area_mm2": 38.34582069914503,
+       "rays": {
+        "launched": 16641,
+        "passed": 11909,
+        "lost": [
+         {
+          "reason": "OUTSIDE_CLEAR_APERTURE",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2360
+         },
+         {
+          "reason": "MISSED_ELEMENT",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2372
+         }
+        ]
+       },
+       "lit_samples": 11909.0,
+       "aim_error_pitch": 0.001803771124481527,
+       "partner_error_pitch": 0.0018360929149895714,
+       "largest_phase_step_rad": 0.13073793268784947
+      }
+     ]
+    }
+   ],
+   "levels": [
+    {
+     "pupil_samples": 65,
+     "rays_traced": 55485,
+     "seconds": null
+    },
+    {
+     "pupil_samples": 129,
+     "rays_traced": 218571,
+     "seconds": null
+    }
+   ]
+  },
+  {
+   "field_id": "+y",
+   "angle_deg": 5.0,
+   "azimuth_deg": 90.0,
+   "direction": [
+    0.0,
+    0.08715574274765817,
+    0.9961946980917455
+   ],
+   "meridional_axis_uv": [
+    0.0,
+    1.0
+   ],
+   "sagittal_axis_uv": [
+    -1.0,
+    0.0
+   ],
+   "traces": [
+    {
+     "sensor_shifts_mm": [
+      0.0,
+      0.02
+     ],
+     "status": "LIT",
+     "colours": [
+      {
+       "wavelength_nm": 486.13,
+       "transmitted_dc_mm2": 31.545036476585388,
+       "clear_area_mm2": 38.34582069914503,
+       "rays": {
+        "launched": 16641,
+        "passed": 11909,
+        "lost": [
+         {
+          "reason": "OUTSIDE_CLEAR_APERTURE",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2360
+         },
+         {
+          "reason": "MISSED_ELEMENT",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2372
+         }
+        ]
+       },
+       "lit_samples": 11909.0,
+       "aim_error_pitch": 0.0009545322819470858,
+       "partner_error_pitch": 0.0009266097727392765,
+       "largest_phase_step_rad": 0.17274425234136181
+      },
+      {
+       "wavelength_nm": 587.56,
+       "transmitted_dc_mm2": 31.702124878811443,
+       "clear_area_mm2": 38.34582069914503,
+       "rays": {
+        "launched": 16641,
+        "passed": 11909,
+        "lost": [
+         {
+          "reason": "OUTSIDE_CLEAR_APERTURE",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2360
+         },
+         {
+          "reason": "MISSED_ELEMENT",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2372
+         }
+        ]
+       },
+       "lit_samples": 11909.0,
+       "aim_error_pitch": 0.0015970793996060277,
+       "partner_error_pitch": 0.001699832766274943,
+       "largest_phase_step_rad": 0.1260842671226311
+      },
+      {
+       "wavelength_nm": 656.27,
+       "transmitted_dc_mm2": 31.767707324087866,
+       "clear_area_mm2": 38.34582069914503,
+       "rays": {
+        "launched": 16641,
+        "passed": 11909,
+        "lost": [
+         {
+          "reason": "OUTSIDE_CLEAR_APERTURE",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2360
+         },
+         {
+          "reason": "MISSED_ELEMENT",
+          "at": "DOUBLET/STOP-stop",
+          "rays": 2372
+         }
+        ]
+       },
+       "lit_samples": 11909.0,
+       "aim_error_pitch": 0.001841470573828697,
+       "partner_error_pitch": 0.0018903786766118998,
+       "largest_phase_step_rad": 0.11673071659581924
+      }
+     ]
+    }
+   ],
+   "levels": [
+    {
+     "pupil_samples": 65,
+     "rays_traced": 55484,
+     "seconds": null
+    },
+    {
+     "pupil_samples": 129,
+     "rays_traced": 218571,
+     "seconds": null
+    }
+   ]
+  }
+ ],
+ "positions": [
+  {
+   "sensor_shift_mm": 0.0,
+   "fields": [
+    {
+     "field_id": "axis",
+     "chief_ray": {
+      "status": "MODELED",
+      "unit": "mm",
+      "basis": "geometric ray through the stop centre at the reference wavelength",
+      "value": [
+       0.015222337693186967,
+       0.0
+      ],
+      "direction": [
+       0.0006550397496902175,
+       0.0,
+       0.9999997854614402
+      ],
+      "incidence_deg": 0.03753101575063358,
+      "inside_sensor": true
+     },
+     "distortion": {
+      "measured_focal_length": {
+       "status": "UNAVAILABLE",
+       "unit": "1",
+       "reason": "ON_AXIS",
+       "message": "distortion is relative to a non-zero ideal image height",
+       "missing": [],
+       "cause": "MODEL"
+      },
+      "prescribed_focal_length": {
+       "status": "UNAVAILABLE",
+       "unit": "1",
+       "reason": "ON_AXIS",
+       "message": "distortion is relative to a non-zero ideal image height",
+       "missing": [],
+       "cause": "MODEL"
+      }
+     },
+     "mtf": [
+      {
+       "frequency_cyc_per_mm": 50.0,
+       "meridional": {
+        "status": "MODELED",
+        "unit": "1",
+        "basis": "modulus of the flux-weighted complex transfer over all colours",
+        "value": 0.49461181850330105,
+        "numerical": {
+         "pupil_samples": [
+          65,
+          129
+         ],
+         "values": [
+          0.4917957534351995,
+          0.49461181850330105
+         ],
+         "differences": [
+          0.0028160650681015587
+         ],
+         "tolerance": 0.005,
+         "levels_crossed": [],
+         "converged": true
+        },
+        "transfer": [
+         0.4742115113125325,
+         0.1405855381674314
+        ]
+       },
+       "sagittal": {
+        "status": "MODELED",
+        "unit": "1",
+        "basis": "modulus of the flux-weighted complex transfer over all colours",
+        "value": 0.5010840938439095,
+        "numerical": {
+         "pupil_samples": [
+          65,
+          129
+         ],
+         "values": [
+          0.49900116852766,
+          0.5010840938439095
+         ],
+         "differences": [
+          0.0020829253162494843
+         ],
+         "tolerance": 0.005,
+         "levels_crossed": [],
+         "converged": true
+        },
+        "transfer": [
+         0.5010840278416948,
+         -0.0002571873160739797
+        ]
+       }
+      }
+     ],
+     "relative_illumination": {
+      "status": "MODELED",
+      "unit": "1",
+      "basis": "colour-summed projected irradiance over the same sum at the axial image point",
+      "value": 1.0,
+      "numerical": {
+       "pupil_samples": [
+        65,
+        129
+       ],
+       "values": [
+        1.0,
+        1.0
+       ],
+       "differences": [
+        0.0
+       ],
+       "tolerance": 0.01,
+       "levels_crossed": [],
+       "converged": true
+      },
+      "projected_irradiance": {
+       "status": "MODELED",
+       "unit": "sr",
+       "basis": "weighted sum over colours of the integral of T du dv",
+       "value": 0.07947274256383319,
+       "numerical": {
+        "pupil_samples": [
+         65,
+         129
+        ],
+        "values": [
+         0.0795969206997537,
+         0.07947274256383319
+        ],
+        "relative_differences": [
+         0.0015625248596494903
+        ],
+        "tolerance": 0.01,
+        "levels_crossed": [],
+        "converged": true
+       }
+      }
+     }
+    },
+    {
+     "field_id": "+x",
+     "chief_ray": {
+      "status": "MODELED",
+      "unit": "mm",
+      "basis": "geometric ray through the stop centre at the reference wavelength",
+      "value": [
+       1.763762381408706,
+       0.0
+      ],
+      "direction": [
+       0.02605472275474065,
+       0.0,
+       0.9996605180871022
+      ],
+      "incidence_deg": 1.492994602275241,
+      "inside_sensor": true
+     },
+     "distortion": {
+      "measured_focal_length": {
+       "status": "MODELED",
+       "unit": "1",
+       "basis": "(displacement - ideal) / |ideal|, split along and across the ideal image vector",
+       "value": -0.0003082840290362773,
+       "across": 0.0,
+       "magnitude": 0.00030828402903627727,
+       "ideal_mm": [
+        1.7490792569159448,
+        0.0
+       ],
+       "displacement_mm": [
+        1.748540043715519,
+        0.0
+       ]
+      },
+      "prescribed_focal_length": {
+       "status": "MODELED",
+       "unit": "1",
+       "basis": "(displacement - ideal) / |ideal|, split along and across the ideal image vector",
+       "value": -0.000704792342950637,
+       "across": 0.0,
+       "magnitude": 0.000704792342950637,
+       "ideal_mm": [
+        1.74977327051848,
+        0.0
+       ],
+       "displacement_mm": [
+        1.748540043715519,
+        0.0
+       ]
+      }
+     },
+     "mtf": [
+      {
+       "frequency_cyc_per_mm": 50.0,
+       "meridional": {
+        "status": "MODELED",
+        "unit": "1",
+        "basis": "modulus of the flux-weighted complex transfer over all colours",
+        "value": 0.6903229164782123,
+        "numerical": {
+         "pupil_samples": [
+          65,
+          129
+         ],
+         "values": [
+          0.6896961087410457,
+          0.6903229164782123
+         ],
+         "differences": [
+          0.0006268077371666125
+         ],
+         "tolerance": 0.005,
+         "levels_crossed": [],
+         "converged": true
+        },
+        "transfer": [
+         0.6745469866638415,
+         0.14673817430279035
+        ]
+       },
+       "sagittal": {
+        "status": "MODELED",
+        "unit": "1",
+        "basis": "modulus of the flux-weighted complex transfer over all colours",
+        "value": 0.8562362065256724,
+        "numerical": {
+         "pupil_samples": [
+          65,
+          129
+         ],
+         "values": [
+          0.8578058196989302,
+          0.8562362065256724
+         ],
+         "differences": [
+          0.0015696131732577667
+         ],
+         "tolerance": 0.005,
+         "levels_crossed": [],
+         "converged": true
+        },
+        "transfer": [
+         0.8562362038066131,
+         6.823718919860499e-05
+        ]
+       }
+      }
+     ],
+     "relative_illumination": {
+      "status": "MODELED",
+      "unit": "1",
+      "basis": "colour-summed projected irradiance over the same sum at the axial image point",
+      "value": 0.9855270448861025,
+      "numerical": {
+       "pupil_samples": [
+        65,
+        129
+       ],
+       "values": [
+        0.9849848509690715,
+        0.9855270448861025
+       ],
+       "differences": [
+        0.0005421939170310308
+       ],
+       "tolerance": 0.01,
+       "levels_crossed": [],
+       "converged": true
+      },
+      "projected_irradiance": {
+       "status": "MODELED",
+       "unit": "sr",
+       "basis": "weighted sum over colours of the integral of T du dv",
+       "value": 0.0783225371279285,
+       "numerical": {
+        "pupil_samples": [
+         65,
+         129
+        ],
+        "values": [
+         0.0784017610730439,
+         0.0783225371279285
+        ],
+        "relative_differences": [
+         0.00101150892221488
+        ],
+        "tolerance": 0.01,
+        "levels_crossed": [],
+        "converged": true
+       }
+      }
+     }
+    },
+    {
+     "field_id": "-x",
+     "chief_ray": {
+      "status": "MODELED",
+      "unit": "mm",
+      "basis": "geometric ray through the stop centre at the reference wavelength",
+      "value": [
+       -1.7355290703181006,
+       0.0
+      ],
+      "direction": [
+       -0.024892526303065536,
+       0.0,
+       0.999690133058365
+      ],
+      "incidence_deg": 1.4263840313799587,
+      "inside_sensor": true
+     },
+     "distortion": {
+      "measured_focal_length": {
+       "status": "MODELED",
+       "unit": "1",
+       "basis": "(displacement - ideal) / |ideal|, split along and across the ideal image vector",
+       "value": 0.0009560179098408678,
+       "across": 0.0,
+       "magnitude": 0.0009560179098408679,
+       "ideal_mm": [
+        -1.7490792569159448,
+        0.0
+       ],
+       "displacement_mm": [
+        -1.7507514080112876,
+        0.0
+       ]
+      },
+      "prescribed_focal_length": {
+       "status": "MODELED",
+       "unit": "1",
+       "basis": "(displacement - ideal) / |ideal|, split along and across the ideal image vector",
+       "value": 0.0005590081351040827,
+       "across": 0.0,
+       "magnitude": 0.0005590081351040826,
+       "ideal_mm": [
+        -1.74977327051848,
+        0.0
+       ],
+       "displacement_mm": [
+        -1.7507514080112876,
+        0.0
+       ]
+      }
+     },
+     "mtf": [
+      {
+       "frequency_cyc_per_mm": 50.0,
+       "meridional": {
+        "status": "MODELED",
+        "unit": "1",
+        "basis": "modulus of the flux-weighted complex transfer over all colours",
+        "value": 0.18052100367240795,
+        "numerical": {
+         "pupil_samples": [
+          65,
+          129
+         ],
+         "values": [
+          0.1798808926346857,
+          0.18052100367240795
+         ],
+         "differences": [
+          0.0006401110377222408
+         ],
+         "tolerance": 0.005,
+         "levels_crossed": [],
+         "converged": true
+        },
+        "transfer": [
+         0.05675455721752458,
+         0.1713673043551081
+        ]
+       },
+       "sagittal": {
+        "status": "MODELED",
+        "unit": "1",
+        "basis": "modulus of the flux-weighted complex transfer over all colours",
+        "value": 0.704131092175514,
+        "numerical": {
+         "pupil_samples": [
+          65,
+          129
+         ],
+         "values": [
+          0.7056048261357064,
+          0.704131092175514
+         ],
+         "differences": [
+          0.0014737339601924582
+         ],
+         "tolerance": 0.005,
+         "levels_crossed": [],
+         "converged": true
+        },
+        "transfer": [
+         0.704131090232226,
+         -5.23130866118328e-05
+        ]
+       }
+      }
+     ],
+     "relative_illumination": {
+      "status": "MODELED",
+      "unit": "1",
+      "basis": "colour-summed projected irradiance over the same sum at the axial image point",
+      "value": 0.9818709705303971,
+      "numerical": {
+       "pupil_samples": [
+        65,
+        129
+       ],
+       "values": [
+        0.9794273994547661,
+        0.9818709705303971
+       ],
+       "differences": [
+        0.002443571075630979
+       ],
+       "tolerance": 0.01,
+       "levels_crossed": [],
+       "converged": true
+      },
+      "projected_irradiance": {
+       "status": "MODELED",
+       "unit": "sr",
+       "basis": "weighted sum over colours of the integral of T du dv",
+       "value": 0.07803197887186329,
+       "numerical": {
+        "pupil_samples": [
+         65,
+         129
+        ],
+        "values": [
+         0.077959405045567,
+         0.07803197887186329
+        ],
+        "relative_differences": [
+         0.0009300523624482416
+        ],
+        "tolerance": 0.01,
+        "levels_crossed": [],
+        "converged": true
+       }
+      }
+     }
+    },
+    {
+     "field_id": "+y",
+     "chief_ray": {
+      "status": "MODELED",
+      "unit": "mm",
+      "basis": "geometric ray through the stop centre at the reference wavelength",
+      "value": [
+       0.014911258628145818,
+       1.7496421144601886
+      ],
+      "direction": [
+       0.0006305449554082172,
+       0.025473415724347335,
+       0.9996753010374888
+      ],
+      "incidence_deg": 1.4601243132204023,
+      "inside_sensor": true
+     },
+     "distortion": {
+      "measured_focal_length": {
+       "status": "MODELED",
+       "unit": "1",
+       "basis": "(displacement - ideal) / |ideal|, split along and across the ideal image vector",
+       "value": 0.00032180219507962416,
+       "across": 0.00017785304114214753,
+       "magnitude": 0.00036767969348547774,
+       "ideal_mm": [
+        0.0,
+        1.7490792569159448
+       ],
+       "displacement_mm": [
+        -0.0003110790650411484,
+        1.7496421144601886
+       ]
+      },
+      "prescribed_focal_length": {
+       "status": "MODELED",
+       "unit": "1",
+       "basis": "(displacement - ideal) / |ideal|, split along and across the ideal image vector",
+       "value": -7.495603030479526e-05,
+       "across": 0.0001777824991857212,
+       "magnitude": 0.0001929378747052386,
+       "ideal_mm": [
+        0.0,
+        1.74977327051848
+       ],
+       "displacement_mm": [
+        -0.0003110790650411484,
+        1.7496421144601886
+       ]
+      }
+     },
+     "mtf": [
+      {
+       "frequency_cyc_per_mm": 50.0,
+       "meridional": {
+        "status": "MODELED",
+        "unit": "1",
+        "basis": "modulus of the flux-weighted complex transfer over all colours",
+        "value": 0.2701102980145665,
+        "numerical": {
+         "pupil_samples": [
+          65,
+          129
+         ],
+         "values": [
+          0.2688953159323376,
+          0.2701102980145665
+         ],
+         "differences": [
+          0.001214982082228866
+         ],
+         "tolerance": 0.005,
+         "levels_crossed": [],
+         "converged": true
+        },
+        "transfer": [
+         0.26997043178822605,
+         0.008691320589916889
+        ]
+       },
+       "sagittal": {
+        "status": "MODELED",
+        "unit": "1",
+        "basis": "modulus of the flux-weighted complex transfer over all colours",
+        "value": 0.7590694535026266,
+        "numerical": {
+         "pupil_samples": [
+          65,
+          129
+         ],
+         "values": [
+          0.7603811639479808,
+          0.7590694535026266
+         ],
+         "differences": [
+          0.001311710445354275
+         ],
+         "tolerance": 0.005,
+         "levels_crossed": [],
+         "converged": true
+        },
+        "transfer": [
+         0.6992731234855938,
+         -0.2953024449805278
+        ]
+       }
+      }
+     ],
+     "relative_illumination": {
+      "status": "MODELED",
+      "unit": "1",
+      "basis": "colour-summed projected irradiance over the same sum at the axial image point",
+      "value": 0.9836862719489614,
+      "numerical": {
+       "pupil_samples": [
+        65,
+        129
+       ],
+       "values": [
+        0.98302651692983,
+        0.9836862719489614
+       ],
+       "differences": [
+        0.0006597550191314028
+       ],
+       "tolerance": 0.01,
+       "levels_crossed": [],
+       "converged": true
+      },
+      "projected_irradiance": {
+       "status": "MODELED",
+       "unit": "sr",
+       "basis": "weighted sum over colours of the integral of T du dv",
+       "value": 0.07817624585417661,
+       "numerical": {
+        "pupil_samples": [
+         65,
+         129
+        ],
+        "values": [
+         0.07824588371381877,
+         0.07817624585417661
+        ],
+        "relative_differences": [
+         0.0008907802988142588
+        ],
+        "tolerance": 0.01,
+        "levels_crossed": [],
+        "converged": true
+       }
+      }
+     }
+    }
+   ],
+   "extremes": {
+    "distortion": {
+     "field_id": "-x",
+     "value": 0.0009560179098408678,
+     "fields_without_value": []
+    },
+    "mtf": [
+     {
+      "frequency_cyc_per_mm": 50.0,
+      "meridional": {
+       "field_id": "-x",
+       "value": 0.18052100367240795,
+       "fields_without_value": []
+      },
+      "sagittal": {
+       "field_id": "axis",
+       "value": 0.5010840938439095,
+       "fields_without_value": []
+      }
+     }
+    ],
+    "relative_illumination": {
+     "field_id": "-x",
+     "value": 0.9818709705303971,
+     "fields_without_value": []
+    }
+   }
+  },
+  {
+   "sensor_shift_mm": 0.02,
+   "fields": [
+    {
+     "field_id": "axis",
+     "chief_ray": {
+      "status": "MODELED",
+      "unit": "mm",
+      "basis": "geometric ray through the stop centre at the reference wavelength",
+      "value": [
+       0.0152354384909914,
+       0.0
+      ],
+      "direction": [
+       0.0006550397496902175,
+       0.0,
+       0.9999997854614402
+      ],
+      "incidence_deg": 0.03753101575063358,
+      "inside_sensor": true
+     },
+     "distortion": {
+      "measured_focal_length": {
+       "status": "UNAVAILABLE",
+       "unit": "1",
+       "reason": "ON_AXIS",
+       "message": "distortion is relative to a non-zero ideal image height",
+       "missing": [],
+       "cause": "MODEL"
+      },
+      "prescribed_focal_length": {
+       "status": "UNAVAILABLE",
+       "unit": "1",
+       "reason": "ON_AXIS",
+       "message": "distortion is relative to a non-zero ideal image height",
+       "missing": [],
+       "cause": "MODEL"
+      }
+     },
+     "mtf": [
+      {
+       "frequency_cyc_per_mm": 50.0,
+       "meridional": {
+        "status": "MODELED",
+        "unit": "1",
+        "basis": "modulus of the flux-weighted complex transfer over all colours",
+        "value": 0.7446003167848847,
+        "numerical": {
+         "pupil_samples": [
+          65,
+          129
+         ],
+         "values": [
+          0.7416624233683741,
+          0.7446003167848847
+         ],
+         "differences": [
+          0.0029378934165106285
+         ],
+         "tolerance": 0.005,
+         "levels_crossed": [],
+         "converged": true
+        },
+        "transfer": [
+         0.6858258868389666,
+         0.28995255594268454
+        ]
+       },
+       "sagittal": {
+        "status": "MODELED",
+        "unit": "1",
+        "basis": "modulus of the flux-weighted complex transfer over all colours",
+        "value": 0.7654389705011893,
+        "numerical": {
+         "pupil_samples": [
+          65,
+          129
+         ],
+         "values": [
+          0.762743009326193,
+          0.7654389705011893
+         ],
+         "differences": [
+          0.002695961174996264
+         ],
+         "tolerance": 0.005,
+         "levels_crossed": [],
+         "converged": true
+        },
+        "transfer": [
+         0.7654389587612409,
+         -0.00013406128363202112
+        ]
+       }
+      }
+     ],
+     "relative_illumination": {
+      "status": "MODELED",
+      "unit": "1",
+      "basis": "colour-summed projected irradiance over the same sum at the axial image point",
+      "value": 1.0,
+      "numerical": {
+       "pupil_samples": [
+        65,
+        129
+       ],
+       "values": [
+        1.0,
+        1.0
+       ],
+       "differences": [
+        0.0
+       ],
+       "tolerance": 0.01,
+       "levels_crossed": [],
+       "converged": true
+      },
+      "projected_irradiance": {
+       "status": "MODELED",
+       "unit": "sr",
+       "basis": "weighted sum over colours of the integral of T du dv",
+       "value": 0.07940068998026448,
+       "numerical": {
+        "pupil_samples": [
+         65,
+         129
+        ],
+        "values": [
+         0.07954544030877093,
+         0.07940068998026448
+        ],
+        "relative_differences": [
+         0.0018230361542504953
+        ],
+        "tolerance": 0.01,
+        "levels_crossed": [],
+        "converged": true
+       }
+      }
+     }
+    },
+    {
+     "field_id": "+x",
+     "chief_ray": {
+      "status": "MODELED",
+      "unit": "mm",
+      "basis": "geometric ray through the stop centre at the reference wavelength",
+      "value": [
+       1.7642836528260188,
+       0.0
+      ],
+      "direction": [
+       0.02605472275474065,
+       0.0,
+       0.9996605180871022
+      ],
+      "incidence_deg": 1.492994602275241,
+      "inside_sensor": true
+     },
+     "distortion": {
+      "measured_focal_length": {
+       "status": "MODELED",
+       "unit": "1",
+       "basis": "(displacement - ideal) / |ideal|, split along and across the ideal image vector",
+       "value": -1.7747955556963486e-05,
+       "across": 0.0,
+       "magnitude": 1.7747955556963482e-05,
+       "ideal_mm": [
+        1.7490792569159448,
+        0.0
+       ],
+       "displacement_mm": [
+        1.7490482143350274,
+        0.0
+       ]
+      },
+      "prescribed_focal_length": {
+       "status": "MODELED",
+       "unit": "1",
+       "basis": "(displacement - ideal) / |ideal|, split along and across the ideal image vector",
+       "value": -0.000414371504965212,
+       "across": 0.0,
+       "magnitude": 0.000414371504965212,
+       "ideal_mm": [
+        1.74977327051848,
+        0.0
+       ],
+       "displacement_mm": [
+        1.7490482143350274,
+        0.0
+       ]
+      }
+     },
+     "mtf": [
+      {
+       "frequency_cyc_per_mm": 50.0,
+       "meridional": {
+        "status": "MODELED",
+        "unit": "1",
+        "basis": "modulus of the flux-weighted complex transfer over all colours",
+        "value": 0.7833273889326412,
+        "numerical": {
+         "pupil_samples": [
+          65,
+          129
+         ],
+         "values": [
+          0.783428362033079,
+          0.7833273889326412
+         ],
+         "differences": [
+          0.00010097310043777341
+         ],
+         "tolerance": 0.005,
+         "levels_crossed": [],
+         "converged": true
+        },
+        "transfer": [
+         0.7629534623215074,
+         0.17749313390566293
+        ]
+       },
+       "sagittal": {
+        "status": "MODELED",
+        "unit": "1",
+        "basis": "modulus of the flux-weighted complex transfer over all colours",
+        "value": 0.7215478302807107,
+        "numerical": {
+         "pupil_samples": [
+          65,
+          129
+         ],
+         "values": [
+          0.7227804731006905,
+          0.7215478302807107
+         ],
+         "differences": [
+          0.0012326428199798123
+         ],
+         "tolerance": 0.005,
+         "levels_crossed": [],
+         "converged": true
+        },
+        "transfer": [
+         0.7215478178741431,
+         0.0001338053196796272
+        ]
+       }
+      }
+     ],
+     "relative_illumination": {
+      "status": "MODELED",
+      "unit": "1",
+      "basis": "colour-summed projected irradiance over the same sum at the axial image point",
+      "value": 0.9857718098291954,
+      "numerical": {
+       "pupil_samples": [
+        65,
+        129
+       ],
+       "values": [
+        0.9853027085434128,
+        0.9857718098291954
+       ],
+       "differences": [
+        0.0004691012857825916
+       ],
+       "tolerance": 0.01,
+       "levels_crossed": [],
+       "converged": true
+      },
+      "projected_irradiance": {
+       "status": "MODELED",
+       "unit": "sr",
+       "basis": "weighted sum over colours of the integral of T du dv",
+       "value": 0.07827096186353218,
+       "numerical": {
+        "pupil_samples": [
+         65,
+         129
+        ],
+        "values": [
+         0.07837633778851037,
+         0.07827096186353218
+        ],
+        "relative_differences": [
+         0.0013462965379411357
+        ],
+        "tolerance": 0.01,
+        "levels_crossed": [],
+        "converged": true
+       }
+      }
+     }
+    },
+    {
+     "field_id": "-x",
+     "chief_ray": {
+      "status": "MODELED",
+      "unit": "mm",
+      "basis": "geometric ray through the stop centre at the reference wavelength",
+      "value": [
+       -1.7360270751593991,
+       0.0
+      ],
+      "direction": [
+       -0.024892526303065536,
+       0.0,
+       0.999690133058365
+      ],
+      "incidence_deg": 1.4263840313799587,
+      "inside_sensor": true
+     },
+     "distortion": {
+      "measured_focal_length": {
+       "status": "MODELED",
+       "unit": "1",
+       "basis": "(displacement - ideal) / |ideal|, split along and across the ideal image vector",
+       "value": 0.0012482320202546826,
+       "across": 0.0,
+       "magnitude": 0.0012482320202546826,
+       "ideal_mm": [
+        -1.7490792569159448,
+        0.0
+       ],
+       "displacement_mm": [
+        -1.7512625136503905,
+        0.0
+       ]
+      },
+      "prescribed_focal_length": {
+       "status": "MODELED",
+       "unit": "1",
+       "basis": "(displacement - ideal) / |ideal|, split along and across the ideal image vector",
+       "value": 0.0008511063444632312,
+       "across": 0.0,
+       "magnitude": 0.0008511063444632311,
+       "ideal_mm": [
+        -1.74977327051848,
+        0.0
+       ],
+       "displacement_mm": [
+        -1.7512625136503905,
+        0.0
+       ]
+      }
+     },
+     "mtf": [
+      {
+       "frequency_cyc_per_mm": 50.0,
+       "meridional": {
+        "status": "MODELED",
+        "unit": "1",
+        "basis": "modulus of the flux-weighted complex transfer over all colours",
+        "value": 0.20132291106250325,
+        "numerical": {
+         "pupil_samples": [
+          65,
+          129
+         ],
+         "values": [
+          0.19994806087445507,
+          0.20132291106250325
+         ],
+         "differences": [
+          0.0013748501880481712
+         ],
+         "tolerance": 0.005,
+         "levels_crossed": [],
+         "converged": true
+        },
+        "transfer": [
+         0.19824672174723126,
+         0.0350592617600036
+        ]
+       },
+       "sagittal": {
+        "status": "MODELED",
+        "unit": "1",
+        "basis": "modulus of the flux-weighted complex transfer over all colours",
+        "value": 0.7836659921096295,
+        "numerical": {
+         "pupil_samples": [
+          65,
+          129
+         ],
+         "values": [
+          0.785423292112378,
+          0.7836659921096295
+         ],
+         "differences": [
+          0.0017573000027485408
+         ],
+         "tolerance": 0.005,
+         "levels_crossed": [],
+         "converged": true
+        },
+        "transfer": [
+         0.7836659917051789,
+         2.5177537940854323e-05
+        ]
+       }
+      }
+     ],
+     "relative_illumination": {
+      "status": "MODELED",
+      "unit": "1",
+      "basis": "colour-summed projected irradiance over the same sum at the axial image point",
+      "value": 0.9822313643108398,
+      "numerical": {
+       "pupil_samples": [
+        65,
+        129
+       ],
+       "values": [
+        0.9795774746210941,
+        0.9822313643108398
+       ],
+       "differences": [
+        0.00265388968974567
+       ],
+       "tolerance": 0.01,
+       "levels_crossed": [],
+       "converged": true
+      },
+      "projected_irradiance": {
+       "status": "MODELED",
+       "unit": "sr",
+       "basis": "weighted sum over colours of the integral of T du dv",
+       "value": 0.0779898480465372,
+       "numerical": {
+        "pupil_samples": [
+         65,
+         129
+        ],
+        "values": [
+         0.07792092153528882,
+         0.0779898480465372
+        ],
+        "relative_differences": [
+         0.0008837882490456802
+        ],
+        "tolerance": 0.01,
+        "levels_crossed": [],
+        "converged": true
+       }
+      }
+     }
+    },
+    {
+     "field_id": "+y",
+     "chief_ray": {
+      "status": "MODELED",
+      "unit": "mm",
+      "basis": "geometric ray through the stop centre at the reference wavelength",
+      "value": [
+       0.014923873623329833,
+       1.750151748252239
+      ],
+      "direction": [
+       0.0006305449554082172,
+       0.025473415724347335,
+       0.9996753010374888
+      ],
+      "incidence_deg": 1.4601243132204023,
+      "inside_sensor": true
+     },
+     "distortion": {
+      "measured_focal_length": {
+       "status": "MODELED",
+       "unit": "1",
+       "basis": "(displacement - ideal) / |ideal|, split along and across the ideal image vector",
+       "value": 0.0006131748072899474,
+       "across": 0.00017813078877336472,
+       "magnitude": 0.0006385248015575317,
+       "ideal_mm": [
+        0.0,
+        1.7490792569159448
+       ],
+       "displacement_mm": [
+        -0.0003115648676615679,
+        1.750151748252239
+       ]
+      },
+      "prescribed_focal_length": {
+       "status": "MODELED",
+       "unit": "1",
+       "basis": "(displacement - ideal) / |ideal|, split along and across the ideal image vector",
+       "value": 0.00021630101461478975,
+       "across": 0.00017806013665373185,
+       "magnitude": 0.0002801634187193844,
+       "ideal_mm": [
+        0.0,
+        1.74977327051848
+       ],
+       "displacement_mm": [
+        -0.0003115648676615679,
+        1.750151748252239
+       ]
+      }
+     },
+     "mtf": [
+      {
+       "frequency_cyc_per_mm": 50.0,
+       "meridional": {
+        "status": "MODELED",
+        "unit": "1",
+        "basis": "modulus of the flux-weighted complex transfer over all colours",
+        "value": 0.5290722816784096,
+        "numerical": {
+         "pupil_samples": [
+          65,
+          129
+         ],
+         "values": [
+          0.5280877028615222,
+          0.5290722816784096
+         ],
+         "differences": [
+          0.0009845788168874048
+         ],
+         "tolerance": 0.005,
+         "levels_crossed": [],
+         "converged": true
+        },
+        "transfer": [
+         0.5224512480459309,
+         -0.0834396348005402
+        ]
+       },
+       "sagittal": {
+        "status": "MODELED",
+        "unit": "1",
+        "basis": "modulus of the flux-weighted complex transfer over all colours",
+        "value": 0.7367925093456545,
+        "numerical": {
+         "pupil_samples": [
+          65,
+          129
+         ],
+         "values": [
+          0.7377908482786463,
+          0.7367925093456545
+         ],
+         "differences": [
+          0.000998338932991727
+         ],
+         "tolerance": 0.005,
+         "levels_crossed": [],
+         "converged": true
+        },
+        "transfer": [
+         0.6799536831025386,
+         -0.2837713704078674
+        ]
+       }
+      }
+     ],
+     "relative_illumination": {
+      "status": "MODELED",
+      "unit": "1",
+      "basis": "colour-summed projected irradiance over the same sum at the axial image point",
+      "value": 0.9839633689590715,
+      "numerical": {
+       "pupil_samples": [
+        65,
+        129
+       ],
+       "values": [
+        0.9825910766682387,
+        0.9839633689590715
+       ],
+       "differences": [
+        0.0013722922908327995
+       ],
+       "tolerance": 0.01,
+       "levels_crossed": [],
+       "converged": true
+      },
+      "projected_irradiance": {
+       "status": "MODELED",
+       "unit": "sr",
+       "basis": "weighted sum over colours of the integral of T du dv",
+       "value": 0.07812737041065583,
+       "numerical": {
+        "pupil_samples": [
+         65,
+         129
+        ],
+        "values": [
+         0.07816063983704435,
+         0.07812737041065583
+        ],
+        "relative_differences": [
+         0.0004258357373818192
+        ],
+        "tolerance": 0.01,
+        "levels_crossed": [],
+        "converged": true
+       }
+      }
+     }
+    }
+   ],
+   "extremes": {
+    "distortion": {
+     "field_id": "-x",
+     "value": 0.0012482320202546826,
+     "fields_without_value": []
+    },
+    "mtf": [
+     {
+      "frequency_cyc_per_mm": 50.0,
+      "meridional": {
+       "field_id": "-x",
+       "value": 0.20132291106250325,
+       "fields_without_value": []
+      },
+      "sagittal": {
+       "field_id": "+x",
+       "value": 0.7215478302807107,
+       "fields_without_value": []
+      }
+     }
+    ],
+    "relative_illumination": {
+     "field_id": "-x",
+     "value": 0.9822313643108398,
+     "fields_without_value": []
+    }
+   }
+  }
+ ],
+ "project": {
+  "project_hash": "2113a7347d9bed560ff89c891e7834970fb714bd044c64a07dd9e00d9e62af99",
+  "engine_input_hash": "f24308dcd8094e045daeb9c9241bc5d739e2cf2fe4d4e66e9283aa2c9fa7737a",
+  "catalog_version": null,
+  "configuration_id": null
+ }
+}

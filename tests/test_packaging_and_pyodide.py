@@ -1179,6 +1179,17 @@ def _close(browser: object, native: object, where: str) -> None:
         assert browser == native, where
 
 
+def _sensor_imaging_calls() -> dict[str, list]:
+    """The tilted and decentred example lens at its axis and one side, at a low pupil density, and a request for an unknown plane."""
+
+    folder = Path(__file__).resolve().parents[1] / "examples" / "sensor_imaging"
+    project, request = (json.loads((folder / name).read_text(encoding="utf-8")) for name in ("project.json", "request.json"))
+    request.update(fields=request["fields"][:2], pupil_samples=[33, 65],
+                   convergence={"mtf_absolute": 0.05, "relative_illumination_absolute": 0.05})
+    return {"sensor_imaging": ["sensor_imaging", [project, request]],
+            "sensor_imaging_refused": ["sensor_imaging", [project, {**request, "observation_id": "nowhere"}]]}
+
+
 def json_api_calls() -> dict[str, list]:
     """json_api entry points other than Project runs that a browser host / Agent calls, as
     ``{name: [function, args]}``: both prescription fixtures (mm and inch) and two refusals, every native component class
@@ -1200,6 +1211,7 @@ def json_api_calls() -> dict[str, list]:
         "import_refused_units": ["import_prescription", [inch, {"units": "mm"}]],
         "native_components": ["native_components", []],
         **_field_calls(),
+        **_sensor_imaging_calls(),
     }
     native = json.loads(json.dumps(ALL_CLASSES))  # the native library's own cases, with a coating the seed catalog publishes
     native["plate.window"]["ar_coating"] = "AR_400-1100R0.01T0.99_AOI0-10"
@@ -2526,6 +2538,8 @@ def test_the_other_json_api_entry_points_in_pyodide_are_identical_to_native(pyod
         native = json.loads(json.dumps(reply, default=digest))
         if name.startswith("field_"):
             _close(browser[name], native, name)
+        elif name == "sensor_imaging":  # sums over a pupil round differently in the two runtimes
+            assert _close_documents(browser[name], native, rel=1e-8, abs_tol=1e-9), name
         else:
             assert browser[name] == native, name
     # the browser runtime's own reading of the worked chain (test_modulator_chain derives the numbers)
@@ -2538,7 +2552,8 @@ def test_the_other_json_api_entry_points_in_pyodide_are_identical_to_native(pyod
     camera = browser["field_detector"]
     assert camera["status"] == "OK" and camera["unavailable_quantities"] == [] and camera["quantities"]["snr"]["values"][4][4] == pytest.approx(134.5, rel=0.02)
     assert "photons" in browser["field_detector_partial"]["unavailable_quantities"]
-    refused = {"import_refused_label", "import_refused_units", "native_refused", "check_solids_invalid", "native_convex_mirror_refused", "field_refused", "field_detector_refused", "field_focal_refused",
+    assert {t["status"] for f in browser["sensor_imaging"]["fields"] for t in f["traces"]} == {"LIT"}
+    refused = {"sensor_imaging_refused", "import_refused_label", "import_refused_units", "native_refused", "check_solids_invalid", "native_convex_mirror_refused", "field_refused", "field_detector_refused", "field_focal_refused",
                "network_selected_out_of_band", "interop_unknown", "paraxial_refused", "cavity_refused", *COMPOSITION_REFUSED, *PROJECT_UPDATE_REFUSED,
                *EVALUATION_REFUSED}
     assert not any(browser[name]["ok"] for name in refused)

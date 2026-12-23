@@ -1,0 +1,111 @@
+"""A sensor-imaging request (``sensor-imaging-request``): image quality of an assembled lens at stated points of its sensor.
+
+The object is at infinity. Every field is a direction, given by its angle from the optical axis and an azimuth about it, so
+opposite sides of a tilted or decentred assembly are separate fields. The caller states the spectrum, the frequencies, the pupil
+densities and the differences between densities it accepts. The Engine holds no acceptance criteria of its own.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import Field, model_validator
+
+from .base import StrictModel
+
+SENSOR_IMAGING_REQUEST_KIND = "sensor-imaging-request"
+SENSOR_IMAGING_VERSION: Literal["1.0"] = "1.0"
+MIN_PUPIL_SAMPLES = 16
+MAX_PUPIL_SAMPLES = 1025
+MAX_LEVELS = 6
+MAX_SENSOR_FIELDS = 512
+MAX_SENSOR_FREQUENCIES = 32
+MAX_SENSOR_LINES = 64
+MAX_SENSOR_SHIFTS = 101
+
+Vector = tuple[float, float, float]
+
+
+class SensorSpectralLineV1(StrictModel):
+    """One colour. All colours are mutually incoherent."""
+
+    wavelength_nm: float = Field(gt=0, description="Vacuum wavelength in nm.")
+    weight: float = Field(gt=0, description="Relative incident power per unit area across the light, before the lens. Losses in the lens "
+                          "are applied by the calculation and must not be included here.")
+
+
+class SensorFieldV1(StrictModel):
+    """One object direction at infinity. Its light travels along ``cos(angle) a + sin(angle) (cos(azimuth) x + sin(azimuth) y)``, with
+    ``a`` the optical axis towards the image and ``x``, ``y`` the azimuth axes, so a positive-focal-length lens images it towards ``+x`` at
+    azimuth 0."""
+
+    field_id: str = Field(min_length=1, max_length=128)
+    angle_deg: float = Field(ge=0, lt=90)
+    azimuth_deg: float = Field(0.0, ge=-360, le=360)
+
+
+class SensorConvergenceV1(StrictModel):
+    """Largest accepted absolute change between two successive pupil densities."""
+
+    mtf_absolute: float = Field(gt=0, lt=1)
+    relative_illumination_absolute: float = Field(gt=0, lt=1)
+
+
+class SensorCrossingLevelsV1(StrictModel):
+    """Values the caller compares results with. A quantity that lies on different sides of one of them at two successive densities is refined
+    even when the change is small. The Engine reports the crossing and never a verdict. Equality counts as reaching the level."""
+
+    mtf: tuple[Annotated[float, Field(ge=0, le=1)], ...] = Field((), max_length=16)
+    relative_illumination: tuple[Annotated[float, Field(ge=0)], ...] = Field((), max_length=16)
+
+
+class SensorImagingRequestV1(StrictModel):
+    """What to compute on one observation plane of a Project (module docstring)."""
+
+    schema_version: Literal["1.0"] = SENSOR_IMAGING_VERSION
+    observation_id: str = Field(min_length=1, description="The observation plane that stands for the physical sensor. Its pose is used as built.")
+    spectrum: tuple[SensorSpectralLineV1, ...] = Field(min_length=1, max_length=MAX_SENSOR_LINES)
+    reference_wavelength_nm: float = Field(gt=0, description="Wavelength of the chief rays, the distortion and the focal length.")
+    fields: tuple[SensorFieldV1, ...] = Field(min_length=1, max_length=MAX_SENSOR_FIELDS)
+    optical_axis: Vector | None = Field(None, description="Nominal axis from object to image in the Project frame. Omitted: the sensor normal. "
+                                        "State it when the sensor is tilted. Field angles, focus shifts and the order of the surfaces follow it.")
+    azimuth_axis: Vector | None = Field(None, description="Direction of azimuth 0. Its part across the optical axis is used. Omitted: the sensor's x axis.")
+    stop_surface_id: str | None = Field(None, description="Qualified surface id (component/surface) of the aperture stop whose centre defines the chief "
+                                        "rays. Omitted: the only aperture_stop surface.")
+    frequencies_cyc_per_mm: tuple[Annotated[float, Field(gt=0)], ...] = Field(
+        (), max_length=MAX_SENSOR_FREQUENCIES, description="Spatial frequencies on the sensor in cycles/mm. Required for the transfer function.")
+    pupil_samples: tuple[Annotated[int, Field(ge=MIN_PUPIL_SAMPLES, le=MAX_PUPIL_SAMPLES, strict=True)], ...] = Field(
+        min_length=1, max_length=MAX_LEVELS, description="Samples across the lit pupil, one entry per refinement level, increasing. A field stops at the "
+        "first level that agrees with the one before it.")
+    convergence: SensorConvergenceV1
+    crossing_levels: SensorCrossingLevelsV1 = Field(default_factory=SensorCrossingLevelsV1)
+    sensor_shifts_mm: tuple[float, ...] = Field(
+        (0.0,), min_length=1, max_length=MAX_SENSOR_SHIFTS, description="Sensor displacements along the optical axis in mm, positive away from the lens. "
+        "The lens stays as built.")
+    interface_loss: bool = Field(True, description="Weigh light by the surfaces' Fresnel or coating transmission.")
+    bulk_loss: bool = Field(True, description="Weigh light by the internal transmission along each ray's path.")
+    mtf: bool = True
+    relative_illumination: bool = True
+    prescribed_focal_length_mm: float | None = Field(
+        None, gt=0, description="Nominal focal length. When stated, distortion is also given against it, next to the one against the measured focal length.")
+
+    @model_validator(mode="after")
+    def _consistent(self) -> SensorImagingRequestV1:
+        def rising(values: tuple[float, ...]) -> bool:
+            return all(b > a for a, b in zip(values, values[1:], strict=False))
+
+        if not rising(self.pupil_samples):
+            raise ValueError("pupil_samples must increase")
+        if not rising(self.frequencies_cyc_per_mm):
+            raise ValueError("frequencies_cyc_per_mm must increase")
+        for name, values in (("field_id", [f.field_id for f in self.fields]), ("wavelength_nm", [s.wavelength_nm for s in self.spectrum]),
+                             ("sensor_shifts_mm", list(self.sensor_shifts_mm))):
+            if len(set(values)) != len(values):
+                raise ValueError(f"{name} values must be unique")
+        if self.mtf and not self.frequencies_cyc_per_mm:
+            raise ValueError("frequencies_cyc_per_mm is required when mtf is requested")
+        return self
+
+
+__all__ = ["SENSOR_IMAGING_REQUEST_KIND", "SENSOR_IMAGING_VERSION", "SensorConvergenceV1", "SensorCrossingLevelsV1", "SensorFieldV1",
+           "SensorImagingRequestV1", "SensorSpectralLineV1"]

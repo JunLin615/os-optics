@@ -264,6 +264,14 @@ ANALYSES: tuple[Capability, ...] = (
                "quantities are computed from the traced pupil. A request can leave out the finer grid (convergence false: the "
                "values are then the single grid's, with no convergence) and the point spread function's quantities (diffraction "
                "false)."),
+    Capability("sensor_imaging", LOCAL, ANALYSIS, "Polychromatic transfer, relative illumination and distortion at stated sensor "
+               "points of a lens that may be tilted or decentred.",
+               entry_point="os_optics.local.sensor_imaging(project, request, configuration_id=None, catalog=None, session=None, clock=None), or "
+                           "os_optics.results.RunResults.sensor_imaging(request)",
+               command="os-optics project sensor-imaging PROJECT --request FILE, or os-optics results sensor-imaging RUN --request FILE",
+               request_schema="sensor-imaging-request",
+               method="Direct sequential rays of each field and colour, autocorrelation of the clipped pupil and reverse projected "
+               "irradiance, at successive pupil densities until the request's tolerances hold."),
     Capability("ghosts", LOCAL, ANALYSIS, "The interface-reflection ghost images of an image plane, with a bound on those "
                "not listed.", requires=(PLANE_READINGS,), entry_point="os_optics.results.RunResults.ghosts(monitor, request=None)",
                command="os-optics results ghosts RUN --monitor ID [--request FILE]",

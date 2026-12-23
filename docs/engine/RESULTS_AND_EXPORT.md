@@ -1467,6 +1467,11 @@ lens; the orders of a striped micromirror array and an observation plane moved a
 [Direct radiometry of a rotationally symmetric train](RADIOMETRY.md) covers uniform object radiance,
 reverse pupil integration at a fixed image point, and independent forward annulus estimates.
 
+## Sensor imaging
+
+[Sensor imaging of an assembled lens](SENSOR_IMAGING.md) covers the polychromatic transfer, relative illumination and
+distortion at stated fields of a lens with tilted or decentred elements, with its request, report, status rules and limits.
+
 ## Imaging analysis
 
 `RunResults.imaging(monitor, request=None)`, `os-optics results imaging RUN --monitor ID [--request R.json]` and `json_api.run_results(files, {"kind": "imaging", "monitor", "request"})`
@@ -1524,11 +1529,6 @@ An unusable coarse grid leaves the fine result available with `converged: false`
 With `convergence: false` there is one sample grid and no refinement check. See
 [the physical model](PHYSICS_SCOPE.md#p10h-imaging-analysis-point-spread-function-and-mtf-from-the-trace).
 
-Model scope: where the run found a field's light outside an element's published model (a `model_scope_issues` finding whose `affected_arrivals` on the plane include the arrivals the field analyses: the line's strongest route at the plane, in both polarization components, at the `crossing_index` asked for, else its last crossing), every number of the field that reads what the finding touches is `OUT_OF_MODEL_SCOPE` (reason the finding's code), keeps its value, and carries a `value_basis` of kind `ESTIMATE` with the finding's validity checks of that light (`parameter`, `minimum` / `maximum` as published, `observed`, `within` false, `setting` of a single point's tolerance, `at` the element, `code`). A finding about a coating's or polarization element's coefficients leaves `image_space_na`, `geometric_spot_rms_radius`, `opd_rms_waves` and `opd_pv_waves` as they are. Another line on the same plane whose light the model covers keeps its quantities.
-
-Execution: the analysis has no resource budget of its own, so it runs to its end (`COMPLETED`); a field or a quantity that is not available says so in its own state and reason (a requested field that is not a beam source: one `NOT_APPLICABLE` row).
-
-Exit codes: 0 the analysis ran to its end, 1 an invalid request (`IMAGING_INVALID`), 64 usage error, unknown plane or unreadable run.
 `spectral_normalization` selects how the lines are weighed. `PER_LINE_DC`, the default, uses the spectral
 weights alone. `TRANSMITTED_FLUX` (analysis version 1.4) needs `polychromatic: true`. It reads each weight as
 an incident power per unit area of the launch plane and multiplies it by the line's transmitted DC. The quantity
@@ -1558,6 +1558,11 @@ When any of them applies to the coarse grid alone, the fine curves remain, with 
 `results.imaging_otf.combine_transfer(weights, dc, transfers)` is the same sum for transfers computed elsewhere.
 It raises `ValueError` when no line carries flux.
 
+Model scope: where the run found a field's light outside an element's published model (a `model_scope_issues` finding whose `affected_arrivals` on the plane include the arrivals the field analyses: the line's strongest route at the plane, in both polarization components, at the `crossing_index` asked for, else its last crossing), every number of the field that reads what the finding touches is `OUT_OF_MODEL_SCOPE` (reason the finding's code), keeps its value, and carries a `value_basis` of kind `ESTIMATE` with the finding's validity checks of that light (`parameter`, `minimum` / `maximum` as published, `observed`, `within` false, `setting` of a single point's tolerance, `at` the element, `code`). A finding about a coating's or polarization element's coefficients leaves `image_space_na`, `geometric_spot_rms_radius`, `opd_rms_waves` and `opd_pv_waves` as they are. Another line on the same plane whose light the model covers keeps its quantities.
+
+Execution: the analysis has no resource budget of its own, so it runs to its end (`COMPLETED`); a field or a quantity that is not available says so in its own state and reason (a requested field that is not a beam source: one `NOT_APPLICABLE` row).
+
+Exit codes: 0 the analysis ran to its end, 1 an invalid request (`IMAGING_INVALID`), 64 usage error, unknown plane or unreadable run.
 
 ## Ghost paths
 

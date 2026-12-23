@@ -104,6 +104,8 @@ from .geometric_psf import GeometricPSFCell, GeometricPSFError, GeometricPSFGrid
 from .geometric_scene import GeometricImage, GeometricPSFImage, deposit_geometric_psf, render_geometric_image
 from .ghosts import GHOST_ANALYSIS, GhostError, ghosts
 from .radiometry import RadiometryError, forward_annuli, relative_illumination
+from .sensor_imaging import sensor_imaging
+from .sequential import SequentialError
 from .modulator_field import MODULATOR_FIELD_ANALYSIS, ModulatorFieldError
 from .pupil_field import PUPIL_FIELD_SCHEMA, SCALAR_SINE_LIMIT, PupilFieldError, pupil_field
 from .rays import MIN_WAVEFRONT_RAYS, WAVEFRONT_MODEL, wavefront
@@ -147,6 +149,7 @@ __all__ = [
     "RESULTS_SCHEMA",
     "RESULTS_SCHEMA_VERSION",
     "SCALAR_SINE_LIMIT",
+    "SequentialError",
     "TABLE_FILTERS",
     "WAVEFRONT_MODEL",
     "RadiometryError",
@@ -168,6 +171,7 @@ __all__ = [
     "load_run",
     "pupil_field",
     "relative_illumination",
+    "sensor_imaging",
     "render_geometric_image",
     "results_from_engine",
     "results_from_files",

@@ -1,0 +1,85 @@
+# Image quality across a sensor
+
+Use `sensor-imaging` to find the MTF, relative illumination and distortion of a camera lens at chosen
+field angles. Elements may be tilted or decentred, so the left and right sides of the sensor can differ.
+
+## Ask for a few fields
+
+Save this request as `request.json`. The weights are incident power per unit area for each colour, and
+frequencies are in cycles/mm on the sensor.
+
+```json
+{
+  "observation_id": "sensor",
+  "spectrum": [
+    {"wavelength_nm": 486.13, "weight": 0.25},
+    {"wavelength_nm": 587.56, "weight": 0.5},
+    {"wavelength_nm": 656.27, "weight": 0.25}
+  ],
+  "reference_wavelength_nm": 587.56,
+  "fields": [
+    {"field_id": "axis", "angle_deg": 0},
+    {"field_id": "right", "angle_deg": 5, "azimuth_deg": 0},
+    {"field_id": "left", "angle_deg": 5, "azimuth_deg": 180}
+  ],
+  "frequencies_cyc_per_mm": [50],
+  "pupil_samples": [65, 129, 257],
+  "convergence": {"mtf_absolute": 0.005, "relative_illumination_absolute": 0.01}
+}
+```
+
+`observation_id` names the plane that stands for the sensor. The Project needs one aperture stop, or name
+the stop in `stop_surface_id`. If the sensor is tilted, give the lens axis as `optical_axis`.
+
+```bash
+os-optics project sensor-imaging project.json --request request.json > report.json
+```
+
+Exit 0 means every number is available. Exit 2 keeps the report and marks the numbers that are not. Exit 65
+indicates a refused request and exit 64 a file or usage error. For a saved run, use
+`os-optics results sensor-imaging run --request request.json`. There a refused request exits with 1.
+
+The same calculation from Python reads the same file.
+
+```python
+import json
+from pathlib import Path
+from os_optics.local import sensor_imaging
+
+project, request = (json.loads(Path(name).read_text(encoding="utf-8")) for name in ("project.json", "request.json"))
+report = sensor_imaging(project, request)
+for row in report["positions"][0]["fields"]:
+    mtf = row["mtf"][0]
+    print(row["field_id"], mtf["meridional"].get("value"), mtf["sagittal"].get("value"), row["relative_illumination"].get("value"))
+```
+
+The [complete example](../../examples/sensor_imaging/evaluate.py) has a small lens with a tilted, decentred element.
+
+## Read the result
+
+- `meridional` is the MTF along the field's azimuth and `sagittal` the one across it.
+- `relative_illumination` compares each point with the axial image point of the same lens. Multiply by 100 for percent.
+- `distortion` compares the chief ray with `f tan(angle)`. The focal length is measured on the lens. Set
+  `prescribed_focal_length_mm` to add a comparison with a nominal value.
+- `extremes` names the weakest field for each quantity.
+- `geometry` gives the thinnest and thickest points of each element and gap, and any overlap.
+
+## When a number is missing
+
+Each missing number has a `cause` and a `reason`.
+
+| `cause` | What it means | What to do |
+| --- | --- | --- |
+| `PHYSICAL` | an aperture or absorber stops all light of this field | change the lens or the field |
+| `MODEL` | data are missing, such as the bulk loss of a glass | supply the data, or set `bulk_loss` to `false` for a lossless estimate |
+| `NUMERICAL` | the pupil densities do not agree yet | add a higher value to `pupil_samples` |
+
+Treat `MODEL` and `NUMERICAL` as unknown. They do not show that the lens fails.
+
+## Try other sensor positions
+
+Add `"sensor_shifts_mm": [-0.02, 0, 0.02]`. Positive values move the sensor away from the lens. The report has
+one entry in `positions` for each. The light is normally traced once, so more positions cost little for MTF.
+
+The calculation covers direct light from a distant object through refracting surfaces. It leaves out ghosts, scattered light and
+pixel response. See [the model and its limits](../engine/SENSOR_IMAGING.md) and [other analyses](results.md).

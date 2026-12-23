@@ -1,0 +1,84 @@
+# 传感器各处的成像质量
+
+`sensor-imaging` 计算相机镜头在指定视场角下的 MTF、相对照度和畸变。镜片可以带有倾斜或偏心，
+因此传感器左右两侧的结果可以不同。
+
+## 计算几个视场
+
+把以下请求保存为 `request.json`。权重表示各颜色在单位面积上的入射功率，空间频率取传感器上的 cycles/mm。
+
+```json
+{
+  "observation_id": "sensor",
+  "spectrum": [
+    {"wavelength_nm": 486.13, "weight": 0.25},
+    {"wavelength_nm": 587.56, "weight": 0.5},
+    {"wavelength_nm": 656.27, "weight": 0.25}
+  ],
+  "reference_wavelength_nm": 587.56,
+  "fields": [
+    {"field_id": "axis", "angle_deg": 0},
+    {"field_id": "right", "angle_deg": 5, "azimuth_deg": 0},
+    {"field_id": "left", "angle_deg": 5, "azimuth_deg": 180}
+  ],
+  "frequencies_cyc_per_mm": [50],
+  "pupil_samples": [65, 129, 257],
+  "convergence": {"mtf_absolute": 0.005, "relative_illumination_absolute": 0.01}
+}
+```
+
+`observation_id` 是代表传感器的观测面。项目里应有且只有一个孔径光阑，否则用 `stop_surface_id` 指定。
+传感器倾斜时，用 `optical_axis` 给出镜头光轴。
+
+```bash
+os-optics project sensor-imaging project.json --request request.json > report.json
+```
+
+退出码 0 表示所有数值均可用。退出码 2 会保留报告，并标出不可用的数值。退出码 65 表示请求被拒绝，
+64 表示文件或用法错误。对已保存的运行记录，使用
+`os-optics results sensor-imaging run --request request.json`，此时请求被拒绝的退出码为 1。
+
+Python 可以读取同一份文件完成相同计算。
+
+```python
+import json
+from pathlib import Path
+from os_optics.local import sensor_imaging
+
+project, request = (json.loads(Path(name).read_text(encoding="utf-8")) for name in ("project.json", "request.json"))
+report = sensor_imaging(project, request)
+for row in report["positions"][0]["fields"]:
+    mtf = row["mtf"][0]
+    print(row["field_id"], mtf["meridional"].get("value"), mtf["sagittal"].get("value"), row["relative_illumination"].get("value"))
+```
+
+[完整示例](../../examples/sensor_imaging/evaluate.py)使用一支小镜头，其中一片带有倾斜和偏心。
+
+## 读取结果
+
+- `meridional` 是沿视场方位的 MTF，`sagittal` 是与其垂直方向的 MTF。
+- `relative_illumination` 以同一支镜头的轴上像点为基准。乘以 100 即得百分数。
+- `distortion` 将主光线位置与 `f tan(angle)` 比较，焦距取镜头的实测值。设置
+  `prescribed_focal_length_mm` 可另外给出与标称焦距的比较。
+- `extremes` 指出各项指标最差的视场。
+- `geometry` 给出每片镜片和每个间隔的最薄与最厚处，并报告重叠。
+
+## 数值缺失时
+
+每个缺失的数值都带有 `cause` 和 `reason`。
+
+| `cause` | 含义 | 处理办法 |
+| --- | --- | --- |
+| `PHYSICAL` | 孔径或吸收体挡住了该视场的全部光线 | 修改镜头或视场 |
+| `MODEL` | 缺少数据，例如玻璃的体损耗 | 补充数据，或将 `bulk_loss` 设为 `false`，按无损耗估算 |
+| `NUMERICAL` | 各档光瞳采样尚未一致 | 在 `pupil_samples` 里加入更大的值 |
+
+`MODEL` 和 `NUMERICAL` 都应视为未知，不能说明镜头不合格。
+
+## 比较不同的传感器位置
+
+加入 `"sensor_shifts_mm": [-0.02, 0, 0.02]`。正值表示传感器远离镜头。报告的 `positions` 为每个位置保留一项。
+光线通常只追迹一次，增加位置对 MTF 的计算量影响很小。
+
+本计算针对远处物体经折射面直接成像的光线，不含鬼像、散射光和像素响应。
+详见[模型与限制](../engine/SENSOR_IMAGING.md)及[其他分析](results.md)。

@@ -17,6 +17,11 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 - Measure direct [relative illumination](docs/en/radiometry.md) with a reverse pupil integral and a forward
   annulus check. Compare [sampled ghosts](docs/en/ghost-radiometry.md) using separate masks, sensor
   integrals and pixel peaks. Monitor queries explain overlapping bounds on untraced power.
+- Evaluate the MTF, relative illumination and distortion of a lens with tilted or decentred elements at stated
+  sensor points with [sensor imaging](docs/en/sensor-imaging.md). Every number is refined over the pupil density or
+  stays unknown, and the report bounds element thickness and air gaps over their full radius.
+- Weigh the lines of a polychromatic imaging analysis by the light each one transmits with
+  `spectral_normalization: TRANSMITTED_FLUX`. The default is unchanged.
 - The Engine request schema advances to 1.14.0 and the ray geometry model to 1.3. The new finite surface
   limits are optional. The native Project schema and package dependencies are unchanged.
 
