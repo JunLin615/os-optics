@@ -253,7 +253,7 @@ class ModulatorInteractions:
         d_steer = tangential + np.sqrt(np.maximum(1.0 - sin2, 0.0))[:, None] * surf.normal[None, :]
         jones, e1, e2 = reflected(np.stack([j_a, np.zeros_like(j_a)], axis=1) * scale)
         e1, e2 = parallel_transport_basis(e1, e2, d_spec, d_steer, cfg.antiparallel_tol)
-        steered = apply_grating(pk.gstate, d_in[0], d_steer[0], surf.normal, pk.n, pk.n, cfg)
+        steered = apply_grating(pk.gstate, d_in[0], d_steer[0], surf.normal, pk.n, pk.n, cfg, diffraction_order=False)
         opl: Array | None = ramp.at(h.u, h.v) * (lam_mm / TWO_PI)
         if ramp.residual > PHASE_RESIDUAL_TOL_RAD:
             opl = None
@@ -310,7 +310,7 @@ class ModulatorInteractions:
             s = s_axis(d_in, n_or, pk.e1, cfg.zero_vector_tol)
             fraction = fill * reflectance * (1.0 if share is None else share)
             jones, e1, e2 = apply_interface(pk.jones * math.sqrt(fraction), pk.e1, pk.e2, d_in, s, coef_s, coef_p, d_out)
-            gstate = apply_grating(pk.gstate, d_in[0], d_out[0], surf.normal, pk.n, pk.n, cfg)
+            gstate = apply_grating(pk.gstate, d_in[0], d_out[0], surf.normal, pk.n, pk.n, cfg, diffraction_order=False)
             if patterned and gstate.valid:
                 gstate = gstate.invalidated(ErrorCode.TRANSMISSION_MAP_VARIES_ACROSS_BEAM, (
                     f"the modulator's mirrors show both states across the beam's spot ({state} share "

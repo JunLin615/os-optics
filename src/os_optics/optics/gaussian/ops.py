@@ -10,6 +10,7 @@ from numpy.typing import NDArray
 
 from ...config import NumericalConfig
 from ...errors import ErrorCode, Status
+from ...errors.issue_facts import GaussianAlignment
 from ...math.exact_trig import atan2, cos_sin, incidence_deg
 from ...math.vectors import dot, incidence_s_axis, matvec, normalize, rotation_matrices_between
 from .state import GState, Limit, check_divergence
@@ -110,10 +111,7 @@ def _align(state: GState, t_in: Array, s_in: Array, cfg: NumericalConfig) -> tup
         return abs(c) >= abs(sn), None
     if _is_round(state, cfg):
         return True, None  # round beam: the frame can be rotated onto (t, s) without changing the state
-    return None, _no_state(
-        state, ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM,
-        "astigmatic beam axes are not aligned with the plane of incidence: twisted astigmatism is outside the x/y-independent model",
-    )
+    return None, state.twisted(GaussianAlignment.BEAM_AXES_VS_INCIDENCE_PLANE)
 
 
 @dataclass(frozen=True)
@@ -184,8 +182,6 @@ def apply_local_curvature(
         if not state.valid:
             return state
     umbilic = abs(k1 - k2) <= cfg.gaussian_umbilic_rel_tol * k_max
-    twisted = ("the surface's principal curvature directions are not aligned with the beam's astigmatic axes or the plane of "
-               "incidence: twisted astigmatism is outside the x/y-independent model")
     t_in, s_in = _plane_of_incidence(d_in, n_or, cfg.zero_vector_tol)
     if t_in is None or s_in is None:  # normal incidence: the principal directions are the only preferred axes
         if umbilic:
@@ -193,7 +189,7 @@ def apply_local_curvature(
         else:
             p1, ok = normalize((curvature.dir1 - float(dot(curvature.dir1, d_in)) * d_in)[None, :], cfg.zero_vector_tol)
             if not bool(ok[0]):  # pragma: no cover - a tangent direction is perpendicular to the (normal) incidence
-                return _no_state(state, ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM, twisted)
+                return state.twisted(GaussianAlignment.SURFACE_PRINCIPAL_DIRECTION_UNRESOLVED)
             p1v = p1[0]
             c1, c2 = float(dot(state.bx, p1v)), float(dot(state.bx, np.cross(d_in, p1v)))
             if abs(c1 * c2) <= cfg.gaussian_astig_align_tol:
@@ -202,7 +198,7 @@ def apply_local_curvature(
                 state = state.with_(bx=p1v, by=np.cross(d_in, p1v))  # a round beam has no preferred axes
                 x_on_1 = True
             else:
-                return _no_state(state, ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM, twisted)
+                return state.twisted(GaussianAlignment.SURFACE_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES)
             kx, ky = (k1, k2) if x_on_1 else (k2, k1)
         bx, by = _transport_frame(state, d_in, d_out, cfg)
         refract = kind == "refract" and not tir
@@ -216,7 +212,7 @@ def apply_local_curvature(
         tangential = np.cross(n_or, s_in)
         c1, c2 = float(dot(curvature.dir1, s_in)), float(dot(curvature.dir1, tangential))
         if abs(c1 * c2) > cfg.gaussian_astig_align_tol:
-            return _no_state(state, ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM, twisted)
+            return state.twisted(GaussianAlignment.SURFACE_PRINCIPAL_DIRECTIONS_VS_INCIDENCE_PLANE)
         ks, kt = (k1, k2) if abs(c1) >= abs(c2) else (k2, k1)
     x_is_t, invalid = _align(state, t_in, s_in, cfg)
     if invalid is not None:
@@ -315,13 +311,15 @@ def apply_curved_or_flat_interface(
     return check_divergence(out, cfg)
 
 
-def apply_grating(state: GState, d_in: Array, d_out: Array, normal: Array, n1: float, n2: float, cfg: NumericalConfig) -> GState:
+def apply_grating(state: GState, d_in: Array, d_out: Array, normal: Array, n1: float, n2: float, cfg: NumericalConfig,
+                  *, diffraction_order: bool = True) -> GState:
     """One order of a plane grating (``optics/surfaces/grating.py``). The grating adds a constant tangential wavevector, so a
     transverse offset ``x`` maps by ``M``: along ``d_in`` onto the plane, then across ``d_out``; and with the plane's points
     and tangential wavevector offsets preserved, slopes map by ``(n1 / n2) M^-T``: no focusing, ``q' = (n2 / n1) s^2 q`` along
     each singular direction of ``M``, ``s`` its stretch. In the plane of incidence ``s = cos(exit) / cos(incidence)``, and across
     it 1, as for a flat refraction; in a conical mount the singular directions are neither. An astigmatic beam must have its
-    axes on them (else ``GAUSSIAN_TWISTED_ASTIGMATISM``); a round beam is rotated onto them."""
+    axes on them (else ``GAUSSIAN_TWISTED_ASTIGMATISM``); a round beam is rotated onto them. Crystals, modulators and
+    transmission maps share this projection with ``diffraction_order=False``. Only a grating records orders."""
 
     if not state.valid:
         return state
@@ -338,10 +336,8 @@ def apply_grating(state: GState, d_in: Array, d_out: Array, normal: Array, n1: f
     xx, yy, xy = float(dot(mx, mx)), float(dot(my, my)), float(dot(mx, my))
     if abs(xy) > cfg.gaussian_astig_align_tol * math.sqrt(xx * yy):
         if not _is_round(state, cfg):
-            return _no_state(
-                state, ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM,
-                "astigmatic beam axes are not aligned with the principal directions of the grating's anamorphic map: twisted astigmatism "
-                "is outside the x/y-independent model")
+            return state.twisted(GaussianAlignment.GRATING_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES if diffraction_order else
+                                 GaussianAlignment.PROJECTION_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES)
         c, s = cos_sin(np.array(0.5 * float(atan2(np.array(2.0 * xy), np.array(xx - yy)))))
         c, s = float(c), float(s)
         bx, by = c * bx + s * by, c * by - s * bx

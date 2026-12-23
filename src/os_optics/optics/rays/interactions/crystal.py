@@ -87,7 +87,7 @@ def crystal_gaussian(cfg: NumericalConfig, pk: _Packet, surf: SurfaceG, waves: W
     accumulated) beyond ``birefringent_gaussian_rel_tol`` of its reduced Rayleigh range puts the state out of model
     scope."""
     index, per_mm = uniaxial.gaussian_index(crystal, waves, n_iso)
-    g = apply_grating(pk.gstate, pk.d[0], waves.S[0], surf.normal, pk.gstate.n, index, cfg)
+    g = apply_grating(pk.gstate, pk.d[0], waves.S[0], surf.normal, pk.gstate.n, index, cfg, diffraction_order=False)
     if g.valid and error_mm > 0.0:
         reach = min(g.qx.imag, g.qy.imag) / g.n
         if error_mm > cfg.birefringent_gaussian_rel_tol * reach:
