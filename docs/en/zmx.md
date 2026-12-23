@@ -60,5 +60,18 @@ adds an opaque side wall that may block rays. Check `EDGE_AS_OPAQUE_RIM` and the
 `XDAT 3..11` hold the corresponding coefficients. Export uses a 1 mm normalization radius. Check the
 physical coefficients in the surface table when the original file used another radius.
 
+Match the drawing by power. When the vendor's a1, a2, a3 multiply r², r⁴, r⁶, use `PARM 1, 2, 3`
+or the CSV columns `a2,a4,a6`. CSV `a1` describes a cone and warns on a nonzero value. The native even
+coefficients start at A4. Both readers preserve A2 as equal X² and Y² terms with a 1 mm normalization radius.
+
+Check a [sample drawing](../engine/PRESCRIPTION_IMPORT.md) in a saved Project with
+
+```console
+os-optics surface sag project.json --surface S1 --at 0,3,6,9,12,13.8,14.2
+```
+
+Read `sag_mm` in input order. Use `--axis X` for local X instead of Y, and `--component LENS --surface L1-S1`
+to distinguish repeated surfaces. All points must lie inside the clear aperture or on its boundary.
+
 Missing active terms, unsupported solves and non-representable orders produce located errors.
 See [reading](../engine/PRESCRIPTION_IMPORT.md#reading-zmx) and [export reports](../engine/PRESCRIPTION_EXPORT.md).

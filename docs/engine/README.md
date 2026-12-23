@@ -464,6 +464,7 @@ os-optics project update project.json --ops ops.json --expect-hash HASH -o edite
 os-optics project run edited.json --out-dir run2
 os-optics results targets run2                        # every target: assessment, value, unit, bounds, status; in_model_scope
 os-optics results freshness run --project edited.json # HISTORICAL (PHYSICS_CHANGED): the design's optics, sources, planes or compute_budget changed
+os-optics surface sag PROJECT --surface S1 --at 0,3,6  # local profile along +Y, in mm
 os-optics capabilities                                # versions, metrics with units, operations, result queries (JSON)
 ```
 
@@ -2545,7 +2546,7 @@ print(result.status.value, result.targets[0].value)    # the focused 1/e² beam 
 | `ValidationResult`, `ValidationIssue`, `ValidationManifest` | outputs (finite numbers only, structured issues, hashes) |
 | `os_optics.builders` | element factories producing contract objects |
 | `os_optics.compare.compare_results` | cross-runtime comparison within `cross_runtime_rel_tol/abs_tol` |
-| `os-optics doctor` / `capabilities` / `catalog` / `project` / `native` / `workspace` / `interop` / `results` / `export` / `view` / `layout` / `account` / `products` / `resolve` / `resolve-parts` / `resolution` / `order` / `assembly` / `artifacts` / `feedback` / `schema` / `validate` / `compare` | command line: every top-level command (`os-optics --help`, `os-optics COMMAND --help`) |
+| `os-optics doctor` / `capabilities` / `catalog` / `project` / `surface` / `native` / `workspace` / `interop` / `results` / `export` / `view` / `layout` / `account` / `products` / `resolve` / `resolve-parts` / `resolution` / `order` / `assembly` / `artifacts` / `feedback` / `schema` / `validate` / `compare` | command line: every top-level command (`os-optics --help`, `os-optics COMMAND --help`) |
 
 Status vocabulary: `PASS`, `WARNING`, `FAIL`, `UNKNOWN`, `NOT_APPLICABLE`, `OUT_OF_MODEL_SCOPE`.
 

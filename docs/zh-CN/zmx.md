@@ -53,5 +53,18 @@ Project 取镜片两面中较大的面形终止半径作为玻璃外缘。两面
 `XDAT 1` 从 A2 开始统计偶次项数，`XDAT 2` 是按文件长度单位表示的归一化半径，
 `XDAT 3..11` 存放对应系数。导出采用 1 mm 归一化半径。原文件使用其他半径时，请对照面表中已换算的物理系数。
 
+按图纸上的幂次对应系数。如果厂家的 a1、a2、a3 分别乘以 r²、r⁴、r⁶，请用 `PARM 1, 2, 3`
+或 CSV 列 `a2,a4,a6`。CSV 的 `a1` 表示锥面斜率，填入非零值时会收到提示。原生偶次系数从 A4 开始。
+两个导入器都将 A2 写为系数相同的 X² 和 Y² 两项，归一化半径为 1 mm。
+
+把[图纸示例](../engine/PRESCRIPTION_IMPORT.md)中的透镜放入项目后，可以逐点核对矢高。
+
+```console
+os-optics surface sag project.json --surface S1 --at 0,3,6,9,12,13.8,14.2
+```
+
+`sag_mm` 按输入顺序列出矢高，单位为毫米。默认沿局部 Y 轴读取，使用 `--axis X` 可改读 X 截面。
+面名重复时可用 `--component LENS --surface L1-S1` 指定实例和成员面。所有点都须落在通光孔径内或边界上。
+
 有效项缺失、求解方式不受支持或阶次超出表达范围时，错误信息会给出原始位置。
 详见[读取规则](../engine/PRESCRIPTION_IMPORT.md#reading-zmx)与[导出报告](../engine/PRESCRIPTION_EXPORT.md)。
