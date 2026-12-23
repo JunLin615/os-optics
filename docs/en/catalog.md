@@ -92,6 +92,8 @@ The update report lists changed, withdrawn, and unverified products. `--include-
 
 Save the project and the complete run directory. Its manifest records the engine identity, catalog identity, numerical configuration, and artifact digests. Use `os-optics project verify RUN_DIRECTORY` to verify that the saved artifacts belong together.
 
+For a [CSV prescription](../engine/PRESCRIPTION_IMPORT.md#wavelength-band) with `wavelengths_in = AIR`, check `wavelength_band_nm` in the import report. The reader converts both design limits to vacuum at the stated temperature and pressure, keeping endpoint lines to 0.000001 nm. A `BAND_NARROWED` warning identifies any material or coating that restricts the band.
+
 Catalog releases and engine releases are separate: updating product data does not require reinstalling the engine. If a catalog format requires a newer engine, upgrade the package using the [installation guide](installation.md).
 
 ## Infrared material budgets

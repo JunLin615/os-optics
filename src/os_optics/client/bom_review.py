@@ -38,7 +38,7 @@ A review file also names the purchase request it belongs to, so a confirmation i
   round-``n`` review (when supply changed again). A later round copies ``bom_request_sha256`` of the file it confirmed,
   so it still names the original BOM;
 * ``earlier_decisions``: the decisions of each confirmation sent before the one in ``submitted``, one list per
-  confirmation in order (empty for the first and the second review). With the decisions of ``submitted`` they are
+  confirmation in order (empty or absent for the first and the second review). With the decisions of ``submitted`` they are
   every change made to the BOM's lines so far.
 
 ``check_review_binding(BOM, REVIEW)`` refuses a review file of another BOM (``CONFIRMATION_BOM_MISMATCH``), one whose
@@ -494,14 +494,13 @@ def _inconsistent(message: str, digest: str, recorded: Any, round_number: int) -
 
 
 def check_review_binding(bom_document: Mapping[str, Any], review_file: Any) -> None:
-    """Refuse a review file that does not belong to the purchase request of ``bom_document`` (nothing is sent):
-    ``CONFIRMATION_NOT_POSSIBLE`` for a file that is not a review file, one without ``bom_request_sha256`` / ``round``
-    (written by an earlier os-optics) or without a stored quote (``resolution_id`` null); ``CONFIRMATION_BOM_MISMATCH``
-    for a review of another BOM (``details.bom_request_sha256`` of this BOM, ``details.review_bom_request_sha256``), or
-    a review whose ``submitted`` body is not that BOM -- the BOM itself for the first review, the BOM's lines changed by
-    the recorded decisions for a later one -- or whose ``bom_review`` does not list exactly the ``submitted`` lines
-    (``details.reason`` ``REVIEW_INCONSISTENT``). The BOM itself is checked before (``purchase_bom_body``); the
-    confirmation's own checks are ``confirmation_body`` and then ``check_confirmation_binding``."""
+    """Check that this review belongs to the purchase request of ``bom_document`` before sending anything.
+
+    ``CONFIRMATION_NOT_POSSIBLE`` covers a non-review file, missing BOM binding or stored quote, and a missing
+    ``earlier_decisions`` field from round 3 onward. ``CONFIRMATION_BOM_MISMATCH`` identifies a different BOM by its
+    digest, or an inconsistent review (``details.reason`` ``REVIEW_INCONSISTENT``). The submitted lines must match the
+    original BOM with the recorded decisions applied, and the service must have reviewed those same lines.
+    """
 
     if not isinstance(review_file, Mapping) or review_file.get("schema") != REVIEW_SCHEMA:
         raise _not_possible(f"the file is not a review file ({REVIEW_SCHEMA}) written by 'os-optics order quote'")
@@ -519,6 +518,10 @@ def check_review_binding(bom_document: Mapping[str, Any], review_file: Any) -> N
         raise LocalInputError(CONFIRMATION_BOM_MISMATCH, "the review file belongs to another BOM than the one named; "
                               "nothing was sent", details={"bom_request_sha256": digest, "review_bom_request_sha256": recorded},
                               recovery=Recovery.FIX_REQUEST)
+    if round_number > 2 and "earlier_decisions" not in review_file:
+        raise _not_possible(f"review round {round_number} is missing the history of earlier decisions (earlier_decisions). "
+                            "To confirm changes, quote the BOM again and use the new review.",
+                            fields=["earlier_decisions"], round=round_number)
     if not _submitted_is_the_bom(bom_document, review_file, round_number):
         raise _inconsistent("the review file's submitted body is not the BOM it names "
                             + ("" if round_number == FIRST_ROUND else "with the recorded decisions applied ")
