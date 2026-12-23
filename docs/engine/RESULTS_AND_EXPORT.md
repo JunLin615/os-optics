@@ -20,8 +20,8 @@ and `local_validation.json`'s `simulation.target_outcomes[].assessment` tell whe
 cover both outputs and verification of manifests without the note.
 
 `os-optics project verify RUN` / `verify_run_artifacts(RUN)` check every hash and cross-reference, including that
-the ray data belongs to the Engine result. A run directory of manifest 1.0 (written before `ray_data.json` existed)
-still verifies; its ray-based results (`rays`, `wavefront`) answer `RAY_DATA_NOT_AVAILABLE`.
+the ray data belongs to the Engine result. The verifier accepts manifests 1.1 and 1.2 with or without
+`status_note`. It rejects version 1.0, which predates `ray_data.json`.
 
 ## Python
 
