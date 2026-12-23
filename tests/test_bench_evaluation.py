@@ -100,6 +100,29 @@ def test_the_whole_benchmark_runs_on_small_inputs_and_writes_its_report(tmp_path
     assert "The complete evaluation held: coherent_field COMPLETED." in text
 
 
+def test_published_batch_distributions_follow_the_raw_pairs():
+    report = json.loads(BENCH.CANDIDATES.with_name("batch-samples.json").read_bytes())
+    repeats = report["repeats"]
+    assert len(report["orders"]) == repeats > 1
+    assert {row["set"] for row in report["rows"]} == {"pose", "prescription", "identical", "mixed"}
+    sizes = {row["candidates"] for row in report["rows"] if row["set"] == "mixed"}
+    assert len(sizes) > 1
+    for n in sizes:
+        assert {r["sources"] for r in report["rows"] if r["set"] == "mixed" and r["candidates"] == n} == {1, 2}
+    for row in report["rows"]:
+        n = row["candidates"]
+        for mode in ("batch", "serial"):
+            sample = row[mode]
+            times = sample["seconds"]
+            assert len(times) == len(sample["cpu_seconds"]) == repeats and min(times) > 0
+            assert sample["paths"]["evaluated"] == n
+            assert sample["wall_seconds"] == BENCH.spread(times)
+            assert sample["seconds_per_candidate"] == BENCH.spread([t / n for t in times])
+            assert sample["candidates_per_s"] == BENCH.spread([n / t for t in times])
+        pairs = zip(row["batch"]["seconds"], row["serial"]["seconds"], strict=True)
+        assert row["batch_per_serial"] == BENCH.spread([batch / serial for batch, serial in pairs])
+
+
 def test_batch_distributions_cover_both_design_sizes_and_the_same_candidates_in_both_orders(tmp_path, monkeypatch):
     candidates = tmp_path / "candidates.json"
     candidates.write_text(json.dumps(SMALL_CANDIDATES), encoding="utf-8")
