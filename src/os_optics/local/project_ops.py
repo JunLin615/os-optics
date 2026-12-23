@@ -12,8 +12,9 @@ operations and the check pass, or nothing changes.
 
 Operations (``PROJECT_OPS``; each is ``{"op": NAME, ...}``):
 
-* ``set_component_pose`` ``{instance_id, position_mm?, quaternion_wxyz?}`` (at least one), ``set_observation_pose``
-  ``{observation_id, position_mm?, quaternion_wxyz?}``: absolute poses (an attached plane's pose is in its device's frame);
+* ``set_component_pose`` (``instance_id``) and ``set_observation_pose`` (``observation_id``) set an absolute position
+  (``position_mm``), orientation or both. Give the orientation as either ``quaternion_wxyz`` or
+  ``rotation: {axis, angle_deg}`` in the design frame (an attached plane uses its device's local frame);
 * ``set_source_model`` ``{instance_id, changes}``, ``set_observation`` ``{observation_id, changes}``, ``set_target``
   ``{target_id, changes}``, ``update_optical_model`` ``{model_id, changes}`` (never ``model_id``), ``update_model_material``
   ``{material_id, changes}`` (never ``material_id``): ``changes`` is merged into the object, a ``null`` value removes that
@@ -82,12 +83,17 @@ from dataclasses import dataclass, field
 from math import isfinite
 from typing import Any
 
+_POSE_FIELDS = {
+    "position_mm": "[x, y, z] mm (optional)",
+    "quaternion_wxyz": "[w, x, y, z] unit quaternion (optional)",
+    "rotation": "{axis, angle_deg} (optional, mutually exclusive with quaternion_wxyz)",
+}
+
 #: The operations and their fields (also advertised by ``capabilities().project_ops``).
 PROJECT_OPS: dict[str, dict[str, Any]] = {
     "set_component_pose": {
-        "summary": "Move / rotate a component (nominal pose in the design frame).",
-        "fields": {"instance_id": "component id", "position_mm": "[x, y, z] mm (optional)",
-                   "quaternion_wxyz": "[w, x, y, z] unit quaternion (optional)"},
+        "summary": "Set a component's absolute position or orientation in the design frame, or both.",
+        "fields": {"instance_id": "component id", **_POSE_FIELDS},
     },
     "set_source_model": {
         "summary": "Change fields of a source's source_model. A GAUSSIAN_BEAM source: wavelength_nm, power_w, waist_radius_mm, waist_position_mm, m2, "
@@ -169,9 +175,9 @@ PROJECT_OPS: dict[str, dict[str, Any]] = {
     "add_component": {"summary": "Append an OpticalComponentInstanceV1.", "fields": {"component": "the component document"}},
     "remove_component": {"summary": "Remove a component.", "fields": {"instance_id": "component id"}},
     "set_observation_pose": {
-        "summary": "Move / rotate an observation plane (its local +Z is the plane normal). A plane attached to a component "
+        "summary": "Set an observation plane's absolute pose (local +Z is the plane normal). A plane attached to a component "
                    "(device_instance_id) is posed in that component's local frame.",
-        "fields": {"observation_id": "observation id", "position_mm": "[x, y, z] mm (optional)", "quaternion_wxyz": "[w, x, y, z] (optional)"},
+        "fields": {"observation_id": "observation id", **_POSE_FIELDS},
     },
     "set_observation": {"summary": "Merge fields into an observation (e.g. aperture).",
                         "fields": {"observation_id": "observation id", "changes": "object; null removes"}},
@@ -422,6 +428,19 @@ def _js_falsy(value: Any) -> bool:
 
 def _set_pose(holder: Mapping[str, Any], key: str, op: Mapping[str, Any], index: int) -> dict[str, Any]:
     position, quaternion = op.get("position_mm", _ABSENT), op.get("quaternion_wxyz", _ABSENT)
+    if "rotation" in op:
+        from ..composition.errors import CompositionError
+        from ..composition.operations import parse_axis_angle
+
+        if quaternion is not _ABSENT:
+            raise ProjectOpError("BAD_ARGUMENT", "rotation and quaternion_wxyz are mutually exclusive", index)
+        rotation = op["rotation"]
+        if not isinstance(rotation, Mapping) or set(rotation) != {"axis", "angle_deg"}:
+            raise ProjectOpError("BAD_ARGUMENT", "rotation must contain exactly axis and angle_deg", index)
+        try:
+            quaternion = list(parse_axis_angle(rotation["axis"], rotation["angle_deg"]))
+        except CompositionError as exc:
+            raise ProjectOpError("BAD_ARGUMENT", exc.problems[0].message, index) from None
     if position is _ABSENT and quaternion is _ABSENT:
         raise ProjectOpError("BAD_ARGUMENT", "give position_mm and/or quaternion_wxyz", index)
     pose = dict(holder.get(key) or {})
