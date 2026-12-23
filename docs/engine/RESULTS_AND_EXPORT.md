@@ -1496,6 +1496,27 @@ its model basis (`models`: the geometric ray bundle, the geometric MTF and the s
 per axis (with `convergence` true). `arrays` holds per field `rays` (launch disc, `pupil` -- `APERTURE` or `LAUNCH_DISC` -- and `pupil_search_radii`, rays arrived, path and crossing, reference point, axes, sphere radius), `psf` (window share of the light, half width, samples,
 peak, Nyquist and cut-off frequencies, kernel; with `include_psf_map` the map in 1/µm²) and `encircled_energy`. `settings.random_seed` is null: the sampling is deterministic.
 
+Imaging also writes two selection lists under `arrays` when nonempty. Older documents may omit both even when a line was left out.
+Neither list changes the settings hash, adds a measurement or changes the execution outcome.
+
+- `omitted_fields` records `reason` `OUTSIDE_ACTIVE_AREA` only for default fields (`fields` absent or null).
+  A source with any arrival at this plane already has all its requested lines retraced.
+  For the remaining sources, the plane's `outside_active_area` supplies one record per line
+  matching the wavelength and crossing filters. Each record gives `line_id`, `source_id`, `spectral_index`,
+  `wavelength_nm`, `observation_id`, `path_id`, `crossing_index`, `uv_mm` and `miss_distance_mm`.
+  Branches and polarization components share a line. The example hit is the last matching crossing
+  on the lexicographically first matching path. A named source is retraced explicitly.
+  A named non-beam source keeps its `<source>.field` quantity with reason `FIELD_NOT_A_BEAM_SOURCE`.
+- `unmatched_wavelengths` gives `reason` `WAVELENGTH_NOT_MATCHED` and the requested `wavelength_nm`
+  for each entry with no line within 1e-6 nm, in request order including repetitions.
+  Matching considers the named sources, or by default the sources with arrivals and the clipped lines
+  above, before filtering by wavelength. A clipped match therefore counts only as an aperture omission.
+  `nearest_line_id` and `nearest_wavelength_nm` identify the closest candidate and are both null
+  when none exists. Ties prefer the lower wavelength, then a selected line, then source id and spectral
+  index. The nearest line is advisory and never selected implicitly. In polychromatic mode,
+  a missing or ambiguous wavelength for a selected beam source still fails the request with
+  `IMAGING_INVALID` before an analysis document is available.
+
 For each grid, `rays.launch_rim_arrivals` counts arrivals within one pitch of the launch circle. A stated radius fixes the incident disc even when this count is positive.
 Automatic sampling expands a partly vignetted disc until the rim clears. If it cannot establish that margin, `<source>#<index>.field` gives
 `OUT_OF_MODEL_SCOPE` / `PUPIL_UNDERSAMPLED` and the analysis withholds the spot and other metrics of that line. Increase `max_launch_radius_beam_radii` or
