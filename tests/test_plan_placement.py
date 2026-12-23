@@ -299,6 +299,21 @@ def test_recentring_an_anchor_only_plan_keeps_its_lens_centred(tmp_path):
         assert h.item(changed, instance="SRC").placement.pose_in_lab.position_mm == pytest.approx([x - 200, 75, 125])
 
 
+@pytest.mark.parametrize(("owned", "gap", "source_x"), [(("L1",), 90, -120), (("HWP",), 100, -20)])
+def test_recentring_without_resolved_hardware_includes_the_chain_optic(tmp_path, owned, gap, source_x):
+    path = tmp_path / "unresolved"
+    project = h.with_hwp(h.project("focus"), gap_mm=gap)
+    project = update_project(project, [{"op": "set_component_pose", "instance_id": "SRC", "position_mm": [source_x, 0, 0]}]).project
+    first = derive(project, path, customer_owned=owned, beam_height_mm=25).revision
+    assert board_sku(first) == BOARD_150 and any(f.code.value == "HEIGHT_NOT_REACHABLE" for f in first.findings)
+    plan = ap.open_plan(path, catalog=h.optical_catalog(), mechanical=MECHANICAL)
+    for board, centre in [(BOARD_150, 75), (BOARD_300, 150)]:
+        changed = plan.edit([{"op": "set_board", "opensci_sku": board, "recentre": True}]).revision
+        assert not placement(changed.findings, OUTSIDE)
+        assert h.item(changed, instance="HWP").placement.pose_in_lab.position_mm[0] == pytest.approx(centre - gap / 2)
+        assert h.item(changed, instance="L1").placement.pose_in_lab.position_mm[0] == pytest.approx(centre + gap / 2)
+
+
 def test_outside_levers_clear_the_finding(tmp_path, projects):
     focus = tmp_path / "focus.project.json"
     focus.write_text(json.dumps(h.project("focus").payload()), encoding="utf-8")

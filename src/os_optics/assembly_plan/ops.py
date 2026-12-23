@@ -498,11 +498,13 @@ def _footprint(edit: _Edit) -> tuple[float, float, float, float]:
             poses = chain.poses()
             if poses is not None:
                 boxes += [b for bs in chain_bodies(*views, poses).values() for b in bs]
-    anchors = [i for i in model.items if i.is_anchor and i.placement is not None]
-    if not boxes:
-        # Recentring an anchor-only plan on its own board should preserve the centre chosen by derive.
-        anchors = [i for i in anchors if i.supply_reason is not SupplyReasonV1.CUSTOMER_LIGHT_SOURCE] or anchors
-    points = [pose_of(i).position for i in anchors]  # type: ignore[union-attr]
+    if boxes:
+        origins = [i for i in model.items if i.is_anchor and i.placement is not None]
+    else:
+        # As in derive, a chain without resolved hardware still has an optic at its design origin.
+        origins = [i for i in model.items if (i.is_anchor or i.role is ItemRoleV1.OPTIC) and i.placement is not None]
+        origins = [i for i in origins if i.supply_reason is not SupplyReasonV1.CUSTOMER_LIGHT_SOURCE] or origins
+    points = [pose_of(i).position for i in origins]  # type: ignore[union-attr]
     if boxes:
         (x0, y0), (x1, y1) = plan_bounds(boxes)
         xs, ys = [x0, x1] + [p[0] for p in points], [y0, y1] + [p[1] for p in points]
