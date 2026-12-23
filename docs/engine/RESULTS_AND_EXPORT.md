@@ -1427,7 +1427,8 @@ equal split and are `UNKNOWN` with an estimate's value basis.
 
 **Document.** An analysis document (`os-optics schema analysis-result`): `identity` (Engine build, the run's `engine_input_hash` and
 `run_result_hash`, `settings_hash`), `models` (basis `scalar_fraunhofer_pixelated_modulator` with its validity checks: `pitch_over_wavelength_x/y`,
-`beam_radius_pitches` (at least 4), `polarization_unknown_beams` for an LCOS, `medium_index`, `marginal_ray_sine` for a focal plane and
+`beam_radius_pitches` (at least 4), `polarization_unknown_beams` for an LCOS, `normalization_unresolved_outputs` only where a normalization
+is not resolved (below), `medium_index`, `marginal_ray_sine` for a focal plane and
 `collection_far_field_error` for a collection), `settings` (`device_id`, `surface_id`, the `configuration_id` of a configuration run, `method`,
 `pattern` with its content and SHA-256 or uniform value, `response_digest` of the phase response used, `wavelength_nm`, `power_normalization`, the
 parsed `request`), `quantities` and `arrays` (the output's arrays, `conventions`, and `summary`: the kernel's scalars, including the region of pixels
@@ -1440,7 +1441,15 @@ the device states `collected_relative_power` and `collected_power_W` `OUT_OF_MOD
 (`error_bound`, a fraction of the delivered light, at most 0.01 in the model's domain; per beam the plane's distances, the outgoing cosines,
 the outgoing Rayleigh range and the distance in Rayleigh ranges). For a beam whose waist lies on the device that means at least about 7
 Rayleigh ranges (`pi w^2 / lambda`, `w` the beam's radius on the device; more for a beam converging or diverging there): a 0.2 mm beam at
-532 nm needs about 2 m (the focal plane of a lens is `FOURIER_LENS`'s).
+532 nm needs about 2 m (the focal plane of a lens is `FOURIER_LENS`'s). Where the propagating integral that normalizes a field is not
+resolved (a nearly evanescent field, such as a checkerboard below `lambda / sqrt 2` pitch, or the null field of an output through a
+coupling matrix: P10n), `summary.validity` states `normalization_resolved` false, `normalization_reason`
+`MODULATOR_NORMALIZATION_UNRESOLVED`, `normalization_intervals_hold` and the records `normalization_unresolved` (each with its beam,
+field or output, cause and, for a stated polarization, the estimate `stated_relative_error_estimate` of its relative error); the check
+`normalization_unresolved_outputs` fails, and the values that rest on such a normalization (the maps, the order table and the grid, table
+and collected powers) are `OUT_OF_MODEL_SCOPE` (`MODULATOR_NORMALIZATION_UNRESOLVED`), an estimate, unless every record is of a beam of
+unknown polarization through the coupling matrix, whose intervals still enclose the physical values and stay `BOUNDED`. None of these
+entries is present otherwise.
 
 Exit codes: 0 the analysis ran to its end (each quantity states its own state and reason), 2 a budget stopped it early, 1 refused (the reply's
 `error.code`: `MODULATOR_FIELD_INVALID`, `MODULATOR_FIELD_NOT_A_MODULATOR` (a component of the run without a modulator face),

@@ -101,7 +101,13 @@ obliquity-weighted envelope summed over all lattice replicas (``G = lambda / pit
 a quadrature, not exact. Against a sum over every propagating order, the hemisphere holds the delivered fraction within
 1e-4 (relative) near normal incidence, 5e-4 up to 40 deg and 2e-3 up to 60 deg for pitches of 1.9 wavelengths and more;
 the error falls with a coarser pitch (6e-4 at 60 deg for 3.8 wavelengths): the obliquity's root at the horizon is what the
-samples resolve least. Several beams add in irradiance, weighted by their power on the array.
+samples resolve least. A field that is nearly evanescent (a checkerboard below ``lambda / sqrt 2`` pitch) has a propagating
+integral of the size of that error, which can put it at or below zero; its ``kappa``, and every value it scales, is then no
+power. The scalars say so (``validity.normalization_unresolved``, ``NORMALIZATION_UNRESOLVED``, present only then): each field
+whose integral is at or below ``NORMALIZATION_ROUNDING`` of its power, and each output through a coupling matrix whose null
+field's is (``_Ratio.unresolved``), with the estimate ``|d_0| |J . u_0|^2 / T(J)`` of a stated polarization's relative error
+(``_null_record``). The values are not changed; the intervals of a beam of unknown polarization through the matrix still
+enclose the physical ones (``intervals_hold``). Several beams add in irradiance, weighted by their power on the array.
 
 ``absolute`` values are the relative values times the incident power on the array times the reflectance: ``KNOWN`` when
 every beam's power and the reflectance are stated, else an upper bound with the reason ``REFLECTANCE_NOT_STATED`` (the
@@ -240,6 +246,23 @@ POLARIZATION_UNKNOWN = "POLARIZATION_UNKNOWN"
 BEAM_BELOW_PIXEL_SCALE = "BEAM_BELOW_PIXEL_SCALE"
 # reason of collected values outside the model's domain: the plane lies in the near field of a beam (_far_field_error)
 COLLECTION_NOT_FAR_FIELD = "COLLECTION_NOT_FAR_FIELD"
+# reason of values that rest on a normalization the propagating integral's quadrature does not resolve
+# (``validity.normalization_unresolved``, present only then): a field whose propagating integral is at or below
+# ``NORMALIZATION_ROUNDING`` of its power (FIELD_NOT_PROPAGATING), or an output through a coupling matrix whose null field's is
+# (NULL_FIELD_NOT_PROPAGATING; a stated polarization ``J`` there is off by about ``|d_0| |J . u_0|^2 / T(J)`` of itself). Each
+# record's ``intervals_hold`` says whether the intervals still enclose the physical values (a beam of unknown polarization
+# through a coupling matrix: they come from its output forms, ``_Residual``); a stated polarization's values, and the maps'
+# estimates, may not be powers.
+NORMALIZATION_UNRESOLVED = "MODULATOR_NORMALIZATION_UNRESOLVED"
+#: A propagating integral at or below this fraction of its field's power on the apertures is not resolved: a sum of terms of
+#: that field's size, it is then zero to rounding or below it (``NORMALIZATION_UNRESOLVED``).
+NORMALIZATION_ROUNDING = 512.0 * float(np.finfo(np.float64).eps)
+# A stated polarization's output forms are checked for an unresolved null field only where a pixel's (or a sub-pixel
+# sample's) pitch is below the wavelength along an axis: at a pitch of a wavelength or more each frequency of a field has an
+# order within half the order spacing of the normal, at a sine of at most ``sqrt 2 / 2``, so no field is nearly evanescent (the
+# forms of a beam of unknown polarization are computed, and checked, at every pitch).
+FIELD_NOT_PROPAGATING = "FIELD_NOT_PROPAGATING"
+NULL_FIELD_NOT_PROPAGATING = "NULL_FIELD_NOT_PROPAGATING"
 # states of the absolute values and of the beam weights
 KNOWN = "KNOWN"
 BOUNDED = "BOUNDED"
@@ -438,6 +461,8 @@ class _Light:
     # irradiance samples per pixel along x and y (1: the pixel centre), the beam's radius along x and y in pitches
     samples: tuple[int, int] = (1, 1)
     radius_pitches: tuple[float, float] = (math.inf, math.inf)
+    # the normalizations the quadrature does not resolve (``NORMALIZATION_UNRESOLVED``; empty: every one resolved)
+    unresolved: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def open_split(self) -> bool:
@@ -810,6 +835,29 @@ def _subpixel_propagating_total(states: list[_State], light_dir: tuple[float, fl
     return float(total.real) * gx * gy * prefactor * prefactor
 
 
+def _null_record(label: str, output: str, ratio: _Ratio, jones: tuple[complex, complex] | None, stated_total: float | None) -> dict[str, Any]:
+    """The ``NORMALIZATION_UNRESOLVED`` record of an output whose null field ``h_0`` the quadrature does not resolve
+    (``_Ratio.unresolved``): ``null_polarization`` ``u_0`` in ``(a_t, b_t)`` as ``[re, im]`` pairs, ``d_0`` over ``h_0``'s power
+    on the apertures and over ``d_1``, and for a stated polarization ``J`` its share ``|J . u_0|^2`` of the null field and the
+    estimate ``|d_0| |J . u_0|^2 / T(J)`` of how far off its normalization, and so each of that output's values, is (relative:
+    the true integral is not negative, so at least about this much where ``d_0 < 0``; ``None`` where ``T(J)`` is not positive).
+    ``intervals_hold``: true for a beam of unknown polarization, whose intervals come from the output's forms."""
+
+    residual = ratio.residual
+    assert residual is not None
+    u0 = residual.frame[:, 0]
+    record: dict[str, Any] = {"beam": label, "output": output, "cause": NULL_FIELD_NOT_PROPAGATING,
+                              "null_polarization": [[float(c.real), float(c.imag)] for c in u0],
+                              "null_propagating_over_power": residual.d0 / residual.p0, "null_over_leading": residual.d0 / residual.d1,
+                              "intervals_hold": jones is None}
+    if jones is not None:
+        beta = abs(complex(np.conj(u0[0]) * jones[0] + np.conj(u0[1]) * jones[1]))
+        record["null_share"] = beta * beta
+        record["stated_relative_error_estimate"] = (abs(residual.d0) * beta * beta / stated_total
+                                                    if stated_total is not None and stated_total > 0.0 else None)
+    return record
+
+
 def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray[Any], content: str, response: ModulatorResponseG | None,
             roi: PixelRoi, frames: list[tuple[IncidentBeam, Array, Array, Array]], wavelength: float, k: float,
             x: Array, y: Array, sub: _Sub | None = None) -> list[_Light]:
@@ -889,22 +937,41 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
             light.fields.append(_Field("field", states))
             on = float(np.sum(intensity * state)) / float(np.sum(intensity)) if power > 0.0 else 0.0
             light.fractions = {"on": fill * on, "off": fill * (1.0 - on)}
+        totals: dict[str, float] = {}
         for f in light.fields:
             f.power = float(np.sum(np.concatenate([(s.values * np.conj(s.values)).real.ravel() for s in f.states]))) * aperture[0] * aperture[1]
             if f.power > 0.0 and sub is not None:
                 f.states = [s for s in _split(f.states[0], sub) if bool(np.any(s.values != 0.0))]
-                f.kappa = f.power / _subpixel_propagating_total(f.states, (alpha0, beta0), device, sub, wavelength, k)
+                totals[f.name] = _subpixel_propagating_total(f.states, (alpha0, beta0), device, sub, wavelength, k)
+                f.kappa = f.power / totals[f.name]
             elif f.power > 0.0:
                 f.states = [s for s in f.states if bool(np.any(s.values != 0.0))]
                 terms = _propagating_terms(f.states, (alpha0, beta0), device, aperture, wavelength, k)
                 if len(f.states) > 1:
                     _conserve_per_state(f.states, terms, aperture)
-                f.kappa = f.power / _propagating_total(f.states, terms, device, aperture, wavelength)
-        if device.mechanism == LCOS and light.open_split and matrix is not None and matrix.coupled:
-            # (each output's kappa depends on the polarization: its range bounds the summed powers, _maps)
+                totals[f.name] = _propagating_total(f.states, terms, device, aperture, wavelength)
+                f.kappa = f.power / totals[f.name]
+            if f.power > 0.0 and totals[f.name] <= NORMALIZATION_ROUNDING * f.power:
+                # (a field the quadrature finds no propagating light in: its kappa, and every value it scales, is not a power)
+                light.unresolved.append({"beam": beam.label, "field": f.name, "cause": FIELD_NOT_PROPAGATING,
+                                         "propagating_over_power": totals[f.name] / f.power, "intervals_hold": False})
+        stated_check = polarization == "STATED" and min(sample_pitch) < wavelength
+        if device.mechanism == LCOS and matrix is not None and matrix.coupled and (light.open_split or stated_check):
+            # (each output's kappa depends on the polarization: its range bounds the summed powers, _maps; for a stated one the
+            # forms only say whether its normalization is resolved, which they can fail to only below a wavelength's pitch:
+            # FIELD_NOT_PROPAGATING's note)
             centre = (alpha0, beta0)
-            light.ratios = {output: _ratio(first * g, second * g, centre, device, aperture, wavelength, k, sub)
-                            for output, first, second in (("a", matrix.aa, matrix.ab), ("b", matrix.ba, matrix.bb))}
+            ratios = {output: _ratio(first * g, second * g, centre, device, aperture, wavelength, k, sub)
+                      for output, first, second in (("a", matrix.aa, matrix.ab), ("b", matrix.ba, matrix.bb))}
+            if light.open_split:
+                # (its intervals come from these forms, not from its halves' own kappas: they hold whatever those are)
+                light.ratios = ratios
+                for record in light.unresolved:
+                    record["intervals_hold"] = True
+            for output, ratio in ratios.items():
+                if ratio is not None and ratio.unresolved:
+                    light.unresolved.append(_null_record(beam.label, output, ratio, (ja, jb) if polarization == "STATED" else None,
+                                                         totals.get(f"field_{output}")))
         light.fields = [f for f in light.fields if f.power > 0.0]
         lights.append(light)
     return lights
@@ -1133,7 +1200,10 @@ class _Ratio:
     still moves from it; ``span`` its least and most over the sphere (the pair's generalized eigenvalues; the constant's for
     one field, ``residual`` covering the rest); ``delivered`` the output's relative power per unit of its power on the
     apertures (the beam's weight over its power on the array, set by ``_output_forms``), which bounds its share of any summed
-    power (``_Residual``)."""
+    power (``_Residual``). ``unresolved``: the output's null field ``h_0`` has a propagating integral ``d_0`` the quadrature
+    does not resolve (at or below ``NORMALIZATION_ROUNDING`` of its power on the apertures, zero or negative included): the
+    intervals still enclose the physical value, but a stated polarization's normalization near ``h_0`` is off by about
+    ``|d_0| |J . u_0|^2 / T(J)`` of itself (``NORMALIZATION_UNRESOLVED``)."""
 
     power: Array
     total: Array | None
@@ -1141,6 +1211,7 @@ class _Ratio:
     span: tuple[float, float]
     residual: _Residual | None = None
     delivered: float = math.inf
+    unresolved: bool = False
 
 
 def _stokes_of(j: CArray) -> Array:
@@ -1219,6 +1290,7 @@ def _rank_one(first: CArray, second: CArray, frame: CArray, area: float, total: 
         return _Ratio(power, None, kappa, (kappa, kappa), residual)
     d0 = total(h0)
     p10 = complex(np.sum(np.conj(h1) * h0)) * area
+    unresolved = d0 <= NORMALIZATION_ROUNDING * p0  # (h_0's propagating integral not resolved: NORMALIZATION_UNRESOLVED)
     if d0 <= 0.0:
         # (h_0 radiates nothing propagating that T resolves: kappa has no finite bound near u_0, but the share does, by power
         # conservation, _Residual. t_10 by polarization at h_0's own size, an absolute error of a few eps of d_1 and p_0.)
@@ -1226,7 +1298,7 @@ def _rank_one(first: CArray, second: CArray, frame: CArray, area: float, total: 
         t10 = complex(total(h1 + h0) - both, -(total(h1 + 1j * h0) - both)) / 2.0
         residual = _Residual(np.array(frame), kappa, d1, d0, abs(t10), p1, p0, abs(p10), abs(p1 - kappa * d1), abs(p10 - kappa * t10),
                              abs(p0 - kappa * d0), math.inf, cross=t10)
-        return _Ratio(power, None, kappa, (kappa, kappa), residual)
+        return _Ratio(power, None, kappa, (kappa, kappa), residual, unresolved=unresolved)
     scaled = math.sqrt(d1 / d0)
     both = d1 + scaled * scaled * d0
     t10 = complex(total(h1 + scaled * h0) - both, -(total(h1 + 1j * scaled * h0) - both)) / (2.0 * scaled)
@@ -1242,7 +1314,7 @@ def _rank_one(first: CArray, second: CArray, frame: CArray, area: float, total: 
             spread = max(float(ratios[1]) - kappa, kappa - float(ratios[0]), 0.0) * (1.0 + RESIDUAL_MARGIN)
     residual = _Residual(np.array(frame), kappa, d1, d0, abs(t10), p1, p0, abs(p10), abs(p1 - kappa * d1), abs(p10 - kappa * t10),
                          abs(p0 - kappa * d0), spread, cross=t10)
-    return _Ratio(power, None, kappa, (kappa, kappa), residual)
+    return _Ratio(power, None, kappa, (kappa, kappa), residual, unresolved=unresolved)
 
 
 def _linear_range(m0: Any, mv: Array, centres: Array, radius: Array) -> tuple[Array, Array]:
@@ -2107,6 +2179,11 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
     }
     if dev.mechanism == LCOS:
         scalars["validity"]["polarization_unknown_beams"] = unknown
+    unresolved = [record for light in lights for record in light.unresolved]
+    if unresolved:  # (only then: a resolved analysis keeps its payload and hash)
+        scalars["validity"].update({"normalization_resolved": False, "normalization_reason": NORMALIZATION_UNRESOLVED,
+                                    "normalization_intervals_hold": all(record["intervals_hold"] for record in unresolved),
+                                    "normalization_unresolved": unresolved})
     if unknown:
         scalars["delivered_relative_power_bounds"] = _bounds(delivered, delivered_spread)
     arrays: dict[str, NDArray[Any]] = {}
@@ -2140,6 +2217,6 @@ __all__ = [
     "ASSUMPTIONS", "BEAM_BELOW_PIXEL_SCALE", "JONES_ASSUMPTION", "BEAM_RADIUS_MIN_PITCHES", "BOUNDED", "COLLECTION_FAR_FIELD_MAX_ERROR",
     "COLLECTION_FAR_FIELD_RAYLEIGH_RANGES", "COLLECTION_NOT_FAR_FIELD", "CollectionPlane", "INCIDENT_POWER_UNKNOWN", "IncidentBeam",
     "KNOWN", "MODEL_ID", "MODULATOR_FIELD_ANALYSIS", "MODULATOR_FIELD_ANALYSIS_VERSION", "ModulatorFieldError", "ModulatorFieldResult",
-    "POLARIZATION_UNKNOWN", "REFLECTANCE_NOT_STATED", "SUBPIXEL_ASSUMPTIONS", "UNAVAILABLE",
+    "NORMALIZATION_UNRESOLVED", "POLARIZATION_UNKNOWN", "REFLECTANCE_NOT_STATED", "SUBPIXEL_ASSUMPTIONS", "UNAVAILABLE",
     "device_of", "modulator_field", "parse_request", "subpixel_assumptions",
 ]

@@ -325,9 +325,9 @@ def test_an_order_without_light_beside_an_evanescent_null_field_states_zero():
     assert all(math.isfinite(b) for _name, _value, bounds in unknown for b in bounds)
 
 
-def test_the_run_path_states_the_evanescent_null_fields_intervals(monkeypatch):
-    """The run path built a pydantic ``Interval`` from ``inf`` and raised (``Input should be a finite number``): it now states
-    the finite interval, and an upper side the kernel could not make finite would be open (``None``), never a crash."""
+def coupled_run(monkeypatch, **polarization):
+    """The run path's ``MODULATOR_FIELD`` document of the evanescent null field's device (``evanescent_null``) on a checkerboard,
+    the trace's beams narrowed to six pitches with ``polarization`` (``polarization_known`` false, or a stated ``jones``)."""
     import test_modulator_field_light as light
     import os_optics.results.modulator_run as modulator_run
     from os_optics import EngineConfiguration, ValidationRequest
@@ -350,19 +350,55 @@ def test_the_run_path_states_the_evanescent_null_fields_intervals(monkeypatch):
     rows, columns = np.mgrid[0:count[1], 0:count[0]]
     traced = modulator_run._beams
 
-    def narrow(tracer, surf):  # (the trace's beams, narrowed to six pitches and of unknown polarization)
+    def narrow(tracer, surf):  # (the trace's beams, narrowed to six pitches, with the polarization asked for)
         return [IncidentBeam(position_mm=(0.0, 0.0), direction=(0.0, 0.0, -1.0), radius_mm=(6 * pitch, 6 * pitch), axis_x=(1.0, 0.0, 0.0),
-                             wavelength_nm=500.0, power_w=b.power_w, label=b.label, polarization_known=False) for b in traced(tracer, surf)]
+                             wavelength_nm=500.0, power_w=b.power_w, label=b.label, **polarization) for b in traced(tracer, surf)]
 
     monkeypatch.setattr(modulator_run, "_beams", narrow)
     run = light.as_run(request, {light.DIGEST: ((rows + columns) % 2).astype(np.int64)})
-    document = modulator_run.modulator_field_of_run(run, "SLM", ORDERS_2X2)
+    return modulator_run.modulator_field_of_run(run, "SLM", ORDERS_2X2)
+
+
+def normalization_check(document):
+    (model,) = document.models
+    return [check for check in model.validity if check.parameter == "normalization_unresolved_outputs"]
+
+
+def test_the_run_path_states_the_evanescent_null_fields_intervals(monkeypatch):
+    """The run path built a pydantic ``Interval`` from ``inf`` and raised (``Input should be a finite number``): it now states
+    the finite interval, and an upper side the kernel could not make finite would be open (``None``), never a crash. The
+    unresolved null field is a failed validity check, and the intervals, which hold, stay bounded."""
+    import os_optics.results.modulator_run as modulator_run
+
+    document = coupled_run(monkeypatch, polarization_known=False)
     intervals = {q.quantity_id: q.interval for q in document.quantities if q.interval is not None}
     assert intervals["table_relative_power"].upper is not None and math.isfinite(intervals["table_relative_power"].upper)
     assert intervals["table_relative_power"].upper <= intervals["delivered_relative_power"].upper * (1.0 + 1e-9)
     json.dumps(document.model_dump(mode="json"), allow_nan=False)
+    (check,) = normalization_check(document)
+    assert check.within is False and check.code == "MODULATOR_NORMALIZATION_UNRESOLVED" and check.observed >= 1.0
+    states = {q.quantity_id: q.state.value for q in document.quantities}
+    assert states["table_relative_power"] == "BOUNDED" and states["table_power_W"] == "BOUNDED"
     # (the last resort: a side that is not finite is open)
     assert modulator_run._side(math.inf) is None and modulator_run._side(math.nan) is None and modulator_run._side(0.25, 2.0) == 0.5
+
+
+def test_the_run_path_states_a_stated_polarizations_unresolved_values_as_estimates(monkeypatch):
+    """A stated polarization near the unresolved null field: the run states the failed check and its values that rest on the
+    normalization as estimates out of the model's scope (the value kept, the reason named); the delivered fraction, which does
+    not, stays known. The summary carries the kernel's records."""
+    _model, _pattern, _pitch, _incident, null, partner = evanescent_null()
+    document = coupled_run(monkeypatch, jones=beam_jones(math.cos(0.05) * null + math.sin(0.05) * partner))
+    (check,) = normalization_check(document)
+    assert check.within is False and check.code == "MODULATOR_NORMALIZATION_UNRESOLVED"
+    quantities = {q.quantity_id: q for q in document.quantities}
+    for name in ("table_relative_power", "table_power_W", "order_relative_powers"):
+        assert quantities[name].state.value == "OUT_OF_MODEL_SCOPE" and quantities[name].reason == "MODULATOR_NORMALIZATION_UNRESOLVED", name
+    assert quantities["table_relative_power"].value is not None
+    assert quantities["delivered_relative_power"].state.value == "KNOWN"
+    validity = document.model_dump(mode="json")["arrays"]["summary"]["validity"]
+    assert validity["normalization_intervals_hold"] is False and validity["normalization_unresolved"]
+    json.dumps(document.model_dump(mode="json"), allow_nan=False)
 
 
 def test_a_residual_bound_is_finite_and_never_nan_however_its_null_field_radiates():
@@ -379,3 +415,79 @@ def test_a_residual_bound_is_finite_and_never_nan_however_its_null_field_radiate
     # (|rho| >= 1 of a resolved null field, |t_10| above sqrt(d_1 d_0), also leaves spread infinite: still finite)
     tilted = modulator_field_module._Residual(frame, 1.0, 1.0, 1e-12, 1e-5, 1.0, 0.02, 0.01, 0.0, 0.01, 0.02, math.inf)
     assert math.isfinite(tilted.bound(q, 0.5)) and tilted.bound(np.zeros(4), 0.5) == 0.0
+
+
+def evanescent_checkerboard(columns: int = 32, rows: int = 24):
+    """The reviewer's passive checkerboard whose null field dominates near ``b``: ``aa`` 0.1 on every pixel, ``ab`` +/-0.6, ``ba``
+    0.1, ``bb`` 0.3, pitch 0.3 um at 500 nm, normal incidence, a beam of six pitches. The a output's null field is the ``ab``
+    checkerboard (``u_0`` about ``b``), evanescent but for the beam's tails, and the quadrature puts its propagating integral at
+    ``d_0 = -1.5e-3 d_1`` (``-4.2e-5`` of its power): ``-d_0 / d_1`` is no ``1e-6``."""
+    levels = [np.array([[0.1, 0.6], [0.1, 0.3]]), np.array([[0.1, -0.6], [0.1, 0.3]])]
+    pitch = "0.0003"
+    grid_rows, grid_columns = np.mgrid[0:rows, 0:columns]
+    return matrix_device(levels, pitch, (columns, rows)), ((grid_rows + grid_columns) % 2).astype(int), pitch, {"radius_mm": (6.0 * float(pitch),) * 2}
+
+
+def test_an_unresolved_null_field_flags_the_stated_values_whose_error_it_estimates():
+    """Where the a output's null field has a propagating integral at or below zero, the analysis says so
+    (``validity.normalization_unresolved``, ``MODULATOR_NORMALIZATION_UNRESOLVED``). The intervals of the beam of unknown
+    polarization stay finite and hold (``intervals_hold``). A stated polarization ``J`` is flagged with the estimate ``|d_0|
+    |J . u_0|^2 / T(J)``, which decays slowly with the angle from ``u_0`` and has no cut-off: its table exceeds its own
+    delivered fraction (which no passive device's orders exceed) by about that share of the table, at 0.2 rad (five times the
+    old claimed cone) by 3.9 %. The stated value deflated by the estimate is within the interval."""
+    model, pattern, pitch, incident = evanescent_checkerboard()
+    unknown = modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, polarization_known=False)], ORDERS_2X2).scalars
+    json.dumps(unknown, allow_nan=False)
+    validity = unknown["validity"]
+    assert validity["normalization_resolved"] is False and validity["normalization_reason"] == "MODULATOR_NORMALIZATION_UNRESOLVED"
+    assert validity["normalization_intervals_hold"] is True
+    null = [r for r in validity["normalization_unresolved"] if r["cause"] == "NULL_FIELD_NOT_PROPAGATING"]
+    assert [r["output"] for r in null] == ["a"] and -2e-3 < null[0]["null_over_leading"] < -1e-3
+    assert abs(complex(*null[0]["null_polarization"][1])) > 1.0 - 1e-9  # (u_0 is b)
+    lower, upper = unknown["table_relative_power_bounds"]
+    assert math.isfinite(lower) and math.isfinite(upper) and 0.0 <= lower <= upper <= 1.0
+    checked = 0
+    for t in (0.1, 0.2, 0.3, 0.5, 0.8, 1.2):
+        for p in (0.0, math.pi):
+            j_ab = (math.sin(t) * complex(math.cos(p), math.sin(p)), math.cos(t))
+            stated = modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, jones=beam_jones(j_ab))], ORDERS_2X2).scalars
+            records = stated["validity"]["normalization_unresolved"]
+            assert stated["validity"]["normalization_intervals_hold"] is False
+            (record,) = [r for r in records if r["cause"] == "NULL_FIELD_NOT_PROPAGATING"]
+            estimate, value, delivered = record["stated_relative_error_estimate"], stated["table_relative_power"], stated["delivered_relative_power"]
+            assert abs(record["null_share"] - math.cos(t) ** 2) < 1e-9
+            assert value / (1.0 + estimate) <= upper * (1.0 + 1e-9), (t, p, value, estimate, upper)
+            excess = (value - delivered) / value  # (above the delivered fraction: not a power)
+            assert excess > 0.0
+            if excess > 1e-4:
+                assert 0.5 * excess <= estimate <= 2.0 * excess, (t, p, excess, estimate)
+                checked += 1
+    assert checked >= 10
+    # (along b itself the a output is the null field: its propagating integral is negative, its values no power)
+    along_b = modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, jones=beam_jones((0.0, 1.0)))], ORDERS_2X2).scalars
+    causes = {r["cause"]: r for r in along_b["validity"]["normalization_unresolved"]}
+    assert causes["FIELD_NOT_PROPAGATING"]["field"] == "field_a" and causes["FIELD_NOT_PROPAGATING"]["propagating_over_power"] < 0.0
+    assert causes["NULL_FIELD_NOT_PROPAGATING"]["stated_relative_error_estimate"] is None
+    # (along a the null field carries none of the light: flagged, with an estimate of rounding)
+    along_a = modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, jones=beam_jones((1.0, 0.0)))], ORDERS_2X2).scalars
+    assert along_a["validity"]["normalization_unresolved"][0]["stated_relative_error_estimate"] < 1e-12
+
+
+def test_a_resolved_normalization_states_no_flag():
+    """Ordinary cases carry no ``normalization_*`` entry: the coupled matrix at one and two wavelengths' pitch (stated and
+    unknown), the nearly rank-one output, an uncoupled matrix and the ideal element."""
+    def flagged(scalars):
+        return any(key.startswith("normalization") for key in scalars["validity"])
+
+    for pitch in ("0.001", "0.0005"):
+        for incident in ({}, {"polarization_known": False}, {"jones": (0.6 + 0j, 0.8j)}, {"jones": None}):
+            assert not flagged(modulator_field(device(pitch), shown(), "LEVELS", [beam(pitch, **incident)], ORDERS).scalars)
+    model, pattern, pitch, incident, request = nearly_rank_one()
+    for extra in ({"polarization_known": False}, {"jones": (0.6 + 0j, 0.8j)}):
+        assert not flagged(modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, **extra)], request).scalars)
+    uncoupled = matrix_device([np.array([[0.5 * np.exp(1j * g), 0.0], [0.0, 0.4]]) for g in range(4)], pitch, (32, 24))
+    assert not flagged(modulator_field(uncoupled, pattern, "LEVELS", [beam(pitch, **incident, polarization_known=False)], request).scalars)
+    ideal = ModulatorModelV1.model_validate({"mechanism": "LCOS_PHASE", "pixel_count": [32, 24], "pitch_mm": ["0.001", "0.001"], "fill_factor": "1",
+                                             "status": "DECLARED", "modulated_polarization_angle_deg": "0"})
+    blaze = (np.arange(32)[None, :] % 4) * (math.pi / 2) * np.ones((24, 1))
+    assert not flagged(modulator_field(ideal, blaze, "PHASE_RAD", [beam("0.001")], ORDERS).scalars)

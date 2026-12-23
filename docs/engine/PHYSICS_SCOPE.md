@@ -3697,12 +3697,30 @@ cell as `v_o = P(J) w(J)` with `w = Q_o / T_o = w_1 + M(J) / (d_1 T(J))`, `w_1 =
 the widening where that is smaller, or `[0, D_o]` on the cells around `h_0` where neither is finite or below `D_o`; near `h_0` the interval
 then reaches `D_o(h_0)` of every summed power it may hold (the output's power in that field, `0.008` of the incident there): finite and
 valid JSON, never `inf` or `nan` (`0 * inf` is zero where a form is), and the run path states an upper side that is not finite as open
-rather than raise. A stated polarization within about `sqrt(-d_0 / d_1)` (`1e-3`) of such an `h_0` takes its normalization from a
-propagating integral the quadrature does not resolve (near zero or below it) and its value there is no physical power; outside that the
-intervals hold the stated values. Where `h_0` is no larger than the rounding of the combination that makes it (`RANK_FIELD_ROUNDING`,
+rather than raise. The intervals stay rigorous enclosures of the physical value there, but a stated polarization's own value may not
+be: its normalization takes `T_o(J) = |alpha|^2 d_1 + |beta|^2 d_0 + 2 Re(conj alpha beta t_10)` (`beta = J . u_0`) with the computed
+`d_0`, whose error is at least `|d_0|` since the true integral is not negative, so its normalization, and that output's share of every
+value, is too large by a factor of about `1 + |d_0| |beta|^2 / T_o(J)`: off by about `|d_0| |beta|^2 / T_o(J)` of itself. That error decays slowly with the angle from `h_0`, as `|beta|^2 / T_o(J)`, with no cone beyond which it vanishes, and `-d_0 /
+d_1` is not tied to rounding: a plain passive checkerboard at a sub-`lambda / sqrt 2` pitch (`aa` 0.1 on every pixel, `ab` `+-0.6`,
+`ba` 0.1, `bb` 0.3, 0.3 um at 500 nm) puts it at `1.5e-3` on 32 x 24 pixels lit over six pitches and at `0.134` on `512^2` lit over a
+quarter of the array, where stated tables exceed the intervals by `1.8e-3` to 31 % of their scale and exceed the stated delivered
+fraction (or 1, for a passive device), at five times `sqrt(-d_0 / d_1)` from `h_0` too. The analysis states where its normalization is
+not resolved (`validity.normalization_unresolved`, reason `MODULATOR_NORMALIZATION_UNRESOLVED`, present only then): each output whose
+`d_0` is at or below `NORMALIZATION_ROUNDING` (`512 eps`) of `h_0`'s power on the apertures (`NULL_FIELD_NOT_PROPAGATING`: `u_0`,
+`d_0 / d_1`, and for a stated polarization its share `|beta|^2` and the estimate `|d_0| |beta|^2 / T_o(J)`; a stated polarization's
+forms are computed for this only where a pixel or sample pitch is below the wavelength, since at a wavelength or more every frequency
+of a field has an order within a sine of `sqrt 2 / 2` of the normal and no field is nearly evanescent), and each field whose own
+propagating integral, a stated `T_o(J)` included, is at or below that of its power (`FIELD_NOT_PROPAGATING`); `intervals_hold` says
+whether the intervals still enclose (a beam of unknown polarization through the coupling matrix) and the run path names the failed check
+(`normalization_unresolved_outputs`) and states every value that rests on such a normalization, but not those intervals, as an estimate
+out of the model's scope. The values are not changed or clamped. A positive `d_0` within the quadrature's error of zero is not detected.
+The scalar path has the same limit: its propagating integral of a field that is nearly evanescent (a near-`pi` checkerboard at the same
+pitch) is a quadrature too, and its stated tables can leave `[0, 1]` (1.02 at `pi - 0.1`, `-2.20` at `pi - 0.01`); only an integral at
+or below rounding is flagged there. Where `h_0` is no larger than the rounding of the combination that makes it (`RANK_FIELD_ROUNDING`,
 `64 eps` of the output's field), the two fields are proportional to their own rounding and the widening is `KAPPA_RANK_FLOOR` of `kappa_1`
-times `Q_o`'s reach. The interval holds every stated polarization's value of every summed output (orders, the table, a collection, a grid)
-to rounding relative to that output's own power, since `v` is exactly the stated path's arithmetic. It exceeds `v`'s exact extremes by at
+times `Q_o`'s reach. Where every normalization is resolved, the interval holds every stated polarization's value of every summed output
+(orders, the table, a collection, a grid) to rounding relative to that output's own power, since `v` is exactly the stated path's
+arithmetic (near an unresolved `h_0` it holds the physical value, not necessarily the stated one, above). It exceeds `v`'s exact extremes by at
 most that tolerance and those widenings while the branch and bound settles; at its cell limits (`POLARIZATION_BOUND_MAX_CELLS` cells at
 once, `POLARIZATION_BOUND_MAX_LEVELS` refinements) it keeps the bound it holds, which may stay as wide as the generalized eigenvalues'
 envelope, and an interval near an evanescent `h_0` stays as wide as power conservation allows
@@ -3780,7 +3798,13 @@ across a pixel, the per-pixel orders and focal map within 1e-6; the samples' lat
 for a random field (1e-4); the documented sample positions and the device-plane power; an 8-pixel blaze at 4 x 4 samples, 2 um pixels,
 500 nm: the staircase's orders against the samples' Fourier series (5e-6, first order 0.9604 renormalized), and the staircase smoothed
 by a Gaussian of 0.8 um across its flyback loses 0.22 of its first order (0.7400) and puts 0.031 in the zero order, as the series predicts
-(5e-6); the per-pixel model, holding the beam over each pixel, is within 5e-4 of the staircase's samples.
+(5e-6); the per-pixel model, holding the beam over each pixel, is within 5e-4 of the staircase's samples. `tests/test_modulator_polarization_bounds.py`: the
+reviewer's checkerboard (`aa` 0.1, `ab` `+-0.6`, 32 x 24, 0.3 um at 500 nm) is flagged `NULL_FIELD_NOT_PROPAGATING` with `d_0 / d_1` near
+`-1.5e-3`, its intervals finite and holding; each stated polarization from 0.1 to 1.2 rad of `u_0` is flagged with an estimate within a
+factor of two of how far its table exceeds its own delivered fraction (3.9 % at 0.2 rad), and its table over one plus the estimate lies
+in the interval; along `u_0` the a output itself is flagged `FIELD_NOT_PROPAGATING`; the run path fails the check and states such a stated
+polarization's values as estimates, the unknown one's intervals `BOUNDED`; ordinary devices (the coupled matrix at one and two
+wavelengths' pitch, the nearly rank-one output, an uncoupled matrix, the ideal element) carry no flag.
 
 ## P10. Tracer semantics
 
