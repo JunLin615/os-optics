@@ -3051,6 +3051,10 @@ Two ideal images separated by 10 µm along the tangential axis acquire opposite 
 50 cycles/mm. The sagittal contrast is retained. A two-line refractive singlet exercises the trace,
 the source weights and the archived refinement evidence.
 
+**Through focus.** [`through_focus_imaging`](THROUGH_FOCUS.md#model) continues the traced rays to a displaced plane, `p + t d` with `t = δ / (d · n)` and `index · t`
+more optical path, and forms the image frame, reference and phase again there. It does so only where the space between the planes is proven empty and lossless for every ray.
+Otherwise the run is evaluated and traced again with the plane at that position.
+
 **Validated** (`tests/test_imaging.py`; tolerances set before the first run): an aberration-free F/8 plano-hyperbolic singlet (conic `-n²`) against the Airy pattern -- numerical aperture
 1/16 (2e-3), Strehl 1 (1e-3), the MTF `(2/π)(acos ν - ν sqrt(1 - ν²))` (0.01), the 80 % radius from `1 - J0² - J1²` (1 %). Also checked:
 the double-Gauss fixture (about F/3) on axis and at 5° (scalar; the MTF below the same pupil's diffraction limit; equal tangential and sagittal MTF on axis, different off

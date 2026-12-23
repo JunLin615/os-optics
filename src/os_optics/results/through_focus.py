@@ -13,18 +13,23 @@ of every path rather than for a chief ray:
 
 * no surface of the scene reaches into the slab: not a face, a mount, a rim or a side wall, an aperture stop, a mesh facet or an
   absorbing plane. A plane without an edge reaches everywhere unless it is parallel to the slab;
-* no ray starts in it, and no gradient-index body touches it;
+* no ray starts in it or meets an event there, on a surface or beside one, and no gradient-index body touches it;
 * no chief ray crosses another transparent observation plane in it. Such a plane takes no light but it is a step of the path;
-* the light arrives in a homogeneous medium whose bulk loss is stated and zero;
+* no chief ray runs through an element's solid body there. The trace knows an element by its faces, and the model-scope findings
+  name light that enters one from the side;
+* the light arrives in a homogeneous, isotropic medium whose bulk loss is stated and zero;
 * the arriving rays all cross the same way, none within ``MIN_CROSSING_COSINE`` of parallel to the plane;
-* a plane with an active area counts the beam at both positions: the chief ray is inside the area at each, and an absorbing one
-  has nothing behind it.
+* a plane with an active area counts every beam at both positions: its chief ray is inside the area at each, and an absorbing area has
+  nothing behind it. (A beam whose chief ray misses the area still counts where enough of its light falls on it.)
+
+A source that the request does not name and that does not reach the nominal plane is traced as well, on a coarse grid: it could reach
+the displaced one.
 
 A leg that starts and ends outside the slab crosses both planes or neither. Order, crossing indices, clipping and vignetting are then
 those of the nominal trace.
 
 **When it may not**, the position is retraced (``RETRACED``): the plane is moved in the run's Engine request and the run is evaluated
-again there, with its model-scope findings, and analysed with its own rays. A position the Engine cannot evaluate is ``REFUSED`` with
+again there, with the model-scope findings of that place, and analysed with its own rays. A position the Engine cannot evaluate is ``REFUSED`` with
 the reason. The other positions are not affected.
 
 Nothing is kept between calls. Within one call the rays of a source are kept while its lines are analysed, read-only."""
@@ -40,7 +45,7 @@ import numpy as np
 from pydantic import ValidationError
 
 from ..config import NumericalConfig
-from ..contracts.project import Observation
+from ..contracts.imaging import MIN_LAUNCH_GRID
 from ..contracts.request import ValidationRequest
 from ..contracts.through_focus import THROUGH_FOCUS_VERSION, ThroughFocusImagingRequestV1
 from ..errors import EngineInputError
@@ -70,6 +75,8 @@ REFUSED = "REFUSED"
 MIN_CROSSING_COSINE = 1e-3
 #: The slab between two positions is widened by this many smallest ray steps: events closer than one are a single event.
 MARGIN_STEPS = 2.0
+#: The launch disc, in beam radii, of a source traced only to see whether it reaches a displaced plane.
+PROBE_RADIUS = 1.0
 
 Extent = tuple[float, float]
 
@@ -136,8 +143,8 @@ def _plane_extent(surf: SurfaceG, support: Any, origin: Array, n: Array, tol: fl
     at = float(dot(surf.origin - origin, n))
     if not apertures.bounded(support):
         return (at, at) if max(abs(du), abs(dv)) <= tol else (-math.inf, math.inf)
-    centre, half = at + support.offset_u * du + support.offset_v * dv, apertures.spread(support, du, dv)
-    return centre - half, centre + half
+    centre = at + support.offset_u * du + support.offset_v * dv
+    return centre - apertures.spread(support, -du, -dv), centre + apertures.spread(support, du, dv)
 
 
 class _Clearance:
@@ -150,15 +157,16 @@ class _Clearance:
         self.edge = cfg.aperture_edge_tol_mm
         self.library = library
         self.gradients = set(scene.gradients)
+        self.crystals = set(scene.optic_axes)
         self.solid: list[tuple[str, str, Extent]] = []
-        self.virtual: set[str] = set()
+        self.virtual: dict[str, SurfaceG] = {}
         bodies: dict[str, list[Extent]] = {}
         for surf in scene.surfaces:
             if surf is self.plane:
                 continue
             seen = surf.interaction.kind == "observe"
             if seen and not surf.interaction.absorbing and surf.interaction.active_aperture is None:
-                self.virtual.add(surf.surface_id)
+                self.virtual[surf.surface_id] = surf
                 continue
             extent = _surface_extent(surf, self.origin, self.normal, cfg)
             self.solid.append(("PLANE_BETWEEN_POSITIONS" if seen else "SURFACE_BETWEEN_POSITIONS", surf.surface_id, extent))
@@ -186,18 +194,15 @@ class _Clearance:
 
         low, high = self._slab(offset)
         found = []
-        for points in evidence.launches:
-            z = self._along(points)
-            if float(z.min()) <= high and float(z.max()) >= low:
-                found.append(Reason("SOURCE_BETWEEN_POSITIONS", "a ray starts between the two plane positions"))
-                break
-        for route in evidence.routes:
-            for surface, z in zip(route.surfaces, self._along(route.points).tolist(), strict=True):
-                if surface in self.virtual and low <= z <= high:
-                    found.append(Reason("PLANE_BETWEEN_POSITIONS", f"{route.path_id} crosses {surface} between the two plane positions", surface))
+        for surface, first, last in evidence.events:
+            if surface == self.plane.surface_id or surface in self.virtual or first > high or last < low:
+                continue
+            found.append(Reason("SOURCE_BETWEEN_POSITIONS", "a ray starts between the two plane positions") if surface is None else
+                         Reason("SURFACE_BETWEEN_POSITIONS", f"a ray passes {surface} between the two plane positions", surface))
         for fields in traced.values():
             if fields.crossings:
                 found += self._arrival(fields)
+                found += self._planes_crossed(fields, low, high)
         if self.plane.interaction.active_aperture is not None:
             found += self._active_area(offset, evidence)
         return list(dict.fromkeys(found))
@@ -208,6 +213,8 @@ class _Clearance:
         medium = fields.medium_id
         if medium is None or medium in self.gradients:
             found.append(Reason("MEDIUM_NOT_HOMOGENEOUS", f"{where} does not arrive in a homogeneous medium", medium))
+        elif medium in self.crystals:
+            found.append(Reason("MEDIUM_NOT_ISOTROPIC", f"{where} arrives in the crystal {medium}, where the index depends on the ray", medium))
         elif self.library.loss_unstated(medium) or not self.library.evaluator(medium).loss_established(fields.wavelength_nm):
             found.append(Reason("MEDIUM_LOSS_NOT_ESTABLISHED", f"the bulk loss of {medium} is not established at {fields.wavelength_nm:g} nm", medium))
         elif self.library.evaluator(medium).extinction_at(fields.wavelength_nm) != 0.0:
@@ -219,12 +226,39 @@ class _Clearance:
             found.append(Reason("RAYS_CROSS_BOTH_WAYS", f"rays of {where} cross the plane in opposite directions"))
         return found
 
+    def _planes_crossed(self, fields: FieldRays, low: float, high: float) -> list[Reason]:
+        """The transparent planes the chief ray's line crosses in the slab, also behind an absorbing plane where it ended."""
+
+        found = []
+        speed = float(dot(fields.chief_direction, self.normal))
+        for name, surf in self.virtual.items():
+            gap, closing = float(dot(surf.origin - fields.chief_point, surf.normal)), float(dot(fields.chief_direction, surf.normal))
+            z = 0.0 if gap == 0.0 else math.inf if closing == 0.0 else gap / closing * speed
+            if low <= z <= high:
+                found.append(Reason("PLANE_BETWEEN_POSITIONS", f"{fields.path_id} crosses {name} between the two plane positions", name))
+        return found
+
+    def crossings(self, offset: float, paths: Iterable[Any]) -> list[tuple[Array, Array]]:
+        """The stretches in air of the run's chief rays between the plane and its place ``offset`` along the normal."""
+
+        from ..local.compile import ENGINE_SURROUNDINGS
+
+        found = []
+        for segment in (segment for path in paths for segment in path.segments):
+            if segment.end_surface_id == self.plane.surface_id and segment.medium_id in ENGINE_SURROUNDINGS:
+                end = np.array(segment.end_mm)
+                along = end - np.array(segment.start_mm)
+                speed = float(dot(along, self.normal))
+                if speed != 0.0:
+                    found.append((end, end + offset / speed * along))
+        return found
+
     def _active_area(self, offset: float, evidence: TraceEvidence) -> list[Reason]:
         """An active area decides whether a crossing counts (and, absorbing, whether the beam ends there) by where the chief ray falls."""
 
         name = self.plane.surface_id
         if self.plane.interaction.absorbing:
-            ends = [extent for _, _, extent in self.solid] + [(float(z.min()), float(z.max())) for z in map(self._along, evidence.launches)]
+            ends = [extent for _, _, extent in self.solid] + [(first, last) for surface, first, last in evidence.events if surface is None]
             if ends and not (all(hi < 0.0 for _, hi in ends) or all(lo > 0.0 for lo, _ in ends)):
                 return [Reason("ACTIVE_AREA_NOT_ESTABLISHED", f"light beside the absorbing area of {name} can go on to a surface behind it", name)]
         for route in evidence.routes:
@@ -242,7 +276,7 @@ class _Clearance:
                 if following is None and abs(float(z[k])) > self.margin:
                     return False  # (a last leg almost along the plane may meet it anywhere)
                 continue
-            if following is None and route.ended_at == route.surfaces[k]:
+            if following is None and route.ended_at is not None and route.ended_at == route.surfaces[k]:
                 continue
             for place in (0.0, offset):
                 t = (place - float(z[k])) / float(speed[k])
@@ -280,6 +314,7 @@ class _Traces:
         self.library = MaterialLibrary(request.project.materials, self.cfg)
         self.scene, _ = lower_scene(request.project, self.cfg, self.library, patterns=results.patterns)
         self.monitor = monitor
+        self.plane = self.scene.surfaces[self.scene.surface_index[OBSERVATION_PREFIX + monitor]]
         self.arriving = {arrival.beam.path_id for arrival in results._observation(monitor).arrivals}
         self.source: str | None = None
         self.held: dict[tuple[Any, ...], tuple[dict[tuple[str, float], FieldRays], TraceEvidence]] = {}
@@ -292,7 +327,7 @@ class _Traces:
         self.reads += 1
         key = (count, radius, crossing)
         if key not in self.held:
-            evidence = TraceEvidence()
+            evidence = TraceEvidence(self.plane.origin, self.plane.normal)
             traced = trace_scene_fields(self.scene, self.library, self.cfg, self.monitor, {source}, preferred, launch_grid(count, radius), crossing,
                                         self.arriving, evidence=evidence)
             for fields in traced.values():
@@ -343,33 +378,75 @@ def _moved(document: Any, monitor: str, offset: float) -> Any:
         o.model_copy(update=_moved_pose(o.pose, offset)) if o.observation_id == monitor else o for o in document.observations)})
 
 
+def _session(results: Any, catalog: Any) -> Any:
+    from ..local.evaluate import EvaluationSession
+
+    return EvaluationSession(catalog=catalog, pattern_files=results.pattern_files)
+
+
+def _same_input(lowered: Any, request: ValidationRequest) -> None:
+    if lowered.engine_input_hash != hash_exact(request.model_dump(mode="json")):
+        raise ResultsError(RUN_INPUT_MISMATCH, "the run's Project lowers here to another Engine input (another catalog release, model kind or Engine)")
+
+
+def _project(results: Any) -> Any:
+    from ..local.catalog import load_project
+
+    if results.project is None:
+        raise ResultsError(RUN_NOT_READABLE, "the model-scope findings at this position need the run's Project (project.json)")
+    return load_project(results.project)
+
+
 def _moved_run(results: Any, monitor: str, offset: float, catalog: Any) -> Any:
     """``results`` as the Engine evaluates them with the plane displaced. Its model-scope findings are those of the displaced
-    arrivals: evaluated from the run's Project, unless the run has none and the plane takes no light, when moving it adds none."""
+    arrivals, evaluated from the run's Project. A run that never computed findings is evaluated from its Engine request alone."""
 
     from ..evaluation.capabilities import READINGS
+    from ..local.errors import LocalRunError
     from ..validation.pipeline import evaluate
 
     request = ValidationRequest.model_validate(results.request)
     request = request.model_copy(update={"project": _moved(request.project, monitor, offset)})
-    plane: Observation = next(o for o in request.project.observations if o.observation_id == monitor)
-    findings = results._scope_findings()
-    if findings is None or (not findings and not plane.absorbing):
+    if results._scope_findings() is None:
         result = evaluate(request, capabilities=(READINGS,), patterns=results.patterns)
         return replace(results, result=result, request=request.model_dump(mode="json"), ray_data=None)
-    from ..local.catalog import load_project
-    from ..local.errors import LocalRunError
-    from ..local.evaluate import evaluate_project
-
-    if results.project is None:
-        raise ResultsError(RUN_NOT_READABLE, "the model-scope findings at this position need the run's Project (project.json)")
     try:
-        evaluation = evaluate_project(_moved(load_project(results.project), monitor, offset), catalog=catalog, pattern_files=results.pattern_files)
+        evaluation = _session(results, catalog).evaluate(_moved(_project(results), monitor, offset))
     except LocalRunError as exc:
-        raise ResultsError(exc.problems[0].code.value, "; ".join(p.message for p in exc.problems)) from None
-    if evaluation.lowered.engine_input_hash != hash_exact(request.model_dump(mode="json")):
-        raise ResultsError(RUN_INPUT_MISMATCH, "the run's Project lowers here to another Engine input (another catalog release or Engine)")
+        raise _local_failure(exc) from None
+    _same_input(evaluation.lowered, request)
     return replace(evaluation.results(), configuration_id=results.configuration_id)
+
+
+def _local_failure(exc: Any) -> ResultsError:
+    return ResultsError(exc.problems[0].code.value, "; ".join(p.message for p in exc.problems))
+
+
+class _Bodies:
+    """The solid bodies of the run's elements, lowered from its Project when the first position asks."""
+
+    def __init__(self, results: Any, catalog: Any) -> None:
+        self.results, self.catalog = results, catalog
+        self.lowered: Any = None
+
+    def between(self, stretches: list[tuple[Array, Array]]) -> list[Reason]:
+        """Why light in air may meet a body on ``stretches``. Nothing where the run computed no model-scope findings."""
+
+        from ..local.errors import LocalRunError
+        from ..local.validity import bodies_crossed, element_poses
+
+        if not stretches or self.results._scope_findings() is None:
+            return []
+        try:
+            if self.lowered is None:
+                lowered = _session(self.results, self.catalog).lowering(_project(self.results), check_solids=False)
+                _same_input(lowered, ValidationRequest.model_validate(self.results.request))
+                self.lowered = lowered
+            crossed = bodies_crossed(self.lowered.elements, element_poses(self.lowered), stretches)
+        except (LocalRunError, ResultsError) as exc:
+            failure = _local_failure(exc) if isinstance(exc, LocalRunError) else exc
+            return [Reason("ELEMENT_BODIES_NOT_ESTABLISHED", str(failure))]
+        return [Reason("SURFACE_BETWEEN_POSITIONS", f"light runs through the body of {name} between the two plane positions", name) for name in crossed]
 
 
 # ------------------------------------------------------------------------------------------------- the report
@@ -426,6 +503,21 @@ def through_focus_imaging(results: Any, monitor: str, request: Any, *, catalog: 
     always = [] if clearance.plane.interaction.active_aperture is None or _single_routes(results, monitor) else [
         Reason("ACTIVE_AREA_NOT_ESTABLISHED", "a line reaches the plane's active area on several routes", clearance.plane.surface_id)]
     positions = [_Position(offset, [] if offset == 0.0 else always + clearance.scene(offset)) for offset in parsed.focus_offsets_mm]
+    bodies = _Bodies(results, catalog)
+    for position in positions:
+        if position.path == SHARED:
+            reasons = bodies.between(clearance.crossings(position.offset, results.result.paths))
+            if reasons:
+                position.retrace(reasons)
+    if parsed.imaging.fields is None and any(p.path == SHARED for p in positions):
+        reached = {arrival.beam.source_id for arrival in results._observation(monitor).arrivals}
+        for source in sorted({path.source_id for path in results.result.paths} - reached):
+            bundle = traces.bundle(source, {}, MIN_LAUNCH_GRID, PROBE_RADIUS, None)
+            for position in positions:
+                if position.path == SHARED:
+                    reasons = clearance.rays(position.offset, *bundle)
+                    if reasons:
+                        position.retrace(reasons)
 
     def place(offset: float) -> dict[str, Any]:
         return {"focus_offset_mm": offset, "plane_origin_mm": (clearance.origin + offset * clearance.normal).tolist()}

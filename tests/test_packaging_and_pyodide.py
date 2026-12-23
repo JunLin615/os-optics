@@ -225,7 +225,7 @@ def _zoom_configurations_case() -> dict:
 
 def _ghost_singlet_case() -> dict:
     """A biconvex N-BK7 singlet focusing on its image plane, whose ghost-path analysis (every face's reflections up to two
-    bounces, ``test_ghosts``) the harness also runs: ``run_results`` kind ``ghosts``."""
+    bounces, ``test_ghosts``) the harness also runs: ``run_results`` kind ``ghosts``, and ``through_focus_imaging`` of the same plane."""
     from test_ghosts import _paraxial_ghost_focus, _prescription
     from test_imaging import _lens_project, _nbk7
 
@@ -2262,6 +2262,11 @@ def test_the_browser_json_api_is_semantically_identical_to_native(pyodide_run, t
                                                                              "monitor": monitors["result"][0]["observation_id"]})
         if name.startswith("ghost_"):  # the ghost-path analysis, as the harness asks for it
             native_results["ghosts"] = json_api.run_results(want["files"], {"kind": "ghosts", "monitor": "image"})
+            native_focus = json_api.run_results(want["files"], {"kind": "through_focus_imaging", "monitor": "image", "request": {
+                "focus_offsets_mm": [-0.05, 0.05, -40.0], "imaging": {"launch_grid": 24, "psf_samples": 24, "frequencies_cyc_per_mm": [0, 20]}}})
+            assert [p["execution"]["path"] for p in native_focus["result"]["positions"]] == ["SHARED", "SHARED", "RETRACED"]
+            # (sums over a pupil round differently in the two runtimes)
+            assert _close_documents(got["results"].pop("through_focus"), json.loads(json.dumps(native_focus)), rel=1e-7, abs_tol=1e-9), name
         if name.startswith("field_"):  # the field propagation of a sampled field, as the harness asks for it
             native_results["field"] = json_api.run_results(want["files"], {"kind": "field", "monitor": "P"})
         assert _close_documents(got.pop("results"), json.loads(json.dumps(native_results))), name

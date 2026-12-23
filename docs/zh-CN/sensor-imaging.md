@@ -79,6 +79,7 @@ for row in report["positions"][0]["fields"]:
 
 加入 `"sensor_shifts_mm": [-0.02, 0, 0.02]`。正值表示传感器远离镜头。报告的 `positions` 为每个位置保留一项。
 光线通常只追迹一次，增加位置对 MTF 的计算量影响很小。
+若要查看弥散斑、波前或点扩散函数随离焦的变化，可使用[离焦成像分析](through-focus.md)。
 
 本计算针对远处物体经折射面直接成像的光线，不含鬼像、散射光和像素响应。
 详见[模型与限制](../engine/SENSOR_IMAGING.md)及[其他分析](results.md)。

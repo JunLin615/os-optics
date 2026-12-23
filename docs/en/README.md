@@ -19,6 +19,7 @@ Start with a working optical design, then explore its results and adapt it to yo
 
 [Read a sequential prescription](zmx.md) and [check its finite edges](finite-rims.md) before tracing.
 For image quality across the sensor, use [sensor imaging](sensor-imaging.md), which also handles tilted and decentred elements.
+To compare focus positions, use [through-focus imaging](through-focus.md).
 For illumination, compare the [transmitted pupil and a forward ring](radiometry.md). For reflections,
 keep the [brightest sampled ghost pixel and the sensor integral](ghost-radiometry.md) separate.
 

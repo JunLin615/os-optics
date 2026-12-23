@@ -1405,6 +1405,15 @@ def _check_bodies(found: _Collector, paths, elements: tuple[CompiledElement, ...
                     found.add(element, None, RAY_CROSSES_ELEMENT_BODY, (path.path_id, path.wavelength_nm))
 
 
+def bodies_crossed(elements: tuple[CompiledElement, ...], poses: dict[str, Pose], stretches: Iterable[tuple[np.ndarray, np.ndarray]]) -> list[str]:
+    """The elements whose solid body one of ``stretches`` (start, end; design frame, in air) runs through, as
+    ``RAY_CROSSES_ELEMENT_BODY`` reads a chief-ray segment, without its rounding allowance."""
+
+    ends = [np.array(pair, dtype=float) for pair in stretches]
+    return sorted({element.instance_id for element, to_local, zones in _solid_bodies(elements, poses) for pair in ends
+                   if _length_in_body(element, zones, *([float(v) for v in point] for point in to_local.apply_points(pair))) > 0.0})
+
+
 def _near_zones(zones, start: np.ndarray, end: np.ndarray) -> np.ndarray:
     """Which segments (arrays of ends in the element's frame) come near a surface-sequence body: a cheap, generous filter ahead of the exact clip. A sag
     no larger than twice the outline's reach, and the segment's closest approach to the local Z axis."""

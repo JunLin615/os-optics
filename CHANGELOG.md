@@ -22,6 +22,8 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   stays unknown, and the report bounds element thickness and air gaps over their full radius.
 - Weigh the lines of a polychromatic imaging analysis by the light each one transmits with
   `spectral_normalization: TRANSMITTED_FLUX`. The default is unchanged.
+- Repeat the imaging analysis at several positions of the image plane with [through-focus imaging](docs/en/through-focus.md).
+  Positions share one dense trace of the lens where nothing lies between them, and the report says where a new trace was needed.
 - The Engine request schema advances to 1.14.0 and the ray geometry model to 1.3. The new finite surface
   limits are optional. The native Project schema and package dependencies are unchanged.
 

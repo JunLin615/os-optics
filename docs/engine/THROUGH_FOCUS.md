@@ -1,0 +1,118 @@
+# Through-focus imaging
+
+[`through_focus_imaging`](../../src/os_optics/results/through_focus.py) repeats the
+[imaging analysis](RESULTS_AND_EXPORT.md#imaging-analysis) of a run at several positions of its image plane. Where nothing lies
+between a position and the plane, both use one dense trace of the lens. Otherwise the Engine evaluates and traces the run
+again with the plane there. The report states which happened and why. `results imaging` itself is unchanged.
+See the [user guide](../en/through-focus.md) for a first request.
+
+## Entry points
+
+| Caller | Call |
+| --- | --- |
+| Results of a run or evaluation | `RunResults.through_focus_imaging(monitor, request, *, catalog=None)` |
+| JSON or browser | `json_api.run_results(files, {"kind": "through_focus_imaging", "monitor": ID, "request": ...})` |
+| Command line | `os-optics results through-focus-imaging RUN --monitor ID --request FILE` |
+
+The request is [`ThroughFocusImagingRequestV1`](../../src/os_optics/contracts/through_focus.py)
+(`os-optics schema through-focus-imaging-request`):
+
+- `focus_offsets_mm`: 1 to 101 different offsets of up to 1 km, each negative, zero or positive, in any order.
+- `imaging`: an ordinary imaging request, applied unchanged at every position.
+
+An offset moves the observation plane along its own normal, positive the way the normal points. This holds whichever way
+the light travels, and for a tilted plane it is not the lens axis. Nothing else moves. `plane.normal` states the direction and
+`plane_origin_mm` the resulting origin.
+
+`catalog` is read where the run's Project is needed: to check that light does not enter an element from its side, and to evaluate a
+position again. Omitted, the runtime uses its own.
+
+## Report
+
+The report is JSON with the schema `os-optics.through-focus-imaging`, version 1.0. `positions` follows the order of the request:
+
+| Key | Meaning |
+| --- | --- |
+| `status` | `AVAILABLE` with an `analysis`, or `REFUSED` with a `problem` (`code`, `message`) |
+| `execution.path` | `NOMINAL` (offset 0), `SHARED` (the nominal rays continued to the position) or `RETRACED` |
+| `execution.reasons` | for `RETRACED`, what kept the position from sharing: `code`, `message` and the surface or medium in `at` |
+| `analysis` | the [analysis document](RESULTS_AND_EXPORT.md#imaging-analysis) of the position. `settings` also holds the offset, so each position has its own `settings_hash` |
+
+`traces.nominal` counts the dense traces and launched rays that all `NOMINAL` and `SHARED` positions used together.
+`traces.retraced` counts those of the others. A quantity that is unavailable at one position says so in that position's
+analysis and does not affect the rest.
+
+The command exits with 0 when every position is `AVAILABLE`, 2 when one is `REFUSED`, 1 for a refused request and 64 for a
+file or usage error.
+
+## Model
+
+A ray that crosses the plane at `p` with direction `d` crosses the displaced plane at `p + t d`, with `t = δ / (d · n)`, and its
+optical path grows by `index · t`. Direction, polarization components, throughput and the set of arriving rays carry over. The
+image point, image frame, reference sphere, focus geometry, phase and combined spectrum are then computed afresh from the
+displaced rays, by the same code as for any other plane. Lateral colour therefore stays in the combined transfer function.
+
+The continuation is exact only if nothing happens to any ray between the two planes. The Engine proves this for the slab between
+them, not for a chief ray. A position is traced again when any condition fails:
+
+| Reason code | Condition that failed |
+| --- | --- |
+| `SURFACE_BETWEEN_POSITIONS` | no face, mount, rim, side wall, stop or mesh facet reaches into the slab, no ray meets an event there, and no chief ray runs through the solid body of an element |
+| `ELEMENT_BODIES_NOT_ESTABLISHED` | the run's Project states the elements' solid bodies and still lowers to the run's Engine input |
+| `PLANE_BETWEEN_POSITIONS` | no absorbing plane reaches into it, and no chief ray crosses another observation plane there |
+| `SOURCE_BETWEEN_POSITIONS` | no ray starts in it |
+| `GRADIENT_MEDIUM_BETWEEN_POSITIONS`, `MEDIUM_NOT_HOMOGENEOUS`, `MEDIUM_NOT_ISOTROPIC` | the light arrives in a homogeneous medium that is not birefringent |
+| `MEDIUM_LOSS_NOT_ESTABLISHED`, `MEDIUM_ABSORBS` | the bulk loss of that medium is stated and zero |
+| `RAY_NEARLY_PARALLEL`, `RAYS_CROSS_BOTH_WAYS` | every ray crosses the same way, with a cosine of at least 0.001 to the normal |
+| `ACTIVE_AREA_NOT_ESTABLISHED` | on a plane with an active area, every chief ray falls inside the area at both positions |
+
+The test is conservative. A mount beside the beam that reaches into the slab forces a trace although no ray meets it. Without
+`fields`, a source that misses the plane's active area is checked too, because it could reach the displaced plane. If one field lies
+beside the area on purpose, name the others in `fields`.
+
+A `RETRACED` position is evaluated from the run's Project with the plane moved, so its model-scope findings are those of its own place.
+It is `REFUSED` when the Project is missing or no longer lowers to the run's Engine input, for example with another catalog release or
+for a run made with a `model_kind` of its own. A bare Engine run has no findings and is evaluated from its Engine request.
+
+## Studies with many fields or a dense pupil
+
+Two analyses give an MTF through focus. Choose by the lens and the sampling.
+
+| | `through_focus_imaging` | [`sensor_imaging`](SENSOR_IMAGING.md) |
+| --- | --- | --- |
+| Fields | beam sources of the run. `fields` names at most 32 per request. Without it every source that reaches the plane is analysed | up to 512 directions per request |
+| Pupil samples | `launch_grid` from 16 to 256, and its double for convergence | up to six exact densities, each at most 1025 |
+| 129, 257, 513 | 129 is possible and is compared with 258. 257 and 513 are not | all three, as stated |
+| Positions | 101, along the plane's normal | 101, along `optical_axis` |
+| Result | spot, wavefront, PSF, Strehl ratio, MTF, encircled energy | MTF, relative illumination, distortion |
+| Optics | whatever the run traces | light from infinity through refracting faces |
+
+For 33 field directions at exactly 129, 257 and 513 samples, send one `sensor_imaging` request with all three densities. A field
+stops at the first density that meets the tolerances. A `launch_grid` of 256 doubles to 512, which is not 513.
+
+For more than 32 named fields in `through_focus_imaging`, send several requests that differ only in `fields`:
+
+1. State `wavelengths_nm`, `spectral_weights`, `spectral_normalization` and `frequencies_cyc_per_mm`. The default frequencies depend
+   on the field's cut-off.
+2. Keep the offsets, `launch_grid`, `reference` and convergence settings the same.
+3. Take the worst field from all batches together. Each field is analysed alone, so its numbers do not depend on its batch.
+
+The limits bound one request, not a study. They are unchanged.
+
+## Not covered
+
+- Refocusing by moving a lens element. That is another prescription and needs its own run.
+- Tilting the plane between positions.
+- A field with mirror symmetry can have two equal peaks in its point spread function. Rounding then decides which one
+  `peak_um` names, so its sign can differ between a shared and a separate run.
+
+## Checks
+
+- [The comparison tests](../../tests/test_through_focus_imaging.py) move the plane by hand, run again and compare every quantity, array,
+  state and convergence record within 1e-6. Points and optical paths agree within 1e-9 mm. The lens is tilted and decentred, and
+  the sensors face along the light, against it and at an angle.
+- [The guard tests](../../tests/test_through_focus_guards.py) place baffles, mounts, cover glass, other planes, media, element bodies and sources in the way.
+- [The limit tests](../../tests/test_through_focus_limits.py) run 33 directions in batches and at the three densities.
+
+[The benchmark](../../benchmarks/bench_through_focus.py) times one analysis, shared positions and separate runs of the same request.
+Sharing saves tracing only. The point spread function and MTF are computed at every position.

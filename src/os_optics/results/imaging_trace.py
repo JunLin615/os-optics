@@ -142,9 +142,14 @@ class ChiefRoute:
 
 @dataclass
 class TraceEvidence:
-    """What ``trace_scene_fields`` also records for a caller that reads its rays at a displaced plane (``results.through_focus``)."""
+    """What ``trace_scene_fields`` also records for a caller that reads its rays at a displaced plane (``results.through_focus``).
 
-    launches: list[Array] = field(default_factory=list)
+    ``events``: for every step of every path, its surface (``None``: the source) and the range of ``(x - origin) . normal`` over
+    the points ``x`` of its rays."""
+
+    origin: Array
+    normal: Array
+    events: list[tuple[str | None, float, float]] = field(default_factory=list)
     routes: list[ChiefRoute] = field(default_factory=list)
     rays: int = 0  # pupil rays launched, over every line and polarization component
 
@@ -297,7 +302,7 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
                        arriving: set[str] | None = None, *, direct_only: bool = False,
                        geometry_only: bool = False, evidence: TraceEvidence | None = None) -> dict[tuple[str, float], FieldRays]:
     """Trace an already lowered analysis scene with the same recorder as the run's imaging analysis. ``evidence``: filled with
-    the launch points and chief rays of every path."""
+    the events and chief ray of every path."""
     sources = [replace(src, pupil_layout=grid.offsets, ring_count=1, points_per_ring=int(grid.offsets.shape[0]))
                for src in scene.sources if src.source_id in wanted]
     scene = replace(scene, sources=sources, emitters=[])
@@ -308,8 +313,11 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
     if evidence is not None:
         for path, rec in recorder.finished:
             if path.parent_path_id is None:
-                evidence.launches.append(rec.points[0][:1 + rec.pupil_count].copy())
                 evidence.rays += rec.pupil_count
+            for name, points, reached in zip(rec.surfaces, rec.points, rec.reached, strict=True):
+                z = dot(points[reached] - evidence.origin, evidence.normal)
+                if len(z):
+                    evidence.events.append((name, float(z.min()), float(z.max())))
             evidence.routes.append(ChiefRoute(path.path_id, tuple(rec.surfaces), np.array([p[0] for p in rec.points]),
                                               np.array([d[0] for d in rec.directions]), all(rec.physical_chief), path.termination_surface_id))
     by_path = {path.path_id: (path, rec) for path, rec in recorder.finished}

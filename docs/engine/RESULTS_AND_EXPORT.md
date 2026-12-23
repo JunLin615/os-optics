@@ -38,6 +38,7 @@ results = load_run("run")            # a run directory, its {file name: bytes}, 
 | `detector_response(monitor, detector, composition, **irradiance)` | photons, electrons, ADU, saturation, noise and SNR per pixel of a stated detector, from this plane's irradiance map (see *Detector response*) |
 | `pupil_field(monitor, request, mask_files)` | the scalar low-NA focal field of a pupil mask lit by the beams at this plane (see *Focal field of a pupil mask*) |
 | `imaging(monitor, request=None)` | point spread function, MTF, encircled energy and wavefront of every field at an image plane, an analysis document bound to the run (see *Imaging analysis*) |
+| `through_focus_imaging(monitor, request)` | the imaging analysis at several displacements of the image plane along its normal, with how each position got its rays (see [Through-focus imaging](THROUGH_FOCUS.md)) |
 | `ghosts(monitor, request=None)` | the ghost images of every lens or window face's reflections at an image plane, up to a bounce order: bounce surfaces, direction, focus, relative power and irradiance, with a bound on the ghosts not listed (proven where every ghost surface met a valid Gaussian beam on a plane or a sphere); an analysis document bound to the run (see *Ghost paths*) |
 | `focal_field(monitor, request)` | the vector focal field of an ideal aplanatic objective lit by the beams at this plane, an analysis document bound to the run (see *Vector focal field of an objective*) |
 | `modulator_field(device_id, request=None)` | the light a spatial light modulator of the run returns from its pixels (focal plane of an ideal lens, directions, diffraction orders, the power through an observation plane's active area, or the reflected field on the device), an analysis document bound to the run (see *Modulator field*) |
@@ -52,7 +53,7 @@ project evaluate`) gives its results from memory: `evaluation.results()` is a `R
 objects, without writing or parsing a file. It answers every query of what the evaluation computed; a query of a part it
 did not compute raises `ResultsError` with code `NOT_COMPUTED`, whose message names each capability to request
 (`os_optics.results.QUERY_REQUIRES`, every capability a query reads: `monitors` / `monitor` / `arrivals` /
-`superpositions` / `irradiance_map` / `imaging` / `ghosts` / `field` read `plane_readings`; `handoff`, and
+`superpositions` / `irradiance_map` / `imaging` / `through_focus_imaging` / `ghosts` / `field` read `plane_readings`; `handoff`, and
 `focal_field` / `pupil_field` lit by it, `plane_readings`, `power_ledger` and `plane_bounds` (a beam's validity reads the
 truncations the ledger books and the plane bounds' issues); `paths` / `segments` `beam_trace` and `secondary_rays` (the
 rays of an extended emitter and of scattered light are paths of the result; the secondary rays do no work in a design
@@ -1563,6 +1564,8 @@ Model scope: where the run found a field's light outside an element's published 
 Execution: the analysis has no resource budget of its own, so it runs to its end (`COMPLETED`); a field or a quantity that is not available says so in its own state and reason (a requested field that is not a beam source: one `NOT_APPLICABLE` row).
 
 Exit codes: 0 the analysis ran to its end, 1 an invalid request (`IMAGING_INVALID`), 64 usage error, unknown plane or unreadable run.
+
+[Through-focus imaging](THROUGH_FOCUS.md) repeats this analysis at stated displacements of the plane and shares one dense trace where it can.
 
 ## Ghost paths
 

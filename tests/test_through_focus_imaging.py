@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -11,7 +13,7 @@ import pytest
 from os_optics import evaluate
 from os_optics.cli import main as cli_main
 from os_optics.contracts.request import ValidationRequest
-from os_optics.local import json_api, run_optical_project
+from os_optics.local import EvaluationSession, json_api, run_optical_project
 from os_optics.results import ImagingError, ResultsError, RunResults, load_run
 from os_optics.results.imaging_trace import launch_grid, trace_fields
 
@@ -22,6 +24,7 @@ from through_focus_cases import COARSE, FACING, assert_same_analysis, evaluated,
 
 module = importlib.import_module("os_optics.results.through_focus")
 OFFSETS = (-0.06, 0.0, 0.04)
+EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "through_focus"
 
 
 def through_focus(results, monitor, offsets, imaging, **options):
@@ -175,7 +178,7 @@ def test_quantities_a_position_cannot_state_stay_unavailable():
 @pytest.mark.parametrize("request_, message", (
     (None, "request"), ({}, "focus_offsets_mm"), ({"focus_offsets_mm": []}, "focus_offsets_mm"),
     ({"focus_offsets_mm": [0.1, 0.1]}, "unique"), ({"focus_offsets_mm": [0.0, -0.0]}, "unique"), ({"focus_offsets_mm": [float("nan")]}, "finite"),
-    ({"focus_offsets_mm": [float("inf")]}, "finite"), ({"focus_offsets_mm": [True]}, "focus_offsets_mm"), ({"focus_offsets_mm": ["0.1"]}, "focus_offsets_mm"),
+    ({"focus_offsets_mm": [float("inf")]}, "finite"), ({"focus_offsets_mm": [0.0, 1e160]}, "at most"), ({"focus_offsets_mm": [True]}, "focus_offsets_mm"), ({"focus_offsets_mm": ["0.1"]}, "focus_offsets_mm"),
     ({"focus_offsets_mm": [i / 100 for i in range(102)]}, "101"), ({"focus_offsets_mm": [0.0], "imaging": {"launch_grid": 257}}, "launch_grid"),
     ({"focus_offsets_mm": [0.0], "launch_grid": 32}, "launch_grid"),
 ))
@@ -208,6 +211,16 @@ def test_every_interface_gives_the_same_report(tmp_path, capsys):
     assert cli_main(argv) == 64
     refused = json_api.run_results(files, {"kind": "through_focus_imaging", "monitor": "nowhere", "request": asked})
     assert refused["ok"] is False and refused["error"]["code"] == "MONITOR_NOT_FOUND"
+
+
+def test_the_example_summary_is_reproduced():
+    specification = importlib.util.spec_from_file_location("through_focus_example", EXAMPLE / "evaluate.py")
+    example = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(example)
+    results = EvaluationSession().evaluate(example.read("project.json"), outputs=("readings",)).results()
+    summary = json.loads(json.dumps(example.summary(results.through_focus_imaging("sensor", example.read("request.json")))))
+    assert_same_analysis(summary, example.read("summary.json"), at="summary")
+    assert all(curve["converged"] is True for p in summary["positions"] for row in p["fields"].values() for curve in row.values())
 
 
 def test_a_run_without_its_request_is_refused(axial):

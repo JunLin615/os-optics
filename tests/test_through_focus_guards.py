@@ -5,20 +5,25 @@ from __future__ import annotations
 
 import copy
 import importlib
+import math
 from dataclasses import replace
 
 import numpy as np
 import pytest
 
+from os_optics import builders as B
 from os_optics import evaluate
+from os_optics.contracts import EngineeringComponentSnapshot, ProjectSnapshot
+from os_optics.contracts.optics import AbsorberInteraction, DShapedAperture, JonesVector, PlaneSurface, PolygonAperture, SagSurface
 from os_optics.contracts.request import ValidationRequest
 from os_optics.local import run_optical_project
 from os_optics.results import RunResults, load_run
 
-from declared_helpers import declared_component, stop_model
-from local_helpers import ALONG_X, PCX_F100, catalog_document, element, plane, project, source
+from declared_helpers import declared_component, nbk7, sequence, stop_model, surface
+from local_helpers import ALONG_X, PCX_F100, catalog_document, element, plane, project, quat_multiply, source, turn_about_z
+from test_birefringent_crystals import displacer
 from test_imaging import _covered_singlet, _lens_project
-from through_focus_cases import COARSE, assert_same_analysis, evaluated, fresh, tilted_lens, turned
+from through_focus_cases import COARSE, assert_same_analysis, evaluated, fresh, normal_of, tilted_lens, turned
 
 module = importlib.import_module("os_optics.results.through_focus")
 ONE = {"fields": (0.0,), "lines": (587.56,)}
@@ -129,6 +134,98 @@ def test_an_active_area_has_to_count_the_beam_at_both_positions(absorbing):
         assert_same_analysis(position["analysis"], fresh(document, "sensor", position["focus_offset_mm"], SMALL))
 
 
+def test_a_field_that_only_a_displaced_area_counts_is_not_left_out():
+    """The 5 degree field misses the area by 5 um. Without ``fields`` the nominal analysis does not name it. Nearer the lens it counts."""
+
+    document = tilted_lens(lines=(587.56,), aperture={"shape": "rectangle", "half_width_mm": 1.7588, "half_height_mm": 1.7})
+    for position, sources in zip(report_of(document, (-0.2, 0.1)), ({"F0", "F1"}, {"F0"}), strict=True):
+        assert reasons(position) == {("ACTIVE_AREA_NOT_ESTABLISHED", "observation/sensor")}
+        assert_same_analysis(position["analysis"], fresh(document, "sensor", position["focus_offset_mm"], SMALL))
+        assert {q["scope"]["source_id"] for q in position["analysis"]["quantities"]} == sources
+    # The other field alone shares: the request does not ask about the one beside the area.
+    (named,) = report_of(document, (-0.2,), {**SMALL, "fields": ["F0"]})
+    assert named["execution"]["path"] == "SHARED"
+
+
+def test_a_beam_straight_from_its_source_is_held_to_the_active_area():
+    """No element turns it, so its only leg starts at the source and leaves the scene."""
+
+    lamp = source("S", (-60.0, 0.0, 0.0), wavelength_nm=633.0)
+    lamp["nominal_pose"]["quaternion_wxyz"] = list(quat_multiply(turn_about_z(math.cos(math.radians(2.5)), math.sin(math.radians(2.5))), ALONG_X))
+    document = project([lamp], [plane("image", (-20.0, 0.0, 0.0), ALONG_X, radius_mm=4.0)])
+    imaging = {**SMALL, "launch_radius_beam_radii": 1.0, "diffraction": False}
+    inside, outside = report_of(document, (1.0, 40.0), imaging, "image")
+    assert inside["execution"]["path"] == "SHARED" and reasons(outside) == {("ACTIVE_AREA_NOT_ESTABLISHED", "observation/image")}
+    for position in (inside, outside):
+        assert_same_analysis(position["analysis"], fresh(document, "image", position["focus_offset_mm"], imaging))
+    assert inside["analysis"]["quantities"] and not outside["analysis"]["quantities"]
+
+
+@pytest.mark.parametrize("turn_deg, centre_mm, offset", ((45.0, 52.0, 10.0), (70.0, 60.0, 20.0)), ids=("side only", "face as well"))
+def test_a_plane_moved_into_an_element_from_its_side(turn_deg, centre_mm, offset):
+    """A glass rod turned across the beam behind the plane. The trace meets no face, and the numbers are out of the model's scope."""
+
+    document = tilted_lens(**ONE)
+    del document["observations"][0]["aperture"]
+    turn = turned(1, turn_deg)
+    document["components"].append(declared_component("ROD", "window", "rod", tuple(np.array([0.0, 0.0, centre_mm]) - 30.0 * normal_of(turn)), turn))
+    document["optical_models"].append({"model_id": "rod", "model": sequence([surface(1, "0", clear="4"), surface(2, "60", clear="4")], ["N-BK7"], edge="5")})
+    document["model_materials"].append(nbk7())
+    imaging = {**SMALL, "diffraction": False}
+    clear, inside = report_of(document, (0.1, offset), imaging)
+    assert clear["execution"]["path"] == "SHARED" and inside["execution"]["path"] == "RETRACED"
+    for position in (clear, inside):
+        assert_same_analysis(position["analysis"], fresh(document, "sensor", position["focus_offset_mm"], imaging))
+    assert {q["reason"] for q in inside["analysis"]["quantities"] if q["name"].startswith("RMS")} == {"RAY_CROSSES_ELEMENT_BODY"}
+
+
+@pytest.mark.parametrize("shape", ("triangle", "D", "curved D"))
+def test_a_vane_without_central_symmetry_is_bounded_on_both_sides(shape):
+    """It stands along the axis behind the plane, with its base 3 mm away and its tip 0.4 mm. Mirrored about its base it would be clear."""
+
+    aperture = (PolygonAperture(vertices_mm=((0.0, -3.0), (2.6, 0.0), (0.0, 3.0))) if shape == "triangle" else
+                DShapedAperture(radius_mm=2.6, flat_distance_mm=0.05, flat_angle_deg=180.0))
+    frame = {"surface_id": "s", "origin_mm": (0.0, 0.0, 0.0), "normal": (0.0, 0.0, 1.0), "aperture": aperture, "interaction": AbsorberInteraction()}
+    vane = (SagSurface(u_axis=(1.0, 0.0, 0.0), curvature_per_mm=1e-4, **frame) if shape == "curved D" else
+            PlaneSurface(aperture_u_axis=(1.0, 0.0, 0.0), **frame))
+    results = engine_run(lambda engine: engine["components"].append(EngineeringComponentSnapshot.model_validate({
+        "instance_id": "VANE", "pose": {"position_mm": [0.0, 0.0, SENSOR_Z + 3.0], "quaternion_wxyz": list(turned(1, 90.0))},
+        "surfaces": [vane.model_dump(mode="json")]}).model_dump(mode="json")))
+    near, reached = report_of(None, (0.3, 1.5), {**SMALL, "diffraction": False}, results=results)
+    assert near["execution"]["path"] == "SHARED" and reasons(reached) == {("SURFACE_BETWEEN_POSITIONS", "VANE/s")}
+    assert [p["analysis"]["arrays"]["F0#0.rays"]["rays_arrived"][0] > 0 for p in (near, reached)] == [True, True]
+
+
+def test_rays_beside_an_obstruction_have_their_last_event_there():
+    """A leaning plane behind a central disc. Beside the disc the rays pass its plane between the two positions, or beyond both."""
+
+    def leaning(offset):
+        across = math.sin(math.radians(35.0))
+        normal = np.array([math.cos(math.radians(35.0)), across, 0.0])
+        beam = B.laser("L", wavelength_nm=633.0, waist_radius_mm=0.003, waist_position_z_mm=100.0, position=(0.0, 0.0, 0.0), direction=(1.0, 0.0, 0.0), power_W=1e-3)
+        scene = ProjectSnapshot(components=(beam, B.beam_dump("DISC", position=(40.0, 0.0, 0.0), axis=(1.0, 0.0, 0.0), radius_mm=1.2)),
+                                observations=(B.observation_plane("S", position=tuple(np.array([41.0, 0.0, 0.0]) + offset * normal), normal=tuple(normal)),))
+        parsed = ValidationRequest(project=scene)
+        return RunResults(result=evaluate(parsed, capabilities=("readings",)), request=parsed.model_dump(mode="json"))
+
+    imaging = {"launch_grid": 32, "convergence": False, "diffraction": False, "launch_radius_beam_radii": 1.0, "frequencies_cyc_per_mm": [0.0, 1.0]}
+    (position,) = report_of(None, (5.0,), imaging, "S", leaning(0.0))
+    assert {code for code, _ in reasons(position)} == {"SURFACE_BETWEEN_POSITIONS"}
+    assert_same_analysis(position["analysis"], leaning(5.0).imaging("S", imaging).model_dump(mode="json", by_alias=True))
+
+
+def test_a_transparent_plane_behind_an_absorbing_one():
+    """The light ends at the absorbing plane, so the nominal trace never crosses the other plane. Moved past it, the plane is a step."""
+
+    document = tilted_lens(**ONE, absorbing=True)
+    document["observations"].append(plane("late", (0.0, 0.0, SENSOR_Z + 0.5), document["observations"][0]["pose"]["quaternion_wxyz"]))
+    del document["observations"][1]["aperture"], document["observations"][0]["aperture"]
+    before, past = report_of(document, (0.4, 0.6))
+    assert before["execution"]["path"] == "SHARED" and reasons(past) == {("PLANE_BETWEEN_POSITIONS", "observation/late")}
+    for position in (before, past):
+        assert_same_analysis(position["analysis"], fresh(document, "sensor", position["focus_offset_mm"], SMALL))
+
+
 def test_an_absorbing_area_with_a_surface_behind_it_is_traced_again():
     document = baffled(SENSOR_Z + 5.0, "2")
     document["observations"][0]["absorbing"] = True
@@ -167,10 +264,10 @@ def test_the_medium_before_the_plane(loss, reason):
         for component in engine["components"]:
             if component["source"] is not None:
                 component["source"]["medium"] = "fluid"
-            for surface in component["surfaces"]:
+            for face in component["surfaces"]:
                 for side in ("medium_positive", "medium_negative"):
-                    if surface.get(side) == "air":
-                        surface[side] = "fluid"
+                    if face.get(side) == "air":
+                        face[side] = "fluid"
         engine["observations"][0]["medium"] = "fluid"
 
     results = engine_run(fluid)
@@ -214,6 +311,23 @@ def test_a_gradient_medium_is_never_displaced_through():
     assert [r.code for r in clearance.scene(0.1)] == ["GRADIENT_MEDIUM_BETWEEN_POSITIONS"] and clearance.scene(0.04) == []
 
 
+def test_a_plane_inside_a_crystal():
+    """An extraordinary wave has its own index along every ray."""
+
+    def inside(x_mm):
+        crystal, component = displacer((1, 0, 1), length=60.0)
+        beam = B.laser("L", wavelength_nm=633.0, waist_radius_mm=0.01, waist_position_z_mm=60.0, position=(-40.0, 0.0, 0.0), direction=(1.0, 0.0, 0.0),
+                       polarization=JonesVector.linear(90.0), power_W=1e-3)
+        scene = ProjectSnapshot(materials=(crystal,), components=(beam, component), observations=(B.observation_plane("IN", position=(x_mm, 0.0, 0.0), normal=(1, 0, 0)),))
+        parsed = ValidationRequest(project=scene)
+        return RunResults(result=evaluate(parsed, capabilities=("readings",)), request=parsed.model_dump(mode="json"))
+
+    imaging = {**SMALL, "launch_radius_beam_radii": 1.0, "diffraction": False}
+    (position,) = report_of(None, (5.0,), imaging, "IN", inside(0.0))
+    assert {code for code, _ in reasons(position)} == {"MEDIUM_NOT_ISOTROPIC"}
+    assert_same_analysis(position["analysis"], inside(5.0).imaging("IN", imaging).model_dump(mode="json", by_alias=True))
+
+
 def test_displacing_a_bundle_leaves_the_nominal_one_as_it_was():
     clearance, traced, _ = bundle(tilted_lens(**ONE))
     fields, = traced.values()
@@ -243,10 +357,13 @@ def test_findings_follow_the_plane_and_a_position_that_cannot_be_evaluated_is_re
     for position in (shared, again):
         assert_same_analysis(position["analysis"], fresh(document, "image", position["focus_offset_mm"], imaging))
     assert {q["state"] for q in shared["analysis"]["quantities"]} == {"OUT_OF_MODEL_SCOPE"}
-    first, refused = report_of(None, (0.3, -99.0), imaging, "image", replace(results, project=None))
-    assert first == shared
+    first, refused = report_of(None, (0.0, -99.0), imaging, "image", replace(results, project=None))
+    assert first["status"] == "AVAILABLE"
     assert refused["status"] == "REFUSED" and refused["analysis"] is None and refused["execution"]["path"] == "RETRACED"
     assert refused["problem"]["code"] == "RUN_NOT_READABLE"
+    # Nor can a clear position show that it meets no element's body.
+    (refused,) = report_of(None, (0.3,), imaging, "image", replace(results, project=None))
+    assert refused["status"] == "REFUSED" and reasons(refused) == {("ELEMENT_BODIES_NOT_ESTABLISHED", None)}
     other = copy.deepcopy(results.project)
     other["components"][1]["nominal_pose"]["position_mm"][0] += 0.5
     _, refused = report_of(None, (0.3, -99.0), imaging, "image", replace(results, project=other), catalog=catalog_document())

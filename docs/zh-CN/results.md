@@ -223,6 +223,7 @@ NPZ 内的 `uv_mm`、`weights` 和 `pixels` 均为 float64 数组。`metadata_js
 在均匀物方照明下，[直接照度积分](radiometry.md)可以从固定像高反追整个通光瞳，
 也可以从物方独立发射光线，复核有限宽圆环的平均值。
 若镜片带有倾斜或偏心，可用[传感器成像分析](sensor-imaging.md)计算 MTF、相对照度和畸变。
+若要在多个像面位置重复 `results imaging` 的分析，可使用[离焦成像分析](through-focus.md)。
 
 | 命令 | 分析内容 |
 | --- | --- |

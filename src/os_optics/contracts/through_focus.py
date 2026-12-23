@@ -17,6 +17,7 @@ from .imaging import ImagingRequestV1
 THROUGH_FOCUS_REQUEST_KIND = "through-focus-imaging-request"
 THROUGH_FOCUS_VERSION: Literal["1.0"] = "1.0"
 MAX_FOCUS_OFFSETS = 101
+MAX_FOCUS_OFFSET_MM = 1e6
 
 
 class ThroughFocusImagingRequestV1(StrictModel):
@@ -30,11 +31,11 @@ class ThroughFocusImagingRequestV1(StrictModel):
 
     @model_validator(mode="after")
     def _offsets(self) -> ThroughFocusImagingRequestV1:
-        if not all(math.isfinite(offset) for offset in self.focus_offsets_mm):
-            raise ValueError("focus_offsets_mm must be finite")
+        if not all(math.isfinite(offset) and abs(offset) <= MAX_FOCUS_OFFSET_MM for offset in self.focus_offsets_mm):
+            raise ValueError(f"focus_offsets_mm must be finite and at most {MAX_FOCUS_OFFSET_MM:g} mm from the plane")
         if len(set(self.focus_offsets_mm)) != len(self.focus_offsets_mm):
             raise ValueError("focus_offsets_mm values must be unique")
         return self
 
 
-__all__ = ["MAX_FOCUS_OFFSETS", "THROUGH_FOCUS_REQUEST_KIND", "THROUGH_FOCUS_VERSION", "ThroughFocusImagingRequestV1"]
+__all__ = ["MAX_FOCUS_OFFSETS", "MAX_FOCUS_OFFSET_MM", "THROUGH_FOCUS_REQUEST_KIND", "THROUGH_FOCUS_VERSION", "ThroughFocusImagingRequestV1"]

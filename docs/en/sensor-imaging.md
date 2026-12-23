@@ -81,6 +81,7 @@ Treat `MODEL` and `NUMERICAL` as unknown. They do not show that the lens fails.
 
 Add `"sensor_shifts_mm": [-0.02, 0, 0.02]`. Positive values move the sensor away from the lens. The report has
 one entry in `positions` for each. The light is normally traced once, so more positions cost little for MTF.
+For the spot, wavefront or point spread function through focus, use [through-focus imaging](through-focus.md).
 
 The calculation covers direct light from a distant object through refracting surfaces. It leaves out ghosts, scattered light and
 pixel response. See [the model and its limits](../engine/SENSOR_IMAGING.md) and [other analyses](results.md).
