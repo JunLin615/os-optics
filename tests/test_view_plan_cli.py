@@ -5,15 +5,18 @@ it (``package_view_scene``, ``plan_view_scene``): target detection, colouring by
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 import plan_projection_fixture as fx
 from drawing_helpers import PREVIEW_ZIP
+from mechanical_fixture import solid_xy_document
 from os_optics import assembly_plan, cli
 from os_optics.assembly_plan import findings as f
 from os_optics.assembly_plan.contract import FindingBasisV1, FindingCheckV1, FindingSourceV1, PlanFindingCodeV1
+from os_optics.assembly_plan.mechanical import MechanicalSources, canonical_mechanical_bytes, load_mechanical_document
 from os_optics.assembly_plan.projection import project_plan
 from os_optics.cli_view import TARGET_PACKAGE, TARGET_PLAN, TARGET_RUN, target_kind
 from os_optics.viewer import ViewerInputError, package_view_scene, plan_view_scene, scene_summary
@@ -24,6 +27,19 @@ from os_optics.viewer.palette import CHECK_STATUS_RGB, HIGHLIGHT_RGB
 def plan():
     rev = fx.revision()
     return rev, fx.context(rev)
+
+
+@pytest.fixture(scope="module", params=["PASS", "WARNING"])
+def checked_plan(request, plan):
+    """Exercise both the clear XY bore and the original plate that blocks the beam."""
+
+    if request.param == "PASS":
+        return (*plan, "PASS")
+    solid = load_mechanical_document(canonical_mechanical_bytes(solid_xy_document()))
+    data = fx.content()
+    data["bindings"]["mechanical"] = [solid.ref().model_dump(mode="json")]
+    rev = fx.revision(data)
+    return rev, replace(fx.context(rev), mechanical=MechanicalSources((solid,))), "WARNING"
 
 
 def _finding(code, items, **details):
@@ -52,8 +68,8 @@ def test_targets_are_told_apart(tmp_path, plan):
     assert target_kind(str(plan_dir)) == TARGET_PLAN and target_kind(str(tmp_path)) == TARGET_RUN
 
 
-def test_a_plan_is_coloured_by_its_checks_and_findings(plan):
-    rev, ctx = plan
+def test_a_plan_is_coloured_by_its_checks_and_findings(checked_plan):
+    rev, ctx, status = checked_plan
     error = _finding(PlanFindingCodeV1.INTERFACE_MISMATCH, ("mnt-1", "pst-1"), rule="THREAD", expected="M4", found="M3")
     scene = plan_view_scene(rev, ctx, findings=[error])
     parts = _parts(scene)
@@ -62,7 +78,7 @@ def test_a_plan_is_coloured_by_its_checks_and_findings(plan):
     assert parts["mnt-1"].facts["findings"] == [{"finding_id": error.finding_id, "code": "INTERFACE_MISMATCH", "severity": "ERROR"}]
     assert parts["opt-1"].facts["check_status"] == "PASS" and parts["opt-1"].meshes[0].rgb != CHECK_STATUS_RGB["FAIL"]
     assert parts["opt-1"].facts["design_bom_line"] == "D1" and parts["opt-1"].facts["supply"] == "OPENSCI"
-    assert scene.identity["plan_id"] == rev.plan_id and scene.identity["layout_validation"]["status"] == "WARNING"
+    assert scene.identity["plan_id"] == rev.plan_id and scene.identity["layout_validation"]["status"] == status
     summary = scene_summary(scene)
     mount = summary["parts_by_class"]["MOUNT"][0]
     assert mount["check_status"] == "FAIL" and mount["findings"][0]["code"] == "INTERFACE_MISMATCH"
@@ -87,12 +103,14 @@ def test_a_finding_frames_and_highlights_its_pair(plan):
         plan_view_scene(rev, ctx, findings=[whole], finding_id=whole.finding_id)
 
 
-def test_a_package_view_carries_its_layout_check(plan):
-    rev, ctx = plan
+def test_a_package_view_carries_its_layout_check(checked_plan):
+    rev, ctx, status = checked_plan
     scene = package_view_scene(project_plan(rev, ctx).package)
     parts = _parts(scene)
-    assert parts["mnt-1"].facts["check_status"] == "WARNING" and parts["mnt-1"].meshes[0].rgb == CHECK_STATUS_RGB["WARNING"]
     unchecked = package_view_scene(project_plan(rev, ctx).package, checks=False)
+    assert parts["mnt-1"].facts["check_status"] == status
+    expected = CHECK_STATUS_RGB["WARNING"] if status == "WARNING" else _parts(unchecked)["mnt-1"].meshes[0].rgb
+    assert parts["mnt-1"].meshes[0].rgb == expected
     assert "check_status" not in _parts(unchecked)["mnt-1"].facts
     commercial = package_view_scene(PREVIEW_ZIP)
     assert all("check_status" in p.facts for p in commercial.parts) and "plan_id" not in commercial.identity
@@ -106,17 +124,17 @@ def _run(capsys, *argv) -> tuple[int, str, str]:
     return code, out.out, out.err
 
 
-def test_view_package_writes_snapshots_without_a_token(tmp_path, capsys, monkeypatch, plan):
+def test_view_package_writes_snapshots_without_a_token(tmp_path, capsys, monkeypatch, checked_plan):
     for name in ("OPENSCI_TOKEN", "OPENSCI_TOKEN_FILE"):
         monkeypatch.delenv(name, raising=False)
-    rev, ctx = plan
+    rev, ctx, status = checked_plan
     archive = tmp_path / "preview.zip"
     archive.write_bytes(project_plan(rev, ctx).package.archive_bytes())
     code, out, _ = _run(capsys, str(archive), "--snapshot", str(tmp_path / "shots"), "--views", "iso")
     assert code == 0, out
     summary = json.loads((tmp_path / "shots" / "scene_summary.json").read_text(encoding="utf-8"))
     assert summary["identity"]["plan_id"] == rev.plan_id
-    assert summary["parts_by_class"]["MOUNT"][0]["check_status"] == "WARNING"
+    assert summary["parts_by_class"]["MOUNT"][0]["check_status"] == status
     code, out, _ = _run(capsys, str(archive), "--write-html", str(tmp_path / "view.html"))
     assert code == 0 and (tmp_path / "view.html").stat().st_size > 0  # a local plan's package may be kept as a page
     code, _, err = _run(capsys, str(PREVIEW_ZIP), "--write-html", str(tmp_path / "commercial.html"))
