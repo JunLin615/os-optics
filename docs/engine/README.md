@@ -132,6 +132,11 @@ catalog corrections arrive without a new engine release:
   fix); `catalog sync --release V` fetches one release the service still distributes (it becomes active only when no
   release is active); `catalog use V` selects a release already stored on this computer; `catalog import FILE` adds a
   release file on a computer without access to the service.
+* **Mechanical releases.** `catalog sync --mechanical-release VERSION` and `catalog.sync_mechanical(version)` fetch
+  a retained release for a plan. A named release becomes active only if none is active. Use `OPENSCI_MECHANICAL_CATALOG_URL`
+  for a separate manifest or service origin. A manifest HTTP 404 means `NOT_OFFERED`. Other 4xx manifest answers
+  mean `UNAVAILABLE`. Neither fails an ordinary optical sync. An explicit mechanical request needs the requested
+  release to succeed. See [mechanical catalogs](../en/mechanical-catalog.md).
 * **Offline computers.** Copy a catalog release file to the computer and run `os-optics catalog import
   public_optical_catalog.json`.
 * **Several programs at once.** Agents and commands on one computer may share the catalog store; its changes are

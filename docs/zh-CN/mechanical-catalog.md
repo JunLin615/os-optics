@@ -15,15 +15,25 @@
 
 ## 获取目录
 
-`os-optics catalog sync` 下载当前的光学目录版本。OpenSci 服务提供机械目录时，同一命令也会下载当前的机械目录版本，校验其 SHA-256、大小和内容，并设为当前使用的版本。输出中的 `mechanical` 部分给出 `outcome`，取值如下：
+`os-optics catalog sync` 下载当前的光学目录版本。服务提供机械目录时，命令也下载当前的机械目录版本，校验其 SHA-256、大小和内容后启用。输出中的 `mechanical.outcome` 给出同步结果。
 
-| 结果 | 含义 | 退出码 |
+| 结果 | 含义 | 普通同步的退出码 |
 | --- | --- | --- |
 | `DOWNLOADED` | 已保存当前版本并设为当前使用。 | 0 |
 | `ALREADY_STORED` | 本机已有当前版本，并已设为当前使用。 | 0 |
-| `NOT_OFFERED` | 服务不提供机械目录。这不是错误。 | 取决于光学同步 |
-| `UNAVAILABLE` | 服务无法连接、超时或返回服务器错误。stderr 上有一行说明，本机已存的版本继续使用。 | 取决于光学同步 |
-| `FAILED` | 下载内容与公布的 SHA-256 或大小不符，或不是有效文档。没有保存任何内容。 | 1 |
+| `NOT_OFFERED` | 机械清单返回 HTTP 404，或光学镜像没有机械目录地址。 | 取决于光学同步 |
+| `UNAVAILABLE` | 清单返回其他 4xx 响应，或连接失败、超时、服务端出错。标准错误输出会说明本机继续使用哪个版本。 | 取决于光学同步 |
+| `FAILED` | 清单或文件无效、下载校验失败，或服务对清单中列出的文件返回 4xx 响应。 | 1 |
+
+恢复旧方案时，请使用 `MECHANICAL_CATALOG_NOT_AVAILABLE` 中的版本号。例如，方案绑定了 `m1.0123456789ab`，可运行以下命令。
+
+```bash
+os-optics catalog sync --mechanical-release m1.0123456789ab
+```
+
+清单中须仍有指定版本。命令保存该版本，保留已启用的机械目录，仅在本机尚未启用机械目录时才启用它。已启用的光学目录可用时也保持不变，缺少时会下载。输出中 `mechanical.mechanical_version` 是请求的版本，`mechanical.active` 是默认版本。无法取得指定版本或校验失败时，命令退出码为 1。可以同时传入光学目录的 `--release VERSION`。单独指定光学目录版本不影响机械目录。
+
+使用静态镜像时，将 `OPENSCI_MECHANICAL_CATALOG_URL` 设为机械清单的 HTTPS 地址。清单的 `release_path_template` 从站点根目录开始，含一个 `{mechanical_version}`。例如，`https://example.org/parts/manifest.json` 可使用 `/parts/releases/{mechanical_version}.json`。只配置光学清单文件的镜像地址时，不会请求机械目录。仅本机地址支持明文 HTTP。
 
 无法连接服务的计算机可以从文件导入版本。命令根据 schema 识别机械目录文档：
 

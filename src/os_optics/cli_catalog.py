@@ -27,7 +27,7 @@ The public optical catalog lives in a local store synchronized with the OpenSci 
 * ``catalog check``: ask the configured service which release is current (nothing downloaded); exit 0 when it answered,
   1 when it could not be reached (``up_to_date`` and ``service.current`` are then null; ``service.last_known`` keeps
   what the service said before);
-* ``catalog sync [--release CATALOG_VERSION]``: download the service's current release when it is not on this device
+* ``catalog sync [--release CATALOG_VERSION] [--mechanical-release VERSION]``: download the service's current release when it is not on this device
   and make it active (``--release``: fetch that retained release, e.g. to reproduce a Project pinned to it; it becomes
   the active release only when none is active, ``notes`` says which is active); exit 0 with an active release, or 1
   with the error document;
@@ -40,8 +40,9 @@ The public optical catalog lives in a local store synchronized with the OpenSci 
   for local assembly plans) lives in the same store: ``catalog status`` / ``check`` / ``verify`` add a ``mechanical``
   block, ``catalog sync`` (without ``--release``) also fetches the service's current mechanical release when the
   service offers one (``mechanical.outcome`` ``DOWNLOADED`` / ``ALREADY_STORED`` / ``NOT_OFFERED`` / ``UNAVAILABLE``
-  / ``FAILED``; a ``FAILED`` integrity or validation check exits 1, an ``UNAVAILABLE`` service never changes the
-  optical exit code), ``catalog import FILE`` stores a mechanical document as well as an optical release (detected by
+  / ``FAILED``). A failed check exits 1. An unavailable mechanical service leaves the ordinary optical exit code
+  unchanged. With ``--mechanical-release`` the named release is required and existing active releases stay in use.
+  ``catalog import FILE`` stores a mechanical document as well as an optical release (detected by
   its schema), and ``catalog mechanical list|show|status`` browse the mechanical documents in effect (``--mechanical
   FILE``, else ``OS_OPTICS_MECHANICAL_CATALOG``, else the active stored release; no token, no network);
 * ``project update-catalog project.json [--out FILE] [--catalog FILE] [--include-changed]``: re-pin the Project's
@@ -209,6 +210,9 @@ def register(catalog_commands: argparse._SubParsersAction) -> None:
     sync.add_argument("--release", metavar="CATALOG_VERSION",
                       help="fetch this retained release instead; it becomes the active release only when none is active "
                            "('catalog use' selects it otherwise)")
+    sync.add_argument("--mechanical-release", metavar="VERSION",
+                      help="fetch this retained mechanical release for a plan, keeping the active releases. "
+                           "Combine with --release to request a specific optical release too")
     sync.set_defaults(handler=_sync)
     verify = catalog_commands.add_parser("verify", help="re-check the SHA-256 of every stored release (no network)")
     verify.add_argument("--deep", action="store_true", help="also re-validate each release's content")
@@ -313,22 +317,29 @@ def _check(args: argparse.Namespace) -> int:
 
 
 def _sync(args: argparse.Namespace) -> int:
-    from .catalog import CatalogError, sync
-
-    from .catalog.service import MECHANICAL_FAILED, sync_mechanical
+    from .catalog import CatalogError, status, sync
+    from .catalog.service import MECHANICAL_ALREADY_STORED, MECHANICAL_DOWNLOADED, MECHANICAL_FAILED, sync_mechanical
 
     try:
-        report = sync(args.release)
+        # Recovering a plan should not switch the optical catalog or require its service on a prepared device.
+        if args.mechanical_release is not None and args.release is None:
+            report = status()
+            if not report.state.usable_active:
+                report = sync()
+        else:
+            report = sync(args.release)
     except CatalogError as exc:
         return _failure(exc)
     document = report.as_dict()
-    if args.release is None:  # (a retained optical release fetched for a pinned Project leaves the mechanical catalog alone)
-        document["mechanical"] = sync_mechanical()
+    if args.release is None or args.mechanical_release is not None:
+        document["mechanical"] = sync_mechanical(args.mechanical_release)
     _out(document)
     if not report.state.usable_active:
         return NOT_READY  # never a success that leaves no usable catalog
-    # a mechanical download that failed its integrity or validation check is not a success; an unavailable service is
-    return NOT_READY if document.get("mechanical", {}).get("outcome") == MECHANICAL_FAILED else 0
+    outcome = document.get("mechanical", {}).get("outcome")
+    if args.mechanical_release is not None and outcome not in (MECHANICAL_DOWNLOADED, MECHANICAL_ALREADY_STORED):
+        return NOT_READY
+    return NOT_READY if outcome == MECHANICAL_FAILED else 0
 
 
 def _verify(args: argparse.Namespace) -> int:

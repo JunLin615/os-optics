@@ -5,8 +5,8 @@
   and size before anything is stored;
 * ``GET <origin>/api/v1/catalog/mechanical``: the public mechanical catalog manifest
   (``opensci.public_mechanical_catalog.manifest``), when the service offers one (``404``: not offered, never an error),
-  and ``GET <its release path>``: the exact bytes of one mechanical release. A mirror's manifest URL (any other path)
-  names no mechanical manifest: there the mechanical catalog comes from ``catalog import`` or ``--mechanical FILE``.
+  and ``GET <its release path>``: the exact bytes of one mechanical release. Set ``OPENSCI_MECHANICAL_CATALOG_URL`` to give the
+  mechanical manifest its own location. Otherwise a mirror of the optical manifest alone offers no mechanical release.
 
 The service origin is ``OPENSCI_CATALOG_URL``, else ``OPENSCI_API_URL``, else the OpenSci service named in the packaged
 deployment defaults (``os_optics/deployment.toml``, see :mod:`os_optics.deployment`). A value that is a
@@ -35,6 +35,7 @@ from ..deployment import default_service_origin
 from .errors import CatalogError, CatalogErrorCode
 
 ENV_CATALOG_URL = "OPENSCI_CATALOG_URL"
+ENV_MECHANICAL_CATALOG_URL = "OPENSCI_MECHANICAL_CATALOG_URL"
 ENV_API_URL = "OPENSCI_API_URL"
 API_PREFIX = "/api/v1"
 MANIFEST_PATH = API_PREFIX + "/catalog"
@@ -68,15 +69,25 @@ def manifest_url(environ: Any) -> str:
 
     variable = next((name for name in (ENV_CATALOG_URL, ENV_API_URL) if str(environ.get(name, "") or "").strip()), None)
     raw = str(environ.get(variable, "")).strip() if variable else default_service_origin()
+    return _manifest_location(raw, variable, MANIFEST_PATH)
+
+
+def _manifest_location(raw: str, variable: str | None, default_path: str) -> str:
+    """Apply the same transport and origin rules to both catalog manifests."""
 
     def invalid(reason: str) -> CatalogError:
         return CatalogError(CatalogErrorCode.CATALOG_ORIGIN_INVALID, f"the catalog service URL is not usable: {reason}",
                             {"variable": variable})
 
-    parts = urllib.parse.urlsplit(raw)
+    if not raw.isprintable() or " " in raw:
+        raise invalid("escape spaces and control characters in the URL")
+    try:
+        parts = urllib.parse.urlsplit(raw)
+    except ValueError:
+        raise invalid("expected http(s)://host[:port][/path]") from None
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise invalid("expected http(s)://host[:port][/path]")
-    if parts.username or parts.password or parts.query or parts.fragment:
+    if parts.username is not None or parts.password is not None or parts.query or parts.fragment:
         raise invalid("it must not carry credentials, a query or a fragment")
     if parts.scheme == "http" and not _is_loopback(parts.hostname):
         raise invalid("plain http is accepted for this device (localhost) only; use https")
@@ -87,7 +98,7 @@ def manifest_url(environ: Any) -> str:
     host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
     origin = f"{parts.scheme}://{host}" + (f":{port}" if port is not None else "")
     path = parts.path.rstrip("/")
-    return origin + (MANIFEST_PATH if path in ("", API_PREFIX) else parts.path)
+    return origin + (default_path if path in ("", API_PREFIX) else parts.path)
 
 
 @dataclass(frozen=True)
@@ -194,9 +205,17 @@ def fetch_release(url: str, entry: Any, *, timeout: float) -> bytes:
     return body
 
 
+def configured_mechanical_manifest_url(environ: Any) -> str | None:
+    """Prefer the explicit mechanical manifest. Only the optical service route implies a sibling route."""
+
+    explicit = str(environ.get(ENV_MECHANICAL_CATALOG_URL, "") or "").strip()
+    if explicit:
+        return _manifest_location(explicit, ENV_MECHANICAL_CATALOG_URL, MECHANICAL_MANIFEST_PATH)
+    return mechanical_manifest_url(manifest_url(environ))
+
+
 def mechanical_manifest_url(manifest_location: str) -> str | None:
-    """The mechanical manifest URL of the service whose optical manifest is ``manifest_location``: ``<origin>/api/v1/
-    catalog/mechanical`` when that is the service's own manifest route, else None (a mirror's manifest file names none)."""
+    """Return the service route for an optical manifest, or None for a stand-alone file mirror."""
 
     parts = urllib.parse.urlsplit(manifest_location)
     if parts.path.rstrip("/") != MANIFEST_PATH or not parts.scheme or not parts.netloc:
@@ -220,8 +239,13 @@ def fetch_mechanical_manifest(url: str, *, timeout: float) -> Any:
     if len(body) > MAX_MANIFEST_BYTES:
         raise CatalogError(CatalogErrorCode.CATALOG_SERVICE_ERROR, "the mechanical catalog manifest is too large", {"url": url})
     try:
-        return MechanicalCatalogManifestV1.model_validate_json(body)
+        manifest = MechanicalCatalogManifestV1.model_validate_json(body)
     except ValidationError as exc:
         raise CatalogError(CatalogErrorCode.CATALOG_SERVICE_ERROR,
                            "the catalog service answered with an invalid mechanical catalog manifest",
                            {"url": url, "http_status": status, "problems": [e["msg"] for e in exc.errors()[:3]]}) from None
+    # A mechanical template names a path on the manifest's host. A double slash would replace the host in urljoin.
+    path = manifest.release_path_template
+    if path.startswith("//") or not path.isprintable() or " " in path:
+        raise CatalogError(CatalogErrorCode.CATALOG_SERVICE_ERROR, "the mechanical release path is invalid", {"url": url})
+    return manifest
