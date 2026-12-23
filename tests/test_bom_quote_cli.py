@@ -70,6 +70,27 @@ def posts(stub) -> list[dict[str, Any]]:
 TWO_LINES = [{"opensci_sku": OPTIC, "quantity": 2}, {"opensci_sku": MOUNT, "quantity": 2}]
 
 
+def test_collecting_offline_quote_tests_does_not_fetch_the_public_catalog_for_other_files(request, monkeypatch):
+    """The Windows job selects these tests by file. Pytest creates sibling nodes before filtering by path."""
+    import conftest
+
+    calls = []
+
+    def unavailable():
+        calls.append("requested")
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(conftest, "_real_store", unavailable)
+    parent = request.node.parent.parent
+    path = Path(__file__).resolve()
+    assert conftest.pytest_pycollect_makemodule(path, parent) is None
+    sibling = conftest.pytest_pycollect_makemodule(path.with_name("test_benchmark_designs.py"), parent)
+    assert calls == []
+    missing = list(sibling.collect())
+    assert calls == ["requested"]
+    assert missing and all(item.reason == "offline" for item in missing)
+
+
 def test_a_two_line_bom_with_part_numbers_and_quantities_is_orderable(env, capsys, stub, tmp_path):
     bom = write_bom(tmp_path / "bom.json", TWO_LINES)
     code, quote = cli(capsys, "order", "quote", str(bom))
