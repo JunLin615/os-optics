@@ -1178,20 +1178,38 @@
       var v = it.anchor.clone().project(self.camera);
       it.x = (v.x + 1) / 2 * w;
       it.y = (1 - v.y) / 2 * h;
-      it.show = it.visible && v.z < 1 && v.z > -1;
+      // A panned-out marker must not leave a label pinned to the edge of the drawing.
+      it.show = it.visible && v.z < 1 && v.z > -1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1;
+      it.el.style.display = it.show ? "block" : "none";
+    });
+    // Measure the visible labels together, before moving any of them.
+    items.forEach(function (it) {
+      if (it.show) it.box = it.el.getBoundingClientRect();
     });
     items.sort(function (a, b) { return a.y - b.y; });
     items.forEach(function (it) {
-      it.el.style.display = it.show ? "block" : "none";
       if (!it.show) return;
-      var rw = it.el.offsetWidth || 60, rh = it.el.offsetHeight || 16, y = it.y - 4;
+      var rw = it.box.width, rh = it.box.height, gap = 14;
+      var flip = it.x + gap + rw > w - 1 && it.x > w / 2;
+      var x = Math.max(0, Math.min(w - rw - 1, flip ? it.x - gap - rw : it.x + gap));
+      var bottom = h - rh - 1, preferred = Math.max(0, Math.min(bottom, it.y - 4 - rh / 2));
+      // Resolve collisions using the actual boxes after flipping. If the stack reaches
+      // the top, try below the anchor instead of pushing text outside the canvas.
+      var y = preferred, below = false;
       for (var k = 0; k < 8; k++) {
-        var clash = placed.some(function (r) { return Math.abs(r.x - it.x) < (r.w + rw) / 2 && Math.abs(r.y - y) < rh; });
+        var clash = placed.find(function (r) { return x < r.right && x + rw > r.left && y < r.bottom && y + rh > r.top; });
         if (!clash) break;
-        y -= rh + 1;
+        if (!below && clash.top < rh + 1) { below = true; y = preferred; continue; }
+        y = below ? clash.bottom + 1 : clash.top - rh - 1;
+        if (y > bottom) { y = preferred; break; }
       }
-      placed.push({ x: it.x, y: y, w: rw });
-      it.el.style.left = it.x + "px";
+      placed.push({ left: x, right: x + rw, top: y, bottom: y + rh });
+      // The leader still ends on the projected part when a neighbouring label moved this one vertically.
+      var dx = it.x - (flip ? x + rw : x), dy = it.y - (y + rh / 2);
+      it.el.classList.toggle("before-anchor", flip);
+      it.el.style.setProperty("--leader-length", Math.hypot(dx, dy) + "px");
+      it.el.style.setProperty("--leader-angle", Math.atan2(dy, dx) + "rad");
+      it.el.style.left = x + "px";
       it.el.style.top = y + "px";
     });
   };

@@ -387,6 +387,49 @@ def test_save_png_writes_the_document_look_in_both_themes(browser, page_url):
         context.close()
 
 
+def test_iso_labels_stay_on_the_canvas_when_the_pane_resizes(browser, tmp_path):
+    """The expander's output marker approaches the right edge of the narrow Inspect pane."""
+
+    from catalog_store_helpers import REAL_CATALOG
+    from os_optics.local import example_project_of_kind
+
+    project = example_project_of_kind("beam_expander", REAL_CATALOG)
+    run_optical_project(project, catalog=REAL_CATALOG, output_dir=tmp_path / "run")
+    html = tmp_path / "view.html"
+    assert cli_main(["view", str(tmp_path / "run"), "--write-html", str(html)]) == 0
+    context, page, errors = _open(browser, html.as_uri(), size=(1280, 950))
+    try:
+        for theme in ("light", "dark"):
+            # A pointer interaction takes over the camera. Refit the preset before each resize sequence.
+            page.evaluate("window.__opensciViewer.setView('iso')")
+            page.evaluate("(t) => document.documentElement.setAttribute('data-os-optics-theme', t)", theme)
+            page.wait_for_function(f"{APPLIED} === '{theme}'", timeout=SWITCH_TIMEOUT_MS)
+            for width in (554, 365, 1280, 539):
+                page.set_viewport_size({"width": width, "height": 850})
+                page.wait_for_function("window.__opensciViewer.width === document.querySelector('#stage').clientWidth")
+                boxes = page.evaluate("""() => {
+                  const canvas = window.__opensciViewer.renderer.domElement.getBoundingClientRect();
+                  return Array.from(document.querySelectorAll("#labels .label"), el => {
+                    // Measure the actual text separately. The leader extends outside the label by design.
+                    const range = document.createRange();
+                    range.selectNodeContents(el);
+                    return [el.textContent, ...[el.getBoundingClientRect(), range.getBoundingClientRect()].map(r =>
+                      [r.left - canvas.left, r.top - canvas.top, canvas.right - r.right, canvas.bottom - r.bottom,
+                       r.width, r.height])];
+                  });
+                }""")
+                assert {box[0] for box in boxes} == {"SRC", "L1", "L2", "output"}
+                for name, frame, text in boxes:
+                    for left, top, right, bottom, w, h in (frame, text):
+                        assert w > 0 and h > 0, (theme, width, name)
+                        assert min(left, top, right, bottom) >= 0, (theme, width, name, boxes)
+            page.locator("#labels .label", has_text="output").click()
+            assert page.evaluate(READ_STATE)["selected"] == "output"
+        assert not errors
+    finally:
+        context.close()
+
+
 def test_an_assembly_view_follows_the_theme_and_saves_its_own_light_look(browser, tmp_path):
     """The assembly's document look is light: the dark theme draws it on the dark stage, Save PNG writes the same light picture
     in both themes."""

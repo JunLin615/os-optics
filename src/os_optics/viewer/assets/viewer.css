@@ -92,10 +92,14 @@ button.active { background: var(--accent-fill); border-color: var(--accent-fill)
 #stage canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 #labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .label {
-  position: absolute; transform: translate(14px, -50%); padding: 1px 5px; font-size: 11px; white-space: nowrap;
+  position: absolute; width: max-content; max-width: 100%; overflow-wrap: anywhere; padding: 1px 5px; font-size: 11px;
   background: var(--label-bg); color: var(--ink); border: 1px solid var(--line); border-radius: 3px; pointer-events: auto; cursor: pointer; user-select: none;
 }
-.label::before { content: ""; position: absolute; left: -14px; top: 50%; width: 13px; border-top: 1px solid var(--leader); }
+.label::before {
+  content: ""; position: absolute; left: -1px; top: 50%; width: var(--leader-length); border-top: 1px solid var(--leader);
+  transform-origin: left top; transform: rotate(var(--leader-angle)); pointer-events: none;
+}
+.label.before-anchor::before { left: calc(100% + 1px); }
 .label.selected { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 #triad { position: absolute; left: 10px; bottom: 10px; width: 92px; height: 92px; pointer-events: none; overflow: visible; }
 #banner {
