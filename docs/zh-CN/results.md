@@ -148,6 +148,24 @@ os-optics view run --snapshot shots
 
 浏览器查看器提供预设视角、元件选择、光束显隐和中英文标签。它跟随系统的浅色或深色外观，3D 场景也一起切换；在页面地址后加 `?theme=light` 或 `?theme=dark` 可指定其一。浅色场景中每条光束保留其波长的颜色，只在需要保持清晰可读时加深。**保存 PNG** 和 `--snapshot` 始终按运行本身的图像配色绘制，与页面当前的主题无关。截图输出包含正交视图 PNG、`scene_summary.json` 和图例。
 
+### 保存和恢复相机视角
+
+页面加载完成后，在查看器中运行以下 JavaScript，即可保存当前视角，切换至俯视图，再恢复原来的视角。
+
+```js
+const viewer = window.__opensciViewer
+const saved = JSON.stringify(viewer.getCameraPose())
+viewer.setView("top")
+viewer.setCameraPose(JSON.parse(saved))
+```
+
+另一个查看器加载完成后，也可以用保存的姿态恢复视角。姿态包括投影方式 `projection`、相机位置 `position`、
+目标点 `target`、向上方向 `up`、近远裁剪距离 `near` 和 `far`、缩放倍数 `zoom`、选中的预设 `view`，以及正交投影的边界。
+窗口大小改变或恢复到宽高比不同的视口时，查看器按 `auto_frame` 中保存的区域重新取景。
+值为 `null` 时保留手动调整的视角。查看器会将相机的朝上方向归一化，供鼠标旋转视角使用。
+如果新的窗口尺寸导致取景计算无效，查看器会保留上一次有效的视角。
+`setCameraPose` 会立即绘制恢复的视图并返回 `true`。若姿态无效，则返回 `false`，当前视图保持不变。
+
 ## 导出表格
 
 ```bash
