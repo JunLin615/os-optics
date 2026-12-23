@@ -921,6 +921,8 @@ POLARIZATION_BOUND_RTOL = 1e-8
 #: keeps the bound it holds (still an enclosure, only less tight).
 POLARIZATION_BOUND_MAX_CELLS = 4096
 POLARIZATION_BOUND_MAX_LEVELS = 30
+#: The cells ``_polarization_extremes`` starts from: rows in the polar angle by columns in the azimuth of the Stokes sphere.
+POLARIZATION_BOUND_START_CELLS = (8, 16)
 
 
 def _stokes(a: Any, b: Any, x: Any) -> Array:
@@ -1045,22 +1047,26 @@ def _polarization_extremes(terms: list[tuple[_Ratio, Array]]) -> tuple[float, fl
     it by more than ``POLARIZATION_BOUND_RTOL`` of the scale. The result
     holds every ``v(s)``, and exceeds the exact extremes by at most that tolerance unless the refinement limits stop it."""
 
-    def combined(kappas: list[Any]) -> Array:
-        return sum(kappa * q for kappa, (_ratio_o, q) in zip(kappas, terms))  # type: ignore[return-value]
+    def combined(kappas: list[float]) -> Array:
+        form = np.zeros(4)
+        for kappa, (_ratio_o, q) in zip(kappas, terms):
+            form = form + kappa * q
+        return form
 
     low_form, high_form = combined([r.span[0] for r, _q in terms]), combined([r.span[1] for r, _q in terms])
     least = float(low_form[0] - math.sqrt(float(np.sum(low_form[1:] ** 2))))
     most = float(high_form[0] + math.sqrt(float(np.sum(high_form[1:] ** 2))))
-    if all(r.total is None for r, _q in terms):  # (every normalization constant: v is linear in s, its extremes exact)
+    scale = max(abs(most), abs(least))
+    if scale == 0.0 or all(r.total is None for r, _q in terms):  # (no light, or every normalization constant: v is linear in s)
         return least, most
-    tolerance = POLARIZATION_BOUND_RTOL * max(abs(most), abs(least), 1e-300)
+    tolerance = POLARIZATION_BOUND_RTOL * scale
     return max(least, _search(terms, -1.0, tolerance)), min(most, _search(terms, 1.0, tolerance))
 
 
 def _search(terms: list[tuple[_Ratio, Array]], sign: float, tolerance: float) -> float:
     """The most of ``v`` (``sign`` 1) or the least (``sign`` -1) over the sphere, from above / below (``_polarization_extremes``)."""
 
-    rows, columns = 8, 16
+    rows, columns = POLARIZATION_BOUND_START_CELLS
     theta = np.repeat(np.arange(rows) * (math.pi / rows), columns)
     phi = np.tile(np.arange(columns) * (math.tau / columns), rows)
     d_theta, d_phi = np.full(theta.size, math.pi / rows), np.full(theta.size, math.tau / columns)
