@@ -134,5 +134,9 @@ def test_command_line_exit_codes_tell_stated_from_unavailable(small, tmp_path, c
     code, doc = call({key: value for key, value in small.items() if key != "convergence"} | {"pupil_samples": [17]})
     reading = doc["positions"][0]["fields"][0]["mtf"][0]["sagittal"]
     assert code == 0 and reading["reason"] == "CONVERGENCE_NOT_CHECKED" and 0 < reading["numerical"]["values"][0] < 1
+    # One missing density is an unavailable number, however many others have a reading.
+    code, doc = call({key: value for key, value in small.items() if key != "convergence"} | {"pupil_samples": [16, 24], "sensor_shifts_mm": [0.4]})
+    reading = doc["positions"][0]["fields"][0]["mtf"][0]["sagittal"]
+    assert code == 2 and reading["reason"] == "PHASE_UNDERSAMPLED" and reading["numerical"]["values"][1] > 0
     code, doc = call({**small, "pupil_samples": []})
     assert code == 65 and doc["error"]["code"] == "SENSOR_IMAGING_INVALID"

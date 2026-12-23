@@ -1,11 +1,11 @@
-"""Time sensor imaging of a Project over one field height and four azimuths per relative height.
+"""Time sensor imaging of a Project over any relative heights, azimuths, densities and sensor positions.
 
 This measures cost only. It accepts nothing and qualifies no lens. Run one process with single-threaded BLAS, for example::
 
     OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --no-sync python benchmarks/bench_sensor_imaging.py \
         examples/sensor_imaging/project.json --observation sensor --height-mm 3.4 --frequency 50 --samples 65 129
 
-``--heights 1`` with ``--azimuths 0`` times a single field. ``--compare-shifts`` also times fresh traces at every focus position.
+The defaults time the axis and one field at a single density. Add ``--mtf-tolerance`` or ``--light-tolerance`` to refine. ``--compare-shifts`` also times fresh traces at every focus position.
 """
 
 from __future__ import annotations
@@ -46,14 +46,14 @@ def main() -> None:
     parser.add_argument("--stop")
     parser.add_argument("--focal-mm", type=float, help="focal length that turns heights into angles (default: measured)")
     parser.add_argument("--height-mm", type=float, required=True)
-    parser.add_argument("--heights", type=float, nargs="+", default=[0, 0.2, 0.4, 0.6, 0.7, 0.8, 0.9, 0.95, 1])
-    parser.add_argument("--azimuths", type=float, nargs="+", default=[0, 90, 180, 270])
+    parser.add_argument("--heights", type=float, nargs="+", default=[0, 1])
+    parser.add_argument("--azimuths", type=float, nargs="+", default=[0])
     parser.add_argument("--lines", type=float, nargs="+", default=[486.13, 587.56, 656.27])
     parser.add_argument("--frequency", type=float, required=True)
-    parser.add_argument("--samples", type=int, nargs="+", default=[129, 257, 513])
+    parser.add_argument("--samples", type=int, nargs="+", default=[64])
     parser.add_argument("--shifts", type=float, nargs="+", default=[0.0])
-    parser.add_argument("--mtf-tolerance", type=float, default=0.005)
-    parser.add_argument("--light-tolerance", type=float, default=0.01)
+    parser.add_argument("--mtf-tolerance", type=float)
+    parser.add_argument("--light-tolerance", type=float)
     parser.add_argument("--lossless", action="store_true", help="leave out interface and bulk loss")
     parser.add_argument("--compare-shifts", action="store_true")
     args = parser.parse_args()

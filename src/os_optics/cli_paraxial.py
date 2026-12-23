@@ -114,7 +114,8 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
     pupil.set_defaults(handler=_pupil)
     sensor = project_commands.add_parser(
         "sensor-imaging", help="MTF, relative illumination and distortion at stated sensor points of a lens, tilts and decentres included",
-        epilog="exit codes: 0 = every quantity stated, 2 = some unavailable, 65 = refused, 64 = file or usage error")
+        epilog="exit codes: 0 = every requested MTF, illumination and distortion is given, 2 = some are not, 65 = refused, "
+               "64 = file or usage error")
     sensor.add_argument("project", help="path to a Project JSON file")
     sensor.add_argument("--request", required=True, help="the request JSON file ('os-optics schema sensor-imaging-request' prints its schema)")
     sensor.add_argument("--configuration", help="configuration id of a Project with multiple states")

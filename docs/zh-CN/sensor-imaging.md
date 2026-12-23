@@ -34,7 +34,8 @@
 os-optics project sensor-imaging project.json --request request.json > report.json
 ```
 
-退出码 0 表示请求的数值均已给出。退出码 2 会保留报告，并标出不可用的数值。退出码 65 表示请求被拒绝，
+退出码 0 表示请求的 MTF、相对照度和畸变均已给出。退出码 2 会保留报告，并标出其中不可用的数值。焦距、F 数和几何结果各自带有状态，
+不影响退出码。退出码 65 表示请求被拒绝，
 64 表示文件或用法错误。对已保存的运行记录，使用
 `os-optics results sensor-imaging run --request request.json`，此时请求被拒绝的退出码为 1。
 
@@ -65,6 +66,7 @@ for row in report["positions"][0]["fields"]:
 ```
 
 此时读数在 `numerical.values` 中，原因标为 `CONVERGENCE_NOT_CHECKED`。它是该采样密度下的有效读数，但不能说明继续加密后会变化多少。
+若多档密度中有一档得不到读数，该档的值为 `null`，`numerical.missing` 给出原因，命令的退出码为 2。
 也可以只给出 `mtf_absolute` 或只给出 `relative_illumination_absolute`。
 
 视场方向可以任意选取，每次请求最多 512 个。不需要的计算可将 `mtf` 或 `relative_illumination` 设为 `false`。

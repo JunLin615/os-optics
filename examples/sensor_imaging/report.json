@@ -1843,7 +1843,8 @@
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
-         "converged": true
+         "converged": true,
+         "missing": []
         },
         "transfer": [
          0.4742115113127292,
@@ -1869,7 +1870,8 @@
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
-         "converged": true
+         "converged": true,
+         "missing": []
         },
         "transfer": [
          0.5010840278410874,
@@ -1897,7 +1899,8 @@
        ],
        "tolerance": 0.01,
        "levels_crossed": [],
-       "converged": true
+       "converged": true,
+       "missing": []
       },
       "projected_irradiance": {
        "status": "MODELED",
@@ -1918,7 +1921,8 @@
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
-        "converged": true
+        "converged": true,
+        "missing": []
        }
       }
      },
@@ -2237,7 +2241,8 @@
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
-         "converged": true
+         "converged": true,
+         "missing": []
         },
         "transfer": [
          0.6745469866648491,
@@ -2263,7 +2268,8 @@
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
-         "converged": true
+         "converged": true,
+         "missing": []
         },
         "transfer": [
          0.8562362038062694,
@@ -2291,7 +2297,8 @@
        ],
        "tolerance": 0.01,
        "levels_crossed": [],
-       "converged": true
+       "converged": true,
+       "missing": []
       },
       "projected_irradiance": {
        "status": "MODELED",
@@ -2312,7 +2319,8 @@
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
-        "converged": true
+        "converged": true,
+        "missing": []
        }
       }
      },
@@ -2631,7 +2639,8 @@
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
-         "converged": true
+         "converged": true,
+         "missing": []
         },
         "transfer": [
          0.056754557218857485,
@@ -2657,7 +2666,8 @@
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
-         "converged": true
+         "converged": true,
+         "missing": []
         },
         "transfer": [
          0.7041310902324656,
@@ -2685,7 +2695,8 @@
        ],
        "tolerance": 0.01,
        "levels_crossed": [],
-       "converged": true
+       "converged": true,
+       "missing": []
       },
       "projected_irradiance": {
        "status": "MODELED",
@@ -2706,7 +2717,8 @@
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
-        "converged": true
+        "converged": true,
+        "missing": []
        }
       }
      },
@@ -3025,7 +3037,8 @@
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
-         "converged": true
+         "converged": true,
+         "missing": []
         },
         "transfer": [
          0.2699704317891413,
@@ -3051,7 +3064,8 @@
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
-         "converged": true
+         "converged": true,
+         "missing": []
         },
         "transfer": [
          0.6992731234856524,
@@ -3079,7 +3093,8 @@
        ],
        "tolerance": 0.01,
        "levels_crossed": [],
-       "converged": true
+       "converged": true,
+       "missing": []
       },
       "projected_irradiance": {
        "status": "MODELED",
@@ -3100,7 +3115,8 @@
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
-        "converged": true
+        "converged": true,
+        "missing": []
        }
       }
      },
@@ -3435,7 +3451,8 @@
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
-         "converged": true
+         "converged": true,
+         "missing": []
         },
         "transfer": [
          0.6858258868391678,
@@ -3461,7 +3478,8 @@
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
-         "converged": true
+         "converged": true,
+         "missing": []
         },
         "transfer": [
          0.7654389587608386,
@@ -3489,7 +3507,8 @@
        ],
        "tolerance": 0.01,
        "levels_crossed": [],
-       "converged": true
+       "converged": true,
+       "missing": []
       },
       "projected_irradiance": {
        "status": "MODELED",
@@ -3510,7 +3529,8 @@
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
-        "converged": true
+        "converged": true,
+        "missing": []
        }
       }
      },
@@ -3829,7 +3849,8 @@
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
-         "converged": true
+         "converged": true,
+         "missing": []
         },
         "transfer": [
          0.7629534623221998,
@@ -3855,7 +3876,8 @@
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
-         "converged": true
+         "converged": true,
+         "missing": []
         },
         "transfer": [
          0.7215478178738693,
@@ -3883,7 +3905,8 @@
        ],
        "tolerance": 0.01,
        "levels_crossed": [],
-       "converged": true
+       "converged": true,
+       "missing": []
       },
       "projected_irradiance": {
        "status": "MODELED",
@@ -3904,7 +3927,8 @@
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
-        "converged": true
+        "converged": true,
+        "missing": []
        }
       }
      },
@@ -4223,7 +4247,8 @@
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
-         "converged": true
+         "converged": true,
+         "missing": []
         },
         "transfer": [
          0.19824672174843685,
@@ -4249,7 +4274,8 @@
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
-         "converged": true
+         "converged": true,
+         "missing": []
         },
         "transfer": [
          0.7836659917054379,
@@ -4277,7 +4303,8 @@
        ],
        "tolerance": 0.01,
        "levels_crossed": [],
-       "converged": true
+       "converged": true,
+       "missing": []
       },
       "projected_irradiance": {
        "status": "MODELED",
@@ -4298,7 +4325,8 @@
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
-        "converged": true
+        "converged": true,
+        "missing": []
        }
       }
      },
@@ -4617,7 +4645,8 @@
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
-         "converged": true
+         "converged": true,
+         "missing": []
         },
         "transfer": [
          0.5224512480465345,
@@ -4643,7 +4672,8 @@
          ],
          "tolerance": 0.005,
          "levels_crossed": [],
-         "converged": true
+         "converged": true,
+         "missing": []
         },
         "transfer": [
          0.6799536831027753,
@@ -4671,7 +4701,8 @@
        ],
        "tolerance": 0.01,
        "levels_crossed": [],
-       "converged": true
+       "converged": true,
+       "missing": []
       },
       "projected_irradiance": {
        "status": "MODELED",
@@ -4692,7 +4723,8 @@
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
-        "converged": true
+        "converged": true,
+        "missing": []
        }
       }
      },

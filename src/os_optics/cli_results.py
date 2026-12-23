@@ -103,8 +103,9 @@ RESULT_COMMAND_DESCRIPTIONS = {
     "radiometry": "Integrate direct illumination of a centred refracting train under uniform unpolarized radiance. "
                   "A reverse query samples image-plane radii in mm. A forward query averages over finite annuli.",
     "sensor-imaging": "Polychromatic MTF, relative illumination and distortion at the fields of a request, retraced through the "
-                      "run's own lens. Elements may be tilted or decentred, and opposite fields are computed separately. Every "
-                      "number is repeated at increasing pupil density until it agrees within the request's tolerances.",
+                      "run's own lens. Elements may be tilted or decentred, and opposite fields are computed separately. With "
+                      "tolerances in the request, the pupil density rises until each number agrees within them. Without tolerances "
+                      "you get a reading at each density you ask for.",
     "geometric-psf": "Retrace the direct geometric image of an infinity point object at one field and wavelength. "
                      "Write float64 pupil crossings and detector pixels to an NPZ archive, and print the same energy ledger "
                      "and complete support metadata stored in the archive.",
@@ -1080,7 +1081,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     sensor = sub.add_parser(
         "sensor-imaging", help="MTF, relative illumination and distortion at stated sensor points, tilts and decentres included",
         description=_described("sensor-imaging"),
-        epilog="exit codes: 0 = every quantity stated, 2 = some unavailable, 1 = refused analysis, 64 = file or usage error",
+        epilog="exit codes: 0 = every requested MTF, illumination and distortion is given, 2 = some are not, 1 = refused analysis, "
+               "64 = file or usage error",
     )
     sensor.add_argument("run_dir", help=RUN_HELP)
     sensor.add_argument("--request", required=True, help="the request JSON file ('os-optics schema sensor-imaging-request' prints its schema)")

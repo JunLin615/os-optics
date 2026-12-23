@@ -92,6 +92,38 @@ def test_unknown_and_blocked_numbers_stay_missing_without_tolerances():
     assert unavailable_quantities(lossless) == [] and lossless["model"]["throughput"]["bulk"] is False
 
 
+def test_a_density_without_a_reading_is_named_and_never_hidden_by_the_others():
+    request = fixed((5, 0), samples=(16, 48, 64), shifts=(0.4,), lines=GREEN)
+    doc = sensor_imaging(objective(), request)
+    row = rows(doc)["5/0"]
+    *transfers, light, irradiance = measured(row)
+    for quantity in transfers:
+        assert (quantity["status"], quantity["cause"], quantity["reason"]) == ("UNAVAILABLE", "NUMERICAL", "PHASE_UNDERSAMPLED")
+        values, (gap,) = quantity["numerical"]["values"], quantity["numerical"]["missing"]
+        assert values[0] is None and min(values[1:]) > 0
+        assert (gap["pupil_samples"], gap["cause"], gap["reason"], gap["message"]) == (16, "NUMERICAL", "PHASE_UNDERSAMPLED", quantity["message"])
+    # The illumination has no phase, so each of its densities has a reading.
+    assert all(q["reason"] == "CONVERGENCE_NOT_CHECKED" and q["numerical"]["missing"] == [] for q in (light, irradiance))
+    assert unavailable_quantities(doc) == [(0.4, "5/0", "PHASE_UNDERSAMPLED")] * len(MTF_AXES)
+    # A comparison needs its last two densities. The coarse one stays listed.
+    compared = sensor_imaging(objective(), {**request, "convergence": {"mtf_absolute": 0.05, "relative_illumination_absolute": 0.05}})
+    assert unavailable_quantities(compared) == []
+    for quantity in measured(rows(compared)["5/0"])[:-2]:
+        assert quantity["status"] == "MODELED" and [gap["pupil_samples"] for gap in quantity["numerical"]["missing"]] == [16]
+
+
+def test_an_illumination_without_an_axial_reference_says_so_at_each_density():
+    disc = {"instance_id": "cap", "pose": {"position_mm": [0, 0, -100]}, "surfaces": [
+        {"surface_id": "disc", "geometry": "plane", "origin_mm": [0, 0, 0], "normal": [0, 0, 1], "aperture": {"shape": "circle", "radius_mm": 9.0},
+         "interaction": {"kind": "absorber"}}]}
+    doc = sensor_imaging(objective(extra=[disc]), fixed((10, 0), samples=(24, 33), lines=GREEN) | {"mtf": False})
+    light = rows(doc)["10/0"]["relative_illumination"]
+    assert light["reason"] == "NO_AXIS_REFERENCE" and light["numerical"]["values"] == [None, None]
+    assert [(gap["pupil_samples"], gap["reason"]) for gap in light["numerical"]["missing"]] == [(24, "NO_AXIS_REFERENCE"), (33, "NO_AXIS_REFERENCE")]
+    assert min(light["projected_irradiance"]["numerical"]["values"]) > 0 and light["projected_irradiance"]["reason"] == "CONVERGENCE_NOT_CHECKED"
+    assert unavailable_quantities(doc) == [(0.0, "10/0", "NO_AXIS_REFERENCE")]
+
+
 # ------------------------------------------------------------------------------------------------- directions
 
 

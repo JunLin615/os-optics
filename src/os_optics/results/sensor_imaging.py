@@ -413,20 +413,25 @@ def _missing(unit: str, cause: str, code: str, message: str, **more: Any) -> dic
     return {**unavailable(unit, code, message), "cause": cause, **more}
 
 
-def _first_issue(unit: str, issues: Issues, **more: Any) -> dict[str, Any] | None:
-    for cause, found in ((MODEL, issues.model), (NUMERICAL, issues.numerical)):
-        for code, message in found.items():
-            return _missing(unit, cause, code, message, **more)
-    return None
+_Why = tuple[str, str, str]  # cause, reason, message
 
 
-def _stated(series: _Series, issues: Issues, basis: str, unit: str = "1") -> dict[str, Any]:
-    more = {"numerical": series.numerical()}
+def _why(issues: Issues) -> _Why | None:
+    return next(((cause, *item) for cause, found in ((MODEL, issues.model), (NUMERICAL, issues.numerical)) for item in found.items()), None)
+
+
+def _stated(series: _Series, whys: list[_Why | None], basis: str, unit: str = "1") -> dict[str, Any]:
+    """A number with its density series. ``whys`` holds what each density lacks. A comparison needs the last densities only. Without a
+    tolerance each density is a reading of its own, so any missing one gives the reason."""
+
+    lacking = [(n, why) for n, value, why in zip(series.samples, series.values, whys, strict=True) if value is None and why is not None]
+    more = {"numerical": {**series.numerical(), "missing": [
+        {"pupil_samples": n, "cause": cause, "reason": reason, "message": message} for n, (cause, reason, message) in lacking]}}
     if series.settled:
         return {**modeled(unit, basis, value=series.values[-1]), **more}
-    problem = _first_issue(unit, issues, **more)
+    problem = lacking[0][1] if series.tolerance is None and lacking else whys[-1]
     if problem is not None:
-        return problem
+        return _missing(unit, *problem, **more)
     if series.tolerance is None:
         return _missing(unit, NUMERICAL, NOT_CHECKED, "no tolerance is stated, so the pupil densities are not compared", **more)
     if len(series.samples) < 2:
@@ -503,7 +508,7 @@ def _position(ready: _Ready, items: list[_Field], axis: _Field, shift: int, efl:
                     if pupil is not None and pupil.dark:
                         entry[name] = _blocked(pupil)
                         continue
-                    entry[name] = _stated(_mtf_series(ready, item, shift, a, f), last.issues(shift, a, f),
+                    entry[name] = _stated(_mtf_series(ready, item, shift, a, f), [_why(v.issues(shift, a, f)) for v in item.levels],
                                           "modulus of the flux-weighted complex transfer over all colours")
                     if entry[name]["status"] == "MODELED":
                         value = last.transfer[shift, a, f]
@@ -518,17 +523,19 @@ def _position(ready: _Ready, items: list[_Field], axis: _Field, shift: int, efl:
 
 
 def _illumination(ready: _Ready, item: _Field, axis: _Field, shift: int) -> dict[str, Any]:
-    series = _illumination_series(ready, item, axis, shift)
-    last = item.levels[-1]
-    issues = last.irradiance_issues[shift]
-    base = {v.samples: v for v in axis.levels}[last.samples]
-    if issues.clean and not base.irradiance[shift]:
-        why = _first_issue("1", base.irradiance_issues[shift]) or {"cause": MODEL, "message": "the axial point is dark"}
-        return _missing("1", why["cause"], NO_AXIS_REFERENCE, "the axial image point has no usable irradiance: " + why["message"],
-                        numerical=series.numerical())
-    doc = _stated(series, issues, "colour-summed projected irradiance over the same sum at the axial image point")
-    doc["projected_irradiance"] = _stated(_irradiance_series(ready, item, shift), issues,
-                                          "weighted sum over colours of the integral of T du dv", "sr")
+    base = {v.samples: v for v in axis.levels}
+    own = [_why(v.irradiance_issues[shift]) for v in item.levels]
+
+    def without_axis(level: _Level) -> _Why | None:
+        reference = base[level.samples]
+        if reference.irradiance[shift]:
+            return None
+        cause, _, message = _why(reference.irradiance_issues[shift]) or (MODEL, "", "the axial point is dark")
+        return cause, NO_AXIS_REFERENCE, "the axial image point has no usable irradiance: " + message
+
+    doc = _stated(_illumination_series(ready, item, axis, shift), [why or without_axis(v) for why, v in zip(own, item.levels, strict=True)],
+                  "colour-summed projected irradiance over the same sum at the axial image point")
+    doc["projected_irradiance"] = _stated(_irradiance_series(ready, item, shift), own, "weighted sum over colours of the integral of T du dv", "sr")
     return doc
 
 
@@ -712,13 +719,13 @@ def sensor_imaging(request: ValidationRequest | Mapping[str, Any] | _RunRequest,
 
 def unavailable_quantities(doc: Mapping[str, Any]) -> list[tuple[float, str, str]]:
     """``(sensor shift, field, reason)`` of every requested image-quality number a report could not state. An axial field has no
-    distortion by definition and is not listed for it. Nor is a quantity without a tolerance whose last density gives a value: the
-    request asked for that measurement and for no comparison."""
+    distortion by definition and is not listed for it. Nor is a quantity without a tolerance that has a reading at each density: the
+    request asked for those measurements and for no comparison."""
 
     def given(quantity: Mapping[str, Any]) -> bool:
         numerical = quantity.get("numerical")
         return quantity["status"] == "MODELED" or quantity["reason"] == "ON_AXIS" or (
-            quantity["reason"] == NOT_CHECKED and numerical["tolerance"] is None and numerical["values"][-1] is not None)
+            quantity["reason"] == NOT_CHECKED and numerical["tolerance"] is None and None not in numerical["values"])
 
     found = []
     for position in doc["positions"]:

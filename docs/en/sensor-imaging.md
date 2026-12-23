@@ -35,8 +35,8 @@ the stop in `stop_surface_id`. If the sensor is tilted, give the lens axis as `o
 os-optics project sensor-imaging project.json --request request.json > report.json
 ```
 
-Exit 0 means every number you asked for is there. Exit 2 keeps the report and marks the numbers that are not. Exit 65
-indicates a refused request and exit 64 a file or usage error. For a saved run, use
+Exit 0 means every MTF, illumination and distortion you asked for is there. Exit 2 keeps the report and marks the ones that are not. The focal
+length, F-number and geometry carry their own status and do not change the exit code. Exit 65 indicates a refused request and exit 64 a file or usage error. For a saved run, use
 `os-optics results sensor-imaging run --request request.json`. There a refused request exits with 1.
 
 The same calculation from Python reads the same file.
@@ -67,7 +67,8 @@ For a measurement at a fixed density, leave out `convergence`:
 ```
 
 Each reading is then in `numerical.values`, next to the reason `CONVERGENCE_NOT_CHECKED`. It is a valid reading at that density. It does not
-show how much a denser pupil would change it. You can also state only `mtf_absolute` or only `relative_illumination_absolute`.
+show how much a denser pupil would change it. If one of several densities gives no reading, its value is `null`, `numerical.missing` says why, and the
+command exits with 2. You can also state only `mtf_absolute` or only `relative_illumination_absolute`.
 
 Any set of directions works, up to 512 per request. Set `mtf` or `relative_illumination` to `false` to skip what you do not need. `interface_loss` and
 `bulk_loss` choose which losses count.

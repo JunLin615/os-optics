@@ -112,18 +112,21 @@ its value (`relative_differences`), because its ratio to the axis can settle ear
 requested density and not compared. It keeps the status `UNAVAILABLE` with `CONVERGENCE_NOT_CHECKED`, because `MODELED` states
 a converged value. Its readings are in `numerical.values`, one per entry of `numerical.pupil_samples`, with `tolerance` and `converged` set to `null`.
 Any single density from 16 to 1025 is allowed, such as 64 or 128, and so is any increasing choice of up to six. A reading is
-`null` where the phase is undersampled, data are missing or no light is found, and the reason then says so. `extremes` covers `MODELED` values
-only, so take the weakest reading from the fields.
+`null` where the phase is undersampled, data are missing or no light is found. `numerical.missing` then names that density with its `cause`, `reason`
+and `message`, and the quantity takes the reason of the first one, so the other readings stay usable and none is lost silently. `extremes` covers
+`MODELED` values only, so take the weakest reading from the fields.
 
 | Request | Densities computed per field | Status of a usable number |
 | --- | --- | --- |
 | both tolerances | until all numbers settle | `MODELED`, or `NOT_CONVERGED` |
 | one tolerance, both quantities | all | `MODELED` for the one, `CONVERGENCE_NOT_CHECKED` for the other |
 | no tolerance | all | `CONVERGENCE_NOT_CHECKED` with readings |
+| no tolerance, one density without a reading | all | that density's reason, with the other readings |
 | one density with a tolerance | one | `CONVERGENCE_NOT_CHECKED` with a reading |
 
-The commands exit with 0 when each requested number is `MODELED` or is such a reading without a tolerance. A tolerance that could not be
-tested gives 2.
+The commands exit with 0 when each requested transfer, illumination and distortion is `MODELED`, or has a reading at every density and no tolerance.
+A tolerance that could not be tested gives 2. An unavailable `focal_length`, `f_number` or `geometry` entry does not change the exit code, so read its
+status. With tolerances, `numerical.missing` may list a coarse density although a later pair settled and the value is `MODELED`.
 
 A quantity is either `MODELED` with a `value`, or `UNAVAILABLE` with a `reason`, a `message` and one `cause`:
 
@@ -136,7 +139,8 @@ A quantity is either `MODELED` with a `value`, or `UNAVAILABLE` with a `reason`,
 `NO_AXIS_REFERENCE` takes the cause of the axial point. Only `PHYSICAL` states a failure of the lens. The proof covers
 circular clear apertures and flat circular absorbers. Each cell of the launch plane must miss one opening, or meet one absorber,
 as a whole, and a cell on an edge is divided. Light that passes beside an element counts as stopped by its holder.
-Other blocked fields remain `PUPIL_NOT_FOUND`. A request or train the model cannot take is an error instead:
+Other blocked fields remain `PUPIL_NOT_FOUND`. `FIELD_BLOCKED` is stated on the transfer and on the trace. The illumination of such a field has no reading
+and gives `PUPIL_NOT_FOUND`, so read the proof from those two. A request or train the model cannot take is an error instead:
 `SENSOR_IMAGING_INVALID`, `SEQUENTIAL_OUT_OF_SCOPE`, `STOP_REQUIRED`, `STOP_UNKNOWN`, `OBSERVATION_UNKNOWN` or
 `MATERIAL_OUT_OF_RANGE`. `extremes` names the field with the lowest transfer, the lowest illumination and the largest
 distortion, and lists the fields without a value.
