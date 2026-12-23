@@ -447,7 +447,7 @@ stated inputs; the trace does not read them.
 (`set_component_pose`, `set_source_model {instance_id, changes}`, `set_target {target_id, changes}`,
 `set_observation`, `add_*` / `remove_*`, the declared-model operations, ...; in `changes` a `null` removes a field)
 plus `transform` (a rigid move of selected components about an explicit frame and pivot, as `workspace transform`
-computes it). All operations and the Project check pass, or nothing is written:
+computes it). A refused operation leaves the file unchanged. Use `--require-check` to require the Project check to pass too.
 
 ```bash
 cat > ops.json <<'EOF'
@@ -461,6 +461,19 @@ os-optics results targets run2                        # every target: assessment
 os-optics results freshness run --project edited.json # HISTORICAL (PHYSICS_CHANGED): the design's optics, sources, planes or compute_budget changed
 os-optics capabilities                                # versions, metrics with units, operations, result queries (JSON)
 ```
+
+`set_component_pose` (`instance_id`) and `set_observation_pose` (`observation_id`) set `position_mm`, an absolute
+orientation, or both. Choose one orientation form, either `quaternion_wxyz` or
+`"rotation": {"axis": [1, 0, 0], "angle_deg": 0.02}`. A finite, nonzero three-vector gives the right-hand axis.
+The engine uses the same [axis-angle conversion](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/composition/operations.py)
+as `transform`, then [sets the orientation](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/local/project_ops.py) directly. Components and free observation
+planes use the design frame. A plane with `device_instance_id` uses its device's local frame.
+To add a tilt to the current orientation, use `transform` with the desired pivot.
+
+The saved orientation is an active Hamilton quaternion in `[w, x, y, z]` order. Reusing its exact values in
+`quaternion_wxyz` gives the same `project_hash` ([CLI tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_project_update.py)).
+Rounding the quaternion by hand can change the hash even when the orientations agree to floating-point precision.
+An invalid `rotation` or two orientation forms in one pose operation yield `BAD_ARGUMENT` at that operation.
 
 `--expect-hash` refuses the update (`PROJECT_CHANGED`, with the current `project_hash`) when the Project is no longer
 the one the operations were written for. A refused operation names its index and code (`PROJECT_OP_INVALID`:
