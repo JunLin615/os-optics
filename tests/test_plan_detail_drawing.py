@@ -22,7 +22,8 @@ from os_optics.assembly_plan.contract import (AssemblyPlanError, AssemblyPlanErr
                                               FindingSourceV1, PlanFindingCodeV1)
 from os_optics.assembly_plan.detail import (ANCHOR_ITEMS_LIMIT, NOTHING_TO_DIMENSION_MESSAGE, assembly_detail_dimensions,
                                            project_plan_detail, setting_bases_of)
-from os_optics.assembly_plan.drawing import EXIT_DIAGNOSTIC, EXIT_DRAWING, PREVIEW_ARCHIVE_NAME, blocking_findings, plan_drawing
+from os_optics.assembly_plan.drawing import (EXIT_DIAGNOSTIC, EXIT_DRAWING, PREVIEW_ARCHIVE_NAME, blocking_findings,
+                                            drawability, plan_drawing)
 from os_optics.assembly_plan.projection import project_plan
 
 
@@ -124,6 +125,8 @@ def test_a_customer_owned_anchor_optic_names_its_catalog_model():
 
 
 def test_a_scene_with_a_holder_but_no_dimensionable_feature(reference):
+    from os_optics.assembly import validate_assembly_layout
+
     rev, ctx, package = reference
     # Synthetic scene: a board and a holder without a fixation hole or a post.
     parts = (package.scene.part("brd-1"), package.scene.part("hld-1"))
@@ -137,6 +140,9 @@ def test_a_scene_with_a_holder_but_no_dimensionable_feature(reference):
     assert error.details["scene_parts"] == ["brd-1", "hld-1"]
     assert error.message != NOTHING_TO_DIMENSION_MESSAGE
     assert error.details["remedy"] is None
+    projection = replace(project_plan(rev, ctx), package=replace(package, scene=scene))
+    assert drawability(rev, ctx, projection, validate_assembly_layout(package)) == {
+        "drawable": False, "drawing_refusal": error.code.value, "drawing_reason": "NO_DIMENSIONABLE_FEATURE", "remedy": None}
 
 
 def test_only_the_anchor_list_is_truncated():
@@ -221,6 +227,8 @@ def test_a_failed_layout_check_is_refused_or_drawn_as_a_diagnostic_sheet():
     assert caught.value.code is DrawingErrorCode.DRAWING_REFUSED_VALIDATION_FAILED
     outcome = plan_drawing(rev, None, context=ctx, diagnostic=True)
     assert outcome.exit_code == EXIT_DIAGNOSTIC and outcome.drawing.result.drawing_status.value == "DIAGNOSTIC_VALIDATION_FAILED"
+    assert drawability(rev, ctx, project_plan(rev, ctx), outcome.validation) == {
+        "drawable": False, "drawing_refusal": caught.value.code.value, "diagnostic_available": True}
     assert outcome.drawing.result.schema_version == "4.2"
 
 

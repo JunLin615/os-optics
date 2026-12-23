@@ -23,7 +23,7 @@ same id wins). Nothing is written.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from .._vendor.shared_contracts.assembly_preview import AssemblyLocalValidationV1
@@ -65,6 +65,7 @@ class CheckOutcome:
     projection: Any = None
     validation: AssemblyLocalValidationV1 | None = None
     freshness: dict[str, Any] | None = None
+    drawability: dict[str, Any] = field(default_factory=dict)
 
     def revision(self, content: Any) -> AssemblyPlanRevisionV1:
         """The revision of ``content`` with this check recorded."""
@@ -191,6 +192,8 @@ def check_content(content: Any, context: Any, *, derive_findings: Iterable[Findi
                   tolerances: Any = None) -> CheckOutcome:
     """The check of one revision's decisions (module docstring)."""
 
+    from .drawing import drawability
+
     revision = unchecked_revision(content)
     found = plan_findings(revision, context)
     layout, projection, validation = layout_findings(revision, context, tolerances)
@@ -213,8 +216,9 @@ def check_content(content: Any, context: Any, *, derive_findings: Iterable[Findi
         purchase=PurchaseSummaryV1(selected_lines=purchase_line_count(items),
                                    excluded_items=sum(1 for i in items if not i.purchase.selected),
                                    unresolved_items=sum(1 for i in items if i.supply is SupplyV1.UNRESOLVED)))
+    checked = revision.model_copy(update={"findings": findings, "status": status})
     return CheckOutcome(findings=findings, status=status, checked_with=CHECKED_WITH, projection=projection, validation=validation,
-                        freshness=freshness)
+                        freshness=freshness, drawability=drawability(checked, context, projection, validation))
 
 
 __all__ = ["CHECKED_WITH", "PLAN_CHECKS_VERSION", "CheckOutcome", "check_content", "conservative_items", "layout_findings",

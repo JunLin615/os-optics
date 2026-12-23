@@ -293,6 +293,15 @@ def nothing_to_dimension(package: AssemblyPreviewPackageV1, revision: AssemblyPl
     return AssemblyPlanError(AssemblyPlanErrorCode.DRAWING_NOTHING_TO_DIMENSION, message, details)
 
 
+def plan_dimensions(package: AssemblyPreviewPackageV1, revision: AssemblyPlanRevisionV1, context: Any) -> tuple[DimensionV1, ...]:
+    """The dimensions of this revision's scene, or its refusal with the catalog-specific remedy."""
+
+    dimensions = assembly_detail_dimensions(package.scene)
+    if not dimensions:
+        raise nothing_to_dimension(package, revision, context)
+    return dimensions
+
+
 def project_plan_detail(package: AssemblyPreviewPackageV1, revision: AssemblyPlanRevisionV1, context: Any) -> AssemblyDetailPackageV1:
     """The Assembly Detail Package (3.2) of a verified LOCAL_PLAN preview ``package`` of ``revision``. ``context`` gives
     the revision's design BOM (``context.design_bom``) and the optics' mechanics (``context.optic_mechanics``, read for
@@ -311,9 +320,7 @@ def project_plan_detail(package: AssemblyPreviewPackageV1, revision: AssemblyPla
                 f"setting {setting.kind.value} of {setting.part_ref!r} has basis {setting.basis.value} in the preview but "
                 f"{recorded.get((setting.part_ref, setting.kind.value))!r} in the plan revision",
                 {"code": "DETAIL_PROVENANCE_MISMATCH", "part_ref": setting.part_ref, "kind": setting.kind.value})
-    dimensions = assembly_detail_dimensions(package.scene)
-    if not dimensions:
-        raise nothing_to_dimension(package, revision, context)
+    dimensions = plan_dimensions(package, revision, context)
     design_bom = getattr(context, "design_bom", None) or {}
     try:
         return build_assembly_detail(preview=package, release=LOCAL_RELEASE, dimensions=dimensions,

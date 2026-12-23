@@ -341,6 +341,16 @@ COMMERCIAL_SCHEMA_VERSION = "4.1"
 LOCAL_SCHEMA_VERSION = "4.2"
 
 
+def validation_refusal(validation: AssemblyLocalValidationV1) -> DrawingErrorCode | None:
+    """The refusal for a non-diagnostic drawing of this layout, if any."""
+
+    if DRAWING_STATUS_FOR_VALIDATION[validation.status] is DrawingStatusV1.DETAILED_ASSEMBLY_DRAWING:
+        return None
+    if validation.status.value == "FAIL":
+        return DrawingErrorCode.DRAWING_REFUSED_VALIDATION_FAILED
+    return DrawingErrorCode.DRAWING_REFUSED_VALIDATION_INCONCLUSIVE
+
+
 def generate_assembly_drawing(preview_source: PreviewSource, detail_source: DetailSource, *,
                               expected_preview_content_hash: str | None = None,
                               expected_detail_content_hash: str | None = None, locale: str = DEFAULT_LOCALE,
@@ -364,12 +374,13 @@ def generate_assembly_drawing(preview_source: PreviewSource, detail_source: Deta
         validation = validate_assembly_layout(preview)
     state = validation.status.value
     status = DRAWING_STATUS_FOR_VALIDATION[validation.status]
-    if status is not DrawingStatusV1.DETAILED_ASSEMBLY_DRAWING and not diagnostic:
-        if state == "FAIL":
-            raise AssemblyDrawingError(DrawingErrorCode.DRAWING_REFUSED_VALIDATION_FAILED, (
+    refusal = validation_refusal(validation)
+    if refusal is not None and not diagnostic:
+        if refusal is DrawingErrorCode.DRAWING_REFUSED_VALIDATION_FAILED:
+            raise AssemblyDrawingError(refusal, (
                 "the local assembly validation of this package FAILED; request diagnostic mode for a diagnostic sheet",)
                 + tuple(_issue_lines(validation, status)))
-        raise AssemblyDrawingError(DrawingErrorCode.DRAWING_REFUSED_VALIDATION_INCONCLUSIVE, (
+        raise AssemblyDrawingError(refusal, (
             f"the local assembly validation of this package is {state}: a drawing needs PASS or WARNING; request diagnostic "
             "mode for a diagnostic sheet that lists what could not be completed",) + tuple(_issue_lines(validation, status)))
     facts = drawing_facts(detail)

@@ -2236,7 +2236,8 @@ def _plan_record(run: Any) -> Any:
 def _plan_reply(revision: Any, check: Any) -> dict[str, Any]:
     return {"findings": [f.model_dump(mode="json", exclude_none=True) for f in revision.findings],
             "status": revision.status.model_dump(mode="json", exclude_none=True),
-            "layout_validation": None if check is None or check.validation is None else check.validation.payload()}
+            "layout_validation": None if check is None or check.validation is None else check.validation.payload(),
+            **({} if check is None else check.drawability)}
 
 
 @api_method("assembly")

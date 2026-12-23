@@ -38,6 +38,8 @@ def test_derive_show_check_history_and_bom(tmp_path, project_file):
     plan = tmp_path / "plan"
     code, doc, _ = run("assembly", "plan", "derive", str(project_file), "--out", str(plan))
     assert code == 0 and doc["revision"] == 1 and doc["status"] == "READY_WITH_WARNINGS" and doc["next"]
+    assert doc["drawable"] is True and "drawing_refusal" not in doc
+    assert sum(command[:4] == ["os-optics", "assembly", "plan", "draw"] for command in doc["next_argv"]) == 1
     assert {f["code"] for f in doc["findings"]} >= {"DOF_NOT_DELIVERED"}
     code, doc, _ = run("assembly", "plan", "show", str(plan), "--items")
     assert code == 0 and {i["item_id"] for i in doc["items"]} >= {"opt-1", "opt-2", "mnt-1", "mnt-2", "brd-1"}
@@ -45,6 +47,7 @@ def test_derive_show_check_history_and_bom(tmp_path, project_file):
     assert lens["chain"] == ["mnt-1", "pst-1", "hld-1"] and lens["ranges"]
     code, doc, _ = run("assembly", "plan", "check", str(plan), "--out", str(tmp_path / "check.json"))
     assert code == 0 and json.loads((tmp_path / "check.json").read_text())["plan"]["revision"] == 1
+    assert doc["drawable"] is json.loads((tmp_path / "check.json").read_text())["drawable"] is True
     code, doc, _ = run("assembly", "plan", "history", str(plan), mechanical=None)
     assert code == 0 and [line["kind"] for line in doc["lines"]] == ["DERIVE"]
     code, doc, _ = run("assembly", "plan", "bom", str(plan), "--purchase", "--out", str(tmp_path / "bom.json"),
@@ -81,6 +84,11 @@ def test_draw_refuses_a_failed_layout_unless_diagnostic(tmp_path, project_file):
     run("assembly", "plan", "edit", str(plan), "--op", json.dumps({"op": "set_hardware", "item_id": "mnt-2", "opensci_sku": ROTATION_MOUNT}))
     code, doc, _ = run("assembly", "plan", "draw", str(plan), "--out", str(tmp_path / "refused"))
     assert code == 65 and doc["error"]["code"] == "DRAWING_REFUSED_VALIDATION_FAILED"
+    _, current, _ = run("assembly", "plan", "check", str(plan), "--json")
+    assert current["drawable"] is False and current["drawing_refusal"] == doc["error"]["code"]
+    assert current["diagnostic_available"] is True
+    _, original, _ = run("assembly", "plan", "check", str(plan), "--revision", "1")
+    assert original["drawable"] is True
     code, doc, _ = run("assembly", "plan", "draw", str(plan), "--out", str(tmp_path / "diag"), "--diagnostic")
     assert code == 2 and doc["delivery_ready"] is False
 
@@ -159,6 +167,9 @@ def test_user_hardware_makes_the_plan_incomplete_and_preview_refused(tmp_path, p
     op = json.dumps({"op": "set_hardware", "item_id": "pst-1", "opensci_sku": "USER-MECH-TEST-POST-D12P7-L60"})
     code, doc, _ = run("assembly", "plan", "edit", str(plan), "--op", op, mechanical=USER_MECHANICAL)
     assert code in (1, 2) and any(f["code"] == "LAYOUT_NOT_EVALUATED" for f in doc["findings"])
+    _, checked, _ = run("assembly", "plan", "check", str(plan), mechanical=USER_MECHANICAL)
+    assert checked["drawable"] is False and checked["drawing_refusal"] == "PLAN_HAS_FINDINGS"
+    assert "remedy" not in checked and "diagnostic_available" not in checked
     code, doc, _ = run("assembly", "plan", "preview", str(plan), "--out", str(tmp_path / "p.zip"), mechanical=USER_MECHANICAL)
     assert code == 65 and doc["error"]["code"] == "PLAN_USER_HARDWARE_NOT_PROJECTABLE"
 
@@ -227,6 +238,9 @@ def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimen
     project.write_text(json.dumps(h.project("focus", catalog()).payload()))
     plan = (tmp_path / "plan").as_posix()
     code, doc, _ = run("assembly", "plan", "derive", str(project), "--out", plan, "--customer-owned", "L1")
+    assert doc["drawable"] is False and doc["remedy"] == "SET_SUPPLY_OPENSCI"
+    assert not any(cmd[:4] == ["os-optics", "assembly", "plan", "draw"] for cmd in doc["next_argv"])
+    assert not any("DRAWING_DIR" in line for lines in [doc["next"], *doc["next_commands"].values()] for line in lines)
     # the in-bounds scene: the plain derive chooses a board that holds both design origins of the 200 mm design
     assert code == 0 and doc["status"] == "READY" and doc["board"] == BOARD_300X150, doc
     assert not any(f["code"].startswith("PLACEMENT_") for f in doc["findings"]), doc
@@ -240,6 +254,8 @@ def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimen
         assert x0 <= x <= x1 and y0 <= y <= y1 and z > 0, item
     code, doc, _ = run("assembly", "plan", "check", plan)
     assert code == 0 and doc["status"] == "READY" and doc["findings"] == []  # no ERROR / UNKNOWN / WARNING
+    assert doc["drawable"] is False and doc["drawing_refusal"] == "DRAWING_NOTHING_TO_DIMENSION"
+    assert doc["drawing_reason"] == "NO_MOUNTED_PART" and doc["remedy"] == "SET_SUPPLY_OPENSCI"
     code, doc, _ = run("assembly", "plan", "preview", plan, "--out", str(tmp_path / "preview.zip"))
     assert code == 0 and doc["parts"] == 1
     for extra in ((), ("--diagnostic",)):
@@ -293,8 +309,11 @@ def test_draw_of_an_imported_prescription_plan_says_there_is_nothing_to_dimensio
     project.write_text(json.dumps(imported.payload()), encoding="utf-8")
     plan = (tmp_path / "plan").as_posix()
     code, doc, _ = run("assembly", "plan", "derive", str(project), "--out", plan, "--catalog", catalog_file)
+    assert doc["drawable"] is False and doc["remedy"] == "REPLACE_WITH_CATALOG_OPTIC"
+    assert not any(cmd[:4] == ["os-optics", "assembly", "plan", "draw"] for cmd in doc["next_argv"])
     assert code == 0 and doc["status"] == "READY" and doc["findings"] == [], doc
     code, doc, _ = run("assembly", "plan", "check", plan, "--catalog", catalog_file)
+    assert doc["drawable"] is False and doc["remedy"] == "REPLACE_WITH_CATALOG_OPTIC"
     assert code == 0 and doc["status"] == "READY" and doc["findings"] == []
     code, doc, _ = run("assembly", "plan", "draw", plan, "--out", str(tmp_path / "drawing"), "--catalog", catalog_file)
     assert code == 65 and doc["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION", doc
