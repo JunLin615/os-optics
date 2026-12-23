@@ -23,6 +23,11 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 - The Engine request schema advances to 1.14.0 and the ray geometry model to 1.3. The new finite surface
   limits are optional. The native Project schema and package dependencies are unchanged.
 
+- **Board fit for customer-supplied optics** (#154). If a customer-supplied optic lies beside the board,
+  `derive` tries the same supports again with every non-source origin included. When no allowed layout
+  fits within the search budget, the original layout and its placement warnings remain. A folded design
+  with a customer-owned end lens now keeps a valid direction for its holder slot after rounding.
+
 - **Anchor-only assembly plans** (#142). When OpenSci mounts no optic, `derive` now sizes and centres the board
   on the non-source origins. A light source can stand beside the board without increasing the purchase size or
   shifting the optics off the board. Recentring an anchor-only plan uses the same rule. Plans with only

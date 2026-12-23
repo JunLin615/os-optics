@@ -2093,9 +2093,16 @@ os-optics assembly plan bom plan --purchase --out bom.json   # what you buy: exa
 
 `derive` places each catalog optic in a mount, post and post holder at its design height and fixes the holder on the
 nearest free hole of the smallest breadboard that holds the layout (`--max-board-size-mm X Y`, `--customer-table X Y`
-for your own optical table, `--customer-owned INSTANCE_ID` for an optic you already have, `--beam-height-mm H`). A light
-source or a part that is not an OpenSci product keeps its design position as your own component, with space reserved
-around it. When no hardware fits, the plan is still written and its findings say what did not fit and why. The plan
+for your own optical table, `--customer-owned INSTANCE_ID` for an optic you already have, `--beam-height-mm H`). Your own
+components keep their design positions. The kernel reserves known optical envelopes. If a non-source origin falls
+outside the board, it retries the chosen supports with every non-source origin in the footprint. This adds no collision
+volume. The retry respects the search budget, board limits, pins, fixation checks and delivered adjustments. If it fails,
+the first layout stands and `PLACEMENT_OUTSIDE_BOARD` identifies each affected anchor. A refused search's per-chain
+candidate retries missing origins only on an allowed board. It retains the original candidate if the new fixing holes
+leave a holder unfixed or the turned supports cross the board edge, clash, obstruct a beam or intrude into a
+customer's reserved space. Light sources may stand beside the board.
+
+When no hardware fits, the plan is still written and its findings say what did not fit and why. The plan
 directory keeps every revision (`revisions/r0001.json` ...), the Projects they bind, the journal (`history.jsonl`) and
 `plan.json`, a copy of the head. When only that copy is stale or missing, `open_plan` verifies again under the write
 lock, restores the copy and sets `OpenPlan.recovered_revision`. A normal open leaves that field at `None`.

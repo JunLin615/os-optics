@@ -14,7 +14,9 @@ os-optics project example --kind focus > project.json
 os-optics assembly plan derive project.json --out plan
 ```
 
-`derive` places each catalog optic in a mount, post and holder at its design height and turns the holder towards the nearest free hole of the smallest breadboard that holds the layout. A light source and any other part that is not an OpenSci product stay at their design positions as your own components, with space reserved around them. When no hardware fits, the plan is still written: the finding says what did not fit and why.
+`derive` places each catalog optic in a mount, post and holder at its design height and turns the holder towards the nearest free hole of the smallest breadboard that holds the layout. Your own components keep their design positions. The planner reserves space for known optical envelopes. When no hardware fits, the plan is still written and the findings explain why.
+
+If the origin of a mounted optic or a part you supply falls beside the board, `derive` tries the same supports again with every non-source origin included in the footprint. It can use different fixing holes or a larger allowed board. A light source may stay beside the board. If the retry cannot fit the parts within your constraints and the search budget, you keep the original layout and a `PLACEMENT_OUTSIDE_BOARD` warning for each customer-supplied optic still outside.
 
 Options: `--max-board-size-mm X Y` limits the board, `--beam-height-mm H` sets the height of the design plane, `--customer-table X Y` places the plan on your own optical table, `--customer-owned INSTANCE_ID` marks an optic you already have, `--run RUN_DIR` binds an optics run, and `--from PLAN` derives again from an earlier plan, keeping its item ids, supply, purchase choices and pinned hardware. `--mechanical FILE` (repeatable) or `OS_OPTICS_MECHANICAL_CATALOG` uses mechanical documents you name, including your own `USER-MECH-*` hardware.
 
