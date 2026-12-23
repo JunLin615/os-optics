@@ -1420,7 +1420,8 @@ reflectance: `KNOWN` when both are stated; `BOUNDED` with the interval `[0, uppe
 the reflectance taken as 1) or a beam's power is only bounded (`INCIDENT_POWER_UNKNOWN`); else `UNKNOWN`. Relative quantities never depend on the
 reflectance. On an LCOS lit by a beam of unknown polarization the summed relative powers (`delivered_relative_power`, `grid_relative_power`,
 `table_relative_power`, `collected_relative_power`) and their absolute ones are `BOUNDED` (`POLARIZATION_UNKNOWN`: between that beam all along
-the modulated field direction and all along the orthogonal one; the summary states `*_bounds`, each order row `relative_power_bounds`, each beam
+the modulated field direction and all along the orthogonal one, or, through a stated matrix that couples them, between the least and the most
+over every polarization; the summary states `*_bounds`, each order row `relative_power_bounds`, each beam
 `polarization` and, for such a beam, `fraction_bounds` instead of `fractions`); the maps, the order table and the device-plane field take an
 equal split and are `UNKNOWN` with an estimate's value basis.
 

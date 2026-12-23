@@ -3579,7 +3579,8 @@ reflected unmodulated), `(rows s_y, columns s_x, 2, 2)` each sample's whole matr
 ideal mirror scaled by `sqrt(R)` as `M_g` is. At the light's wavelength the field takes the place of the pixels' values;
 elsewhere the per-pixel model holds. It combines with a stated reflection matrix only as a whole matrix per sample: an
 a-a field beside a response that states `M_g` at its wavelength is refused, since it would leave each sample's b row
-undefined. The lowering (`local/patterns.py`) and the analysis refuse a field of another shape, with values that are
+undefined; the local workflow (`local/patterns.py`), the Engine's lowering of a request (`scene/lower.py`, `INVALID_INPUT`) and the
+analysis refuse it. The lowering (`local/patterns.py`) and the analysis refuse a field of another shape, with values that are
 not finite, or with a sample that is not passive (a modulus or a largest singular value above `1 + JONES_PASSIVITY_TOL`;
 within it a sample is scaled to 1, `subpixel_jones`). A run copies the file beside `project.json`; absent, every payload,
 Engine input hash and result is as before (the field is omitted when unset).
@@ -3620,7 +3621,8 @@ its thickness.
 * A sub-pixel field (`tests/test_modulator_subpixel.py`): a uniform phase whose field holds two values within each pixel
   bounds the modulated beam by `fill R aa_max^2` and names the field, a blaze stated only by its field steers by its
   ramp (`1e-6`), a field whose array the trace was not given is refused, and the lowering refuses a field of the wrong
-  shape, non-finite, not passive, of another digest, missing, or of the a-a form beside a stated matrix.
+  shape, non-finite, not passive, of another digest, missing, or of the a-a form beside a stated matrix; a request that reaches
+  the Engine without the local workflow is refused that a-a form too (`tests/test_modulator_subpixel_contract.py`).
 
 ## P10n. Modulator field: focal pattern, directions and orders of a pixelated modulator
 
@@ -3663,9 +3665,18 @@ Unpolarized light puts half its power in each. A beam whose polarization the run
 field, or with an open relative phase) is not taken as unpolarized: every summed relative power states its interval over every
 polarization, `[min(P_a, P_b), max(P_a, P_b)]` per such beam (its two components add in irradiance, so the interval is exact), with
 `POLARIZATION_UNKNOWN`; the maps take an equal split and are an estimate. Through a stated matrix that couples them the light from the
-incident `a` and `b` interferes in each output, so a summed power is the 2 x 2 Hermitian form `J^H Q J` of the polarization `J`: its
-interval is `Q`'s extreme eigenvalues, `estimate +/- sqrt((D_a - D_b)^2 + 4 |X|^2)` with `X` the summed cross density of the halves (each
-taking its own field's normalization, within that normalization's quadrature), and the delivered fraction's those of `fill <M^H M>`. DMD: a mirror in state `s` radiates the same envelope about the direction its
+incident `a` and `b` interferes in each output `o`, and a stated polarization `J` normalizes each output by its own `kappa_o(J) = P_o(J) /
+T_o(J)` (its power on the apertures over its propagating integral, both Hermitian forms in `J`), so a summed power is `v(J) = sum_o
+kappa_o(J) J^H Q_o J` with `Q_o` the summed non-negative form of the output's far fields from the incident `a` and `b`: not one quadratic
+form (one normalization per half would give the interval of a different function, which stated polarizations exceeded by up to 0.8 % at a
+pitch of two wavelengths). Its interval is `v`'s least and most over the Poincare sphere (`_polarization_extremes`): `kappa_o` lies within
+the generalized eigenvalues of `(P_o, T_o)`, which bounds `v` between two quadratic forms with exact extremes, and a branch and bound over
+cells of the sphere bounds `v` on each cell to second order in its size (`kappa_o(s) = kappa_o(c) + N_o(s) / T_o(s)` with `N_o` linear and
+zero at the cell's centre `c`, each linear part's range over the cell exact) until every cell's bound is within `POLARIZATION_BOUND_RTOL`
+(`1e-8` of its scale) of the best value found. The interval holds every stated polarization's value of every summed output (orders, the
+table, a collection, a grid) to rounding, since `v` is exactly the stated path's arithmetic, and exceeds `v`'s exact extremes by at most
+that tolerance (`tests/test_modulator_polarization_bounds.py`); the delivered fraction's interval is the extreme eigenvalues of `fill <M^H
+M>`. DMD: a mirror in state `s` radiates the same envelope about the direction its
 tilted face reflects the beam into, and the two states add coherently, `F = c_on E_on AF_on + c_off E_off AF_off`, each state's amplitude
 factor `c_s` conserving its flux (below). The array factor over the region's
 pixels is a matrix Fourier transform (two matrix products) onto the requested grid: any sampling, no transform-size limit.

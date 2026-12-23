@@ -239,7 +239,7 @@ def test_an_unknown_polarization_is_bounded_by_the_extremes_of_its_two_by_two_fo
         j = rng.normal(size=2) + 1j * rng.normal(size=2)
         stated = modulator_field(device(**MATRIX), shown, "LEVELS", [oblique(jones=(complex(j[0]), complex(j[1])))], HEMISPHERE)
         power = stated.scalars["grid_relative_power"]
-        assert lower * (1.0 - 5e-4) <= power <= upper * (1.0 + 5e-4)
+        assert lower * (1.0 - 1e-12) <= power <= upper * (1.0 + 1e-12)  # (every summed power's interval is exact: rounding only)
 
 
 # ------------------------------------------------------------------------------------------------ ray trace

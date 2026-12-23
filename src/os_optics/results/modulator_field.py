@@ -49,8 +49,9 @@ Field model (scalar, Fraunhofer):
    reflection matrix ``M`` (``optics.modulator.level_jones``) maps every pixel's ``(a_t, b_t)`` field by its level's ``M``
    instead (``_matrix_fields``): a stated polarization leaves as the coherent ``field_a`` / ``field_b`` outputs, an
    unpolarized beam as the incoherent halves from each incident polarization (``field_ab`` / ``field_ba`` too where ``M``
-   couples them), and a beam of unknown polarization is bounded by the extreme eigenvalues of its 2 x 2 form, the cross
-   density of the halves included (``_Spread``). Each pixel's aperture radiates about the specular direction: ``E(alpha,
+   couples them), and a beam of unknown polarization is bounded by the least and the most over every polarization of the
+   share a stated one would put there, each output with its own normalization ``kappa_o(J)`` as a stated polarization takes
+   it (``_Spread``, ``_polarization_extremes``). Each pixel's aperture radiates about the specular direction: ``E(alpha,
    beta) = (a_x a_y / lambda) sinc(a_x (alpha - alpha_0) / lambda) sinc(a_y (beta - beta_0) / lambda)``.
 5. ``DMD_BINARY_TILT``: a mirror in state ``s`` (1: on, 0: off) radiates its aperture's pattern about the direction the
    tilted mirror reflects the beam into (``reflect(d, n_s)``, ``n_s`` from ``optics.modulator.dmd_normals``):
@@ -431,6 +432,9 @@ class _Light:
     fraction_bounds: dict[str, list[float]] = field(default_factory=dict)
     # LCOS of unknown polarization through a stated reflection matrix: half the width of its delivered fraction's interval
     delivered_half_width: float | None = None
+    # LCOS of unknown polarization through a stated matrix that couples the polarizations: per output (``a``, ``b``) its
+    # normalization ``kappa(J)`` as a function of the polarization ``J`` (``_ratio``; ``None``: that output carries no light)
+    ratios: dict[str, _Ratio | None] | None = None
     # irradiance samples per pixel along x and y (1: the pixel centre), the beam's radius along x and y in pitches
     samples: tuple[int, int] = (1, 1)
     radius_pitches: tuple[float, float] = (math.inf, math.inf)
@@ -896,14 +900,194 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
                 if len(f.states) > 1:
                     _conserve_per_state(f.states, terms, aperture)
                 f.kappa = f.power / _propagating_total(f.states, terms, device, aperture, wavelength)
+        if device.mechanism == LCOS and light.open_split and matrix is not None and matrix.coupled:
+            # (each output's kappa depends on the polarization: its range bounds the summed powers, _maps)
+            centre = (alpha0, beta0)
+            light.ratios = {output: _ratio(first * g, second * g, centre, device, aperture, wavelength, k, sub)
+                            for output, first, second in (("a", matrix.aa, matrix.ab), ("b", matrix.ba, matrix.bb))}
         light.fields = [f for f in light.fields if f.power > 0.0]
         lights.append(light)
     return lights
 
 
-#: The incident polarization each field of an LCOS beam of unknown or no polarization comes from, through a stated
-#: reflection matrix: ``a`` (``field_a``: the a output, ``field_ba``: the b output) or ``b`` (``field_ab``, ``field_b``).
-FIELD_INPUT = {"field_a": "a", "field_ba": "a", "field_ab": "b", "field_b": "b"}
+#: The relative size of the smaller eigenvalue of an output's propagating form below which ``_ratio`` takes the form as of rank
+#: one (its two incident fields proportional to rounding): the output then carries one field, and its normalization is that
+#: field's.
+KAPPA_RANK_TOL = 1e-9
+#: How far, relative to the largest value it can take, a summed power's interval over the polarizations of a beam through a
+#: coupling matrix may exceed that power's exact extremes (``_polarization_extremes``); it never falls inside them.
+POLARIZATION_BOUND_RTOL = 1e-8
+#: The most sphere cells ``_polarization_extremes`` refines at once, and the most refinements: past either it stops refining and
+#: keeps the bound it holds (still an enclosure, only less tight).
+POLARIZATION_BOUND_MAX_CELLS = 4096
+POLARIZATION_BOUND_MAX_LEVELS = 30
+
+
+def _stokes(a: Any, b: Any, x: Any) -> Array:
+    """The Hermitian form ``[[a, x], [conj x, b]]`` of a unit polarization ``J = (j_a, j_b)`` as a function of its Stokes vector
+    ``s = (|j_a|^2 - |j_b|^2, 2 Re(conj j_a j_b), 2 Im(conj j_a j_b))`` on the unit sphere: ``J^H Q J = m_0 + m . s`` with
+    ``m = (0.5 (a + b), 0.5 (a - b), Re x, -Im x)`` (returned as ``(m_0, m_1, m_2, m_3)``)."""
+
+    a, b, x = float(np.real(a)), float(np.real(b)), complex(x)
+    return np.array([0.5 * (a + b), 0.5 * (a - b), x.real, -x.imag])
+
+
+@dataclass(frozen=True)
+class _Ratio:
+    """An output's normalization ``kappa(s) = P(s) / T(s)`` over the polarizations (``_ratio``): ``power`` / ``total`` the Stokes
+    forms (``_stokes``) of its power on the apertures and its propagating integral, or ``constant`` where the output carries one
+    field (its propagating form of rank one); ``span`` its least and most over the sphere (the pair's generalized eigenvalues)."""
+
+    power: Array
+    total: Array | None
+    constant: float | None
+    span: tuple[float, float]
+
+
+def _field_total(values: CArray, centre: tuple[float, float], device: _Device, aperture: tuple[float, float], wavelength: float,
+                 k: float, sub: _Sub | None) -> float:
+    """A field's propagating integral exactly as ``_lights`` takes it for its normalization (zero for a field without light)."""
+
+    if not bool(np.any(values != 0.0)):
+        return 0.0
+    if sub is not None:
+        states = [s for s in _split(_State(values, centre), sub) if bool(np.any(s.values != 0.0))]
+        return _subpixel_propagating_total(states, centre, device, sub, wavelength, k)
+    states = [_State(values, centre)]
+    return _propagating_total(states, _propagating_terms(states, centre, device, aperture, wavelength, k), device, aperture, wavelength)
+
+
+def _ratio(first: CArray, second: CArray, centre: tuple[float, float], device: _Device, aperture: tuple[float, float],
+           wavelength: float, k: float, sub: _Sub | None) -> _Ratio | None:
+    """The normalization ``kappa(J) = P(J) / T(J)`` over every unit polarization ``J`` of the output field ``j_1 first + j_2
+    second`` (an LCOS output through a stated matrix, ``first`` / ``second`` its fields from the incident ``a`` / ``b``), as a
+    stated polarization takes it (``_lights``): its power on the apertures ``P(J) = J^H P J`` and its propagating integral ``T(J)
+    = J^H T J`` are both Hermitian forms in ``J`` (``T`` the real part of a sesquilinear quadrature, recovered from four
+    integrals by polarization), so ``kappa`` ranges over the generalized eigenvalues of the pair ``(P, T)``. ``None``: the output
+    carries no light."""
+
+    area = aperture[0] * aperture[1]
+    p11 = float(np.sum((first * np.conj(first)).real)) * area
+    p22 = float(np.sum((second * np.conj(second)).real)) * area
+    p12 = complex(np.sum(np.conj(first) * second)) * area
+
+    def total(values: CArray) -> float:
+        return _field_total(values, centre, device, aperture, wavelength, k, sub)
+
+    t11, t22 = total(first), total(second)
+    both = t11 + t22
+    t12 = complex(0.5 * (total(first + second) - both), -0.5 * (total(first + 1j * second) - both))
+    form_t = np.array([[t11, t12], [t12.conjugate(), t22]], dtype=np.complex128)
+    form_p = np.array([[p11, p12], [p12.conjugate(), p22]], dtype=np.complex128)
+    eigen, vectors = np.linalg.eigh(form_t)
+    if eigen[1] <= 0.0:
+        return None
+    if eigen[0] <= KAPPA_RANK_TOL * eigen[1]:
+        top = vectors[:, 1]
+        ratio = float((np.conj(top) @ form_p @ top).real) / float(eigen[1])
+        return _Ratio(_stokes(p11, p22, p12), None, ratio, (ratio, ratio))
+    whiten = vectors / np.sqrt(eigen)[None, :]
+    ratios = np.linalg.eigvalsh(np.conj(whiten.T) @ form_p @ whiten)
+    return _Ratio(_stokes(p11, p22, p12), _stokes(t11, t22, t12), None, (float(ratios[0]), float(ratios[1])))
+
+
+def _linear_range(m0: Any, mv: Array, centres: Array, radius: Array) -> tuple[Array, Array]:
+    """The least and the most of ``m0 + m . s`` over each spherical cap (unit ``centres`` ``(n, 3)``, angular ``radius``): ``m .
+    s = |m| cos(angle(m, s))``, and the angle from ``m`` ranges over the cap's angle from it plus or minus its radius. ``m0`` /
+    ``mv`` one form (``()`` / ``(3,)``) or one per cap (``(n,)`` / ``(n, 3)``)."""
+
+    norm = np.sqrt(np.sum(mv * mv, axis=-1))
+    safe = np.where(norm > 0.0, norm, 1.0)
+    angle = np.arccos(np.clip(np.sum(centres * mv, axis=-1) / safe, -1.0, 1.0))
+    return m0 + norm * np.cos(np.minimum(angle + radius, math.pi)), m0 + norm * np.cos(np.maximum(angle - radius, 0.0))
+
+
+def _share_on_caps(terms: list[tuple[_Ratio, Array]], centres: Array, radius: Array) -> tuple[Array, Array, Array]:
+    """``v`` at each cap's centre ``c`` and its least and most over the cap (``_polarization_extremes``). With ``kappa(s) =
+    kappa(c) + N(s) / T(s)``, ``N = P - kappa(c) T`` linear in ``s`` and zero at ``c``, and ``w = Q / T``, each output's share is
+    exactly ``kappa(c) Q(s) + w(c) N(s) + N(s) (w(s) - w(c))``: the first two terms are linear in ``s`` (their sum's range over
+    the cap is exact, ``_linear_range``) and the last is bounded by ``max |N|`` times ``max |w - w(c)|`` (``Q`` and ``T`` each in
+    its exact range, ``T`` positive), of second order in the cap's radius."""
+
+    count = centres.shape[0]
+    value, m0, mv, rest = np.zeros(count), np.zeros(count), np.zeros((count, 3)), np.zeros(count)
+    for ratio, q in terms:
+        q_at = q[0] + centres @ q[1:]
+        if ratio.total is None:
+            value += ratio.constant * q_at
+            m0 += ratio.constant * q[0]
+            mv += ratio.constant * q[1:][None, :]
+            continue
+        p, t = ratio.power, ratio.total
+        t_at = t[0] + centres @ t[1:]
+        kappa = (p[0] + centres @ p[1:]) / t_at
+        share = q_at / t_at
+        n0, nv = p[0] - kappa * t[0], p[1:][None, :] - kappa[:, None] * t[1:][None, :]
+        value += kappa * q_at
+        m0 += kappa * q[0] + share * n0
+        mv += kappa[:, None] * q[1:][None, :] + share[:, None] * nv
+        n_low, n_high = _linear_range(n0, nv, centres, radius)
+        q_low, q_high = _linear_range(q[0], q[1:], centres, radius)
+        t_low, t_high = _linear_range(t[0], t[1:], centres, radius)
+        w_low, w_high = np.maximum(q_low, 0.0) / t_high, np.maximum(q_high, 0.0) / t_low
+        rest += np.maximum(np.abs(n_low), np.abs(n_high)) * np.maximum(w_high - share, share - w_low)
+    low, high = _linear_range(m0, mv, centres, radius)
+    return value, low - rest, high + rest
+
+
+def _polarization_extremes(terms: list[tuple[_Ratio, Array]]) -> tuple[float, float]:
+    """The least and the most over every unit polarization (Stokes ``s`` on the sphere) of ``v(s) = sum_o kappa_o(s) Q_o(s)``,
+    the share an LCOS beam through a coupling matrix puts into a summed power: each output ``o`` with its normalization
+    ``kappa_o`` (``_Ratio``) and its summed form ``Q_o`` (``_stokes``, non-negative). An enclosure: with ``kappa_o`` between its
+    generalized eigenvalues, ``v`` lies between ``sum_o kappa_lo Q_o`` and ``sum_o kappa_hi Q_o``, whose extremes are exact;
+    within that, a branch and bound over cells of the sphere (spherical rectangles, each within a cap about its centre) bounds
+    ``v`` on each cell (``_share_on_caps``), keeps the best centre value found and refines every cell whose bound still exceeds
+    it by more than ``POLARIZATION_BOUND_RTOL`` of the scale. The result
+    holds every ``v(s)``, and exceeds the exact extremes by at most that tolerance unless the refinement limits stop it."""
+
+    def combined(kappas: list[Any]) -> Array:
+        return sum(kappa * q for kappa, (_ratio_o, q) in zip(kappas, terms))  # type: ignore[return-value]
+
+    low_form, high_form = combined([r.span[0] for r, _q in terms]), combined([r.span[1] for r, _q in terms])
+    least = float(low_form[0] - math.sqrt(float(np.sum(low_form[1:] ** 2))))
+    most = float(high_form[0] + math.sqrt(float(np.sum(high_form[1:] ** 2))))
+    if all(r.total is None for r, _q in terms):  # (every normalization constant: v is linear in s, its extremes exact)
+        return least, most
+    tolerance = POLARIZATION_BOUND_RTOL * max(abs(most), abs(least), 1e-300)
+    return max(least, _search(terms, -1.0, tolerance)), min(most, _search(terms, 1.0, tolerance))
+
+
+def _search(terms: list[tuple[_Ratio, Array]], sign: float, tolerance: float) -> float:
+    """The most of ``v`` (``sign`` 1) or the least (``sign`` -1) over the sphere, from above / below (``_polarization_extremes``)."""
+
+    rows, columns = 8, 16
+    theta = np.repeat(np.arange(rows) * (math.pi / rows), columns)
+    phi = np.tile(np.arange(columns) * (math.tau / columns), rows)
+    d_theta, d_phi = np.full(theta.size, math.pi / rows), np.full(theta.size, math.tau / columns)
+    best, settled = -math.inf, -math.inf
+    for level in range(POLARIZATION_BOUND_MAX_LEVELS):
+        mid_t, mid_p = theta + 0.5 * d_theta, phi + 0.5 * d_phi
+        sin_t = np.sin(mid_t)
+        centres = np.stack([np.cos(mid_t), sin_t * np.cos(mid_p), sin_t * np.sin(mid_p)], axis=1)
+        # (a point of the cell is within d_theta / 2 along its meridian, then within sin(theta) d_phi / 2 along its parallel)
+        top = np.where((theta <= 0.5 * math.pi) & (theta + d_theta >= 0.5 * math.pi), 1.0, np.maximum(np.sin(theta), np.sin(theta + d_theta)))
+        radius = 0.5 * d_theta + 0.5 * d_phi * top
+        value, low_v, high_v = _share_on_caps(terms, centres, radius)
+        bound = high_v if sign > 0.0 else -low_v
+        best = max(best, float(np.max(sign * value)))
+        keep = bound > best + tolerance
+        if not bool(np.all(keep)):
+            settled = max(settled, float(np.max(bound[~keep])))
+        if not bool(np.any(keep)):
+            break
+        if 4 * int(np.count_nonzero(keep)) > POLARIZATION_BOUND_MAX_CELLS or level == POLARIZATION_BOUND_MAX_LEVELS - 1:
+            settled = max(settled, float(np.max(bound[keep])))
+            break
+        theta, phi, d_theta, d_phi = theta[keep], phi[keep], 0.5 * d_theta[keep], 0.5 * d_phi[keep]
+        theta = np.concatenate([theta, theta + d_theta, theta, theta + d_theta])
+        phi = np.concatenate([phi, phi, phi + d_phi, phi + d_phi])
+        d_theta, d_phi = np.tile(d_theta, 4), np.tile(d_phi, 4)
+    return sign * max(best, settled)
 
 
 def _row_interval(first: CArray, second: CArray, weight: Array) -> tuple[float, float, float]:
@@ -1030,33 +1214,38 @@ def _absolute(relative: float, normalization: dict[str, Any], bounds: list[float
 
 @dataclass
 class _Spread:
-    """How far an LCOS beam of unknown polarization can put a summed density from its estimate (``_maps``): ``diff`` the
-    density of its light from the incident ``a`` less that from the incident ``b`` (``0.5 (A - B)`` of ``_spread``) and, through
-    a stated matrix that couples them, ``cross`` the cross density of the two (``None``: none)."""
+    """How far an LCOS beam of unknown polarization can put a summed density from its estimate (``_maps``). Without coupling,
+    ``diff`` the density of its light from the incident ``a`` less that from the incident ``b`` (``0.5 (A - B)`` of ``_spread``).
+    Through a stated matrix that couples the polarizations, ``mean`` the beam's estimate density and per output its
+    normalization (``_Ratio``) and the densities ``(A, B, X)`` of its 2 x 2 form ``Q_o = [[A, X], [conj X, B]]`` in the
+    polarization (``_output_forms``)."""
 
-    diff: Array
-    cross: CArray | None = None
+    diff: Array | None = None
+    mean: Array | None = None
+    outputs: list[tuple[_Ratio, tuple[Array, Array, CArray]]] = field(default_factory=list)
 
-    def half_width(self, select: Any = None, scale: float = 1.0) -> float:
-        """The half width over every polarization of the sum over ``select`` (all of the grid when ``None``): ``|sum diff|``,
-        with a cross density ``sqrt((sum diff)^2 + 4 |sum cross|^2)`` (the extreme eigenvalues of the beam's 2 x 2 form)."""
-        diff = abs(float(np.sum(self.diff if select is None else self.diff[select]))) * scale
-        if self.cross is None:
-            return diff
-        cross = abs(complex(np.sum(self.cross if select is None else self.cross[select]))) * scale
-        return math.sqrt(diff * diff + 4.0 * cross * cross)
+    def interval(self, select: Any = None, scale: float = 1.0) -> tuple[float, float]:
+        """How far below and above its estimate the sum over ``select`` (all of the grid when ``None``; a cell's index) can lie
+        over every polarization: ``|sum diff|`` each way; through a coupling matrix the estimate less the least of the summed
+        share over the polarizations, and its most less the estimate (``_polarization_extremes``)."""
+
+        def summed(values: Any) -> Any:
+            return np.sum(values if select is None else values[select]) * scale
+
+        if self.mean is None:
+            half = abs(float(summed(self.diff)))
+            return half, half
+        mean = float(summed(self.mean))
+        if not self.outputs:
+            return 0.0, 0.0
+        least, most = _polarization_extremes([(ratio, _stokes(*(summed(v) for v in form))) for ratio, form in self.outputs])
+        return max(mean - least, 0.0), max(most - mean, 0.0)
 
     def binned(self, fold: Any) -> _Spread:
-        """Both densities through ``fold`` (a sum into cells)."""
-        return _Spread(fold(self.diff), None if self.cross is None else fold(self.cross))
+        """Every density through ``fold`` (a sum into cells)."""
 
-    def cell(self, index: tuple[int, int]) -> float:
-        """The half width of one cell of binned densities."""
-        diff = abs(float(self.diff[index]))
-        if self.cross is None:
-            return diff
-        cross = abs(complex(self.cross[index]))
-        return math.sqrt(diff * diff + 4.0 * cross * cross)
+        return _Spread(None if self.diff is None else fold(self.diff), None if self.mean is None else fold(self.mean),
+                       [(ratio, (fold(form[0]), fold(form[1]), fold(form[2]))) for ratio, form in self.outputs])
 
 
 def _maps(lights: list[_Light], alpha: Array, beta: Array, device: _Device, wavelength: float, k: float, x: Array, y: Array,
@@ -1074,10 +1263,10 @@ def _maps(lights: list[_Light], alpha: Array, beta: Array, device: _Device, wave
     spreads: list[_Spread] = []
     for light in lights:
         alpha0, beta0 = float(light.direction[0]), float(light.direction[1])
-        coupled = any(f.name in ("field_ab", "field_ba") for f in light.fields)
-        weighted: dict[str, CArray] = {}  # (coupled: each field's sqrt(share) x its far field, for the cross density)
+        coupled = light.ratios is not None and any(f.name in ("field_ab", "field_ba") for f in light.fields)
+        far: dict[str, CArray] = {}  # (coupled: each half's far field, without its normalization, for the output forms)
         if light.open_split:
-            spreads.append(_Spread(np.zeros((beta.size, alpha.size)), np.zeros((beta.size, alpha.size), dtype=np.complex128) if coupled else None))
+            spreads.append(_Spread(mean=np.zeros((beta.size, alpha.size))) if coupled else _Spread(np.zeros((beta.size, alpha.size))))
         for f in light.fields:
             total = np.zeros((beta.size, alpha.size), dtype=np.complex128)
             if sub is not None:  # (every sample shares its envelope: one transform over the sample positions)
@@ -1094,35 +1283,58 @@ def _maps(lights: list[_Light], alpha: Array, beta: Array, device: _Device, wave
             density += part
             if light.open_split:
                 if coupled:
-                    spreads[-1].diff += part if FIELD_INPUT[f.name] == "a" else -part
-                    weighted[f.name] = math.sqrt(share) * total
+                    spreads[-1].mean += part  # type: ignore[operator]
+                    far[f.name] = total
                 else:
-                    spreads[-1].diff += part if f.name == "field_a" else -part
+                    spreads[-1].diff += part if f.name == "field_a" else -part  # type: ignore[operator]
             if want_fields:
                 fields.setdefault(f.name, []).append(np.sqrt(share * gamma) * total)
-        if light.open_split and coupled:  # (the a outputs of the incident a and b interfere; so do the b outputs)
-            zero = np.zeros((beta.size, alpha.size), dtype=np.complex128)
-            for from_a, from_b in (("field_a", "field_ab"), ("field_ba", "field_b")):
-                spreads[-1].cross += gamma * weighted.get(from_a, zero) * np.conj(weighted.get(from_b, zero))  # type: ignore[operator]
+        if light.open_split and coupled:
+            spreads[-1].outputs = _output_forms(light, far, gamma)
     names = [f.name for light in lights for f in light.fields]
     stacked = {name: np.stack(fields[name]) if len(fields[name]) == len(lights) else _padded(fields[name], lights, name)
                for name in dict.fromkeys(names)} if want_fields else {}
     return density, stacked, spreads
 
 
-def _spread(spreads: list[_Spread], select: Any = None, scale: float = 1.0) -> float:
+def _output_forms(light: _Light, far: dict[str, CArray], gamma: Array) -> list[tuple[_Ratio, tuple[Array, Array, CArray]]]:
+    """Per output of an LCOS beam through a stated matrix that couples the polarizations, its normalization and the densities of
+    its form (``_Spread.outputs``). A stated unit polarization ``J`` puts the output ``o``'s field ``sqrt 2 (j_a F_1 + j_b F_2)``
+    there (``F_1`` / ``F_2`` the far fields of its halves from the incident ``a`` / ``b``, ``_matrix_fields``), taken with its
+    own normalization ``kappa_o(J)`` (``_lights``): its share of the density is ``kappa_o(J) J^H Q_o J`` with ``Q_o = 2 (w / P)
+    gamma [[|F_1|^2, conj F_1 F_2], [F_1 conj F_2, |F_2|^2]]`` (``w`` the beam's weight, ``P`` its power on the array), a
+    non-negative form, so any sum of it over directions is ``kappa_o(J)`` times the summed form."""
+
+    zero = np.zeros(gamma.shape, dtype=np.complex128)
+    weight = 2.0 * light.weight / light.power_on_array * gamma
+    outputs = []
+    for output, (from_a, from_b) in (("a", ("field_a", "field_ab")), ("b", ("field_ba", "field_b"))):
+        ratio = light.ratios.get(output) if light.ratios is not None else None
+        if ratio is None or (from_a not in far and from_b not in far):
+            continue
+        first, second = far.get(from_a, zero), far.get(from_b, zero)
+        outputs.append((ratio, (weight * (first * np.conj(first)).real, weight * (second * np.conj(second)).real, weight * np.conj(first) * second)))
+    return outputs
+
+
+def _spread(spreads: list[_Spread], select: Any = None, scale: float = 1.0) -> tuple[float, float]:
     """How far a relative power summed over ``select`` of the grid (all of it when ``None``) can lie from its value, over
     every polarization of the LCOS beams whose polarization is not known: the value takes each such beam as an equal split
     (``0.5 (A + B)``, ``A`` / ``B`` the power it would put there all modulated / all orthogonal) and the beam's true share
-    lies between ``A`` and ``B``, so ``sum |0.5 A - 0.5 B|`` over the beams; ``scale`` is the bin's measure. Through a stated
-    matrix that couples the polarizations the light from the incident ``a`` and ``b`` interferes and the share is a 2 x 2
-    form in the polarization: its half width is ``sqrt((0.5 (A - B))^2 + 4 |X|^2)`` (``_Spread.half_width``)."""
+    lies between ``A`` and ``B``, so ``sum |0.5 A - 0.5 B|`` over the beams, below and above; ``scale`` is the bin's measure.
+    Through a stated matrix that couples the polarizations the light from the incident ``a`` and ``b`` interferes and each
+    output's normalization depends on the polarization (``_output_forms``): the reach below / above is the estimate less the
+    least of the share over the polarizations / its most less the estimate (``_Spread.interval``). Returns ``(below, above)``, summed over the beams (their polarizations are independent)."""
 
-    return math.fsum(d.half_width(select, scale) for d in spreads)
+    reaches = [d.interval(select, scale) for d in spreads]
+    return math.fsum(r[0] for r in reaches), math.fsum(r[1] for r in reaches)
 
 
-def _bounds(value: float, half_width: float) -> list[float]:
-    return [max(0.0, value - half_width), value + half_width]
+def _bounds(value: float, reach: float | tuple[float, float]) -> list[float]:
+    """The interval of ``value`` that can lie ``reach`` (a half width, or how far ``(below, above)``) from it."""
+
+    below, above = (reach, reach) if isinstance(reach, float) else reach
+    return [max(0.0, value - below), value + above]
 
 
 def _padded(present: list[CArray], lights: list[_Light], name: str) -> CArray:
@@ -1203,7 +1415,7 @@ def _directions(output: DirectionsOutputV1, lights: list[_Light], reference: _Li
     scalars["validity"]["output_marginal_sine"] = _sine(alpha0 + sa, beta0 + sb)
 
 
-def _grid_power(scalars: dict[str, Any], grid_power: float, spreads: list[Array], bin_measure: float) -> None:
+def _grid_power(scalars: dict[str, Any], grid_power: float, spreads: list[_Spread], bin_measure: float) -> None:
     bounds = _bounds(grid_power, _spread(spreads, scale=bin_measure)) if spreads else None
     scalars["grid_relative_power"] = grid_power
     if bounds is not None:
@@ -1239,12 +1451,12 @@ def _orders(output: OrdersOutputV1, lights: list[_Light], reference: _Light, ctx
             power = float(cells[iq, ip])
             row = {"p": p, "q": q, "alpha": alpha, "beta": beta, "gamma": math.sqrt(gamma2) if gamma2 > 0.0 else None,
                    "propagating": gamma2 > 0.0, "relative_power": power}
-            bounds = _bounds(power, math.fsum(c.cell((iq, ip)) for c in cell_spreads)) if spreads else None
+            bounds = _bounds(power, _spread(cell_spreads, (iq, ip))) if spreads else None
             if bounds is not None:
                 row["relative_power_bounds"] = bounds
             rows.append({**row, **_absolute(power, scalars["normalization"], bounds)})
     table_power = float(np.sum(cells))
-    table_bounds = _bounds(table_power, math.fsum(c.half_width() for c in cell_spreads)) if spreads else None
+    table_bounds = _bounds(table_power, _spread(cell_spreads)) if spreads else None
     scalars["orders"] = rows
     scalars["order_grid"] = {"period_px": [period_x, period_y], "max_order": [max_p, max_q], "step": [step_x, step_y],
                              "samples_per_order": [per_x, per_y],
@@ -1273,7 +1485,7 @@ def _collection(output: CollectionOutputV1, plane: CollectionPlane | None, light
     edge = origin[None, :] + edge_u[:, None] * u_axis[None, :] + edge_v[:, None] * v_axis[None, :]
     lattice_a = wavelength / (roi.columns * device.pitch_mm[0])
     lattice_b = wavelength / (roi.rows * device.pitch_mm[1])
-    collected, half_widths, bins, steps = [], [], 0, []
+    collected, reaches, bins, steps = [], [], 0, []
     for light in lights:
         start = np.array([light.beam.position_mm[0], light.beam.position_mm[1], 0.0])
         towards = edge - start[None, :]
@@ -1306,10 +1518,11 @@ def _collection(output: CollectionOutputV1, plane: CollectionPlane | None, light
         inside = (s > 0.0) & (gamma > 0.0) & apertures.inside(plane.aperture, pu, pv, 0.0)
         density, _, spreads = _maps([light], alpha, beta, device, wavelength, ctx["k"], ctx["x"], ctx["y"], False, ctx.get("sub"))
         collected.append(float(np.sum(density[inside])) * step_a * step_b)
-        half_widths.append(_spread(spreads, inside, step_a * step_b))
+        reaches.append(_spread(spreads, inside, step_a * step_b))
         bins += n_a * n_b
     power = math.fsum(collected)
-    bounds = _bounds(power, math.fsum(half_widths)) if any(light.open_split for light in lights) else None
+    bounds = (_bounds(power, (math.fsum(r[0] for r in reaches), math.fsum(r[1] for r in reaches))) if any(light.open_split for light in lights)
+              else None)
     far_field = _far_field(lights, plane, origin, normal, u_axis, v_axis, edge, wavelength)
     scalars["collection"] = {"observation_id": output.observation_id, "relative_power": power, **_absolute(power, scalars["normalization"], bounds),
                              "per_beam_relative_power": collected, "bins": bins, "step": steps,

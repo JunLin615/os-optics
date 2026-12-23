@@ -44,7 +44,8 @@ from ..optics.surfaces import conic, rim
 from ..optics.surfaces.grating import GratingG, GratingResponse
 from ..optics.surfaces.tabulated_lens import ThinLensTable
 from ..optics.complex_transmission import TransmissionMapG, grid_extent, lower_map
-from ..optics.modulator import JONES_FIELDS, ModulatorResponseG, SubpixelFieldG, dmd_normals, in_plane_axis, subpixel_problem, subpixel_trace
+from ..optics.modulator import (JONES_FIELDS, ModulatorResponseG, SubpixelFieldG, dmd_normals, in_plane_axis, response_at, subpixel_problem,
+                                subpixel_trace)
 from ..optics.surfaces.facet_topology import solid_problem
 from ..optics.fields.source_fields import (
     MAX_PHASE_STEP_RAD,
@@ -276,13 +277,17 @@ def _with_pattern_values(surface: SurfaceG, patterns: Mapping[str, Array]) -> Su
             shown.setflags(write=False)
         pattern = replace(pattern, values=shown)
     if m.pattern.subpixel_fields:
-        pattern = replace(pattern, subpixel_fields=tuple(_with_subpixel_values(f, patterns, m.pixel_count, loc) for f in m.pattern.subpixel_fields))
+        pattern = replace(pattern, subpixel_fields=tuple(_with_subpixel_values(f, patterns, m.pixel_count, loc, m.responses)
+                                                         for f in m.pattern.subpixel_fields))
     return replace(surface, interaction=replace(surface.interaction, modulator=replace(m, pattern=pattern)))
 
 
-def _with_subpixel_values(stated: SubpixelFieldG, patterns: Mapping[str, Array], pixel_count: tuple[int, int], loc: str) -> SubpixelFieldG:
+def _with_subpixel_values(stated: SubpixelFieldG, patterns: Mapping[str, Array], pixel_count: tuple[int, int], loc: str,
+                          responses: tuple[ModulatorResponseG, ...] = ()) -> SubpixelFieldG:
     """A sub-pixel field with its array from the pattern store (``_with_pattern_values``), checked (``subpixel_problem``) and
-    kept as a read-only ``complex128`` array, with what the ray trace reads of it (``subpixel_trace``)."""
+    kept as a read-only ``complex128`` array, with what the ray trace reads of it (``subpixel_trace``). An array of the a-a form
+    beside a response that states its reflection matrix at the field's wavelength (``responses``) is refused: the two would
+    leave each sample's b output row undefined, so the field must state each sample's whole matrix."""
 
     values = patterns.get(stated.sha256)
     if values is None:
@@ -291,6 +296,11 @@ def _with_subpixel_values(stated: SubpixelFieldG, patterns: Mapping[str, Array],
     problem = subpixel_problem(values, stated.oversampling, pixel_count, JONES_PASSIVITY_TOL)
     if problem is not None:
         raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator sub-pixel field {stated.sha256}: {problem}", location=loc)
+    response = response_at(responses, stated.wavelength_nm)
+    if np.ndim(values) == 2 and response is not None and response.states_jones:
+        raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator sub-pixel field {stated.sha256} states the a-a element alone, and the "
+                               f"modulator's phase response at {stated.wavelength_nm:g} nm states its reflection matrix: state each "
+                               "sample's whole matrix (shape (rows s_y, columns s_x, 2, 2))", location=loc)
     kept = np.array(values, dtype=np.complex128)
     kept.setflags(write=False)
     return replace(stated, values=kept, trace=subpixel_trace(kept, stated.oversampling))
@@ -879,7 +889,8 @@ def lower_scene(
     ``rows x columns``; each becomes its ``ModulatorPatternG.values``. A pattern the mapping does not hold, or an array of
     another shape, is an ``EngineInputError`` (``INVALID_INPUT``). The mapping holds a pattern's sub-pixel fields too
     (``ModulatorSubpixelField.sha256``: ``SubpixelFieldG.values``, refused as such when not held or not a passive field of
-    the device: ``optics.modulator.subpixel_problem``). ``None``: the patterns are not read (``values`` stays ``None``; an
+    the device: ``optics.modulator.subpixel_problem``, or of the a-a form beside a response that states its reflection matrix
+    at the field's wavelength). ``None``: the patterns are not read (``values`` stays ``None``; an
     analysis of the scene's geometry)."""
     scene = Scene()
     wall_links: dict[int, tuple[str, ...]] = {}
