@@ -151,6 +151,8 @@ cells are accepted. Numbers are plain decimals (`52`, `-0.5`, `1.2e-5`) of magni
 | `units` | length unit of the file: `mm`, `cm`, `m` or `in` (see [Units](#units)) |
 | `name` | a name for the imported lens, shown in the model names (printable ASCII) |
 | `wavelength_min_nm`, `wavelength_max_nm` | the wavelength band the lens is used in (give both or neither) |
+| `wavelengths_in` | `VACUUM` (default) or `AIR` for the [design band](#wavelength-band) and coating wavelengths |
+| `temperature_c`, `pressure_pa` or `pressure_atm` | reference conditions for the system, by default 20 °C and 101325 Pa. Give pressure in only one unit. |
 | `edge_thickness_min_mm`, `edge_thickness_max_mm` | the range you expect for the glass thickness at an element's edge, in mm whatever the file's `units` (any one of them); an element outside it is refused |
 | `mech_to_clear_ratio_min`, `mech_to_clear_ratio_max` | the range you expect for a surface's mechanical over clear semi-diameter (any one of them); a surface outside it is refused |
 | `ignore_columns` | extra columns (of any table) the import does not read, comma-separated: `#! ignore_columns = vendor_pn, price` |
@@ -237,9 +239,10 @@ Glasses that the OpenSci catalog does not publish are defined in a `[materials]`
 |---|---|---|
 | `name` | yes | the name used in the surface table (letters, digits, `.`, `_`, `-`) |
 | `kind` | yes (or implied) | `SELLMEIER` or `CONSTANT_INDEX` |
-| `b1`, `b2`, `b3`, `c1`, `c2`, `c3` | for `SELLMEIER` | n^2 = 1 + sum b_i L^2 / (L^2 - c_i), with L the vacuum wavelength in micrometres and c_i in um^2 |
+| `b1`, `b2`, `b3`, `c1`, `c2`, `c3` | for `SELLMEIER` | n^2 = 1 + sum b_i L^2 / (L^2 - c_i), with L the wavelength in micrometres under `index_reference` and c_i in um^2 |
 | `index` | for `CONSTANT_INDEX` | the refractive index |
-| `min_nm`, `max_nm` | yes | the vacuum wavelengths the definition is valid for |
+| `index_reference` | no | `VACUUM` (default) for vacuum wavelengths and absolute index, or `AIR` for air wavelengths and index relative to air at 20 °C and 101325 Pa |
+| `min_nm`, `max_nm` | yes | limits of the material data in the wavelength convention of `index_reference` |
 | `absorption_per_mm` | no | bulk absorption coefficient alpha (power falls as exp(-alpha x), x in mm) |
 | `display_name`, `basis` | no | a readable name, and where the data comes from (printable ASCII) |
 
@@ -256,7 +259,7 @@ defined in a `[coatings]` table, one row per tabulated point; the rows of one co
 | Column | Required | Meaning |
 |---|---|---|
 | `name` | yes | the coating id used in the surface table (letters, digits, `.`, `_`, `-`; not case-sensitive) |
-| `wavelength_nm` | yes | the vacuum wavelength of the point |
+| `wavelength_nm` | yes | the wavelength of the point under `wavelengths_in` |
 | `aoi_deg` | for an angle-resolved table | the angle of incidence in the medium the light arrives from: on every row of the coating (a full wavelength x angle grid, each point once) or on none (a spectrum) |
 | `reflectance`, `transmittance` | for an unpolarized spectrum | power fractions (for s / p data: their means, derived when left blank) |
 | `reflectance_s`, `reflectance_p`, `transmittance_s`, `transmittance_p` | for s / p data (always for an angle-resolved table) | power fractions per polarization (s: field perpendicular to the plane of incidence) |
@@ -442,6 +445,17 @@ supported endpoint can round inward with `CONVERSION_ROUNDED`. A line outside th
 even when rounding would make it indistinguishable from an endpoint.
 
 ## Wavelength band
+
+With `#! wavelengths_in = AIR`, the [CSV reader](../../src/os_optics/prescription/csv_table.py) converts the two
+design limits and coating wavelengths to vacuum at the file's temperature and pressure. It rounds each to the
+nearest 0.000001 nm with ties to even, independent of the caller's decimal context. This keeps a spectral
+line at either endpoint inside the band. At 20 °C and 101325 Pa,
+the F and C lines at 486.1327 and 656.2725 nm in air give the inclusive vacuum band 486.266176–656.450687 nm.
+Zero pressure leaves the wavelengths unchanged. A band supplied as an import option is already in vacuum.
+
+Each material law has its own `index_reference`. For a law on air wavelengths the material's vacuum limits
+are rounded inward to 0.001 nm to keep evaluations inside the measured range. The
+[endpoint tests](../../tests/test_prescription_environment.py) cover both conventions and their intersection.
 
 The imported models are valid over one wavelength band: the one you give (option or directives), or, if you give none,
 the band that every material and coating used shares. A band you give that reaches beyond the valid band of a material

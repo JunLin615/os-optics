@@ -14,9 +14,9 @@ The format:
     ``wavelength_max_nm`` and the ``[coatings]`` ``wavelength_nm``). Absent: ``VACUUM`` -- this format's own
     convention. ``AIR``: wavelengths measured in air at the file's ``temperature_c`` and pressure (the
     system temperature and pressure); each is converted once to the vacuum wavelength with the shared air model
-    (``material_physics.air_index_exact``: Edlen 1953 scaled as OpticStudio does), coating wavelengths to 1e-6 nm, the band
-    rounded inward to 0.001 nm; at zero pressure air is vacuum and nothing changes. The air formula is evaluated from
-    200 nm to 100 um only. A ``[materials]`` law states its own convention (its ``index_reference`` column), not this one;
+    (``material_physics.air_index_exact``: Edlen 1953 scaled as OpticStudio does). The design band's endpoints and coating
+    wavelengths use the same 1e-6 nm grid. At zero pressure air is vacuum and nothing changes. The air formula is evaluated from
+    180 nm to 100 um only. A ``[materials]`` law states its own convention (its ``index_reference`` column), not this one;
   - ``temperature_c`` (above -273.15) and ``pressure_pa`` or ``pressure_atm`` (one of them; 0 or more; 1 atm =
     101325 Pa): the reference environment -- the air outside the elements and in every air gap, and the temperature of
     the materials. Absent: the file states no environment (the Project's own applies: air at 20 C and 101325 Pa unless it
@@ -87,16 +87,16 @@ from __future__ import annotations
 
 import hashlib
 import re
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation
 
 from .._vendor.shared_contracts.common.sag_shapes import FRINGE, NOLL, PEAK_UNIT, RMS_ORTHONORMAL, SAG_COMBINATION_NOT_SUPPORTED
 from .errors import ImportWarning, PrescriptionErrorCode as E, ProblemList, SourceLocation, refuse
 from .._vendor.shared_contracts.design_catalog.material_physics import (
     AIR_MODEL_BAND_NM,
-    BAND_QUANTUM_NM,
     STANDARD_PRESSURE_PA,
     STANDARD_TEMPERATURE_C,
 )
+from .._vendor.shared_contracts.design_catalog.optical_catalog import DECIMAL_CONTEXT
 from .ir import (
     LAW_AIR,
     LAW_VACUUM,
@@ -121,6 +121,7 @@ from .ir import (
     SellmeierDefinition,
     power_to_mm,
     reciprocal,
+    rounded_vacuum_nm,
     to_mm,
 )
 
@@ -500,7 +501,7 @@ class _Reader:
             if value is None or value < 0:
                 self.problems.add(E.DIRECTIVE_INVALID, f"{given[0]} must be a number, 0 (vacuum) or more, got {raw!r}", where)
             else:
-                pressure = value * STANDARD_PRESSURE_PA if given[0] == "pressure_atm" else value
+                pressure = DECIMAL_CONTEXT.copy().multiply(value, STANDARD_PRESSURE_PA) if given[0] == "pressure_atm" else value
                 stated.append(given[0])
         if not stated and wavelengths_in != WAVELENGTHS_AIR:
             return None
@@ -520,15 +521,16 @@ class _Reader:
         return tuple(dict.fromkeys(entries))
 
     def to_vacuum(self, value: Decimal, environment: ReferenceEnvironment, where: SourceLocation, what: str) -> Decimal | None:
-        """An air wavelength of the file as the vacuum wavelength (unrounded), or None (problem added) outside the air
-        formula's range."""
+        """Convert design limits and coating nodes on the same grid so a band includes its own endpoint lines.
+        Outside the air formula's range, record the problem and return None."""
 
         low, high = AIR_MODEL_BAND_NM
         if not low <= value <= high:
             self.problems.add(E.VALUE_INVALID, f"{what} {value} nm is an air wavelength (wavelengths_in = AIR) outside the air formula's "
                               f"range {low}-{high} nm; give it as a vacuum wavelength (wavelengths_in = VACUUM)", where)
             return None
-        return air_to_vacuum_nm(value, environment.temperature_c, environment.pressure_pa)
+        vacuum = air_to_vacuum_nm(value, environment.temperature_c, environment.pressure_pa)
+        return rounded_vacuum_nm(vacuum)
 
     def edge_limits(self) -> EdgeLimits | None:
         values: dict[str, Decimal] = {}
@@ -1065,8 +1067,7 @@ def _coatings(reader: _Reader, air: ReferenceEnvironment | None = None) -> tuple
         for row in rows:
             wavelength = row.positive("wavelength_nm", required=True, what="the wavelength in nm" if air is not None else "the vacuum wavelength in nm")
             if wavelength is not None and air is not None:
-                vacuum = reader.to_vacuum(wavelength, air, row.at("wavelength_nm"), "wavelength_nm")
-                wavelength = None if vacuum is None else vacuum.quantize(VACUUM_WAVELENGTH_QUANTUM_NM)
+                wavelength = reader.to_vacuum(wavelength, air, row.at("wavelength_nm"), "wavelength_nm")
             aoi = row.number("aoi_deg", what="the angle of incidence in degrees")
             values = {column: row.number(column, what="a power fraction") for column in COATING_VALUE_COLUMNS}
             phases = {column: row.number(column, what="a phase in radians") for column in COATING_PHASE_COLUMNS}
@@ -1111,14 +1112,11 @@ def read_csv_surface_table(text: str, *, default_unit: str = "mm", requested_uni
         low = reader.to_vacuum(band[0], air, where, "wavelength_min_nm")
         high = reader.to_vacuum(band[1], air, reader.directives["wavelength_max_nm"][1], "wavelength_max_nm")
         if low is not None and high is not None:
-            converted = (low.quantize(BAND_QUANTUM_NM, rounding=ROUND_CEILING), high.quantize(BAND_QUANTUM_NM, rounding=ROUND_FLOOR))
-            if converted[0] > converted[1]:  # (a band narrower than the rounding: keep the exact conversion)
-                converted = (low.quantize(VACUUM_WAVELENGTH_QUANTUM_NM), high.quantize(VACUUM_WAVELENGTH_QUANTUM_NM))
             reader.warnings.append(ImportWarning(
                 "WAVELENGTHS_CONVERTED", f"the band {band[0]}-{band[1]} nm is written in air (wavelengths_in = AIR, air at "
-                f"{environment.temperature_c} C and {environment.pressure_pa} Pa) and is read as the vacuum band "  # type: ignore[union-attr]
-                f"{converted[0]}-{converted[1]} nm (shared air model, rounded inward to {BAND_QUANTUM_NM} nm)", where))
-            band = converted
+                f"{air.temperature_c} C and {air.pressure_pa} Pa) and is read as the vacuum band "
+                f"{low}-{high} nm (shared air model, to {VACUUM_WAVELENGTH_QUANTUM_NM} nm)", where))
+            band = low, high
         else:
             band = None
     if SURFACES not in reader.tables:

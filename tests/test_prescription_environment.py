@@ -12,12 +12,14 @@ and ``merge_into_project`` sets it (refusing a Project whose environment differs
 from __future__ import annotations
 
 import math
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal, localcontext
 
 import pytest
 
 import material_catalog36 as M
-from os_optics.prescription import PrescriptionImportError, import_prescription, merge_into_project
+from os_optics.local import json_api
+from os_optics.prescription import PrescriptionImportError, import_prescription, merge_into_project, project_from_prescription
+from os_optics.prescription.csv_table import read_csv_surface_table
 from test_material_resolution_import import base_project
 
 CATALOG = M.catalog()
@@ -52,6 +54,8 @@ def codes(text: str) -> list[str]:
 
 
 BAND = ("wavelength_min_nm = 500", "wavelength_max_nm = 1550")
+AIR_F_C = ("wavelengths_in = AIR", "temperature_c = 20", "pressure_pa = 101325",
+           "wavelength_min_nm = 486.1327", "wavelength_max_nm = 656.2725")
 
 
 def test_absent_keys_mean_vacuum_wavelengths_and_no_stated_environment():
@@ -69,8 +73,8 @@ def test_air_wavelengths_are_converted_once_at_the_stated_conditions(temperature
     result = imported(rx("wavelengths_in = AIR", f"temperature_c = {temperature}", pressure_directive, *BAND))
     band = result.report["wavelength_band_nm"]
     low, high = (edlen_vacuum_nm(v, float(temperature), pressure_pa) for v in (500.0, 1550.0))
-    assert Decimal(band["min_nm"]) == Decimal(repr(low)).quantize(Decimal("0.001"), rounding=ROUND_CEILING)
-    assert Decimal(band["max_nm"]) == Decimal(repr(high)).quantize(Decimal("0.001"), rounding=ROUND_FLOOR)
+    assert Decimal(band["min_nm"]) == Decimal(repr(low)).quantize(Decimal("0.000001"))
+    assert Decimal(band["max_nm"]) == Decimal(repr(high)).quantize(Decimal("0.000001"))
     assert 500.0 < low < 500.2 and 1550.0 < high < 1550.7
     assert result.report["wavelengths"]["written_in"] == "AIR" and result.report["wavelengths"]["converted_to_vacuum"]
     assert Decimal(result.environment.temperature_c) == Decimal(temperature)
@@ -78,6 +82,83 @@ def test_air_wavelengths_are_converted_once_at_the_stated_conditions(temperature
     assert "WAVELENGTHS_CONVERTED" in [w["code"] for w in result.report["warnings"]]
     merged = merge_into_project(base_project(), result)
     assert merged.environment == result.environment and merged.payload()["environment"]["temperature_c"] == temperature
+
+
+@pytest.mark.parametrize("wavelength_nm, in_band", [
+    (486.266176, True), (656.450687, True), (486.266175, False), (656.450688, False)])
+def test_air_design_band_includes_its_f_and_c_lines_and_stops_there(wavelength_nm, in_band):
+    """The vacuum F and C lines lie exactly at the endpoints. One more 1e-6 nm step is outside the model."""
+
+    result = imported(rx(*AIR_F_C))
+    band = result.report["wavelength_band_nm"]
+    assert (band["min_nm"], band["max_nm"]) == ("486.266176", "656.450687")
+    project = base_project()
+    project["components"][0]["source_model"]["wavelength_nm"] = wavelength_nm
+    merged = merge_into_project(project, result)
+    reply = json_api.evaluate_project(merged.payload(), readings=[
+        {"reading_id": "height", "metric": "position_u_mm", "observation_id": "image"}])
+    assert reply["ok"], reply
+    quantity = reply["readings"][0]["quantity"]
+    if in_band:
+        assert quantity["state"] == "KNOWN" and not reply["model_scope_issues"]
+    else:
+        assert quantity["state"] == "OUT_OF_MODEL_SCOPE" and quantity["reason"] == "MODEL_WAVELENGTH_OUTSIDE_BAND"
+
+
+@pytest.mark.parametrize("precision, rounding", [(28, ROUND_CEILING), (28, ROUND_FLOOR), (8, ROUND_HALF_EVEN)])
+def test_air_endpoints_are_independent_of_the_callers_decimal_context(precision, rounding):
+    with localcontext(prec=precision, rounding=rounding):
+        parsed = read_csv_surface_table(rx(*AIR_F_C))
+        result = imported(rx(*AIR_F_C))
+    assert parsed.band_nm == (Decimal("486.266176"), Decimal("656.450687"))
+    band = result.report["wavelength_band_nm"]
+    assert (band["min_nm"], band["max_nm"]) == ("486.266176", "656.450687")
+    (model_band,) = [m.model.valid_band_nm for m in result.optical_models if m.model.model_kind == "SURFACE_SEQUENCE"]
+    assert (model_band.min_nm, model_band.max_nm) == (band["min_nm"], band["max_nm"])
+
+
+@pytest.mark.parametrize("rounding", [ROUND_HALF_EVEN, ROUND_FLOOR, ROUND_CEILING])
+def test_already_parsed_air_prescription_retains_both_lines_in_the_standalone_project(rounding):
+    parsed = read_csv_surface_table(rx(*AIR_F_C, body=(
+        "surface,radius,thickness,material,semi_diameter,stop\n1,60,6,N-BK7,10,yes\n2,-60,90,,10,\nIMA,,,,,\n")))
+    expected = project_from_prescription(parsed, catalog=CATALOG)
+    report = {}
+    with localcontext(prec=8, rounding=rounding):
+        project = project_from_prescription(parsed, catalog=CATALOG, report=report)
+    band = report["wavelength_band_nm"]
+    assert (band["min_nm"], band["max_nm"]) == ("486.266176", "656.450687")
+    assert project.payload() == expected.payload()
+    for wavelength in (486.266176, 656.450687):
+        document = project.payload()
+        document["components"][0]["source_model"]["wavelength_nm"] = wavelength
+        reply = json_api.evaluate_project(document, readings=[
+            {"reading_id": "height", "metric": "position_u_mm", "observation_id": "image"}])
+        assert reply["ok"] and not reply["model_scope_issues"], reply
+        assert reply["readings"][0]["quantity"]["state"] == "KNOWN"
+
+
+def test_csv_reader_keeps_fractional_atmospheres_at_low_caller_precision():
+    text = rx("wavelengths_in = AIR", "pressure_atm = 0.8001",
+              "wavelength_min_nm = 486.1327", "wavelength_max_nm = 656.2725")
+    with localcontext(prec=8):
+        parsed = read_csv_surface_table(text)
+    assert parsed.environment.pressure_pa == Decimal("81070.1325")
+    assert parsed.band_nm == (Decimal("486.239495"), Decimal("656.415068"))
+
+
+def test_air_material_limits_still_narrow_the_design_band():
+    """The same F and C wavelengths as limits of a material law must still be rounded inward to 0.001 nm."""
+
+    coefficients = ",".join((*M.BK7[0], *M.BK7[1]))
+    table = ("[materials]\nname,kind,b1,b2,b3,c1,c2,c3,min_nm,max_nm,index_reference\n"
+             f"MYGLASS,SELLMEIER,{coefficients},486.1327,656.2725,AIR\n")
+    result = imported(rx(*AIR_F_C, body=SURFACES.replace("N-BK7", "MYGLASS") + table))
+    assert result.prescription.band_nm == (Decimal("486.266176"), Decimal("656.450687"))
+    material = result.model_materials[0].valid_band_nm
+    assert (material.min_nm, material.max_nm) == ("486.267", "656.45")
+    band = result.report["wavelength_band_nm"]
+    assert (band["min_nm"], band["max_nm"]) == (material.min_nm, material.max_nm)
+    assert "BAND_NARROWED" in [w["code"] for w in result.report["warnings"]]
 
 
 def test_air_without_conditions_is_the_default_air_and_zero_pressure_is_vacuum():
@@ -103,11 +184,14 @@ def test_coating_wavelengths_are_converted_too():
     coatings = ("[coatings]\nname,wavelength_nm,reflectance,transmittance,kind,min_aoi_deg,max_aoi_deg\n"
                 "AR1,450,0.01,0.99,ANTI_REFLECTION,0,30\nAR1,800,0.01,0.99,,,\n")
     body = "surface,radius,thickness,material,semi_diameter,coating\n1,60,6,N-BK7,10,AR1\n2,-60,90,,10,AR1\n" + coatings
-    result = imported(rx("wavelengths_in = AIR", "temperature_c = 20", "pressure_atm = 1", body=body))
+    result = imported(rx("wavelengths_in = AIR", "temperature_c = 20", "pressure_atm = 1",
+                         "wavelength_min_nm = 450", "wavelength_max_nm = 800", body=body))
     (coating,) = result.model_coatings
     nodes = [Decimal(v) for v in coating.spectrum.wavelength_nm]
     expected = [Decimal(repr(edlen_vacuum_nm(v, 20.0, 101325.0))) for v in (450.0, 800.0)]
     assert all(abs(n - e) <= Decimal("0.000002") for n, e in zip(nodes, expected)), (nodes, expected)
+    assert result.prescription.band_nm == tuple(nodes)
+    assert "BAND_NARROWED" not in [w["code"] for w in result.report["warnings"]]
     plain = imported(rx(body=body))
     assert [Decimal(v) for v in plain.model_coatings[0].spectrum.wavelength_nm] == [Decimal(450), Decimal(800)]
 
