@@ -430,6 +430,33 @@ def test_iso_labels_stay_on_the_canvas_when_the_pane_resizes(browser, tmp_path):
         context.close()
 
 
+def test_crowded_zx_labels_remain_individually_clickable(browser, page_url):
+    """In the ZX view the six field markers have nearly coincident projections."""
+
+    context, page, errors = _open(browser, page_url, size=(365, 660))
+    try:
+        page.evaluate("window.__opensciViewer.setView('plane_zx')")
+        for width, height in ((365, 660), (539, 650)):
+            page.set_viewport_size({"width": width, "height": height})
+            page.wait_for_function("window.__opensciViewer.width === document.querySelector('#stage').clientWidth")
+            labels = page.evaluate("""() => {
+              const viewer = window.__opensciViewer;
+              viewer.renderNow();
+              const canvas = viewer.renderer.domElement.getBoundingClientRect();
+              return Array.from(document.querySelectorAll("#labels .label"), el => {
+                const r = el.getBoundingClientRect();
+                const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                return [el.textContent, r.width > 0 && r.height > 0 && r.left >= canvas.left &&
+                        r.top >= canvas.top && r.right <= canvas.right && r.bottom <= canvas.bottom, hit === el];
+              });
+            }""")
+            assert {f"FIELD{i}" for i in range(6)} <= {name for name, _, _ in labels}
+            assert all(inside and clickable for _, inside, clickable in labels), (width, labels)
+        assert not errors
+    finally:
+        context.close()
+
+
 def test_an_assembly_view_follows_the_theme_and_saves_its_own_light_look(browser, tmp_path):
     """The assembly's document look is light: the dark theme draws it on the dark stage, Save PNG writes the same light picture
     in both themes."""

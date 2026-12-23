@@ -1187,23 +1187,41 @@
       if (it.show) it.box = it.el.getBoundingClientRect();
     });
     items.sort(function (a, b) { return a.y - b.y; });
+    // The placed rectangles are ordered by top. Search every free vertical interval
+    // in this column, including the space above and below a dense stack.
+    function nearestTop(x, rw, rh, preferred) {
+      var start = 0, best = null;
+      function consider(end) {
+        if (end < start) return;
+        var top = Math.max(start, Math.min(preferred, end));
+        if (best === null || Math.abs(top - preferred) < Math.abs(best - preferred)) best = top;
+      }
+      for (var i = 0; i < placed.length; i++) {
+        var r = placed[i];
+        if (x >= r.right + 1 || x + rw + 1 <= r.left) continue;
+        consider(r.top - rh - 1);
+        start = Math.max(start, r.bottom + 1);
+      }
+      consider(h - rh - 1);
+      return best;
+    }
     items.forEach(function (it) {
       if (!it.show) return;
       var rw = it.box.width, rh = it.box.height, gap = 14;
       var flip = it.x + gap + rw > w - 1 && it.x > w / 2;
       var x = Math.max(0, Math.min(w - rw - 1, flip ? it.x - gap - rw : it.x + gap));
       var bottom = h - rh - 1, preferred = Math.max(0, Math.min(bottom, it.y - 4 - rh / 2));
-      // Resolve collisions using the actual boxes after flipping. If the stack reaches
-      // the top, try below the anchor instead of pushing text outside the canvas.
-      var y = preferred, below = false;
-      for (var k = 0; k < 8; k++) {
-        var clash = placed.find(function (r) { return x < r.right && x + rw > r.left && y < r.bottom && y + rh > r.top; });
-        if (!clash) break;
-        if (!below && clash.top < rh + 1) { below = true; y = preferred; continue; }
-        y = below ? clash.bottom + 1 : clash.top - rh - 1;
-        if (y > bottom) { y = preferred; break; }
+      var y = nearestTop(x, rw, rh, preferred);
+      var otherX = flip ? it.x + gap : it.x - gap - rw;
+      if (y !== preferred && otherX >= 0 && otherX + rw <= w - 1) {
+        var otherY = nearestTop(otherX, rw, rh, preferred);
+        if (otherY !== null && (y === null || Math.abs(otherY - preferred) < Math.abs(y - preferred))) {
+          x = otherX; y = otherY; flip = !flip;
+        }
       }
-      placed.push({ left: x, right: x + rw, top: y, bottom: y + rh });
+      if (y === null) y = preferred;
+      var index = placed.findIndex(function (r) { return r.top > y; });
+      placed.splice(index < 0 ? placed.length : index, 0, { left: x, right: x + rw, top: y, bottom: y + rh });
       // The leader still ends on the projected part when a neighbouring label moved this one vertically.
       var dx = it.x - (flip ? x + rw : x), dy = it.y - (y + rh / 2);
       it.el.classList.toggle("before-anchor", flip);
