@@ -128,12 +128,14 @@ must be finite at WebGL precision.
 | Field | Meaning |
 | --- | --- |
 | `projection` | `"perspective"` or `"orthographic"` |
-| `position`, `target`, `up` | Eye and orbit centre in world millimetres, and the camera's up direction. Each is an array of three finite numbers. The eye and target must differ. The up vector must be nonzero and independent of the viewing direction. |
+| `position`, `target`, `up` | Eye and orbit centre in world millimetres, and the camera's up direction. Each is an array of three finite numbers. The eye and target must differ. The up vector must be nonzero and independent of the viewing direction. The viewer normalizes it for orbit controls. |
+| `viewport_aspect` | Width divided by height of the drawing area when the camera was set. A finite positive number. If omitted, the viewer uses the current aspect ratio. |
 | `near`, `far`, `zoom` | Finite clipping distances in millimetres with `0 < near < far`, and a finite positive zoom factor. |
 | `left`, `right`, `bottom`, `top` | Orthographic bounds before zoom, in millimetres. Required for orthographic views with `left < right` and `bottom < top`. |
 | `view` | Highlighted preset name or `null`. Restoring the highlight does not rerun the preset. |
 | `auto_frame` | `null` for manual framing. Otherwise `min` and `max` bound the saved world box in millimetres, `dir` points from the target to the eye, `up` is an independent up direction and `aim` is the explicit target or `null` for the box centre. Each vector has three finite components with `min <= max` on each axis of the box. |
 
+Restoring a pose at a different `viewport_aspect` has the same effect as a resize before the first draw.
 On resize an auto-framed camera fits the saved box again, even if the new scene has different bounds. A manual camera
 keeps the eye, target and zoom. Its orthographic bounds keep their centre and height while their width follows the
 new aspect ratio. If the new aspect ratio would produce an invalid camera, the viewer keeps the last valid camera

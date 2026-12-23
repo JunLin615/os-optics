@@ -696,10 +696,12 @@
     var orthographic = camera.isOrthographicCamera;
     var tanV = orthographic ? 0 : Math.tan(camera.fov * Math.PI / 360) / FIT_MARGIN;
     var tanH = tanV * aspect;
-    var halfH = 0, halfV = 0;
+    var halfH = 0, halfV = 0, minAlong = 0, maxAlong = 0;
     for (var i = 0; i < 8; i++) {
       var c = new T.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(center);
       var along = c.dot(d);
+      minAlong = Math.min(minAlong, along);
+      maxAlong = Math.max(maxAlong, along);
       halfH = Math.max(halfH, Math.abs(c.dot(right)));
       halfV = Math.max(halfV, Math.abs(c.dot(trueUp)));
       if (!orthographic) distance = Math.max(distance, Math.abs(c.dot(right)) / tanH + along, Math.abs(c.dot(trueUp)) / tanV + along);
@@ -714,9 +716,11 @@
       pose.left = -half * aspect;
       pose.right = half * aspect;
     }
+    // An explicit aim can be well outside the box on either side of the viewing axis.
+    if (distance - maxAlong <= distance / 1000) distance = maxAlong * FIT_MARGIN;
     pose.position = center.clone().addScaledVector(d, distance);
     pose.near = distance / 1000;
-    pose.far = distance * 50;
+    pose.far = Math.max(distance * 50, (distance - minAlong) * FIT_MARGIN);
     return validPose(camera, aspect, pose) ? pose : null;
   }
 
@@ -810,6 +814,7 @@
       projection: c.isOrthographicCamera ? "orthographic" : "perspective",
       position: c.position.toArray(), target: this.controls.target.toArray(), up: c.up.toArray(),
       near: c.near, far: c.far, zoom: c.zoom, view: this.currentView,
+      viewport_aspect: c.userData.viewportAspect || this.width / this.height,
       auto_frame: f ? {
         dir: f.dir.toArray(), up: f.up.toArray(), min: f.box.min.toArray(), max: f.box.max.toArray(),
         aim: f.aim ? f.aim.toArray() : null
@@ -824,9 +829,15 @@
     return pose;
   };
 
-  function poseVector(v) {
+  function poseVector(v, direction) {
     if (!Array.isArray(v) || v.length !== 3 || !Number.isFinite(v[0]) || !Number.isFinite(v[1]) || !Number.isFinite(v[2])) return null;
     var vector = new T.Vector3().fromArray(v);
+    if (direction) {
+      // Rescale extreme directions before squaring components for the orbit or the fit.
+      var scale = Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2]));
+      if (!scale) return null;
+      if (scale < 1e-100 || scale > 1e100) vector.set(v[0] / scale, v[1] / scale, v[2] / scale);
+    }
     return Number.isFinite(vector.lengthSq()) ? vector : null;
   }
 
@@ -836,7 +847,16 @@
       dir.clone().normalize().cross(up.clone().normalize()).length() > Number.EPSILON;
   }
 
+  // Keep the centre and vertical scale of a manual orthographic view.
+  function resizeBounds(pose, aspect) {
+    var middle = (pose.left + pose.right) / 2;
+    var half = (pose.top - pose.bottom) / 2 * aspect;
+    pose.left = middle - half;
+    pose.right = middle + half;
+  }
+
   function applyProjection(c, aspect, pose) {
+    c.userData.viewportAspect = aspect;
     c.near = pose.near;
     c.far = pose.far;
     c.zoom = pose.zoom;
@@ -880,7 +900,8 @@
 
   function applyPose(viewer, c, pose) {
     viewer.useCamera(c);
-    c.up.copy(pose.up);
+    // OrbitControls builds its rotation from a unit up direction.
+    c.up.copy(pose.up).normalize();
     if (!c.up.equals(viewer.controlsUp) || viewer.controls.object !== c) viewer.makeControls();
     viewer.controls.target.copy(pose.target);
     c.position.copy(pose.position);
@@ -895,21 +916,28 @@
     if (!pose || (pose.projection !== "perspective" && pose.projection !== "orthographic")) return false;
     var c = pose.projection === "orthographic" ? this.orthographic : this.perspective;
     var aspect = this.width / this.height;
+    if (pose.viewport_aspect !== undefined && (!Number.isFinite(pose.viewport_aspect) || pose.viewport_aspect <= 0)) return false;
+    var resized = pose.viewport_aspect !== undefined && pose.viewport_aspect !== aspect;
     var saved = {
-      position: poseVector(pose.position), target: poseVector(pose.target), up: poseVector(pose.up),
+      position: poseVector(pose.position), target: poseVector(pose.target), up: poseVector(pose.up, true),
       near: pose.near, far: pose.far, zoom: pose.zoom, left: pose.left, right: pose.right, bottom: pose.bottom, top: pose.top
     };
     if (!validPose(c, aspect, saved)) return false;
     if (pose.view != null && (typeof pose.view !== "string" || !Object.prototype.hasOwnProperty.call(this.doc.camera_presets, pose.view))) return false;
     var f = pose.auto_frame, frame = null;
     if (f != null) {
-      var dir = poseVector(f.dir), frameUp = poseVector(f.up), min = poseVector(f.min), max = poseVector(f.max), aim = poseVector(f.aim);
+      var dir = poseVector(f.dir, true), frameUp = poseVector(f.up, true), min = poseVector(f.min), max = poseVector(f.max), aim = poseVector(f.aim);
       if (!validAxes(dir, frameUp) || !min || !max || min.x > max.x || min.y > max.y || min.z > max.z || (f.aim != null && !aim)) return false;
       frame = { dir: dir, up: frameUp, box: new T.Box3(min, max), aim: aim };
-      if (!fittedPose(c, aspect, dir, frameUp, frame.box, aim)) return false;
+      var fit = fittedPose(c, aspect, dir, frameUp, frame.box, aim);
+      if (!fit) return false;
+      if (resized) saved = fit;
+    } else if (resized && c.isOrthographicCamera) {
+      resizeBounds(saved, aspect);
+      if (!checkedProjection(c, aspect, saved)) return false;
     }
 
-    // Apply the saved eye now and refit only on resize.
+    // A transfer to a different aspect ratio must already fit on the first draw.
     applyPose(this, c, saved);
     this.autoFrame = frame;
     this.markView(pose.view || null);
@@ -1527,13 +1555,12 @@
       this.frame(f.dir, f.up, f.box, f.aim);
     } else {
       var c = this.camera, pose = { near: c.near, far: c.far, zoom: c.zoom };
-      if (c.isOrthographicCamera) {  // keep the centre and vertical scale, follow the aspect
-        var middle = (c.left + c.right) / 2;
-        var half = (c.top - c.bottom) / 2 * w / h;
-        pose.left = middle - half;
-        pose.right = middle + half;
+      if (c.isOrthographicCamera) {
+        pose.left = c.left;
+        pose.right = c.right;
         pose.top = c.top;
         pose.bottom = c.bottom;
+        resizeBounds(pose, w / h);
       }
       if (checkedProjection(c, w / h, pose)) applyProjection(c, w / h, pose);
     }

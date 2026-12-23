@@ -185,10 +185,12 @@ def test_public_camera_pose_preserves_manual_views_and_tracks_reader_changes(bro
         matrix = _assert_restored(page, pose)
         assert matrix[10] == pytest.approx(-(pose["far"] + pose["near"]) / (pose["far"] - pose["near"]))
         _resize(page, WINDOWS[2])
-        assert page.evaluate(GET_POSE)["position"] == pytest.approx(pose["position"], abs=POSE_TOLERANCE)
+        resized = page.evaluate(GET_POSE)
+        assert resized["position"] == pytest.approx(pose["position"], abs=POSE_TOLERANCE)
+        assert resized["viewport_aspect"] != pose["viewport_aspect"]
         # OrbitControls limits the polar angle of an orbit. A saved eye near the pole must still round-trip.
-        pose.update(position=[1e-4, 0, 1000], target=[0, 0, 0], up=[0, 0, 1], far=2000)
-        _assert_restored(page, pose)
+        resized.update(position=[1e-4, 0, 1000], target=[0, 0, 0], up=[0, 0, 1], far=2000)
+        _assert_restored(page, resized)
         page.evaluate("() => window.__opensciViewer.setView('iso')")
         assert page.evaluate(GET_POSE)["zoom"] == 1
         page.evaluate("() => window.__opensciViewer.setView('plane_zx')")
@@ -234,6 +236,7 @@ def test_public_camera_pose_is_detached_and_invalid_input_is_atomic(browser, pag
             {projection: "orthographic", left: 1, right: 1, bottom: -2, top: 2},
             {position: p.target}, {target: [1, 2]}, {position: [0, NaN, 0]}, {up: [0, 0, 0]},
             {up: [0, 0, 1], position: [0, 0, 1], target: [0, 0, 0]},
+            {viewport_aspect: 0}, {viewport_aspect: "2"}, {viewport_aspect: NaN},
             {near: 0}, {far: p.near}, {zoom: "1"}, {zoom: Infinity}, {view: "bogus"},
             {zoom: Number.MIN_VALUE}, {zoom: Number.MAX_VALUE}, {near: 1e-310},
             {projection: "orthographic", left: -1e308, right: 1e308, bottom: -2, top: 2},
@@ -249,6 +252,86 @@ def test_public_camera_pose_is_detached_and_invalid_input_is_atomic(browser, pag
           return failures;
         }""")
         assert problems == [] and not errors
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("view,manual", [("front", False), ("plane_yz", False), ("plane_yz", True)])
+def test_cross_page_restore_matches_a_resize_before_the_first_draw(browser, page_url, view, manual):
+    context, page, errors = _open(browser, page_url, WINDOWS[0], 1)
+    try:
+        other = context.new_page()
+        other.on("pageerror", lambda exc: errors.append(str(exc)))
+        other.set_viewport_size({"width": WINDOWS[2][0], "height": WINDOWS[2][1]})
+        other.goto(page_url)
+        other.wait_for_function("window.__opensciViewer !== undefined", timeout=PAGE_TIMEOUT_MS)
+        page.evaluate("name => window.__opensciViewer.setView(name)", view)
+        if manual:
+            page.locator("#stage canvas").first.hover()
+            page.mouse.wheel(0, -120)
+            page.wait_for_function("window.__opensciViewer.getCameraPose().auto_frame === null")
+        original = page.evaluate(GET_POSE)
+        _resize(page, WINDOWS[2])
+        expected = page.evaluate(GET_POSE)
+        state = other.evaluate(RESTORE_POSE, original)
+        assert state["drawn"] and state["controls"]
+        actual = other.evaluate(GET_POSE)
+        assert actual["auto_frame"] == expected["auto_frame"]
+        for key in ("position", "target", "zoom", "near", "far"):
+            assert actual[key] == pytest.approx(expected[key], abs=POSE_TOLERANCE)
+        if actual["projection"] == "orthographic":
+            w, h = other.evaluate(READ_POSE)["css"]
+            assert w * state["projection"][0] == pytest.approx(h * state["projection"][5])
+            for key in ("left", "right", "bottom", "top"):
+                assert actual[key] == pytest.approx(expected[key], abs=POSE_TOLERANCE)
+        assert not errors
+    finally:
+        context.close()
+
+
+def test_the_up_direction_has_the_same_orbit_for_any_scale(browser, page_url):
+    context, page, errors = _open(browser, page_url, WINDOWS[1], 1)
+    try:
+        page.evaluate("() => window.__opensciViewer.setView('beam_axis')")
+        pose = page.evaluate(GET_POSE)
+        pose.update(position=[0, -100, 0], target=[0, 0, 0], near=0.1, far=900, auto_frame=None, view=None)
+        box = page.locator("#stage canvas").first.bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        eyes = []
+        for length in (1, 2, 0.0001, 5e-162, 1e200):
+            assert page.evaluate("p => window.__opensciViewer.setCameraPose(p)", {**pose, "up": [0, 0, length]})
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x + 68, y, steps=4)
+            page.mouse.up()
+            eyes.append(page.evaluate(GET_POSE)["position"])
+        assert abs(eyes[0][0]) > 1 and abs(eyes[0][2]) < POSE_TOLERANCE
+        for eye in eyes[1:]:
+            assert eye == pytest.approx(eyes[0], abs=POSE_TOLERANCE)
+        assert not errors
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("view", ["plane_xy", "beam_axis"])
+def test_resize_keeps_all_corners_in_depth_even_when_the_aim_is_outside_the_box(browser, page_url, view):
+    context, page, errors = _open(browser, page_url, WINDOWS[0], 1)
+    try:
+        page.evaluate("name => window.__opensciViewer.setView(name)", view)
+        pose = page.evaluate(GET_POSE)
+        for z, size in ((-100, WINDOWS[1]), (1000, WINDOWS[2])):
+            pose["auto_frame"] = {"min": [-1, -1, -1], "max": [1, 1, 1], "dir": [0, 0, 1], "up": [0, 1, 0], "aim": [0, 0, z]}
+            assert page.evaluate("p => window.__opensciViewer.setCameraPose(p)", pose)
+            _resize(page, size)
+            assert page.evaluate(GET_POSE)["target"] == [0, 0, z]
+            corners = page.evaluate("""() => {
+              const c = window.__opensciViewer.camera, corners = [];
+              for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1])
+                corners.push(c.position.clone().set(x, y, z).project(c).toArray());
+              return corners;
+            }""")
+            assert np.max(np.abs(corners)) < 1
+        assert not errors
     finally:
         context.close()
 
