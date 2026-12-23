@@ -135,13 +135,18 @@ def _mount(sku: str, mount_kind: str, name: str, name_zh: str, visual, envelope,
 
 def mounts() -> list[dict[str, Any]]:
     lens_basis = {"holds.clear_aperture_mm": DATASHEET, "holds.retainer_depth_mm": CAD, "holds.rear_depth_mm": CAD}
+    # The XY frame surrounds the 22 mm opening. The sleeve covers the corners of the square cutout and
+    # leaves a circular bore centred at y = 0, z = 20. A single solid plate would block 8 mm of the beam.
+    xy_frame = [_box((-4, -22, 0), (4, 22, 9)), _box((-4, -22, 31), (4, 22, 42)),
+                _box((-4, -22, 9), (4, -11, 31)), _box((-4, 11, 9), (4, 22, 31)),
+                _cyl((-14, 0, 20), "x", 28, 16, "DARK", inner=11)]
     return [
         _mount("OS-MECH-TEST-LENS-MOUNT-FIXED-D25", "FIXED", "Test fixed lens mount 25.4 mm", "测试固定透镜架 25.4 mm",
                [_cyl((-5, 0, 20), "x", 10, 16, inner=11), _box((-5, -6, 0), (5, 6, 4))], ((-5, -16, 0), (5, 16, 36)),
                _holds(25.4, 0.0, 8.0, True, 22.0, 1.0, 1.0), lens_basis),
         _mount("OS-MECH-TEST-LENS-MOUNT-XY-D25", "XY_TRANSLATION", "Test XY translation lens mount 25.4 mm",
                "测试 XY 平移透镜架 25.4 mm",
-               [_box((-4, -22, 0), (4, 22, 42)), _cyl((-14, 0, 20), "x", 28, 15, "DARK", inner=11)],
+               xy_frame,
                ((-14, -22, 0), (14, 22, 42)), _holds(25.4, 0.0, 8.0, True, 22.0, 1.0, 1.0),
                {**lens_basis, "mechanism.TRANSVERSE_TRANSLATION.travel": DATASHEET},
                mechanisms=[_mechanism("TRANSVERSE_TRANSLATION", 1.0)]),
@@ -221,3 +226,13 @@ def fixture_document(name: str = OPENSCI_FIXTURE) -> dict[str, Any]:
     """The committed fixture parsed as JSON (a fresh, mutable copy)."""
 
     return json.loads(fixture_path(name).read_bytes())
+
+
+def solid_xy_document() -> dict[str, Any]:
+    """Recreate the pre-bore fixture for the obstruction and historical plan identity checks."""
+
+    document = fixture_document()
+    mount = next(i for i in document["identities"] if i["opensci_sku"] == "OS-MECH-TEST-LENS-MOUNT-XY-D25")
+    plate = [_box((-4, -22, 0), (4, 22, 42)), _cyl((-14, 0, 20), "x", 28, 15, "DARK", inner=11)]
+    mount["visual"] = [p.payload() for p in canonical_visual(VisualPrimitiveV1.model_validate(v) for v in plate)]
+    return seal_mechanical_document(document)

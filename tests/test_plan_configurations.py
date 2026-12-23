@@ -19,10 +19,12 @@ from types import SimpleNamespace
 
 import derive_helpers as h
 import pytest
+from mechanical_fixture import solid_xy_document
 from plan_helpers import MECHANICAL
 
 from os_optics import assembly_plan as ap
 from os_optics._vendor.shared_contracts.optical_design import ProjectDocumentV2
+from os_optics.assembly_plan.mechanical import canonical_mechanical_bytes
 from os_optics.cli import main
 from os_optics.client.shell_words import command_path
 from os_optics.local import json_api, load_public_catalog
@@ -347,13 +349,25 @@ def test_a_run_of_another_geometry_never_becomes_current(zoom):
 # ------------------------------------------------------------------------------------------------ unchanged plans
 
 
+def test_projects_without_configurations_keep_their_original_plan_identities(ordinary, tmp_path):
+    # Both identifiers bind the mechanical catalog digest, even for a plan with no mounted optics.
+    # Derive with the exact fixture that produced BASELINE, including its solid XY plate.
+    original = tmp_path / "solid.json"
+    original.write_bytes(canonical_mechanical_bytes(solid_xy_document()))
+    for name, expected in BASELINE.items():
+        case = getattr(ordinary, name)
+        code, derived = run("assembly", "plan", "derive", case.project, "--out", (tmp_path / name).as_posix(),
+                            "--mechanical", original.as_posix(), mechanical=False, catalog=case.catalog)
+        assert code == 0, derived
+        assert (derived["plan_id"], derived["content_digest"]) == expected
+
+
 def test_projects_without_configurations_and_ordinary_plans_are_unchanged(ordinary):
     for name in ("kingslake", "focus"):
         case = getattr(ordinary, name)
         assert FINDING not in {f["code"] for f in case.derived["findings"]}
         document = plan_document(case.plan)
         assert finding_of(document) is None
-        assert (case.derived["plan_id"], case.derived["content_digest"]) == BASELINE[name]
         assert case.derived["next_argv"] == today_next(case.derived["plan_dir"], case.catalog)
     # an ordinary run: directory freshness, as before
     run_dir = (ordinary.tmp / "ks-run").as_posix()
