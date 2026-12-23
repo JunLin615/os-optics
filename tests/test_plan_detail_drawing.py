@@ -145,6 +145,22 @@ def test_a_scene_with_a_holder_but_no_dimensionable_feature(reference):
         "drawable": False, "drawing_refusal": error.code.value, "drawing_reason": "NO_DIMENSIONABLE_FEATURE", "remedy": None}
 
 
+@pytest.mark.parametrize("hole", [(4097, 0), (0, 4097)])
+def test_drawability_refuses_a_hole_outside_the_detail_contract(reference, hole):
+    from os_optics.assembly import validate_assembly_layout
+
+    rev, ctx, package = reference
+    # A preview can address more board holes than a detail point can represent.
+    fixation = package.scene.fixations[0].model_copy(update={"board_holes": (hole,)})
+    scene = package.scene.model_copy(update={"fixations": (fixation,)})
+    projection = replace(project_plan(rev, ctx), package=replace(package, scene=scene))
+    with pytest.raises(AssemblyDrawingError) as caught:
+        project_plan_detail(projection.package, rev, ctx)
+    assert caught.value.code is DrawingErrorCode.DETAIL_DIMENSION_INVALID
+    assert drawability(rev, ctx, projection, validate_assembly_layout(package)) == {
+        "drawable": False, "drawing_refusal": "DETAIL_DIMENSION_INVALID"}
+
+
 def test_only_the_anchor_list_is_truncated():
     data = fx.with_declared_envelope(_anchor_content())
     envelope = fx.item(data, "env-1")

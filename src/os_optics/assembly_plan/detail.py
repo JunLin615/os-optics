@@ -28,6 +28,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from pydantic import ValidationError
+
 from .._vendor.shared_contracts.assembly_detail import (
     MEASURE_TOLERANCE_MM,
     AssemblyDetailPackageError,
@@ -48,6 +50,7 @@ from .._vendor.shared_contracts.assembly_detail import (
 from .._vendor.shared_contracts.assembly_preview import AssemblyPreviewPackageV1
 from .._vendor.shared_contracts.assembly_preview.scene import (OPTICAL_CENTRE_DATUM, AssemblyPreviewSceneV1, PartCategoryV1,
                                                                 SettingKindV1, SupportRelationV1)
+from ..assembly_drawing.errors import AssemblyDrawingError, DrawingErrorCode
 from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1, ItemIdentityKindV1, ItemRoleV1,
                        MountingV1, PlanFactBasisV1, PlanItemV1, SupplyReasonV1, SupplyV1)
 from .projection import SETTING_BASIS
@@ -296,7 +299,14 @@ def nothing_to_dimension(package: AssemblyPreviewPackageV1, revision: AssemblyPl
 def plan_dimensions(package: AssemblyPreviewPackageV1, revision: AssemblyPlanRevisionV1, context: Any) -> tuple[DimensionV1, ...]:
     """The dimensions of this revision's scene, or its refusal with the catalog-specific remedy."""
 
-    dimensions = assembly_detail_dimensions(package.scene)
+    try:
+        dimensions = assembly_detail_dimensions(package.scene)
+    except ValidationError as exc:
+        # A valid preview can refer to a hole beyond the detail format's index range.
+        problem = exc.errors(include_input=False, include_url=False)[0]
+        field = ".".join(map(str, problem["loc"]))
+        raise AssemblyDrawingError(DrawingErrorCode.DETAIL_DIMENSION_INVALID,
+                                   (f"Cannot represent {exc.title}.{field} in a drawing: {problem['msg']}",)) from None
     if not dimensions:
         raise nothing_to_dimension(package, revision, context)
     return dimensions
