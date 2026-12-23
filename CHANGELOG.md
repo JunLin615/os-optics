@@ -22,7 +22,9 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 
 - **Anchor-only assembly plans** (#142). When OpenSci mounts no optic, `derive` now sizes and centres the board
   on the non-source origins. A light source can stand beside the board without increasing the purchase size or
-  shifting the optics off the board. Plans with only light sources still use all origins.
+  shifting the optics off the board. Recentring an anchor-only plan uses the same rule. Plans with only
+  light sources still use all origins. A failed mounting attempt with no hardware placed also excludes
+  light sources from the candidate board footprint.
 
 ## 0.18.0
 

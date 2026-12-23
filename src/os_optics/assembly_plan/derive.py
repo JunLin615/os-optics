@@ -770,6 +770,13 @@ class _PlanBuilder(ChainBuilder):
             if not c.chain:
                 self.add_anchor(c)
 
+    def _board_origins(self) -> list[Vec3]:
+        """Use the same light-source exemption as PLACEMENT_OUTSIDE_BOARD, except on a source-only plan."""
+
+        non_sources = [c for c in self.project.components
+                       if self.classified[c.instance_id].supply_reason is not SupplyReasonV1.CUSTOMER_LIGHT_SOURCE]
+        return [tuple(c.nominal_pose.position_mm) for c in non_sources or self.project.components]
+
     def anchors_only(self, request: Any) -> None:
         """Centre the non-source origins on the smallest allowed board that holds their XY span with both edge margins.
         A source-only plan uses all origins. If no board fits, use the smallest allowed one and report placement findings."""
@@ -786,10 +793,7 @@ class _PlanBuilder(ChainBuilder):
                 {"reason": "OUTSIDE_SUPPORTED_RANGE", "requested_beam_height_mm": lift,
                  "supported_beam_height_mm": [policy.min_beam_height_mm, policy.max_beam_height_mm]},
             )
-        # The same light sources exempt from PLACEMENT_OUTSIDE_BOARD can stand beside the board.
-        non_sources = [c for c in self.project.components
-                       if self.classified[c.instance_id].supply_reason is not SupplyReasonV1.CUSTOMER_LIGHT_SOURCE]
-        points = [tuple(c.nominal_pose.position_mm) for c in non_sources or self.project.components]
+        points = self._board_origins()
         footprint = None if not points else (round(max(p[0] for p in points) - min(p[0] for p in points), SETTING_DECIMALS),
                                              round(max(p[1] for p in points) - min(p[1] for p in points), SETTING_DECIMALS))
         board, fits = self._smallest_board(footprint)
@@ -848,10 +852,11 @@ class _PlanBuilder(ChainBuilder):
                                         incidence_offset_mm=0.0 if incidence is None else incidence.offset_mm)
             chosen.append((optic, placed))
         boxes = [b for _, p in chosen if p.resolved for bs in chain_bodies(p.mount, p.post, p.holder, p.poses).values() for b in bs]  # type: ignore[arg-type]
-        points = [snap_vec(rotate(self.yaw, tuple(c.nominal_pose.position_mm))) for c in self.project.components]  # type: ignore[arg-type]
         if boxes:
             (x0, y0), (x1, y1) = plan_bounds(boxes)
         else:
+            # A draw recovery can request a mounting height no chain reaches. No hardware stands on the board.
+            points = [snap_vec(rotate(self.yaw, p)) for p in self._board_origins()]
             x0, y0, x1, y1 = (min(p[0] for p in points), min(p[1] for p in points), max(p[0] for p in points), max(p[1] for p in points))
         footprint = (round(x1 - x0, SETTING_DECIMALS), round(y1 - y0, SETTING_DECIMALS))
         board, fits = self._smallest_board(footprint)

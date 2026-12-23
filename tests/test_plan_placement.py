@@ -287,6 +287,18 @@ def test_placement_rules_follow_the_finding_rules(code):
         make_finding(code, ("cmp-1", "brd-1"), check=FindingCheckV1.PLAN_INTERFACES, source=FindingSourceV1.CHECK)
 
 
+def test_recentring_an_anchor_only_plan_keeps_its_lens_centred(tmp_path):
+    path = tmp_path / "anchor"
+    revision = derive(h.project("focus"), path, customer_owned=("L1",)).revision
+    plan = ap.open_plan(path, catalog=h.optical_catalog(), mechanical=MECHANICAL)
+    for sku, x in [(BOARD_150, 75), (BOARD_300, 150)]:
+        op = {"op": "set_board", "opensci_sku": sku, "recentre": True}
+        changed = plan.edit([op]).revision
+        assert changed.plan_id == revision.plan_id and not placement(changed.findings)
+        assert h.item(changed, instance="L1").placement.pose_in_lab.position_mm == pytest.approx([x, 75, 125])
+        assert h.item(changed, instance="SRC").placement.pose_in_lab.position_mm == pytest.approx([x - 200, 75, 125])
+
+
 def test_outside_levers_clear_the_finding(tmp_path, projects):
     focus = tmp_path / "focus.project.json"
     focus.write_text(json.dumps(h.project("focus").payload()), encoding="utf-8")
@@ -441,3 +453,6 @@ def test_source_only_board_keeps_the_span_and_centre_of_all_sources(tmp_path):
     held = derive(project, tmp_path / "sources").revision
     assert board_sku(held) == BOARD_300 and held.frame.translation_mm == pytest.approx([250, 55, 125])
     assert not placement(held.findings)
+    plan = ap.open_plan(tmp_path / "sources", catalog=h.optical_catalog(), mechanical=MECHANICAL)
+    centred = plan.edit([{"op": "set_board", "opensci_sku": BOARD_300, "recentre": True}]).revision
+    assert centred.frame.translation_mm == held.frame.translation_mm and not placement(centred.findings)
