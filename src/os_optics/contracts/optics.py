@@ -24,6 +24,7 @@ from .._vendor.shared_contracts.design_catalog.modulator import (
     MAX_MODULATOR_LEVELS,
     MAX_MODULATOR_PIXELS_PER_AXIS,
     MAX_MODULATOR_RESPONSES,
+    MAX_SUBPIXEL_OVERSAMPLING,
     jones_largest_field_gains,
 )
 from .polarization import JonesVector, PolarizationBasis
@@ -922,15 +923,41 @@ class ModulatorTableResponse(_OmitAbsent, StrictModel):
 ModulatorResponse = Annotated[ModulatorLinearResponse | ModulatorTableResponse, Field(discriminator="kind")]
 
 
-class ModulatorPattern(StrictModel):
+class ModulatorSubpixelField(StrictModel):
+    """The reflected field a pattern produces at ``wavelength_nm`` (vacuum), stated at ``oversampling`` ``(s_x, s_y)``
+    samples per pixel (the Project contract's ``SubpixelFieldV1``): the array whose bytes (a NumPy ``.npy`` file of
+    ``(rows s_y, columns s_x)`` complex a-a elements, or ``(rows s_y, columns s_x, 2, 2)`` whole reflection matrices) have
+    the SHA-256 ``sha256`` travels beside the request in the pattern store, like a pattern array. Sample ``(i, j)`` of
+    pixel ``(r, c)`` is entry ``[r s_y + i][c s_x + j]``, centred in the ``(i, j)``-th of ``s_x x s_y`` equal parts of the
+    pixel's active aperture (``a = pitch sqrt(fill_factor)``): ``x = x_c + ((j + 1/2) / s_x - 1/2) a_x``, ``y = y_r + (1/2 -
+    (i + 1/2) / s_y) a_y``."""
+
+    wavelength_nm: float = Field(gt=0)
+    oversampling: tuple[int, int]
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    data_kind: Literal["measured", "datasheet", "independently_computed", "assumed"]
+
+    @model_validator(mode="after")
+    def _samples(self) -> ModulatorSubpixelField:
+        if not all(1 <= s <= MAX_SUBPIXEL_OVERSAMPLING for s in self.oversampling):
+            raise ValueError(f"a sub-pixel field states 1 to {MAX_SUBPIXEL_OVERSAMPLING} samples per pixel along each axis")
+        return self
+
+
+class ModulatorPattern(_OmitAbsent, StrictModel):
     """What the modulator shows: every pixel ``uniform_value``, or the array whose bytes (a NumPy ``.npy`` file of
     ``rows x columns`` values) have the SHA-256 ``sha256``; ``content`` says what a value is (``phase_rad``: a phase in rad,
     ``levels``: a drive level, ``binary``: a mirror state, 1 on and 0 off). The request carries the digest, never the array:
-    the array travels beside it, keyed by its digest, so the Engine input hash binds the pattern's content."""
+    the array travels beside it, keyed by its digest, so the Engine input hash binds the pattern's content.
+    ``subpixel_fields``: the field an ``lcos_phase`` pattern produces finer than one pixel, at most one per wavelength
+    (``ModulatorSubpixelField``; omitted: the per-pixel model)."""
+
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("subpixel_fields",)
 
     content: Literal["phase_rad", "levels", "binary"]
     uniform_value: float | None = None
     sha256: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
+    subpixel_fields: tuple[ModulatorSubpixelField, ...] | None = Field(None, min_length=1, max_length=MAX_MODULATOR_RESPONSES)
 
     @model_validator(mode="after")
     def _one(self) -> ModulatorPattern:
@@ -941,6 +968,12 @@ class ModulatorPattern(StrictModel):
             raise ValueError("a uniform levels pattern shows a non-negative integer level")
         if value is not None and self.content == "binary" and value not in (0.0, 1.0):
             raise ValueError("a uniform binary pattern shows 0 or 1")
+        if self.subpixel_fields is not None:
+            if self.content == "binary":
+                raise ValueError("a binary pattern states no subpixel_fields")
+            waves = [f.wavelength_nm for f in self.subpixel_fields]
+            if len(set(waves)) != len(waves):
+                raise ValueError("a pattern states one sub-pixel field per wavelength")
         return self
 
 

@@ -384,6 +384,10 @@ the pixels are not square), `fill_factor` (default `1`, an ideal device: state t
   (an LCOS: `PHASE_RAD` `0`; a DMD: `BINARY` `1`, every mirror on), so the component runs as added; change it to show another. An LCOS
   shows `PHASE_RAD` phases or `LEVELS` drive levels (these need the phase response at the light's wavelength); a DMD shows `BINARY` mirror states (`1` on, `0` off). A modulator without a pattern, a pattern of a content the
   mechanism does not show, a missing file, a file whose SHA-256 differs and an array of the wrong shape or values are refused (`MODULATOR_PATTERN_*`).
+  An LCOS pattern may also state `subpixel_fields`: the field it produces finer than one pixel at one wavelength each,
+  `{wavelength_nm, oversampling: [s_x, s_y], file_name, sha256, data_kind, source?}`, a complex `.npy` array `[rows s_y, columns s_x]`
+  (each sample's a-a element) or `[rows s_y, columns s_x, 2, 2]` (each sample's whole reflection matrix) beside the Project, for example
+  from an os-optics-lc cell calculation with fringing fields (PHYSICS_SCOPE P10m). It is found, bound and refused as a pattern file is.
 * The ray trace (PHYSICS_SCOPE P10m) reflects `fill_factor` x the reflectance of the light; the rest is the element's unmodelled response. A DMD sends each mirror state's share of the beam's spot along the law of reflection about
   that state's tilted normal (an on beam and an off beam). An LCOS showing one value across the spot is a reflecting retarder; otherwise the field across the modulated axis reflects specularly and the modulated field is steered by the
   pattern's mean phase gradient (a blazed ramp of `P` pixels per 2 pi: `sin(theta) = lambda / (P x pitch)`). The pixel lattice and the pattern spread the light into diffraction orders the trace does not follow, so every DMD beam, the modulated LCOS beam,

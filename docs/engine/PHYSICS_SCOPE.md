@@ -3566,6 +3566,32 @@ response and is always the ideal element.
   computes how the coupled light divides among the orders (P10n). Not traced: a response that depends on the angle of
   incidence (a table holds at one angle).
 
+**Sub-pixel field.** An `LCOS_PHASE` pattern may state the field it produces finer than one pixel, one per wavelength
+(`SubpixelFieldV1` / `ModulatorSubpixelField` in `subpixel_fields`: `wavelength_nm`, `oversampling` `(s_x, s_y)` of 1 to
+16, a `.npy` file beside the Project bound by its SHA-256, `data_kind`), for example the fringing field and lateral
+director elasticity a liquid-crystal cell model resolves ([os-optics-lc #10](https://github.com/JunLin615/os-optics-lc/issues/10)).
+The samples tile each pixel's active aperture (`a = pitch sqrt(fill_factor)`) in `s_x x s_y` equal parts: sample `(i,
+j)` of pixel `(r, c)` is entry `[r s_y + i][c s_x + j]`, centred at `x_c + ((j + 1/2) / s_x - 1/2) a_x`, `y_r + (1/2 - (i +
+1/2) / s_y) a_y` (sample columns along `+X`, sample rows along `-Y`, as the pixels). The gaps of a fill factor below 1
+stay dark; a field over the whole pitch cell, gaps included, is a device of fill factor 1 whose field states the gaps'
+amplitude. The array is complex (or real): `(rows s_y, columns s_x)` states each sample's a-a element (the b axis
+reflected unmodulated), `(rows s_y, columns s_x, 2, 2)` each sample's whole matrix `[[aa, ab], [ba, bb]]`, relative to an
+ideal mirror scaled by `sqrt(R)` as `M_g` is. At the light's wavelength the field takes the place of the pixels' values;
+elsewhere the per-pixel model holds. It combines with a stated reflection matrix only as a whole matrix per sample: an
+a-a field beside a response that states `M_g` at its wavelength is refused, since it would leave each sample's b row
+undefined. The lowering (`local/patterns.py`) and the analysis refuse a field of another shape, with values that are
+not finite, or with a sample that is not passive (a modulus or a largest singular value above `1 + JONES_PASSIVITY_TOL`;
+within it a sample is scaled to 1, `subpixel_jones`). A run copies the file beside `project.json`; absent, every payload,
+Engine input hash and result is as before (the field is omitted when unset).
+
+* The trace takes such a device as patterned, whatever its pixels show: the structure inside each pixel diffracts too.
+  The modulated beam follows the ramp of each pixel's mean a-a sample (the phase its zero order carries,
+  `subpixel_trace`) and is bounded by the most a sample's a output carries, `fill R aa_max^2 |j_a|^2` (with coupling,
+  by Cauchy-Schwarz, `fill R min(1, aa_max^2 + ab_max^2) |J|^2`). The orthogonal beam keeps a known specular power
+  where every sample's b row is the same (the a-a form's ideal `(0, 1)`), else it is bounded by `|J|^2` times the
+  largest squared b row norm. Their issues carry `subpixel_field` `MODULATOR_SUBPIXEL_FIELD`; how the light divides
+  among the orders is `results modulator`'s (P10n).
+
 A beam whose optical path is undefined passes an unstated delay (`modulator_open_<kind>`): two beams' phase difference
 through it is open, and network exports through any modulator are refused (`PHASE_UNDEFINED_MODULATOR`). Each issue is
 reported once per surface, wavelength and cause. Not traced: diffraction by the pixel grid and by the pattern into other
@@ -3591,6 +3617,10 @@ its thickness.
   `R max |aa|^2` and the orthogonal one by `R max |ba|^2` with the coupling named, and a b row the same on every level
   keeps the orthogonal power known; a Project without the fields keeps the Engine input and Project hashes recorded
   before they existed.
+* A sub-pixel field (`tests/test_modulator_subpixel.py`): a uniform phase whose field holds two values within each pixel
+  bounds the modulated beam by `fill R aa_max^2` and names the field, a blaze stated only by its field steers by its
+  ramp (`1e-6`), a field whose array the trace was not given is refused, and the lowering refuses a field of the wrong
+  shape, non-finite, not passive, of another digest, missing, or of the a-a form beside a stated matrix.
 
 ## P10n. Modulator field: focal pattern, directions and orders of a pixelated modulator
 
@@ -3614,6 +3644,21 @@ coherent `field_a = (aa j_a + ab j_b) g` and `field_b = (ba j_a + bb j_b) g`; un
 polarization, `field_a`, `field_b` and, where `M` couples them, `field_ab = ab g / sqrt 2` (the a output from the incident b) and
 `field_ba`; `DEVICE_PLANE` adds the matrices (`jones_aa`, `jones_ab`, `jones_ba`, `jones_bb`), the summary `reflection_matrix`
 `STATED` and the assumption of a stated polarization change.
+A pattern's sub-pixel field at the light's wavelength (P10m) takes the place of the pixels' values: each beam is sampled at the field's
+sample centres instead of the pixel centres (each sample lit over its `pitch / s` share of the pitch cell, so the incident power on the
+array and every relative value keep their meaning), each sample multiplies it by its a-a element (or maps it by its matrix, as `M_g`
+above) and radiates its part of the aperture, `sinc(a_x (alpha - alpha_0) / (s_x lambda)) sinc(a_y (beta - beta_0) / (s_y lambda))`, from
+its own position. The power normalization takes each sample of a pixel as a state on the pixel lattice: a pair of samples weights the
+lattice's Fourier coefficients of the obliquity-weighted sample envelope by `exp(-i k ((alpha - alpha_0) dx + (beta - beta_0) dy))` of
+their offset, so the hemisphere still holds the delivered fraction (`fill_factor (|J_a|^2 <|aa|^2> + |J_b|^2)` over the samples). A field
+equal on every sample of a pixel is the per-pixel model's by construction: the samples' envelopes sum to the pixel's, `sum_j (a / s)
+sinc(a alpha / (s lambda)) exp(-i k alpha dx_j) = a sinc(a alpha / lambda)`, term by term in the normalization too; what differs is the
+incident beam, taken at the samples instead of held over each pixel. The beam-radius domain stays four pixel pitches. `DEVICE_PLANE`
+maps are then `[sample rows][sample columns]` at the samples' `x_mm` / `y_mm` with the samples' elements (`subpixel_aa`, and
+`subpixel_ab` / `subpixel_ba` / `subpixel_bb` of a whole matrix); the summary's `subpixel_field` states the wavelength, sampling, form
+(`AA` or `MATRIX`), digest, the samples' aperture and the RMS difference between each pixel's mean a-a sample and the pattern's per-pixel
+a-a element over the region, the analysis's settings and conventions name the field, and the assumptions read the stated field's in place
+of "no fringing fields" and "the incident field taken at the pixel centres".
 Unpolarized light puts half its power in each. A beam whose polarization the run does not know (followed with its power bounded and no
 field, or with an open relative phase) is not taken as unpolarized: every summed relative power states its interval over every
 polarization, `[min(P_a, P_b), max(P_a, P_b)]` per such beam (its two components add in irradiance, so the interval is exact), with
@@ -3652,7 +3697,7 @@ reflectance taken as 1; `INCIDENT_POWER_UNKNOWN`: a beam's power bound), else un
 power on the array.
 
 **Validity.** Scalar diffraction of a thin pixelated plane: no fringing fields, pixel crosstalk or polarization change besides the LCOS
-projection. Each beam's radius along each pixel axis is at least four pitches (`beam_radius_pitches`); below, the field varies within a pixel and
+projection, apart from what a pattern's sub-pixel field states at its samples (finer structure is not resolved). Each beam's radius along each pixel axis is at least four pitches (`beam_radius_pitches`); below, the field varies within a pixel and
 every value but the incident power is `OUT_OF_MODEL_SCOPE` (`BEAM_BELOW_PIXEL_SCALE`), an estimate. At four pitches a uniform pattern's strongest
 order lies within 1 % of its wide-beam value (fill factor 0.9: 0.9 %; 3.6 % at two pitches, 0.4 % at six, 0.13 % at ten). `FOURIER_LENS` is paraxial about the reference direction: a marginal sine (region half diagonal over `f` plus the grid's largest
 sine) above 0.2 puts its maps out of the model's domain (`NA_ABOVE_SCALAR_LIMIT`). `COLLECTION` holds in the far field only: it
@@ -3682,7 +3727,15 @@ far field, out of its domain inside a Rayleigh range; the hemisphere total again
 incidence the analysis's orthogonal fraction times the reflectance equals the trace's known orthogonal power (1e-9); a beam of unknown
 polarization bounded exactly by the beam all modulated and all orthogonal (1e-9), and in a run (an upstream device without a stated
 reflectance) the order table not known and the stated case inside the bounds; beams of 2 to 20 um on 8 um pixels, on a pixel centre and on a
-corner, put their `erf` integral over the array on it (1e-6), never more than their power.
+corner, put their `erf` integral over the array on it (1e-6), never more than their power. `tests/test_modulator_subpixel.py`: a field
+at one sample per pixel equal to the pixels' values reproduces `DEVICE_PLANE`, `ORDERS` and `FOURIER_LENS` bit for bit, and a whole
+matrix per sample the per-level matrix's fields (1e-13); a piecewise-constant field at 2 x 2, 4 x 4 and 3 x 2 samples per pixel gives the
+per-pixel propagating integral and far field to rounding (1e-13, 1e-12), and end to end, under a beam whose field changes by at most 2e-7
+across a pixel, the per-pixel orders and focal map within 1e-6; the samples' lattice quadrature against a direct sum over the hemisphere
+for a random field (1e-4); the documented sample positions and the device-plane power; an 8-pixel blaze at 4 x 4 samples, 2 um pixels,
+500 nm: the staircase's orders against the samples' Fourier series (5e-6, first order 0.9604 renormalized), and the staircase smoothed
+by a Gaussian of 0.8 um across its flyback loses 0.22 of its first order (0.7400) and puts 0.031 in the zero order, as the series predicts
+(5e-6); the per-pixel model, holding the beam over each pixel, is within 5e-4 of the staircase's samples.
 
 ## P10. Tracer semantics
 

@@ -1396,7 +1396,7 @@ beam behind a TE / TM response, whose relative phase is open): it is never taken
 
 | `output.kind` | Fields | Result |
 | --- | --- | --- |
-| `DEVICE_PLANE` (default) | -- | the reflected field at the pixel centres of the region (`arrays.device_plane`) |
+| `DEVICE_PLANE` (default) | -- | the reflected field at the pixel centres of the region, or at the samples of a pattern's sub-pixel field (`arrays.device_plane`) |
 | `FOURIER_LENS` | `focal_length_mm`, `half_extent_mm` (one or `[u, v]`), `samples` (one or `[u, v]`, 3 to 2049) | the back focal plane of an ideal lens: `focal_plane` (`u_mm`, `v_mm`, `relative_irradiance_per_mm2`; `field_a` / `field_b` with `include_complex_field`), `grid_relative_power` and `grid_power_W` |
 | `DIRECTIONS` | `half_extent_sine` (one or `[alpha, beta]`) about the specular direction, `samples` | `directions` (relative density per unit direction cosine and per bin), `grid_relative_power`, `grid_power_W` |
 | `ORDERS` | `period_px` `[columns, rows]` of a periodic pattern, `max_order` (one or `[p, q]`) | `orders` (`rows`: `p`, `q`, `alpha`, `beta`, `gamma`, `propagating`, `relative_power`, absolute power), `table_relative_power`, `table_power_W` |
@@ -1451,7 +1451,8 @@ state, or `M^2` above 1), `MODULATOR_FIELD_BEAM_POWER_UNKNOWN`, `MODULATOR_FIELD
 
 **Limits.** Scalar Fraunhofer diffraction of a thin pixelated plane, one wavelength per analysis: no fringing fields, pixel crosstalk, or
 polarization change besides the LCOS projection on its modulated axis and, where its `TABLE` response states it, each level's reflection
-matrix (`PHYSICS_SCOPE.md`, P10m and P10n); several beams add in irradiance. `COLLECTION` projects each direction straight
+matrix (`PHYSICS_SCOPE.md`, P10m and P10n), except what a pattern's sub-pixel field states at its samples (then sampled and propagated
+at that resolution; `DEVICE_PLANE` reports the samples); several beams add in irradiance. `COLLECTION` projects each direction straight
 from the beam's spot to the plane, so an element of the run between the device and the plane's active area (a physical surface or another absorbing
 plane) is refused rather than ignored, and holds in the far field of the beams on the device only (above). The run itself follows only the device's specular or uniform-state reflection (`PHYSICS_SCOPE.md`, P10m); a
 diffraction order is a result of this analysis and does not propagate further through the Project. So the run states the power of every beam it

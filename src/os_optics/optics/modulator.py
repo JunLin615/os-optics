@@ -24,6 +24,11 @@ normal its +Z, the outward normal of the active face. Coordinates ``(u, v)`` are
   cis(psi)]]`` relative to an ideal mirror (``contracts.optics.ModulatorTableResponse``); without it ``M = diag(A cis(phi),
   1)``, the ideal thin element. ``field_gains`` gives each matrix's largest and smallest power gain (its squared singular
   values).
+* Sub-pixel field (``SubpixelFieldG``, ``subpixel_at``): a pattern may state the field it produces at ``(s_x, s_y)``
+  samples per pixel (``contracts.optics.ModulatorSubpixelField``). The samples tile each pixel's active aperture (``a =
+  pitch sqrt(fill_factor)``) in equal parts, centred at ``subpixel_offsets`` from the pixel's centre (sample columns along
+  +u, sample rows along -v); ``subpixel_problem`` checks an array, ``subpixel_jones`` gives each sample's matrix (the a-a
+  form: ``diag(aa, 1)``) and ``subpixel_trace`` the per-pixel mean field and the row bounds the ray trace reads.
 * A beam's spot (``Spot``, ``beam_spot``): the Gaussian irradiance a beam lays on the device plane, read out to
   ``SPOT_EXTENT_RADII`` beam radii. Its power is shared among pixel states on a grid of cells that tile the pixels (each a
   block of whole pixels, a pixel or an equal part of one, at most ``1 / CELLS_PER_RADIUS`` of a beam radius across along each
@@ -44,12 +49,12 @@ Every step is ``+ - x /`` and ``sqrt``, and the angles go through ``math.exact_t
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from numpy.typing import NDArray
 
-from ..math.exact_trig import cis, cos_sin
+from ..math.exact_trig import atan2, cis, cos_sin
 from ..math.exact_trig import exp as exact_exp
 from ..math.vectors import correctly_rounded_sum, cross, dot, normalize
 
@@ -294,6 +299,127 @@ def pattern_jones(content: str, values: Array, response: ModulatorResponseG | No
     if content != "levels" or response is None or not response.states_jones:
         return None
     return level_jones(values, response)
+
+
+@dataclass(frozen=True)
+class SubpixelTrace:
+    """What the ray trace reads of a sub-pixel field (``subpixel_trace``): each pixel's mean a-a element's phase
+    (``mean_phase``, ``[row][column]``, rad: the phase the pixel's zero-order field has), the largest a-a modulus
+    (``aa_max``) and coupling modulus (``ab_max``) over the samples, the largest squared norm of a sample's ``b`` output row
+    (``b_row_max2``) and, when every sample's ``b`` row is the same, that row (``b_row``; ``None``: the rows differ)."""
+
+    mean_phase: Array
+    aa_max: float
+    ab_max: float
+    b_row_max2: float
+    b_row: tuple[complex, complex] | None
+
+
+@dataclass(frozen=True)
+class SubpixelFieldG:
+    """A pattern's field stated finer than one pixel at one vacuum wavelength (``contracts.optics.ModulatorSubpixelField``):
+    ``oversampling`` ``(s_x, s_y)`` samples per pixel and the array of the pattern store with the SHA-256 ``sha256``:
+    ``values``, a read-only ``complex128`` array ``(rows s_y, columns s_x)`` of a-a elements or ``(rows s_y, columns s_x, 2,
+    2)`` of whole matrices (``None``: a scene lowered without the pattern store); ``trace`` what the ray trace reads of it."""
+
+    wavelength_nm: float
+    oversampling: tuple[int, int]
+    sha256: str
+    data_kind: str
+    values: CArray | None = field(default=None, compare=False, repr=False)
+    trace: SubpixelTrace | None = field(default=None, compare=False, repr=False)
+
+    @property
+    def whole_matrix(self) -> bool:
+        """Whether the field states each sample's whole matrix (else its a-a element, the b axis reflected unmodulated)."""
+        return self.values is not None and self.values.ndim == 4
+
+
+def subpixel_at(fields: tuple[SubpixelFieldG, ...], wavelength_nm: float) -> SubpixelFieldG | None:
+    """The sub-pixel field stated at the vacuum wavelength ``wavelength_nm`` (``None``: none holds there; the tolerance of
+    ``response_at``)."""
+
+    for stated in fields:
+        if abs(stated.wavelength_nm - wavelength_nm) <= RESPONSE_WAVELENGTH_REL_TOL * stated.wavelength_nm:
+            return stated
+    return None
+
+
+def subpixel_offsets(samples: int, aperture_mm: float) -> Array:
+    """The centres of ``samples`` equal parts of an aperture ``aperture_mm`` wide, from its centre, ascending:
+    ``((j + 1/2) / samples - 1/2) aperture``."""
+
+    return ((np.arange(samples) + 0.5) / samples - 0.5) * aperture_mm
+
+
+def subpixel_problem(values: NDArray, oversampling: tuple[int, int], pixel_count: tuple[int, int], tolerance: float) -> str | None:
+    """Why ``values`` is no sub-pixel field of a device of ``pixel_count`` (``None``: it is): its shape is ``(rows s_y,
+    columns s_x)`` or that and ``(2, 2)``, it holds finite complex or real numbers, and every sample is passive: an a-a
+    modulus, or a matrix's largest singular value, at most ``1 + tolerance``."""
+
+    sx, sy = oversampling
+    columns, rows = pixel_count
+    grid = (rows * sy, columns * sx)
+    shape = tuple(np.shape(values))
+    if shape not in (grid, (*grid, 2, 2)):
+        return (f"its shape is {list(shape)}; a field of {sx} x {sy} samples per pixel on {rows} x {columns} pixels is {list(grid)} "
+                f"(a-a elements) or {[*grid, 2, 2]} (whole matrices)")
+    if np.asarray(values).dtype.kind not in "fc":
+        return f"it holds complex (or real) numbers, not {np.asarray(values).dtype}"
+    with np.errstate(over="ignore", invalid="ignore"):
+        field_values = np.asarray(values, dtype=np.complex128)
+        if not bool(np.all(np.isfinite(field_values.real)) and np.all(np.isfinite(field_values.imag))):
+            return "its values are not all finite"
+    if field_values.ndim == 2:
+        largest = float(np.max(field_values.real ** 2 + field_values.imag ** 2)) if field_values.size else 0.0
+    else:
+        gains, _ = field_gains(JonesLevels(field_values[..., 0, 0], field_values[..., 0, 1], field_values[..., 1, 0], field_values[..., 1, 1]))
+        largest = float(np.max(gains)) if gains.size else 0.0
+    if math.sqrt(largest) > 1.0 + tolerance:
+        return f"it is not passive: a sample reflects up to {math.sqrt(largest):.12g} of the field (above 1)"
+    return None
+
+
+def subpixel_jones(values: CArray) -> JonesLevels:
+    """Each sample's reflection matrix (``values`` a sub-pixel field's array, or a part of it of the same form): the a-a form
+    is ``diag(aa, 1)``. A sample above passivity (within the contract's tolerance) is scaled back to it: an a-a element to
+    modulus 1, a whole matrix to a largest singular value of 1 (as ``level_jones``)."""
+
+    values = np.asarray(values, dtype=np.complex128)
+    if values.ndim == 2:
+        modulus2 = values.real * values.real + values.imag * values.imag
+        aa = np.where(modulus2 > 1.0, values / np.sqrt(np.maximum(modulus2, 1.0)), values)
+        zero = np.zeros(values.shape, dtype=np.complex128)
+        return JonesLevels(aa, zero, zero, np.ones(values.shape, dtype=np.complex128))
+    matrices = JonesLevels(values[..., 0, 0], values[..., 0, 1], values[..., 1, 0], values[..., 1, 1])
+    largest, _ = field_gains(matrices)
+    if bool(np.any(largest > 1.0)):
+        scale = np.where(largest > 1.0, 1.0 / np.sqrt(np.maximum(largest, 1.0)), 1.0)
+        matrices = JonesLevels(matrices.aa * scale, matrices.ab * scale, matrices.ba * scale, matrices.bb * scale)
+    return matrices
+
+
+def subpixel_trace(values: CArray, oversampling: tuple[int, int]) -> SubpixelTrace:
+    """What the ray trace reads of a sub-pixel field (``SubpixelTrace``): the mean of each pixel's ``s_x s_y`` a-a samples
+    (summed in a fixed order: the same bits in every runtime) gives its phase (``atan2``), and the samples' moduli the
+    bounds."""
+
+    sx, sy = oversampling
+    m = subpixel_jones(values)
+    total = np.zeros((m.aa.shape[0] // sy, m.aa.shape[1] // sx), dtype=np.complex128)
+    for i in range(sy):
+        for j in range(sx):
+            total = total + m.aa[i::sy, j::sx]
+    mean = total / (sx * sy)
+
+    def most(z: CArray) -> float:
+        return float(np.max(z.real * z.real + z.imag * z.imag)) if z.size else 0.0
+
+    b_row2 = m.ba.real * m.ba.real + m.ba.imag * m.ba.imag + m.bb.real * m.bb.real + m.bb.imag * m.bb.imag
+    first = (complex(m.ba.flat[0]), complex(m.bb.flat[0]))
+    uniform = bool(np.all(m.ba == first[0]) and np.all(m.bb == first[1]))
+    return SubpixelTrace(atan2(mean.imag, mean.real), math.sqrt(most(m.aa)), math.sqrt(most(m.ab)), float(np.max(b_row2)),
+                         first if uniform else None)
 
 
 def field_gains(m: JonesLevels) -> tuple[Array, Array]:
@@ -598,6 +724,7 @@ def modulated_basis(d: Array, axis: Array, zero_tol: float) -> tuple[Array, Arra
 
 
 __all__ = ["CELLS_PER_RADIUS", "DEG_TO_RAD", "JONES_FIELDS", "JonesLevels", "MAX_SPOT_PIXELS", "ModulatorResponseG", "PhaseRamp", "PixelRoi", "RESPONSE_WAVELENGTH_REL_TOL",
-           "SPOT_EXTENT_RADII", "Spot", "beam_spot", "binary_shares", "box_spot", "crop", "dmd_normals", "field_gains", "footprint_pixels", "illuminated_roi",
+           "SPOT_EXTENT_RADII", "Spot", "SubpixelFieldG", "SubpixelTrace", "beam_spot", "binary_shares", "box_spot", "crop", "dmd_normals", "field_gains", "footprint_pixels", "illuminated_roi",
            "in_plane_axis", "level_jones", "level_phases", "levels_problem", "modulated_basis", "pattern_jones", "pattern_phases", "phase_ramp", "pixel_centers",
-           "pixel_values", "response_at", "spot_irradiance", "spot_value", "state_shares", "tilted_normal", "weighted_share", "wrap_phase"]
+           "pixel_values", "response_at", "spot_irradiance", "spot_value", "state_shares", "subpixel_at", "subpixel_jones", "subpixel_offsets", "subpixel_problem",
+           "subpixel_trace", "tilted_normal", "weighted_share", "wrap_phase"]

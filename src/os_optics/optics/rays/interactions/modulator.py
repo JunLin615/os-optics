@@ -34,6 +34,7 @@ from ...modulator import (
     shown_value,
     spot_value,
     state_shares,
+    subpixel_at,
 )
 from ...polarization import apply_interface, s_axis
 from ...polarization.phases import mirror_reflection
@@ -48,6 +49,7 @@ from ..records import (
     MODULATOR_PATTERN_NOT_SUPPLIED,
     MODULATOR_POLARIZATION_COUPLED,
     MODULATOR_POWER_BOUNDED,
+    MODULATOR_SUBPIXEL_FIELD,
     SINK_UNMODELLED_RESPONSE,
     ZERO_POWER,
 )
@@ -64,6 +66,13 @@ PATTERN_DIFFRACTION_WHY = ("its pattern sends the modulated light into diffracti
 ORTHOGONAL_PATTERN_WHY = ("its stated reflection matrix gives the orthogonal output a different value on the levels its pattern shows, so "
                           "the pattern spreads that light into diffraction orders too (the modulator analysis, MODULATOR_FIELD, computes "
                           "them) and the bound takes the most that output carries over those levels")
+#: Why the beams of a device whose pattern states its field finer than one pixel are bounded (the issues' messages).
+SUBPIXEL_WHY = ("its pattern states the field finer than one pixel, whose structure inside the pixels spreads the modulated light into "
+                "diffraction orders too: the steered beam follows the ramp of each pixel's mean field and is bounded by the most any sample "
+                "reflects, and the modulator analysis (MODULATOR_FIELD) computes the orders")
+SUBPIXEL_ORTHOGONAL_WHY = ("its pattern's field, stated finer than one pixel, gives the orthogonal output a different value across the samples, "
+                           "so it spreads that light into diffraction orders too (the modulator analysis, MODULATOR_FIELD, computes them) and "
+                           "the bound takes the most that output carries over the samples")
 #: Why a modulator beam's bound holds coupled light (the issue's message, after the diffraction reason).
 COUPLING_WHY = ("the device's stated reflection matrix moves light between the polarizations differently on the levels its pattern "
                 "shows, so the bound takes the most either output carries over those levels")
@@ -110,6 +119,7 @@ class _DeviceBeam:
     aoi_deg: float
     diffracted: bool = False  # the lattice or the pattern spreads its light into orders (MODULATOR_DIFFRACTION_IN_ANALYSIS)
     coupled: bool = False  # its bound holds light a stated reflection matrix moves between the polarizations (MODULATOR_POLARIZATION_COUPLED)
+    subpixel: bool = False  # it leaves a device whose pattern states its field finer than one pixel (MODULATOR_SUBPIXEL_FIELD)
 
 
 @dataclass(eq=False)
@@ -140,6 +150,12 @@ class ModulatorInteractions:
                 "trace a scene lowered with the pattern store (lower_scene(patterns=), os_optics.evaluate(patterns=), a run's "
                 "RunResults.patterns)"), location=f"surface:{surf.surface_id}", reason=MODULATOR_PATTERN_NOT_SUPPLIED,
                 sha256=m.pattern.sha256)
+        unread = next((f for f in m.pattern.subpixel_fields if f.values is None), None)
+        if unread is not None:
+            raise EngineInputError(ErrorCode.INVALID_INPUT, (
+                f"the modulator {surf.owner_id} shows a pattern whose sub-pixel field file {unread.sha256} this trace was not given: "
+                "trace a scene lowered with the pattern store"), location=f"surface:{surf.surface_id}",
+                reason=MODULATOR_PATTERN_NOT_SUPPLIED, sha256=unread.sha256)
         from_pos, same_side = interfaces.side(pk, surf, h)
         if not from_pos:
             self.accounting.issue(make_issue(ErrorCode.BLOCKED_BY_BACK_SIDE, Status.WARNING, "the beam hits the back of a modulator and is blocked",
@@ -209,7 +225,15 @@ class ModulatorInteractions:
         Drive levels through a table response that states its reflection matrix (``ModulatorResponseG.states_jones``): a
         uniform level reflects ``M (j_a, j_b)`` (``_lcos_matrix_beam``); under a pattern the modulated beam is bounded by the most
         ``|aa j_a + ab j_b|`` over the levels shown, its ramp the a-a element's phase ``phi + psi``, and the orthogonal beam is
-        ``_lcos_orthogonal_beam``'s: the coupled light stays in the bounds, never dropped."""
+        ``_lcos_orthogonal_beam``'s: the coupled light stays in the bounds, never dropped.
+
+        A pattern that states its field finer than one pixel at the light's wavelength (``optics.modulator.SubpixelFieldG``)
+        is taken as a pattern whatever its pixels show, since the structure inside each pixel diffracts too: the modulated
+        beam follows the ramp of each pixel's mean a-a sample (``SubpixelTrace.mean_phase``) and is bounded by the most a
+        sample's a output carries (``aa_max |j_a|``; with coupling, Cauchy-Schwarz ``|J| sqrt(aa_max^2 + ab_max^2)``, at most
+        ``|J|``); the orthogonal beam keeps a known specular power where every sample's b output row is the same (the a-a
+        form's ideal ``(0, 1)``), else it is bounded by ``|J|`` times the largest b row norm. Both issues carry
+        ``subpixel_field = MODULATOR_SUBPIXEL_FIELD``; ``MODULATOR_FIELD`` computes the orders from the samples."""
         cfg = self.cfg
         fill, reflectance = m.fill_factor, (1.0 if m.reflectance is None else m.reflectance)
         unstated = "it states no reflectance" if m.reflectance is None else ""
@@ -240,7 +264,9 @@ class ModulatorInteractions:
 
         open_split = "the beam's polarization is not known, nor therefore how its power divides between the modulated and the orthogonal component"
         jones_table = m.pattern.content == "levels" and response is not None and response.states_jones
-        if value is not None:
+        finer = subpixel_at(m.pattern.subpixel_fields, pk.wavelength_nm) if m.pattern.subpixel_fields else None
+        trace = None if finer is None else finer.trace
+        if value is not None and trace is None:
             phase, amplitude = None, 1.0
             matrix: JonesLevels | None = None
             if m.pattern.content == "phase_rad" or (response is not None and levels_problem(np.array([value]), response) is None):
@@ -270,10 +296,13 @@ class ModulatorInteractions:
         if pk.polarization_open:  # (magnitudes with an arbitrary relative phase: either component may carry all the power)
             j_a = j_b = open_power = np.sqrt(np.array([power2(row) for row in pk.jones])).astype(np.complex128)
         shown_jones: JonesLevels | None = None
-        if jones_table and values is not None and levels_problem(values, response) is None:  # type: ignore[arg-type]
+        if trace is None and jones_table and values is not None and levels_problem(values, response) is None:  # type: ignore[arg-type]
             levels = np.flatnonzero(np.bincount(np.asarray(values, dtype=np.float64).astype(np.intp).ravel(), minlength=response.levels))  # type: ignore[union-attr]
             shown_jones = level_jones(levels.astype(np.float64), response)  # type: ignore[arg-type]
-        if shown_jones is None:
+        if trace is not None:
+            beams = [self._subpixel_orthogonal_beam(pk, trace, j_a, j_b, open_power, reflected, scale, alive, mirrored, d_spec, unstated,
+                                                    open_split, lattice, aoi, fill * reflectance)]
+        elif shown_jones is None:
             why_b = open_split if pk.polarization_open else unstated or (LATTICE_DIFFRACTION_WHY if lattice else "")
             jones, e1, e2 = reflected(np.stack([np.zeros_like(j_b), j_b], axis=1) * scale)
             beams = [_DeviceBeam("orthogonal", d_spec, e1, e2, jones, alive, mirrored, not why_b, fill * reflectance, np.zeros_like(pk.opl),
@@ -282,7 +311,9 @@ class ModulatorInteractions:
             beams = [self._lcos_orthogonal_beam(pk, shown_jones, j_a, j_b, open_power, reflected, scale, alive, mirrored, d_spec, unstated,
                                                 open_split, lattice, aoi, fill * reflectance)]
         phases = None
-        if values is not None and m.pattern.content == "phase_rad":
+        if trace is not None:  # (the phase of each pixel's mean field: what its zero order carries)
+            phases = trace.mean_phase
+        elif values is not None and m.pattern.content == "phase_rad":
             phases = values
         elif values is not None and response is not None and levels_problem(values, response) is None:
             phases = level_phases(values, response)[0]
@@ -308,6 +339,13 @@ class ModulatorInteractions:
         d_steer = tangential + np.sqrt(np.maximum(1.0 - sin2, 0.0))[:, None] * surf.normal[None, :]
         # (with a stated matrix the modulated light of a pixel is aa j_a + ab j_b: its bound is the most of it over the levels shown)
         bound_a = j_a if shown_jones is None else _most_field(shown_jones.aa, shown_jones.ab, j_a, j_b, open_power)
+        gain_a = 1.0 if shown_jones is None else _most_gain(shown_jones)
+        if trace is not None:  # (the most a sample's a output carries: |aa j_a|, or with coupling by Cauchy-Schwarz)
+            magnitude = np.sqrt(j_a.real ** 2 + j_a.imag ** 2)
+            if trace.ab_max > 0.0 or open_power is not None:
+                magnitude = np.sqrt(j_a.real ** 2 + j_a.imag ** 2 + j_b.real ** 2 + j_b.imag ** 2) if open_power is None else open_power.real
+            gain_a = min(1.0, trace.aa_max * trace.aa_max + trace.ab_max * trace.ab_max)
+            bound_a = (magnitude * (trace.aa_max if trace.ab_max == 0.0 and open_power is None else math.sqrt(gain_a))).astype(np.complex128)
         jones, e1, e2 = reflected(np.stack([bound_a, np.zeros_like(bound_a)], axis=1) * scale)
         e1, e2 = parallel_transport_basis(e1, e2, d_spec, d_steer, cfg.antiparallel_tol)
         steered = apply_grating(pk.gstate, d_in[0], d_steer[0], surf.normal, pk.n, pk.n, cfg)
@@ -319,13 +357,35 @@ class ModulatorInteractions:
                     f"the modulator's pattern, less its best-fitting phase ramp, varies by {ramp.residual:.4g} rad RMS across the beam's "
                     f"spot (tolerance {PHASE_RESIDUAL_TOL_RAD:g} rad): the modulated light is not a Gaussian beam and its optical path is not "
                     "defined; its direction is the mean ramp's"))
-        why_a = open_split if pk.polarization_open else PATTERN_DIFFRACTION_WHY
-        coupled_a = shown_jones is not None and bool(np.any(shown_jones.ab != 0.0))
+        why_a = open_split if pk.polarization_open else PATTERN_DIFFRACTION_WHY if trace is None else SUBPIXEL_WHY
+        coupled_a = (shown_jones is not None and bool(np.any(shown_jones.ab != 0.0))) or (trace is not None and trace.ab_max > 0.0)
         if coupled_a:
             why_a = f"{why_a}; {COUPLING_WHY}"
         beams.insert(0, _DeviceBeam("modulated", d_steer, e1, e2, jones, alive & (sin2 < 1.0), steered, False,
-                                    fill * reflectance * (1.0 if shown_jones is None else _most_gain(shown_jones)), opl, why_a, aoi, True, coupled_a))
+                                    fill * reflectance * gain_a, opl, why_a, aoi, True, coupled_a, trace is not None))
         return beams
+
+    def _subpixel_orthogonal_beam(self, pk: _Packet, trace: Any, j_a: CArray, j_b: CArray, open_power: CArray | None, reflected: Any,
+                                  scale: float, alive: NDArray[np.bool_], mirrored: GState, d_spec: Array, unstated: str, open_split: str,
+                                  lattice: bool, aoi: float, fraction: float) -> _DeviceBeam:
+        """The orthogonal beam of a pattern whose field is stated finer than one pixel (``SubpixelTrace``): where every
+        sample's ``b`` output row ``(ba, bb)`` is the same (the a-a form's ideal ``(0, 1)``), the ``b`` field is uniform and
+        reflects about the face normal, ``ba j_a + bb j_b``, its power known as the ideal element's orthogonal beam is. Otherwise
+        it is spread into orders and bounded by ``|J|`` times the largest row norm over the samples (Cauchy-Schwarz)."""
+        if trace.b_row is not None and open_power is None:
+            why = unstated or (LATTICE_DIFFRACTION_WHY if lattice else "")
+            out_b = trace.b_row[0] * j_a + trace.b_row[1] * j_b
+            jones, e1, e2 = reflected(np.stack([np.zeros_like(out_b), out_b], axis=1) * scale)
+            return _DeviceBeam("orthogonal", d_spec, e1, e2, jones, alive, mirrored, not why, fraction, np.zeros_like(pk.opl), why, aoi, lattice,
+                               subpixel=True)
+        coupled = trace.b_row is None or trace.b_row[0] != 0.0
+        why = open_split if open_power is not None else SUBPIXEL_ORTHOGONAL_WHY
+        gain = min(1.0, trace.b_row_max2)
+        magnitude = open_power.real if open_power is not None else np.sqrt(j_a.real ** 2 + j_a.imag ** 2 + j_b.real ** 2 + j_b.imag ** 2)
+        out_b = (magnitude * math.sqrt(gain)).astype(np.complex128)
+        jones, e1, e2 = reflected(np.stack([np.zeros_like(out_b), out_b], axis=1) * scale)
+        return _DeviceBeam("orthogonal", d_spec, e1, e2, jones, alive, mirrored, False, fraction * gain, np.zeros_like(pk.opl), why, aoi,
+                           trace.b_row is None or lattice, coupled, True)
 
     def _lcos_matrix_beam(self, pk: _Packet, m: ModulatorG, matrix: JonesLevels, j_a: CArray, j_b: CArray, reflected: Any, scale: float,
                           alive: NDArray[np.bool_], mirrored: GState, d_spec: Array, unstated: str, open_split: str, lattice: bool,
@@ -458,7 +518,8 @@ class ModulatorInteractions:
                                       "modulator analysis (results modulator) for the light its pixels and pattern diffract",
                                       power_upper_bound_W=power, beam=beam.kind.upper(),
                                       **({"reason": MODULATOR_DIFFRACTION_IN_ANALYSIS} if beam.diffracted else {}),
-                                      **({"polarization_coupling": MODULATOR_POLARIZATION_COUPLED} if beam.coupled else {}))
+                                      **({"polarization_coupling": MODULATOR_POLARIZATION_COUPLED} if beam.coupled else {}),
+                                      **({"subpixel_field": MODULATOR_SUBPIXEL_FIELD} if beam.subpixel else {}))
         if not follow:
             pk.jones = np.zeros_like(pk.jones)
             pk.alive[:] = False

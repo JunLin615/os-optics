@@ -60,6 +60,17 @@ Field model (scalar, Fraunhofer):
 6. The array factor ``AF_s(alpha, beta) = sum_n c_n exp(-i k ((alpha - alpha_0) x_n + (beta - beta_0) y_n))`` over the
    region's pixels is a matrix Fourier transform onto the requested grid: two matrix products, ``E_beta C E_alpha^T``,
    any grid, no transform-size limit.
+7. ``LCOS_PHASE`` with a pattern's sub-pixel field at the light's wavelength (``optics.modulator.SubpixelFieldG``: ``(s_x,
+   s_y)`` samples per pixel, ``_Sub``): the samples take the pixels' place. They tile each pixel's active aperture in equal
+   parts ``a / s`` wide, centred at ``x_c + ((j + 1/2) / s_x - 1/2) a_x``, ``y_r + (1/2 - (i + 1/2) / s_y) a_y``; each beam is
+   sampled at the sample centres (step 2 on a lattice of ``pitch / s``, each sample lit over that share of the pitch
+   cell), each sample's field is its a-a element times the ``a_t`` component (the ``b_t`` component unmodulated) or its
+   matrix times ``(a_t, b_t)`` as in step 4, and it radiates its own aperture's envelope from its own position, one
+   matrix Fourier transform over the sample positions. The normalization's propagating integral takes each sample of a
+   pixel as a state on the pixel lattice (``_subpixel_propagating_total``). A field equal on every sample of a pixel is
+   the per-pixel model's: the samples' envelopes sum to the pixel's, ``sum_j (a / s) sinc(a alpha / (s lambda)) exp(-i k
+   alpha dx_j) = a sinc(a alpha / lambda)``, so only the incident beam's sampling differs. The domain (step 2) stays four
+   pixel pitches.
 
 Power normalization. ``relative`` values are fractions of the power incident on the pixel array (the region's pixel-sampled
 power of each beam). The density over direction cosines is the obliquity-weighted scalar Fraunhofer density
@@ -106,7 +117,8 @@ the plane's aperture (bins of ``lambda / (N pitch)``, finer where the aperture's
 ``COLLECTION_MIN_BINS_ACROSS`` of them; ``step`` per beam), valid in the far field only (below); ``DEVICE_PLANE`` the reflected relative field at the pixel centres,
 normalized so that ``sum |E|^2 a_x a_y`` is the delivered relative power (LCOS ``field_a`` / ``field_b`` along ``a_t`` /
 ``b_t``; ``field_x`` / ``field_y`` the x and y of the field, its z following as for ``jones``, where every beam states its
-polarization). Maps are ``[rows][columns]`` with rows along v
+polarization; with a sub-pixel field, at the samples, ``[sample rows][sample columns]`` at ``x_mm`` / ``y_mm``, with
+``a / s`` in that sum and the samples' elements ``subpixel_aa`` .. ``subpixel_bb``). Maps are ``[rows][columns]`` with rows along v
 (beta) ascending and columns along u (alpha) ascending. Complex fields carry ``sqrt`` of their share of ``rho`` (the
 focal field also the lens factor ``-i / f``), one per beam (axis 0) and per field (LCOS ``field_a`` / ``field_b``, DMD
 ``field``).
@@ -141,7 +153,7 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import ValidationError
 
-from .._vendor.shared_contracts.design_catalog.modulator import LinearPhaseResponseV1, ModulatorModelV1
+from .._vendor.shared_contracts.design_catalog.modulator import JONES_PASSIVITY_TOL, LinearPhaseResponseV1, ModulatorModelV1
 from ..contracts.modulator_field import (
     CollectionOutputV1,
     DevicePlaneOutputV1,
@@ -158,6 +170,7 @@ from ..optics.modulator import (
     JonesLevels,
     ModulatorResponseG,
     PixelRoi,
+    SubpixelFieldG,
     crop,
     dmd_normals,
     illuminated_roi,
@@ -168,6 +181,10 @@ from ..optics.modulator import (
     pattern_phases,
     pixel_centers,
     response_at,
+    subpixel_at,
+    subpixel_jones,
+    subpixel_offsets,
+    subpixel_problem,
 )
 from ..scene.model import ApertureG, ModulatorG
 from ..units import NM_TO_MM
@@ -189,6 +206,12 @@ ASSUMPTIONS = (
     "obliquity-weighted density gamma |F|^2, each field's propagating total equal to its power on the active apertures",
     "each micromirror state sends into the propagating directions the power its mirrors receive (flux conserved per state)",
     "beams add in irradiance; an LCOS's modulated and orthogonal components add in irradiance",
+)
+#: What a field stated finer than one pixel puts in place of ``ASSUMPTIONS``' first and third (``_assumptions``).
+SUBPIXEL_ASSUMPTIONS = (
+    "scalar diffraction of a thin plane whose reflected field the pattern's sub-pixel field states at s_x x s_y samples per pixel: "
+    "the fringing and crosstalk it states enter, structure finer than a sample does not",
+    "the incident field is taken at the sample centres, constant over a sample apart from the incident tilt (a beam radius of at least four pitches)",
 )
 #: The assumption a response that states its reflection matrix adds (``ASSUMPTIONS``' first holds for the rest).
 JONES_ASSUMPTION = ("each pixel maps the incident (a, b) field by its level's stated reflection matrix, relative to an ideal mirror: "
@@ -357,6 +380,8 @@ class _State:
     values: CArray
     centre: tuple[float, float]
     scale: float = 1.0
+    # (a field stated finer than one pixel: the sample (i, j) of every pixel these values are, ``_Sub``)
+    sub_index: tuple[int, int] | None = None
 
 
 @dataclass
@@ -365,6 +390,26 @@ class _Field:
     states: list[_State]
     kappa: float = 1.0
     power: float = 0.0
+
+
+@dataclass(frozen=True)
+class _Sub:
+    """A field stated finer than one pixel over the region (``SubpixelFieldG``): ``(s_x, s_y)`` samples per pixel, each
+    sample's aperture (``a / s`` per axis) and its offsets from the pixel centre (along x per sample column, along y per
+    sample row: row 0 at +y), the samples' x and y over the region, and its values cropped to the region."""
+
+    stated: SubpixelFieldG
+    oversampling: tuple[int, int]
+    aperture: tuple[float, float]
+    offsets_x: Array
+    offsets_y: Array
+    xs: Array
+    ys: Array
+    values: CArray
+
+    @property
+    def whole_matrix(self) -> bool:
+        return self.values.ndim == 4
 
 
 @dataclass
@@ -684,14 +729,103 @@ def _conserve_per_state(states: list[_State], terms: dict[tuple[int, int], compl
         s.scale = 1.0 if factor == reference else math.sqrt(factor / reference)
 
 
+def _split(state: _State, sub: _Sub) -> list[_State]:
+    """A field's values over the samples as one state per sample of a pixel (``_State.sub_index``), each on the pixel
+    lattice: sample ``(i, j)`` of every pixel is ``values[i::s_y, j::s_x]``."""
+
+    sx, sy = sub.oversampling
+    return [_State(np.ascontiguousarray(state.values[i::sy, j::sx]), state.centre, sub_index=(i, j)) for i in range(sy) for j in range(sx)]
+
+
+def _fine_values(states: list[_State], sub: _Sub) -> CArray:
+    """The values over the samples of the states ``_split`` made (a state left out: zeros)."""
+
+    sx, sy = sub.oversampling
+    out = np.zeros((sub.ys.size, sub.xs.size), dtype=np.complex128)
+    for s in states:
+        i, j = s.sub_index  # type: ignore[misc]
+        out[i::sy, j::sx] = s.values
+    return out
+
+
+def _subpixel_propagating_total(states: list[_State], light_dir: tuple[float, float], device: _Device, sub: _Sub, wavelength: float,
+                                k: float) -> float:
+    """``integral over alpha^2 + beta^2 < 1 of gamma |E_s AF|^2`` for a field stated at ``(s_x, s_y)`` samples per pixel: the
+    lattice quadrature of ``_propagating_terms`` with each sample of a pixel a state of its own. Sample ``(i, j)`` sits at
+    ``(dx_j, dy_i)`` from its pixel's centre, so its array factor is the pixel lattice's times ``exp(-i k ((alpha - alpha_0)
+    dx_j + (beta - beta_0) dy_i))``: a pair of samples ``(i, j)``, ``(i', j')`` takes the weights of the obliquity-weighted
+    sample envelope ``E_s^2`` times ``exp(-i k ((alpha - alpha_0) (j - j') a_x / s_x - (beta - beta_0) (i - i') a_y / s_y))``,
+    which depend on the offset between the two alone: the cross spectra of the pairs are summed per offset, one inverse
+    transform each. For a field equal on every sample of a pixel the samples' envelopes sum to the pixel's (``sum_j E_s
+    exp(...) = E``) and the total is the per-pixel one, term by term."""
+
+    zone = NORMALIZATION_ZONE_SAMPLES
+    gx, gy = wavelength / device.pitch_mm[0], wavelength / device.pitch_mm[1]
+    alpha0, beta0 = light_dir
+    sx, sy = sub.oversampling
+    ax, ay = sub.aperture
+    xi = np.arange(zone) * (gx / zone)
+    eta = np.arange(zone) * (gy / zone)
+    mx = np.arange(math.floor((-1.0 - alpha0) / gx) - 1, math.ceil((1.0 - alpha0) / gx) + 2)
+    my = np.arange(math.floor((-1.0 - beta0) / gy) - 1, math.ceil((1.0 - beta0) / gy) + 2)
+    alpha = alpha0 + xi[:, None] + gx * mx[None, :]
+    env_x2 = _envelope(alpha, alpha0, ax, wavelength) ** 2
+    columns_apart, rows_apart = range(-(sx - 1), sx), range(-(sy - 1), sy)
+    shifted_x = {dj: env_x2 * np.exp(-1j * k * (alpha - alpha0) * (dj * ax)) for dj in columns_apart}
+    weights = {(di, dj): np.zeros((zone, zone), dtype=np.complex128) for di in rows_apart for dj in columns_apart}
+    alpha2 = alpha * alpha
+    for m in my.tolist():
+        beta = beta0 + eta + gy * m
+        gamma2 = 1.0 - alpha2[None, :, :] - (beta * beta)[:, None, None]
+        if not bool(np.any(gamma2 > 0.0)):
+            continue
+        gamma = np.sqrt(np.maximum(gamma2, 0.0))
+        env_y2 = _envelope(beta, beta0, ay, wavelength) ** 2
+        along_x = {dj: np.sum(gamma * shifted[None, :, :], axis=2) for dj, shifted in shifted_x.items()}
+        for di in rows_apart:
+            along_y = env_y2 * np.exp(-1j * k * (beta - beta0) * (-di * ay))  # (sample rows run along -y)
+            for dj in columns_apart:
+                weights[(di, dj)] += along_y[:, None] * along_x[dj]
+    rows, columns = states[0].values.shape
+    shape = (2 * rows, 2 * columns)
+    spectra = [np.fft.fft2(s.values, s=shape) for s in states]
+    cross: dict[tuple[int, int], CArray] = {}
+    for first, spectrum in zip(states, spectra):
+        for second, other in zip(states, spectra):
+            key = (first.sub_index[0] - second.sub_index[0], first.sub_index[1] - second.sub_index[1])  # type: ignore[index]
+            product = spectrum * np.conj(other)
+            cross[key] = product if key not in cross else cross[key] + product
+    lags = np.arange(-(zone // 2) + 1, zone // 2)
+    lag_r, lag_c = lags[:, None], lags[None, :]
+    total = 0.0 + 0.0j
+    for key, spectrum in cross.items():
+        correlation = np.fft.ifft2(spectrum)
+        coefficients = np.fft.fft2(weights[key]) / (zone * zone)
+        total += complex(np.sum(correlation[lag_r % shape[0], lag_c % shape[1]] * coefficients[(-lag_r) % zone, lag_c % zone]))
+    prefactor = ax * ay / wavelength
+    return float(total.real) * gx * gy * prefactor * prefactor
+
+
 def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray[Any], content: str, response: ModulatorResponseG | None,
             roi: PixelRoi, frames: list[tuple[IncidentBeam, Array, Array, Array]], wavelength: float, k: float,
-            x: Array, y: Array) -> list[_Light]:
+            x: Array, y: Array, sub: _Sub | None = None) -> list[_Light]:
     area = device.pitch_mm[0] * device.pitch_mm[1]
     fill = device.fill_factor
     aperture = (device.pitch_mm[0] * math.sqrt(fill), device.pitch_mm[1] * math.sqrt(fill))
     values = crop(pattern, roi)
-    if device.mechanism == LCOS:
+    xs, ys, sample_pitch = x, y, device.pitch_mm
+    if sub is not None:  # (the samples: each a part of a pixel's aperture, lit over its part of the pitch cell)
+        sx, sy = sub.oversampling
+        area, aperture, xs, ys = area / (sx * sy), sub.aperture, sub.xs, sub.ys
+        sample_pitch = (device.pitch_mm[0] / sx, device.pitch_mm[1] / sy)
+    if device.mechanism == LCOS and sub is not None:
+        matrix: JonesLevels | None = subpixel_jones(sub.values)
+        if not sub.whole_matrix:  # (the a-a form: the b axis reflected unmodulated, the ideal element's arithmetic)
+            transmission = matrix.aa  # type: ignore[union-attr]
+            amplitude = np.sqrt(transmission.real * transmission.real + transmission.imag * transmission.imag)
+            matrix = None
+        axis_a = in_plane_axis(np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), device.modulated_angle_deg or 0.0)
+    elif device.mechanism == LCOS:
         phase, amplitude = pattern_phases(content, values, response)
         transmission = amplitude * np.exp(1j * phase)
         matrix = pattern_jones(content, np.asarray(values), response)  # (None: the ideal element)
@@ -703,7 +837,9 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
                                          device.on_tilt_deg, device.off_tilt_deg)  # type: ignore[arg-type]
     lights = []
     for beam, d, a1, a2 in frames:
-        g, samples, radius_pitches = _incident(beam, d, a1, a2, x, y, k, device.pitch_mm)
+        g, samples, radius_pitches = _incident(beam, d, a1, a2, xs, ys, k, sample_pitch)
+        if sub is not None:  # (the domain is stated in pixel pitches)
+            radius_pitches = (radius_pitches[0] / sub.oversampling[0], radius_pitches[1] / sub.oversampling[1])
         intensity = (g * np.conj(g)).real
         power = float(np.sum(intensity)) * area
         alpha0, beta0 = float(d[0]), float(d[1])
@@ -751,7 +887,10 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
             light.fractions = {"on": fill * on, "off": fill * (1.0 - on)}
         for f in light.fields:
             f.power = float(np.sum(np.concatenate([(s.values * np.conj(s.values)).real.ravel() for s in f.states]))) * aperture[0] * aperture[1]
-            if f.power > 0.0:
+            if f.power > 0.0 and sub is not None:
+                f.states = [s for s in _split(f.states[0], sub) if bool(np.any(s.values != 0.0))]
+                f.kappa = f.power / _subpixel_propagating_total(f.states, (alpha0, beta0), device, sub, wavelength, k)
+            elif f.power > 0.0:
                 f.states = [s for s in f.states if bool(np.any(s.values != 0.0))]
                 terms = _propagating_terms(f.states, (alpha0, beta0), device, aperture, wavelength, k)
                 if len(f.states) > 1:
@@ -921,12 +1060,13 @@ class _Spread:
 
 
 def _maps(lights: list[_Light], alpha: Array, beta: Array, device: _Device, wavelength: float, k: float, x: Array, y: Array,
-          want_fields: bool) -> tuple[Array, dict[str, CArray], list[_Spread]]:
+          want_fields: bool, sub: _Sub | None = None) -> tuple[Array, dict[str, CArray], list[_Spread]]:
     """The relative density ``rho`` on the grid ``[beta][alpha]``, when asked each beam's complex fields (module docstring),
-    and per LCOS beam of unknown polarization the difference of its modulated and orthogonal densities (``_spread``)."""
+    and per LCOS beam of unknown polarization the difference of its modulated and orthogonal densities (``_spread``). A
+    field stated finer than one pixel (``sub``) radiates from its samples, each with its own aperture's envelope."""
 
     fill = device.fill_factor
-    aperture = (device.pitch_mm[0] * math.sqrt(fill), device.pitch_mm[1] * math.sqrt(fill))
+    aperture = (device.pitch_mm[0] * math.sqrt(fill), device.pitch_mm[1] * math.sqrt(fill)) if sub is None else sub.aperture
     prefactor = aperture[0] * aperture[1] / wavelength
     gamma = np.sqrt(np.maximum(1.0 - (alpha * alpha)[None, :] - (beta * beta)[:, None], 0.0))
     density = np.zeros((beta.size, alpha.size))
@@ -940,7 +1080,11 @@ def _maps(lights: list[_Light], alpha: Array, beta: Array, device: _Device, wave
             spreads.append(_Spread(np.zeros((beta.size, alpha.size)), np.zeros((beta.size, alpha.size), dtype=np.complex128) if coupled else None))
         for f in light.fields:
             total = np.zeros((beta.size, alpha.size), dtype=np.complex128)
-            for s in f.states:
+            if sub is not None:  # (every sample shares its envelope: one transform over the sample positions)
+                centre = f.states[0].centre
+                envelope = _envelope(beta, centre[1], aperture[1], wavelength)[:, None] * _envelope(alpha, centre[0], aperture[0], wavelength)[None, :]
+                total += envelope * _array_factor(_fine_values(f.states, sub), sub.xs, sub.ys, alpha - alpha0, beta - beta0, k)
+            for s in f.states if sub is None else ():
                 envelope = _envelope(beta, s.centre[1], aperture[1], wavelength)[:, None] * _envelope(alpha, s.centre[0], aperture[0], wavelength)[None, :]
                 term = envelope * _array_factor(s.values, x, y, alpha - alpha0, beta - beta0, k)
                 total += term if s.scale == 1.0 else s.scale * term
@@ -1020,7 +1164,8 @@ def _fourier_lens(output: FourierLensOutputV1, lights: list[_Light], reference: 
     n_u, n_v = _pair(output.samples)
     u, v = _grid(half_u, n_u), _grid(half_v, n_v)
     alpha0, beta0 = float(reference.direction[0]), float(reference.direction[1])
-    density, fields, spreads = _maps(lights, alpha0 + u / f, beta0 + v / f, ctx["device"], ctx["wavelength"], ctx["k"], ctx["x"], ctx["y"], want_fields)
+    density, fields, spreads = _maps(lights, alpha0 + u / f, beta0 + v / f, ctx["device"], ctx["wavelength"], ctx["k"], ctx["x"], ctx["y"], want_fields,
+                                     ctx.get("sub"))
     irradiance = density / (f * f)
     du, dv = u[1] - u[0], v[1] - v[0]
     arrays.update({"u_mm": u, "v_mm": v, "relative_irradiance_per_mm2": irradiance})
@@ -1046,7 +1191,8 @@ def _directions(output: DirectionsOutputV1, lights: list[_Light], reference: _Li
     n_a, n_b = _pair(output.samples)
     sa, sb = _grid(half_a, n_a), _grid(half_b, n_b)
     alpha0, beta0 = float(reference.direction[0]), float(reference.direction[1])
-    density, fields, spreads = _maps(lights, alpha0 + sa, beta0 + sb, ctx["device"], ctx["wavelength"], ctx["k"], ctx["x"], ctx["y"], want_fields)
+    density, fields, spreads = _maps(lights, alpha0 + sa, beta0 + sb, ctx["device"], ctx["wavelength"], ctx["k"], ctx["x"], ctx["y"], want_fields,
+                                     ctx.get("sub"))
     da, db = sa[1] - sa[0], sb[1] - sb[0]
     arrays.update({"alpha": alpha0 + sa, "beta": beta0 + sb, "relative_density": density, "relative_bin_power": density * (da * db)})
     arrays.update(fields)
@@ -1079,7 +1225,7 @@ def _orders(output: OrdersOutputV1, lights: list[_Light], reference: _Light, ctx
     sa = (np.arange(cells_x * per_x) + 0.5) * (step_x / per_x) - (max_p + 0.5) * step_x
     sb = (np.arange(cells_y * per_y) + 0.5) * (step_y / per_y) - (max_q + 0.5) * step_y
     alpha0, beta0 = float(reference.direction[0]), float(reference.direction[1])
-    density, _, spreads = _maps(lights, alpha0 + sa, beta0 + sb, device, wavelength, ctx["k"], ctx["x"], ctx["y"], False)
+    density, _, spreads = _maps(lights, alpha0 + sa, beta0 + sb, device, wavelength, ctx["k"], ctx["x"], ctx["y"], False, ctx.get("sub"))
     measure = (step_x / per_x) * (step_y / per_y)
     cells = density.reshape(cells_y, per_y, cells_x, per_x).sum(axis=(1, 3)) * measure
     # (per beam of unknown polarization, the difference of its modulated and orthogonal powers in each cell)
@@ -1158,7 +1304,7 @@ def _collection(output: CollectionOutputV1, plane: CollectionPlane | None, light
         pu = offset[0] * u_axis[0] + offset[1] * u_axis[1] + offset[2] * u_axis[2]
         pv = offset[0] * v_axis[0] + offset[1] * v_axis[1] + offset[2] * v_axis[2]
         inside = (s > 0.0) & (gamma > 0.0) & apertures.inside(plane.aperture, pu, pv, 0.0)
-        density, _, spreads = _maps([light], alpha, beta, device, wavelength, ctx["k"], ctx["x"], ctx["y"], False)
+        density, _, spreads = _maps([light], alpha, beta, device, wavelength, ctx["k"], ctx["x"], ctx["y"], False, ctx.get("sub"))
         collected.append(float(np.sum(density[inside])) * step_a * step_b)
         half_widths.append(_spread(spreads, inside, step_a * step_b))
         bins += n_a * n_b
@@ -1247,14 +1393,16 @@ def _device_plane(lights: list[_Light], ctx: dict[str, Any], arrays: dict[str, N
     roi: PixelRoi = ctx["roi"]
     arrays["columns"] = np.arange(roi.column0, roi.column0 + roi.columns)
     arrays["rows"] = np.arange(roi.row0, roi.row0 + roi.rows)
-    arrays["x_mm"], arrays["y_mm"] = ctx["x"], ctx["y"]
+    sub: _Sub | None = ctx.get("sub")
+    xs, ys = (ctx["x"], ctx["y"]) if sub is None else (sub.xs, sub.ys)  # (a field finer than one pixel: at its samples)
+    arrays["x_mm"], arrays["y_mm"] = xs, ys
     polarized = all(light.polarization == "STATED" for light in lights)
     coupled = any(f.name in ("field_ab", "field_ba") for light in lights for f in light.fields)
     components: dict[str, list[CArray]] = {}
     for light in lights:
-        tilt = np.exp(1j * ctx["k"] * (light.direction[0] * ctx["x"][None, :] + light.direction[1] * ctx["y"][:, None])) * light.phase_constant
+        tilt = np.exp(1j * ctx["k"] * (light.direction[0] * xs[None, :] + light.direction[1] * ys[:, None])) * light.phase_constant
         scale = math.sqrt(light.weight / light.power_on_array) if light.power_on_array > 0.0 else 0.0
-        by_name = {f.name: _sum_states(f) * tilt * scale for f in light.fields}
+        by_name = {f.name: (_sum_states(f) if sub is None else _fine_values(f.states, sub)) * tilt * scale for f in light.fields}
         if device.mechanism == LCOS:
             fa = by_name.get("field_a", np.zeros(tilt.shape, dtype=np.complex128))
             fb = by_name.get("field_b", np.zeros(tilt.shape, dtype=np.complex128))
@@ -1284,6 +1432,11 @@ def _device_plane(lights: list[_Light], ctx: dict[str, Any], arrays: dict[str, N
         matrix: JonesLevels | None = ctx.get("jones")
         if matrix is not None:  # (each pixel's stated reflection matrix, [rows][columns])
             arrays.update({"jones_aa": matrix.aa, "jones_ab": matrix.ab, "jones_ba": matrix.ba, "jones_bb": matrix.bb})
+        if sub is not None:  # (each sample's stated element or matrix, [sample rows][sample columns])
+            finer = subpixel_jones(sub.values)
+            arrays["subpixel_aa"] = finer.aa
+            if sub.whole_matrix:
+                arrays.update({"subpixel_ab": finer.ab, "subpixel_ba": finer.ba, "subpixel_bb": finer.bb})
 
 
 def _sum_states(f: _Field) -> CArray:
@@ -1315,10 +1468,68 @@ def _response_record(response: ModulatorResponseG | None) -> dict[str, Any] | No
     return record
 
 
+def _subpixel(fields: tuple[SubpixelFieldG, ...], wavelength_nm: float, device: _Device, response: ModulatorResponseG | None,
+              roi: PixelRoi, x: Array, y: Array) -> _Sub | None:
+    """The field stated finer than one pixel at the light's wavelength, over the region (``None``: none is stated there),
+    checked (``optics.modulator.subpixel_problem``; its a-a form beside a response that states its reflection matrix is
+    refused: the two would leave each sample's b row undefined)."""
+
+    stated = subpixel_at(fields, wavelength_nm)
+    if stated is None:
+        return None
+    if device.mechanism != LCOS:
+        raise ModulatorFieldError(PATTERN_CONTENT_UNSUPPORTED, "a field stated finer than one pixel is an LCOS_PHASE pattern's")
+    if stated.values is None:
+        raise ModulatorFieldError(PATTERN_INVALID, f"the sub-pixel field {stated.sha256} at {wavelength_nm:g} nm was not given its array")
+    problem = subpixel_problem(stated.values, stated.oversampling, device.pixel_count, JONES_PASSIVITY_TOL)
+    if problem is not None:
+        raise ModulatorFieldError(PATTERN_INVALID, f"the sub-pixel field at {wavelength_nm:g} nm: {problem}")
+    values = np.asarray(stated.values, dtype=np.complex128)
+    if values.ndim == 2 and response is not None and response.states_jones:
+        raise ModulatorFieldError(PATTERN_INVALID, f"the sub-pixel field at {wavelength_nm:g} nm states the a-a element alone, and the response there "
+                                                   "states its reflection matrix: state each sample's whole matrix")
+    sx, sy = stated.oversampling
+    fill = device.fill_factor
+    full = (device.pitch_mm[0] * math.sqrt(fill), device.pitch_mm[1] * math.sqrt(fill))
+    offsets_x, offsets_y = subpixel_offsets(sx, full[0]), -subpixel_offsets(sy, full[1])  # (sample row 0 at the pixel's +y side)
+    region = values[roi.row0 * sy:(roi.row0 + roi.rows) * sy, roi.column0 * sx:(roi.column0 + roi.columns) * sx]
+    return _Sub(stated=stated, oversampling=(sx, sy), aperture=(full[0] / sx, full[1] / sy), offsets_x=offsets_x, offsets_y=offsets_y,
+                xs=(x[:, None] + offsets_x[None, :]).ravel(), ys=(y[:, None] + offsets_y[None, :]).ravel(), values=region)
+
+
+def _subpixel_record(sub: _Sub, phase: Array, amplitude: Array, jones: JonesLevels | None) -> dict[str, Any]:
+    """The summary's account of a field stated finer than one pixel: its wavelength, sampling, form, digest and origin, the
+    samples' aperture, and the RMS over the region's pixels of the difference between each pixel's mean a-a sample and the
+    a-a element its pattern value states per pixel (how far the field's pixel means stray from the per-pixel model)."""
+
+    sx, sy = sub.oversampling
+    aa = subpixel_jones(sub.values).aa
+    total = np.zeros(phase.shape, dtype=np.complex128)
+    for i in range(sy):
+        for j in range(sx):
+            total = total + aa[i::sy, j::sx]
+    per_pixel = jones.aa if jones is not None else amplitude * np.exp(1j * phase)
+    difference = total / (sx * sy) - per_pixel
+    rms = math.sqrt(float(np.mean(difference.real * difference.real + difference.imag * difference.imag))) if difference.size else 0.0
+    return {"wavelength_nm": sub.stated.wavelength_nm, "oversampling": [sx, sy], "form": "MATRIX" if sub.whole_matrix else "AA",
+            "sha256": sub.stated.sha256, "data_kind": sub.stated.data_kind, "sample_aperture_mm": [sub.aperture[0], sub.aperture[1]],
+            "pixel_mean_rms_difference": rms}
+
+
+def subpixel_assumptions(assumptions: Sequence[str]) -> list[str]:
+    """``assumptions`` with ``SUBPIXEL_ASSUMPTIONS`` in place of the per-pixel field's (``ASSUMPTIONS``' first and third)."""
+
+    swap = {ASSUMPTIONS[0]: SUBPIXEL_ASSUMPTIONS[0], ASSUMPTIONS[2]: SUBPIXEL_ASSUMPTIONS[1]}
+    return [swap.get(a, a) for a in assumptions]
+
+
 def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG, pattern: Any, content: str, beams: Sequence[IncidentBeam],
-                    request: Any, *, collection: CollectionPlane | None = None) -> ModulatorFieldResult:
+                    request: Any, *, collection: CollectionPlane | None = None,
+                    subpixel_fields: Sequence[SubpixelFieldG] = ()) -> ModulatorFieldResult:
     """The light ``device`` showing ``pattern`` (``content`` ``PHASE_RAD`` / ``LEVELS`` / ``BINARY``) returns from ``beams``,
-    as ``request`` asks (module docstring). Raises ``ModulatorFieldError`` when no field can be built."""
+    as ``request`` asks (module docstring). ``subpixel_fields``: the fields the pattern produces finer than one pixel (each
+    with its array, ``SubpixelFieldG.values``); the one at the light's wavelength takes the place of the pixels' values
+    (module docstring, step 7). Raises ``ModulatorFieldError`` when no field can be built."""
 
     req = parse_request(request)
     dev = device_of(device)
@@ -1339,7 +1550,8 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
     rows = np.arange(roi.row0, roi.row0 + roi.rows)
     x, _ = pixel_centers(columns, np.zeros(columns.size), dev.pixel_count, dev.pitch_mm)
     _, y = pixel_centers(np.zeros(rows.size), rows, dev.pixel_count, dev.pitch_mm)
-    lights = _lights(chosen, dev, values, content, response, roi, frames, wavelength, k, x, y)
+    sub = _subpixel(tuple(subpixel_fields), wavelength_nm, dev, response, roi, x, y)
+    lights = _lights(chosen, dev, values, content, response, roi, frames, wavelength, k, x, y, sub)
     weights = _weights(lights)
     lights_with_light = [light for light in lights if light.fields]
     reference = max(lights, key=lambda light: light.weight)
@@ -1394,8 +1606,11 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
     if jones is not None:
         scalars["reflection_matrix"] = "STATED"
         scalars["assumptions"].append(JONES_ASSUMPTION)
+    if sub is not None:
+        scalars["subpixel_field"] = _subpixel_record(sub, phase, amplitude, jones)  # type: ignore[arg-type]
+        scalars["assumptions"] = subpixel_assumptions(scalars["assumptions"])
     ctx = {"device": dev, "wavelength": wavelength, "k": k, "x": x, "y": y, "roi": roi, "corners": corners, "values": roi_values,
-           "phase": phase, "amplitude": amplitude, "jones": jones}
+           "phase": phase, "amplitude": amplitude, "jones": jones, "sub": sub}
     output = req.output
     if not lights_with_light and not isinstance(output, DevicePlaneOutputV1):
         raise ModulatorFieldError(NO_LIGHT_ON_ARRAY, "the modulator delivers no light from these beams")
@@ -1416,6 +1631,6 @@ __all__ = [
     "ASSUMPTIONS", "BEAM_BELOW_PIXEL_SCALE", "JONES_ASSUMPTION", "BEAM_RADIUS_MIN_PITCHES", "BOUNDED", "COLLECTION_FAR_FIELD_MAX_ERROR",
     "COLLECTION_FAR_FIELD_RAYLEIGH_RANGES", "COLLECTION_NOT_FAR_FIELD", "CollectionPlane", "INCIDENT_POWER_UNKNOWN", "IncidentBeam",
     "KNOWN", "MODEL_ID", "MODULATOR_FIELD_ANALYSIS", "MODULATOR_FIELD_ANALYSIS_VERSION", "ModulatorFieldError", "ModulatorFieldResult",
-    "POLARIZATION_UNKNOWN", "REFLECTANCE_NOT_STATED", "UNAVAILABLE",
-    "device_of", "modulator_field", "parse_request",
+    "POLARIZATION_UNKNOWN", "REFLECTANCE_NOT_STATED", "SUBPIXEL_ASSUMPTIONS", "UNAVAILABLE",
+    "device_of", "modulator_field", "parse_request", "subpixel_assumptions",
 ]

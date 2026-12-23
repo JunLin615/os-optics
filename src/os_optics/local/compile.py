@@ -346,6 +346,7 @@ from ..contracts.optics import (
     ModulatorInteraction,
     ModulatorLinearResponse,
     ModulatorPattern,
+    ModulatorSubpixelField,
     ModulatorTableResponse,
     NeutralDensityInteraction,
     SteppedRotaryDensity,
@@ -1909,9 +1910,15 @@ def engine_modulator_pattern(pattern: UniformPatternV1 | FilePatternV1) -> Modul
     SHA-256 of a pattern file -- never the array, which travels beside the Engine request by that digest."""
 
     content = pattern.content.lower()
+    # (a field stated finer than one pixel travels by its digest too; absent, the Engine pattern keeps its form)
+    fields = getattr(pattern, "subpixel_fields", None)
+    finer = None if fields is None else tuple(
+        ModulatorSubpixelField(wavelength_nm=_number(f.wavelength_nm), oversampling=tuple(f.oversampling), sha256=f.sha256,
+                               data_kind=MODULATOR_DATA_KINDS[f.data_kind])  # type: ignore[arg-type]
+        for f in fields)
     if isinstance(pattern, UniformPatternV1):
-        return ModulatorPattern(content=content, uniform_value=_number(pattern.value))  # type: ignore[arg-type]
-    return ModulatorPattern(content=content, sha256=pattern.sha256)  # type: ignore[arg-type]
+        return ModulatorPattern(content=content, uniform_value=_number(pattern.value), subpixel_fields=finer)  # type: ignore[arg-type]
+    return ModulatorPattern(content=content, sha256=pattern.sha256, subpixel_fields=finer)  # type: ignore[arg-type]
 
 
 def _modulator_response(response) -> ModulatorLinearResponse | ModulatorTableResponse:

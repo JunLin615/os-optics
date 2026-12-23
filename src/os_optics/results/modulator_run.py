@@ -8,7 +8,9 @@ The kernel (``results/modulator_field.py``) computes; this module wires it to a 
   (``scene.lower.lower_scene``) with the run's pattern store (the ``.npy`` files beside it, by SHA-256), and the
   component's ``modulator`` surface gives the device (``ModulatorG``: grid, pitch, fill factor, response or tilts, whichever
   the Project declared or its catalog product carried -- they lower to the same element), its pose (the surface's origin
-  and axes: device +X, +Y, +Z) and its pattern (the uniform value, or the array of the store with its own dtype).
+  and axes: device +X, +Y, +Z) and its pattern (the uniform value, or the array of the store with its own dtype) with its
+  sub-pixel fields (``SubpixelFieldG``, their arrays from the store: the kernel takes the one at the light's wavelength;
+  the document's settings then name it, ``subpixel_field``, and its conventions and assumptions are the sampled field's).
 * **The light on it** comes from tracing the run's request again in-process (as ``results imaging`` does; the run's
   files, result and hashes are untouched): every ``SurfaceHit`` of the trace on the device's face, the beam state there
   before its clear aperture acts, is one TEM00 beam, taken into the device frame (position, direction, Gaussian radii and
@@ -128,6 +130,14 @@ JONES_CONVENTION = ("each pixel maps the incident (a_t, b_t) field by its level'
                     "stated polarization, field_ab / field_ba are the incoherent halves the coupling sends from the incident b_t into "
                     "a_t and from a_t into b_t, and a beam of unknown polarization bounds every summed power by the extremes of its "
                     "2 x 2 form over every polarization.")
+
+
+#: The convention a pattern that states its field finer than one pixel adds (``CONVENTIONS`` holds for the rest).
+SUBPIXEL_CONVENTION = ("the pattern's sub-pixel field at the light's wavelength (summary subpixel_field) states the reflected field at "
+                       "s_x x s_y samples per pixel, in place of each pixel's value: sample (i, j) of pixel (r, c) is entry [r s_y + i][c s_x + j], "
+                       "centred in the (i, j)-th equal part of the pixel's active aperture (x = x_c + ((j + 1/2) / s_x - 1/2) a_x, y = y_r + "
+                       "(1/2 - (i + 1/2) / s_y) a_y, a = pitch sqrt(fill_factor)); the incident beam is taken at the samples, each radiates its "
+                       "part's envelope, and DEVICE_PLANE maps are [sample rows][sample columns] at x_mm / y_mm (subpixel_* the samples' elements).")
 
 
 def _sig(value: float) -> float:
@@ -383,6 +393,9 @@ def _analysis(results: Any, device_id: str, surf: SurfaceG, request: Any, out: k
     }
     if identity.get("configuration_id") is not None:
         settings["configuration_id"] = identity["configuration_id"]
+    if "subpixel_field" in scalars:  # (only then: an analysis of a pattern without one keeps its settings and their hash)
+        finer = scalars["subpixel_field"]
+        settings["subpixel_field"] = {name: finer[name] for name in ("wavelength_nm", "oversampling", "form", "sha256", "data_kind")}
     validity = scalars["validity"]
     checks = [ValidityCheck(parameter="pitch_over_wavelength_x", minimum=1.0, observed=_sig(validity["pitch_over_wavelength"][0]),
                             within=validity["pitch_over_wavelength"][0] >= 1.0),
@@ -410,7 +423,8 @@ def _analysis(results: Any, device_id: str, surf: SurfaceG, request: Any, out: k
         domain_check = ValidityCheck(parameter="marginal_ray_sine", maximum=validity["limit"], observed=_sig(validity["marginal_ray_sine"]),
                                      within=bool(validity["in_domain"]), code=validity["reason"] if not validity["in_domain"] else None)
         checks.append(domain_check)
-    models = [ModelBasis(model_id=MODEL_ID, name=MODEL_NAME, version=MODULATOR_FIELD_ANALYSIS_VERSION, assumptions=kernel.ASSUMPTIONS,
+    assumptions = kernel.ASSUMPTIONS if "subpixel_field" not in scalars else tuple(kernel.subpixel_assumptions(kernel.ASSUMPTIONS))
+    models = [ModelBasis(model_id=MODEL_ID, name=MODEL_NAME, version=MODULATOR_FIELD_ANALYSIS_VERSION, assumptions=assumptions,
                          validity=tuple(checks))]
     scope = QuantityScope(surface_id=surf.surface_id, wavelength_nm=wavelength)
     quantities: list[Quantity] = []
@@ -467,6 +481,8 @@ def _analysis(results: Any, device_id: str, surf: SurfaceG, request: Any, out: k
     absolute("delivered_power_W", "power the device sends into the propagating directions", scalars["delivered_relative_power"], delivered_bounds)
 
     conventions = CONVENTIONS if "reflection_matrix" not in scalars else {**CONVENTIONS, "reflection_matrix": JONES_CONVENTION}
+    if "subpixel_field" in scalars:
+        conventions = {**conventions, "subpixel_field": SUBPIXEL_CONVENTION}
     doc_arrays: dict[str, Any] = {"conventions": conventions, "summary": _json({k: v for k, v in scalars.items() if k not in ("assumptions",)})}
     if isinstance(output, FourierLensOutputV1):
         doc_arrays["focal_plane"] = _json(arrays)
@@ -505,7 +521,8 @@ def _analysis(results: Any, device_id: str, surf: SurfaceG, request: Any, out: k
                                     normalization, plane_scope, collected_bounds, near))
     elif isinstance(output, DevicePlaneOutputV1):
         doc_arrays["device_plane"] = _json(arrays)
-        mapped("device_plane_field", "reflected relative field at the illuminated pixel centres (sqrt(1/mm^2))", "device_plane")
+        where = "pixel centres" if "subpixel_field" not in scalars else "samples of the pattern's sub-pixel field"
+        mapped("device_plane_field", f"reflected relative field at the illuminated {where} (sqrt(1/mm^2))", "device_plane")
     return document(MODULATOR_FIELD_ANALYSIS, MODULATOR_FIELD_ANALYSIS_VERSION, settings, completed(),
                     engine_input_hash=identity.get("engine_input_hash"), run_result_hash=identity.get("result_hash"), models=models,
                     quantities=quantities, arrays=doc_arrays, engine_build_id=results.engine_build_id)
@@ -541,7 +558,7 @@ def modulator_field_of_run(results: Any, device_id: str, request: Any = None) ->
     beams = _beams(tracer, surf)
     pattern = store[m.pattern.sha256] if m.pattern.sha256 is not None else m.pattern.uniform_value
     collection = _collection(results, scene, surf, parsed.output, beams) if isinstance(parsed.output, CollectionOutputV1) else None
-    out = kernel.modulator_field(m, pattern, m.pattern.content, beams, parsed, collection=collection)
+    out = kernel.modulator_field(m, pattern, m.pattern.content, beams, parsed, collection=collection, subpixel_fields=m.pattern.subpixel_fields)
     medium = library.evaluator(surf.medium_pos).index(out.scalars["wavelength_nm"])[0]
     return _analysis(results, device_id, surf, parsed, out, None if medium is None else float(medium), m.pattern.sha256)
 

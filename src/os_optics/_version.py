@@ -286,8 +286,9 @@ MIN_PYTHON = (3, 11)
 # material physics (index reference, Sellmeier of 1-10 terms, power-series, Herzberger, temperature-Sellmeier and air models,
 # measured tables, spectral bulk loss, Schott thermo-optic data and a material temperature) and BULK_LOSS_NOT_ESTABLISHED.
 # 1.14.0 records optional finite profile limits, opaque flanges and side walls on Engine surfaces, and the optional
-# reflection-matrix elements of a modulator's table response (`ModulatorTableResponse.orthogonal_amplitude`, ...); a
-# Project that states neither keeps its hash.
+# reflection-matrix elements of a modulator's table response (`ModulatorTableResponse.orthogonal_amplitude`, ...) and the
+# optional sub-pixel fields of a modulator pattern (`ModulatorPattern.subpixel_fields`); a Project that states none of
+# them keeps its hash.
 SCHEMA_VERSION = "1.14.0"
 
 # The last release of DISTRIBUTION_NAME published on PyPI and the SCHEMA_VERSION it carries. Publishing a release sets

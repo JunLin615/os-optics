@@ -80,6 +80,11 @@ MODULATOR_DIFFRACTION_IN_ANALYSIS = "MODULATOR_DIFFRACTION_IN_ANALYSIS"
 #: levels shown, and ``MODULATOR_FIELD`` computes how it divides among the orders; on a uniform level, for a beam whose
 #: polarization is open, the most the matrix reflects of any polarization.
 MODULATOR_POLARIZATION_COUPLED = "MODULATOR_POLARIZATION_COUPLED"
+#: The value of ``numerical_context["subpixel_field"]`` of a ``MODULATOR_POWER_BOUNDED`` issue of a beam leaving a device whose
+#: pattern states its field finer than one pixel at the light's wavelength: the trace takes the device as patterned (the
+#: structure inside each pixel diffracts too), steers the modulated beam by the ramp of each pixel's mean field and bounds
+#: it by the most any sample reflects; ``MODULATOR_FIELD`` computes the orders from the samples.
+MODULATOR_SUBPIXEL_FIELD = "MODULATOR_SUBPIXEL_FIELD"
 #: The reason (``EngineInputError.context["reason"]``, code ``INVALID_INPUT``) a trace refuses a modulator showing a pattern
 #: file whose array the scene was lowered without (``lower_scene(patterns=None)``): the trace never takes the pixels of a
 #: pattern it was not given for an unknown pattern; every caller that traces passes the pattern store.

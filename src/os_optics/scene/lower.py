@@ -12,6 +12,7 @@ from numpy.typing import NDArray
 
 from ..config import NumericalConfig
 from ..contracts import optics as co
+from ..contracts.optics import JONES_PASSIVITY_TOL
 from ..contracts.components import EngineeringComponentSnapshot, ExtendedEmitter, SourceSpec
 from ..contracts.project import Observation, ProjectSnapshot
 from .._vendor.shared_contracts.common.sag_shapes import (
@@ -43,7 +44,7 @@ from ..optics.surfaces import conic, rim
 from ..optics.surfaces.grating import GratingG, GratingResponse
 from ..optics.surfaces.tabulated_lens import ThinLensTable
 from ..optics.complex_transmission import TransmissionMapG, grid_extent, lower_map
-from ..optics.modulator import JONES_FIELDS, ModulatorResponseG, dmd_normals, in_plane_axis
+from ..optics.modulator import JONES_FIELDS, ModulatorResponseG, SubpixelFieldG, dmd_normals, in_plane_axis, subpixel_problem, subpixel_trace
 from ..optics.surfaces.facet_topology import solid_problem
 from ..optics.fields.source_fields import (
     MAX_PHASE_STEP_RAD,
@@ -243,7 +244,8 @@ def _lower_modulator(inter: co.ModulatorInteraction) -> ModulatorG:
         else ModulatorResponseG("table", r.wavelength_nm, len(r.phase_rad), r.data_kind, phase_rad=r.phase_rad, amplitude=r.amplitude,
                                 **{name: getattr(r, name) for name in JONES_FIELDS})
         for r in inter.responses or ())
-    pattern = ModulatorPatternG(inter.pattern.content, inter.pattern.uniform_value, inter.pattern.sha256)
+    finer = tuple(SubpixelFieldG(f.wavelength_nm, tuple(f.oversampling), f.sha256, f.data_kind) for f in inter.pattern.subpixel_fields or ())
+    pattern = ModulatorPatternG(inter.pattern.content, inter.pattern.uniform_value, inter.pattern.sha256, subpixel_fields=finer)  # type: ignore[arg-type]
     lcos = inter.mechanism == "lcos_phase"
     return ModulatorG(inter.mechanism, inter.pixel_count, inter.pitch_mm, inter.fill_factor, pattern,
                       reflectance=inter.reflectance if lcos else inter.mirror_reflectance, responses=responses,
@@ -255,23 +257,43 @@ def _with_pattern_values(surface: SurfaceG, patterns: Mapping[str, Array]) -> Su
     """``surface`` with its modulator's pattern array from ``patterns`` (``lower_scene``)."""
 
     m = surface.interaction.modulator
-    if m is None or m.pattern.sha256 is None:
+    if m is None or (m.pattern.sha256 is None and not m.pattern.subpixel_fields):
         return surface
-    values = patterns.get(m.pattern.sha256)
     loc = f"surface:{surface.surface_id}"
-    if values is None:
-        raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator pattern {m.pattern.sha256} is not in the pattern store "
-                               "passed with the request", location=loc)
-    columns, rows = m.pixel_count
-    if tuple(np.shape(values)) != (rows, columns):
-        raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator pattern {m.pattern.sha256} is "
-                               f"{list(np.shape(values))}, the pixel array is [{rows}, {columns}] (rows, columns)", location=loc)
-    shown = np.asarray(values, dtype=np.float64)
-    if shown.flags.writeable:
-        shown = shown.copy()
-        shown.setflags(write=False)
-    pattern = replace(m.pattern, values=shown)
+    pattern = m.pattern
+    if m.pattern.sha256 is not None:
+        values = patterns.get(m.pattern.sha256)
+        if values is None:
+            raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator pattern {m.pattern.sha256} is not in the pattern store "
+                                   "passed with the request", location=loc)
+        columns, rows = m.pixel_count
+        if tuple(np.shape(values)) != (rows, columns):
+            raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator pattern {m.pattern.sha256} is "
+                                   f"{list(np.shape(values))}, the pixel array is [{rows}, {columns}] (rows, columns)", location=loc)
+        shown = np.asarray(values, dtype=np.float64)
+        if shown.flags.writeable:
+            shown = shown.copy()
+            shown.setflags(write=False)
+        pattern = replace(pattern, values=shown)
+    if m.pattern.subpixel_fields:
+        pattern = replace(pattern, subpixel_fields=tuple(_with_subpixel_values(f, patterns, m.pixel_count, loc) for f in m.pattern.subpixel_fields))
     return replace(surface, interaction=replace(surface.interaction, modulator=replace(m, pattern=pattern)))
+
+
+def _with_subpixel_values(stated: SubpixelFieldG, patterns: Mapping[str, Array], pixel_count: tuple[int, int], loc: str) -> SubpixelFieldG:
+    """A sub-pixel field with its array from the pattern store (``_with_pattern_values``), checked (``subpixel_problem``) and
+    kept as a read-only ``complex128`` array, with what the ray trace reads of it (``subpixel_trace``)."""
+
+    values = patterns.get(stated.sha256)
+    if values is None:
+        raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator sub-pixel field {stated.sha256} is not in the pattern store "
+                               "passed with the request", location=loc)
+    problem = subpixel_problem(values, stated.oversampling, pixel_count, JONES_PASSIVITY_TOL)
+    if problem is not None:
+        raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator sub-pixel field {stated.sha256}: {problem}", location=loc)
+    kept = np.array(values, dtype=np.complex128)
+    kept.setflags(write=False)
+    return replace(stated, values=kept, trace=subpixel_trace(kept, stated.oversampling))
 
 
 def _modulator_on_plane(surf: co.PlaneSurface, ap: ApertureG, m: ModulatorG, normal: Array, u_axis: Array, v_axis: Array,
@@ -855,8 +877,10 @@ def lower_scene(
 
     ``patterns``: the arrays of the request's modulator pattern files by SHA-256 (``ModulatorPattern.sha256``), each
     ``rows x columns``; each becomes its ``ModulatorPatternG.values``. A pattern the mapping does not hold, or an array of
-    another shape, is an ``EngineInputError`` (``INVALID_INPUT``). ``None``: the patterns are not read (``values`` stays
-    ``None``; an analysis of the scene's geometry)."""
+    another shape, is an ``EngineInputError`` (``INVALID_INPUT``). The mapping holds a pattern's sub-pixel fields too
+    (``ModulatorSubpixelField.sha256``: ``SubpixelFieldG.values``, refused as such when not held or not a passive field of
+    the device: ``optics.modulator.subpixel_problem``). ``None``: the patterns are not read (``values`` stays ``None``; an
+    analysis of the scene's geometry)."""
     scene = Scene()
     wall_links: dict[int, tuple[str, ...]] = {}
     poses: dict[str, Pose] = {}

@@ -43,6 +43,22 @@ Frame and pixel conventions (the element frame of the model is the active-face f
   unmodulated). Each ``M_g`` is passive: its largest singular value (the most power it reflects of any unit incident
   polarization, in field units) is at most ``1 + JONES_PASSIVITY_TOL``.
 
+Sub-pixel field (``SubpixelFieldV1``, the ``subpixel_fields`` of an ``LCOS_PHASE`` pattern): the reflected field a
+pattern produces, stated finer than one pixel at one wavelength by a model that resolves the cell (fringing fields and
+lateral director elasticity smooth the phase across a pixel boundary). ``oversampling`` ``(s_x, s_y)`` samples per pixel
+tile each pixel's active aperture (below: ``a = pitch sqrt(fill_factor)`` per axis) in ``s_x x s_y`` equal sub-apertures.
+Sample ``(i, j)`` of pixel ``(r, c)`` is entry ``[r s_y + i][c s_x + j]`` of a NumPy ``.npy`` array beside the Project,
+bound by the SHA-256 of its bytes, centred at ``x = x_c + ((j + 1/2) / s_x - 1/2) a_x`` and ``y = y_r + (1/2 - (i + 1/2) /
+s_y) a_y`` (``x_c``, ``y_r`` the pixel's centre): sample columns run along +X and sample rows along -Y, as the pixels do. At
+fill factor 1 the sub-apertures are those of the pitch cell; the gaps of a smaller fill factor stay dark. The array is
+complex (or real), of shape ``(rows s_y, columns s_x)``: each sample's a-a element, its modulus at most ``1 +
+JONES_PASSIVITY_TOL``, the b axis reflected unmodulated; or of shape ``(rows s_y, columns s_x, 2, 2)``: each sample's whole
+matrix ``[[aa, ab], [ba, bb]]``, passive as ``M_g`` is. Elements are relative to an ideal mirror scaled by
+``sqrt(reflectance)``, as ``M_g``'s are. Where a field is stated at the light's wavelength it replaces the pattern's
+per-pixel matrices: the pattern still states what the device shows, and the field must be the one it produces there. The
+a-a form needs a response at that wavelength that states no reflection matrix (with one, state each sample's whole
+matrix).
+
 Pixel fill: ``fill_factor`` is the area fraction of a pixel that modulates (an LCOS pixel electrode, a DMD mirror); its
 active aperture is a rectangle of the pixel's aspect ratio centred on the pixel. Light on the gaps is not delivered by
 the model.
@@ -80,6 +96,8 @@ MAX_MODULATOR_RESPONSES = 64
 #: A stated reflection matrix of a level may exceed passivity by this much in its largest singular value (a field gain):
 #: elements given on a 1e-9 decimal grid (``os-optics-lc``'s tables) round a passive matrix to within a few 1e-9 of it.
 JONES_PASSIVITY_TOL = 1e-8
+#: The most samples per pixel a sub-pixel field states along either axis (``SubpixelFieldV1.oversampling``).
+MAX_SUBPIXEL_OVERSAMPLING = 16
 #: The optional per-level fields of a ``TABLE`` response that state the rest of its reflection matrix (module docstring).
 JONES_RESPONSE_FIELDS = ("orthogonal_amplitude", "orthogonal_phase_rad", "coupling_ab_amplitude", "coupling_ab_phase_rad",
                          "coupling_ba_amplitude", "coupling_ba_phase_rad")
@@ -320,13 +338,50 @@ class ModulatorModelV1(StrictContractModel):
         return ()
 
 
-class UniformPatternV1(StrictContractModel):
+class SubpixelFieldV1(StrictContractModel):
+    """The reflected field of an ``LCOS_PHASE`` pattern at ``wavelength_nm``, ``oversampling`` ``(s_x, s_y)`` samples per
+    pixel (each 1 to ``MAX_SUBPIXEL_OVERSAMPLING``), in a NumPy ``.npy`` file beside the Project (``file_name``) bound by
+    the SHA-256 of its bytes (module docstring, sub-pixel field: the sample positions, the two array shapes and their
+    passivity). ``data_kind`` / ``source``: how the field is established and where it comes from (a liquid-crystal cell
+    calculation such as os-optics-lc's)."""
+
+    wavelength_nm: OpticalDecimal
+    oversampling: tuple[int, int]
+    file_name: ModulatorFileName
+    sha256: ModulatorSha256
+    data_kind: ResponseDataKind
+    source: ModulatorSourceText | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> SubpixelFieldV1:
+        if _decimal(self.wavelength_nm) <= 0:
+            raise ValueError("a sub-pixel field's wavelength_nm must be positive")
+        if not all(1 <= s <= MAX_SUBPIXEL_OVERSAMPLING for s in self.oversampling):
+            raise ValueError(f"a sub-pixel field states 1 to {MAX_SUBPIXEL_OVERSAMPLING} samples per pixel along each axis")
+        return self
+
+
+def _check_subpixel_fields(content: str, fields: tuple[SubpixelFieldV1, ...] | None) -> None:
+    if fields is None:
+        return
+    if content == "BINARY":
+        raise ValueError("a BINARY pattern (a micromirror array) states no subpixel_fields: they are an LCOS_PHASE pattern's")
+    waves = [_decimal(f.wavelength_nm) for f in fields]
+    if len(set(waves)) != len(waves):
+        raise ValueError("a pattern states one sub-pixel field per wavelength")
+
+
+class UniformPatternV1(OmitAbsentFields, StrictContractModel):
     """Every pixel shows ``value``: a phase in rad (``PHASE_RAD``), a drive level (``LEVELS``, an integer) or a mirror
-    state (``BINARY``, 0 or 1)."""
+    state (``BINARY``, 0 or 1). ``subpixel_fields``: the field it produces finer than one pixel, one per wavelength
+    (``SubpixelFieldV1``; absent: the per-pixel model, and the pattern keeps its exact earlier payload and hash)."""
+
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("subpixel_fields",)
 
     kind: Literal["UNIFORM"] = "UNIFORM"
     content: Literal["PHASE_RAD", "LEVELS", "BINARY"]
     value: OpticalDecimal
+    subpixel_fields: tuple[SubpixelFieldV1, ...] | None = Field(None, min_length=1, max_length=MAX_MODULATOR_RESPONSES)
 
     @model_validator(mode="after")
     def _check(self) -> UniformPatternV1:
@@ -335,18 +390,28 @@ class UniformPatternV1(StrictContractModel):
             raise ValueError("a uniform LEVELS pattern shows a non-negative integer level")
         if self.content == "BINARY" and value not in (0, 1):
             raise ValueError("a uniform BINARY pattern shows 0 or 1")
+        _check_subpixel_fields(self.content, self.subpixel_fields)
         return self
 
 
-class FilePatternV1(StrictContractModel):
+class FilePatternV1(OmitAbsentFields, StrictContractModel):
     """A pattern array in a NumPy ``.npy`` file beside the Project (``file_name``), bound by the SHA-256 of its bytes:
     shape ``[rows][columns]`` of the device's ``pixel_count``; floating point phases in rad (``PHASE_RAD``), integer
-    drive levels (``LEVELS``) or 0/1 mirror states (``BINARY``). A file with another hash or shape is refused."""
+    drive levels (``LEVELS``) or 0/1 mirror states (``BINARY``). A file with another hash or shape is refused.
+    ``subpixel_fields`` as for ``UniformPatternV1``."""
+
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("subpixel_fields",)
 
     kind: Literal["FILE"] = "FILE"
     content: Literal["PHASE_RAD", "LEVELS", "BINARY"]
     file_name: ModulatorFileName
     sha256: ModulatorSha256
+    subpixel_fields: tuple[SubpixelFieldV1, ...] | None = Field(None, min_length=1, max_length=MAX_MODULATOR_RESPONSES)
+
+    @model_validator(mode="after")
+    def _check(self) -> FilePatternV1:
+        _check_subpixel_fields(self.content, self.subpixel_fields)
+        return self
 
 
 ModulatorPatternV1 = Annotated[UniformPatternV1 | FilePatternV1, Field(discriminator="kind")]
@@ -380,11 +445,13 @@ __all__ = [
     "MAX_MODULATOR_LEVELS",
     "MAX_MODULATOR_PIXELS_PER_AXIS",
     "MAX_MODULATOR_RESPONSES",
+    "MAX_SUBPIXEL_OVERSAMPLING",
     "ModulatorModelV1",
     "ModulatorPatternV1",
     "PATTERN_CONTENTS_BY_MECHANISM",
     "PhaseResponseV1",
     "ResponseDataKind",
+    "SubpixelFieldV1",
     "TabulatedPhaseResponseV1",
     "UniformPatternV1",
     "jones_largest_field_gains",
