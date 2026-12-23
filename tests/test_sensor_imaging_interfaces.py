@@ -130,5 +130,9 @@ def test_command_line_exit_codes_tell_stated_from_unavailable(small, tmp_path, c
     assert code == 0 and doc["schema"] == "os-optics.sensor-imaging"
     code, doc = call({**small, "pupil_samples": [17]})
     assert code == 2 and doc["positions"][0]["fields"][0]["mtf"][0]["sagittal"]["reason"] == "CONVERGENCE_NOT_CHECKED"
+    # Without tolerances the request asks for the readings of one density, and they are there.
+    code, doc = call({key: value for key, value in small.items() if key != "convergence"} | {"pupil_samples": [17]})
+    reading = doc["positions"][0]["fields"][0]["mtf"][0]["sagittal"]
+    assert code == 0 and reading["reason"] == "CONVERGENCE_NOT_CHECKED" and 0 < reading["numerical"]["values"][0] < 1
     code, doc = call({**small, "pupil_samples": []})
     assert code == 65 and doc["error"]["code"] == "SENSOR_IMAGING_INVALID"

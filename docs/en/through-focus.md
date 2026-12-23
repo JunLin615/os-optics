@@ -63,7 +63,9 @@ Each entry of `positions` has the full imaging analysis under `analysis`. Before
 | `RETRACED` | the lens was traced again, for the reason in `execution.reasons` |
 
 A position is traced again when something stands between it and the original plane, such as a cover glass, a filter or a
-baffle. Its result is just as valid and takes longer.
+baffle. Its result is just as valid and takes longer. To trace every position again regardless, add `"reuse_rays": false` to the request.
+
+Offsets can be uneven and in any order. For one measurement at a fixed sampling, set `launch_grid` and `"convergence": false` in `imaging`.
 
 ## Many fields or a dense pupil
 

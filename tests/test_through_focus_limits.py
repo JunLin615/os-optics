@@ -1,4 +1,4 @@
-"""Studies beyond one imaging request: 33 field directions, and the exact pupil densities 129, 257 and 513."""
+"""Work beyond one imaging request: 33 field directions, and the exact pupil densities 129, 257 and 513."""
 
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ def test_a_launch_grid_is_exact_and_its_refinement_doubles_it():
 
 
 def test_sensor_imaging_takes_33_directions_at_the_exact_densities():
-    """One sensor imaging request holds the whole study: 33 directions, focus shifts and the densities 129, 257 and 513 as stated."""
+    """One sensor imaging request holds them all: 33 directions, focus shifts and the densities 129, 257 and 513 as stated."""
 
     project = json.loads(LENS.read_text(encoding="utf-8"))
     asked = {"observation_id": "sensor", "spectrum": [{"wavelength_nm": 587.56, "weight": 1.0}], "reference_wavelength_nm": 587.56,

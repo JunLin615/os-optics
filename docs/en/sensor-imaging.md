@@ -35,7 +35,7 @@ the stop in `stop_surface_id`. If the sensor is tilted, give the lens axis as `o
 os-optics project sensor-imaging project.json --request request.json > report.json
 ```
 
-Exit 0 means every number is available. Exit 2 keeps the report and marks the numbers that are not. Exit 65
+Exit 0 means every number you asked for is there. Exit 2 keeps the report and marks the numbers that are not. Exit 65
 indicates a refused request and exit 64 a file or usage error. For a saved run, use
 `os-optics results sensor-imaging run --request request.json`. There a refused request exits with 1.
 
@@ -55,13 +55,31 @@ for row in report["positions"][0]["fields"]:
 
 The [complete example](../../examples/sensor_imaging/evaluate.py) has a small lens with a tilted, decentred element.
 
+## Choose the sampling
+
+`pupil_samples` takes one density or up to six, from 16 to 1025. With tolerances in `convergence`, the lens is sampled more densely until a
+number settles, and only then does it get a `value`.
+
+For a measurement at a fixed density, leave out `convergence`:
+
+```json
+"pupil_samples": [128]
+```
+
+Each reading is then in `numerical.values`, next to the reason `CONVERGENCE_NOT_CHECKED`. It is a valid reading at that density. It does not
+show how much a denser pupil would change it. You can also state only `mtf_absolute` or only `relative_illumination_absolute`.
+
+Any set of directions works, up to 512 per request. Set `mtf` or `relative_illumination` to `false` to skip what you do not need. `interface_loss` and
+`bulk_loss` choose which losses count.
+
 ## Read the result
 
 - `meridional` is the MTF along the field's azimuth and `sagittal` the one across it.
 - `relative_illumination` compares each point with the axial image point of the same lens. Multiply by 100 for percent.
 - `distortion` compares the chief ray with `f tan(angle)`. The focal length is measured on the lens. Set
   `prescribed_focal_length_mm` to add a comparison with a nominal value.
-- `f_number` is the measured focal length over the entrance pupil diameter.
+- `f_number` is the measured focal length over the entrance pupil diameter. Both describe the lens as built, with its tilts and decentres.
+  For the values of the centred lens, evaluate the Project without those errors.
 - `extremes` names the weakest field for each quantity.
 - `geometry` gives the thinnest and thickest points of each element and gap, and any overlap.
   It compares faces and stop plates, not the sides of elements.
@@ -74,14 +92,15 @@ Each missing number has a `cause` and a `reason`.
 | --- | --- | --- |
 | `PHYSICAL` | an aperture or absorber stops all light of this field | change the lens or the field |
 | `MODEL` | data are missing, such as the bulk loss of a glass | supply the data, or set `bulk_loss` to `false` for a lossless estimate |
-| `NUMERICAL` | the pupil densities do not agree yet | add a higher value to `pupil_samples` |
+| `NUMERICAL` | the pupil densities do not agree yet, or were not compared | add a higher value to `pupil_samples`, or see [the sampling](#choose-the-sampling) |
 
 Treat `MODEL` and `NUMERICAL` as unknown. They do not show that the lens fails.
 
 ## Try other sensor positions
 
 Add `"sensor_shifts_mm": [-0.02, 0, 0.02]`. Positive values move the sensor away from the lens. The report has
-one entry in `positions` for each. The light is normally traced once, so more positions cost little for MTF.
+one entry in `positions` for each. The steps can be uneven. The light is normally traced once, so more positions cost little for MTF.
+Where something lies between two positions, each is traced on its own. Set `reuse_rays` to `false` to trace them all separately.
 For the spot, wavefront or point spread function through focus, use [through-focus imaging](through-focus.md).
 
 ## Use the numbers in another program

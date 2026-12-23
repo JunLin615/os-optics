@@ -34,7 +34,7 @@
 os-optics project sensor-imaging project.json --request request.json > report.json
 ```
 
-退出码 0 表示所有数值均可用。退出码 2 会保留报告，并标出不可用的数值。退出码 65 表示请求被拒绝，
+退出码 0 表示请求的数值均已给出。退出码 2 会保留报告，并标出不可用的数值。退出码 65 表示请求被拒绝，
 64 表示文件或用法错误。对已保存的运行记录，使用
 `os-optics results sensor-imaging run --request request.json`，此时请求被拒绝的退出码为 1。
 
@@ -54,13 +54,30 @@ for row in report["positions"][0]["fields"]:
 
 [完整示例](../../examples/sensor_imaging/evaluate.py)使用一支小镜头，其中一片带有倾斜和偏心。
 
+## 选择采样
+
+`pupil_samples` 可以填一档，也可以填最多六档，每档从 16 到 1025。在 `convergence` 中给出容差后，程序会逐档加密，数值稳定后才给出 `value`。
+
+若只想在固定的采样密度下测量，省略 `convergence` 即可：
+
+```json
+"pupil_samples": [128]
+```
+
+此时读数在 `numerical.values` 中，原因标为 `CONVERGENCE_NOT_CHECKED`。它是该采样密度下的有效读数，但不能说明继续加密后会变化多少。
+也可以只给出 `mtf_absolute` 或只给出 `relative_illumination_absolute`。
+
+视场方向可以任意选取，每次请求最多 512 个。不需要的计算可将 `mtf` 或 `relative_illumination` 设为 `false`。
+`interface_loss` 和 `bulk_loss` 决定计入哪些损耗。
+
 ## 读取结果
 
 - `meridional` 是沿视场方位的 MTF，`sagittal` 是与其垂直方向的 MTF。
 - `relative_illumination` 以同一支镜头的轴上像点为基准。乘以 100 即得百分数。
 - `distortion` 将主光线位置与 `f tan(angle)` 比较，焦距取镜头的实测值。设置
   `prescribed_focal_length_mm` 可另外给出与标称焦距的比较。
-- `f_number` 是实测焦距与入瞳直径之比。
+- `f_number` 是实测焦距与入瞳直径之比。两者都针对实际装配状态，包含倾斜和偏心。
+  若需要居中镜头的数值，请计算不含这些误差的 Project。
 - `extremes` 指出各项指标最差的视场。
 - `geometry` 给出每片镜片和每个间隔的最薄与最厚处，并报告重叠。比较对象是镜面和光阑板，不包括镜片侧壁。
 
@@ -72,14 +89,15 @@ for row in report["positions"][0]["fields"]:
 | --- | --- | --- |
 | `PHYSICAL` | 孔径或吸收体挡住了该视场的全部光线 | 修改镜头或视场 |
 | `MODEL` | 缺少数据，例如玻璃的体损耗 | 补充数据，或将 `bulk_loss` 设为 `false`，按无损耗估算 |
-| `NUMERICAL` | 各档光瞳采样尚未一致 | 在 `pupil_samples` 里加入更大的值 |
+| `NUMERICAL` | 各档光瞳采样尚未一致，或未作比较 | 在 `pupil_samples` 里加入更大的值，或参阅[选择采样](#选择采样) |
 
 `MODEL` 和 `NUMERICAL` 都应视为未知，不能说明镜头不合格。
 
 ## 比较不同的传感器位置
 
-加入 `"sensor_shifts_mm": [-0.02, 0, 0.02]`。正值表示传感器远离镜头。报告的 `positions` 为每个位置保留一项。
-光线通常只追迹一次，增加位置对 MTF 的计算量影响很小。
+加入 `"sensor_shifts_mm": [-0.02, 0, 0.02]`。正值表示传感器远离镜头。报告的 `positions` 为每个位置保留一项，间距可以不等。
+光线通常只追迹一次，增加位置对 MTF 的计算量影响很小。两个位置之间有物体时，各位置会分别追迹。
+将 `reuse_rays` 设为 `false`，可让所有位置都单独追迹。
 若要查看弥散斑、波前或点扩散函数随离焦的变化，可使用[离焦成像分析](through-focus.md)。
 
 ## 供其他程序使用

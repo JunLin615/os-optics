@@ -21,13 +21,15 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   annulus check. Compare [sampled ghosts](docs/en/ghost-radiometry.md) using separate masks, sensor
   integrals and pixel peaks. Monitor queries explain overlapping bounds on untraced power.
 - Evaluate the MTF, relative illumination and distortion of a lens with tilted or decentred elements at stated
-  sensor points with [sensor imaging](docs/en/sensor-imaging.md). Every number is refined over the pupil density or
-  stays unknown, and the report bounds element thickness and air gaps over their full radius. It measures the
-  F-number, and `colour_evidence` lists each colour's transmitted light, complex transfer and irradiance for other programs.
+  sensor points with [sensor imaging](docs/en/sensor-imaging.md). With tolerances, a number is refined over the pupil
+  density or stays unknown. Without them, the report gives its reading at each chosen density. The report also bounds
+  element thickness and air gaps over their full radius and measures the F-number. `colour_evidence` lists each colour's
+  transmitted light, complex transfer and irradiance for other programs.
 - Weigh the lines of a polychromatic imaging analysis by the light each one transmits with
   `spectral_normalization: TRANSMITTED_FLUX`. The default is unchanged.
 - Repeat the imaging analysis at several positions of the image plane with [through-focus imaging](docs/en/through-focus.md).
   Positions share one dense trace of the lens where nothing lies between them, and the report says where a new trace was needed.
+  `reuse_rays: false` traces every position on its own.
 - The Engine request schema advances to 1.14.0 and the ray geometry model to 1.3. The new finite surface
   limits are optional. The native Project schema and package dependencies are unchanged.
 

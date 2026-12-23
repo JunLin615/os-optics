@@ -72,6 +72,7 @@
    0.0,
    0.02
   ],
+  "reuse_rays": true,
   "interface_loss": true,
   "bulk_loss": true,
   "mtf": true,

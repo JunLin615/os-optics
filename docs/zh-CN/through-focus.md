@@ -62,6 +62,9 @@ for position in report["positions"]:
 | `RETRACED` | 对镜头重新追迹，原因见 `execution.reasons` |
 
 新位置与原像面之间若有保护玻璃、滤光片或挡板等物体，就会重新追迹。结果同样有效，只是耗时更长。
+若要让每个位置都重新追迹，在请求中加入 `"reuse_rays": false`。
+
+偏移量的间距可以不等，顺序不限。若只需固定采样下的一次测量，在 `imaging` 中设置 `launch_grid` 和 `"convergence": false`。
 
 ## 多视场与密集光瞳
 

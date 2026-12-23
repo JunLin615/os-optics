@@ -86,9 +86,18 @@ vector, `across` the one perpendicular to it. `measured_focal_length` uses the p
 `prescribed_focal_length` appears when the request states a nominal one. The two are never mixed. The measured focal length is
 the geometric mean of the two principal values, which are both listed.
 
+**Which assembly the focal length belongs to.** `focal_length`, `f_number` and `measured_focal_length` describe the lens as built, with
+its tilts and decentres. To judge a perturbed assembly against its centred form, send that form as a Project of its own. With `mtf` and
+`relative_illumination` set to `false`, one axial field gives its focal length and F-number without the dense pupil sums. Pass the value as
+`prescribed_focal_length_mm` with the perturbed Project, and `distortion.prescribed_focal_length` refers to it. The caller decides which one its
+limits refer to.
+
 **Focus.** Moving the sensor by `δ` changes the path of a ray by exactly `δ n (d·a)`. All shifts share one trace when no
 body lies in the range. Otherwise each position is traced again and its blockage is judged on its own. `fields[].traces`
 lists the ray evidence once per trace, with the shifts it serves and the status `LIT`, `BLOCKED` or `PUPIL_NOT_FOUND`.
+`reuse_rays: false` traces every position separately. Only the transfer shares rays. Illumination, chief rays and distortion are always traced per
+position. Shared and separate transfers differ by the square of the partner rays' small aiming error: at most 8e-8 at 32 samples and 1e-9
+at 64 and 128 in the MTF of the test lens over ±0.04 mm.
 
 ## Refinement and status
 
@@ -97,6 +106,23 @@ when a value moves across one of the caller's `crossing_levels`. The Engine repo
 verdict. `numerical` holds the densities, values, differences, tolerance and crossed levels. Each sensor position, axis and
 frequency is judged on its own. `projected_irradiance` must also settle, to the illumination tolerance taken as a fraction of
 its value (`relative_differences`), because its ratio to the axis can settle earlier.
+
+**Measurement at fixed densities.** Each tolerance is optional, and so is `convergence` as a whole. A quantity without a tolerance is measured at every
+requested density and not compared. It keeps the status `UNAVAILABLE` with `CONVERGENCE_NOT_CHECKED`, because `MODELED` states
+a converged value. Its readings are in `numerical.values`, one per entry of `numerical.pupil_samples`, with `tolerance` and `converged` set to `null`.
+Any single density from 16 to 1025 is allowed, such as 64 or 128, and so is any increasing choice of up to six. A reading is
+`null` where the phase is undersampled, data are missing or no light is found, and the reason then says so. `extremes` covers `MODELED` values
+only, so take the weakest reading from the fields.
+
+| Request | Densities computed per field | Status of a usable number |
+| --- | --- | --- |
+| both tolerances | until all numbers settle | `MODELED`, or `NOT_CONVERGED` |
+| one tolerance, both quantities | all | `MODELED` for the one, `CONVERGENCE_NOT_CHECKED` for the other |
+| no tolerance | all | `CONVERGENCE_NOT_CHECKED` with readings |
+| one density with a tolerance | one | `CONVERGENCE_NOT_CHECKED` with a reading |
+
+The commands exit with 0 when each requested number is `MODELED` or is such a reading without a tolerance. A tolerance that could not be
+tested gives 2.
 
 A quantity is either `MODELED` with a `value`, or `UNAVAILABLE` with a `reason`, a `message` and one `cause`:
 
@@ -117,8 +143,7 @@ distortion, and lists the fields without a value.
 ## Data for another program
 
 With `colour_evidence: true` every field of every position also has `levels`, one entry per computed density. They are
-the terms of the sums above, given whether or not the density has converged. A request with one density states no result, because
-nothing confirms it, and still gives these terms. `levels[].colours[]` holds, per colour:
+the terms of the sums above, given whether or not the density has converged. A request with one density gives them too. `levels[].colours[]` holds, per colour:
 
 | Key | Meaning |
 | --- | --- |
@@ -136,8 +161,8 @@ nothing confirms it, and still gives these terms. `levels[].colours[]` holds, pe
 - `|Σ w D H / Σ w D|` equals the density's entry in `numerical.values`. `Σ w · projected_sr` equals the one of `projected_irradiance`.
 - A colour that is proven blocked has `transmitted_dc` 0, a `null` transfer and nothing in `unavailable`. Any other `null` is
   unknown. In particular, `PHASE_UNDERSAMPLED` gives no transfer, not zero.
-- To compare all fields at the same densities, send one request per density. A request with several densities stops
-  refining each field when it has settled.
+- To compare all fields at the same densities, omit the tolerances. With them, each field stops at the density where it has settled.
+- Fields are independent, and each request measures the axial reference itself. A set of directions can therefore be split between requests.
 - The axial field has the axes of its own azimuth. For the sensor's `u` and `v`, give the azimuth at which `meridional_axis_uv` is
   `[1, 0]`. Reversing an axis conjugates the transfer and leaves its modulus.
 
@@ -147,6 +172,9 @@ stop's rim outline that pupil, and the diameter is that of the circle of equal a
 not circular or its rim is not reached.
 
 ## Geometry of the train
+
+The report describes the sensor as built. All sensor distances are measured along the train axis, so a position at `sensor_shift_mm` has
+`track_length` and `rear_clearance` larger by exactly that shift.
 
 `geometry` comes from [`train_geometry`](../../src/os_optics/results/train_geometry.py). It bounds thickness, air gaps, stop
 clearances, track length and rear clearance over the full radial interval, on the clear aperture and on the mechanical support.
@@ -181,6 +209,8 @@ Contacts within the aperture tolerance are `TOUCHING`. Rounding allowances are f
   nonconvergence, crossing levels, losses, focus reuse against fresh traces, and the shortcuts against plain intersections.
 - [The evidence tests](../../tests/test_sensor_imaging_evidence.py) rebuild the combined numbers from the colours' terms, and check
   the F-number against a bisected pupil edge and the proof of blockage on both sides of its limit.
+- [The tests of the caller's choices](../../tests/test_sensor_imaging_choices.py) cover one and several densities with and without tolerances, 17 and
+  37 directions split between requests, uneven sensor positions with shared and separate rays, and a centred reference focal length.
 - [The geometry tests](../../tests/test_train_geometry.py) compare extrema with closed forms and dense scans.
 - [The interface tests](../../tests/test_sensor_imaging_interfaces.py) compare every entry point and the stored example.
 

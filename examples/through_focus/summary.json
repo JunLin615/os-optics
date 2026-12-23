@@ -8,6 +8,7 @@
    0.0,
    0.04
   ],
+  "reuse_rays": true,
   "imaging": {
    "fields": null,
    "wavelengths_nm": [

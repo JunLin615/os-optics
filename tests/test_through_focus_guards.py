@@ -17,7 +17,7 @@ from os_optics.contracts import EngineeringComponentSnapshot, ProjectSnapshot
 from os_optics.contracts.optics import AbsorberInteraction, DShapedAperture, JonesVector, PlaneSurface, PolygonAperture, SagSurface
 from os_optics.contracts.request import ValidationRequest
 from os_optics.local import run_optical_project
-from os_optics.results import RunResults, load_run
+from os_optics.results import ImagingError, RunResults, load_run
 
 from declared_helpers import declared_component, nbk7, sequence, stop_model, surface
 from local_helpers import ALONG_X, PCX_F100, catalog_document, element, plane, project, quat_multiply, source, turn_about_z
@@ -243,6 +243,55 @@ def test_a_source_between_the_positions():
     # Behind the source the plane receives nothing, so there is no field to analyse.
     assert near["analysis"]["quantities"] and past["execution"]["path"] == "RETRACED"
     assert past["analysis"]["quantities"] == fresh(document, "front", -11.0, imaging)["quantities"] == []
+
+
+def lamps(*places):
+    """Collimated sources along x, each ``(id, x_mm, wavelength_nm)``, before a plane at x = 10 mm."""
+
+    return project([source(name, position=(x, 0.0, 0.0), wavelength_nm=nm) for name, x, nm in places], [plane("image", (10.0, 0.0, 0.0), radius_mm=8.0)])
+
+
+@pytest.mark.parametrize("places, offset, wavelengths", [
+    ((("A", -20.0, 587.5618), ("B", -5.0, 590.0)), -20.0, [587.5618, 600.0]),
+    ((("A", -20.0, 587.5618),), -40.0, [600.0]),
+], ids=["one of two sources", "the only source"])
+def test_a_source_without_a_requested_line_still_decides_what_arrives(places, offset, wavelengths):
+    """No line of that source is analysed, but it ends between the positions and is no longer the nearest line behind it."""
+
+    document, imaging = lamps(*places), {**SMALL, "wavelengths_nm": wavelengths}
+    (position,) = report_of(document, (offset,), imaging, "image")
+    assert reasons(position) == {("SOURCE_BETWEEN_POSITIONS", None)}
+    expected = fresh(document, "image", offset, imaging)
+    assert_same_analysis(position["analysis"], expected)
+    assert position["analysis"]["arrays"]["unmatched_wavelengths"][-1]["nearest_line_id"] == ("A#0" if len(places) > 1 else None)
+
+
+def test_a_spectrum_is_judged_by_the_sources_that_arrive_at_each_position():
+    """At the plane B arrives too and has no line for the requested spectrum. Behind B the same request is valid."""
+
+    document = lamps(("A", -20.0, 587.5618), ("B", -5.0, 590.0))
+    imaging = {**SMALL, "polychromatic": True, "wavelengths_nm": [587.5618]}
+    nominal, behind = report_of(document, (0.0, -20.0), imaging, "image")
+    assert (nominal["status"], nominal["problem"]["code"], nominal["analysis"]) == ("REFUSED", "IMAGING_INVALID", None)
+    assert behind["status"] == "AVAILABLE" and behind["execution"]["path"] == "RETRACED"
+    assert_same_analysis(behind["analysis"], fresh(document, "image", -20.0, imaging))
+    with pytest.raises(ImagingError, match="B: wavelengths_nm"):  # invalid at every position: the request is refused
+        report_of(document, (0.0,), imaging, "image")
+
+
+def test_reuse_can_be_declined():
+    """Uneven positions in any order. A separate trace of each gives the same analysis as the shared rays."""
+
+    document, offsets = tilted_lens(fields=(5.0,)), (0.03, -0.041, 0.0)
+    results = evaluated(document)
+    asked = {"focus_offsets_mm": list(offsets), "imaging": {**SMALL, "launch_grid": 64}}
+    shared, separate = (results.through_focus_imaging("sensor", {**asked, "reuse_rays": reuse}, catalog=catalog_document()) for reuse in (True, False))
+    assert [p["execution"]["path"] for p in shared["positions"]] == ["SHARED", "SHARED", "NOMINAL"]
+    assert [p["execution"]["path"] for p in separate["positions"]] == ["RETRACED", "RETRACED", "NOMINAL"]
+    assert reasons(separate["positions"][0]) == {("REUSE_NOT_REQUESTED", None)} and separate["traces"]["retraced"]["evaluations"] == 2
+    for one, two in zip(shared["positions"], separate["positions"], strict=True):
+        assert one["focus_offset_mm"] == two["focus_offset_mm"]
+        assert_same_analysis(one["analysis"], two["analysis"])
 
 
 def engine_run(edit) -> RunResults:

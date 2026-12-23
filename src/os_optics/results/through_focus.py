@@ -59,7 +59,7 @@ from ..optics.rays.path_ids import root_path_id
 from ..optics.surfaces.geometry import support_of
 from ..scene.lower import lower_scene
 from ..scene.model import Scene, SurfaceG
-from .imaging import IMAGING_INVALID, ImagingAnalysis, ImagingError
+from .imaging import IMAGING_INVALID, ImagingAnalysis, ImagingError, _matches
 from .imaging_trace import Array, ChiefRoute, FieldRays, TraceEvidence, launch_grid, trace_scene_fields
 from .model import RUN_INPUT_MISMATCH, RUN_NOT_READABLE, ResultsError
 from .rays import OBSERVATION_PREFIX
@@ -452,6 +452,10 @@ class _Bodies:
 # ------------------------------------------------------------------------------------------------- the report
 
 
+def _problem(exc: ResultsError | EngineInputError) -> dict[str, str]:
+    return {"code": getattr(exc.code, "value", exc.code), "message": str(exc)}
+
+
 class _Position:
     """One offset of the request while its analysis is made."""
 
@@ -502,7 +506,10 @@ def through_focus_imaging(results: Any, monitor: str, request: Any, *, catalog: 
     clearance = _Clearance(traces.scene, traces.library, traces.cfg, monitor)
     always = [] if clearance.plane.interaction.active_aperture is None or _single_routes(results, monitor) else [
         Reason("ACTIVE_AREA_NOT_ESTABLISHED", "a line reaches the plane's active area on several routes", clearance.plane.surface_id)]
-    positions = [_Position(offset, [] if offset == 0.0 else always + clearance.scene(offset)) for offset in parsed.focus_offsets_mm]
+    if not parsed.reuse_rays:
+        always = [Reason("REUSE_NOT_REQUESTED", "the request asks for a separate trace at every offset other than 0")]
+    positions = [_Position(offset, [] if offset == 0.0 else always + (clearance.scene(offset) if parsed.reuse_rays else []))
+                 for offset in parsed.focus_offsets_mm]
     bodies = _Bodies(results, catalog)
     for position in positions:
         if position.path == SHARED:
@@ -510,8 +517,10 @@ def through_focus_imaging(results: Any, monitor: str, request: Any, *, catalog: 
             if reasons:
                 position.retrace(reasons)
     if parsed.imaging.fields is None and any(p.path == SHARED for p in positions):
+        # Which sources arrive decides the fields, the lines and the notes on both. The analysis checks only the sources it traces.
         reached = {arrival.beam.source_id for arrival in results._observation(monitor).arrivals}
-        for source in sorted({path.source_id for path in results.result.paths} - reached):
+        analysed = {p.source_id for p in results.result.paths if p.source_id in reached and _matches(p.wavelength_nm, parsed.imaging.wavelengths_nm)}
+        for source in sorted({path.source_id for path in results.result.paths} - analysed):
             bundle = traces.bundle(source, {}, MIN_LAUNCH_GRID, PROBE_RADIUS, None)
             for position in positions:
                 if position.path == SHARED:
@@ -523,11 +532,14 @@ def through_focus_imaging(results: Any, monitor: str, request: Any, *, catalog: 
         return {"focus_offset_mm": offset, "plane_origin_mm": (clearance.origin + offset * clearance.normal).tolist()}
 
     for position in positions:
-        if position.path == NOMINAL:
-            position.analysis = ImagingAnalysis(results, monitor, parsed.imaging, traces=traces)
-        elif position.path == SHARED:
-            position.analysis = ImagingAnalysis(results, monitor, parsed.imaging, traces=_Shared(traces, clearance, position.offset),
-                                                displacement=place(position.offset))
+        try:
+            if position.path == NOMINAL:
+                position.analysis = ImagingAnalysis(results, monitor, parsed.imaging, traces=traces)
+            elif position.path == SHARED:
+                position.analysis = ImagingAnalysis(results, monitor, parsed.imaging, traces=_Shared(traces, clearance, position.offset),
+                                                    displacement=place(position.offset))
+        except ImagingError as exc:  # the sources that arrive here do not suit the request. Others may arrive elsewhere
+            position.problem = _problem(exc)
     # Every position reads a source's rays before the next source is traced, so only one source's rays are held.
     started = [p for p in positions if p.analysis is not None]
     for line in started[0].analysis.lines if started else ():
@@ -576,8 +588,7 @@ def _retraced(results: Any, monitor: str, parsed: ThroughFocusImagingRequestV1, 
         for key, value in traces.counts().items():
             again[key] += value
     except (ResultsError, EngineInputError) as exc:
-        code = exc.code
-        position.problem = {"code": getattr(code, "value", code), "message": str(exc)}
+        position.problem = _problem(exc)
 
 
 __all__ = ["THROUGH_FOCUS_SCHEMA", "parse_through_focus", "through_focus_imaging"]

@@ -11,7 +11,8 @@ Rules that the report keeps:
 * Relative illumination sums the colours' irradiances at a sensor point before it divides by the same sum at this assembly's own
   axial image point.
 * A number is stated only when two successive pupil densities agree within the caller's tolerances, on the same side of all of the
-  caller's crossing levels. Otherwise it is ``UNAVAILABLE``, with the densities' values under ``numerical``.
+  caller's crossing levels. Otherwise it is ``UNAVAILABLE``, with the densities' values under ``numerical``. Without a tolerance those values
+  are the measurement, and the report says that convergence was not checked.
 * ``cause`` separates ``PHYSICAL`` (light is proven blocked), ``MODEL`` (missing data or physics) and ``NUMERICAL`` (not resolved). An
   unusable request or train raises ``SequentialError`` instead.
 """
@@ -164,13 +165,13 @@ def _prepare(request: ValidationRequest, ask: SensorImagingRequestV1, run: _RunR
     train = sequential_train(request, ask.observation_id, optical_axis=ask.optical_axis, stop_surface_id=ask.stop_surface_id)
     if train.stop is None:
         raise SequentialError("STOP_REQUIRED", "name stop_surface_id: the chief ray needs exactly one aperture stop")
-    clear = train.before_sensor(ask.sensor_shifts_mm)
+    shared = ask.reuse_rays and train.before_sensor(ask.sensor_shifts_mm)
     colours = [(s.wavelength_nm, s.weight) for s in ask.spectrum]
     limits = _model_limits(run, train, [*colours, (ask.reference_wavelength_nm, 1.0)]) if run is not None else {}
     each = tuple(range(len(ask.sensor_shifts_mm)))
     return _Ready(ask, train, azimuth_axes(train, ask.azimuth_axis), tuple(train.medium(s.wavelength_nm) for s in ask.spectrum),
                   train.medium(ask.reference_wavelength_nm), Losses(ask.interface_loss, ask.bulk_loss),
-                  np.array([s.weight for s in ask.spectrum]), (each,) if clear else tuple((i,) for i in each), tuple(train.moved(s) for s in ask.sensor_shifts_mm),
+                  np.array([s.weight for s in ask.spectrum]), (each,) if shared else tuple((i,) for i in each), tuple(train.moved(s) for s in ask.sensor_shifts_mm),
                   next(iter(limits.values()), None))
 
 
@@ -334,7 +335,7 @@ class _Series:
 
     samples: tuple[int, ...]
     values: tuple[float | None, ...]
-    tolerance: float
+    tolerance: float | None  # ``None``: the caller compares nothing
     crossing: tuple[float, ...] = ()
     relative: bool = False  # differences are fractions of the finer value
 
@@ -359,12 +360,12 @@ class _Series:
     @property
     def settled(self) -> bool:
         change = self.differences[-1] if len(self.values) > 1 else None
-        return change is not None and change <= self.tolerance and not self.crossed
+        return self.tolerance is not None and change is not None and change <= self.tolerance and not self.crossed
 
     def numerical(self) -> dict[str, Any]:
         return {"pupil_samples": list(self.samples), "values": list(self.values),
                 "relative_differences" if self.relative else "differences": self.differences,
-                "tolerance": self.tolerance, "levels_crossed": self.crossed, "converged": self.settled}
+                "tolerance": self.tolerance, "levels_crossed": self.crossed, "converged": None if self.tolerance is None else self.settled}
 
 
 def _mtf_series(ready: _Ready, item: _Field, shift: int, axis: int, frequency: int) -> _Series:
@@ -390,7 +391,8 @@ def _illumination_series(ready: _Ready, item: _Field, axis: _Field, shift: int) 
 
 
 def _settled(ready: _Ready, item: _Field, axis: _Field) -> bool:
-    """Whether another density could still change what the report states. Missing data or a proven block cannot improve."""
+    """Whether another density could not change what the report states. Missing data or a proven block cannot improve. A quantity without
+    a tolerance never settles, so every requested density is measured."""
 
     ask = ready.ask
     for s in range(len(ask.sensor_shifts_mm)):
@@ -425,6 +427,8 @@ def _stated(series: _Series, issues: Issues, basis: str, unit: str = "1") -> dic
     problem = _first_issue(unit, issues, **more)
     if problem is not None:
         return problem
+    if series.tolerance is None:
+        return _missing(unit, NUMERICAL, NOT_CHECKED, "no tolerance is stated, so the pupil densities are not compared", **more)
     if len(series.samples) < 2:
         return _missing(unit, NUMERICAL, NOT_CHECKED, "one pupil density cannot show convergence", **more)
     if series.differences[-1] is None:
@@ -708,7 +712,13 @@ def sensor_imaging(request: ValidationRequest | Mapping[str, Any] | _RunRequest,
 
 def unavailable_quantities(doc: Mapping[str, Any]) -> list[tuple[float, str, str]]:
     """``(sensor shift, field, reason)`` of every requested image-quality number a report could not state. An axial field has no
-    distortion by definition and is not listed for it."""
+    distortion by definition and is not listed for it. Nor is a quantity without a tolerance whose last density gives a value: the
+    request asked for that measurement and for no comparison."""
+
+    def given(quantity: Mapping[str, Any]) -> bool:
+        numerical = quantity.get("numerical")
+        return quantity["status"] == "MODELED" or quantity["reason"] == "ON_AXIS" or (
+            quantity["reason"] == NOT_CHECKED and numerical["tolerance"] is None and numerical["values"][-1] is not None)
 
     found = []
     for position in doc["positions"]:
@@ -716,9 +726,8 @@ def unavailable_quantities(doc: Mapping[str, Any]) -> list[tuple[float, str, str
             numbers = [*row["distortion"].values(), *(m[a] for m in row.get("mtf", ()) for a in MTF_AXES)]
             if "relative_illumination" in row:
                 light = row["relative_illumination"]
-                numbers.append(light if light["status"] != "MODELED" else light["projected_irradiance"])
-            found += [(position["sensor_shift_mm"], row["field_id"], q["reason"]) for q in numbers
-                      if q["status"] != "MODELED" and q["reason"] != "ON_AXIS"]
+                numbers.append(light if not given(light) else light["projected_irradiance"])
+            found += [(position["sensor_shift_mm"], row["field_id"], q["reason"]) for q in numbers if not given(q)]
     return found
 
 

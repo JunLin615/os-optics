@@ -45,10 +45,11 @@ class SensorFieldV1(StrictModel):
 
 
 class SensorConvergenceV1(StrictModel):
-    """Largest accepted absolute change between two successive pupil densities."""
+    """Largest accepted absolute change between two successive pupil densities. A quantity without a tolerance is measured at every requested
+    density and not compared between them."""
 
-    mtf_absolute: float = Field(gt=0, lt=1)
-    relative_illumination_absolute: float = Field(gt=0, lt=1)
+    mtf_absolute: float | None = Field(None, gt=0, lt=1)
+    relative_illumination_absolute: float | None = Field(None, gt=0, lt=1)
 
 
 class SensorCrossingLevelsV1(StrictModel):
@@ -76,12 +77,15 @@ class SensorImagingRequestV1(StrictModel):
         (), max_length=MAX_SENSOR_FREQUENCIES, description="Spatial frequencies on the sensor in cycles/mm. Required for the transfer function.")
     pupil_samples: tuple[Annotated[int, Field(ge=MIN_PUPIL_SAMPLES, le=MAX_PUPIL_SAMPLES, strict=True)], ...] = Field(
         min_length=1, max_length=MAX_LEVELS, description="Samples across the lit pupil, one entry per refinement level, increasing. A field stops at the "
-        "first level that agrees with the one before it.")
-    convergence: SensorConvergenceV1
+        "first level that agrees with the one before it. A requested quantity without a tolerance never stops it.")
+    convergence: SensorConvergenceV1 = Field(default_factory=SensorConvergenceV1, description="Accepted changes between densities. Omitted: a fixed "
+                                             "measurement at each density, with no statement about convergence.")
     crossing_levels: SensorCrossingLevelsV1 = Field(default_factory=SensorCrossingLevelsV1)
     sensor_shifts_mm: tuple[float, ...] = Field(
         (0.0,), min_length=1, max_length=MAX_SENSOR_SHIFTS, description="Sensor displacements along the optical axis in mm, positive away from the lens. "
         "The lens stays as built.")
+    reuse_rays: bool = Field(True, description="Let sensor positions share one trace where nothing lies between them. False traces every position "
+                             "on its own, for example to check the shared result.")
     interface_loss: bool = Field(True, description="Weigh light by the surfaces' Fresnel or coating transmission.")
     bulk_loss: bool = Field(True, description="Weigh light by the internal transmission along each ray's path.")
     mtf: bool = True

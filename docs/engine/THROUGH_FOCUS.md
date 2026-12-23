@@ -18,7 +18,8 @@ The request is [`ThroughFocusImagingRequestV1`](../../src/os_optics/contracts/th
 (`os-optics schema through-focus-imaging-request`):
 
 - `focus_offsets_mm`: 1 to 101 different offsets of up to 1 km, each negative, zero or positive, in any order.
-- `imaging`: an ordinary imaging request, applied unchanged at every position.
+- `reuse_rays`: `true` by default. `false` evaluates and traces every offset other than 0 on its own, for example to check the shared rays.
+- `imaging`: an ordinary imaging request, applied unchanged at every position. `convergence: false` in it measures at the stated `launch_grid` alone.
 
 An offset moves the observation plane along its own normal, positive the way the normal points. This holds whichever way
 the light travels, and for a tilted plane it is not the lens axis. Nothing else moves. `plane.normal` states the direction and
@@ -41,7 +42,8 @@ The report is JSON with the schema `os-optics.through-focus-imaging`, version 1.
 | `analysis` | the [analysis document](RESULTS_AND_EXPORT.md#imaging-analysis) of the position. Except at offset 0, `settings` also holds the offset, so each position has its own `settings_hash` |
 
 `traces.nominal` counts the dense traces and launched rays that all `NOMINAL` and `SHARED` positions used together.
-`traces.retraced` counts those of the others. A quantity that is unavailable at one position says so in that position's
+`traces.retraced` counts those of the others. A request that does not suit the sources arriving at one position, such as a spectrum that one
+of them does not have, is `REFUSED` there. When that holds at every position, the request itself is refused. A quantity that is unavailable at one position says so in that position's
 analysis and does not affect the rest.
 
 The command exits with 0 when every position is `AVAILABLE`, 2 when one is `REFUSED`, 1 for a refused request and 64 for a
@@ -68,29 +70,32 @@ them, not for a chief ray. A position is traced again when any condition fails:
 | `RAY_NEARLY_PARALLEL`, `RAYS_CROSS_BOTH_WAYS` | every ray crosses the same way, with a cosine of at least 0.001 to the normal |
 | `ACTIVE_AREA_NOT_ESTABLISHED` | on a plane with an active area, every chief ray falls inside the area at both positions, each line arrives on one route, and nothing stands behind an absorbing area |
 
+`REUSE_NOT_REQUESTED` marks positions traced again because the request has `reuse_rays: false`.
+
 The test is conservative. A mount beside the beam that reaches into the slab forces a trace although no ray meets it. Without
-`fields`, a source that misses the plane's active area is checked too, because it could reach the displaced plane. If one field lies
+`fields`, sources that miss the plane or have no requested line are checked too, because what arrives decides which fields are analysed or listed as
+omitted. If one field lies
 beside the area on purpose, name the others in `fields`.
 
 A `RETRACED` position is evaluated from the run's Project with the plane moved, so its model-scope findings are those of its own place.
 It is `REFUSED` when the Project is missing or no longer lowers to the run's Engine input, for example with another catalog release or
 for a run made with a `model_kind` of its own. A bare Engine run has no findings and is evaluated from its Engine request.
 
-## Studies with many fields or a dense pupil
+## Many fields or a dense pupil
 
 Two analyses give an MTF through focus. Choose by the lens and the sampling.
 
 | | `through_focus_imaging` | [`sensor_imaging`](SENSOR_IMAGING.md) |
 | --- | --- | --- |
 | Fields | beam sources of the run. `fields` names at most 32 per request. Without it every source that reaches the plane is analysed | up to 512 directions per request |
-| Pupil samples | `launch_grid` from 16 to 256, and its double for convergence | up to six exact densities, each at most 1025 |
+| Pupil samples | `launch_grid` from 16 to 256, and its double unless `convergence` is `false` | one to six exact densities, each from 16 to 1025 |
 | 129, 257, 513 | 129 is possible and is compared with 258. 257 and 513 are not | all three, as stated |
 | Positions | 101, along the plane's normal | 101, along `optical_axis` |
 | Result | spot, wavefront, PSF, Strehl ratio, MTF, encircled energy | MTF, relative illumination, distortion |
 | Optics | whatever the run traces | light from infinity through refracting faces |
 
-For 33 field directions at exactly 129, 257 and 513 samples, send one `sensor_imaging` request with all three densities. A field
-stops at the first density that meets the tolerances. A `launch_grid` of 256 doubles to 512, which is not 513.
+One `sensor_imaging` request holds any such choice, for example 17 or 37 directions at 64 or 128 samples, or 33 directions at exactly 129, 257 and
+513. With tolerances, a field stops at the first density that meets them. A `launch_grid` of 256 doubles to 512, which is not 513.
 
 For more than 32 named fields in `through_focus_imaging`, send several requests that differ only in `fields`:
 
@@ -99,7 +104,7 @@ For more than 32 named fields in `through_focus_imaging`, send several requests 
 2. Keep the offsets, `launch_grid`, `reference` and convergence settings the same.
 3. Take the worst field from all batches together. Each field is analysed alone, so its numbers do not depend on its batch.
 
-The limits bound one request, not a study. They are unchanged.
+The limits bound the memory and time of one request, not the number of fields a caller can evaluate.
 
 ## Not covered
 

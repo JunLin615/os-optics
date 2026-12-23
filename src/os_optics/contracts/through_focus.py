@@ -27,6 +27,8 @@ class ThroughFocusImagingRequestV1(StrictModel):
     focus_offsets_mm: tuple[Annotated[float, Field(strict=True)], ...] = Field(
         min_length=1, max_length=MAX_FOCUS_OFFSETS, description="Displacements of the observation plane along its own normal in mm, positive the way "
         "the normal points, whichever way the light travels. 0 is the plane as the run has it. The report keeps this order.")
+    reuse_rays: bool = Field(True, description="Share the nominal trace where that is proven exact. False evaluates and traces every offset "
+                             "other than 0 on its own.")
     imaging: ImagingRequestV1 = Field(default_factory=ImagingRequestV1, description="The imaging request, applied unchanged at every position.")
 
     @model_validator(mode="after")
