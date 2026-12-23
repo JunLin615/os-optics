@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import derive_helpers as h
+import pytest
 from mechanical_fixture import fixture_document, fixture_path, solid_xy_document
 
 from os_optics.assembly_plan.mechanical import canonical_mechanical_bytes, seal_mechanical_document
@@ -77,6 +78,7 @@ def test_derive_check_edit_bom_preview_and_drawing():
     assert (lens["supply"], lens["mounting"]) == ("OPENSCI", "CHAIN")
     checked = json_api.check_assembly_plan(plan, derived["project"], mechanical, catalog=cat)
     assert checked["ok"] and checked["status"] == derived["status"] and checked["findings"] == derived["findings"]
+    assert checked["drawable"] is derived["drawable"] is True and "drawable" not in plan
     edited = json_api.apply_assembly_plan_ops(plan, project, [{"op": "set_purchase", "item_id": "pst-1", "selected": True,
                                                                "spare_units": 1}], mechanical, catalog=cat)
     assert edited["ok"] and edited["plan"]["revision"] == 2 and edited["plan"]["parent_digest"] == plan["content_digest"]
@@ -131,6 +133,56 @@ def test_call_method_returns_the_package_files_apart():
     assert reply["ok"] and "files" not in reply and files and "manifest.json" in files
 
 
+def test_drawability_reuses_the_checked_projection_without_rendering_files(monkeypatch):
+    from os_optics.assembly_drawing import generate
+    from os_optics.assembly_plan import drawing, projection
+
+    cat, project, mechanical = _inputs()
+    projected = []
+    project_plan = projection.project_plan
+
+    def record(revision, context):
+        projected.append(revision.content_digest)
+        return project_plan(revision, context)
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Checking drawability must use the existing projection without rendering")
+
+    monkeypatch.setattr(projection, "project_plan", record)
+    monkeypatch.setattr(drawing, "project_plan", unexpected)
+    monkeypatch.setattr(drawing, "generate_assembly_drawing", unexpected)
+    monkeypatch.setattr(generate, "render_svg", unexpected)
+    monkeypatch.setattr(generate, "render_pdf", unexpected)
+    for owned in ([], ["L1"]):
+        projected.clear()
+        derived = json_api.derive_assembly_plan(project, mechanical, {"customer_owned": owned}, catalog=cat)
+        assert derived["ok"] and derived["drawable"] == (not owned)
+        plan = derived["plan"]
+        assert projected == [plan["content_digest"]]
+        checked = json_api.check_assembly_plan(plan, project, mechanical, catalog=cat)
+        assert checked["ok"] and checked["drawable"] == derived["drawable"]
+        assert projected == [plan["content_digest"]] * 2
+
+
+@pytest.mark.parametrize(("width", "height", "pitch", "edge", "gap"), [
+    (300, 300, 50, 12.5, None), (50000, 300, 100, 50, None),
+    (2000, 150, 25, 12.5, 1225), (2000, 150, 25, 12.5, 1250)])
+def test_table_drawability_agrees_with_the_drawing_geometry_and_sheet_limits(width, height, pitch, edge, gap):
+    cat, project, mechanical = _inputs()
+    if gap is not None:
+        # One pitch changes the scale enough to lose the wave plate's balloon anchor even though the views fit.
+        project = h.with_hwp(h.project("focus", cat), gap_mm=gap)
+    table = {"size_x_mm": width, "size_y_mm": height, "pitch_mm": pitch, "edge_offset_mm": edge, "thread": "M6"}
+    derived = json_api.derive_assembly_plan(project, mechanical, {"customer_table": table}, catalog=cat)
+    assert derived["ok"] and derived["status"]["state"] == "READY"
+    checked = json_api.check_assembly_plan(derived["plan"], project, mechanical, catalog=cat)
+    drawn = json_api.assembly_plan_drawing(derived["plan"], project, mechanical, catalog=cat)
+    assert checked["ok"] and derived["drawable"] is checked["drawable"] is drawn["ok"]
+    if not drawn["ok"]:
+        assert derived["drawing_refusal"] == checked["drawing_refusal"] == drawn["error"]["code"]
+        assert "diagnostic_available" not in checked
+
+
 def test_a_drawing_with_nothing_to_dimension_is_refused_with_its_own_code():
     cat, project, mechanical = _inputs()
     derived = json_api.derive_assembly_plan(project, mechanical, {"customer_owned": ["L1"]}, catalog=cat)
@@ -140,6 +192,10 @@ def test_a_drawing_with_nothing_to_dimension_is_refused_with_its_own_code():
     details = drawing["error"]["details"]
     assert details["code"] == "DETAIL_NOTHING_TO_DIMENSION" and details["reason"] == "NO_MOUNTED_PART"
     assert details["remedy"] == "SET_SUPPLY_OPENSCI"
+    checked = json_api.check_assembly_plan(derived["plan"], derived["project"], mechanical, catalog=cat)
+    for reply in (derived, checked):
+        assert reply["drawable"] is False and reply["drawing_refusal"] == drawing["error"]["code"]
+        assert reply["drawing_reason"] == details["reason"] and reply["remedy"] == details["remedy"]
     assert details["mountable"][0] == {"item_id": "opt-1", "ops": [{"op": "set_supply", "item_id": "opt-1", "supply": "OPENSCI"}]}
     assert "next" not in drawing["error"] and "findings" not in details
     # the ops are plan ops as they stand: apply_assembly_plan_ops takes them unchanged
@@ -170,6 +226,7 @@ def test_drawing_never_offers_to_mount_an_optic_the_catalog_supplies_unmounted()
     assert optic(edited)["supply"] == "OPENSCI" and optic(edited)["mounting"] == "ANCHOR"
     assert optic(edited).get("supply_reason") is None
     for reply in (edited, owned, fresh):
+        assert reply["drawable"] is False and reply["remedy"] is None
         drawing = json_api.assembly_plan_drawing(reply["plan"], reply["project"], mechanical, catalog=cat)
         assert not drawing["ok"] and drawing["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION"
         assert drawing["error"]["details"]["remedy"] is None

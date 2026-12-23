@@ -14,7 +14,9 @@ os-optics project example --kind focus > project.json
 os-optics assembly plan derive project.json --out plan
 ```
 
-`derive` 在设计高度为每个目录光学元件选择镜架、立杆和杆座，并把杆座转向能容纳整个布局的最小面包板上最近的空闲孔。光源以及其他非 OpenSci 产品的零件作为你自己的部件留在设计位置，并在其周围预留空间。没有合适的硬件时仍然写出方案：发现项说明哪里不合适以及原因。
+`derive` 在设计高度为每个目录光学元件选择镜架、立杆和杆座，并把杆座转向能容纳整个布局的最小面包板上最近的空闲孔。你自备的部件保留设计位置。对于已知外形的光学元件，方案会预留空间。没有合适的硬件时仍会写出方案，并在发现项中说明原因。
+
+如果已装架的光学元件或自备部件的原点落在板外，`derive` 会沿用同一套支架，把光源以外所有元件的原点都计入占地范围，重新尝试选孔和选板。它可以改用其他固定孔或更大的允许面包板。光源可以留在板外。若在你的约束和搜索预算内仍无法放下这些部件，方案会保留原布局，并对每个仍在板外的自备光学元件报告 `PLACEMENT_OUTSIDE_BOARD` 警告。
 
 选项：`--max-board-size-mm X Y` 限制面包板尺寸，`--beam-height-mm H` 设定设计平面的高度，`--customer-table X Y` 把方案放到你自己的光学平台上，`--customer-owned INSTANCE_ID` 标记你已有的光学元件，`--run RUN_DIR` 绑定一次光学运行，`--from PLAN` 从已有方案重新推导，保留其条目 ID、供应方、采购选择和已固定的硬件。`--mechanical FILE`（可重复）或 `OS_OPTICS_MECHANICAL_CATALOG` 使用你指定的机械文档，包括你自己的 `USER-MECH-*` 硬件。
 
@@ -150,6 +152,12 @@ os-optics assembly plan draw plan --out drawing             # 你的设计的装
 
 预览包（清单 `3.1`）绑定到方案修订版及其设计 BOM。包含你自己的 `USER-MECH` 硬件的方案暂时没有预览包，但方案检查仍然运行。布局检查通过时 `draw` 写出详细装配图（schema `4.2`）。方案有方案级错误或未知发现项时拒绝绘图（`PLAN_HAS_FINDINGS`，并列出这些发现项）；加 `--diagnostic` 时对未通过的布局检查写出诊断图（退出码 2）。
 
+查看 `derive` 摘要或 `check` 输出（含 `--json` 和 `--out`）中的 `drawable`，即可知道能否出图。状态为 `READY` 的方案也可能没有可标注的尺寸。例如，在 focus 示例中自行提供 L1 时，`drawable` 为 false，`remedy` 为 `SET_SUPPLY_OPENSCI`。只有能出图的方案才会在推导摘要中列出 `draw` 命令。`derive --json` 仍原样返回保存的修订版。
+
+`drawable` 为 false 时，`drawing_refusal` 给出常规绘图的拒绝码。阻止绘图的方案发现项优先。缺少可标注尺寸时，`drawing_reason` 和 `remedy` 与下文的绘图错误详情一致。如果只有布局检查阻止绘图，`diagnostic_available` 为 true，可用 `draw --diagnostic` 生成诊断图。
+
+两项判断都采用投影得到的零件几何和默认绘图语言，在内存中排布视图、尺寸、零件编号和说明，不生成图纸文件。指定公差的 `check` 按所给公差判断。要和 `draw` 使用相同的公差，请使用默认值。
+
 没有可标注的尺寸时，`draw` 返回 `DRAWING_NOTHING_TO_DIMENSION`，退出码为 65。`error.details` 中的 `code` 为 `DETAIL_NOTHING_TO_DIMENSION`，`reason` 说明原因。`NO_MOUNTED_PART` 表示场景里只有面包板，`NO_DIMENSIONABLE_FEATURE` 表示场景里还有其他零件，但没有特征符合尺寸标注规则。
 
 `board_item_id` 指明面包板，`scene_parts` 列出场景内的零件 ID。`anchor_items` 按项目 ID 排序，最多列出 64 个未作为场景零件的项目。每项包含 `item_id`、`role`、`design_instance_id`、`supply` 和 `supply_reason`。`anchor_items_total` 给出总数。
@@ -185,7 +193,7 @@ os-optics order quote bom.json
 | 1 | 完成；方案 `HAS_ERRORS`（修订版或输出已写入；`derive` 仍会写出方案） |
 | 2 | 完成；方案 `INCOMPLETE`（`draw`：诊断图） |
 | 64 | 用法错误，或文件无法读取或写入 |
-| 65 | 被拒绝：无效的 Project 或操作、没有机械目录、把包含配置的 Project 的方案交给 `run-optics`（`CONFIGURATION_NOT_SELECTED`）、把配置运行作为 `--run`（`RUN_HAS_CONFIGURATIONS`）、绘图被拒绝（`draw`：`PLAN_HAS_FINDINGS`、`DRAWING_NOTHING_TO_DIMENSION`、`PLAN_USER_HARDWARE_NOT_PROJECTABLE`、未加 `--diagnostic` 时布局检查未通过）；未写入任何内容 |
+| 65 | 命令因无效的 Project 或操作、缺少机械目录、`run-optics` 遇到 `CONFIGURATION_NOT_SELECTED`、`--run` 遇到 `RUN_HAS_CONFIGURATIONS` 或绘图被拒绝而停止。绘图拒绝包括 `PLAN_HAS_FINDINGS`、`DRAWING_NOTHING_TO_DIMENSION`、`PLAN_USER_HARDWARE_NOT_PROJECTABLE` 和未加 `--diagnostic` 时布局检查未通过。不会写入新修订版或图纸。打开方案时可能恢复 `plan.json`。 |
 | 66 | 方案目录不一致 |
 | 70 | os-optics 内部错误 |
 

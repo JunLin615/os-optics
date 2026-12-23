@@ -5,6 +5,9 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 
 ## Unreleased
 
+- Check `drawable` before requesting an [assembly drawing](docs/en/assembly-plan.md). The derive summary
+  offers `draw` only when available. Both derive and check report the remedy for an empty dimension list.
+
 - Trace finite lens profiles, opaque flanges, side walls and close asphere intersections. Inspect
   [rim diagnostics](docs/en/finite-rims.md) and specify a flat platform explicitly when the part calls for one.
   Recheck intervening minima and undefined endpoints before accepting a solid.
@@ -19,6 +22,11 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
   integrals and pixel peaks. Monitor queries explain overlapping bounds on untraced power.
 - The Engine request schema advances to 1.14.0 and the ray geometry model to 1.3. The new finite surface
   limits are optional. The native Project schema and package dependencies are unchanged.
+
+- **Board fit for customer-supplied optics** (#154). If a customer-supplied optic lies beside the board,
+  `derive` tries the same supports again with every non-source origin included. When no allowed layout
+  fits within the search budget, the original layout and its placement warnings remain. A folded design
+  with a customer-owned end lens now keeps a valid direction for its holder slot after rounding.
 
 - **Anchor-only assembly plans** (#142). When OpenSci mounts no optic, `derive` now sizes and centres the board
   on the non-source origins. A light source can stand beside the board without increasing the purchase size or

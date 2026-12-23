@@ -94,6 +94,12 @@ def test_an_unknown_component_takes_no_part_in_the_beam_trace():
     r = resolve_assembly(request, catalog())
     assert r.beam_paths[0].through == ("SRC", "L1", "focal_plane")
     assert "X1" in r.external_lab_poses and r.reserved == ()
+    # Its origin still belongs to the board footprint, without introducing a fictitious obstacle (#154).
+    x, y, _ = r.external_lab_poses["X1"].position
+    x0, y0 = r.board.footprint_min_mm
+    x1, y1 = r.board.footprint_max_mm
+    assert 0 <= x0 <= x <= x1 <= r.board.board.size_x_mm
+    assert 0 <= y0 <= y <= y1 <= r.board.board.size_y_mm
 
 
 def test_opensci_hardware_is_never_placed_through_a_reserved_space():

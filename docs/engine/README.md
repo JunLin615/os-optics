@@ -2093,9 +2093,16 @@ os-optics assembly plan bom plan --purchase --out bom.json   # what you buy: exa
 
 `derive` places each catalog optic in a mount, post and post holder at its design height and fixes the holder on the
 nearest free hole of the smallest breadboard that holds the layout (`--max-board-size-mm X Y`, `--customer-table X Y`
-for your own optical table, `--customer-owned INSTANCE_ID` for an optic you already have, `--beam-height-mm H`). A light
-source or a part that is not an OpenSci product keeps its design position as your own component, with space reserved
-around it. When no hardware fits, the plan is still written and its findings say what did not fit and why. The plan
+for your own optical table, `--customer-owned INSTANCE_ID` for an optic you already have, `--beam-height-mm H`). Your own
+components keep their design positions. The kernel reserves known optical envelopes. If a non-source origin falls
+outside the board, it retries the chosen supports with every non-source origin in the footprint. This adds no collision
+volume. The retry respects the search budget, board limits, pins, fixation checks and delivered adjustments. If it fails,
+the first layout stands and `PLACEMENT_OUTSIDE_BOARD` identifies each affected anchor. A refused search's per-chain
+candidate retries missing origins only on an allowed board. It retains the original candidate if the new fixing holes
+leave a holder unfixed or the turned supports cross the board edge, clash, obstruct a beam or intrude into a
+customer's reserved space. Light sources may stand beside the board.
+
+When no hardware fits, the plan is still written and its findings say what did not fit and why. The plan
 directory keeps every revision (`revisions/r0001.json` ...), the Projects they bind, the journal (`history.jsonl`) and
 `plan.json`, a copy of the head. When only that copy is stale or missing, `open_plan` verifies again under the write
 lock, restores the copy and sets `OpenPlan.recovered_revision`. A normal open leaves that field at `None`.
@@ -2145,13 +2152,22 @@ as `{shell: [text, ...]}`, one text per command; `order quote` gives `{shell: te
 Each finding names its part or pair of parts, the interface when it is about one, the check that found it and its
 basis (`CONSERVATIVE_PROFILE` when the hardware rests on a conservative profile of the mechanical catalog). The status and
 exit code of every `assembly plan` command: 0 `READY` or `READY_WITH_WARNINGS`, 1 `HAS_ERRORS` (written), 2 `INCOMPLETE`
-(written: a check could not be evaluated; `draw`: a diagnostic sheet), 64 usage or file error, 65 refused (nothing
-written), 66 inconsistent plan directory, 70 internal error. `preview --out preview.zip` writes the plan's Assembly
+(written: a check could not be evaluated; `draw`: a diagnostic sheet), 64 usage or file error, 65 refused (no new
+revision or drawing files, though opening a plan can restore `plan.json`), 66 inconsistent plan directory,
+70 internal error. `preview --out preview.zip` writes the plan's Assembly
 Preview Package (manifest 3.1, bound to the revision and its design BOM), `draw` the Detailed drawing 4.2 (title
 "Assembly drawing of your design", its parts legend from the design BOM with who supplies each row); neither is ever
 uploaded. `bom --design` lists every item of the plan; `bom --purchase` writes one `PLAN` line per part number you buy
 and one `SPARE` line per part number with spare units, and leaves out what you own or did not select (listed in its
 report). A plan with your own `USER-MECH` hardware is checked at plan level, but has no preview package or drawing yet.
+
+The `derive` summary, `check`, `derive_assembly_plan` and `check_assembly_plan` report `drawable` for an ordinary
+drawing of the checked revision. Only a drawable revision gets a `draw` command in the derive summary.
+If false, `drawing_refusal` gives the code. Missing dimensions also give `drawing_reason` and `remedy`.
+The check reuses the projection and lays out the default-language sheet in memory, including dimension lines,
+part numbers and assembly steps. It generates no SVG or PDF. If only layout validation blocks delivery,
+`diagnostic_available` is true.
+The revision schema and `derive --json` stay unchanged.
 
 When the dimension rules yield no dimensions, `draw` exits 65 with `DRAWING_NOTHING_TO_DIMENSION`.
 The [detail projector](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/detail.py)

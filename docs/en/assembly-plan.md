@@ -14,7 +14,9 @@ os-optics project example --kind focus > project.json
 os-optics assembly plan derive project.json --out plan
 ```
 
-`derive` places each catalog optic in a mount, post and holder at its design height and turns the holder towards the nearest free hole of the smallest breadboard that holds the layout. A light source and any other part that is not an OpenSci product stay at their design positions as your own components, with space reserved around them. When no hardware fits, the plan is still written: the finding says what did not fit and why.
+`derive` places each catalog optic in a mount, post and holder at its design height and turns the holder towards the nearest free hole of the smallest breadboard that holds the layout. Your own components keep their design positions. The planner reserves space for known optical envelopes. When no hardware fits, the plan is still written and the findings explain why.
+
+If the origin of a mounted optic or a part you supply falls beside the board, `derive` tries the same supports again with every non-source origin included in the footprint. It can use different fixing holes or a larger allowed board. A light source may stay beside the board. If the retry cannot fit the parts within your constraints and the search budget, you keep the original layout and a `PLACEMENT_OUTSIDE_BOARD` warning for each customer-supplied optic still outside.
 
 Options: `--max-board-size-mm X Y` limits the board, `--beam-height-mm H` sets the height of the design plane, `--customer-table X Y` places the plan on your own optical table, `--customer-owned INSTANCE_ID` marks an optic you already have, `--run RUN_DIR` binds an optics run, and `--from PLAN` derives again from an earlier plan, keeping its item ids, supply, purchase choices and pinned hardware. `--mechanical FILE` (repeatable) or `OS_OPTICS_MECHANICAL_CATALOG` uses mechanical documents you name, including your own `USER-MECH-*` hardware.
 
@@ -154,6 +156,12 @@ os-optics assembly plan draw plan --out drawing             # the assembly drawi
 
 The preview package (manifest `3.1`) is bound to the plan revision and its design BOM. A plan that holds your own `USER-MECH` hardware has no preview package yet: the plan checks still run on it. `draw` writes the Detailed drawing (schema `4.2`) when the layout check passes. It refuses a plan with plan-level errors or unknown findings (`PLAN_HAS_FINDINGS`, which lists them), and with `--diagnostic` writes a diagnostic sheet for a layout check that did not pass (exit 2).
 
+Check `drawable` in the `derive` summary or the output of `check` (including `--json` and `--out`). A `READY` plan can still have no dimensions. For example, if you supply L1 in the focus example, `drawable` is false and `remedy` is `SET_SUPPLY_OPENSCI`. Only a drawable plan gets a `draw` command in the derive summary. `derive --json` returns the stored revision unchanged.
+
+When `drawable` is false, `drawing_refusal` gives the reason code for ordinary drawing. A blocking plan finding takes precedence. If there are no dimensions, `drawing_reason` and `remedy` match the drawing error's details below. If only layout validation blocks a drawing, `diagnostic_available` is true and you can request `draw --diagnostic`.
+
+Both checks lay out the views, dimensions, part numbers and notes in memory using the projected geometry and the default drawing language. They produce no drawing files. A check with custom tolerances reports the result for those tolerances. Run `check` with the default tolerances to match `draw`.
+
 `draw` exits 65 with `DRAWING_NOTHING_TO_DIMENSION` when it cannot produce any dimensions. In `error.details`, `code` is `DETAIL_NOTHING_TO_DIMENSION`. The `reason` is `NO_MOUNTED_PART` if the scene contains only the board, or `NO_DIMENSIONABLE_FEATURE` if other parts are present but none of the drawing rules apply.
 
 `board_item_id` identifies the board and `scene_parts` lists the part IDs. `anchor_items` lists up to 64 plan items outside the scene in item ID order. Each entry gives `item_id`, `role`, `design_instance_id`, `supply` and `supply_reason`. `anchor_items_total` counts them all.
@@ -189,7 +197,7 @@ The design BOM lists every item, in lines `D1`, `D2`, ...: OpenSci optics, then 
 | 1 | done; the plan `HAS_ERRORS` (the revision or output is written; `derive` still writes the plan) |
 | 2 | done; the plan is `INCOMPLETE` (`draw`: a diagnostic sheet) |
 | 64 | usage error, or a file that cannot be read or written |
-| 65 | refused: an invalid Project or operation, no mechanical catalog, a plan of a Project with configurations to `run-optics` (`CONFIGURATION_NOT_SELECTED`), a run of a Project's configurations as `--run` (`RUN_HAS_CONFIGURATIONS`), a refused drawing (`draw`: `PLAN_HAS_FINDINGS`, `DRAWING_NOTHING_TO_DIMENSION`, `PLAN_USER_HARDWARE_NOT_PROJECTABLE`, a failed layout check without `--diagnostic`); nothing was written |
+| 65 | Refused due to an invalid Project or operation, missing mechanical catalog, `CONFIGURATION_NOT_SELECTED` on `run-optics`, `RUN_HAS_CONFIGURATIONS` on `--run`, or a drawing refusal (`PLAN_HAS_FINDINGS`, `DRAWING_NOTHING_TO_DIMENSION`, `PLAN_USER_HARDWARE_NOT_PROJECTABLE`, or a failed layout check without `--diagnostic`). No new revision or drawing files. Opening the plan may restore `plan.json`. |
 | 66 | the plan directory is inconsistent |
 | 70 | an internal error of os-optics |
 
