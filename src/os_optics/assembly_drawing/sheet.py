@@ -1579,17 +1579,19 @@ class SheetBuilder:
         for ix in range(1, nx):
             for iy in range(1, ny):
                 u, v = u0 + ix * step, v0 + iy * step
-                first = vd.scene.first_mesh(u, v)
-                at = vd.scene.meshes_at(u, v)
-                if first is None or mi not in at:
+                # Visibility and clearance use the same view ray. Break depth ties as in first_mesh.
+                hits = vd.scene.hits(u, v)
+                at = {index for _, _, index, _ in hits}
+                if mi not in at:
                     continue
+                first = min((depth, index) for depth, _, index, _ in hits)[1]
                 p = vd.P((u, v))
                 if not (region[0] < p[0] < region[2] and region[1] < p[1] < region[3]):
                     continue
                 clean = at == {mi}
                 clear = min(grid.nearest(p, CLEARANCE_CAP), CLEARANCE_CAP) + (CLEAN_BONUS if clean else 0.0)
                 off = math.sqrt((u - centre[0]) * (u - centre[0]) + (v - centre[1]) * (v - centre[1]))
-                (found if first[0] == mi else behind).append((round(clear, 2), -round(off, 3), p))
+                (found if first == mi else behind).append((round(clear, 2), -round(off, 3), p))
         if not found and allow_hidden:
             found = behind
         if not found:
@@ -1765,6 +1767,9 @@ class SheetBuilder:
             return (c[0] + (a[0] - c[0]) * radius / length, c[1] + (a[1] - c[1]) * radius / length)
 
         placed: dict[int, tuple[V2, V2]] = {}
+        # A circle's closest anchor on a given part is fixed across the placement passes.
+        # Re-evaluate collisions and crossings against the other leaders each time.
+        nearest: dict[int, dict[V2, tuple[V2, float]]] = {mi: {} for mi in anchor_sets}
 
         def best_for(mi: int) -> tuple[V2, V2] | None:
             aset = anchor_sets[mi]
@@ -1779,7 +1784,9 @@ class SheetBuilder:
                     continue
                 if any(dist2(c, pc) < 2.0 * radius + L.BALLOON_GAP for k, (pc, _) in placed.items() if k != mi):
                     continue
-                a, cl = min(aset, key=lambda ac: (dist2(ac[0], c) + LEADER_COST_CLEARANCE * (top - ac[1]), ac[0]))
+                if c not in nearest[mi]:
+                    nearest[mi][c] = min(aset, key=lambda ac: (dist2(ac[0], c) + LEADER_COST_CLEARANCE * (top - ac[1]), ac[0]))
+                a, cl = nearest[mi][c]
                 length = dist2(a, c)
                 if length < radius + L.BALLOON_MIN_LEADER:
                     continue
