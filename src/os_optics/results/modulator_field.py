@@ -147,7 +147,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -941,53 +941,176 @@ def _stokes(a: Any, b: Any, x: Any) -> Array:
 
 @dataclass(frozen=True)
 class _Residual:
-    """How far an output whose propagating form is of rank one to rounding (``_ratio``) moves its normalization from the
-    constant ``kappa_1``. In the frame of ``T``'s eigenvectors, ``J = alpha u_1 + beta u_0`` (``frame`` their columns, ``u_0``
-    then ``u_1``), the output's field is ``alpha h_1 + beta h_0`` and its forms, each recomputed from ``h_1`` and ``h_0`` so
-    that every entry keeps its accuracy relative to the fields it couples, are ``T = [[d_1, t_10], [conj t_10, d_0]]`` and ``N
-    = P - kappa_1 T = [[n_11, n_10], [conj n_10, n_00]]`` (``n_11`` rounding; the fields store the moduli). With ``a =
-    |alpha|``, ``b = |beta|``: ``|kappa(J) -
-    kappa_1| = |N(J)| / T(J) <= (a^2 |n_11| + 2 a b |n_10| + b^2 |n_00|) / (a^2 d_1 + b^2 d_0 - 2 a b |t_10|)`` and at most
-    ``spread`` (the generalized eigenvalues' furthest from ``kappa_1``); ``bound`` takes it times ``Q(J) <= (a sqrt(Q(u_1)) +
-    b sqrt(Q(u_0)))^2`` (``Q`` non-negative) over a partition of ``a`` in ``[0, 1]``, each factor at its worst end of each
-    piece. ``rounding`` (relative to ``kappa_1``) is added where ``h_0`` is only the rounding of the combination that makes it
-    (``RANK_FIELD_ROUNDING``): its forms then no longer say how a stated polarization's own rounding moves ``kappa``, which
-    stays within that."""
+    """How far an output whose propagating form is of rank one to rounding (``_ratio``) moves its share ``v_o(J) = kappa(J)
+    Q(J)`` of a summed power from ``kappa_1 Q(J)``, ``kappa_1`` the constant it is taken at. In the frame of ``T``'s
+    eigenvectors, ``J = alpha u_1 + beta u_0`` (``frame`` their columns, ``u_0`` then ``u_1``), the output's field is ``alpha
+    h_1 + beta h_0`` and its forms, each recomputed from ``h_1`` and ``h_0`` so that every entry keeps its accuracy relative to
+    the fields it couples, are ``T = [[d_1, t_10], [conj t_10, d_0]]``, ``P = [[p_1, p_10], [conj p_10, p_0]]`` and ``N = P -
+    kappa_1 T = [[n_11, n_10], [conj n_10, n_00]]`` (``n_11`` rounding; the fields store the moduli of the off-diagonal entries).
+    With ``a = |alpha|``, ``b = |beta|``, on each piece of a partition of ``a`` in ``[0, 1]`` (each factor at its worst end of
+    the piece) the least of two bounds holds:
+
+    * the forms': ``|kappa(J) - kappa_1| = |N(J)| / T(J) <= (a^2 |n_11| + 2 a b |n_10| + b^2 |n_00|) / (a^2 d_1 + b^2 d_0 - 2 a
+      b |t_10|)``, at most ``spread`` (the generalized eigenvalues' furthest from ``kappa_1``), times ``Q(J) <= (a sqrt(Q(u_1)) +
+      b sqrt(Q(u_0)))^2`` (``Q`` non-negative). Where ``d_0`` is not positive, ``T`` cannot resolve ``h_0`` (its quadrature
+      puts ``h_0``'s propagating integral at or below zero; ``-d_0`` is at least how far it is from the non-negative form it
+      approximates) and ``|d_0|`` is taken off ``T(J)`` once more; a piece on which that lower bound of ``T`` is not positive has
+      no finite forms' bound;
+    * power conservation's: the normalization makes the output's propagating total its power on the apertures, so a summed
+      power never holds more of the output than all of it, ``0 <= v_o(J) <= delivered P(J)`` (``delivered`` the factor that
+      turns the output's power on the apertures into its relative power, ``_output_forms``), whatever ``T`` and ``Q`` are near
+      ``h_0``; with ``0 <= kappa_1 Q(J)``, ``|v_o(J) - kappa_1 Q(J)| <= max(delivered P(J), kappa_1 Q(J))``, ``P(J) <= a^2 p_1 + 2
+      a b |p_10| + b^2 p_0``.
+
+    The second keeps the bound finite where ``T(J)`` vanishes near ``u_0`` (an ``h_0`` that is nearly evanescent, ``d_0`` zero
+    or not resolved), where the first does not: there ``v_o`` is the output's power ``P(J)`` times the share of its own few
+    propagating directions in the summed power, which ``T`` and ``Q`` cannot resolve. ``rounding`` (relative to ``kappa_1``) is
+    added where ``h_0`` is only the rounding of the combination that makes it (``RANK_FIELD_ROUNDING``): its forms then no
+    longer say how a stated polarization's own rounding moves ``kappa``, which stays within that."""
 
     frame: CArray
+    kappa: float
     d1: float
     d0: float
     t10: float
+    p1: float
+    p0: float
+    p10: float
     n11: float
     n10: float
     n00: float
     spread: float
     rounding: float = 0.0
+    cross: complex = 0j  # (t_10 itself: T(J) = a^2 d_1 + b^2 d_0 + 2 Re(conj(alpha) beta t_10))
 
-    def bound(self, q: Array) -> float:
-        """The most of ``|kappa(J) - kappa_1| Q(J)`` over the unit polarizations, ``q`` the Stokes form of ``Q`` (``_stokes``)."""
+    @property
+    def moves(self) -> bool:
+        """Whether the forms say ``kappa`` moves at all (else only ``rounding`` widens ``kappa_1``)."""
+
+        return not (self.n11 == 0.0 and self.n10 == 0.0 and self.n00 == 0.0)
+
+    def roots(self, q: Array) -> tuple[float, float, float]:
+        """``(sqrt(Q(u_0)), sqrt(Q(u_1)), allowance)``: ``Q`` at ``T``'s eigenvectors from its Stokes form ``q``, each with the
+        rounding allowance ``RESIDUAL_STOKES_ROUNDING`` of ``q``'s size (the allowance itself is the third)."""
 
         allowance = RESIDUAL_STOKES_ROUNDING * (abs(float(q[0])) + float(np.sqrt(np.sum(q[1:] ** 2))))
         root_0, root_1 = (math.sqrt(max(float(q[0] + q[1:] @ _stokes_of(self.frame[:, i])), 0.0) + allowance) for i in (0, 1))
-        noise = self.rounding * (root_0 + root_1) ** 2
-        if self.n11 == 0.0 and self.n10 == 0.0 and self.n00 == 0.0:
-            return noise
-        start = RESIDUAL_FIRST_PIECE * math.sqrt(self.d0 / self.d1) if self.d0 > 0.0 else RESIDUAL_SMALLEST_PIECE
-        a = np.concatenate([[0.0], np.geomspace(max(start, RESIDUAL_SMALLEST_PIECE), 1.0, RESIDUAL_BOUND_PIECES)])
-        b = np.sqrt(np.maximum(1.0 - a * a, 0.0))
-        a_lo, a_hi, b_lo, b_hi = a[:-1], a[1:], b[1:], b[:-1]
-        q_most = (a_hi * root_1 + b_hi * root_0) ** 2
+        return root_0, root_1, allowance
+
+    def reach(self, a_lo: Array, a_hi: Array, q_most: Array) -> Array:
+        """The forms' bound on ``|kappa(J) - kappa_1| Q(J)`` over the polarizations with ``a = |J . u_1|`` in ``[a_lo, a_hi]``,
+        ``q_most`` the most ``Q`` takes there: ``inf`` where ``T``'s lower bound there is not positive and ``spread`` is not
+        finite, ``0`` where ``q_most`` is (``v_o = kappa Q`` is then zero whatever ``kappa`` is: never ``0 * inf``)."""
+
+        b_hi = np.sqrt(np.maximum(1.0 - a_lo * a_lo, 0.0))
         n_most = a_hi * a_hi * self.n11 + 2.0 * a_hi * b_hi * self.n10 + b_hi * b_hi * self.n00
-        t_least = a_lo * a_lo * self.d1 + b_lo * b_lo * self.d0 - 2.0 * a_hi * b_hi * self.t10
-        ratio = np.full(a_lo.size, self.spread)
+        t_least = self.t_least(a_lo, a_hi)
+        ratio = np.full(np.shape(t_least), self.spread)
         positive = t_least > 0.0
         ratio[positive] = np.minimum(n_most[positive] / t_least[positive], self.spread)
-        return float(np.max(q_most * ratio)) * (1.0 + RESIDUAL_MARGIN) + noise
+        moved = np.zeros(np.shape(t_least))
+        lit = q_most > 0.0
+        moved[lit] = q_most[lit] * ratio[lit]
+        return moved
+
+    def power_most(self, a_lo: Array, a_hi: Array) -> Array:
+        """The most of the output's power on the apertures, ``P(J) <= a^2 p_1 + 2 a b |p_10| + b^2 p_0``, over ``a`` in ``[a_lo,
+        a_hi]``, widened by ``RESIDUAL_MARGIN``."""
+
+        b_hi = np.sqrt(np.maximum(1.0 - a_lo * a_lo, 0.0))
+        return (a_hi * a_hi * self.p1 + 2.0 * a_hi * b_hi * self.p10 + b_hi * b_hi * self.p0) * (1.0 + RESIDUAL_MARGIN)
+
+    def bound(self, q: Array, delivered: float) -> float:
+        """The most of ``|v_o(J) - kappa_1 Q(J)|`` over the unit polarizations, ``q`` the Stokes form of ``Q`` (``_stokes``) and
+        ``delivered`` the output's relative power per unit of its power on the apertures (``_Ratio.delivered``): on each piece
+        of a partition of ``a`` the least of the forms' bound (``reach``) and power conservation's, ``max(delivered P(J),
+        kappa_1 Q(J))``. Finite whenever ``delivered`` is; never ``nan``."""
+
+        root_0, root_1, _allowance = self.roots(q)
+        noise = self.rounding * (root_0 + root_1) ** 2
+        if not self.moves:
+            return noise
+        if self.d0 > 0.0:
+            start = RESIDUAL_FIRST_PIECE * math.sqrt(self.d0 / self.d1)
+        else:  # (T(J) > 0 needs a^2 d_1 above |d_0| and rounding: start well below that)
+            start = RESIDUAL_FIRST_PIECE * math.sqrt(max(-self.d0, KAPPA_RANK_FLOOR * self.d1) / self.d1)
+        a = np.concatenate([[0.0], np.geomspace(max(start, RESIDUAL_SMALLEST_PIECE), 1.0, RESIDUAL_BOUND_PIECES)])
+        a_lo, a_hi = a[:-1], a[1:]
+        q_most = (a_hi * root_1 + np.sqrt(np.maximum(1.0 - a_lo * a_lo, 0.0)) * root_0) ** 2
+        conserved = np.maximum(delivered * self.power_most(a_lo, a_hi) if math.isfinite(delivered) else np.full(a_lo.size, math.inf),
+                               self.kappa * q_most)
+        return float(np.max(np.minimum(self.reach(a_lo, a_hi, q_most), conserved))) * (1.0 + RESIDUAL_MARGIN) + noise
+
+    def on_caps(self, q: Array, delivered: float, power: Array, centres: Array, radius: Array, widen: float) -> dict[str, Array]:
+        """``v_o`` on each cap (``_share_on_caps``; ``q`` / ``power`` the Stokes forms of ``Q`` and ``P``) as ``v_o = P(J) w(J)``,
+        ``w = Q / T`` the share of the output's propagating light in the summed power: ``w = w_1 + M(J) / (d_1 T(J))`` with ``w_1
+        = Q(u_1) / d_1`` and ``M = d_1 Q - Q(u_1) T`` (zero on ``u_1``; ``|M(J)| <= 2 a b |m_10| + b^2 |m_00|``, its entries in
+        ``T``'s frame), so ``v_o = w_1 P(J) + P(J) (w(J) - w_1)``: linear in the Stokes vector (``linear``, exact over the cap)
+        plus at most ``P``'s most times ``|M| / (d_1 T)`` over the cap (``slack``, ``a``'s range over the cap exact from ``a^2 =
+        |J . u_1|^2``, linear in the Stokes vector). A cap takes instead ``kappa_1 Q(J)`` with ``widen`` (``bound``, over the
+        whole sphere) where that slack is the smaller (``constant``), and where neither is finite (``T`` not bounded below on the
+        cap) or less than power conservation's ``0 <= v_o <= delivered P`` (``P``'s range exact), the latter (``held``: ``high``).
+        ``centre_low`` / ``centre_high`` bound ``v_o`` at each centre by all three. Never ``nan``."""
+
+        u1, u0 = self.frame[:, 1], self.frame[:, 0]
+        along = _stokes(abs(u1[0]) ** 2, abs(u1[1]) ** 2, u1[0] * np.conj(u1[1]))
+        form = np.array([[q[0] + q[1], q[2] - 1j * q[3]], [q[2] + 1j * q[3], q[0] - q[1]]], dtype=np.complex128)
+        q11, q00 = float((np.conj(u1) @ form @ u1).real), float((np.conj(u0) @ form @ u0).real)
+        q10 = complex(np.conj(u1) @ form @ u0)
+        _root_0, _root_1, allowance = self.roots(q)
+        share = q11 / self.d1
+        m10, m00 = abs(self.d1 * q10 - q11 * self.cross), abs(self.d1 * q00 - q11 * self.d0)
+        error = 2.0 * (self.d1 * allowance + abs(q11) * RESIDUAL_STOKES_ROUNDING * (self.d1 + self.p1 + self.p0))
+        cap = delivered * (1.0 + RESIDUAL_MARGIN)
+
+        def deviation(c: Array, r: Any) -> tuple[Array, Array, Array, Array]:
+            a2_low, a2_high = _linear_range(along[0], along[1:], c, r)
+            a_lo, a_hi = np.sqrt(np.clip(a2_low, 0.0, 1.0)), np.sqrt(np.clip(a2_high, 0.0, 1.0))
+            b_hi = np.sqrt(np.maximum(1.0 - a_lo * a_lo, 0.0))
+            m_most = 2.0 * a_hi * b_hi * m10 + b_hi * b_hi * m00 + error
+            t_least = self.t_least(a_lo, a_hi)
+            e = np.full(np.shape(m_most), math.inf)
+            e[m_most == 0.0] = 0.0
+            fine = (m_most > 0.0) & (t_least > 0.0)
+            e[fine] = m_most[fine] / (self.d1 * t_least[fine]) * (1.0 + RESIDUAL_MARGIN)
+            p_low, p_high = _linear_range(power[0], power[1:], c, r)
+            return e, np.maximum(p_low, 0.0), np.maximum(p_high, 0.0), share * (power[0] + c @ power[1:])
+
+        e, _p_low, p_high, _at = deviation(centres, radius)
+        slack = np.full(np.shape(e), math.inf)
+        finite = np.isfinite(e)
+        slack[finite] = p_high[finite] * e[finite]
+        constant = widen < slack
+        slack = np.minimum(slack, widen)
+        held_high = cap * p_high if math.isfinite(cap) else np.full(np.shape(e), math.inf)
+        held = ~np.isfinite(slack) | (slack >= held_high)
+        e_c, p_c, _p_c, linear_c = deviation(centres, 0.0)
+        reach_c = np.full(np.shape(e_c), math.inf)
+        finite_c = np.isfinite(e_c)
+        reach_c[finite_c] = p_c[finite_c] * e_c[finite_c]
+        kept_c = self.kappa * (q[0] + centres @ q[1:])
+        most_c = cap * p_c if math.isfinite(cap) else np.full(np.shape(p_c), math.inf)
+        centre_low = np.maximum(np.maximum(linear_c - reach_c, kept_c - widen), 0.0)
+        centre_high = np.minimum(np.minimum(linear_c + reach_c, kept_c + widen), most_c)
+        return {"share": np.array(share), "kappa": np.array(self.kappa), "held": held, "constant": constant & ~held,
+                "slack": np.where(held, 0.0, slack), "high": np.where(held, held_high, 0.0),
+                "centre_low": np.minimum(centre_low, centre_high), "centre_high": np.maximum(centre_low, centre_high)}
+
+    def t_least(self, a_lo: Array, a_hi: Array) -> Array:
+        """The least of ``T(J)`` over ``a`` in ``[a_lo, a_hi]`` (``reach``)."""
+
+        b_lo, b_hi = np.sqrt(np.maximum(1.0 - a_hi * a_hi, 0.0)), np.sqrt(np.maximum(1.0 - a_lo * a_lo, 0.0))
+        rounding_t = RESIDUAL_STOKES_ROUNDING * (self.d1 + self.p1 + self.p0)
+        if self.d0 > 0.0:
+            return a_lo * a_lo * self.d1 + b_lo * b_lo * self.d0 - 2.0 * a_hi * b_hi * self.t10 - rounding_t
+        # (the computed d_0, at or below zero, taken off T once more: -d_0 is at least its quadrature's error there)
+        return a_lo * a_lo * self.d1 + 2.0 * self.d0 - 2.0 * a_hi * b_hi * self.t10 - rounding_t
 
 
 #: How many pieces of ``|alpha|`` in ``[0, 1]`` ``_Residual.bound`` takes: ``[0, a_1]`` and then geometric up to 1, from ``a_1 =
 #: RESIDUAL_FIRST_PIECE sqrt(d_0 / d_1)`` (there ``T(J) >= b^2 d_0 - 2 a_1 |t_10|`` stays near ``d_0``, ``|t_10| <= sqrt(d_1 d_0)``)
-#: or ``RESIDUAL_SMALLEST_PIECE`` where ``d_0`` is zero.
+#: or, where ``d_0`` is not positive, from ``RESIDUAL_FIRST_PIECE`` times the square root of ``max(-d_0, KAPPA_RANK_FLOOR d_1) /
+#: d_1`` (below it ``T(J)`` is not resolved and power conservation bounds the share), never below ``RESIDUAL_SMALLEST_PIECE``.
 RESIDUAL_BOUND_PIECES = 400
 RESIDUAL_FIRST_PIECE = 1e-3
 RESIDUAL_SMALLEST_PIECE = 1e-150
@@ -1008,13 +1131,16 @@ class _Ratio:
     forms (``_stokes``) of its power on the apertures and its propagating integral, or ``constant`` where the output carries one
     field to rounding (its propagating form of rank one, ``KAPPA_RANK_FLOOR``) with ``residual`` bounding how far ``kappa``
     still moves from it; ``span`` its least and most over the sphere (the pair's generalized eigenvalues; the constant's for
-    one field, ``residual`` covering the rest)."""
+    one field, ``residual`` covering the rest); ``delivered`` the output's relative power per unit of its power on the
+    apertures (the beam's weight over its power on the array, set by ``_output_forms``), which bounds its share of any summed
+    power (``_Residual``)."""
 
     power: Array
     total: Array | None
     constant: float | None
     span: tuple[float, float]
     residual: _Residual | None = None
+    delivered: float = math.inf
 
 
 def _stokes_of(j: CArray) -> Array:
@@ -1089,12 +1215,17 @@ def _rank_one(first: CArray, second: CArray, frame: CArray, area: float, total: 
         return constant
     p0 = float(np.sum((h0 * np.conj(h0)).real)) * area
     if p0 <= RANK_FIELD_ROUNDING * RANK_FIELD_ROUNDING * (p0 + p1):
-        residual = _Residual(np.array(frame), d1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, KAPPA_RANK_FLOOR * kappa)
+        residual = _Residual(np.array(frame), kappa, d1, 0.0, 0.0, p1, p0, 0.0, 0.0, 0.0, 0.0, 0.0, KAPPA_RANK_FLOOR * kappa)
         return _Ratio(power, None, kappa, (kappa, kappa), residual)
     d0 = total(h0)
     p10 = complex(np.sum(np.conj(h1) * h0)) * area
-    if d0 <= 0.0:  # (h_0 radiates nothing propagating: kappa is not bounded near it)
-        residual = _Residual(np.array(frame), d1, 0.0, 0.0, abs(p1 - kappa * d1), abs(p10), p0, math.inf)
+    if d0 <= 0.0:
+        # (h_0 radiates nothing propagating that T resolves: kappa has no finite bound near u_0, but the share does, by power
+        # conservation, _Residual. t_10 by polarization at h_0's own size, an absolute error of a few eps of d_1 and p_0.)
+        both = d1 + d0
+        t10 = complex(total(h1 + h0) - both, -(total(h1 + 1j * h0) - both)) / 2.0
+        residual = _Residual(np.array(frame), kappa, d1, d0, abs(t10), p1, p0, abs(p10), abs(p1 - kappa * d1), abs(p10 - kappa * t10),
+                             abs(p0 - kappa * d0), math.inf, cross=t10)
         return _Ratio(power, None, kappa, (kappa, kappa), residual)
     scaled = math.sqrt(d1 / d0)
     both = d1 + scaled * scaled * d0
@@ -1109,7 +1240,8 @@ def _rank_one(first: CArray, second: CArray, frame: CArray, area: float, total: 
             whiten = vectors / np.sqrt(eigen)[None, :]
             ratios = np.linalg.eigvalsh(np.conj(whiten.T) @ relative @ whiten)
             spread = max(float(ratios[1]) - kappa, kappa - float(ratios[0]), 0.0) * (1.0 + RESIDUAL_MARGIN)
-    residual = _Residual(np.array(frame), d1, d0, abs(t10), abs(p1 - kappa * d1), abs(p10 - kappa * t10), abs(p0 - kappa * d0), spread)
+    residual = _Residual(np.array(frame), kappa, d1, d0, abs(t10), p1, p0, abs(p10), abs(p1 - kappa * d1), abs(p10 - kappa * t10),
+                         abs(p0 - kappa * d0), spread, cross=t10)
     return _Ratio(power, None, kappa, (kappa, kappa), residual)
 
 
@@ -1124,17 +1256,33 @@ def _linear_range(m0: Any, mv: Array, centres: Array, radius: Array) -> tuple[Ar
     return m0 + norm * np.cos(np.minimum(angle + radius, math.pi)), m0 + norm * np.cos(np.maximum(angle - radius, 0.0))
 
 
-def _share_on_caps(terms: list[tuple[_Ratio, Array]], centres: Array, radius: Array) -> tuple[Array, Array, Array]:
-    """``v`` at each cap's centre ``c`` and its least and most over the cap (``_polarization_extremes``). With ``kappa(s) =
+def _share_on_caps(terms: list[tuple[_Ratio, Array]], centres: Array, radius: Array) -> tuple[Array, Array, Array, Array]:
+    """``v``'s least and most at each cap's centre ``c`` and over the cap (``_polarization_extremes``). With ``kappa(s) =
     kappa(c) + N(s) / T(s)``, ``N = P - kappa(c) T`` linear in ``s`` and zero at ``c``, and ``w = Q / T``, each output's share is
     exactly ``kappa(c) Q(s) + w(c) N(s) + N(s) (w(s) - w(c))``: the first two terms are linear in ``s`` (their sum's range over
     the cap is exact, ``_linear_range``) and the last is bounded by ``max |N|`` times ``max |w - w(c)|`` (``Q`` and ``T`` each in
-    its exact range, ``T`` positive), of second order in the cap's radius."""
+    its exact range, ``T`` positive), of second order in the cap's radius. An output taken as one field whose normalization
+    still moves (``_Residual.moves``) enters with its own least and most (``_Residual.on_caps``); every other output's value at
+    ``c`` is exact."""
 
     count = centres.shape[0]
     value, m0, mv, rest = np.zeros(count), np.zeros(count), np.zeros((count, 3)), np.zeros(count)
+    value_low, value_high, extra_low, extra_high = np.zeros(count), np.zeros(count), np.zeros(count), np.zeros(count)
     for ratio, q in terms:
         q_at = q[0] + centres @ q[1:]
+        if ratio.total is None and ratio.residual is not None and ratio.residual.moves:
+            cells = ratio.residual.on_caps(q, ratio.delivered, ratio.power, centres, radius, ratio.residual.bound(q, ratio.delivered))
+            constant = cells["constant"]
+            linear = ~cells["held"] & ~constant
+            value_low += cells["centre_low"]
+            value_high += cells["centre_high"]
+            m0[linear] += float(cells["share"]) * ratio.power[0]
+            mv[linear] += float(cells["share"]) * ratio.power[1:][None, :]
+            m0[constant] += float(cells["kappa"]) * q[0]
+            mv[constant] += float(cells["kappa"]) * q[1:][None, :]
+            rest += cells["slack"]
+            extra_high += cells["high"]  # (held: between zero and delivered P on the cap)
+            continue
         if ratio.total is None:
             value += ratio.constant * q_at
             m0 += ratio.constant * q[0]
@@ -1155,9 +1303,10 @@ def _share_on_caps(terms: list[tuple[_Ratio, Array]], centres: Array, radius: Ar
         w_low = np.maximum(q_low, 0.0) / t_high
         w_high = np.divide(np.maximum(q_high, 0.0), t_low, out=np.full(t_low.shape, math.inf), where=t_low > 0.0)
         reach = np.maximum(np.abs(n_low), np.abs(n_high))
-        rest += np.where(reach > 0.0, reach * np.maximum(w_high - share, share - w_low), 0.0)
+        # (no reach: N is zero on the cell and so is that term, whatever w does; never 0 * inf)
+        rest += np.multiply(reach, np.maximum(w_high - share, share - w_low), out=np.zeros(count), where=reach > 0.0)
     low, high = _linear_range(m0, mv, centres, radius)
-    return value, low - rest, high + rest
+    return value + value_low, value + value_high, low - rest + extra_low, high + rest + extra_high
 
 
 def _polarization_extremes(terms: list[tuple[_Ratio, Array]]) -> tuple[float, float]:
@@ -1181,12 +1330,15 @@ def _polarization_extremes(terms: list[tuple[_Ratio, Array]]) -> tuple[float, fl
     low_form, high_form = combined([r.span[0] for r, _q in terms]), combined([r.span[1] for r, _q in terms])
     least = float(low_form[0] - math.sqrt(float(np.sum(low_form[1:] ** 2))))
     most = float(high_form[0] + math.sqrt(float(np.sum(high_form[1:] ** 2))))
-    widen = math.fsum(r.residual.bound(q) for r, q in terms if r.residual is not None)
+    widen = math.fsum(r.residual.bound(q, r.delivered) for r, q in terms if r.residual is not None)
     scale = max(abs(most), abs(least))
-    if scale == 0.0 or all(r.total is None for r, _q in terms):  # (no light, or every normalization constant: v is linear in s)
+    moving = any(r.residual is not None and r.residual.moves for r, _q in terms)
+    if scale == 0.0 or (all(r.total is None for r, _q in terms) and not moving):  # (no light, or v linear in s)
         return least - widen, most + widen
+    # (the search takes a moving output with its own bounds on each cell, so it only adds the rounding widenings)
+    fixed = math.fsum(r.residual.bound(q, r.delivered) for r, q in terms if r.residual is not None and not r.residual.moves)
     tolerance = POLARIZATION_BOUND_RTOL * scale
-    return max(least, _search(terms, -1.0, tolerance)) - widen, min(most, _search(terms, 1.0, tolerance)) + widen
+    return (max(least - widen, _search(terms, -1.0, tolerance) - fixed), min(most + widen, _search(terms, 1.0, tolerance) + fixed))
 
 
 def _search(terms: list[tuple[_Ratio, Array]], sign: float, tolerance: float) -> float:
@@ -1204,9 +1356,10 @@ def _search(terms: list[tuple[_Ratio, Array]], sign: float, tolerance: float) ->
         # (a point of the cell is within d_theta / 2 along its meridian, then within sin(theta) d_phi / 2 along its parallel)
         top = np.where((theta <= 0.5 * math.pi) & (theta + d_theta >= 0.5 * math.pi), 1.0, np.maximum(np.sin(theta), np.sin(theta + d_theta)))
         radius = 0.5 * d_theta + 0.5 * d_phi * top
-        value, low_v, high_v = _share_on_caps(terms, centres, radius)
+        value_low, value_high, low_v, high_v = _share_on_caps(terms, centres, radius)
+        # (best: a value v certainly reaches, at a centre: the least there that the centre's bounds allow)
         bound = high_v if sign > 0.0 else -low_v
-        best = max(best, float(np.max(sign * value)))
+        best = max(best, float(np.max(value_low if sign > 0.0 else -value_high)))
         keep = bound > best + tolerance
         if not bool(np.all(keep)):
             settled = max(settled, float(np.max(bound[~keep])))
@@ -1328,14 +1481,19 @@ def _normalization(lights: list[_Light], device: _Device) -> dict[str, Any]:
             "incident_power_on_array_upper_W": incident_upper}
 
 
-def _absolute(relative: float, normalization: dict[str, Any], bounds: list[float] | None = None) -> dict[str, Any]:
-    """The absolute power of a relative one; of one bounded over the polarization (``bounds``) its interval."""
+def _absolute(relative: float, normalization: dict[str, Any], bounds: list[float | None] | None = None) -> dict[str, Any]:
+    """The absolute power of a relative one; of one bounded over the polarization (``bounds``, an open side ``None``) its
+    interval."""
+
+    def scaled(side: float | None, scale: float) -> float | None:
+        return None if side is None else side * scale
 
     if bounds is not None:
         if normalization["absolute_state"] == KNOWN:
-            return {"absolute_lower_W": bounds[0] * normalization["absolute_scale_W"], "absolute_upper_W": bounds[1] * normalization["absolute_scale_W"]}
+            return {"absolute_lower_W": scaled(bounds[0], normalization["absolute_scale_W"]),
+                    "absolute_upper_W": scaled(bounds[1], normalization["absolute_scale_W"])}
         if normalization["absolute_state"] == BOUNDED:
-            return {"absolute_upper_W": bounds[1] * normalization["absolute_upper_scale_W"]}
+            return {"absolute_upper_W": scaled(bounds[1], normalization["absolute_upper_scale_W"])}
         return {}
     if normalization["absolute_state"] == KNOWN:
         return {"absolute_W": relative * normalization["absolute_scale_W"]}
@@ -1444,6 +1602,9 @@ def _output_forms(light: _Light, far: dict[str, CArray], gamma: Array) -> list[t
         ratio = light.ratios.get(output) if light.ratios is not None else None
         if ratio is None or (from_a not in far and from_b not in far):
             continue
+        # (over every propagating direction the output's share is its kappa times its propagating integral in these units:
+        # light.weight / light.power_on_array times its power on the apertures, P(J), the bound on any summed share)
+        ratio = replace(ratio, delivered=light.weight / light.power_on_array)
         first, second = far.get(from_a, zero), far.get(from_b, zero)
         outputs.append((ratio, (weight * (first * np.conj(first)).real, weight * (second * np.conj(second)).real, weight * np.conj(first) * second)))
     return outputs
@@ -1462,11 +1623,14 @@ def _spread(spreads: list[_Spread], select: Any = None, scale: float = 1.0) -> t
     return math.fsum(r[0] for r in reaches), math.fsum(r[1] for r in reaches)
 
 
-def _bounds(value: float, reach: float | tuple[float, float]) -> list[float]:
-    """The interval of ``value`` that can lie ``reach`` (a half width, or how far ``(below, above)``) from it."""
+def _bounds(value: float, reach: float | tuple[float, float]) -> list[float | None]:
+    """The interval of ``value`` that can lie ``reach`` (a half width, or how far ``(below, above)``) from it. A relative power
+    is never negative, so a lower side that is not finite is zero; an upper side that is not finite is open (``None``), never
+    ``inf`` or ``nan`` (a last resort: the bounds are finite by construction, ``_Residual.bound``)."""
 
     below, above = (reach, reach) if isinstance(reach, float) else reach
-    return [max(0.0, value - below), value + above]
+    lower, upper = value - below, value + above
+    return [max(0.0, lower) if math.isfinite(lower) else 0.0, upper if math.isfinite(upper) else None]
 
 
 def _padded(present: list[CArray], lights: list[_Light], name: str) -> CArray:

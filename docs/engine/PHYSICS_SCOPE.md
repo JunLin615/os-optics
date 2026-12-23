@@ -3681,12 +3681,31 @@ cell. At or below it the output carries one field to rounding (its two fields fr
 direction): taking it as constant let stated polarizations exceed the interval by `1e-6` of its scale at a ratio of `4.8e-10`. There
 `kappa_o` is taken as the constant `kappa_1` of the leading field `h_1`, with the forms recomputed from `h_1` and `h_0` so that each entry
 keeps its accuracy relative to the fields it couples (`h_0` scaled to `h_1`'s size in the polarization identity), and the interval is
-widened by an explicit bound on `|kappa_o(J) - kappa_1| Q_o(J)`: `|N(J)| / T(J)` with `N = P - kappa_1 T`, each form bounded by its
-entries on a partition of `|J . u_1|` in `[0, 1]`, and never more than the generalized eigenvalues' reach times `Q_o(J)`. Where `h_0`
-is no larger than the rounding of the combination that makes it (`RANK_FIELD_ROUNDING`, `64 eps` of the output's field), the two fields
-are proportional to their own rounding and the widening is `KAPPA_RANK_FLOOR` of `kappa_1` times `Q_o`'s reach. The interval holds
-every stated polarization's value of every summed output (orders, the table, a collection, a grid) to rounding, since `v` is exactly the
-stated path's arithmetic, and exceeds `v`'s exact extremes by at most that tolerance and that widening
+widened by an explicit bound on `|v_o(J) - kappa_1 Q_o(J)|` (`_Residual.bound`), on each piece of a partition of `a = |J . u_1|` in `[0, 1]`
+the least of two: the forms', `|N(J)| / T(J)` times `Q_o(J)` with `N = P - kappa_1 T`, each form bounded by its entries and never more
+than the generalized eigenvalues' reach times `Q_o(J)`; and power conservation's. The normalization makes an output's propagating total its
+power on the apertures, so no summed power holds more of the output than all of it: `0 <= v_o(J) <= D_o(J)`, `D_o` the output's delivered
+relative power (`weight / P_array` times `P_o(J)`), and `|v_o - kappa_1 Q_o| <= max(D_o(J), kappa_1 Q_o(J))`, whatever `T_o` and `Q_o`
+say near `h_0`. The second keeps the bound finite where `T_o(J)` vanishes: an `h_0` that is evanescent, its propagating integral `d_0`
+computed at or below zero (the quadrature resolves it no better than about `-d_0`, here `1e-6` of `d_1`, which the forms' bound takes off
+`T` once more). There `kappa_o` has no finite bound near `h_0`, yet `v_o` does, and its reach is real: at `J` within `1e-2` of `h_0`,
+where `T(J)` is a hundred times that error, order (-1, -1) of a checkerboard at a pitch of 0.6 wavelengths takes `1.5e-6` of the incident
+power, though a constant `kappa_1` put its most at `9.2e-9` (the share of `h_0`'s own few propagating directions, amplified by its
+normalization), and order (0, 0) of a dense sample exceeds the constant's most by `2e-4`. The branch and bound takes such an output on each
+cell as `v_o = P(J) w(J)` with `w = Q_o / T_o = w_1 + M(J) / (d_1 T(J))`, `w_1 = Q_o(u_1) / d_1` and `M = d_1 Q_o - Q_o(u_1) T` zero on
+`u_1`: `w_1 P(J)` is linear in the Stokes vector and the rest at most `P`'s most times `|M| / (d_1 T)` over the cell, or `kappa_1 Q_o` and
+the widening where that is smaller, or `[0, D_o]` on the cells around `h_0` where neither is finite or below `D_o`; near `h_0` the interval
+then reaches `D_o(h_0)` of every summed power it may hold (the output's power in that field, `0.008` of the incident there): finite and
+valid JSON, never `inf` or `nan` (`0 * inf` is zero where a form is), and the run path states an upper side that is not finite as open
+rather than raise. A stated polarization within about `sqrt(-d_0 / d_1)` (`1e-3`) of such an `h_0` takes its normalization from a
+propagating integral the quadrature does not resolve (near zero or below it) and its value there is no physical power; outside that the
+intervals hold the stated values. Where `h_0` is no larger than the rounding of the combination that makes it (`RANK_FIELD_ROUNDING`,
+`64 eps` of the output's field), the two fields are proportional to their own rounding and the widening is `KAPPA_RANK_FLOOR` of `kappa_1`
+times `Q_o`'s reach. The interval holds every stated polarization's value of every summed output (orders, the table, a collection, a grid)
+to rounding relative to that output's own power, since `v` is exactly the stated path's arithmetic. It exceeds `v`'s exact extremes by at
+most that tolerance and those widenings while the branch and bound settles; at its cell limits (`POLARIZATION_BOUND_MAX_CELLS` cells at
+once, `POLARIZATION_BOUND_MAX_LEVELS` refinements) it keeps the bound it holds, which may stay as wide as the generalized eigenvalues'
+envelope, and an interval near an evanescent `h_0` stays as wide as power conservation allows
 (`tests/test_modulator_polarization_bounds.py`); the delivered fraction's interval is the extreme eigenvalues of `fill <M^H M>`. Through a
 coupling matrix an unpolarized beam, and the estimate of one of unknown polarization, is the mean of the beam all along `a` and all along
 `b`, each half with its own `kappa_o`: since `kappa_o` depends on `J`, another basis for the two incoherent halves (`+-45` deg, or

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import math
 
 import numpy as np
@@ -227,7 +228,7 @@ def test_an_output_taken_as_one_field_is_widened_by_how_far_its_normalization_mo
     monkeypatch.undo()
     model, pattern, pitch, incident, request = nearly_rank_one(eps=0.0)
     widened, _reach = assert_contains(model, pattern, "LEVELS", pitch, request, incident=incident)
-    monkeypatch.setattr(modulator_field_module._Residual, "bound", lambda self, q: 0.0)
+    monkeypatch.setattr(modulator_field_module._Residual, "bound", lambda self, q, delivered: 0.0)
     plain = summed(modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, polarization_known=False)], request))
     for (_name, _value, (lower, upper)), (_n, _v, (low, high)) in zip(widened, plain):
         assert low - lower <= 1e-9 * upper and upper - high <= 1e-9 * upper
@@ -246,3 +247,135 @@ def test_the_rank_floor_leaves_stated_and_uncoupled_beams_bit_identical(monkeypa
     before = runs()
     monkeypatch.setattr(modulator_field_module, "KAPPA_RANK_FLOOR", 1.0)
     assert runs() == before
+
+
+def evanescent_null():
+    """The reviewer's case: a passive two-level table on a checkerboard, ``ab`` 0.375 / 0.175 and every other element the same
+    (``aa`` 0.55, ``ba`` 0.1, ``bb`` 0.3), pitch 0.3 um at 500 nm, normal incidence. The a output's fields from the incident a
+    and b share their uniform part, so its propagating form is of rank one, and its null field (the checkerboard part, at
+    ``J_null = (1, -2) / sqrt 5`` in a / b) is evanescent: the propagating integral puts it a little below zero. Returns the
+    device, pattern, pitch, the beam's radius, ``J_null`` and its orthogonal partner (a / b components)."""
+    levels = [np.array([[0.55, 0.375], [0.1, 0.3]]), np.array([[0.55, 0.175], [0.1, 0.3]])]
+    rows, columns = np.mgrid[0:24, 0:32]
+    pitch = "0.0003"
+    null = np.array([1.0, -2.0]) / math.sqrt(5.0)
+    return (matrix_device(levels, pitch, (32, 24)), ((rows + columns) % 2).astype(int), pitch, {"radius_mm": (6.0 * float(pitch),) * 2},
+            null, np.array([2.0, 1.0]) / math.sqrt(5.0))
+
+
+def beam_jones(j_ab) -> tuple[complex, complex]:
+    """The beam's Jones vector ``(j_x, j_y)`` of a polarization stated along ``(a_t, b_t)`` at normal incidence (``a_t = x``,
+    ``b_t = d x a_t = -y``)."""
+    return complex(j_ab[0]), -complex(j_ab[1])
+
+
+#: The a output's share of the incident power in its null field, ``<|0.55 j_a + ab j_b|^2>`` at ``J_null``: ``(0.1 * 2 /
+#: sqrt 5)^2``. Near that field power conservation alone bounds the output's share of any summed power (``_Residual``).
+NULL_POWER = 0.008
+
+
+def test_an_evanescent_null_field_states_finite_intervals_that_hold_every_stated_polarization():
+    """The a output's null field radiates nothing its propagating integral resolves (``d_0 <= 0``): its normalization has no
+    finite bound near it, and the intervals were ``[0, inf]`` (``[0, nan]`` for an order without light). They are now finite
+    and valid JSON, and hold every stated polarization of a dense sample, of a ring about the null field down to ``3e-3`` of it
+    and of an optimizer's most of order (0, 0). Near the null field the share of an order is real (``1.5e-6`` of order (-1, -1)
+    at ``1e-2`` from it, where the propagating integral is ``1e2`` times its error; the constant normalization's interval
+    stopped at ``9.2e-9``): each interval exceeds the sampled range by at most the output's power in that field."""
+    model, pattern, pitch, incident, null, partner = evanescent_null()
+    for request in (ORDERS_2X2, {"output": {"kind": "DIRECTIONS", "half_extent_sine": 0.9, "samples": 33}}):
+        result = modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, polarization_known=False)], request)
+        json.dumps(result.scalars, allow_nan=False)
+        unknown = summed(result)
+        assert all(math.isfinite(b) for _name, _value, bounds in unknown for b in bounds)
+        rng = np.random.default_rng(5)
+        drawn = [rng.normal(size=2) + 1j * rng.normal(size=2) for _ in range(150)]
+        ring = [math.cos(t) * null + math.sin(t) * complex(math.cos(p), math.sin(p)) * partner
+                for t in np.geomspace(3e-3, 0.3, 6) for p in np.linspace(0.0, math.tau, 4, endpoint=False)]
+        stated = [beam_jones(j / np.linalg.norm(j)) for j in drawn + ring] + polarizations()
+        reach = {name: [math.inf, -math.inf] for name, _value, _bounds in unknown}
+        for j in stated:
+            for name, value, _ in summed(modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, jones=j)], request)):
+                reach[name] = [min(reach[name][0], value), max(reach[name][1], value)]
+        for name, _value, (lower, upper) in unknown:
+            assert lower - ROUNDING * upper <= reach[name][0] and reach[name][1] <= upper * (1.0 + ROUNDING), (name, lower, upper, reach[name])
+            assert reach[name][0] - lower <= 1.01 * NULL_POWER and upper - reach[name][1] <= 1.01 * NULL_POWER, (name, lower, upper, reach[name])
+        if request is ORDERS_2X2:
+            near = summed(modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, jones=beam_jones(math.cos(1e-2) * null + math.sin(1e-2) * partner))],
+                                          request))
+            index = [name for name, _value, _bounds in unknown].index("order -1,-1")
+            assert near[index][1] > 1e-6  # (a constant normalization stated at most 9.2e-9 for it)
+            zero = [name for name, _value, _bounds in unknown].index("order 0,0")
+            _least, most = order_extremes(model, pattern, pitch, incident, request, zero)
+            assert most <= unknown[zero][2][1] and unknown[zero][2][1] - most <= 1e-2 * most
+
+
+ORDERS_2X2 = {"output": {"kind": "ORDERS", "period_px": [2, 2], "max_order": [1, 1]}}
+
+
+def test_an_order_without_light_beside_an_evanescent_null_field_states_zero():
+    """Orders out to three of a period of two pixels, most of them evanescent (no light: their forms are zero): ``0 * inf``
+    gave ``[0, nan]``. Each such order states ``[0, 0]``, every interval is finite and the scalars are valid JSON."""
+    model, pattern, pitch, incident, _null, _partner = evanescent_null()
+    request = {"output": {"kind": "ORDERS", "period_px": [2, 2], "max_order": [3, 3]}}
+    result = modulator_field(model, pattern, "LEVELS", [beam(pitch, **incident, polarization_known=False)], request)
+    json.dumps(result.scalars, allow_nan=False)
+    unknown = summed(result)
+    dark = [bounds for _name, value, bounds in unknown if value == 0.0]
+    assert dark and all(bounds == [0.0, 0.0] for bounds in dark)
+    assert all(math.isfinite(b) for _name, _value, bounds in unknown for b in bounds)
+
+
+def test_the_run_path_states_the_evanescent_null_fields_intervals(monkeypatch):
+    """The run path built a pydantic ``Interval`` from ``inf`` and raised (``Input should be a finite number``): it now states
+    the finite interval, and an upper side the kernel could not make finite would be open (``None``), never a crash."""
+    import test_modulator_field_light as light
+    import os_optics.results.modulator_run as modulator_run
+    from os_optics import EngineConfiguration, ValidationRequest
+    from os_optics import builders
+    from os_optics.contracts import EngineeringComponentSnapshot, JonesVector, ModulatorPattern, ModulatorTableResponse, Observation, Pose3D, ProjectSnapshot
+    from os_optics.contracts.optics import CircularAperture
+
+    pitch, count = 0.0003, (32, 24)
+    response = ModulatorTableResponse(wavelength_nm=500.0, phase_rad=(0.0, 0.0), amplitude=(0.55, 0.55), orthogonal_amplitude=(0.3, 0.3),
+                                      orthogonal_phase_rad=(0.0, 0.0), coupling_ab_amplitude=(0.375, 0.175), coupling_ab_phase_rad=(0.0, 0.0),
+                                      coupling_ba_amplitude=(0.1, 0.1), coupling_ba_phase_rad=(0.0, 0.0), data_kind="assumed")
+    source = builders.laser("S", wavelength_nm=500.0, power_W=1.0, waist_radius_mm=0.5, position=(0.0, 0.0, 30.0), direction=(0.0, 0.0, -1.0),
+                            up=(0.0, 1.0, 0.0), polarization=JonesVector.linear(45.0))
+    surface = light.face(light.lcos(ModulatorPattern(content="levels", sha256=light.DIGEST), fill_factor=1.0, responses=(response,),
+                                    pixel_count=count, pitch_mm=(pitch, pitch)))
+    slm = EngineeringComponentSnapshot(instance_id="SLM", role="other_optical", pose=Pose3D(), surfaces=(surface,))
+    plane = Observation(observation_id="D", pose=Pose3D(position_mm=(0.0, 0.0, 60.0)), aperture=CircularAperture(radius_mm=400.0), absorbing=True)
+    request = ValidationRequest(project=ProjectSnapshot(name="coupled", components=(source, slm), observations=(plane,)),
+                                configuration=EngineConfiguration(run_layout=False, run_control=False))
+    rows, columns = np.mgrid[0:count[1], 0:count[0]]
+    traced = modulator_run._beams
+
+    def narrow(tracer, surf):  # (the trace's beams, narrowed to six pitches and of unknown polarization)
+        return [IncidentBeam(position_mm=(0.0, 0.0), direction=(0.0, 0.0, -1.0), radius_mm=(6 * pitch, 6 * pitch), axis_x=(1.0, 0.0, 0.0),
+                             wavelength_nm=500.0, power_w=b.power_w, label=b.label, polarization_known=False) for b in traced(tracer, surf)]
+
+    monkeypatch.setattr(modulator_run, "_beams", narrow)
+    run = light.as_run(request, {light.DIGEST: ((rows + columns) % 2).astype(np.int64)})
+    document = modulator_run.modulator_field_of_run(run, "SLM", ORDERS_2X2)
+    intervals = {q.quantity_id: q.interval for q in document.quantities if q.interval is not None}
+    assert intervals["table_relative_power"].upper is not None and math.isfinite(intervals["table_relative_power"].upper)
+    assert intervals["table_relative_power"].upper <= intervals["delivered_relative_power"].upper * (1.0 + 1e-9)
+    json.dumps(document.model_dump(mode="json"), allow_nan=False)
+    # (the last resort: a side that is not finite is open)
+    assert modulator_run._side(math.inf) is None and modulator_run._side(math.nan) is None and modulator_run._side(0.25, 2.0) == 0.5
+
+
+def test_a_residual_bound_is_finite_and_never_nan_however_its_null_field_radiates():
+    """``_Residual.bound`` of a null field the propagating integral puts at zero (``spread`` infinite): power conservation keeps
+    it finite, at most the output's power in its null field (times its relative-power factor) plus ``kappa_1 Q``, a summed
+    form without light gives zero (never ``0 * inf``), and only an unset power factor leaves it infinite (never ``nan``)."""
+    frame = np.array([[1.0, 0.0], [0.0, 1.0]], dtype=np.complex128)  # (u_0 = a, u_1 = b)
+    residual = modulator_field_module._Residual(frame, 1.0, 1.0, 0.0, 0.0, 1.0, 0.02, 0.01, 0.0, 0.01, 0.02, math.inf)
+    q = modulator_field_module._stokes(1e-9, 0.5, 1e-6)  # (Q(u_0) 1e-9, Q(u_1) 0.5)
+    widen = residual.bound(q, 0.5)
+    assert math.isfinite(widen) and widen <= 0.5 * (1.0 + 0.02 + 2 * 1e-2) + 0.5
+    assert residual.bound(np.zeros(4), 0.5) == 0.0 and residual.bound(np.zeros(4), math.inf) == 0.0
+    assert residual.bound(q, math.inf) == math.inf
+    # (|rho| >= 1 of a resolved null field, |t_10| above sqrt(d_1 d_0), also leaves spread infinite: still finite)
+    tilted = modulator_field_module._Residual(frame, 1.0, 1.0, 1e-12, 1e-5, 1.0, 0.02, 0.01, 0.0, 0.01, 0.02, math.inf)
+    assert math.isfinite(tilted.bound(q, 0.5)) and tilted.bound(np.zeros(4), 0.5) == 0.0

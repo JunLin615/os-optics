@@ -144,6 +144,15 @@ def _sig(value: float) -> float:
     return float(f"{value:.{SIGNIFICANT_DIGITS}g}") + 0.0
 
 
+def _side(value: float | None, scale: float = 1.0) -> float | None:
+    """One side of a quantity's interval: ``None`` (open) where the kernel states none or it is not finite (a last resort; the
+    kernel's bounds are finite by construction), else its value to ``SIGNIFICANT_DIGITS``."""
+
+    if value is None or not math.isfinite(value * scale):
+        return None
+    return _sig(value * scale)
+
+
 def _json(value: Any) -> Any:
     """``value`` with its floats to ``SIGNIFICANT_DIGITS`` and its arrays as lists (maps rounded to ``MAP_ROUNDING`` of their
     largest value; complex arrays as ``{"re", "im"}``)."""
@@ -343,7 +352,7 @@ def _absolute(quantity_id: str, name: str, relative: float, normalization: dict[
     if state == KNOWN and bounds is not None:
         scale = normalization["absolute_scale_W"]
         return Quantity(quantity_id=quantity_id, name=name, unit="W", scope=scope, state=QuantityState.BOUNDED,
-                        interval=Interval(lower=_sig(bounds[0] * scale), upper=_sig(bounds[1] * scale), kind=IntervalKind.PROVEN),
+                        interval=Interval(lower=_side(bounds[0], scale), upper=_side(bounds[1], scale), kind=IntervalKind.PROVEN),
                         reason=kernel.POLARIZATION_UNKNOWN, message=POLARIZATION_MESSAGE, basis=MODEL_ID)
     if state == KNOWN:
         return Quantity(quantity_id=quantity_id, name=name, unit="W", scope=scope, state=QuantityState.KNOWN,
@@ -354,7 +363,7 @@ def _absolute(quantity_id: str, name: str, relative: float, normalization: dict[
     if state == BOUNDED:
         upper = relative if bounds is None else bounds[1]
         return Quantity(quantity_id=quantity_id, name=name, unit="W", scope=scope, state=QuantityState.BOUNDED,
-                        interval=Interval(lower=0.0, upper=_sig(upper * normalization["absolute_upper_scale_W"]), kind=IntervalKind.PROVEN),
+                        interval=Interval(lower=0.0, upper=_side(upper, normalization["absolute_upper_scale_W"]), kind=IntervalKind.PROVEN),
                         reason=reasons[0], message=f"an upper bound: {message}", basis=MODEL_ID)
     return Quantity(quantity_id=quantity_id, name=name, unit="W", scope=scope, state=QuantityState.UNKNOWN, reason=kernel.INCIDENT_POWER_UNKNOWN,
                     message="the power of a beam on the device is not known and no bound of it is", basis=MODEL_ID)
@@ -442,7 +451,7 @@ def _analysis(results: Any, device_id: str, surf: SurfaceG, request: Any, out: k
                                        value_basis=estimate))
         elif bounds is not None:
             quantities.append(Quantity(quantity_id=quantity_id, name=name, scope=at, state=QuantityState.BOUNDED,
-                                       interval=Interval(lower=_sig(bounds[0]), upper=_sig(bounds[1]), kind=IntervalKind.PROVEN),
+                                       interval=Interval(lower=_side(bounds[0]), upper=_side(bounds[1]), kind=IntervalKind.PROVEN),
                                        reason=kernel.POLARIZATION_UNKNOWN, message=POLARIZATION_MESSAGE, basis=MODEL_ID))
         else:
             quantities.append(Quantity(quantity_id=quantity_id, name=name, scope=at, state=QuantityState.KNOWN, value=_sig(value), basis=MODEL_ID))
