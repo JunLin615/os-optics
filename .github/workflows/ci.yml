@@ -2,9 +2,10 @@ name: CI
 
 # The Engine's checks on GitHub-hosted runners. `plan` (.github/scripts/ci_plan.py) compares this commit with its base
 # and selects the jobs whose inputs changed, and for each native-suite leg the whole suite or only the affected test
-# files; no usable base (such as a zero `before`) selects everything. `CI result` is the one result the branch rules
-# read: it passes only when every selected job succeeded and every other job was skipped. Policy:
-# CONTRIBUTING.md#choose-the-checks.
+# files; no usable base (such as a zero `before`) selects everything. A push to main whose tree already passed
+# `CI result` on its pull request runs a landing smoke instead of the same selection again. `CI result` is the one
+# result the branch rules read: it passes only when every selected job succeeded and every other job was skipped.
+# Policy: CONTRIBUTING.md#choose-the-checks; cost: CONTRIBUTING.md#ci-budget.
 #
 # Triggers: a pull request runs on its head (GitHub's trial merge) each time it is opened, updated or reopened. A push
 # to main runs once per merge: the main ruleset accepts changes only as a pull request's merge commit, with no bypass,
@@ -40,7 +41,8 @@ jobs:
   plan:
     # The base: a pull request's merge commit's first parent, or a push's `before` (the merge's first parent). Any
     # other event fails here; the triggers above start none.
-    name: plan
+    # The name: landing_proof (ci_plan.py) accepts only the run of a pull request against main, whose check is `plan`.
+    name: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && format('plan (base {0})', github.base_ref) || 'plan' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -56,17 +58,22 @@ jobs:
       docs: ${{ steps.plan.outputs.docs }}
       engine_matrix: ${{ steps.plan.outputs.engine_matrix }}
       engine_tests: ${{ steps.plan.outputs.engine_tests }}
+      engine_floor_tests: ${{ steps.plan.outputs.engine_floor_tests }}
       engine_markers: ${{ steps.plan.outputs.engine_markers }}
+      pyodide_matrix: ${{ steps.plan.outputs.pyodide_matrix }}
+      pyodide_tests: ${{ steps.plan.outputs.pyodide_tests }}
       windows_tests: ${{ steps.plan.outputs.windows_tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          # a push reads the history: landing_proof checks that the pull request's head contained the previous main
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
       - name: Select the jobs for this change
         id: plan
         env:
           EVENT_BEFORE: ${{ github.event.before }}
+          GITHUB_TOKEN: ${{ github.event_name == 'push' && github.token || '' }} # read-only: the check runs of a merge
         run: |
           case "$GITHUB_EVENT_NAME" in
             pull_request) PLAN_BASE=$(git rev-parse --verify --quiet 'HEAD^1' || true) ;;
@@ -122,10 +129,11 @@ jobs:
     # 3.14 (the Pyodide line). "3.11-lowest" installs exactly the declared dependency floors (numpy 2.3 / scipy 1.16 /
     # pydantic 2.11.5 / shapely 2.1) so the lower bounds in pyproject.toml stay truthful; 3.14 uses uv.lock.
     # The legs are ci_plan.LEGS; plan gives each leg's entries (python, shard, total, scope): `full` runs the whole
-    # suite in 10 shards, `focused` runs only plan's engine_tests (with plan's engine_markers) in as many shards as
-    # their measured seconds need. Each leg runs as shards: .github/scripts/ci_pytest_shard.py splits the selected
-    # tests by file, balanced by .github/ci-shard-weights/engine.json (seconds per test file), so the shards of a leg
-    # run every selected test exactly once.
+    # suite in 10 shards, `focused` runs only plan's test files for that leg (engine_tests on 3.14, engine_floor_tests
+    # on 3.11-lowest, with plan's engine_markers) in as many shards as their measured seconds need. Each leg runs as
+    # shards: .github/scripts/ci_pytest_shard.py splits the selected tests by file, balanced by
+    # .github/ci-shard-weights/engine.json (seconds per test file), so the shards of a leg run every selected test
+    # exactly once.
     name: engine (Python ${{ matrix.python }}, shard ${{ matrix.shard }}/${{ matrix.total }})
     needs: [plan, public-catalog]
     if: needs.plan.outputs.engine == 'true'
@@ -182,7 +190,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}/${{ matrix.total }}
           SCOPE: ${{ matrix.scope }}
-          ENGINE_TESTS: ${{ needs.plan.outputs.engine_tests }}
+          ENGINE_TESTS: ${{ endsWith(matrix.python, '-lowest') && needs.plan.outputs.engine_floor_tests || needs.plan.outputs.engine_tests }}
           ENGINE_MARKERS: ${{ needs.plan.outputs.engine_markers }}
         run: |
           markers="not pyodide"
@@ -207,7 +215,9 @@ jobs:
 
   engine-pyodide:
     # The browser runtime: a real Pyodide (the pinned npm package; its Python packages come from the Pyodide CDN on a
-    # cold cache) installs the wheel built from this commit and must give the native results. Required.
+    # cold cache) installs the wheel built from this commit and must give the native results. plan's pyodide_tests (a
+    # `pytest -k` expression, empty for all) leaves out the full JSON comparison for a change outside the shared core
+    # and the browser JSON interface.
     name: engine (pyodide, shard ${{ matrix.shard }}/${{ matrix.total }})
     needs: [plan, public-catalog]
     if: needs.plan.outputs.pyodide == 'true'
@@ -215,9 +225,7 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-        total: [3]
+      matrix: ${{ fromJSON(needs.plan.outputs.pyodide_matrix) }}
     env:
       OS_OPTICS_TEST_PUBLIC_CATALOG: ${{ github.workspace }}/.cache/public-catalog/public_optical_catalog.2026-10-28.1.json
     steps:
@@ -258,10 +266,13 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Test this shard (real Pyodide install + native/Pyodide parity)
         timeout-minutes: 30
+        env:
+          SHARD: ${{ matrix.shard }}/${{ matrix.total }}
+          PYODIDE_TESTS: ${{ needs.plan.outputs.pyodide_tests }}
         run: >-
           uv run --no-sync python .github/scripts/ci_pytest_shard.py
-          --shard="${{ matrix.shard }}/${{ matrix.total }}" --weights=.github/ci-shard-weights/engine-pyodide.json
-          -- -m pyodide --durations=15
+          --shard="$SHARD" --weights=.github/ci-shard-weights/engine-pyodide.json
+          -- -m pyodide -k "$PYODIDE_TESTS" --durations=15
 
   engine-browser:
     # The real-browser tests (scripts/run_browser_tests.py BROWSER_TESTS: the Optical Simulation View page in Chromium).
