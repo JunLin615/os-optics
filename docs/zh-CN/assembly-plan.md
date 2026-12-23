@@ -55,13 +55,18 @@ os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --ru
 | `runs/<hash>.json` | 每次绑定的光学运行的本地验证记录 |
 | `history.jsonl` | 日志：每次推导、编辑或重新绑定一行，带操作 ID |
 
-`os-optics assembly plan show PLAN` 先检查整个目录，文件被修改或缺失时以 66 退出。`--items` 列出每个条目的供应方、采购、链、面包板孔和调整范围；`--revision N` 显示较早的修订版；`--json` 打印修订版文档。`history PLAN` 打印日志。
+`os-optics assembly plan show PLAN` 先检查整个目录。`--items` 列出每个条目的供应方、采购、链、面包板孔和调整范围。`--revision N` 显示较早的修订版，`--json` 打印修订版文档。`history PLAN` 打印日志。
+
+写入中断可能导致 `plan.json` 缺失或落后于日志。如果仅此副本不符，打开方案时会在写锁下再次核验目录，恢复副本并在标准错误流中报告恢复的修订号。
+如果进程突然退出后留下 `plan.lock`，先等待使用该方案的命令结束。确认没有进程使用该方案后，才可移除遗留的锁文件，再运行 `os-optics assembly plan show PLAN`。
+若副本无法写入，命令以 66 退出并给出恢复说明。确认所有写入进程均已停止后，将日志最后一条记录指定的修订文件（例如 `revisions/r0002.json`）复制到 `plan.json`。
+若日志、修订文件或绑定的 Project 校验失败，命令以 66 退出，不会尝试上述修复。
 
 每个条目都有稳定的 ID（`opt-1`、`mnt-1`、`pst-1`、`hld-1`、`brd-1`、`cmp-1`、`env-1`）。ID 不会被重复使用：替换零件的编辑保留其 ID，移除的零件的 ID 被注销。
 
 ## 检查方案
 
-每个修订版都记录写入时所做的检查。`os-optics assembly plan check PLAN` 用当前的 Engine 和你现有的目录重新检查，不写入任何内容（`--out FILE` 保存结果）。检查包括：
+每个修订版都记录写入时所做的检查。`os-optics assembly plan check PLAN` 用当前的 Engine 和你现有的目录重新检查，保持各修订版不变。用 `--out FILE` 保存检查结果。检查包括：
 
 - 每条链的接口：光学元件在镜架中（形状、尺寸、厚度范围、透射元件的通光孔径）、镜架螺纹与立杆、立杆直径与杆座、插入深度及其闭合的高度、杆座螺纹与面包板；
 - 布局：每个杆座位于其叉槽范围内的面包板孔上，孔不共用，声明的包络内没有任何零件；
