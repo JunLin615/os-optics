@@ -61,6 +61,21 @@ pytest -m install                        # build the wheel, install into a clean
 The pytest commands above run whole suites. [Choose the checks](../../CONTRIBUTING.md#choose-the-checks) a change
 needs from what it touches; the whole native suite is for an input most of the suite shares.
 
+The editable install of `uv sync` (or `pip install -e .`) runs the checkout itself; ordinary work never edits the version
+in `src/os_optics/_version.py`. When another environment or package needs this source as a wheel, build one from a commit
+or from the checkout:
+
+```bash
+python scripts/dev_wheel.py --out DIR --revision origin/main   # any commit this clone has
+python scripts/dev_wheel.py --out DIR --working-tree           # the checkout with its local edits
+```
+
+The version is generated (`X.Y.Z+git.1a2b3c4`, with `.d<tree>` for local edits) or given whole with `--version`, in a
+staged copy of the sources. `DIR/os-optics.build.json` records the commit, the edited files, the wheel's SHA-256 and its
+Engine build id. That id covers the version, so it differs between a development wheel and an editable install of the
+same commit. The schema, model and numerical-config versions and the Project, input and result hashes stay the commit's.
+The command needs pip or uv and no pinned build tool.
+
 LAPACK can change the last bits of the control optimizer's result across hosts. The
 [fixture generator](../../tests/generate_fixtures.py) keeps the stored snapshot byte for byte when only
 `control` varies within the [cross-runtime tolerance](../../src/os_optics/compare.py). Its quantized
@@ -374,8 +389,8 @@ PyPI release; `tests/test_release_parity_script.py` runs it on the sources.
 
 The wheel contains no public optical catalog: catalog releases are data the engine synchronizes into a local store
 (`os_optics.catalog`). A new catalog release, a supplier change or a price change is never an engine release. A
-change of the distributed engine artifact (code, contracts, CLI, packaged assets) always gets a new version in
-`src/os_optics/_version.py`; a published version is never reused. The test suite seeds a temporary catalog store
+changed engine artifact (code, contracts, CLI, packaged assets) is published under a new version, which its release sets
+in `src/os_optics/_version.py`; a published version is never reused. The test suite seeds a temporary catalog store
 from explicit files (`tests/conftest.py`, `tests/catalog_store_helpers.py`): the small synthetic fixture catalog by
 default, and one pinned release of the public optical catalog only where a test needs the real catalog
 (`real_catalog_store` or `REAL_CATALOG`). That release is not part of the repository: the suite downloads it once from the
