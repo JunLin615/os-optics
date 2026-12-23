@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -243,7 +243,7 @@ def _line(lines: list[HistoryLineV1], kind: PlanOriginV1, op_id: str, request_di
 
 def derive_plan(project: Any, *, out_dir: str | Path | None = None, run: Any = None, from_plan: str | Path | None = None,
                 mechanical: Any = None, catalog: Any = None, options: DeriveOptionsV1 | Mapping[str, Any] | None = None,
-                plan_id: str | None = None, op_id: str | None = None) -> PlanResult:
+                plan_id: str | None = None, op_id: str | None = None, on_recovery: Callable[[int], None] | None = None) -> PlanResult:
     """Derive a plan of ``project`` (DESIGN 2.3) and write it: revision 1 of a new plan directory ``out_dir`` (absent or
     empty, else ``PLAN_DIR_NOT_EMPTY``), or with ``from_plan`` a REDERIVE revision of that plan (ids, supply, purchase and
     pins kept; into ``from_plan`` itself when ``out_dir`` is None or the same directory). Without a directory the plan is
@@ -252,7 +252,7 @@ def derive_plan(project: Any, *, out_dir: str | Path | None = None, run: Any = N
     from .derive import derive_plan_content
 
     document = _load_project(project)
-    base_dir = None if from_plan is None else open_plan(from_plan)
+    base_dir = None if from_plan is None else open_plan(from_plan, on_recovery=on_recovery)
     base = None if base_dir is None else base_dir.head
     target = Path(out_dir) if out_dir is not None else (None if base_dir is None else base_dir.path)
     rederive = base_dir is not None and target is not None and target.resolve() == base_dir.path.resolve()
@@ -321,6 +321,7 @@ class OpenPlan:
     directory: PlanDirectory
     catalog: Any = None
     mechanical: Any = None
+    recovered_revision: int | None = None
 
     @property
     def path(self) -> Path:
@@ -458,8 +459,12 @@ class OpenPlan:
         return PlanResult(revision=revision, project=context.project, result=result, plan_dir=self.path, check=check)
 
 
-def open_plan(plan_dir: str | Path, *, catalog: Any = None, mechanical: Any = None, verify: bool = True) -> OpenPlan:
-    """A plan directory, verified (``PLAN_DIR_INCONSISTENT`` with the problems when it is not consistent). ``catalog`` /
+def open_plan(plan_dir: str | Path, *, catalog: Any = None, mechanical: Any = None, verify: bool = True,
+              on_recovery: Callable[[int], None] | None = None) -> OpenPlan:
+    """A verified plan directory. If only the head copy is missing or stale, the opener restores it under the
+    write lock and reports its number in ``recovered_revision`` and to the optional ``on_recovery`` callback.
+    Other inconsistencies give ``PLAN_DIR_INCONSISTENT``.
+    Use ``open_plan(path, verify=False).verify()`` to inspect without repairing. ``catalog`` /
     ``mechanical``: the optical catalog and mechanical documents its calls use when they name none (default: the
     releases the plan binds, from the local store and the plan's own copies)."""
 
@@ -467,9 +472,10 @@ def open_plan(plan_dir: str | Path, *, catalog: Any = None, mechanical: Any = No
     if not directory.is_plan():
         raise AssemblyPlanError(AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT, f"{plan_dir} is not a plan directory (no history.jsonl)",
                                 {"plan_dir": str(plan_dir)}, ["history.jsonl: missing"])
-    if verify:
-        directory.require_consistent()
-    return OpenPlan(directory=directory, catalog=catalog, mechanical=mechanical)
+    recovered = directory.require_consistent() if verify else None
+    if recovered is not None and on_recovery is not None:
+        on_recovery(recovered)
+    return OpenPlan(directory=directory, catalog=catalog, mechanical=mechanical, recovered_revision=recovered)
 
 
 def op_validation_error(exc: ValidationError) -> AssemblyPlanError:
@@ -509,11 +515,12 @@ def apply_plan_ops(revision: AssemblyPlanRevisionV1, project: ProjectDocumentV2,
 
 
 def open_plan_view(plan_dir: str | Path, *, revision: int | None = None,
-                   mechanical: Any = ()) -> tuple[AssemblyPlanRevisionV1, PlanContext, tuple[Any, ...]]:
+                   mechanical: Any = (), on_recovery: Callable[[int], None] | None = None
+                   ) -> tuple[AssemblyPlanRevisionV1, PlanContext, tuple[Any, ...]]:
     """``(revision, context, findings)`` of a plan directory for the viewer (``os-optics view PLAN_DIR``): the revision
     (default the head), its projection context and its findings recomputed with this Engine."""
 
-    plan = open_plan(plan_dir)
+    plan = open_plan(plan_dir, on_recovery=on_recovery)
     target = plan.revision(revision)
     context = plan.context(target, mechanical=mechanical or None)
     carried = [f for f in target.findings if f.source.value == "DERIVE"]
@@ -521,28 +528,30 @@ def open_plan_view(plan_dir: str | Path, *, revision: int | None = None,
     return check.revision(target), context.for_revision(target), check.findings
 
 
-def _target(plan_or_dir: Any, revision: int | None) -> tuple[OpenPlan, AssemblyPlanRevisionV1]:
-    plan = plan_or_dir if isinstance(plan_or_dir, OpenPlan) else open_plan(plan_or_dir)
+def _target(plan_or_dir: Any, revision: int | None,
+            on_recovery: Callable[[int], None] | None) -> tuple[OpenPlan, AssemblyPlanRevisionV1]:
+    plan = plan_or_dir if isinstance(plan_or_dir, OpenPlan) else open_plan(plan_or_dir, on_recovery=on_recovery)
     return plan, plan.revision(revision)
 
 
 def check_plan(plan_or_dir: Any, *, revision: int | None = None, mechanical: Any = None, run: Any = None,
-               tolerances: Any = None) -> CheckOutcome:
-    """The check of a plan revision (default the head) with this Engine; nothing is written."""
+               tolerances: Any = None, on_recovery: Callable[[int], None] | None = None) -> CheckOutcome:
+    """Check a revision (default the head) without changing history. Opening a path may restore the head copy
+    and report its revision to ``on_recovery``."""
 
-    plan, target = _target(plan_or_dir, revision)
+    plan, target = _target(plan_or_dir, revision, on_recovery)
     return plan.check(target.revision, mechanical=mechanical, run=run, tolerances=tolerances)
 
 
 def plan_preview(plan_or_dir: Any, *, revision: int | None = None, out: str | Path | None = None, as_directory: bool = False,
-                 mechanical: Any = None) -> Any:
+                 mechanical: Any = None, on_recovery: Callable[[int], None] | None = None) -> Any:
     """The LOCAL_PLAN Assembly Preview Package of a revision (``PLAN_USER_HARDWARE_NOT_PROJECTABLE`` for a plan holding the
     user's own hardware); with ``out`` also written there (the archive, or the package files with ``as_directory``)."""
 
     from ..output_files import replace_files
     from .projection import project_plan_package
 
-    plan, target = _target(plan_or_dir, revision)
+    plan, target = _target(plan_or_dir, revision, on_recovery)
     package = project_plan_package(target, plan.context(target, mechanical=mechanical))
     if out is not None:
         if as_directory:
@@ -553,14 +562,14 @@ def plan_preview(plan_or_dir: Any, *, revision: int | None = None, out: str | Pa
 
 
 def plan_drawing(plan_or_dir: Any, out_dir: str | Path | None = None, *, locale: str = "en", diagnostic: bool = False,
-                 revision: int | None = None, mechanical: Any = None) -> Any:
+                 revision: int | None = None, mechanical: Any = None, on_recovery: Callable[[int], None] | None = None) -> Any:
     """The assembly drawing of a revision (``drawing.plan_drawing``), judged by the findings this Engine computes now.
     Refusals (``AssemblyPlanError``): ``PLAN_HAS_FINDINGS``, ``PLAN_USER_HARDWARE_NOT_PROJECTABLE``,
     ``DRAWING_NOTHING_TO_DIMENSION`` (see the ``drawing`` module docstring)."""
 
     from .drawing import plan_drawing as draw
 
-    plan, target = _target(plan_or_dir, revision)
+    plan, target = _target(plan_or_dir, revision, on_recovery)
     context = plan.context(target, mechanical=mechanical)
     carried = [f for f in target.findings if f.source.value == "DERIVE"]
     check = check_content(target, context, derive_findings=carried)
@@ -568,24 +577,26 @@ def plan_drawing(plan_or_dir: Any, out_dir: str | Path | None = None, *, locale:
                 validation=check.validation)
 
 
-def design_bom(plan_or_dir: Any, *, revision: int | None = None) -> dict[str, Any]:
+def design_bom(plan_or_dir: Any, *, revision: int | None = None,
+               on_recovery: Callable[[int], None] | None = None) -> dict[str, Any]:
     """The design BOM of a revision (``bom.design_bom``)."""
 
     from .bom import design_bom as build
 
     if isinstance(plan_or_dir, AssemblyPlanRevisionV1):
         return build(plan_or_dir)
-    return build(_target(plan_or_dir, revision)[1])
+    return build(_target(plan_or_dir, revision, on_recovery)[1])
 
 
-def purchase_bom(plan_or_dir: Any, *, revision: int | None = None, schema_version: str = "2") -> tuple[dict[str, Any], dict[str, Any]]:
+def purchase_bom(plan_or_dir: Any, *, revision: int | None = None, schema_version: str = "2",
+                 on_recovery: Callable[[int], None] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """``(body, report)``: the purchase BOM of a revision (``bom.purchase_bom``)."""
 
     from .bom import purchase_bom as build
 
     if isinstance(plan_or_dir, AssemblyPlanRevisionV1):
         return build(plan_or_dir, schema_version=schema_version)
-    return build(_target(plan_or_dir, revision)[1], schema_version=schema_version)
+    return build(_target(plan_or_dir, revision, on_recovery)[1], schema_version=schema_version)
 
 
 #: Characters of a refusal text kept.

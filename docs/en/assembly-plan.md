@@ -20,7 +20,11 @@ Options: `--max-board-size-mm X Y` limits the board, `--beam-height-mm H` sets t
 
 If there is no optic for OpenSci to mount, choose a `--beam-height-mm` within the mechanical catalog’s range, including either endpoint. Outside that range, `derive` reports `PROJECT_REJECTED` with the allowed heights and writes no revision.
 
-The plan puts the Project's design +Z axis along lab height: design z = 0 lies `--beam-height-mm` above the board top. With no optic for OpenSci to mount, `derive` keeps every part at its design position and chooses the smallest allowed board that holds the XY span of every design origin; `--max-board-size-mm` caps that choice. Parts you place yourself are checked against the board by their origins: below the board top is an error (`PLACEMENT_BELOW_BOARD`), outside the board a warning (`PLACEMENT_OUTSIDE_BOARD`; a light source may stand beside it), and above the highest beam height the breadboard hardware reaches a warning (`PLACEMENT_ABOVE_HEIGHT_RANGE`). `details.changes` names what can clear each:
+The plan puts the Project's design +Z axis along lab height. Design z = 0 lies `--beam-height-mm` above the board top. With no optic for OpenSci to mount, `derive` preserves all relative positions and centres the board on the XY span of the non-source origins. If every part is a light source, it uses all origins. It chooses the smallest board allowed by `--max-board-size-mm` that fits this span with both edge margins. If none fits, it uses the smallest allowed board and reports any non-source origins outside it.
+
+If the size limit excludes every available board, this path considers all available boards again. Check the selected size before purchase. For an anchor-only plan, `set_board` with `recentre: true` uses the same non-source origins, or all origins when there are only light sources. A failed mounting attempt with no hardware placed uses the same origins for its candidate board and still reports the mounting error.
+
+Parts you place yourself are checked against the board by their origins. Below the board top is an error (`PLACEMENT_BELOW_BOARD`), outside the board a warning (`PLACEMENT_OUTSIDE_BOARD`, except for light sources, which may stand beside it), and above the highest beam height the breadboard hardware reaches a warning (`PLACEMENT_ABOVE_HEIGHT_RANGE`). `details.changes` names what can clear each finding.
 
 - `PROJECT_POSE`: turn or move the design in the Project, then derive again. For an imported lens stack along +Z: `os-optics project update project.json --ops turn.json -o project.json` with `turn.json` `[{"op": "transform", "selector": {"ids": ["SRC1", "L1", "L2"]}, "rotation": {"axis": [0, 1, 0], "angle_deg": 90}, "pivot": "selection_centroid"}]` (list every component), then `os-optics assembly plan derive project.json --from plan`;
 - `BEAM_HEIGHT` (listed only when it alone can clear the finding): `os-optics assembly plan derive project.json --from plan --beam-height-mm H`;
@@ -55,13 +59,22 @@ The printed commands come in three forms: `next` (texts for your default shell),
 | `runs/<hash>.json` | the Local Validation record of each bound optics run |
 | `history.jsonl` | the journal: one line per derive, edit or rebind, with its op id |
 
-`os-optics assembly plan show PLAN` checks the whole directory first and exits 66 when a file was changed or is missing. `--items` lists every item with its supply, purchase, chain, board hole and adjustment ranges; `--revision N` shows an earlier revision; `--json` prints the revision document. `history PLAN` prints the journal.
+`os-optics assembly plan show PLAN` checks the whole directory first. `--items` lists every item with its supply, purchase, chain, board hole and adjustment ranges. `--revision N` shows an earlier revision and `--json` prints the revision document. `history PLAN` prints the journal.
+
+An interrupted write can leave `plan.json` missing or behind the journal. If only this copy differs, opening the plan
+checks it again under the write lock and restores the copy. The command reports the restored revision on stderr.
+If a process stopped abruptly and left `plan.lock`, wait for any command using the plan to finish.
+Only remove the leftover lock once you have confirmed that no process is using the plan. Then run
+`os-optics assembly plan show PLAN` again.
+If the copy cannot be written, exit 66 includes recovery instructions. Once all writers have stopped, copy the
+revision named by the last journal entry (for example `revisions/r0002.json`) to `plan.json`. If the journal,
+revisions or bound Projects fail verification, the command exits 66 without attempting this repair.
 
 Every item has a stable id (`opt-1`, `mnt-1`, `pst-1`, `hld-1`, `brd-1`, `cmp-1`, `env-1`). An id is never reused: an edit that replaces a part keeps its id, and a removed part's id is retired.
 
 ## Check a plan
 
-Each revision records the check made when it was written. `os-optics assembly plan check PLAN` checks it again with this Engine and the catalogs you have now; nothing is written (`--out FILE` saves the result). The check covers:
+Each revision records the check made when it was written. `os-optics assembly plan check PLAN` checks it again with this Engine and the catalogs you have now. It leaves revisions unchanged. Use `--out FILE` to save the result. The check covers:
 
 - the interfaces of each chain: the optic in its mount (shape, size, thickness range, clear aperture for a transmissive optic), the mount's thread on the post, the post diameter in the holder, the insertion depth and the height it closes, the holder's thread in the board;
 - the layout: every holder on a board hole within its fork slot, no hole shared, nothing inside a declared envelope;
@@ -121,7 +134,24 @@ os-optics view plan --finding f-1a2b3c4d5e6f                # frames the parts o
 os-optics assembly plan draw plan --out drawing             # the assembly drawing of your design (SVG and PDF)
 ```
 
-The preview package (manifest `3.1`) is bound to the plan revision and its design BOM. A plan that holds your own `USER-MECH` hardware has no preview package yet: the plan checks still run on it. `draw` writes the Detailed drawing (schema `4.2`) when the layout check passes. It refuses a plan with plan-level errors or unknown findings (`PLAN_HAS_FINDINGS`, which lists them), and with `--diagnostic` writes a diagnostic sheet for a layout check that did not pass (exit 2). A plan in which no optic stands on the board in OpenSci hardware has nothing to dimension: every optic and component is your own or unmounted, as in an imported prescription. `draw` refuses it with `DRAWING_NOTHING_TO_DIMENSION`, which lists those items. For catalog optics a mount of the mechanical catalog holds (`mountable`), it prints one edit of the drawn plan that lets OpenSci supply and mount them on the plan's own board, at their places, then the draw: `edit PLAN --expect-base DIGEST --require-check --op '{"op": "set_supply", ...}' --op '{"op": "set_mounting", ..., "mounting": "CHAIN"}'`. The board, your customer table, the recorded derive settings and the bound optics run stay as they are. `--expect-base` binds the edit to the revision that was drawn: if the plan changed since, the edit is refused (`BASE_CHANGED`) and nothing is written; draw again for the current commands. When that edit cannot be applied, the commands derive the drawn Project into a separate plan `NEW_PLAN_DIR` with the recorded settings instead, and the plan you drew is not changed. Drawing an earlier revision (`--revision N`) prints read-only commands for revision N and the draw of the head, never an edit; an optic no mount holds (`MOUNT_NOT_FOUND`) or whose orientation is not supported gets no such command. `preview`, `view` and `bom --design` still show such a plan. Drawings are never uploaded. `--locale zh-CN` draws in Simplified Chinese.
+The preview package (manifest `3.1`) is bound to the plan revision and its design BOM. A plan that holds your own `USER-MECH` hardware has no preview package yet: the plan checks still run on it. `draw` writes the Detailed drawing (schema `4.2`) when the layout check passes. It refuses a plan with plan-level errors or unknown findings (`PLAN_HAS_FINDINGS`, which lists them), and with `--diagnostic` writes a diagnostic sheet for a layout check that did not pass (exit 2).
+
+`draw` exits 65 with `DRAWING_NOTHING_TO_DIMENSION` when it cannot produce any dimensions. In `error.details`, `code` is `DETAIL_NOTHING_TO_DIMENSION`. The `reason` is `NO_MOUNTED_PART` if the scene contains only the board, or `NO_DIMENSIONABLE_FEATURE` if other parts are present but none of the drawing rules apply.
+
+`board_item_id` identifies the board and `scene_parts` lists the part IDs. `anchor_items` lists up to 64 plan items outside the scene in item ID order. Each entry gives `item_id`, `role`, `design_instance_id`, `supply` and `supply_reason`. `anchor_items_total` counts them all.
+
+`mountable` lists each optic that OpenSci offers to mount and that the current mechanical catalog can hold in its design orientation. Each entry gives its `item_id` and any required supply changes in `ops`. A product supplied unmounted stays off this list even if you own it or change its mounting in the plan. Both `mountable` and `remedy` consider all items, even those beyond the first 64.
+
+| `error.details.remedy` | What you can do |
+| --- | --- |
+| `SET_SUPPLY_OPENSCI` | At least one mountable optic is yours. Use the `set_supply` operations in `mountable` to let OpenSci supply those optics before mounting them. |
+| `REDERIVE` | OpenSci already supplies all the mountable optics. Deriving the plan again with the current mechanical catalog can mount them without changing supply. |
+| `REPLACE_WITH_CATALOG_OPTIC` | No existing optic can be mounted with this catalog. If the design permits, replace a non-catalog Project component with a mountable catalog optic and derive a new plan. Check the new optical design before using it. |
+| `null` | No remedy is known for these items with this catalog. |
+
+When `mountable` lists optics, the CLI checks a possible edit in memory. If it works, the CLI prints an `edit` command followed by `draw`. The edit uses `set_supply` where needed and `set_mounting` with `CHAIN` to mount the optics in their original positions. It keeps the board, customer table, recorded derive settings and bound optics run. `--require-check` checks the result and `--expect-base` binds the edit to the drawn revision. If the plan has changed, the edit stops with `BASE_CHANGED` and writes nothing. Run `draw` again to get the current commands.
+
+If the edit cannot be applied, the commands derive the drawn Project into a separate plan `NEW_PLAN_DIR` with the recorded settings and leave your plan unchanged. Drawing an earlier revision (`--revision N`) prints read-only commands for revision N and the draw of the head. An optic with no matching mount (`MOUNT_NOT_FOUND`) or an unsupported orientation gets no mounting command. `preview`, `view` and `bom --design` still show the plan. Drawings are never uploaded. `--locale zh-CN` draws in Simplified Chinese.
 
 ## Bills of materials
 

@@ -22,7 +22,7 @@ import derive_helpers as h
 import pytest
 import shell_harness
 from mechanical_fixture import fixture_document
-from plan_helpers import MECHANICAL, catalog
+from plan_helpers import BOARD_150, MECHANICAL, catalog
 from test_imported_project_plans import mirror_mount_only  # noqa: F401  (a fixture)
 
 from os_optics import assembly_plan as ap
@@ -39,7 +39,6 @@ ZOOM = FIXTURES / "zmx" / "zoom" / "US20130335830_Example01P.zmx"
 ZOOM_CATALOG = (FIXTURES / "zmx" / "zoom" / "catalog.json").as_posix()
 PLAN = ["os-optics", "assembly", "plan"]
 TABLE = "OS-CUSTOMER-OPTICAL-TABLE"
-BOARD_300X150 = "OS-MECH-TEST-BREADBOARD-300X150-M6G25"
 LENS = "OS-OPT-TEST-LENS-PCX-F100"
 BREADBOARDS = {i["opensci_sku"] for i in fixture_document()["identities"] if i["kind"] == "BREADBOARD"}
 TABLE_FLAGS = ["--customer-table", "600", "600", "--table-pitch-mm", "25", "--table-edge-offset-mm", "12.5", "--table-thread", "M6"]
@@ -181,7 +180,7 @@ def test_drawing_recovery_on_a_catalog_board_still_mounts_the_optic(tmp_path, mo
     monkeypatch.chdir(tmp_path)
     plan = derive_focus(tmp_path, "catalog-board", "--customer-owned", "L1")
     before = shown(plan)
-    assert board(before)["identity"]["opensci_sku"] == BOARD_300X150
+    assert board(before)["identity"]["opensci_sku"] == BOARD_150
     code, drawn = run(*PLAN[1:], "draw", plan, "--out", str(tmp_path / "refused"), *mech())
     assert code == 65 and drawn["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION"
     for argv in drawn["next_argv"]:
@@ -189,10 +188,48 @@ def test_drawing_recovery_on_a_catalog_board_still_mounts_the_optic(tmp_path, mo
         assert code == 0, (argv, doc)
     after = shown(plan)
     assert after["status"]["state"] == "READY"
-    assert board(after)["identity"]["opensci_sku"] == BOARD_300X150 and board(after)["placement"] == board(before)["placement"]
+    assert board(after)["identity"]["opensci_sku"] == BOARD_150 and board(after)["placement"] == board(before)["placement"]
     assert item(after, "opt-1")["mounting"] == "CHAIN"
     code, skus = purchase_skus(plan)
-    assert code == 0 and BOARD_300X150 in skus and LENS in skus and chain_skus(plan) <= set(skus)
+    assert code == 0 and BOARD_150 in skus and LENS in skus and chain_skus(plan) <= set(skus)
+
+
+def test_drawing_fallback_keeps_the_focus_board_when_the_lens_becomes_mounted(tmp_path):
+    plan = derive_focus(tmp_path, "focus-board", "--customer-owned", "L1")
+    # The moved anchor cannot be mounted in place. Draw offers to derive the bound Project separately.
+    move = {**MOVE, "delta_design_mm": [100, 0, 0]}
+    code, moved = run(*PLAN[1:], "edit", plan, "--op", json.dumps(move), *mech())
+    assert code == 0 and moved["status"] == "READY_WITH_WARNINGS"
+    original = shown(plan)
+    code, refused = run(*PLAN[1:], "draw", plan, "--out", str(tmp_path / "refused"), *mech())
+    assert code == 65 and refused["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION"
+    derive, draw = refused["next_argv"][:2]
+    assert is_command(derive, "derive") and is_command(draw, "draw")
+    new_plan = (tmp_path / "mounted").as_posix()
+    code, derived = follow(derive, tmp_path, NEW_PLAN_DIR=new_plan)
+    assert code == 0 and derived["board"] == board(original)["identity"]["opensci_sku"] == BOARD_150
+    mounted = shown(new_plan)
+    assert item(mounted, "opt-1")["mounting"] == "CHAIN"
+    assert mounted["bindings"]["project"] == original["bindings"]["project"]
+    assert follow(draw, tmp_path, NEW_PLAN_DIR=new_plan, DRAWING_DIR=str(tmp_path / "drawing"))[0] == 0
+    assert shown(plan) == original
+
+
+@pytest.mark.parametrize("height", [25, 400])
+def test_unreachable_mount_height_keeps_the_board_and_reports_the_failed_chain(tmp_path, height):
+    plan = derive_focus(tmp_path, "limit", "--customer-owned", "L1", "--beam-height-mm", str(height))
+    before = shown(plan)
+    code, refused = run(*PLAN[1:], "draw", plan, "--out", str(tmp_path / "refused"), *mech())
+    assert code == 65 and refused["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION"
+    derive = refused["next_argv"][0]
+    assert is_command(derive, "derive")
+    separate = (tmp_path / "unreachable").as_posix()
+    code, candidate = follow(derive, tmp_path, NEW_PLAN_DIR=separate)
+    assert code == 1 and candidate["status"] == "HAS_ERRORS"
+    assert "HEIGHT_NOT_REACHABLE" in {f["code"] for f in candidate["findings"]}
+    assert candidate["board"] == board(before)["identity"]["opensci_sku"] == BOARD_150
+    assert shown(separate)["frame"]["translation_mm"] == before["frame"]["translation_mm"] == [75, 75, height]
+    assert shown(plan) == before
 
 
 def test_drawing_a_historical_revision_offers_read_only_commands(tmp_path, monkeypatch):
@@ -284,8 +321,7 @@ def test_a_head_recovery_followed_after_the_head_moved_keeps_the_newer_head(tmp_
 
 
 def test_drawing_fallback_derives_into_a_separate_plan(tmp_path, monkeypatch):
-    """No fixture reaches the fallback (the guarded edit applies to every drawn fixture plan): the operation is called
-    with a failed pre-application, and its derive is then run against the real plan."""
+    """Simulate a failed guarded edit on the two-optic fixture, then run its separate derive against the real plan."""
 
     monkeypatch.chdir(tmp_path)
     payload = h.with_hwp(h.project("focus", catalog()))

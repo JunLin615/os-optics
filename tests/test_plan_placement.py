@@ -1,6 +1,6 @@
 """Placement of design items against the board (os-optics #136): ``PLACEMENT_BELOW_BOARD`` (ERROR),
 ``PLACEMENT_OUTSIDE_BOARD`` and ``PLACEMENT_ABOVE_HEIGHT_RANGE`` (WARNING), the levers their messages name, and the
-anchor-only board that holds the design origins. Imported prescriptions (Keck, kingslake) go through
+anchor-only board sized for the non-source origins. Imported prescriptions (Keck, kingslake) go through
 ``read_prescription_project``; plans through ``derive_plan`` / ``open_plan`` / ``check_plan``, the CLI and the JSON API."""
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from pathlib import Path
 import derive_helpers as h
 import pytest
 from mechanical_fixture import fixture_path
-from plan_helpers import BOARD_300, MECHANICAL
+from plan_helpers import BOARD_150, BOARD_300, MECHANICAL
 
 from os_optics import assembly_plan as ap
 from os_optics.assembly_plan.contract import FindingCheckV1, FindingSourceV1, PlanFindingCodeV1
@@ -27,7 +27,6 @@ from os_optics.prescription import read_prescription_project
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 KECK = (FIXTURES / "zmx" / "Keck_f13.zmx", FIXTURES / "zmx" / "microscope-glasses.json")
 KINGSLAKE = (FIXTURES / "len" / "kingslake.len", FIXTURES / "len" / "catalog.json")
-BOARD_150 = "OS-MECH-TEST-BREADBOARD-150X150-M6G25"
 BELOW, OUTSIDE, ABOVE = "PLACEMENT_BELOW_BOARD", "PLACEMENT_OUTSIDE_BOARD", "PLACEMENT_ABOVE_HEIGHT_RANGE"
 PLACEMENT = {BELOW, OUTSIDE, ABOVE}
 #: The fields of a revision that are not its decisions (or that name the call).
@@ -129,18 +128,16 @@ def on_board(revision, item) -> bool:
 # ------------------------------------------------------------------------------------------------ Keck: the imported case
 
 
-def test_keck_import_derive_reports_below_outside_and_above(tmp_path):
+def test_keck_import_derive_reports_below_and_above_but_centres_the_mirrors(tmp_path):
     result = derive(imported(*KECK), tmp_path / "plan", KECK[1])
     revision = result.revision
     assert revision.status.state.value == "HAS_ERRORS"
     below, outside, above = (by_item(placement(revision.findings, code)) for code in (BELOW, OUTSIDE, ABOVE))
-    assert set(below) == {"cmp-1", "cmp-2"} and set(outside) == {"cmp-3", "cmp-4"} and set(above) == {"cmp-3", "cmp-4"}
+    assert set(below) == {"cmp-1", "cmp-2"} and not outside and set(above) == {"cmp-3", "cmp-4"}
+    assert all(on_board(revision, h.item(revision, instance=name)) for name in ("M1", "M2"))
     for f in below.values():
         assert f.severity.value == "ERROR" and f.check is FindingCheckV1.PLAN_LAYOUT and f.source is FindingSourceV1.CHECK
         assert f.details["below_by_mm"] == pytest.approx(5355.0) and f.details["changes"] == ["PROJECT_POSE"]
-    for f in outside.values():
-        assert f.severity.value == "WARNING" and f.details["outside_by_mm"] == pytest.approx(1545.0)
-        assert f.details["outside_axes"] == ["x"] and f.details["changes"] == ["BOARD", "CUSTOMER_TABLE", "PROJECT_POSE"]
     assert above["cmp-3"].details["above_by_mm"] == pytest.approx(17225.0)
     assert above["cmp-4"].details["above_by_mm"] == pytest.approx(1830.015)
     for f in above.values():
@@ -150,7 +147,7 @@ def test_keck_import_derive_reports_below_outside_and_above(tmp_path):
         assert d["board_item_id"] == "brd-1" and d["board_size_mm"] == [150, 150] and d["board_top_z_mm"] == 0
         assert d["beam_height_mm"] == 125 and d["frame_yaw_deg"] == 0 and len(d["optical_axis_lab"]) == 3
         assert len(f.message) <= 400 and "--max-board-size-mm" not in f.message
-    assert board_sku(revision) == BOARD_150  # nothing within the limit holds the 3240 mm span: the board of before
+    assert board_sku(revision) == BOARD_150 and revision.frame.translation_mm == pytest.approx([75.0, 75.0, 125.0])
     reopened = ap.open_plan(tmp_path / "plan", catalog=load_public_catalog(KECK[1]), mechanical=MECHANICAL)
     assert reopened.head.content_digest == revision.content_digest  # the editable candidate is written
 
@@ -165,7 +162,7 @@ def test_keck_derive_reopen_and_check_agree(tmp_path):
     first, second = ap.check_plan(plan), ap.check_plan(plan)
     assert signature(result.revision.findings) == signature(plan.head.findings) == signature(first.findings) == signature(second.findings)
     assert result.revision.status.state == plan.head.status.state == first.status.state == second.status.state
-    assert len(placement(first.findings)) == 6
+    assert len(placement(first.findings)) == 4
 
 
 # ------------------------------------------------------------------------------------------------ in-bounds and ordinary plans
@@ -259,7 +256,7 @@ def test_customer_owned_items_off_board_are_a_warning(tmp_path, projects):
     code, doc, _ = run("assembly", "plan", "derive", str(moved_file), "--out", str(plan), "--catalog", str(cat))
     assert code == 0 and doc["status"] == "READY_WITH_WARNINGS"
     head = ap.open_plan(plan, catalog=load_public_catalog(cat), mechanical=MECHANICAL).head
-    assert board_sku(head) == BOARD_150  # no allowed board holds a span above 1000 mm: the smallest, centred on all origins
+    assert board_sku(head) == BOARD_150  # no allowed board holds the optics' 1000 mm span
     l4_item = next(i.item_id for i in head.items if i.design_instance_id == "L4")
     outside = by_item(placement(head.findings, OUTSIDE))
     assert l4_item in outside and outside[l4_item].severity.value == "WARNING"
@@ -290,6 +287,33 @@ def test_placement_rules_follow_the_finding_rules(code):
         make_finding(code, ("cmp-1", "brd-1"), check=FindingCheckV1.PLAN_INTERFACES, source=FindingSourceV1.CHECK)
 
 
+def test_recentring_an_anchor_only_plan_keeps_its_lens_centred(tmp_path):
+    path = tmp_path / "anchor"
+    revision = derive(h.project("focus"), path, customer_owned=("L1",)).revision
+    plan = ap.open_plan(path, catalog=h.optical_catalog(), mechanical=MECHANICAL)
+    for sku, x in [(BOARD_150, 75), (BOARD_300, 150)]:
+        op = {"op": "set_board", "opensci_sku": sku, "recentre": True}
+        changed = plan.edit([op]).revision
+        assert changed.plan_id == revision.plan_id and not placement(changed.findings)
+        assert h.item(changed, instance="L1").placement.pose_in_lab.position_mm == pytest.approx([x, 75, 125])
+        assert h.item(changed, instance="SRC").placement.pose_in_lab.position_mm == pytest.approx([x - 200, 75, 125])
+
+
+@pytest.mark.parametrize(("owned", "gap", "source_x"), [(("L1",), 90, -120), (("HWP",), 100, -20)])
+def test_recentring_without_resolved_hardware_includes_the_chain_optic(tmp_path, owned, gap, source_x):
+    path = tmp_path / "unresolved"
+    project = h.with_hwp(h.project("focus"), gap_mm=gap)
+    project = update_project(project, [{"op": "set_component_pose", "instance_id": "SRC", "position_mm": [source_x, 0, 0]}]).project
+    first = derive(project, path, customer_owned=owned, beam_height_mm=25).revision
+    assert board_sku(first) == BOARD_150 and any(f.code.value == "HEIGHT_NOT_REACHABLE" for f in first.findings)
+    plan = ap.open_plan(path, catalog=h.optical_catalog(), mechanical=MECHANICAL)
+    for board, centre in [(BOARD_150, 75), (BOARD_300, 150)]:
+        changed = plan.edit([{"op": "set_board", "opensci_sku": board, "recentre": True}]).revision
+        assert not placement(changed.findings, OUTSIDE)
+        assert h.item(changed, instance="HWP").placement.pose_in_lab.position_mm[0] == pytest.approx(centre - gap / 2)
+        assert h.item(changed, instance="L1").placement.pose_in_lab.position_mm[0] == pytest.approx(centre + gap / 2)
+
+
 def test_outside_levers_clear_the_finding(tmp_path, projects):
     focus = tmp_path / "focus.project.json"
     focus.write_text(json.dumps(h.project("focus").payload()), encoding="utf-8")
@@ -298,6 +322,9 @@ def test_outside_levers_clear_the_finding(tmp_path, projects):
     plan = tmp_path / "focus-plan"
     code, doc, _ = run("assembly", "plan", "derive", str(focus), "--out", str(plan), "--catalog", fcat, "--customer-owned", "L1",
                        "--max-board-size-mm", "150", "150")
+    assert code == 0 and doc["status"] == "READY"
+    move = {"op": "move_optic", "item_id": "opt-1", "delta_design_mm": [100.0, 0.0, 0.0]}
+    code, doc, _ = run("assembly", "plan", "edit", str(plan), "--op", json.dumps(move), "--catalog", fcat)
     assert code == 0 and doc["status"] == "READY_WITH_WARNINGS"
     head = ap.open_plan(plan, catalog=h.optical_catalog(), mechanical=MECHANICAL).head
     (finding,) = placement(head.findings)
@@ -306,10 +333,20 @@ def test_outside_levers_clear_the_finding(tmp_path, projects):
     op = json.dumps({"op": "set_board", "opensci_sku": BOARD_300, "recentre": True})
     code, doc, _ = run("assembly", "plan", "edit", str(plan), "--op", op, "--catalog", fcat)
     assert code == 0 and finding.finding_id not in ids(doc["findings"]) and not placement(doc["findings"])
-    # CUSTOMER_TABLE: derive again with --from and --customer-table X Y
+    # CUSTOMER_TABLE: spread the mirrors beyond any catalog board, then derive with --from and --customer-table X Y.
+    original = json.loads(projects["keck"].read_text(encoding="utf-8"))
+    spread = update_project(original, [{"op": "transform", "selector": {"ids": ["M2"]}, "translation_mm": [3240, 0, 0]}]).project
+    spread_file = tmp_path / "spread.project.json"
+    spread_file.write_text(json.dumps(document(spread)), encoding="utf-8")
     keck = tmp_path / "keck-plan"
-    code, doc, _ = run("assembly", "plan", "derive", str(projects["keck"]), "--out", str(keck), "--catalog", str(KECK[1]))
-    assert code == 1 and placement(doc["findings"], OUTSIDE)
+    code, doc, _ = run("assembly", "plan", "derive", str(spread_file), "--out", str(keck), "--catalog", str(KECK[1]))
+    assert code == 1
+    head = ap.open_plan(keck, catalog=load_public_catalog(KECK[1]), mechanical=MECHANICAL).head
+    outside = by_item(placement(head.findings, OUTSIDE))
+    assert set(outside) == {"cmp-3", "cmp-4"}
+    for f in outside.values():
+        assert f.severity.value == "WARNING" and f.details["outside_by_mm"] == pytest.approx(1545.0)
+        assert f.details["outside_axes"] == ["x"] and f.details["changes"] == ["BOARD", "CUSTOMER_TABLE", "PROJECT_POSE"]
     below = ids(placement(doc["findings"], BELOW))
     code, doc, _ = run("assembly", "plan", "derive", str(stored_project(keck)), "--from", str(keck), "--customer-table", "3400", "400",
                        "--catalog", str(KECK[1]))
@@ -340,7 +377,7 @@ def test_cli_keck_derive_check_show_draw(tmp_path, projects):
     code, doc, _ = run("assembly", "plan", "derive", str(projects["keck"]), "--out", str(plan), "--catalog", cat)
     assert code == 1 and doc["status"] == "HAS_ERRORS"
     derived = placement(doc["findings"])
-    assert sorted(f["code"] for f in derived) == sorted([BELOW] * 2 + [OUTSIDE] * 2 + [ABOVE] * 2)
+    assert sorted(f["code"] for f in derived) == sorted([BELOW] * 2 + [ABOVE] * 2)
     code, checked, _ = run("assembly", "plan", "check", str(plan), "--catalog", cat)
     assert code == 1 and checked["status"] == checked["recorded_status"] == "HAS_ERRORS"
     assert ids(placement(checked["findings"])) == ids(derived)
@@ -371,7 +408,7 @@ def test_json_api_derive_keck_reports_placement_codes(projects):
     assert derived["ok"] and derived["status"]["state"] == "HAS_ERRORS"
     found = placement(derived["findings"])
     assert sorted((f["code"], tuple(f["item_ids"])) for f in found) == sorted(
-        [(BELOW, ("brd-1", "cmp-1")), (BELOW, ("brd-1", "cmp-2")), (OUTSIDE, ("brd-1", "cmp-3")), (OUTSIDE, ("brd-1", "cmp-4")),
+        [(BELOW, ("brd-1", "cmp-1")), (BELOW, ("brd-1", "cmp-2")),
          (ABOVE, ("brd-1", "cmp-3")), (ABOVE, ("brd-1", "cmp-4"))])
     checked = json_api.check_assembly_plan(derived["plan"], derived["project"], mechanical, catalog=cat)
     assert checked["ok"] and checked["status"] == derived["status"] and checked["findings"] == derived["findings"]
@@ -400,16 +437,37 @@ def test_anchor_only_accepts_both_beam_height_limits(tmp_path, height):
     assert revision.frame.translation_mm[2] == height
 
 
-def test_anchor_only_board_holds_the_design_origins(tmp_path, projects):
+def test_anchor_only_board_centres_the_optics_without_the_sources(tmp_path, projects):
     focus = h.project("focus")
     held = derive(focus, tmp_path / "held", customer_owned=("L1",)).revision
-    assert board_sku(held) == BOARD_300 and held.status.state.value == "READY" and not placement(held.findings)
-    designed = [i for i in held.items if i.design_instance_id is not None]
-    assert len(designed) == 2 and all(on_board(held, i) for i in designed)
-    limited = derive(focus, tmp_path / "limited", customer_owned=("L1",), max_board_size_mm=(150, 150)).revision
-    assert board_sku(limited) == BOARD_150 and [f.code.value for f in placement(limited.findings)] == [OUTSIDE]
-    keck = derive(json.loads(projects["keck"].read_text(encoding="utf-8")), tmp_path / "keck", KECK[1]).revision
-    assert board_sku(keck) == BOARD_150 and keck.frame.translation_mm == pytest.approx([-1545.0, 79.010767, 125.0])
+    assert board_sku(held) == BOARD_150 and held.status.state.value == "READY" and not placement(held.findings)
+    assert h.item(held, instance="L1").placement.pose_in_lab.position_mm == pytest.approx([75, 75, 125])
+    assert h.item(held, instance="SRC").placement.pose_in_lab.position_mm == pytest.approx([-125, 75, 125])
     kingslake = derive(json.loads(projects["kingslake"].read_text(encoding="utf-8")), tmp_path / "kingslake", KINGSLAKE[1]).revision
-    assert board_sku(kingslake) == BOARD_150 and kingslake.frame.translation_mm == pytest.approx([75.0, 77.059044, 125.0])
+    assert board_sku(kingslake) == BOARD_150 and kingslake.frame.translation_mm == pytest.approx([75.0, 75.0, 125.0])
     assert math.isclose(kingslake.frame.yaw_deg, 0.0)
+
+
+def test_anchor_only_board_holds_the_non_source_span_when_allowed(tmp_path):
+    optics = h.with_hwp(h.project("focus"), gap_mm=180.0)
+    optics = update_project(optics, [{"op": "set_component_pose", "instance_id": "SRC", "position_mm": [-600, 400, 0]}]).project
+    owned = ("HWP", "L1")
+    held = derive(optics, tmp_path / "held", customer_owned=owned).revision
+    assert board_sku(held) == BOARD_300 and held.frame.translation_mm == pytest.approx([240, 75, 125])
+    assert not placement(held.findings)
+    limited = derive(optics, tmp_path / "limited", customer_owned=owned, max_board_size_mm=(150, 150)).revision
+    assert board_sku(limited) == BOARD_150 and limited.frame.translation_mm == pytest.approx([165, 75, 125])
+    assert set(by_item(placement(limited.findings, OUTSIDE))) == {"opt-1", "opt-2"}
+
+
+def test_source_only_board_keeps_the_span_and_centre_of_all_sources(tmp_path):
+    project = h.project("focus").payload()
+    source = project["components"][0]
+    other = {**source, "instance_id": "SRC2", "nominal_pose": {**source["nominal_pose"], "position_mm": [0, 40, 0]}}
+    project["components"] = [source, other]
+    held = derive(project, tmp_path / "sources").revision
+    assert board_sku(held) == BOARD_300 and held.frame.translation_mm == pytest.approx([250, 55, 125])
+    assert not placement(held.findings)
+    plan = ap.open_plan(tmp_path / "sources", catalog=h.optical_catalog(), mechanical=MECHANICAL)
+    centred = plan.edit([{"op": "set_board", "opensci_sku": BOARD_300, "recentre": True}]).revision
+    assert centred.frame.translation_mm == held.frame.translation_mm and not placement(centred.findings)

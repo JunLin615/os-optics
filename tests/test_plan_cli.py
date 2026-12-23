@@ -8,7 +8,7 @@ from contextlib import redirect_stderr, redirect_stdout
 
 import derive_helpers as h
 import pytest
-from plan_helpers import MECHANICAL, ROTATION_MOUNT, USER_MECHANICAL, catalog
+from plan_helpers import BOARD_150, MECHANICAL, ROTATION_MOUNT, USER_MECHANICAL, catalog
 
 from os_optics.cli import main
 from os_optics.client.shell_words import command_path
@@ -93,11 +93,64 @@ def test_refusals_and_inconsistent_directories(tmp_path, project_file):
     code, doc, _ = run("assembly", "plan", "derive", str(project_file), "--out", str(tmp_path / "other"),
                        mechanical=[str(tmp_path / "missing.json")])
     assert code == 64 and doc["error"]["details"]["mechanical_code"] == "MECHANICAL_FILE_UNREADABLE"
-    (plan / "plan.json").write_text("{}")
+    (plan / "revisions" / "r0001.json").write_text("{}")
     code, doc, _ = run("assembly", "plan", "show", str(plan))
     assert code == 66 and doc["error"]["code"] == "PLAN_DIR_INCONSISTENT"
     code, _, _ = run("assembly", "plan", "show", str(tmp_path / "nowhere"))
     assert code == 66
+
+
+def test_show_recovers_a_write_interrupted_after_the_journal(tmp_path, project_file, monkeypatch):
+    from os_optics.assembly_plan import directory
+
+    plan = tmp_path / "plan"
+    run("assembly", "plan", "derive", str(project_file), "--out", str(plan))
+    copy = plan / "plan.json"
+    old = copy.read_bytes()
+    replace = directory._replace
+
+    def interrupt(path, data):
+        if path == copy:
+            raise PermissionError("head copy unavailable")
+        replace(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(directory, "_replace", interrupt)
+        op = json.dumps({"op": "pin", "item_id": "mnt-1", "pinned": True})
+        assert run("assembly", "plan", "edit", str(plan), "--op", op)[0] != 0
+        code, doc, _ = run("assembly", "plan", "show", str(plan))
+        assert code == 66 and doc["error"]["code"] == "PLAN_DIR_INCONSISTENT"
+        assert "revisions/r0002.json" in doc["error"]["details"]["recovery"]
+        assert copy.read_bytes() == old and not (plan / "plan.lock").exists()
+    code, doc, err = run("assembly", "plan", "show", str(plan), "--json")
+    assert code == 0 and doc["revision"] == 2 and "restored plan.json" in err
+    assert copy.read_bytes() == (plan / "revisions" / "r0002.json").read_bytes()
+    assert "restored" not in run("assembly", "plan", "show", str(plan))[2]
+
+
+def test_view_opens_a_real_plan_and_reports_a_missing_copy(tmp_path, project_file):
+    plan = tmp_path / "plan"
+    assert run("assembly", "plan", "derive", str(project_file), "--out", str(plan))[0] == 0
+    for name in ("healthy", "missing"):
+        if name == "missing":
+            (plan / "plan.json").unlink()
+        html = tmp_path / f"{name}.html"
+        code, doc, err = run("view", str(plan), "--write-html", str(html))
+        assert code == 0 and html.is_file(), (doc, err)
+        assert ("restored plan.json" in err) == (name == "missing")
+        assert (plan / "plan.json").read_bytes() == (plan / "revisions" / "r0001.json").read_bytes()
+
+
+def test_rederive_reports_repair_even_when_the_output_is_refused(tmp_path, project_file):
+    source = tmp_path / "source"
+    run("assembly", "plan", "derive", str(project_file), "--out", str(source))
+    out = tmp_path / "out"
+    for expected in (0, 65):
+        (source / "plan.json").unlink()
+        code, _, err = run("assembly", "plan", "derive", str(project_file), "--from", str(source), "--out", str(out))
+        assert code == expected
+        assert "restored plan.json" in err and "revision 1" in err
+        assert (source / "plan.json").read_bytes() == (source / "revisions" / "r0001.json").read_bytes()
 
 
 def test_user_hardware_makes_the_plan_incomplete_and_preview_refused(tmp_path, project_file):
@@ -144,7 +197,6 @@ def test_a_thread_the_designations_cannot_carry_is_a_usage_error_not_a_crash(tmp
 
 # ------------------------------------------------------------------------------------------------ nothing to dimension
 
-BOARD_300X150 = "OS-MECH-TEST-BREADBOARD-300X150-M6G25"
 LEN_DIR = h.ROOT / "fixtures" / "len"
 
 
@@ -174,17 +226,17 @@ def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimen
     project.write_text(json.dumps(h.project("focus", catalog()).payload()))
     plan = (tmp_path / "plan").as_posix()
     code, doc, _ = run("assembly", "plan", "derive", str(project), "--out", plan, "--customer-owned", "L1")
-    # the in-bounds scene: the plain derive chooses a board that holds both design origins of the 200 mm design
-    assert code == 0 and doc["status"] == "READY" and doc["board"] == BOARD_300X150, doc
+    assert code == 0 and doc["status"] == "READY" and doc["board"] == BOARD_150, doc
     assert not any(f["code"].startswith("PLACEMENT_") for f in doc["findings"]), doc
     code, revision, _ = run("assembly", "plan", "show", plan, "--json")
     assert code == 0
     x0, y0, x1, y1 = _board_rectangle(revision, MECHANICAL[0])
-    placed = [i for i in revision["items"] if i.get("design_instance_id") is not None]
-    assert {i["design_instance_id"] for i in placed} == {"SRC", "L1"}
-    for item in placed:
-        x, y, z = item["placement"]["pose_in_lab"]["position_mm"]
-        assert x0 <= x <= x1 and y0 <= y <= y1 and z > 0, item
+    placed = {i["design_instance_id"]: i["placement"]["pose_in_lab"]["position_mm"]
+              for i in revision["items"] if i.get("design_instance_id") is not None}
+    assert set(placed) == {"SRC", "L1"}
+    x, y, z = placed["L1"]
+    assert x == (x0 + x1) / 2 and y == (y0 + y1) / 2 and z > 0
+    assert placed["SRC"] == [x - 200, y, z] and placed["SRC"][0] < x0
     code, doc, _ = run("assembly", "plan", "check", plan)
     assert code == 0 and doc["status"] == "READY" and doc["findings"] == []  # no ERROR / UNKNOWN / WARNING
     code, doc, _ = run("assembly", "plan", "preview", plan, "--out", str(tmp_path / "preview.zip"))
@@ -214,7 +266,7 @@ def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimen
     code, items, _ = run("assembly", "plan", "show", plan, "--items")
     lens = next(i for i in items["items"] if i["item_id"] == "opt-1")
     assert lens["mounting"] == "CHAIN" and lens["supply"] == "OPENSCI" and len(lens["chain"]) == 3
-    assert items["board"] == BOARD_300X150  # the edit keeps the board the derive chose
+    assert items["board"] == BOARD_150  # the edit keeps the board the derive chose
     code, checked, _ = run("assembly", "plan", "check", plan)
     assert code == 0 and checked["recorded_status"] == checked["status"] == "READY" and checked["findings"] == []
     code, doc, _ = run(*draw, mechanical=None)

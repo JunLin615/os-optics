@@ -12,10 +12,11 @@ DERIVE). Steps:
 3. ``--from`` an earlier plan: items are matched by design instance (an optic's chain hardware by its links): their ids,
    supply, purchase and pins are kept; pinned hardware is kept by the search (``ChainPins``), a pinned board is the only
    board.
-4. The board candidates: a customer table (one board of its grid), else the catalog's boards within
-   ``max_board_size_mm``. Without a CHAIN optic nothing is searched: the anchors keep their design poses (no yaw) on the
-   smallest candidate that holds the XY span of every component origin with the edge margin (none: the smallest
-   candidate), centred on that span, design z = 0 at the beam height.
+4. The board candidates are a customer table (one board of its grid) or the catalog's boards within
+   ``max_board_size_mm``. Without a CHAIN optic the anchors keep their relative poses (no yaw), with design z = 0 at
+   the beam height. Size and centre the board on the XY span of the non-source origins, using all origins for a
+   source-only plan. Choose the smallest candidate that fits this span with both edge margins, or the smallest
+   candidate if none fits.
 5. ``kernel.resolve_assembly`` under the work budget (``DeriveBudgetV1``; a time limit is polled through ``run_control``,
    so the kernel itself reads no clock). A realization becomes the plan; each requested DOF it does not deliver is a
    ``DOF_NOT_DELIVERED`` finding (the blocking component of a layout fallback named).
@@ -769,10 +770,16 @@ class _PlanBuilder(ChainBuilder):
             if not c.chain:
                 self.add_anchor(c)
 
+    def _board_origins(self) -> list[Vec3]:
+        """Use the same light-source exemption as PLACEMENT_OUTSIDE_BOARD, except on a source-only plan."""
+
+        non_sources = [c for c in self.project.components
+                       if self.classified[c.instance_id].supply_reason is not SupplyReasonV1.CUSTOMER_LIGHT_SOURCE]
+        return [tuple(c.nominal_pose.position_mm) for c in non_sources or self.project.components]
+
     def anchors_only(self, request: Any) -> None:
-        """No CHAIN optic: the anchors at their design poses (no yaw), centred on the smallest allowed board that holds the
-        XY span of every component origin with the edge margin on both sides; when none holds it, the smallest allowed
-        board (the plan's placement findings then name what lies off it)."""
+        """Centre the non-source origins on the smallest allowed board that holds their XY span with both edge margins.
+        A source-only plan uses all origins. If no board fits, use the smallest allowed one and report placement findings."""
 
         policy = self.kcatalog.policy
         lift = self.options.beam_height_mm
@@ -786,7 +793,7 @@ class _PlanBuilder(ChainBuilder):
                 {"reason": "OUTSIDE_SUPPORTED_RANGE", "requested_beam_height_mm": lift,
                  "supported_beam_height_mm": [policy.min_beam_height_mm, policy.max_beam_height_mm]},
             )
-        points = [tuple(c.nominal_pose.position_mm) for c in self.project.components]
+        points = self._board_origins()
         footprint = None if not points else (round(max(p[0] for p in points) - min(p[0] for p in points), SETTING_DECIMALS),
                                              round(max(p[1] for p in points) - min(p[1] for p in points), SETTING_DECIMALS))
         board, fits = self._smallest_board(footprint)
@@ -845,10 +852,11 @@ class _PlanBuilder(ChainBuilder):
                                         incidence_offset_mm=0.0 if incidence is None else incidence.offset_mm)
             chosen.append((optic, placed))
         boxes = [b for _, p in chosen if p.resolved for bs in chain_bodies(p.mount, p.post, p.holder, p.poses).values() for b in bs]  # type: ignore[arg-type]
-        points = [snap_vec(rotate(self.yaw, tuple(c.nominal_pose.position_mm))) for c in self.project.components]  # type: ignore[arg-type]
         if boxes:
             (x0, y0), (x1, y1) = plan_bounds(boxes)
         else:
+            # A draw recovery can request a mounting height no chain reaches. No hardware stands on the board.
+            points = [snap_vec(rotate(self.yaw, p)) for p in self._board_origins()]
             x0, y0, x1, y1 = (min(p[0] for p in points), min(p[1] for p in points), max(p[0] for p in points), max(p[1] for p in points))
         footprint = (round(x1 - x0, SETTING_DECIMALS), round(y1 - y0, SETTING_DECIMALS))
         board, fits = self._smallest_board(footprint)

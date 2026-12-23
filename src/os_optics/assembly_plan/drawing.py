@@ -11,10 +11,9 @@ Refusals, in this order:
   LAYOUT_VALIDATION; the drawing's validation block cannot state them, so no sheet is drawn, in either mode);
 * the plan holds your own hardware (``PLAN_USER_HARDWARE_NOT_PROJECTABLE``, from the projection);
 * the package is not this revision's, or a setting basis disagrees (``PLAN_DIR_INCONSISTENT``, from the detail);
-* the drawing has nothing to dimension (``DRAWING_NOTHING_TO_DIMENSION``, from the detail): no optic stands on the
-  board in OpenSci hardware, so the scene holds only the board; ``details`` lists the anchor items and the optics a
-  re-derive with the same mechanical catalog would mount (``mountable``). There is no detail package to draw a diagnostic sheet from, so this refuses in
-  either mode;
+* the drawing has nothing to dimension (``DRAWING_NOTHING_TO_DIMENSION``, from the detail). The scene holds only
+  the board or lacks a feature the drawing rules dimension. ``details`` lists the anchor items, the optics a re-derive
+  would mount (``mountable``) and a suggested ``remedy`` when known. Neither mode can draw without a detail package.
 * the layout check did not pass and no diagnostic sheet was asked for: the generator's
   ``DRAWING_REFUSED_VALIDATION_FAILED`` / ``DRAWING_REFUSED_VALIDATION_INCONCLUSIVE`` (``AssemblyDrawingError``).
 

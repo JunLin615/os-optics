@@ -433,13 +433,14 @@ def _write_sections(scene, element_ids: list[str], plane: str, out_dir: str, *, 
 
 def target_kind(target: str) -> str:
     """What ``target`` is: ``TARGET_PACKAGE`` (a ``.zip`` file, or a directory with a package's manifest and scene),
-    ``TARGET_PLAN`` (a directory with a plan's ``plan.json`` and ``history.jsonl``) or ``TARGET_RUN`` (anything else)."""
+    ``TARGET_PLAN`` (a plan journal with its head copy or revisions) or ``TARGET_RUN`` (anything else)."""
 
     path = Path(target)
     if path.is_file() and path.suffix.lower() == PACKAGE_SUFFIX:
         return TARGET_PACKAGE
     if path.is_dir():
-        if all((path / name).is_file() for name in PLAN_FILES):
+        if all((path / name).is_file() for name in PLAN_FILES) or (
+                (path / "history.jsonl").is_file() and (path / "revisions").is_dir()):
             return TARGET_PLAN
         if all((path / name).is_file() for name in PACKAGE_FILES):
             return TARGET_PACKAGE
@@ -477,6 +478,7 @@ def _plan_scene(plan_dir: str, args: argparse.Namespace):
     from . import assembly_plan
     from .assembly_plan.contract import AssemblyPlanError, AssemblyPlanErrorCode
     from .assembly_plan.mechanical import MechanicalCatalogError
+    from .cli_assembly_plan import report_plan_recovery
     from .viewer import AssemblyViewError, ViewerInputError, plan_view_scene
 
     opener = getattr(assembly_plan, "open_plan_view", None)
@@ -486,7 +488,8 @@ def _plan_scene(plan_dir: str, args: argparse.Namespace):
             "plan's preview package instead: os-optics assembly plan preview PLAN --out preview.zip")}})
         return VIEW_INPUT_ERROR
     try:
-        revision, context, findings = opener(plan_dir, revision=args.revision, mechanical=tuple(args.mechanical or ()))
+        revision, context, findings = opener(plan_dir, revision=args.revision, mechanical=tuple(args.mechanical or ()),
+                                            on_recovery=report_plan_recovery)
         return plan_view_scene(revision, context, findings=findings, finding_id=args.finding)
     except AssemblyPlanError as exc:
         _json_out({"status": "ERROR", "error": exc.as_dict()})

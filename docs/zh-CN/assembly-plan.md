@@ -20,7 +20,11 @@ os-optics assembly plan derive project.json --out plan
 
 没有需要 OpenSci 安装的光学元件时，`--beam-height-mm` 必须在机械目录规定的范围内，两个端点均可取。超出范围时，`derive` 返回 `PROJECT_REJECTED` 并列出允许的高度范围，不写入新修订。
 
-方案把 Project 的设计 +Z 轴放在实验室高度方向：设计 z = 0 位于面包板顶面以上 `--beam-height-mm` 处。没有可由 OpenSci 安装的光学元件时，`derive` 让每个零件留在设计位置，并选择能容纳所有设计原点 XY 范围的最小允许面包板；`--max-board-size-mm` 限制这一选择。你自己放置的零件按其原点与面包板比对：低于面包板顶面是错误（`PLACEMENT_BELOW_BOARD`），超出面包板是警告（`PLACEMENT_OUTSIDE_BOARD`；光源可以放在面包板旁边），高于面包板硬件能达到的最高光束高度是警告（`PLACEMENT_ABOVE_HEIGHT_RANGE`）。`details.changes` 列出能消除各发现项的改动：
+方案把 Project 的设计 +Z 轴放在实验室高度方向。设计 z = 0 位于面包板顶面以上 `--beam-height-mm` 处。没有可由 OpenSci 安装的光学元件时，`derive` 保持所有零件的相对位置，并将光源以外所有零件原点的 XY 范围居中放在面包板上。若只有光源，则使用全部光源的原点。在 `--max-board-size-mm` 允许的尺寸内，`derive` 选择能容纳该范围并留足两侧边距的最小面包板。如果都容纳不下，则使用允许的最小面包板，并报告越界的非光源零件。
+
+若尺寸上限排除了所有可用面包板，这条推导路径会重新考虑全部可用面包板。请在采购前核对所选尺寸。对只有锚点的方案，`set_board` 的 `recentre: true` 也按非光源零件的原点居中，只有光源时才使用全部原点。若安装失败且没有支架落位，候选方案也按同样的原点范围选板，并保留安装错误。
+
+你自己放置的零件按其原点与面包板比对。低于面包板顶面是错误（`PLACEMENT_BELOW_BOARD`），超出面包板是警告（`PLACEMENT_OUTSIDE_BOARD`，光源可以放在面包板旁边），高于面包板硬件能达到的最高光束高度是警告（`PLACEMENT_ABOVE_HEIGHT_RANGE`）。`details.changes` 列出能消除各发现项的改动。
 
 - `PROJECT_POSE`：在 Project 中转动或移动设计，然后重新推导。对于沿 +Z 排列的导入透镜组：`os-optics project update project.json --ops turn.json -o project.json`，其中 `turn.json` 为 `[{"op": "transform", "selector": {"ids": ["SRC1", "L1", "L2"]}, "rotation": {"axis": [0, 1, 0], "angle_deg": 90}, "pivot": "selection_centroid"}]`（列出所有部件），然后运行 `os-optics assembly plan derive project.json --from plan`；
 - `BEAM_HEIGHT`（仅当单独改变光束高度就能消除该发现项时列出）：`os-optics assembly plan derive project.json --from plan --beam-height-mm H`；
@@ -55,13 +59,18 @@ os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --ru
 | `runs/<hash>.json` | 每次绑定的光学运行的本地验证记录 |
 | `history.jsonl` | 日志：每次推导、编辑或重新绑定一行，带操作 ID |
 
-`os-optics assembly plan show PLAN` 先检查整个目录，文件被修改或缺失时以 66 退出。`--items` 列出每个条目的供应方、采购、链、面包板孔和调整范围；`--revision N` 显示较早的修订版；`--json` 打印修订版文档。`history PLAN` 打印日志。
+`os-optics assembly plan show PLAN` 先检查整个目录。`--items` 列出每个条目的供应方、采购、链、面包板孔和调整范围。`--revision N` 显示较早的修订版，`--json` 打印修订版文档。`history PLAN` 打印日志。
+
+写入中断可能导致 `plan.json` 缺失或落后于日志。如果仅此副本不符，打开方案时会在写锁下再次核验目录，恢复副本并在标准错误流中报告恢复的修订号。
+如果进程突然退出后留下 `plan.lock`，先等待使用该方案的命令结束。确认没有进程使用该方案后，才可移除遗留的锁文件，再运行 `os-optics assembly plan show PLAN`。
+若副本无法写入，命令以 66 退出并给出恢复说明。确认所有写入进程均已停止后，将日志最后一条记录指定的修订文件（例如 `revisions/r0002.json`）复制到 `plan.json`。
+若日志、修订文件或绑定的 Project 校验失败，命令以 66 退出，不会尝试上述修复。
 
 每个条目都有稳定的 ID（`opt-1`、`mnt-1`、`pst-1`、`hld-1`、`brd-1`、`cmp-1`、`env-1`）。ID 不会被重复使用：替换零件的编辑保留其 ID，移除的零件的 ID 被注销。
 
 ## 检查方案
 
-每个修订版都记录写入时所做的检查。`os-optics assembly plan check PLAN` 用当前的 Engine 和你现有的目录重新检查，不写入任何内容（`--out FILE` 保存结果）。检查包括：
+每个修订版都记录写入时所做的检查。`os-optics assembly plan check PLAN` 用当前的 Engine 和你现有的目录重新检查，保持各修订版不变。用 `--out FILE` 保存检查结果。检查包括：
 
 - 每条链的接口：光学元件在镜架中（形状、尺寸、厚度范围、透射元件的通光孔径）、镜架螺纹与立杆、立杆直径与杆座、插入深度及其闭合的高度、杆座螺纹与面包板；
 - 布局：每个杆座位于其叉槽范围内的面包板孔上，孔不共用，声明的包络内没有任何零件；
@@ -121,7 +130,24 @@ os-optics view plan --finding f-1a2b3c4d5e6f                # 聚焦某个发现
 os-optics assembly plan draw plan --out drawing             # 你的设计的装配图（SVG 和 PDF）
 ```
 
-预览包（清单 `3.1`）绑定到方案修订版及其设计 BOM。包含你自己的 `USER-MECH` 硬件的方案暂时没有预览包，但方案检查仍然运行。布局检查通过时 `draw` 写出详细装配图（schema `4.2`）。方案有方案级错误或未知发现项时拒绝绘图（`PLAN_HAS_FINDINGS`，并列出这些发现项）；加 `--diagnostic` 时对未通过的布局检查写出诊断图（退出码 2）。如果方案中没有任何光学元件由 OpenSci 硬件安装在面包板上，图纸就没有可标注的尺寸：每个光学元件和组件都是你自己的或未安装的，导入的处方就是这种情况。`draw` 以 `DRAWING_NOTHING_TO_DIMENSION` 拒绝这样的方案，并列出这些项目。对于机械目录中有安装座能够夹持的目录光学元件（`mountable`），它打印一条针对所绘修订版的编辑命令，让 OpenSci 供货并在方案自己的面包板上、在它们原来的位置安装它们，然后是绘图命令。面包板、你的客户光学平台、记录的推导设置和绑定的光学运行都保持不变。`--expect-base` 把编辑绑定到所绘的修订版：如果方案此后有变化，编辑会被拒绝（`BASE_CHANGED`），不写入任何内容；重新绘图即可得到当前的命令。该编辑无法应用时，命令改为用记录的设置把所绘的 Project 推导到单独的方案 `NEW_PLAN_DIR`，你绘制的方案不变。绘制较早的修订版（`--revision N`）时只打印针对修订版 N 的只读命令和绘制最新修订版的命令，不打印编辑；没有安装座能够夹持（`MOUNT_NOT_FOUND`）或朝向不受支持的光学元件不会给出这样的命令。`preview`、`view` 和 `bom --design` 仍然可以展示这样的方案。图纸从不上传。`--locale zh-CN` 以简体中文绘图。
+预览包（清单 `3.1`）绑定到方案修订版及其设计 BOM。包含你自己的 `USER-MECH` 硬件的方案暂时没有预览包，但方案检查仍然运行。布局检查通过时 `draw` 写出详细装配图（schema `4.2`）。方案有方案级错误或未知发现项时拒绝绘图（`PLAN_HAS_FINDINGS`，并列出这些发现项）；加 `--diagnostic` 时对未通过的布局检查写出诊断图（退出码 2）。
+
+没有可标注的尺寸时，`draw` 返回 `DRAWING_NOTHING_TO_DIMENSION`，退出码为 65。`error.details` 中的 `code` 为 `DETAIL_NOTHING_TO_DIMENSION`，`reason` 说明原因。`NO_MOUNTED_PART` 表示场景里只有面包板，`NO_DIMENSIONABLE_FEATURE` 表示场景里还有其他零件，但没有特征符合尺寸标注规则。
+
+`board_item_id` 指明面包板，`scene_parts` 列出场景内的零件 ID。`anchor_items` 按项目 ID 排序，最多列出 64 个未作为场景零件的项目。每项包含 `item_id`、`role`、`design_instance_id`、`supply` 和 `supply_reason`。`anchor_items_total` 给出总数。
+
+`mountable` 列出 OpenSci 提供安装服务且当前机械目录能按设计朝向安装的光学元件。每项包含 `item_id` 和变更供货方所需的操作 `ops`。对于只供货、不提供安装的产品，即使你自备该元件或在方案中修改了安装方式，它也不会列入其中。`mountable` 和 `remedy` 的判断覆盖全部项目，包括排在前 64 个之后的项目。
+
+| `error.details.remedy` | 可以采取的操作 |
+| --- | --- |
+| `SET_SUPPLY_OPENSCI` | 至少有一个可安装的光学元件由你自备。安装前，用 `mountable` 中的 `set_supply` 操作将这些元件改为由 OpenSci 供货。 |
+| `REDERIVE` | 可安装的光学元件均已由 OpenSci 供货。用当前机械目录重新推导方案即可安装，无需更改供货方。 |
+| `REPLACE_WITH_CATALOG_OPTIC` | 当前机械目录无法安装已有的光学元件。如果设计允许，可以把 Project 中的非目录组件换成可安装的目录光学元件，重新推导方案，并在使用前检查新的光学设计。 |
+| `null` | 根据当前项目和机械目录，暂时没有可推荐的操作。 |
+
+如果 `mountable` 列出了光学元件，命令行工具会先在内存中检查编辑方案是否可行。可行时，输出会依次给出 `edit` 和 `draw` 命令。编辑时，`set_supply` 按需修改供货方，`set_mounting` 用 `CHAIN` 将元件安装在原位。面包板、客户光学平台、记录的推导设置和绑定的光学运行都保持不变。`--require-check` 检查编辑结果，`--expect-base` 把编辑绑定到所绘的修订版。如果方案此后有变化，编辑会以 `BASE_CHANGED` 停止，不写入任何内容。重新运行 `draw` 即可得到当前的命令。
+
+如果无法应用编辑，输出的命令会用原有设置把所绘的 Project 推导到单独的方案 `NEW_PLAN_DIR`，保留原方案。绘制较早的修订版（`--revision N`）时，只打印针对修订版 N 的只读命令和绘制最新修订版的命令。找不到匹配的安装座（`MOUNT_NOT_FOUND`）或朝向不受支持的光学元件不会得到安装命令。`preview`、`view` 和 `bom --design` 仍然可以展示该方案。图纸从不上传。`--locale zh-CN` 以简体中文绘图。
 
 ## 物料清单
 
