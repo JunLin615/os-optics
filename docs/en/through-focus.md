@@ -28,6 +28,8 @@ from the lens. If it points towards the lens, a positive offset is closer. Check
 `imaging` takes the settings of [`results imaging`](results.md#further-optical-analyses) and applies them at every position.
 Omit it to use the defaults.
 
+If you ran the Project with `--catalog FILE`, add the same option here.
+
 Exit 0 means every position was analysed. Exit 2 means at least one was refused, and the others are still in the report.
 
 From Python, no run directory is needed:

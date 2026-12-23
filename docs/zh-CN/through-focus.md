@@ -27,6 +27,8 @@ os-optics results through-focus-imaging run --monitor sensor --request request.j
 
 `imaging` 接受 [`results imaging`](results.md#其他光学分析) 的各项设置，并用于每个位置。省略时采用默认设置。
 
+如果运行 Project 时使用了 `--catalog FILE`，这里也要加上同一选项。
+
 退出码 0 表示所有位置都已完成分析。退出码 2 表示至少有一个位置被拒绝，其余位置的结果仍在报告中。
 
 在 Python 中可直接计算，无需运行目录：

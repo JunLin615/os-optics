@@ -25,7 +25,9 @@ the light travels, and for a tilted plane it is not the lens axis. Nothing else 
 `plane_origin_mm` the resulting origin.
 
 `catalog` is read where the run's Project is needed: to check that light does not enter an element from its side, and to evaluate a
-position again. Omitted, the runtime uses its own.
+position again. Omitted, the runtime uses its own. A run made with a catalog file whose release is not on this device needs that file
+here too (`--catalog` on the command line). JSON hosts install the release with `install_catalog` first. Without it, every offset other than 0
+is `REFUSED`.
 
 ## Report
 
@@ -36,7 +38,7 @@ The report is JSON with the schema `os-optics.through-focus-imaging`, version 1.
 | `status` | `AVAILABLE` with an `analysis`, or `REFUSED` with a `problem` (`code`, `message`) |
 | `execution.path` | `NOMINAL` (offset 0), `SHARED` (the nominal rays continued to the position) or `RETRACED` |
 | `execution.reasons` | for `RETRACED`, what kept the position from sharing: `code`, `message` and the surface or medium in `at` |
-| `analysis` | the [analysis document](RESULTS_AND_EXPORT.md#imaging-analysis) of the position. `settings` also holds the offset, so each position has its own `settings_hash` |
+| `analysis` | the [analysis document](RESULTS_AND_EXPORT.md#imaging-analysis) of the position. Except at offset 0, `settings` also holds the offset, so each position has its own `settings_hash` |
 
 `traces.nominal` counts the dense traces and launched rays that all `NOMINAL` and `SHARED` positions used together.
 `traces.retraced` counts those of the others. A quantity that is unavailable at one position says so in that position's
@@ -64,7 +66,7 @@ them, not for a chief ray. A position is traced again when any condition fails:
 | `GRADIENT_MEDIUM_BETWEEN_POSITIONS`, `MEDIUM_NOT_HOMOGENEOUS`, `MEDIUM_NOT_ISOTROPIC` | the light arrives in a homogeneous medium that is not birefringent |
 | `MEDIUM_LOSS_NOT_ESTABLISHED`, `MEDIUM_ABSORBS` | the bulk loss of that medium is stated and zero |
 | `RAY_NEARLY_PARALLEL`, `RAYS_CROSS_BOTH_WAYS` | every ray crosses the same way, with a cosine of at least 0.001 to the normal |
-| `ACTIVE_AREA_NOT_ESTABLISHED` | on a plane with an active area, every chief ray falls inside the area at both positions |
+| `ACTIVE_AREA_NOT_ESTABLISHED` | on a plane with an active area, every chief ray falls inside the area at both positions, each line arrives on one route, and nothing stands behind an absorbing area |
 
 The test is conservative. A mount beside the beam that reaches into the slab forces a trace although no ray meets it. Without
 `fields`, a source that misses the plane's active area is checked too, because it could reach the displaced plane. If one field lies

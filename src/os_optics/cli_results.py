@@ -533,10 +533,14 @@ def _through_focus_imaging(args: argparse.Namespace) -> int:
         request = _read_json(args.request)
     except (OSError, ValueError) as exc:
         return _error("USAGE", f"cannot read the through-focus request: {exc}")
+    try:
+        catalog = Path(args.catalog).read_bytes() if args.catalog else None
+    except OSError as exc:
+        return _error("USAGE", f"cannot read the catalog file: {exc}")
     results = None
     try:
         results = _load(args.run_dir, args.verify)
-        doc = results.through_focus_imaging(args.monitor, request)
+        doc = results.through_focus_imaging(args.monitor, request, catalog=catalog)
     except ImagingError as exc:
         _json_out({"status": "ERROR", "error": {"code": exc.code, "message": exc.message}})
         return ANALYSIS_REFUSED
@@ -1049,6 +1053,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     focus.add_argument("run_dir", help=RUN_HELP)
     focus.add_argument("--monitor", required=True, help="the image plane (an observation plane id)")
     focus.add_argument("--request", required=True, help="the request JSON file ('os-optics schema through-focus-imaging-request' prints its schema)")
+    focus.add_argument("--catalog", help="the public optical catalog JSON the run was made with ('project run --catalog'), where its release is not on this device")
     focus.set_defaults(handler=_through_focus_imaging)
     radiometry = sub.add_parser(
         "radiometry", help="integrate direct relative illumination at image radii or over annuli",

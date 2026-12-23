@@ -17,7 +17,8 @@ from os_optics.local import EvaluationSession, json_api, run_optical_project
 from os_optics.results import ImagingError, ResultsError, RunResults, load_run
 from os_optics.results.imaging_trace import launch_grid, trace_fields
 
-from local_helpers import AGAINST_X, catalog_document
+from local_helpers import AGAINST_X, ALONG_X, PCX_F100, catalog_document, element, plane, project
+from local_helpers import source as light
 from test_imaging import _hyperbolic, _lens_project
 from test_paraxial_mirrors_compounds import _cassegrain
 from through_focus_cases import COARSE, FACING, assert_same_analysis, evaluated, fresh, moved, normal_of, tilted_lens, turned
@@ -211,6 +212,33 @@ def test_every_interface_gives_the_same_report(tmp_path, capsys):
     assert cli_main(argv) == 64
     refused = json_api.run_results(files, {"kind": "through_focus_imaging", "monitor": "nowhere", "request": asked})
     assert refused["ok"] is False and refused["error"]["code"] == "MONITOR_NOT_FOUND"
+    assert expected["engine_build_id"] == expected["positions"][0]["analysis"]["identity"]["physical"]["engine_build_id"]
+
+
+def test_a_run_of_another_catalog_shares_when_the_command_names_it(tmp_path, capsys):
+    """The release is not in this device's store: the bodies of its elements come from the file, or no position is claimed."""
+
+    release = {**catalog_document(), "catalog_version": "2026-01-01.77"}
+    lens = element("L", "lens", PCX_F100, catalog_version=release["catalog_version"])
+    document = project([light(wavelength_nm=780.0, waist_mm=2.0), lens], [plane("image", (100.0, 0.0, 0.0), ALONG_X)])
+    run_dir, request, catalog = tmp_path / "run", tmp_path / "request.json", tmp_path / "catalog.json"
+    run_optical_project(document, output_dir=run_dir, catalog=release)
+    request.write_text(json.dumps({"focus_offsets_mm": [0.0, 0.05], "imaging": COARSE}), encoding="utf-8")
+    catalog.write_text(json.dumps(release), encoding="utf-8")
+    argv = ["results", "through-focus-imaging", str(run_dir), "--monitor", "image", "--request", str(request)]
+    assert cli_main([*argv, "--catalog", str(catalog)]) == 0
+    assert paths(json.loads(capsys.readouterr().out)) == ["NOMINAL", "SHARED"]
+    assert cli_main(argv) == 2
+    nominal, moved = json.loads(capsys.readouterr().out)["positions"]
+    assert nominal["status"] == "AVAILABLE" and moved["status"] == "REFUSED"
+    assert cli_main([*argv, "--catalog", str(tmp_path / "none.json")]) == 64
+
+
+def test_a_request_invalid_everywhere_is_refused_where_every_position_is_traced_again(axial):
+    lines = {"polychromatic": True, "wavelengths_nm": [500.0, 600.0], "spectral_weights": [1.0, 1.0]}
+    for offsets in ([0.0], [-39.0]):
+        with pytest.raises(ImagingError):
+            axial.through_focus_imaging("sensor", {"focus_offsets_mm": offsets, "imaging": lines})
 
 
 def test_the_example_summary_is_reproduced():

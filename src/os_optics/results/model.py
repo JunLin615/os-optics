@@ -980,8 +980,8 @@ class RunResults:
     def through_focus_imaging(self, monitor: str, request: Any, *, catalog: Any = None) -> dict[str, Any]:
         """The imaging analysis of the plane ``monitor`` at the displacements along its normal a ``ThroughFocusImagingRequestV1``
         names. Positions with nothing between them and the plane share its trace; the others are evaluated and traced again. The
-        report says which and why. ``catalog``: read only where such an evaluation needs the run's Project. See
-        ``os_optics.results.through_focus``."""
+        report says which and why. ``catalog``: the public optical catalog of the run, for its elements' solid bodies and for
+        such an evaluation; omitted, the runtime's own. See ``os_optics.results.through_focus``."""
 
         self._need("through_focus_imaging")
         from .through_focus import through_focus_imaging

@@ -49,7 +49,7 @@ from ..contracts.imaging import MIN_LAUNCH_GRID
 from ..contracts.request import ValidationRequest
 from ..contracts.through_focus import THROUGH_FOCUS_VERSION, ThroughFocusImagingRequestV1
 from ..errors import EngineInputError
-from ..manifest import hash_exact
+from ..manifest import engine_build_id, hash_exact
 from ..math.pose import Pose
 from ..math.vectors import dot
 from ..optics import apertures
@@ -491,8 +491,8 @@ def _single_routes(results: Any, monitor: str) -> bool:
 
 def through_focus_imaging(results: Any, monitor: str, request: Any, *, catalog: Any = None) -> dict[str, Any]:
     """The imaging analysis of the run ``results`` at every position of the plane ``monitor`` that ``request`` names, with how each
-    position got its rays (module docstring). ``catalog``: as for ``evaluate_project``, read only where a position is evaluated again
-    from the run's Project; omitted, the runtime's own."""
+    position got its rays (module docstring). ``catalog``: as for ``evaluate_project``, read where the run's Project is needed: for
+    the solid bodies of its elements and to evaluate a position again; omitted, the runtime's own."""
 
     parsed = parse_through_focus(request)
     if results.request is None or results.integrity_problems:
@@ -546,9 +546,12 @@ def through_focus_imaging(results: Any, monitor: str, request: Any, *, catalog: 
     for position in positions:
         if position.path == RETRACED:
             _retraced(results, monitor, parsed, position, place(position.offset), catalog, again)
+    problems = [p.problem for p in positions]
+    if all(problem is not None and problem["code"] == IMAGING_INVALID for problem in problems):  # (the request, not a position)
+        raise ImagingError(IMAGING_INVALID, problems[0]["message"])
     return {
         "schema": THROUGH_FOCUS_SCHEMA, "schema_version": THROUGH_FOCUS_VERSION, "request_hash": hash_exact(parsed.model_dump(mode="json")),
-        "run": results.identity(), "engine_build_id": results.engine_build_id, "monitor": monitor, "request": parsed.model_dump(mode="json"),
+        "run": results.identity(), "engine_build_id": results.engine_build_id or engine_build_id(), "monitor": monitor, "request": parsed.model_dump(mode="json"),
         "plane": {"origin_mm": clearance.origin.tolist(), "normal": clearance.normal.tolist(), "u_axis": list(frame.u_axis)},
         "convention": "focus_offset_mm displaces the observation plane along its own normal and nothing else",
         "positions": [{**place(p.offset), "status": AVAILABLE if p.document is not None else REFUSED,
