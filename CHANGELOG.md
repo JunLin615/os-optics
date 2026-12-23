@@ -3,61 +3,110 @@
 Earlier releases are summarized in `src/os_optics/_version.py` and on
 [PyPI](https://pypi.org/project/os-optics/#history).
 
-## Unreleased
+## 0.19.0
 
-- Check `drawable` before requesting an [assembly drawing](docs/en/assembly-plan.md). The derive summary
-  offers `draw` only when available. Both derive and check report the remedy for an empty dimension list.
+Projects need no change and keep their hashes. The Engine schema is 1.14.0 (was 1.13.0) and is part of the engine input, so
+every Engine input hash changes: a run saved with 0.18.0 or earlier reads `HISTORICAL` (reason `ENGINE_CHANGED`) in
+`results freshness`. **Run the Project again** to compare it with 0.19.0 or to use the new analyses. The saved run stays
+readable, and `project verify` reports a 0.18.0 run as `CONSISTENT`. The ray geometry model is 1.3 (was 1.2). The numerical
+config (1.7.0), json_api (1.9, with added methods and queries) and the package dependencies are unchanged.
 
-- Trace finite lens profiles, opaque flanges, side walls and close asphere intersections. Inspect
-  [rim diagnostics](docs/en/finite-rims.md) and specify a flat platform explicitly when the part calls for one.
-  Recheck intervening minima and undefined endpoints before accepting a solid.
-- Preserve the clear aperture, chip zone and mechanical edge during [sequential import](docs/en/zmx.md).
-  Report unrepresented edges. Read extended even aspheres through A18, bound radial extrema on import
-  and export, and compare prescription identities. Pin selected material records from local AGF files.
-- Check the launch rim before accepting a vignetted pupil. Combine complex optical transfer functions at a
-  common plane on request and retain spectral curves and refinement diagnostics. A pupil trace session can
-  reuse a checked lowering for repeated batches from the same Project.
-- Measure direct [relative illumination](docs/en/radiometry.md) with a reverse pupil integral and a forward
-  annulus check. Compare [sampled ghosts](docs/en/ghost-radiometry.md) using separate masks, sensor
-  integrals and pixel peaks. Monitor queries explain overlapping bounds on untraced power.
-- Evaluate the MTF, relative illumination and distortion of a lens with tilted or decentred elements at stated
-  sensor points with [sensor imaging](docs/en/sensor-imaging.md). With tolerances, a number is refined over the pupil
-  density or stays unknown. Without them, the report gives its reading at each chosen density. The report also bounds
-  element thickness and air gaps over their full radius and measures the F-number. `colour_evidence` lists each colour's
-  transmitted light, complex transfer and irradiance for other programs.
-- Weigh the lines of a polychromatic imaging analysis by the light each one transmits with
-  `spectral_normalization: TRANSMITTED_FLUX`. The default is unchanged.
-- Repeat the imaging analysis at several positions of the image plane with [through-focus imaging](docs/en/through-focus.md).
-  Positions share one dense trace of the lens where nothing lies between them, and the report says where a new trace was needed.
-  `reuse_rays: false` traces every position on its own.
-- An LCOS `TABLE` phase response may state each drive level's whole reflection matrix (`orthogonal_amplitude`,
-  `orthogonal_phase_rad` and the `coupling_ab_*` / `coupling_ba_*` elements), for example from
-  [os-optics-lc](https://github.com/JunLin615/os-optics-lc/issues/27). `results modulator` then maps each pixel's field by its
-  matrix, and the ray trace reflects a uniform level by it and keeps the coupled light in a pattern's power bounds
+Check these cases after the upgrade:
+
+- light that reaches the edge of a lens. The flange outside a face's own edge and the glass side now block it where it
+  really meets them;
+- a `.zmx` file whose mechanical radius `MEMA` is larger than `DIAM`. Without an `OEMA` record the curve now ends at `DIAM`
+  and the report says `PROFILE_EXTENT_AMBIGUOUS`. Some files written by earlier versions are of this kind. Saved Projects
+  are not affected;
+- a CSV prescription with `wavelengths_in = AIR`, whose design band now keeps its end wavelengths.
+
+### Added
+
+- **Sensor imaging for lenses as built.** Evaluate the MTF, relative illumination and distortion of a lens with tilted or
+  decentred elements at stated sensor points with [sensor imaging](docs/en/sensor-imaging.md)
+  (`project sensor-imaging`, `results sensor-imaging`, `json_api.sensor_imaging`). With tolerances, a number is refined over
+  the pupil density or stays unknown. Without them, the report gives its reading at each chosen density. The report also
+  bounds element thickness and air gaps over their full radius and measures the F-number. `colour_evidence` lists each
+  colour's transmitted light, complex transfer and irradiance for other programs.
+- **Through-focus imaging.** Repeat the imaging analysis at several positions of the image plane with
+  [through-focus imaging](docs/en/through-focus.md). Positions share one dense trace of the lens where nothing lies between
+  them, and the report says where a new trace was needed. `reuse_rays: false` traces every position on its own.
+- **Relative illumination and ghost power.** Measure direct [relative illumination](docs/en/radiometry.md) off axis with a
+  reverse pupil integral and a forward annulus check. Compare [sampled ghosts](docs/en/ghost-radiometry.md) using separate
+  masks, sensor integrals and pixel peaks.
+- **Polychromatic transfer.** Combine the complex optical transfer functions of several wavelengths at a common plane on
+  request, with the curves and refinement diagnostics of each. `spectral_normalization: TRANSMITTED_FLUX` weighs the lines by
+  the light each one transmits. The default is unchanged. `results imaging --format text` prints the MTF at 50 and
+  100 cycles/mm in one line per curve.
+- **LCOS reflection matrices.** An LCOS `TABLE` phase response may state each drive level's whole reflection matrix
+  (`orthogonal_amplitude`, `orthogonal_phase_rad` and the `coupling_ab_*` / `coupling_ba_*` elements), for example from
+  [os-optics-lc](https://github.com/JunLin615/os-optics-lc/issues/27). `results modulator` then maps each pixel's field by
+  its matrix, and the ray trace reflects a uniform level by it and keeps the coupled light in a pattern's power bounds
   (`MODULATOR_POLARIZATION_COUPLED`). A response without these fields keeps its payload, hashes and results.
-- An LCOS modulator pattern may state `subpixel_fields`: the reflected field at `s_x x s_y` samples per pixel and one
-  wavelength, a complex `.npy` file bound by its SHA-256, for example the fringing fields that
+- **LCOS sub-pixel fields.** An LCOS modulator pattern may state `subpixel_fields`: the reflected field at `s_x x s_y`
+  samples per pixel and one wavelength, a complex `.npy` file bound by its SHA-256, for example the fringing fields that
   [os-optics-lc](https://github.com/JunLin615/os-optics-lc/issues/10) computes. `results modulator` then samples the beam
   at the samples and propagates them, so the lower efficiency of short-period gratings and their zero order appear; the
   ray trace takes such a device as patterned and bounds its beams (`MODULATOR_SUBPIXEL_FIELD`). A pattern without them
   keeps its payload, hashes and results.
-- The Engine request schema advances to 1.14.0 and the ray geometry model to 1.3. The new finite surface
-  limits, modulator matrix fields and sub-pixel fields are optional. The native Project schema and package dependencies are unchanged.
+- **Prescriptions and drawings.** Read extended even aspheres through A18 from ZMX files. The CSV column `a2` gives the
+  r^2 term of an even asphere, and a nonzero `a1`, which means a cone slope, is reported with the correct mapping.
+  `os-optics surface sag PROJECT --surface S1 --at 0,3,6` prints the sag of a saved Project to compare with the vendor's
+  drawing. Material records can be pinned from local AGF files by SHA-256, and `prescription_identity` compares
+  prescriptions. Guides: [ZMX files](docs/en/zmx.md), [catalog](docs/en/catalog.md#open-a-prescription-with-a-local-agf-file).
+- **Tolerance edits.** [Optical tolerances](docs/en/tolerances.md) maps decentre, tilt, spacing, radius and index errors to
+  Project operations. `set_component_pose` and `set_observation_pose` accept `rotation: {axis, angle_deg}`, and a zero tilt
+  leaves the Project and its hash as they were.
+- **Pupil trace sessions** reuse a checked lowering for repeated ray batches from the same Project.
+- **Rim inspection.** `project solids --rim` inspects a finite lens [rim](docs/en/finite-rims.md) with a flat platform you
+  specify.
+- **Customer tables** (#109). Enter imperial threads such as `1/4-20` with `--table-thread`. The preview
+  uses `1-4-20` for the grid. Set `--table-thickness-mm` to match the slab below the mounting face.
+  Without a thickness, the preview and the height checks both use 12.7 mm. Older plans keep their digests.
+- **Earlier mechanical catalogs.** `catalog sync --mechanical-release VERSION` fetches the release a saved plan needs and
+  keeps the active one. `OPENSCI_MECHANICAL_CATALOG_URL` names the manifest of a static mirror.
+- **Order reviews.** `order quote --address ADDRESS_ID` keeps the shipping address in the commands it prints. The JSON API's
+  `check_bom_review` checks an edited review against its purchase BOM offline.
+- **Camera view.** A page can save the viewer's camera with `getCameraPose()` and restore it with
+  [`setCameraPose(pose)`](docs/engine/VIEWER_MATERIALS.md).
 
-- **Board fit for customer-supplied optics** (#154). If a customer-supplied optic lies beside the board,
-  `derive` tries the same supports again with every non-source origin included. When no allowed layout
-  fits within the search budget, the original layout and its placement warnings remain. A folded design
-  with a customer-owned end lens now keeps a valid direction for its holder slot after rounding.
+### Changed
 
+- **Finite lens edges.** The trace follows finite lens profiles, opaque flanges and side walls, and separates close
+  intersections with an asphere. The solid check covers the thickness minima between radial samples and refuses undefined
+  endpoints. It lists an edge thickness above the review ratio as INFO up to 150 % of the clear diameter and as a warning
+  above it, and gives the typical range.
+- **ZMX apertures.** Import and export keep the clear aperture, the chip zone and the mechanical edge apart and report edges
+  the Project does not represent. `require_full_rims=True` refuses them.
+- **Vignetted pupils.** Imaging checks the rim of the launched light before it accepts a vignetted pupil. A field whose pupil
+  is not enclosed reports `PUPIL_UNDERSAMPLED`. A coating outside its range or an unresolved pupil withholds the curves
+  that depend on it. The document lists the default fields it left out and the requested wavelengths that matched no line.
+- **Modulator power.** `results modulator` names normalizations that the propagating field does not resolve
+  (`normalization_unresolved`) and the beams that light both states of a micromirror array (`micromirror_interception`).
 - **Anchor-only assembly plans** (#142). When OpenSci mounts no optic, `derive` now sizes and centres the board
   on the non-source origins. A light source can stand beside the board without increasing the purchase size or
   shifting the optics off the board. Recentring an anchor-only plan uses the same rule. Plans with only
   light sources still use all origins. A failed mounting attempt with no hardware placed also excludes
   light sources from the candidate board footprint.
+- **Drawings.** Check `drawable` before requesting an [assembly drawing](docs/en/assembly-plan.md). The derive summary
+  offers `draw` only when available. Both derive and check report the remedy for an empty dimension list.
+- **Diagnostics.** `GAUSSIAN_TWISTED_ASTIGMATISM` names the surface and the alignment that failed and says how to read the
+  traced rays. Monitor queries explain overlapping bounds on untraced power. A run's summary and manifest carry a
+  `status_note` that explains the overall status beside the target assessments.
 
-- **Customer tables** (#109). Enter imperial threads such as `1/4-20` with `--table-thread`. The preview
-  uses `1-4-20` for the grid. Set `--table-thickness-mm` to match the slab below the mounting face.
-  Without a thickness, the preview and the height checks both use 12.7 mm. Older plans keep their digests.
+### Fixed
+
+- **Board fit for customer-supplied optics** (#154). If a customer-supplied optic lies beside the board,
+  `derive` tries the same supports again with every non-source origin included. When no allowed layout
+  fits within the search budget, the original layout and its placement warnings remain. A folded design
+  with a customer-owned end lens now keeps a valid direction for its holder slot after rounding.
+- An interrupted write of an assembly plan's `plan.json` is restored from the plan's verified journal.
+- The power of a beam pair at a dark port of an interferometer follows the same rounding rule as its plane and stays inside
+  its recorded bounds (#73).
+- CSV prescriptions given in air wavelengths keep both ends of their design band (#167).
+- Commands that read JSON files accept the UTF-8 or UTF-16 byte-order mark that Windows PowerShell writes (#227).
+- `catalog sync` reports a mechanical catalog manifest answered with HTTP 429 as `UNAVAILABLE` and keeps the active release.
+- Viewer labels stay inside narrow windows (#223).
 
 ## 0.18.0
 
