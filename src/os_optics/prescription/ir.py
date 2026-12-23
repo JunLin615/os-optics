@@ -268,6 +268,13 @@ class IrSagShape:
     y_terms: tuple[Decimal, ...] = ()
     radius_of_rotation_mm: Decimal | None = None
 
+    @classmethod
+    def quadratic(cls, coefficient_per_mm: Decimal) -> IrSagShape:
+        """Represent A2 * (x^2 + y^2) exactly, with x and y in mm and a unit normalization radius."""
+
+        return cls("XY_POLYNOMIAL", normalization_radius_mm=Decimal(1),
+                   terms=((2, 0, coefficient_per_mm), (0, 2, coefficient_per_mm)))
+
 
 @dataclass(frozen=True)
 class IrSurface:

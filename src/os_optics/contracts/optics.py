@@ -1225,7 +1225,12 @@ class XySagTerm(StrictModel):
 
 class XyPolynomialSag(StrictModel):
     """XY polynomial sag added to the surface's radius, conic and aspheric terms: ``z += sum value_mm (a / R)^x_power
-    (b / R)^y_power``, ``R = normalization_radius_mm``, ``2 <= x_power + y_power <= 20``."""
+    (b / R)^y_power``, ``R = normalization_radius_mm``, ``2 <= x_power + y_power <= 20``.
+
+    Check the powers on a vendor drawing. For a1, a2, a3 multiplying r^2, r^4, r^6, set R = 1 mm and give
+    (2, 0) and (0, 2) equal values a1 in mm after unit conversion. Put a2 and a3 in A4 and A6. Copying the three
+    numbers into A4, A6, A8 instead would apply r^4, r^6, r^8 and lose the quadratic change in vertex power.
+    """
 
     kind: Literal["XY_POLYNOMIAL"] = "XY_POLYNOMIAL"
     normalization_radius_mm: float = Field(gt=0)
@@ -1282,6 +1287,10 @@ class SagSurface(_OptionalMountOutline, StrictModel):
     the other one. The clear aperture is measured on ``(a, b)`` (circle / rectangle, optionally decentred: an off-axis
     section such as an off-axis paraboloid); ``mount_margin_mm`` is the opaque ring around it, as for planes. A
     ``MirrorInteraction`` reflects on ``reflective_side`` with ``positive`` = the +normal side.
+
+    Match coefficients by power. Some vendor tables start at r^2, r^4, r^6, while ``aspheric_coefficients`` starts at
+    r^4, r^6, r^8. Represent the r^2 term with both quadratic terms of ``XyPolynomialSag`` as in EVENASPH PARM 1.
+    The CSV alias a1 means a cone slope. Use column a2 for the quadratic term.
 
     ``sag_shape`` makes the profile depend on both ``a`` and ``b``: a Zernike or XY polynomial shape adds to the terms above, a
     biconic or a toroid replaces them. It does not combine with ``cylindrical`` or an axicon term

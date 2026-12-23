@@ -440,8 +440,7 @@ def _asphere(block: _Block, unit: str, kind: str, warnings: list[ImportWarning])
         if not exact:
             warnings.append(ImportWarning("CONVERSION_ROUNDED", "the asphere coefficient was rounded to 28 significant digits", param.where))
         if i == 1:
-            # A2*(x²+y²) is exactly an additive two-variable sag with a unit normalization radius.
-            sag = IrSagShape("XY_POLYNOMIAL", normalization_radius_mm=Decimal(1), terms=((2, 0, coeff), (0, 2, coeff)))
+            sag = IrSagShape.quadratic(coeff)
         else:
             asphere[i - 2] = coeff
     while asphere and not asphere[-1]:

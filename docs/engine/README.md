@@ -464,6 +464,7 @@ os-optics project update project.json --ops ops.json --expect-hash HASH -o edite
 os-optics project run edited.json --out-dir run2
 os-optics results targets run2                        # every target: assessment, value, unit, bounds, status; in_model_scope
 os-optics results freshness run --project edited.json # HISTORICAL (PHYSICS_CHANGED): the design's optics, sources, planes or compute_budget changed
+os-optics surface sag PROJECT --surface S1 --at 0,3,6  # local profile along +Y, in mm
 os-optics capabilities                                # versions, metrics with units, operations, result queries (JSON)
 ```
 
@@ -1931,9 +1932,9 @@ print(run.status.value, run.catalog_version, [e["optical_model_id"] for e in run
   member and surface named. Two surfaces whose own profiles cross inside either one's clear aperture are refused too,
   even where a surface held flat beyond its own edge keeps the drawn glass positive. `os-optics project solids
   project.json` prints the full report, knife edges, touching bodies and edge-thickness findings included: glass thicker
-  at its edge than 1.5 clear diameters is a warning, and a lens of your own above 0.35 of its clear diameter is listed
-  with its ratio as an INFO finding (`--edge-review-ratio` sets another review ratio). These are checks of the optics themselves; no mount, post
-  or breadboard is needed. A `FACET_SOLID` (a part of your own, such as a ring mount or a cell exported from CAD) is checked
+  at its edge than 1.5 clear diameters gives a warning. A lens of your own above 0.35 and up to 1.5 clear diameters
+  gets an INFO finding (`--edge-review-ratio` sets another review ratio). Both messages give the typical 4% to 12%
+  range for comparison. The check works without a mount, post or breadboard. A `FACET_SOLID` (a part of your own, such as a ring mount or a cell exported from CAD) is checked
   as its facets, so a lens may sit inside it. Tessellated facets lie up to their chord deviation from the true part, so a
   measured overlap, contact or gap within that deviation is not decided: `OPTICAL_BODIES_CONTACT_UNDETERMINED` (reason
   `WITHIN_CHORD_DEVIATION`, a WARNING while the parts may overlap) names the measured depth and the deviation; the run
@@ -2545,7 +2546,7 @@ print(result.status.value, result.targets[0].value)    # the focused 1/e² beam 
 | `ValidationResult`, `ValidationIssue`, `ValidationManifest` | outputs (finite numbers only, structured issues, hashes) |
 | `os_optics.builders` | element factories producing contract objects |
 | `os_optics.compare.compare_results` | cross-runtime comparison within `cross_runtime_rel_tol/abs_tol` |
-| `os-optics doctor` / `capabilities` / `catalog` / `project` / `native` / `workspace` / `interop` / `results` / `export` / `view` / `layout` / `account` / `products` / `resolve` / `resolve-parts` / `resolution` / `order` / `assembly` / `artifacts` / `feedback` / `schema` / `validate` / `compare` | command line: every top-level command (`os-optics --help`, `os-optics COMMAND --help`) |
+| `os-optics doctor` / `capabilities` / `catalog` / `project` / `surface` / `native` / `workspace` / `interop` / `results` / `export` / `view` / `layout` / `account` / `products` / `resolve` / `resolve-parts` / `resolution` / `order` / `assembly` / `artifacts` / `feedback` / `schema` / `validate` / `compare` | command line: every top-level command (`os-optics --help`, `os-optics COMMAND --help`) |
 
 Status vocabulary: `PASS`, `WARNING`, `FAIL`, `UNKNOWN`, `NOT_APPLICABLE`, `OUT_OF_MODEL_SCOPE`.
 
