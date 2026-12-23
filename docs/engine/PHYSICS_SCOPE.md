@@ -3623,6 +3623,24 @@ multiply by the incident power on the array and the reflectance: known when both
 reflectance taken as 1; `INCIDENT_POWER_UNKNOWN`: a beam's power bound), else unavailable. Several beams add in irradiance, weighted by their
 power on the array.
 
+**Illumination of tilted mirrors.** The incident power assigned to each DMD state comes from the illuminated pixels on the
+device plane. At equal illumination and equal area the states receive equal power. Mirror tilt sets the reflected direction.
+The model omits the change in intercepted power with the local incidence angle. A `KNOWN` order power assumes this convention.
+
+Consider a plane wave at 532 nm incident at 24 degrees along a diagonal, a 7.56 µm pitch, a 0.92 fill factor and a repeating
+stripe of two on and two off columns. With mirror tilts of +12 and −12 degrees the local incidence angles are 12 and 36 degrees.
+Weighting the incident power by projected mirror area would give an on-to-off ratio of `cos(12°) / cos(36°)`, about 1.21.
+The [plane-wave comparison](../../tests/test_modulator_field_reference.py) keeps the reflected directions, interference and
+total power fixed and changes just those weights. It sums all 2,545 propagating orders.
+
+| Order (p, q) | Fraction of incident power using device-plane illumination | Fraction using projected mirror area | Relative change |
+|---|---:|---:|---:|
+| (16, −4) | 0.20717 | 0.22677 | +9.46% |
+| (−12, 3) | 0.09353 | 0.08470 | −9.45% |
+
+These changes measure sensitivity to the illumination assumption in this example. They give no experimental error bound.
+For a single lit state, normalizing the total to the fill factor cancels the common weight.
+
 **Validity.** Scalar diffraction of a thin pixelated plane: no fringing fields, pixel crosstalk or polarization change besides the LCOS
 projection. Each beam's radius along each pixel axis is at least four pitches (`beam_radius_pitches`); below, the field varies within a pixel and
 every value but the incident power is `OUT_OF_MODEL_SCOPE` (`BEAM_BELOW_PIXEL_SCALE`), an estimate. At four pitches a uniform pattern's strongest

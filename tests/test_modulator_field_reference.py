@@ -42,6 +42,7 @@ References and tolerances:
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -242,6 +243,7 @@ def test_all_on_and_all_off_mirrors_follow_the_law_of_reflection(state, expected
     assert angle_from_normal_deg(OFF) == pytest.approx(48.0, abs=1e-9) and angle_from_normal_deg(FLAT) == pytest.approx(24.0, abs=1e-9)
     request = {"output": {"kind": "DIRECTIONS", "half_extent_sine": 0.34, "samples": 545}}
     result = modulator_field(dmd(), state, "BINARY", [dmd_beam(0.05)], request)
+    assert "micromirror_interception" not in result.scalars["validity"]
     directions = result.scalars["beams"][0]["directions"]
     assert np.allclose(directions["on"], ON, atol=1e-12) and np.allclose(directions["off"], OFF, atol=1e-12)
     assert np.allclose(directions["specular"], FLAT, atol=1e-12)
@@ -259,11 +261,11 @@ def stripes() -> np.ndarray:
     return np.broadcast_to(on.astype(np.int8)[None, :], (1080, 1920)).copy()
 
 
-def plane_wave_orders(fill: float, period: int = 4) -> dict[tuple[int, int], float]:
+def plane_wave_orders(fill: float, period: int = 4, *, tilted_faces: bool = False) -> dict[tuple[int, int], float]:
     """Order powers of the infinite striped array (``period`` columns, the first half on) under a plane wave, with
     per-state flux conservation: each state's mirrors alone send into the propagating orders the power they receive
     (``fill x`` their share of the columns), the two states add coherently, and the total over every propagating order is
-    ``fill``."""
+    ``fill``. For comparison, ``tilted_faces`` weights each state by the cosine of incidence on its tilted mirrors."""
     aperture = DMD_PITCH_MM * math.sqrt(fill)
     step_x, step_y = LAMBDA_MM / (period * DMD_PITCH_MM), LAMBDA_MM / DMD_PITCH_MM
     p, q = np.meshgrid(np.arange(-int(2 / step_x) - 2, int(2 / step_x) + 3), np.arange(-int(2 / step_y) - 2, int(2 / step_y) + 3))
@@ -277,7 +279,9 @@ def plane_wave_orders(fill: float, period: int = 4) -> dict[tuple[int, int], flo
         array = sum(np.exp(-2j * np.pi * p * j / period) for j in np.flatnonzero(columns)) / period
         c = envelope * array
         alone = float(np.sum(gamma * np.abs(c) ** 2))
-        amplitudes[state] = c * math.sqrt(fill * columns.mean() / alone)
+        normal = rodrigues(Z, DIAGONAL, 12.0 if state else -12.0)
+        weight = -float(INCIDENT @ normal) if tilted_faces else 1.0
+        amplitudes[state] = c * math.sqrt(fill * columns.mean() * weight / alone)
     power = gamma * np.abs(amplitudes[1] + amplitudes[0]) ** 2
     power *= fill / float(np.sum(power))
     return {(int(a), int(b)): float(v) for a, b, v, g in zip(p.ravel(), q.ravel(), power.ravel(), g2.ravel()) if g > 0.0}
@@ -303,6 +307,30 @@ def test_striped_mirrors_diffract_by_the_grating_equation_with_array_factor_time
             assert abs(row["relative_power"] - expected) < 1e-5, row
     strongest = max(rows, key=lambda r: r["relative_power"])
     assert (strongest["p"], strongest["q"]) == (16, -4)  # the order nearest the on mirrors' reflection (the normal)
+
+
+def test_local_incidence_changes_the_two_brightest_orders_even_at_the_same_total_power():
+    """Change only the incident flux weights. This compares two assumptions about illumination."""
+    plane = plane_wave_orders(DMD_FILL)
+    tilted = plane_wave_orders(DMD_FILL, tilted_faces=True)
+    assert math.fsum(plane.values()) == pytest.approx(DMD_FILL, abs=1e-12)
+    assert math.fsum(tilted.values()) == pytest.approx(DMD_FILL, abs=1e-12)
+    assert tilted[16, -4] / plane[16, -4] == pytest.approx(1.0946, abs=1e-4)
+    assert tilted[-12, 3] / plane[-12, 3] == pytest.approx(0.9055, abs=1e-4)
+
+
+def test_only_beams_lighting_both_mirror_states_share_the_interception_limit():
+    half = np.zeros((1080, 1920), dtype=np.int8)
+    half[:, :960] = 1
+    beam = dmd_beam(0.04)
+    left = replace(beam, position_mm=(-1.5, 0.0))
+    right = replace(beam, position_mm=(1.5, 0.0))
+    dark = replace(beam, power_w=0.0)
+    output = {"output": {"kind": "DEVICE_PLANE"}}
+    separate = modulator_field(dmd(), half, "BINARY", [left, dark, right], output)
+    assert "micromirror_interception" not in separate.scalars["validity"]
+    together = modulator_field(dmd(), half, "BINARY", [left, dark, beam, right], output)
+    assert together.scalars["validity"]["micromirror_interception"]["beam_indices"] == [2]
 
 
 def test_each_mirror_state_sends_out_the_power_its_mirrors_receive():
@@ -338,6 +366,11 @@ def test_removing_the_reflectance_bounds_the_absolute_powers_and_keeps_the_relat
     stated = modulator_field(dmd("0.88"), stripes(), "BINARY", [dmd_beam(0.1)], ORDERS_REQUEST)
     unstated = modulator_field(dmd(None), stripes(), "BINARY", [dmd_beam(0.1)], ORDERS_REQUEST)
     unknown = modulator_field(dmd("0.88"), stripes(), "BINARY", [dmd_beam(0.1, power_w=None, upper_w=3e-3)], ORDERS_REQUEST)
+    for result in (stated, unstated, unknown):
+        assert result.scalars["validity"]["micromirror_interception"] == {
+            "beam_indices": [0], "power_basis": "DEVICE_PLANE", "tilted_area_weighted": False,
+        }
+        assert any("intercept" in item for item in result.scalars["assumptions"])
     on_array = stated.scalars["beams"][0]["power_on_array_fraction"]
     assert stated.scalars["normalization"]["absolute_state"] == "KNOWN"
     assert unstated.scalars["normalization"]["absolute_state"] == "BOUNDED"

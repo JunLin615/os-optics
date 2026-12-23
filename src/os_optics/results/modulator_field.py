@@ -1257,6 +1257,16 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
     }
     if dev.mechanism == LCOS:
         scalars["validity"]["polarization_unknown_beams"] = unknown
+    elif dev.mechanism == DMD:
+        mixed = [i for i, beam in enumerate(scalars["beams"]) if beam["weight"] > 0 and beam["state_scale"]]
+        if mixed:
+            scalars["validity"]["micromirror_interception"] = {
+                "beam_indices": mixed, "power_basis": "DEVICE_PLANE", "tilted_area_weighted": False,
+            }
+            scalars["assumptions"].append(
+                "When a beam lights both mirror states, each state receives its share of the power on the device plane. "
+                "It omits the change in intercepted power with the angle of incidence on each tilted mirror."
+            )
     if unknown:
         scalars["delivered_relative_power_bounds"] = _bounds(delivered, delivered_spread)
     arrays: dict[str, NDArray[Any]] = {}

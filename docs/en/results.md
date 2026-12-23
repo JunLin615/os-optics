@@ -30,6 +30,12 @@ os-optics project verify run
 The run summary and `manifest.json` list each optical model under `element_models`. For a spatial light modulator
 (`MODULATOR`), `fidelity` is `IDEAL_THIN_ELEMENT` whether the model comes from the catalog or the Project.
 
+For a micromirror array, check `arrays.summary.validity.micromirror_interception` in `results modulator`.
+It lists beams that illuminate both mirror states. The model allocates power on the device plane.
+Using the projected area of each tilted mirror instead changes two strong orders by about 9.5% in the
+[24-degree stripe example](../engine/PHYSICS_SCOPE.md#p10n-modulator-field-focal-pattern-directions-and-orders-of-a-pixelated-modulator).
+Even a `KNOWN` order power depends on that assumption.
+
 ## Interpret the result
 
 When a quantity lies outside a component model's declared wavelength, angle or beam
