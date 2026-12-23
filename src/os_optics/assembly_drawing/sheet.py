@@ -2465,7 +2465,7 @@ class SheetBuilder:
         finally:
             self.geometry, self.cv = keep_geometry, keep_canvas
 
-    def choose_layout(self) -> tuple[L.SheetGeometry, dict[str, _ViewSpec], float]:
+    def _choose_layout(self) -> tuple[L.SheetGeometry, dict[str, _ViewSpec], float]:
         """The smallest sheet (then the fewest text columns) whose views fit at legible scales and whose text fits;
         failing that, the smallest whose views fit at any supported scale."""
 
@@ -2487,7 +2487,7 @@ class SheetBuilder:
         raise LayoutError("the assembly does not fit any supported sheet at any supported scale")
 
     def build(self) -> Canvas:
-        geometry, specs, size = self.choose_layout()
+        geometry, specs, size = self._choose_layout()
         self.geometry = geometry
         self.text_size = size
         self.cv = Canvas(geometry.spec.width, geometry.spec.height)

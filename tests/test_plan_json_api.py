@@ -94,8 +94,8 @@ def test_call_method_returns_the_package_files_apart():
     assert reply["ok"] and "files" not in reply and files and "manifest.json" in files
 
 
-def test_drawability_reuses_the_checked_projection_without_rendering(monkeypatch):
-    from os_optics.assembly_drawing.sheet import SheetBuilder
+def test_drawability_reuses_the_checked_projection_without_rendering_files(monkeypatch):
+    from os_optics.assembly_drawing import generate
     from os_optics.assembly_plan import drawing, projection
 
     cat, project, mechanical = _inputs()
@@ -112,7 +112,8 @@ def test_drawability_reuses_the_checked_projection_without_rendering(monkeypatch
     monkeypatch.setattr(projection, "project_plan", record)
     monkeypatch.setattr(drawing, "project_plan", unexpected)
     monkeypatch.setattr(drawing, "generate_assembly_drawing", unexpected)
-    monkeypatch.setattr(SheetBuilder, "build", unexpected)
+    monkeypatch.setattr(generate, "render_svg", unexpected)
+    monkeypatch.setattr(generate, "render_pdf", unexpected)
     for owned in ([], ["L1"]):
         projected.clear()
         derived = json_api.derive_assembly_plan(project, mechanical, {"customer_owned": owned}, catalog=cat)
@@ -124,10 +125,15 @@ def test_drawability_reuses_the_checked_projection_without_rendering(monkeypatch
         assert projected == [plan["content_digest"]] * 2
 
 
-@pytest.mark.parametrize(("width", "pitch", "edge"), [(300, 50, 12.5), (50000, 100, 50)])
-def test_table_drawability_agrees_with_the_drawing_geometry_and_sheet_limits(width, pitch, edge):
+@pytest.mark.parametrize(("width", "height", "pitch", "edge", "gap"), [
+    (300, 300, 50, 12.5, None), (50000, 300, 100, 50, None),
+    (2000, 150, 25, 12.5, 1225), (2000, 150, 25, 12.5, 1250)])
+def test_table_drawability_agrees_with_the_drawing_geometry_and_sheet_limits(width, height, pitch, edge, gap):
     cat, project, mechanical = _inputs()
-    table = {"size_x_mm": width, "size_y_mm": 300, "pitch_mm": pitch, "edge_offset_mm": edge, "thread": "M6"}
+    if gap is not None:
+        # One pitch changes the scale enough to lose the wave plate's balloon anchor even though the views fit.
+        project = h.with_hwp(h.project("focus", cat), gap_mm=gap)
+    table = {"size_x_mm": width, "size_y_mm": height, "pitch_mm": pitch, "edge_offset_mm": edge, "thread": "M6"}
     derived = json_api.derive_assembly_plan(project, mechanical, {"customer_table": table}, catalog=cat)
     assert derived["ok"] and derived["status"]["state"] == "READY"
     checked = json_api.check_assembly_plan(derived["plan"], project, mechanical, catalog=cat)

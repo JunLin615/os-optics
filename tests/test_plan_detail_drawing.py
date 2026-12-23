@@ -252,7 +252,7 @@ def test_a_failed_layout_check_is_refused_or_drawn_as_a_diagnostic_sheet(monkeyp
     def no_sheet(self):
         raise LayoutError("no supported sheet")
 
-    monkeypatch.setattr(SheetBuilder, "choose_layout", no_sheet)
+    monkeypatch.setattr(SheetBuilder, "_balloon_all_parts", no_sheet)
     assert drawability(rev, ctx, project_plan(rev, ctx), outcome.validation) == {
         "drawable": False, "drawing_refusal": caught.value.code.value}
     with pytest.raises(AssemblyDrawingError) as diagnostic:

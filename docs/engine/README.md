@@ -2147,8 +2147,9 @@ report). A plan with your own `USER-MECH` hardware is checked at plan level, but
 The `derive` summary, `check`, `derive_assembly_plan` and `check_assembly_plan` report `drawable` for an ordinary
 drawing of the checked revision. Only a drawable revision gets a `draw` command in the derive summary.
 If false, `drawing_refusal` gives the code. Missing dimensions also give `drawing_reason` and `remedy`.
-The check reuses the projection and tests the drawing geometry, steps, view scales and text fit in the default
-locale. It renders no views. If only layout validation blocks delivery, `diagnostic_available` is true.
+The check reuses the projection and lays out the default-language sheet in memory, including dimension lines,
+part numbers and assembly steps. It generates no SVG or PDF. If only layout validation blocks delivery,
+`diagnostic_available` is true.
 The revision schema and `derive --json` stay unchanged.
 
 When the dimension rules yield no dimensions, `draw` exits 65 with `DRAWING_NOTHING_TO_DIMENSION`.

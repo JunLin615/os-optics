@@ -136,7 +136,7 @@ Check `drawable` in the `derive` summary or the output of `check` (including `--
 
 When `drawable` is false, `drawing_refusal` gives the reason code for ordinary drawing. A blocking plan finding takes precedence. If there are no dimensions, `drawing_reason` and `remedy` match the drawing error's details below. If only layout validation blocks a drawing, `diagnostic_available` is true and you can request `draw --diagnostic`.
 
-Both checks use the projected part geometry and look for a sheet that can fit the views and notes at a supported scale. They use the default drawing language and produce no drawing files. A check with custom tolerances reports the result for those tolerances. Run `check` with the default tolerances to match `draw`.
+Both checks lay out the views, dimensions, part numbers and notes in memory using the projected geometry and the default drawing language. They produce no drawing files. A check with custom tolerances reports the result for those tolerances. Run `check` with the default tolerances to match `draw`.
 
 `draw` exits 65 with `DRAWING_NOTHING_TO_DIMENSION` when it cannot produce any dimensions. In `error.details`, `code` is `DETAIL_NOTHING_TO_DIMENSION`. The `reason` is `NO_MOUNTED_PART` if the scene contains only the board, or `NO_DIMENSIONABLE_FEATURE` if other parts are present but none of the drawing rules apply.
 

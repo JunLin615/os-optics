@@ -74,6 +74,7 @@ from ..manifest.build import engine_build_id
 from ..output_files import replace_files
 from .errors import AssemblyDrawingError, DrawingErrorCode
 from .alignment import spacing_rows
+from .canvas import Canvas
 from .geometry import VIEWS
 from .i18n import DEFAULT_LOCALE
 from .model import drawing_facts
@@ -351,9 +352,9 @@ def validation_refusal(validation: AssemblyLocalValidationV1) -> DrawingErrorCod
     return DrawingErrorCode.DRAWING_REFUSED_VALIDATION_INCONCLUSIVE
 
 
-def prepare_sheet(detail: VerifiedAssemblyDetailV1, validation: AssemblyLocalValidationV1, supply: Mapping[str, str],
-                  locale: str = DEFAULT_LOCALE) -> SheetBuilder:
-    """Check geometry and assembly steps and prepare the sheet for layout, without rendering any views."""
+def layout_sheet(detail: VerifiedAssemblyDetailV1, validation: AssemblyLocalValidationV1, supply: Mapping[str, str],
+                 locale: str = DEFAULT_LOCALE) -> tuple[SheetBuilder, Canvas]:
+    """Place the views, balloons, dimensions and text in memory, before SVG and PDF rendering."""
 
     status = DRAWING_STATUS_FOR_VALIDATION[validation.status]
     facts = drawing_facts(detail)
@@ -361,12 +362,20 @@ def prepare_sheet(detail: VerifiedAssemblyDetailV1, validation: AssemblyLocalVal
         steps = assembly_steps(facts, locale)
     except ValueError as exc:
         raise AssemblyDrawingError(DrawingErrorCode.MISSING_REQUIRED_FACT, (str(exc),)) from None
-    return SheetBuilder(facts, drawing_status=status, validation_status=validation.status.value,
-                        validation_issues=_issue_lines(validation, status), checker_version=validation.checker.checker_version,
-                        validation_interference=validation.summary.interference.value,
-                        steps=steps, generator_version=GENERATOR_VERSION, locale=locale,
-                        checks_passed=sum(1 for c in validation.checks if c.status.value == "PASS"),
-                        checks_evaluated=len(validation.checks), legend_supply=supply)
+    builder = SheetBuilder(facts, drawing_status=status, validation_status=validation.status.value,
+                           validation_issues=_issue_lines(validation, status), checker_version=validation.checker.checker_version,
+                           validation_interference=validation.summary.interference.value,
+                           steps=steps, generator_version=GENERATOR_VERSION, locale=locale,
+                           checks_passed=sum(1 for c in validation.checks if c.status.value == "PASS"),
+                           checks_evaluated=len(validation.checks), legend_supply=supply)
+    try:
+        canvas = builder.build()
+    except LayoutError as exc:
+        raise AssemblyDrawingError(DrawingErrorCode.LAYOUT_DOES_NOT_FIT, (str(exc),)) from None
+    for dim in detail.detail.dimensions:
+        if not builder.record.dimension_views.get(dim.dim_ref):
+            raise AssemblyDrawingError(DrawingErrorCode.LAYOUT_DOES_NOT_FIT, (f"{dim.dim_ref} could not be drawn",))
+    return builder, canvas
 
 
 def generate_assembly_drawing(preview_source: PreviewSource, detail_source: DetailSource, *,
@@ -401,12 +410,8 @@ def generate_assembly_drawing(preview_source: PreviewSource, detail_source: Deta
         raise AssemblyDrawingError(refusal, (
             f"the local assembly validation of this package is {state}: a drawing needs PASS or WARNING; request diagnostic "
             "mode for a diagnostic sheet that lists what could not be completed",) + tuple(_issue_lines(validation, status)))
-    builder = prepare_sheet(detail, validation, supply, locale)
+    builder, canvas = layout_sheet(detail, validation, supply, locale)
     facts, steps = builder.f, builder.steps
-    try:
-        canvas = builder.build()
-    except LayoutError as exc:
-        raise AssemblyDrawingError(DrawingErrorCode.LAYOUT_DOES_NOT_FIT, (str(exc),)) from None
     record = builder.record
     scales = {view.key: _ratio(builder.views[view.key].scale) for view in VIEWS}
 
@@ -431,9 +436,7 @@ def generate_assembly_drawing(preview_source: PreviewSource, detail_source: Deta
         drawing_binding["local_validation_hash"] = binding.local_validation_hash.model_dump(mode="json", by_alias=True, exclude_none=True)
     dims = []
     for dim in detail.detail.dimensions:
-        views = record.dimension_views.get(dim.dim_ref)
-        if not views:
-            raise AssemblyDrawingError(DrawingErrorCode.LAYOUT_DOES_NOT_FIT, (f"{dim.dim_ref} could not be drawn",))
+        views = record.dimension_views[dim.dim_ref]
         dims.append({"dim_ref": dim.dim_ref, "kind": dim.kind.value, "subject_part_ref": dim.subject_part_ref, "axis": dim.axis.value,
                      "basis": dim.basis.value, "value_mm": value_text(detail.measured[dim.dim_ref].value_mm), "views": views})
     seen_codes: list[str] = []
