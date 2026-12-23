@@ -2562,7 +2562,7 @@ def test_the_other_json_api_entry_points_in_pyodide_are_identical_to_native(pyod
     assert "photons" in browser["field_detector_partial"]["unavailable_quantities"]
     refused = {"import_refused_label", "import_refused_units", "native_refused", "check_solids_invalid", "native_convex_mirror_refused", "field_refused", "field_detector_refused", "field_focal_refused",
                "network_selected_out_of_band", "interop_unknown", "paraxial_refused", "cavity_refused", *COMPOSITION_REFUSED, *PROJECT_UPDATE_REFUSED,
-               *EVALUATION_REFUSED}
+               "bom_extra_field", *EVALUATION_REFUSED}
     assert not any(browser[name]["ok"] for name in refused)
     # (a transform that makes two bodies overlap is applied, and its check names the overlap)
     check = browser["ws_transform_overlap"]["result"]["check"]
