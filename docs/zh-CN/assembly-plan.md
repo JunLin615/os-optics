@@ -130,7 +130,9 @@ os-optics assembly plan draw plan --out drawing             # 你的设计的装
 
 查看 `derive` 摘要或 `check` 输出（含 `--json` 和 `--out`）中的 `drawable`，即可知道能否出图。状态为 `READY` 的方案也可能没有可标注的尺寸。例如，在 focus 示例中自行提供 L1 时，`drawable` 为 false，`remedy` 为 `SET_SUPPLY_OPENSCI`。只有能出图的方案才会在推导摘要中列出 `draw` 命令。`derive --json` 仍原样返回保存的修订版。
 
-`drawable` 为 false 时，`drawing_refusal` 给出常规绘图的拒绝码。阻止绘图的方案发现项优先。缺少可标注尺寸时，`drawing_reason` 和 `remedy` 与下文的绘图错误详情一致。如果只有布局检查阻止绘图，`diagnostic_available` 为 true，可用 `draw --diagnostic` 生成诊断图。指定公差的 `check` 按所给公差判断。要和 `draw` 使用相同的公差，请使用默认值。
+`drawable` 为 false 时，`drawing_refusal` 给出常规绘图的拒绝码。阻止绘图的方案发现项优先。缺少可标注尺寸时，`drawing_reason` 和 `remedy` 与下文的绘图错误详情一致。如果只有布局检查阻止绘图，`diagnostic_available` 为 true，可用 `draw --diagnostic` 生成诊断图。
+
+两项判断都采用投影得到的零件几何和默认绘图语言，检查能否在支持的比例下放置视图和说明，不生成图纸文件。指定公差的 `check` 按所给公差判断。要和 `draw` 使用相同的公差，请使用默认值。
 
 没有可标注的尺寸时，`draw` 返回 `DRAWING_NOTHING_TO_DIMENSION`，退出码为 65。`error.details` 中的 `code` 为 `DETAIL_NOTHING_TO_DIMENSION`，`reason` 说明原因。`NO_MOUNTED_PART` 表示场景里只有面包板，`NO_DIMENSIONABLE_FEATURE` 表示场景里还有其他零件，但没有特征符合尺寸标注规则。
 

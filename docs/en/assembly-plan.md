@@ -134,7 +134,9 @@ The preview package (manifest `3.1`) is bound to the plan revision and its desig
 
 Check `drawable` in the `derive` summary or the output of `check` (including `--json` and `--out`). A `READY` plan can still have no dimensions. For example, if you supply L1 in the focus example, `drawable` is false and `remedy` is `SET_SUPPLY_OPENSCI`. Only a drawable plan gets a `draw` command in the derive summary. `derive --json` returns the stored revision unchanged.
 
-When `drawable` is false, `drawing_refusal` gives the reason code for ordinary drawing. A blocking plan finding takes precedence. If there are no dimensions, `drawing_reason` and `remedy` match the drawing error's details below. If only layout validation blocks a drawing, `diagnostic_available` is true and you can request `draw --diagnostic`. A check with custom tolerances reports the result for those tolerances. Run `check` with the default tolerances to match `draw`.
+When `drawable` is false, `drawing_refusal` gives the reason code for ordinary drawing. A blocking plan finding takes precedence. If there are no dimensions, `drawing_reason` and `remedy` match the drawing error's details below. If only layout validation blocks a drawing, `diagnostic_available` is true and you can request `draw --diagnostic`.
+
+Both checks use the projected part geometry and look for a sheet that can fit the views and notes at a supported scale. They use the default drawing language and produce no drawing files. A check with custom tolerances reports the result for those tolerances. Run `check` with the default tolerances to match `draw`.
 
 `draw` exits 65 with `DRAWING_NOTHING_TO_DIMENSION` when it cannot produce any dimensions. In `error.details`, `code` is `DETAIL_NOTHING_TO_DIMENSION`. The `reason` is `NO_MOUNTED_PART` if the scene contains only the board, or `NO_DIMENSIONABLE_FEATURE` if other parts are present but none of the drawing rules apply.
 

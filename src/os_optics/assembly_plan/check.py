@@ -65,7 +65,20 @@ class CheckOutcome:
     projection: Any = None
     validation: AssemblyLocalValidationV1 | None = None
     freshness: dict[str, Any] | None = None
-    drawability: dict[str, Any] = field(default_factory=dict)
+    _drawing_inputs: tuple[AssemblyPlanRevisionV1, Any] | None = field(default=None, compare=False, repr=False)
+
+    @property
+    def drawability(self) -> dict[str, Any]:
+        """Check the sheet only when requested. Edits, the viewer and draw itself need no second layout pass."""
+
+        from .drawing import drawability
+
+        if self._drawing_inputs is None:
+            return {}
+        revision, context = self._drawing_inputs
+        checked = revision.model_copy(update={"findings": self.findings, "status": self.status})
+        bound = context.for_revision(checked) if self.projection is not None else context
+        return drawability(checked, bound, self.projection, self.validation)
 
     def revision(self, content: Any) -> AssemblyPlanRevisionV1:
         """The revision of ``content`` with this check recorded."""
@@ -192,8 +205,6 @@ def check_content(content: Any, context: Any, *, derive_findings: Iterable[Findi
                   tolerances: Any = None) -> CheckOutcome:
     """The check of one revision's decisions (module docstring)."""
 
-    from .drawing import drawability
-
     revision = unchecked_revision(content)
     found = plan_findings(revision, context)
     layout, projection, validation = layout_findings(revision, context, tolerances)
@@ -216,9 +227,8 @@ def check_content(content: Any, context: Any, *, derive_findings: Iterable[Findi
         purchase=PurchaseSummaryV1(selected_lines=purchase_line_count(items),
                                    excluded_items=sum(1 for i in items if not i.purchase.selected),
                                    unresolved_items=sum(1 for i in items if i.supply is SupplyV1.UNRESOLVED)))
-    checked = revision.model_copy(update={"findings": findings, "status": status})
     return CheckOutcome(findings=findings, status=status, checked_with=CHECKED_WITH, projection=projection, validation=validation,
-                        freshness=freshness, drawability=drawability(checked, context, projection, validation))
+                        freshness=freshness, _drawing_inputs=(revision, context))
 
 
 __all__ = ["CHECKED_WITH", "PLAN_CHECKS_VERSION", "CheckOutcome", "check_content", "conservative_items", "layout_findings",

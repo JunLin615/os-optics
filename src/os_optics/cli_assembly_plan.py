@@ -269,16 +269,17 @@ def _check(args: argparse.Namespace) -> int:
             exc.details.update(next_payload(recovery.argvs, recovery.note))
         raise
     revision = outcome.revision(target)
+    drawing = outcome.drawability
     document = {"plan": {"plan_dir": str(plan.path), "plan_id": revision.plan_id, "revision": revision.revision,
                          "content_digest": revision.content_digest},
                 "status": revision.status.model_dump(mode="json", exclude_none=True),
                 "findings": [f.model_dump(mode="json", exclude_none=True) for f in revision.findings],
                 "layout_validation": None if outcome.validation is None else outcome.validation.payload(),
-                "optics_freshness": outcome.freshness, **outcome.drawability}
+                "optics_freshness": outcome.freshness, **drawing}
     if args.out:
         Path(args.out).write_text(json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True) + "\n", encoding="utf-8")
     _out(document if args.json else _summary(revision, plan.path, extra={"recorded_status": target.status.state.value,
-                                                                        "out": args.out, **outcome.drawability}))
+                                                                        "out": args.out, **drawing}))
     return _state_exit(revision)
 
 

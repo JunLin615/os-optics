@@ -34,11 +34,14 @@ from typing import Any
 from .._vendor.shared_contracts.assembly_detail import ASSEMBLY_DETAIL_FILE_NAME, AssemblyDetailPackageV1, detail_file_bytes
 from .._vendor.shared_contracts.assembly_preview import AssemblyLocalValidationV1, AssemblyPreviewPackageV1
 from ..assembly import validate_assembly_layout
-from ..assembly_drawing.generate import AssemblyDrawing, generate_assembly_drawing, validation_refusal
+from ..assembly_drawing.errors import AssemblyDrawingError, DrawingErrorCode
+from ..assembly_drawing.generate import (AssemblyDrawing, generate_assembly_drawing, legend_supply_of,
+                                         load_assembly_detail_package, prepare_sheet, validation_refusal)
+from ..assembly_drawing.sheet import LayoutError
 from ..output_files import replace_files
 from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1, FindingCheckV1, FindingSeverityV1,
                        FindingV1)
-from .detail import plan_dimensions, project_plan_detail
+from .detail import project_plan_detail
 from .projection import PlanProjection, ProjectionContext, project_plan
 
 PREVIEW_ARCHIVE_NAME = "preview.zip"
@@ -92,13 +95,25 @@ def drawability(revision: AssemblyPlanRevisionV1, context: ProjectionContext, pr
     if blocking_findings(revision.findings) or projection is None or validation is None:
         return {"drawable": False, "drawing_refusal": AssemblyPlanErrorCode.PLAN_HAS_FINDINGS.value}
     try:
-        plan_dimensions(projection.package, revision, context)
+        detail = project_plan_detail(projection.package, revision, context)
+        verified = load_assembly_detail_package(detail_file_bytes(detail), projection.package)
+        supply = legend_supply_of(projection.package, context.design_bom)
+    except AssemblyDrawingError as exc:
+        return {"drawable": False, "drawing_refusal": exc.code.value}
     except AssemblyPlanError as exc:
         if exc.code is not AssemblyPlanErrorCode.DRAWING_NOTHING_TO_DIMENSION:
-            raise
+            return {"drawable": False, "drawing_refusal": exc.code.value}
         return {"drawable": False, "drawing_refusal": exc.code.value,
                 "drawing_reason": exc.details["reason"], "remedy": exc.details["remedy"]}
     refusal = validation_refusal(validation)
+    # Ordinary drawing refuses a failed layout before checking geometry. A diagnostic still needs usable
+    # geometry and a sheet on which the views and assembly notes fit.
+    try:
+        prepare_sheet(verified, validation, supply).choose_layout()
+    except AssemblyDrawingError as exc:
+        return {"drawable": False, "drawing_refusal": (refusal or exc.code).value}
+    except LayoutError:
+        return {"drawable": False, "drawing_refusal": (refusal or DrawingErrorCode.LAYOUT_DOES_NOT_FIT).value}
     if refusal is not None:
         return {"drawable": False, "drawing_refusal": refusal.value, "diagnostic_available": True}
     return {"drawable": True}

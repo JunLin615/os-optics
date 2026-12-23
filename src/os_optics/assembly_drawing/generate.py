@@ -351,6 +351,24 @@ def validation_refusal(validation: AssemblyLocalValidationV1) -> DrawingErrorCod
     return DrawingErrorCode.DRAWING_REFUSED_VALIDATION_INCONCLUSIVE
 
 
+def prepare_sheet(detail: VerifiedAssemblyDetailV1, validation: AssemblyLocalValidationV1, supply: Mapping[str, str],
+                  locale: str = DEFAULT_LOCALE) -> SheetBuilder:
+    """Check geometry and assembly steps and prepare the sheet for layout, without rendering any views."""
+
+    status = DRAWING_STATUS_FOR_VALIDATION[validation.status]
+    facts = drawing_facts(detail)
+    try:
+        steps = assembly_steps(facts, locale)
+    except ValueError as exc:
+        raise AssemblyDrawingError(DrawingErrorCode.MISSING_REQUIRED_FACT, (str(exc),)) from None
+    return SheetBuilder(facts, drawing_status=status, validation_status=validation.status.value,
+                        validation_issues=_issue_lines(validation, status), checker_version=validation.checker.checker_version,
+                        validation_interference=validation.summary.interference.value,
+                        steps=steps, generator_version=GENERATOR_VERSION, locale=locale,
+                        checks_passed=sum(1 for c in validation.checks if c.status.value == "PASS"),
+                        checks_evaluated=len(validation.checks), legend_supply=supply)
+
+
 def generate_assembly_drawing(preview_source: PreviewSource, detail_source: DetailSource, *,
                               expected_preview_content_hash: str | None = None,
                               expected_detail_content_hash: str | None = None, locale: str = DEFAULT_LOCALE,
@@ -383,18 +401,8 @@ def generate_assembly_drawing(preview_source: PreviewSource, detail_source: Deta
         raise AssemblyDrawingError(refusal, (
             f"the local assembly validation of this package is {state}: a drawing needs PASS or WARNING; request diagnostic "
             "mode for a diagnostic sheet that lists what could not be completed",) + tuple(_issue_lines(validation, status)))
-    facts = drawing_facts(detail)
-    try:
-        steps = assembly_steps(facts, locale)
-    except ValueError as exc:
-        raise AssemblyDrawingError(DrawingErrorCode.MISSING_REQUIRED_FACT, (str(exc),)) from None
-    checks_passed = sum(1 for c in validation.checks if c.status.value == "PASS")
-    checks_evaluated = len(validation.checks)
-    builder = SheetBuilder(facts, drawing_status=status, validation_status=state,
-                           validation_issues=_issue_lines(validation, status), checker_version=validation.checker.checker_version,
-                           validation_interference=validation.summary.interference.value,
-                           steps=steps, generator_version=GENERATOR_VERSION, locale=locale,
-                           checks_passed=checks_passed, checks_evaluated=checks_evaluated, legend_supply=supply)
+    builder = prepare_sheet(detail, validation, supply, locale)
+    facts, steps = builder.f, builder.steps
     try:
         canvas = builder.build()
     except LayoutError as exc:
@@ -439,8 +447,8 @@ def generate_assembly_drawing(preview_source: PreviewSource, detail_source: Deta
                       "engine_package": DISTRIBUTION_NAME, "engine_version": ENGINE_VERSION, "engine_build_id": engine_build_id()},
         "binding": drawing_binding,
         "validation": {"status": state, "result_hash": validation.result_hash, "checker_version": validation.checker.checker_version,
-                       "runtime_kind": validation.checker.runtime_kind.value, "checks_passed": checks_passed,
-                       "checks_evaluated": checks_evaluated},
+                       "runtime_kind": validation.checker.runtime_kind.value, "checks_passed": builder.checks_passed,
+                       "checks_evaluated": builder.checks_evaluated},
         "locale": locale,
         "drawing_status": status.value,
         "delivery_ready": status is DrawingStatusV1.DETAILED_ASSEMBLY_DRAWING,

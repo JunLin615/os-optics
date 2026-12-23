@@ -220,7 +220,9 @@ def test_the_drawing_is_deterministic(reference):
     assert first.files() == second.files()
 
 
-def test_a_failed_layout_check_is_refused_or_drawn_as_a_diagnostic_sheet():
+def test_a_failed_layout_check_is_refused_or_drawn_as_a_diagnostic_sheet(monkeypatch):
+    from os_optics.assembly_drawing.sheet import LayoutError, SheetBuilder
+
     rev, ctx = _intruding()
     with pytest.raises(AssemblyDrawingError) as caught:
         plan_drawing(rev, None, context=ctx)
@@ -230,6 +232,16 @@ def test_a_failed_layout_check_is_refused_or_drawn_as_a_diagnostic_sheet():
     assert drawability(rev, ctx, project_plan(rev, ctx), outcome.validation) == {
         "drawable": False, "drawing_refusal": caught.value.code.value, "diagnostic_available": True}
     assert outcome.drawing.result.schema_version == "4.2"
+
+    def no_sheet(self):
+        raise LayoutError("no supported sheet")
+
+    monkeypatch.setattr(SheetBuilder, "choose_layout", no_sheet)
+    assert drawability(rev, ctx, project_plan(rev, ctx), outcome.validation) == {
+        "drawable": False, "drawing_refusal": caught.value.code.value}
+    with pytest.raises(AssemblyDrawingError) as diagnostic:
+        plan_drawing(rev, None, context=ctx, diagnostic=True)
+    assert diagnostic.value.code is DrawingErrorCode.LAYOUT_DOES_NOT_FIT
 
 
 def test_plan_findings_outside_the_layout_check_refuse_both_modes(reference):

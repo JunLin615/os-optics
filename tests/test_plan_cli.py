@@ -238,12 +238,12 @@ def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimen
     project.write_text(json.dumps(h.project("focus", catalog()).payload()))
     plan = (tmp_path / "plan").as_posix()
     code, doc, _ = run("assembly", "plan", "derive", str(project), "--out", plan, "--customer-owned", "L1")
-    assert doc["drawable"] is False and doc["remedy"] == "SET_SUPPLY_OPENSCI"
-    assert not any(cmd[:4] == ["os-optics", "assembly", "plan", "draw"] for cmd in doc["next_argv"])
-    assert not any("DRAWING_DIR" in line for lines in [doc["next"], *doc["next_commands"].values()] for line in lines)
     # the in-bounds scene: the plain derive chooses a board that holds both design origins of the 200 mm design
     assert code == 0 and doc["status"] == "READY" and doc["board"] == BOARD_300X150, doc
     assert not any(f["code"].startswith("PLACEMENT_") for f in doc["findings"]), doc
+    assert doc["drawable"] is False and doc["remedy"] == "SET_SUPPLY_OPENSCI"
+    assert not any(cmd[:4] == ["os-optics", "assembly", "plan", "draw"] for cmd in doc["next_argv"])
+    assert not any("DRAWING_DIR" in line for lines in [doc["next"], *doc["next_commands"].values()] for line in lines)
     code, revision, _ = run("assembly", "plan", "show", plan, "--json")
     assert code == 0
     x0, y0, x1, y1 = _board_rectangle(revision, MECHANICAL[0])
