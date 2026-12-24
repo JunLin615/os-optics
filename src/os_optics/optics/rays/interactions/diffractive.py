@@ -11,7 +11,7 @@ from ....errors import ErrorCode, Status, make_issue, notice
 from ....math.exact_linalg import Array
 from ....math.vectors import parallel_transport_basis
 from ....scene.model import SurfaceG
-from ....units import NM_TO_MM
+from ....units import NM_TO_MM, UM_TO_MM
 from ...gaussian import apply_surface_phase
 from ...surfaces import Hits
 from ...surfaces.diffractive import SCALAR_PERIOD_WAVES, DiffractiveG, diffract, phase_form, stated_efficiency, transverse
@@ -113,7 +113,7 @@ def _share(model: Interfaces, pk: _Packet, surf: SurfaceG, spec: DiffractiveG, m
         reported.add((*key, "period"))
         model.accounting.issue(make_issue(
             ErrorCode.DIFFRACTIVE_EFFICIENCY_APPROXIMATE, Status.WARNING,
-            f"the zones of the diffractive face {surf.surface_id} are {period * 1e3:.3g} um wide at the edge of the beam, less than "
+            f"the zones of the diffractive face {surf.surface_id} are {period / UM_TO_MM:.3g} um wide at the edge of the beam, less than "
             f"{SCALAR_PERIOD_WAVES:g} wavelengths: its scalar efficiency {share:.4g} overstates the light in order {spec.order} there",
             zone_period_mm=period, efficiency=share, **context))
     return share
