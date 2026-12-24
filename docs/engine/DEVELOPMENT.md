@@ -22,6 +22,7 @@ Repository-only notes for working on the package source. The package's reference
 * [Finite lens rims](FINITE_RIMS.md) defines the boundary between a surface and its surrounding glass.
   [Direct radiometry](RADIOMETRY.md) describes the accepted pupil, angular domain and two directions of integration.
   [Sensor imaging](SENSOR_IMAGING.md) covers transfer, illumination and distortion of a lens with tilted or decentred elements.
+  [A design at stated temperatures](THERMAL.md) covers thermal expansion, focus shift and requirements over temperature.
   [Exit pupil and cold stop](COLD_STOP.md) defines the match with a cooled infrared detector.
   [Through-focus imaging](THROUGH_FOCUS.md) repeats the imaging analysis at several positions of the image plane.
 * [Pyodide compatibility](PYODIDE_COMPATIBILITY.md) covers the browser runtime and its parity tests.

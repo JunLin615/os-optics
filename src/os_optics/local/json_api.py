@@ -234,6 +234,16 @@ same verdict as naming it) or ``ASSUMED`` (no source on that line, or sources th
 cannot answer gives ``{"ok": False, "error": {"code": "PARAXIAL_ANALYSIS_INVALID", "problems": [{"code", "message",
 "location"}]}}``, a Project the runtime cannot lower the ``LOCAL_RUN_ERROR`` envelope.
 
+``thermal_sweep(document, request)``: one design at stated temperatures (``os_optics.local.thermal``). ``request`` is a
+``thermal-sweep-request`` (``json_schema``): ``temperatures_c``; ``expansion`` with the coefficients the caller states
+(``material_cte_per_K``, ``component_cte_per_K``, ``mount_cte_per_K``, ``spans``); ``first_order`` (``components``, ``wavelength_nm``,
+``detector_id``?, ``object_id``?) and ``evaluate`` (``outputs``, ``targets``) for what to compute at each one -> ``{"ok": True, "reference",
+"expansion", "held_constant", "cemented_surfaces", "declared_copies", "conventions", "temperatures"}``. Each temperature states its own
+``temperature_c``, ``project_hash``, ``first_order`` (EFL, BFL, image and detector distances, ``defocus_mm`` and the shifts from the
+Project's own temperature), ``evaluation`` (the ``evaluate_project`` reply), ``problems`` and, with ``include_projects``, ``project``.
+There is no verdict over the temperatures. ``held_constant`` names every material and part without the data to change. A request
+that does not fit gives ``THERMAL_SWEEP_INVALID`` with ``problems``.
+
 ``cavity_analysis(document, request)``: a linear cavity of placed mirrors (``os_optics.local.cavity``): ``request``
 ``{"components": [end mirror, ..., end mirror], "wavelength_nm", "axis"?, "reflectances"?: {instance_id: R}, "transmittances"?: {end mirror: T},
 "round_trip_loss"?, "input_beam"?: {"waist_radius_mm", "waist_radius_y_mm"?, "waist_after_reference_mm"}, "polarization"?: "ORDINARY" |
@@ -375,6 +385,7 @@ from ..contracts.sensor_imaging import SensorImagingRequestV1
 from ..contracts.through_focus import ThroughFocusImagingRequestV1
 from ..contracts.ghosts import MAX_BOUNCE_ORDER, GhostRequestV1
 from ..contracts.source_field import FieldRequestV1
+from ..contracts.thermal import ThermalSweepRequestV1
 from ..results.focal_field import FOCAL_FIELD_ANALYSIS, FocalFieldError
 from ..results.modulator_field import MODULATOR_FIELD_ANALYSIS, ModulatorFieldError
 from ..results.focal_field import focal_field as _focal_field
@@ -491,6 +502,7 @@ SCHEMA_MODELS = {
     "ghost-request": GhostRequestV1,
     "field-request": FieldRequestV1,
     "modulator-field-request": ModulatorFieldRequestV1,
+    "thermal-sweep-request": ThermalSweepRequestV1,
     "analysis-result": AnalysisResultV1,
 }
 
@@ -706,6 +718,7 @@ def capabilities() -> dict[str, Any]:
                            "quantity_statuses": [MODELED, EXTERNALLY_CHARACTERIZED, BOUNDED, UNAVAILABLE]},
         "linear_optical_network": NETWORK_SCHEMA,
         "paraxial_analysis": {"call": API_METHODS["paraxial_analysis"].signature(), "solves": ["afocal", "collimate"]},
+        "thermal_sweep": {"call": API_METHODS["thermal_sweep"].signature(), "schema_kind": "thermal-sweep-request"},
         "cavity_analysis": {"call": API_METHODS["cavity_analysis"].signature(), "analysis": "CAVITY", "result_schema_kind": "analysis-result",
                             "cavities": ["LINEAR"], "transverse_modes": ["TEM00", "HG_EVEN_ORDERS_OF_A_COAXIAL_BEAM"],
                             "run_query": "run_results(files, {'kind': 'cavity', 'request'})",
@@ -3132,6 +3145,27 @@ def paraxial_analysis(document: Any, request: Any, *, catalog: Any = None) -> di
         return {"ok": False, "error": exc.as_dict()}
     except LocalRunError as exc:
         return _error(exc.problems)
+
+
+@api_method("analysis")
+def thermal_sweep(document: Any, request: Any, *, catalog: Any = None) -> dict[str, Any]:
+    """One design at stated temperatures (module docstring; ``os_optics.local.thermal``)."""
+
+    from .thermal import ThermalError
+    from .thermal import thermal_sweep as analyse
+
+    try:
+        sweep = analyse(document, request, catalog=catalog)
+    except ThermalError as exc:
+        return {"ok": False, "error": exc.as_dict()}
+    except EvaluationPlanError as exc:
+        return _plan_error(exc)
+    except LocalRunError as exc:
+        return _error(exc.problems)
+    reply = sweep.as_dict()
+    for row, state in zip(reply["temperatures"], sweep.states, strict=True):
+        row["evaluation"] = None if state.evaluation is None else {k: v for k, v in _evaluation_reply(state.evaluation).items() if k != "ok"}
+    return {"ok": True, **reply}
 
 
 @api_method("analysis")

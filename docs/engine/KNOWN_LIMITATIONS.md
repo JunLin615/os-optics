@@ -292,8 +292,10 @@ behind it. Section letters are kept so that references to them stay valid.
   measured infrared law of air; humidity and CO₂ are not modelled. A source that states no convention is evaluated as vacuum
   wavelength / absolute index and reported as `NOT_STATED`.
   Temperature: Schott dn/dT and the CHARMS temperature Sellmeier law (Si, Ge: 20–300 K, mid-wave only) are applied at the
-  environment temperature; a material without thermo data is evaluated at its source temperature. Thermal expansion of
-  elements and mounts (athermalization) is not modelled: a material's thermo-optic response is not a lens's.
+  environment temperature; a material without thermo data is evaluated at its source temperature. Setting
+  the environment temperature alone changes no dimension. [`thermal_sweep` and `project_at_temperature`](THERMAL.md) expand
+  elements and mount distances with coefficients the caller states; they model one uniform temperature, without stress, bending of
+  cemented surfaces or temperature gradients.
   Bulk loss: measured `k` or internal transmittance on its own wavelengths; outside them the loss is not established
   (`BULK_LOSS_NOT_ESTABLISHED`, transmitted power is an upper bound). A material that states no loss at all is traced without
   bulk absorption and is not flagged in a run; `os-optics catalog material ... --thickness-mm` reports its transmission as
