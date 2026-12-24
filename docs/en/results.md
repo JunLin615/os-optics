@@ -38,9 +38,10 @@ Even a `KNOWN` order power depends on that assumption.
 
 For LCOS, `arrays.summary.reflection_matrix` indicates a full per-level polarization response.
 `arrays.summary.subpixel_field` describes the field sampled within each pixel. Check
-`arrays.summary.validity.normalization_unresolved` before using the power. If it reports
-`OUTPUT_POWER_OUTSIDE_BUDGET`, the integrated power is negative or exceeds the delivered power
-by more than 0.2%. Treat the affected result as an estimate. See the
+`arrays.summary.validity.normalization_unresolved` before using the power of any modulator. If it
+reports `QUADRATURE_NOT_CONVERGED`, too little of the field's light propagates for its power scale to be
+known within 1%. If it reports `OUTPUT_POWER_OUTSIDE_BUDGET`, the integrated power is negative or exceeds
+the delivered power by more than 0.2%. Treat the affected result as an estimate. See the
 [modulator output reference](../engine/RESULTS_AND_EXPORT.md#modulator-field).
 
 ## Interpret the result

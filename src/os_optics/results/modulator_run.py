@@ -98,9 +98,11 @@ M2_TOLERANCE = 1e-9
 #: Points per side of the grid over an aperture's bounding box that the obstruction check looks through.
 OBSTRUCTION_GRID = 33
 #: Significant digits of the document's scalars, and the share of a map's largest value its entries are rounded to (as the
-#: focal-field document: a value at the level of the arithmetic's rounding reads the same in every runtime).
+#: focal-field document: a value at the level of the arithmetic's rounding reads the same in every runtime). A map's axes, which
+#: carry no summed rounding, keep ``AXIS_ROUNDING`` of their largest value: pixel centres within 0.01 pm.
 SIGNIFICANT_DIGITS = 12
 MAP_ROUNDING = 1e-9
+AXIS_ROUNDING = 1e-12
 
 CONVENTIONS = {
     "device_frame": "x along the device's +X (u), y along +Y (v = n x u), z along the active face's outward normal n; light "
@@ -155,7 +157,7 @@ def _side(value: float | None, scale: float = 1.0) -> float | None:
 
 def _json(value: Any) -> Any:
     """``value`` with its floats to ``SIGNIFICANT_DIGITS`` and its arrays as lists (maps rounded to ``MAP_ROUNDING`` of their
-    largest value; complex arrays as ``{"re", "im"}``)."""
+    largest value, one-dimensional axes to ``AXIS_ROUNDING``; complex arrays as ``{"re", "im"}``)."""
 
     if isinstance(value, np.ndarray):
         if value.dtype.kind in "biu":
@@ -164,7 +166,7 @@ def _json(value: Any) -> Any:
             largest = float(np.max(np.abs(value))) if value.size else 0.0
             return {"re": _rounded(value.real, largest), "im": _rounded(value.imag, largest)}
         largest = float(np.max(np.abs(value))) if value.size else 0.0
-        return _rounded(value, largest)
+        return _rounded(value, largest, AXIS_ROUNDING if value.ndim == 1 else MAP_ROUNDING)
     if isinstance(value, dict):
         return {str(k): _json(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
@@ -178,10 +180,10 @@ def _json(value: Any) -> Any:
     return value
 
 
-def _rounded(values: np.ndarray, largest: float) -> list[Any]:
+def _rounded(values: np.ndarray, largest: float, share: float = MAP_ROUNDING) -> list[Any]:
     if largest <= 0.0 or not math.isfinite(largest):
         return np.asarray(values, dtype=np.float64).tolist()
-    step = largest * MAP_ROUNDING
+    step = largest * share
     return (np.round(np.asarray(values, dtype=np.float64) / step) * step + 0.0).tolist()
 
 
