@@ -1089,6 +1089,20 @@ def _fate(t: Target, power_budget: PowerBudget | None, cfg: NumericalConfig, rea
     return _reach_fate(lines, t.observation_id, reach, cfg)
 
 
+def _with_open_harmonics(fate: LineFate, harmonics: list[Any], power_budget: PowerBudget | None) -> LineFate:
+    """``fate`` of the target's lines, with the light that harmonics of unestablished power may add to them. Conversion
+    creates no power, so each harmonic carries at most the pump power that can convert, or, where that is not known either,
+    what its source launches. Where the harmonic goes is not traced: it has an unknown fate (``SINK_BULK_LOSS_UNKNOWN``)."""
+    if not harmonics:
+        return fate
+    launched = [] if power_budget is None else power_budget.lines
+    added = math.fsum(c.converting_power_W if c.converting_power_W is not None else
+                      math.fsum(line.input_power_W for line in launched if line.source_id == c.source_id and line.generated_from is None)
+                      for c in harmonics)
+    unknown = {**fate.unknown_W, SINK_BULK_LOSS_UNKNOWN: fate.unknown_W.get(SINK_BULK_LOSS_UNKNOWN, 0.0) + added}
+    return replace(fate, input_W=fate.input_W + added, unknown_W=unknown)
+
+
 def _reach_fate(lines: list, observation_id: str | None, reach: PlaneReach, cfg: NumericalConfig) -> LineFate:
     keys = [(line.source_id, line.spectral_index) for line in lines]
     return line_fate(lines, cfg, hazards(reach, observation_id, keys), hazard_root_sum(reach, observation_id, keys),
@@ -1573,15 +1587,17 @@ def _measure(
             return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.UNKNOWN_REFERENCE.value,), err)
         selected_path = bool(arrivals) and t.parameters.get("path_id") is not None
         selected_crossing = selected_path and t.parameters.get("crossing_index") is not None
-        if m in POWER_SUM_METRICS and t.wavelength_nm is not None and not selected_path:
-            harmonic = next((c for c in conversions if c.status is Status.UNKNOWN
-                             and (t.source_id is None or t.source_id == c.source_id)
-                             and abs(t.wavelength_nm - c.harmonic_wavelength_nm) <= cfg.interference_wavelength_tol_nm), None)
-            if harmonic is not None:
-                return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.BULK_LOSS_NOT_ESTABLISHED.value,),
-                                   f"the {harmonic.harmonic_wavelength_nm:g} nm harmonic from {harmonic.element_id} "
-                                   f"has no established power: {harmonic.reason}")
         sampled = _select_sampled(obs, t, cfg)
+        open_harmonics = [c for c in conversions if c.status is Status.UNKNOWN
+                          and (t.source_id is None or t.source_id == c.source_id)
+                          and abs(t.wavelength_nm - c.harmonic_wavelength_nm) <= cfg.interference_wavelength_tol_nm
+                          ] if m in POWER_SUM_METRICS and t.wavelength_nm is not None and not selected_path else []
+        if open_harmonics and (m != "power_W" or not (sampled or any(a.beam.power_W is not None for a in arrivals))):
+            # (no established power to bound the target with, or a coherent sum, which the harmonic's field may move either way)
+            harmonic = open_harmonics[0]
+            return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.BULK_LOSS_NOT_ESTABLISHED.value,),
+                               f"the {harmonic.harmonic_wavelength_nm:g} nm harmonic from {harmonic.element_id} "
+                               f"has no established power: {harmonic.reason}")
         zero = _select_sampled_zero(obs, t, cfg) if m == "power_W" else []
         if (sampled or zero) and m == "power_W":  # (sampled rays add to the beams' power; each line's own power is its sum of rays)
             received = _received_power(arrivals, unit)
@@ -1589,7 +1605,8 @@ def _measure(
             with_rays = replace(received, value=(received.value or 0.0) + added,
                                 lower=None if received.lower is None else received.lower + added,
                                 untraced=None if received.untraced is None else (received.untraced[0] + added, received.untraced[1] + added))
-            return _untraced_bounds(_sampled_resolution(with_rays, zero), _fate(t, power_budget, cfg, reach, obs), obs, coherent=False)
+            fate = _with_open_harmonics(_fate(t, power_budget, cfg, reach, obs), open_harmonics, power_budget)
+            return _untraced_bounds(_sampled_resolution(with_rays, zero), fate, obs, coherent=False)
         # (only a power adds over independent rays: no beam stands behind this metric -- also where none of a sampled
         # line's rays is counted on the plane, a sampled zero, which does not show that none of its light arrives)
         if (sampled or _select_sampled_zero(obs, t, cfg)) and not arrivals:
@@ -1602,6 +1619,7 @@ def _measure(
             return _no_arrival(t, unit, obs, power_budget, cfg, pair=False, what="beam matching the target",
                                known_zero=m in POWER_SUM_METRICS, reach=reach)
         fate = _fate(t, power_budget, cfg, reach, obs) if m in POWER_SUM_METRICS else _fate(t, power_budget, cfg)
+        fate = _with_open_harmonics(fate, open_harmonics, power_budget)
         if m in POWER_SUM_METRICS:
             known = [a for a in arrivals if a.beam.power_W is not None]
             if not known:
