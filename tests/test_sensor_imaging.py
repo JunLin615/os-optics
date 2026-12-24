@@ -512,7 +512,7 @@ def test_every_part_of_a_divided_pupil_counts(half_width, x):
     # A bar in front of the 3.5 mm stop leaves two segments of a disc. On the axis their area is known.
     train, medium, axes = _train(objective(extra=[_bar(half_width, x)]))
     frame = sq.field_frame(train, axes, 0.0, 0.0)
-    box, _ = launch_box(train, medium, frame)
+    box = launch_box(train, medium, frame).box
     lossless = Losses(False, False)
     line = line_transfer(train, medium, frame, box, 257, np.zeros((1, 2)), (0.0,), np.eye(2), (50.0,), lossless)
     radius = train.faces[train.stop].aperture.p1

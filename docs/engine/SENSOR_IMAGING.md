@@ -61,6 +61,12 @@ bound on the slope of the profile over the part of the face it can meet. Other r
 nothing about the others. The search therefore boxes the light that the openings alone would pass, which is one connected
 part, and samples the real lens inside that box. An obstructed pupil fills less of its box, so it needs more samples.
 
+The light at a sensor point is found by a reverse search. It starts from the directions in which the field's own light arrives through
+the openings, so a slow cone at steep incidence cannot fall between two samples. The box grows until its border is dark. A coarse grid
+over the whole hemisphere then looks for light from elsewhere, and if there is some, the hemisphere is searched too. The hemisphere is
+also searched when the field has no light to start from. The integral traces the grid cells beside light found
+by the search or by the previous density, and goes on until that light has a dark border.
+
 **Transfer.** Let `q` label a ray on a plane across the incoming light, `p = n(d·u, d·v)` be its direction cosines on the
 sensor, and `W = OPL − p·(r − r_ref)`. The intensity spectrum of one colour is the autocorrelation of the pupil,
 
@@ -97,8 +103,9 @@ body lies in the range. Each face is bounded over its whole mounted radius from 
 cancel does not count as reaching the sensor. Otherwise each position is traced again and its blockage is judged on its own. `fields[].traces`
 lists the ray evidence once per trace, with the shifts it serves and the status `LIT`, `BLOCKED` or `PUPIL_NOT_FOUND`.
 `reuse_rays: false` traces every position separately. Only the transfer shares rays. Illumination, chief rays and distortion are always traced per
-position. Shared and separate transfers differ by the square of the partner rays' small aiming error: at most 8e-8 at 32 samples and 1e-9
-at 64 and 128 in the MTF of the test lens over ±0.04 mm.
+position. Positions that share rays start their illumination searches from the same directions, and only the first of them looks over the whole
+hemisphere, unless that shows light from elsewhere. Their irradiances equal those of separate traces. Shared and separate transfers
+differ by the square of the partner rays' small aiming error: at most 8e-8 at 32 samples and 1e-9 at 64 and 128 in the MTF of the test lens over ±0.04 mm.
 
 ## Refinement and status
 
@@ -140,7 +147,8 @@ A quantity is either `MODELED` with a `value`, or `UNAVAILABLE` with a `reason`,
 circular clear apertures and flat circular absorbers. Each cell of the launch plane must miss one opening, or meet one absorber,
 as a whole, and a cell on an edge is divided. Light that passes beside an element counts as stopped by its holder.
 Other blocked fields remain `PUPIL_NOT_FOUND`. `FIELD_BLOCKED` is stated on the transfer and on the trace. The illumination of such a field has no reading
-and gives `PUPIL_NOT_FOUND`, so read the proof from those two. A request or train the model cannot take is an error instead:
+and gives `PUPIL_NOT_FOUND`, so read the proof from those two. A field proven blocked is not searched in reverse.
+A request or train the model cannot take is an error instead:
 `SENSOR_IMAGING_INVALID`, `SEQUENTIAL_OUT_OF_SCOPE`, `STOP_REQUIRED`, `STOP_UNKNOWN`, `OBSERVATION_UNKNOWN` or
 `MATERIAL_OUT_OF_RANGE`. `extremes` names the field with the lowest transfer, the lowest illumination and the largest
 distortion, and lists the fields without a value.
@@ -202,8 +210,6 @@ Contacts within the aperture tolerance are `TOUCHING`. Rounding allowances are f
 - Diffraction inside the lens. The field on the last pupil is geometric.
 - A proof of blockage by non-circular apertures.
 - Holes through a stop or a face.
-- Slow cones at steep incidence, such as f/100 at 45° or f/25 at 65° on the sensor. The search for the light can miss them, and
-  the illumination is then `PUPIL_NOT_FOUND` at every density.
 
 ## Checks
 
@@ -216,9 +222,12 @@ Contacts within the aperture tolerance are `TOUCHING`. Rounding allowances are f
   the F-number against a bisected pupil edge and the proof of blockage on both sides of its limit.
 - [The tests of the caller's choices](../../tests/test_sensor_imaging_choices.py) cover one and several densities with and without tolerances, 17 and
   37 directions split between requests, uneven sensor positions with shared and separate rays, and a centred reference focal length.
+- [The search tests](../../tests/test_sensor_imaging_search.py) compare f/100 at 45° and f/25 at 65° with the independent tracer's integral, divided
+  pupils with their area, and the rays and results of nine sensor positions with one position and with separate traces.
 - [The geometry tests](../../tests/test_train_geometry.py) compare extrema with closed forms and dense scans.
 - [The interface tests](../../tests/test_sensor_imaging_interfaces.py) compare every entry point and the stored example.
 
 [The benchmark](../../benchmarks/bench_sensor_imaging.py) times any Project. Its times and memory do not qualify a lens.
-Time grows with the square of the density and with the number of fields and colours. A trace runs in fixed batches, and the
+Time grows with the square of the density and with the number of fields and colours. `fields[].levels[].rays_traced` counts the rays of the searches,
+the pupil, its partners and the reverse integrals. The first density carries the searches. A trace runs in fixed batches, and the
 kept pupil arrays grow with the square of the density.

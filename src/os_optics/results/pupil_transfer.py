@@ -21,6 +21,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
+from typing import NamedTuple
 
 import numpy as np
 from numpy.typing import NDArray
@@ -38,6 +39,7 @@ from .sequential import (
     Rays,
     SequentialError,
     SequentialTrain,
+    _joined,
     field_frame,
 )
 
@@ -47,6 +49,8 @@ _MM_PER_NM = 1e-6
 #: Search grids for the lit part of the launch plane, and how often its frame may be tightened or widened.
 _SEARCH = 65
 _FINE_SEARCH = 257
+#: The first grid where light is expected all over the searched box.
+_NEAR_SEARCH = 33
 _SEARCH_PASSES = 8
 _MARGIN_CELLS = 1.5
 #: A lit box above this fraction of the searched box is tight enough.
@@ -72,6 +76,9 @@ _RIM_STAGES = (0.0, 0.25, 0.5, 0.75, 1.0)
 _PROOF_SPLITS = 4
 #: Reverse direction boxes grow by this fraction before they are checked at their border.
 _GROW = 0.04
+#: Least half width (direction cosines) of the box a reverse search starts from, and how much a box that light fills to its corners grows.
+_LEAST_START = 1e-4
+_FILLED_GROWTH = 8.0
 
 
 @dataclass
@@ -104,6 +111,9 @@ class Box:
     def around(self, q: Array, margin: Array) -> Box:
         return Box(q.min(axis=0) - margin, q.max(axis=0) + margin)
 
+    def holds(self, q: Array) -> NDArray[np.bool_]:
+        return ((q >= self.lo) & (q <= self.hi)).all(axis=1)
+
 
 @dataclass(frozen=True)
 class Tally:
@@ -133,45 +143,85 @@ def _widen(box: Box, sides: NDArray[np.bool_]) -> Box:
     return Box(box.lo - step * sides[:2], box.hi + step * sides[2:])
 
 
-def _search(trace: Callable[[Array], Rays], whole: Box) -> tuple[Box | None, Tally]:
-    """Tighten a box around the coordinates whose rays pass. ``None`` when even the fine grid finds none."""
+def _spread(cells: NDArray[np.bool_]) -> NDArray[np.bool_]:
+    """The marked cells of a grid and all cells next to them."""
 
-    box, count, tally = whole, _SEARCH, Tally(0, 0, ())
+    out = np.pad(cells, 1)
+    out[1:-1] |= out[:-2] | out[2:]
+    out[:, 1:-1] |= out[:, :-2] | out[:, 2:]
+    return out[1:-1, 1:-1]
+
+
+@dataclass(frozen=True)
+class Lit:
+    """The cells of a searched box whose centre ray passes the lens openings or stays undetermined, and the cells next to them."""
+
+    box: Box
+    cells: NDArray[np.bool_]
+
+    def near(self, x: Array) -> NDArray[np.bool_]:
+        count = len(self.cells)
+        at = np.clip(np.floor((x - self.box.lo) / self.box.pitch(count)).astype(np.intp), 0, count - 1)
+        return self.cells[at[:, 0], at[:, 1]]
+
+
+class Found(NamedTuple):
+    """The outcome of a search. ``box`` is ``None`` when no sample passes."""
+
+    box: Box | None
+    tally: Tally
+    traced: int
+    rays: Rays | None = None  # through the openings, on the last grid
+    lit: Lit | None = None
+    closed: bool = True  # no light reaches the border of ``box``
+    alone: bool = True  # a survey of all directions finds no light outside the part that the start led to
+
+
+def _search(trace: Callable[[Array], Rays], whole: Box, start: Box | None = None) -> Found:
+    """Tighten a box around the coordinates whose rays pass, from ``start`` or from the ``whole`` frame. Without light one finer grid is tried."""
+
+    box, grids = (whole, (_SEARCH, _FINE_SEARCH)) if start is None else (start, (_NEAR_SEARCH, _SEARCH))
+    count, tally, traced = grids[0], Tally(0, 0, ()), 0
+    rays = lit = None
     for _ in range(_SEARCH_PASSES):
         c = box.grid(count)
         rays = trace(c)
+        traced += len(c)
         tally = Tally.of(rays)
         if not tally.passed:
-            if count == _FINE_SEARCH:
-                return None, tally
-            count = _FINE_SEARCH
+            if count == grids[1]:
+                return Found(None, tally, traced)
+            count = grids[1]
             continue
+        cells = (rays.passed | (rays.loss == UNDETERMINED)).reshape(count, count)
+        lit = Lit(box, _spread(cells))
         sides = _ring(rays.passed, count)
         if sides.any() and box is not whole:
-            box = _widen(box, sides)
+            filled = bool(cells[[0, 0, -1, -1], [0, -1, 0, -1]].all())
+            box = box.around(np.array([box.lo, box.hi]), 0.5 * (_FILLED_GROWTH - 1.0) * (box.hi - box.lo)) if filled else _widen(box, sides)
             continue
         tight = box.around(c[rays.passed], _MARGIN_CELLS * box.pitch(count))
         if ((tight.hi - tight.lo) >= _TIGHT * (box.hi - box.lo)).all():
-            return tight, tally
+            return Found(tight, tally, traced, rays, lit)
         box, count = tight, _SEARCH
-    return box, tally
+    return Found(box, tally, traced, rays, lit, closed=False)
 
 
-def _locate(train: SequentialTrain, trace: Callable[[SequentialTrain, Array], Rays], whole: Box) -> tuple[Box | None, Tally]:
-    """A box around all light that passes, or ``None`` when no sample does.
+def _confirm(train: SequentialTrain, trace: Callable[[SequentialTrain, Array], Rays], found: Found) -> Found:
+    """A box found through the openings alone, kept when the real lens passes some light inside it.
 
     Absorbers and central obstructions can split the light into separate parts, and a grid that finds one of them says nothing
     about the others. The openings alone leave one connected part that contains them all, so that part is what gets boxed."""
 
-    openings = train.openings
-    box, tally = _search(lambda c: trace(openings, c), whole)
-    if box is None or openings is train:
-        return box, tally
-    for count in (_SEARCH, _FINE_SEARCH):
-        tally = Tally.of(trace(train, box.grid(count)))
+    if found.box is None or train.openings is train:
+        return found
+    traced = found.traced
+    for count in (_NEAR_SEARCH, _SEARCH, _FINE_SEARCH):
+        tally = Tally.of(trace(train, found.box.grid(count)))
+        traced += count * count
         if tally.passed:
-            return box, tally
-    return None, tally
+            return found._replace(tally=tally, traced=traced)
+    return found._replace(box=None, tally=tally, traced=traced)
 
 
 def launch_frame(train: SequentialTrain) -> Box:
@@ -181,10 +231,14 @@ def launch_frame(train: SequentialTrain) -> Box:
     return Box(np.array([-size, -size]), np.array([size, size]))
 
 
-def launch_box(train: SequentialTrain, medium: Medium, frame: FieldFrame) -> tuple[Box | None, Tally]:
-    """The part of a field's launch plane whose light reaches the sensor, and the last search tally."""
+def launch_box(train: SequentialTrain, medium: Medium, frame: FieldFrame) -> Found:
+    """The part of a field's launch plane whose light reaches the sensor."""
 
-    return _locate(train, lambda t, q: t.trace(medium, frame.points(q), frame.directions(len(q)), power=False), launch_frame(train))
+    def trace(t: SequentialTrain, q: Array) -> Rays:
+        return t.trace(medium, frame.points(q), frame.directions(len(q)), power=False)
+
+    openings = train.openings
+    return _confirm(train, trace, _search(lambda q: trace(openings, q), launch_frame(train)))
 
 
 # ------------------------------------------------------------------------------------------------ geometric optics
@@ -591,6 +645,7 @@ class LineIrradiance:
     tally: Tally
     traced: int
     issues: Issues
+    lit: Lit | None = None  # where a finer grid over the same box needs rays
 
 
 def _reverse(train: SequentialTrain, medium: Medium, uv: Array, c: Array, power: bool) -> Rays:
@@ -607,25 +662,76 @@ def _reverse(train: SequentialTrain, medium: Medium, uv: Array, c: Array, power:
     return replace(rays, loss=np.where(real, rays.loss, REVERSED).astype(rays.loss.dtype))
 
 
-def direction_box(train: SequentialTrain, medium: Medium, uv: Array) -> tuple[Box | None, Tally]:
-    """The direction cosines from which light reaches a sensor point, searched over the whole hemisphere."""
+def arriving(train: SequentialTrain, found: Found) -> Box | None:
+    """A box around the direction cosines on the sensor of a field's light, all parts of a divided pupil included. ``None`` without light.
 
-    return _locate(train, lambda t, c: _reverse(t, medium, uv, c, False), Box(np.array([-1.0, -1.0]), np.array([1.0, 1.0])))
+    The light that a lens sends to one image point arrives from nearly the same directions."""
+
+    if found.box is None or found.rays is None:
+        return None
+    d = found.rays.direction[found.rays.passed]
+    c = np.column_stack((dot(d, train.image.u_axis), dot(d, train.image.v_axis)))
+    return Box(c[0], c[0]).around(c, _GROW * np.ptp(c, axis=0) + _LEAST_START)
 
 
-def irradiance(train: SequentialTrain, medium: Medium, uv: Array, box: Box, count: int, losses: Losses) -> LineIrradiance:
-    """Reverse trace from one sensor point. ``du dv`` already carries the obliquity on the sensor."""
+def direction_box(train: SequentialTrain, medium: Medium, uv: Array, start: Box | None = None, *, survey: bool = True) -> Found:
+    """The direction cosines from which light reaches a sensor point.
+
+    The search begins in ``start``, where a slow cone cannot fall between two samples. ``survey`` also samples the whole hemisphere, so
+    that light from elsewhere is not missed. Without ``start``, or without light in it, the hemisphere is searched."""
+
+    def trace(t: SequentialTrain, c: Array) -> Rays:
+        return _reverse(t, medium, uv, c, False)
+
+    def search(begin: Box | None) -> Found:
+        return _search(lambda c: trace(openings, c), whole, begin)
+
+    openings = train.openings
+    whole = Box(np.array([-1.0, -1.0]), np.array([1.0, 1.0]))
+    if start is None:
+        return _confirm(train, trace, search(None))
+    found, elsewhere = search(start), True
+    traced = found.traced
+    if found.box is not None and found.closed:
+        elsewhere = False
+        if survey:
+            c = whole.grid(_SEARCH)
+            elsewhere = bool((trace(openings, c).passed & ~found.box.holds(c)).any())
+            traced += len(c)
+    if elsewhere:
+        near, found = found.box, search(None)
+        traced += found.traced
+        if found.box is None:
+            found = found._replace(box=near)
+        elif near is not None and not found.box.holds(np.array([near.lo, near.hi])).all():
+            found = found._replace(box=found.box.around(np.array([found.box.lo, found.box.hi, near.lo, near.hi]), np.zeros(2)), lit=None)
+    return _confirm(train, trace, found._replace(traced=traced, alone=not elsewhere))
+
+
+def irradiance(train: SequentialTrain, medium: Medium, uv: Array, box: Box, count: int, losses: Losses, lit: Lit | None = None) -> LineIrradiance:
+    """Reverse trace from one sensor point. ``du dv`` already carries the obliquity on the sensor.
+
+    With ``lit`` of another grid over ``box``, only the cells it marks are traced, and then their neighbours until the light has a dark
+    border. All other cells are dark."""
 
     issues = Issues()
-    traced = 0
+    traced, searched = 0, box
     for _ in range(_SEARCH_PASSES):
         c = box.grid(count)
-        rays = _reverse(train, medium, uv, c, losses.interfaces)
-        traced += len(c)
-        sides = _ring(rays.passed, count)
+        rows = np.flatnonzero(lit.near(c)) if lit is not None else np.arange(len(c))
+        rows = rows if rows.size else np.arange(len(c))
+        passed, power, seen, parts = np.zeros(len(c), dtype=bool), np.zeros(len(c)), np.zeros(len(c), dtype=bool), []
+        while rows.size:
+            parts.append(_reverse(train, medium, uv, c[rows], losses.interfaces))
+            traced += len(rows)
+            seen[rows] = True
+            passed[rows], power[rows] = parts[-1].passed, _power(parts[-1], losses)
+            rows = np.flatnonzero(_spread(passed.reshape(count, count)).ravel() & ~seen)
+        rays = _joined(parts)
+        sides = _ring(passed, count)
         if not sides.any():
             break
-        box = _widen(box, sides)
+        box, lit = _widen(box, sides), None
     else:
         issues.numerical["PUPIL_FRAME_OPEN"] = "light reaches the border of the sampled direction frame"
     tally = Tally.of(rays)
@@ -635,7 +741,10 @@ def irradiance(train: SequentialTrain, medium: Medium, uv: Array, box: Box, coun
     cell = float(pitch[0] * pitch[1])
     if not tally.passed:
         issues.numerical["PUPIL_NOT_SAMPLED"] = "no sampled direction reaches this sensor point"
-    return LineIrradiance(float(_power(rays, losses).sum()) * cell, tally.passed * cell, tally, traced, issues)
+    shown = None
+    if box is searched and train.openings is train and not issues.numerical:  # an absorber would hide light that the openings pass
+        shown = Lit(box, _spread(passed.reshape(count, count)))
+    return LineIrradiance(float(power.sum()) * cell, tally.passed * cell, tally, traced, issues, shown)
 
 
 # ------------------------------------------------------------------------------------------------ total blockage
@@ -724,5 +833,5 @@ def _dark_cells(train: SequentialTrain, medium: Medium, frame: FieldFrame, centr
     return dark
 
 
-__all__ = ["Box", "Chief", "EntrancePupil", "Issues", "LineIrradiance", "LineTransfer", "Losses", "Tally", "blocked_by", "chief_ray",
-           "direction_box", "entrance_pupil", "focal_length", "irradiance", "launch_box", "line_transfer"]
+__all__ = ["Box", "Chief", "EntrancePupil", "Found", "Issues", "LineIrradiance", "LineTransfer", "Lit", "Losses", "Tally", "arriving",
+           "blocked_by", "chief_ray", "direction_box", "entrance_pupil", "focal_length", "irradiance", "launch_box", "line_transfer"]

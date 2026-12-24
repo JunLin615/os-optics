@@ -1422,12 +1422,12 @@
    "levels": [
     {
      "pupil_samples": 65,
-     "rays_traced": 55715,
+     "rays_traced": 82511,
      "seconds": null
     },
     {
      "pupil_samples": 129,
-     "rays_traced": 218765,
+     "rays_traced": 192453,
      "seconds": null
     }
    ]
@@ -1538,12 +1538,12 @@
    "levels": [
     {
      "pupil_samples": 65,
-     "rays_traced": 55489,
+     "rays_traced": 82261,
      "seconds": null
     },
     {
      "pupil_samples": 129,
-     "rays_traced": 218571,
+     "rays_traced": 191931,
      "seconds": null
     }
    ]
@@ -1654,12 +1654,12 @@
    "levels": [
     {
      "pupil_samples": 65,
-     "rays_traced": 55485,
+     "rays_traced": 82281,
      "seconds": null
     },
     {
      "pupil_samples": 129,
-     "rays_traced": 218571,
+     "rays_traced": 191979,
      "seconds": null
     }
    ]
@@ -1770,12 +1770,12 @@
    "levels": [
     {
      "pupil_samples": 65,
-     "rays_traced": 55484,
+     "rays_traced": 82268,
      "seconds": null
     },
     {
      "pupil_samples": 129,
-     "rays_traced": 218571,
+     "rays_traced": 191983,
      "seconds": null
     }
    ]
@@ -1906,18 +1906,18 @@
        "status": "MODELED",
        "unit": "sr",
        "basis": "weighted sum over colours of the integral of T du dv",
-       "value": 0.07947274256383319,
+       "value": 0.07945920196805481,
        "numerical": {
         "pupil_samples": [
          65,
          129
         ],
         "values": [
-         0.0795969206997537,
-         0.07947274256383319
+         0.0795329248449283,
+         0.07945920196805481
         ],
         "relative_differences": [
-         0.0015625248596494903
+         0.000927807919630602
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
@@ -1965,7 +1965,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07967128316943452,
+         "projected_sr": 0.07936352818579429,
          "unavailable": []
         },
         {
@@ -2003,7 +2003,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07955178206659591,
+         "projected_sr": 0.07958890232063782,
          "unavailable": []
         },
         {
@@ -2041,7 +2041,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07961283549638845,
+         "projected_sr": 0.07959036655264323,
          "unavailable": []
         }
        ]
@@ -2084,7 +2084,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07934033460003824,
+         "projected_sr": 0.07930396661862756,
          "unavailable": []
         },
         {
@@ -2122,7 +2122,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07953864000647784,
+         "projected_sr": 0.07950110335735493,
          "unavailable": []
         },
         {
@@ -2160,7 +2160,7 @@
            ]
           }
          ],
-         "projected_sr": 0.0794733556423388,
+         "projected_sr": 0.07953063453888182,
          "unavailable": []
         }
        ]
@@ -2282,18 +2282,18 @@
       "status": "MODELED",
       "unit": "1",
       "basis": "colour-summed projected irradiance over the same sum at the axial image point",
-      "value": 0.9855270448861025,
+      "value": 0.9844852966562367,
       "numerical": {
        "pupil_samples": [
         65,
         129
        ],
        "values": [
-        0.9849848509690715,
-        0.9855270448861025
+        0.9860067892244688,
+        0.9844852966562367
        ],
        "differences": [
-        0.0005421939170310308
+        0.0015214925682320857
        ],
        "tolerance": 0.01,
        "levels_crossed": [],
@@ -2304,18 +2304,18 @@
        "status": "MODELED",
        "unit": "sr",
        "basis": "weighted sum over colours of the integral of T du dv",
-       "value": 0.0783225371279285,
+       "value": 0.07822641602158827,
        "numerical": {
         "pupil_samples": [
          65,
          129
         ],
         "values": [
-         0.0784017610730439,
-         0.0783225371279285
+         0.07842000386397874,
+         0.07822641602158827
         ],
         "relative_differences": [
-         0.00101150892221488
+         0.0024747118970278167
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
@@ -2363,7 +2363,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07829714283999595,
+         "projected_sr": 0.07819811525840023,
          "unavailable": []
         },
         {
@@ -2401,7 +2401,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07843335433077053,
+         "projected_sr": 0.07848610350128717,
          "unavailable": []
         },
         {
@@ -2439,7 +2439,7 @@
            ]
           }
          ],
-         "projected_sr": 0.0784431927906386,
+         "projected_sr": 0.0785096931949404,
          "unavailable": []
         }
        ]
@@ -2482,7 +2482,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07808706681440075,
+         "projected_sr": 0.07802240406639084,
          "unavailable": []
         },
         {
@@ -2520,7 +2520,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07839855245897487,
+         "projected_sr": 0.07828194040575644,
          "unavailable": []
         },
         {
@@ -2558,7 +2558,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07840597677936353,
+         "projected_sr": 0.07831937920844935,
          "unavailable": []
         }
        ]
@@ -2680,18 +2680,18 @@
       "status": "MODELED",
       "unit": "1",
       "basis": "colour-summed projected irradiance over the same sum at the axial image point",
-      "value": 0.9818709705303971,
+      "value": 0.9808422912800642,
       "numerical": {
        "pupil_samples": [
         65,
         129
        ],
        "values": [
-        0.9794273994547661,
-        0.9818709705303971
+        0.9818666613279668,
+        0.9808422912800642
        ],
        "differences": [
-        0.002443571075630979
+        0.0010243700479026785
        ],
        "tolerance": 0.01,
        "levels_crossed": [],
@@ -2702,18 +2702,18 @@
        "status": "MODELED",
        "unit": "sr",
        "basis": "weighted sum over colours of the integral of T du dv",
-       "value": 0.07803197887186329,
+       "value": 0.07793694572163226,
        "numerical": {
         "pupil_samples": [
          65,
          129
         ],
         "values": [
-         0.077959405045567,
-         0.07803197887186329
+         0.07809072738313785,
+         0.07793694572163226
         ],
         "relative_differences": [
-         0.0009300523624482416
+         0.001973154837948804
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
@@ -2761,7 +2761,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07787509597134147,
+         "projected_sr": 0.07786546067352199,
          "unavailable": []
         },
         {
@@ -2799,7 +2799,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07795070426717396,
+         "projected_sr": 0.07815741010645366,
          "unavailable": []
         },
         {
@@ -2837,7 +2837,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07806111567657863,
+         "projected_sr": 0.07818262864612209,
          "unavailable": []
         }
        ]
@@ -2880,7 +2880,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07782933252218195,
+         "projected_sr": 0.0777328109312209,
          "unavailable": []
         },
         {
@@ -2918,7 +2918,7 @@
            ]
           }
          ],
-         "projected_sr": 0.078075775814082,
+         "projected_sr": 0.07798276691286049,
          "unavailable": []
         },
         {
@@ -2956,7 +2956,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07814703133710721,
+         "projected_sr": 0.07804943812958713,
          "unavailable": []
         }
        ]
@@ -3078,18 +3078,18 @@
       "status": "MODELED",
       "unit": "1",
       "basis": "colour-summed projected irradiance over the same sum at the axial image point",
-      "value": 0.9836862719489614,
+      "value": 0.9828465994685273,
       "numerical": {
        "pupil_samples": [
         65,
         129
        ],
        "values": [
-        0.98302651692983,
-        0.9836862719489614
+        0.9845018472927107,
+        0.9828465994685273
        ],
        "differences": [
-        0.0006597550191314028
+        0.00165524782418347
        ],
        "tolerance": 0.01,
        "levels_crossed": [],
@@ -3100,18 +3100,18 @@
        "status": "MODELED",
        "unit": "sr",
        "basis": "weighted sum over colours of the integral of T du dv",
-       "value": 0.07817624585417661,
+       "value": 0.07809620645078558,
        "numerical": {
         "pupil_samples": [
          65,
          129
         ],
         "values": [
-         0.07824588371381877,
-         0.07817624585417661
+         0.07830031143042424,
+         0.07809620645078558
         ],
         "relative_differences": [
-         0.0008907802988142588
+         0.0026135069667856496
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
@@ -3159,7 +3159,7 @@
            ]
           }
          ],
-         "projected_sr": 0.0780809276245045,
+         "projected_sr": 0.07809027175697932,
          "unavailable": []
         },
         {
@@ -3197,7 +3197,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07830614687163046,
+         "projected_sr": 0.07835307816524546,
          "unavailable": []
         },
         {
@@ -3235,7 +3235,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07829031348750964,
+         "projected_sr": 0.07840481763422671,
          "unavailable": []
         }
        ]
@@ -3278,7 +3278,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07799271443111662,
+         "projected_sr": 0.07787484488342239,
          "unavailable": []
         },
         {
@@ -3316,7 +3316,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07821788035422346,
+         "projected_sr": 0.07815725856316141,
          "unavailable": []
         },
         {
@@ -3354,7 +3354,7 @@
            ]
           }
          ],
-         "projected_sr": 0.0782765082771429,
+         "projected_sr": 0.07819546379339712,
          "unavailable": []
         }
        ]
@@ -3385,7 +3385,7 @@
     ],
     "relative_illumination": {
      "field_id": "-x",
-     "value": 0.9818709705303971,
+     "value": 0.9808422912800642,
      "fields_without_value": []
     }
    }
@@ -3514,18 +3514,18 @@
        "status": "MODELED",
        "unit": "sr",
        "basis": "weighted sum over colours of the integral of T du dv",
-       "value": 0.07940068998026448,
+       "value": 0.07939603738084833,
        "numerical": {
         "pupil_samples": [
          65,
          129
         ],
         "values": [
-         0.07954544030877093,
-         0.07940068998026448
+         0.07950523588084336,
+         0.07939603738084833
         ],
         "relative_differences": [
-         0.0018230361542504953
+         0.0013753646100904378
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
@@ -3573,7 +3573,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07951721513477761,
+         "projected_sr": 0.07936347697534839,
          "unavailable": []
         },
         {
@@ -3611,7 +3611,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07955173115321218,
+         "projected_sr": 0.07953357531821158,
          "unavailable": []
         },
         {
@@ -3649,7 +3649,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07956108379388177,
+         "projected_sr": 0.0795903159116019,
          "unavailable": []
         }
        ]
@@ -3692,7 +3692,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07928814569872421,
+         "projected_sr": 0.07924793837322583,
          "unavailable": []
         },
         {
@@ -3730,7 +3730,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07944034413787598,
+         "projected_sr": 0.07943088223843471,
          "unavailable": []
         },
         {
@@ -3768,7 +3768,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07943392594658172,
+         "projected_sr": 0.07947444667329809,
          "unavailable": []
         }
        ]
@@ -3890,18 +3890,18 @@
       "status": "MODELED",
       "unit": "1",
       "basis": "colour-summed projected irradiance over the same sum at the axial image point",
-      "value": 0.9857718098291954,
+      "value": 0.9847422167142367,
       "numerical": {
        "pupil_samples": [
         65,
         129
        ],
        "values": [
-        0.9853027085434128,
-        0.9857718098291954
+        0.986348643058575,
+        0.9847422167142367
        ],
        "differences": [
-        0.0004691012857825916
+        0.0016064263443382742
        ],
        "tolerance": 0.01,
        "levels_crossed": [],
@@ -3912,18 +3912,18 @@
        "status": "MODELED",
        "unit": "sr",
        "basis": "weighted sum over colours of the integral of T du dv",
-       "value": 0.07827096186353218,
+       "value": 0.07818462984874298,
        "numerical": {
         "pupil_samples": [
          65,
          129
         ],
         "values": [
-         0.07837633778851037,
-         0.07827096186353218
+         0.07841988152712177,
+         0.07818462984874298
         ],
         "relative_differences": [
-         0.0013462965379411357
+         0.0030089248850306057
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
@@ -3971,7 +3971,7 @@
            ]
           }
          ],
-         "projected_sr": 0.0782465417195635,
+         "projected_sr": 0.07819799273789033,
          "unavailable": []
         },
         {
@@ -4009,7 +4009,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07843323258650615,
+         "projected_sr": 0.07848598099543268,
          "unavailable": []
         },
         {
@@ -4047,7 +4047,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07839234426146567,
+         "projected_sr": 0.07850957137973143,
          "unavailable": []
         }
        ]
@@ -4090,7 +4090,7 @@
            ]
           }
          ],
-         "projected_sr": 0.0780485276653946,
+         "projected_sr": 0.0779945800656837,
          "unavailable": []
         },
         {
@@ -4128,7 +4128,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07833408767410543,
+         "projected_sr": 0.07824014125712947,
          "unavailable": []
         },
         {
@@ -4166,7 +4166,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07836714444052324,
+         "projected_sr": 0.07826365681502931,
          "unavailable": []
         }
        ]
@@ -4288,18 +4288,18 @@
       "status": "MODELED",
       "unit": "1",
       "basis": "colour-summed projected irradiance over the same sum at the axial image point",
-      "value": 0.9822313643108398,
+      "value": 0.9810118754533392,
       "numerical": {
        "pupil_samples": [
         65,
         129
        ],
        "values": [
-        0.9795774746210941,
-        0.9822313643108398
+        0.9822070900638399,
+        0.9810118754533392
        ],
        "differences": [
-        0.00265388968974567
+        0.00119521461050065
        ],
        "tolerance": 0.01,
        "levels_crossed": [],
@@ -4310,18 +4310,18 @@
        "status": "MODELED",
        "unit": "sr",
        "basis": "weighted sum over colours of the integral of T du dv",
-       "value": 0.0779898480465372,
+       "value": 0.07788845553454944,
        "numerical": {
         "pupil_samples": [
          65,
          129
         ],
         "values": [
-         0.07792092153528882,
-         0.0779898480465372
+         0.07809060637936235,
+         0.07788845553454944
         ],
         "relative_differences": [
-         0.0008837882490456802
+         0.0025953890525309362
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
@@ -4369,7 +4369,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07777234738729483,
+         "projected_sr": 0.07786533946088108,
          "unavailable": []
         },
         {
@@ -4407,7 +4407,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07795058400337766,
+         "projected_sr": 0.07815728894076483,
          "unavailable": []
         },
         {
@@ -4445,7 +4445,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07801017074710512,
+         "projected_sr": 0.07818250817503866,
          "unavailable": []
         }
        ]
@@ -4488,7 +4488,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07776412768628618,
+         "projected_sr": 0.07769132889736943,
          "unavailable": []
         },
         {
@@ -4526,7 +4526,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07804994237207143,
+         "projected_sr": 0.07794117490945403,
          "unavailable": []
         },
         {
@@ -4564,7 +4564,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07809537975571977,
+         "projected_sr": 0.07798014342192028,
          "unavailable": []
         }
        ]
@@ -4686,18 +4686,18 @@
       "status": "MODELED",
       "unit": "1",
       "basis": "colour-summed projected irradiance over the same sum at the axial image point",
-      "value": 0.9839633689590717,
+      "value": 0.9829284480479482,
       "numerical": {
        "pupil_samples": [
         65,
         129
        ],
        "values": [
-        0.9825910766682387,
-        0.9839633689590717
+        0.98450004861714,
+        0.9829284480479482
        ],
        "differences": [
-        0.0013722922908329105
+        0.0015716005691918111
        ],
        "tolerance": 0.01,
        "levels_crossed": [],
@@ -4708,18 +4708,18 @@
        "status": "MODELED",
        "unit": "sr",
        "basis": "weighted sum over colours of the integral of T du dv",
-       "value": 0.07812737041065584,
+       "value": 0.07804062380391413,
        "numerical": {
         "pupil_samples": [
          65,
          129
         ],
         "values": [
-         0.07816063983704435,
-         0.07812737041065584
+         0.07827290859000748,
+         0.07804062380391413
         ],
         "relative_differences": [
-         0.0004258357373816415
+         0.002976459884239062
         ],
         "tolerance": 0.01,
         "levels_crossed": [],
@@ -4767,7 +4767,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07796863363463419,
+         "projected_sr": 0.07806291572186706,
          "unavailable": []
         },
         {
@@ -4805,7 +4805,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07822997933653689,
+         "projected_sr": 0.07832568300382509,
          "unavailable": []
         },
         {
@@ -4843,7 +4843,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07821396704046947,
+         "projected_sr": 0.07837735263051268,
          "unavailable": []
         }
        ]
@@ -4886,7 +4886,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07793279475668781,
+         "projected_sr": 0.07783324203567205,
          "unavailable": []
         },
         {
@@ -4924,7 +4924,7 @@
            ]
           }
          ],
-         "projected_sr": 0.07817916469316542,
+         "projected_sr": 0.07808776790627513,
          "unavailable": []
         },
         {
@@ -4962,7 +4962,7 @@
            ]
           }
          ],
-         "projected_sr": 0.0782183574996047,
+         "projected_sr": 0.07815371736743422,
          "unavailable": []
         }
        ]
@@ -4993,7 +4993,7 @@
     ],
     "relative_illumination": {
      "field_id": "-x",
-     "value": 0.9822313643108398,
+     "value": 0.9810118754533392,
      "fields_without_value": []
     }
    }
