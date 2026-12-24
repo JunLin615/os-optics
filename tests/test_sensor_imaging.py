@@ -667,3 +667,62 @@ def test_rectangular_walls_and_edges_keep_their_shape(plain, dressed):
 
     a, b = light(plain), light(dressed)
     assert a.passed.any() and (a.passed == b.passed).all()
+
+
+# ------------------------------------------------------------------------------------------- a term in r^2
+
+
+def _quadratic(xx, yy, *extra):
+    """An XY polynomial ``xx x^2 + yy y^2`` (1/mm) and further ``(x_power, y_power, value)`` terms."""
+
+    return {"kind": "XY_POLYNOMIAL", "normalization_radius_mm": 2.0, "terms": [
+        {"x_power": i, "y_power": j, "value_mm": value * 2.0 ** (i + j)} for i, j, value in ((2, 0, xx), (0, 2, yy), *extra)]}
+
+
+def _parabolas(share):
+    """A decentred, tilted objective with three parabolic faces that keep ``share`` of their curvature. ``r^2`` terms hold the rest."""
+
+    request = asymmetric()
+    for part in request["project"]["components"][1:]:
+        for surface in part["surfaces"][:2]:
+            curvature = surface["curvature_per_mm"]
+            surface.update(conic=-1.0, curvature_per_mm=share * curvature)
+            if share != 1.0:
+                surface["sag_shape"] = _quadratic(*[(1.0 - share) * curvature / 2] * 2)
+    return request
+
+
+def _numbers(node, path=""):
+    if isinstance(node, dict):
+        return {k: v for name, child in node.items() for k, v in _numbers(child, f"{path}/{name}").items()}
+    if isinstance(node, list):
+        return {k: v for i, child in enumerate(node) for k, v in _numbers(child, f"{path}/{i}").items()}
+    return {path: node}
+
+
+@pytest.mark.parametrize("share", [0.0, 0.5, -1.0])
+def test_an_r2_term_equals_the_curvature_it_stands_for(share):
+    asked = ask((0, 0), (8, 0), samples=(33, 65), lines=LINES[:1])
+    plain, moved = (_numbers(sensor_imaging(_parabolas(s), asked)) for s in (1.0, share))
+    assert plain.keys() == moved.keys() and len(plain) > 500
+    for name, value in plain.items():
+        if name != "/request_hash" and not name.endswith("/polynomial_terms"):
+            assert moved[name] == (pytest.approx(value, rel=1e-9, abs=1e-9) if isinstance(value, float) else value), name
+
+
+@pytest.mark.parametrize("shape", [_quadratic(0.01, 0.011), _quadratic(0.01, 0.01, (1, 1, 1e-4)), _quadratic(0.01, 0.01, (4, 0, 1e-6))])
+def test_an_xy_polynomial_that_is_not_rotational_is_refused(shape):
+    request = objective()
+    request["project"]["components"][2]["surfaces"][0]["sag_shape"] = shape
+    with pytest.raises(SequentialError) as caught:
+        sensor_imaging(request, ask((0, 0)))
+    assert caught.value.code == "SEQUENTIAL_OUT_OF_SCOPE"
+
+
+def test_an_unsolved_crossing_of_a_face_with_an_r2_term_is_not_vignetting(monkeypatch):
+    train, medium, axes = _train(_parabolas(0.0))
+    monkeypatch.setattr(sq, "_steep", lambda extent, p, *rest: np.zeros(len(p), dtype=bool))
+    object.__setattr__(train, "cfg", train.cfg.model_copy(update={"sag_max_iterations": 1}))
+    frame = sq.field_frame(train, axes, 8.0, 0.0)
+    q = launch_frame(train).grid(16)
+    assert (train.trace(medium, frame.points(q), frame.directions(len(q))).loss == sq.UNDETERMINED).any()

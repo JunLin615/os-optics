@@ -30,12 +30,13 @@ from ..optics.materials.library import MaterialLibrary
 from ..optics.polarization.jones import field_3d
 from ..optics.surfaces import sag as sg
 from ..optics.surfaces.conic import bounded_root, sqrt_term
+from ..optics.surfaces.freeform import radial_quadratic
 from ..optics.surfaces.geometry import Hits, intersect, sag_entry_times, support_of
 from ..optics.surfaces.interaction import refract
 from ..optics.surfaces.rim import RoundWalls, opaque_hit
 from ..scene.lower import lower_scene
-from ..scene.model import ApertureG, SolverStats, SurfaceG
-from .direct_pupil import _Transmission, _vertex
+from ..scene.model import ApertureG, SurfaceG
+from .direct_pupil import _Transmission, _vertex, with_solver_stats
 from .model import ResultsError
 from .rays import OBSERVATION_PREFIX
 
@@ -99,11 +100,12 @@ def _profile_table(face: SurfaceG, radius: float) -> tuple[Array, float, tuple[f
     s = r * r
     root, ok = sqrt_term(face, s)
     size = replace(face, coefficients=tuple(map(abs, face.coefficients)), curvature=0.0)
+    a2 = radial_quadratic(face) or 0.0
     with np.errstate(divide="ignore", invalid="ignore"):
         slope = np.abs(2.0 * r * sg.sag_ds(face, s, root))
         # d2z/dr2 of the conic is monotone in r. The polynomial's is at most that of its absolute coefficients.
         bend = np.abs(face.curvature) * np.maximum(1.0, root**-3)
-        bend += _polynomial_bend(size, r)
+        bend += 2.0 * abs(a2) + _polynomial_bend(size, r)
         cells = np.maximum(slope[1:], slope[:-1]) + 0.5 * step * bend[1:]
         bulge = 0.5 * (0.5 * step) ** 2 * bend[1:]
         height = sg.sag(face, s)[0]
@@ -134,7 +136,7 @@ def axial_extent(face: SurfaceG, origin: Array, axis: Array, tol: float) -> _Ext
     """Bound the whole mounted face, including a flat flange. Unbounded or unusual obstacles are always tested."""
 
     support = _reach(support_of(face))
-    if not math.isfinite(support) or face.cylindrical or face.freeform is not None or face.linear:
+    if not math.isfinite(support) or face.cylindrical or radial_quadratic(face) is None or face.linear:
         return _Extent(face, -math.inf, math.inf, np.empty(0), 0.0)
     r = (_reach(face.profile_edge) if face.profile_edge is not None else support) + tol
     lo = hi = 0.0
@@ -354,7 +356,7 @@ class SequentialTrain:
             rows = np.flatnonzero(possible)
             if rows.size and extent.slopes.size and face.geometry == "sag":
                 rows = rows[~_beside(extent, p[rows], d[rows], z0[rows], speed[rows], end[rows])]
-            if rows.size and face.geometry == "sag" and face.freeform is None and face.coefficients:
+            if rows.size and face.geometry == "sag" and radial_quadratic(face) is not None and _polynomial(face):
                 rows = rows[sag_entry_times(face, p[rows], d[rows], self.cfg) < end[rows]]
             if not rows.size:
                 continue
@@ -374,7 +376,7 @@ class SequentialTrain:
 
         face, extent = self.faces[index], self._extents[index]
         rows = np.empty(0, dtype=np.intp)
-        if face.geometry == "sag" and face.coefficients and face.flange_z is None and extent.slopes.size:
+        if face.geometry == "sag" and _polynomial(face) and face.flange_z is None and extent.slopes.size:
             t, a, b, ok = _continue_to(self._smooth[index], p, d)
             ok &= t > self.cfg.ray_min_advance_mm
             first, _ = _span(extent, dot(p - self.image.origin, self.axis), dot(d, self.axis), t)
@@ -555,8 +557,15 @@ def _beside(extent: _Extent, p: Array, d: Array, z0: Array, speed: Array, end: A
         return steep & (sides[0] * sides[1] > 0.0) & (np.minimum(np.abs(sides[0]), np.abs(sides[1])) > _CONTINUE_TOL_MM)
 
 
+def _polynomial(face: SurfaceG) -> bool:
+    """Has the profile terms beyond its conic, so that no closed form gives the intersection?"""
+
+    return bool(face.coefficients) or face.freeform is not None
+
+
 def _unsolved(face: SurfaceG) -> int:
-    return face.sag_stats.non_converged_rays if face.sag_stats is not None else 0
+    stats = face.freeform.stats if face.freeform is not None else face.sag_stats
+    return stats.non_converged_rays if stats is not None else 0
 
 
 def _continue_to(face: SurfaceG, p: Array, d: Array) -> tuple[Array, Array, Array, Mask]:
@@ -575,10 +584,10 @@ def _continue_to(face: SurfaceG, p: Array, d: Array) -> tuple[Array, Array, Arra
             on = np.isfinite(root) & sg.on_conic_branch(face, z0 + np.where(np.isfinite(root), root, 0.0) * dz)
             roots.append(np.where(on, root, np.inf))
         tau = np.where(np.abs(roots[0] - plane) <= np.abs(roots[1] - plane), roots[0], roots[1])
-        if face.coefficients:  # the polynomial can keep a crossing the bare conic lacks
+        if _polynomial(face):  # the polynomial can keep a crossing the bare conic lacks
             tau = np.where(np.isfinite(tau), tau, plane)
     ok = np.isfinite(tau)
-    if face.coefficients:
+    if _polynomial(face):
         done = np.zeros(len(p), dtype=bool)
         with np.errstate(invalid="ignore", over="ignore"):  # a ray that diverges is not finite, and leaves through ok
             for _ in range(_CONTINUE_STEPS):
@@ -603,7 +612,7 @@ def _continue_to(face: SurfaceG, p: Array, d: Array) -> tuple[Array, Array, Arra
 def _rotational(face: SurfaceG) -> str | None:
     """Why a refracting face is outside the model, or ``None``."""
 
-    if face.cylindrical or face.freeform is not None or face.linear or face.facet is not None:
+    if face.cylindrical or radial_quadratic(face) is None or face.linear or face.facet is not None:
         return "expected a plane, sphere, conic or even asphere about its own axis"
     if face.interaction.scatter is not None:
         return "a scattering face needs a scatter calculation"
@@ -669,8 +678,7 @@ def sequential_train(request: ValidationRequest, observation_id: str, *, optical
         facing = float(dot(s.normal, axis))
         if abs(facing) <= cfg.parallel_dot_tol:
             raise out_of_scope(f"{s.surface_id}: the face is edge-on to the optical axis")
-        if s.coefficients:
-            s = faces[i] = replace(s, sag_stats=SolverStats())
+        s = faces[i] = with_solver_stats(s)
         before, after = (s.medium_neg, s.medium_pos) if facing > 0 else (s.medium_pos, s.medium_neg)
         if not media:
             media.append(before)

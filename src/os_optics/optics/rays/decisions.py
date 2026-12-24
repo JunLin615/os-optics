@@ -45,7 +45,7 @@ from ...scene.model import SurfaceG
 from ...units import NM_TO_MM
 from ..gaussian import GState, propagate, transmission_fraction
 from ..surfaces import Hits, aperture_inside, aperture_miss_distance
-from ..surfaces import rim
+from ..surfaces import freeform, rim
 from ..surfaces import sag as sag_profile
 from ..surfaces.geometry import support_of
 from .. import apertures
@@ -170,8 +170,8 @@ def _surface_balls(surf: SurfaceG) -> list[tuple[Array, float]]:
     b = support.offset_v + reach * np.array([0.0, 0.0, 0.0, 1.0, -1.0])
     if surf.profile_edge is not None:
         a, b, *_ = rim.project(surf.profile_edge, a, b)
-    depth, ok = sag_profile.sag(surf, sag_profile.transverse_s(surf, a, b))
-    face = [(middle + float(z) * surf.normal, reach) for z, good in zip(depth, ok) if good and math.isfinite(float(z))]
+    depth = freeform.sag_at(surf, a, b) if surf.freeform is not None else sag_profile.sag(surf, sag_profile.transverse_s(surf, a, b))[0]
+    face = [(middle + float(z) * surf.normal, reach) for z in depth if math.isfinite(float(z))]
     return (face or [(middle, reach)]) + walls
 
 

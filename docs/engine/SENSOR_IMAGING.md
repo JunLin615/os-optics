@@ -42,7 +42,7 @@ keeps its Project, request and report beside it.
 
 **Rays.** [`sequential.py`](../../src/os_optics/results/sequential.py) traces every field and colour through the faces in
 order with the Engine's own intersection, refraction and power transmission. It accepts planes, sphere caps, conics and even
-aspheres up to the order the surface contract allows, cemented interfaces, planar stops with an aperture, opaque obstructions
+aspheres, with or without an `r²` term, up to the order the surface contract allows, cemented interfaces, planar stops with an aperture, opaque obstructions
 and element walls. Light starts at infinity, so a body anywhere ahead of the lens can block it. Every ray that does not arrive carries
 one reason:
 
@@ -195,8 +195,8 @@ Contacts within the aperture tolerance are `TOUCHING`. Rounding allowances are f
 
 ## Not covered
 
-- Mirrors, gratings, gradient or birefringent media, and freeform, axicon, cylindrical and toroidal faces.
-- A term in `r²` (`A2`). [Prescription import](PRESCRIPTION_IMPORT.md) keeps it exactly, as an XY polynomial, which counts as freeform here.
+- Mirrors, gratings, gradient or birefringent media, and freeform, axicon, cylindrical and toroidal faces. An XY polynomial of equal
+  `x²` and `y²` terms alone is not freeform here: it is the `r²` term (`A2`) of an even asphere, as [prescription import](PRESCRIPTION_IMPORT.md) writes it.
 - Ghosts, scattered light, pixel response and polarized object light.
 - Finite object distances. Every field is collimated.
 - Diffraction inside the lens. The field on the last pupil is geometric.

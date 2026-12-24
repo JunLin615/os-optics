@@ -36,7 +36,7 @@ Neither the observation's active window nor its acceptance cone clips this plane
 
 The model requires a centred sequence with a common axis normal to the observation plane. It follows the
 vertex order through circular stops and isotropic, homogeneous refractors (planes, sphere caps and rotational
-conic or even-asphere sag). Annular apertures are supported. Every clear aperture must be crossed on the expected
+conic or even-asphere sag, with or without an `r²` term). Annular apertures are supported. Every clear aperture must be crossed on the expected
 side in sequence. On each segment in either direction the intended face must be the first contact.
 A second intersection with a face already crossed, even in its clear aperture, would require an extra
 interaction and excludes the ray. Finite profiles, opaque flanges and side walls also count on the
