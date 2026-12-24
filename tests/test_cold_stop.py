@@ -49,6 +49,16 @@ def test_the_f4_detector_of_the_issue():
     assert doc.analysis == "COLD_STOP" and doc.completeness.not_followed and not doc.completeness.proven
 
 
+def test_a_diffractive_lens_moves_the_exit_pupil():
+    power = 1 / 50
+    flat = face("doe", -30.0, 9.0, "air", "air")
+    flat["interaction"]["diffractive"] = {"normalization_radius_mm": 10.0, "coefficients_rad": [-power * math.pi * 100 / 4e-3], "ideal_efficiency": True}
+    doc = cold_stop(dewar(lens=(flat,)), ask())
+    image = 1 / (power - 1 / 10)  # the stop lies 10 mm in front of the lens
+    assert values(doc, "exit_pupil_distance", "exit_pupil_diameter") == pytest.approx((30.0 - image, 10.0 * -image / 10), rel=1e-6)
+    assert "other_diffraction_orders" in [n.item_id for n in doc.completeness.not_followed]
+
+
 @pytest.mark.parametrize("opening, leaks, cuts", [(19.1 / 4, False, False), (5.6, True, False), (4.0, False, True)])
 def test_a_large_opening_leaks_and_a_small_one_cuts(opening, leaks, cuts):
     doc = cold_stop(dewar(opening=opening), ask())

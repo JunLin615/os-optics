@@ -78,6 +78,8 @@ COLD_STOP_INVALID = "COLD_STOP_INVALID"
 STOP_TIE = 1e-3
 #: A stated opening diameter equals the modelled one within this many mm.
 DIAMETER_MATCH_MM = 1e-6
+#: A sensor point this near the axis, relative to the train's length, lies on it.
+_ON_AXIS_REL = 1e-9
 #: What a direction leads to. ``_BEAM`` is added where it reaches the scene without the cold stop.
 _BLOCKED, _WARM, _OPEN, _UNSOLVED = range(4)
 _BEAM = 4
@@ -489,7 +491,7 @@ def _pupil_of_point(lens: _Lens, uv: Array, stop: int | None, distance: float | 
     across = direction - float(direction @ lens.back) * lens.back
     off = rel - float(rel @ lens.back) * lens.back
     row["chief_ray_angle_deg"] = math.degrees(math.asin(min(1.0, float(np.linalg.norm(across)))))
-    if float(np.linalg.norm(off)) <= 1e-9 * _length(train):
+    if float(np.linalg.norm(off)) <= _ON_AXIS_REL * _length(train):
         place = distance
     elif float(np.linalg.norm(across)) <= _AFOCAL:
         place = None
@@ -620,6 +622,7 @@ _NOT_COUNTED = (
     ("reflections_of_the_cold_detector", "light the detector sees by reflection, narcissus included, is not followed"),
     ("scattered_light", "scatter from mounts, shield and surfaces is not followed"),
 )
+_OTHER_ORDERS = ("other_diffraction_orders", "light a diffractive face sends outside its traced order is not followed")
 
 
 def _models() -> tuple[ModelBasis, ...]:
@@ -712,6 +715,9 @@ def cold_stop(cases: ValidationRequest | Mapping[str, Any] | Iterable[ColdStopCa
         more, arrays["across_configurations"] = _across(readings)
         quantities = more + quantities
     points = sum(len(r.facts.get("points", ())) for _, r in readings)
+    diffractive = any(getattr(s.interaction, "diffractive", None) is not None
+                      for case in states for c in case.request.project.components for s in c.surfaces)
+    left_out = (*_NOT_COUNTED, _OTHER_ORDERS) if diffractive else _NOT_COUNTED
     digest = (states[0].engine_input_hash if not several else
               hash_exact({"configurations": [[c.configuration_id, c.engine_input_hash] for c in states]}))
     return document(
@@ -721,7 +727,7 @@ def cold_stop(cases: ValidationRequest | Mapping[str, Any] | Iterable[ColdStopCa
         completeness=Completeness(
             statement="Each value covers the listed detector points and the direct light of one wavelength. The items below also reach a "
                       "detector and are neither counted nor bounded.",
-            enumerated=points, not_followed=tuple(NotFollowed(item_id=i, reason=r) for i, r in _NOT_COUNTED)))
+            enumerated=points, not_followed=tuple(NotFollowed(item_id=i, reason=r) for i, r in left_out)))
 
 
 def unavailable_quantities(doc: AnalysisResultV1) -> list[tuple[str, str]]:

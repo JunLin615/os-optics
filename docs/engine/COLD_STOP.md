@@ -52,8 +52,9 @@ worst value.
 
 - Mirrors, gratings, freeform and gradient-index parts, because the trace is the
   [direct refracting train](SENSOR_IMAGING.md#not-covered). The detector must be in the ambient medium.
-- Emission of the lenses, coatings and windows, narcissus and other reflections, and scatter. The document lists them under
-  `completeness.not_followed`. The efficiency is a geometric share, not a background flux.
+- Emission of the lenses, coatings and windows, narcissus and other reflections, scatter, and light in the untraced orders of a
+  [diffractive face](PHYSICS_SCOPE.md#p10o-diffractive-phases-on-refracting-faces-refractinteractiondiffractive-project-diffractive).
+  The document lists them under `completeness.not_followed`. The efficiency is a geometric share, not a background flux.
 - Temperature. Everything in front of the cold stop except the scene counts as warm.
 - Noise figures such as NETD.
 

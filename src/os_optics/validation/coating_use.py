@@ -358,6 +358,8 @@ class _Walk:
             return None  # (the chief ray ends on the mount)
         kind = surface.interaction.kind
         here = np.array(point, dtype=np.float64)
+        if surface.interaction.diffractive is not None:
+            return None  # (as a grating: its light goes on in orders this walk does not follow)
         if kind == "refract":
             n1 = self.index(surface.medium_pos if side == POSITIVE else surface.medium_neg)
             n2 = self.index(surface.medium_neg if side == POSITIVE else surface.medium_pos)
@@ -462,6 +464,8 @@ def _branches(hit: SurfaceHit, i: int, walk: _Walk, level: float, every: bool, c
     s = walk.scene.surfaces[i]
     inter = s.interaction
     kind = inter.kind
+    if inter.diffractive is not None:  # (its reflection and other orders are in the ledger; the followed order is traced on)
+        return []
     if kind in ("observe", "absorber", "modulator"):  # (a modulator's face leaves no unfollowed branch: its back stops light)
         return []
     d = np.array(hit.direction, dtype=np.float64)

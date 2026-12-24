@@ -184,7 +184,8 @@ def _line_inputs(reference, observation, instance, medium, band_nm, option):
 
 def _finished_geometry(component, medium, option):
     faces = component.surfaces
-    if (len(faces) != 2 or any(f.geometry != "plane" or f.interaction.kind != "refract" for f in faces)
+    if (len(faces) != 2 or any(f.geometry != "plane" or f.interaction.kind != "refract"
+                              or f.interaction.diffractive is not None for f in faces)
             or any(medium not in (f.medium_positive, f.medium_negative) for f in faces)):
         raise ValueError("a finished-window specification requires a plane-parallel window of this material")
     if any(abs(abs(f.normal[2]) - 1.0) > _AXIAL_NORMAL_TOL for f in faces):

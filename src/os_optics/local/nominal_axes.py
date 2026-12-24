@@ -54,6 +54,7 @@ from ..optics.rays import gradient
 from ..optics.rays.propagation import grin as rods
 from ..optics.surfaces.geometry import intersect
 from ..optics.surfaces.grating import GratingG, diffracted, propagating_orders
+from ..optics.surfaces.diffractive import diffract, transverse
 from ..optics.surfaces.interaction import reflect_dir, refract, thin_lens_dir
 from ..optics.surfaces.tabulated_lens import response_at
 from ..scene.lower import lower_scene
@@ -243,6 +244,12 @@ def _axis(start: np.ndarray, direction: np.ndarray, source_id: str, scene: Any, 
                         medium = after
             elif medium in crystals or medium in rod_of:
                 next_v, end = None, END_NOT_FOLLOWED
+            if next_v is not None and inter.diffractive is not None:
+                n2 = index(medium, hit.point)
+                next_v, _path, ok = diffract(inter.diffractive, wavelength_nm, transverse(surface, hit.point), np.asarray(next_v).reshape(1, 3),
+                                             hit.normal, n2, cfg.zero_vector_tol) if n2 is not None else (None, None, [False])
+                if not bool(ok[0]):
+                    next_v, end = None, END_NOT_FOLLOWED
         elif inter.kind == "diffraction_grating":
             g = inter.grating
             from_positive = float(dot(v, surface.normal)[0]) < 0.0

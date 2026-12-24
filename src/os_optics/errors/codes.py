@@ -145,6 +145,12 @@ class ErrorCode(StrEnum):
     TRANSMISSION_MAP_PHASE_STRUCTURE = "TRANSMISSION_MAP_PHASE_STRUCTURE"
     TRANSMISSION_MAP_VARIES_ACROSS_BEAM = "TRANSMISSION_MAP_VARIES_ACROSS_BEAM"
     TRANSMISSION_MAP_EVANESCENT = "TRANSMISSION_MAP_EVANESCENT"
+    # a diffractive face: it states no relief, so the share of light in the followed order is not known (its power is an upper
+    # bound); the share of the light in its other orders, which are not traced (a notice); its zones are too narrow for the scalar efficiency (an estimate there); the followed order does not propagate
+    DIFFRACTIVE_EFFICIENCY_NOT_STATED = "DIFFRACTIVE_EFFICIENCY_NOT_STATED"
+    DIFFRACTIVE_ORDERS_NOT_TRACED = "DIFFRACTIVE_ORDERS_NOT_TRACED"
+    DIFFRACTIVE_EFFICIENCY_APPROXIMATE = "DIFFRACTIVE_EFFICIENCY_APPROXIMATE"
+    DIFFRACTIVE_ORDER_NONPROPAGATING = "DIFFRACTIVE_ORDER_NONPROPAGATING"
     # a triangle-facet surface outside the traced domain (an open sheet between two media, a crystal, too many patches)
     FACET_SURFACE_NOT_TRACED = "FACET_SURFACE_NOT_TRACED"
     # part of a beam falls beyond a facet patch's edge onto a neighbouring facet: that share is not followed (fate not known)

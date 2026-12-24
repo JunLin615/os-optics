@@ -518,7 +518,7 @@ def _model_issues(train: SequentialTrain, medium: Medium, rays: Rays, losses: Lo
     if losses.bulk and medium.unknown_loss:
         issues.model["BULK_LOSS_NOT_ESTABLISHED"] = "no internal transmission for " + ", ".join(medium.unknown_loss)
     if losses.interfaces and bool((rays.unknown_response & rays.passed).any()):
-        issues.model["INTERFACE_RESPONSE_NOT_ESTABLISHED"] = "a coating or grazing incidence is outside the interface data"
+        issues.model["INTERFACE_RESPONSE_NOT_ESTABLISHED"] = "a coating or grazing incidence is outside the interface data, or a diffractive face states no efficiency"
 
 
 def _undetermined(tally: Tally, issues: Issues) -> None:

@@ -1175,6 +1175,7 @@ polarizer, transmission axis a:      J = a aᵀ
 retarder, retardance δ, fast axis a: J = e^{−iδ/2} a aᵀ + e^{+iδ/2} b bᵀ   (b ⟂ a)
 Faraday rotator, rotation θ about z: J = R(sign(d̂·z) θ)                    (section P10c)
 Diffraction grating, one order: J = diag(√η_TE, √η_TM) in (groove, across)  (section P10d)
+Diffractive phase on a face: J = √η · 1 behind the interface's Fresnel J    (section P10o)
 HWP: δ=π; QWP: δ=π/2; retardance scales δ(λ)=δ₀ λ₀/λ (zero-order) or achromatic
 PBS (thin ideal): transmit p with amplitude √T_p, reflect s with amplitude i√R_s (+ leakage: reflected p −i√R_p,
   transmitted s √T_s); s = ⟂ plane of incidence about the PBS normal (P3: r_p = −r_s convention).
@@ -3558,6 +3559,19 @@ G   = exp(-sum_j p_j^2 z^2 / (2 w0_j^2 (1 + i tau_j)))   (type II: the two funda
   `NONLINEAR_CONVERSION_OUT_OF_SCOPE`: no irradiance, fluence or pulse energy) and a `power_rating_utilization` target of its
   element -- for a pulsed source the harmonic follows the peak power, not the average power, so the continuous-wave value
   would understate its fluence by orders of magnitude.
+* A crystal whose material states no bulk loss converts an amount that is not known: the pass is `UNKNOWN`
+  (`BULK_LOSS_NOT_ESTABLISHED`) and its harmonic is not traced. Other light of the harmonic's wavelength keeps its own numbers:
+  * A `power_W` target with `wavelength_nm` at the harmonic, and without a `path_id`, is decided on an interval where some light of that wavelength
+    has a known power on the plane. The lower end is that power. The harmonic adds at most the pump power that can convert
+    (`converting_power_W`), since conversion creates no power, or its source's launched power where that is not known either
+    ([`_with_open_harmonics`](../../src/os_optics/validation/metrics.py)). The bound holds for every plane, also one the harmonic does not reach:
+    where it goes is not traced. A `source_id` of another source leaves the harmonic out.
+  * The plane's `power_by_wavelength` row keeps the known power with `complete` false, no `untraced_power_W` and a `value_basis` of kind
+    `LOWER_BOUND` whose omitted part names the harmonic ([`_open_harmonic_basis`](../../src/os_optics/validation/observations.py)).
+  * A `coherent_power_W` target stays `UNKNOWN` (the harmonic's field may lower the sum as well as raise it), and so do a power target where no light of
+    that wavelength has a known power on the plane, the harmonic's exit power and the conversion efficiency.
+
+  Tests: [`test_second_harmonic_bulk_loss.py`](../../tests/test_second_harmonic_bulk_loss.py).
 * A slab only: two parallel plane faces. A crystal of another shape is traced as the linear crystal it also is; each pass into it
   reports its conversion `OUT_OF_MODEL_SCOPE` (`NONLINEAR_CONVERSION_OUT_OF_SCOPE`, the reason names the faces) and the powers
   behind its entrance face are out of model scope (`power_out_of_scope_at`): the fundamental's depletion is not computed. Light of a probe trace
@@ -3947,6 +3961,54 @@ at a wavelength's pitch lit at 65.5 deg put in their orders the light they deliv
 256 x 192 pixels under 64 pitches is not resolved, and the run states its values as estimates; ordinary devices carry no flag.
 `tests/test_modulator_normalization.py`: the propagating integral of the pixel, sub-pixel and two-state paths against the independent
 quadrature, and the order tables of steep lossless blazes against 1 (2e-3).
+
+## P10o. Diffractive phases on refracting faces (`RefractInteraction.diffractive`, Project `diffractive`)
+
+A plane, sphere, conic or even asphere that transmits can carry a rotationally symmetric diffractive phase, traced in one order `m`:
+
+    phi(r) = sum_i A_i (r / R)^(2 i)  [rad],    n2 t2 = n1 t1 + m (lambda / 2 pi) (grad phi)_t
+
+`r` is the distance from the face's axis, `R` `normalization_radius_mm`, `A_i` `coefficients_rad`, `t` the part of a unit direction
+along the face. The tracer refracts first and then adds `psi = m lambda phi / 2 pi` as the optical path of a sheet on the same face:
+`t' = t2 + (grad psi)_t / n2` and the optical path grows by `psi`. The two steps together are the equation above. An order with
+`|t'| >= 1` has no direction (`DIFFRACTIVE_ORDER_NONPROPAGATING`).
+
+**Dispersion.** The order's phase is `m` turns per zone at every wavelength, so its optical path grows with the wavelength. Its
+paraxial power is `-m lambda A_1 / (pi R^2)` and its Abbe number `lambda_d / (lambda_F - lambda_C) = -3.45`. The optical path in
+the relief, `(n2 - n1) x depth`, falls behind by a changing number of waves instead. It decides the efficiency and never the direction.
+
+**Efficiency.** With `alpha` the waves of delay the relief gives over one zone, the order carries the share
+
+    eta = sinc^2(m - alpha)                                                       a continuous sawtooth
+    eta = sinc^2(m / N) [sin(pi (alpha - m)) / (N sin(pi (alpha - m) / N))]^2     N equal steps (levels)
+
+of the light the interface transmits (`sinc x = sin(pi x) / (pi x)`). `relief.depth_um` gives `alpha = |n2 - n1| depth / lambda`.
+`relief.design_wavelength_nm` gives `alpha = blaze_order` there and follows the two media's dispersion elsewhere. `blaze_order`
+is the traced order unless stated. The formulas are scalar and hold at normal incidence. The share is the same for every ray and
+polarization. Zones narrower than 10 wavelengths anywhere in the beam get a `DIFFRACTIVE_EFFICIENCY_APPROXIMATE` warning.
+
+**Light that is not traced.** The other orders, and all light the face reflects (the structure diffracts it too), are one sink of the
+power ledger, `UNTRACED_DIFFRACTION_ORDERS`. It may reach any plane: an absorbing plane's upper bound includes it, a transparent plane has no upper
+bound, and `total_power_W` counts the traced light only. `DIFFRACTIVE_ORDERS_NOT_TRACED` states the followed share per face and wavelength.
+Imaging, MTF and spot results describe the followed order. The light of other orders adds a veil that they do not contain.
+
+**No stated relief.** The share is then unknown. `DIFFRACTIVE_EFFICIENCY_NOT_STATED` says so: rays, focal lengths, Gaussian
+states and wavefronts keep their values, all the light behind the face is booked once in the sink above and beam powers are upper bounds.
+`ideal_efficiency: true` states instead that all transmitted light is in the order.
+
+**Gaussian beam.** On the face the beam's optical path is continuous up to `psi`. With `p_i` the beam axes projected along the ray
+onto the face and `m_i` the part of `p_i` across the new direction, `1/q'_i = (1/q_i + h(p_i, p_i) / n) / |m_i|^2`. Here `h` is the second
+derivative of `psi - n (d' - d) . x` along the face, which includes the face's own curvature. Axes with a cross term are
+`GAUSSIAN_TWISTED_ASTIGMATISM`, as at any oblique curved face.
+
+**Refused.** A phase on a mirror, beam splitter, cylinder, axicon, two-variable sag or facet surface, on a face of a crystal or gradient-index
+medium, and in a published catalog. A traced Fresnel reflection of such a face, a cavity through it, a network export
+(`PHASE_UNDEFINED_GRATING`) and the pupil and ghost radiometry analyses are refused too. Not modelled: vector effects, shadowing at the
+zone steps, fabrication errors and the wavefront of the other orders.
+
+References: `tests/test_diffractive_surfaces.py`: positions, directions and optical paths of oblique rays through conic faces against a
+one-step grating-equation trace (1e-9 mm, 1e-12), the Gaussian `q` against ray matrices from neighbouring reference rays (2e-6), both efficiencies against a
+numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number, a hybrid singlet with a chromatic focal shift under 1/40 of the plain one's, and the ledger.
 
 ## P10. Tracer semantics
 
