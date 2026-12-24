@@ -43,9 +43,16 @@ The format:
   ``conic``, ``a2`` .. ``a18`` (even powers of r), ``linear_sag`` (the axicon term, dimensionless;
   also ``a1`` / ``axicon``), ``cylinder_axis``, ``stop``, ``coating``, ``type``, ``glass_manufacturer`` (also
   ``manufacturer``, ``glass_maker``, ``glass_catalog``: the maker or catalogue of the row's glass),
-  ``comment``, ``norm_radius``, ``sag_terms``, ``radius_x``, ``conic_x``, ``radius_of_rotation`` (two-variable sag shapes, below)
-  ``phase_terms``, ``diffraction_order``, ``relief_design_nm``, ``relief_depth_um``, ``relief_levels`` (a diffractive phase, below)
-  and ``decenter_x`` / ``decenter_y`` / ``tilt_x`` / ``tilt_y`` / ``tilt_z`` (accepted only when blank or zero);
+  ``comment``, ``norm_radius``, ``sag_terms``, ``radius_x``, ``conic_x``, ``radius_of_rotation`` (two-variable sag shapes, below),
+  ``phase_terms``, ``diffraction_order``, ``relief_design_nm``, ``relief_depth_um``, ``relief_levels`` (a diffractive phase, below),
+  ``half_width_x`` / ``half_width_y`` (a rectangular clear aperture instead of ``semi_diameter``), ``aperture_decenter_x`` /
+  ``aperture_decenter_y`` (its centre beside the vertex) and ``hole_semi_diameter`` (a mirror's central hole);
+* mirrors: ``MIRROR`` in the ``material`` cell. The medium after the mirror is air, and the spacings after an odd number of
+  mirrors are negative, as light then travels towards -Z;
+* a row of ``type`` ``COORDBRK`` is no surface: it moves the frame of every row after it by ``decenter_x`` / ``decenter_y`` (the
+  file's unit), then the right-handed ``tilt_x``, ``tilt_y`` (about the new Y) and ``tilt_z`` (about the newest Z) in degrees, then its
+  ``thickness`` along the new Z. ``tilts_first`` = ``yes`` reverses the order of all these moves, so the opposite values undo
+  an earlier row. Decentres and tilts on other rows are refused unless blank or zero;
 * two-variable sag shapes, chosen by ``type``:
 
   - ``ZERNIKE`` (also ``SZERNSAG``, ``ZERNIKE_STANDARD``: Noll indices, each term of unit RMS) and ``FZERNSAG`` (also
@@ -93,6 +100,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 
 from .._vendor.shared_contracts.common.sag_shapes import FRINGE, NOLL, PEAK_UNIT, RMS_ORTHONORMAL, SAG_COMBINATION_NOT_SUPPORTED
@@ -121,6 +129,7 @@ from .ir import (
     CoatingRef,
     ConstantIndexDefinition,
     IrDiffractive,
+    IrBreak,
     IrSagShape,
     IrSurface,
     MaterialDefinition,
@@ -133,6 +142,7 @@ from .ir import (
     rounded_vacuum_nm,
     to_mm,
 )
+from .moves import Move, RowFrames
 
 FORMAT_ID = "csv-surface-table/1"
 SURFACES = "surfaces"
@@ -155,15 +165,18 @@ CATALOGUE_TAG_MAX = 64
 IGNORED_DECLARED, IGNORED_BLANK = "DECLARED", "BLANK"
 #: Even-asphere columns (A4 .. A18: the native model's eight polynomial terms).
 ASPHERIC_COLUMNS = ("a4", "a6", "a8", "a10", "a12", "a14", "a16", "a18")
-#: Columns accepted only when blank or zero (coaxial).
-ZERO_ONLY_COLUMNS = ("decenter_x", "decenter_y", "tilt_x", "tilt_y", "tilt_z")
+#: Columns of a coordinate break row, which decentres and turns the frame of every row after it.
+BREAK_COLUMNS = ("decenter_x", "decenter_y", "tilt_x", "tilt_y", "tilt_z", "tilts_first")
+BREAK_TYPES = frozenset({"COORDBRK", "COORDINATE_BREAK"})
+#: The clear aperture as a rectangle, its centre beside the vertex, and a mirror's central hole.
+APERTURE_COLUMNS = ("half_width_x", "half_width_y", "aperture_decenter_x", "aperture_decenter_y", "hole_semi_diameter")
 #: Columns of the two-variable sag shapes.
 SHAPE_COLUMNS = ("norm_radius", "sag_terms", "radius_x", "conic_x", "radius_of_rotation")
 #: Columns of a diffractive phase (with ``norm_radius``).
 PHASE_COLUMNS = ("phase_terms", "diffraction_order", "relief_design_nm", "relief_depth_um", "relief_levels")
 SURFACE_COLUMNS = ("surface", "type", "radius", "curvature", "thickness", "material", "semi_diameter", "mech_semi_diameter",
-                   "conic", "a2", *ASPHERIC_COLUMNS, "linear_sag", "cylinder_axis", "stop", "coating", "comment", *SHAPE_COLUMNS, *ZERO_ONLY_COLUMNS,
-                   "glass_manufacturer", *PHASE_COLUMNS)
+                   "conic", "a2", *ASPHERIC_COLUMNS, "linear_sag", "cylinder_axis", "stop", "coating", "comment", *SHAPE_COLUMNS, *BREAK_COLUMNS,
+                   *APERTURE_COLUMNS, "glass_manufacturer", *PHASE_COLUMNS)
 SURFACE_ALIASES = {
     "surf": "surface", "label": "surface", "surface_type": "type", "r": "radius", "roc": "radius", "c": "curvature",
     "curv": "curvature", "t": "thickness", "thick": "thickness", "distance": "thickness", "glass": "material",
@@ -220,9 +233,9 @@ PLANE_TYPES = frozenset({"PLANE", "FLAT"})
 SPHERE_TYPES = frozenset({"SPHERE", "SPHERICAL"})
 #: Types whose profile has no aspheric polynomial terms (the even-asphere types and a blank type allow them).
 NO_ASPHERE_TYPES = PLANE_TYPES | SPHERE_TYPES | {"STANDARD", "CONIC"} | CYLINDER_TYPES
-#: ``type`` prefixes of surface kinds a coaxial sequential import cannot represent, and why.
+#: ``type`` prefixes of surface kinds this sequential import cannot represent, and why.
 UNSUPPORTED_TYPE_PREFIXES = (
-    (("COORDBRK", "COORDINATE_BREAK", "DECENTER", "TILT"), "a coordinate break (decentre / tilt)"),
+    (("DECENTER", "TILT"), "a decentre or tilt of its own (write a COORDBRK row before the surfaces it moves)"),
     (("NSC", "NON_SEQUENTIAL", "NONSEQ"), "a non-sequential surface"),
     (("GRIN", "GRADIENT", "GRADIUM"), "a gradient-index medium"),
     (("DIFFRACT", "GRATING", "BINARY", "HOLOGRAM", "DOE", "KINOFORM"), "a diffractive surface other than a rotationally symmetric phase on a glass surface (type DIFFRACTIVE)"),
@@ -632,17 +645,25 @@ class _Reader:
         return rows
 
 
+def _kind(row: _Row) -> str:
+    return row.raw("type").upper().replace(" ", "_").replace("-", "_")
+
+
+def _is_break(row: _Row) -> bool:
+    return _kind(row) in BREAK_TYPES
+
+
 def _surface_type(row: _Row) -> str:
-    kind = row.raw("type").upper().replace(" ", "_").replace("-", "_")
+    kind = _kind(row)
     if kind in SUPPORTED_TYPES:
         return kind
     for prefixes, what in UNSUPPORTED_TYPE_PREFIXES:
         if kind.startswith(prefixes):
-            row.problems.add(E.UNSUPPORTED_FEATURE, f"surface type {row.raw('type')!r} is {what}, which a coaxial sequential import "
-                             "does not represent", row.at("type"))
+            row.problems.add(E.UNSUPPORTED_FEATURE, f"surface type {row.raw('type')!r} is {what}, which this import does not "
+                             "represent", row.at("type"))
             return kind
     row.problems.add(E.VALUE_INVALID, f"unknown surface type {row.raw('type')!r}; leave it blank or use STANDARD, PLANE, CONIC, "
-                     "EVENASPH, AXICON, CYLINDER, ZERNIKE, FZERNSAG, XY_POLY, BICONIC, TOROIDAL or DIFFRACTIVE", row.at("type"))
+                     "EVENASPH, AXICON, CYLINDER, ZERNIKE, FZERNSAG, XY_POLY, BICONIC, TOROIDAL, DIFFRACTIVE or COORDBRK", row.at("type"))
     return kind
 
 
@@ -765,9 +786,9 @@ class _SurfaceReader:
                 return None
             return MaterialRef(VACUUM_NAME, row.at("material"))
         if name in MIRROR_NAMES:
-            row.problems.add(E.UNSUPPORTED_FEATURE, "a reflecting surface in the sequence is not imported; import the "
-                             "refracting groups on each side and place a mirror component between them", row.at("material"))
-            return None
+            if maker is not None:
+                row.problems.add(E.VALUE_INVALID, "a mirror has no glass_manufacturer; leave it blank", row.at("glass_manufacturer"))
+            return None  # (the medium after a mirror is air)
         if maker is not None and _not_ascii(maker) is not None:
             row.problems.add(E.VALUE_INVALID, f"glass_manufacturer must be printable ASCII: {_not_ascii(maker)}", row.at("glass_manufacturer"))
             return None
@@ -796,12 +817,56 @@ class _SurfaceReader:
             return None
         return MaterialRef(rest, row.at("material"), manufacturer=prefix)
 
-    def zero_only(self, row: _Row) -> None:
-        for column in ZERO_ONLY_COLUMNS:
-            value = row.number(column)
-            if value is not None and value != 0:
-                row.problems.add(E.UNSUPPORTED_FEATURE, f"{column} = {row.raw(column)} is a decentre or tilt. This import is coaxial. "
-                                 "Place a decentred or tilted group as its own component.", row.at(column))
+    def no_break(self, row: _Row) -> None:
+        for column in BREAK_COLUMNS:
+            if _flag(row, column) if column == "tilts_first" else row.number(column):
+                row.problems.add(E.UNSUPPORTED_FEATURE, f"{column} = {row.raw(column)} stands on a surface row. Decentres and tilts have rows of "
+                                 "their own: write a COORDBRK row before the surfaces it moves, and one behind them that moves back", row.at(column))
+
+    def coordinate_break(self, row: _Row, label: str) -> tuple[Move, Decimal]:
+        """A coordinate break row: the move, and the spacing along the new Z axis."""
+
+        for column in SURFACE_COLUMNS:
+            if column not in {"surface", "type", "thickness", "comment", *BREAK_COLUMNS} and row.raw(column) != "" and _decimal(row.raw(column)) != 0:
+                row.problems.add(E.VALUE_INVALID, f"{column} does not belong to a coordinate break: it moves the frame and is no surface",
+                                 row.at(column))
+        values = {column: row.number(column) or Decimal(0) for column in ("thickness", *BREAK_COLUMNS[:5])}
+        where = row.location
+        return Move(label, where, (to_mm(values["decenter_x"], self.unit), to_mm(values["decenter_y"], self.unit), Decimal(0)),
+                    (values["tilt_x"], values["tilt_y"], values["tilt_z"]), _flag(row, "tilts_first")), to_mm(values["thickness"], self.unit)
+
+    def aperture(self, row: _Row, mirror: bool, stop: bool) -> dict:
+        """The clear aperture as ``IrSurface`` fields: ``semi_diameter``, or a rectangle by its half widths, about the vertex or
+        beside it, and a mirror's central hole."""
+
+        half = tuple(self.length(row, c, row.positive(c)) for c in APERTURE_COLUMNS[:2])
+        centre = tuple(self.length(row, c, row.number(c)) or Decimal(0) for c in APERTURE_COLUMNS[2:4])
+        hole = self.length(row, "hole_semi_diameter", row.positive("hole_semi_diameter"))
+        found: dict = {}
+        if any(row.raw(c) != "" for c in APERTURE_COLUMNS[:2]):
+            for column in APERTURE_COLUMNS[:2]:
+                if row.raw(column) == "":
+                    row.problems.add(E.FIELD_MISSING, "a rectangular clear aperture has half_width_x and half_width_y", row.at(column))
+            if row.raw("semi_diameter") != "":
+                row.problems.add(E.VALUE_INVALID, "give semi_diameter for a round clear aperture or the two half widths for a rectangular one, not both",
+                                 row.at("semi_diameter"))
+            if all(half):
+                found = {"clear_half_widths_mm": half, "clear_semi_diameter_mm": (half[0] ** 2 + half[1] ** 2).sqrt()}  # type: ignore[operator]
+        else:
+            clear = row.positive("semi_diameter", required=True, what="the clear semi-diameter (radius of the clear aperture)")
+            found = {"clear_semi_diameter_mm": self.length(row, "semi_diameter", clear) or Decimal(0)}
+        if any(centre):
+            found["aperture_center_mm"] = centre
+        if ("aperture_center_mm" in found or "clear_half_widths_mm" in found) and not mirror and not stop:
+            column = next(c for c in APERTURE_COLUMNS[:4] if row.raw(c) != "")
+            row.problems.add(E.UNSUPPORTED_FEATURE, "a rectangular or decentred clear aperture is read on a mirror or an aperture stop in air", row.at(column))
+        if hole is not None:
+            if not mirror:
+                row.problems.add(E.UNSUPPORTED_FEATURE, "only a mirror can have a central hole", row.at("hole_semi_diameter"))
+            elif not hole < found.get("clear_semi_diameter_mm", hole + 1):
+                row.problems.add(E.VALUE_INVALID, "hole_semi_diameter must be smaller than the clear aperture", row.at("hole_semi_diameter"))
+            found["hole_radius_mm"] = hole
+        return found
 
     def _terms(self, row: _Row, column: str = "sag_terms") -> list[tuple[str, Decimal, str]]:
         """The ``name=value`` entries of ``column``, separated by ``;``."""
@@ -920,10 +985,12 @@ class _SurfaceReader:
                              tuple(terms.get(i, Decimal(0)) for i in range(1, max(terms) + 1)), 1 if order is None else order,
                              design, depth, levels)
 
-    def surface(self, row: _Row, label: str, has_curvature: bool, last: bool = False) -> IrSurface:
+    def surface(self, row: _Row, label: str, has_curvature: bool, last: bool = False, signed: bool = False) -> IrSurface:
+        """``signed``: the table has mirrors or coordinate breaks, so a spacing may be negative."""
+
         problems_before = len(row.problems.items)
         kind = _surface_type(row)
-        self.zero_only(row)
+        self.no_break(row)
         radius = self.radius(row, has_curvature)
         conic = row.number("conic", what="a conic constant")
         if conic is not None and conic == 0:
@@ -976,21 +1043,24 @@ class _SurfaceReader:
                              "infinite distance", row.at("thickness"))
         else:
             thickness = row.number("thickness", what="the distance to the next surface")
-            if thickness is not None and not thickness > 0:
-                row.problems.add(E.THICKNESS_INVALID, f"thickness {thickness_raw} must be positive (surfaces follow each other along +Z)",
+            if thickness is not None and not thickness > 0 and not signed:
+                row.problems.add(E.THICKNESS_INVALID, f"thickness {thickness_raw} must be positive (without mirrors or coordinate breaks the surfaces follow each "
+                                 "other along +Z)",
                                  row.at("thickness"))
                 thickness = None
-        clear = row.positive("semi_diameter", required=True, what="the clear semi-diameter (radius of the clear aperture)")
+        mirror = row.raw("material").upper() in MIRROR_NAMES
+        stop = label.upper() in STOP_LABELS or _flag(row, "stop")
+        aperture = self.aperture(row, mirror, stop)
         mechanical = row.positive("mech_semi_diameter")
         coating_raw = row.raw("coating").upper()
         coating = None if coating_raw in UNCOATED_WORDS else CoatingRef(coating_raw, row.at("coating"))
         comment = row.raw("comment") or None
         return IrSurface(
-            label=label, location=row.location, clear_semi_diameter_mm=self.length(row, "semi_diameter", clear) or Decimal(0),
+            label=label, location=row.location, **{"clear_semi_diameter_mm": Decimal(0), **aperture},
             radius_mm=radius, conic=conic, aspheric_mm=aspheric, linear_sag=linear, cylinder_axis=axis, sag=shape, diffractive=diffractive,
             thickness_mm=self.length(row, "thickness", thickness), material=self.material(row),
             mechanical_semi_diameter_mm=self.length(row, "mech_semi_diameter", mechanical),
-            is_stop=label.upper() in STOP_LABELS or _flag(row, "stop"), coating=coating, comment=comment,
+            is_stop=stop, is_mirror=mirror, coating=coating, comment=comment,
         )
 
     def object_space(self, row: _Row) -> ObjectSpace:
@@ -1208,6 +1278,9 @@ def read_csv_surface_table(text: str, *, default_unit: str = "mm", requested_uni
     labels: dict[str, int] = {}
     real_rows = [r for r in rows if r.raw("surface") != "" and r.raw("surface").upper() not in OBJECT_LABELS | IMAGE_LABELS]
     last_row = real_rows[-1] if real_rows else None
+    moved = any(_is_break(r) for r in real_rows)
+    signed = moved or any(r.raw("material").upper() in MIRROR_NAMES for r in real_rows)
+    frames = RowFrames()
     for position, row in enumerate(rows):
         label = row.raw("surface")
         if label == "":
@@ -1237,11 +1310,19 @@ def read_csv_surface_table(text: str, *, default_unit: str = "mm", requested_uni
         if key in IMAGE_LABELS:
             image = row.location
             continue
-        surfaces.append(surfaces_reader.surface(row, label, has_curvature, last=row is last_row))
+        if _is_break(row):
+            move, spacing = surfaces_reader.coordinate_break(row, label)
+            frames.move(move)
+            frames.advance(spacing)
+            continue
+        surfaces.append(surfaces_reader.surface(row, label, has_curvature, last=row is last_row, signed=signed))
         surface_rows.append(row)
+        if moved:
+            frames.place(surfaces[-1])
+            frames.advance(surfaces[-1].thickness_mm or Decimal(0))
     if not surfaces and not reader.problems:
         reader.problems.add(E.SURFACE_ORDER_INVALID, "the surface table has no real surface (only object / image rows)", header_where)
-    for row in surface_rows[:-1]:
+    for row in surface_rows if last_row is not None and _is_break(last_row) else surface_rows[:-1]:
         if row.raw("thickness") == "":
             reader.problems.add(E.FIELD_MISSING, "thickness is required here; give the distance to the next surface", row.at("thickness"))
     materials = _materials(reader, wavelengths_in)
@@ -1252,12 +1333,20 @@ def read_csv_surface_table(text: str, *, default_unit: str = "mm", requested_uni
             f"and {air.pressure_pa} Pa) and are read as vacuum wavelengths (shared air model, to {VACUUM_WAVELENGTH_QUANTUM_NM} nm)",
             SourceLocation(section=COATINGS)))
     reader.problems.raise_if_any()
+    before_image: tuple[IrBreak, ...] = ()
+    if moved:
+        end = surfaces[-1].thickness_mm
+        surfaces, before_image = frames.surfaces, tuple(frames.breaks)
+        if end is None:
+            surfaces[-1] = replace(surfaces[-1], thickness_mm=None)  # (no stated image distance, or an image at infinity)
+        if frames.lead_mm and object_space is not None and object_space.distance_mm is not None:
+            object_space = replace(object_space, distance_mm=object_space.distance_mm + frames.lead_mm)
     return Prescription(
         source_format=FORMAT_ID, source_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(), input_unit=unit,
         surfaces=tuple(surfaces), name=name, object=object_space, image=image, materials=materials, coatings=coatings, band_nm=band,
         warnings=tuple(reader.warnings), image_at_infinity=reader.image_at_infinity, edge_limits=edge_limits,
         wavelengths_in=wavelengths_in, environment=environment, glass_catalogs=glass_catalogs,
-        ignored_columns=tuple(reader.ignored),
+        ignored_columns=tuple(reader.ignored), breaks_before_image=before_image,
     )
 
 

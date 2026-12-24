@@ -38,10 +38,12 @@ from .imaging_otf import combine_transfer
 from .pupil_transfer import (
     Box,
     Chief,
+    Found,
     Issues,
     LineTransfer,
     Losses,
     Tally,
+    arriving,
     blocked_by,
     chief_ray,
     direction_box,
@@ -132,6 +134,7 @@ class _Pupil:
     boxes: list[Box | None]
     searches: list[Tally]
     blocked: list[dict[str, float] | None]
+    arriving: list[Box | None]  # directions on the sensor
 
     @property
     def dark(self) -> bool:
@@ -154,7 +157,7 @@ class _Field:
     directions: Array  # (axis, uv): unit frequency vectors on the sensor
     frequencies: tuple[float, ...]  # the requested ones, then with a detector the Nyquist frequency of each axis
     pupils: list[_Pupil] = field(default_factory=list)  # per trace
-    reverse: dict[tuple[int, float], Box | None] = field(default_factory=dict)  # directions of the light, per shift and wavelength
+    reverse: dict[tuple[int, int], Found] = field(default_factory=dict)  # directions of the light at the reference point, per (colour, shift)
     levels: list[_Level] = field(default_factory=list)
 
     def pupil(self, ready: _Ready, shift: int) -> _Pupil | None:
@@ -199,19 +202,21 @@ def _field(ready: _Ready, spec: SensorFieldV1) -> _Field:
     return _Field(spec, frame, chief, directions, frequencies)
 
 
-def _find(ready: _Ready, item: _Field) -> None:
+def _find(ready: _Ready, item: _Field, level: _Level) -> None:
     """Locate the lit pupil of every colour once per trace, or prove that there is none. A body between two sensor positions can
     block one of them only, so positions that do not share their rays are searched on their own."""
 
     if item.pupils:
         return
     for members in ready.traces:
-        train, pupil = ready.moved[members[0]], _Pupil([], [], [])
+        train, pupil = ready.moved[members[0]], _Pupil([], [], [], [])
         for medium in ready.media:
-            box, tally = launch_box(train, medium, item.frame)
-            pupil.boxes.append(box)
-            pupil.searches.append(tally)
-            pupil.blocked.append(blocked_by(train, medium, item.frame) if box is None else None)
+            found = launch_box(train, medium, item.frame)
+            level.traced += found.traced
+            pupil.boxes.append(found.box)
+            pupil.searches.append(found.tally)
+            pupil.blocked.append(blocked_by(train, medium, item.frame) if found.box is None else None)
+            pupil.arriving.append(arriving(train, found))
         item.pupils.append(pupil)
 
 
@@ -278,6 +283,23 @@ def _trace_transfer(ready: _Ready, item: _Field, level: _Level, trace: int, pupi
         level.transfer_issues[shift] = issues
 
 
+def _light(ready: _Ready, item: _Field, level: _Level, colour: int, shift: int) -> Found | None:
+    """The directions from which one colour reaches the reference point of a sensor position. ``None`` for a field proven blocked.
+
+    Each position is searched from the directions of the field's light, which positions without a body between them share."""
+
+    if (colour, shift) in item.reverse:
+        return item.reverse[colour, shift]
+    members = next(m for m in ready.traces if shift in m)
+    pupil = item.pupils[ready.traces.index(members)]
+    if pupil.blocked[colour] is not None:
+        return None
+    found = direction_box(ready.moved[shift], ready.media[colour], item.chief[shift].uv, pupil.arriving[colour])  # type: ignore[union-attr]
+    level.traced += found.traced
+    item.reverse[colour, shift] = found
+    return found
+
+
 def _irradiance(ready: _Ready, item: _Field, level: _Level) -> None:
     """Fill the level's projected irradiance at the reference chief-ray point of every sensor shift."""
 
@@ -290,17 +312,17 @@ def _irradiance(ready: _Ready, item: _Field, level: _Level) -> None:
             issues.numerical[CHIEF_RAY_UNDEFINED] = "no ray through the stop centre reaches the sensor"
             level.irradiance.append(None)
             continue
-        for medium in ready.media:
-            key = i, medium.wavelength_nm
-            if key not in item.reverse:
-                item.reverse[key] = direction_box(train, medium, chief.uv)[0]
-            box = item.reverse[key]
-            if box is None:
-                nothing = Issues(numerical={PUPIL_NOT_FOUND: "no sampled direction reaches this sensor point"})
+        for k, medium in enumerate(ready.media):
+            found = _light(ready, item, level, k, i)
+            if found is None or found.box is None:
+                nothing = Issues(numerical={PUPIL_NOT_FOUND: "no sampled direction reaches this sensor point" if found is not None else
+                                            "clear apertures or absorbers stop all of the field's light"})
                 _merge(issues, nothing, f"{medium.wavelength_nm:g} nm")
                 colours.append((None, nothing))
                 continue
-            row = irradiance(train, medium, chief.uv, box, level.samples, ready.losses)
+            row = irradiance(train, medium, chief.uv, found.box, level.samples, ready.losses, found.lit)
+            if row.lit is not None:  # the next density needs rays only beside this one's light
+                item.reverse[k, i] = found._replace(lit=row.lit)
             light.append(row)
             colours.append((row.projected_sr if row.issues.clean else None, row.issues))
             level.traced += row.traced
@@ -322,8 +344,8 @@ def _compute(ready: _Ready, item: _Field, samples: int, clock: Clock | None, *, 
         level.irradiance_issues = [Issues(model={code: message}) for _ in ready.moved]
         level.irradiance = [None for _ in ready.moved]
         return level
+    _find(ready, item, level)
     if transfer:
-        _find(ready, item)
         _transfer(ready, item, level)
     if ready.ask.relative_illumination:
         _irradiance(ready, item, level)

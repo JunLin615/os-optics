@@ -1085,6 +1085,10 @@ class _Lowering:
                                   "Check the signed spacings of the intervening reference planes.", groups[0].surfaces[0].location)
         if not self.rx.leaves_axis:  # (off the axis the light passes beside earlier elements; ``project.py`` follows it instead)
             self.check_folded_path(groups, at[-1].z_mm)
+        lone = next((g for g in groups if g.kind == "MIRROR"), None)
+        if lone is not None and self.resolved.band is None:
+            self.problems.add(E.FIELD_MISSING, "no glass and no coating gives this design a wavelength band: state one (in a CSV table "
+                              "wavelength_min_nm and wavelength_max_nm, or the wavelength_band_nm option)", lone.surfaces[0].location)
         if self.problems:
             return None
         for group in groups:

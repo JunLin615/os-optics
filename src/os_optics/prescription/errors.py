@@ -31,7 +31,7 @@ class PrescriptionErrorCode(StrEnum):
     ``SURFACE_ORDER_INVALID`` (the object surface is not first, the image surface not last, a repeated label, no
     surface).
 
-    Physics: ``THICKNESS_INVALID`` (a zero or negative spacing between two surfaces, an infinite spacing after a surface
+    Physics: ``THICKNESS_INVALID`` (a zero or negative spacing between two surfaces of a design without mirrors or tilts, an infinite spacing after a surface
     other than the object and the last surface),
     ``GLASS_UNKNOWN`` (a material that is neither defined in the file nor published in the catalog),
     ``GLASS_AMBIGUOUS`` (a name that matches several published materials), ``MATERIAL_INVALID`` (a material definition
@@ -42,9 +42,9 @@ class PrescriptionErrorCode(StrEnum):
     smaller than the clear semi-diameter), ``SURFACES_INTERSECT`` (two consecutive surfaces meet inside their clear
     aperture), ``EDGE_INVALID`` (a mechanical semi-diameter smaller than the clear one, a surface that does not reach the
     element's outline, glass of zero or negative thickness at the outline), ``BODIES_INTERSECT`` (two consecutive
-    elements, or an element and an aperture-stop plate, overlap), ``UNSUPPORTED_FEATURE`` (decentres and tilts, coordinate
-    breaks, non-sequential surfaces, gradient index, gratings, holograms, a diffractive phase on a mirror or in air, mirrors, an ``a2`` term, object or image space
-    that is not air, a coated surface with air on both sides -- a coated aperture stop included --, more surfaces or
+    elements, or an element and an aperture-stop plate, overlap), ``UNSUPPORTED_FEATURE`` (a decentre or tilt inside one
+    element, non-sequential surfaces, gradient index, gratings, holograms, a diffractive phase on a mirror or in air, mirrors in glass,
+    object or image space that is not air, a coated surface with air on both sides -- a coated aperture stop included --, more surfaces or
     elements than a model holds).
 
     Result: ``MODEL_INVALID`` (the imported model is refused by the Project contract -- the message is the contract's),
