@@ -448,6 +448,10 @@ def test_the_sequential_trace_of_imaging_follows_the_order_both_ways():
     assert np.cross(back.direction, -directions) == pytest.approx(np.zeros((3, 3)), abs=1e-12)
     assert back.interface_power() == pytest.approx(rays.interface_power(), rel=1e-12)
 
+    ahead = train.continue_rays(medium, points, directions)
+    ok, hits = train.continue_back(medium, ahead.point, -ahead.direction)
+    assert ok.all() and np.array(hits) == pytest.approx(np.array(ahead.hits), abs=1e-9)
+
 
 def quantity(document, name):
     (value,) = {q["value"] for q in document["quantities"] if q["quantity_id"].endswith(name)}

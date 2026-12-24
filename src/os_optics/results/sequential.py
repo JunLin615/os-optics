@@ -557,6 +557,34 @@ class SequentialTrain:
         rel = point - image.origin
         return Continued(ok, np.column_stack((dot(rel, image.u_axis), dot(rel, image.v_axis))), d, point, tuple(hits))
 
+    def continue_back(self, medium: Medium, points: Array, directions: Array, first: int = 0) -> tuple[Mask, tuple[Array, ...]]:
+        """``continue_rays`` against the light: from the sensor through every face down to index ``first``.
+
+        Returns the rays with a defined route and the local ``(u, v)`` at the faces from ``first`` on, in vertex order."""
+
+        p, d = points, directions
+        ok = np.ones(len(p), dtype=bool)
+        hits = []
+        with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+            for i in range(len(self._smooth) - 1, first - 1, -1):
+                face = self._smooth[i]
+                t, a, b, valid = _continue_to(face, p, d)
+                ok &= valid
+                t, a, b = np.where(ok, t, 0.0), np.where(ok, a, 0.0), np.where(ok, b, 0.0)
+                hits.append(np.where(ok[:, None], np.column_stack((a, b)), np.nan))
+                p = p + t[:, None] * d
+                if face.interaction.kind == "aperture_stop":
+                    continue
+                normal = sg.local_normals(face, a, b)
+                if face.interaction.diffractive is not None:
+                    d, _, propagates = diffract(face.interaction.diffractive, medium.wavelength_nm, transverse(face, p), d, normal,
+                                                medium.indices[i + 1], self.cfg.zero_vector_tol)
+                    ok &= propagates
+                res = refract(d, normal, medium.indices[i + 1], medium.indices[i], self.cfg.zero_vector_tol)
+                ok &= ~res.tir & (dot(res.d_out, self.axis) < 0)
+                d = np.where(ok[:, None], res.d_out, d)
+        return ok, tuple(hits[::-1])
+
 
 def _joined(parts: list[Rays]) -> Rays:
     columns = {f.name: np.concatenate([getattr(r, f.name) for r in parts]) for f in fields(Rays) if f.name != "fields"}

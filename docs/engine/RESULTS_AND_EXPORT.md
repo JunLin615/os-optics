@@ -1512,6 +1512,11 @@ reverse pupil integration at a fixed image point, and independent forward annulu
 [Sensor imaging of an assembled lens](SENSOR_IMAGING.md) covers the polychromatic transfer, relative illumination and
 distortion at stated fields of a lens with tilted or decentred elements, with its request, report, status rules and limits.
 
+## Exit pupil and cold stop
+
+[Exit pupil and cold stop](COLD_STOP.md) covers the exit pupil of an infrared lens, the warm share of what a cooled detector sees and
+the share of the beam its cold stop cuts, for every configuration of a design.
+
 ## Imaging analysis
 
 `RunResults.imaging(monitor, request=None)`, `os-optics results imaging RUN --monitor ID [--request R.json] [--format json|text]` and `json_api.run_results(files, {"kind": "imaging", "monitor", "request"})`

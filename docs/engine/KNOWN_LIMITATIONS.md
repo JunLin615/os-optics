@@ -167,6 +167,8 @@ behind it. Section letters are kept so that references to them stay valid.
 * **Sensor imaging.** `project sensor-imaging` and `results sensor-imaging` follow direct light from infinity through refracting faces in order. Mirrors, gratings, freeform and
   toroidal faces, gradient or birefringent media, ghosts and scattered light are outside the model. A field counts as blocked only when circular
   apertures or flat circular absorbers are proven to stop all of it. Otherwise a field without light stays unknown. See [its limits](SENSOR_IMAGING.md#not-covered).
+* **Cold stop.** `project cold-stop` follows direct light of one wavelength through refracting faces. The emission of lenses and windows, narcissus and scatter
+  are listed as not followed, and no noise or background flux is computed. See [its limits](COLD_STOP.md#not-covered).
 * **Central obstruction.** A chief ray on a central obstruction transmits the annulus with its exact Gaussian power; behind it the annulus is traced as geometric
   rays with the chief ray as reference axis, bounded paraxially by the envelope of the unobstructed Gaussian beam and by the image of the opening that cut it.
   Its Gaussian metrics and the phase on the axis are out of model scope, diffraction by the obstruction (annular PSF, Poisson spot) is not modelled, and when a
