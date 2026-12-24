@@ -363,6 +363,28 @@ class UntracedBranch:
 
 
 @dataclass(frozen=True)
+class TurnedShare:
+    """The part of a traced beam that a surface beside its chief ray meets and turns (``FootprintBounds.turn_aside``): a mirror, a
+    lens or plate face, a splitter, any physical surface but one that stops all light. At most ``power_W`` of the beam's
+    ``beam_power_W`` meets ``surface_id``. It arrives there in ``medium`` from within ``radius_mm`` (``inf``: not bounded) of the line from ``start``
+    along ``direction`` (unit), in directions within ``reach_rad`` of it. ``validation/turned_light.py`` follows it to the
+    observation planes it may reach."""
+
+    source_id: str
+    spectral_index: int
+    wavelength_nm: float
+    path_id: str
+    surface_id: str
+    power_W: float
+    beam_power_W: float
+    medium: str
+    start: Array
+    direction: Array
+    radius_mm: float
+    reach_rad: float
+
+
+@dataclass(frozen=True)
 class ProbeOutcome:
     """What a probe trace of one ``UntracedBranch`` did: its crossings of observation planes (counted or not) and where its
     power left the probe's beams (``traced`` False: the probe budget was spent before it, nothing is known)."""
@@ -393,6 +415,8 @@ class TraceOutput:
     surface_hits: list[SurfaceHit] = field(default_factory=list)
     # transparent planes part of a traced beam crosses on a leg its chief ray does not cross them on (``PartialCrossing``)
     partial_crossings: list[PartialCrossing] = field(default_factory=list)
+    # the parts of the traced beams that surfaces beside their chief rays turn out of them (``TurnedShare``)
+    turned_shares: list[TurnedShare] = field(default_factory=list)
     # per source line (source_id, spectral_index): the total power of the branches of light the trace left out as negligible
     # for its line (each at most ``negligible_power_fraction`` x the line input, or the line's ``follow_W`` level; not
     # followed): wherever it goes, its field may still add to the light of its line (the exposures bound it by its
