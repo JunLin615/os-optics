@@ -13,6 +13,8 @@ For the one wheel and the one sdist in DIST_DIR (default version: src/os_optics/
   holds only ``src/os_optics/``, ``docs/engine/README.md``, ``LICENSE``, ``pyproject.toml``, ``PKG-INFO`` and hatchling's ``.gitignore``; neither
   carries tests, compiled caches, a catalog release, the earlier ``opensci_engine`` package or a reference to a
   repository of the owner other than the public ``os-optics``, ``os-optics-kit``, ``os-optics-lens`` and ``os-optics-lc``;
+* the long description (the PyPI page, from ``docs/engine/README.md``) has no relative links: on PyPI there is no
+  repository to resolve them against, so each link is absolute or an in-page ``#`` anchor;
 * ``identity.json``, when present (``scripts/build_dist.py``): every file's SHA-256 and size, and the Engine build id
   recomputed from the wheel.
 
@@ -54,6 +56,11 @@ FORBIDDEN_TEXT = (
 PUBLIC_REPOSITORIES = {"os-optics", "os-optics-kit", "os-optics-lens", "os-optics-lc"}  # the public companion repositories
 REPOSITORY_REFERENCE = re.compile(r"JunLin615/([A-Za-z0-9_.-]+)")
 TEXT_SUFFIXES = {".py", ".json", ".toml", ".txt", ".md", ".html", ".css", ".js", ".typed", ""}
+#: A Markdown inline link target, a reference definition, or an HTML ``href`` / ``src``; code is removed first.
+LINK_TARGET = re.compile(r"\]\(\s*<?([^)\s>]+)|^\s{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)|\b(?:href|src)\s*=\s*[\"']([^\"']+)",
+                         re.MULTILINE)
+CODE = re.compile(r"^(```|~~~).*?^\1[ \t]*$|`[^`\n]*`", re.MULTILINE | re.DOTALL)
+SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 SDIST_TOP = ("src/os_optics/", "docs/engine/README.md", "LICENSE", "pyproject.toml", "PKG-INFO", ".gitignore")
 
 
@@ -73,7 +80,20 @@ def metadata_problems(text: str, where: str, version: str) -> list[str]:
         problems.append(f"{where}: Project-URL is {urls!r}, expected {URLS!r}")
     if "Classifier: License ::" in text:
         problems.append(f"{where}: a licence classifier beside License-Expression")
-    return problems
+    return problems + description_problems(text, where)
+
+
+def relative_links(markdown: str) -> list[str]:
+    """The link targets of ``markdown`` that need a repository to resolve: neither absolute nor an in-page anchor."""
+    text = CODE.sub("", markdown)
+    targets = (next(group for group in match.groups() if group) for match in LINK_TARGET.finditer(text))
+    return [target for target in targets if not target.startswith("#") and not SCHEME.match(target)]
+
+
+def description_problems(text: str, where: str) -> list[str]:
+    body = Parser().parsestr(text).get_payload()
+    return [f"{where}: the description links to {target!r}, which does not resolve on PyPI"
+            for target in relative_links(body if isinstance(body, str) else "")]
 
 
 def member_problems(name: str, data: bytes) -> list[str]:
