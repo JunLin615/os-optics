@@ -253,8 +253,9 @@ def test_a_customer_table_of_any_accepted_size_derives_and_a_larger_one_is_refus
 
 def test_the_documented_project_pose_recipe_lays_keck_horizontal_at_the_beam_height(projects, tmp_path):
     """#145: the PROJECT_POSE recipe of docs/en/assembly-plan.md -- a quarter turn about the axis the components are spread
-    along, pivot selection_centroid, then a translation by minus the mean origin height -- clears Keck's height findings:
-    no PLACEMENT_ABOVE_HEIGHT_RANGE and no PLACEMENT_BELOW_BOARD remain (only the span beside the board)."""
+    along, pivot selection_centroid, then a translation by minus the mean origin height -- puts Keck's origins at the beam
+    height: no PLACEMENT_ABOVE_HEIGHT_RANGE remains, and PLACEMENT_BELOW_BOARD only for the bodies of its mirrors, metres
+    in diameter (#141), beside the span off the board."""
     project, catalog_file, _ = projects["keck"]
     components = json.loads(project.read_text(encoding="utf-8"))["components"]
     ids = [c["instance_id"] for c in components]
@@ -272,5 +273,5 @@ def test_the_documented_project_pose_recipe_lays_keck_horizontal_at_the_beam_hei
     for c in json.loads(turned.read_text(encoding="utf-8"))["components"]:
         assert abs(c["nominal_pose"]["position_mm"][2]) < 10.0  # the axis at design z = 0 (the sources' 8 mm field offset)
     code, again = run("assembly", "plan", "derive", str(turned), "--from", plan, catalog=catalog_file)
-    assert code == 0 and again["status"] == "READY_WITH_WARNINGS", again
-    assert set(codes(again)) == {OUTSIDE}
+    assert code == 1 and again["status"] == "HAS_ERRORS", again
+    assert set(codes(again)) == {OUTSIDE, BELOW} and codes(again)[BELOW] == 2

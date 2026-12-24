@@ -46,14 +46,20 @@ os-optics assembly plan derive project.json --out plan --customer-table 600 450 
 
 若尺寸上限排除了所有可用面包板，这条推导路径会重新考虑全部可用面包板。请在采购前核对所选尺寸。对只有锚点的方案，`set_board` 的 `recentre: true` 也按非光源零件的原点居中，只有光源时才使用全部原点。若安装失败且没有支架落位，候选方案也按同样的原点范围选板，并保留安装错误。
 
-你自己放置的零件按其原点与面包板比对。低于面包板顶面是错误（`PLACEMENT_BELOW_BOARD`），超出面包板是警告（`PLACEMENT_OUTSIDE_BOARD`，光源可以放在面包板旁边），高于面包板硬件能达到的最高光束高度是警告（`PLACEMENT_ABOVE_HEIGHT_RANGE`）。`details.changes` 列出能消除各发现项的改动。
+你自己放置的零件会与面包板比对：
 
-- `PROJECT_POSE`：在 Project 中转动或移动设计，然后重新推导。对于沿 +Z 排列的导入设计，先转动四分之一圈使光轴水平，再向下移动，使光轴位于设计 z = 0（方案把它放在面包板以上 `--beam-height-mm` 处）：`os-optics project update project.json --ops turn.json -o project.json`，其中 `turn.json` 为 `[{"op": "transform", "selector": {"ids": ["SRC1", "SRC2", "M1", "M2"]}, "rotation": {"axis": [1, 0, 0], "angle_deg": 90}, "pivot": "selection_centroid"}, {"op": "transform", "selector": {"ids": ["SRC1", "SRC2", "M1", "M2"]}, "translation_mm": [0, 0, -H]}]`（列出所有部件），然后运行 `os-optics assembly plan derive project.json --from plan`。绕零件分布所沿的水平轴转动（光源沿 X 偏开的望远镜取 `[1, 0, 0]`），这样分布仍保持水平。`H` 是转动前各零件原点设计 z 的平均值：绕其质心转动后，光轴仍在这一高度；
-- `BEAM_HEIGHT`（仅当单独改变光束高度就能消除该发现项时列出）：`os-optics assembly plan derive project.json --from plan --beam-height-mm H`；
-- `BOARD`（仅当某块目录面包板在边缘余量之内容得下设计原点（光源除外）的范围时列出；该面包板可以大于 `--max-board-size-mm`）：`os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`；
-- `CUSTOMER_TABLE`（仅当每边不超过 32000 mm 的平台容得下该范围时列出；`details.customer_table_min_size_mm` 给出容得下它的尺寸）：`os-optics assembly plan derive project.json --from plan --customer-table X Y`。
+- `PLACEMENT_BELOW_BOARD`（错误）：零件本体低于面包板顶面。本体取目录产品的设计几何，或 Project 为该零件声明的几何（`optical_models`）。放在面包板旁边的零件最低可以到面包板底面。`details.below_by_mm` 从本体最低点算起，`details.body_z_mm` 给出本体的高度范围。几何未知的零件按原点判断（`details.judged_by` 为 `BODY` 或 `ORIGIN`）。
+- `PLACEMENT_OUTSIDE_BOARD`（警告）：零件原点在面包板之外。光源可以放在面包板旁边。
+- `PLACEMENT_ABOVE_HEIGHT_RANGE`（警告）：零件原点高于面包板硬件能达到的最高光束高度。
 
-只检查原点：零件本体越过面包板边缘不会被报告，也不会替你转动任何零件。有错误的方案仍会写出，你可以修改后用 `--from` 重新推导。
+`details.changes` 列出能消除各发现项的改动：
+
+- `PROJECT_POSE`：在 Project 中转动或移动设计，然后重新推导。对于沿 +Z 排列的导入设计，先转动四分之一圈使光轴水平，再向下移动，使光轴位于设计 z = 0（方案把它放在面包板以上 `--beam-height-mm` 处）：`os-optics project update project.json --ops turn.json -o project.json`，其中 `turn.json` 为 `[{"op": "transform", "selector": {"ids": ["SRC1", "SRC2", "M1", "M2"]}, "rotation": {"axis": [1, 0, 0], "angle_deg": 90}, "pivot": "selection_centroid"}, {"op": "transform", "selector": {"ids": ["SRC1", "SRC2", "M1", "M2"]}, "translation_mm": [0, 0, -H]}]`（列出所有部件），然后运行 `os-optics assembly plan derive project.json --from plan`。绕零件分布所沿的水平轴转动（光源沿 X 偏开的望远镜取 `[1, 0, 0]`），这样分布仍保持水平。`H` 是转动前各零件原点设计 z 的平均值：绕其质心转动后，光轴仍在这一高度。如果零件本体在光轴以下的部分超过光束高度，它仍会低于面包板顶面；
+- `BEAM_HEIGHT`（仅当单独改变光束高度就能消除该发现项、且不会引起相反的发现项时列出）：`os-optics assembly plan derive project.json --from plan --beam-height-mm H`；
+- `BOARD`（仅当某块目录面包板重新居中后能容纳方案的硬件和你所放置零件的原点（光源除外）并留足边距时列出；该面包板可以大于 `--max-board-size-mm`）：`os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`；
+- `CUSTOMER_TABLE`（仅当每边不超过 32000 mm 的平台能容纳它们时列出；`details.customer_table_min_size_mm` 给出能容纳它们的尺寸，其中留有让安装硬件对准平台孔位的余量）：`os-optics assembly plan derive project.json --from plan --customer-table X Y`。
+
+原点在板上的零件可以伸出面包板边缘。这项检查用声明的几何与面包板比对，不是 CAD 碰撞检查：它不知道你自备零件所用的支架，靠近板边的圆形本体即使刚好避开，也可能被报告。它不会替你转动任何零件。有错误的方案仍会写出，你可以修改后用 `--from` 重新推导。
 
 命令打印摘要：方案 ID、修订版号、其 `content_digest`、状态、需要处理的发现项以及接下来要运行的命令。
 
@@ -96,7 +102,7 @@ os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --ru
 
 - 每条链的接口：光学元件在镜架中（形状、尺寸、厚度范围、透射元件的通光孔径）、镜架螺纹与立杆、立杆直径与杆座、插入深度及其闭合的高度、杆座螺纹与面包板；
 - 布局：每个杆座位于其叉槽范围内的面包板孔上，孔不共用，声明的包络内没有任何零件；
-- 放置：你自己放置的每个零件按其原点比对：低于面包板顶面（错误）、超出面包板（警告；光源可以放在其旁边）、高于硬件能达到的最高光束高度（警告）；
+- 放置：你自己放置的每个零件：本体（几何未知时为原点）低于面包板顶面（错误）；原点超出面包板（警告；光源可以放在其旁边）或高于硬件能达到的最高光束高度（警告）；
 - 方案预览包的布局与碰撞检查：零件之间的干涉、零件超出面包板、光束轴被硬件遮挡；
 - 供应与目录：无人提供的零件、OpenSci 不带镜架提供的光学元件、当前目录中缺失的标识；
 - 光学：绑定到方案的光学运行对其 Project 是否仍然有效，以及方案是否安装的是包含配置的 Project 的基础几何。

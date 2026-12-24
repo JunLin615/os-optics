@@ -66,8 +66,8 @@ pages and the same command to resume. OpenSci checks supply only, never fit; it 
 not assemble. `resolve` and hosted previews and drawings are retired (exit 67,
 recovery `USE_LOCAL_PLAN`). Branch on these codes: `PLACEMENT_BELOW_BOARD` (error),
 `PLACEMENT_OUTSIDE_BOARD`, `PLACEMENT_ABOVE_HEIGHT_RANGE` (warnings): a design item's
-origin against the board; act on `details.changes` (`PROJECT_POSE`, `BEAM_HEIGHT`,
-`BOARD`, `CUSTOMER_TABLE`). `CONFIGURATION_NOT_SELECTED`: a Project with configurations
+declared body (below) or origin against the board; act on `details.changes` (`PROJECT_POSE`,
+`BEAM_HEIGHT`, `BOARD`, `CUSTOMER_TABLE`), which lists only what can clear the finding. `CONFIGURATION_NOT_SELECTED`: a Project with configurations
 is planned on its base geometry; plan one configuration from
 `RUN_DIR/configurations/ID/project.json` with `--run RUN_DIR/configurations/ID` (run the
 derive's `next_argv` without a shell, or `next_commands[shell]`; replace only `RUN_DIR` /
