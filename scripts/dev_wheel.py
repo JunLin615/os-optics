@@ -79,7 +79,8 @@ def working_tree_source(objects: Path) -> tuple[dict, dict[str, str]]:
     source = {**commit_source("HEAD"), "from": "checkout"}
     objects.mkdir()
     index = objects.parent / "index"
-    shutil.copyfile(ROOT / git("rev-parse", "--git-path", "index").strip(), index)
+    # With its time: Git compares it with the times of the files to find an edit made right after the index was written.
+    shutil.copy2(ROOT / git("rev-parse", "--git-path", "index").strip(), index)
     env = {"GIT_INDEX_FILE": str(index), "GIT_OBJECT_DIRECTORY": str(objects),
            "GIT_ALTERNATE_OBJECT_DIRECTORIES": str((ROOT / git("rev-parse", "--git-path", "objects").strip()).resolve())}
     git("add", "--all", env=env)
