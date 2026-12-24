@@ -283,10 +283,3 @@ def test_an_image_plane_an_earlier_leg_crosses_is_bounded(tmp_path):
 def test_a_virtual_image_behind_a_tilted_mirror_is_not_recorded(tmp_path):
     project, report = opened(tmp_path, [brk(tx=20.0), mirror(), brk(tx=20.0, gap=30.0)])
     assert not project.observations and "IMAGE_NOT_RECORDED" in {w["code"] for w in report["warnings"]}
-
-
-def test_a_decentred_clear_aperture_is_refused_not_read_as_centred():
-    rows = text([mirror(-0.005, -95.0)]).replace("DIAM 20.0", "DIAM 25.4\nCLAP 0 25.4 0\nOBDC 0 190.6")
-    with pytest.raises(PrescriptionImportError, match="off-axis section"):
-        read_zmx(rows)
-    read_zmx(rows.replace("OBDC 0 190.6", "OBDC 0 0"))

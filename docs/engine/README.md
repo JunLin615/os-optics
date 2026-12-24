@@ -1030,7 +1030,7 @@ leaves such a crossing out is refused with `PARAXIAL_ELEMENT_CROSSED_AGAIN`, whi
 `PARAXIAL_BIREFRINGENT_ELEMENT` (an element holding a crystal: its ordinary and extraordinary waves see different matrices),
 `PARAXIAL_REFLECTOR_BACK_FACE`, `PARAXIAL_CURVED_REFLECTOR_TILTED`, `PARAXIAL_REFLECTOR_BEHIND_SURFACES` (a second-surface
 mirror), `PARAXIAL_REFLECTOR_REPEATED`, `PARAXIAL_LIGHT_DIRECTION_AMBIGUOUS` (sources on the line through the first element
-that emit in different directions: name one), `PARAXIAL_NOT_COAXIAL`, `PARAXIAL_ORDER_INVALID`, and `PARAXIAL_ELEMENT_UNSUPPORTED` for a `SURFACE_SET` element or an
+that emit in different directions: name one), `PARAXIAL_NOT_COAXIAL`, `PARAXIAL_ORDER_INVALID`, and `PARAXIAL_ELEMENT_UNSUPPORTED` for a `SURFACE_SET` element (but a single mirror face about its own axis, which counts as its parent mirror) or an
 axicon.
 
 ```python

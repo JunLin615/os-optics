@@ -29,6 +29,8 @@ _DECENTRES = ("XDE", "YDE", "ZDE")
 _TILTS = ("ADE", "BDE", "CDE")
 #: Decentre and return; bend; reverse decentre. Without one the rows after the surface keep its frame.
 _DECENTRE_TYPES = ("DAR", "BEN", "REV")
+#: A rectangular aperture by its half widths, and the decentre of the clear aperture on the surface.
+_SECTION = ("REX", "REY", "ADX", "ADY")
 _FLAGS = {"STO", "SPH", "CON", "ASP", *_DECENTRE_TYPES}
 
 
@@ -112,7 +114,7 @@ class _Surface:
         if key == 'CIR' and len(cmd.args) == 2 and cmd.args[0].upper() in {'EDG', 'HOL'}:
             key = {'EDG': 'EDGE', 'HOL': 'HOLE'}[cmd.args[0].upper()]
             cmd = _Command(key, cmd.args[1:], cmd.location)
-        if key not in {'CIR', 'EDGE', 'HOLE', 'SLB', 'K', 'CUF', *_FLAGS, *_ASPHERES, *_DECENTRES, *_TILTS}:
+        if key not in {'CIR', 'EDGE', 'HOLE', 'SLB', 'K', 'CUF', *_FLAGS, *_SECTION, *_ASPHERES, *_DECENTRES, *_TILTS}:
             raise cmd.unsupported('unrecognized surface instruction')
         if key in _FLAGS:
             cmd.expect(0)
@@ -161,14 +163,33 @@ class _Surface:
         token = row.args[2].upper() if len(row.args) == 3 else 'AIR'
         mirror = token == 'REFL'
         inert = token == 'AIR' and not in_glass
-        if 'CIR' in mods:
+        section: dict = {}
+        if 'REX' in mods or 'REY' in mods:
+            if 'CIR' in mods or not ('REX' in mods and 'REY' in mods):
+                raise refuse(E.ROW_INVALID, 'Give CIR, or both REX and REY', (mods.get('REX') or mods['REY']).location)
+            half = tuple(ir.to_mm(mods[k].scalar(), unit) for k in ('REX', 'REY'))
+            if min(half) <= 0:
+                raise refuse(E.VALUE_INVALID, 'REX and REY are positive half widths', mods['REX'].location)
+            section['clear_half_widths_mm'] = half
+        centre = tuple(ir.to_mm(mods[k].scalar(), unit) if k in mods else Decimal(0) for k in ('ADX', 'ADY'))
+        if any(centre):
+            section['aperture_center_mm'] = centre
+        if section and not mirror and not inert:
+            raise mods[next(k for k in _SECTION if k in mods)].unsupported('a rectangular or decentred clear aperture is read on a mirror or an '
+                                                                           'aperture in air')
+        bounded = 'CIR' in mods or 'clear_half_widths_mm' in section
+        if any(centre) and not bounded:
+            raise refuse(E.FIELD_MISSING, 'ADX and ADY move an aperture: give it with CIR or REX and REY', location)
+        if 'clear_half_widths_mm' in section:
+            clear = (half[0] ** 2 + half[1] ** 2).sqrt()
+        elif 'CIR' in mods:
             clear = ir.to_mm(mods['CIR'].scalar(), unit)
             if clear <= 0:
                 raise refuse(E.VALUE_INVALID, 'CIR clear radius must be positive', mods['CIR'].location)
         elif inert and 'STO' not in mods:
             clear = Decimal(0)  # a reference surface in air: it only carries a spacing or a decentre
         else:
-            raise refuse(E.FIELD_MISSING, 'Give the physical clear radius with CIR on each lens face, mirror and stop', location)
+            raise refuse(E.FIELD_MISSING, 'Give the physical clear radius with CIR (a mirror: or REX and REY) on each lens face, mirror and stop', location)
         edge = ir.to_mm(mods['EDGE'].scalar(), unit) if 'EDGE' in mods else None
         if edge is not None and edge < clear:
             raise refuse(E.EDGE_INVALID, 'CIR EDG is smaller than the clear radius', mods['EDGE'].location)
@@ -203,8 +224,8 @@ class _Surface:
             raise mods['HOLE'].unsupported('only a mirror (REFL) can have a central hole')
         if hole is not None and not 0 < hole < clear:
             raise refuse(E.VALUE_INVALID, 'CIR HOL is a positive radius inside the clear radius', mods['HOLE'].location)
-        if inert and 'CIR' in mods and 'STO' not in mods and (radius or coefficients):
-            raise mods['CIR'].unsupported('a clear radius on a curved surface in air. Give a plane aperture')
+        if inert and bounded and 'STO' not in mods and (radius or coefficients):
+            raise (mods.get('CIR') or mods['REX']).unsupported('a clear aperture on a curved surface in air. Give a plane aperture')
         material = None
         if not mirror and token != 'AIR':
             if token == 'MIRROR' or NUMBER_PATTERN.fullmatch(token) or not MATERIAL_ID_PATTERN.fullmatch(token):
@@ -216,7 +237,7 @@ class _Surface:
         return ir.IrSurface(label, location, clear, radius_mm=radius, thickness_mm=thickness, material=material,
                             conic=k, aspheric_mm=tuple(coefficients), mechanical_semi_diameter_mm=edge,
                             is_stop='STO' in mods, is_mirror=mirror, hole_radius_mm=hole,
-                            has_clear_aperture=inert and 'CIR' in mods, comment=mods['SLB'].args[0] if 'SLB' in mods else None)
+                            has_clear_aperture=inert and bounded, **section, comment=mods['SLB'].args[0] if 'SLB' in mods else None)
 
 
 def _private_materials(commands: list[_Command]) -> tuple[ir.MaterialDefinition, ...]:
@@ -273,7 +294,7 @@ def read_seq(text: str, *, default_unit: str = 'mm', requested_unit: str | None 
                 raise cmd.unsupported('give one private catalog before SO')
             private = []
         elif key in _GLOBALS or key == 'TIT':
-            if key in {'DIM', 'RDM', 'LEN'} and obj:
+            if key in {'RDM', 'LEN'} and obj:  # (DIM names the unit of the whole lens, wherever it stands)
                 raise cmd.unsupported('geometry mode must precede SO')
             _add(settings, cmd, 'TITLE' if key == 'TIT' else key)
         elif key == 'SO' and not obj:

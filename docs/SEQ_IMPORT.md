@@ -21,6 +21,7 @@ To write a coaxial Project as a `.seq` file of these commands, see [writing `.se
 | `CIR radius`, `CIR EDG radius`, `CIR HOL radius`, `STO` | Clear radius, optional mechanical edge radius, central hole of a mirror and optional stop flag on the current surface. Give a positive `CIR` for every lens face, mirror and stop. A plane in air with a `CIR` becomes an aperture. Without one it is a reference surface that carries only its spacing and its decentre. On the image, `CIR` is the detector's radius. |
 | `XDE`, `YDE`, `ZDE`, `ADE`, `BDE`, `CDE`, `DAR`, `BEN`, `REV` | Decentres in file units and tilts in degrees, described [below](#decentres-tilts-and-folds). |
 | `SPH`, `CON`, `ASP`, `K`, `A` through `H` | Spherical, conic and rotationally symmetric even-asphere profiles. `K` is the conic constant. On an `ASP` surface, `A` multiplies radius to the fourth power, `B` the sixth, through `H` the eighteenth. Coefficients are converted to mm units. `CUF` must be zero. |
+| `REX half`, `REY half`, `ADX x`, `ADY y` | Half widths of a rectangular clear aperture, and the centre of a clear aperture (`CIR` or a rectangle) measured from the vertex. Read on a mirror and on a plane in air: see [off-axis sections](engine/PRESCRIPTION_IMPORT.md#off-axis-sections). |
 | `SI 0 0` | Plane image in air. The last `S` row specifies its distance. |
 | `EPD`, `NAO`, `FNO` | Entrance pupil diameter, finite object-space numerical aperture or nominal image-space f-number. Supply one pupil specification. `FNO` gives the infinity-conjugate ratio of effective focal length to entrance pupil diameter. The native pupil trace applies this entrance diameter at the actual object conjugate, with physical clipping at the declared surfaces. |
 | `XAN`, `YAN`, `XOB`, `YOB` | Paired angular fields in degrees or object heights in file units. Heights apply to a finite object. An omitted axis defaults to zero at every field. |
@@ -30,7 +31,7 @@ To write a coaxial Project as a `.seq` file of these commands, see [writing `.se
 
 Command names are case insensitive. Separate commands with newlines or semicolons, enclose labels in single or double quotes, start comments with `!` and continue a line with trailing `&`. Unit field weights (`WTF`) and zero vignetting (`VUX`, `VLX`, `VUY`, `VLY`) are accepted.
 
-The reader reports the physical source line when it encounters unsupported input. This includes scripted or included commands, private dispersion formulas, numeric glass codes, aperture solves, noncircular or decentred apertures, image-height fields, mirrors in glass and diffractive surfaces. An element with automatic clear apertures needs an export containing its explicit `CIR` values.
+The reader reports the physical source line when it encounters unsupported input. This includes scripted or included commands, private dispersion formulas, numeric glass codes, aperture solves, elliptical apertures, rectangular or decentred apertures on lens faces, image-height fields, mirrors in glass and diffractive surfaces. An element with automatic clear apertures needs an export containing its explicit `CIR` values.
 
 ## Decentres, tilts and folds
 
@@ -45,7 +46,7 @@ A decentre moves the surface's frame first, then the tilts turn it about its X a
 
 The import traces each field's chief ray and compares the surfaces it meets with the rows, as for [coordinate breaks in `.zmx`](engine/PRESCRIPTION_IMPORT.md#coordinate-breaks). A face tilted against the other faces of its own element, a bend about both axes and the pivot offsets `XOD`, `YOD` and `ZOD` are refused at their line.
 
-The sign of `ADE` is checked on a published off-axis three-mirror telescope (RayOptics example `threemir.seq`): its 4° field comes out at the stated 400 mm focal length with spots below 0.5 mm, and with tilts of the other hand the axial ray lands 300 mm away. [Tests](../tests/test_prescription_row_tilts.py)
+The sign of `ADE` is checked on a published off-axis three-mirror telescope (RayOptics example `threemir.seq`): its 4° field comes out at the stated 400 mm focal length with spots below 0.5 mm, and with tilts of the other hand the axial ray lands 300 mm away. [Tests](../tests/test_prescription_row_tilts.py) The same telescope with its rectangular mirror sections and the stop on its secondary fixes the sign of `ADY`: the axial chief ray lands on the centre of the file's own image row to 10⁻⁵ mm. In the original file the stop row lies 0.06 mm behind the secondary's surface, which light cannot reach first, so the import refuses it. Mark the secondary as the stop to open that file. [Tests](../tests/test_prescription_off_axis_apertures.py)
 
 ## Published asphere and trace comparison
 

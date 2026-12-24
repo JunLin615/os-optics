@@ -30,7 +30,8 @@ Conventions (binding for every adapter):
 * **Apertures.** ``clear_semi_diameter_mm`` is the radius of the surface's clear aperture (required: it is never
   guessed); ``mechanical_semi_diameter_mm`` optionally gives the surface's own mechanical edge (the radius it is edged
   to; the element's outline is the largest of them). An explicit ``profile_semi_diameter_mm`` ends the curved
-  profile earlier, with a constant-sag land out to the stated mechanical edge.
+  profile earlier, with a constant-sag land out to the stated mechanical edge. A mirror can use a section of its surface
+  only, and an aperture in air can open beside the axis: ``clear_half_widths_mm`` makes the clear aperture a rectangle and ``aperture_center_mm`` moves it off the vertex.
 * **Declared ranges.** ``edge_limits`` optionally states what the author expects of the elements: the glass thickness at
   the edge and each surface's mechanical over clear semi-diameter. An element outside them is refused (``lowering.py``).
 * **Stop.** ``is_stop`` marks the aperture stop. A stop on a plane with air on both sides is an opaque plate with a
@@ -329,6 +330,15 @@ class IrSurface:
     profile_location: SourceLocation | None = None
     mechanical_location: SourceLocation | None = None
     breaks_before: tuple[IrBreak, ...] = ()  # between the previous row's spacing and this vertex
+    #: A rectangular clear aperture along the surface's X and Y; ``clear_semi_diameter_mm`` is then its half diagonal.
+    clear_half_widths_mm: tuple[Decimal, Decimal] | None = None
+    aperture_center_mm: tuple[Decimal, Decimal] | None = None  # of the clear aperture, from the vertex; ``None``: centred
+
+    @property
+    def is_section(self) -> bool:
+        """Whether the clear aperture is anything but a circle about the vertex."""
+
+        return self.clear_half_widths_mm is not None or self.aperture_center_mm is not None
 
     @property
     def is_plane(self) -> bool:
@@ -429,6 +439,13 @@ class Prescription:
         """Whether a coordinate break moves any row off the common axis."""
 
         return bool(self.breaks_before_image) or any(s.breaks_before for s in self.surfaces)
+
+    @property
+    def leaves_axis(self) -> bool:
+        """Whether the light can leave the common axis: a coordinate break, or a mirror of which an off-axis section is used.
+        The order of the rows is then checked on the traced light instead of on positions along the axis."""
+
+        return self.has_breaks or any(s.is_section for s in self.surfaces)
 
 
 __all__ = [

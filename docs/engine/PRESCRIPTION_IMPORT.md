@@ -25,7 +25,7 @@ Path("telescope.project.json").write_text(json.dumps(project.payload(), indent=2
 
 ### Reading `.zmx`
 
-The reader accepts sequential text in UTF-8 or byte-order-marked UTF-16. It supports standard, even-aspheric and extended aspheric surfaces through A18, conic mirrors in air, circular clear apertures, annular mirror openings, catalog glass, and real finite or infinite object conjugates. It converts design wavelengths in air to vacuum at the prescription's reference temperature and pressure. The image observation uses a clipping radius only when the file specifies a physical image aperture.
+The reader accepts sequential text in UTF-8 or byte-order-marked UTF-16. It supports standard, even-aspheric and extended aspheric surfaces through A18, conic mirrors in air, circular clear apertures, rectangular and decentred clear apertures of mirrors and planes in air, annular mirror openings, catalog glass, and real finite or infinite object conjugates. It converts design wavelengths in air to vacuum at the prescription's reference temperature and pressure. The image observation uses a clipping radius only when the file specifies a physical image aperture.
 
 The [ZMX guide](../en/zmx.md) covers the aperture, profile and rim settings. The [reader](../../src/os_optics/prescription/zmx.py)
 collects independent record and surface errors with source rows. `EVENASPH` uses `PARM 1..8` for A2 through A16.
@@ -83,11 +83,17 @@ A `COORDBRK` row moves the frame of every row after it ([placement](../../src/os
 
 Each element keeps its faces on one axis and is placed as a tilted or decentred component. A break between two faces of one element is refused, and so is a break row that carries a stop, a mirror or an aperture. `members[].frame` names the break that set an element's frame and gives its vertex and axis in the unit frame; `z_mm` is then measured in that frame. The image's pose is `image_plane_pose`, and `image_plane_z_mm` is null.
 
-The native trace is not sequential: light meets whatever stands in its way, including a full round mirror body where the file relies on a section of it. The import therefore traces every field's chief ray and compares the surfaces it meets with the rows. A field that does not follow them is reported as `SEQUENCE_NOT_FOLLOWED`. When no field follows them the import is refused with the first surface missed. The check on one common axis that limits a coaxial file to two mirrors does not apply. When an earlier leg cuts the image plane, the image observation is bounded to the room beside that leg (`IMAGE_APERTURE_BOUNDED`), unless the file states an image aperture.
+The native trace is not sequential: light meets whatever stands in its way, including a full round mirror body where the file relies on a section of it but states no such aperture. The import therefore traces every field's chief ray and compares the surfaces it meets with the rows. A field that does not follow them is reported as `SEQUENCE_NOT_FOLLOWED`. When no field follows them the import is refused with the first surface missed. The check on one common axis that limits a coaxial file to two mirrors does not apply. When an earlier leg cuts the image plane, the image observation is bounded to the room beside that leg (`IMAGE_APERTURE_BOUNDED`), unless the file states an image aperture.
 
-The entrance pupil is the unfolded one when only plane mirrors are tilted before the stop. With a tilted or decentred lens or curved mirror before the stop there is no paraxial pupil on the object's axis: the Project then states no system aperture, the probes are aimed as if those elements stood untilted, and the import reports `ENTRANCE_PUPIL_NOT_LOCATED`. Distances between neighbouring elements and stop plates are checked at import only within one frame. The run's optical-solid check covers the placed bodies.
+The entrance pupil is the unfolded one when only plane mirrors are tilted before the stop. With a tilted or decentred lens or curved mirror before the stop there is no paraxial pupil on the object's axis: the Project then states no system aperture and the import reports `ENTRANCE_PUPIL_NOT_LOCATED`. Where the light leaves the axis, each field's probe is aimed by [real rays](../../src/os_optics/prescription/chief.py): the launch position (object at infinity) or direction (finite object) is solved so that the ray, followed through the rows without clear apertures, meets the marked stop's centre. A field without such a ray keeps its paraxial launch and is reported (`FIELD_NOT_AIMED`). This covers conics with even terms, cones and cylinders before the stop. Behind a freeform the paraxial launch remains. Distances between neighbouring elements and stop plates are checked at import only within one frame. The run's optical-solid check covers the placed bodies.
 
-An aperture decentred on its own surface (`OBDC` with a circular aperture, as on an off-axis parabola) is refused.
+#### Off-axis sections
+
+A mirror can use a rectangle of its surface, or a part beside its vertex: `SQAP` and `OBDC` in `.zmx`, `REX`, `REY`, `ADX` and `ADY` in `.seq`, a special aperture in `.len`. Such a mirror becomes one reflecting face (`SURFACE_SET`) with that clear aperture, placed at the parent's vertex. Light beside the section passes, as it does beside a cut segment, where the round body of a centred mirror would block it. The face carries no substrate. Its design body is the box around the section, and the assembly check uses that box. The report's `clear_aperture` gives the centre and half widths.
+
+The same apertures are read on a plane in air, the stop included. The plate is then drawn about the opening's own centre with a 2% rim (`STOP_PLATE_SIZED`), and light beyond the plate passes. A round stop without a stated rim gets the same small plate when the design contains sections, because a wide plate would stand in another leg. With a sectioned stop the declared pupil is not checked against the stop (`APERTURE_NOT_SAMPLED`), and without a stated pupil size the Project has no system aperture. On a lens face a decentred aperture is refused and a rectangle is replaced by its circle (`APERTURE_SHAPE_NOT_MODELLED`). A hole in a section and rectangular obscurations are refused.
+
+The [tests](../../tests/test_prescription_off_axis_apertures.py) import an off-axis three-mirror telescope and the four-mirror telescope of US patent 8,011,793 and compare every field's image point with a separate sequential trace to 10⁻⁷ mm. In first-order analysis a section counts as its parent mirror.
 
 The [tests](../../tests/test_zmx_coordinate_breaks.py) compare a published four-mirror telescope and folded lenses with a separate sequential ray trace and with the unfolded files. The sign of the tilts is fixed by a published tilted-component design whose file states where its image must be decentred to catch the beam.
 
@@ -522,7 +528,7 @@ These are refused with an `UNSUPPORTED_FEATURE` error naming the row:
 
 - decentres and tilts in a CSV table, and in any format between two faces of one element (place a decentred or tilted
   group as its own component);
-- a clear aperture decentred on its own surface (an off-axis section);
+- a decentred clear aperture on a lens face, and an elliptical one on any surface;
 - reflecting surfaces in a CSV table (`MIRROR`): import the lens groups on each side and place a mirror component;
 - non-sequential surfaces, gradient-index media, diffractive surfaces, ideal paraxial surfaces;
 - profiles other than plane, sphere, conic, even asphere, axicon, cylinder, Zernike, XY polynomial, biconic and toroid

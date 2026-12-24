@@ -2888,12 +2888,31 @@ def _multiply(a: Matrix, b: Matrix) -> Matrix:
             (a[1][0] * b[0][0] + a[1][1] * b[1][0], a[1][0] * b[0][1] + a[1][1] * b[1][1]))
 
 
-def reflecting_surface(element: CompiledElement) -> PrescriptionSurfaceV1 | None:
+def lone_mirror_face(model: Any) -> PosedSurfaceV1 | None:
+    """The face of a ``SURFACE_SET`` model that is one reflecting face about the element's own axis: its vertex at the frame origin,
+    its normal along +Z, no body. Its clear aperture may be any section of that surface, so its first-order numbers are those of
+    the parent surface; ``None`` for every other model."""
+
+    if not isinstance(model, SurfaceSetModelV1) or model.body is not None or len(model.surfaces) != 1:
+        return None
+    face = model.surfaces[0]
+    centred = all(Decimal(c) == 0 for c in (*face.origin_mm, *face.normal[:2])) and Decimal(face.normal[2]) == 1
+    along = [abs(Decimal(c)) for c in face.u_axis] == [1, 0, 0]
+    return face if centred and along and face.traced is TracedBranches.REFLECTED else None
+
+
+def reflector_vertex_z_mm(surface: PrescriptionSurfaceV1 | PosedSurfaceV1) -> float:
+    """Local z of a reflector's vertex (``reflecting_surface``)."""
+
+    return float(Decimal(getattr(surface, "vertex_z_mm", 0)))
+
+
+def reflecting_surface(element: CompiledElement) -> PrescriptionSurfaceV1 | PosedSurfaceV1 | None:
     """The reflector of a ``SURFACE_SEQUENCE`` element: its last surface traced ``REFLECTED`` (the one nearest the +Z side the
-    light comes from); ``None`` for every other element."""
+    light comes from); the face of a lone mirror section (``lone_mirror_face``); ``None`` for every other element."""
 
     if not isinstance(element.model, SurfaceSequenceModelV1):
-        return None
+        return lone_mirror_face(element.model)
     return next((s for s in reversed(element.model.surfaces) if s.traced is TracedBranches.REFLECTED), None)
 
 
@@ -2916,7 +2935,7 @@ def paraxial_matrix(element: CompiledElement, wavelength_nm: float, *, axis: str
     whose sample has a phase across it), an ideal thin lens of focal
     length ``f`` is ``((1, 0), (-1 / f, 1))``, a tabulated thin lens the same with its focal length at ``wavelength_nm``
     (``ValueError`` outside its table's domain). Uses the Engine's own refractive-index evaluation of the compiled
-    materials; ``ValueError`` for a ``SURFACE_SET`` or ``FACET_SOLID`` element, a ``COMPOUND`` unit (``paraxial_analysis`` composes its
+    materials; ``ValueError`` for a ``SURFACE_SET`` (but a lone mirror face, ``lone_mirror_face``) or ``FACET_SOLID`` element, a ``COMPOUND`` unit (``paraxial_analysis`` composes its
     members from their poses), a reflector the light reaches through other surfaces of the element, an element with
     cylindrical, biconic or toroidal surfaces without an ``axis``, an element with an axicon surface (a cone has no paraxial
     power: it deflects every ray by the same angle), or a wavelength outside a material's data;
@@ -2952,7 +2971,7 @@ def paraxial_matrix(element: CompiledElement, wavelength_nm: float, *, axis: str
         return ((1.0, 0.0), (-1.0 / focal, 1.0))
     if isinstance(element.model, DiffractionGratingModelV1):
         raise ValueError(f"{name}: a diffraction grating has no paraxial matrix of its own: each order turns the axis")
-    if isinstance(element.model, (SurfaceSetModelV1, FacetSolidModelV1)):
+    if isinstance(element.model, (SurfaceSetModelV1, FacetSolidModelV1)) and lone_mirror_face(element.model) is None:
         raise ValueError(f"{name} is a {element.model.model_kind} element: its surfaces need not be coaxial, so it has no paraxial matrix")
     if isinstance(element.model, CompoundModelV1):
         raise ValueError(f"{name} is a {element.model.model_kind} unit: paraxial_analysis composes its members from their poses")
