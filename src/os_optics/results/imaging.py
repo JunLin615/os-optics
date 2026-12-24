@@ -137,6 +137,9 @@ MAX_NEIGHBOUR_PHASE_RAD = math.pi
 ALIAS_SHARE = 0.5
 #: The window holds at least this share of the light for the MTF and encircled energy to be stated.
 MIN_WINDOW_SHARE = 0.95
+#: The map is normalized to unit integral over the plane, so its samples sum to at most all of the light. A share above 1 by
+#: more than this means the samples do not integrate the point spread function (the map is coarser than its finest detail).
+WINDOW_SHARE_ROUNDOFF = 1e-4
 #: Default half width of the map: this many Airy radii, or ``WINDOW_SPOT_FACTOR`` times the geometric spot's largest radius.
 WINDOW_AIRY_RADII = 16.0
 WINDOW_SPOT_FACTOR = 2.0
@@ -147,7 +150,8 @@ MTF_STEPS = 32
 #: Strehl and radii; absolute for MTF values.
 RAY_TOLERANCE = 1e-2
 MTF_TOLERANCE = 3e-2
-#: Encircled energy: annuli out to the map's half width, Gauss-Legendre nodes per annulus and azimuths.
+#: Encircled energy: annuli out to the map's half width, Gauss-Legendre nodes per annulus and azimuths. An annulus is at most
+#: ``1 / cutoff`` wide (the finest period of the point spread function, about 0.8 Airy radii): a wide map gets more annuli.
 ENCIRCLED_ANNULI = 32
 RADIAL_NODES = 4
 AZIMUTH_NODES = 32
@@ -501,6 +505,8 @@ def _line_spread(level: _Level, result: dict[str, Any], request: ImagingRequestV
     evidence["window_light_share"] = window
     if window < MIN_WINDOW_SHARE:
         return failed("PSF_WINDOW_TOO_SMALL")
+    if window > 1.0 + WINDOW_SHARE_ROUNDOFF:
+        return failed("PSF_UNDERSAMPLED")
     return LineSpread(evidence, coordinates + displacement[:, None], np.stack((image.sum(axis=0), image.sum(axis=1))))
 
 
@@ -570,19 +576,23 @@ def _field_result(level: _Level, request: ImagingRequestV1, half: float, samples
             curves.append(np.abs(np.exp(1j * phase) @ line) * pitch * pitch)
         out[name] = curves
     # encircled energy around the peak (as a share of all the light), from the maps by cubic-spline interpolation
+    annuli = max(ENCIRCLED_ANNULI, math.ceil(half * 2.0 * level.na / level.wavelength_mm))
     for name, image, centre in (("encircled", psf, (pa, pb)), ("reference_encircled", free, (0.0, 0.0))):
-        out[name] = _encircled(image, a, centre, half)
+        out[name] = _encircled(image, a, centre, half, annuli)
     return out
 
 
-def _encircled(image: np.ndarray, a: np.ndarray, centre: tuple[float, float], reach: float) -> dict[str, Any]:
+def _encircled(image: np.ndarray, a: np.ndarray, centre: tuple[float, float], reach: float,
+               annuli: int = ENCIRCLED_ANNULI) -> dict[str, Any]:
     """The share of the light within radius ``r`` of ``centre`` on a normalized map (Gauss-Legendre annuli over its cubic
-    spline), out to ``reach``."""
+    spline), out to ``reach`` in ``annuli`` equal annuli."""
 
-    from scipy.ndimage import map_coordinates
+    from scipy.ndimage import map_coordinates, spline_filter
 
     pitch = float(a[1] - a[0])
-    edges = np.linspace(0.0, reach, ENCIRCLED_ANNULI + 1)
+    edges = np.linspace(0.0, reach, annuli + 1)
+    # (the spline's coefficients once for all the rings: the same values map_coordinates' own prefilter gives)
+    coefficients = spline_filter(image, order=len("xyz"), output=np.float64, mode="constant")
     phi = 2.0 * math.pi * (np.arange(AZIMUTH_NODES) + 0.5) / AZIMUTH_NODES
 
     def ring(low: float, high: float) -> float:
@@ -590,7 +600,8 @@ def _encircled(image: np.ndarray, a: np.ndarray, centre: tuple[float, float], re
         rr, pp = np.meshgrid(radii, phi, indexing="ij")
         columns = (centre[0] + rr * np.cos(pp) - float(a[0])) / pitch
         rows = (centre[1] + rr * np.sin(pp) - float(a[0])) / pitch
-        values = map_coordinates(image, np.stack((rows.ravel(), columns.ravel())), order=len("xyz"), mode="constant", cval=0.0).reshape(rr.shape)
+        values = map_coordinates(coefficients, np.stack((rows.ravel(), columns.ravel())), order=len("xyz"), mode="constant", cval=0.0,
+                                 prefilter=False).reshape(rr.shape)
         return float((values.sum(axis=1) * radii * weights).sum()) * 2.0 * math.pi / AZIMUTH_NODES
 
     cumulative = [0.0]
@@ -598,7 +609,7 @@ def _encircled(image: np.ndarray, a: np.ndarray, centre: tuple[float, float], re
         cumulative.append(cumulative[-1] + ring(float(low), float(high)))
 
     def within(radius: float) -> float:
-        index = min(int(radius / (reach / ENCIRCLED_ANNULI)), ENCIRCLED_ANNULI - 1)
+        index = min(int(radius / (reach / annuli)), annuli - 1)
         return cumulative[index] + ring(float(edges[index]), radius)
 
     radii = {}
@@ -1077,12 +1088,16 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     airy = AIRY_FACTOR * lam / max(fine_level.na, MIN_IMAGE_SINE)
     half = request.psf_half_width_um / MM_TO_UM if request.psf_half_width_um is not None else max(WINDOW_AIRY_RADII * airy, WINDOW_SPOT_FACTOR * fine_level.spot_reach)
     samples = request.psf_samples
-    while samples / (4.0 * half) < cutoff and samples * 2 <= MAX_PSF_SAMPLES:
-        samples *= 2
+    # (doubled until the map resolves the cut-off, the last step to the limit rather than stopping short of it)
+    while samples / (4.0 * half) < cutoff and samples < MAX_PSF_SAMPLES:
+        samples = min(2 * samples, MAX_PSF_SAMPLES)
     nyquist = samples / (4.0 * half)
     frequencies = np.array(request.frequencies_cyc_per_mm, dtype=np.float64) if request.frequencies_cyc_per_mm is not None else \
         np.linspace(0.0, cutoff, MTF_STEPS + 1)
-    resolved = frequencies <= nyquist
+    # A map coarser than the cut-off's Nyquist pitch folds the transfer above ``2 nyquist - cutoff`` onto lower frequencies,
+    # and its samples neither integrate nor interpolate the point spread function.
+    undersampled = nyquist < cutoff
+    resolved = frequencies <= min(nyquist, 2.0 * nyquist - cutoff)
     results_by_level = [_field_result(lv, request, half, samples, frequencies) for lv in levels]
     coarse, fine = results_by_level[0], results_by_level[-1]
     if spectrum is not None:
@@ -1162,8 +1177,9 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     checks.append(ValidityCheck(parameter="window_half_width_over_ray_period", maximum=ALIAS_SHARE, observed=_sig(half / period) if math.isfinite(period) else 0.0,
                                 within=half <= ALIAS_SHARE * period))
     window = fine.get("window_share")
-    checks.append(ValidityCheck(parameter="window_light_share", minimum=MIN_WINDOW_SHARE, observed=None if window is None else _sig(window),
-                                within=None if window is None else window >= MIN_WINDOW_SHARE))
+    checks.append(ValidityCheck(parameter="window_light_share", minimum=MIN_WINDOW_SHARE, maximum=1.0 + WINDOW_SHARE_ROUNDOFF,
+                                observed=None if window is None else _sig(window),
+                                within=None if window is None else MIN_WINDOW_SHARE <= window <= 1.0 + WINDOW_SHARE_ROUNDOFF))
     checks.append(ValidityCheck(parameter="image_space_na", maximum=None if fine_level.vector else SCALAR_SINE_LIMIT, observed=_sig(fine_level.na), within=True))
     vector = fine_level.vector
     models.append(ModelBasis(model_id=diffraction_id, name=("vector" if vector else "scalar") + " Debye integral over the traced rays",
@@ -1175,7 +1191,18 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
         problem = "PUPIL_UNDERSAMPLED"
     if problem is None and not checks[1].within:
         problem = "PUPIL_UNDERSAMPLED"
-    window_problem = problem is None and window is not None and window < MIN_WINDOW_SHARE
+    # (a map coarser than the cut-off's Nyquist pitch does not resolve the point spread function: its spline, and so the
+    # encircled energy, is not the function's. Its sums, the window share and the transfer below 2 nyquist - cutoff, stay
+    # exact down to half that rate; a share above 1 says they are not)
+    over_one = window is not None and window > 1.0 + WINDOW_SHARE_ROUNDOFF
+    sums_exact = 2.0 * nyquist > cutoff and not over_one
+    window_problem = problem is None and sums_exact and window is not None and window < MIN_WINDOW_SHARE
+    sampling_problem = problem is None and not window_problem and (undersampled or over_one)
+    pitch_um = 2.0 * half / samples * MM_TO_UM
+    sampling_message = "" if not sampling_problem else (f"the map's pitch {pitch_um:.3g} um does not resolve the point spread function (Nyquist {nyquist:.4g} cycles/mm "
+                        f"below the cut-off {cutoff:.4g}, {samples} samples per axis at most): narrow psf_half_width_um" if undersampled else
+                        f"the map's samples sum to {window:.4g} of the light, more than all of it: they do not integrate the point "
+                        "spread function; narrow psf_half_width_um")
     if problem is not None:
         message = {"RAY_OPL_UNDEFINED": "the rays' optical paths are not defined on this path: no wavefront, no diffraction",
                    "EXIT_PUPIL_UNDEFINED": "the light is collimated at this plane or no surface precedes it: there is no image to diffract into",
@@ -1208,12 +1235,19 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
                 add(f"{name}_{direction}", f"{name.replace('_', ' ')}, {direction}", None, None, basis=diffraction_id, reason="PSF_WINDOW_TOO_SMALL",
                     message=f"the map holds {window:.3g} of the light: widen psf_half_width_um")
                 continue
-            add(f"{name}_{direction}", f"{name.replace('_', ' ')}, {direction} (null beyond the map's Nyquist frequency)", None, None, basis=diffraction_id,
+            if sampling_problem and not sums_exact:
+                add(f"{name}_{direction}", f"{name.replace('_', ' ')}, {direction}", None, None, basis=diffraction_id, reason="PSF_UNDERSAMPLED",
+                    message=sampling_message)
+                continue
+            add(f"{name}_{direction}", f"{name.replace('_', ' ')}, {direction} (null beyond the frequencies the map resolves)", None, None, basis=diffraction_id,
                 values_ref=array_key, convergence=refined(difference, MTF_TOLERANCE))
     for fraction in ENCIRCLED_FRACTIONS:
         percent = int(round(fraction * PERCENT))
         values = [res["encircled"]["radii"][fraction] if "encircled" in res else None for res in results_by_level]
         label = f"radius around the peak holding {percent} % of the light"
+        if sampling_problem:
+            add(f"encircled_radius_{percent}", label, "um", None, basis=diffraction_id, reason="PSF_UNDERSAMPLED", message=sampling_message)
+            continue
         if window_problem or values[-1] is None:
             add(f"encircled_radius_{percent}", label, "um", None, basis=diffraction_id, reason="PSF_WINDOW_TOO_SMALL",
                 message=f"{percent} % of the light is not within the map's half width")
@@ -1222,7 +1256,10 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
             convergence=evidence(None if values[0] is None else values[0] * MM_TO_UM, values[-1] * MM_TO_UM, refine, RAY_TOLERANCE))
     reference = [res["reference_encircled"]["radii"][ENCIRCLED_FRACTIONS[-1]] if "reference_encircled" in res else None
                  for res in results_by_level]
-    if reference[-1] is not None:
+    if sampling_problem:
+        add("diffraction_limited_encircled_radius_80", "diffraction-limited 80 % radius", "um", None, basis=diffraction_id,
+            reason="PSF_UNDERSAMPLED", message=sampling_message)
+    elif reference[-1] is not None:
         add("diffraction_limited_encircled_radius_80", "radius holding 80 % of the light of the same rays without their phase", "um", reference[-1] * MM_TO_UM,
             basis=diffraction_id, convergence=evidence(None if reference[0] is None else reference[0] * MM_TO_UM, reference[-1] * MM_TO_UM, refine, RAY_TOLERANCE))
     else:

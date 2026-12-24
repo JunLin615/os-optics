@@ -970,7 +970,7 @@ convergence, and on the coarser pupil a diffraction quantity can leave its model
 reports it; raise `launch_grid` for a finer pupil. A request with `"diffraction": false` computes no point spread
 function (its quantities are `NOT_COMPUTED`), for a candidate loop that reads the spot and the wavefront only; a field without a
 wavefront states it as the full analysis does. Outside a model's domain a quantity is `OUT_OF_MODEL_SCOPE` with
-a reason (`RAY_OPL_UNDEFINED` behind an ideal thin lens, `PUPIL_UNDERSAMPLED`, `PSF_WINDOW_TOO_SMALL`, `GEOMETRIC_REGIME_NOT_MET`; the
+a reason (`RAY_OPL_UNDEFINED` behind an ideal thin lens, `PUPIL_UNDERSAMPLED`, `PSF_WINDOW_TOO_SMALL`, `PSF_UNDERSAMPLED` for a map coarser than the cut-off allows at 512 samples, `GEOMETRIC_REGIME_NOT_MET`; the
 geometric MTF is `UNKNOWN`, `GEOMETRIC_REGIME_UNKNOWN`, where no wavefront is defined; in both regime states its curve is stated with a
 `value_basis` of kind `ESTIMATE` that carries the regime check) and
 the geometric quantities stay. The run's own result is not changed. `docs/engine/PHYSICS_SCOPE.md` (P10h) has the model and its checks.

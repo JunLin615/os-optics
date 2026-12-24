@@ -196,6 +196,31 @@ def test_a1_like_double_gauss_has_a_supported_mtf_and_psf_at_every_field(double_
     assert np.abs(np.array(doc.arrays[off + "mtf_tangential"][1:10]) - np.array(doc.arrays[off + "mtf_sagittal"][1:10])).max() > 1e-3
 
 
+def test_on_a_wide_map_the_encircled_radii_do_not_depend_on_psf_samples(double_gauss):
+    """#39: a map wider than the diffraction spot still states the encircled radii of the point spread function. Changing
+    only ``psf_samples`` used to stop the map's doubling short of its limit below the cut-off's Nyquist pitch, and the
+    annuli of the encircled energy stayed 32 however wide the map: the diffraction-limited 80 % radius, a few Airy radii, then
+    fell inside the first annulus. The radii now agree between sample counts, with the narrow default map, and with Airy."""
+    results, _doc = double_gauss
+    request = {"fields": ["SRC"], "launch_grid": 256, "convergence": False}
+    wide = {n: results.imaging("image", {**request, "psf_samples": n, "psf_half_width_um": 200.0}) for n in (160, 256)}
+    narrow = results.imaging("image", {**request, "psf_half_width_um": 60.0})
+    p = _line(narrow, "SRC#")
+    na = value(narrow, p + "image_space_na")
+    lam_um = 587.5618e-3
+    airy_r80 = optimize.brentq(lambda x: 1.0 - special.j0(x) ** 2 - special.j1(x) ** 2 - 0.8, 0.5, 3.8) / (2.0 * math.pi * na / lam_um)
+    for doc in wide.values():
+        psf = doc.arrays[p + "psf"]
+        assert psf["samples"] == 512 and psf["mtf_nyquist_cyc_per_mm"] >= psf["cutoff_cyc_per_mm"]
+        (check,) = [c for m in doc.models if m.model_id == p + "diffraction" for c in m.validity if c.parameter == "window_light_share"]
+        assert check.within and check.maximum == pytest.approx(1.0 + 1e-4) and check.observed <= 1.0
+        for name in ("diffraction_limited_encircled_radius_80", "encircled_radius_80", "encircled_radius_50"):
+            assert value(doc, p + name) == pytest.approx(value(narrow, p + name), rel=1e-2), name
+        assert value(doc, p + "diffraction_limited_encircled_radius_80") == pytest.approx(airy_r80, rel=0.1)
+    assert value(wide[160], p + "diffraction_limited_encircled_radius_80") == pytest.approx(
+        value(wide[256], p + "diffraction_limited_encircled_radius_80"), rel=1e-2)
+
+
 def test_on_axis_the_tangential_and_sagittal_mtf_exchange_with_the_polarization(double_gauss):
     """On axis the lens is rotationally symmetric; the pupil's irradiance is not quite, for linearly polarized light: each ray's
     field carries its interfaces' s and p transmissions. Turning the polarization by 90 deg turns the pupil, so the tangential
