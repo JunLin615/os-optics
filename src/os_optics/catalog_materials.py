@@ -10,11 +10,14 @@ loss -- not a zero loss) and its thermo-optic data.
 
 ``find_materials`` filters by maker (``manufacturer`` or catalogue tag), designation (exact: the id, designation or a
 documented alias; ``loose``: case, spaces, ``-``, ``_`` and ``.`` ignored), a text search, the vacuum band the material's
-valid band must cover, stated bulk loss over that band, and the maker's design availability. ``resolve_name`` resolves a
+valid band must cover, stated bulk loss over that band, the maker's design availability, and ranges of ``n_d`` and ``V_d``. ``resolve_name`` resolves a
 name exactly as prescription import does (the shared resolver, ``material_physics.MaterialNameIndex``).
 
+Each summary has ``n_d`` and ``v_d`` (``optics.materials.physics.visible_constants``), computed from the material's law like
+every other value here; a material whose valid band misses the F, d or C line has neither, with the reason in ``n_d_note``.
+
 Selecting on infrared (or any) wavelengths uses the Engine's own material evaluation (``optics.materials.physics``: the
-same evaluator the tracer uses; nothing is recomputed here), never the visible ``nd`` / ``Vd``:
+same evaluator the tracer uses; nothing is recomputed here), not ``n_d`` and ``v_d``:
 
 * ``at_nm``: the absolute index (and group index, GDD where the law supports a derivative claim) at that vacuum wavelength
   and ``temperature_c``;
@@ -50,6 +53,11 @@ INDEX_DIGITS = 9
 GDD_DIGITS = 15
 TRANSMITTANCE_DIGITS = 6
 FIGURE_DIGITS = 4
+#: ... and of ``n_d`` and ``v_d``, as glass catalogues print them (the range filters compare these values).
+ND_DIGITS = 6
+VD_DIGITS = 3
+#: ``n_d_note`` of a material whose source does not say what its law's index is relative to.
+ND_NOT_STATED = "the source does not state whether its index is relative to air: n_d is the value its law gives"
 IR_UNAVAILABLE = "this Engine does not provide material evaluation (optics.materials.physics); upgrade os-optics"
 
 
@@ -112,7 +120,8 @@ def _dispersion(material: Any) -> dict[str, Any]:
         out["terms"] = len(law.b)
     elif law.kind == "TABULATED":
         out.update(origin=law.origin or "SOURCE_FORMULA", points=len(law.wavelength_nm),
-                   table_nm={"min_nm": law.wavelength_nm[0], "max_nm": law.wavelength_nm[-1]})
+                   table_nm={"min_nm": law.wavelength_nm[0], "max_nm": law.wavelength_nm[-1]},
+                   max_interpolation_error=law.max_interpolation_error)
     elif law.kind == "TEMPERATURE_SELLMEIER":
         out.update(temperature_k_range=list(law.temperature_k_range), reference_temperature_k=law.reference_temperature_k)
     return out
@@ -140,6 +149,17 @@ def _thermo(material: Any) -> dict[str, Any] | None:
             "valid_temperature_c": None if thermo.valid_temperature_c is None else list(thermo.valid_temperature_c)}
 
 
+def visible_constants(material: Any) -> dict[str, Any]:
+    """``n_d``, ``v_d`` and ``n_d_note`` of a material: why there is none, or what the index is relative to where the source
+    does not say (else ``None``)."""
+
+    from .optics.materials.physics import visible_constants as evaluated
+
+    found = evaluated(material)
+    note = found.reason or (ND_NOT_STATED if found.index == "NOT_STATED" else None)
+    return {"n_d": _round(found.n_d, ND_DIGITS), "v_d": _round(found.v_d, VD_DIGITS), "n_d_note": note}
+
+
 def material_summary(material: Any) -> dict[str, Any]:
     """A published material as an agent selects it (module docstring)."""
 
@@ -148,7 +168,7 @@ def material_summary(material: Any) -> dict[str, Any]:
         "material_id": material.material_id, "display_name": material.display_name, "status": getattr(material.status, "value", material.status),
         "identity": _identity(material),
         "valid_band_nm": {"min_nm": band.min_nm, "max_nm": band.max_nm, "on": "vacuum wavelengths"},
-        "dispersion": _dispersion(material), "convention": _convention(material),
+        **visible_constants(material), "dispersion": _dispersion(material), "convention": _convention(material),
         "bulk_loss": _loss(material), "bulk_loss_note": None if getattr(material, "bulk_loss", None) is not None else NO_LOSS,
         "thermo_optic": _thermo(material), "crystal": getattr(material, "birefringence", None) is not None,
         "basis": material.basis,
@@ -175,8 +195,10 @@ def _loss_covers(material: Any, low: Decimal | None, high: Decimal | None) -> bo
 
 def find_materials(materials: Iterable[Any], *, manufacturer: str | None = None, designation: str | None = None, loose: bool = False,
                    search: str | None = None, covers_min_nm: Decimal | None = None, covers_max_nm: Decimal | None = None,
-                   with_bulk_loss: bool = False, availability: str | None = None) -> list[Any]:
-    """The published materials matching every filter given (module docstring), in id order."""
+                   with_bulk_loss: bool = False, availability: str | None = None, nd: tuple[float, float] | None = None,
+                   vd: tuple[float, float] | None = None) -> list[Any]:
+    """The published materials matching every filter given (module docstring), in id order. ``nd`` and ``vd``: inclusive
+    ranges of the values a summary shows; a material without the value does not match."""
 
     out = []
     wanted = designation.strip().upper() if designation else None
@@ -202,6 +224,11 @@ def find_materials(materials: Iterable[Any], *, manufacturer: str | None = None,
             identity = getattr(material, "identity", None)
             status = identity.ordering_status if identity is not None else None
             if (status.design_availability if status is not None else "NOT_STATED") != availability:
+                continue
+        if nd is not None or vd is not None:
+            constants = visible_constants(material)
+            if not all(wanted_range is None or (value is not None and wanted_range[0] <= value <= wanted_range[1])
+                       for wanted_range, value in ((nd, constants["n_d"]), (vd, constants["v_d"]))):
                 continue
         out.append(material)
     return out
@@ -320,6 +347,17 @@ def _positive(value: Any, label: str) -> Decimal:
     return number
 
 
+def _range(value: Any, label: str) -> tuple[float, float] | None:
+    if value is None:
+        return None
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise MaterialQueryError(f"{label} is [min, max]")
+    low, high = float(_positive(value[0], f"{label} min")), float(_positive(value[1], f"{label} max"))
+    if low > high:
+        raise MaterialQueryError(f"{label} is [min, max] with min <= max")
+    return low, high
+
+
 def _temperature(value: Any) -> float:
     if value is None:
         return DEFAULT_TEMPERATURE_C
@@ -353,7 +391,7 @@ AVAILABILITIES = ("CURRENT", "LEGACY", "NOT_STATED")
 
 def list_materials(catalog: Any, *, manufacturer: str | None = None, designation: str | None = None, loose: bool = False,
                    search: str | None = None, covers_nm: Any = None, wavelength_nm: Any = None, with_bulk_loss: bool = False,
-                   availability: str | None = None, at_nm: Any = None, band_nm: Any = None, thickness_mm: Any = None,
+                   availability: str | None = None, nd: Any = None, vd: Any = None, at_nm: Any = None, band_nm: Any = None, thickness_mm: Any = None,
                    temperature_c: Any = None, offset: int = 0, limit: int | None = None) -> dict[str, Any]:
     """``catalog materials`` (module docstring): ``{catalog_version, schema_version, total, offset, limit, filters,
     materials: [summary (+ ir)]}``; ``MaterialQueryError`` for inconsistent options."""
@@ -377,8 +415,9 @@ def list_materials(catalog: Any, *, manufacturer: str | None = None, designation
             raise MaterialQueryError("covers_nm is [min, max] with min <= max")
     elif wavelength_nm is not None:
         low = high = _positive(wavelength_nm, "wavelength_nm")
+    nd, vd = _range(nd, "nd"), _range(vd, "vd")
     found = find_materials(catalog.materials, manufacturer=manufacturer, designation=designation, loose=loose, search=search,
-                           covers_min_nm=low, covers_max_nm=high, with_bulk_loss=with_bulk_loss, availability=availability)
+                           covers_min_nm=low, covers_max_nm=high, with_bulk_loss=with_bulk_loss, availability=availability, nd=nd, vd=vd)
     page = found[offset:] if limit is None else found[offset:offset + limit]
     rows = []
     for material in page:
@@ -391,7 +430,7 @@ def list_materials(catalog: Any, *, manufacturer: str | None = None, designation
             "offset": offset, "limit": limit,
             "filters": {"manufacturer": manufacturer, "designation": designation, "loose": loose, "search": search,
                         "covers_nm": None if low is None else [_text(low), _text(high)], "with_bulk_loss": with_bulk_loss,
-                        "availability": availability},
+                        "availability": availability, "nd": None if nd is None else list(nd), "vd": None if vd is None else list(vd)},
             "materials": rows}
 
 
@@ -452,4 +491,4 @@ def lookup_material(catalog: Any, name: str, *, manufacturer: str | None = None,
 
 
 __all__ = ["AVAILABILITIES", "ENGINE_CONVENTION", "NO_LOSS", "MaterialQueryError", "find_materials", "ir_selection", "list_materials",
-           "lookup_material", "loss_band_nm", "material_summary", "resolve_name"]
+           "lookup_material", "loss_band_nm", "material_summary", "resolve_name", "visible_constants"]

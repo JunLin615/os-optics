@@ -253,6 +253,14 @@ def test_a_proven_blockage_is_physical_and_needs_no_refinement():
     assert (quantity["status"], quantity["cause"], quantity["reason"]) == ("UNAVAILABLE", "PHYSICAL", "FIELD_BLOCKED")
 
 
+@pytest.mark.parametrize("angle, reason", [(0, "PUPIL_NOT_FOUND"), (25, "CHIEF_RAY_UNDEFINED")])
+def test_the_illumination_of_a_blocked_field_has_no_reading(angle, reason):
+    # At 25 degrees the ray through the stop's centre misses the lens, so the field has no image point to measure at.
+    row = _rows(sensor_imaging(objective(extra=[_disc(9.0)]), ask((angle, 0), samples=(33, 65))))[f"{angle}/0"]
+    assert row["mtf"][0]["sagittal"]["reason"] == "FIELD_BLOCKED"
+    assert (row["relative_illumination"]["status"], row["relative_illumination"]["reason"]) == ("UNAVAILABLE", reason)
+
+
 def test_light_that_is_not_found_without_a_proof_stays_unknown():
     # Two half planes block everything together. Neither does alone near their seam, and the proof covers one body per cell.
     plates = [_disc(1.0, z=-1.0, x=20.0), _disc(1.0, z=-2.0, x=-20.0)]
@@ -512,7 +520,7 @@ def test_every_part_of_a_divided_pupil_counts(half_width, x):
     # A bar in front of the 3.5 mm stop leaves two segments of a disc. On the axis their area is known.
     train, medium, axes = _train(objective(extra=[_bar(half_width, x)]))
     frame = sq.field_frame(train, axes, 0.0, 0.0)
-    box, _ = launch_box(train, medium, frame)
+    box = launch_box(train, medium, frame).box
     lossless = Losses(False, False)
     line = line_transfer(train, medium, frame, box, 257, np.zeros((1, 2)), (0.0,), np.eye(2), (50.0,), lossless)
     radius = train.faces[train.stop].aperture.p1
@@ -667,3 +675,62 @@ def test_rectangular_walls_and_edges_keep_their_shape(plain, dressed):
 
     a, b = light(plain), light(dressed)
     assert a.passed.any() and (a.passed == b.passed).all()
+
+
+# ------------------------------------------------------------------------------------------- a term in r^2
+
+
+def _quadratic(xx, yy, *extra):
+    """An XY polynomial ``xx x^2 + yy y^2`` (1/mm) and further ``(x_power, y_power, value)`` terms."""
+
+    return {"kind": "XY_POLYNOMIAL", "normalization_radius_mm": 2.0, "terms": [
+        {"x_power": i, "y_power": j, "value_mm": value * 2.0 ** (i + j)} for i, j, value in ((2, 0, xx), (0, 2, yy), *extra)]}
+
+
+def _parabolas(share):
+    """A decentred, tilted objective with three parabolic faces that keep ``share`` of their curvature. ``r^2`` terms hold the rest."""
+
+    request = asymmetric()
+    for part in request["project"]["components"][1:]:
+        for surface in part["surfaces"][:2]:
+            curvature = surface["curvature_per_mm"]
+            surface.update(conic=-1.0, curvature_per_mm=share * curvature)
+            if share != 1.0:
+                surface["sag_shape"] = _quadratic(*[(1.0 - share) * curvature / 2] * 2)
+    return request
+
+
+def _numbers(node, path=""):
+    if isinstance(node, dict):
+        return {k: v for name, child in node.items() for k, v in _numbers(child, f"{path}/{name}").items()}
+    if isinstance(node, list):
+        return {k: v for i, child in enumerate(node) for k, v in _numbers(child, f"{path}/{i}").items()}
+    return {path: node}
+
+
+@pytest.mark.parametrize("share", [0.0, 0.5, -1.0])
+def test_an_r2_term_equals_the_curvature_it_stands_for(share):
+    asked = ask((0, 0), (8, 0), samples=(33, 65), lines=LINES[:1])
+    plain, moved = (_numbers(sensor_imaging(_parabolas(s), asked)) for s in (1.0, share))
+    assert plain.keys() == moved.keys() and len(plain) > 500
+    for name, value in plain.items():
+        if name != "/request_hash" and not name.endswith("/polynomial_terms"):
+            assert moved[name] == (pytest.approx(value, rel=1e-9, abs=1e-9) if isinstance(value, float) else value), name
+
+
+@pytest.mark.parametrize("shape", [_quadratic(0.01, 0.011), _quadratic(0.01, 0.01, (1, 1, 1e-4)), _quadratic(0.01, 0.01, (4, 0, 1e-6))])
+def test_an_xy_polynomial_that_is_not_rotational_is_refused(shape):
+    request = objective()
+    request["project"]["components"][2]["surfaces"][0]["sag_shape"] = shape
+    with pytest.raises(SequentialError) as caught:
+        sensor_imaging(request, ask((0, 0)))
+    assert caught.value.code == "SEQUENTIAL_OUT_OF_SCOPE"
+
+
+def test_an_unsolved_crossing_of_a_face_with_an_r2_term_is_not_vignetting(monkeypatch):
+    train, medium, axes = _train(_parabolas(0.0))
+    monkeypatch.setattr(sq, "_steep", lambda extent, p, *rest: np.zeros(len(p), dtype=bool))
+    object.__setattr__(train, "cfg", train.cfg.model_copy(update={"sag_max_iterations": 1}))
+    frame = sq.field_frame(train, axes, 8.0, 0.0)
+    q = launch_frame(train).grid(16)
+    assert (train.trace(medium, frame.points(q), frame.directions(len(q))).loss == sq.UNDETERMINED).any()

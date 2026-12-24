@@ -94,6 +94,12 @@ def entry(quantity):
     return None if quantity.value_basis is None else quantity.value_basis["value"]
 
 
+def interval_of(detected, name: str) -> tuple[float, float]:
+    interval = detected.result.quantity(name).interval
+    assert interval.kind.value == "PROVEN"
+    return interval.lower, interval.upper
+
+
 def detector_snr(current: float) -> float:
     return current / math.sqrt((2.0 * Q * current + FLOOR2) * BANDWIDTH_HZ)
 
@@ -183,8 +189,8 @@ def test_the_graded_intervals_hold_every_allocation_of_the_light_that_may_add():
     detected = detect(plane_, spec, plane_.quantity_state)
     current = responsivity(0.8, 780.0) * plane_.total_power_W
     most = plane_.power_upper_bound_W - plane_.total_power_W
-    dc_low, dc_high = detected.bounds["detector_snr"]
-    li_low, li_high = detected.bounds["lock_in_snr"]
+    dc_low, dc_high = interval_of(detected, "detector_snr")
+    li_low, li_high = interval_of(detected, "lock_in_snr")
     assert dc_low == pytest.approx(detector_snr(current), rel=1e-12) and dc_high > dc_low
     assert li_low < lock_in_snr(0.0, current) < li_high
     for step, qe, share in itertools.product(range(9), (0.0, 0.4, 0.8, 1.0), (0.0, 0.25, 0.5, 1.0)):
@@ -200,7 +206,7 @@ def test_targets_on_a_bounded_plane_are_graded_on_the_interval_and_carry_the_ent
     probe = run(window_project(detection))
     plane_ = observation(probe)
     spec = next(o for o in probe.request.project.observations if o.observation_id == "D").detection
-    li_low, li_high = detect(plane_, spec, plane_.quantity_state).bounds["lock_in_snr"]
+    li_low, li_high = interval_of(detect(plane_, spec, plane_.quantity_state), "lock_in_snr")
     li_value = quantities_of(probe)["lock_in_snr"].value
     targets = [
         {"target_id": "dc_min", "metric": "detector_snr", "observation_id": "D", "minimum": 10.0},
@@ -253,8 +259,8 @@ def test_two_wavelengths_of_different_quantum_efficiency_and_one_modulated_sourc
     spec = next(o for o in run_.request.project.observations if o.observation_id == "D").detection
     detected = detect(plane_, spec, plane_.quantity_state)
     most = plane_.power_upper_bound_W - plane_.total_power_W
-    dc_low, dc_high = detected.bounds["detector_snr"]
-    li_low, li_high = detected.bounds["lock_in_snr"]
+    dc_low, dc_high = interval_of(detected, "detector_snr")
+    li_low, li_high = interval_of(detected, "lock_in_snr")
     for step, wavelength, share in itertools.product(range(5), (500.0, 850.0), (0.0, 0.5, 1.0)):
         added = responsivity(slope_qe(wavelength), wavelength) * most * step / 4.0
         dc = detector_snr(modulated + steady + added)
@@ -344,8 +350,7 @@ def test_an_annular_beam_counted_whole_makes_the_detection_an_upper_bound():
     assert quantities["detector_snr"].value == pytest.approx(detector_snr(responsivity(0.8, 780.0) * reading), rel=1e-12)
     assert entry(quantities["detector_snr"]).kind is ValueKind.UPPER_BOUND
     # (the SNR lies between that of the least power the entry allows -- the annular miss removed -- and the traced value)
-    assert set(detected.bounds) == {"detector_snr"}
-    low, high = detected.bounds["detector_snr"]
+    low, high = interval_of(detected, "detector_snr")
     assert low == pytest.approx(detector_snr(responsivity(0.8, 780.0) * 0.9 * reading), rel=1e-9)
     assert high == pytest.approx(detector_snr(responsivity(0.8, 780.0) * reading), rel=1e-12)
 
@@ -566,7 +571,7 @@ def _taken_share_plane(lock_in_: dict | None = None, **electrical_changes):
 def test_a_detector_snr_on_a_taken_share_keeps_the_light_left_out_as_negligible_in_its_interval(monkeypatch, bound, side,
                                                                                                expected):
     """The plane's power is an upper end (the share M may take before it), its fate complete, and light left out as negligible
-    may add at most 1e-12 W (injected as ``_detection_left_out`` reads it: no faint light reaches T in this simple scene). The
+    may add at most 1e-12 W (injected as ``detection_left_out_W`` reads it: no faint light reaches T in this simple scene). The
     photocurrent's SNR rises with the light: it lies between the SNR of the least power the entry allows (P less the taken
     share, at the closed form) and the SNR with that light added at a quantum efficiency of 1 (closed form). A limit inside
     that interval is not decided by the truncation (decision W28), a maximum above it is met, a minimum above it is not; the
@@ -584,7 +589,7 @@ def test_a_detector_snr_on_a_taken_share_keeps_the_light_left_out_as_negligible_
     least = detector_snr(responsivity(0.8, 780.0) * obs.power_lower_bound_W)
     assert 0.0 < reach and least < value
     limit = {"half": value + 0.5 * reach, "above": value + 2.0 * reach, "below": 0.5 * (least + value)}[bound]
-    monkeypatch.setattr(M, "_detection_left_out", lambda *args, **kwargs: faint)
+    monkeypatch.setattr(M, "detection_left_out_W", lambda *args, **kwargs: faint)
     target = Target(target_id="s", metric="detector_snr", observation_id="T", unit="1", **{side: limit})
     graded = M._evaluate(target, {"T": obs}, [], None, None, NumericalConfig(), detections={"T": detection})
     assert graded.assessment.value == expected, graded.message
@@ -608,7 +613,7 @@ def test_a_detector_snr_on_a_taken_share_keeps_the_light_left_out_as_negligible_
     ("maximum", "between", "INDETERMINATE"),
 ])
 def test_a_detector_snr_on_a_taken_share_without_light_left_out_is_graded_on_its_proven_interval(side, where, expected):
-    """The taken-share plane with nothing left out as negligible (the real ``_detection_left_out`` finds none here): the
+    """The taken-share plane with nothing left out as negligible (the real ``detection_left_out_W`` finds none here): the
     photocurrent's SNR lies between the SNR of the least power the entry allows (closed form at ``power_lower_bound_W``)
     and the traced value, and a target is graded on that interval as ``power_W`` on the same plane is -- a minimum below
     the least SNR is met, one between it and the value is not decided, one above the value is not met. The entry stays
@@ -631,7 +636,7 @@ def test_a_detector_snr_on_a_taken_share_without_light_left_out_is_graded_on_its
     assert {o.part for o in entry_.omitted} == {OmittedPart.BEAM_PART_ELSEWHERE}
     assert "POWER_TAKEN_BEFORE_PLANE" in graded.issue_codes and "FAINT_LIGHT_BOUNDED" not in graded.issue_codes
     detected = detect(obs, detection, QuantityState.BOUNDED)
-    low, high = detected.bounds["detector_snr"]
+    low, high = interval_of(detected, "detector_snr")
     assert low == pytest.approx(least, rel=1e-6) and high == value
 
 
@@ -658,7 +663,7 @@ def test_a_lock_in_snr_on_a_taken_share_carries_the_light_left_out_as_negligible
     most = lock_in_snr(0.0, current + added)
     reach = max(value - least, most - value)
     assert least < value < most and reach > 0.0
-    monkeypatch.setattr(M, "_detection_left_out", lambda *args, **kwargs: faint)
+    monkeypatch.setattr(M, "detection_left_out_W", lambda *args, **kwargs: faint)
     limit = {"near": value - 0.5 * reach, "far": 0.5 * value}[where]
     target = Target(target_id="lk", metric="lock_in_snr", observation_id="T", unit="1", minimum=limit)
     graded = M._evaluate(target, {"T": obs}, [], None, None, NumericalConfig(), detections={"T": detection})
@@ -675,11 +680,11 @@ def test_a_lock_in_snr_on_a_taken_share_carries_the_light_left_out_as_negligible
     assert "light left out as negligible" in graded.message and "at most 1e-12 W" in graded.message
 
 
-def test_a_detector_snr_on_a_taken_share_whose_left_out_light_may_leave_the_linear_range_has_no_upper_end(monkeypatch):
+def test_a_detector_snr_on_a_taken_share_whose_left_out_light_may_leave_the_linear_range_is_not_decided(monkeypatch):
     """The same plane with a saturation current just above the traced photocurrent: the light left out as negligible may
-    push the peak photocurrent past the linear range, where the detector model does not hold. The target is graded from the
-    SNR of the least power with no upper end -- a maximum far above the value is not decided -- and carries that open
-    validity condition."""
+    push the peak photocurrent past the linear range, where the detector model does not hold. Only the
+    SNR's sign stands -- neither a maximum far above the value nor a minimum far below it is decided -- and the target
+    carries that open validity condition."""
     from os_optics.config import NumericalConfig
     from os_optics.validation import metrics as M
 
@@ -687,8 +692,343 @@ def test_a_detector_snr_on_a_taken_share_whose_left_out_light_may_leave_the_line
     current = responsivity(0.8, 780.0) * probe.total_power_W
     obs, detection = _taken_share_plane(saturation_current_A=current * (1.0 + 1e-12))
     value = next(q for q in obs.detection.quantities if q.name == "detector_snr").value
-    monkeypatch.setattr(M, "_detection_left_out", lambda *args, **kwargs: 1e-12)
+    monkeypatch.setattr(M, "detection_left_out_W", lambda *args, **kwargs: 1e-12)
     target = Target(target_id="s", metric="detector_snr", observation_id="T", maximum=2.0 * value, unit="1")
     graded = M._evaluate(target, {"T": obs}, [], None, None, NumericalConfig(), detections={"T": detection})
     assert graded.assessment.value == "INDETERMINATE", graded.message
     assert [c.parameter for c in graded.validity] == ["peak_photocurrent_A"]
+    # (nor a lower one above 0: the SNR of the least power is the linear detector's)
+    least = Target(target_id="s", metric="detector_snr", observation_id="T", minimum=1e-3 * value, unit="1")
+    assert M._evaluate(least, {"T": obs}, [], None, None, NumericalConfig(), detections={"T": detection}).assessment.value == "INDETERMINATE"
+
+
+# ------------------------------------------------------------------ light outside the quantum-efficiency table (#54)
+
+QE_TO_900 = QE_FLAT  # (0.8 from 400 to 900 nm: a 1064 nm line is outside it)
+IN_NM, OUT_NM, IN_W, OUT_W = 780.0, 1064.0, 1e-3, 2e-4
+
+
+def _two_line_project(chopped: tuple[str, ...] = ("L",), targets: list | None = None, *, window: bool = False, lock: bool = True,
+                      frequency_Hz: float = 1000.0, **electrical_changes) -> dict:
+    """1 mW at 780 nm (L, inside the table) and 0.2 mW at 1064 nm (X, outside it) onto the detector."""
+    detection = {"detector": {"quantum_efficiency": QE_TO_900, "electrical": electrical(**electrical_changes)}}
+    if lock:
+        detection["lock_in"] = lock_in(chopped)
+        detection["lock_in"]["modulation"]["frequency_Hz"] = frequency_Hz
+    beyond = source("X", (-100.0, 0.0, 0.0), wavelength_nm=OUT_NM, waist_mm=0.5, power_w=OUT_W)
+    return window_project(detection, targets, window=window, extra_sources=(beyond,))
+
+
+def _closed_forms(inside: float, beyond: float, power: float, chopped: tuple[str, ...]) -> dict[str, float]:
+    """Every quantity that reads the light, of the photocurrents ``inside`` (L) and ``beyond`` (X)."""
+    modulated = (inside if "L" in chopped else 0.0) + (beyond if "X" in chopped else 0.0)
+    steady = inside + beyond - modulated
+    passed = 1.0 / math.sqrt(1.0 + (1000.0 / FC_HZ) ** 2)
+    return {
+        "photocurrent_A": inside + beyond,
+        "shot_noise_current_A": math.sqrt(2.0 * Q * (inside + beyond) * BANDWIDTH_HZ),
+        "total_noise_current_A": math.sqrt((2.0 * Q * (inside + beyond) + FLOOR2) * BANDWIDTH_HZ),
+        "detector_snr": detector_snr(inside + beyond),
+        "noise_equivalent_power_W_per_rtHz": math.sqrt(FLOOR2) * power / (inside + beyond),
+        "modulated_photocurrent_A": modulated,
+        "lock_in_signal_A": FUNDAMENTAL * modulated / math.sqrt(2.0) * passed,
+        "lock_in_noise_A": math.sqrt((2.0 * Q * (steady + WEIGHT * modulated) + FLOOR2) * ENBW_HZ) * passed,
+        "lock_in_snr": lock_in_snr(steady, modulated),
+    }
+
+
+@pytest.mark.parametrize("chopped", [("L",), ("L", "X")])
+def test_light_outside_the_table_leaves_the_covered_light_with_the_most_it_may_add(chopped):
+    """A known plane with one of its two lines outside the table. Each number is the closed form of the covered line; the
+    line outside gives between 0 and ``q lambda / (h c) P`` of photocurrent, and every quantity recomputed at a quantum
+    efficiency between 0 and 1 lies in its interval, whose ends the two extremes reach. The photocurrent, the noises and the
+    photocurrent's SNR can only be higher; the noise-equivalent power can only be lower; the lock-in's SNR falls with a
+    steady line and rises with a chopped one."""
+    run_ = run(_two_line_project(chopped))
+    plane_ = observation(run_)
+    assert plane_.quantity_state is QuantityState.KNOWN
+    quantities = quantities_of(run_)
+    inside, most = responsivity(0.8, IN_NM) * IN_W, responsivity(1.0, OUT_NM) * OUT_W
+    value = _closed_forms(inside, 0.0, IN_W + OUT_W, chopped)
+    top = _closed_forms(inside, most, IN_W + OUT_W, chopped)
+    unmoved = {"modulated_photocurrent_A", "lock_in_signal_A"} if chopped == ("L",) else set()
+    for name, expected in value.items():
+        quantity = quantities[name]
+        assert (quantity.status, quantity.value) == ("MODELED", pytest.approx(expected, rel=1e-9)), name
+        if name in unmoved:  # (a steady line gives no modulated current: these are the model's values)
+            assert quantity.value_basis is None and quantity.interval is None, name
+            continue
+        low, high = quantity.interval.lower, quantity.interval.upper
+        assert (low, high) == pytest.approx(tuple(sorted((expected, top[name]))), rel=1e-9), name
+        for step in range(11):
+            assert low * (1.0 - 1e-9) <= _closed_forms(inside, most * step / 10.0, IN_W + OUT_W, chopped)[name] <= high * (1.0 + 1e-9)
+        (part,) = entry(quantity).omitted
+        assert part.part is OmittedPart.WAVELENGTH_OUTSIDE_QE_TABLE and not part.accounting, name
+        kind = {"noise_equivalent_power_W_per_rtHz": ValueKind.UPPER_BOUND, "lock_in_snr": ValueKind.ESTIMATE}.get(name, ValueKind.LOWER_BOUND)
+        assert entry(quantity).kind is kind, name
+    (part,) = entry(quantities["photocurrent_A"]).omitted
+    assert part.upper == pytest.approx(most, rel=1e-9)
+    assert quantities["detected_power_W"].value == pytest.approx(IN_W + OUT_W, rel=1e-9)
+    assert quantities["detected_power_W"].value_basis is None and quantities["detected_power_W"].interval is None
+    rows = {c.wavelength_nm: c for c in plane_.detection.contributions}
+    assert rows[OUT_NM].responsivity_A_per_W is None and rows[OUT_NM].power_W == pytest.approx(OUT_W, rel=1e-9)
+    # the stored run's projection carries the interval
+    carried = {q["name"]: q for q in load_run(run_).detection("D")[0]["quantities"]}
+    assert carried["detector_snr"]["interval"] == quantities["detector_snr"].interval.model_dump(mode="json")
+    assert "interval" not in carried["lock_in_enbw_Hz"]
+
+
+def test_the_lock_in_interval_holds_a_partly_modulated_line_outside_the_table():
+    """The lock-in's SNR is not monotone in a photocurrent of which only a share is modulated: over a fine grid of quantum
+    efficiencies of the line outside the table it stays inside the interval for every share."""
+    run_ = run(_two_line_project(("L", "X")))
+    plane_ = observation(run_)
+    base = next(o for o in run_.request.project.observations if o.observation_id == "D").detection
+    inside, most = responsivity(0.8, IN_NM) * IN_W, responsivity(1.0, OUT_NM) * OUT_W
+    for share in (0.0, 0.1, 0.2, 0.3, 0.5, 0.8, 1.0):
+        document = base.model_dump(mode="json")
+        document["lock_in"]["modulation"]["sources"] = [{"source_id": "L", "fraction": 0.4}, {"source_id": "X", "fraction": share}]
+        detected = detect(plane_, Detection.model_validate(document), plane_.quantity_state)
+        low, high = interval_of(detected, "lock_in_snr")
+        for step in range(101):
+            beyond = most * step / 100.0
+            snr = lock_in_snr(0.6 * inside + (1.0 - share) * beyond, 0.4 * inside + share * beyond)
+            assert low * (1.0 - 1e-9) <= snr <= high * (1.0 + 1e-9), (share, step)
+
+
+def test_a_target_beside_light_outside_the_table_is_graded_on_the_stated_interval():
+    """The interval of the quantity decides the target: a minimum the covered light meets is met whatever the line outside
+    gives, a limit inside the interval is not decided, one above its upper end is missed. A reading of the metric states the
+    same interval."""
+    from os_optics.local.evaluate import EvaluationSession
+
+    probe = quantities_of(run(_two_line_project()))
+    cases = {}
+    for metric in ("detector_snr", "lock_in_snr"):
+        low, high = probe[metric].interval.lower, probe[metric].interval.upper
+        cases[metric] = {"below": 0.9 * low, "inside": 0.5 * (low + high), "above": 1.1 * high}
+    targets = [{"target_id": f"{metric}-{where}", "metric": metric, "observation_id": "D", "minimum": limit}
+               for metric, limits in cases.items() for where, limit in limits.items()]
+    results = {t.target_id: t for t in run(_two_line_project(targets=targets)).result.targets}
+    for metric in cases:
+        assert [results[f"{metric}-{w}"].assessment.value for w in ("below", "inside", "above")] == ["MET", "INDETERMINATE", "UNMET"]
+        inside = results[f"{metric}-inside"]
+        assert inside.value == probe[metric].value and "1064 nm" in inside.message
+        assert inside.value_basis["value"].omitted[0].part is OmittedPart.WAVELENGTH_OUTSIDE_QE_TABLE
+    evaluation = EvaluationSession(with_lossless_bulk(catalog_document())).evaluate(_two_line_project(), readings=[
+        {"reading_id": metric, "metric": metric, "observation_id": "D"} for metric in cases])
+    for reading in evaluation.readings:
+        assert reading.quantity.interval == probe[reading.metric].interval, reading.metric
+
+
+def test_light_outside_the_table_adds_to_the_light_the_trace_does_not_follow():
+    """Behind the window both open the photocurrent: the plane's light not followed (at a quantum efficiency of 1 at the
+    longest launched wavelength) and the line outside the table. The interval holds their sum, the entry names both."""
+    run_ = run(_two_line_project(window=True))
+    plane_ = observation(run_)
+    assert plane_.quantity_state is QuantityState.BOUNDED
+    by_nm = {s.wavelength_nm: s.power_W for s in plane_.power_by_wavelength}
+    inside = responsivity(0.8, IN_NM) * by_nm[IN_NM]
+    beyond = responsivity(1.0, OUT_NM) * by_nm[OUT_NM]
+    added = responsivity(1.0, OUT_NM) * (plane_.power_upper_bound_W - plane_.total_power_W)
+    quantities = quantities_of(run_)
+    current, snr, lock = (quantities[name] for name in ("photocurrent_A", "detector_snr", "lock_in_snr"))
+    assert (current.interval.lower, current.interval.upper) == pytest.approx((inside, inside + beyond + added), rel=1e-9)
+    assert (snr.interval.lower, snr.interval.upper) == pytest.approx((detector_snr(inside), detector_snr(inside + beyond + added)), rel=1e-9)
+    assert lock.interval.lower == pytest.approx(lock_in_snr(beyond + added, inside), rel=1e-9)
+    assert lock.interval.upper == pytest.approx(lock_in_snr(0.0, inside + added), rel=1e-9)
+    for quantity in (current, snr):
+        assert entry(quantity).kind is ValueKind.LOWER_BOUND
+        assert {o.part for o in entry(quantity).omitted} == {OmittedPart.NOT_FOLLOWED, OmittedPart.WAVELENGTH_OUTSIDE_QE_TABLE}
+    nep, whole = quantities["noise_equivalent_power_W_per_rtHz"], plane_.power_upper_bound_W
+    assert entry(nep).kind is ValueKind.ESTIMATE  # (light that may add raises it where the detector reads little of it)
+    assert (nep.interval.lower, nep.interval.upper) == pytest.approx(
+        (math.sqrt(FLOOR2) * whole / (inside + beyond + added), math.sqrt(FLOOR2) * whole / inside), rel=1e-9)
+    power = quantities["detected_power_W"]
+    assert (power.interval.lower, power.interval.upper) == pytest.approx((plane_.total_power_W, plane_.power_upper_bound_W), rel=1e-12)
+
+
+def test_light_outside_the_table_that_may_leave_the_linear_range_leaves_the_photocurrent_an_estimate():
+    """A saturation current the covered photocurrent keeps and the line outside may pass: whether the detector is linear is
+    not known, so no interval is proven, the condition reads neither held nor broken and a target is not decided."""
+    inside, most = responsivity(0.8, IN_NM) * IN_W, responsivity(1.0, OUT_NM) * OUT_W
+    targets = [{"target_id": "s", "metric": "detector_snr", "observation_id": "D", "minimum": 1.0}]
+    tight = run(_two_line_project(targets=targets, saturation_current_A=inside + 0.5 * most))
+    for name in ("photocurrent_A", "detector_snr", "modulated_photocurrent_A", "lock_in_snr"):
+        quantity = quantities_of(tight)[name]
+        assert entry(quantity).kind is ValueKind.ESTIMATE and quantity.interval is None, name
+        (check,) = entry(quantity).validity
+        assert (check.parameter, check.within, check.observed) == ("peak_photocurrent_A", None, pytest.approx(inside + most, rel=1e-9))
+    condition = {v.parameter: v for v in observation(tight).detection.validity}["peak_photocurrent_within_linear_range"]
+    assert condition.within is None and condition.value == pytest.approx(inside, rel=1e-9)
+    assert tight.result.targets[0].assessment.value == "INDETERMINATE"
+    wide = run(_two_line_project(targets=targets, saturation_current_A=1.01 * (inside + most)))
+    assert {v.parameter: v for v in observation(wide).detection.validity}["peak_photocurrent_within_linear_range"].within is True
+    assert wide.result.targets[0].assessment.value == "MET"
+    # the covered light alone above it: the detector is not linear whatever the other line gives
+    over = quantities_of(run(_two_line_project(saturation_current_A=0.5 * inside)))
+    assert (over["photocurrent_A"].status, over["photocurrent_A"].reason) == ("UNAVAILABLE", "PHOTOCURRENT_ABOVE_LINEAR_RANGE")
+
+
+def test_light_left_out_as_negligible_changes_no_entry_beside_light_outside_the_table():
+    """Light left out as negligible is the stated truncation of a value (decision W28): beside a line outside the table it
+    leaves the photocurrent the lower bound it is and the condition held, also where nothing bounds it, and only the
+    intervals and the targets read the linear range it may pass."""
+    run_ = run(_two_line_project(saturation_current_A=1.0))
+    plane_ = observation(run_)
+    spec = next(o for o in run_.request.project.observations if o.observation_id == "D").detection
+    alone = detect(plane_, spec, plane_.quantity_state).result
+    beside = detect(plane_, spec, plane_.quantity_state, left_out_W=math.inf)
+    for quantity in alone.quantities:
+        other = beside.result.quantity(quantity.name)
+        assert (other.value, other.value_basis) == (quantity.value, quantity.value_basis), quantity.name
+    assert beside.result.validity == alone.validity and alone.validity[0].within is True
+    assert [c.parameter for c in beside.open_checks["detector_snr"]] == ["peak_photocurrent_A"]
+    assert beside.result.quantity("photocurrent_A").interval is None
+    assert beside.result.quantity("detector_snr").interval.lower == 0.0
+
+
+def test_a_chopped_line_outside_the_table_above_the_band_leaves_the_open_state_an_estimate():
+    """Only the line outside the table is chopped, at 100 kHz on a 10 kHz detector: if it gives a photocurrent, the detector
+    never reaches the open state its SNR is stated for."""
+    quantities = quantities_of(run(_two_line_project(("X",), frequency_Hz=1e5)))
+    for name in ("shot_noise_current_A", "total_noise_current_A", "detector_snr"):
+        assert entry(quantities[name]).kind is ValueKind.ESTIMATE and quantities[name].interval is None, name
+        assert [c.parameter for c in entry(quantities[name]).validity] == ["modulation_frequency_Hz"], name
+    assert entry(quantities["photocurrent_A"]).kind is ValueKind.LOWER_BOUND and quantities["photocurrent_A"].interval is not None
+
+
+# ------------------------------------------------------------------------- the interval of the stored result (#54)
+
+
+@pytest.mark.parametrize("scene", ["dark", "lit", "lock_in", "saturation", "taken", "window"])
+def test_the_stored_interval_is_the_one_a_target_is_graded_on(scene, monkeypatch):
+    """The run's detection states the interval its targets are graded on: on a plane of the model's value beside light left
+    out as negligible (dark, lit, with a lock-in, and with an open validity condition), on one whose power is an upper end
+    and on one light may add to."""
+    from os_optics.validation import metrics as M
+
+    graded: dict[str, tuple] = {}
+    measure = M._detection_metric
+
+    def recorded(target, *args, **kwargs):
+        mv = measure(target, *args, **kwargs)
+        graded[target.metric] = mv.untraced
+        return mv
+
+    monkeypatch.setattr(M, "_detection_metric", recorded)
+    snr = Target(target_id="s", observation_id="DARK", metric="detector_snr", minimum=1.0)
+    lock = Target(target_id="k", observation_id="DARK", metric="lock_in_snr", minimum=1.0)
+    if scene == "dark":
+        result = _dark_detector_scene((snr,))
+    elif scene == "lit":
+        result = _dark_detector_scene((snr,), lit=True)
+    elif scene == "lock_in":
+        result = _lock_in_scene((snr, lock))
+    elif scene == "saturation":
+        result = _dark_detector_scene((snr,), electrical_changes={"saturation_current_A": 1e-11})
+    elif scene == "taken":
+        obs, detection = _taken_share_plane()
+        M._detection_metric(Target(target_id="s", observation_id="T", metric="detector_snr", minimum=1.0), {"T": obs}, {"T": detection})
+        result = None
+    else:
+        detection = {"detector": {"quantum_efficiency": QE_FLAT, "electrical": electrical()}, "lock_in": lock_in()}
+        result = run(window_project(detection, [{"target_id": m, "metric": m, "observation_id": "D", "minimum": 1.0}
+                                                for m in ("detector_snr", "lock_in_snr")])).result
+    plane_ = obs if result is None else result.observations[0]
+    assert graded
+    for metric, (low, high) in graded.items():
+        interval = plane_.detection.quantity(metric).interval
+        assert (interval.lower, math.inf if interval.upper is None else interval.upper) == (low, high), metric
+    if scene == "saturation":
+        assert graded["detector_snr"] == (0.0, math.inf)
+
+
+# --------------------------------------------- a plane out of model scope, and one whose bounds did not run (#54)
+
+
+def _behind_a_variable_density(targets: list | None = None):
+    """A beam of 1.5 mm across a density of 0 to 2 over 12 mm: the plane's power is the chief ray's transmittance applied to
+    the whole beam, ``OUT_OF_MODEL_SCOPE`` (``test_out_of_scope_power_results``)."""
+    from test_out_of_scope_power_results import _attenuated_document
+
+    document = _attenuated_document(0.0, 2.0)
+    monitor = next(o for o in document["observations"] if o["observation_id"] == "P")
+    monitor["detection"] = {"detector": {"quantum_efficiency": QE_FLAT, "electrical": electrical(saturation_current_A=10.0)}}
+    document["targets"] = targets or []
+    return run_fixture(document)
+
+
+def test_a_detector_on_a_plane_out_of_model_scope_reads_the_planes_number_as_the_estimate_it_is():
+    """The detector follows its plane: the plane states its power as an ``ESTIMATE`` with the cause, and the detector's
+    numbers of it are estimates with the same cause and no interval. The linear range is not decided by an estimate, and a
+    target is out of model scope as a power target of the plane is, with no value; what the light does not enter stays."""
+    from os_optics.results.basis import basis_of
+
+    targets = [{"target_id": "s", "metric": "detector_snr", "observation_id": "P", "minimum": 1.0},
+               {"target_id": "p", "metric": "power_W", "observation_id": "P", "minimum": 1e-6, "unit": "W"},
+               {"target_id": "b", "metric": "detector_bandwidth_Hz", "observation_id": "P", "minimum": 1.0}]
+    run_ = _behind_a_variable_density(targets)
+    plane_ = observation(run_, "P")
+    assert plane_.quantity_state is plane_.detection.power_state is QuantityState.OUT_OF_MODEL_SCOPE
+    quantities = quantities_of(run_, "P")
+    cause = basis_of(plane_, "total_power_W")
+    assert quantities["detected_power_W"].value == plane_.total_power_W and entry(quantities["detected_power_W"]) == cause
+    current = responsivity(0.8, 780.0) * plane_.total_power_W
+    for name, value in (("photocurrent_A", current), ("detector_snr", detector_snr(current))):
+        assert quantities[name].value == pytest.approx(value, rel=1e-12)
+        stated = entry(quantities[name])
+        assert stated.kind is ValueKind.ESTIMATE and quantities[name].interval is None
+        assert [(o.part, o.at) for o in stated.omitted] == [(o.part, o.at) for o in cause.omitted]
+        assert [(c.parameter, c.within) for c in stated.validity] == [("peak_photocurrent_A", None)]
+    assert plane_.detection.validity[0].within is None
+    results = {t.target_id: t for t in run_.result.targets}
+    for name in ("s", "p"):
+        assert (results[name].status.value, results[name].assessment.value, results[name].value) == ("OUT_OF_MODEL_SCOPE", "INDETERMINATE", None)
+        assert "ND_DENSITY_VARIES_ACROSS_BEAM" in results[name].issue_codes
+    assert results["b"].assessment.value == "MET"
+
+
+def test_a_detector_behind_a_coating_held_at_its_edge_row_is_the_estimate_its_plane_is():
+    """501 nm light behind a coating stated for 400-500 nm (``test_out_of_range_data``): the plane's power is the edge row's,
+    an ``ESTIMATE`` with the range check. The detector's SNR and a target on it carry that entry, the value kept and not
+    graded, as a ``power_W`` target there does."""
+    from helpers import run as run_snapshot
+    from os_optics.results.basis import basis_of
+    from test_out_of_range_data import _split
+
+    detection = Detection.model_validate({"detector": {"quantum_efficiency": QE_FLAT, "electrical": electrical()}})
+    snapshot = _split((400.0, 500.0))
+    snapshot = snapshot.model_copy(update={
+        "observations": tuple(o.model_copy(update={"detection": detection}) for o in snapshot.observations),
+        "targets": (*snapshot.targets, Target(target_id="snr", metric="detector_snr", observation_id="d", minimum=1.0))})
+    result = run_snapshot(snapshot)
+    (plane_,) = result.observations
+    cause = basis_of(plane_, "total_power_W")
+    snr = plane_.detection.quantity("detector_snr")
+    assert snr.value == pytest.approx(detector_snr(responsivity(0.8, 501.0) * plane_.total_power_W), rel=1e-12)
+    assert entry(snr) == cause and cause.assumed and snr.interval is None
+    targets = {t.target_id: t for t in result.targets}
+    for name, value in (("snr", snr.value), ("power", plane_.total_power_W)):
+        target = targets[name]
+        assert (target.status.value, target.assessment.value, target.issue_codes) == (
+            "OUT_OF_MODEL_SCOPE", "INDETERMINATE", ("COATING_OUT_OF_RANGE",)), name
+        assert target.value == value and target.value_basis["value"] == cause, name
+
+
+def test_a_detector_whose_planes_bounds_did_not_run_is_not_computed():
+    """Without the plane bounds a detection is not computed and says so by the capability to add: the plane keeps its traced
+    power as a lower bound, and no detector number stands beside it."""
+    from os_optics.local.evaluate import EvaluationSession
+    from os_optics.results.model import ResultsError
+
+    detection = {"detector": {"quantum_efficiency": QE_FLAT, "electrical": electrical()}}
+    evaluation = EvaluationSession(with_lossless_bulk(catalog_document())).evaluate(
+        window_project(detection), outputs=["plane_readings"], exclude=["plane_bounds"],
+        readings=[{"reading_id": "r", "metric": "detector_snr", "observation_id": "D"}])
+    (plane_,) = evaluation.results().result.observations
+    assert plane_.quantity_state is QuantityState.NOT_COMPUTED and plane_.total_power_W > 0.0 and plane_.detection is None
+    with pytest.raises(ResultsError, match="plane_bounds"):
+        evaluation.results().detection("D")
+    (reading,) = evaluation.readings
+    assert (reading.quantity.state, reading.quantity.value, reading.quantity.reason) == (QuantityState.NOT_COMPUTED, None, "CAPABILITY_NOT_COMPUTED")

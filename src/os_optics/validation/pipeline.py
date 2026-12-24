@@ -85,8 +85,8 @@ from .coating_use import coating_uses, declared_air_equivalent
 from .exposures import (POWER_RATING_UTILIZATION, build_exposure_report, closed_return_kinds, closed_return_text, kinds_context,
                         named_returns, pair_facts, rated_surfaces, spectral_factor, unbounded_pairs, closed_return_facts,
                         SCENE_WIDE)
-from .detection import detection_result
-from .metrics import PAIR_METRICS, UNTRACED_BOUND_METRICS, MetricValue, assess_targets, measure_targets
+from .detection import detect
+from .metrics import PAIR_METRICS, UNTRACED_BOUND_METRICS, MetricValue, assess_targets, detection_left_out_W, measure_targets
 from .pair_selection import plane_pairs, same_wavelength_pair_count
 from .outcome import quantity_state_of, result_outcome
 from .power import PARTIAL_CROSSING_PLACEMENT, build_power_budget
@@ -1505,9 +1505,11 @@ def _assembled(request: ValidationRequest, plan: EvaluationPlan, ev: _Evaluation
     if bounds is not None:
         # (whether each plane's power is a known quantity, a known zero or unknown; facts of the physics, not of a target)
         obs_results = [o.model_copy(update={"quantity_state": quantity_state_of(o)}) for o in obs_results]
-        # (a plane that states a detector: what the detector reads of that light, validation/detection.py)
+        # (a plane that states a detector: what the detector reads of that light, validation/detection.py; each quantity's
+        # interval counts the light left out as negligible, as a target on it does)
         detections = {o.observation_id: o.detection for o in project.observations if o.detection is not None}
-        obs_results = [o.model_copy(update={"detection": detection_result(o, detections[o.observation_id], o.quantity_state)})
+        obs_results = [o.model_copy(update={"detection": detect(o, detections[o.observation_id], o.quantity_state,
+                                                                detection_left_out_W(o, power_budget, cfg, reach)).result})
                        if o.observation_id in detections else o for o in obs_results]
     interference = pairs.interference if pairs is not None else []
     # (the layout analysis' findings are its own outcome, ``layout.status``: a mechanical finding reaches the run's status

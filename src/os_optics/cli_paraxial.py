@@ -1,6 +1,7 @@
 """``os-optics project paraxial PROJECT --components A [B ...] --wavelength-nm W [--solve afocal|collimate]``: thick-lens and
 mirror paraxial analysis of placed components (``os_optics.local.paraxial``); ``os-optics project cavity PROJECT --components M1 [...] M2
---wavelength-nm W``: stability, eigenmode, resonances and injected build-up of a linear cavity (``os_optics.local.cavity``)."""
+--wavelength-nm W``: stability, eigenmode, resonances and injected build-up of a linear cavity (``os_optics.local.cavity``); ``os-optics
+project thermal PROJECT --request FILE``: a design at stated temperatures (``os_optics.local.thermal``)."""
 
 from __future__ import annotations
 
@@ -68,6 +69,20 @@ CAVITY_DESCRIPTION = (
 CAVITY_EPILOG = ("exit codes: 0 = the analysis was answered (each quantity states its own state: one outside its model or not known "
                  "carries the reason in the JSON), 1 = the request was refused (JSON with status ERROR and structured problems), "
                  "64 = unreadable file or usage error")
+THERMAL_DESCRIPTION = (
+    "A design at stated temperatures. The request file ('os-optics schema thermal-sweep-request' prints its schema) states the "
+    "temperatures and the linear expansion coefficients per kelvin: material_cte_per_K per optical material, component_cte_per_K per "
+    "element (a mirror's substrate), mount_cte_per_K for what holds the parts apart, and spans for a spacer of its own material. At each "
+    "temperature every element expands about its mount point (its pose), the mount moves these points and the observation planes, and "
+    "the glasses with thermo-optic data and the air take their index there. first_order asks for EFL, BFL and, with "
+    "detector_id, the defocus at that detector; evaluate assesses the Project's targets. Example request: "
+    '{"temperatures_c": [-20, 20, 60], "expansion": {"material_cte_per_K": {"N-BK7": 7.1e-6}, "mount_cte_per_K": 23.6e-6}, '
+    '"first_order": {"components": ["L1"], "wavelength_nm": 587.56, "detector_id": "image"}, "evaluate": {}}. '
+    "The reply states each temperature's own numbers, problems and requirements, with no verdict over them, and names under "
+    "held_constant every material and part without the data to change.")
+THERMAL_EPILOG = ("exit codes: 0 = every temperature was computed (read each one's requirements in the JSON), 2 = some temperature was not: "
+                  "its 'problems' or its evaluation's 'execution' say why, 65 = refused (JSON with status ERROR and structured problems), "
+                  "64 = file or usage error")
 #: Exit code of a refused 'project cavity' request.
 ANALYSIS_REFUSED = 1
 #: The one-line pointer 'project example --help' shows.
@@ -121,6 +136,24 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
     sensor.add_argument("--configuration", help="configuration id of a Project with multiple states")
     sensor.add_argument("--catalog", help="public optical catalog JSON")
     sensor.set_defaults(handler=_sensor_imaging)
+    cold = project_commands.add_parser(
+        "cold-stop", help="exit pupil of an infrared lens and its match with the cold stop of a cooled detector",
+        epilog="exit codes: 0 = every value is given, 2 = some are unknown or not resolved to the request's tolerance, 65 = refused, "
+               "64 = file or usage error")
+    cold.add_argument("project", help="path to a Project JSON file")
+    cold.add_argument("--request", required=True, help="the request JSON file ('os-optics schema cold-stop-request' prints its schema)")
+    cold.add_argument("--configuration", action="append", metavar="ID", help="only this configuration of a Project with several (repeatable; default all)")
+    cold.add_argument("--catalog", help="public optical catalog JSON")
+    cold.set_defaults(handler=_cold_stop)
+    thermal = project_commands.add_parser("thermal", help="focal distances, defocus and requirements of a design at stated temperatures, with "
+                                                          "thermal expansion of its elements and mount",
+                                          description=THERMAL_DESCRIPTION, epilog=THERMAL_EPILOG)
+    thermal.add_argument("project", help="path to a Project JSON file")
+    thermal.add_argument("--request", required=True, help="the request JSON file ('os-optics schema thermal-sweep-request' prints its schema)")
+    thermal.add_argument("--projects-dir", metavar="DIR", help="also save the Project of each temperature there, as at-<temperature>C.json")
+    thermal.add_argument("--configuration", help="configuration id of a Project with multiple states (or configuration_id in the request)")
+    thermal.add_argument("--catalog", help="public optical catalog JSON")
+    thermal.set_defaults(handler=_thermal)
     cavity = project_commands.add_parser("cavity", help="stability, Gaussian eigenmode, Gouy phase, free spectral range, transverse-mode spacing, finesse, "
                                                         "mode matching and the resonant build-up of injected light of a linear cavity of placed mirrors",
                                          description=CAVITY_DESCRIPTION, epilog=CAVITY_EPILOG)
@@ -213,6 +246,67 @@ def _sensor_imaging(args: argparse.Namespace) -> int:
         return REFUSED
     print(json.dumps({key: value for key, value in reply.items() if key != "ok"}, indent=2, ensure_ascii=True))
     return NOT_EVALUATED if unavailable_quantities(reply) else 0
+
+
+def _cold_stop(args: argparse.Namespace) -> int:
+    from .local import LocalRunError
+    from .local.cold_stop import cold_stop
+    from .results.cold_stop import unavailable_quantities
+    from .results.sequential import SequentialError
+
+    try:
+        document, request = (json.loads(Path(p).read_bytes()) for p in (args.project, args.request))
+        catalog = Path(args.catalog).read_bytes() if args.catalog else None
+    except (OSError, ValueError) as exc:
+        print(f"error: cannot read the input: {exc}")
+        return USAGE_ERROR
+    try:
+        doc = cold_stop(document, request, configuration_ids=args.configuration, catalog=catalog)
+    except (LocalRunError, SequentialError) as exc:
+        print(json.dumps({"status": "ERROR", "error": exc.as_dict()}, indent=2, ensure_ascii=True))
+        return REFUSED
+    print(json.dumps(doc.model_dump(mode="json", by_alias=True), indent=2, ensure_ascii=True))
+    return NOT_EVALUATED if unavailable_quantities(doc) else 0
+
+
+def _thermal(args: argparse.Namespace) -> int:
+    from .local.json_api import thermal_sweep
+
+    try:
+        json.loads(Path(args.project).read_bytes())
+        request = json.loads(Path(args.request).read_bytes())
+        catalog = Path(args.catalog).read_bytes() if args.catalog else None
+    except (OSError, ValueError) as exc:
+        print(f"error: cannot read the input: {exc}")
+        return USAGE_ERROR
+    if not isinstance(request, dict):
+        print("error: the request file holds a JSON object")
+        return USAGE_ERROR
+    if args.configuration is not None:
+        request["configuration_id"] = args.configuration
+    shown = request.get("include_projects", False)
+    if args.projects_dir is not None:
+        request["include_projects"] = True
+    reply = thermal_sweep(Path(args.project), request, catalog=catalog)  # (the path: a Project's pattern files lie beside it)
+    if not reply["ok"]:
+        print(json.dumps({"status": "ERROR", "error": reply["error"]}, indent=2, ensure_ascii=True))
+        return REFUSED
+    rows = reply["temperatures"]
+    if args.projects_dir is not None:
+        folder = Path(args.projects_dir)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            for row in rows:
+                document = row.get("project") if shown else row.pop("project", None)
+                if document is not None:
+                    row["project_file"] = str(folder / f"at-{row['temperature_c']:.12g}C.json")
+                    Path(row["project_file"]).write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        except OSError as exc:
+            print(f"error: cannot write the Projects: {exc}")
+            return USAGE_ERROR
+    print(json.dumps({key: value for key, value in reply.items() if key != "ok"}, indent=2, ensure_ascii=True))
+    complete = all(not row["problems"] and (row["evaluation"] is None or row["evaluation"]["execution"]["complete"]) for row in rows)
+    return 0 if complete else NOT_EVALUATED
 
 
 def _paraxial(args: argparse.Namespace) -> int:

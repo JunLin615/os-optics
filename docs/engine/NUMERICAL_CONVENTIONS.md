@@ -263,12 +263,13 @@ computation as `q / |q|`, which may differ from the unit quaternion in its last 
   1e-12 of the largest (`validation.solid_folds.CERTIFY_RESOLUTION`), not where the sums repeat bit for bit: they
   converge geometrically, so the round where they stop, and the return analysis's work count, do not follow the last
   bits of the poses. The certificate keeps its margin (`MARGIN`, 1e-9) and its row check wherever the iteration stops;
-* the share of a beam that passes beside an element's support, or beside a surface it coincides with, is resolved upward
-  (an upper bound) to `power_ledger_fraction_resolution` of the beam power, the resolution of the beam's
-  `APERTURE_TRUNCATION` ledger entry: it is
-  `1 - f` of a fraction `f` inside next to 1, and `f` carries the quadrature's rounding of the whole beam (a few 1e-15),
-  which follows the last bits of the poses. That light, branched or left out as negligible (the faint-light bounds of the
-  exposures), carries no digits below that resolution;
+* the share of a beam that passes beside an element's support, or beside a surface it coincides with, is the integral of
+  the Gaussian outside the edge (`optics.gaussian.tail.outside_fraction`), not `1 - f` of a fraction `f` inside next to 1,
+  which carries the quadrature's rounding of the whole beam (a few 1e-15) and follows the last bits of the poses. A share
+  keeps its relative accuracy however small it is, so that light, branched or left out as negligible (the faint-light
+  bounds of the exposures), is not rounded. A beam whose loss is within `cross_runtime_abs_tol` (1e-12) of its power is
+  whole and has no share beside. The beam's `APERTURE_TRUNCATION` ledger entry keeps its resolution
+  (`power_ledger_fraction_resolution`);
 * a beam's footprint on a surface (`footprint_semi_axes_mm` of an exposure hit, the largest beam diameter a rating
   condition compares) is stated where `|cos(AOI)|` is at least 1e-5 (`validation.exposures.FOOTPRINT_COS_RESOLUTION`, an
   AOI within 6e-4 deg of grazing): its long axis is `w / cos(AOI)`, and `cos(AOI)` carries about 1e-15 of the rounding of

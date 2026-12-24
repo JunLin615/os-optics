@@ -38,9 +38,10 @@ Even a `KNOWN` order power depends on that assumption.
 
 For LCOS, `arrays.summary.reflection_matrix` indicates a full per-level polarization response.
 `arrays.summary.subpixel_field` describes the field sampled within each pixel. Check
-`arrays.summary.validity.normalization_unresolved` before using the power. If it reports
-`OUTPUT_POWER_OUTSIDE_BUDGET`, the integrated power is negative or exceeds the delivered power
-by more than 0.2%. Treat the affected result as an estimate. See the
+`arrays.summary.validity.normalization_unresolved` before using the power of any modulator. If it
+reports `QUADRATURE_NOT_CONVERGED`, too little of the field's light propagates for its power scale to be
+known within 1%. If it reports `OUTPUT_POWER_OUTSIDE_BUDGET`, the integrated power is negative or exceeds
+the delivered power by more than 0.2%. Treat the affected result as an estimate. See the
 [modulator output reference](../engine/RESULTS_AND_EXPORT.md#modulator-field).
 
 ## Interpret the result
@@ -344,7 +345,7 @@ For a uniform object cone, [direct radiometry](radiometry.md) traces the full tr
 at fixed image radii and independently checks finite annuli from the object side.
 For the MTF, relative illumination and distortion of a lens with tilted or decentred elements, use
 [sensor imaging](sensor-imaging.md). To repeat `results imaging` at several focus positions, use
-[through-focus imaging](through-focus.md).
+[through-focus imaging](through-focus.md). To match an infrared lens to a cooled detector, use [cold stop](cold-stop.md).
 
 | Command | Analysis |
 | --- | --- |
@@ -352,6 +353,7 @@ For the MTF, relative illumination and distortion of a lens with tilted or decen
 | `results modulator RUN --device ID [--request FILE]` | Light a spatial light modulator of the run returns from its pixels: the focal plane of an ideal lens, directions, diffraction orders, the power through an observation plane's active area, or the reflected field on the device ([reference](../engine/RESULTS_AND_EXPORT.md#modulator-field)) |
 | `results field RUN --monitor ID` | Coherent field of a sampled-field or speckle source: irradiance, power and speckle contrast |
 | `project cavity PROJECT --components M1 M2 --wavelength-nm NM` | Stability, eigenmode and resonances of a linear cavity in a Project, and the build-up of light injected through a mirror |
+| `project thermal PROJECT --request FILE` | Focal distances, defocus and requirements at stated temperatures, with expansion of the elements and the mount ([guide](thermal.md)) |
 | `results configurations RUN` | The configurations of a Project with `configurations`, side by side; each runs into `RUN/configurations/ID` |
 | `results readings RUN --readings FILE` | Named quantities of a run read without a requirement (a metric and a target's selectors, no comparison): value, unit, state and value basis of each; `project evaluate --readings FILE` reads them in an evaluation |
 

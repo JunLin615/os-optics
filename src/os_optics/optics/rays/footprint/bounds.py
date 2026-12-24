@@ -19,7 +19,7 @@ from ....math.vectors import correctly_rounded_sum, dot
 from ....scene.model import ApertureG, Scene, SurfaceG
 from ....units import NM_TO_MM
 from ... import apertures
-from ...gaussian import propagate, transmission_fraction
+from ...gaussian import GState, propagate, transmission_fraction
 from ...surfaces import Hits, aperture_miss_distance
 from ...surfaces.conic import bounded_root
 from ...surfaces.freeform import hessian_bound as freeform_hessian_bound
@@ -645,15 +645,22 @@ def off_area_far(index: SceneIndex, area_planes: list[int], pk: _Packet, times: 
         times[beyond, 0] = np.inf
 
 
+def _on_the_support(cfg: NumericalConfig, pk: _Packet, surf: SurfaceG,
+                    h: Hits) -> tuple[GState, ApertureG, tuple[float, float], Array, Array, float]:
+    """The packet's Gaussian beam at the chief ray's hit, and the surface's support across it."""
+    normal = surf.normal if surf.geometry == "plane" else h.normal[0]
+    frame = clipping.aperture_frame(cfg, surf, h, abs(float(dot(pk.d[0], normal))))
+    return (propagate(pk.gstate, float(h.t[0])), replace(support_of(surf), obstruction=0.0), (float(h.u[0]), float(h.v[0])), *frame)
+
+
 def on_support(cfg: NumericalConfig, quad_rule: tuple[Array, Array], pk: _Packet, surf: SurfaceG, h: Hits) -> float:
     """The share of the packet's Gaussian beam, propagated to the chief ray's hit, that falls on the surface's support."""
-    g = propagate(pk.gstate, float(h.t[0]))
-    normal = surf.normal if surf.geometry == "plane" else h.normal[0]
-    chief_cos = abs(float(dot(pk.d[0], normal)))
-    ap_u, ap_v, ap_cos = clipping.aperture_frame(cfg, surf, h, chief_cos)
-    support = support_of(surf)
-    return transmission_fraction(g, replace(support, obstruction=0.0), (float(h.u[0]), float(h.v[0])), ap_u, ap_v, ap_cos,
-                                 cfg, quad_rule)
+    return transmission_fraction(*_on_the_support(cfg, pk, surf, h), cfg, quad_rule)
+
+
+def beside_support(cfg: NumericalConfig, quad_rule: tuple[Array, Array], pk: _Packet, surf: SurfaceG, h: Hits) -> float:
+    """The share of that beam that falls beyond the support (``clipping.beyond_share``)."""
+    return clipping.beyond_share(cfg, quad_rule, *_on_the_support(cfg, pk, surf, h))
 
 
 def off_axis_curved(surf: SurfaceG, d0: Array) -> bool:
@@ -852,7 +859,7 @@ class FootprintBounds:
         others = [si for si in self.index.physical_ids if si != lead and surfaces[si].owner_id == surfaces[lead].owner_id]
         if leg is None or not others or surfaces[lead].facet is not None or not apertures.bounded(support_of(surfaces[lead])):
             return list(found.items())  # (the light beyond a facet patch's edge has an unknown fate already: ``clipping.facet_edge``)
-        spill = clipping.beyond_share(self.cfg, on_support(self.cfg, self.clipping.quad_rule, pk, surfaces[lead], lead_hit))
+        spill = beside_support(self.cfg, self.clipping.quad_rule, pk, surfaces[lead], lead_hit)
         far = max(float(dot(centre - pk.o[0], d)) + radius for si in others for centre, radius in self.surface_balls(si))
         if self.accounting.negligible(pk, spill * pk.chief_power()) or not (0.0 < far < math.inf):
             return list(found.items())

@@ -119,6 +119,20 @@ def test_revert_to_restores_the_target_revisions_derive_findings(tmp_path, input
     assert code == 0 and again["revision"] == 5 and mount_finding(again) == mount_finding(first)
 
 
+def test_each_op_reports_its_own_changes_after_a_revert_in_the_same_edit(tmp_path, inputs):
+    """#161: an op that changes an item a revert_to earlier in the same edit already touched still names it in its own
+    changed_items; the purchase BOM gains the spare line it adds."""
+    plan, _ = derived(tmp_path, inputs)
+    mirror = inputs[1]
+    code, _ = edit(plan, mirror, {"op": "set_purchase", "item_id": "opt-1", "selected": True, "spare_units": 1})
+    assert code == 0
+    code, out = edit(plan, mirror, {"op": "revert_to", "revision": 1},
+                     {"op": "set_purchase", "item_id": "opt-1", "selected": True, "spare_units": 2})
+    assert code == 0 and out["revision"] == 3, out
+    assert "opt-1" in out["ops"][0]["changed_items"] and out["ops"][1]["changed_items"] == ["opt-1"]
+    assert (LENS, 2, "SPARE") in purchase_lines(plan, mirror)
+
+
 @pytest.mark.parametrize("ops", [
     [{"op": "set_mounting", "item_id": "opt-1", "mounting": "CHAIN"}],
     [{"op": "set_purchase", "item_id": "opt-1", "selected": True, "spare_units": 1},

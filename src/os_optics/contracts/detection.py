@@ -25,6 +25,7 @@ from pydantic import Field, model_validator
 
 from .._vendor.shared_contracts.optical_design.detector import DetectorModelV1
 from ..errors.status import QuantityState
+from .analysis import Interval
 from .base import Id, OmitAbsentFields, StrictModel
 from .basis import BasisCarrier, ValidityCheck, ValueBasisField
 
@@ -135,9 +136,10 @@ QuantityStatus = Literal["MODELED", "EXTERNALLY_CHARACTERIZED", "UNAVAILABLE"]
 
 class DetectionQuantity(BasisCarrier, OmitAbsentFields, StrictModel):
     """One quantity of a detection: its value with unit and basis, or why it is not available. ``basis`` is the definition in
-    words; ``value_basis["value"]`` says what the number is where the plane's power is not simply the model's value."""
+    words; ``value_basis["value"]`` says what the number is where the plane's power is not simply the model's value or the
+    quantum-efficiency table does not cover all of its light."""
 
-    absent_omitted: ClassVar[tuple[str, ...]] = ("value", "reason", "missing", "sampling_relative_sigma", "value_basis")
+    absent_omitted: ClassVar[tuple[str, ...]] = ("value", "reason", "missing", "sampling_relative_sigma", "value_basis", "interval")
 
     name: str
     status: QuantityStatus
@@ -151,6 +153,11 @@ class DetectionQuantity(BasisCarrier, OmitAbsentFields, StrictModel):
         "error relative to the value, propagated to first order from each sampled line's collection_fraction_sigma (an upper "
         "guide, as that sigma is), the lines' errors added linearly. Absent where the value reads no sampled ray.")
     value_basis: ValueBasisField = None
+    interval: Interval | None = Field(
+        None, description="Where the quantity lies, given the light the value does not count (light that may add, a share of a "
+        "beam that may be elsewhere, light left out as negligible, light outside the quantum-efficiency table at a quantum "
+        "efficiency of 1 at most): PROVEN ends under the detector model, upper null where nothing bounds it. A target on the "
+        "quantity is graded on it. Absent where nothing moves the value or no interval is proven.")
 
 
 class DetectionContribution(OmitAbsentFields, StrictModel):
@@ -172,7 +179,8 @@ class DetectionValidity(StrictModel):
     value: float
     limit: float
     comparison: Literal["AT_LEAST", "AT_MOST"]
-    within: bool
+    within: bool | None = Field(
+        description="Whether it holds; null where the value holds but light it does not count may pass the limit.")
     meaning: str
 
 
@@ -182,8 +190,8 @@ class DetectionResult(StrictModel):
     model: str
     power_state: QuantityState | None = Field(
         description="The plane's power state. KNOWN, KNOWN_ZERO: the light-dependent quantities are the model's values. BOUNDED, "
-        "or UNKNOWN on a plane traced light of known power reaches: they are computed from that traced light, and each "
-        "says what its number is in value_basis['value']. Any other state: they are UNAVAILABLE (PLANE_POWER_NOT_KNOWN).")
+        "UNKNOWN or OUT_OF_MODEL_SCOPE on a plane traced light of known power reaches: they are computed from that traced "
+        "light, and each says what its number is in value_basis['value']. Else they are UNAVAILABLE (PLANE_POWER_NOT_KNOWN).")
     contributions: tuple[DetectionContribution, ...] = ()
     quantities: tuple[DetectionQuantity, ...] = ()
     validity: tuple[DetectionValidity, ...] = ()

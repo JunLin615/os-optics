@@ -84,6 +84,9 @@ def register(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
     parser.add_argument("--mechanical", action="append", metavar="FILE",
                         help="plan directory: a mechanical catalog document the plan binds (repeatable; default: the local store "
                              "and the plan's own copies)")
+    parser.add_argument("--catalog", metavar="FILE",
+                        help="plan directory: the optical catalog file the plan was derived with ('assembly plan ... --catalog'), "
+                             "read for this view only (default: the release the Project pins, from the local catalog store)")
     parser.add_argument("--finding", metavar="FINDING_ID", help="plan directory: highlight and frame the part or pair of this finding")
     parser.add_argument("--no-checks", action="store_true", help="package: show it without running its layout check")
     parser.add_argument("--no-browser", action="store_true", help="serve the page and print its address instead of opening a browser")
@@ -447,7 +450,7 @@ def target_kind(target: str) -> str:
     return TARGET_RUN
 
 
-PLAN_ONLY = (("revision", "--revision"), ("mechanical", "--mechanical"), ("finding", "--finding"))
+PLAN_ONLY = (("revision", "--revision"), ("mechanical", "--mechanical"), ("catalog", "--catalog"), ("finding", "--finding"))
 
 
 def _assembly_scene(target: str, kind: str, args: argparse.Namespace):
@@ -487,9 +490,18 @@ def _plan_scene(plan_dir: str, args: argparse.Namespace):
             "this os-optics build cannot open a plan directory (it has no os_optics.assembly_plan.open_plan_view); view the "
             "plan's preview package instead: os-optics assembly plan preview PLAN --out preview.zip")}})
         return VIEW_INPUT_ERROR
+    from .cli_assembly_plan import _catalog
+
     try:
+        catalog = _catalog(args)
+    except OSError as exc:
+        print(f"error: --catalog: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+    try:
+        # (the catalog only when given: an opener of the plan API before --catalog takes none)
+        given = {} if catalog is None else {"catalog": catalog}
         revision, context, findings = opener(plan_dir, revision=args.revision, mechanical=tuple(args.mechanical or ()),
-                                            on_recovery=report_plan_recovery)
+                                            on_recovery=report_plan_recovery, **given)
         return plan_view_scene(revision, context, findings=findings, finding_id=args.finding)
     except AssemblyPlanError as exc:
         _json_out({"status": "ERROR", "error": exc.as_dict()})

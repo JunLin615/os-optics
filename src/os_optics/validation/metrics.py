@@ -112,7 +112,8 @@ target, ``OUT_OF_MODEL_SCOPE``; the plane id appears as ``observation/<id>``) le
 met a physical surface (a fold mirror, a lens; its surface id) before a plane its chief ray crosses first goes on from
 there untraced, while the beam's power follows its chief ray; so does part of a beam that met a physical surface beside its
 chief ray on an earlier leg, where it would have reached the surface the chief ray met inside its clear aperture. A target of a power-derived metric
-(``POWER_DERIVED_METRICS``) whose beams include such a beam is ``OUT_OF_MODEL_SCOPE`` with that code and no value. The
+(``POWER_DERIVED_METRICS``, a detector's SNRs among them) whose beams include such a beam is ``OUT_OF_MODEL_SCOPE`` with
+that code and no value. The
 variable attenuators are the run's ``neutral_density`` surfaces (``assess_targets(attenuators=...)``; without them every
 surface other than an observation plane is taken as one). ``power_rating_utilization`` of an element is ``OUT_OF_MODEL_SCOPE``
 the same way when light on one of its rated surfaces carries such a power (``ExposureHit`` ``OUT_OF_MODEL_SCOPE``;
@@ -170,7 +171,7 @@ from .observations import POWER_SUM_METRICS, capped_by_launch
 from .power import LineFate, left_out_parts, line_fate
 from .scope import out_of_scope_explanation, out_of_scope_metric
 from .mechanical import MECHANICAL_METRICS, mechanical_value
-from .detection import DETECTION_METRICS, detect
+from .detection import DETECTION_METRICS, LIGHT_QUANTITIES, detect
 from .outcome import quantity_state_of
 from .nonlinear import NONLINEAR_METRICS, nonlinear_value
 from .superposition import received_power_W
@@ -494,7 +495,10 @@ OBSERVATION_SURFACE_PREFIX = "observation/"
 POWER_DERIVED_METRICS = frozenset({
     "power_W", "coherent_power_W", "intensity_balance", "fringe_visibility", "fringe_visibility_peak",
     "mean_irradiance_W_per_mm2", "peak_irradiance_W_per_mm2", "estimated_exposure_time_s",
+    *(metric for metric in DETECTION_METRICS if metric in LIGHT_QUANTITIES),
 })
+#: The power-derived metrics judged on what a bounded share taken before the plane leaves of a beam's power.
+TAKEN_SHARE_METRICS = frozenset({"power_W"}) | (POWER_DERIVED_METRICS & frozenset(DETECTION_METRICS))
 #: The evaluation capabilities a target on each metric reads (``os_optics.evaluation``; published as
 #: ``MetricDescriptor.requires``): an evaluation that asks for the requirements runs them for each selected target; a
 #: target on a stage the request turns off is assessed without it and reads as in ``validate``. A metric of one beam on a plane reads the plane
@@ -897,12 +901,18 @@ def _power_scope(t: Target, result: TargetResult, obs: ObservationResult | None,
     scope (module docstring; ``attenuators``: the variable attenuators' surface ids, ``None``: every surface other than an
     observation plane; ``met_first``: per arrival the surfaces part of its beam met before the plane and the surface whose
     reflection sent part of it beyond the plane -- an attenuator among them is met, not crossed)."""
-    if t.metric not in POWER_DERIVED_METRICS or result.status is Status.OUT_OF_MODEL_SCOPE:
+    if t.metric not in POWER_DERIVED_METRICS:
         return result
+    if t.metric in DETECTION_METRICS:
+        if result.value is None:
+            return result  # (a quantity the detector does not give whatever the light: its own reason stands)
+    elif result.status is Status.OUT_OF_MODEL_SCOPE:
+        return result  # (a detector's reading may be graded so on its plane's entry, which names no cause: it is named here)
     scoped = _scope_arrivals(t, obs, cfg)
     # (a bounded share taken before the plane bounds a beam's power only: ``power_W`` is judged on its interval,
-    # ``_power_interval``; the other power-derived metrics are out of scope as for an unbounded share)
-    taken = set() if t.metric == "power_W" else {surface for a in scoped for surface in a.power_taken_before_at}
+    # ``_power_interval``, a detector's reading on its own (``_detection_metric``); the other power-derived metrics are out
+    # of scope as for an unbounded share)
+    taken = set() if t.metric in TAKEN_SHARE_METRICS else {surface for a in scoped for surface in a.power_taken_before_at}
     at = sorted({surface for a in scoped for surface in a.power_out_of_scope_at} | taken)
     # (light a surface scattered out of a beam whose power is out of model scope: SampledLightAtPlane.power_out_of_scope_at)
     scattered = [] if t.metric in PAIR_METRICS or t.metric in ALIGNMENT_METRICS else [
@@ -1564,7 +1574,8 @@ def _measure(
     if m not in ALL_SUPPORTED:
         return MetricValue(None, "", Status.UNKNOWN, (ErrorCode.UNSUPPORTED_METRIC.value,), f"unknown metric {m!r}")
     if m in DETECTION_METRICS:
-        return _detection_metric(t, observations, detections or {}, _detection_left_out(t, observations, power_budget, cfg, reach))
+        read = observations.get(t.observation_id) if t.observation_id is not None else None
+        return _detection_metric(t, observations, detections or {}, detection_left_out_W(read, power_budget, cfg, reach))
     if m in MECHANICAL_METRICS:
         declared = mechanical_value(t, actuators)
         return MetricValue(declared.value, declared.unit, declared.status, declared.codes, declared.message)
@@ -2143,15 +2154,14 @@ def _obstructed_pair(obs: ObservationResult | None, r: InterferenceResult) -> bo
     return any(a.chief_ray_obstructed for a in obs.arrivals if (a.beam.path_id, a.crossing_index) in keys)
 
 
-def _detection_left_out(t: Target, observations: dict[str, ObservationResult], power_budget: PowerBudget | None,
-                        cfg: NumericalConfig, reach: PlaneReach | None) -> float | None:
-    """The most the light left out as negligible may add to the power of a detection target's plane (W; ``math.inf`` where
-    nothing bounds it), as a ``power_W`` target there reads it (``_untraced_interval`` / ``_no_arrival``): ``None`` where the
-    plane's power has no such stated truncation."""
-    obs = observations.get(t.observation_id) if t.observation_id is not None else None
+def detection_left_out_W(obs: ObservationResult | None, power_budget: PowerBudget | None, cfg: NumericalConfig,
+                         reach: PlaneReach | None) -> float | None:
+    """The most the light left out as negligible may add to the power of the plane ``obs`` (W; ``math.inf`` where nothing
+    bounds it), from every source line, as a ``power_W`` target there reads it (``_untraced_interval`` / ``_no_arrival``):
+    ``None`` where the plane's power has no such stated truncation."""
     if obs is None or reach is None:
         return None
-    fate = _fate(t, power_budget, cfg, reach, obs) if obs.arrivals else _dark_fate(t, power_budget, cfg, reach, obs)
+    fate = _reach_fate([] if power_budget is None else list(power_budget.lines), obs.observation_id, reach, cfg)
     if not fate.complete or not fate.faint_W > 0.0 or not fate.faint_accounted:
         return None
     return fate.faint_W
@@ -2162,10 +2172,10 @@ def _detection_metric(t: Target, observations: dict[str, ObservationResult], det
     """A detection metric of the target's plane: the quantity of its detection (``validation/detection.py``), read from all the
     light the plane counts. ``UNKNOWN`` with ``DETECTION_QUANTITY_UNAVAILABLE`` and the reason where the quantity is not
     available; a target that selects a source or a wavelength is refused (a detector reads every source and wavelength).
-    A quantity computed from the traced light of a plane whose power is not simply the model's value carries its entry and,
-    where one is proven, the interval it lies in. On a plane of the model's value whose light left out as negligible may add
-    at most ``left_out_W`` (``_detection_left_out``), a quantity that depends on the light is graded on the interval that
-    light leaves (decision W28: the truncation does not decide a limit inside it), with the stated truncation as its entry."""
+    The target carries the quantity's entry and is graded on its ``interval`` where it states one. Light left out as
+    negligible (at most ``left_out_W``, ``detection_left_out_W``) widens that interval, so the truncation decides no limit
+    inside it (decision W28); the target's entry names it beside the quantity's own, and a validity condition of the detector
+    model it may leave open is in the target's ``validity`` (``Detected.open_checks``)."""
     unit = DETECTION_METRICS[t.metric]
     assert t.observation_id is not None  # (the Target contract)
     if t.source_id is not None or t.wavelength_nm is not None or t.source_id_b is not None:
@@ -2176,7 +2186,6 @@ def _detection_metric(t: Target, observations: dict[str, ObservationResult], det
     if spec is None or obs is None:
         return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.INVALID_INPUT.value,),
                            f"observation {t.observation_id} states no detector (detection): {t.metric} needs one")
-    finite = left_out_W is not None and math.isfinite(left_out_W)
     detected = detect(obs, spec, quantity_state_of(obs), left_out_W)
     quantity = detected.result.quantity(t.metric)
     if quantity is None or quantity.value is None:
@@ -2185,84 +2194,46 @@ def _detection_metric(t: Target, observations: dict[str, ObservationResult], det
         return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.DETECTION_QUANTITY_UNAVAILABLE.value,),
                            f"{t.metric} is not available: {reason}{missing}")
     entry = (quantity.value_basis or {}).get("value")
-    if entry is None and left_out_W is not None and t.metric != "detector_bandwidth_Hz":
-        # (the model's value, truncated where light below the negligible level was left out: that light may add, so the
-        # target is graded on the interval it leaves. Where nothing proves one -- nothing bounds the light, or within its
-        # reach a validity condition of the detector model is open (``Detected.open_checks``, carried in the target's
-        # ``validity``) -- the SNR of the photocurrent at least keeps its value (more light only raises it) while the model
-        # holds, and the lock-in's SNR, which light added as steady current lowers towards 0, keeps only its sign.)
-        open_checks = detected.open_checks.get(t.metric, ())
-        ends = detected.bounds.get(t.metric) if finite and not open_checks else None
-        if ends is None:
-            ends = (quantity.value, math.inf) if t.metric == "detector_snr" and not open_checks else (0.0, math.inf)
-        low, high = min(ends[0], quantity.value), max(ends[1], quantity.value)
-        reach = [x for x in (high - quantity.value, quantity.value - low) if math.isfinite(x)]
-        truncated = ValueBasis(kind=ValueKind.MODEL, omitted=(Omitted(
-            part=OmittedPart.BELOW_NEGLIGIBLE_LEVEL, upper=max(reach) if len(reach) == 2 else None,
-            setting="negligible_power_fraction", code=ErrorCode.FAINT_LIGHT_BOUNDED.value),))
-        added = f"at most {left_out_W:.4g} W" if finite else "power without a bound"
-        unproven = (f"; with that light the detector's {' and '.join(c.parameter for c in open_checks)} may exceed its stated "
-                    "limit, where the detector model does not hold" if open_checks else "")
-        return MetricValue(quantity.value, unit, Status.PASS, (ErrorCode.FAINT_LIGHT_BOUNDED.value,),
-                           f"{t.metric} of the light on the plane is {quantity.value:.6g}; light left out as negligible "
-                           f"(negligible_power_fraction) may add {added} to the plane{unproven}",
-                           untraced=(low, high), subject="the detector reads", basis=truncated, validity=open_checks)
-    if entry is None:
+    left_out = t.metric in detected.reach
+    if entry is None and not left_out:
         return MetricValue(quantity.value, unit)
-    # (why the plane's power is not simply the model's value: a share taken before the plane, an annular beam counted whole)
-    bound_codes = []
-    if any(a.power_taken_before_upper_W is not None for a in obs.arrivals):
-        bound_codes.append(ErrorCode.POWER_TAKEN_BEFORE_PLANE.value)
-    if any(a.detected_power_min_W is not None and a.detected_power_min_W < received_power_W(a) for a in obs.arrivals):
-        bound_codes.append(ErrorCode.INCOMPLETE_ENVELOPE.value)
-    if left_out_W is not None and t.metric == "detector_snr" and t.metric in detected.bounds:
-        # (a plane whose power is a bound -- a share taken before it, an annular beam -- whose light left out as negligible
-        # may add too: graded on the interval from the least the entry allows to the most that light brings (``detect``;
-        # unbounded above where nothing bounds it or a validity condition it may leave open applies, those carried in the
-        # target's ``validity``), the entry merged with the stated truncation -- decision W28, as ``power_W`` there)
-        open_checks = detected.open_checks.get(t.metric, ())
-        low, high = detected.bounds[t.metric]
+    interval = quantity.interval
+    ends = None if interval is None else (interval.lower or 0.0, math.inf if interval.upper is None else interval.upper)
+    # (why the number is not simply the model's value: light the trace does not follow, a share taken before the plane, an
+    # annular beam counted whole, light outside the quantum-efficiency table)
+    outside = [part for part in (() if entry is None else entry.omitted) if part.part is OmittedPart.WAVELENGTH_OUTSIDE_QE_TABLE]
+    of_plane = [part.part.value for part in (() if entry is None else entry.omitted) if part not in outside]
+    codes, notes, checks = [], [], ()
+    if entry is not None and (of_plane or not outside):
+        state = detected.result.power_state
+        if not obs.power_complete:
+            codes.append(ErrorCode.UNTRACED_LIGHT_BOUNDED.value if obs.untraced_power_W else ErrorCode.FAINT_LIGHT_BOUNDED.value)
+        if any(a.power_taken_before_upper_W is not None for a in obs.arrivals):
+            codes.append(ErrorCode.POWER_TAKEN_BEFORE_PLANE.value)
+        if any(a.detected_power_min_W is not None and a.detected_power_min_W < received_power_W(a) for a in obs.arrivals):
+            codes.append(ErrorCode.INCOMPLETE_ENVELOPE.value)
+        notes.append(f"the plane's power is {state.value if state is not None else 'not that light alone'} "
+                     f"({', '.join(of_plane) or entry.kind.value})")
+    if outside:
+        lines = sorted({c.wavelength_nm for c in detected.result.contributions if c.responsivity_A_per_W is None and c.power_W > 0.0})
+        notes.append(f"the detector's quantum-efficiency table does not cover its light at {_fmt_list(f'{w:g} nm' for w in lines)}, "
+                     "whose photocurrent is not counted")
+    if left_out:
+        reach, checks = detected.reach[t.metric], detected.open_checks.get(t.metric, ())
         truncated = ValueBasis(kind=ValueKind.MODEL, omitted=(Omitted(
-            part=OmittedPart.BELOW_NEGLIGIBLE_LEVEL, upper=high - quantity.value if math.isfinite(high) else None,
-            setting="negligible_power_fraction", code=ErrorCode.FAINT_LIGHT_BOUNDED.value),))
-        added = f"at most {left_out_W:.4g} W" if finite else "power without a bound"
-        unproven = (f"; with that light the detector's {' and '.join(c.parameter for c in open_checks)} may exceed its stated "
-                    "limit, where the detector model does not hold" if open_checks else "")
-        return MetricValue(quantity.value, unit, Status.PASS, tuple(dict.fromkeys((*bound_codes, ErrorCode.FAINT_LIGHT_BOUNDED.value))),
-                           f"{t.metric} of the traced light on the plane is {quantity.value:.6g}; the plane's power is "
-                           f"{detected.result.power_state.value if detected.result.power_state is not None else 'not that light alone'} "
-                           f"({', '.join(part.part.value for part in entry.omitted) or entry.kind.value}), and light left out "
-                           f"as negligible (negligible_power_fraction) may add {added} to it{unproven}",
-                           untraced=(low, high), subject="the detector reads", basis=merge_bases(entry, truncated),
-                           validity=open_checks)
-    if left_out_W is not None and t.metric in detected.reach:
-        # (a plane whose power is an upper end whose light left out as negligible may add too, on a quantity graded with its
-        # entry -- the lock-in's SNR there: no proven interval, P9d -- the entry merged with the stated truncation, how far
-        # that light may move the value (``Detected.reach``), and the codes of both; graded on the entry, decision W28)
-        open_checks = detected.open_checks.get(t.metric, ())
-        truncated = ValueBasis(kind=ValueKind.MODEL, omitted=(Omitted(
-            part=OmittedPart.BELOW_NEGLIGIBLE_LEVEL, upper=detected.reach[t.metric], setting="negligible_power_fraction",
+            part=OmittedPart.BELOW_NEGLIGIBLE_LEVEL, upper=reach, setting="negligible_power_fraction",
             code=ErrorCode.FAINT_LIGHT_BOUNDED.value),))
-        added = f"at most {left_out_W:.4g} W" if finite else "power without a bound"
-        unproven = (f"; with that light the detector's {' and '.join(c.parameter for c in open_checks)} may exceed its stated "
-                    "limit, where the detector model does not hold" if open_checks else "")
-        return MetricValue(quantity.value, unit, Status.PASS, tuple(dict.fromkeys((*bound_codes, ErrorCode.FAINT_LIGHT_BOUNDED.value))),
-                           f"{t.metric} of the traced light on the plane is {quantity.value:.6g}; the plane's power is "
-                           f"{detected.result.power_state.value if detected.result.power_state is not None else 'not that light alone'} "
-                           f"({', '.join(part.part.value for part in entry.omitted) or entry.kind.value}), and light left out "
-                           f"as negligible (negligible_power_fraction) may add {added} to it{unproven}",
-                           subject="the detector reads", basis=merge_bases(entry, truncated), validity=open_checks)
-    # the detector reads the traced light of a plane whose power is not simply the model's value: the number with what it
-    # is (rule T1), graded on the quantity's interval where one is proven (``validation/detection.py``)
-    codes = []
-    if not obs.power_complete:
-        codes.append(ErrorCode.UNTRACED_LIGHT_BOUNDED.value if obs.untraced_power_W else ErrorCode.FAINT_LIGHT_BOUNDED.value)
-    codes.extend(bound_codes)
-    return MetricValue(quantity.value, unit, Status.PASS, tuple(codes),
-                       f"{t.metric} of the traced light on the plane is {quantity.value:.6g}; the plane's power is "
-                       f"{detected.result.power_state.value if detected.result.power_state is not None else 'not that light alone'} "
-                       f"({', '.join(part.part.value for part in entry.omitted) or entry.kind.value})",
-                       untraced=detected.bounds.get(t.metric), subject="the detector reads", basis=entry)
+        entry = merge_bases(entry, truncated)
+        codes.append(ErrorCode.FAINT_LIGHT_BOUNDED.value)
+        assert left_out_W is not None
+        added = f"at most {left_out_W:.4g} W" if math.isfinite(left_out_W) else "power without a bound"
+        notes.append(f"light left out as negligible (negligible_power_fraction) may add {added} to the plane"
+                     + (f"; with that light the detector's {' and '.join(c.parameter for c in checks)} may exceed its stated "
+                        "limit, where the detector model does not hold" if checks else ""))
+    read = "light" if quantity.value_basis is None else "traced light"
+    return MetricValue(quantity.value, unit, Status.PASS, tuple(dict.fromkeys(codes)),
+                       f"{t.metric} of the {read} on the plane is {quantity.value:.6g}; {', and '.join(notes)}",
+                       untraced=ends, subject="the detector reads", basis=entry, validity=checks)
 
 
 def _evaluate(t: Target, observations: dict[str, ObservationResult], interference: list[InterferenceResult],

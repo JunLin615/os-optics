@@ -13,6 +13,10 @@ Grouping (in surface order; the medium before the first and after the last surfa
   spacing simply continues to the next surface (reported);
 * a stop on a refracting surface is that surface's clear aperture (reported).
 
+Coordinate breaks (``placement.py``): each member stands in the frame its rows have reached, decentred and tilted as the file
+states it. A break between two faces of one element is refused (its faces would need their own poses). The checks between
+neighbours below (facing bodies, the room for a stop's plate) compare members of one frame.
+
 Outline rule: each window or uninterrupted run of glass has its own outline: the largest of its surfaces' mechanical
 semi-diameters, using the clear semi-diameter where the mechanical one is missing. An explicit profile end takes
 precedence. Where all the profiles end inside the stated body, the native outline ends at the largest profile and the
@@ -46,8 +50,9 @@ ratio. An edge thickness between the review ratio (0.35 by default, ``edge_revie
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
-from decimal import ROUND_CEILING, ROUND_FLOOR, Context, Decimal, localcontext
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, localcontext
 
 from pydantic import ValidationError
 
@@ -55,10 +60,13 @@ from .._vendor.shared_contracts.common.decimal_string import decimal_to_string
 from .._vendor.shared_contracts.design_catalog import (
     AIR,
     VACUUM,
+    BoxGeometryV1,
     CylinderGeometryV1,
     FramePortV1,
+    PosedSurfaceV1,
     PrescriptionSurfaceV1,
     SurfaceSequenceModelV1,
+    SurfaceSetModelV1,
 )
 from .._vendor.shared_contracts.design_catalog.enums import FactStatus, ModelFidelity, SimulationApproximation
 from .._vendor.shared_contracts.design_catalog.optical_catalog import DECIMAL_CONTEXT, MAX_SURFACES
@@ -79,6 +87,7 @@ from ..optical_solids.report import ERROR
 from .errors import ImportWarning, PrescriptionErrorCode as E, ProblemList, SourceLocation
 from .glass import ResolvedMaterials
 from .ir import IrSagShape, IrSurface, Prescription
+from .placement import EXACT, Frame, Place, places
 from .profile_bounds import ENVELOPE_QUANTUM, radial_quadratic, radial_sag_range
 
 LENS_MEMBER_PREFIX = "L"
@@ -91,10 +100,13 @@ RADIAL_SAMPLES = 64
 PLATE_QUANTUM = Decimal("0.001")
 #: Reported edge facts (mm, and ratios) are rounded to this step.
 FACT_QUANTUM = Decimal("0.0001")
-#: Exact arithmetic on prescription values (sums of spacings): wide enough that no realistic input rounds.
-EXACT = Context(prec=200)
 BASE_APPROXIMATIONS = (SimulationApproximation.NOMINAL_PRESCRIPTION, SimulationApproximation.IDEAL_SURFACE_FIGURE,
                        SimulationApproximation.GHOST_REFLECTIONS_NOT_TRACED, SimulationApproximation.EDGE_AS_OPAQUE_RIM)
+#: A section of a mirror: its reflecting face alone is traced, and light beside its clear aperture passes.
+SECTION_APPROXIMATIONS = (SimulationApproximation.NOMINAL_PRESCRIPTION, SimulationApproximation.IDEAL_SURFACE_FIGURE,
+                          SimulationApproximation.GHOST_REFLECTIONS_NOT_TRACED, SimulationApproximation.SUBSTRATE_NOT_MODELLED)
+#: Points along each side of a section where its sag is sampled for the body drawn around it.
+_SECTION_SAMPLES = 16
 NAME_MAX = 200
 AXIS = ("0", "0", "1")
 #: ``derived_edges[].basis``: the surface states no mechanical semi-diameter and is edged at its clear semi-diameter.
@@ -120,6 +132,24 @@ class _Group:
     profiled_edges: list[dict] = field(default_factory=list)
     #: (0-based) surfaces without a mechanical semi-diameter that are edged at their own clear semi-diameter
     derived_edges: set[int] = field(default_factory=set)
+    #: the frame ``z`` is measured in (the unit frame unless coordinate breaks precede the member)
+    frame: Frame = field(default_factory=Frame)
+    #: the box around a mirror section (the declared outer body of its ``SURFACE_SET`` model)
+    box: BoxGeometryV1 | None = None
+
+    @property
+    def is_section(self) -> bool:
+        return self.surfaces[0].is_section
+
+    @property
+    def pose(self) -> PoseV1:
+        """The member's pose in the unit: its first vertex (an aperture: the centre of its opening), its local +Z along or against
+        its frame's."""
+
+        centre = self.surfaces[0].aperture_center_mm if self.kind == "STOP" else None
+        x, y = (float(centre[0]), float(centre[1])) if centre else (0.0, 0.0)
+        return PoseV1(position_mm=self.frame.point(x, y, self.z[0]),
+                      quaternion_wxyz=self.frame.turned((1.0, 0.0, 0.0, 0.0) if self.axis_sign == 1 else (0.0, 0.0, 1.0, 0.0)))
 
     @property
     def rows(self) -> list[int]:
@@ -148,12 +178,17 @@ class LoweredUnit:
     members: tuple[dict, ...]
     assumptions: tuple[str, ...]
     warnings: tuple[ImportWarning, ...]
-    image_plane_z_mm: Decimal | None
+    image_plane_z_mm: Decimal | None  # ``None`` as well where coordinate breaks decide the image's pose (``image``)
     counts: dict[str, int]
+    image: Place | None = None
 
 
 def _s(value: Decimal) -> str:
     return decimal_to_string(value)
+
+
+def _float(value: float) -> str:
+    return _s(Decimal(repr(value)) if value else Decimal(0))
 
 
 def _fact(value: Decimal) -> str:
@@ -321,6 +356,7 @@ class _Lowering:
         while index < len(surfaces):
             surface = surfaces[index]
             while (index + 1 < len(surfaces) and surface.material is None and not surface.is_mirror
+                   and not surfaces[index + 1].breaks_before
                    and surface.thickness_mm == 0 and _same_profile(surface, surfaces[index + 1])
                    and surfaces[index + 1].material is not None and not surfaces[index + 1].is_mirror):
                 # A stop in free space is a plate, even if the next interface is at its vertex.
@@ -350,23 +386,26 @@ class _Lowering:
             self.rx = replace(self.rx, surfaces=tuple(merged))
             self.assumptions.extend(notes)
 
-    def positions(self) -> list[Decimal]:
-        z = [Decimal(0)]
-        for surface in self.rx.surfaces[:-1]:
-            z.append(EXACT.add(z[-1], surface.thickness_mm))  # type: ignore[arg-type]
-        return z
-
     def medium(self, surface: IrSurface) -> str:
         return AIR if surface.material is None else self.resolved.material_ids[surface.material.key]
 
-    def groups(self, z: list[Decimal]) -> list[_Group]:
+    def groups(self, at: list[Place]) -> list[_Group]:
         surfaces = self.rx.surfaces
         groups: list[_Group] = []
         before = AIR
         current: _Group | None = None
         direction = 1
         previous_optical_z = None
-        for surface, position in zip(surfaces, z):
+        frame = at[0].frame
+        for surface, place in zip(surfaces, at):
+            position = place.z_mm
+            if place.frame is not frame:
+                if current is not None:
+                    self.problems.add(E.UNSUPPORTED_FEATURE, f"coordinate break {place.frame.source.label} decentres or tilts surface "  # type: ignore[union-attr]
+                                      f"{surface.label} against the face before it inside one element; an imported element has its "
+                                      "faces on one axis. Give the element as a native prism or wedge", place.frame.source.location)  # type: ignore[union-attr]
+                    return []
+                frame, previous_optical_z = place.frame, None
             if surface.is_mirror or before not in (AIR, VACUUM) or surface.material is not None:
                 # Reference planes and the open centre of a stop may have reversed vertex order.
                 # Actual interfaces must be encountered in the direction set by the last reflection.
@@ -375,6 +414,10 @@ class _Lowering:
                                       "interfaces. Check the signed spacings and reflection records.", surface.location)
                     return []
                 previous_optical_z = position
+            if surface.is_section and not surface.is_mirror and (before != AIR or surface.material is not None):
+                self.problems.add(E.UNSUPPORTED_FEATURE, "a rectangular or decentred clear aperture is read on a mirror or an aperture in "
+                                  "air; give this lens face a circular aperture about its vertex", surface.location)
+                continue
             if surface.is_mirror:
                 if before != AIR or surface.material is not None:
                     self.problems.add(E.UNSUPPORTED_FEATURE, "an immersed or back-silvered mirror needs its substrate and return path",
@@ -391,7 +434,7 @@ class _Lowering:
                                      aspheric_mm=tuple(-a for a in surface.aspheric_mm),
                                      linear_sag=-surface.linear_sag if surface.linear_sag else None)
                 direction = -direction
-                groups.append(_Group("MIRROR", [mirror], [position], axis_sign=direction))
+                groups.append(_Group("MIRROR", [mirror], [position], axis_sign=direction, frame=frame))
                 continue
             after = self.medium(surface)
             if before != after and before in (AIR, VACUUM) and after in (AIR, VACUUM):
@@ -415,7 +458,7 @@ class _Lowering:
                                           "separate member: the inter-member medium is Project air; place the stop outside the "
                                           "vacuum cell", surface.location.at("stop"))
                     else:
-                        groups.append(_Group("STOP", [surface], [position], axis_sign=direction))
+                        groups.append(_Group("STOP", [surface], [position], axis_sign=direction, frame=frame))
                 else:
                     self.dummies += 1
                     self.warnings.append(ImportWarning(
@@ -429,7 +472,7 @@ class _Lowering:
                     current.z.append(position)
                     current.media.append(VACUUM)
                 else:
-                    current = _Group("LENS", [surface], [position])
+                    current = _Group("LENS", [surface], [position], frame=frame)
                     groups.append(current)
             elif current is not None:
                 current.surfaces.append(surface)
@@ -471,7 +514,44 @@ class _Lowering:
 
     # --- lens elements
 
+    def section(self, group: _Group) -> None:
+        """A mirror whose clear aperture is a rectangle or lies off its vertex: the reflecting face alone, so that light passes
+        beside it as it does beside a cut section (a round body about the vertex would stand in the way)."""
+
+        surface = group.surfaces[0]
+        wide_x, wide_y = surface.clear_half_widths_mm or (surface.clear_semi_diameter_mm,) * 2
+        x, y = surface.aperture_center_mm or (Decimal(0), Decimal(0))
+        if surface.hole_radius_mm:
+            self.problems.add(E.UNSUPPORTED_FEATURE, "a hole in a rectangular or decentred mirror is not read", surface.location)
+            return
+        x = -x if group.axis_sign < 0 else x  # (the member is turned half about Y)
+        try:
+            profile = _profile(surface, "S1", Decimal(0), surface.coating.coating_id if surface.coating is not None else None, None)
+            face = PosedSurfaceV1.model_validate({
+                **profile.model_dump(mode="json", exclude={"vertex_z_mm", "edge_radius_mm", "clear_radius_mm"}, exclude_none=True),
+                "origin_mm": ("0", "0", "0"), "normal": ("0", "0", "1"), "u_axis": ("1", "0", "0"), "medium_front": AIR, "medium_back": AIR,
+                **({"clear_half_widths_mm": (_s(wide_x), _s(wide_y))} if surface.clear_half_widths_mm else {"clear_radius_mm": _s(wide_x)}),
+                **({"aperture_center_mm": (_s(x), _s(y))} if x or y else {})})
+            steps = [Decimal(2 * i - _SECTION_SAMPLES) / _SECTION_SAMPLES for i in range(_SECTION_SAMPLES + 1)]
+            inside = [(u, v) for u in steps for v in steps if surface.clear_half_widths_mm or u * u + v * v <= 1]
+            heights = [face.sag_at(x + u * wide_x, y + v * wide_y) for u, v in inside]
+        except ValidationError as exc:
+            self.problems.add(E.SURFACE_INVALID, _contract_message(exc), surface.location)
+            return
+        low = min(heights).quantize(ENVELOPE_QUANTUM, rounding=ROUND_FLOOR) - ENVELOPE_QUANTUM
+        high = max(heights).quantize(ENVELOPE_QUANTUM, rounding=ROUND_CEILING) + ENVELOPE_QUANTUM
+        group.box = BoxGeometryV1(center_mm=(_s(x), _s(y), _s((low + high) / 2)), half_extents_mm=(_s(wide_x), _s(wide_y), _s((high - low) / 2)),
+                                  status=FactStatus.NOMINAL)
+        group.edge = (((abs(x) + wide_x) ** 2 + (abs(y) + wide_y) ** 2).sqrt()).quantize(ENVELOPE_QUANTUM, rounding=ROUND_CEILING)
+        group.edge_basis = "the farthest corner of its clear aperture's bounding rectangle from the vertex"
+        group.model = SurfaceSetModelV1(
+            fidelity=ModelFidelity.SURFACE_PRESCRIPTION, surfaces=(face,), valid_band_nm=self.resolved.band,
+            approximations=tuple(sorted(SECTION_APPROXIMATIONS)), status=FactStatus.SPECIFIED)
+
     def element(self, group: _Group) -> None:
+        if group.is_section:
+            self.section(group)
+            return
         where = group.surfaces[0].location
         if len(group.surfaces) > MAX_SURFACES:
             self.problems.add(E.UNSUPPORTED_FEATURE, f"element {group.member_id} (surfaces {group.labels}) has {len(group.surfaces)} "
@@ -807,10 +887,15 @@ class _Lowering:
             self.problems.add(E.UNSUPPORTED_FEATURE, "an aperture stop with air on both sides is a plane; leave its radius blank",
                               surface.location.at("radius"))
             return
+        if surface.is_section or mechanical is None and any(s.is_section for s in self.rx.surfaces):
+            self.section_stop(group)  # (beside sections of mirrors an invented wide plate would stand in another leg)
+            return
         reach = mechanical if mechanical is not None else max(unit_edge, opening)
         edge = reach
-        neighbours = [(groups[index - 1], group.axis_sign < 0)] if index > 0 and groups[index - 1].kind != "STOP" else []
-        neighbours += [(groups[index + 1], group.axis_sign > 0)] if index + 1 < len(groups) and groups[index + 1].kind != "STOP" else []
+        beside = lambda k: 0 <= k < len(groups) and groups[k].kind != "STOP" and not groups[k].is_section \
+            and groups[k].frame is group.frame  # noqa: E731
+        neighbours = [(groups[index - 1], group.axis_sign < 0)] if beside(index - 1) else []
+        neighbours += [(groups[index + 1], group.axis_sign > 0)] if beside(index + 1) else []
         for neighbour, after in neighbours:
             clear = self.clearance(group, neighbour, after, reach)
             if clear is None:
@@ -858,6 +943,25 @@ class _Lowering:
         except ValidationError as exc:
             self.problems.add(E.MODEL_INVALID, f"aperture stop {surface.label}: {_contract_message(exc)}", surface.location)
 
+    def section_stop(self, group: _Group) -> None:
+        """An aperture among sections of mirrors, rectangular or beside its vertex: a plate about the opening's own centre with a rim
+        like that of any stop whose plate the file does not state. A wide plate would stand in the way of the other legs."""
+
+        surface = group.surfaces[0]
+        half = surface.clear_half_widths_mm or (surface.clear_semi_diameter_mm,) * 2
+        outer = tuple((w * (1 + _STOP_RIM_FRACTION)).quantize(PLATE_QUANTUM, rounding=ROUND_CEILING) for w in half)
+        x, y = surface.aperture_center_mm or (Decimal(0), Decimal(0))
+        group.edge = (((abs(x) + outer[0]) ** 2 + (abs(y) + outer[1]) ** 2).sqrt()).quantize(ENVELOPE_QUANTUM, rounding=ROUND_CEILING)
+        group.edge_basis = "the farthest corner of its plate's bounding rectangle from the vertex"
+        self.warnings.append(ImportWarning(
+            "STOP_PLATE_SIZED", f"aperture {surface.label}: the import sizes a plate around its opening with a "
+            f"{_STOP_RIM_FRACTION:.0%} rim; light beyond the plate passes by", surface.location))
+        if surface.clear_half_widths_mm:
+            group.model = ApertureStopModelV1(opening_half_widths_mm=(_s(half[0]), _s(half[1])), edge_half_widths_mm=(_s(outer[0]), _s(outer[1])),
+                                              status=FactStatus.SPECIFIED)
+        else:
+            group.model = ApertureStopModelV1(opening_radius_mm=_s(half[0]), edge_radius_mm=_s(outer[0]), status=FactStatus.SPECIFIED)
+
     # --- the unit
 
     def check_folded_path(self, groups: list[_Group], image_vertex_z: Decimal) -> None:
@@ -892,25 +996,44 @@ class _Lowering:
                                       "This folded prescription needs an explicit multi-pass encounter model.", group.surfaces[0].location)
                     return
 
+    def z_range(self, group: _Group) -> list[Decimal]:
+        """Heights along its frame's Z axis that bound a member's body."""
+
+        if group.kind == "STOP":
+            return [group.z[0]]
+        if group.box is not None:
+            middle, half = Decimal(group.box.center_mm[2]), Decimal(group.box.half_extents_mm[2])
+            return [group.z[0] + group.axis_sign * (middle + side * half) for side in (-1, 1)]
+        heights: list[Decimal] = []
+        for index, z in enumerate(group.z):
+            profile = group.profiles[index]
+            if profile.sag is None or radial_quadratic(profile.sag) is not None:
+                # The continuation out to the body's outline is flat at the individual rim.
+                edge = group.model.surface_edge_mm(index)[0]  # type: ignore[union-attr]
+                heights.extend(z + group.axis_sign * h for h in radial_sag_range(profile, edge))
+                continue
+            # Two-variable freeforms still use the directional search.
+            for rho in _samples(group.edge):
+                for along_y in _directions(group):
+                    heights.append(z + _held(group, index, rho, along_y))  # type: ignore[operator]
+        return heights
+
     def envelope(self, groups: list[_Group]) -> CylinderGeometryV1:
         radius = max(g.edge for g in groups)
         z_values: list[Decimal] = []
         with localcontext(DECIMAL_CONTEXT):
             for group in groups:
-                if group.kind == "STOP":
-                    z_values.append(group.z[0])
+                heights = self.z_range(group)
+                if group.frame.is_unit:
+                    z_values.extend(heights)
                     continue
-                for index, z in enumerate(group.z):
-                    profile = group.profiles[index]
-                    if profile.sag is None or radial_quadratic(profile.sag) is not None:
-                        # The continuation out to the body's outline is flat at the individual rim.
-                        edge = group.model.surface_edge_mm(index)[0]  # type: ignore[union-attr]
-                        z_values.extend(z + group.axis_sign * h for h in radial_sag_range(profile, edge))
-                        continue
-                    # Two-variable freeforms still use the directional search.
-                    for rho in _samples(group.edge):
-                        for along_y in _directions(group):
-                            z_values.append(z + _held(group, index, rho, along_y))  # type: ignore[operator]
+                # A tilted or decentred member: the cylinder about the unit's axis that holds the member's own.
+                edge, axis = float(group.edge), group.frame.axis
+                lean = math.hypot(axis[0], axis[1])
+                for height in (min(heights), max(heights)):
+                    x, y, z = group.frame.point(0.0, 0.0, height)
+                    radius = max(radius, Decimal(math.hypot(x, y) + edge).quantize(ENVELOPE_QUANTUM, rounding=ROUND_CEILING))
+                    z_values += [Decimal(z - edge * lean), Decimal(z + edge * lean)]
             low = min(z_values).quantize(ENVELOPE_QUANTUM, rounding=ROUND_FLOOR)
             high = max(z_values).quantize(ENVELOPE_QUANTUM, rounding=ROUND_CEILING)
             if high == low:
@@ -927,14 +1050,19 @@ class _Lowering:
 
     def lower(self) -> LoweredUnit | None:
         self.cemented()
-        z = self.positions()
-        groups = self.groups(z)
+        at, image = places(self.rx)
+        groups = self.groups(at)
         obj = self.rx.object
         if groups and obj and obj.distance_mm is not None and obj.distance_mm > 0 and self.rx.source_format in {".seq", ".len", ".zmx"}:
-            if groups[0].z[0] < -obj.distance_mm:
+            if groups[0].frame.is_unit and groups[0].z[0] < -obj.distance_mm:
                 self.problems.add(E.SURFACE_ORDER_INVALID, "the first physical optic lies behind the stated real object. "
                                   "Check the signed spacings of the intervening reference planes.", groups[0].surfaces[0].location)
-        self.check_folded_path(groups, z[-1])
+        if not self.rx.leaves_axis:  # (off the axis the light passes beside earlier elements; ``project.py`` follows it instead)
+            self.check_folded_path(groups, at[-1].z_mm)
+        lone = next((g for g in groups if g.kind == "MIRROR"), None)
+        if lone is not None and self.resolved.band is None:
+            self.problems.add(E.FIELD_MISSING, "no glass and no coating gives this design a wavelength band: state one (in a CSV table "
+                              "wavelength_min_nm and wavelength_max_nm, or the wavelength_band_nm option)", lone.surfaces[0].location)
         if self.problems:
             return None
         for group in groups:
@@ -942,9 +1070,12 @@ class _Lowering:
                 self.element(group)
         if self.problems:
             return None
-        lenses = sorted((g for g in groups if g.kind != "STOP"), key=lambda g: g.z[0])
-        for front, back in zip(lenses, lenses[1:]):
-            self.facing(front, back)
+        lenses = [g for g in groups if g.kind != "STOP"]
+        for frame in {id(g.frame): g.frame for g in lenses}.values():
+            run = sorted((g for g in lenses if g.frame is frame), key=lambda g: g.z[0])
+            for front, back in zip(run, run[1:]):
+                if not (front.is_section or back.is_section):  # (a section has no body about the axis to face)
+                    self.facing(front, back)
         if self.problems:
             return None
         unit_edge = max((g.edge for g in lenses), default=Decimal(0))
@@ -969,17 +1100,25 @@ class _Lowering:
                 models.append(ProjectOpticalModelV1(
                     model_id=model_id, display_name=self.display_name(f"{title}: {what} {group.member_id}, surface{'s' if len(group.surfaces) > 1 else ''} "
                                                                       f"{group.labels} ({row_text}{self.rx.source_format})"),
-                    model=group.model))
+                    model=group.model, design_geometry=group.box))
             except ValidationError as exc:
                 self.problems.add(E.MODEL_INVALID, f"{what} {group.member_id} (surfaces {group.labels}): {_contract_message(exc)}",
                                   group.surfaces[0].location)
                 continue
             members.append(CompoundMemberV1(member_id=group.member_id, model_id=model_id,
-                                            pose=PoseV1(position_mm=(0.0, 0.0, float(group.z[0])),
-                                                        quaternion_wxyz=(1, 0, 0, 0) if group.axis_sign == 1 else (0, 0, 1, 0))))
-            entry = {"member_id": group.member_id, "model_id": model_id, "model_kind": "APERTURE_STOP" if group.kind == "STOP" else "SURFACE_SEQUENCE",
+                                            pose=group.pose))
+            entry = {"member_id": group.member_id, "model_id": model_id, "model_kind": "APERTURE_STOP" if group.kind == "STOP" else "SURFACE_SET" if group.box is not None else "SURFACE_SEQUENCE",
                      "surfaces": [s.label for s in group.surfaces], "rows": rows, "z_mm": _s(group.z[0]),
                      "edge_radius_mm": _s(group.edge), "edge_basis": group.edge_basis}
+            if not group.frame.is_unit:  # (``z_mm`` is then measured in the frame of the coordinate break named here)
+                entry["frame"] = {"coordinate_break": group.frame.source.label, "vertex_mm": list(group.pose.position_mm),  # type: ignore[union-attr]
+                                  "axis": list(group.frame.axis)}
+            if group.is_section:
+                own = group.surfaces[0]
+                entry["clear_aperture"] = {  # in the source surface's own X and Y
+                    "center_mm": [_s(c) for c in own.aperture_center_mm or (Decimal(0), Decimal(0))],
+                    **({"half_widths_mm": [_s(w) for w in own.clear_half_widths_mm]} if own.clear_half_widths_mm
+                       else {"radius_mm": _s(own.clear_semi_diameter_mm)})}
             if group.profiled_edges:
                 entry["profiled_edges"] = group.profiled_edges
             if group.kind == "LENS":
@@ -997,10 +1136,16 @@ class _Lowering:
         envelope = self.envelope(groups)
         reflected_output = sum(surface.is_mirror for surface in self.rx.surfaces) % 2 == 1
         output_axis = ("0", "0", "-1") if reflected_output else AXIS
-        output_z = envelope.z_min_mm if reflected_output else envelope.z_max_mm
+        output_point = ("0", "0", envelope.z_min_mm if reflected_output else envelope.z_max_mm)
+        if self.rx.has_breaks:
+            # The last vertex and the axis of the frame the rows end in, along the light.
+            end = image.frame if image is not None else at[-1].frame
+            sign = -1.0 if reflected_output else 1.0
+            output_point = tuple(_float(c) for c in at[-1].vertex_mm)  # type: ignore[assignment]
+            output_axis = tuple(_float(sign * c) for c in end.axis)  # type: ignore[assignment]
         ports = (
             FramePortV1(port_id="IN", role="INPUT", point_mm=("0", "0", envelope.z_min_mm), direction=AXIS, status=FactStatus.DERIVED),
-            FramePortV1(port_id="OUT", role="OUTPUT", point_mm=("0", "0", output_z), direction=output_axis, status=FactStatus.DERIVED),
+            FramePortV1(port_id="OUT", role="OUTPUT", point_mm=output_point, direction=output_axis, status=FactStatus.DERIVED),
         )
         try:
             compound = ProjectOpticalModelV1(
@@ -1012,8 +1157,8 @@ class _Lowering:
             return None
         image_z = None
         last = self.rx.surfaces[-1]
-        if self.rx.image is not None and last.thickness_mm is not None:
-            image_z = EXACT.add(z[-1], last.thickness_mm)
+        if self.rx.image is not None and image is not None and not self.rx.has_breaks:
+            image_z = image.z_mm
             if last.thickness_mm != 0 and (last.thickness_mm < 0) != reflected_output:
                 self.warnings.append(ImportWarning(
                     "IMAGE_BEFORE_LAST_SURFACE", f"the final spacing {_s(last.thickness_mm)} mm places a virtual image at z = "
@@ -1027,7 +1172,8 @@ class _Lowering:
         if mirror_count:
             counts["mirrors"] = mirror_count
         return LoweredUnit(models=(compound, *models), compound_id=self.model_id, members=tuple(report),
-                           assumptions=tuple(self.assumptions), warnings=tuple(self.warnings), image_plane_z_mm=image_z, counts=counts)
+                           assumptions=tuple(self.assumptions), warnings=tuple(self.warnings), image_plane_z_mm=image_z, counts=counts,
+                           image=image if self.rx.image is not None else None)
 
 
 def lower_prescription(prescription: Prescription, resolved: ResolvedMaterials, model_id: str, problems: ProblemList,

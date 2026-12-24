@@ -137,6 +137,23 @@ def _trace_component(scene, library, cfg, src, spectrum, share, origins, directi
     return [issue.model_dump(mode='json') for issue in tracer.out.issues]
 
 
+def trace_chief_rays(project: Any, catalog: Any = None) -> dict[str, list[dict]]:
+    """The paths of each Gaussian source's chief ray at its first line, traced as one geometric ray (the path rows of
+    ``trace_system_pupil``), by the source's instance id. No system aperture is needed and overlapping bodies are not checked."""
+
+    lowered = lower_project(project, catalog, check_solids=False)
+    cfg = lowered.request.configuration.numerical
+    library = MaterialLibrary(lowered.request.project.materials, cfg)
+    scene, _ = lower_scene(lowered.request.project, cfg, library, patterns=lowered.patterns)
+    found: dict[str, list[dict]] = {}
+    for source in scene.sources:
+        line = source.spectrum[:1]
+        rays = {(line[0][0], 0): {'paths': [], 'observations': []}}
+        _trace_component(scene, library, cfg, source, line, 1.0, source.position.reshape(1, 3), source.direction.reshape(1, 3), rays)
+        found[source.source_id] = rays[(line[0][0], 0)]['paths']
+    return found
+
+
 def trace_system_pupil(project: Any, *, source_id: str, pupil_coordinates: Sequence[Sequence[float]] = _DEFAULT_PUPIL,
                        wavelength_nm: float | None = None, configuration_id: str | None = None, catalog: Any = None,
                        pattern_files: Any = None, pattern_dir: Any = None,
@@ -201,4 +218,4 @@ def trace_system_pupil(project: Any, *, source_id: str, pupil_coordinates: Seque
     return {**geometry, 'configuration_id': configuration_id, 'rays': list(rays.values()), 'issues': issues}
 
 
-__all__ = ['system_aperture_analysis', 'trace_system_pupil', 'SystemApertureV1']
+__all__ = ['system_aperture_analysis', 'trace_chief_rays', 'trace_system_pupil', 'SystemApertureV1']

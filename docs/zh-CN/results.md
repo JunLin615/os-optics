@@ -36,8 +36,9 @@ os-optics project verify run
 改按倾斜镜面的投影面积分配后，两个强衍射级次的功率分别增加和减少约 9.5%。即使级次功率标为 `KNOWN`，也依赖这项模型假设。
 
 对于 LCOS，`arrays.summary.reflection_matrix` 表示各驱动级使用完整的偏振响应矩阵，
-`arrays.summary.subpixel_field` 记录像素内的场采样。使用功率结果前，请检查
-`arrays.summary.validity.normalization_unresolved`。若出现 `OUTPUT_POWER_OUTSIDE_BUDGET`，
+`arrays.summary.subpixel_field` 记录像素内的场采样。使用任何调制器的功率结果前，请检查
+`arrays.summary.validity.normalization_unresolved`。若出现 `QUADRATURE_NOT_CONVERGED`，
+说明该光场能够传播的光太少，其功率标度无法确定到 1% 以内。若出现 `OUTPUT_POWER_OUTSIDE_BUDGET`，
 说明积分功率为负，或比器件送出的功率高出 0.2% 以上。受影响的结果只能作为估算值。
 详见[调制器输出参考](../engine/RESULTS_AND_EXPORT.md#modulator-field)。
 
@@ -300,6 +301,7 @@ NPZ 内的 `uv_mm`、`weights` 和 `pixels` 均为 float64 数组。`metadata_js
 也可以从物方独立发射光线，复核有限宽圆环的平均值。
 若镜片带有倾斜或偏心，可用[传感器成像分析](sensor-imaging.md)计算 MTF、相对照度和畸变。
 若要在多个像面位置重复 `results imaging` 的分析，可使用[离焦成像分析](through-focus.md)。
+红外镜头与制冷探测器的匹配见[冷光阑分析](cold-stop.md)。
 
 | 命令 | 分析内容 |
 | --- | --- |
@@ -307,6 +309,7 @@ NPZ 内的 `uv_mm`、`weights` 和 `pixels` 均为 float64 数组。`metadata_js
 | `results modulator RUN --device ID [--request FILE]` | 运行中空间光调制器经其像素返回的光：理想透镜的焦平面、方向分布、衍射级次、通过观测平面有效区域的功率，或器件面上的反射场（[参考](../engine/RESULTS_AND_EXPORT.md#modulator-field)） |
 | `results field RUN --monitor ID` | 采样场或散斑光源的相干场：辐照度、功率和散斑对比度 |
 | `project cavity PROJECT --components M1 M2 --wavelength-nm NM` | Project 中线性谐振腔的稳定性、本征模和谐振，以及经腔镜注入光的共振增强 |
+| `project thermal PROJECT --request FILE` | 指定温度下的焦距、离焦量和设计要求，计入元件与支撑结构的热膨胀（[说明](thermal.md)） |
 | `results configurations RUN` | 含 `configurations` 的 Project 各配置并列比较；每个配置运行到 `RUN/configurations/ID` |
 | `results readings RUN --readings FILE` | 不设要求地读取运行中指定的量（一个指标加目标的选择器，不做比较）：每个量的值、单位、状态和值依据；`project evaluate --readings FILE` 在一次评估中读取 |
 

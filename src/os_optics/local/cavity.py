@@ -595,7 +595,7 @@ def _clear_radius(element: CompiledElement) -> float | None:
             return 0.0
         return _available(model.opening_radius_mm, model.opening_half_widths_mm, model.opening_center_mm)
     surfaces = getattr(model, "surfaces", None)
-    if surfaces and hasattr(surfaces[0], "vertex_z_mm"):
+    if surfaces and hasattr(surfaces[0], "aperture_center_mm"):
         radii = [_available(s.clear_radius_mm, s.clear_half_widths_mm, s.aperture_center_mm) for s in surfaces]
         known = [r for r in radii if r is not None]
         return min(known) if known else None

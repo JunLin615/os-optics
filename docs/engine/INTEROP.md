@@ -94,6 +94,8 @@ combination are three different statements; the catalog keeps them apart.
 * **Paraxial analysis** (`os-optics project paraxial`, `os_optics.local.paraxial_analysis`): thick-lens and mirror ABCD
   (folded axes unfolded, compound units composed), focal distances, principal planes, afocal and collimation spacing -- a
   closed-form starting point for an optimizer.
+* **Temperature** (`os-optics project thermal`, `os_optics.local.project_at_temperature`, [THERMAL.md](THERMAL.md)): the Project
+  of each temperature with its elements and mount distances expanded, an ordinary Project for any other tool.
 * **Cavity analysis** (`os-optics project cavity`, `os_optics.local.cavity_analysis`): stability, the fundamental Gaussian
   eigenmode, Gouy phase, free spectral range, transverse-mode spacing, finesse, linewidth and mode matching of a linear cavity, and
   the steady-state build-up of light injected through its first mirror (per Hermite-Gauss mode of a coaxial input beam), as an

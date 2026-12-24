@@ -23,9 +23,8 @@ behind it. Section letters are kept so that references to them stay valid.
   centred on it, or planes at any slant on a round body (the Gaussian beam by its first-order transfer about the chief ray, out
   of model scope for a skew chief ray with an astigmatic beam -- a beam off the plane of a slanted face's tilt); a combined
   radial and axial profile, other profiles, aspheric or decentred curved faces, light reaching the rod's side, an element or
-  observation plane inside the rod, a ray in an axial medium more than acos 0.05 (87.1°) from the axis (near turning back; close to that limit the leg's fixed
-  quadrature loses accuracy: at a cosine of 0.05-0.06 at the least index the exit point may be off by up to 0.3 mm on a 300 mm leg and
-  the optical path by 0.9 waves on a 10 mm leg; at 0.1 by up to 1.5e-3 mm and 0.3 waves on a 300 mm leg; from 0.3 on below 1e-9 mm) and a ray whose slope times the
+  observation plane inside the rod, a ray in an axial medium more than acos 0.01 (89.4°) from the axis (near turning back)
+  and a ray whose slope times the
   face's largest slope reaches 1 are outside the model (`GRADIENT_INDEX_UNSUPPORTED`; part of a beam doing so -- a pupil ray,
   or the beam's envelope at its negligible-share radius -- puts the beam's power behind the rod out of model scope); the ray-path export draws each pupil ray inside
   the rod as the chord between its end-face points (the chief ray's segments follow its curved path, and the local runtime's
@@ -169,8 +168,10 @@ behind it. Section letters are kept so that references to them stay valid.
   geometric pupil-sample basis when it has no valid Gaussian state) and is analysed. Extended emitters are not fields. Partial coherence and image simulation are not modelled.
   One request names at most 32 fields and a launch grid of at most 256. See [the routes for more](THROUGH_FOCUS.md#many-fields-or-a-dense-pupil).
 * **Sensor imaging.** `project sensor-imaging` and `results sensor-imaging` follow direct light from infinity through refracting faces in order. Mirrors, gratings, freeform and
-  toroidal faces, gradient or birefringent media, ghosts, scattered light and pixel response are outside the model. A field counts as blocked only when circular
+  toroidal faces, gradient or birefringent media, ghosts and scattered light are outside the model. A field counts as blocked only when circular
   apertures or flat circular absorbers are proven to stop all of it. Otherwise a field without light stays unknown. See [its limits](SENSOR_IMAGING.md#not-covered).
+* **Cold stop.** `project cold-stop` follows direct light of one wavelength through refracting faces. The emission of lenses and windows, narcissus and scatter
+  are listed as not followed, and no noise or background flux is computed. See [its limits](COLD_STOP.md#not-covered).
 * **Central obstruction.** A chief ray on a central obstruction transmits the annulus with its exact Gaussian power; behind it the annulus is traced as geometric
   rays with the chief ray as reference axis, bounded paraxially by the envelope of the unobstructed Gaussian beam and by the image of the opening that cut it.
   Its Gaussian metrics and the phase on the axis are out of model scope, diffraction by the obstruction (annular PSF, Poisson spot) is not modelled, and when a
@@ -297,8 +298,10 @@ behind it. Section letters are kept so that references to them stay valid.
   measured infrared law of air; humidity and CO₂ are not modelled. A source that states no convention is evaluated as vacuum
   wavelength / absolute index and reported as `NOT_STATED`.
   Temperature: Schott dn/dT and the CHARMS temperature Sellmeier law (Si, Ge: 20–300 K, mid-wave only) are applied at the
-  environment temperature; a material without thermo data is evaluated at its source temperature. Thermal expansion of
-  elements and mounts (athermalization) is not modelled: a material's thermo-optic response is not a lens's.
+  environment temperature; a material without thermo data is evaluated at its source temperature. Setting
+  the environment temperature alone changes no dimension. [`thermal_sweep` and `project_at_temperature`](THERMAL.md) expand
+  elements and mount distances with coefficients the caller states; they model one uniform temperature, without stress, bending of
+  cemented surfaces or temperature gradients.
   Bulk loss: measured `k` or internal transmittance on its own wavelengths; outside them the loss is not established
   (`BULK_LOSS_NOT_ESTABLISHED`, transmitted power is an upper bound). A material that states no loss at all is traced without
   bulk absorption and is not flagged in a run; `os-optics catalog material ... --thickness-mm` reports its transmission as

@@ -435,6 +435,26 @@ def test_forward_pilot_checks_response_without_contributing_flux():
     assert _value(row["geometric_acceptance"]) == pytest.approx(math.pi * 100 * 0.25 / 900)
 
 
+def test_an_r2_term_equals_the_curvature_it_stands_for():
+    def lens(share):
+        request = _slab()
+        for face, curvature in zip(request["project"]["components"][0]["surfaces"], (0.06, -0.04), strict=True):
+            a2 = (1.0 - share) * curvature / 2
+            face.update(geometry="sag", u_axis=[1, 0, 0], curvature_per_mm=share * curvature, conic=-1.0, aperture={"shape": "circle", "radius_mm": 2})
+            if a2:
+                face["sag_shape"] = {"kind": "XY_POLYNOMIAL", "normalization_radius_mm": 2.0, "terms": [
+                    {"x_power": 2, "y_power": 0, "value_mm": 4 * a2}, {"x_power": 0, "y_power": 2, "value_mm": 4 * a2}]}
+        return request
+    plain, moved = (_point(lens(share), [0, 1]) for share in (1.0, -0.5))
+    for a, b in zip(plain["samples"], moved["samples"], strict=True):
+        assert _value(b["acceptance"]) == pytest.approx(_value(a["acceptance"]), rel=1e-9)
+        assert _value(b["relative_illumination"], "1") == pytest.approx(_value(a["relative_illumination"], "1"), rel=1e-9)
+    skewed = lens(0.0)
+    skewed["project"]["components"][0]["surfaces"][0]["sag_shape"]["terms"][0]["value_mm"] *= 1.01
+    with pytest.raises(RadiometryError, match="coaxial circular refractors"):
+        _point(skewed)
+
+
 @pytest.mark.parametrize("geometry", ["sag", "sphere"])
 def test_curved_entrance_uses_incident_projected_area(geometry):
     # Equal media on both sides. From these image points, the whole cap is visible up to

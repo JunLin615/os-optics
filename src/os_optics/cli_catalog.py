@@ -3,16 +3,16 @@
 Material discovery (``os_optics.catalog_materials``; ``--catalog FILE`` before the subcommand browses that release):
 
 * ``catalog materials [--manufacturer M] [--designation NAME [--loose]] [--search TEXT] [--covers-nm MIN MAX |
-  --wavelength-nm NM] [--with-bulk-loss] [--availability CURRENT|LEGACY|NOT_STATED] [--at-nm NM] [--band-nm LO HI]
-  [--thickness-mm MM] [--temperature-c C] [--offset N] [--limit N]``: ``{catalog_version, schema_version, total, offset,
+  --wavelength-nm NM] [--with-bulk-loss] [--availability CURRENT|LEGACY|NOT_STATED] [--nd MIN MAX] [--vd MIN MAX]
+  [--at-nm NM] [--band-nm LO HI] [--thickness-mm MM] [--temperature-c C] [--offset N] [--limit N]``: ``{catalog_version, schema_version, total, offset,
   limit, filters, materials: [summary (+ ir)]}``; exit 0, 65 without a usable catalog;
 * ``catalog material NAME [--manufacturer M] [--glass-catalogs 'CDGM SCHOTT'] [IR options]``: ``{catalog_version,
   resolution: {query, manufacturer, catalogue_order, resolved, how, candidates, also_matches}, material: summary, ir}``;
   an unknown or ambiguous name: ``candidates`` (summaries) and ``next_step``, exit 1.
 
 A summary: ``material_id, display_name, status, identity {manufacturer, designation, aliases, catalogue_tags, variant_of,
-variant, ordering_status {code, design_availability, as_of}, source_edition} | null, valid_band_nm (vacuum), dispersion
-{kind, ...}, convention {wavelength, index, stated_by, reference_air, source_band_nm | evaluated_as}, bulk_loss {kind,
+variant, ordering_status {code, design_availability, as_of}, source_edition} | null, valid_band_nm (vacuum), n_d, v_d
+(null with the reason in n_d_note), dispersion {kind, ...}, convention {wavelength, index, stated_by, reference_air, source_band_nm | evaluated_as}, bulk_loss {kind,
 points, band_nm (vacuum), sample_thickness_mm} | null with bulk_loss_note, thermo_optic, crystal, basis``. ``ir``:
 ``{available, temperature_c, at: {wavelength_nm, n, n_group, gdd_mm2_per_mm, convention, reason, derivative_limitation,
 transmission {thickness_mm, internal_transmittance | null, reason}}, band: {min_nm, mid_nm, max_nm, points,
@@ -109,8 +109,10 @@ HOLDS_SIZE_MATCH_MM = 0.05
 MATERIALS_DESCRIPTION = (
     "List the published materials of the active catalog release (or --catalog FILE) matching every filter given, each with its "
     "identity (manufacturer, designation, aliases, catalogue tags, variant base, ordering status, source edition), valid band "
-    "(vacuum wavelengths), dispersion law, wavelength/index convention, measured bulk loss and thermo-optic data. --at-nm, "
-    "--band-nm and --thickness-mm add the Engine's own evaluation (no visible nd/Vd stand-in): the index at a wavelength, the "
+    "(vacuum wavelengths), n_d and Abbe number V_d, dispersion law, wavelength/index convention, measured bulk loss and "
+    "thermo-optic data. n_d (587.56 nm) and V_d = (n_d - 1) / (n_F - n_C) (486.13 and 656.27 nm) are computed from each "
+    "material's law. A material whose valid band misses one of these lines has neither, and n_d_note says why. --nd and --vd "
+    "keep the materials within a range. --at-nm, --band-nm and --thickness-mm evaluate at other wavelengths: the index, the "
     "dispersion across a band ((n_mid - 1) / (n_lo - n_hi)) and the internal transmittance of a thickness from the measured "
     "bulk loss (null with the reason when no loss is stated: never 100 %)."
 )
@@ -120,7 +122,7 @@ MATERIAL_DESCRIPTION = (
     "ambiguous name (exit 1). --at-nm / --band-nm / --thickness-mm add the IR selection properties."
 )
 MATERIALS_EXAMPLES = (
-    "examples: os-optics catalog materials --manufacturer CDGM --covers-nm 8000 12000 --with-bulk-loss --band-nm 8000 12000 "
+    "examples: os-optics catalog materials --nd 1.6 1.7 --vd 30 40 | os-optics catalog materials --manufacturer CDGM --covers-nm 8000 12000 --with-bulk-loss --band-nm 8000 12000 "
     "--at-nm 10000 --thickness-mm 2 | os-optics catalog materials --designation F5 | os-optics catalog material CDGM:F5 | "
     "os-optics catalog material S-FPL53 --at-nm 587.6. Exit codes: 0, 1 = an unknown or ambiguous name (material), "
     "64 = usage error, 65 = no usable catalog."
@@ -168,8 +170,8 @@ def _materials(args: argparse.Namespace) -> int:
     try:
         document = list_materials(catalog, manufacturer=args.manufacturer, designation=args.designation, loose=args.loose,
                                   search=args.search, covers_nm=args.covers_nm, wavelength_nm=args.wavelength_nm,
-                                  with_bulk_loss=args.with_bulk_loss, availability=args.availability, offset=args.offset,
-                                  limit=args.limit, **_ir_arguments(args))
+                                  with_bulk_loss=args.with_bulk_loss, availability=args.availability, nd=args.nd, vd=args.vd,
+                                  offset=args.offset, limit=args.limit, **_ir_arguments(args))
     except MaterialQueryError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return USAGE_ERROR
@@ -237,6 +239,9 @@ def register(catalog_commands: argparse._SubParsersAction) -> None:
     materials.add_argument("--with-bulk-loss", action="store_true",
                            help="only materials whose measured bulk loss covers the --covers-nm / --wavelength-nm band (or any, without one)")
     materials.add_argument("--availability", choices=("CURRENT", "LEGACY", "NOT_STATED"), help="the maker's design availability")
+    materials.add_argument("--nd", nargs=2, metavar=("MIN", "MAX"), help="only materials with n_d (587.56 nm) from MIN to MAX, e.g. 1.60 1.65")
+    materials.add_argument("--vd", nargs=2, metavar=("MIN", "MAX"),
+                           help="only materials with an Abbe number V_d = (n_d - 1) / (n_F - n_C) from MIN to MAX, e.g. 55 65")
     _add_ir_arguments(materials)
     materials.add_argument("--offset", type=int, default=0, help="skip this many matching materials (paging)")
     materials.add_argument("--limit", type=int, default=None, help="list at most this many materials (default: all)")

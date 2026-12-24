@@ -234,6 +234,16 @@ same verdict as naming it) or ``ASSUMED`` (no source on that line, or sources th
 cannot answer gives ``{"ok": False, "error": {"code": "PARAXIAL_ANALYSIS_INVALID", "problems": [{"code", "message",
 "location"}]}}``, a Project the runtime cannot lower the ``LOCAL_RUN_ERROR`` envelope.
 
+``thermal_sweep(document, request)``: one design at stated temperatures (``os_optics.local.thermal``). ``request`` is a
+``thermal-sweep-request`` (``json_schema``): ``temperatures_c``; ``expansion`` with the coefficients the caller states
+(``material_cte_per_K``, ``component_cte_per_K``, ``mount_cte_per_K``, ``spans``); ``first_order`` (``components``, ``wavelength_nm``,
+``detector_id``?, ``object_id``?) and ``evaluate`` (``outputs``, ``targets``) for what to compute at each one -> ``{"ok": True, "reference",
+"expansion", "held_constant", "cemented_surfaces", "declared_copies", "conventions", "temperatures"}``. Each temperature states its own
+``temperature_c``, ``project_hash``, ``first_order`` (EFL, BFL, image and detector distances, ``defocus_mm`` and the shifts from the
+Project's own temperature), ``evaluation`` (the ``evaluate_project`` reply), ``problems`` and, with ``include_projects``, ``project``.
+There is no verdict over the temperatures. ``held_constant`` names every material and part without the data to change. A request
+that does not fit gives ``THERMAL_SWEEP_INVALID`` with ``problems``.
+
 ``cavity_analysis(document, request)``: a linear cavity of placed mirrors (``os_optics.local.cavity``): ``request``
 ``{"components": [end mirror, ..., end mirror], "wavelength_nm", "axis"?, "reflectances"?: {instance_id: R}, "transmittances"?: {end mirror: T},
 "round_trip_loss"?, "input_beam"?: {"waist_radius_mm", "waist_radius_y_mm"?, "waist_after_reference_mm"}, "polarization"?: "ORDINARY" |
@@ -370,10 +380,12 @@ from ..contracts.analysis import AnalysisResultV1
 from ..contracts.focal_field import FocalFieldRequestV1
 from ..contracts.modulator_field import ModulatorFieldRequestV1
 from ..contracts.imaging import ImagingRequestV1
+from ..contracts.cold_stop import ColdStopRequestV1
 from ..contracts.sensor_imaging import SensorImagingRequestV1
 from ..contracts.through_focus import ThroughFocusImagingRequestV1
 from ..contracts.ghosts import MAX_BOUNCE_ORDER, GhostRequestV1
 from ..contracts.source_field import FieldRequestV1
+from ..contracts.thermal import ThermalSweepRequestV1
 from ..results.focal_field import FOCAL_FIELD_ANALYSIS, FocalFieldError
 from ..results.modulator_field import MODULATOR_FIELD_ANALYSIS, ModulatorFieldError
 from ..results.focal_field import focal_field as _focal_field
@@ -486,9 +498,11 @@ SCHEMA_MODELS = {
     "imaging-request": ImagingRequestV1,
     "through-focus-imaging-request": ThroughFocusImagingRequestV1,
     "sensor-imaging-request": SensorImagingRequestV1,
+    "cold-stop-request": ColdStopRequestV1,
     "ghost-request": GhostRequestV1,
     "field-request": FieldRequestV1,
     "modulator-field-request": ModulatorFieldRequestV1,
+    "thermal-sweep-request": ThermalSweepRequestV1,
     "analysis-result": AnalysisResultV1,
 }
 
@@ -687,6 +701,8 @@ def capabilities() -> dict[str, Any]:
                            "through_focus_imaging": {"call": "run_results(files, {'kind': 'through_focus_imaging', 'monitor', 'request'})",
                                                      "schema_kind": "through-focus-imaging-request", "analysis": "IMAGING"},
                            "sensor_imaging": {"call": API_METHODS["sensor_imaging"].signature(), "schema_kind": "sensor-imaging-request"},
+                           "cold_stop": {"call": API_METHODS["cold_stop"].signature(), "schema_kind": "cold-stop-request", "analysis": "COLD_STOP",
+                                         "result_schema_kind": "analysis-result"},
                            "ghost_paths": {"call": "run_results(files, {'kind': 'ghosts', 'monitor', 'request'})", "schema_kind": "ghost-request",
                                            "analysis": "GHOST_PATHS", "result_schema_kind": "analysis-result", "max_bounce_order": MAX_BOUNCE_ORDER,
                                            "reflections": ["FRESNEL", "COATING"]},
@@ -702,6 +718,7 @@ def capabilities() -> dict[str, Any]:
                            "quantity_statuses": [MODELED, EXTERNALLY_CHARACTERIZED, BOUNDED, UNAVAILABLE]},
         "linear_optical_network": NETWORK_SCHEMA,
         "paraxial_analysis": {"call": API_METHODS["paraxial_analysis"].signature(), "solves": ["afocal", "collimate"]},
+        "thermal_sweep": {"call": API_METHODS["thermal_sweep"].signature(), "schema_kind": "thermal-sweep-request"},
         "cavity_analysis": {"call": API_METHODS["cavity_analysis"].signature(), "analysis": "CAVITY", "result_schema_kind": "analysis-result",
                             "cavities": ["LINEAR"], "transverse_modes": ["TEM00", "HG_EVEN_ORDERS_OF_A_COAXIAL_BEAM"],
                             "run_query": "run_results(files, {'kind': 'cavity', 'request'})",
@@ -938,7 +955,7 @@ def catalog_materials() -> dict[str, Any]:
 
 #: The filters of ``catalog_find_materials`` (a list) and its options with ``name`` (one name resolved).
 MATERIAL_QUERY_KEYS = ("manufacturer", "designation", "loose", "search", "covers_nm", "wavelength_nm", "with_bulk_loss", "availability",
-                       "at_nm", "band_nm", "thickness_mm", "temperature_c", "offset", "limit")
+                       "nd", "vd", "at_nm", "band_nm", "thickness_mm", "temperature_c", "offset", "limit")
 MATERIAL_LOOKUP_KEYS = ("name", "manufacturer", "glass_catalogs", "at_nm", "band_nm", "thickness_mm", "temperature_c")
 
 
@@ -949,7 +966,7 @@ def catalog_find_materials(query: Any = None) -> dict[str, Any]:
 
     Without ``name``: the published materials matching every filter (``list_materials``) -- ``manufacturer``,
     ``designation``, ``loose``, ``search``, ``covers_nm`` ``[min, max]`` or ``wavelength_nm``, ``with_bulk_loss``,
-    ``availability``, ``offset``, ``limit`` -> ``{"ok": True, catalog_version, schema_version, total, offset, limit, filters,
+    ``availability``, ``nd`` ``[min, max]``, ``vd`` ``[min, max]``, ``offset``, ``limit`` -> ``{"ok": True, catalog_version, schema_version, total, offset, limit, filters,
     materials}``. With ``name``: that name resolved as prescription import does (``lookup_material``; ``MAKER:DESIGNATION``
     and ``ID:<id>`` accepted; options ``manufacturer``, ``glass_catalogs``) -> ``{"ok": True, catalog_version, resolution,
     material}``, or for an unknown / ambiguous name ``resolution.resolved`` null with ``candidates`` and ``next_step``.
@@ -1992,7 +2009,7 @@ def _plan_schema_kinds() -> tuple[str, ...]:
 @api_method("runtime")
 def json_schema(kind: str) -> dict[str, Any]:
     """The JSON Schema of a contract: ``project``, ``local-validation``, ``catalog``, ``optical-scene``,
-    ``view-settings``, ``optical-workspace``, ``assembly-validation``, ``linear-optical-network``, ``pupil-field-request``, ``focal-field-request``, ``imaging-request``, ``through-focus-imaging-request``, ``sensor-imaging-request``, ``ghost-request``, ``field-request``, ``modulator-field-request``, ``analysis-result`` or ``detector-model``."""
+    ``view-settings``, ``optical-workspace``, ``assembly-validation``, ``linear-optical-network``, ``pupil-field-request``, ``focal-field-request``, ``imaging-request``, ``through-focus-imaging-request``, ``sensor-imaging-request``, ``cold-stop-request``, ``ghost-request``, ``field-request``, ``modulator-field-request``, ``analysis-result`` or ``detector-model``."""
 
     if kind == NETWORK_SCHEMA_KIND:
         return {"ok": True, "kind": kind, "schema": LinearOpticalNetworkV1.model_json_schema(by_alias=True)}
@@ -2848,19 +2865,32 @@ def optical_section(document_or_run: Any, instance_id: str, plane: str = "XZ", s
 LAYOUT_INVALID = "LAYOUT_INVALID"
 
 
+def _axis_orders(value: Any) -> dict[str, int]:
+    """``project_layout``'s ``grating_orders``, checked (``ValueError``)."""
+
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or any(not isinstance(k, str) or type(m) is not int for k, m in value.items()):
+        raise ValueError("grating_orders is an object of a grating's instance id to the order (an integer) its axis follows")
+    return dict(value)
+
+
 @api_method("analysis")
-def project_layout(document: Any, view_settings: Any = None) -> dict[str, Any]:
+def project_layout(document: Any, view_settings: Any = None, grating_orders: Any = None) -> dict[str, Any]:
     """The layout of a Project without a run (``os_optics.optical_view.layout``): its optical elements, sources and
     observation planes at their design poses, drawn as a run's Optical Simulation View draws them, and each source's
     nominal beam axis (straight, turned at mirrors and thin lenses, refracted between two media by Snell's law at the source's
-    first line, ended where its direction would need a trace: a grating, a crystal, a gradient-index medium, a material
-    without an index at that wavelength). Nothing is traced: no beam path, power, result status or target result (the design
-    inputs it draws keep theirs, such as a model's status and an observation plane's target ids).
+    first line, turned into one order at a grating, as the ordinary wave in a uniaxial crystal, along the ray's curve through a
+    gradient-index rod, ended where its direction would need a trace: ``local.nominal_axes``). Nothing is traced: no beam path,
+    power, result status or target result (the design inputs it draws keep theirs, such as a model's status and an observation
+    plane's target ids).
 
     ``{"ok": True, "layout": {...}, "files": {"optical_layout.glb": bytes}}``; ``layout`` holds ``schema``
     (``opensci.optical_layout_view``), ``project`` (the Project hash), ``elements``, ``observation_planes``,
     ``axis_markers``, ``nominal_axes`` (per source: ``wavelength_nm``, ``points_mm``, ``surface_ids``, ``end`` ``FREE`` / ``ABSORBED`` /
-    ``NOT_FOLLOWED`` / ``RETURNS``, ``end_surface_id``, ``display_extension_to_mm``), ``bounds`` and ``camera_hint``. The
+    ``NOT_FOLLOWED`` / ``RETURNS``, ``end_surface_id``, ``display_extension_to_mm`` and, where it left a grating,
+    ``grating_orders``), ``bounds`` and ``camera_hint``. ``grating_orders`` (an object of instance id to order) chooses the order
+    followed at a grating that states several; a choice the Project does not state gives ``LAYOUT_INVALID``. The
     Project is lowered as a run lowers it (optical-solid findings do not refuse a layout; a Project without a source has
     one). A Project the lowering refuses gives the ``LOCAL_RUN_ERROR`` envelope; one whose elements cannot be drawn
     ``LAYOUT_INVALID``."""
@@ -2874,7 +2904,10 @@ def project_layout(document: Any, view_settings: Any = None) -> dict[str, Any]:
         settings = _view_settings(view_settings) or OpticalViewSettingsV1()
         lowered = lower_project(project, check_solids=False, require_source=False, require_pattern_files=False)  # (geometry alone)
         catalog = load_public_catalog(None, catalog_version=lowered.catalog_version) if lowered.catalog_version is not None else None
-        axes, unavailable = nominal_axes(lowered.request, settings.free_ray_display_length_mm, settings.coordinate_decimals)
+        try:
+            axes, unavailable = nominal_axes(lowered.request, settings.free_ray_display_length_mm, settings.coordinate_decimals, _axis_orders(grating_orders))
+        except ValueError as exc:
+            return _drawing_error(LAYOUT_INVALID, str(exc))
         layout = build_project_layout(project=project, catalog=catalog, request=lowered.request, compiled={e.instance_id: e for e in lowered.elements},
                                       nominal_axes=axes, nominal_axes_unavailable=unavailable, settings=settings)
     except LocalRunError as exc:
@@ -3115,6 +3148,27 @@ def paraxial_analysis(document: Any, request: Any, *, catalog: Any = None) -> di
 
 
 @api_method("analysis")
+def thermal_sweep(document: Any, request: Any, *, catalog: Any = None) -> dict[str, Any]:
+    """One design at stated temperatures (module docstring; ``os_optics.local.thermal``)."""
+
+    from .thermal import ThermalError
+    from .thermal import thermal_sweep as analyse
+
+    try:
+        sweep = analyse(document, request, catalog=catalog)
+    except ThermalError as exc:
+        return {"ok": False, "error": exc.as_dict()}
+    except EvaluationPlanError as exc:
+        return _plan_error(exc)
+    except LocalRunError as exc:
+        return _error(exc.problems)
+    reply = sweep.as_dict()
+    for row, state in zip(reply["temperatures"], sweep.states, strict=True):
+        row["evaluation"] = None if state.evaluation is None else {k: v for k, v in _evaluation_reply(state.evaluation).items() if k != "ok"}
+    return {"ok": True, **reply}
+
+
+@api_method("analysis")
 def sensor_imaging(document: Any, request: Any, *, configuration_id: str | None = None, catalog: Any = None) -> dict[str, Any]:
     """Transfer, relative illumination and distortion at the sensor points of a ``sensor-imaging-request``
     (``os_optics.results.sensor_imaging``), for a Project's own lens with its stated tilts and decentres."""
@@ -3128,6 +3182,23 @@ def sensor_imaging(document: Any, request: Any, *, configuration_id: str | None 
         return {"ok": False, "error": exc.as_dict()}
     except LocalRunError as exc:
         return _error(exc.problems)
+
+
+@api_method("analysis")
+def cold_stop(document: Any, request: Any, *, configuration_ids: list[str] | None = None, catalog: Any = None) -> dict[str, Any]:
+    """Exit pupil of a Project's lens and its match with the cold stop of a cooled detector, for a ``cold-stop-request``
+    (``os_optics.results.cold_stop``). ``analysis`` is an ``analysis-result``. A Project with configurations is analysed in each."""
+
+    from ..results.sequential import SequentialError
+    from .cold_stop import cold_stop as analyse
+
+    try:
+        doc = analyse(document, request, configuration_ids=configuration_ids, catalog=catalog)
+    except SequentialError as exc:
+        return {"ok": False, "error": exc.as_dict()}
+    except LocalRunError as exc:
+        return _error(exc.problems)
+    return {"ok": True, "analysis": doc.model_dump(mode="json", by_alias=True)}
 
 
 @api_method("analysis")

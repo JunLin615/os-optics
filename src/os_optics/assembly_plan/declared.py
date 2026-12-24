@@ -50,7 +50,7 @@ customer's own Project data, and no identifier of the model library is echoed to
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Any
 
@@ -90,13 +90,17 @@ _POLARIZATION_CATEGORY = {"RETARDER": "WAVEPLATE", "LINEAR_POLARIZER": "POLARIZE
 #: close to parallel (``|cos|``).
 _AXIS_TOLERANCE_MM = 1e-9
 _AXIS_COSINE = 1.0 - 1e-12
+#: Points around a circular face whose hull stands for it (0.12 % of its radius short at most).
+_RIM_POINTS = 64
 
 
 @dataclass(frozen=True)
 class DeclaredGeometry:
     """An element's outer geometry in its own frame, as the layout draws it and the kernel reserves it: round
     (``diameter_mm``) or rectangular symmetric about local Z (``width_mm`` across X, ``height_mm`` across Y), from
-    ``z_min_mm`` to ``z_max_mm``; ``reach_mm`` is the radius of the cylinder about local Z that holds it."""
+    ``z_min_mm`` to ``z_max_mm``; ``reach_mm`` is the radius of the cylinder about local Z that holds it. ``corners_mm``:
+    the points whose convex hull is an angular body (its own corners, not the symmetric rectangle's); empty for a round
+    one, which is that cylinder."""
 
     shape: str
     reach_mm: float
@@ -107,6 +111,7 @@ class DeclaredGeometry:
     height_mm: float | None = None
     #: the shorter full width across local X / Y (the size the kernel's beam visit uses)
     across_mm: float = 0.0
+    corners_mm: tuple[tuple[float, float, float], ...] = ()
 
     @property
     def has_volume(self) -> bool:
@@ -204,7 +209,7 @@ def _box_of(points: list[tuple[float, float, float]], across: float | None = Non
     if across is None:
         across = min(max(p[0] for p in points) - min(p[0] for p in points), max(p[1] for p in points) - min(p[1] for p in points))
     return DeclaredGeometry("RECTANGULAR", reach, min(p[2] for p in points), max(p[2] for p in points),
-                            width_mm=width, height_mm=height, across_mm=across)
+                            width_mm=width, height_mm=height, across_mm=across, corners_mm=tuple(points))
 
 
 def _sags(surface: Any) -> list[tuple[Decimal, Decimal, Decimal]]:
@@ -219,6 +224,22 @@ def _sags(surface: Any) -> list[tuple[Decimal, Decimal, Decimal]]:
     return out
 
 
+def _rim(surface: Any) -> list[tuple[Decimal, Decimal, Decimal]]:
+    """``(x, y, sag)`` around a circular clear aperture, close enough that their hull is the face: the eight rim samples
+    of ``_sags`` leave out up to 8 % of its radius."""
+
+    if not surface.is_circular_aperture:
+        return []
+    x0, x1, y0, y1 = (_f(value) for value in surface.aperture_bounds_mm())
+    radius = (x1 - x0) / 2.0 * (1.0 - 1e-9)  # (inside the profile's domain)
+    out = []
+    for turn in (2.0 * math.pi * i / _RIM_POINTS for i in range(_RIM_POINTS)):
+        x, y = Decimal((x0 + x1) / 2.0 + radius * math.cos(turn)), Decimal((y0 + y1) / 2.0 + radius * math.sin(turn))
+        if surface.aperture_contains(x, y, holes=False):
+            out.append((x, y, surface.sag_at(x, y)))
+    return out
+
+
 def _sequence_geometry(model: Any) -> DeclaredGeometry:
     # the contract's one derivation of the glass's axial extent: over the whole outline, rounded outward (the Engine's
     # derived design body takes the same)
@@ -228,12 +249,14 @@ def _sequence_geometry(model: Any) -> DeclaredGeometry:
         diameter = 2.0 * _f(model.edge_radius_mm)
         return DeclaredGeometry("ROUND", diameter / 2.0, z_min, z_max, diameter_mm=diameter, across_mm=diameter)
     hx, hy = (_f(v) for v in model.edge_half_widths_mm)
+    corners = tuple((sx * hx, sy * hy, z) for sx in (-1.0, 1.0) for sy in (-1.0, 1.0) for z in (z_min, z_max))
     return DeclaredGeometry("RECTANGULAR", math.hypot(hx, hy), z_min, z_max, width_mm=2.0 * hx, height_mm=2.0 * hy,
-                            across_mm=2.0 * min(hx, hy))
+                            across_mm=2.0 * min(hx, hy), corners_mm=corners)
 
 
 def _surface_set_geometry(model: Any) -> DeclaredGeometry:
     points: list[tuple[float, float, float]] = []
+    rims: list[tuple[float, float, float]] = []
     body = model.body
     if body is not None:
         if body.is_round:
@@ -255,10 +278,13 @@ def _surface_set_geometry(model: Any) -> DeclaredGeometry:
         normal = [_f(v) for v in surface.normal]
         u = [_f(v) for v in surface.u_axis]
         v = [normal[1] * u[2] - normal[2] * u[1], normal[2] * u[0] - normal[0] * u[2], normal[0] * u[1] - normal[1] * u[0]]
-        for a, b, sag in _sags(surface):
-            fa, fb, fs = _f(a), _f(b), _f(sag)
-            points.append(tuple(origin[k] + fa * u[k] + fb * v[k] + fs * normal[k] for k in range(3)))  # type: ignore[misc]
-    return _box_of(points)
+        for out, samples in ((points, _sags(surface)), (rims, _rim(surface))):
+            for a, b, sag in samples:
+                fa, fb, fs = _f(a), _f(b), _f(sag)
+                out.append(tuple(origin[k] + fa * u[k] + fb * v[k] + fs * normal[k] for k in range(3)))  # type: ignore[misc]
+    geometry = _box_of(points)
+    # (the sampled rim of a round body is not its hull: the cylinder about local Z holds it)
+    return replace(geometry, corners_mm=() if body is not None and body.is_round else (*geometry.corners_mm, *rims))
 
 
 def _slab(physics: Any) -> Any:
@@ -291,6 +317,18 @@ def declared_geometry(model: ProjectOpticalModelV1) -> DeclaredGeometry | None:
     if model.design_geometry is not None:
         return geometry_of(_used_design_geometry(model))
     return derived_geometry(model)
+
+
+def component_geometry(project: ProjectDocumentV2, catalog: Any, component: Any) -> DeclaredGeometry | None:
+    """The body of a Project component in its own frame: its catalog product's design geometry, or the geometry of the
+    optical model it declares; None when neither states one."""
+
+    if component.product is not None:
+        product = catalog.get(component.product.optical_sku)
+        return None if product is None else geometry_of(product.design_geometry)
+    model_id = getattr(component, "optical_model_id", None)
+    model = None if model_id is None else project.optical_model(model_id)
+    return None if model is None else declared_geometry(model)
 
 
 def _used_design_geometry(model: ProjectOpticalModelV1) -> Any:

@@ -821,9 +821,11 @@ not vary across the axis, so a ray keeps its transverse optical direction `k = n
 `k`; with `R(z) = √(n² − |k|²)`:
 
 * `x(z) = x0 + k_x ∫ dz / R`, `y` alike; the length `∫ n / R dz`, the optical path `∫ n² / R dz` and the group path
-  `∫ (n − λ ∂n0/∂λ) n / R dz`, by Gauss-Legendre quadrature (16 panels of 8 nodes over the leg; smooth integrands);
+  `∫ (n − λ ∂n0/∂λ) n / R dz`, by Gauss-Legendre quadrature with 8 nodes a panel. `1 / R` grows without bound where `n = |k|`, so
+  a panel is at most 0.465 of a proven distance to the nearest such point, real or complex (`clear_distance`): the relative
+  error stays near 1e-13 up to the angle limit;
 * the least index over an interval exactly (the ends and the roots of `dn/dz`): a ray whose angle to the axis exceeds
-  `acos 0.05` (87.1°) (near its turning point `n = |k|`) is not followed, and a medium whose index falls below 1 within its rod at
+  `acos 0.01` (89.4°) (near its turning point `n = |k|`) is not followed, and a medium whose index falls below 1 within its rod at
   the run's wavelength ends the path (`GRADIENT_INDEX_UNSUPPORTED`);
 * the polarization in closed form: the component across the ray's plane is kept, the one in it turns with the ray (parallel
   transport on a plane curve);
@@ -833,7 +835,8 @@ not vary across the axis, so a ray keeps its transverse optical direction `k = n
 
 References (`tests/test_gradient_index_axial_faces.py`): the ray equation integrated by DOP853 for meridional and skew rays
 through 12 mm of a cubic profile (points 1e-9, directions 1e-10, optical path and length 1e-10 relative -- the integration's
-own error -- and exact `∫ n dz` on the axis to 1e-14); the Project rod's chief ray, power (s and p Fresnel with the field
+own error -- and exact `∫ n dz` on the axis to 1e-14); the closed form of a linear profile for rays that come to cosines from 0.5
+to 0.0101 of the axis (1e-12 plus the closed form's own rounding), and a cubic profile with its least index inside the leg; the Project rod's chief ray, power (s and p Fresnel with the field
 carried along), Gaussian `q` against `i z_R + ∫ dz / n + δ` (1e-9) and the paraxial matrix of a lens with curved faces
 (1e-12).
 
@@ -991,6 +994,15 @@ each piece, so a line focus (100:1 and beyond) is integrated as accurately and
 about as fast as a round beam. Circular aperture, centred round beam closed
 form: `T = 1 − exp(−2a²/w²)`; rectangle with the beam's axes: `erf` products
 (both used as tests).
+
+The light beside a support, or beside a surface the beam coincides with, is the part of the
+beam outside the edge. Its share is integrated directly
+(`optics/gaussian/tail.py`): with the beam centre inside the edge, in the beam's whitened
+frame, `1 − T = (1/2π) ∮ e^{−2|P|²} (P × P′)/|P|² dt` along the edge, Gauss–Legendre panels
+no longer than the distance to the centre or two beam radii. Where that share is above 1e-2,
+or the edge passes within 1e-3 beam radii of the centre, it is `1 − T`. A share below 1e-15
+keeps its relative accuracy (checked against series for the circle and `erfc` for the
+rectangle to 1e-12 relative).
 
 ### Assumptions and applicability
 
@@ -1995,7 +2007,22 @@ quantity with its status: `MODELED`, `EXTERNALLY_CHARACTERIZED` (a stated parame
 `missing` (`validation/detection.py`; `os-optics results detection`, json_api `run_results` kind `detection`).
 
 * Responsivity `R(lambda) = QE(lambda) q lambda / (h c)` A/W, from the stated quantum-efficiency table (linear between rows,
-  unavailable outside them: `WAVELENGTH_OUTSIDE_QE_TABLE`). Photocurrent `I = sum R(lambda_k) P_k`.
+  not stated outside them). Photocurrent `I = sum R(lambda_k) P_k` over the light the table covers.
+* Light outside the table. Its power is known, its quantum efficiency is not: it gives at least 0 and at most
+  `A = sum q lambda_k / (h c) P_k` of photocurrent (a quantum efficiency of 1). Where the table covers part of the light, the
+  photocurrent is that part's, a `LOWER_BOUND` whose entry names `WAVELENGTH_OUTSIDE_QE_TABLE` with `upper` = `A`. What follows
+  for the rest is each quantity's own:
+  * the noises rise with the photocurrent, and so does the SNR (`d ln SNR / d ln I = 1 - q I / (2 q I + floor^2)`, at least
+    1/2: the added shot noise never outweighs the added signal): `LOWER_BOUND`;
+  * `noise_equivalent_power_W_per_rtHz` is the floor over `I / P`, and `P` counts all the light: `UPPER_BOUND`;
+  * `modulated_photocurrent_A` and `lock_in_signal_A` read modulated light only: `LOWER_BOUND` where such light is outside the
+    table (`upper` = its share of `A`), the model's values where none is;
+  * `lock_in_snr` rises with modulated current (`d ln SNR / d I_mod = 1 / I_mod - q w / (2 q (I_steady + w I_mod) + floor^2) > 0`)
+    and falls with steady current, and is not monotone in the current of a source modulated in part: `ESTIMATE`, with the
+    interval below.
+
+  Where the table covers none of the light there is no number to report: the quantities that read the photocurrent are
+  `UNAVAILABLE` (`WAVELENGTH_OUTSIDE_QE_TABLE`).
 * Bandwidth (`electrical.bandwidth_Hz`): `FIRST_ORDER_3DB`, the -3 dB frequency `f_c` of a single-pole response, whose
   noise-equivalent bandwidth is `B = pi f_c / 2`; or `NOISE_EQUIVALENT`, `B` itself.
 * Noise (one-sided densities, A^2/Hz, white): the light's shot noise `2 q I`; the dark floor, stated once -- a noise-equivalent
@@ -2035,39 +2062,65 @@ quantity with its status: `MODELED`, `EXTERNALLY_CHARACTERIZED` (a stated parame
   * `peak_photocurrent_within_linear_range` (where the detector states `electrical.saturation_current_A`): the peak
     photocurrent -- the open state of a chopped source, `I + m I_m` for a SINE of depth `m` -- is at most the stated linear
     range; above it every quantity that reads the photocurrent is `UNAVAILABLE` (`PHOTOCURRENT_ABOVE_LINEAR_RANGE`). Without
-    a stated saturation current the photocurrent is taken as linear at any power, and its `basis` says so.
+    a stated saturation current the photocurrent is taken as linear at any power, and its `basis` says so. `within` is null
+    where the photocurrent counted holds it and light not counted (light that may add, light outside the
+    quantum-efficiency table, a power out of model scope) may pass it.
 
   The light-dependent quantities are computed from the traced light the plane counts: on a plane whose power is `KNOWN` or
-  `KNOWN_ZERO` they are the model's values; on a lit plane whose power is `BOUNDED` or `UNKNOWN` (light the trace does not
-  count may add, part of a beam is taken before the plane, an annular beam is counted whole) each carries
+  `KNOWN_ZERO` they are the model's values, light outside the quantum-efficiency table apart; on a lit plane whose power is
+  `BOUNDED`, `UNKNOWN` or `OUT_OF_MODEL_SCOPE` (light the trace does not
+  count may add, part of a beam is taken before the plane, an annular beam is counted whole, a beam's power is not the
+  model's behind a surface) each carries
   `value_basis["value"]`: the plane's entry merged with the detector's own. The power, the photocurrent, the noise currents,
   `detector_snr` and the lock-in's modulated current, signal and noise rise with the light and keep the kind of the plane's
   power (`LOWER_BOUND` where light may add); `lock_in_snr` is an `ESTIMATE` (added light raises it when modulated, lowers it
   when steady), and so is `noise_equivalent_power_W_per_rtHz` when the run launches more than one wavelength. With a stated
   `saturation_current_A`, the peak photocurrent with the light that may add (at a quantum efficiency of 1 at the longest
   launched wavelength) must stay within it; where it does not, or nothing bounds that light, the quantities that read the
-  photocurrent are `ESTIMATE` with the check `peak_photocurrent_A`. A target on `detector_snr` or `lock_in_snr` is graded on
-  the interval the quantity lies in where that light is bounded. `detector_snr`: its lower end is the traced value on a
+  photocurrent are `ESTIMATE` with the check `peak_photocurrent_A`. The same holds for light outside the
+  quantum-efficiency table at its largest photocurrent.
+
+  A quantity states where it lies in `interval` (`PROVEN` under the detector model; `upper` null where nothing bounds it), and a
+  target on `detector_snr` or `lock_in_snr` is graded on that interval. It is absent where nothing moves the value, where the
+  plane's power is an `ESTIMATE`, where a check is open and where nothing bounds the light not followed (the entry's kind then
+  says what is proven). `D` is the most photocurrent light that may add brings (a quantum efficiency of 1 at the longest
+  launched wavelength), `A_s` and `A_m` the steady and modulated shares of `A`. The photocurrent lies in `[I, I + A + D]`, and
+  the noises and the SNR between their values at those ends. `lock_in_snr` lies between the traced signal over the noise
+  with `A_s + D` more steady current, and its value with `A_m + D` more modulated current and no more steady current.
+  Light left out as negligible counts in `D`: it changes no value and no entry, and on a plane of the model's value the
+  interval is all that states it. `detector_snr`: its lower end is the traced value on a
   plane of the model's value or one whose power is a lower end (light may add); on a plane whose power is an upper end (a share taken before it, an
   annular beam counted whole) and whose fate is complete, it is the SNR of the least power the plane's entry allows -- the
   taken shares and the annular misses removed, at the largest responsivity -- and 0 where that entry omits or assumes
   anything else; there the interval up to the traced value holds and is graded with or without light left out as
   negligible, which only widens its upper end. Its upper end is the SNR with that light's largest photocurrent (a quantum efficiency of 1 at the longest
   launched wavelength); there is none where nothing bounds that light or where a check it may leave open applies
-  (`peak_photocurrent_A`, a `SQUARE` chop above the band), those checks carried in the target's `validity`.
+  (`peak_photocurrent_A`, a `SQUARE` chop above the band), those checks carried in the target's `validity`; where such a check
+  applies the lower end is 0 as well, on every plane, because the detector model may not hold.
   `lock_in_snr`: from that photocurrent taken as steady to it taken as modulated, on a plane of the model's value or one
   whose power is a lower end; on a plane whose power is an upper end it is graded with its entry, which carries light left
   out as negligible as the stated truncation (`BELOW_NEGLIGIBLE_LEVEL`, how far that light may move the value either way)
   beside the plane's cause, with `FAINT_LIGHT_BOUNDED` among its codes.
-  `PLANE_POWER_NOT_KNOWN` stays where no traced light of known power is on the plane while light may arrive, where the
-  power is out of model scope and where the plane bounds did not run. Not modelled: 1/f noise, internal gain and
+  A plane whose power is out of model scope. The detector follows its plane: the plane reports its number as an
+  `ESTIMATE` with the cause, and the detector's numbers of that power are estimates with the same cause, `power_state`
+  staying the plane's. They have no interval (nothing says how far a chief ray's power is off, or which way), a stated linear
+  range is not decided by them, and a target on `detector_snr` or `lock_in_snr` is `OUT_OF_MODEL_SCOPE` as a `power_W` target
+  of the plane is. A noise-equivalent power at one wavelength does not depend on the power and stays the model's value.
+
+  A plane whose bounds did not run. The detector does not follow its plane: the plane keeps its traced power as a
+  `LOWER_BOUND` (`NOT_ACCOUNTED`), and no detection is computed. The detection is a product of the plane bounds, because its
+  linear range, its open-state condition and its intervals are decided by the light that may add, which only they bound; a
+  detection query, a target or a reading says `NOT_COMPUTED` and names the capability `plane_bounds`, which gives the answer.
+
+  `PLANE_POWER_NOT_KNOWN` stays where no traced light of known power is on the plane while light may arrive. Not modelled: 1/f noise, internal gain and
   excess noise (APD, PMT), amplifier voltage noise, ADC quantization, the shape of the photocurrent's saturation and
   nonlinearity, the settling of the output filter, harmonic or square-wave references, heterodyne (beat-note) detection and
   balanced detection.
 * Sampled light: where the plane's light holds a sample's sampled rays, every quantity that reads them carries
   `sampling_relative_sigma`, `sum_k |d ln Q / d P_k| sigma_k` with `sigma_k = collection_fraction_sigma x emitted_W` of each
   sampled line (to first order; the lines' errors added linearly, the lines of one emitter being the same rays). Like that
-  sigma it is an upper guide; targets are graded on the value, as every sampled power is.
+  sigma it is an upper guide; targets are graded on the value, as every sampled power is, and an `interval` reads the sampled
+  powers as the value does.
 * Targets: `detector_bandwidth_Hz` (the stated bandwidth), `detector_snr` and `lock_in_snr` read the target plane's detection
   (all its light: a target on them selects no source or wavelength). A quantity that is not available makes the target
   `UNKNOWN` with `DETECTION_QUANTITY_UNAVAILABLE` and the reason; a plane without `detection`, or `lock_in_snr` without a
@@ -3004,15 +3057,24 @@ the last gap misses it). Validated against the defocus wavefront `dz NA^2 / (4 s
 difference. The sum is separable in `a` and `b`: two matrix products for a map. It is normalized to unit integral over the plane (Parseval over the rays: `Σ p_j / cos θ_j`). Up to an
 image-space sine of 0.2 the field is scalar; above it each ray carries the vector field of an aplanatic lens's polarization map (`e_p`, `e_s` about `w`), for unpolarized light (two
 orthogonal pupil polarizations added in irradiance). From the map: the Strehl ratio (the peak, found by golden-section searches, over that of the same rays without their phase at the
-reference point), the MTF (the Fourier transform of the line-spread functions along the tangential and sagittal axes over all the light -- the light beyond the map is missing only below `1 / (2 half width)`; values beyond the map's Nyquist
+reference point), the MTF (the Fourier transform of the line-spread functions along the tangential and sagittal axes with the light beyond the map, below; values beyond the map's Nyquist
 frequency are null) and the diffraction-limited MTF of the same rays without their phase, and the radii holding 50 % and 80 % of the light (Gauss-Legendre annuli over the map's cubic
-spline, each at most `1 / cutoff` wide: at least 32 out to the map's half width) with the diffraction-limited 80 % radius. `psf_samples` is doubled until the map's Nyquist frequency
+spline, each at most `1 / cutoff` wide: at least 32 out to the map's half width, with 32 azimuths) with the diffraction-limited 80 % radius. `psf_samples` is doubled until the map's Nyquist frequency
 reaches the cut-off `2 NA / λ`, the last step to the 512-sample limit. The geometric MTF is `|Σ_j p_j exp(-i 2π f (r_j - r_c))|` of the ray spot.
+
+**Light beyond the map.** The rays fix the whole power, so the share `m` that the samples leave out is known: about 1 % of the light on the default map of a round pupil, and
+more where the pupil is obscured or clipped. Every MTF, per line and polychromatic, is `F(f) + m G(f)`
+([`map_transfer`](../../src/os_optics/results/imaging_otf.py)): `F` is the transform of the samples, and `G` is that of light spread evenly in angle outside the square map
+with an irradiance falling as `1 / r³`, the average over the rings behind an aperture's edge. `G(0) = 1`, so the MTF is one at zero frequency. `m` is
+`1 − window_light_share`. Against the overlap of two round pupils, plain, half obscured or with 1.5 waves of defocus, the error is below 1e-3 at every frequency on maps 16 and 30 Airy radii
+wide each way. `F` alone is low by up to `m` below `1 / (2 half width)`, and `F / F(0)` is high by up to `m` above it. A pupil with straight edges
+sends its light along two axes instead, which `G` does not follow. The error on the default map is then up to 0.007 for a square and 0.02 for a 4:1 slit, and halves on a map
+twice as wide.
 
 **Validity.** The diffraction quantities need the rays' optical paths (`RAY_OPL_UNDEFINED` after an ideal or tabulated thin lens, a Faraday rotator or a grating), an image (light
 converging at the plane after a surface: `EXIT_PUPIL_UNDEFINED`), neighbouring rays at most π apart in phase and a map half width at most half the period `λ / (n Δs)` the ray
 spacing `Δs` in direction sines gives the summed field (`PUPIL_UNDERSAMPLED`), and a map holding at least 95 % of the light (`PSF_WINDOW_TOO_SMALL`). A map still coarser than the cut-off's Nyquist pitch at the 512-sample limit does not resolve the point spread function: its MTF is null
-above `2 Nyquist − cutoff`, where the folded transfer begins, and the encircled-energy radii are `PSF_UNDERSAMPLED`; below half that rate, or where the map's samples sum to more than all
+above `2 Nyquist − cutoff`, where the folded transfer begins, and the encircled energy is not computed (its radii are `PSF_UNDERSAMPLED`); below half that rate, or where the map's samples sum to more than all
 the light (`window_light_share` at most `1 + 1e-4`), the MTF is `PSF_UNDERSAMPLED` too. The geometric MTF needs a
 wavefront error of at least one wave RMS (`GEOMETRIC_REGIME_NOT_MET`): below it diffraction sets the MTF; where no wavefront is defined (`RAY_OPL_UNDEFINED`) whether it holds is
 not known (`GEOMETRIC_REGIME_UNKNOWN`, `UNKNOWN`). In both cases the geometric curve of the traced spot is stated beside that state, with a `value_basis` that says what it is: an
@@ -3038,10 +3100,11 @@ medium's local index and Snell's law. A response outside either domain, a sample
 an unresolved competing route prevents a resolved spectral sum on that grid.
 
 For each direction, [the OTF sum](../../src/os_optics/results/imaging_otf.py) is
-`Σᵢ wᵢ Σⱼ Iᵢⱼ exp(−2π i f xᵢⱼ) / Σⱼ Iᵢⱼ`, where each line spread `Iᵢ` comes from its sampled PSF
-and the positive spectral weights sum to one. MTF is the magnitude of that sum. Per-line DC
-normalization removes the overall throughput factor while preserving spatial variations across the pupil.
-The result models optical contrast without pixel response. Window truncation still affects the shape.
+`Σᵢ wᵢ exp(−2π i f Δxᵢ) [Σⱼ Iᵢⱼ exp(−2π i f xⱼ) + mᵢ G(f)]`, where each line spread `Iᵢ` comes from its
+sampled PSF as shares of all of the line's light, `Δxᵢ` is the displacement of its map, and `mᵢ G` is the light beyond that map (above).
+The positive spectral weights sum to one. MTF is the magnitude of that sum. Each line has unit transfer at zero frequency, which
+removes the overall throughput factor while preserving spatial variations across the pupil.
+The result models optical contrast without pixel response.
 The PSF map must resolve the optical cutoff and meet the same light-share and pupil-sampling checks.
 The grid comparison measures sensitivity to launch density at fixed map sampling. It does not bound
 window, spectral or model error.
@@ -3056,8 +3119,8 @@ squared field of the ray relative to its launch: interface, coating and sample t
 for the ray's own path in each medium. The same field sets the pupil amplitude of `Hᵢ`, which therefore includes
 `exp(−α L / 2)` in both normalizations. Source power enters through `wᵢ` alone. When the launch disc itself is the pupil,
 its area is part of `Dᵢ`, so lines with different beam radii then carry different flux.
-Omitted bulk loss gives no `Dᵢ`. A stated absorption of 0 is a lossless assumption. Each PSF is normalized over the map window
-before weighting, so light beyond the window counts in `Dᵢ` but not in the shape of `Hᵢ`.
+Omitted bulk loss gives no `Dᵢ`. A stated absorption of 0 is a lossless assumption. Light beyond a line's map
+counts in `Dᵢ` and in `Hᵢ`.
 
 [The throughput tests](../../tests/test_imaging_throughput.py) compare the curves with the Fourier transform
 of a weighted sum of point images computed on one plane, and with an absorbing plano-hyperbolic lens whose
@@ -3727,81 +3790,63 @@ the least of two: the forms', `|N(J)| / T(J)` times `Q_o(J)` with `N = P - kappa
 than the generalized eigenvalues' reach times `Q_o(J)`; and power conservation's. The normalization makes an output's propagating total its
 power on the apertures, so no summed power holds more of the output than all of it: `0 <= v_o(J) <= D_o(J)`, `D_o` the output's delivered
 relative power (`weight / P_array` times `P_o(J)`), and `|v_o - kappa_1 Q_o| <= max(D_o(J), kappa_1 Q_o(J))`, whatever `T_o` and `Q_o`
-say near `h_0`. The second keeps the bound finite where `T_o(J)` vanishes: an `h_0` that is evanescent, its propagating integral `d_0`
-computed at or below zero (the quadrature resolves it no better than about `-d_0`, here `1e-6` of `d_1`, which the forms' bound takes off
-`T` once more). There `kappa_o` has no finite bound near `h_0`, yet `v_o` does, and its reach is real: at `J` within `1e-2` of `h_0`,
-where `T(J)` is a hundred times that error, order (-1, -1) of a checkerboard at a pitch of 0.6 wavelengths takes `1.5e-6` of the incident
-power, though a constant `kappa_1` put its most at `9.2e-9` (the share of `h_0`'s own few propagating directions, amplified by its
-normalization), and order (0, 0) of a dense sample exceeds the constant's most by `2e-4`. The branch and bound takes such an output on each
-cell as `v_o = P(J) w(J)` with `w = Q_o / T_o = w_1 + M(J) / (d_1 T(J))`, `w_1 = Q_o(u_1) / d_1` and `M = d_1 Q_o - Q_o(u_1) T` zero on
-`u_1`: `w_1 P(J)` is linear in the Stokes vector and the rest at most `P`'s most times `|M| / (d_1 T)` over the cell, or `kappa_1 Q_o` and
-the widening where that is smaller, or `[0, D_o]` on the cells around `h_0` where neither is finite or below `D_o`; near `h_0` the interval
-then reaches `D_o(h_0)` of every summed power it may hold (the output's power in that field, `0.008` of the incident there): finite and
+say near `h_0`. The second keeps the bound finite where `T_o(J)` vanishes: an `h_0` that sends nothing into propagating directions that
+the quadrature resolves. There `d_0` is taken at the least its error estimate allows, `kappa_o` has no finite bound near `h_0`, yet `v_o`
+does. The branch and bound takes such an output on each cell as `v_o = P(J) w(J)` with `w = Q_o / T_o = w_1 + M(J) / (d_1 T(J))`, `w_1 =
+Q_o(u_1) / d_1` and `M = d_1 Q_o - Q_o(u_1) T` zero on `u_1`: `w_1 P(J)` is linear in the Stokes vector and the rest at most `P`'s most
+times `|M| / (d_1 T)` over the cell, or `kappa_1 Q_o` and the widening where that is smaller, or `[0, D_o]` on the cells around `h_0`
+where neither is finite or below `D_o`; near `h_0` the interval then reaches `D_o(h_0)` of every summed power it may hold: finite and
 valid JSON, never `inf` or `nan` (`0 * inf` is zero where a form is), and the run path states an upper side that is not finite as open
-rather than raise. The intervals stay rigorous enclosures of the physical value there, but a stated polarization's own value may not
-be: its normalization takes `T_o(J) = |alpha|^2 d_1 + |beta|^2 d_0 + 2 Re(conj alpha beta t_10)` (`beta = J . u_0`) with the computed
-`d_0`, whose error is at least `|d_0|` since the true integral is not negative, so its normalization, and that output's share of every
-value, is too large, relative to the true value, by a factor of at least about `1 + |d_0| |beta|^2 / T_o(J)`: off by at least about
-`|d_0| |beta|^2 / T_o(J)` of itself (a lower estimate of the error, not a bound on it). That error decays slowly with the angle from `h_0`, as `|beta|^2 / T_o(J)`, with no cone beyond which it vanishes, and `-d_0 /
-d_1` is not tied to rounding: a plain passive checkerboard at a sub-`lambda / sqrt 2` pitch (`aa` 0.1 on every pixel, `ab` `+-0.6`,
-`ba` 0.1, `bb` 0.3, 0.3 um at 500 nm) puts it at `1.5e-3` on 32 x 24 pixels lit over six pitches and at `0.134` on `512^2` lit over a
-quarter of the array, where stated tables exceed the intervals by `1.8e-3` to 31 % of their scale and exceed the stated delivered
-fraction (or 1, for a passive device), at five times `sqrt(-d_0 / d_1)` from `h_0` too. The analysis states where its normalization is
-not resolved (`validity.normalization_unresolved`, reason `MODULATOR_NORMALIZATION_UNRESOLVED`, present only then): each output whose
-`d_0` is at or below `NORMALIZATION_ROUNDING` (`512 eps`) of `h_0`'s power on the apertures (`NULL_FIELD_NOT_PROPAGATING`: `u_0`,
-`d_0 / d_1`, and for a stated polarization its share `|beta|^2` and the estimate `|d_0| |beta|^2 / T_o(J)`; a stated polarization's
-forms serve only this check and are skipped only where it provably cannot fire, below), and each field whose own
-propagating integral, a stated `T_o(J)` included, is at or below that of its power (`FIELD_NOT_PROPAGATING`); `intervals_hold` says
-whether the intervals still enclose (a beam of unknown polarization through the coupling matrix) and the run path names the failed check
+rather than raise.
+
+**What the normalization resolves.** Light at the horizon sets the error: the obliquity `gamma` ends there as a square root, so the
+Fourier coefficients of the weights fall slowly with the lag. The weights take 64 to 1024 samples per lattice period and axis, as many as
+`NORMALIZATION_ZONE_BUDGET` allows (512 at a pitch of 2 wavelengths, 128 at 16), and every lag that the field and the samples both have
+enters. Once the samples are twice the field's pixels the sum is the mean of `|AF|^2` times weights that are not negative, so no field's
+integral can be. The integral is taken from all samples, every second and every fourth; the change at the last doubling, or half of the
+change before it where that is larger, estimates its error. `tests/test_modulator_normalization.py` compares it with an independent
+quadrature of the hemisphere (Gauss-Legendre along alpha, Gauss-Chebyshev of the second kind along beta, whose weight is `gamma`
+itself; it converges to rounding). Relative errors, with those of the 32 samples used before:
+
+| Field (pitch in wavelengths, incidence) | Share of its power that propagates | Error, 32 samples | Error now |
+| --- | --- | --- | --- |
+| uniform, 1.9, normal | 0.925 | 3e-5 | below 1e-11 |
+| 7-level blaze to the horizon, 1.0, 61.2 deg | 0.029 | 63 % | 1.2e-4 |
+| 3-level blaze, 1.9, 56.7 deg | 0.186 | 4.9 % | 5e-5 |
+| pi checkerboard, 0.6, normal | 1.7e-4 | 170 % (negative) | 1e-6 |
+| pi checkerboard, 0.64, normal | 3.0e-4 | 59 % | 1.2e-4 |
+| 10-level blaze, 1.0, 65.5 deg | 0.045 | 40 % | 4e-4 |
+
+The order table of the first blaze, which delivers 1, summed to 7.13 and is now within 0.2 % of 1. An order table's cells hold at least 256
+samples per lattice period where the region has fewer pixels and the table at most `2^20` directions (`ORDER_PERIOD_SAMPLES`), for the same
+reason.
+
+A normalization is named as not resolved (`validity.normalization_unresolved`, reason `MODULATOR_NORMALIZATION_UNRESOLVED`, present only
+then) with its cause: `QUADRATURE_NOT_CONVERGED`, a field whose error estimate is above `NORMALIZATION_RTOL` (1 %) of its integral
+(`relative_error_estimate`), of a DMD each state's own too, or an output of a beam of unknown polarization whose form `T_o` changes by more
+than that at some polarization (its intervals may then not hold); `FIELD_NOT_PROPAGATING`, a field whose integral is at or below `512 eps`
+of its power; `NULL_FIELD_NOT_PROPAGATING`, an output of rank one whose null field is either (its intervals hold). A pi checkerboard at 0.6
+wavelengths under a beam of 64 pitches or more is such a field: 2e-5 of its power or less propagates. The estimate is an estimate, not a
+bound. `intervals_hold` says whether the intervals of a beam of unknown polarization still enclose, and the run path names the failed check
 (`normalization_unresolved_outputs`) and states every value that rests on such a normalization, but not those intervals, as an estimate
 out of the model's scope. The values are not changed or clamped.
 
-A stated polarization skips its output forms only where the quadrature itself finds every field on the beam's lattice propagating
-by at least `NORMALIZATION_FORMS_FLOOR` (`1e-6`) of its power (`_propagating_floor`), so that no null field can be at or below
-`NORMALIZATION_ROUNDING`. The pitch alone does not settle it: the pixel envelope is centred on the specular direction `(alpha_0,
-beta_0)`, not on the normal, so at oblique incidence the replica of a frequency nearest the normal can carry almost nothing (a
-passive ten-level blaze at 0.5 um pitch and 500 nm, lit at 65.5 deg, `s_0 = 0.91`, has `d_0 / d_1 = -0.147`, and a stated
-polarization's table is 4.43 against a delivered fraction of 0.343, flagged). Nor does the specular replica's geometry alone: if the
-replica within `lambda / (2 p)` per axis of `(alpha_0, beta_0)` lies inside `|sin| <= sqrt(1 - m)`, its `sinc^2` weight is at least
-`4 / pi^2` per axis for any aperture up to the pitch, and the exact integral of every field is at least `(16 / pi^4) sqrt(m)
-a_x a_y / (p_x p_y)` of its power (`sum_m sinc^2` over the replicas is `p / a` per axis), but the quadrature's own error near the
-horizon is not bounded by that. The bound is therefore taken on the quadrature: its total is `sum_{|l| <= 15} R_l w_l` (`R` the
-field's autocorrelation, `w` the weights' coefficients), which is exactly the mean over the zero-padded correlation's `2 N` phases
-per axis of `|A(theta)|^2 V(theta)`, `V` the weights' truncated series (for `N > 15` the continuous mean), so it is at least `min Re
-V` times `R_0`: `min Re V a_x a_y / (p_x p_y)` of the field's power `R_0 a_x a_y`, for every field, whatever its pattern or
-polarization. `min Re V` is bounded below on a grid of `NORMALIZATION_FLOOR_GRID` (512) phases per axis less `(pi / 512) sum_l (|l_x|
-+ |l_y|) |w_l|`, the most the series can fall between grid phases. On the sub-pixel path the field is a vector of its samples' array
-factors and the quadrature a Hermitian form in it, `B_{s', s}(theta) = V_{s - s'}(theta)`; the bound is the least eigenvalue of the
-lag-0 matrix's Hermitian part less the sum, over the other lags and the offsets, of the coefficients' moduli (each lag's matrix
-depends on the offset alone, so its norm is at most that sum), which is looser. `1e-6` is far above the rounding of the quadrature's
-sums (below `1e-11` of the power for any field and oversampling) and above `NORMALIZATION_ROUNDING`, so a skipped check is one that
-would not have fired. Far above the wavelength the floor is near the delivered share (0.92 at 8 wavelengths' pitch at normal
-incidence, 0.31 at 65.5 deg; 0.15 at 4 wavelengths and 65.5 deg), so a stated 1920 x 1080 run at 8 um stays as fast as before
-(about 2 s; with the forms computed it took about 9 s); at a wavelength's pitch and 65.5 deg it is below zero and the forms are computed, and below
-a wavelength at near-normal incidence it can be positive (0.30 at 0.4 um, normal), where the forms are skipped too. The forms of a
-beam of unknown polarization are computed, and checked, always.
-
-The quadrature error near the horizon can reach `1e-4` to `1e-2` of the power. A small positive `d_0` can pass the
-`512 eps` rounding check even when the output violates energy conservation. For example, the passive checkerboard above at
-0.32 um on 32 x 24 pixels lit over 8 pitches gives an order sum of 1.52 against a delivered fraction of 0.449 for a polarization
-0.02 rad from `b`. For a matrix response or sub-pixel field that passed the rounding check, the engine compares the integrated
-orders, grid or collection with the delivered fraction under the same illumination. Unknown polarization uses the equal split
-on both sides. A negative result or an excess over 0.2% of the delivered fraction gives `OUTPUT_POWER_OUTSIDE_BUDGET`.
-When a beam's equal split already failed the rounding check but its bounds still hold, compare intervals instead.
+The engine also compares the integrated orders, grid or collection with the delivered fraction under the same illumination. Unknown
+polarization uses the equal split on both sides. A negative result or an excess over 0.2% of the delivered fraction gives
+`OUTPUT_POWER_OUTSIDE_BUDGET`: this also covers the error of the output's own sum over directions near the horizon.
+When a beam's equal split rests on an unresolved normalization but its bounds still hold, the intervals are compared instead.
 The output cannot lie entirely below zero or entirely above the delivered upper bound with the same allowance.
 The affected powers remain available as estimates. The allowance comes from the reference hemisphere examples below.
 Passing this check gives no error bound. In particular, a positive result below the budget can still be inaccurate.
 
-The scalar path has the same limit: its propagating integral of a field that is nearly evanescent (a near-`pi` checkerboard at the same
-pitch) is a quadrature too, and its stated tables can leave `[0, 1]` (1.02 at `pi - 0.1`, `-2.20` at `pi - 0.01`); only an integral at
-or below rounding is flagged there. Where `h_0` is no larger than the rounding of the combination that makes it (`RANK_FIELD_ROUNDING`,
+**Intervals over the polarizations.** Where `h_0` is no larger than the rounding of the combination that makes it (`RANK_FIELD_ROUNDING`,
 `64 eps` of the output's field), the two fields are proportional to their own rounding and the widening is `KAPPA_RANK_FLOOR` of `kappa_1`
 times `Q_o`'s reach. Where every normalization is resolved, the interval holds every stated polarization's value of every summed output
 (orders, the table, a collection, a grid) to rounding relative to that output's own power, since `v` is exactly the stated path's
 arithmetic (near an unresolved `h_0` it holds the physical value, not necessarily the stated one, above). It exceeds `v`'s exact extremes by at
-most that tolerance and those widenings while the branch and bound settles; at its cell limits (`POLARIZATION_BOUND_MAX_CELLS` cells at
-once, `POLARIZATION_BOUND_MAX_LEVELS` refinements) it keeps the bound it holds, which may stay as wide as the generalized eigenvalues'
-envelope, and an interval near an evanescent `h_0` stays as wide as power conservation allows
+most that tolerance and those widenings while the branch and bound settles. It refines the cells whose bounds reach furthest first,
+`POLARIZATION_BOUND_MAX_CELLS` at once; after `POLARIZATION_BOUND_MAX_ROUNDS` rounds it keeps the bound it holds, which is wider where `v`
+is flat about its extreme (up to 1 % for the table of the nearly evanescent checkerboard below), and an interval near an evanescent `h_0` stays as wide as power conservation allows
 (`tests/test_modulator_polarization_bounds.py`); the delivered fraction's interval is the extreme eigenvalues of `fill <M^H M>`. Through a
 coupling matrix an unpolarized beam, and the estimate of one of unknown polarization, is the mean of the beam all along `a` and all along
 `b`, each half with its own `kappa_o`: since `kappa_o` depends on `J`, another basis for the two incoherent halves (`+-45` deg, or
@@ -3829,10 +3874,8 @@ T_ss`, `T_ss` the state's own propagating integral and `P_s` its power on its ac
 makes the state alone carry `P_s` = its share of the lit mirrors x `fill_factor`; the coherent sum, its interference between the states and the
 lattice orders are kept, and one common factor brings the total to the delivered fraction (`arrays.summary.beams[].state_scale`). A uniform
 pattern (one state) and an LCOS are unchanged by it. The propagating integral uses the lattice's periodicity (the field's
-autocorrelation by FFT against the Fourier coefficients of the obliquity-weighted envelope summed over all lattice replicas, resolved with 32
-samples per lattice period). In the reference cases the sum over all propagating orders matches the delivered fraction within
-1e-4 (relative) near normal incidence, 5e-4 up to 40 deg and 2e-3 up to 60 deg for pitches of 1.9 wavelengths and more, less for a coarser
-pitch (6e-4 at 60 deg for 3.8 wavelengths). A steep blaze near the horizon can have much larger errors. `absolute` values
+autocorrelation by FFT against the Fourier coefficients of the obliquity-weighted envelope summed over all lattice replicas; its error
+and the check on it: *What the normalization resolves*, above). `absolute` values
 multiply by the incident power on the array and the reflectance: known when both are stated, else an upper bound (`REFLECTANCE_NOT_STATED`: the
 reflectance taken as 1; `INCIDENT_POWER_UNKNOWN`: a beam's power bound), else unavailable. Several beams add in irradiance, weighted by their
 power on the array.
@@ -3898,13 +3941,12 @@ across a pixel, the per-pixel orders and focal map within 1e-6; the samples' lat
 for a random field (1e-4); the documented sample positions and the device-plane power; an 8-pixel blaze at 4 x 4 samples, 2 um pixels,
 500 nm: the staircase's orders against the samples' Fourier series (5e-6, first order 0.9604 renormalized), and the staircase smoothed
 by a Gaussian of 0.8 um across its flyback loses 0.22 of its first order (0.7400) and puts 0.031 in the zero order, as the series predicts
-(5e-6); the per-pixel model, holding the beam over each pixel, is within 5e-4 of the staircase's samples. `tests/test_modulator_polarization_bounds.py`: the
-reviewer's checkerboard (`aa` 0.1, `ab` `+-0.6`, 32 x 24, 0.3 um at 500 nm) is flagged `NULL_FIELD_NOT_PROPAGATING` with `d_0 / d_1` near
-`-1.5e-3`, its intervals finite and holding; each stated polarization from 0.1 to 1.2 rad of `u_0` is flagged with an estimate within a
-factor of two of how far its table exceeds its own delivered fraction (3.9 % at 0.2 rad), and its table over one plus the estimate lies
-in the interval; along `u_0` the a output itself is flagged `FIELD_NOT_PROPAGATING`; the run path fails the check and states such a stated
-polarization's values as estimates, the unknown one's intervals `BOUNDED`; ordinary devices (the coupled matrix at one and two
-wavelengths' pitch, the nearly rank-one output, an uncoupled matrix, the ideal element) carry no flag.
+(5e-6); the per-pixel model, holding the beam over each pixel, is within 5e-4 of the staircase's samples. `tests/test_modulator_polarization_bounds.py`: a
+passive checkerboard whose null field is nearly evanescent (`aa` 0.1, `ab` `+-0.6`, 32 x 24, 0.3 and 0.32 um at 500 nm) and a ten-level blaze
+at a wavelength's pitch lit at 65.5 deg put in their orders the light they deliver, for every polarization (2e-3); the checkerboard on
+256 x 192 pixels under 64 pitches is not resolved, and the run states its values as estimates; ordinary devices carry no flag.
+`tests/test_modulator_normalization.py`: the propagating integral of the pixel, sub-pixel and two-state paths against the independent
+quadrature, and the order tables of steep lossless blazes against 1 (2e-3).
 
 ## P10. Tracer semantics
 

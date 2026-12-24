@@ -136,7 +136,15 @@ def _assumptions(rx: Prescription, unit_assumptions: tuple[str, ...], band_basis
         f"{decimal_to_string(MM_PER_UNIT[unit])} mm).",
         "Frame: the unit's origin is the first surface's vertex; each element is placed along +Z at the sum of the spacings before it.",
     ]
-    if any(s.is_mirror for s in rx.surfaces):
+    if rx.has_breaks:
+        items[0] = ("Sequential, with coordinate breaks: each element and the image stand where the decentres and tilts of the rows "
+                    "before them put them.")
+        items[3] = ("Frame: the unit's origin is the first row's vertex, before any coordinate break. A break decentres and tilts the "
+                    "frame of every row after it (right-handed tilts, in the order its flag states), then its spacing moves "
+                    "along the new Z axis.")
+    if any(s.is_mirror for s in rx.surfaces) and rx.has_breaks:
+        items[1] = "Radius and vertex spacing are measured along the Z axis of the surface's own frame, whichever way the light travels."
+    elif any(s.is_mirror for s in rx.surfaces):
         items[:2] = ["Light enters along +Z and reverses direction at each mirror.",
                      "Radius and vertex spacing use the same fixed Z axis on both legs of the path."]
     if rx.object is None:
@@ -150,6 +158,8 @@ def _assumptions(rx: Prescription, unit_assumptions: tuple[str, ...], band_basis
         items.append("The object distance is not stated (the object surface is not geometry).")
     if image_z is not None:
         items.append(f"The image surface is not an element; the image plane is at z = {decimal_to_string(image_z)} mm in the unit frame.")
+    elif rx.has_breaks and rx.image is not None and not rx.image_at_infinity:
+        items.append("The image surface is not an element; the image plane's pose in the unit frame is image_plane_pose.")
     elif rx.image_at_infinity:
         items.append("The image is at infinity (the last surface's thickness is inf: an afocal prescription); no image plane is reported.")
     elif rx.image is not None:
@@ -227,9 +237,15 @@ def import_prescription(text: str | bytes, *, format: str = CSV_SURFACE_TABLE, m
     with localcontext(DECIMAL_CONTEXT):
         rx = READERS[format](_text(text), default_unit=unit, requested_unit=None if units is None else unit,  # type: ignore[arg-type]
                              ignore_columns=tuple(ignore_columns))
-        return _import_models(rx, model_id=model_id, catalog=catalog, glass_source=glass_source,
-                              wavelength_band_nm=wavelength_band_nm, edge_review_ratio=edge_review_ratio,
-                              unknown_glass=unknown_glass)
+        imported = _import_models(rx, model_id=model_id, catalog=catalog, glass_source=glass_source,
+                                  wavelength_band_nm=wavelength_band_nm, edge_review_ratio=edge_review_ratio,
+                                  unknown_glass=unknown_glass)
+    if rx.leaves_axis:
+        imported.report["warnings"].append(ImportWarning(
+            "SEQUENCE_NOT_TRACED", "the light leaves the axis, and a unit has no fields to follow it with: whether the light meets the elements in "
+            "the order of the rows is not checked here. Run the Project with your sources, or open the file with read_prescription_project, "
+            "which traces the axial ray through the rows").as_dict())
+    return imported
 
 
 def _import_models(rx: Prescription, *, model_id: str = DEFAULT_MODEL_ID,
@@ -293,6 +309,8 @@ def _import_models(rx: Prescription, *, model_id: str = DEFAULT_MODEL_ID,
             "at_infinity": rx.object.infinite,
             "distance_mm": decimal_to_string(rx.object.distance_mm) if rx.object.distance_mm is not None else None},
         "image_plane_z_mm": decimal_to_string(lowered.image_plane_z_mm) if lowered.image_plane_z_mm is not None else None,
+        **({} if lowered.image is None or not rx.has_breaks else {"image_plane_pose": {
+            "position_mm": list(lowered.image.vertex_mm), "quaternion_wxyz": list(lowered.image.frame.turned((1.0, 0.0, 0.0, 0.0)))}}),
         "members": list(lowered.members),
         "assumptions": _assumptions(rx, lowered.assumptions, resolved.band_basis, counts["cemented_elements"], lowered.image_plane_z_mm),
         "warnings": [w.as_dict() for w in warnings],

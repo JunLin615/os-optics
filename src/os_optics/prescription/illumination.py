@@ -7,10 +7,12 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from .._vendor.shared_contracts.design_catalog.material_physics import STANDARD_TEMPERATURE_C
-from ..composition.rotation import QUARTER_TURN_DEG, cos_sin_deg, normalize_quaternion
+from ..composition.rotation import QUARTER_TURN_DEG, Vector, cos_sin_deg, norm, normalize_quaternion, sub
 from ..units import NM_TO_MM
-from .errors import PrescriptionErrorCode as E, SourceLocation, refuse
-from .ir import IrSurface
+from .chief import aim, can_follow
+from .errors import ImportWarning, PrescriptionErrorCode as E, SourceLocation, refuse
+from .ir import IrSurface, Prescription
+from .placement import places
 
 if TYPE_CHECKING:
     from . import PrescriptionImport
@@ -21,6 +23,9 @@ _PROBE_POWER_W = Decimal('0.001')
 _DEFAULT_PROBE_WAVELENGTH_NM = Decimal(550)
 # The collimated Gaussian probe waist samples 4% of the clear pupil radius.
 _PUPIL_TO_PROBE_WAIST_RATIO = 25.0
+#: The axial ray meets a surface at its vertex within this (mm; files round decentres), and along its axis within this cosine.
+_ON_AXIS_MM = 1e-6
+_ON_AXIS_COS = 1e-12
 
 
 def _spectrum(imported: PrescriptionImport) -> tuple[float, dict, str]:
@@ -79,18 +84,51 @@ def _curvature(s: IrSurface, axis: str) -> float:
     return (1.0 / float(radius) if radius else 0.0) + float(extra)
 
 
-def _stop_transfer(imported: PrescriptionImport, stop_index: int, primary: float) -> list[tuple[float, float]]:
-    """Coefficients A, B for each section: stop-plane height = A * first-vertex-plane height + B * incident slope.
+def _spacings(rx: Prescription, stop_index: int) -> tuple[float, list[float], bool]:
+    """The way of the axial ray to the stop: the distance from the unit's origin to the first vertex, and from each row up to
+    the stop to the next (negative after an odd number of mirrors, as the signed spacings of a coaxial file); and whether
+    the paraxial transfer over it is exact.
 
-    Back-propagate that linear functional through each preceding gap and refracting interface. The index evaluation is
-    the native trace's (including atmospheric and thermal reference). B/A is the signed entrance-pupil position in mm.
-    """
+    With coordinate breaks the distances are those between the vertices. The transfer is exact when the axial ray meets each
+    optical surface at its vertex and, unless that surface is a plane mirror, along its axis: a tilted or decentred lens or
+    curved mirror before the stop images the stop astigmatically and shifts its pupil."""
+
+    if not rx.has_breaks:
+        return 0.0, [float(s.thickness_mm) for s in rx.surfaces[:stop_index]], True  # type: ignore[arg-type]
+    at, _image = places(rx)
+    exact, sign = True, 1.0
+    here, along = (0.0, 0.0, 0.0), (0.0, 0.0, 1.0)
+    ways = [0.0] * (stop_index + 1)  # [0]: to the first optical row; [i + 1]: from row i on
+    slot, glass = 0, False
+    for i, (surface, place) in enumerate(zip(rx.surfaces[:stop_index + 1], at)):
+        optical = surface.is_mirror or glass or surface.material is not None
+        if not optical and i < stop_index:
+            continue
+        step = sub(place.vertex_mm, here)
+        length = norm(step)
+        travelled = sum(a * b for a, b in zip(step, along))
+        exact = exact and travelled >= -_ON_AXIS_MM and norm(sub(step, tuple(travelled * c for c in along))) <= _ON_AXIS_MM
+        axis = place.frame.axis
+        cosine = sum(a * b for a, b in zip(along, axis))
+        if optical and not (surface.is_mirror and surface.is_plane):
+            exact = exact and 1.0 - abs(cosine) <= _ON_AXIS_COS
+        ways[slot] = sign * math.copysign(length, travelled)
+        here, slot, glass = place.vertex_mm, i + 1, surface.material is not None
+        if surface.is_mirror:
+            along = sub(along, tuple(2.0 * cosine * c for c in axis))
+            sign = -sign
+    return ways[0], ways[1:], exact
+
+
+def _indices(imported: PrescriptionImport, stop_index: int, primary: float) -> list[float]:
+    """The refractive index ahead of each row up to the stop, evaluated as the native trace does (including the atmospheric and
+    thermal reference)."""
+
     from ..config import DEFAULT_NUMERICAL_CONFIG
     from ..local.compile import engine_material, environment_air, surrounding_index
     from ..optics.materials.index import build_evaluator
 
     rx = imported.prescription
-    before_stop = rx.surfaces[:stop_index]
     resolved = {g["written"]: g["material_id"] for g in imported.report["glasses"]}
     materials = {m.material_id: m for m in imported.model_materials}
     try:
@@ -99,7 +137,7 @@ def _stop_transfer(imported: PrescriptionImport, stop_index: int, primary: float
         raise refuse(E.MATERIAL_OUTSIDE_BAND, str(exc), rx.wavelength_location or SourceLocation(section="wavelengths")) from None
     indices = [n_air]
     cache = {"VACUUM": 1.0}
-    for surface in before_stop:
+    for surface in rx.surfaces[:stop_index]:
         ref = surface.material
         if ref is None:
             indices.append(n_air)
@@ -113,12 +151,23 @@ def _stop_transfer(imported: PrescriptionImport, stop_index: int, primary: float
                 raise refuse(E.MATERIAL_INVALID, issue.message if issue else f"no index for {ref.key} at {primary} nm", ref.location)
             cache[material_id] = value
         indices.append(cache[material_id])
+    return indices
+
+
+def _stop_transfer(rx: Prescription, stop_index: int, indices: list[float], lead: float,
+                   spacings: list[float]) -> list[tuple[float, float]]:
+    """Coefficients A, B for each section: stop-plane height = A * first-vertex-plane height + B * incident slope.
+
+    Back-propagate that linear functional through each preceding gap and refracting interface. B/A is the signed
+    entrance-pupil position in mm.
+    """
+    before_stop = rx.surfaces[:stop_index]
     result = []
     for axis in ("X", "Y"):
         a, b = 1.0, 0.0
         for i in reversed(range(stop_index)):
             s = before_stop[i]
-            b += a * float(s.thickness_mm)
+            b += a * spacings[i]
             if s.is_mirror:
                 # With u = dy/dz in the fixed frame, reflection gives u_out = -u_in - 2*c*y.
                 a -= 2 * b * _curvature(s, axis)
@@ -127,6 +176,7 @@ def _stop_transfer(imported: PrescriptionImport, stop_index: int, primary: float
                 b /= indices[i + 1]
                 a -= b * (indices[i + 1] - indices[i]) * _curvature(s, axis)
                 b *= indices[i]
+        b += a * lead
         result.append((a, b))
     return result
 
@@ -150,9 +200,11 @@ def _native_stop(imported: PrescriptionImport, stop: IrSurface) -> tuple[str | N
         if stop.label not in member["surfaces"]:
             continue
         if member["model_kind"] == "APERTURE_STOP":
-            return f"{member['member_id']}/stop", float(declared.model.opening_radius_mm)
+            opening = declared.model.opening_radius_mm or min(map(Decimal, declared.model.opening_half_widths_mm))
+            return f"{member['member_id']}/stop", float(opening)
         face = declared.model.surfaces[member["surfaces"].index(stop.label)]
-        return f"{member['member_id']}/{face.surface_id}", float(face.clear_radius_mm)
+        clear = face.clear_radius_mm if face.clear_radius_mm is not None else min(map(Decimal, face.clear_half_widths_mm))
+        return f"{member['member_id']}/{face.surface_id}", float(clear)
     raise refuse(E.SURFACE_ORDER_INVALID, "the marked stop has no physical surface", stop.location)
 
 
@@ -212,8 +264,26 @@ def illumination(imported: PrescriptionImport) -> tuple[list[dict], dict | None]
     stop_id, clear = _native_stop(imported, stop)
     hole = float(stop.hole_radius_mm or 0)
     target = ((clear + hole) / 2 if hole else 0.0, 0.0)
-    transfer = _stop_transfer(imported, stop_index, primary)
-    system_aperture = _system_aperture(imported, stop, stop_id, transfer, primary, finite)
+    if stop.aperture_center_mm:
+        target = tuple(float(c) for c in stop.aperture_center_mm)  # the light that passes goes through the section
+    lead, spacings, exact = _spacings(rx, stop_index)
+    indices = _indices(imported, stop_index, primary)
+    transfer = _stop_transfer(rx, stop_index, indices, lead, spacings)
+    # Without a marked stop the central ray runs along the object's axis, not to wherever the first element stands.
+    follow = rx.leaves_axis and (stop.is_stop or stop.aperture_center_mm is not None) and can_follow(rx.surfaces[:stop_index + 1])
+    stated = rx.entrance_pupil_diameter_mm or rx.image_f_number or rx.object_na
+    if stop.is_section and not stated:
+        system_aperture = None
+        imported.report.setdefault("warnings", []).append(ImportWarning(
+            "ENTRANCE_PUPIL_NOT_LOCATED", f"stop {stop.label} is not a circle about its vertex and the file states no pupil size, so the "
+            "Project states no system aperture. Give an entrance pupil diameter to sample the pupil", stop.location).as_dict())
+    elif exact:
+        system_aperture = _system_aperture(imported, stop, stop_id, transfer, primary, finite)
+    else:
+        system_aperture = None
+        imported.report.setdefault("warnings", []).append(ImportWarning(
+            "ENTRANCE_PUPIL_NOT_LOCATED", f"a tilted or decentred element before stop {stop.label} leaves no paraxial entrance pupil on "
+            "the object's axis. The Project states no system aperture", rx.aperture_location or stop.location).as_dict())
     front = float(imported.optical_models[0].model.envelope.z_min_mm)
     if finite:
         z = -float(rx.object.distance_mm)
@@ -229,7 +299,7 @@ def illumination(imported: PrescriptionImport) -> tuple[list[dict], dict | None]
     # A native observation records crossings in either direction. On a single reflection the image can sit
     # on the incoming leg. A collimated field can start past that plane in the gap ahead of all the optics.
     image_z = imported.report["image_plane_z_mm"]
-    if image_z is not None and sum(s.is_mirror for s in rx.surfaces) == 1 and z <= float(image_z):
+    if image_z is not None and not rx.leaves_axis and sum(s.is_mirror for s in rx.surfaces) == 1 and z <= float(image_z):
         plane = float(image_z)
         if finite:
             raise refuse(E.UNSUPPORTED_FEATURE, "the reflected image observation lies on the incident path from the finite object. "
@@ -246,9 +316,12 @@ def illumination(imported: PrescriptionImport) -> tuple[list[dict], dict | None]
     if rx.image_f_number is not None:
         aperture.append(f"image-space f/{rx.image_f_number:g}")
     aperture_note = f" The prescription specifies {', '.join(aperture)}." if aperture else ""
-    aim = f"paraxial aim at stop {stop.label}" if stop.is_stop else "aim at the first vertex plane (no marked stop)"
-    aim += ", midway across its clear annulus on +X" if hole else ", on axis"
+    aimed_at = f"aim at stop {stop.label}" if stop.is_stop else "aim at the first vertex plane (no marked stop)"
+    aimed_at += ", midway across its clear annulus on +X" if hole else ", at the centre of its section" if stop.aperture_center_mm else ", on axis"
 
+    at = places(rx)[0] if follow else []
+    last: list[tuple[float, float]] = []  # the launch of the field before: a second place to start the search
+    unaimed: list[str] = []
     components = []
     for i, field in enumerate(fields, 1):
         slopes, positions = [], []
@@ -277,6 +350,26 @@ def illumination(imported: PrescriptionImport) -> tuple[list[dict], dict | None]
                     coord += hit / a
             slopes.append(slope)
             positions.append(coord)
+        how = "paraxial "
+        if follow:
+            # Beside the axis the paraxial launch is only where the search for the ray through the stop starts.
+            given = slopes if not finite else positions
+
+            def launch(u: float, v: float) -> tuple[Vector, Vector]:
+                position, slope = ((u, v), given) if not finite else (given, (u, v))
+                length = math.hypot(*slope, 1.0)
+                return (*position, z), (slope[0] / length, slope[1] / length, 1.0 / length)
+
+            first = tuple(positions if not finite else slopes)
+            solved = next((found for start in (first, *last) if (found := aim(rx, at, indices, stop_index, launch, start, target))), None)
+            if solved is None:
+                unaimed.append(f"SRC{i}")
+            else:
+                how, last = "real-ray ", [solved]
+                if finite:
+                    slopes = list(solved)
+                else:
+                    positions = list(solved)
         dx, dy = slopes
         if not all(math.isfinite(v) for v in (*slopes, *positions, z, waist)) or waist <= 0:
             raise refuse(E.VALUE_INVALID, "the derived probe pose or waist exceeds native numerical precision", field_loc)
@@ -291,11 +384,15 @@ def illumination(imported: PrescriptionImport) -> tuple[list[dict], dict | None]
             coordinates = "axial field"
         merit_note = f" Field merit weight {rx.field_weights[i - 1]:g}." if rx.field_weights else ""
         description = (f"Gaussian alignment probe for field {i}. Base {coordinates}.{merit_note} {conjugate} {spectrum_note} "
-                       f"Primary-wavelength {aim}.{aperture_note} Narrow Gaussian sampling with 1 mW per field and "
+                       f"Primary-wavelength {how}{aimed_at}.{aperture_note} Narrow Gaussian sampling with 1 mW per field and "
                        "local-X linear polarization.")
         components.append({"instance_id": f"SRC{i}", "optical_role": "source",
                            "custom_part": {"custom_part_key": "field-probe", "description": description},
                            "nominal_pose": {"position_mm": [*positions, z], "quaternion_wxyz": list(q)},
                            "source_model": {"model_kind": "GAUSSIAN_BEAM", **emission, "waist_radius_mm": waist,
                                             "waist_position_mm": 0.0, "m2": 1.0, "polarization": {"kind": "LINEAR", "angle_deg": 0.0}}})
+    if unaimed:
+        imported.report.setdefault("warnings", []).append(ImportWarning(
+            "FIELD_NOT_AIMED", f"no ray of {', '.join(unaimed)} through the rows meets stop {stop.label} at the point aimed for. Those probes keep "
+            "their paraxial launch and may miss the optics", stop.location).as_dict())
     return components, system_aperture

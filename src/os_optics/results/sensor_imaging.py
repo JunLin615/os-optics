@@ -33,14 +33,17 @@ from ..contracts.sensor_imaging import SENSOR_IMAGING_VERSION, SensorFieldV1, Se
 from ..manifest import hash_exact
 from ..math.vectors import dot
 from ..optics import apertures
+from . import sensor_sfr as sfr
 from .imaging_otf import combine_transfer
 from .pupil_transfer import (
     Box,
     Chief,
+    Found,
     Issues,
     LineTransfer,
     Losses,
     Tally,
+    arriving,
     blocked_by,
     chief_ray,
     direction_box,
@@ -131,6 +134,7 @@ class _Pupil:
     boxes: list[Box | None]
     searches: list[Tally]
     blocked: list[dict[str, float] | None]
+    arriving: list[Box | None]  # directions on the sensor
 
     @property
     def dark(self) -> bool:
@@ -151,8 +155,9 @@ class _Field:
     frame: FieldFrame
     chief: list[Chief | None]  # per shift
     directions: Array  # (axis, uv): unit frequency vectors on the sensor
+    frequencies: tuple[float, ...]  # the requested ones, then with a detector the Nyquist frequency of each axis
     pupils: list[_Pupil] = field(default_factory=list)  # per trace
-    reverse: dict[tuple[int, float], Box | None] = field(default_factory=dict)  # directions of the light, per shift and wavelength
+    reverse: dict[tuple[int, int], Found] = field(default_factory=dict)  # directions of the light at the reference point, per (colour, shift)
     levels: list[_Level] = field(default_factory=list)
 
     def pupil(self, ready: _Ready, shift: int) -> _Pupil | None:
@@ -191,22 +196,27 @@ def _on_sensor(ready: _Ready, spec: SensorFieldV1) -> Array:
 def _field(ready: _Ready, spec: SensorFieldV1) -> _Field:
     frame = field_frame(ready.train, ready.axes, spec.angle_deg, spec.azimuth_deg)
     chief = [chief_ray(t, ready.reference, ready.axes, spec.angle_deg, spec.azimuth_deg) for t in ready.moved]
-    return _Field(spec, frame, chief, _on_sensor(ready, spec))
+    directions, frequencies = _on_sensor(ready, spec), ready.ask.frequencies_cyc_per_mm
+    if ready.ask.detector is not None:
+        frequencies += tuple(sfr.nyquist(ready.ask.detector, along) for along in directions)
+    return _Field(spec, frame, chief, directions, frequencies)
 
 
-def _find(ready: _Ready, item: _Field) -> None:
+def _find(ready: _Ready, item: _Field, level: _Level) -> None:
     """Locate the lit pupil of every colour once per trace, or prove that there is none. A body between two sensor positions can
     block one of them only, so positions that do not share their rays are searched on their own."""
 
     if item.pupils:
         return
     for members in ready.traces:
-        train, pupil = ready.moved[members[0]], _Pupil([], [], [])
+        train, pupil = ready.moved[members[0]], _Pupil([], [], [], [])
         for medium in ready.media:
-            box, tally = launch_box(train, medium, item.frame)
-            pupil.boxes.append(box)
-            pupil.searches.append(tally)
-            pupil.blocked.append(blocked_by(train, medium, item.frame) if box is None else None)
+            found = launch_box(train, medium, item.frame)
+            level.traced += found.traced
+            pupil.boxes.append(found.box)
+            pupil.searches.append(found.tally)
+            pupil.blocked.append(blocked_by(train, medium, item.frame) if found.box is None else None)
+            pupil.arriving.append(arriving(train, found))
         item.pupils.append(pupil)
 
 
@@ -240,13 +250,13 @@ def _trace_transfer(ready: _Ready, item: _Field, level: _Level, trace: int, pupi
 
     ask, issues = ready.ask, Issues()
     references = np.array([item.chief[s].uv for s in shifts])  # type: ignore[union-attr]
-    values = np.zeros((len(ready.media), len(shifts), len(MTF_AXES), len(ask.frequencies_cyc_per_mm)), dtype=np.complex128)
+    values = np.zeros((len(ready.media), len(shifts), len(MTF_AXES), len(item.frequencies)), dtype=np.complex128)
     flux, failed = np.zeros(len(ready.media)), False
     for k, (medium, box) in enumerate(zip(ready.media, pupil.boxes, strict=True)):
         if box is None:  # proven dark: this colour adds no light
             continue
         line = line_transfer(ready.moved[shifts[0]], medium, item.frame, box, level.samples, references,
-                             [ask.sensor_shifts_mm[s] for s in shifts], item.directions, ask.frequencies_cyc_per_mm, ready.losses,
+                             [ask.sensor_shifts_mm[s] for s in shifts], item.directions, item.frequencies, ready.losses,
                              transfer=ask.mtf)
         level.lines[trace, k] = line
         level.traced += line.traced
@@ -273,6 +283,23 @@ def _trace_transfer(ready: _Ready, item: _Field, level: _Level, trace: int, pupi
         level.transfer_issues[shift] = issues
 
 
+def _light(ready: _Ready, item: _Field, level: _Level, colour: int, shift: int) -> Found | None:
+    """The directions from which one colour reaches the reference point of a sensor position. ``None`` for a field proven blocked.
+
+    Each position is searched from the directions of the field's light, which positions without a body between them share."""
+
+    if (colour, shift) in item.reverse:
+        return item.reverse[colour, shift]
+    members = next(m for m in ready.traces if shift in m)
+    pupil = item.pupils[ready.traces.index(members)]
+    if pupil.blocked[colour] is not None:
+        return None
+    found = direction_box(ready.moved[shift], ready.media[colour], item.chief[shift].uv, pupil.arriving[colour])  # type: ignore[union-attr]
+    level.traced += found.traced
+    item.reverse[colour, shift] = found
+    return found
+
+
 def _irradiance(ready: _Ready, item: _Field, level: _Level) -> None:
     """Fill the level's projected irradiance at the reference chief-ray point of every sensor shift."""
 
@@ -285,17 +312,17 @@ def _irradiance(ready: _Ready, item: _Field, level: _Level) -> None:
             issues.numerical[CHIEF_RAY_UNDEFINED] = "no ray through the stop centre reaches the sensor"
             level.irradiance.append(None)
             continue
-        for medium in ready.media:
-            key = i, medium.wavelength_nm
-            if key not in item.reverse:
-                item.reverse[key] = direction_box(train, medium, chief.uv)[0]
-            box = item.reverse[key]
-            if box is None:
-                nothing = Issues(numerical={PUPIL_NOT_FOUND: "no sampled direction reaches this sensor point"})
+        for k, medium in enumerate(ready.media):
+            found = _light(ready, item, level, k, i)
+            if found is None or found.box is None:
+                nothing = Issues(numerical={PUPIL_NOT_FOUND: "no sampled direction reaches this sensor point" if found is not None else
+                                            "clear apertures or absorbers stop all of the field's light"})
                 _merge(issues, nothing, f"{medium.wavelength_nm:g} nm")
                 colours.append((None, nothing))
                 continue
-            row = irradiance(train, medium, chief.uv, box, level.samples, ready.losses)
+            row = irradiance(train, medium, chief.uv, found.box, level.samples, ready.losses, found.lit)
+            if row.lit is not None:  # the next density needs rays only beside this one's light
+                item.reverse[k, i] = found._replace(lit=row.lit)
             light.append(row)
             colours.append((row.projected_sr if row.issues.clean else None, row.issues))
             level.traced += row.traced
@@ -305,7 +332,7 @@ def _irradiance(ready: _Ready, item: _Field, level: _Level) -> None:
 
 
 def _compute(ready: _Ready, item: _Field, samples: int, clock: Clock | None, *, transfer: bool) -> _Level:
-    shape = len(ready.moved), len(MTF_AXES), len(ready.ask.frequencies_cyc_per_mm)
+    shape = len(ready.moved), len(MTF_AXES), len(item.frequencies)
     each = len(ready.media), *shape
     level = _Level(samples, np.zeros(shape, dtype=np.complex128), np.zeros(len(ready.moved), dtype=bool), np.zeros(shape, dtype=bool),
                    [Issues() for _ in ready.moved], np.zeros(each, dtype=np.complex128), np.zeros(each, dtype=bool))
@@ -317,8 +344,8 @@ def _compute(ready: _Ready, item: _Field, samples: int, clock: Clock | None, *, 
         level.irradiance_issues = [Issues(model={code: message}) for _ in ready.moved]
         level.irradiance = [None for _ in ready.moved]
         return level
+    _find(ready, item, level)
     if transfer:
-        _find(ready, item)
         _transfer(ready, item, level)
     if ready.ask.relative_illumination:
         _irradiance(ready, item, level)
@@ -398,7 +425,10 @@ def _settled(ready: _Ready, item: _Field, axis: _Field) -> bool:
     for s in range(len(ask.sensor_shifts_mm)):
         pupil = item.pupil(ready, s)
         if ask.mtf and not (pupil is not None and pupil.dark) and not item.levels[-1].transfer_issues[s].model:
-            if not all(_mtf_series(ready, item, s, a, f).settled for a in range(len(MTF_AXES)) for f in range(len(ask.frequencies_cyc_per_mm))):
+            wanted = [(a, f) for a in range(len(MTF_AXES)) for f in range(len(ask.frequencies_cyc_per_mm))]
+            if ask.detector is not None:
+                wanted += [(a, len(ask.frequencies_cyc_per_mm) + a) for a in range(len(MTF_AXES))]
+            if not all(_mtf_series(ready, item, s, a, f).settled for a, f in wanted):
                 return False
         if ask.relative_illumination and not item.levels[-1].irradiance_issues[s].model:
             if not (_illumination_series(ready, item, axis, s).settled and _irradiance_series(ready, item, s).settled):
@@ -488,10 +518,21 @@ def _chief_doc(ready: _Ready, chief: Chief | None) -> dict[str, Any]:
             "direction": chief.direction.tolist(), "incidence_deg": math.degrees(math.acos(min(1.0, cosine))), "inside_sensor": inside}
 
 
+def _modulus(ready: _Ready, item: _Field, pupil: _Pupil | None, shift: int, axis: int, frequency: int) -> dict[str, Any]:
+    if pupil is not None and pupil.dark:
+        return _blocked(pupil)
+    doc = _stated(_mtf_series(ready, item, shift, axis, frequency), [_why(v.issues(shift, axis, frequency)) for v in item.levels],
+                  "modulus of the flux-weighted complex transfer over all colours")
+    if doc["status"] == "MODELED":
+        value = item.levels[-1].transfer[shift, axis, frequency]
+        doc["transfer"] = [float(value.real), float(value.imag)]
+    return doc
+
+
 def _position(ready: _Ready, items: list[_Field], axis: _Field, shift: int, efl: dict[str, float] | None) -> dict[str, Any]:
     ask, rows = ready.ask, []
     for item in items:
-        last, pupil = item.levels[-1], item.pupil(ready, shift)
+        pupil = item.pupil(ready, shift)
         row: dict[str, Any] = {"field_id": item.spec.field_id,
                                "chief_ray": _outside(ready, "mm") or _chief_doc(ready, item.chief[shift])}
         row["distortion"] = {
@@ -501,19 +542,13 @@ def _position(ready: _Ready, items: list[_Field], axis: _Field, shift: int, efl:
             row["distortion"]["prescribed_focal_length"] = _outside(ready, "1") or _distortion(
                 item.chief[shift], axis.chief[shift], item.directions, item.spec.angle_deg, ask.prescribed_focal_length_mm, "NOT_STATED")
         if ask.mtf:
-            row["mtf"] = []
-            for f, frequency in enumerate(ask.frequencies_cyc_per_mm):
-                entry: dict[str, Any] = {"frequency_cyc_per_mm": frequency}
-                for a, name in enumerate(MTF_AXES):
-                    if pupil is not None and pupil.dark:
-                        entry[name] = _blocked(pupil)
-                        continue
-                    entry[name] = _stated(_mtf_series(ready, item, shift, a, f), [_why(v.issues(shift, a, f)) for v in item.levels],
-                                          "modulus of the flux-weighted complex transfer over all colours")
-                    if entry[name]["status"] == "MODELED":
-                        value = last.transfer[shift, a, f]
-                        entry[name]["transfer"] = [float(value.real), float(value.imag)]
-                row["mtf"].append(entry)
+            row["mtf"] = [{"frequency_cyc_per_mm": frequency, **{name: _modulus(ready, item, pupil, shift, a, f) for a, name in enumerate(MTF_AXES)}}
+                          for f, frequency in enumerate(ask.frequencies_cyc_per_mm)]
+            if ask.detector is not None:
+                count = len(ask.frequencies_cyc_per_mm)
+                row["sfr"] = {name: sfr.response(ask.detector, item.directions[a], [(m["frequency_cyc_per_mm"], m[name]) for m in row["mtf"]],
+                                                 (item.frequencies[count + a], _modulus(ready, item, pupil, shift, a, count + a)))
+                              for a, name in enumerate(MTF_AXES)}
         if ask.relative_illumination:
             row["relative_illumination"] = _illumination(ready, item, axis, shift)
         if ask.colour_evidence:
@@ -602,6 +637,8 @@ def _extremes(ask: SensorImagingRequestV1, rows: list[dict[str, Any]]) -> dict[s
         doc["mtf"] = [{"frequency_cyc_per_mm": frequency, **{name: pick([(r["field_id"], r["mtf"][f][name]) for r in rows])
                                                           for name in MTF_AXES}}
                       for f, frequency in enumerate(ask.frequencies_cyc_per_mm)]
+    if ask.detector is not None:
+        doc["sfr_at_nyquist"] = {name: pick([(r["field_id"], r["sfr"][name]["sfr_at_nyquist"]) for r in rows]) for name in MTF_AXES}
     if ask.relative_illumination:
         doc["relative_illumination"] = pick([(r["field_id"], r["relative_illumination"]) for r in rows])
     return doc
@@ -702,7 +739,8 @@ def sensor_imaging(request: ValidationRequest | Mapping[str, Any] | _RunRequest,
             "throughput": {"interfaces": ask.interface_loss, "bulk": ask.bulk_loss, "clipping": True},
             "not_included": ["ghost and scattered light", "pixel response", "diffraction at stops before the last pupil", "polarized object light"],
             "transfer_kernel": "exp(-2 pi i f . r), r from each field's reference chief-ray point",
-            "positive_sensor_shift": "away from the lens"},
+            "positive_sensor_shift": "away from the lens",
+            **({} if ask.detector is None else {"sfr": sfr.model(ask.detector)})},
         "train": {"surfaces": [s.surface_id for s in train.faces], "media": list(train.media), "obstacles": [s.surface_id for s in train.obstacles],
                   "stop_surface_id": train.faces[train.stop].surface_id,  # type: ignore[index]
                   "optical_axis": train.axis.tolist(), "azimuth_axes": [a.tolist() for a in ready.axes]},
@@ -730,7 +768,8 @@ def unavailable_quantities(doc: Mapping[str, Any]) -> list[tuple[float, str, str
     found = []
     for position in doc["positions"]:
         for row in position["fields"]:
-            numbers = [*row["distortion"].values(), *(m[a] for m in row.get("mtf", ()) for a in MTF_AXES)]
+            numbers = [*row["distortion"].values(), *(m[a] for m in row.get("mtf", ()) for a in MTF_AXES),
+                       *(row["sfr"][a]["sfr_at_nyquist"]["optical_mtf"] for a in MTF_AXES if "sfr" in row)]
             if "relative_illumination" in row:
                 light = row["relative_illumination"]
                 numbers.append(light if not given(light) else light["projected_irradiance"])

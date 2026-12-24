@@ -141,6 +141,62 @@ def test_axial_legs_match_the_integrated_ray_equation(start, tilt) -> None:
         np.testing.assert_allclose(points[k, 0], ray["point"], atol=1e-9)
 
 
+def linear_integrals(n0: float, slope: float, length: float, k: float) -> tuple[float, float, float]:
+    """``int dz / R``, ``int n dz / R`` and ``int n^2 dz / R`` over ``n = n0 + slope z``, ``R = sqrt(n^2 - k^2)``, in closed form."""
+
+    n1 = n0 + slope * length
+    r0, r1 = (math.sqrt((n - k) * (n + k)) for n in (n0, n1))
+    log = math.log((n1 + r1) / (n0 + r0))
+    return log / slope, (r1 - r0) / slope, (n1 * r1 - n0 * r0 + k * k * log) / (2.0 * slope)
+
+
+@pytest.mark.parametrize("cos_end", [0.5, 0.2, 0.1, 0.05, 0.02, 0.0101])
+@pytest.mark.parametrize("slope, length", [(-0.05, 5.0), (-0.0005, 300.0), (0.05, 5.0)])
+def test_the_leg_keeps_its_accuracy_towards_the_turning_point(slope: float, length: float, cos_end: float) -> None:
+    """A linear profile, where the path has a closed form. The ray comes to ``cos_end`` at the end of least index: it arrives there
+    where the index falls and starts there where it rises."""
+
+    profile = gradient.AxialProfile(N0, (slope,))
+    k = min(N0, N0 + slope * length) * math.sqrt(1.0 - cos_end * cos_end)
+    start = np.array([[k / N0, 0.0, math.sqrt((1.0 - k / N0) * (1.0 + k / N0))]])
+    leg, _ = gradient.legs(profile, np.zeros(1), np.zeros(1), np.zeros(1), start, 0.0, length)
+    assert not bool(leg.turns()[0])
+    across, path, optical = linear_integrals(N0, slope, length, float(leg.kx[0]))
+    # (the closed form subtracts near the turning point: its own rounding grows as 1 / cos^2)
+    rel = 1e-12 + 1e-15 / cos_end**2
+    assert float(leg.at(leg.z_len)[0][0]) == pytest.approx(k * across, rel=rel)
+    assert float(leg.lengths()[0]) == pytest.approx(path, rel=rel)
+    assert float(leg.optical_path()[0]) == pytest.approx(optical, rel=rel)
+    points, _tangents = leg.points(leg.point_count())
+    assert float(points[-1, 0, 0]) == pytest.approx(k * across, rel=rel)
+
+
+def test_a_cubic_leg_passes_close_to_a_turning_point_inside_it() -> None:
+    """The index of this profile is least inside the leg, where the ray comes to a cosine of 0.03 and moves away again."""
+
+    terms = (-0.02, 0.001, 0.00004)
+    profile = gradient.AxialProfile(N0, terms)
+    grid = np.linspace(0.0, 16.0, 200001)
+    least = float(np.min(profile.index_z(grid)))
+    assert least < min(profile.index_z(grid[:1])[0], profile.index_z(grid[-1:])[0]) - 0.01
+    sine = least * math.sqrt(1.0 - 0.03**2) / N0
+    direction = np.array([sine * 0.6, sine * 0.8, math.sqrt(1.0 - sine * sine)])
+    leg, _ = gradient.legs(profile, np.zeros(1), np.zeros(1), np.zeros(1), direction[None, :], 0.0, 16.0)
+
+    def index(r) -> float:
+        return float(profile.index_z(np.array(r[2])))
+
+    def slope(r) -> np.ndarray:
+        return np.array([0.0, 0.0, terms[0] + 2.0 * terms[1] * r[2] + 3.0 * terms[2] * r[2] ** 2])
+
+    reference = integrate(index, slope, np.zeros(3), direction, lambda r: r[2] - 16.0)
+    x, y, _z, _dx, _dy = leg.at(leg.z_len)
+    assert not bool(leg.turns()[0])
+    # (the integrated ray's own error, 1e-12 of the direction, grows to 3e-8 mm past the turning point)
+    np.testing.assert_allclose([x[0], y[0]], reference["point"][:2], atol=2e-7)
+    assert float(leg.optical_path()[0]) == pytest.approx(reference["opl"], rel=2e-9)
+
+
 def test_an_axial_ray_near_its_turning_point_is_not_followed() -> None:
     """``n`` falls from 1.6 to 1.1 over 10 mm: a ray at 0.95 rad would turn back (its ``|k| = 1.6 sin 0.95`` exceeds 1.1 times
     the cosine margin), so it is marked; a ray at 0.3 rad is not."""
@@ -148,6 +204,10 @@ def test_an_axial_ray_near_its_turning_point_is_not_followed() -> None:
     profile = gradient.AxialProfile(N0, (-0.05,))
     rays = np.array([[math.sin(0.95), 0.0, math.cos(0.95)], [math.sin(0.3), 0.0, math.cos(0.3)]])
     leg, _ = gradient.legs(profile, np.zeros(2), np.zeros(2), np.zeros(2), rays, 0.0, 10.0)
+    assert leg.turns().tolist() == [True, False]
+    # (the limit itself: the angle to the axis at the least index has a cosine of 0.01)
+    k = 1.1 * np.sqrt(1.0 - np.array([0.0099, 0.0101]) ** 2) / N0
+    leg, _ = gradient.legs(profile, np.zeros(2), np.zeros(2), np.zeros(2), np.stack([k, 0.0 * k, np.sqrt(1.0 - k * k)], axis=-1), 0.0, 10.0)
     assert leg.turns().tolist() == [True, False]
 
 

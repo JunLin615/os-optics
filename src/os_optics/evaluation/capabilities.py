@@ -278,6 +278,12 @@ ANALYSES: tuple[Capability, ...] = (
                request_schema="sensor-imaging-request",
                method="Direct sequential rays of each field and colour, autocorrelation of the clipped pupil and reverse projected "
                "irradiance, at successive pupil densities until the request's tolerances hold."),
+    Capability("cold_stop", LOCAL, ANALYSIS, "Exit pupil of an infrared lens and its match with the cold stop of a cooled detector: the "
+               "warm share of what the detector sees and the share of the beam that is cut, per configuration.",
+               entry_point="os_optics.local.cold_stop(project, request, configuration_ids=None, catalog=None, session=None)",
+               command="os-optics project cold-stop PROJECT --request FILE", request_schema="cold-stop-request",
+               method="First-order exit pupil from finite differences of real rays. Directions from each detector point traced backwards "
+               "on a grid that is refined beside every edge."),
     Capability("ghosts", LOCAL, ANALYSIS, "The interface-reflection ghost images of an image plane, with a bound on those "
                "not listed.", requires=(PLANE_READINGS,), entry_point="os_optics.results.RunResults.ghosts(monitor, request=None)",
                command="os-optics results ghosts RUN --monitor ID [--request FILE]",
@@ -339,6 +345,12 @@ ANALYSES: tuple[Capability, ...] = (
                "or os_optics.local.EvaluationSession.paraxial_analysis(project, request)",
                command="os-optics project paraxial PROJECT --components A B --wavelength-nm W [--solve afocal|collimate]",
                method="Paraxial ray-transfer matrices."),
+    Capability("thermal", LOCAL, ANALYSIS, "A design at stated temperatures: the expanded Project, its first-order numbers and "
+               "defocus, and its requirements at each one.",
+               entry_point="os_optics.local.thermal_sweep(project, request, catalog=None), or "
+                           "os_optics.local.project_at_temperature(project, temperature_c, expansion, catalog=None)",
+               command="os-optics project thermal PROJECT --request FILE", request_schema="thermal-sweep-request",
+               method="Linear expansion of elements and mount distances, indices at the temperature, paraxial ray-transfer matrices."),
 )
 
 #: How a complete run's files are written: by ``Evaluation.write_run``, never as an output of an evaluation.
