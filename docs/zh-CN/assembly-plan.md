@@ -46,14 +46,20 @@ os-optics assembly plan derive project.json --out plan --customer-table 600 450 
 
 若尺寸上限排除了所有可用面包板，这条推导路径会重新考虑全部可用面包板。请在采购前核对所选尺寸。对只有锚点的方案，`set_board` 的 `recentre: true` 也按非光源零件的原点居中，只有光源时才使用全部原点。若安装失败且没有支架落位，候选方案也按同样的原点范围选板，并保留安装错误。
 
-你自己放置的零件按其原点与面包板比对。低于面包板顶面是错误（`PLACEMENT_BELOW_BOARD`），超出面包板是警告（`PLACEMENT_OUTSIDE_BOARD`，光源可以放在面包板旁边），高于面包板硬件能达到的最高光束高度是警告（`PLACEMENT_ABOVE_HEIGHT_RANGE`）。`details.changes` 列出能消除各发现项的改动。
+你自己放置的零件会与面包板比对：
+
+- `PLACEMENT_BELOW_BOARD`（错误）：零件本体低于面包板顶面。本体取目录产品的设计几何，或 Project 为该零件声明的几何（`optical_models`）。放在面包板旁边的零件最低可以到面包板底面。`details.below_by_mm` 从本体最低点算起，`details.body_z_mm` 给出本体的高度范围。几何未知的零件按原点判断（`details.judged_by` 为 `BODY` 或 `ORIGIN`）。
+- `PLACEMENT_OUTSIDE_BOARD`（警告）：零件原点在面包板之外。光源可以放在面包板旁边。`details.table_size_needed_mm` 是能容纳整个设计的最小自备平台尺寸。
+- `PLACEMENT_ABOVE_HEIGHT_RANGE`（警告）：零件原点高于面包板硬件能达到的最高光束高度。
+
+`details.changes` 列出能消除各发现项的改动。
 
 - `PROJECT_POSE`：在 Project 中转动或移动设计，然后重新推导。对于沿 +Z 排列的导入透镜组：`os-optics project update project.json --ops turn.json -o project.json`，其中 `turn.json` 为 `[{"op": "transform", "selector": {"ids": ["SRC1", "L1", "L2"]}, "rotation": {"axis": [0, 1, 0], "angle_deg": 90}, "pivot": "selection_centroid"}]`（列出所有部件），然后运行 `os-optics assembly plan derive project.json --from plan`；
-- `BEAM_HEIGHT`（仅当单独改变光束高度就能消除该发现项时列出）：`os-optics assembly plan derive project.json --from plan --beam-height-mm H`；
-- `BOARD`：`os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`；
-- `CUSTOMER_TABLE`：`os-optics assembly plan derive project.json --from plan --customer-table X Y`。
+- `BEAM_HEIGHT`（仅当单独改变光束高度就能消除该发现项、且不会引起相反的发现项时列出）：`os-optics assembly plan derive project.json --from plan --beam-height-mm H`；
+- `BOARD`（仅当 `--max-board-size-mm` 允许的某块目录面包板能容纳整个设计并留足边距时列出）：`os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`；
+- `CUSTOMER_TABLE`（仅当平台允许采用 `table_size_needed_mm` 这一尺寸时列出）：`os-optics assembly plan derive project.json --from plan --customer-table X Y`。
 
-只检查原点：零件本体越过面包板边缘不会被报告，也不会替你转动任何零件。有错误的方案仍会写出，你可以修改后用 `--from` 重新推导。
+原点在板上的零件可以伸出面包板边缘。这项检查用声明的几何与面包板比对，不是 CAD 碰撞检查：它不知道你自备零件所用的支架，紧靠板边的本体即使刚好避开，也可能被报告。它不会替你转动任何零件。有错误的方案仍会写出，你可以修改后用 `--from` 重新推导。
 
 命令打印摘要：方案 ID、修订版号、其 `content_digest`、状态、需要处理的发现项以及接下来要运行的命令。
 
@@ -96,7 +102,7 @@ os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --ru
 
 - 每条链的接口：光学元件在镜架中（形状、尺寸、厚度范围、透射元件的通光孔径）、镜架螺纹与立杆、立杆直径与杆座、插入深度及其闭合的高度、杆座螺纹与面包板；
 - 布局：每个杆座位于其叉槽范围内的面包板孔上，孔不共用，声明的包络内没有任何零件；
-- 放置：你自己放置的每个零件按其原点比对：低于面包板顶面（错误）、超出面包板（警告；光源可以放在其旁边）、高于硬件能达到的最高光束高度（警告）；
+- 放置：你自己放置的每个零件：本体（几何未知时为原点）低于面包板顶面（错误）；原点超出面包板（警告；光源可以放在其旁边）或高于硬件能达到的最高光束高度（警告）；
 - 方案预览包的布局与碰撞检查：零件之间的干涉、零件超出面包板、光束轴被硬件遮挡；
 - 供应与目录：无人提供的零件、OpenSci 不带镜架提供的光学元件、当前目录中缺失的标识；
 - 光学：绑定到方案的光学运行对其 Project 是否仍然有效，以及方案是否安装的是包含配置的 Project 的基础几何。
@@ -187,6 +193,8 @@ os-optics order quote bom.json
 
 设计 BOM 按行 `D1`、`D2`……列出每个条目：先是 OpenSci 光学元件，然后按角色列出 OpenSci 硬件，再是你自己的硬件、你的光学平台和你自己的部件，并注明每项的供应方。采购 BOM 正是报价请求的正文：每个购买的料号一行 `PLAN`，每个有备件的料号一行 `SPARE`。你自有或未选择的条目不计入，并列在报告中（`--report FILE`）。`--schema-version 1` 为只读取版本 1 的服务写出较早的正文（备件计入数量）。不购买任何东西的方案没有采购 BOM（退出码 65，`PURCHASE_BOM_EMPTY`）。
 
+采购 BOM 没有字段说明来源方案的状态，因此 `bom --purchase` 拒绝有错误的方案（`HAS_ERRORS`）并列出这些错误（退出码 65，`PLAN_HAS_FINDINGS`），此时 `derive` 的摘要也不打印 `bom` 命令。为这样的方案购买的零件可能搭不成该设计。如果你仍然需要这些零件，例如打算用自己的方式安装光学元件，请加 `--allow-errors`：命令会写出 BOM，在标准错误和报告中列出这些错误，并以退出码 1 结束。`INCOMPLETE` 的方案照常写出采购 BOM，并在同样的位置列出未能检查的发现项。这里的状态是修订版记录的状态；`check` 会用当前的 Engine 和目录重新判断。在 Python 和 JSON API 中，对应选项为 `allow_errors`。设计 BOM 对任何方案都会写出。
+
 ## 退出码
 
 | 退出码 | 含义 |
@@ -195,7 +203,7 @@ os-optics order quote bom.json
 | 1 | 完成；方案 `HAS_ERRORS`（修订版或输出已写入；`derive` 仍会写出方案） |
 | 2 | 完成；方案 `INCOMPLETE`（`draw`：诊断图） |
 | 64 | 用法错误，或文件无法读取或写入 |
-| 65 | 命令因无效的 Project 或操作、缺少机械目录、`run-optics` 遇到 `CONFIGURATION_NOT_SELECTED`、`--run` 遇到 `RUN_HAS_CONFIGURATIONS` 或绘图被拒绝而停止。绘图拒绝包括 `PLAN_HAS_FINDINGS`、`DRAWING_NOTHING_TO_DIMENSION`、`PLAN_USER_HARDWARE_NOT_PROJECTABLE` 和未加 `--diagnostic` 时布局检查未通过。不会写入新修订版或图纸。打开方案时可能恢复 `plan.json`。 |
+| 65 | 命令因无效的 Project 或操作、缺少机械目录、`run-optics` 遇到 `CONFIGURATION_NOT_SELECTED`、`--run` 遇到 `RUN_HAS_CONFIGURATIONS`、对有错误的方案运行 `bom --purchase`（`PLAN_HAS_FINDINGS`）、方案不购买任何东西（`PURCHASE_BOM_EMPTY`）或绘图被拒绝而停止。绘图拒绝包括 `PLAN_HAS_FINDINGS`、`DRAWING_NOTHING_TO_DIMENSION`、`PLAN_USER_HARDWARE_NOT_PROJECTABLE` 和未加 `--diagnostic` 时布局检查未通过。不会写入新修订版或图纸。打开方案时可能恢复 `plan.json`。 |
 | 66 | 方案目录不一致 |
 | 70 | os-optics 内部错误 |
 

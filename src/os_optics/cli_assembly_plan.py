@@ -11,6 +11,7 @@ Every command prints one JSON document. Exit codes: 0 = done, plan READY or READ
 HAS_ERRORS (the revision / output is written); 2 = done, plan INCOMPLETE (written; ``draw``: the diagnostic sheet);
 64 = usage error, an unreadable or unwritable file; 65 = input refused (an invalid Project or op, no mechanical
 catalog; a plan of a Project with configurations to ``run-optics``; a run of a Project's configurations as ``--run``;
+``bom --purchase`` of a plan with ERROR findings without ``--allow-errors``: ``PLAN_HAS_FINDINGS``;
 ``draw``: ``PLAN_HAS_FINDINGS``, ``PLAN_USER_HARDWARE_NOT_PROJECTABLE``, ``DRAWING_NOTHING_TO_DIMENSION``, a failed
 layout check without ``--diagnostic``), nothing written; 66 = the plan directory is inconsistent; 70 = internal error;
 130 = interrupted.
@@ -255,7 +256,8 @@ def _derive(args: argparse.Namespace) -> int:
     else:
         recovery = recovery_argvs(result.plan_dir, head=revision, project=result.project, inputs=inputs, configurations=True)
         drawing = result.check.drawability
-        recovery.extend(summary_tail(result.plan_dir, inputs, drawable=drawing["drawable"]))
+        recovery.extend(summary_tail(result.plan_dir, inputs, drawable=drawing["drawable"],
+                                     buyable=revision.status.state.value != "HAS_ERRORS"))
         _out(_summary(revision, result.plan_dir, extra={**drawing, **next_payload(recovery.argvs, recovery.note)}))
     return _state_exit(revision)
 
@@ -447,7 +449,11 @@ def _bom(args: argparse.Namespace) -> int:
     if args.design:
         document, report = design_bom(plan, revision=args.revision), None
     else:
-        document, report = purchase_bom(plan, revision=args.revision, schema_version=args.schema_version)
+        document, report = purchase_bom(plan, revision=args.revision, schema_version=args.schema_version,
+                                        allow_errors=args.allow_errors)
+        if report["findings"]:
+            named = ", ".join(f"{f['code']} ({' '.join(f['item_ids']) or 'plan'})" for f in report["findings"])
+            _note(f"warning: this purchase BOM is of a plan that is {report['plan_status']}: {named}")
     text = json.dumps(document, indent=2, sort_keys=False, ensure_ascii=True) + "\n"
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
@@ -460,7 +466,7 @@ def _bom(args: argparse.Namespace) -> int:
               **({"next_command": f"os-optics order quote {args.out}"} if not args.design else {})})
     else:
         _out(document if report is None else {"bom": document, "report": report})
-    return 0
+    return STATE_EXIT["HAS_ERRORS"] if report is not None and report["plan_status"] == "HAS_ERRORS" else 0
 
 
 def _run_optics(args: argparse.Namespace) -> int:
@@ -623,7 +629,10 @@ def register(assembly: Any) -> None:
     kind.add_argument("--design", action="store_true", help="every item of the plan, grouped into lines D1..Dn")
     kind.add_argument("--purchase", action="store_true", help="what you buy: PLAN and SPARE lines L1..Ln")
     bom.add_argument("--out", help="write the BOM here (default: print it)")
-    bom.add_argument("--report", help="purchase: write the report (source revision, excluded items) here")
+    bom.add_argument("--allow-errors", action="store_true",
+                     help="purchase: write it for a plan that HAS_ERRORS too (exit 1; the findings are named on standard error "
+                          "and in the report); without it such a plan is refused (65, PLAN_HAS_FINDINGS)")
+    bom.add_argument("--report", help="purchase: write the report (source revision, plan status, excluded items) here")
     bom.add_argument("--schema-version", choices=("2", "1"), default="2",
                      help="purchase: 2 (default) or 1 (spares merged, for a service that reads only version 1)")
     _common(bom)

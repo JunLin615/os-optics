@@ -595,15 +595,16 @@ def design_bom(plan_or_dir: Any, *, revision: int | None = None,
     return build(_target(plan_or_dir, revision, on_recovery)[1])
 
 
-def purchase_bom(plan_or_dir: Any, *, revision: int | None = None, schema_version: str = "2",
+def purchase_bom(plan_or_dir: Any, *, revision: int | None = None, schema_version: str = "2", allow_errors: bool = False,
                  on_recovery: Callable[[int], None] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
-    """``(body, report)``: the purchase BOM of a revision (``bom.purchase_bom``)."""
+    """``(body, report)``: the purchase BOM of a revision (``bom.purchase_bom``), refused with ``PLAN_HAS_FINDINGS`` when
+    the revision records ERROR findings, unless ``allow_errors``."""
 
     from .bom import purchase_bom as build
 
     if isinstance(plan_or_dir, AssemblyPlanRevisionV1):
-        return build(plan_or_dir, schema_version=schema_version)
-    return build(_target(plan_or_dir, revision, on_recovery)[1], schema_version=schema_version)
+        return build(plan_or_dir, schema_version=schema_version, allow_errors=allow_errors)
+    return build(_target(plan_or_dir, revision, on_recovery)[1], schema_version=schema_version, allow_errors=allow_errors)
 
 
 #: Characters of a refusal text kept.

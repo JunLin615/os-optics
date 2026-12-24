@@ -38,7 +38,8 @@ from .contract import (CUSTOMER_TABLE_SKU, AssemblyPlanContentV1, AssemblyPlanEr
 from .chain import SLOT_TOLERANCE_MM, ChainPlacement, board_holes, hole_xy, place_single_chain, replace_chain
 from .derive import ChainBuilder, pose_payload
 from .findings import carry_derive_findings
-from .interfaces import board_view, chain_items, frame_pose, lab_pose_of_component, pose_of
+from .interfaces import (board_view, chain_items, frame_pose, lab_pose_of_component, pose_of, recentre_footprint,
+                         resolved_chains)
 from .kernel import ChainPins, KBoard, KHolder, KMount, KPost, table_board
 from .kernel.assemble import board_pose, chain_bodies
 from .kernel.geometry import Pose, overlap_depth, plan_bounds, q_conj, q_mul, rotate, snap_quat, snap_vec, sub
@@ -488,35 +489,6 @@ def op_set_fixation(edit: _Edit, op: Any) -> None:
     edit.build_chain(optic, placed, {r: hardware[r].item_id for r in HARDWARE_ROLES})
 
 
-def _footprint(edit: _Edit) -> tuple[float, float, float, float]:
-    model = edit.model
-    boxes = []
-    for optic in model.items:
-        if optic.role is ItemRoleV1.OPTIC and optic.mounting is MountingV1.CHAIN:
-            views, hardware = edit.current_views(optic)
-            if views is None:
-                continue
-            from .interfaces import ResolvedChain
-
-            chain = ResolvedChain(optic, hardware, edit.context)
-            poses = chain.poses()
-            if poses is not None:
-                boxes += [b for bs in chain_bodies(*views, poses).values() for b in bs]
-    if boxes:
-        origins = [i for i in model.items if i.is_anchor and i.placement is not None]
-    else:
-        # As in derive, a chain without resolved hardware still has an optic at its design origin.
-        origins = [i for i in model.items if (i.is_anchor or i.role is ItemRoleV1.OPTIC) and i.placement is not None]
-        origins = [i for i in origins if i.supply_reason is not SupplyReasonV1.CUSTOMER_LIGHT_SOURCE] or origins
-    points = [pose_of(i).position for i in origins]  # type: ignore[union-attr]
-    if boxes:
-        (x0, y0), (x1, y1) = plan_bounds(boxes)
-        xs, ys = [x0, x1] + [p[0] for p in points], [y0, y1] + [p[1] for p in points]
-    else:
-        xs, ys = [p[0] for p in points] or [0.0], [p[1] for p in points] or [0.0]
-    return min(xs), min(ys), max(xs), max(ys)
-
-
 def op_set_board(edit: _Edit, op: Any) -> None:
     board_item = edit.item_dict(edit.data["board_item_id"])
     if op.customer_table is not None:
@@ -549,7 +521,7 @@ def op_set_board(edit: _Edit, op: Any) -> None:
     board_item["pinned"] = True
     edit.touched.add(board_item["item_id"])
     if op.recentre:
-        x0, y0, x1, y1 = _footprint(edit)
+        (x0, y0), (x1, y1) = recentre_footprint(edit.model, resolved_chains(edit.model, edit.context))
         shift = (new.size_x_mm / 2.0 - (x0 + x1) / 2.0, new.size_y_mm / 2.0 - (y0 + y1) / 2.0)
         frame = edit.data["frame"]
         frame["translation_mm"] = [frame["translation_mm"][0] + shift[0], frame["translation_mm"][1] + shift[1], frame["translation_mm"][2]]

@@ -265,15 +265,17 @@ def _view(plan_dir: str, inputs: CommandInputs, revision: list[str], recovery: R
     recovery.argvs.append(["os-optics", "view", plan_dir, *revision, *inputs.argv(catalog=False)])
 
 
-def summary_tail(plan_dir: Any, inputs: CommandInputs, *, drawable: bool) -> Recovery:
-    """The derive summary's commands after configuration recovery. Offer draw only for a drawable revision."""
+def summary_tail(plan_dir: Any, inputs: CommandInputs, *, drawable: bool, buyable: bool) -> Recovery:
+    """The derive summary's commands after configuration recovery. Offer draw only for a drawable revision and the
+    purchase BOM only for one without ERROR findings (``bom --purchase`` refuses the others)."""
 
     p = command_path(plan_dir)
     out = Recovery([_plan("show", p, "--items", *inputs.argv()), _plan("check", p, *inputs.argv())])
     _view(p, inputs, [], out)
     if drawable:
         out.argvs.append(_plan("draw", p, "--out", DRAWING_DIR, *inputs.argv()))
-    out.argvs.append(_plan("bom", p, "--purchase", "--out", "BOM.json", *inputs.argv()))
+    if buyable:
+        out.argvs.append(_plan("bom", p, "--purchase", "--out", "BOM.json", *inputs.argv()))
     return out
 
 

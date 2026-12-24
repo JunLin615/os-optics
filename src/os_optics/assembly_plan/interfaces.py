@@ -12,10 +12,10 @@ supply and agreement with its Project, recomputed on every write and every ``pla
 * PLAN_LAYOUT: every holder's fixing hole on the board grid, on its fork slot's centreline within the slot, and not
   shared (``FIXATION_HOLE_INVALID``; a resolved holder without one: ``NO_FIXING_HOLE``); every declared envelope kept
   clear of every chain body (``RESERVED_SPACE_INTRUSION``, the envelope with the intruding hardware item); every design
-  item the layout check does not hold (an anchor, a component, an optic without a complete chain) by its origin against
-  the board: below the board top (``PLACEMENT_BELOW_BOARD``), outside the board rectangle, a light source excepted
-  (``PLACEMENT_OUTSIDE_BOARD``), above the mechanical policy's highest beam height (``PLACEMENT_ABOVE_HEIGHT_RANGE``),
-  each with the changes that can clear it (``details.changes``).
+  item the layout check does not hold (an anchor, a component, an optic without a complete chain) against the board: its
+  declared body, else its origin, below the board top (``PLACEMENT_BELOW_BOARD``), its origin outside the board
+  rectangle, a light source excepted (``PLACEMENT_OUTSIDE_BOARD``), or above the mechanical policy's highest beam height
+  (``PLACEMENT_ABOVE_HEIGHT_RANGE``), each with the changes that can clear it (``details.changes``).
 * PLAN_SUPPLY: an optic OpenSci supplies unmounted (``OPENSCI_SUPPLIED_UNMOUNTED``), an item nobody supplies
   (``UNRESOLVED_SUPPLY``).
 * PLAN_OPTICS: each optic and component placed where its Project puts it through the plan frame, and the same design
@@ -29,19 +29,22 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
 from .._vendor.shared_contracts.assembly_preview.validation import AssemblyIssueCodeV1
-from .contract import (CUSTOMER_TABLE_SKU, AssemblyPlanContentV1, ChainLinkKindV1, FindingCheckV1, FindingSourceV1, FindingV1,
-                       ItemIdentityKindV1, ItemRoleV1, MountingV1, PlanFindingCodeV1, PlanItemV1, SettingKindV1, SupplyReasonV1,
-                       SupplyV1)
+from .contract import (CUSTOMER_TABLE_SKU, MAX_TABLE_SIZE_MM, AssemblyPlanContentV1, ChainLinkKindV1, FindingCheckV1,
+                       FindingSourceV1, FindingV1, ItemIdentityKindV1, ItemRoleV1, MountingV1, PlanFindingCodeV1, PlanItemV1,
+                       SettingKindV1, SupplyReasonV1, SupplyV1)
+from .declared import component_geometry
 from .designations import same_board_thread
 from .findings import make_finding
 from .kernel import KBoard, KHolder, KMount, KPost, table_board
 from .chain import slot_offset
 from .kernel.assemble import ChainPoses, chain_bodies
-from .kernel.geometry import IDENTITY, Pose, YawBox, overlap_depth, q_mul, rotate, snap_vec
-from .kernel.resolve import PLACEMENT_TOLERANCE_MM, SIZE_TOL, board_overhang
+from .kernel.geometry import (IDENTITY, Pose, Vec3, YawBox, cross, dot, norm, overlap_depth, plan_bounds, q_mul, rotate, scale,
+                              snap_vec, sub)
+from .kernel.resolve import PLACEMENT_TOLERANCE_MM, SIZE_TOL, _within_limit, board_overhang
 from .mechanical.model import OpticShapeV1
 
 #: A position (mm) and a unit-quaternion dot product this close agree: the plan's number rule rounds positions to 1e-6 mm
@@ -299,13 +302,142 @@ def _intrusion_findings(content: AssemblyPlanContentV1, chains: list[ResolvedCha
     return out
 
 
+#: A direction component or length below this is rounding noise.
+_DIRECTION_EPS = 1e-12
+#: The hole pitch and edge offset (mm) of a ``--customer-table`` that states neither (``cli_assembly_plan``).
+DEFAULT_TABLE_GRID_MM = (25.0, 12.5)
+Vec2 = tuple[float, float]
+_LAB_AXES: tuple[Vec3, Vec3, Vec3] = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+
+
+@dataclass(frozen=True)
+class LabBody:
+    """The declared body of a design item in the lab: the convex hull of ``points``, or with ``radius_mm`` the cylinder
+    whose end faces are centred on the two ``points``. ``axes`` are the item's own X, Y and Z."""
+
+    points: tuple[Vec3, ...]
+    axes: tuple[Vec3, Vec3, Vec3]
+    radius_mm: float = 0.0
+
+    def lowest(self, direction: Vec3) -> float:
+        """The least coordinate of the body along a unit ``direction``."""
+
+        reach = self.radius_mm * math.sqrt(max(0.0, 1.0 - dot(self.axes[2], direction) ** 2)) if self.radius_mm else 0.0
+        return min(dot(p, direction) for p in self.points) - reach
+
+    def z_range(self) -> tuple[float, float]:
+        return self.lowest((0.0, 0.0, 1.0)), -self.lowest((0.0, 0.0, -1.0))
+
+    def enters_board(self, board: KBoard) -> bool:
+        """Whether the body reaches into the board or the space under it (the board rectangle below lab z = 0). False
+        when some direction separates them: exact for a box and for a cylinder along the board edge, otherwise a body
+        close to an edge can count as entering."""
+
+        centre = scale((sum(p[0] for p in self.points), sum(p[1] for p in self.points), sum(p[2] for p in self.points)),
+                       1.0 / len(self.points))
+        nearest = (min(max(centre[0], 0.0), board.size_x_mm), min(max(centre[1], 0.0), board.size_y_mm), min(centre[2], 0.0))
+        away = sub(centre, nearest)
+        directions = [*_LAB_AXES, *self.axes, *(cross(lab, own) for lab in _LAB_AXES for own in self.axes),
+                      away, sub(away, scale(self.axes[2], dot(away, self.axes[2])))]
+        for direction in directions:
+            length = norm(direction)
+            if length < _DIRECTION_EPS:
+                continue
+            for sign in (1.0, -1.0):
+                d = scale(direction, sign / length)
+                if d[2] < -_DIRECTION_EPS:
+                    continue  # the space under the board has no lower end
+                if self.lowest(d) >= max(d[0], 0.0) * board.size_x_mm + max(d[1], 0.0) * board.size_y_mm - PLACEMENT_TOLERANCE_MM:
+                    return False
+        return True
+
+    def below_board(self, board: KBoard) -> bool:
+        """Below the board top inside the board rectangle; beside the board, below its underside (what carries it)."""
+
+        return self.enters_board(board) or self.z_range()[0] < -board.thickness_mm - PLACEMENT_TOLERANCE_MM
+
+
+def declared_body(item: PlanItemV1, context: Any) -> LabBody | None:
+    """The body of a design item that reserves an envelope, in the lab. Derive records a cylinder about local Z, wider
+    than an angular part, so the corners come from the product or declared model it was read from."""
+
+    envelope, pose = item.envelope, pose_of(item)
+    if envelope is None or pose is None:
+        return None
+    axes = tuple(rotate(pose.rotation, axis) for axis in _LAB_AXES)
+    if envelope.shape == "BOX":
+        xs, ys, zs = zip(envelope.min_mm, envelope.max_mm, strict=True)  # type: ignore[arg-type]
+        return LabBody(tuple(pose.apply((x, y, z)) for x in xs for y in ys for z in zs), axes)  # type: ignore[arg-type]
+    component = context.component(item.design_instance_id)
+    geometry = None if component is None else component_geometry(context.project, context.catalog, component)
+    if geometry is not None and geometry.corners_mm:
+        return LabBody(tuple(pose.apply(p) for p in geometry.corners_mm), axes)  # type: ignore[arg-type]
+    ends = tuple(pose.apply((0.0, 0.0, z)) for z in (envelope.z_min_mm, envelope.z_max_mm))  # type: ignore[arg-type]
+    return LabBody(ends, axes, envelope.diameter_mm / 2.0)  # type: ignore[arg-type,operator]
+
+
+def _chain_boxes(chains: Iterable[ResolvedChain]) -> list[YawBox]:
+    boxes: list[YawBox] = []
+    for chain in chains:
+        poses = chain.poses()
+        if poses is not None:
+            bodies = chain_bodies(chain.mount_view, chain.post_view, chain.holder_view, poses)  # type: ignore[arg-type]
+            boxes += [box for group in bodies.values() for box in group]
+    return boxes
+
+
+def recentre_footprint(content: AssemblyPlanContentV1, chains: Iterable[ResolvedChain]) -> tuple[Vec2, Vec2]:
+    """The XY extent ``((x0, y0), (x1, y1))`` a ``set_board`` with ``recentre`` centres on the board: the hardware of the
+    chains and every anchor's origin. Without hardware, as in derive, a chain still has an optic at its design origin,
+    and the light sources count only when there is nothing else."""
+
+    boxes = _chain_boxes(chains)
+    items = [i for i in content.items if i.placement is not None and (i.is_anchor or (not boxes and i.role is ItemRoleV1.OPTIC))]
+    if not boxes:
+        items = [i for i in items if i.supply_reason is not SupplyReasonV1.CUSTOMER_LIGHT_SOURCE] or items
+    origins = [pose_of(i).position for i in items]  # type: ignore[union-attr]
+    return plan_bounds(boxes, origins=origins if boxes or origins else ((0.0, 0.0, 0.0),))
+
+
+def _board_changes(content: AssemblyPlanContentV1, chains: list[ResolvedChain], context: Any) -> tuple[list[str], list[float]]:
+    """What can bring the design items back onto a board, and the size (mm) of the customer table that holds them: the
+    chains' hardware and every origin but the light sources', with the edge margin. BOARD: a catalog board within the
+    recorded size limit (any board when the limit leaves none, as in derive) holds them after ``set_board`` with
+    ``recentre``. CUSTOMER_TABLE: the table's sides are ones derive accepts, with room for two holes on the recorded
+    table's grid or the default one."""
+
+    boxes = _chain_boxes(chains)
+    hardware = {chain.optic.item_id for chain in chains if chain.complete}
+    origins = [pose_of(i).position for i in content.items  # type: ignore[union-attr]
+               if i.design_instance_id is not None and i.placement is not None and i.item_id not in hardware
+               and i.supply_reason is not SupplyReasonV1.CUSTOMER_LIGHT_SOURCE]
+    low, high = plan_bounds(boxes, origins=origins)
+    centred = recentre_footprint(content, chains)
+    margin = context.kcatalog.policy.board_edge_margin_mm
+    recorded = content.derive_options.customer_table
+    pitch, edge = DEFAULT_TABLE_GRID_MM if recorded is None else (recorded.pitch_mm, recorded.edge_offset_mm)
+    table = [max(high[k] - low[k] + 2.0 * margin, 2.0 * edge + pitch) for k in (0, 1)]
+    # recentring puts the middle of its own footprint on the board's, so the farther side of the items decides
+    middle = [(centred[0][k] + centred[1][k]) / 2.0 for k in (0, 1)]
+    needed = [2.0 * (max(high[k] - middle[k], middle[k] - low[k]) + margin) for k in (0, 1)]
+    boards = context.kcatalog.boards
+    allowed = [b for b in boards if _within_limit(b, content.derive_options.max_board_size_mm)] or boards
+    changes = ["PROJECT_POSE"]
+    if any(needed[0] <= b.size_x_mm + SIZE_TOL and needed[1] <= b.size_y_mm + SIZE_TOL for b in allowed):
+        changes.append("BOARD")
+    if max(table) <= MAX_TABLE_SIZE_MM:
+        changes.append("CUSTOMER_TABLE")
+    return sorted(changes), table
+
+
 def _placement_findings(content: AssemblyPlanContentV1, board: KBoard | None, chains: list[ResolvedChain],
                         context: Any) -> list[FindingV1]:
     """PLAN_LAYOUT placement of the design items the layout check does not hold: every item with a design instance and a
-    placement, except an optic on a complete chain. Origins only (no envelope, no rotation): below the board top (lab
-    z = 0), outside the board rectangle (lab x 0..size_x, y 0..size_y; not a customer light source, which may stand beside
-    the board) and above the policy's highest beam height. ``changes`` names what can clear each: BEAM_HEIGHT only when a
-    beam height within the policy range alone can."""
+    placement, except an optic on a complete chain. Below the board: the declared body (``LabBody.below_board``), or the
+    origin of an item without one below lab z = 0. Outside the board (lab x 0..size_x, y 0..size_y) and above the policy's
+    highest beam height: the origin, where the item stands and the beam passes; a customer light source may stand beside
+    the board. ``changes`` names what can clear each: BEAM_HEIGHT only when a beam height within the policy range alone
+    can without causing the opposite finding, BOARD and CUSTOMER_TABLE only when one can hold the items."""
 
     if board is None:
         return []
@@ -314,6 +446,7 @@ def _placement_findings(content: AssemblyPlanContentV1, board: KBoard | None, ch
     board_id = content.board_item_id
     complete = {chain.optic.item_id for chain in chains if chain.complete}
     beam = float(content.frame.translation_mm[2])
+    on_a_board: tuple[list[str], list[float]] | None = None
     out: list[FindingV1] = []
     for item in content.items:
         if item.design_instance_id is None or item.placement is None or item.item_id in complete:
@@ -321,24 +454,30 @@ def _placement_findings(content: AssemblyPlanContentV1, board: KBoard | None, ch
         pose = pose_of(item)
         assert pose is not None
         x, y, z = pose.position
+        body = declared_body(item, context)
+        low = z if body is None else body.z_range()[0]
         common = {"position_mm": list(pose.position), "optical_axis_lab": list(snap_vec(rotate(pose.rotation, (0.0, 0.0, 1.0)))),
                   "board_item_id": board_id, "board_size_mm": [board.size_x_mm, board.size_y_mm], "board_top_z_mm": 0.0,
-                  "beam_height_mm": beam, "frame_yaw_deg": content.frame.yaw_deg}
+                  "beam_height_mm": beam, "frame_yaw_deg": content.frame.yaw_deg,
+                  **({} if body is None else {"body_z_mm": list(body.z_range())})}
         items = (item.item_id, board_id)
-        if z < -tol:
-            below = -z
-            changes = ["PROJECT_POSE"] + (["BEAM_HEIGHT"] if beam + below <= policy.max_beam_height_mm + tol else [])
+        if z < -tol if body is None else body.below_board(board):
+            lifted = max(beam, z) - low
+            changes = ["PROJECT_POSE"] + (["BEAM_HEIGHT"] if lifted <= policy.max_beam_height_mm + tol else [])
             out.append(_finding(_I.PLACEMENT_BELOW_BOARD, items, FindingCheckV1.PLAN_LAYOUT,
-                                details={**common, "below_by_mm": below, "changes": sorted(changes)}))
+                                details={**common, "below_by_mm": -low, "judged_by": "ORIGIN" if body is None else "BODY",
+                                         "changes": sorted(changes)}))
         dx, dy = board_overhang(board, x, y)
         axes = [axis for axis, d in (("x", dx), ("y", dy)) if d > tol]
         if axes and item.supply_reason is not SupplyReasonV1.CUSTOMER_LIGHT_SOURCE:
+            on_a_board = on_a_board or _board_changes(content, chains, context)
             out.append(_finding(_I.PLACEMENT_OUTSIDE_BOARD, items, FindingCheckV1.PLAN_LAYOUT,
                                 details={**common, "outside_by_mm": math.hypot(dx, dy), "outside_axes": axes,
-                                         "changes": ["BOARD", "CUSTOMER_TABLE", "PROJECT_POSE"]}))
+                                         "changes": on_a_board[0], "table_size_needed_mm": on_a_board[1]}))
         if z > policy.max_beam_height_mm + tol:
             above = z - policy.max_beam_height_mm
-            changes = ["PROJECT_POSE"] + (["BEAM_HEIGHT"] if beam - above >= policy.min_beam_height_mm - tol else [])
+            lowers = beam - above >= policy.min_beam_height_mm - tol and low - above >= -tol
+            changes = ["PROJECT_POSE"] + (["BEAM_HEIGHT"] if lowers else [])
             out.append(_finding(_I.PLACEMENT_ABOVE_HEIGHT_RANGE, items, FindingCheckV1.PLAN_LAYOUT,
                                 details={**common, "above_by_mm": above, "limit_mm": policy.max_beam_height_mm,
                                          "changes": sorted(changes)}))
@@ -479,4 +618,4 @@ def plan_findings(content: AssemblyPlanContentV1, context: Any) -> list[FindingV
 
 
 __all__ = ["ResolvedChain", "board_view", "chain_items", "envelope_box", "frame_pose", "lab_pose_of_component", "plan_findings",
-           "pose_of", "project_findings", "resolved_chains"]
+           "pose_of", "project_findings", "recentre_footprint", "resolved_chains"]

@@ -46,14 +46,20 @@ The plan puts the Project's design +Z axis along lab height. Design z = 0 lies `
 
 If the size limit excludes every available board, this path considers all available boards again. Check the selected size before purchase. For an anchor-only plan, `set_board` with `recentre: true` uses the same non-source origins, or all origins when there are only light sources. A failed mounting attempt with no hardware placed uses the same origins for its candidate board and still reports the mounting error.
 
-Parts you place yourself are checked against the board by their origins. Below the board top is an error (`PLACEMENT_BELOW_BOARD`), outside the board a warning (`PLACEMENT_OUTSIDE_BOARD`, except for light sources, which may stand beside it), and above the highest beam height the breadboard hardware reaches a warning (`PLACEMENT_ABOVE_HEIGHT_RANGE`). `details.changes` names what can clear each finding.
+Parts you place yourself are checked against the board:
+
+- `PLACEMENT_BELOW_BOARD` (error): the part's body reaches below the board top. The body is the design geometry of a catalog product, or the geometry your Project declares for the part (`optical_models`). A part beside the board may reach down as far as the board's underside. `details.below_by_mm` is measured from the lowest point of the body and `details.body_z_mm` gives its height range. A part without a known geometry is judged by its origin (`details.judged_by` says `BODY` or `ORIGIN`).
+- `PLACEMENT_OUTSIDE_BOARD` (warning): the part's origin lies beside the board. Light sources may stand there. `details.table_size_needed_mm` is the smallest customer table that holds the design.
+- `PLACEMENT_ABOVE_HEIGHT_RANGE` (warning): the part's origin lies above the highest beam height the breadboard hardware reaches.
+
+`details.changes` names what can clear each finding.
 
 - `PROJECT_POSE`: turn or move the design in the Project, then derive again. For an imported lens stack along +Z: `os-optics project update project.json --ops turn.json -o project.json` with `turn.json` `[{"op": "transform", "selector": {"ids": ["SRC1", "L1", "L2"]}, "rotation": {"axis": [0, 1, 0], "angle_deg": 90}, "pivot": "selection_centroid"}]` (list every component), then `os-optics assembly plan derive project.json --from plan`;
-- `BEAM_HEIGHT` (listed only when it alone can clear the finding): `os-optics assembly plan derive project.json --from plan --beam-height-mm H`;
-- `BOARD`: `os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`;
-- `CUSTOMER_TABLE`: `os-optics assembly plan derive project.json --from plan --customer-table X Y`.
+- `BEAM_HEIGHT` (listed only when it alone can clear the finding without causing the opposite one): `os-optics assembly plan derive project.json --from plan --beam-height-mm H`;
+- `BOARD` (listed only when a catalog board within your `--max-board-size-mm` holds the design with the edge margin): `os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`;
+- `CUSTOMER_TABLE` (listed only when `table_size_needed_mm` is a size a table may have): `os-optics assembly plan derive project.json --from plan --customer-table X Y`.
 
-Only origins are checked: a part whose body crosses the board edge is not reported, and nothing is turned for you. A plan with an error is still written, so you can change it and derive again with `--from`.
+A part whose origin is on the board may overhang its edge. The check compares declared geometry with the board, not CAD models: it knows nothing of the holders you use for your own parts, and a body close to the board edge can be reported although it just clears it. Nothing is turned for you. A plan with an error is still written, so you can change it and derive again with `--from`.
 
 The command prints a summary: the plan id, the revision, its `content_digest`, the status and the findings that need attention, and the next commands to run.
 
@@ -100,7 +106,7 @@ Each revision records the check made when it was written. `os-optics assembly pl
 
 - the interfaces of each chain: the optic in its mount (shape, size, thickness range, clear aperture for a transmissive optic), the mount's thread on the post, the post diameter in the holder, the insertion depth and the height it closes, the holder's thread in the board;
 - the layout: every holder on a board hole within its fork slot, no hole shared, nothing inside a declared envelope;
-- placement: each part you place yourself, by its origin: below the board top (error), outside the board (warning; a light source may stand beside it), above the highest beam height the hardware reaches (warning);
+- placement: each part you place yourself: its body, or its origin when no geometry is known, below the board top (error); its origin outside the board (warning; a light source may stand beside it) or above the highest beam height the hardware reaches (warning);
 - the layout and collision check of the plan's preview package: interference between parts, parts outside the board, the beam axis blocked by hardware;
 - supply and catalogs: parts nobody supplies, optics OpenSci supplies without a mount, identities missing from the catalogs in use;
 - optics: whether the optics run bound to the plan is still current for its Project, and whether the plan mounts the base geometry of a Project with configurations.
@@ -191,6 +197,8 @@ os-optics order quote bom.json
 
 The design BOM lists every item, in lines `D1`, `D2`, ...: OpenSci optics, then OpenSci hardware by role, then your own hardware, your optical table and your own components, with who supplies each. The purchase BOM is exactly the request body of a quote: one `PLAN` line per part number you buy and one `SPARE` line per part number with spare units. Items you own or did not select are left out and listed in the report (`--report FILE`). `--schema-version 1` writes the earlier body for a service that reads only version 1 (spares are added to the quantities). A plan that buys nothing has no purchase BOM (exit 65, `PURCHASE_BOM_EMPTY`).
 
+The purchase BOM has no field for the state of the plan it came from, so `bom --purchase` refuses a plan with errors (`HAS_ERRORS`) and lists them (exit 65, `PLAN_HAS_FINDINGS`); the `derive` summary then prints no `bom` command. Parts bought for such a plan may not build the design. When you want them all the same, for example because you mount the optics your own way, add `--allow-errors`: the BOM is written, the errors are named on standard error and in the report, and the command exits 1. A plan that is `INCOMPLETE` gets its purchase BOM with the unchecked findings named in the same places. The status is the one the revision recorded; `check` judges it again with the current Engine and catalogs. In Python and the JSON API the option is `allow_errors`. The design BOM is written for every plan.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -199,7 +207,7 @@ The design BOM lists every item, in lines `D1`, `D2`, ...: OpenSci optics, then 
 | 1 | done; the plan `HAS_ERRORS` (the revision or output is written; `derive` still writes the plan) |
 | 2 | done; the plan is `INCOMPLETE` (`draw`: a diagnostic sheet) |
 | 64 | usage error, or a file that cannot be read or written |
-| 65 | Refused due to an invalid Project or operation, missing mechanical catalog, `CONFIGURATION_NOT_SELECTED` on `run-optics`, `RUN_HAS_CONFIGURATIONS` on `--run`, or a drawing refusal (`PLAN_HAS_FINDINGS`, `DRAWING_NOTHING_TO_DIMENSION`, `PLAN_USER_HARDWARE_NOT_PROJECTABLE`, or a failed layout check without `--diagnostic`). No new revision or drawing files. Opening the plan may restore `plan.json`. |
+| 65 | Refused due to an invalid Project or operation, missing mechanical catalog, `CONFIGURATION_NOT_SELECTED` on `run-optics`, `RUN_HAS_CONFIGURATIONS` on `--run`, `bom --purchase` of a plan with errors (`PLAN_HAS_FINDINGS`) or of one that buys nothing (`PURCHASE_BOM_EMPTY`), or a drawing refusal (`PLAN_HAS_FINDINGS`, `DRAWING_NOTHING_TO_DIMENSION`, `PLAN_USER_HARDWARE_NOT_PROJECTABLE`, or a failed layout check without `--diagnostic`). No new revision or drawing files. Opening the plan may restore `plan.json`. |
 | 66 | the plan directory is inconsistent |
 | 70 | an internal error of os-optics |
 
