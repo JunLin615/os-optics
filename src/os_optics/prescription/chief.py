@@ -28,9 +28,10 @@ class _Missed(Exception):
 
 
 def can_follow(surfaces: Sequence[IrSurface]) -> bool:
-    """Whether every surface has a profile this module evaluates (a conic with even terms and a cone, round or cylindrical)."""
+    """Whether every surface has a profile this module evaluates (a conic with even terms and a cone, round or cylindrical)
+    and refracts or reflects only."""
 
-    return all(s.sag is None for s in surfaces)
+    return all(s.sag is None and s.diffractive is None for s in surfaces)
 
 
 def _sag(s: IrSurface, x: float, y: float) -> tuple[float, float, float]:

@@ -43,7 +43,8 @@ class PrescriptionErrorCode(StrEnum):
     aperture), ``EDGE_INVALID`` (a mechanical semi-diameter smaller than the clear one, a surface that does not reach the
     element's outline, glass of zero or negative thickness at the outline), ``BODIES_INTERSECT`` (two consecutive
     elements, or an element and an aperture-stop plate, overlap), ``UNSUPPORTED_FEATURE`` (a decentre or tilt inside one
-    element, non-sequential surfaces, gradient index, diffractive surfaces, mirrors in glass, object or image space that is not air, a coated surface with air on both sides -- a coated aperture stop included --, more surfaces or
+    element, non-sequential surfaces, gradient index, gratings, holograms, a diffractive phase on a mirror or in air, mirrors in glass,
+    object or image space that is not air, a coated surface with air on both sides -- a coated aperture stop included --, more surfaces or
     elements than a model holds).
 
     Result: ``MODEL_INVALID`` (the imported model is refused by the Project contract -- the message is the contract's),

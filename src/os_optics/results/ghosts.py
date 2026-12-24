@@ -537,8 +537,11 @@ class _Line:
         surfaces = trace.tracer.surfaces
         paths = {p.path_id: p for p in trace.out.paths if (p.source_id, p.spectral_index) == self.key}
         arrivals: dict[str, list[ArrivalRecord]] = {}
+        unstated = {surface for surface, wavelength in trace.tracer.power.diffractive_open if wavelength == self.wavelength}
         for a in trace.out.arrivals:
             if a.observation_id == self.monitor and a.counted and (a.source_id, a.spectral_index) == self.key:
+                if unstated and any(entry.rpartition(":")[0] in unstated for entry in a.lineage):
+                    a = replace(a, power_W=0.0, sampling=None)  # (behind a diffractive face without a stated efficiency: only ``power_bound_W``)
                 arrivals.setdefault(a.path_id, []).append(a)
         orders = {pid: len(ghost_bounces(p.lineage, surfaces)) for pid, p in paths.items()}
         return {"paths": paths, "orders": orders}, arrivals
@@ -575,8 +578,8 @@ class _Line:
                                 for s in (*path_scope(pid), *(x for a in items for x in a.power_scope))})
         out_of_scope = primary_scope
 
-        # (light the trace follows with its power known only as an upper bound -- behind a modulator, or a grating or deflector
-        # without a stated efficiency: an arrival with ``ArrivalRecord.power_bound_W`` whose field was cleared, ``power_W`` 0 --
+        # (light the trace follows with its power known only as an upper bound -- behind a modulator, or a grating, deflector or
+        # diffractive face without a stated efficiency: an arrival with ``ArrivalRecord.power_bound_W`` whose field was cleared, ``power_W`` 0 --
         # carries no power: nothing computed from its power is stated, never a KNOWN 0. An unknown bulk loss keeps its upper
         # field, ``power_W`` equal to the bound, and is read as before.)
         def bounded_only(a: ArrivalRecord) -> bool:

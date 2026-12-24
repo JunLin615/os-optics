@@ -299,7 +299,8 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   the traced beams (detected, absorbed, escaped, clipped, aperture truncation, untraced reflection / transmission,
   coating / bulk / polarizer / element losses, a tabulated thin lens's unmodelled response `UNMODELLED_RESPONSE` (its
   `1 − transmittance`: light its response model does not deliver into the focused beam), scattered light the run does not
-  trace (`SURFACE_SCATTER`, `BULK_SCATTER`), out-of-model terminations, trace limits; the rays of a surface's traced scatter
+  trace (`SURFACE_SCATTER`, `BULK_SCATTER`), light a diffractive face sends into orders the run does not follow
+  (`UNTRACED_DIFFRACTION_ORDERS`), out-of-model terminations, trace limits; the rays of a surface's traced scatter
   book their own fates in place of `SURFACE_SCATTER`); power counted at a monitor is
   `OBSERVED`, not a sink. `residual = input − Σ sinks`.
 * **Observation power diagnostics.** [Monitor queries](../../src/os_optics/results/model.py) expose
@@ -322,7 +323,7 @@ No exported value is NaN or infinite: a quantity the model does not define is em
 * **Known zero, empty selection, incomplete trace.** `power_by_wavelength` lists every launched wavelength. `complete`
   (per wavelength) and `power_complete` (the plane) say whether all launched power was traced to a known end; if not,
   `untraced_power_W` is the power whose fate is not followed (the budget's `PATH_LIMIT`, `INTERACTION_LIMIT`,
-  `SOURCE_NOT_TRACED`, `TERMINATED_OUT_OF_MODEL`, `UNMODELLED_RESPONSE`, `SURFACE_SCATTER`, `BULK_SCATTER`, or a non-negligible part of the lines stopped at
+  `SOURCE_NOT_TRACED`, `TERMINATED_OUT_OF_MODEL`, `UNMODELLED_RESPONSE`, `UNTRACED_DIFFRACTION_ORDERS`, `SURFACE_SCATTER`, `BULK_SCATTER`, or a non-negligible part of the lines stopped at
   the power floor) and
   the power counts the traced light only. The light the trace does not follow that may reach the plane counts too
   (PHYSICS_SCOPE P10: an untraced Fresnel reflection or coating transmission, the
@@ -1669,7 +1670,7 @@ line; one that reaches the line anywhere and names an element a ghost bounces at
 that reaches the line marks the bound on the ghosts not listed. A marked number reads `OUT_OF_MODEL_SCOPE`, keeps its value
 and carries the findings' `ESTIMATE` in `value_basis`; focus, waists and spot are marked only by a finding that touches the
 geometry. `arrays["model_scope"]` lists the findings applied. Light the run follows with its power known only as an upper bound
-(behind a modulator, P10m) is never counted as 0: a primary carrying such light states `primary_power_relative_to_line` `BOUNDED` between its
+(behind a modulator, P10m, or a diffractive face without a stated relief, P10o) is never counted as 0: a primary carrying such light states `primary_power_relative_to_line` `BOUNDED` between its
 known part and that plus the bounds (`BEAM_POWER_UNKNOWN`), a ghost path carrying it states its powers `UNKNOWN` (`BEAM_POWER_UNKNOWN`), and
 ratios to such a primary are `UNKNOWN` and `unlisted_power_upper_relative_to_primary` is left out.
 

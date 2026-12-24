@@ -226,6 +226,56 @@ SCATTER_DESCRIPTION = ("Diffuse scatter of the surface (SurfaceScatter): a share
                        "light with a stated angular law; omitted: a smooth surface.")
 
 
+class DiffractiveRelief(StrictModel):
+    """The surface relief of a diffractive face, from which its scalar diffraction efficiency is computed.
+
+    A sawtooth of height ``depth_um`` cut in one of the face's two media delays the light by ``alpha = |n2 - n1| depth /
+    lambda`` waves over each zone, and at normal incidence the order ``m`` carries ``sinc^2(m - alpha)`` of the light the
+    interface transmits. ``design_wavelength_nm`` states the depth by its result instead: ``alpha = |blaze_order|`` there,
+    with the two media's own dispersion elsewhere. ``levels`` N: the sawtooth is made of N equal steps of ``depth / N`` (the
+    deepest etch is ``(N - 1) / N`` of ``depth_um``)."""
+
+    depth_um: float | None = Field(None, gt=0, description="Height of the continuous sawtooth profile (levels: N times one step).")
+    design_wavelength_nm: float | None = Field(None, gt=0, description="Vacuum wavelength at which the relief delays the light by "
+                                               "|blaze_order| waves (instead of depth_um).")
+    blaze_order: int | None = Field(None, ge=-100, le=100, description="The order the relief is blazed for; omitted: the traced order "
+                                    "(1 where that is 0). With depth_um only its sign counts: the side the sawtooth faces.")
+    levels: int | None = Field(None, ge=2, le=65536, description="Number of equal steps of a multilevel relief; omitted: a continuous one.")
+
+    @model_validator(mode="after")
+    def _one_depth(self) -> DiffractiveRelief:
+        if (self.depth_um is None) == (self.design_wavelength_nm is None):
+            raise ValueError("a relief states exactly one of depth_um and design_wavelength_nm")
+        if self.blaze_order == 0:
+            raise ValueError("a relief is blazed for a nonzero order")
+        return self
+
+
+class DiffractivePhase(StrictModel):
+    """A rotationally symmetric diffractive structure on a refracting face, followed in one order.
+
+    ``phi(r) = sum A_i (r / R)^(2 i)`` radians, ``i = 1, 2, ...``: ``coefficients_rad`` are the ``A_i``, ``R`` the
+    ``normalization_radius_mm`` and ``r`` the distance from the axis of the face's frame. Light of every wavelength leaves in
+    the order ``order`` (``m``): ``n2 k2_t = n1 k1_t + m (lambda / 2 pi) grad phi`` along the face (``k``: unit directions), and
+    its optical path grows by ``m lambda phi / (2 pi)``. The structure's paraxial power is ``-m lambda A_1 / (pi R^2)``.
+
+    The share of the light in that order comes from ``relief``; ``ideal_efficiency`` states instead that all transmitted light
+    is in it. With neither the efficiency is unknown: the order is traced and its power is only an upper bound. Light in the
+    other orders and light the face reflects are not traced (ledger sink ``UNTRACED_DIFFRACTION_ORDERS``)."""
+
+    normalization_radius_mm: float = Field(gt=0)
+    coefficients_rad: tuple[float, ...] = Field(min_length=1, max_length=64)
+    order: int = Field(1, ge=-100, le=100)
+    relief: DiffractiveRelief | None = None
+    ideal_efficiency: bool = False
+
+    @model_validator(mode="after")
+    def _one_efficiency(self) -> DiffractivePhase:
+        if self.relief is not None and self.ideal_efficiency:
+            raise ValueError("a diffractive phase states a relief or ideal_efficiency, not both")
+        return self
+
+
 class RefractInteraction(_OmitAbsent, StrictModel):
     """Dielectric interface: Snell refraction / TIR with Fresnel power (or a coating override).
 
@@ -233,18 +283,22 @@ class RefractInteraction(_OmitAbsent, StrictModel):
     light, its reflection phases those of the reflected light; under total internal reflection the coating and its
     phases are not used (the Fresnel TIR amplitudes apply)."""
 
-    _omit_when_none: ClassVar[tuple[str, ...]] = ("phases", "scatter")
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("phases", "scatter", "diffractive")
 
     kind: Literal["refract"] = "refract"
     coating: CoatingModel | None = Field(None, description="If set, its T/R replace the bare Fresnel power.")
     trace_fresnel_reflection: bool = Field(False, description="Also trace the reflected branch as a child path.")
     phases: InterfacePhases | None = Field(None, description="Coating phases replacing the bare Fresnel phases (needs a coating).")
     scatter: SurfaceScatter | None = Field(None, description=SCATTER_DESCRIPTION)
+    diffractive: DiffractivePhase | None = Field(None, description="A diffractive structure on the face (DiffractivePhase).")
 
     @model_validator(mode="after")
     def _phases_need_coating(self) -> RefractInteraction:
         if self.phases is not None and self.coating is None:
             raise ValueError("phases replace a coating's phases: a refracting interface with phases needs a coating")
+        if self.diffractive is not None and self.trace_fresnel_reflection:
+            raise ValueError("the light a diffractive face reflects is diffracted too and is not traced: trace_fresnel_reflection does not "
+                             "apply to it")
         return self
 
 

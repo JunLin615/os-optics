@@ -731,13 +731,15 @@ def sensor_imaging(request: ValidationRequest | Mapping[str, Any] | _RunRequest,
             break
     efl = focal_length(ready.train, ready.reference, ready.axes) if ready.outside is None else None
     train = ready.train
+    diffractive = any(s.interaction.diffractive is not None for s in train.faces)
     return {
         "schema": SENSOR_IMAGING_SCHEMA, "schema_version": SENSOR_IMAGING_VERSION, "request_hash": hash_exact(request.model_dump(mode="json")),
         "sensor_request": ask.model_dump(mode="json"),
         "model": {
             "propagation": "direct sequential rays, geometric pupil field, scalar path and 3-D polarization overlap",
             "throughput": {"interfaces": ask.interface_loss, "bulk": ask.bulk_loss, "clipping": True},
-            "not_included": ["ghost and scattered light", "pixel response", "diffraction at stops before the last pupil", "polarized object light"],
+            "not_included": ["ghost and scattered light", "pixel response", "diffraction at stops before the last pupil", "polarized object light",
+                             *(["light in untraced diffraction orders"] if diffractive else [])],
             "transfer_kernel": "exp(-2 pi i f . r), r from each field's reference chief-ray point",
             "positive_sensor_shift": "away from the lens",
             **({} if ask.detector is None else {"sfr": sfr.model(ask.detector)})},

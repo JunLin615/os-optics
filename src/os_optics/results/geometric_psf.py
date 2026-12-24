@@ -18,6 +18,7 @@ from ..contracts.request import ValidationRequest
 from ..math.vectors import dot
 from ..optics import apertures
 from ..optics.materials.library import MaterialLibrary
+from ..optics.surfaces.diffractive import stated_efficiency
 from ..optics.surfaces.geometry import intersect
 from ..optics.surfaces.sag import sag_bounds
 from ..scene.lower import lower_scene
@@ -197,7 +198,7 @@ def _field_source(source: SourceG, pivot: Array, setback_mm: float, x_deg: float
     return replace(source, position=pivot - setback_mm * direction, direction=direction, e1=e1, e2=e2, z_waist=0.0)
 
 
-def _scope_scene(scene: Scene) -> None:
+def _scope_scene(scene: Scene, library: MaterialLibrary, weighting: Weighting) -> None:
     if scene.optic_axes or scene.gradients:
         raise _scope("infinity-object geometric PSFs require isotropic media without index gradients")
     for surface in scene.surfaces:
@@ -206,6 +207,11 @@ def _scope_scene(scene: Scene) -> None:
             continue
         if inter.kind not in _TRANSMISSIVE or surface.facet is not None or inter.scatter is not None or inter.table is not None:
             raise _scope(f"surface {surface.surface_id!r} is outside the direct, transmissive imaging model")
+        if weighting == "transmitted" and inter.diffractive is not None:
+            media = (surface.medium_pos, surface.medium_neg)
+            if any(stated_efficiency(inter.diffractive, library, media, line) is None for source in scene.sources for line, _ in source.spectrum):
+                raise _scope(f"diffractive surface {surface.surface_id!r} states no efficiency at every line: the lines' transmitted "
+                             "powers are not known (state its relief, or use weighting uniform)")
 
 
 def trace_geometric_psf_grid(
@@ -250,7 +256,7 @@ def trace_geometric_psf_grid(
     cfg = request.configuration.numerical
     library = MaterialLibrary(request.project.materials, cfg)
     scene, _ = lower_scene(request.project, cfg, library, patterns=run.patterns)
-    _scope_scene(scene)
+    _scope_scene(scene, library, weighting)
     source = next((s for s in scene.sources if s.source_id == source_id), None)
     if source is None:
         raise _invalid(f"no collimated point-object source template with source_id {source_id!r}")

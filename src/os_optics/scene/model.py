@@ -17,6 +17,7 @@ from ..optics.polarization.phases import PhaseEvaluator
 
 if TYPE_CHECKING:  # the scene model is imported by the surface modules
     from ..optics.polarization.faraday import FaradayResponse, RetardanceTable
+    from ..optics.surfaces.diffractive import DiffractiveG
     from ..optics.surfaces.grating import GratingG
     from ..optics.surfaces.tabulated_lens import ThinLensTable
 
@@ -136,6 +137,8 @@ class InteractionG:
     transmission_map: TransmissionMapG | None = None
     # modulator: the device's grid, response, state normals and pattern (optics/modulator.py)
     modulator: ModulatorG | None = None
+    # refract: the diffractive structure on the face (optics/surfaces/diffractive.py)
+    diffractive: DiffractiveG | None = None
 
     def transmittances(self, wavelength_nm: float) -> tuple[float, float]:
         """``(t, t_perp)`` at ``wavelength_nm``: the values of a band holding it -- on a boundary two bands share, the

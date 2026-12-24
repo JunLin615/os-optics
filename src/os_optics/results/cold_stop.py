@@ -620,6 +620,7 @@ _NOT_COUNTED = (
     ("reflections_of_the_cold_detector", "light the detector sees by reflection, narcissus included, is not followed"),
     ("scattered_light", "scatter from mounts, shield and surfaces is not followed"),
 )
+_OTHER_ORDERS = ("other_diffraction_orders", "light a diffractive face sends outside its traced order is not followed")
 
 
 def _models() -> tuple[ModelBasis, ...]:
@@ -712,6 +713,9 @@ def cold_stop(cases: ValidationRequest | Mapping[str, Any] | Iterable[ColdStopCa
         more, arrays["across_configurations"] = _across(readings)
         quantities = more + quantities
     points = sum(len(r.facts.get("points", ())) for _, r in readings)
+    diffractive = any(getattr(s.interaction, "diffractive", None) is not None
+                      for case in states for c in case.request.project.components for s in c.surfaces)
+    left_out = (*_NOT_COUNTED, _OTHER_ORDERS) if diffractive else _NOT_COUNTED
     digest = (states[0].engine_input_hash if not several else
               hash_exact({"configurations": [[c.configuration_id, c.engine_input_hash] for c in states]}))
     return document(
@@ -721,7 +725,7 @@ def cold_stop(cases: ValidationRequest | Mapping[str, Any] | Iterable[ColdStopCa
         completeness=Completeness(
             statement="Each value covers the listed detector points and the direct light of one wavelength. The items below also reach a "
                       "detector and are neither counted nor bounded.",
-            enumerated=points, not_followed=tuple(NotFollowed(item_id=i, reason=r) for i, r in _NOT_COUNTED)))
+            enumerated=points, not_followed=tuple(NotFollowed(item_id=i, reason=r) for i, r in left_out)))
 
 
 def unavailable_quantities(doc: AnalysisResultV1) -> list[tuple[str, str]]:
