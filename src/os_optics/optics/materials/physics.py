@@ -10,7 +10,9 @@ A ``PublicMaterialV1`` (catalog) or ``ProjectModelMaterialV1`` (a Project's copy
   range: ``reason``; a measured table's derivatives: ``derivative_limitation``);
 * ``bulk_alpha_per_mm`` / ``internal_transmittance``: the bulk absorption coefficient and the internal transmittance
   ``exp(-alpha L)`` of a thickness, from the material's ``bulk_loss`` (or its scalar ``absorption_coefficient_per_mm``) --
-  ``None`` with a reason where the loss is not stated or not established, never 1 for missing data.
+  ``None`` with a reason where the loss is not stated or not established, never 1 for missing data;
+* ``visible_constants``: the refractive index ``n_d`` and the Abbe number ``V_d`` a glass is chosen by, from the material's
+  own law at the helium d and hydrogen F and C lines.
 
 Wavelengths are vacuum wavelengths (nm); temperatures in C.
 """
@@ -22,9 +24,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...config import DEFAULT_NUMERICAL_CONFIG
-from ...contracts.materials import law_wavelength_nm
+from ...contracts.materials import IndexReference, law_wavelength_nm, reference_air_index
 from .group import group_dispersion
-from .index import DEFAULT_TEMPERATURE_C, build_evaluator
+from .index import DEFAULT_TEMPERATURE_C, build_evaluator, vacuum_wavelength_nm
+
+#: The spectral lines of ``n_d`` and ``V_d`` (nm in standard air): He d, H F and H C.
+LINE_D_NM, LINE_F_NM, LINE_C_NM = 587.5618, 486.1327, 656.2725
+#: Standard air (20 C, 101325 Pa), which ``n_d`` is relative to where the source names no air of its own.
+_STANDARD_AIR = IndexReference(wavelength="air", index="relative_to_air", reference_air_temperature_c=20.0, reference_air_pressure_pa=101325.0)
 
 
 @dataclass(frozen=True)
@@ -95,6 +102,50 @@ def material_point(material: Any, wavelength_nm: float, *, temperature_c: float 
                          derivative_limitation=None if group is None else group.limitation, **common)
 
 
+@dataclass(frozen=True)
+class VisibleConstants:
+    """``n_d`` and ``V_d = (n_d - 1) / (n_F - n_C)`` of a material, or ``None`` for both with the ``reason``. ``index``: what
+    ``n_d`` is relative to -- ``RELATIVE_TO_AIR``, or ``NOT_STATED`` where the source does not say what its law gives (then the
+    law's own value). ``temperature_c``: the temperature the law holds at (20 C where the source states none)."""
+
+    n_d: float | None
+    v_d: float | None
+    index: str
+    temperature_c: float
+    reason: str | None = None
+
+
+def visible_constants(material: Any) -> VisibleConstants:
+    """``n_d`` and ``V_d`` from the material's dispersion law, never a printed value (``VisibleConstants``). The lines are at
+    their wavelengths in air and the index is relative to air, as glass catalogues define the two. A source that does not
+    state one of these conventions has its law taken as it is written: at 587.5618 nm, and the index it gives. A crystal has
+    the constants of its ordinary index. A valid band that misses one of the lines gives neither number."""
+
+    thermo = getattr(material, "thermo_optic", None)
+    temperature = float(thermo.reference_temperature_c) if thermo is not None else DEFAULT_TEMPERATURE_C
+    model = _engine(material, temperature)
+    evaluator = build_evaluator(model, DEFAULT_NUMERICAL_CONFIG, temperature)
+    reference = getattr(model, "index_reference", None)
+    wavelength_stated = reference is not None and reference.wavelength != "not_stated"
+    index_stated = reference is not None and reference.index != "not_stated"
+    air = reference if reference is not None and reference.reference_air_temperature_c is not None else _STANDARD_AIR
+    line_air = air if air.air_wavelength else _STANDARD_AIR
+    values = []
+    for line in (LINE_D_NM, LINE_F_NM, LINE_C_NM):
+        vacuum = vacuum_wavelength_nm(line_air, line) if wavelength_stated else line
+        n, issue = evaluator.index(vacuum)
+        if n is None:
+            reason = f"{issue.code.value}: {issue.message}" if issue is not None else "no index"
+            return VisibleConstants(None, None, "RELATIVE_TO_AIR" if index_stated else "NOT_STATED", temperature,
+                                    f"n_d and V_d need the index from {LINE_F_NM} to {LINE_C_NM} nm: {reason}")
+        values.append(n / reference_air_index(air, vacuum) if index_stated else n)
+    n_d, n_f, n_c = values
+    basis = "RELATIVE_TO_AIR" if index_stated else "NOT_STATED"
+    if n_f == n_c:
+        return VisibleConstants(n_d, None, basis, temperature, "no V_d: the law has no dispersion between the F and C lines")
+    return VisibleConstants(n_d, (n_d - 1.0) / (n_f - n_c), basis, temperature)
+
+
 def bulk_alpha_per_mm(material: Any, wavelength_nm: float) -> tuple[float | None, str | None]:
     """``(alpha per mm, None)`` at a vacuum wavelength from the material's ``bulk_loss`` (linear in alpha between its rows, on
     the law's wavelength) or its scalar ``absorption_coefficient_per_mm``; ``(None, reason)`` where no loss is stated or the
@@ -130,4 +181,4 @@ def internal_transmittance(material: Any, wavelength_nm: float, thickness_mm: fl
     return math.exp(-alpha * thickness_mm), None
 
 
-__all__ = ["MaterialPoint", "bulk_alpha_per_mm", "internal_transmittance", "material_point"]
+__all__ = ["MaterialPoint", "VisibleConstants", "bulk_alpha_per_mm", "internal_transmittance", "material_point", "visible_constants"]

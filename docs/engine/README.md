@@ -1495,11 +1495,20 @@ chosen wavelength.
 
 **Finding a material.** `os-optics catalog materials` lists published materials -- with their identity (maker,
 designation, aliases, catalogue tags, anneal or other variant base, the maker's ordering status, source edition), valid
-band (vacuum wavelengths), dispersion law, wavelength / index convention, measured bulk loss and thermo-optic data --
-filtered by maker, designation (exact or `--loose`), text, the wavelength range the material covers and stated bulk loss
-there. `os-optics catalog material NAME` resolves one name exactly as prescription import does and prints it (an
-ambiguous name: its candidates, exit 1). Selection on infrared (or any) wavelengths uses the Engine's own material
-evaluation, never the visible nd / Vd: `--at-nm` the index (and group index / GDD where the law supports a derivative
+band (vacuum wavelengths), `n_d` and Abbe number `v_d`, dispersion law, wavelength / index convention, measured bulk loss
+and thermo-optic data -- filtered by maker, designation (exact or `--loose`), text, the wavelength range the material
+covers, stated bulk loss there, and a range of `n_d` (`--nd MIN MAX`) or `V_d` (`--vd MIN MAX`). `os-optics catalog material NAME` resolves one name exactly as prescription import does and prints it (an
+ambiguous name: its candidates, exit 1).
+
+`n_d` is the index at the helium d line (587.56 nm) and `V_d = (n_d - 1) / (n_F - n_C)`, with the hydrogen F and C lines at
+486.13 and 656.27 nm. The Engine computes both from the material's dispersion law at the temperature the law holds at. It does not
+use a printed value. The lines are at their wavelengths in air and `n_d` is relative to air, as in a glass catalogue. If the
+source does not state its convention, `n_d` is the value its law gives, and `n_d_note` says so. A material whose valid band
+misses one of the three lines has neither number, and `n_d_note` gives the reason. For a crystal both belong to the
+ordinary index. A tabulated law also shows `max_interpolation_error`, the publisher's bound on the table (`null` for a
+measured table, which has no reference).
+
+Selection at infrared (or any other) wavelengths uses the same evaluation: `--at-nm` the index (and group index / GDD where the law supports a derivative
 claim) at a wavelength, `--band-nm LO HI` the index at both ends and the middle and the dispersion figure
 `(n_mid - 1) / (n_lo - n_hi)`, `--thickness-mm` the internal transmittance of that thickness from the measured bulk loss
 (`null` with the reason where no loss is stated: missing loss data is not 100 % transmission; surface reflection and
@@ -1507,6 +1516,7 @@ coatings are separate).
 
 ```bash
 os-optics catalog materials --manufacturer CDGM --designation D-K9-25                       # one maker's grade
+os-optics catalog materials --nd 1.60 1.65 --vd 55 65                                       # crowns of a higher index
 os-optics catalog materials --covers-nm 8000 12000 --with-bulk-loss \
     --at-nm 10000 --band-nm 8000 12000 --thickness-mm 2                                    # long-wave IR candidates
 os-optics catalog material CDGM:F5                                                          # F5 of one maker
