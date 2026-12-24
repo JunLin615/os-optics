@@ -13,9 +13,10 @@ moved. A version bump or a source edit needs no regeneration; a SCHEMA_VERSION b
 
 SCHEMA_VERSION moves once per release (``_version.py``): the first change of a frozen contract after a published release
 bumps it (``--freeze``); a further change before that version is published re-records the baseline within it
-(``--freeze --unreleased``). A published version's contracts never change in place, so ``--unreleased`` is for a version no
-release of os-optics carries: it is refused unless ``__version__`` and ``SCHEMA_VERSION`` are both past the last published
-release recorded in ``_version.py`` (``LAST_PUBLISHED_VERSION``, ``LAST_PUBLISHED_SCHEMA_VERSION``)."""
+(``--freeze --unreleased``). A published version's contracts never change in place, so ``--unreleased`` is for a
+SCHEMA_VERSION no release of os-optics carries: it is refused unless ``SCHEMA_VERSION`` is past the one of the last published
+release recorded in ``_version.py`` (``LAST_PUBLISHED_SCHEMA_VERSION``). ``__version__`` stays the published one until a
+release sets it; a source tree older than ``LAST_PUBLISHED_VERSION`` is refused."""
 
 from __future__ import annotations
 
@@ -110,17 +111,18 @@ def _release(version: str) -> tuple[int, ...] | None:
 
 
 def published_release_problem(version: str = __version__, schema_version: str = SCHEMA_VERSION) -> str | None:
-    """Why ``--unreleased`` may not re-record the baseline of ``version`` / ``schema_version``: either is not past the last
-    published release (``LAST_PUBLISHED_VERSION`` / ``LAST_PUBLISHED_SCHEMA_VERSION``), so its contracts are a published
-    release's, or one of them is no plain release number ``MAJOR.MINOR.PATCH`` (a ``.devN`` or ``rcN`` version), which
-    cannot be compared with the published one. ``None``: neither is published."""
+    """Why ``--unreleased`` may not re-record the baseline of ``version`` / ``schema_version``: the schema version is not past
+    the last published release's (``LAST_PUBLISHED_SCHEMA_VERSION``), so its contracts are a published release's; the source
+    is older than that release (``LAST_PUBLISHED_VERSION``); or one of them is no plain release number
+    ``MAJOR.MINOR.PATCH`` (a ``.devN`` or ``rcN`` version), which cannot be compared with the published one. ``None``: the
+    schema version is not published. Development after a release keeps that release's ``version``."""
     for name, value in (("version", version), ("SCHEMA_VERSION", schema_version), ("LAST_PUBLISHED_VERSION", LAST_PUBLISHED_VERSION),
                         ("LAST_PUBLISHED_SCHEMA_VERSION", LAST_PUBLISHED_SCHEMA_VERSION)):
         if _release(value) is None:
             return (f"{name} {value} is no release number MAJOR.MINOR.PATCH, so it cannot be compared with the last published "
                     "release; set it to the release it becomes")
-    if _release(version) <= _release(LAST_PUBLISHED_VERSION):
-        return f"version {version} is published (the last published release is {LAST_PUBLISHED_VERSION})"
+    if _release(version) < _release(LAST_PUBLISHED_VERSION):
+        return f"version {version} is older than the last published release {LAST_PUBLISHED_VERSION}"
     if _release(schema_version) <= _release(LAST_PUBLISHED_SCHEMA_VERSION):
         return (f"SCHEMA_VERSION {schema_version} is a published release's (os-optics {LAST_PUBLISHED_VERSION} carries "
                 f"{LAST_PUBLISHED_SCHEMA_VERSION})")

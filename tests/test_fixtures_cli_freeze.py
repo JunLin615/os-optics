@@ -359,8 +359,9 @@ def test_frozen_contracts_are_unchanged_since_the_recorded_baseline():
 
 
 def test_unreleased_refuses_to_re_record_a_published_release(tmp_path, monkeypatch):
-    """``--freeze --unreleased`` re-records the baseline only within a version and SCHEMA_VERSION past the last published
-    release recorded in ``_version.py``; for a published one it refuses and writes nothing."""
+    """``--freeze --unreleased`` re-records the baseline only within a SCHEMA_VERSION past the last published release's
+    recorded in ``_version.py``; for a published one it refuses and writes nothing. The package version may still be the
+    published one: only a release changes it."""
     import generate_fixtures
     from os_optics import __version__
     from os_optics._version import LAST_PUBLISHED_SCHEMA_VERSION, LAST_PUBLISHED_VERSION
@@ -372,7 +373,9 @@ def test_unreleased_refuses_to_re_record_a_published_release(tmp_path, monkeypat
     assert release(LAST_PUBLISHED_VERSION) <= release(__version__)
     assert release(LAST_PUBLISHED_SCHEMA_VERSION) <= release(SCHEMA_VERSION)
     problem = generate_fixtures.published_release_problem
-    assert "is published" in problem(LAST_PUBLISHED_VERSION, _next_minor(LAST_PUBLISHED_SCHEMA_VERSION))
+    assert "is older than the last published release" in problem("0.0.0", _next_minor(LAST_PUBLISHED_SCHEMA_VERSION))
+    assert "published release's" in problem(LAST_PUBLISHED_VERSION, LAST_PUBLISHED_SCHEMA_VERSION)
+    assert problem(LAST_PUBLISHED_VERSION, _next_minor(LAST_PUBLISHED_SCHEMA_VERSION)) is None
     assert "published release's" in problem(_next_minor(LAST_PUBLISHED_VERSION), LAST_PUBLISHED_SCHEMA_VERSION)
     assert problem(_next_minor(LAST_PUBLISHED_VERSION), _next_minor(LAST_PUBLISHED_SCHEMA_VERSION)) is None
     # a development or candidate version is refused with the reason, never a crash
@@ -390,8 +393,8 @@ def test_unreleased_refuses_to_re_record_a_published_release(tmp_path, monkeypat
     freeze = tmp_path / "contract_freeze.json"
     freeze.write_text(FREEZE_FILE.read_text(encoding="utf-8"), encoding="utf-8")
     monkeypatch.setattr(generate_fixtures, "FREEZE_FILE", freeze)
-    for name, value in (("LAST_PUBLISHED_VERSION", __version__), ("LAST_PUBLISHED_SCHEMA_VERSION", SCHEMA_VERSION)):
-        with monkeypatch.context() as published:  # (as it reads once this version is published)
+    for name, value in (("LAST_PUBLISHED_VERSION", _next_minor(__version__)), ("LAST_PUBLISHED_SCHEMA_VERSION", SCHEMA_VERSION)):
+        with monkeypatch.context() as published:  # (an older source; a published schema version)
             published.setattr(generate_fixtures, name, value)
             with pytest.raises(SystemExit, match="--unreleased refused"):
                 generate_fixtures.write_freeze_baseline(unreleased=True)
