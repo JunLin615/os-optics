@@ -88,7 +88,7 @@ def test_real_singlet_keeps_line_results_and_archives_both_grids(results):
         # A converged curve can still cross a particular threshold on refinement.
         mtf = "mtf_" + direction
         index = frequencies.index(10)
-        assert coarse[mtf][index] < 0.95 < fine[mtf][index]
+        assert coarse[mtf][index] < 0.9376 < fine[mtf][index]
         assert fine[mtf][0] == pytest.approx(1.0)
         assert np.linalg.norm(fine["otf_" + direction][:-1], axis=1) == pytest.approx(fine[mtf][:-1])
 
@@ -252,6 +252,30 @@ def test_ideal_and_stopped_down_and_obscured_pupils_match_analytic_otf(monkeypat
         assert q.state is QuantityState.KNOWN and q.convergence.method.value == "NONE"
         assert np.max(np.abs(doc.arrays[q.values_ref] - expected)) < 0.025
     assert len(doc.arrays[POLY + "sampling"]) == 1 and POLY + "absolute_difference" not in doc.arrays
+
+
+@pytest.mark.parametrize("obstruction", [0.0, 0.35])
+def test_the_transfer_does_not_depend_on_the_width_of_the_map(monkeypatch, results, obstruction):
+    """#273: a map holds 97 to 99 % of the light. Dividing by that share raised every MTF by 1 to 3 %, and leaving the rest out lowered
+    the frequencies below one over the map's width by as much."""
+
+    _ideal_trace(monkeypatch, obstruction=obstruction)
+    f = np.array([0.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0])
+    expected = {}
+    for i, wave in enumerate(WAVES):
+        expected[f"SRC#{i}."] = np.array([_overlap(1, 1, x) - 2 * _overlap(1, obstruction, x) + _overlap(obstruction, obstruction, x)
+                                          for x in f * wave * 1e-6 / 0.0625]) / (math.pi * (1 - obstruction**2))
+    expected[POLY] = (2 * expected["SRC#0."] + expected["SRC#1."]) / 3
+    for half in (45.0, 90.0, 180.0):
+        doc = results.imaging("image", {"polychromatic": True, "launch_grid": 160, "launch_radius_beam_radii": 1, "convergence": False,
+                                        "psf_half_width_um": half, "frequencies_cyc_per_mm": f.tolist()})
+        shares = [line["window_light_share"] for line in doc.arrays[POLY + "sampling"][0]["lines"]]
+        assert half > 45.0 or max(shares) < 0.985
+        for prefix, curve in expected.items():
+            for name in ("mtf_tangential", "mtf_sagittal"):
+                values = np.array(doc.arrays[prefix + name])
+                assert values[0] == pytest.approx(1.0, abs=1e-9)
+                assert np.abs(values - curve).max() < 2.5e-3, (half, prefix, name, values - curve)
 
 
 def test_lateral_colour_is_a_signed_phasor_before_spectral_weighting(monkeypatch, results):

@@ -253,6 +253,14 @@ def test_a_proven_blockage_is_physical_and_needs_no_refinement():
     assert (quantity["status"], quantity["cause"], quantity["reason"]) == ("UNAVAILABLE", "PHYSICAL", "FIELD_BLOCKED")
 
 
+@pytest.mark.parametrize("angle, reason", [(0, "PUPIL_NOT_FOUND"), (25, "CHIEF_RAY_UNDEFINED")])
+def test_the_illumination_of_a_blocked_field_has_no_reading(angle, reason):
+    # At 25 degrees the ray through the stop's centre misses the lens, so the field has no image point to measure at.
+    row = _rows(sensor_imaging(objective(extra=[_disc(9.0)]), ask((angle, 0), samples=(33, 65))))[f"{angle}/0"]
+    assert row["mtf"][0]["sagittal"]["reason"] == "FIELD_BLOCKED"
+    assert (row["relative_illumination"]["status"], row["relative_illumination"]["reason"]) == ("UNAVAILABLE", reason)
+
+
 def test_light_that_is_not_found_without_a_proof_stays_unknown():
     # Two half planes block everything together. Neither does alone near their seam, and the proof covers one body per cell.
     plates = [_disc(1.0, z=-1.0, x=20.0), _disc(1.0, z=-2.0, x=-20.0)]

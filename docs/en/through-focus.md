@@ -72,7 +72,8 @@ Offsets can be uneven and in any order. For one measurement at a fixed sampling,
 One request names up to 32 `fields`. For more, omit `fields` to analyse every source of the run, or send several requests that
 differ only in `fields`. State the wavelengths, weights and frequencies in each, then take the worst field over all of them.
 
-`launch_grid` goes up to 256. For the MTF at exactly 257 or 513 pupil samples, or for hundreds of field directions, use
-[sensor imaging](sensor-imaging.md) with `sensor_shifts_mm`. Its shifts follow the lens axis.
+`launch_grid` goes up to 256. For the MTF at more pupil samples than that, or for hundreds of field directions, use
+[sensor imaging](sensor-imaging.md) with `sensor_shifts_mm`. Its shifts follow the lens axis. The two MTFs agree to about 0.001 on the example lens.
+Where the absolute value matters, prefer sensor imaging: it does not depend on the size of a point image map.
 
 See [the model, the sharing rules and the limits](../engine/THROUGH_FOCUS.md).

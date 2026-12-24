@@ -31,7 +31,7 @@ DC_REFERENCE = ("power through the image plane per unit irradiance on the launch
 #: What the two spectral sums assume, after the statements both share.
 LINE_DC_ASSUMPTIONS = (
     "The first selected source line on the finest grid defines the plane, origin and tangential and sagittal axes for every grid.",
-    "The Fourier kernel exp(-2 pi i f x) includes each line's displacement in mm. Each line is normalized by its sampled DC.",
+    "The Fourier kernel exp(-2 pi i f x) includes each line's displacement in mm. Each line's transfer has unit value at zero frequency.",
     "The complex OTFs add with normalized relative weights before taking the modulus. No extra throughput factor or pixel response.",
 )
 FLUX_ASSUMPTIONS = (
@@ -65,6 +65,25 @@ def selected_weights(source: SourceSpec, request: ImagingRequestV1, lines: dict[
     largest = max(weights.values())
     total = math.fsum(w / largest for w in weights.values())
     return {i: (weights[i] / largest) / total for i in lines}
+
+
+def map_transfer(line: np.ndarray, coordinates_mm: np.ndarray, half_mm: float, frequencies: np.ndarray) -> np.ndarray:
+    """Complex transfer of a point image from one line spread of its map, with all of its light: one at zero frequency.
+
+    ``line`` holds the share of the light in each sample at ``coordinates_mm``, from the centre of a square map of half width ``half_mm``.
+    The rest of the light lies beyond the map. An aperture's edge spreads it evenly in angle, as 1 / r^3 on average over the rings, so
+    its line spread is ``2 / x^2`` past the map and that less ``2 / (x^2 sqrt(1 + x^2))`` within (``x`` in half widths, to one factor).
+    Left out, that light is missing from the low frequencies. Dividing by the light on the map instead raises all the others."""
+
+    from scipy.special import sici
+
+    x = coordinates_mm / half_mm
+    root = np.sqrt(1.0 + x * x)
+    within = 2.0 / (root * (1.0 + root)) * (x[1] - x[0])
+    z = 2.0 * math.pi * half_mm * np.abs(frequencies)
+    past = 4.0 * (np.cos(z) - z * (0.5 * math.pi - sici(z)[0]))
+    beyond = (past + np.cos(np.outer(z, x)) @ within) / (4.0 + within.sum())
+    return np.exp(-2j * math.pi * np.outer(frequencies, coordinates_mm)) @ line + (1.0 - line.sum()) * beyond
 
 
 def flux_shares(weights: np.ndarray, dc: np.ndarray) -> np.ndarray:
@@ -116,20 +135,25 @@ class ImageFrame:
 
 @dataclass(frozen=True)
 class LineSpread:
-    """One spectral line at one grid. A failed sample carries its evidence and no distributions."""
+    """One spectral line at one grid. A failed sample carries its evidence and no distributions.
+
+    ``distributions`` are the two line spreads of its map, each sample's share of the line's light, at ``coordinates_mm`` from the
+    centre of the map, which lies ``displacement_mm`` from the common origin."""
 
     evidence: dict[str, Any]
     coordinates_mm: np.ndarray | None = None
     distributions: np.ndarray | None = None
+    half_mm: float = 0.0
+    displacement_mm: np.ndarray | None = None
     # With transmitted-flux weighting: the line's DC in mm^2 (0: a dark line, without distributions), None when not established.
     dc_mm2: float | None = None
 
     def otf(self, frequencies: np.ndarray) -> np.ndarray:
-        """Both directions at the requested frequencies, normalized by each distribution's sampled DC."""
+        """Both directions at the requested frequencies, about the common origin."""
 
-        assert self.coordinates_mm is not None and self.distributions is not None
-        phase = -2j * math.pi * frequencies[:, None] * self.coordinates_mm[:, None, :]
-        return (np.exp(phase) * self.distributions[:, None, :]).sum(axis=2) / self.distributions.sum(axis=1)[:, None]
+        assert self.coordinates_mm is not None and self.distributions is not None and self.displacement_mm is not None
+        return np.stack([np.exp(-2j * math.pi * frequencies * shift) * map_transfer(line, self.coordinates_mm, self.half_mm, frequencies)
+                         for shift, line in zip(self.displacement_mm, self.distributions, strict=True)])
 
 
 def _curve(values: np.ndarray, resolved: np.ndarray) -> list[Any]:
@@ -225,7 +249,7 @@ class Spectrum:
             model_id=model_id, name="polychromatic optical transfer on a common image plane",
             version=TRANSMITTED_FLUX_VERSION if self.by_flux else POLYCHROMATIC_VERSION,
             assumptions=(
-                "The line models supply their pupil irradiances, direction-space optical paths and incoherent polarization components.",
+                "The line models supply their pupil irradiances, direction-space optical paths, incoherent polarization components and the light beyond their maps.",
                 *(FLUX_ASSUMPTIONS if self.by_flux else LINE_DC_ASSUMPTIONS),
             ),
         ))

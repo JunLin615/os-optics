@@ -89,13 +89,26 @@ Two analyses give an MTF through focus. Choose by the lens and the sampling.
 | --- | --- | --- |
 | Fields | beam sources of the run. `fields` names at most 32 per request. Without it every source that reaches the plane is analysed | up to 512 directions per request |
 | Pupil samples | `launch_grid` from 16 to 256, and its double unless `convergence` is `false` | one to six exact densities, each from 16 to 1025 |
-| 129, 257, 513 | 129 is possible and is compared with 258. 257 and 513 are not | all three, as stated |
+| One exact density above 256, such as 300 or 1025 | no. A `launch_grid` of 150 is compared with 300, and 256 with 512 | yes, as stated |
 | Positions | 101, along the plane's normal | 101, along `optical_axis` |
 | Result | spot, wavefront, PSF, Strehl ratio, MTF, encircled energy | MTF, relative illumination, distortion |
 | Optics | whatever the run traces | light from infinity through refracting faces |
 
-One `sensor_imaging` request holds any such choice, for example 17 or 37 directions at 64 or 128 samples, or 33 directions at exactly 129, 257 and
-513. With tolerances, a field stops at the first density that meets them. A `launch_grid` of 256 doubles to 512, which is not 513.
+One `sensor_imaging` request holds any such choice, for example 17 directions at 64 samples, or 90 directions at 100, 300 and 700. With tolerances,
+a field stops at the first density that meets them.
+
+**The same MTF from both.** For an absolute MTF of a lens that `sensor_imaging` takes, use `sensor_imaging`. It sums pairs of rays, so no map of the point image
+enters, and its density can go higher. `through_focus_imaging` transforms a map that holds about 99 % of the light and adds the rest by
+[the model of its edge](PHYSICS_SCOPE.md#p10h-imaging-analysis-point-spread-function-and-mtf-from-the-trace). On the
+[example](../../examples/through_focus/project.json) at +0.03 mm the axial polychromatic MTF at 25 cycles/mm is 0.9219 from `through_focus_imaging` at a
+`launch_grid` of 96, on maps of 25 and 40 µm half width alike, and 0.9228 from `sensor_imaging` at 129 and 257 samples.
+What is left between them has three sources:
+
+- The staircase that a square ray grid makes of the pupil's rim. It lowers the MTF by under 0.001 at a `launch_grid` of 160 and shrinks as the grid grows.
+- The weight of a ray. The point spread function is `|E|²` on the plane, and `sensor_imaging` counts the flux through the sensor, which is smaller by the cosine of the ray's
+  angle. The difference is 0.0003 to 0.0006 at this lens's image-space sine of 0.17 and grows with the square of that sine.
+- The plane. The imaging MTF lies on the plane normal to the light's mean direction, and `sensor_imaging` measures on the sensor. Where the light
+  meets the sensor at an angle, a tangential frequency on one is the other's times about the cosine of that angle.
 
 For more than 32 named fields in `through_focus_imaging`, send several requests that differ only in `fields`:
 
@@ -117,9 +130,9 @@ The limits bound the memory and time of one request, not the number of fields a 
 
 - [The comparison tests](../../tests/test_through_focus_imaging.py) move the plane by hand, run again and compare every quantity, array,
   state and convergence record within 1e-6. Points and optical paths agree within 1e-9 mm. The lens is tilted and decentred, and
-  the sensors face along the light, against it and at an angle.
+  the sensors face along the light, against it and at an angle. Another compares the MTF of the example with `sensor_imaging`.
 - [The guard tests](../../tests/test_through_focus_guards.py) place baffles, mounts, cover glass, other planes, media, element bodies and sources in the way.
-- [The limit tests](../../tests/test_through_focus_limits.py) run 33 directions in batches and at the three densities.
+- [The limit tests](../../tests/test_through_focus_limits.py) run more directions than one request names in batches, and a set of exact densities.
 
 [The benchmark](../../benchmarks/bench_through_focus.py) times one analysis, shared positions and separate runs of the same request.
 Sharing saves tracing only. The point spread function and MTF are computed at every position.

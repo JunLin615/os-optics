@@ -16,6 +16,7 @@ quantities (``RAY_OPL_UNDEFINED``) and keeps the geometric spot; the geometric M
 from __future__ import annotations
 
 import copy
+import importlib
 import importlib.util
 import json
 import math
@@ -35,6 +36,7 @@ from os_optics.results import ImagingError, ResultsError, load_run
 from declared_helpers import declared_component, thin_lens_model, with_models
 from local_helpers import plane, project, quat_multiply, run, source, turn_about_z
 
+imaging_module = importlib.import_module("os_optics.results.imaging")
 ENGINE = Path(__file__).resolve().parents[1]
 NBK7 = (1.03961212, 0.231792344, 1.01046945, 0.00600069867, 0.0200179144, 103.560653)
 
@@ -196,14 +198,28 @@ def test_a1_like_double_gauss_has_a_supported_mtf_and_psf_at_every_field(double_
     assert np.abs(np.array(doc.arrays[off + "mtf_tangential"][1:10]) - np.array(doc.arrays[off + "mtf_sagittal"][1:10])).max() > 1e-3
 
 
-def test_on_a_wide_map_the_encircled_radii_do_not_depend_on_psf_samples(double_gauss):
+def test_on_a_wide_map_the_encircled_radii_do_not_depend_on_psf_samples(double_gauss, monkeypatch):
     """#39: a map wider than the diffraction spot still states the encircled radii of the point spread function. Changing
     only ``psf_samples`` used to stop the map's doubling short of its limit below the cut-off's Nyquist pitch, and the
     annuli of the encircled energy stayed 32 however wide the map: the diffraction-limited 80 % radius, a few Airy radii, then
-    fell inside the first annulus. The radii now agree between sample counts, with the narrow default map, and with Airy."""
+    fell inside the first annulus. The radii now agree between sample counts, with the narrow default map, and with Airy, and
+    do not change with twice the azimuths per ring."""
     results, _doc = double_gauss
     request = {"fields": ["SRC"], "launch_grid": 256, "convergence": False}
+    original, changes = imaging_module._encircled, []
+
+    def twice(*args):
+        out = original(*args)
+        monkeypatch.setattr(imaging_module, "AZIMUTH_NODES", 64)
+        doubled = original(*args)
+        monkeypatch.setattr(imaging_module, "AZIMUTH_NODES", 32)
+        changes.extend(abs(doubled["radii"][f] / r - 1.0) for f, r in out["radii"].items())
+        return out
+
+    monkeypatch.setattr(imaging_module, "_encircled", twice)
     wide = {n: results.imaging("image", {**request, "psf_samples": n, "psf_half_width_um": 200.0}) for n in (160, 256)}
+    assert len(changes) == 8 and max(changes) < 1e-3
+    monkeypatch.undo()
     narrow = results.imaging("image", {**request, "psf_half_width_um": 60.0})
     p = _line(narrow, "SRC#")
     na = value(narrow, p + "image_space_na")
@@ -219,6 +235,44 @@ def test_on_a_wide_map_the_encircled_radii_do_not_depend_on_psf_samples(double_g
         assert value(doc, p + "diffraction_limited_encircled_radius_80") == pytest.approx(airy_r80, rel=0.1)
     assert value(wide[160], p + "diffraction_limited_encircled_radius_80") == pytest.approx(
         value(wide[256], p + "diffraction_limited_encircled_radius_80"), rel=1e-2)
+
+
+@pytest.mark.parametrize("polychromatic", [False, True])
+def test_a_map_that_does_not_resolve_the_point_image_states_no_encircled_radius(monkeypatch, polychromatic):
+    """Too coarse a map, or one whose samples sum to more than all of the light, computes no encircled energy."""
+
+    results = load_run(run(_lens_project(_hyperbolic(8.0, 40.0, 587.5618), waist_mm=1.0)))
+    request = {"launch_grid": 64, "convergence": False, "psf_half_width_um": 100.0, "psf_samples": 64, "polychromatic": polychromatic,
+               "frequencies_cyc_per_mm": [0.0, 50.0, 200.0]}
+    radii = ("encircled_radius_50", "encircled_radius_80", "diffraction_limited_encircled_radius_80")
+    curves = ("mtf_tangential", "mtf_sagittal", "diffraction_limited_mtf_tangential", "diffraction_limited_mtf_sagittal")
+    p = "SRC#0."
+    assert all(results.imaging("image", request).quantity(p + name).state is QuantityState.KNOWN for name in radii + curves)
+
+    def refused(*args):
+        raise AssertionError("encircled energy of a map that does not resolve the point image")
+
+    monkeypatch.setattr(imaging_module, "_encircled", refused)
+
+    def withheld(doc, names):
+        for name in names:
+            q = doc.quantity(p + name)
+            assert (q.state, q.reason, q.value, q.values_ref) == (QuantityState.OUT_OF_MODEL_SCOPE, "PSF_UNDERSAMPLED", None, None), name
+        assert p + "encircled_energy" not in doc.arrays
+        if polychromatic:
+            q = doc.quantity("SRC#poly.mtf_tangential")
+            assert (q.reason, q.values_ref) == ("PSF_UNDERSAMPLED", None)
+
+    # Nyquist 160 cycles/mm below the cut-off 213: the transfer that does not fold stays.
+    monkeypatch.setattr(imaging_module, "MAX_PSF_SAMPLES", 64)
+    coarse = results.imaging("image", request)
+    withheld(coarse, radii)
+    assert coarse.quantity(p + "mtf_tangential").state is QuantityState.KNOWN and coarse.arrays[p + "mtf_tangential"][2] is None
+    monkeypatch.setattr(imaging_module, "MAX_PSF_SAMPLES", 512)
+    # The rays' power taken 2 % too low, so the samples sum to 1.01 of it.
+    total = imaging_module._Level.total.fget
+    monkeypatch.setattr(imaging_module._Level, "total", property(lambda level: 0.98 * total(level)))
+    withheld(results.imaging("image", request), radii + curves)
 
 
 def test_on_axis_the_tangential_and_sagittal_mtf_exchange_with_the_polarization(double_gauss):

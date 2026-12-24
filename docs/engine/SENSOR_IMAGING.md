@@ -3,7 +3,8 @@
 [`sensor_imaging`](../../src/os_optics/results/sensor_imaging.py) gives the polychromatic transfer function, relative
 illumination and distortion at stated points of a sensor. It traces the lens as built. Elements may be tilted or
 decentred, so opposite fields are computed separately. [Direct radiometry](RADIOMETRY.md) remains the reference for a
-centred train, and [`results imaging`](RESULTS_AND_EXPORT.md) for the beams of a run.
+centred train, and [`results imaging`](RESULTS_AND_EXPORT.md) for the beams of a run. [How close the two MTFs are](THROUGH_FOCUS.md#many-fields-or-a-dense-pupil)
+is measured on an example.
 See the [user guide](../en/sensor-imaging.md) for a first request.
 
 ## Entry points
@@ -139,8 +140,8 @@ A quantity is either `MODELED` with a `value`, or `UNAVAILABLE` with a `reason`,
 `NO_AXIS_REFERENCE` takes the cause of the axial point. Only `PHYSICAL` states a failure of the lens. The proof covers
 circular clear apertures and flat circular absorbers. Each cell of the launch plane must miss one opening, or meet one absorber,
 as a whole, and a cell on an edge is divided. Light that passes beside an element counts as stopped by its holder.
-Other blocked fields remain `PUPIL_NOT_FOUND`. `FIELD_BLOCKED` is stated on the transfer and on the trace. The illumination of such a field has no reading
-and gives `PUPIL_NOT_FOUND`, so read the proof from those two. A request or train the model cannot take is an error instead:
+Other blocked fields remain `PUPIL_NOT_FOUND`. `FIELD_BLOCKED` is stated on the transfer and on the trace. The illumination of such a field has no reading.
+Its reason is `PUPIL_NOT_FOUND`, or `CHIEF_RAY_UNDEFINED` where the field has no chief ray either, so read the proof from those two. A request or train the model cannot take is an error instead:
 `SENSOR_IMAGING_INVALID`, `SEQUENTIAL_OUT_OF_SCOPE`, `STOP_REQUIRED`, `STOP_UNKNOWN`, `OBSERVATION_UNKNOWN` or
 `MATERIAL_OUT_OF_RANGE`. `extremes` names the field with the lowest transfer, the lowest illumination and the largest
 distortion, and lists the fields without a value.
