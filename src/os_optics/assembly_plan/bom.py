@@ -10,11 +10,11 @@ Purchase BOM (``purchase_bom``): exactly the request body of ``POST /api/v1/part
 ``2`` (default): one ``PLAN`` line per selected SKU (the sum of the purchased quantities) and one ``SPARE`` line per SKU
 with spares (the sum of the spare units), PLAN lines first, each group by SKU, ``L1..Ln``, no line of quantity 0; schema
 version ``1`` (for a service that reads only version 1): spares merged into the quantities and
-``mechanical_supply: "NONE"``. The report beside it states the plan revision it came from, its recorded status with the
-ERROR and UNKNOWN findings, and every item it leaves out (``CUSTOMER_OWNED``, ``UNRESOLVED`` or ``NOT_SELECTED``). A plan
-that selects nothing has no purchase BOM (``PURCHASE_BOM_EMPTY``). The body has no place for a status, so a revision
-with ERROR findings is refused (``PLAN_HAS_FINDINGS``, listing them) unless the caller passes ``allow_errors``: its
-parts may still be wanted, for example the optics of a plan whose mounting the customer solves otherwise.
+``mechanical_supply: "NONE"``. The report beside it states the plan revision it came from, its status
+(``plan_status``) and its ERROR and UNKNOWN findings (``findings``), and every item it leaves out (``CUSTOMER_OWNED``,
+``UNRESOLVED`` or ``NOT_SELECTED``). The purchase BOM is an aid, not a gate: it is written whatever the plan's status, and
+the caller -- a person or the client's agent -- decides from the report whether to use it (#152). A plan that selects
+nothing has no purchase BOM (``PURCHASE_BOM_EMPTY``).
 """
 
 from __future__ import annotations
@@ -106,22 +106,12 @@ def _bought(items: Any) -> tuple[dict[str, int], dict[str, int]]:
     return plan, spare
 
 
-def purchase_bom(revision: AssemblyPlanRevisionV1, *, schema_version: str = "2",
-                 allow_errors: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
+def purchase_bom(revision: AssemblyPlanRevisionV1, *, schema_version: str = "2") -> tuple[dict[str, Any], dict[str, Any]]:
     """``(body, report)``: the purchase BOM of ``revision`` (module docstring) and the report of what it holds and
-    leaves out. ``PLAN_HAS_FINDINGS`` when the revision has ERROR findings and ``allow_errors`` is not set;
-    ``PURCHASE_BOM_EMPTY`` when no unit is bought."""
+    leaves out. ``PURCHASE_BOM_EMPTY`` when no unit is bought."""
 
     if schema_version not in PURCHASE_BOM_SCHEMA_VERSIONS:
         raise ValueError(f"schema_version is one of {', '.join(PURCHASE_BOM_SCHEMA_VERSIONS)}")
-    findings = [{"finding_id": f.finding_id, "code": f.code.value, "severity": f.severity.value, "item_ids": list(f.item_ids)}
-                for f in revision.findings if f.severity in (FindingSeverityV1.ERROR, FindingSeverityV1.UNKNOWN)]
-    errors = [f for f in findings if f["severity"] == FindingSeverityV1.ERROR.value]
-    if errors and not allow_errors:
-        raise AssemblyPlanError(AssemblyPlanErrorCode.PLAN_HAS_FINDINGS,
-                                "the plan has ERROR findings, so what it buys may not build the design: resolve them (assembly plan "
-                                "show), or write the purchase BOM anyway with allow_errors (bom --purchase --allow-errors)",
-                                {"plan_id": revision.plan_id, "revision": revision.revision, "findings": errors})
     plan, spare = _bought(revision.items)
     warnings: list[str] = []
     if schema_version == "2":
@@ -142,9 +132,17 @@ def purchase_bom(revision: AssemblyPlanRevisionV1, *, schema_version: str = "2",
                                 "the plan buys nothing: select items for purchase (set_purchase) to write a purchase BOM",
                                 {"plan_id": revision.plan_id, "revision": revision.revision})
     design = design_bom(revision)
+    # (the facts a caller weighs before using the BOM: the revision's status and its ERROR / UNKNOWN findings, recorded)
+    open_findings = [{"finding_id": f.finding_id, "code": f.code.value, "severity": f.severity.value, "item_ids": list(f.item_ids)}
+                     for f in revision.findings if f.severity in (FindingSeverityV1.ERROR, FindingSeverityV1.UNKNOWN)]
+    errors = [f for f in open_findings if f["severity"] == FindingSeverityV1.ERROR.value]
+    if errors:
+        warnings.append(f"the plan revision has {len(errors)} ERROR finding(s) ({', '.join(sorted({f['code'] for f in errors}))}): "
+                        "the hardware this BOM lists may not build the design as planned")
     report = {"source": {"plan_id": revision.plan_id, "revision": revision.revision, "content_digest": revision.content_digest,
                          "design_bom_digest": design["bom_digest"]},
-              "plan_status": revision.status.state.value, "findings": findings, "schema_version": schema_version, "lines": len(lines), "units": sum(line["quantity"] for line in lines),
+              "plan_status": revision.status.state.value, "findings": open_findings,
+              "schema_version": schema_version, "lines": len(lines), "units": sum(line["quantity"] for line in lines),
               "excluded": _excluded(revision), "warnings": warnings}
     return body, report
 

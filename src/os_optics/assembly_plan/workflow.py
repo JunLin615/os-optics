@@ -521,13 +521,15 @@ def apply_plan_ops(revision: AssemblyPlanRevisionV1, project: ProjectDocumentV2,
     return check.revision(content), outcome.project, outcome.results, check
 
 
-def open_plan_view(plan_dir: str | Path, *, revision: int | None = None,
-                   mechanical: Any = (), on_recovery: Callable[[int], None] | None = None
+def open_plan_view(plan_dir: str | Path, *, revision: int | None = None, mechanical: Any = (),
+                   on_recovery: Callable[[int], None] | None = None, catalog: Any = None
                    ) -> tuple[AssemblyPlanRevisionV1, PlanContext, tuple[Any, ...]]:
     """``(revision, context, findings)`` of a plan directory for the viewer (``os-optics view PLAN_DIR``): the revision
-    (default the head), its projection context and its findings recomputed with this Engine."""
+    (default the head), its projection context and its findings recomputed with this Engine. ``catalog``: the optical
+    catalog the plan was derived with, as ``open_plan`` takes it (default: the release the Project pins, from the local
+    store)."""
 
-    plan = open_plan(plan_dir, on_recovery=on_recovery)
+    plan = open_plan(plan_dir, catalog=catalog, on_recovery=on_recovery)
     target = plan.revision(revision)
     context = plan.context(target, mechanical=mechanical or None)
     carried = [f for f in target.findings if f.source.value == "DERIVE"]
@@ -595,16 +597,15 @@ def design_bom(plan_or_dir: Any, *, revision: int | None = None,
     return build(_target(plan_or_dir, revision, on_recovery)[1])
 
 
-def purchase_bom(plan_or_dir: Any, *, revision: int | None = None, schema_version: str = "2", allow_errors: bool = False,
+def purchase_bom(plan_or_dir: Any, *, revision: int | None = None, schema_version: str = "2",
                  on_recovery: Callable[[int], None] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
-    """``(body, report)``: the purchase BOM of a revision (``bom.purchase_bom``), refused with ``PLAN_HAS_FINDINGS`` when
-    the revision records ERROR findings, unless ``allow_errors``."""
+    """``(body, report)``: the purchase BOM of a revision (``bom.purchase_bom``)."""
 
     from .bom import purchase_bom as build
 
     if isinstance(plan_or_dir, AssemblyPlanRevisionV1):
-        return build(plan_or_dir, schema_version=schema_version, allow_errors=allow_errors)
-    return build(_target(plan_or_dir, revision, on_recovery)[1], schema_version=schema_version, allow_errors=allow_errors)
+        return build(plan_or_dir, schema_version=schema_version)
+    return build(_target(plan_or_dir, revision, on_recovery)[1], schema_version=schema_version)
 
 
 #: Characters of a refusal text kept.

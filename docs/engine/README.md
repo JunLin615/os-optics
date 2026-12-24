@@ -2154,17 +2154,19 @@ customer-owned optics; the search budget comes from the current policy). A flag 
 flag one field of the recorded table, and `--no-inherit` uses only the flags given. Standard error names the settings kept.
 
 A plan puts the Project's design +Z axis along lab height. Design items the plan does not mount are checked against the
-board (`_placement_findings` in [interfaces.py](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/interfaces.py)).
+board (`_placement_findings` in `assembly_plan/interfaces.py`, `tests/test_plan_placement.py`).
 `PLACEMENT_BELOW_BOARD`, an error, judges the body of an item that reserves an envelope: the corners of its box or
-polyhedron, else the cylinder (the reserved envelope is a cylinder about local Z, wider than a square part). The body is below
-when it enters the board rectangle under lab z = 0, tested by separating directions, or reaches under the board's
-underside anywhere. An item without an envelope is judged by its origin. `details.judged_by`, `body_z_mm` and `below_by_mm`
-state the basis and the extent. `PLACEMENT_OUTSIDE_BOARD` and `PLACEMENT_ABOVE_HEIGHT_RANGE`, warnings, judge the origin:
-where the item stands and where the beam passes. Light sources may stand beside the board. `details.changes` names only
-what can clear a finding: `BOARD` when a catalog board within the recorded size limit holds the chains' hardware and every
-non-source origin with the edge margin after a recentring `set_board`, `CUSTOMER_TABLE` when `table_size_needed_mm` is within
-the accepted side, `BEAM_HEIGHT` when a height within the policy range clears it without causing the opposite finding.
-The messages of the finding rules are fixed: a stored revision with another message does not load. With no optic
+polyhedron, else the cylinder (the reserved envelope is a cylinder about local Z, wider than a square part). The body is
+below when it enters the board rectangle under lab z = 0, tested by separating directions, or reaches under the board's
+underside anywhere. An item without an envelope is judged by its origin. `details.judged_by`, `body_z_mm` and
+`below_by_mm` state the basis and the extent. `PLACEMENT_OUTSIDE_BOARD` and `PLACEMENT_ABOVE_HEIGHT_RANGE`, warnings,
+judge the origin: where the item stands and where the beam passes. Light sources may stand beside the board.
+`details.changes` names only what can clear a finding: `BOARD` when a catalog board holds the chains' hardware and every
+other non-source origin with the edge margin after a recentring `set_board`; `CUSTOMER_TABLE` when a table of
+`MAX_TABLE_SIZE_MM` a side does (`customer_table_min_size_mm` is a size that derive lays the design out on: with
+hardware it counts the reserved envelopes and one hole pitch, because the holders stand on the holes);
+`BEAM_HEIGHT` when a height within the policy range clears it without causing the opposite finding. The messages of the
+finding rules are fixed: a stored revision with another message does not load. With no optic
 to mount, `derive` sizes and centres the board on the XY span of the non-source origins, using all origins only when
 every part is a light source. On the anchor-only path, an explicit `--beam-height-mm` outside the mechanical policy's
 inclusive range is refused before writing a revision (`PROJECT_REJECTED`, with the requested and supported heights).
@@ -2184,10 +2186,7 @@ Preview Package (manifest 3.1, bound to the revision and its design BOM), `draw`
 "Assembly drawing of your design", its parts legend from the design BOM with who supplies each row); neither is ever
 uploaded. `bom --design` lists every item of the plan; `bom --purchase` writes one `PLAN` line per part number you buy
 and one `SPARE` line per part number with spare units, and leaves out what you own or did not select (listed in its
-report). The body is the request of a quote and cannot state the plan's status, so a revision that records ERROR findings
-is refused (`PLAN_HAS_FINDINGS`, exit 65, and no `bom` command in the derive summary). `--allow-errors` (`allow_errors` in
-`purchase_bom` and `assembly_plan_bom`) writes it with exit 1. The report's `plan_status` and `findings` name the ERROR
-and UNKNOWN findings, as does standard error. A plan with your own `USER-MECH` hardware is checked at plan level, but has no preview package or drawing yet.
+report). A plan with your own `USER-MECH` hardware is checked at plan level, but has no preview package or drawing yet.
 
 The `derive` summary, `check`, `derive_assembly_plan` and `check_assembly_plan` report `drawable` for an ordinary
 drawing of the checked revision. Only a drawable revision gets a `draw` command in the derive summary.

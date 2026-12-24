@@ -2906,3 +2906,21 @@ def test_the_json_api_replies_with_a_structured_refusal_for_a_directory_it_may_n
     before = _files(out)
     reply = json_api.run_project(_project(), output_dir=str(out))
     assert reply["error"]["problems"][0]["code"] == "RUN_DIRECTORY_OCCUPIED" and _files(out) == before
+
+
+def test_a_completed_run_removes_the_temporary_files_an_earlier_attempt_left_at_run_file_names(tmp_path, monkeypatch):
+    """#58: an attempt killed before its commit leaves its temporary files; one at a name the next run does not write
+    (``comparison.json`` of a run of configurations) stayed there forever. A run that completes there removes every
+    ``.<run-file name>.partial``; a temporary file at any other name -- the person's own -- stays."""
+
+    out = tmp_path / "run"
+    run_optical_project(_other_design(), output_dir=out)
+    _killed_after(monkeypatch, 3)
+    with pytest.raises(SystemExit):
+        run_optical_project(_project(), output_dir=out)
+    monkeypatch.undo()
+    (out / ".comparison.json.partial").write_text("{}", encoding="utf-8")  # (a killed run of configurations staged it)
+    (out / ".notes.txt.partial").write_text("mine", encoding="utf-8")
+    assert len(_staged(out)) > 2
+    run_optical_project(_project(), output_dir=out)
+    assert verify_run_artifacts(out) == () and _staged(out) == [".notes.txt.partial"]

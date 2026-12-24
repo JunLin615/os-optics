@@ -49,17 +49,17 @@ os-optics assembly plan derive project.json --out plan --customer-table 600 450 
 你自己放置的零件会与面包板比对：
 
 - `PLACEMENT_BELOW_BOARD`（错误）：零件本体低于面包板顶面。本体取目录产品的设计几何，或 Project 为该零件声明的几何（`optical_models`）。放在面包板旁边的零件最低可以到面包板底面。`details.below_by_mm` 从本体最低点算起，`details.body_z_mm` 给出本体的高度范围。几何未知的零件按原点判断（`details.judged_by` 为 `BODY` 或 `ORIGIN`）。
-- `PLACEMENT_OUTSIDE_BOARD`（警告）：零件原点在面包板之外。光源可以放在面包板旁边。`details.table_size_needed_mm` 是能容纳整个设计的最小自备平台尺寸。
+- `PLACEMENT_OUTSIDE_BOARD`（警告）：零件原点在面包板之外。光源可以放在面包板旁边。
 - `PLACEMENT_ABOVE_HEIGHT_RANGE`（警告）：零件原点高于面包板硬件能达到的最高光束高度。
 
-`details.changes` 列出能消除各发现项的改动。
+`details.changes` 列出能消除各发现项的改动：
 
-- `PROJECT_POSE`：在 Project 中转动或移动设计，然后重新推导。对于沿 +Z 排列的导入透镜组：`os-optics project update project.json --ops turn.json -o project.json`，其中 `turn.json` 为 `[{"op": "transform", "selector": {"ids": ["SRC1", "L1", "L2"]}, "rotation": {"axis": [0, 1, 0], "angle_deg": 90}, "pivot": "selection_centroid"}]`（列出所有部件），然后运行 `os-optics assembly plan derive project.json --from plan`；
+- `PROJECT_POSE`：在 Project 中转动或移动设计，然后重新推导。对于沿 +Z 排列的导入设计，先转动四分之一圈使光轴水平，再向下移动，使光轴位于设计 z = 0（方案把它放在面包板以上 `--beam-height-mm` 处）：`os-optics project update project.json --ops turn.json -o project.json`，其中 `turn.json` 为 `[{"op": "transform", "selector": {"ids": ["SRC1", "SRC2", "M1", "M2"]}, "rotation": {"axis": [1, 0, 0], "angle_deg": 90}, "pivot": "selection_centroid"}, {"op": "transform", "selector": {"ids": ["SRC1", "SRC2", "M1", "M2"]}, "translation_mm": [0, 0, -H]}]`（列出所有部件），然后运行 `os-optics assembly plan derive project.json --from plan`。绕零件分布所沿的水平轴转动（光源沿 X 偏开的望远镜取 `[1, 0, 0]`），这样分布仍保持水平。`H` 是转动前各零件原点设计 z 的平均值：绕其质心转动后，光轴仍在这一高度。如果零件本体在光轴以下的部分超过光束高度，它仍会低于面包板顶面；
 - `BEAM_HEIGHT`（仅当单独改变光束高度就能消除该发现项、且不会引起相反的发现项时列出）：`os-optics assembly plan derive project.json --from plan --beam-height-mm H`；
-- `BOARD`（仅当 `--max-board-size-mm` 允许的某块目录面包板能容纳整个设计并留足边距时列出）：`os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`；
-- `CUSTOMER_TABLE`（仅当平台允许采用 `table_size_needed_mm` 这一尺寸时列出）：`os-optics assembly plan derive project.json --from plan --customer-table X Y`。
+- `BOARD`（仅当某块目录面包板重新居中后能容纳方案的硬件和你所放置零件的原点（光源除外）并留足边距时列出；该面包板可以大于 `--max-board-size-mm`）：`os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`；
+- `CUSTOMER_TABLE`（仅当每边不超过 32000 mm 的平台能容纳它们时列出；`details.customer_table_min_size_mm` 给出能容纳它们的尺寸，其中留有让安装硬件对准平台孔位的余量）：`os-optics assembly plan derive project.json --from plan --customer-table X Y`。
 
-原点在板上的零件可以伸出面包板边缘。这项检查用声明的几何与面包板比对，不是 CAD 碰撞检查：它不知道你自备零件所用的支架，紧靠板边的本体即使刚好避开，也可能被报告。它不会替你转动任何零件。有错误的方案仍会写出，你可以修改后用 `--from` 重新推导。
+原点在板上的零件可以伸出面包板边缘。这项检查用声明的几何与面包板比对，不是 CAD 碰撞检查：它不知道你自备零件所用的支架，靠近板边的圆形本体即使刚好避开，也可能被报告。它不会替你转动任何零件。有错误的方案仍会写出，你可以修改后用 `--from` 重新推导。
 
 命令打印摘要：方案 ID、修订版号、其 `content_digest`、状态、需要处理的发现项以及接下来要运行的命令。
 
@@ -72,9 +72,9 @@ os-optics project run plan/projects/HASH.json --out-dir RUN_DIR
 os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --run RUN_DIR/configurations/config-1 --from plan --out NEW_PLAN_DIR_config-1
 ```
 
-用 `--from` 推导的方案保留基础方案的 `plan_id` 和条目 ID，其 `content_digest` 不同。配置运行把每个配置的运行放在 `RUN_DIR/configurations/<id>`，旁边是它运行的 `project.json`：把该目录作为 `--run`。整个运行目录作为方案的运行会被拒绝（`RUN_HAS_CONFIGURATIONS`，退出码 65），其 `details.next` 给出每个配置的目录。
+用 `--from` 推导的方案保留基础方案的 `plan_id` 和条目 ID，其 `content_digest` 不同。配置运行把每个配置的运行放在 `RUN_DIR/configurations/<id>`，旁边是它运行的 `project.json`：把该目录作为 `--run`。整个运行目录作为方案的运行会被拒绝（`RUN_HAS_CONFIGURATIONS`，退出码 65），其 `details.next` 给出每个配置的目录，并重复被拒绝命令的设置、`--plan-id`、`--tolerance`、`--catalog` 和 `--mechanical`。
 
-打印的命令有三种形式：`next`（你的默认 shell 的文本）、`next_argv`（参数列表，供不经 shell 运行的 Agent 使用）和 `next_commands`（每个 shell 一组文本：`posix`，在 Windows 上还有 `powershell`；`next_shells` 说明 `next` 的文本适用于哪些 shell）。只需把 `RUN_DIR`、`NEW_PLAN_DIR_<id>`、`NEW_PLAN_DIR` 和 `DRAWING_DIR` 换成你自己的目录。在 `next` 或 `next_commands` 的文本中，使用不含空格和引号的名称或相对路径，例如 `run1` 或 `runs/zoom`：占位符可能是更长参数的开头（`RUN_DIR/configurations/config-1`），在那里加引号的路径在 Windows PowerShell 中不会保持为一个参数。目录路径含空格时，在 `next_argv` 的参数中替换占位符，并不经 shell 运行该列表；`preview.zip` 和 `BOM.json` 写在当前目录。这些命令带上你给出的 `--catalog` 和 `--mechanical` 文件，并重复方案记录的设置：客户光学平台（尺寸、孔距、边距、螺纹和指定的厚度）、光束高度、面包板尺寸上限、时间限制，以及仍归你所有的光学元件（`--customer-owned`；之后改为 OpenSci 供货的不会重复）。如果记录的设置无效，`next_note` 会指出该设置，并省略依赖它的命令。`os-optics view` 没有 `--catalog`；给了 `--catalog` 时省略 `view`，`next_note` 说明先用 `os-optics catalog import FILE` 导入该文件（这也会把该版本设为本设备的当前版本）。含 `"` 的参数（JSON `--op`）的 PowerShell 文本按 PowerShell 版本和 `$PSNativeCommandArgumentPassing` 选择引号写法，因此在 Windows PowerShell 5.1 和 PowerShell 7 中都能运行；以 `\` 结尾且含空格的参数也是如此。没有 PowerShell 文本时（这样的参数含换行），所有文本只适用于 `posix`，`next_note` 会说明。
+打印的命令有三种形式：`next`（你的默认 shell 的文本）、`next_argv`（参数列表，供不经 shell 运行的 Agent 使用）和 `next_commands`（每个 shell 一组文本：`posix`，在 Windows 上还有 `powershell`；`next_shells` 说明 `next` 的文本适用于哪些 shell）。只需把 `RUN_DIR`、`NEW_PLAN_DIR_<id>`、`NEW_PLAN_DIR` 和 `DRAWING_DIR` 换成你自己的目录。在 `next` 或 `next_commands` 的文本中，使用不含空格和引号的名称或相对路径，例如 `run1` 或 `runs/zoom`：占位符可能是更长参数的开头（`RUN_DIR/configurations/config-1`），在那里加引号的路径在 Windows PowerShell 中不会保持为一个参数。目录路径含空格时，在 `next_argv` 的参数中替换占位符，并不经 shell 运行该列表；`preview.zip` 和 `BOM.json` 写在当前目录。这些命令带上你给出的 `--catalog` 和 `--mechanical` 文件，并重复方案记录的设置：客户光学平台（尺寸、孔距、边距、螺纹和指定的厚度）、光束高度、面包板尺寸上限、时间限制，以及仍归你所有的光学元件（`--customer-owned`；之后改为 OpenSci 供货的不会重复）。如果记录的设置无效，`next_note` 会指出该设置，并省略依赖它的命令。`os-optics view PLAN --catalog FILE` 只为这次查看读取同一个光学目录文件，不会导入它，也不会改变本设备的当前版本，因此打印的 `view` 带上你给出的 `--catalog`。含 `"` 的参数（JSON `--op`）的 PowerShell 文本按 PowerShell 版本和 `$PSNativeCommandArgumentPassing` 选择引号写法，因此在 Windows PowerShell 5.1 和 PowerShell 7 中都能运行；以 `\` 结尾且含空格的参数也是如此。没有 PowerShell 文本时（这样的参数含换行），所有文本只适用于 `posix`，`next_note` 会说明。
 
 ## 方案目录
 
@@ -191,9 +191,7 @@ os-optics assembly plan bom plan --purchase --out bom.json        # 你要购买
 os-optics order quote bom.json
 ```
 
-设计 BOM 按行 `D1`、`D2`……列出每个条目：先是 OpenSci 光学元件，然后按角色列出 OpenSci 硬件，再是你自己的硬件、你的光学平台和你自己的部件，并注明每项的供应方。采购 BOM 正是报价请求的正文：每个购买的料号一行 `PLAN`，每个有备件的料号一行 `SPARE`。你自有或未选择的条目不计入，并列在报告中（`--report FILE`）。`--schema-version 1` 为只读取版本 1 的服务写出较早的正文（备件计入数量）。不购买任何东西的方案没有采购 BOM（退出码 65，`PURCHASE_BOM_EMPTY`）。
-
-采购 BOM 没有字段说明来源方案的状态，因此 `bom --purchase` 拒绝有错误的方案（`HAS_ERRORS`）并列出这些错误（退出码 65，`PLAN_HAS_FINDINGS`），此时 `derive` 的摘要也不打印 `bom` 命令。为这样的方案购买的零件可能搭不成该设计。如果你仍然需要这些零件，例如打算用自己的方式安装光学元件，请加 `--allow-errors`：命令会写出 BOM，在标准错误和报告中列出这些错误，并以退出码 1 结束。`INCOMPLETE` 的方案照常写出采购 BOM，并在同样的位置列出未能检查的发现项。这里的状态是修订版记录的状态；`check` 会用当前的 Engine 和目录重新判断。在 Python 和 JSON API 中，对应选项为 `allow_errors`。设计 BOM 对任何方案都会写出。
+设计 BOM 按行 `D1`、`D2`……列出每个条目：先是 OpenSci 光学元件，然后按角色列出 OpenSci 硬件，再是你自己的硬件、你的光学平台和你自己的部件，并注明每项的供应方。采购 BOM 正是报价请求的正文：每个购买的料号一行 `PLAN`，每个有备件的料号一行 `SPARE`。你自有或未选择的条目不计入，并列在报告中（`--report FILE`）。`--schema-version 1` 为只读取版本 1 的服务写出较早的正文（备件计入数量）。不购买任何东西的方案没有采购 BOM（退出码 65，`PURCHASE_BOM_EMPTY`）。采购 BOM 是辅助，而不是关卡：无论方案处于什么状态都会写出。其报告给出 `plan_status` 以及该修订版的 ERROR 和 UNKNOWN `findings`；方案有错误时，报告和标准错误输出中会有一条警告，由你或你的 Agent 决定是否使用它。
 
 ## 退出码
 
@@ -203,7 +201,7 @@ os-optics order quote bom.json
 | 1 | 完成；方案 `HAS_ERRORS`（修订版或输出已写入；`derive` 仍会写出方案） |
 | 2 | 完成；方案 `INCOMPLETE`（`draw`：诊断图） |
 | 64 | 用法错误，或文件无法读取或写入 |
-| 65 | 命令因无效的 Project 或操作、缺少机械目录、`run-optics` 遇到 `CONFIGURATION_NOT_SELECTED`、`--run` 遇到 `RUN_HAS_CONFIGURATIONS`、对有错误的方案运行 `bom --purchase`（`PLAN_HAS_FINDINGS`）、方案不购买任何东西（`PURCHASE_BOM_EMPTY`）或绘图被拒绝而停止。绘图拒绝包括 `PLAN_HAS_FINDINGS`、`DRAWING_NOTHING_TO_DIMENSION`、`PLAN_USER_HARDWARE_NOT_PROJECTABLE` 和未加 `--diagnostic` 时布局检查未通过。不会写入新修订版或图纸。打开方案时可能恢复 `plan.json`。 |
+| 65 | 命令因无效的 Project 或操作、缺少机械目录、`run-optics` 遇到 `CONFIGURATION_NOT_SELECTED`、`--run` 遇到 `RUN_HAS_CONFIGURATIONS` 或绘图被拒绝而停止。绘图拒绝包括 `PLAN_HAS_FINDINGS`、`DRAWING_NOTHING_TO_DIMENSION`、`PLAN_USER_HARDWARE_NOT_PROJECTABLE` 和未加 `--diagnostic` 时布局检查未通过。不会写入新修订版或图纸。打开方案时可能恢复 `plan.json`。 |
 | 66 | 方案目录不一致 |
 | 70 | os-optics 内部错误 |
 

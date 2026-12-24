@@ -90,6 +90,8 @@ _POLARIZATION_CATEGORY = {"RETARDER": "WAVEPLATE", "LINEAR_POLARIZER": "POLARIZE
 #: close to parallel (``|cos|``).
 _AXIS_TOLERANCE_MM = 1e-9
 _AXIS_COSINE = 1.0 - 1e-12
+#: Points around a circular face whose hull stands for it (0.12 % of its radius short at most).
+_RIM_POINTS = 64
 
 
 @dataclass(frozen=True)
@@ -222,6 +224,22 @@ def _sags(surface: Any) -> list[tuple[Decimal, Decimal, Decimal]]:
     return out
 
 
+def _rim(surface: Any) -> list[tuple[Decimal, Decimal, Decimal]]:
+    """``(x, y, sag)`` around a circular clear aperture, close enough that their hull is the face: the eight rim samples
+    of ``_sags`` leave out up to 8 % of its radius."""
+
+    if not surface.is_circular_aperture:
+        return []
+    x0, x1, y0, y1 = (_f(value) for value in surface.aperture_bounds_mm())
+    radius = (x1 - x0) / 2.0 * (1.0 - 1e-9)  # (inside the profile's domain)
+    out = []
+    for turn in (2.0 * math.pi * i / _RIM_POINTS for i in range(_RIM_POINTS)):
+        x, y = Decimal((x0 + x1) / 2.0 + radius * math.cos(turn)), Decimal((y0 + y1) / 2.0 + radius * math.sin(turn))
+        if surface.aperture_contains(x, y, holes=False):
+            out.append((x, y, surface.sag_at(x, y)))
+    return out
+
+
 def _sequence_geometry(model: Any) -> DeclaredGeometry:
     # the contract's one derivation of the glass's axial extent: over the whole outline, rounded outward (the Engine's
     # derived design body takes the same)
@@ -238,6 +256,7 @@ def _sequence_geometry(model: Any) -> DeclaredGeometry:
 
 def _surface_set_geometry(model: Any) -> DeclaredGeometry:
     points: list[tuple[float, float, float]] = []
+    rims: list[tuple[float, float, float]] = []
     body = model.body
     if body is not None:
         if body.is_round:
@@ -259,12 +278,13 @@ def _surface_set_geometry(model: Any) -> DeclaredGeometry:
         normal = [_f(v) for v in surface.normal]
         u = [_f(v) for v in surface.u_axis]
         v = [normal[1] * u[2] - normal[2] * u[1], normal[2] * u[0] - normal[0] * u[2], normal[0] * u[1] - normal[1] * u[0]]
-        for a, b, sag in _sags(surface):
-            fa, fb, fs = _f(a), _f(b), _f(sag)
-            points.append(tuple(origin[k] + fa * u[k] + fb * v[k] + fs * normal[k] for k in range(3)))  # type: ignore[misc]
+        for out, samples in ((points, _sags(surface)), (rims, _rim(surface))):
+            for a, b, sag in samples:
+                fa, fb, fs = _f(a), _f(b), _f(sag)
+                out.append(tuple(origin[k] + fa * u[k] + fb * v[k] + fs * normal[k] for k in range(3)))  # type: ignore[misc]
     geometry = _box_of(points)
     # (the sampled rim of a round body is not its hull: the cylinder about local Z holds it)
-    return replace(geometry, corners_mm=()) if body is not None and body.is_round else geometry
+    return replace(geometry, corners_mm=() if body is not None and body.is_round else (*geometry.corners_mm, *rims))
 
 
 def _slab(physics: Any) -> Any:

@@ -48,6 +48,7 @@ from ..math.exact_trig import atan2_deg
 from ..math.vectors import dot, transverse_basis
 from ..optics import apertures
 from ..optics.surfaces.conic import EQUATOR_ROUNDOFF
+from ..optics.surfaces.freeform import radial_quadratic
 from ..optics.surfaces.geometry import support_of
 from ..scene.model import ApertureG, SurfaceG
 
@@ -345,6 +346,7 @@ class _Face:
         self.kappa = (1.0 + self.conic) * curvature * curvature
         poly = np.zeros(ORDERS)
         if s.geometry == "sag":
+            poly[2] = radial_quadratic(s) or 0.0
             poly[4:4 + 2 * len(s.coefficients):2] = s.coefficients
         self.profile = _Radial(poly, ((curvature, self.kappa),) if curvature else ())
         support = support_of(s)
@@ -355,7 +357,7 @@ class _Face:
 
     def _refusal(self) -> str | None:
         s = self.surface
-        for bad, what in ((s.cylindrical, "a cylindrical profile"), (s.freeform is not None, "a freeform profile"),
+        for bad, what in ((s.cylindrical, "a cylindrical profile"), (radial_quadratic(s) is None, "a freeform profile"),
                           (s.linear != 0.0, "an axicon term"), (s.facet is not None, "a facet mesh"),
                           (len(s.coefficients) > (ORDERS - 4 + 1) // 2, "more even-asphere terms than A18")):
             if bad:
@@ -1006,8 +1008,9 @@ def _validity(face: _Face) -> Json:
         return {**out, "status": "UNSUPPORTED", "reason": face.refused}
     if face.stop:
         return {**out, "status": "VALID"}
-    out.update(vertex_curvature_per_mm=face.curvature, conic=face.conic, polynomial_terms=len(s.coefficients),
-               highest_order=2 * len(s.coefficients) + 2 if s.coefficients else 2 if face.curvature else 0,
+    a2 = float(face.profile.poly[2])
+    out.update(vertex_curvature_per_mm=face.curvature + 2.0 * a2, conic=face.conic, polynomial_terms=len(s.coefficients) + (a2 != 0.0),
+               highest_order=2 * len(s.coefficients) + 2 if s.coefficients else 2 if face.curvature or a2 else 0,
                domain_radius_mm=_number(face.domain))
     reasons: list[str] = []
     steepest: Json = {}
@@ -1059,11 +1062,13 @@ def _turning_points(face: _Face, r: float) -> Json:
     """
     poly = np.zeros(ORDERS)
     poly[:-2] = face.profile.poly[2:] * np.arange(2, ORDERS)
-    if not face.curvature and np.any(poly):
+    # C / S of a parabola is the constant C, which can cancel the r^2 term.
+    poly[0] += sum(big_c for big_c, kappa in face.profile.conics if kappa == 0.0)
+    conics = tuple(c for c in face.profile.conics if c[1] != 0.0)
+    if not conics and np.any(poly):
         first = int(np.flatnonzero(poly)[0])
         poly = np.concatenate((poly[first:], np.zeros(first)))
     f = _Radial(poly)
-    conics = face.profile.conics
 
     def value(x: Array) -> Array:
         total = f(x)
@@ -1083,14 +1088,14 @@ def _turning_points(face: _Face, r: float) -> Json:
         i = np.arange(t.shape[1])
         spread = np.abs(t) * w**i
         reach, wobble = spread[:, 1:].sum(axis=1), spread[:, 2:] @ i[2:] / w
-        lo, hi, down, up = t[:, 0] - reach, t[:, 0] + reach, t[:, 1] - wobble, t[:, 1] + wobble
+        slope = t[:, 1] if len(i) > 1 else np.zeros_like(m)
+        lo, hi, down, up = t[:, 0] - reach, t[:, 0] + reach, slope - wobble, slope + wobble
         for big_c, kappa in conics:
             sa, sb = _root(kappa, a), _root(kappa, b)
             x, y = big_c / sa, big_c / sb
             lo, hi = lo + np.minimum(x, y), hi + np.maximum(x, y)
-            if kappa != 0.0:
-                x, y = big_c * kappa * a / np.maximum(sa, sb) ** 3, big_c * kappa * b / np.minimum(sa, sb) ** 3
-                down, up = down + np.minimum(x, y), up + np.maximum(x, y)
+            x, y = big_c * kappa * a / np.maximum(sa, sb) ** 3, big_c * kappa * b / np.minimum(sa, sb) ** 3
+            down, up = down + np.minimum(x, y), up + np.maximum(x, y)
         fa, fb = value(a), value(b)
         may = ~((lo > 0.0) | (hi < 0.0))
         single = may & ((down > 0.0) | (up < 0.0))

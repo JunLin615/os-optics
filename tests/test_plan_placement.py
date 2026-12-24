@@ -18,7 +18,7 @@ from mechanical_fixture import fixture_path
 from plan_helpers import BOARD_150, BOARD_300, MECHANICAL
 
 from os_optics import assembly_plan as ap
-from os_optics.assembly_plan.contract import FindingCheckV1, FindingSourceV1, PlanFindingCodeV1
+from os_optics.assembly_plan.contract import CustomerTableV1, FindingCheckV1, FindingSourceV1, PlanFindingCodeV1
 from os_optics.assembly_plan.findings import FINDING_RULES, finding_problems, make_finding
 from os_optics.assembly_plan.interfaces import DEFAULT_TABLE_GRID_MM, LabBody
 from os_optics.assembly_plan.kernel import table_board
@@ -334,7 +334,7 @@ def test_turned_keck_mirrors_reach_below_the_board_with_their_bodies(tmp_path):
         assert details["body_z_mm"] == pytest.approx([125.0 - radius, 125.0 + radius])
     for f in placement(revision.findings, OUTSIDE):  # no catalog board holds 15 m, a table of an accepted size does
         assert f.details["changes"] == ["CUSTOMER_TABLE", "PROJECT_POSE"]
-        assert f.details["table_size_needed_mm"] == [50, pytest.approx(15419.985)]
+        assert f.details["customer_table_min_size_mm"] == [50, pytest.approx(15419.985)]
 
 
 def test_a_table_beyond_the_accepted_size_is_not_offered(tmp_path):
@@ -344,7 +344,7 @@ def test_a_table_beyond_the_accepted_size_is_not_offered(tmp_path):
     outside = placement(revision.findings, OUTSIDE)
     assert len(outside) == 2
     for f in outside:
-        assert f.details["changes"] == ["PROJECT_POSE"] and max(f.details["table_size_needed_mm"]) > 32000
+        assert f.details["changes"] == ["PROJECT_POSE"] and max(f.details["customer_table_min_size_mm"]) > 32000
 
 
 @pytest.mark.parametrize(("x", "offered"), [(200.0, True), (330.0, False)])
@@ -364,6 +364,28 @@ def test_board_is_offered_exactly_when_recentring_on_it_clears_the_finding(tmp_p
     largest = BOARD_150.replace("150X150", "450X150")
     recentred = plan.edit([{"op": "set_board", "opensci_sku": largest, "recentre": True}]).revision
     assert bool(placement(recentred.findings, OUTSIDE)) is not offered
+    # derive lays the plan out on a table of the stated size, its holders on the table's holes
+    size_x, size_y = outside[0].details["customer_table_min_size_mm"]
+    table = CustomerTableV1(size_x_mm=size_x, size_y_mm=size_y, pitch_mm=25.0, edge_offset_mm=12.5, thread="M6")
+    on_table = derive(project, tmp_path / "table", customer_table=table).revision
+    assert h.item(on_table, instance="L1").mounting.value == "CHAIN" and not placement(on_table.findings)
+
+
+def test_the_stated_table_holds_the_reserved_bodies_beside_mounted_optics(tmp_path):
+    """Derive keeps the 90 mm body of a customer lens on the board of a plan with hardware: the stated table does too."""
+
+    model = {**plano_convex_model("wide"), "design_geometry": {
+        "kind": "CYLINDER", "diameter_mm": "90", "z_min_mm": "0", "z_max_mm": "4.5", "status": "SPECIFIED"}}
+    focus = h.project("focus").payload()
+    focus["components"].append(declared_component("WIDE", "lens", "wide", (200.0, 0.0, 0.0)))
+    project = with_models(focus, [model], [nbk7()])
+    derive(project, tmp_path / "plan")
+    plan = ap.open_plan(tmp_path / "plan", catalog=h.optical_catalog(), mechanical=MECHANICAL)
+    small = plan.edit([{"op": "set_board", "opensci_sku": BOARD_150}]).revision
+    size_x, size_y = placement(small.findings, OUTSIDE)[0].details["customer_table_min_size_mm"]
+    table = CustomerTableV1(size_x_mm=size_x, size_y_mm=size_y, pitch_mm=25.0, edge_offset_mm=12.5, thread="M6")
+    revision = derive(project, tmp_path / "table", customer_table=table).revision
+    assert h.item(revision, instance="L1").mounting.value == "CHAIN" and not placement(revision.findings)
 
 
 BOARD_VIEW = table_board("table", size_x_mm=150, size_y_mm=150, pitch_mm=25, edge_offset_mm=12.5, thread="M6", thickness_mm=12.7)
@@ -416,6 +438,32 @@ def test_a_square_part_is_judged_by_its_corners_not_its_reserved_cylinder(tmp_pa
             assert details["below_by_mm"] == pytest.approx(below, abs=1e-5) and details["changes"] == ["BEAM_HEIGHT", "PROJECT_POSE"]
 
 
+def test_a_round_mirror_face_without_a_body_is_judged_by_its_whole_rim(tmp_path):
+    """A declared mirror face, 50 mm in radius and 48 mm above the board: 2 mm of its rim is below, however it is rolled."""
+
+    coating = {"coating_id": "METAL", "kind": "METALLIC_REFLECTOR", "display_name": "metal", "aoi_reference": "AIR_EQUIVALENT",
+               "bands": [{"min_nm": "400", "max_nm": "1100", "reflectance": "0.9", "transmittance": "0", "status": "DESIGN_BASIS"}],
+               "valid_aoi_deg": {"min_deg": "0", "max_deg": "60", "status": "SPECIFIED"}, "basis": "Synthetic test coating."}
+    face = {"surface_id": "S1", "origin_mm": ["0", "0", "0"], "normal": ["0", "0", "1"], "u_axis": ["1", "0", "0"],
+            "clear_radius_mm": "50", "radius_mm": "-1000", "medium_front": "AIR", "medium_back": "AIR", "coating_id": "METAL",
+            "traced": "REFLECTED", "status": "SPECIFIED"}
+    model = {"model_id": "face", "frame": {"origin": "REFLECTING_FACE_CENTER", "nominal_propagation": "REFLECTED_ABOUT_+Z",
+                                           "reference_axis": "FACE_NORMAL", "symmetry": "NONE"},
+             "model": {"model_kind": "SURFACE_SET", "model_version": "1", "fidelity": "SURFACE_PRESCRIPTION", "surfaces": [face],
+                       "valid_band_nm": {"min_nm": "400", "max_nm": "1100", "status": "SPECIFIED"},
+                       "approximations": ["IDEAL_SURFACE_FIGURE", "NOMINAL_PRESCRIPTION"], "status": "SPECIFIED"}}
+    for turn in (0.0, 22.5):
+        half = math.radians(turn) / 2.0
+        focus = h.project("focus").payload()
+        rolled = q_mul((0.5, 0.5, 0.5, 0.5), (math.cos(half), 0.0, 0.0, math.sin(half)))
+        focus["components"].append(declared_component("M", "mirror", "face", (50.0, 0.0, 0.0), rolled))
+        revision = derive(with_models(focus, [model], [], [coating]), tmp_path / f"p{turn}", customer_owned=("L1",),
+                          beam_height_mm=48).revision
+        (finding,) = placement(revision.findings, BELOW)
+        assert finding.item_ids[1] == h.item(revision, instance="M").item_id
+        assert finding.details["below_by_mm"] == pytest.approx(2.0, abs=0.07)
+
+
 def test_outside_levers_clear_the_finding(tmp_path, projects):
     focus = tmp_path / "focus.project.json"
     focus.write_text(json.dumps(h.project("focus").payload()), encoding="utf-8")
@@ -432,6 +480,7 @@ def test_outside_levers_clear_the_finding(tmp_path, projects):
     (finding,) = placement(head.findings)
     assert (finding.code.value, finding.item_ids, finding.severity.value) == (OUTSIDE, ("brd-1", "opt-1"), "WARNING")
     assert finding.details["outside_by_mm"] == pytest.approx(25.0) and finding.details["outside_axes"] == ["x"]
+    # (#143: a catalog board beyond the derive's --max-board-size-mm still holds it, and the edit may choose it)
     assert finding.details["changes"] == ["BOARD", "CUSTOMER_TABLE", "PROJECT_POSE"]
     op = json.dumps({"op": "set_board", "opensci_sku": BOARD_300, "recentre": True})
     code, doc, _ = run("assembly", "plan", "edit", str(plan), "--op", op, "--catalog", fcat)
@@ -450,7 +499,7 @@ def test_outside_levers_clear_the_finding(tmp_path, projects):
     for f in outside.values():
         assert f.severity.value == "WARNING" and f.details["outside_by_mm"] == pytest.approx(1545.0)
         assert f.details["outside_axes"] == ["x"] and f.details["changes"] == ["CUSTOMER_TABLE", "PROJECT_POSE"]
-        assert f.details["table_size_needed_mm"] == [pytest.approx(3265.0), 50]  # the span and both edge margins; a hole grid
+        assert f.details["customer_table_min_size_mm"] == [pytest.approx(3265.0), 50]  # the span and both edge margins; a hole grid
     assert DEFAULT_TABLE_GRID_MM == (DEFAULT_TABLE_PITCH_MM, DEFAULT_TABLE_EDGE_MM)
     below = ids(placement(doc["findings"], BELOW))
     code, doc, _ = run("assembly", "plan", "derive", str(stored_project(keck)), "--from", str(keck), "--customer-table", "3265", "50",
@@ -491,19 +540,15 @@ def test_cli_keck_derive_check_show_draw(tmp_path, projects):
     code, drawn, _ = run("assembly", "plan", "draw", str(plan), "--out", str(tmp_path / "drawing"), "--catalog", cat)
     assert code == 65 and drawn["error"]["code"] == "PLAN_HAS_FINDINGS" and drawn["error"]["code"] != "DRAWING_NOTHING_TO_DIMENSION"
     assert {f["finding_id"] for f in drawn["error"]["details"]["findings"]} == ids(placement(doc["findings"], BELOW))
-    code, bom, _ = run("assembly", "plan", "bom", str(plan), "--purchase", "--out", str(tmp_path / "bom.json"), "--catalog", cat,
-                       mechanical=None)
-    assert code == 65 and bom["error"]["code"] == "PLAN_HAS_FINDINGS" and not (tmp_path / "bom.json").exists()
-    assert {f["finding_id"] for f in bom["error"]["details"]["findings"]} == ids(placement(doc["findings"], BELOW))
-    assert not any("bom" in command for command in doc["next_argv"])
-    # the parts can still be bought on purpose: the errors are named on stderr and in the report, exit 1
-    code, bom, err = run("assembly", "plan", "bom", str(plan), "--purchase", "--allow-errors", "--out", str(tmp_path / "bom.json"),
-                         "--catalog", cat, mechanical=None)
-    assert code == 1 and bom["report"]["plan_status"] == "HAS_ERRORS" and BELOW in err and "HAS_ERRORS" in err
-    assert ids(bom["report"]["findings"]) == ids(placement(doc["findings"], BELOW))
-    assert set(json.loads((tmp_path / "bom.json").read_text(encoding="utf-8"))) == {"schema", "schema_version", "lines"}
-    code, _, _ = run("assembly", "plan", "bom", str(plan), "--design", "--catalog", cat, mechanical=None)
-    assert code == 0
+    # (#152: the purchase BOM is an aid, not a gate -- it is written, and its report states the plan's status and errors
+    # for the caller to weigh; the BOM file itself is the order request body and is unchanged)
+    code, bom, err = run("assembly", "plan", "bom", str(plan), "--purchase", "--out", str(tmp_path / "bom.json"), "--catalog", cat,
+                         mechanical=None)
+    assert code == 0 and bom["report"]["plan_status"] == "HAS_ERRORS"
+    below = ids(placement(doc["findings"], BELOW))
+    assert {f["finding_id"] for f in bom["report"]["findings"] if f["severity"] == "ERROR"} == below
+    assert any("ERROR finding" in w and BELOW in w for w in bom["report"]["warnings"]) and "warning: the plan revision has 2 ERROR" in err
+    assert list(json.loads((tmp_path / "bom.json").read_text(encoding="utf-8"))) == ["schema", "schema_version", "lines"]
 
 
 def test_cli_kingslake_derive_check_ready(tmp_path, projects):
@@ -527,10 +572,6 @@ def test_json_api_derive_keck_reports_placement_codes(projects):
          (ABOVE, ("brd-1", "cmp-3")), (ABOVE, ("brd-1", "cmp-4"))])
     checked = json_api.check_assembly_plan(derived["plan"], derived["project"], mechanical, catalog=cat)
     assert checked["ok"] and checked["status"] == derived["status"] and checked["findings"] == derived["findings"]
-    refused = json_api.assembly_plan_bom(derived["plan"], {"purchase": True})
-    assert not refused["ok"] and refused["error"]["code"] == "PLAN_HAS_FINDINGS"
-    bom = json_api.assembly_plan_bom(derived["plan"], {"purchase": True, "allow_errors": True})
-    assert bom["ok"] and bom["report"]["plan_status"] == "HAS_ERRORS" and len(bom["report"]["findings"]) == 2
 
 
 # ------------------------------------------------------------------------------------------------ the anchor-only board

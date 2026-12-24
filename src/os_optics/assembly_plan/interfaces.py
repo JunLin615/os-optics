@@ -44,7 +44,7 @@ from .chain import slot_offset
 from .kernel.assemble import ChainPoses, chain_bodies
 from .kernel.geometry import (IDENTITY, Pose, Vec3, YawBox, cross, dot, norm, overlap_depth, plan_bounds, q_mul, rotate, scale,
                               snap_vec, sub)
-from .kernel.resolve import PLACEMENT_TOLERANCE_MM, SIZE_TOL, _within_limit, board_overhang
+from .kernel.resolve import PLACEMENT_TOLERANCE_MM, SIZE_TOL, board_overhang
 from .mechanical.model import OpticShapeV1
 
 #: A position (mm) and a unit-quaternion dot product this close agree: the plan's number rule rounds positions to 1e-6 mm
@@ -400,11 +400,12 @@ def recentre_footprint(content: AssemblyPlanContentV1, chains: Iterable[Resolved
 
 
 def _board_changes(content: AssemblyPlanContentV1, chains: list[ResolvedChain], context: Any) -> tuple[list[str], list[float]]:
-    """What can bring the design items back onto a board, and the size (mm) of the customer table that holds them: the
-    chains' hardware and every origin but the light sources', with the edge margin. BOARD: a catalog board within the
-    recorded size limit (any board when the limit leaves none, as in derive) holds them after ``set_board`` with
-    ``recentre``. CUSTOMER_TABLE: the table's sides are ones derive accepts, with room for two holes on the recorded
-    table's grid or the default one."""
+    """What can bring the design items back onto a board, and the size (mm) of a customer table that holds them: the
+    chains' hardware and every origin but the light sources', with the edge margin. BOARD: a catalog board (of any size:
+    an edit may choose one beyond the derive's size limit) holds them after ``set_board`` with ``recentre``.
+    CUSTOMER_TABLE: the table's sides are ones derive accepts, with room for two holes on the recorded table's grid or the
+    default one. Derive lays hardware out together with the reserved envelopes, its holders on the holes, so a plan with
+    hardware counts those and one hole pitch to shift the layout by."""
 
     boxes = _chain_boxes(chains)
     hardware = {chain.optic.item_id for chain in chains if chain.complete}
@@ -416,14 +417,14 @@ def _board_changes(content: AssemblyPlanContentV1, chains: list[ResolvedChain], 
     margin = context.kcatalog.policy.board_edge_margin_mm
     recorded = content.derive_options.customer_table
     pitch, edge = DEFAULT_TABLE_GRID_MM if recorded is None else (recorded.pitch_mm, recorded.edge_offset_mm)
-    table = [max(high[k] - low[k] + 2.0 * margin, 2.0 * edge + pitch) for k in (0, 1)]
+    reserved = [box for box in map(envelope_box, content.items if boxes else ()) if box is not None]
+    laid_low, laid_high = plan_bounds([*boxes, *reserved], origins=origins)
+    table = [max(laid_high[k] - laid_low[k] + 2.0 * margin + (pitch if boxes else 0.0), 2.0 * edge + pitch) for k in (0, 1)]
     # recentring puts the middle of its own footprint on the board's, so the farther side of the items decides
     middle = [(centred[0][k] + centred[1][k]) / 2.0 for k in (0, 1)]
     needed = [2.0 * (max(high[k] - middle[k], middle[k] - low[k]) + margin) for k in (0, 1)]
-    boards = context.kcatalog.boards
-    allowed = [b for b in boards if _within_limit(b, content.derive_options.max_board_size_mm)] or boards
     changes = ["PROJECT_POSE"]
-    if any(needed[0] <= b.size_x_mm + SIZE_TOL and needed[1] <= b.size_y_mm + SIZE_TOL for b in allowed):
+    if any(needed[0] <= b.size_x_mm + SIZE_TOL and needed[1] <= b.size_y_mm + SIZE_TOL for b in context.kcatalog.boards):
         changes.append("BOARD")
     if max(table) <= MAX_TABLE_SIZE_MM:
         changes.append("CUSTOMER_TABLE")
@@ -473,7 +474,7 @@ def _placement_findings(content: AssemblyPlanContentV1, board: KBoard | None, ch
             on_a_board = on_a_board or _board_changes(content, chains, context)
             out.append(_finding(_I.PLACEMENT_OUTSIDE_BOARD, items, FindingCheckV1.PLAN_LAYOUT,
                                 details={**common, "outside_by_mm": math.hypot(dx, dy), "outside_axes": axes,
-                                         "changes": on_a_board[0], "table_size_needed_mm": on_a_board[1]}))
+                                         "changes": on_a_board[0], "customer_table_min_size_mm": on_a_board[1]}))
         if z > policy.max_beam_height_mm + tol:
             above = z - policy.max_beam_height_mm
             lowers = beam - above >= policy.min_beam_height_mm - tol and low - above >= -tol

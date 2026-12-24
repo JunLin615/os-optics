@@ -2371,10 +2371,9 @@ def assembly_plan_drawing(plan: Any, project: Any, mechanical: Any, options: Any
 
 @api_method("assembly")
 def assembly_plan_bom(plan: Any, options: Any = None) -> dict[str, Any]:
-    """The design BOM (default) or, with ``options {"purchase": true, "schema_version": "2" | "1", "allow_errors": bool}``,
-    the purchase BOM of a plan revision: ``{"ok", "bom", "report"}`` (the purchase BOM is the body ``order quote`` sends;
-    ``report`` is null for a design BOM). A purchase BOM of a revision with ERROR findings is refused with
-    ``PLAN_HAS_FINDINGS`` unless ``allow_errors`` is true."""
+    """The design BOM (default) or, with ``options {"purchase": true, "schema_version": "2" | "1"}``, the purchase BOM of a
+    plan revision: ``{"ok", "bom", "report"}`` (the purchase BOM is the body ``order quote`` sends; ``report`` is null for
+    a design BOM)."""
 
     from ..assembly_plan import AssemblyPlanError
     from ..assembly_plan.bom import design_bom, purchase_bom
@@ -2384,8 +2383,7 @@ def assembly_plan_bom(plan: Any, options: Any = None) -> dict[str, Any]:
     try:
         revision = AssemblyPlanRevisionV1.model_validate(plan)
         if options.get("purchase"):
-            bom, report = purchase_bom(revision, schema_version=str(options.get("schema_version", "2")),
-                                       allow_errors=options.get("allow_errors") is True)
+            bom, report = purchase_bom(revision, schema_version=str(options.get("schema_version", "2")))
         else:
             bom, report = design_bom(revision), None
     except (AssemblyPlanError, ValidationError) as exc:
