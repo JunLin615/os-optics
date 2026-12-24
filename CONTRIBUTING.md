@@ -131,7 +131,7 @@ A requested `native` or `full` run takes the whole suite on both Python legs. To
 planner locally; it reads the commits and starts nothing:
 
 ```bash
-python3 .github/scripts/ci_plan.py plan --base origin/main
+python3 .github/scripts/ci_plan.py plan --base "$(git merge-base HEAD origin/main)"
 ```
 
 For a change to a package module it names, on Python 3.14 with the locked dependencies:
