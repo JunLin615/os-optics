@@ -341,7 +341,8 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   bound: below). Where nothing of a wavelength (of the plane) arrives, the power is
   `0.0` when that is a
   known zero and `null` when it is not known (`complete` / `power_complete` false), so a reader of the value alone never
-  takes an unknown for 0 W (in tables: an empty field). A target that no traced beam matches is:
+  takes an unknown for 0 W (in tables: an empty field). A wavelength that a second harmonic of unknown power may add to keeps its
+  known power as a `LOWER_BOUND` (PHYSICS_SCOPE P10l). A target that no traced beam matches is:
   * a *known zero* when its source lines were traced completely and none of their untraced light reaches the plane above
     the line's negligible level (`negligible_power_fraction` of its input):
     `power_W` and `coherent_power_W` are `0.0` (code `NO_TRACED_ARRIVAL`; a maximum passes, a minimum fails with that
