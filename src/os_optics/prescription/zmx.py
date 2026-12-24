@@ -10,7 +10,7 @@ from .._vendor.shared_contracts.design_catalog.material_physics import AIR_MODEL
 from .._vendor.shared_contracts.design_catalog.optical_catalog import MAX_ASPHERIC_TERMS
 from .errors import ImportWarning, PrescriptionErrorCode as E, PrescriptionImportError, ProblemList, SourceLocation, refuse
 from .ir import (
-    CONVERSION_DIGITS, MM_PER_UNIT, NM_PER_UM, UNIT_SPELLINGS, VACUUM_WAVELENGTH_QUANTUM_NM, CoatingRef, IrSagShape,
+    CONVERSION_DIGITS, MM_PER_UNIT, NM_PER_UM, UNIT_SPELLINGS, VACUUM_WAVELENGTH_QUANTUM_NM, CoatingRef, IrBreak, IrSagShape,
     IrSurface, MaterialRef, ObjectSpace, Prescription, ReferenceEnvironment, WAVELENGTHS_AIR,
     air_to_vacuum_nm, power_to_mm, reciprocal, to_mm,
 )
@@ -30,7 +30,7 @@ _HEADER_METADATA = set("VERS LANG NOTE PFIL SDMA OMMA ROPD PICB GLRS GSTD NSCD C
 _SURFACE_METADATA = set("COMM HIDE MIRR SLAB POPS TCED TOLE MNET VPAR CHZH".split())
 _FROZEN_SOLVES = {"MAZH", "PZUP", "VDSZ"}
 # Explicit end-of-prescription records. Only known merit, tolerance and inactive configuration records can follow.
-_ANALYSIS = set("BLNK TOL MOFF REAX REAY REAB DIFF OPDC OPDX EFFL RWCE APMN TRAR TRAD TRAE TRAC RAID PARB CONF DMFS OPER RMSW RSCE RSCH REAI REAR SUMM DIVI PROD DIFF MNCG MXCG MNEG MXEG MNCA MXCA MNCT MXCT MNDT MXDT MNGA MXGA MNEA MXEA MNCG MXCG MNAG MXAG MTFA MTFS REAA REAN RANG GLCM GLCZ CSUM".split())
+_ANALYSIS = set("BLNK TOL MOFF REAX REAY REAB DIFF OPDC OPDX EFFL RWCE APMN TRAR TRAD TRAE TRAC RAID PARB CONF DMFS OPER RMSW RSCE RSCH REAI REAR SUMM DIVI PROD DIFF MNCG MXCG MNEG MXEG MNCA MXCA MNCT MXCT MNDT MXDT MNGA MXGA MNEA MXEA MNCG MXCG MNAG MXAG MTFA MTFS REAA REAN RANG GLCM GLCX GLCY GLCZ GLCA GLCB GLCC GLCR CSUM ABSO SINE COSI TANG ASIN ACOS ATAN".split())
 _GLOBAL = set("MODE NAME UNIT GCAT ENVD FTYP XFLN YFLN FWGN WAVM WAVL WWGT PWAV ENPD OBNA FNUM FLOA".split())
 _ZERO_VIGNETTING = {"VDXN", "VDYN", "VCXN", "VCYN", "VANN"}
 # Zemax 6-era names for the field records and the zero-vignetting declarations (same argument layout).
@@ -201,6 +201,8 @@ def _blocks(text: str, warnings: list[ImportWarning], problems: ProblemList) -> 
             elif key == "OBSC" and surfaces:
                 raise record.unsupported("defines a central obscuration; the sequential model has no surface that blocks "
                                          "the centre of the pupil")
+            elif key == "OBDC" and surfaces:
+                current.add(record)
             elif key in _UNMODELLED_HEADER:
                 warnings.append(ImportWarning("SYSTEM_SETTING_NOT_MODELLED", f"{key} states {_UNMODELLED_HEADER[key]}, which the "
                                               "sequential model does not carry; the surfaces, spacings and materials are read as the "
@@ -335,6 +337,10 @@ def _aperture(block: _Block, unit: str) -> tuple[Decimal, Decimal] | None:
         return None
     if "CLAP" in block and "FLAP" in block:
         raise aperture.unsupported("conflicts with a second aperture record")
+    decentre = block.get("OBDC")
+    if decentre is not None and any(decentre.number(i) for i in range(len(decentre.args))):
+        raise decentre.unsupported("decentres the clear aperture on its surface (an off-axis section). Export the parent surface with "
+                                   "a centred aperture, or place the section as a native off-axis mirror")
     if len(aperture.args) > 3 or len(aperture.args) > 2 and aperture.number(2):
         raise aperture.unsupported("has an unsupported aperture flag")
     inner, outer = (to_mm(aperture.number(i), unit) for i in (0, 1))
@@ -539,6 +545,40 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, inciden
                      automatic_mechanical_edge="MEMA" in block and len(block["MEMA"].args) > 1 and block["MEMA"].integer(1) == 0)
 
 
+#: ``PARM`` slots of a ``COORDBRK`` row: decentre X and Y (lens units), tilt about X, Y and Z (degrees), order flag.
+_BREAK_PARAMETERS = 6
+
+
+def _break(block: _Block, unit: str) -> IrBreak:
+    """A coordinate break row (``ir.IrBreak``)."""
+
+    where = block["SURF"].where
+    glass = block.get("GLAS")
+    for key in ("STOP", "COAT", "CLAP", "FLAP", "OEMA"):
+        if key in block:
+            raise block[key].unsupported("on a coordinate break has no surface to act on. State it on a surface row")
+    if glass is not None and glass.word().upper() == "MIRROR":
+        raise glass.unsupported("on a coordinate break has no surface to act on. State it on a surface row")
+    if xdat := block.indexed.get("XDAT"):
+        raise next(iter(xdat.values())).unsupported("has no supported mapping for COORDBRK")
+    parameters = block.indexed.get("PARM", {})
+    values = [Decimal(0)] * _BREAK_PARAMETERS
+    for i, record in parameters.items():
+        if i <= _BREAK_PARAMETERS:
+            values[i - 1] = record.number(1)
+        elif record.number(1):
+            raise record.unsupported(f"parameter {i} has no supported mapping for COORDBRK")
+    spacing = _distance(block.require("DISZ"), unit)
+    if spacing is None:
+        raise refuse(E.THICKNESS_INVALID, "a coordinate break cannot be followed by infinite spacing", block["DISZ"].where)
+    dx, dy, tilt_x, tilt_y, tilt_z, order = values
+    return IrBreak(where.surface, where, to_mm(dx, unit), to_mm(dy, unit), tilt_x, tilt_y, tilt_z, order != 0, spacing)
+
+
+def _is_break(block: _Block) -> bool:
+    return "TYPE" in block and block["TYPE"].word().upper() == "COORDBRK"
+
+
 def read_zmx(text: str, *, default_unit: str = "mm", requested_unit: str | None = None,
              ignore_columns: tuple[str, ...] = ()) -> Prescription:
     if ignore_columns:
@@ -613,15 +653,31 @@ def read_zmx(text: str, *, default_unit: str = "mm", requested_unit: str | None 
     marked = [block["STOP"] for block in blocks[1:-1] if "STOP" in block]
     for extra in marked[1:]:
         problems.add(E.SURFACE_ORDER_INVALID, "the prescription declares multiple stops", extra.where)
-    parsed = []
+    parsed: list[IrSurface] = []
+    breaks: list[IrBreak] = []  # since the last surface
+    previous = None  # the medium record of the last surface (a coordinate break keeps the medium)
     for index, block in enumerate(blocks[1:-1], 1):
         with _collect(problems):
-            previous = blocks[index - 1].get("GLAS")
+            if _is_break(block):
+                item = _break(block, unit)
+                if not item.moves_only_along_z:
+                    breaks.append(item)
+                elif breaks:
+                    breaks[-1] = replace(breaks[-1], thickness_mm=breaks[-1].thickness_mm + item.thickness_mm)
+                elif parsed:
+                    parsed[-1] = replace(parsed[-1], thickness_mm=parsed[-1].thickness_mm + item.thickness_mm)
+                elif object_distance is not None:
+                    object_distance += item.thickness_mm
+                continue
             incident_glass = bool(previous and previous.args and previous.args[0].upper() not in {"AIR", "MIRROR"})
+            previous = block.get("GLAS")
             surf = _surface(block, unit, warnings, incident_glass=incident_glass)
             if surf.thickness_mm is None and index < len(blocks) - 2:
                 raise refuse(E.THICKNESS_INVALID, "an interior surface cannot be followed by infinite spacing", block["DISZ"].where)
-            parsed.append(surf)
+            parsed.append(replace(surf, breaks_before=tuple(breaks)) if breaks else surf)
+            breaks = []
+    if not parsed and not problems:
+        problems.add(E.SURFACE_ORDER_INVALID, "the prescription needs at least one optical surface", obj["SURF"].where)
     _check_records(problems)
     surfaces = tuple(parsed)
     epd_record = header.get("ENPD")
@@ -662,7 +718,10 @@ def read_zmx(text: str, *, default_unit: str = "mm", requested_unit: str | None 
                     f"surface {surf.label} states a clear semi-diameter {surf.clear_semi_diameter_mm} mm, {deficit} mm "
                     f"inside the entrance pupil radius {fit_radius} mm; the pupil radius is used so the marginal ray "
                     "reaches every surface", surf.location))
-                surf = replace(surf, clear_semi_diameter_mm=fit_radius)
+                mechanical = surf.mechanical_semi_diameter_mm
+                if mechanical is not None and surf.clear_semi_diameter_mm <= mechanical < fit_radius:
+                    mechanical = fit_radius  # (the outline the file saved with the same rounding)
+                surf = replace(surf, clear_semi_diameter_mm=fit_radius, mechanical_semi_diameter_mm=mechanical)
             fitted.append(surf)
         surfaces = tuple(fitted)
     return Prescription(
@@ -678,4 +737,5 @@ def read_zmx(text: str, *, default_unit: str = "mm", requested_unit: str | None 
         image_semi_diameter_mm=image_radius, aperture_location=apertures[0].where if apertures else None,
         fields=fields, field_type=field_type, field_location=ftyp.where if ftyp else None, wavelength_location=wave_location,
         field_weights=tuple(header["FWGN"].number(i) for i in range(len(fields))) if "FWGN" in header else (),
+        breaks_before_image=tuple(breaks),
     )

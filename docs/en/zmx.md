@@ -53,6 +53,21 @@ A native Project can leave the side of a glass interval open when its two profil
 surface table marks the first face of that interval with `open_side_wall`. Reading the exported ZMX
 adds an opaque side wall that may block rays. Check `EDGE_AS_OPAQUE_RIM` and the read-back comparison.
 
+## Check a folded or tilted design
+
+`COORDBRK` rows place the elements after them: decentre X and Y, then right-handed tilts about X, Y and Z, or the
+reverse order when `PARM 6` is not 0. The Project gets each element as a tilted or decentred component. A break
+inside one element, such as a wedge written as a tilted face, is refused.
+
+Light in the Project meets whatever stands in its way, so the import follows each field's chief ray and compares
+it with the rows. Read these entries of the report before using the design:
+
+- `SEQUENCE_NOT_FOLLOWED` names a field whose light meets other surfaces. Check the mirror sizes first: a full
+  round mirror can block a beam that the file sends past its used section.
+- `ENTRANCE_PUPIL_NOT_LOCATED` means that a tilted lens or curved mirror stands before the stop. The Project
+  then has no system aperture. Aim the sources yourself if the pupil matters.
+- `IMAGE_APERTURE_BOUNDED` gives the radius of the image observation where another leg passes beside it.
+
 ## Check even aspheres
 
 `EVENASPH` uses `PARM 1..8` for A2 through A16. An A18 term selects `XASPHERE` on export.
