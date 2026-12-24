@@ -55,7 +55,8 @@ def _loss(green=None):
                                      thickness_mm=(2.0,) * len(wavelengths))
 
 
-def _trace(material, polarization_deg=90.0, *, upstream=None, front_scatter=None, extra_sources=(), extra_targets=()):
+def _trace(material, polarization_deg=90.0, *, upstream=None, front_scatter=None, extra_sources=(), extra_targets=(),
+           absorbing=False, extra_observations=()):
     def face(sid, x, nx):
         return PlaneSurface(surface_id=sid, origin_mm=(x, 0.0, 0.0), normal=(nx, 0.0, 0.0),
                             aperture=CircularAperture(radius_mm=5.0), medium_positive="air", medium_negative="BBO",
@@ -64,13 +65,14 @@ def _trace(material, polarization_deg=90.0, *, upstream=None, front_scatter=None
     source = B.laser("L", wavelength_nm=1064.0, waist_radius_mm=0.05, position=(-20.0, 0.0, 0.0), direction=(1.0, 0.0, 0.0),
                      waist_position_z_mm=20.0, polarization=JonesVector.linear(polarization_deg), power_W=1.0)
     slab = EngineeringComponentSnapshot(instance_id="X", pose=B.Pose3D(), surfaces=(face("front", 0.0, -1.0), face("back", 5.0, 1.0)))
-    observation = B.observation_plane("OUT", position=(45.0, 0.0, 0.0), normal=(1.0, 0.0, 0.0), radius_mm=100.0)
+    observation = B.observation_plane("OUT", position=(45.0, 0.0, 0.0), normal=(1.0, 0.0, 0.0), radius_mm=100.0,
+                                      absorbing=absorbing)
     materials, components = (material,), (source, slab)
     if upstream is not None:
         materials = (*materials, upstream)
         window = B.window("window", material=upstream.material_id, position=(-10.0, 0.0, 0.0), thickness_mm=2.0, clear_radius_mm=5.0)
         components = (source, window, slab)
-    project = ProjectSnapshot(materials=materials, components=(*components, *extra_sources), observations=(observation,), targets=(
+    project = ProjectSnapshot(materials=materials, components=(*components, *extra_sources), observations=(*extra_observations, observation), targets=(
         Target(target_id="efficiency", metric="shg_conversion_efficiency", device_id="X", minimum=1e-5),
         Target(target_id="efficiency_alias", metric="nonlinear_conversion_efficiency", device_id="X", minimum=1e-5),
         Target(target_id="exit_power", metric="shg_power_W", device_id="X", minimum=1e-5),
@@ -206,7 +208,8 @@ def test_unknown_harmonic_does_not_hide_an_independent_green_crossing():
     )
     result = _trace(_bbo(bulk_loss=_loss()), extra_sources=(green,), extra_targets=targets)
     by_id = _targets(result)
-    assert by_id["all_green"].status.value == "UNKNOWN" and by_id["all_green"].value is None
+    # (the laser's own light is there whatever the harmonic adds, so it settles the minimum)
+    assert by_id["all_green"].status.value == "PASS" and by_id["all_green"].value == pytest.approx(0.01)
     assert "BULK_LOSS_NOT_ESTABLISHED" in by_id["all_green"].issue_codes
     for name in ("green_path", "green_crossing"):
         exact = by_id[name]
@@ -214,9 +217,68 @@ def test_unknown_harmonic_does_not_hide_an_independent_green_crossing():
         assert "BULK_LOSS_NOT_ESTABLISHED" not in exact.issue_codes
     observation = result.observations[0]
     harmonic = next(line for line in observation.power_by_wavelength if line.wavelength_nm == 532.0)
-    assert harmonic.power_W is None and not harmonic.complete
+    assert harmonic.power_W == pytest.approx(0.01) and not harmonic.complete and harmonic.untraced_power_W is None
     assert excitation_at(observation, 532.0) == (None, {}, "the power of 532.0 nm arriving at the plane is not established")
     whole = irradiance_map(result, "OUT", wavelength_nm=532.0, samples=9)
     assert whole["status"] == "OK" and not whole["map_complete"] and whole["untraced_power_W"] is None
     separate = irradiance_map(result, "OUT", wavelength_nm=532.0, source_id="green", samples=9)
     assert separate["status"] == "OK" and separate["scope"]["source_id"] == "green"
+
+
+def _green_beside_unknown_harmonic(*targets, upstream=None):
+    """10 mW from an independent 532 nm laser on the absorbing plane OUT behind the crystal, 2 mW from another on the
+    off-axis absorbing plane REF before it."""
+    green = B.laser("green", wavelength_nm=532.0, waist_radius_mm=0.5, power_W=0.01, position=(10.0, 2.0, 0.0),
+                    direction=(1.0, 0.0, 0.0))
+    green_ref = B.laser("green_ref", wavelength_nm=532.0, waist_radius_mm=0.5, power_W=0.002, position=(-15.0, 20.0, 0.0),
+                        direction=(1.0, 0.0, 0.0))
+    ref = B.observation_plane("REF", position=(-5.0, 20.0, 0.0), normal=(1.0, 0.0, 0.0), radius_mm=3.0, absorbing=True)
+    return _trace(_bbo(bulk_loss=_loss()), upstream=upstream, extra_sources=(green, green_ref), extra_targets=targets,
+                  absorbing=True, extra_observations=(ref,))
+
+
+@pytest.mark.parametrize(("plane", "limit", "status", "established"), [
+    pytest.param("OUT", {"minimum": 0.005}, "PASS", 0.01, id="minimum-below-established"),
+    pytest.param("OUT", {"maximum": 0.005}, "FAIL", 0.01, id="maximum-below-established"),
+    pytest.param("OUT", {"minimum": 0.020}, "UNKNOWN", 0.01, id="minimum-inside-interval"),
+    pytest.param("OUT", {"maximum": 2.0}, "PASS", 0.01, id="maximum-above-all-emitted"),
+    pytest.param("REF", {"minimum": 0.001}, "PASS", 0.002, id="plane-before-crystal"),
+])
+def test_established_power_bounds_a_target_beside_an_unknown_harmonic(plane, limit, status, established):
+    result = _green_beside_unknown_harmonic(
+        Target(target_id="green", metric="power_W", observation_id=plane, wavelength_nm=532.0, **limit))
+    (row,) = result.nonlinear_conversions
+    assert row.status.value == "UNKNOWN" and row.harmonic_power_W is None
+    target = _targets(result)["green"]
+    assert target.status.value == status and target.value == pytest.approx(established)
+    assert "BULK_LOSS_NOT_ESTABLISHED" in target.issue_codes
+    basis = target.value_basis["value"]
+    assert basis.kind.value == "LOWER_BOUND"
+    (omitted,) = basis.omitted
+    assert omitted.code == "BULK_LOSS_NOT_ESTABLISHED"
+    assert omitted.upper == pytest.approx(row.converting_power_W, rel=1e-12)
+    observation = next(o for o in result.observations if o.observation_id == plane)
+    line = next(s for s in observation.power_by_wavelength if s.wavelength_nm == 532.0)
+    assert line.power_W == pytest.approx(established) and not line.complete
+    assert line.value_basis["power_W"].kind.value == "LOWER_BOUND"
+    assert [part.code for part in line.value_basis["power_W"].omitted] == ["BULK_LOSS_NOT_ESTABLISHED"]
+
+
+def test_unknown_harmonic_of_an_unknown_pump_is_bounded_by_the_launched_power():
+    window = ConstantIndexMaterial(material_id="G", refractive_index=1.5, valid_wavelength_nm=(400.0, 1100.0))
+    result = _green_beside_unknown_harmonic(
+        Target(target_id="green", metric="power_W", observation_id="OUT", wavelength_nm=532.0, maximum=2.0), upstream=window)
+    (row,) = result.nonlinear_conversions
+    assert row.status.value == "UNKNOWN" and row.converting_power_W is None
+    target = _targets(result)["green"]
+    assert target.status.value == "PASS" and target.value == pytest.approx(0.01)
+    assert target.value_basis["value"].omitted[0].upper == pytest.approx(1.0)
+
+
+def test_unknown_harmonic_withholds_the_coherent_sum():
+    # The harmonic's field may lower the sum as well as raise it.
+    result = _green_beside_unknown_harmonic(
+        Target(target_id="green", metric="coherent_power_W", observation_id="OUT", wavelength_nm=532.0, minimum=0.005))
+    target = _targets(result)["green"]
+    assert target.status.value == "UNKNOWN" and target.value is None
+    assert target.issue_codes == ("BULK_LOSS_NOT_ESTABLISHED",)

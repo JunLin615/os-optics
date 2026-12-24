@@ -669,7 +669,8 @@ def complete_power_by_wavelength(observations: list[ObservationResult], budget: 
     bound; above that level it leaves the power incomplete (its possible return). A traced value on the geometric pupil-sample basis
     (``ObservationResult.power_sampling_resolution_W``) is a sampled value whose resolution is no proven bound: no upper
     bound is taken from it. On an absorbing plane the bound is at most the lines' launched power: each watt is absorbed
-    once (``capped_by_launch``). A harmonic whose generation is unknown opens its spectral total. The pump ledger
+    once (``capped_by_launch``). A harmonic whose generation is unknown opens its spectral total: the row keeps the light
+    that arrives without it, is not complete and has no ``untraced_power_W``. The pump ledger
     already carries the unresolved energy. Its share at the harmonic wavelength or at this plane is not established.
     Individual traced arrivals still report their power."""
     by_wavelength: dict[float, list] = {}
@@ -703,9 +704,12 @@ def complete_power_by_wavelength(observations: list[ObservationResult], budget: 
                 matching = [w for w in by_reported_wavelength if abs(w - harmonic_nm) <= cfg.interference_wavelength_tol_nm]
                 for wavelength in matching or [harmonic_nm]:
                     previous = by_reported_wavelength.get(wavelength)
+                    known = received.get(wavelength) or None  # (the light that arrives without the harmonic; none: not a zero)
                     by_reported_wavelength[wavelength] = SpectralPower(
-                        wavelength_nm=wavelength, power_W=None, complete=False, untraced_power_W=None,
-                        power_out_of_scope_at=previous.power_out_of_scope_at if previous is not None else ())
+                        wavelength_nm=wavelength, power_W=known, complete=False, untraced_power_W=None,
+                        power_out_of_scope_at=previous.power_out_of_scope_at if previous is not None else (),
+                        value_basis=None if known is None else {
+                            "power_W": _open_harmonic_basis((previous.value_basis or {}).get("power_W") if previous is not None else None)})
             spectral = list(by_reported_wavelength.values())
             extra = []
         overall = plane_fate(obs, budget.lines, cfg, reach)
@@ -751,6 +755,17 @@ def complete_power_by_wavelength(observations: list[ObservationResult], budget: 
             "power_by_wavelength": tuple(sorted(spectral + extra, key=lambda s: s.wavelength_nm)), "total_power_W": total,
             "power_complete": overall.complete and overall.faint_accounted, "untraced_power_W": overall.untraced_W}))
     return out
+
+
+def _open_harmonic_basis(entry: ValueBasis | None) -> ValueBasis:
+    """``entry`` of a line's power that a harmonic of unestablished power may add to: the value is a lower end, or stays an
+    estimate where ``entry`` does not leave it one, and the harmonic is a part it does not count."""
+    harmonic = Omitted(part=OmittedPart.OUT_OF_MODEL, code=ErrorCode.BULK_LOSS_NOT_ESTABLISHED.value)
+    if entry is None:
+        return ValueBasis(kind=ValueKind.LOWER_BOUND, omitted=(harmonic,))
+    lower_end = entry.kind in (ValueKind.MODEL, ValueKind.LOWER_BOUND)
+    return entry.model_copy(update={"kind": ValueKind.LOWER_BOUND if lower_end else ValueKind.ESTIMATE,
+                                    "omitted": (*entry.omitted, harmonic)})
 
 
 def open_power_basis(obs: ObservationResult, fate: LineFate, budget: PowerBudget, total: float | None, upper: float | None,
