@@ -1995,7 +1995,22 @@ quantity with its status: `MODELED`, `EXTERNALLY_CHARACTERIZED` (a stated parame
 `missing` (`validation/detection.py`; `os-optics results detection`, json_api `run_results` kind `detection`).
 
 * Responsivity `R(lambda) = QE(lambda) q lambda / (h c)` A/W, from the stated quantum-efficiency table (linear between rows,
-  unavailable outside them: `WAVELENGTH_OUTSIDE_QE_TABLE`). Photocurrent `I = sum R(lambda_k) P_k`.
+  not stated outside them). Photocurrent `I = sum R(lambda_k) P_k` over the light the table covers.
+* Light outside the table. Its power is known, its quantum efficiency is not: it gives at least 0 and at most
+  `A = sum q lambda_k / (h c) P_k` of photocurrent (a quantum efficiency of 1). Where the table covers part of the light, the
+  photocurrent is that part's, a `LOWER_BOUND` whose entry names `WAVELENGTH_OUTSIDE_QE_TABLE` with `upper` = `A`. What follows
+  for the rest is each quantity's own:
+  * the noises rise with the photocurrent, and so does the SNR (`d ln SNR / d ln I = 1 - q I / (2 q I + floor^2)`, at least
+    1/2: the added shot noise never outweighs the added signal): `LOWER_BOUND`;
+  * `noise_equivalent_power_W_per_rtHz` is the floor over `I / P`, and `P` counts all the light: `UPPER_BOUND`;
+  * `modulated_photocurrent_A` and `lock_in_signal_A` read modulated light only: `LOWER_BOUND` where such light is outside the
+    table (`upper` = its share of `A`), the model's values where none is;
+  * `lock_in_snr` rises with modulated current (`d ln SNR / d I_mod = 1 / I_mod - q w / (2 q (I_steady + w I_mod) + floor^2) > 0`)
+    and falls with steady current, and is not monotone in the current of a source modulated in part: `ESTIMATE`, with the
+    interval below.
+
+  Where the table covers none of the light there is no number to report: the quantities that read the photocurrent are
+  `UNAVAILABLE` (`WAVELENGTH_OUTSIDE_QE_TABLE`).
 * Bandwidth (`electrical.bandwidth_Hz`): `FIRST_ORDER_3DB`, the -3 dB frequency `f_c` of a single-pole response, whose
   noise-equivalent bandwidth is `B = pi f_c / 2`; or `NOISE_EQUIVALENT`, `B` itself.
 * Noise (one-sided densities, A^2/Hz, white): the light's shot noise `2 q I`; the dark floor, stated once -- a noise-equivalent
@@ -2035,39 +2050,65 @@ quantity with its status: `MODELED`, `EXTERNALLY_CHARACTERIZED` (a stated parame
   * `peak_photocurrent_within_linear_range` (where the detector states `electrical.saturation_current_A`): the peak
     photocurrent -- the open state of a chopped source, `I + m I_m` for a SINE of depth `m` -- is at most the stated linear
     range; above it every quantity that reads the photocurrent is `UNAVAILABLE` (`PHOTOCURRENT_ABOVE_LINEAR_RANGE`). Without
-    a stated saturation current the photocurrent is taken as linear at any power, and its `basis` says so.
+    a stated saturation current the photocurrent is taken as linear at any power, and its `basis` says so. `within` is null
+    where the photocurrent counted holds it and light not counted (light that may add, light outside the
+    quantum-efficiency table, a power out of model scope) may pass it.
 
   The light-dependent quantities are computed from the traced light the plane counts: on a plane whose power is `KNOWN` or
-  `KNOWN_ZERO` they are the model's values; on a lit plane whose power is `BOUNDED` or `UNKNOWN` (light the trace does not
-  count may add, part of a beam is taken before the plane, an annular beam is counted whole) each carries
+  `KNOWN_ZERO` they are the model's values, light outside the quantum-efficiency table apart; on a lit plane whose power is
+  `BOUNDED`, `UNKNOWN` or `OUT_OF_MODEL_SCOPE` (light the trace does not
+  count may add, part of a beam is taken before the plane, an annular beam is counted whole, a beam's power is not the
+  model's behind a surface) each carries
   `value_basis["value"]`: the plane's entry merged with the detector's own. The power, the photocurrent, the noise currents,
   `detector_snr` and the lock-in's modulated current, signal and noise rise with the light and keep the kind of the plane's
   power (`LOWER_BOUND` where light may add); `lock_in_snr` is an `ESTIMATE` (added light raises it when modulated, lowers it
   when steady), and so is `noise_equivalent_power_W_per_rtHz` when the run launches more than one wavelength. With a stated
   `saturation_current_A`, the peak photocurrent with the light that may add (at a quantum efficiency of 1 at the longest
   launched wavelength) must stay within it; where it does not, or nothing bounds that light, the quantities that read the
-  photocurrent are `ESTIMATE` with the check `peak_photocurrent_A`. A target on `detector_snr` or `lock_in_snr` is graded on
-  the interval the quantity lies in where that light is bounded. `detector_snr`: its lower end is the traced value on a
+  photocurrent are `ESTIMATE` with the check `peak_photocurrent_A`. The same holds for light outside the
+  quantum-efficiency table at its largest photocurrent.
+
+  A quantity states where it lies in `interval` (`PROVEN` under the detector model; `upper` null where nothing bounds it), and a
+  target on `detector_snr` or `lock_in_snr` is graded on that interval. It is absent where nothing moves the value, where the
+  plane's power is an `ESTIMATE`, where a check is open and where nothing bounds the light not followed (the entry's kind then
+  says what is proven). `D` is the most photocurrent light that may add brings (a quantum efficiency of 1 at the longest
+  launched wavelength), `A_s` and `A_m` the steady and modulated shares of `A`. The photocurrent lies in `[I, I + A + D]`, and
+  the noises and the SNR between their values at those ends. `lock_in_snr` lies between the traced signal over the noise
+  with `A_s + D` more steady current, and its value with `A_m + D` more modulated current and no more steady current.
+  Light left out as negligible counts in `D`: it changes no value and no entry, and on a plane of the model's value the
+  interval is all that states it. `detector_snr`: its lower end is the traced value on a
   plane of the model's value or one whose power is a lower end (light may add); on a plane whose power is an upper end (a share taken before it, an
   annular beam counted whole) and whose fate is complete, it is the SNR of the least power the plane's entry allows -- the
   taken shares and the annular misses removed, at the largest responsivity -- and 0 where that entry omits or assumes
   anything else; there the interval up to the traced value holds and is graded with or without light left out as
   negligible, which only widens its upper end. Its upper end is the SNR with that light's largest photocurrent (a quantum efficiency of 1 at the longest
   launched wavelength); there is none where nothing bounds that light or where a check it may leave open applies
-  (`peak_photocurrent_A`, a `SQUARE` chop above the band), those checks carried in the target's `validity`.
+  (`peak_photocurrent_A`, a `SQUARE` chop above the band), those checks carried in the target's `validity`; where such a check
+  applies the lower end is 0 as well, on every plane, because the detector model may not hold.
   `lock_in_snr`: from that photocurrent taken as steady to it taken as modulated, on a plane of the model's value or one
   whose power is a lower end; on a plane whose power is an upper end it is graded with its entry, which carries light left
   out as negligible as the stated truncation (`BELOW_NEGLIGIBLE_LEVEL`, how far that light may move the value either way)
   beside the plane's cause, with `FAINT_LIGHT_BOUNDED` among its codes.
-  `PLANE_POWER_NOT_KNOWN` stays where no traced light of known power is on the plane while light may arrive, where the
-  power is out of model scope and where the plane bounds did not run. Not modelled: 1/f noise, internal gain and
+  A plane whose power is out of model scope. The detector follows its plane: the plane reports its number as an
+  `ESTIMATE` with the cause, and the detector's numbers of that power are estimates with the same cause, `power_state`
+  staying the plane's. They have no interval (nothing says how far a chief ray's power is off, or which way), a stated linear
+  range is not decided by them, and a target on `detector_snr` or `lock_in_snr` is `OUT_OF_MODEL_SCOPE` as a `power_W` target
+  of the plane is. A noise-equivalent power at one wavelength does not depend on the power and stays the model's value.
+
+  A plane whose bounds did not run. The detector does not follow its plane: the plane keeps its traced power as a
+  `LOWER_BOUND` (`NOT_ACCOUNTED`), and no detection is computed. The detection is a product of the plane bounds, because its
+  linear range, its open-state condition and its intervals are decided by the light that may add, which only they bound; a
+  detection query, a target or a reading says `NOT_COMPUTED` and names the capability `plane_bounds`, which gives the answer.
+
+  `PLANE_POWER_NOT_KNOWN` stays where no traced light of known power is on the plane while light may arrive. Not modelled: 1/f noise, internal gain and
   excess noise (APD, PMT), amplifier voltage noise, ADC quantization, the shape of the photocurrent's saturation and
   nonlinearity, the settling of the output filter, harmonic or square-wave references, heterodyne (beat-note) detection and
   balanced detection.
 * Sampled light: where the plane's light holds a sample's sampled rays, every quantity that reads them carries
   `sampling_relative_sigma`, `sum_k |d ln Q / d P_k| sigma_k` with `sigma_k = collection_fraction_sigma x emitted_W` of each
   sampled line (to first order; the lines' errors added linearly, the lines of one emitter being the same rays). Like that
-  sigma it is an upper guide; targets are graded on the value, as every sampled power is.
+  sigma it is an upper guide; targets are graded on the value, as every sampled power is, and an `interval` reads the sampled
+  powers as the value does.
 * Targets: `detector_bandwidth_Hz` (the stated bandwidth), `detector_snr` and `lock_in_snr` read the target plane's detection
   (all its light: a target on them selects no source or wavelength). A quantity that is not available makes the target
   `UNKNOWN` with `DETECTION_QUANTITY_UNAVAILABLE` and the reason; a plane without `detection`, or `lock_in_snr` without a
