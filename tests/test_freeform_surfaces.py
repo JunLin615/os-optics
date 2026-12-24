@@ -881,3 +881,17 @@ def test_a_zernike_surface_beyond_its_normalization_radius_is_the_stated_polynom
     expected = float(Decimal(5)) - 80.0 + math.sqrt(6400.0 - r2) + 0.02 * math.sqrt(3.0) * (2.0 * r2 / 64.0 - 1.0)
     assert z == pytest.approx(expected, abs=1e-9)
     assert not [i for i in beyond.result.issues if "NORMALIZATION" in i.code.value]
+
+
+@pytest.mark.parametrize("name", SHAPES)
+def test_the_balls_that_hold_a_surface_reach_its_real_depth(name):
+    """A freeform's own terms count in the depth that decides whether light can still reach the surface."""
+    from os_optics.optics.rays.decisions import _surface_balls
+
+    options, kind, base = SHAPES[name]
+    face = _surface(kind(**options), **base)
+    balls = _surface_balls(face)
+    turn = np.arange(4) * 0.5 * math.pi
+    a, b = 6.0 * np.cos(turn), 6.0 * np.sin(turn)
+    for x, y, z in zip(a, b, ff.sag_at(face, a, b), strict=True):
+        assert min(abs(float(centre[2]) - z) for centre, _ in balls) < 1e-12, (x, y)

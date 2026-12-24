@@ -22,6 +22,7 @@ from ..optics.materials.library import MaterialLibrary
 from ..optics.polarization.interface import interface_amplitudes, interface_fresnel
 from ..optics.polarization.jones import apply_interface, s_axis
 from ..optics.surfaces.conic import bounded_root, sqrt_term
+from ..optics.surfaces.freeform import radial_quadratic
 from ..optics.surfaces.geometry import Hits, intersect, support_of
 from ..optics.surfaces.interaction import RefractionResult, refract
 from ..optics.surfaces.rim import RoundWalls
@@ -74,8 +75,9 @@ class Pupil:
     def failures(self) -> int:
         failures = 0
         for face in self.faces:
-            if face.sag_stats is not None:
-                failures += face.sag_stats.non_converged_rays
+            stats = face.freeform.stats if face.freeform is not None else face.sag_stats
+            if stats is not None:
+                failures += stats.non_converged_rays
         return failures
 
     def _profile_limits(self) -> tuple[tuple[float, float, float], ...]:
@@ -93,9 +95,9 @@ class Pupil:
             elif face.geometry == "sag":
                 lo, hi = sag_bounds(face, r)
                 # |c| r / S and every absolute polynomial slope term increase towards the edge.
-                bound = replace(face, curvature=abs(face.curvature), coefficients=tuple(map(abs, face.coefficients)))
+                bound = replace(face, curvature=abs(face.curvature), coefficients=tuple(map(abs, face.coefficients)), freeform=None)
                 rr = np.array([r * r])
-                slope = float(2 * r * sag_ds(bound, rr, sqrt_term(bound, rr)[0])[0])
+                slope = float(2 * r * (sag_ds(bound, rr, sqrt_term(bound, rr)[0])[0] + abs(radial_quadratic(face) or 0.0)))
             centre = float(dot(_vertex(face) - self.image.origin, self.axis))
             axial = float(dot(face.normal, self.axis))
             spread = tol + (support.p1 + tol) * float(np.linalg.norm(np.cross(face.normal, self.axis)))
@@ -184,14 +186,13 @@ def direct_pupil(request: ValidationRequest, observation_id: str, half_angle_deg
         delta = _vertex(s) - image.origin
         after = _vertex(faces[i + 1]) if i + 1 < len(faces) else image.origin
         if (s.interaction.kind not in ("refract", "aperture_stop") or s.interaction.scatter is not None
-                or s.cylindrical or s.facet is not None or s.freeform is not None or s.linear
+                or s.cylindrical or s.facet is not None or radial_quadratic(s) is None or s.linear
                 or not _centred_circle(ap) or (s.outline is not None and not _centred_circle(s.outline))
                 or np.linalg.norm(delta - dot(delta, axis) * axis) > cfg.aperture_edge_tol_mm
                 or np.linalg.norm(np.cross(s.normal, axis)) > cfg.unit_vector_tol
                 or dot(after - _vertex(s), axis) <= cfg.ray_min_advance_mm):
             raise _scope(f"{s.surface_id}: expected ordered coaxial circular refractors and stops before the image")
-        if s.coefficients:
-            faces[i] = replace(s, sag_stats=SolverStats())
+        faces[i] = with_solver_stats(s)
         before_id, after_id = (s.medium_neg, s.medium_pos) if dot(s.normal, axis) > 0 else (s.medium_pos, s.medium_neg)
         if not media:
             media.append(before_id)
@@ -201,6 +202,14 @@ def direct_pupil(request: ValidationRequest, observation_id: str, half_angle_deg
     if media[0] != media[-1] or media[-1] != image.medium_pos:
         raise _scope("the object and image must be in the same ambient medium")
     return Pupil(cfg, library, image, axis, tuple(faces), tuple(media), math.cos(math.radians(half_angle_deg)), hood)
+
+
+def with_solver_stats(face: SurfaceG) -> SurfaceG:
+    """The face with its own fresh record of the intersections its solver leaves open."""
+
+    if face.freeform is not None:
+        return replace(face, freeform=replace(face.freeform, stats=SolverStats()))
+    return replace(face, sag_stats=SolverStats()) if face.coefficients else face
 
 
 @dataclass(frozen=True)
