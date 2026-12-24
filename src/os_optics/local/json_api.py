@@ -942,7 +942,7 @@ def catalog_materials() -> dict[str, Any]:
 
 #: The filters of ``catalog_find_materials`` (a list) and its options with ``name`` (one name resolved).
 MATERIAL_QUERY_KEYS = ("manufacturer", "designation", "loose", "search", "covers_nm", "wavelength_nm", "with_bulk_loss", "availability",
-                       "at_nm", "band_nm", "thickness_mm", "temperature_c", "offset", "limit")
+                       "nd", "vd", "at_nm", "band_nm", "thickness_mm", "temperature_c", "offset", "limit")
 MATERIAL_LOOKUP_KEYS = ("name", "manufacturer", "glass_catalogs", "at_nm", "band_nm", "thickness_mm", "temperature_c")
 
 
@@ -953,7 +953,7 @@ def catalog_find_materials(query: Any = None) -> dict[str, Any]:
 
     Without ``name``: the published materials matching every filter (``list_materials``) -- ``manufacturer``,
     ``designation``, ``loose``, ``search``, ``covers_nm`` ``[min, max]`` or ``wavelength_nm``, ``with_bulk_loss``,
-    ``availability``, ``offset``, ``limit`` -> ``{"ok": True, catalog_version, schema_version, total, offset, limit, filters,
+    ``availability``, ``nd`` ``[min, max]``, ``vd`` ``[min, max]``, ``offset``, ``limit`` -> ``{"ok": True, catalog_version, schema_version, total, offset, limit, filters,
     materials}``. With ``name``: that name resolved as prescription import does (``lookup_material``; ``MAKER:DESIGNATION``
     and ``ID:<id>`` accepted; options ``manufacturer``, ``glass_catalogs``) -> ``{"ok": True, catalog_version, resolution,
     material}``, or for an unknown / ambiguous name ``resolution.resolved`` null with ``candidates`` and ``next_step``.
