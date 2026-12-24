@@ -231,6 +231,9 @@ Contacts within the aperture tolerance are `TOUCHING`. Rounding allowances are f
 - Thin separate parts of the light at a sensor point. The survey samples direction cosines 0.03 apart, so a narrower ring from the outer zone of a
   strongly aberrated lens can fall between its samples. The stated irradiance then lacks it.
 
+For the MTF on the sensor of a system with mirrors, or of a run's own beams, use [`results imaging`](RESULTS_AND_EXPORT.md#imaging-analysis)
+with `"image_plane": "OBSERVATION"`.
+
 ## Checks
 
 - [The oracle comparison](../../tests/test_sensor_imaging_oracle.py) runs a cemented doublet with two tilted and decentred
