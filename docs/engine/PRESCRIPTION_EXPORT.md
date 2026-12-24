@@ -62,7 +62,8 @@ position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or
 - A `SURFACE_SEQUENCE` model may have transmitting surfaces, glass media, and Project air between elements.
   Spherical, conic and even aspheric profiles are supported. EVENASPH holds A4 to A16. XASPHERE also carries A18.
   An `r^2` term counts when it is
-  written as the rotationally symmetric XY polynomial that an import makes of it.
+  written as the rotationally symmetric XY polynomial that an import makes of it. A surface with a diffractive phase is
+  refused (`SURFACE_TYPE_UNREPRESENTABLE`).
 - An `APERTURE_STOP` model may have a circular opening in a round plate.
 - Field sources must be Gaussian beams pointing toward +Z. A source that points backward or across the axis is
   refused (`FIELDS_UNDETERMINED`), for a finite object as for one at infinity, whether or not the read-back runs.

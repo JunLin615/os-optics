@@ -78,5 +78,24 @@ os-optics surface sag project.json --surface S1 --at 0,3,6,9,12,13.8,14.2
 `sag_mm` 按输入顺序列出矢高，单位为毫米。默认沿局部 Y 轴读取，使用 `--axis X` 可改读 X 截面。
 面名重复时可用 `--component LENS --surface L1-S1` 指定实例和成员面。所有点都须落在通光孔径内或边界上。
 
+## 核对衍射面
+
+`BINARY_2` 会导入为带衍射相位的偶次非球面。`PARM 0` 是衍射级次，`XDAT 1` 是项数，`XDAT 2` 是归一化半径，
+从 `XDAT 3` 起依次是 (r/R)²、(r/R)⁴ 等各项的弧度系数。各波长的焦距、光线和波前都按这一级次计算。
+
+文件不含浮雕深度，因此导入时会报告 `DIFFRACTIVE_RELIEF_NOT_STATED`，运行只给出透射功率的上限。
+要得到各波长的衍射效率，请在保存的 Project 中为该面写明浮雕：
+
+```json
+"diffractive": {
+  "normalization_radius_mm": "10", "coefficients_rad": ["-300", "5.2"], "order": 1,
+  "relief": {"design_wavelength_nm": "4000", "levels": 16}
+}
+```
+
+连续浮雕不写 `levels`。也可以用 `depth_um` 代替 `design_wavelength_nm`。若用 `"ideal_efficiency": true` 代替 `relief`，
+则认为透射光全部进入该级次。其他级次的光不做追迹，在功率预算中列为 `UNTRACED_DIFFRACTION_ORDERS`。
+像质结果不包含这部分光形成的杂光背景。
+
 有效项缺失、求解方式不受支持或阶次超出表达范围时，错误信息会给出原始位置。
 详见[读取规则](../engine/PRESCRIPTION_IMPORT.md#reading-zmx)与[导出报告](../engine/PRESCRIPTION_EXPORT.md)。

@@ -44,6 +44,7 @@ The format:
   also ``a1`` / ``axicon``), ``cylinder_axis``, ``stop``, ``coating``, ``type``, ``glass_manufacturer`` (also
   ``manufacturer``, ``glass_maker``, ``glass_catalog``: the maker or catalogue of the row's glass),
   ``comment``, ``norm_radius``, ``sag_terms``, ``radius_x``, ``conic_x``, ``radius_of_rotation`` (two-variable sag shapes, below)
+  ``phase_terms``, ``diffraction_order``, ``relief_design_nm``, ``relief_depth_um``, ``relief_levels`` (a diffractive phase, below)
   and ``decenter_x`` / ``decenter_y`` / ``tilt_x`` / ``tilt_y`` / ``tilt_z`` (accepted only when blank or zero);
 * two-variable sag shapes, chosen by ``type``:
 
@@ -55,7 +56,12 @@ The format:
   - ``BICONIC``: ``radius`` and ``conic`` state the section along Y, ``radius_x`` and ``conic_x`` the one along X;
   - ``TOROIDAL`` (also ``TOROID``): ``radius``, ``conic`` and the ``sag_terms`` ``Y2=1e-4; Y4=-2e-7`` (``alpha_i`` of ``y^(2i)``, in the
     file's unit to the power ``1 - 2i``) state the curve in the YZ plane, ``radius_of_rotation`` the distance from the vertex
-    to the axis it turns about (blank or ``inf``: no rotation).
+    to the axis it turns about (blank or ``inf``: no rotation);
+* a diffractive phase on a glass surface, chosen by ``type`` ``DIFFRACTIVE`` (also ``DIFFRACT``, ``BINARY``, ``BINARY_2``, ``DOE``,
+  ``KINOFORM``): ``phase_terms`` ``A1=-300; A2=5.2`` are the radians that multiply ``(r / R)^2``, ``(r / R)^4`` ..., ``norm_radius`` is
+  ``R``, ``diffraction_order`` the traced order (blank: 1). The profile is the row's ``radius``, ``conic`` and ``a4`` .. as usual. The
+  relief gives the light in the order: ``relief_design_nm`` is the vacuum wavelength it is blazed for, or ``relief_depth_um``
+  its depth, and ``relief_levels`` its number of steps (blank: a continuous slope). Without one the power is only bounded.
 * the ``material`` cell names the medium after the surface: blank or ``AIR`` for the Project's air,
   ``VACUUM`` for an evacuated gap (index 1 regardless of environment), a material ``[materials]`` defines, or a published glass (``glass.py`` resolves it with the shared resolver): its stable id (``SCHOTT_F5``), its
   exact designation (``S-FPL53``, ``D-K9-25``) or a documented alias; ``MAKER:DESIGNATION`` (``SCHOTT:F5``, the same as
@@ -96,7 +102,9 @@ from .._vendor.shared_contracts.design_catalog.material_physics import (
     STANDARD_PRESSURE_PA,
     STANDARD_TEMPERATURE_C,
 )
-from .._vendor.shared_contracts.design_catalog.optical_catalog import DECIMAL_CONTEXT
+from .._vendor.shared_contracts.design_catalog.optical_catalog import (
+    DECIMAL_CONTEXT, MAX_DIFFRACTIVE_ORDER, MAX_DIFFRACTIVE_TERMS, MAX_RELIEF_LEVELS,
+)
 from .ir import (
     LAW_AIR,
     LAW_VACUUM,
@@ -112,6 +120,7 @@ from .ir import (
     CoatingNode,
     CoatingRef,
     ConstantIndexDefinition,
+    IrDiffractive,
     IrSagShape,
     IrSurface,
     MaterialDefinition,
@@ -150,9 +159,11 @@ ASPHERIC_COLUMNS = ("a4", "a6", "a8", "a10", "a12", "a14", "a16", "a18")
 ZERO_ONLY_COLUMNS = ("decenter_x", "decenter_y", "tilt_x", "tilt_y", "tilt_z")
 #: Columns of the two-variable sag shapes.
 SHAPE_COLUMNS = ("norm_radius", "sag_terms", "radius_x", "conic_x", "radius_of_rotation")
+#: Columns of a diffractive phase (with ``norm_radius``).
+PHASE_COLUMNS = ("phase_terms", "diffraction_order", "relief_design_nm", "relief_depth_um", "relief_levels")
 SURFACE_COLUMNS = ("surface", "type", "radius", "curvature", "thickness", "material", "semi_diameter", "mech_semi_diameter",
                    "conic", "a2", *ASPHERIC_COLUMNS, "linear_sag", "cylinder_axis", "stop", "coating", "comment", *SHAPE_COLUMNS, *ZERO_ONLY_COLUMNS,
-                   "glass_manufacturer")
+                   "glass_manufacturer", *PHASE_COLUMNS)
 SURFACE_ALIASES = {
     "surf": "surface", "label": "surface", "surface_type": "type", "r": "radius", "roc": "radius", "c": "curvature",
     "curv": "curvature", "t": "thickness", "thick": "thickness", "distance": "thickness", "glass": "material",
@@ -200,8 +211,9 @@ BICONIC_TYPES = frozenset({"BICONIC"})
 TOROID_TYPES = frozenset({"TOROIDAL", "TOROID"})
 SHAPE_TYPES = ZERNIKE_NOLL_TYPES | ZERNIKE_FRINGE_TYPES | XY_TYPES | BICONIC_TYPES | TOROID_TYPES
 EVEN_TYPES = frozenset({"EVENASPH", "EVEN_ASPHERE", "ASPHERE", "ASPHERIC"})
+DIFFRACTIVE_TYPES = frozenset({"DIFFRACTIVE", "DIFFRACT", "BINARY", "BINARY_2", "DOE", "KINOFORM"})
 SUPPORTED_TYPES = frozenset({"", "STANDARD", "SPHERE", "SPHERICAL", "PLANE", "FLAT", "CONIC",
-                             "CYLINDER", "CYLINDRICAL", "AXICON", "CONE"}) | EVEN_TYPES | SHAPE_TYPES
+                             "CYLINDER", "CYLINDRICAL", "AXICON", "CONE"}) | EVEN_TYPES | SHAPE_TYPES | DIFFRACTIVE_TYPES
 AXICON_TYPES = frozenset({"AXICON", "CONE"})
 CYLINDER_TYPES = frozenset({"CYLINDER", "CYLINDRICAL"})
 PLANE_TYPES = frozenset({"PLANE", "FLAT"})
@@ -213,7 +225,7 @@ UNSUPPORTED_TYPE_PREFIXES = (
     (("COORDBRK", "COORDINATE_BREAK", "DECENTER", "TILT"), "a coordinate break (decentre / tilt)"),
     (("NSC", "NON_SEQUENTIAL", "NONSEQ"), "a non-sequential surface"),
     (("GRIN", "GRADIENT", "GRADIUM"), "a gradient-index medium"),
-    (("DIFFRACT", "GRATING", "BINARY", "HOLOGRAM", "DOE", "KINOFORM"), "a diffractive surface"),
+    (("DIFFRACT", "GRATING", "BINARY", "HOLOGRAM", "DOE", "KINOFORM"), "a diffractive surface other than a rotationally symmetric phase on a glass surface (type DIFFRACTIVE)"),
     (("PARAXIAL",), "an ideal paraxial surface (declare an IDEAL_THIN_LENS model instead)"),
     (("ODD", "EXTENDED", "QTYPE", "Q_TYPE", "CHEBYSHEV", "FREEFORM"),
      "a profile other than plane, sphere, conic, even asphere, axicon, cylinder, Zernike, XY polynomial, biconic or toroid (an odd "
@@ -232,6 +244,7 @@ SECTION_PATTERN = re.compile(r"^\[\s*([A-Za-z_]+)\s*\]$")
 DIRECTIVE_PATTERN = re.compile(r"^#!\s*([A-Za-z_]+)\s*=\s*(.*?)\s*$")
 ZERNIKE_TERM_PATTERN = re.compile(r"^Z([0-9]+)$", re.IGNORECASE)
 XY_TERM_PATTERN = re.compile(r"^X([0-9]+)Y([0-9]+)$", re.IGNORECASE)
+PHASE_TERM_PATTERN = re.compile(r"^A([0-9]+)$", re.IGNORECASE)
 TOROID_TERM_PATTERN = re.compile(r"^Y([0-9]+)$", re.IGNORECASE)
 
 
@@ -629,7 +642,7 @@ def _surface_type(row: _Row) -> str:
                              "does not represent", row.at("type"))
             return kind
     row.problems.add(E.VALUE_INVALID, f"unknown surface type {row.raw('type')!r}; leave it blank or use STANDARD, PLANE, CONIC, "
-                     "EVENASPH, AXICON, CYLINDER, ZERNIKE, FZERNSAG, XY_POLY, BICONIC or TOROIDAL", row.at("type"))
+                     "EVENASPH, AXICON, CYLINDER, ZERNIKE, FZERNSAG, XY_POLY, BICONIC, TOROIDAL or DIFFRACTIVE", row.at("type"))
     return kind
 
 
@@ -649,7 +662,7 @@ def _type_contradiction(kind: str, radius: Decimal | None, conic: Decimal | None
         reasons.append(f"a {kind.lower()} surface has a radius or an axicon term (linear_sag)")
     if kind in AXICON_TYPES and linear is None:
         reasons.append("an axicon surface has an axicon term (linear_sag)")
-    if kind in SPHERE_TYPES | {"STANDARD", "CONIC"} | EVEN_TYPES and linear is not None:
+    if kind in SPHERE_TYPES | {"STANDARD", "CONIC"} | EVEN_TYPES | DIFFRACTIVE_TYPES and linear is not None:
         reasons.append("an axicon term (linear_sag) belongs to type AXICON")
     if kind in SPHERE_TYPES and conic is not None:
         reasons.append(f"a sphere has no conic constant (conic {conic})")
@@ -790,17 +803,17 @@ class _SurfaceReader:
                 row.problems.add(E.UNSUPPORTED_FEATURE, f"{column} = {row.raw(column)} is a decentre or tilt. This import is coaxial. "
                                  "Place a decentred or tilted group as its own component.", row.at(column))
 
-    def _terms(self, row: _Row) -> list[tuple[str, Decimal, str]]:
-        """The ``name=value`` entries of ``sag_terms``, separated by ``;``."""
+    def _terms(self, row: _Row, column: str = "sag_terms") -> list[tuple[str, Decimal, str]]:
+        """The ``name=value`` entries of ``column``, separated by ``;``."""
 
         out = []
-        for entry in row.raw("sag_terms").split(";"):
+        for entry in row.raw(column).split(";"):
             if not entry.strip():
                 continue
             name, separator, raw = entry.partition("=")
             value = _decimal(raw.strip())
             if not separator or value is None:
-                row.problems.add(E.VALUE_INVALID, f"sag_terms entry {entry.strip()!r} is not name=number, e.g. Z4=0.01", row.at("sag_terms"))
+                row.problems.add(E.VALUE_INVALID, f"{column} entry {entry.strip()!r} is not name=number, e.g. {'A1=-300' if column == 'phase_terms' else 'Z4=0.01'}", row.at(column))
                 continue
             if value != 0:
                 out.append((name.strip(), value, raw.strip()))
@@ -815,16 +828,16 @@ class _SurfaceReader:
             return None
         return self.length(row, column, value)
 
-    def _named_terms(self, row: _Row, pattern: re.Pattern, example: str) -> list[tuple[tuple[int, ...], Decimal, str]]:
+    def _named_terms(self, row: _Row, pattern: re.Pattern, example: str, column: str = "sag_terms") -> list[tuple[tuple[int, ...], Decimal, str]]:
         out = []
-        for name, value, raw in self._terms(row):
+        for name, value, raw in self._terms(row, column):
             match = pattern.match(name)
             if match is None:
-                row.problems.add(E.VALUE_INVALID, f"sag_terms entry {name!r} is not a term of this surface type; write {example}", row.at("sag_terms"))
+                row.problems.add(E.VALUE_INVALID, f"{column} entry {name!r} is not a term of this surface type; write {example}", row.at(column))
                 continue
             out.append((tuple(int(group) for group in match.groups()), value, raw))
         if len({numbers for numbers, _, _ in out}) != len(out):
-            row.problems.add(E.VALUE_INVALID, "sag_terms names one term twice", row.at("sag_terms"))
+            row.problems.add(E.VALUE_INVALID, f"{column} names one term twice", row.at(column))
         return out
 
     def shape(self, row: _Row, kind: str, radius: Decimal | None, conic: Decimal | None) -> IrSagShape | None:
@@ -832,7 +845,7 @@ class _SurfaceReader:
 
         if kind not in SHAPE_TYPES:
             for column in SHAPE_COLUMNS:
-                if row.raw(column) != "":
+                if row.raw(column) != "" and not (column == "norm_radius" and kind in DIFFRACTIVE_TYPES):
                     row.problems.add(E.VALUE_INVALID, f"{column} belongs to a surface type ZERNIKE, FZERNSAG, XY_POLY, BICONIC or TOROIDAL",
                                      row.at(column))
             return None
@@ -871,6 +884,42 @@ class _SurfaceReader:
         return IrSagShape("ZERNIKE", indexing=NOLL if noll else FRINGE, normalization=RMS_ORTHONORMAL if noll else PEAK_UNIT,
                           normalization_radius_mm=self.length(row, "norm_radius", scale), terms=terms)
 
+    def diffractive(self, row: _Row, kind: str) -> IrDiffractive | None:
+        """The diffractive phase of a row of ``type`` DIFFRACTIVE (the ``PHASE_COLUMNS`` belong to it and to nothing else)."""
+
+        if kind not in DIFFRACTIVE_TYPES:
+            for column in PHASE_COLUMNS:
+                if row.raw(column) != "":
+                    row.problems.add(E.VALUE_INVALID, f"{column} belongs to surface type DIFFRACTIVE", row.at(column))
+            return None
+
+        def whole(column: str, low: int, high: int) -> int | None:
+            value = row.number(column, what="an integer")
+            if value is not None and (value != value.to_integral_value() or not low <= value <= high):
+                row.problems.add(E.VALUE_INVALID, f"{column} {row.raw(column)} must be an integer from {low} to {high}", row.at(column))
+                return None
+            return None if value is None else int(value)
+
+        scale = row.positive("norm_radius", required=True, what="the normalization radius")
+        terms = {numbers[0]: value for numbers, value, _ in self._named_terms(row, PHASE_TERM_PATTERN, "A1=-300; A2=5.2", "phase_terms")}
+        order = whole("diffraction_order", -MAX_DIFFRACTIVE_ORDER, MAX_DIFFRACTIVE_ORDER)
+        design, depth = row.positive("relief_design_nm"), row.positive("relief_depth_um")
+        levels = whole("relief_levels", 2, MAX_RELIEF_LEVELS)
+        if row.raw("phase_terms") == "":
+            row.problems.add(E.FIELD_MISSING, "a diffractive surface needs its phase_terms, e.g. A1=-300; A2=5.2", row.at("phase_terms"))
+        elif terms and not 1 <= min(terms) <= max(terms) <= MAX_DIFFRACTIVE_TERMS:
+            row.problems.add(E.VALUE_INVALID, f"phase_terms holds A1 (of (r / R)^2) to A{MAX_DIFFRACTIVE_TERMS}", row.at("phase_terms"))
+            return None
+        if design is not None and depth is not None:
+            row.problems.add(E.VALUE_INVALID, "state the relief's design wavelength or its depth, not both", row.at("relief_depth_um"))
+        if row.raw("relief_levels") != "" and row.raw("relief_design_nm") == row.raw("relief_depth_um") == "":
+            row.problems.add(E.FIELD_MISSING, "relief_levels needs relief_design_nm or relief_depth_um", row.at("relief_levels"))
+        if not terms:
+            return None
+        return IrDiffractive(row.location, self.length(row, "norm_radius", scale) or Decimal(1),
+                             tuple(terms.get(i, Decimal(0)) for i in range(1, max(terms) + 1)), 1 if order is None else order,
+                             design, depth, levels)
+
     def surface(self, row: _Row, label: str, has_curvature: bool, last: bool = False) -> IrSurface:
         problems_before = len(row.problems.items)
         kind = _surface_type(row)
@@ -898,6 +947,7 @@ class _SurfaceReader:
             row.problems.add(E.FIELD_MISSING, "a cylindrical surface needs cylinder_axis (X or Y)", row.at("cylinder_axis"))
         shape = self.shape(row, kind, radius, conic)
         shape = self.quadratic(row, kind, axis, linear) or shape
+        diffractive = self.diffractive(row, kind)
         if shape is not None:
             if axis is not None or linear is not None:
                 row.problems.add(E.UNSUPPORTED_FEATURE, f"{SAG_COMBINATION_NOT_SUPPORTED}: surface type {row.raw('type')} does not combine with "
@@ -937,7 +987,7 @@ class _SurfaceReader:
         comment = row.raw("comment") or None
         return IrSurface(
             label=label, location=row.location, clear_semi_diameter_mm=self.length(row, "semi_diameter", clear) or Decimal(0),
-            radius_mm=radius, conic=conic, aspheric_mm=aspheric, linear_sag=linear, cylinder_axis=axis, sag=shape,
+            radius_mm=radius, conic=conic, aspheric_mm=aspheric, linear_sag=linear, cylinder_axis=axis, sag=shape, diffractive=diffractive,
             thickness_mm=self.length(row, "thickness", thickness), material=self.material(row),
             mechanical_semi_diameter_mm=self.length(row, "mech_semi_diameter", mechanical),
             is_stop=label.upper() in STOP_LABELS or _flag(row, "stop"), coating=coating, comment=comment,

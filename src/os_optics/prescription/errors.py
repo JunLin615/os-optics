@@ -43,7 +43,7 @@ class PrescriptionErrorCode(StrEnum):
     aperture), ``EDGE_INVALID`` (a mechanical semi-diameter smaller than the clear one, a surface that does not reach the
     element's outline, glass of zero or negative thickness at the outline), ``BODIES_INTERSECT`` (two consecutive
     elements, or an element and an aperture-stop plate, overlap), ``UNSUPPORTED_FEATURE`` (decentres and tilts, coordinate
-    breaks, non-sequential surfaces, gradient index, diffractive surfaces, mirrors, an ``a2`` term, object or image space
+    breaks, non-sequential surfaces, gradient index, gratings, holograms, a diffractive phase on a mirror or in air, mirrors, an ``a2`` term, object or image space
     that is not air, a coated surface with air on both sides -- a coated aperture stop included --, more surfaces or
     elements than a model holds).
 

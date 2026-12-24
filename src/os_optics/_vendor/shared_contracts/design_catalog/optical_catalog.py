@@ -1789,6 +1789,63 @@ class SurfaceScatterV1(StrictContractModel):
         return self
 
 
+#: The most polynomial terms of a diffractive phase and the largest diffraction order.
+MAX_DIFFRACTIVE_TERMS = 64
+MAX_DIFFRACTIVE_ORDER = 100
+MAX_RELIEF_LEVELS = 65536
+
+
+class DiffractiveReliefV1(StrictContractModel):
+    """The relief of a diffractive surface, which decides how much light its order carries.
+
+    A sawtooth of height ``depth_um`` in one of the surface's two media delays the light by ``alpha = |n2 - n1| depth / lambda``
+    waves over each zone; ``design_wavelength_nm`` states the depth by its result instead (``alpha = |blaze_order|`` at that
+    vacuum wavelength, the media's dispersion elsewhere). Exactly one of the two. ``blaze_order``: the order it is blazed for
+    (absent: the traced order; with ``depth_um`` only its sign counts). ``levels`` N: N equal steps of ``depth / N`` instead of a
+    continuous slope (``depth_um`` is the height of the continuous sawtooth; the deepest etch is ``(N - 1) / N`` of it)."""
+
+    depth_um: OpticalDecimal | None = None
+    design_wavelength_nm: OpticalDecimal | None = None
+    blaze_order: int | None = Field(None, ge=-MAX_DIFFRACTIVE_ORDER, le=MAX_DIFFRACTIVE_ORDER)
+    levels: int | None = Field(None, ge=2, le=MAX_RELIEF_LEVELS)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> DiffractiveReliefV1:
+        if (self.depth_um is None) == (self.design_wavelength_nm is None):
+            raise ValueError("a relief states exactly one of depth_um and design_wavelength_nm")
+        if self.depth_um is not None:
+            _positive(self.depth_um, "relief depth_um")
+        if self.design_wavelength_nm is not None:
+            _positive(self.design_wavelength_nm, "relief design_wavelength_nm")
+        if self.blaze_order == 0:
+            raise ValueError("a relief is blazed for a nonzero order")
+        return self
+
+
+class DiffractivePhaseV1(StrictContractModel):
+    """A diffractive structure on a refracting surface, traced in one order (Project optical models; a published catalog does
+    not carry it).
+
+    ``phi(r) = sum A_i (r / R)^(2 i)`` radians, ``i = 1, 2, ...``, about the surface's axis: ``coefficients_rad`` are the ``A_i``
+    and ``R`` is ``normalization_radius_mm``. Light of every wavelength leaves in ``order`` (``m``, default 1): along the surface
+    ``n2 k2 = n1 k1 + m (lambda / 2 pi) grad phi``, and the structure's paraxial power is ``-m lambda A_1 / (pi R^2)``. The share
+    of the light in that order follows from ``relief``; ``ideal_efficiency`` states instead that all transmitted light is in
+    it. With neither the share is not known and the order's power is an upper bound. Light in other orders is not traced."""
+
+    normalization_radius_mm: OpticalDecimal
+    coefficients_rad: tuple[OpticalDecimal, ...] = Field(min_length=1, max_length=MAX_DIFFRACTIVE_TERMS)
+    order: int = Field(1, ge=-MAX_DIFFRACTIVE_ORDER, le=MAX_DIFFRACTIVE_ORDER)
+    relief: DiffractiveReliefV1 | None = None
+    ideal_efficiency: bool | None = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> DiffractivePhaseV1:
+        _positive(self.normalization_radius_mm, "diffractive normalization_radius_mm")
+        if self.relief is not None and self.ideal_efficiency:
+            raise ValueError("a diffractive phase states a relief or ideal_efficiency, not both")
+        return self
+
+
 class _SurfaceProfile:
     """Profile and clear aperture of one surface (shared by ``PrescriptionSurfaceV1`` and ``PosedSurfaceV1``).
 
@@ -1925,6 +1982,17 @@ class _SurfaceProfile:
             return
         if self.traced is TracedBranches.REFLECTED and scatter.side != "REFLECT":  # type: ignore[attr-defined]
             raise ValueError(f"surface {self.surface_id}: a REFLECTED surface scatters on its reflecting side (side REFLECT)")  # type: ignore[attr-defined]
+
+    def _check_diffractive(self) -> None:
+        """A diffractive structure lies on a transmitting plane, sphere or rotationally symmetric asphere."""
+
+        if getattr(self, "diffractive", None) is None:
+            return
+        sid = self.surface_id  # type: ignore[attr-defined]
+        if self.traced is not TracedBranches.TRANSMITTED:  # type: ignore[attr-defined]
+            raise ValueError(f"surface {sid}: a diffractive surface is traced TRANSMITTED (its reflected light is diffracted too and is not traced)")
+        if self.is_axicon or self.is_freeform or self.is_cylindrical:
+            raise ValueError(f"surface {sid}: a diffractive phase lies on a plane, a sphere or a rotationally symmetric asphere")
 
     # --- aperture geometry -------------------------------------------------------------------------------
 
@@ -2194,6 +2262,7 @@ class PrescriptionSurfaceV1(_SurfaceProfile, StrictContractModel):
     clear_shape: ClearShapeV1 | None = None
     holes: tuple[SurfaceHoleV1, ...] | None = Field(None, min_length=1, max_length=MAX_SURFACE_HOLES)
     scatter: SurfaceScatterV1 | None = None
+    diffractive: DiffractivePhaseV1 | None = None
     edge_radius_mm: OpticalDecimal | None = None
     edge_half_widths_mm: DecimalPair | None = None
     coating_id: CoatingId | None = None
@@ -2209,6 +2278,7 @@ class PrescriptionSurfaceV1(_SurfaceProfile, StrictContractModel):
     def _consistent(self) -> PrescriptionSurfaceV1:
         self._check_profile()
         self._check_scatter()
+        self._check_diffractive()
         sid = self.surface_id
         if self.edge_radius_mm is not None and self.edge_half_widths_mm is not None:
             raise ValueError(f"surface {sid}: publish at most one of edge_radius_mm (a round edge) and edge_half_widths_mm (a rectangular edge)")
@@ -2845,6 +2915,7 @@ class PosedSurfaceV1(_SurfaceProfile, StrictContractModel):
     clear_shape: ClearShapeV1 | None = None
     holes: tuple[SurfaceHoleV1, ...] | None = Field(None, min_length=1, max_length=MAX_SURFACE_HOLES)
     scatter: SurfaceScatterV1 | None = None
+    diffractive: DiffractivePhaseV1 | None = None
     medium_front: MaterialId
     medium_back: MaterialId
     coating_id: CoatingId | None = None
@@ -2865,7 +2936,9 @@ class PosedSurfaceV1(_SurfaceProfile, StrictContractModel):
                 raise ValueError(f"surface {self.surface_id}: u_axis must be perpendicular to normal")
         self._check_profile()
         self._check_scatter()
-        if (self.medium_front == self.medium_back and self.traced is TracedBranches.TRANSMITTED and self.coating_id is None):
+        self._check_diffractive()
+        if (self.medium_front == self.medium_back and self.traced is TracedBranches.TRANSMITTED and self.coating_id is None
+                and self.diffractive is None):
             raise ValueError(f"surface {self.surface_id}: an uncoated transmitting surface between the same medium does nothing")
         return self
 
@@ -5131,6 +5204,12 @@ class PublicOpticalCatalogV2(StrictContractModel):
         if scattering:
             raise ValueError("surface scatter is declared in Project optical models, not in a published catalog ("
                              + "; ".join(scattering[:10]) + ")")
+        diffractive = [f"{product.optical_sku} surface {surface.surface_id}" for product in self.products
+                       for model in product.simulation_models for surface in _model_surfaces(model)
+                       if getattr(surface, "diffractive", None) is not None]
+        if diffractive:
+            raise ValueError("a diffractive phase is declared in Project optical models, not in a published catalog ("
+                             + "; ".join(diffractive[:10]) + ")")
         if self.schema_version not in (PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_4, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5,
                                        PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7):
             features = catalog_schema_3_4_features(self.coatings, self.products)

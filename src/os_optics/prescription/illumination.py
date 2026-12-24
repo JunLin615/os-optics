@@ -154,8 +154,16 @@ def _indices(imported: PrescriptionImport, stop_index: int, primary: float) -> l
     return indices
 
 
+def _diffractive_power(s: IrSurface, primary: float) -> float:
+    """The paraxial power ``-m lambda A_1 / (pi R^2)`` of a surface's diffractive phase (1/mm)."""
+    phase = s.diffractive
+    if phase is None:
+        return 0.0
+    return -phase.order * (primary * NM_TO_MM / math.pi) * float(phase.coefficients_rad[0]) / float(phase.normalization_radius_mm)**2
+
+
 def _stop_transfer(rx: Prescription, stop_index: int, indices: list[float], lead: float,
-                   spacings: list[float]) -> list[tuple[float, float]]:
+                   spacings: list[float], primary: float) -> list[tuple[float, float]]:
     """Coefficients A, B for each section: stop-plane height = A * first-vertex-plane height + B * incident slope.
 
     Back-propagate that linear functional through each preceding gap and refracting interface. B/A is the signed
@@ -172,9 +180,9 @@ def _stop_transfer(rx: Prescription, stop_index: int, indices: list[float], lead
                 # With u = dy/dz in the fixed frame, reflection gives u_out = -u_in - 2*c*y.
                 a -= 2 * b * _curvature(s, axis)
                 b = -b
-            elif indices[i] != indices[i + 1]:
+            elif indices[i] != indices[i + 1] or s.diffractive is not None:
                 b /= indices[i + 1]
-                a -= b * (indices[i + 1] - indices[i]) * _curvature(s, axis)
+                a -= b * ((indices[i + 1] - indices[i]) * _curvature(s, axis) + _diffractive_power(s, primary))
                 b *= indices[i]
         b += a * lead
         result.append((a, b))
@@ -268,7 +276,7 @@ def illumination(imported: PrescriptionImport) -> tuple[list[dict], dict | None]
         target = tuple(float(c) for c in stop.aperture_center_mm)  # the light that passes goes through the section
     lead, spacings, exact = _spacings(rx, stop_index)
     indices = _indices(imported, stop_index, primary)
-    transfer = _stop_transfer(rx, stop_index, indices, lead, spacings)
+    transfer = _stop_transfer(rx, stop_index, indices, lead, spacings, primary)
     # Without a marked stop the central ray runs along the object's axis, not to wherever the first element stands.
     follow = rx.leaves_axis and (stop.is_stop or stop.aperture_center_mm is not None) and can_follow(rx.surfaces[:stop_index + 1])
     stated = rx.entrance_pupil_diameter_mm or rx.image_f_number or rx.object_na

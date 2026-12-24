@@ -393,6 +393,7 @@ class _Exporter:
         except EngineInputError as exc:
             raise NetworkExportError([NetworkProblem(NetworkErrorCode.ENGINE_INPUT_INVALID, exc.message, exc.location)]) from None
         self.scene = scene
+        self.diffractive_faces = {s.surface_id for s in scene.surfaces if s.interaction.diffractive is not None}
         # surfaces the export has no phase model of: refused when an exported path meets them (``lineage_problems``)
         self.unstated = {s.surface_id: s.interaction.kind for s in scene.surfaces if s.interaction.kind not in INTERACTION_PHASE}
         self.crystal_faces = {s.surface_id for s in scene.surfaces if {s.medium_pos, s.medium_neg} & set(scene.optic_axes)}
@@ -674,6 +675,12 @@ class _Exporter:
                     self.refuse(NetworkErrorCode.PHASE_UNDEFINED_IDEAL_LENS,
                                 f"beam path {rec.path_id} crosses an ideal or tabulated thin lens, whose optical path length (phase) is not modelled; "
                                 "use a lens with a real prescription", where)
+                structured = sorted({e.rsplit(":", 1)[0] for e in rec.lineage if e.endswith(":refract")} & self.diffractive_faces)
+                if structured:
+                    self.refuse(NetworkErrorCode.PHASE_UNDEFINED_GRATING,
+                                f"beam path {rec.path_id} crosses the diffractive face {', '.join(structured)}: its other orders are not "
+                                "channels of the network and its relief's own phase is not stated; a network with its phase cannot be formed from it",
+                                where)
                 samples = sorted({e.rsplit(":", 1)[0] for e in rec.lineage if e.endswith(":complex_transmission")})
                 if samples:
                     self.refuse(NetworkErrorCode.PHASE_UNDEFINED_SAMPLE,
