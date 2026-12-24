@@ -1,4 +1,7 @@
-"""Plan which CI jobs a change needs, and check that the selected jobs passed (the ``plan`` and ``CI result`` jobs).
+"""Suggest which CI jobs a change needs, and check that the selected jobs passed.
+
+CI runs only on request. Its ``plan`` job takes the requested suite and uses ``plan_everything`` and the job names here;
+its ``CI result`` job runs ``verify``. The ``plan`` command answers locally what a change affects.
 
     python3 .github/scripts/ci_plan.py plan [--base REV] [--head REV] [--all] [--event NAME] [--json]
     python3 .github/scripts/ci_plan.py verify     # env SELECTED (JSON list of job ids), NEEDS (toJSON(needs))
@@ -13,8 +16,9 @@ rule covers, no base, or a base that cannot be read selects everything. File con
 (``git cat-file``), never from the working tree. An Engine leg runs ``full`` (10 shards) or ``focused`` (only its
 selected test files, on as many shards as their measured seconds need) or not at all.
 
-A push to main whose tree is the tree its pull request already passed ``CI result`` with (``landing_proof``) runs the
-landing smoke; without that proof it runs the same selection as a pull request.
+With ``--event push``, a merge whose tree is the tree its pull request already passed ``CI result`` with
+(``landing_proof``) gets the landing smoke; without that proof it gets the same selection as a pull request. No workflow
+uses this.
 
 ``verify`` passes when every selected job succeeded and every other job was skipped. Standard library only, Python
 3.11 or newer.

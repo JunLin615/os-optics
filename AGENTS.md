@@ -42,7 +42,7 @@ review or rerun. Report known failures honestly. Fix new defects that prevent th
 and file useful follow-ups separately. Finish at the confirmed merge without waiting on CI.
 External contributions retain maintainer review. Publication needs separate authorization.
 
-Use [local checks](CONTRIBUTING.md#run-the-checks-locally) for a targeted question. See [CI budget](CONTRIBUTING.md#ci-budget) for optional hosted runs and [releases](CONTRIBUTING.md#releases) for publication.
+Use [local checks](CONTRIBUTING.md#run-the-checks-locally) for a targeted question. See [Choose the checks](CONTRIBUTING.md#choose-the-checks) for optional hosted runs and [releases](CONTRIBUTING.md#releases) for publication.
 
 [Benchmarks](benchmarks) exercise performance. The [workflows](.github/workflows) describe manual verification and release checks; [releases](CONTRIBUTING.md#releases) describes what a release involves.
 

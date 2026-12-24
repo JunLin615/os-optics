@@ -71,12 +71,14 @@ exercise both paths with one-bit changes.
 ## Evaluation benchmark comparisons
 
 When a PR changes something evaluation time can depend on, such as a module `benchmarks/bench_evaluation.py` imports,
-the benchmarks, the dependencies or an input most results pass through, CI compares GitHub's trial merge with its first
-parent. Open **Checks → engine evaluation comparison → Details → Summary** and find **Engine evaluation comparison**.
+the benchmarks, the dependencies or an input most results pass through, a comparison can show whether it did. On request
+(`gh workflow run ci.yml --ref my-branch -f suite=evaluation`) CI compares the head of that branch with its first parent.
+On a branch of several commits that covers the last commit only; use the local comparison below for the whole branch.
+Open the run's **Summary** and find **Engine evaluation comparison**.
 The table shows the two commit SHAs, each pair's base and candidate elapsed times, percentage change and phase deltas.
-A regression or an invalid comparison fails that job and with it `CI result`, which blocks merging.
+A regression or an invalid comparison fails that job and with it `CI result`. The result is advisory.
 
-CI checks that each wheel installs under its own lock. For timings it tries the trial merge's lock for both wheels,
+CI checks that each wheel installs under its own lock. For timings it tries the selected commit's lock for both wheels,
 then the base lock if needed. This also supports a PR that drops a package still required by the base wheel. The
 summary identifies the shared lock and distinguishes a wheel installation failure, incomparable dependency
 environments when neither lock works for both wheels, and a measured performance regression.
@@ -342,8 +344,8 @@ assembly validation and drawing of every fixture, schemas) is byte-identical acr
 `runtime` record. numpy 2.5 / scipy 1.18 need Python 3.12+, so `uv.lock` forks: 3.11 resolves numpy 2.4 / scipy 1.17.
 The dependency floors (`numpy 2.3`, `scipy 1.16`, `pydantic 2.11.5`, `shapely 2.1`) pass the suite on 3.11
 (`pydantic < 2.11.5` changes the generated JSON Schemas, which the contract-freeze test detects). CI tests 3.11 with
-exactly those floors and 3.14 with the lock: a change to the shared core or the dependencies, and every release, runs the
-suite on both, and other changes run it as [the engine test selection](../../CONTRIBUTING.md#which-engine-tests-run) says. When raising the minimum, change `requires-python`,
+exactly those floors and 3.14 with the lock when a `native` or `full` run is
+[requested](../../CONTRIBUTING.md#choose-the-checks). When raising the minimum, change `requires-python`,
 `MIN_PYTHON`, the classifiers and the CI legs (`LEGS` in `.github/scripts/ci_plan.py`, and the floor install in
 `ci.yml`) together; before lowering it, repeat the comparison above.
 
