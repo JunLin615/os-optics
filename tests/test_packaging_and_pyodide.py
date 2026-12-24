@@ -1295,6 +1295,10 @@ def json_api_calls() -> dict[str, list]:
     calls["paraxial_afocal"] = ["paraxial_analysis", [bb102, {"components": ["L1", "L2"], "wavelength_nm": 780, "solve": "afocal"}]]
     calls["paraxial_collimate"] = ["paraxial_analysis", [bb102, {"components": ["L1"], "wavelength_nm": "780", "solve": "collimate",
                                                                  "source_id": "SRC"}]]
+    thermal = {"temperatures_c": [-20, 20, 60], "expansion": {"material_cte_per_K": {"N-BK7": 7.1e-6}, "mount_cte_per_K": 23.6e-6},
+               "first_order": {"components": ["L1", "L2"], "wavelength_nm": 780}, "evaluate": {}, "include_projects": True}
+    calls["thermal_sweep"] = ["thermal_sweep", [bb102, thermal]]
+    calls["thermal_refused"] = ["thermal_sweep", [bb102, {**thermal, "expansion": {"material_cte_per_K": {"N-SF11": 1e-6}}}]]
     calls["paraxial_refused"] = ["paraxial_analysis", [bb102, {"components": ["L9"], "wavelength_nm": 780}]]
     sourceless = {**bb102, "components": [c for c in bb102["components"] if c["optical_role"] != "source"], "targets": []}
     calls["paraxial_afocal_no_source"] = ["paraxial_analysis", [sourceless, {"components": ["L1", "L2"], "wavelength_nm": 780,
@@ -2594,7 +2598,7 @@ def test_the_other_json_api_entry_points_in_pyodide_are_identical_to_native(pyod
     assert "photons" in browser["field_detector_partial"]["unavailable_quantities"]
     assert {t["status"] for f in browser["sensor_imaging"]["fields"] for t in f["traces"]} == {"LIT"}
     refused = {"sensor_imaging_refused", "import_refused_label", "import_refused_units", "native_refused", "check_solids_invalid", "native_convex_mirror_refused", "field_refused", "field_detector_refused", "field_focal_refused",
-               "network_selected_out_of_band", "interop_unknown", "paraxial_refused", "cavity_refused", *COMPOSITION_REFUSED, *PROJECT_UPDATE_REFUSED,
+               "network_selected_out_of_band", "interop_unknown", "paraxial_refused", "thermal_refused", "cavity_refused", *COMPOSITION_REFUSED, *PROJECT_UPDATE_REFUSED,
                "bom_extra_field", *EVALUATION_REFUSED}
     assert not any(browser[name]["ok"] for name in refused)
     # (a transform that makes two bodies overlap is applied, and its check names the overlap)

@@ -339,6 +339,12 @@ ANALYSES: tuple[Capability, ...] = (
                "or os_optics.local.EvaluationSession.paraxial_analysis(project, request)",
                command="os-optics project paraxial PROJECT --components A B --wavelength-nm W [--solve afocal|collimate]",
                method="Paraxial ray-transfer matrices."),
+    Capability("thermal", LOCAL, ANALYSIS, "A design at stated temperatures: the expanded Project, its first-order numbers and "
+               "defocus, and its requirements at each one.",
+               entry_point="os_optics.local.thermal_sweep(project, request, catalog=None), or "
+                           "os_optics.local.project_at_temperature(project, temperature_c, expansion, catalog=None)",
+               command="os-optics project thermal PROJECT --request FILE", request_schema="thermal-sweep-request",
+               method="Linear expansion of elements and mount distances, indices at the temperature, paraxial ray-transfer matrices."),
 )
 
 #: How a complete run's files are written: by ``Evaluation.write_run``, never as an output of an evaluation.

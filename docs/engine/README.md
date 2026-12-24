@@ -1055,6 +1055,10 @@ as `lower_project` does: a `CompiledElementCache` (bounded, as a session's) or a
 latest analysis; and `model_kind=` selects the model of a product that publishes several. The analysis lowers the
 Project without the optical-solid check, so a design whose bodies overlap is still analysed.
 
+`thermal_sweep` (`os-optics project thermal`) gives these numbers, the defocus at a detector and the requirements at each of a list
+of temperatures, with the expansion coefficients you state for the glasses and the mount. See
+[a design at stated temperatures](THERMAL.md).
+
 ## Optical cavities: stability, eigenmode and resonances
 
 `cavity_analysis` (`os-optics project cavity`) describes a linear (standing-wave) cavity of placed components, listed once
