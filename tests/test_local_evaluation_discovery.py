@@ -243,7 +243,7 @@ def test_the_capability_index_and_descriptors():
     assert record["requires_complete_scope"] is True and record["requires"] == ["solid_check", "model_scope"]
     imaging = json_api.evaluation_capabilities("imaging")["capability"]
     assert imaging["kind"] == "analysis" and imaging["request_schema"] == "imaging-request"
-    assert imaging["entry_point"] == "os_optics.results.RunResults.imaging(monitor, request=None)"
+    assert imaging["entry_point"] == "os_optics.results.RunResults.imaging(monitor, request=None, catalog=None)"
     assert imaging["command"] == "os-optics results imaging RUN --monitor ID [--request FILE]"
     run_files = json_api.evaluation_capabilities("run_files")["capability"]
     assert run_files["kind"] == "export" and run_files["command"] == "os-optics project run PROJECT --out-dir DIR"

@@ -62,6 +62,7 @@ from ..scene.model import Scene, SurfaceG
 from .imaging import IMAGING_INVALID, ImagingAnalysis, ImagingError, _matches
 from .imaging_trace import Array, ChiefRoute, FieldRays, TraceEvidence, launch_grid, trace_scene_fields
 from .model import RUN_INPUT_MISMATCH, RUN_NOT_READABLE, ResultsError
+from .own_rays import lowered_again
 from .rays import OBSERVATION_PREFIX
 from .sequential import axial_extent
 
@@ -441,9 +442,7 @@ class _Bodies:
             return []
         try:
             if self.lowered is None:
-                lowered = _session(self.results, self.catalog).lowering(_project(self.results), check_solids=False)
-                _same_input(lowered, ValidationRequest.model_validate(self.results.request))
-                self.lowered = lowered
+                self.lowered = self.results.lowered if self.results.lowered is not None else lowered_again(self.results, self.catalog)
             crossed = bodies_crossed(self.lowered.elements, element_poses(self.lowered), stretches)
         except (LocalRunError, ResultsError) as exc:
             failure = _local_failure(exc) if isinstance(exc, LocalRunError) else exc
@@ -536,10 +535,10 @@ def through_focus_imaging(results: Any, monitor: str, request: Any, *, catalog: 
     for position in positions:
         try:
             if position.path == NOMINAL:
-                position.analysis = ImagingAnalysis(results, monitor, parsed.imaging, traces=traces)
+                position.analysis = ImagingAnalysis(results, monitor, parsed.imaging, traces=traces, catalog=catalog)
             elif position.path == SHARED:
                 position.analysis = ImagingAnalysis(results, monitor, parsed.imaging, traces=_Shared(traces, clearance, position.offset),
-                                                    displacement=place(position.offset))
+                                                    displacement=place(position.offset), catalog=catalog)
         except ImagingError as exc:  # the sources that arrive here do not suit the request. Others may arrive elsewhere
             position.problem = _problem(exc)
     # Every position reads a source's rays before the next source is traced, so only one source's rays are held.
@@ -583,7 +582,7 @@ def _retraced(results: Any, monitor: str, parsed: ThroughFocusImagingRequestV1, 
         again["evaluations"] += 1
         moved = _moved_run(results, monitor, position.offset, catalog)
         traces = _Traces(moved, monitor)
-        analysis = ImagingAnalysis(moved, monitor, parsed.imaging, traces=traces, displacement=dict(place))
+        analysis = ImagingAnalysis(moved, monitor, parsed.imaging, traces=traces, displacement=dict(place), catalog=catalog)
         for line in analysis.lines:
             analysis.add(*line)
         position.document = analysis.document().model_dump(mode="json", by_alias=True)

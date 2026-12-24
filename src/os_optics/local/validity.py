@@ -209,7 +209,7 @@ from ..contracts.results import ValidationResult
 from ..errors.status import AssumedInput
 from ..math.pose import Pose
 from ..optical_view.surface_mesh import held_point
-from ..optics.rays.sampled import SampledScope, SampledTrace
+from ..optics.rays.sampled import SampledLine, SampledScope, SampledTrace
 from ..optics.rays.scatter_trace import ScatterTrace
 from ..optics.surfaces.tabulated_lens import DOMAIN_LIMIT_ABS_TOLERANCE_DEG, beyond_limit
 from ..validation.exposures import ELEMENT_METRICS
@@ -218,7 +218,7 @@ from ..validation.quantity_kinds import ALL_QUANTITY_KINDS, QuantityKind, metric
 from ..validation.ray_paths import NOT_FOLLOWED, RayPathTrace
 from .bodies import clip_segment
 from .compile import ENGINE_SURROUNDINGS, VACUUM, surrounding_index
-from .compile import (DIFFRACTION_GRATING, ENGINE_AIR, FARADAY_ROTATOR, MEMBER_SURFACE_SEPARATOR, OUTLINE_TOLERANCE_MM, CompiledElement,
+from .compile import (DIFFRACTION_GRATING, FARADAY_ROTATOR, MEMBER_SURFACE_SEPARATOR, OUTLINE_TOLERANCE_MM, CompiledElement,
                       POLARIZATION_ELEMENT, TABULATED_THIN_LENS, SurfaceEnvelope)
 from .design_point import (ANGLE_SETTINGS, DEFAULT_DESIGN_POINT, INTERFERENCE_ANGLE_MAX_SETTING, INTERFERENCE_SHIFT_SETTING,
                            RETARDER_WAVELENGTH_SETTING, WAVELENGTH_SETTING, DesignPointTolerances)
@@ -1486,7 +1486,7 @@ def _check_sampled(found: _Collector, sampled: SampledTrace, owners: dict[str, t
                 continue
             end = "leave the scene" if ended is None else f"reach {ended}"
             found.add(owner[0], owner[1].surface_id, RAY_LEFT_ELEMENT_THROUGH_EDGE, (_rays(count, source_id, j), line.wavelength_nm, end))
-        flat = scope.segments.get((*key, ENGINE_AIR))
+        flat = [end for medium in sorted(ENGINE_SURROUNDINGS) for end in scope.segments.get((*key, medium), ())]
         if flat and poses is not None:
             ends = np.array(flat).reshape(-1, 2, 3)
             for element, to_local, zones in _solid_bodies(elements, poses):
@@ -1825,6 +1825,33 @@ def element_scope_issues(result: ValidationResult, elements: tuple[CompiledEleme
                                           validity=finding_validity(element, envelope, code, found.values[key]),
                                           validity_reach=_validity_reach(code, found.value_light.get(key, {}), candidates, reads)))
     return tuple(issues)
+
+
+class _NothingTraced:
+    """The result a collector reads where the light checked is no beam of a run (``ray_scope_findings``)."""
+
+    paths: tuple = ()
+    observations: tuple = ()
+
+
+def ray_scope_findings(elements: tuple[CompiledElement, ...], poses: dict[str, Pose], line: SampledLine, scope: SampledScope) -> list[dict]:
+    """The findings of rays an analysis traced itself (``results/own_rays.py``): what ``_check_sampled`` finds of ``scope``,
+    the use the rays of ``line`` made of the elements, each as ``{code, instance_id, touches, validity}`` (the entry of
+    ``results.handoff.model_scope``), in reporting order. They are the light of one quantity, so nothing is attributed to
+    planes or targets."""
+
+    owners = {engine_id: (body, envelope) for element in elements for body in element.bodies()
+              for engine_id, envelope in body.envelope_by_engine_id().items()}
+    found = _Collector(_NothingTraced(), owners)  # type: ignore[arg-type]
+    _check_sampled(found, SampledTrace(lines=[line], scope=scope), owners, elements, poses, _joined_bodies(elements))
+    bodies = {(body.instance_id, body.member_id): body for element in elements for body in element.bodies()}
+    rows = []
+    for key in sorted(found.values, key=lambda key: (MODEL_SCOPE_CODES.index(key[2]), key[0][0], key[0][1] or "", key[1] or "")):
+        body, surface_id, code = bodies[key[0]], key[1], key[2]
+        envelope = next((e for e in body.envelopes if e.surface_id == surface_id), None)
+        rows.append({"code": code, "instance_id": body.instance_id, "touches": sorted(kind.value for kind in finding_quantity_kinds(code)),
+                     "validity": [check.model_dump(mode="json") for check in finding_validity(body, envelope, code, found.values[key])]})
+    return rows
 
 
 def element_poses(lowered: LoweredProject) -> dict[str, Pose]:
