@@ -28,6 +28,8 @@ os-optics assembly plan derive project.json --out plan --customer-table 600 450 
 
 Use the same `customer_table` object in `derive_plan(..., options=...)` or in a `set_board` edit.
 
+A table side may be up to 32000 mm; a larger one is refused (`PROJECT_REJECTED`, or `OP_MALFORMED` in an edit, exit 65). The preview marks every hole of a table with at most 1024 holes. On a larger table it marks the holes around the plan's parts, and the package's hole grid still describes the whole table.
+
 ```json
 {"op":"set_board","customer_table":{"size_x_mm":600,"size_y_mm":450,"pitch_mm":25.4,"edge_offset_mm":12.7,"thread":"1/4-20","thickness_mm":31.75}}
 ```

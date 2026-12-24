@@ -242,6 +242,8 @@ def _catalog_boards(kcatalog: KernelCatalog, options: DeriveOptionsV1, previous:
         table = table.at_plan_precision()
         if problem := table.mate_problem():
             raise AssemblyPlanError(AssemblyPlanErrorCode.PROJECT_REJECTED, problem, {"location": "customer_table.thread"})
+        if problem := table.size_problem():
+            raise AssemblyPlanError(AssemblyPlanErrorCode.PROJECT_REJECTED, problem, {"location": "customer_table.size"})
         return (table_board(CUSTOMER_TABLE_SKU, size_x_mm=table.size_x_mm, size_y_mm=table.size_y_mm, pitch_mm=table.pitch_mm,
                             edge_offset_mm=table.edge_offset_mm, thread=table.thread, thickness_mm=table.thickness_mm,
                             display_name=CUSTOMER_TABLE_NAME),)

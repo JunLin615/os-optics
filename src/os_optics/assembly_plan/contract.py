@@ -144,6 +144,9 @@ CUSTOMER_TABLE_THICKNESS_MM = 12.7
 #: The GLB stores coordinates in float32 metres. At 32 m the worst rounding error below that boundary is
 #: 0.954 micrometres, within the preview's 1 micrometre tolerance. Reserve 0.05 mm for the grid marker tops.
 MAX_TABLE_THICKNESS_MM = 32_000.0 - 0.05
+#: The largest side of a customer table a plan derives or edits onto, by the same float32 precision (stored revisions are
+#: not refused for it: ``CustomerTableV1.size_problem``).
+MAX_TABLE_SIZE_MM = 32_000.0
 #: Short display text (zh-CN names) of an item identity.
 DISPLAY_TEXT_MAX = 160
 #: Lengths of the plan's identifiers and designations.
@@ -670,6 +673,14 @@ class CustomerTableV1(StrictContractModel):
 
         if len(board_designation(self.thread, self.pitch_mm)) > THREAD_MAX:
             return f"table thread and grid pitch must fit a {THREAD_MAX}-character interface designation"
+        return None
+
+    def size_problem(self) -> str | None:
+        """Check before deriving or editing onto a table: the preview's float32 metres hold a side up to MAX_TABLE_SIZE_MM."""
+
+        if max(self.size_x_mm, self.size_y_mm) > MAX_TABLE_SIZE_MM:
+            return (f"customer table {self.size_x_mm:g} x {self.size_y_mm:g} mm: a side may be at most {MAX_TABLE_SIZE_MM:g} mm "
+                    "(the preview stores float32 metres, 1 micrometre at that length)")
         return None
 
     @model_serializer(mode="wrap")
