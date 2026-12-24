@@ -1959,7 +1959,9 @@ leaves the Engine's records, by which any run then completes there.
   record and the manifest there are removed, the files are renamed (`project.json`
   first), what the earlier run held and the new one does not write is removed by name (a `configurations/<id>/` run
   directory, `comparison.json`, the files of a single run where a run of configurations is written), `manifest.json`
-  is moved last and the copies are removed. A process killed during these steps past the first, a step that fails
+  is moved last and the copies are removed, with any temporary file an earlier attempt left at a run-file name
+  (`.<name>.partial` of the names below, also in each `configurations/<id>/` it writes; a temporary file at any other
+  name stays). A process killed during these steps past the first, a step that fails
   there (a file held open elsewhere) or Ctrl-C there leaves no manifest, which is no run, and
   the copies, which list by name what the earlier run still holds there; the same run started again, or any other run,
   completes there and removes by name what the earlier run and the killed commit (its staged manifest) left there and it

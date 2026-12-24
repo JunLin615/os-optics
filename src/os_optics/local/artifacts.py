@@ -39,7 +39,8 @@ The run directory rule (``os_optics.output_files``: the rule of every output a c
   completes there and removes by name what the earlier run and the interrupted commit (its staged manifest) left there
   and it does not write. A run that finds such a staged manifest where it stages its own first keeps it under its own
   name (``.manifest.json.interrupted-<n>``), so a second interruption loses no record of what the first moved there;
-  those are removed when a commit completes there. A file of the earlier run the commit cannot remove (held open
+  those are removed when a commit completes there, with the temporary files an earlier attempt left at run-file names
+  (``.<name>.partial``; a temporary file at any other name stays). A file of the earlier run the commit cannot remove (held open
   elsewhere) stays and is recorded by name (``.manifest.json.leftover``), so the next run accepts and removes it; a name
   the commit did remove is not recorded. A run replaces only what the Engine wrote: a plain file at a run-file
   name is replaced when the Engine manifest there (or its copy a killed commit left) lists that name, or a staged
@@ -949,7 +950,8 @@ def _commit_run(write: _RunWrite, artifacts: Any = None) -> None:
        configuration's run directory, after its copy of the manifest; ``comparison.json``; the files of a single run) --
        never a modulator pattern file beside ``project.json``, which may be the person's own (it stays, no longer listed).
     4. What step 3 could not remove (a file held open elsewhere) stays and is recorded by name (``_record_leftover``),
-       then the directory's manifest is moved last, then the copies and the kept staged manifests are removed."""
+       then the directory's manifest is moved last, then the copies, the kept staged manifests and the temporary files an
+       earlier attempt left at run-file names (``_stray_partials``) are removed."""
 
     written = set(write.staged.names)
     subs = list(dict.fromkeys([*(Path(name).parent.as_posix() for name in write.staged.names if "/" in name), *write.without_run]))
@@ -992,7 +994,23 @@ def _commit_run(write: _RunWrite, artifacts: Any = None) -> None:
         _remove_quietly([copy for copy in copies
                          if _is_link(copy.parent / MANIFEST_FILE) or (copy.parent / MANIFEST_FILE).exists()])
         raise
-    _remove_quietly([*copies, *kept, *records])
+    _remove_quietly([*copies, *kept, *records, *_stray_partials(write.directory, subs)])
+
+
+#: The run-file names whose temporary files (``.<name>.partial``) a completed commit removes where an earlier attempt left
+#: them: a killed attempt may have staged a name this run does not write (``comparison.json`` of a run of configurations, a
+#: file of a single run where configurations now run). The manifest's own temporary name has its own rule
+#: (``_keep_interrupted``), and a temporary file at any other name -- a pattern file's included -- is not the Engine's to remove.
+STRAY_PARTIAL_NAMES = tuple(f".{name}.partial" for name in (*(entry[1] for entry in RUN_FILES), COMPARISON_FILE))
+
+
+def _stray_partials(directory: Path, subs: Iterable[str]) -> list[Path]:
+    """The temporary files of run-file names left in ``directory`` and in the configuration run directories ``subs`` this
+    commit wrote (``STRAY_PARTIAL_NAMES``): its own were moved into place, so any left there are an earlier attempt's."""
+
+    places = [directory, *(directory / sub for sub in subs)]
+    return [place / name for place in places if _is_plain_directory(place) for name in STRAY_PARTIAL_NAMES
+            if (place / name).is_file() and not _is_link(place / name)]
 
 
 def _keep_earlier_manifests(directory: Path, relatives: Iterable[str]) -> tuple[list[Path], list[Path]]:
