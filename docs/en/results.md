@@ -342,7 +342,7 @@ For a uniform object cone, [direct radiometry](radiometry.md) traces the full tr
 at fixed image radii and independently checks finite annuli from the object side.
 For the MTF, relative illumination and distortion of a lens with tilted or decentred elements, use
 [sensor imaging](sensor-imaging.md). To repeat `results imaging` at several focus positions, use
-[through-focus imaging](through-focus.md).
+[through-focus imaging](through-focus.md). To match an infrared lens to a cooled detector, use [cold stop](cold-stop.md).
 
 | Command | Analysis |
 | --- | --- |

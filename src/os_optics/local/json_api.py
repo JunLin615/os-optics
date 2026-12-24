@@ -380,6 +380,7 @@ from ..contracts.analysis import AnalysisResultV1
 from ..contracts.focal_field import FocalFieldRequestV1
 from ..contracts.modulator_field import ModulatorFieldRequestV1
 from ..contracts.imaging import ImagingRequestV1
+from ..contracts.cold_stop import ColdStopRequestV1
 from ..contracts.sensor_imaging import SensorImagingRequestV1
 from ..contracts.through_focus import ThroughFocusImagingRequestV1
 from ..contracts.ghosts import MAX_BOUNCE_ORDER, GhostRequestV1
@@ -497,6 +498,7 @@ SCHEMA_MODELS = {
     "imaging-request": ImagingRequestV1,
     "through-focus-imaging-request": ThroughFocusImagingRequestV1,
     "sensor-imaging-request": SensorImagingRequestV1,
+    "cold-stop-request": ColdStopRequestV1,
     "ghost-request": GhostRequestV1,
     "field-request": FieldRequestV1,
     "modulator-field-request": ModulatorFieldRequestV1,
@@ -699,6 +701,8 @@ def capabilities() -> dict[str, Any]:
                            "through_focus_imaging": {"call": "run_results(files, {'kind': 'through_focus_imaging', 'monitor', 'request'})",
                                                      "schema_kind": "through-focus-imaging-request", "analysis": "IMAGING"},
                            "sensor_imaging": {"call": API_METHODS["sensor_imaging"].signature(), "schema_kind": "sensor-imaging-request"},
+                           "cold_stop": {"call": API_METHODS["cold_stop"].signature(), "schema_kind": "cold-stop-request", "analysis": "COLD_STOP",
+                                         "result_schema_kind": "analysis-result"},
                            "ghost_paths": {"call": "run_results(files, {'kind': 'ghosts', 'monitor', 'request'})", "schema_kind": "ghost-request",
                                            "analysis": "GHOST_PATHS", "result_schema_kind": "analysis-result", "max_bounce_order": MAX_BOUNCE_ORDER,
                                            "reflections": ["FRESNEL", "COATING"]},
@@ -2005,7 +2009,7 @@ def _plan_schema_kinds() -> tuple[str, ...]:
 @api_method("runtime")
 def json_schema(kind: str) -> dict[str, Any]:
     """The JSON Schema of a contract: ``project``, ``local-validation``, ``catalog``, ``optical-scene``,
-    ``view-settings``, ``optical-workspace``, ``assembly-validation``, ``linear-optical-network``, ``pupil-field-request``, ``focal-field-request``, ``imaging-request``, ``through-focus-imaging-request``, ``sensor-imaging-request``, ``ghost-request``, ``field-request``, ``modulator-field-request``, ``analysis-result`` or ``detector-model``."""
+    ``view-settings``, ``optical-workspace``, ``assembly-validation``, ``linear-optical-network``, ``pupil-field-request``, ``focal-field-request``, ``imaging-request``, ``through-focus-imaging-request``, ``sensor-imaging-request``, ``cold-stop-request``, ``ghost-request``, ``field-request``, ``modulator-field-request``, ``analysis-result`` or ``detector-model``."""
 
     if kind == NETWORK_SCHEMA_KIND:
         return {"ok": True, "kind": kind, "schema": LinearOpticalNetworkV1.model_json_schema(by_alias=True)}
@@ -3178,6 +3182,23 @@ def sensor_imaging(document: Any, request: Any, *, configuration_id: str | None 
         return {"ok": False, "error": exc.as_dict()}
     except LocalRunError as exc:
         return _error(exc.problems)
+
+
+@api_method("analysis")
+def cold_stop(document: Any, request: Any, *, configuration_ids: list[str] | None = None, catalog: Any = None) -> dict[str, Any]:
+    """Exit pupil of a Project's lens and its match with the cold stop of a cooled detector, for a ``cold-stop-request``
+    (``os_optics.results.cold_stop``). ``analysis`` is an ``analysis-result``. A Project with configurations is analysed in each."""
+
+    from ..results.sequential import SequentialError
+    from .cold_stop import cold_stop as analyse
+
+    try:
+        doc = analyse(document, request, configuration_ids=configuration_ids, catalog=catalog)
+    except SequentialError as exc:
+        return {"ok": False, "error": exc.as_dict()}
+    except LocalRunError as exc:
+        return _error(exc.problems)
+    return {"ok": True, "analysis": doc.model_dump(mode="json", by_alias=True)}
 
 
 @api_method("analysis")

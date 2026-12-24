@@ -105,6 +105,7 @@ from .geometric_psf import GeometricPSFCell, GeometricPSFError, GeometricPSFGrid
 from .geometric_scene import GeometricImage, GeometricPSFImage, deposit_geometric_psf, render_geometric_image
 from .ghosts import GHOST_ANALYSIS, GhostError, ghosts
 from .radiometry import RadiometryError, forward_annuli, relative_illumination
+from .cold_stop import COLD_STOP_ANALYSIS, ColdStopCase, cold_stop
 from .sensor_imaging import sensor_imaging
 from .sequential import SequentialError
 from .through_focus import THROUGH_FOCUS_SCHEMA, through_focus_imaging
@@ -174,6 +175,9 @@ __all__ = [
     "load_run",
     "pupil_field",
     "relative_illumination",
+    "COLD_STOP_ANALYSIS",
+    "ColdStopCase",
+    "cold_stop",
     "sensor_imaging",
     "render_geometric_image",
     "results_from_engine",
