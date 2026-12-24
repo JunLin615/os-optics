@@ -50,8 +50,8 @@ Parts you place yourself are checked against the board by their origins. Below t
 
 - `PROJECT_POSE`: turn or move the design in the Project, then derive again. For an imported lens stack along +Z: `os-optics project update project.json --ops turn.json -o project.json` with `turn.json` `[{"op": "transform", "selector": {"ids": ["SRC1", "L1", "L2"]}, "rotation": {"axis": [0, 1, 0], "angle_deg": 90}, "pivot": "selection_centroid"}]` (list every component), then `os-optics assembly plan derive project.json --from plan`;
 - `BEAM_HEIGHT` (listed only when it alone can clear the finding): `os-optics assembly plan derive project.json --from plan --beam-height-mm H`;
-- `BOARD`: `os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`;
-- `CUSTOMER_TABLE`: `os-optics assembly plan derive project.json --from plan --customer-table X Y`.
+- `BOARD` (listed only when a catalog board holds the span of the design's origins, light sources aside, within its edge margin; the board may be larger than `--max-board-size-mm`): `os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`;
+- `CUSTOMER_TABLE` (listed only when a table of at most 32000 mm a side holds that span; `details.customer_table_min_size_mm` is the size that does): `os-optics assembly plan derive project.json --from plan --customer-table X Y`.
 
 Only origins are checked: a part whose body crosses the board edge is not reported, and nothing is turned for you. A plan with an error is still written, so you can change it and derive again with `--from`.
 

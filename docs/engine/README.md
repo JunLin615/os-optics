@@ -2155,7 +2155,10 @@ flag one field of the recorded table, and `--no-inherit` uses only the flags giv
 
 A plan puts the Project's design +Z axis along lab height. Design items the plan does not mount are checked against the
 board by their origins (`PLACEMENT_BELOW_BOARD`, an error; `PLACEMENT_OUTSIDE_BOARD` and `PLACEMENT_ABOVE_HEIGHT_RANGE`,
-warnings, whose `details.changes` name what can clear them). Light sources may stand beside the board. With no optic
+warnings, whose `details.changes` name what can clear them). For `PLACEMENT_OUTSIDE_BOARD`, `BOARD` is named only when a
+catalog board holds the span of the design items' origins (light sources aside) plus the edge margin on both sides, and
+`CUSTOMER_TABLE` only when that span fits a table of `MAX_TABLE_SIZE_MM` a side; `customer_table_min_size_mm` states it
+(`_placement_findings` in `assembly_plan/interfaces.py`, `tests/test_plan_placement.py`). Light sources may stand beside the board. With no optic
 to mount, `derive` sizes and centres the board on the XY span of the non-source origins, using all origins only when
 every part is a light source. On the anchor-only path, an explicit `--beam-height-mm` outside the mechanical policy's
 inclusive range is refused before writing a revision (`PROJECT_REJECTED`, with the requested and supported heights).

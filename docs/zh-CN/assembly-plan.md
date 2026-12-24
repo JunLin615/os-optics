@@ -50,8 +50,8 @@ os-optics assembly plan derive project.json --out plan --customer-table 600 450 
 
 - `PROJECT_POSE`：在 Project 中转动或移动设计，然后重新推导。对于沿 +Z 排列的导入透镜组：`os-optics project update project.json --ops turn.json -o project.json`，其中 `turn.json` 为 `[{"op": "transform", "selector": {"ids": ["SRC1", "L1", "L2"]}, "rotation": {"axis": [0, 1, 0], "angle_deg": 90}, "pivot": "selection_centroid"}]`（列出所有部件），然后运行 `os-optics assembly plan derive project.json --from plan`；
 - `BEAM_HEIGHT`（仅当单独改变光束高度就能消除该发现项时列出）：`os-optics assembly plan derive project.json --from plan --beam-height-mm H`；
-- `BOARD`：`os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`；
-- `CUSTOMER_TABLE`：`os-optics assembly plan derive project.json --from plan --customer-table X Y`。
+- `BOARD`（仅当某块目录面包板在边缘余量之内容得下设计原点（光源除外）的范围时列出；该面包板可以大于 `--max-board-size-mm`）：`os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`；
+- `CUSTOMER_TABLE`（仅当每边不超过 32000 mm 的平台容得下该范围时列出；`details.customer_table_min_size_mm` 给出容得下它的尺寸）：`os-optics assembly plan derive project.json --from plan --customer-table X Y`。
 
 只检查原点：零件本体越过面包板边缘不会被报告，也不会替你转动任何零件。有错误的方案仍会写出，你可以修改后用 `--from` 重新推导。
 
