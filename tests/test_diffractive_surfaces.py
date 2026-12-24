@@ -14,6 +14,8 @@ import numpy as np
 import pytest
 
 from os_optics import ValidationRequest, evaluate
+from os_optics._vendor.shared_contracts.optical_design import ProjectDocumentV2
+from os_optics.assembly_plan.declared import _transmissive
 from os_optics.contracts import DiffractivePhase, DiffractiveRelief
 from os_optics.local import CavityError, cavity_analysis, paraxial_analysis
 from os_optics.optics.surfaces.diffractive import lower_diffractive, order_efficiency
@@ -396,9 +398,17 @@ def test_a_relief_blazed_for_the_opposite_order_sends_the_traced_one_nothing_at_
 
 
 def test_fine_zones_carry_a_warning_that_the_scalar_efficiency_is_too_high():
-    coarse, fine = ({**RELIEF, "coefficients_rad": [a]} for a in ("-300", "-60000"))
-    found = [run(plate(d, waist=1.5, screen=8.0)).result for d in (coarse, fine)]
-    assert ["DIFFRACTIVE_EFFICIENCY_APPROXIMATE" in codes(r) for r in found] == [False, True]
+    waist = 1.5
+    turning = -60000 * 100 / (2 * waist**2)  # (d phi / d r = 0 at the beam radius, where the outermost rays run: the finest zones lie inside)
+    specs = [{**RELIEF, "coefficients_rad": a} for a in (["-300"], ["-60000"], ["60000", f"{turning:.12g}"])]
+    found = [run(plate(d, waist=waist, screen=8.0)).result for d in specs]
+    assert ["DIFFRACTIVE_EFFICIENCY_APPROXIMATE" in codes(r) for r in found] == [False, True, True]
+
+
+def test_a_flat_plate_with_a_phase_is_assembled_as_a_lens():
+    """(A tilt that a plane window allows moves the focus of a flat diffractive lens.)"""
+    kinds = [_transmissive(ProjectDocumentV2.model_validate(plate(d)).optical_models[0]) for d in (None, RELIEF)]
+    assert kinds == ["WINDOW", "LENS"]
 
 
 def test_an_order_that_does_not_propagate_ends_the_path_with_its_light_accounted_for():

@@ -403,7 +403,7 @@ def _transmissive(model: ProjectOpticalModelV1) -> str | None:
     if physics.model_kind == "POLARIZATION_ELEMENT":
         return _POLARIZATION_CATEGORY[physics.element.value]
     if physics.model_kind == "SURFACE_SEQUENCE" and not any(_reflecting(s) for s in physics.surfaces):
-        return WINDOW if all(s.is_plane for s in physics.surfaces) else LENS
+        return WINDOW if all(s.is_plane and s.diffractive is None for s in physics.surfaces) else LENS
     return None
 
 

@@ -3960,7 +3960,7 @@ the relief, `(n2 - n1) x depth`, falls behind by a changing number of waves inst
 of the light the interface transmits (`sinc x = sin(pi x) / (pi x)`). `relief.depth_um` gives `alpha = |n2 - n1| depth / lambda`.
 `relief.design_wavelength_nm` gives `alpha = blaze_order` there and follows the two media's dispersion elsewhere. `blaze_order`
 is the traced order unless stated. The formulas are scalar and hold at normal incidence. The share is the same for every ray and
-polarization. Zones narrower than 10 wavelengths at the edge of the beam get a `DIFFRACTIVE_EFFICIENCY_APPROXIMATE` warning.
+polarization. Zones narrower than 10 wavelengths anywhere in the beam get a `DIFFRACTIVE_EFFICIENCY_APPROXIMATE` warning.
 
 **Light that is not traced.** The other orders, and all light the face reflects (the structure diffracts it too), are one sink of the
 power ledger, `UNTRACED_DIFFRACTION_ORDERS`. It may reach any plane: an absorbing plane's upper bound includes it, a transparent plane has no upper

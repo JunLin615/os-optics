@@ -108,12 +108,12 @@ def _share(model: Interfaces, pk: _Packet, surf: SurfaceG, spec: DiffractiveG, m
             f"order {spec.order} of the diffractive face {surf.surface_id} carries {share:.6g} of the transmitted light at {pk.wavelength_nm:g} nm; "
             "the rest is in orders that are not traced and may reach any plane", efficiency=share, **context))
     reported.add(key)
-    period = spec.zone_period_mm(np.array([float(np.max(np.sum(r * r, axis=1)[pk.alive]))]))
+    period = spec.zone_period_mm(np.sum(r * r, axis=1)[pk.alive])
     if (*key, "period") not in reported and period < SCALAR_PERIOD_WAVES * pk.wavelength_nm * NM_TO_MM:
         reported.add((*key, "period"))
         model.accounting.issue(make_issue(
             ErrorCode.DIFFRACTIVE_EFFICIENCY_APPROXIMATE, Status.WARNING,
-            f"the zones of the diffractive face {surf.surface_id} are {period / UM_TO_MM:.3g} um wide at the edge of the beam, less than "
+            f"the zones of the diffractive face {surf.surface_id} are only {period / UM_TO_MM:.3g} um wide where they are narrowest in the beam, less than "
             f"{SCALAR_PERIOD_WAVES:g} wavelengths: its scalar efficiency {share:.4g} overstates the light in order {spec.order} there",
             zone_period_mm=period, efficiency=share, **context))
     return share
