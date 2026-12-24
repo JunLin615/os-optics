@@ -3,12 +3,13 @@
 The Debye calculation can centre a small map on each line's own point, projected
 onto this plane. Its coordinates in the Fourier kernel must include the displacement
 from the common origin. Otherwise lateral colour disappears, even with complex OTFs.
-Only the two line spreads of a map need to survive until the frequency grid is known.
+Only the field on the pupil and the two line spreads of a map need to survive until the frequency grid is known.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -67,13 +68,86 @@ def selected_weights(source: SourceSpec, request: ImagingRequestV1, lines: dict[
     return {i: (weights[i] / largest) / total for i in lines}
 
 
+#: Where the transfer of a line comes from: pairs of points of its pupil, or its map where no smooth map orders the pupil.
+PUPIL_PAIRS, POINT_IMAGE_MAP = "PUPIL_PAIRS", "POINT_IMAGE_MAP"
+
+
+@dataclass(frozen=True)
+class PupilField:
+    """The field on one traced pupil, for the transfer of its image without a map (:meth:`transfer`).
+
+    ``cells`` are the rays' columns and rows on the launch grid, ``directions`` their direction cosines along the image's two axes and
+    ``solid`` the area each fills of them. ``fields`` (components, rays) is the field per unit of that area without its phase. ``path``
+    is the optical path about the reference point, and ``spot`` the ray's place in the image: the path falls by it per unit of direction."""
+
+    wavelength_mm: float  # in the image medium, for lengths in it
+    count: int  # cells along one axis of the launch grid
+    cells: np.ndarray
+    directions: np.ndarray
+    solid: np.ndarray
+    fields: np.ndarray
+    path: np.ndarray
+    spot: np.ndarray
+    spacing: float  # largest step of the direction cosines between neighbouring rays
+    cell_of: Callable[[np.ndarray], np.ndarray]  # the smooth map from direction cosines to launch cells
+
+    def transfer(self, frequencies: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The complex transfer (2, frequencies) along both axes, and that of the same pupil without its phase.
+
+        It is the autocorrelation of the pupil's field, one at zero frequency. The field between the rays is read linearly from the three
+        around it, each continued along its own optical path to first order. A cell without a ray holds no light. The triangle's long
+        side lies towards the shift: with all four rays of the cell, the corners of the pixelated rim would each cost light, and a shift
+        oblique to the grid by less than a cell would lose up to 1.4 times too much."""
+
+        rays = len(self.cells)
+        # (a border of empty cells. An empty cell is the extra last ray, which carries no field)
+        node = np.full((self.count + 2, self.count + 2), rays)
+        node[self.cells[:, 1] + 1, self.cells[:, 0] + 1] = np.arange(rays)
+        fields = np.concatenate((self.fields, np.zeros((len(self.fields), 1))), axis=1)
+        places, spot = (np.concatenate((v, np.zeros((1, 2)))) for v in (self.directions, self.spot))
+        path = np.append(self.path, 0.0)
+        low, high = self.directions.min(axis=0) - self.spacing, self.directions.max(axis=0) + self.spacing
+        k = 2.0 * math.pi / self.wavelength_mm
+        light = self.fields * self.solid
+        whole = float((np.conj(self.fields) * light).real.sum())
+        out, ideal = np.zeros((2, 2, len(frequencies)), dtype=np.complex128)
+        for axis in (0, 1):
+            for j, frequency in enumerate(frequencies):
+                target = self.directions.copy()
+                target[:, axis] -= self.wavelength_mm * frequency
+                rows = np.flatnonzero(((target >= low) & (target <= high)).all(axis=1))
+                cell = self.cell_of(target[rows]) + 1.0
+                inside = ((cell >= 0.0) & (cell < self.count + 1)).all(axis=1)
+                rows, cell = rows[inside], cell[inside]
+                target, corner = target[rows], np.floor(cell).astype(np.intp)
+                falling = np.prod(cell - 1.0 - self.cells[rows], axis=1) < 0.0  # the shift runs along the cell's other diagonal
+                across, along = (cell - corner).T
+                along = np.where(falling, 1.0 - along, along)
+                for right in (0, 1):
+                    for up in (0, 1):
+                        ray = node[corner[:, 1] + up, corner[:, 0] + right]
+                        step = target - places[ray]
+                        # (beyond the pupil the smooth map can fold back onto it: only a cell that is there counts)
+                        near = (ray < rays) & (np.abs(step) <= 2.0 * self.spacing).all(axis=1)
+                        ahead = np.where(falling, 1 - up, up)
+                        on_diagonal = np.minimum(across, along) if right else 1.0 - np.maximum(across, along)
+                        off_diagonal = np.maximum(across - along if right else along - across, 0.0)
+                        weight = np.where(near, np.where(ahead == right, on_diagonal, off_diagonal), 0.0)
+                        pairs = weight * (light[:, rows] * np.conj(fields[:, ray])).sum(axis=0)
+                        difference = self.path[rows] - path[ray] + (spot[ray] * step).sum(axis=1)
+                        ideal[axis, j] += pairs.sum()
+                        out[axis, j] += (pairs * np.exp(1j * k * difference)).sum()
+        return out / whole, ideal / whole
+
+
 def map_transfer(line: np.ndarray, coordinates_mm: np.ndarray, half_mm: float, frequencies: np.ndarray) -> np.ndarray:
     """Complex transfer of a point image from one line spread of its map, with all of its light: one at zero frequency.
 
     ``line`` holds the share of the light in each sample at ``coordinates_mm``, from the centre of a square map of half width ``half_mm``.
     The rest of the light lies beyond the map. An aperture's edge spreads it evenly in angle, as 1 / r^3 on average over the rings, so
     its line spread is ``2 / x^2`` past the map and that less ``2 / (x^2 sqrt(1 + x^2))`` within (``x`` in half widths, to one factor).
-    Left out, that light is missing from the low frequencies. Dividing by the light on the map instead raises all the others."""
+    Left out, that light is missing from the low frequencies. Dividing by the light on the map instead raises all the others.
+    Straight edges send their light along their normals instead, so :class:`PupilField` serves wherever the pupil allows it."""
 
     from scipy.special import sici
 
@@ -145,6 +219,7 @@ class LineSpread:
     distributions: np.ndarray | None = None
     half_mm: float = 0.0
     displacement_mm: np.ndarray | None = None
+    pupil: PupilField | None = None  # None: the transfer comes from ``distributions``
     # With transmitted-flux weighting: the line's DC in mm^2 (0: a dark line, without distributions), None when not established.
     dc_mm2: float | None = None
 
@@ -152,8 +227,9 @@ class LineSpread:
         """Both directions at the requested frequencies, about the common origin."""
 
         assert self.coordinates_mm is not None and self.distributions is not None and self.displacement_mm is not None
-        return np.stack([np.exp(-2j * math.pi * frequencies * shift) * map_transfer(line, self.coordinates_mm, self.half_mm, frequencies)
-                         for shift, line in zip(self.displacement_mm, self.distributions, strict=True)])
+        own = self.pupil.transfer(frequencies)[0] if self.pupil is not None else [
+            map_transfer(line, self.coordinates_mm, self.half_mm, frequencies) for line in self.distributions]
+        return np.stack([np.exp(-2j * math.pi * frequencies * shift) * transfer for shift, transfer in zip(self.displacement_mm, own, strict=True)])
 
 
 def _curve(values: np.ndarray, resolved: np.ndarray) -> list[Any]:

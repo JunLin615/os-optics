@@ -3045,13 +3045,22 @@ the last gap misses it). Validated against the defocus wavefront `dz NA^2 / (4 s
 difference. The sum is separable in `a` and `b`: two matrix products for a map. It is normalized to unit integral over the plane (Parseval over the rays: `Σ p_j / cos θ_j`). Up to an
 image-space sine of 0.2 the field is scalar; above it each ray carries the vector field of an aplanatic lens's polarization map (`e_p`, `e_s` about `w`), for unpolarized light (two
 orthogonal pupil polarizations added in irradiance). From the map: the Strehl ratio (the peak, found by golden-section searches, over that of the same rays without their phase at the
-reference point), the MTF (the Fourier transform of the line-spread functions along the tangential and sagittal axes with the light beyond the map, below; values beyond the map's Nyquist
-frequency are null) and the diffraction-limited MTF of the same rays without their phase, and the radii holding 50 % and 80 % of the light (Gauss-Legendre annuli over the map's cubic
+reference point), and the radii holding 50 % and 80 % of the light (Gauss-Legendre annuli over the map's cubic
 spline, each at most `1 / cutoff` wide: at least 32 out to the map's half width, with 32 azimuths) with the diffraction-limited 80 % radius. `psf_samples` is doubled until the map's Nyquist frequency
-reaches the cut-off `2 NA / λ`, the last step to the 512-sample limit. The geometric MTF is `|Σ_j p_j exp(-i 2π f (r_j - r_c))|` of the ray spot.
+reaches the cut-off `2 NA / λ`, the last step to the 512-sample limit. The MTF along the tangential and sagittal axes and the diffraction-limited MTF of the same rays without
+their phase come from the pupil (below; values beyond the map's Nyquist frequency are null). The geometric MTF is `|Σ_j p_j exp(-i 2π f (r_j - r_c))|` of the ray spot.
 
-**Light beyond the map.** The rays fix the whole power, so the share `m` that the samples leave out is known: about 1 % of the light on the default map of a round pupil, and
-more where the pupil is obscured or clipped. Every MTF, per line and polychromatic, is `F(f) + m G(f)`
+**MTF from pairs of pupil points.** Every MTF, per line and polychromatic, is the autocorrelation of the pupil's field, `H(f) = Σ_j ΔΩ_j E(s_j) E*(s_j − λf/n) / Σ_j ΔΩ_j |E(s_j)|²`
+over the rays' directions `s_j` ([`PupilField`](../../src/os_optics/results/imaging_otf.py)). No map of the point image enters, so no light is missing at any frequency
+and `H(0) = 1`. A smooth map from directions to the launch grid finds the three rays around `s_j − λf/n`. Each is continued to that direction along its own optical path to first
+order, and the field is linear between them. A cell without a ray holds no light. At a `launch_grid` of 128 the error against the exact overlap is below 1e-3 at every frequency for a
+round pupil, a square one and a 4:1 slit, aligned with the grid or oblique to it, the last two also with 1.5 waves of defocus, and below 2e-3 with a cross of vanes a sixteenth of the diameter wide
+([tests](../../tests/test_imaging_pupil_shapes.py)). It comes from the staircase the ray grid makes of an edge and shrinks as the grid grows. `arrays.<field>.psf.transfer` says
+`PUPIL_PAIRS`.
+
+**Light beyond the map.** Where the rays are too few for that smooth map, or the pupil folds onto itself, `transfer` says `POINT_IMAGE_MAP` and the MTF is the transform of the point
+image's map. The rays fix the whole power, so the share `m` that the samples leave out is known: about 1 % of the light on the default map of a round pupil, and
+more where the pupil is obscured or clipped. The MTF is `F(f) + m G(f)`
 ([`map_transfer`](../../src/os_optics/results/imaging_otf.py)): `F` is the transform of the samples, and `G` is that of light spread evenly in angle outside the square map
 with an irradiance falling as `1 / r³`, the average over the rings behind an aperture's edge. `G(0) = 1`, so the MTF is one at zero frequency. `m` is
 `1 − window_light_share`. Against the overlap of two round pupils, plain, half obscured or with 1.5 waves of defocus, the error is below 1e-3 at every frequency on maps 16 and 30 Airy radii
@@ -3088,8 +3097,8 @@ medium's local index and Snell's law. A response outside either domain, a sample
 an unresolved competing route prevents a resolved spectral sum on that grid.
 
 For each direction, [the OTF sum](../../src/os_optics/results/imaging_otf.py) is
-`Σᵢ wᵢ exp(−2π i f Δxᵢ) [Σⱼ Iᵢⱼ exp(−2π i f xⱼ) + mᵢ G(f)]`, where each line spread `Iᵢ` comes from its
-sampled PSF as shares of all of the line's light, `Δxᵢ` is the displacement of its map, and `mᵢ G` is the light beyond that map (above).
+`Σᵢ wᵢ exp(−2π i f Δxᵢ) Hᵢ(f)`, where `Hᵢ` is the line's transfer about its own reference point (above) and
+`Δxᵢ` is the displacement of that point from the common one.
 The positive spectral weights sum to one. MTF is the magnitude of that sum. Each line has unit transfer at zero frequency, which
 removes the overall throughput factor while preserving spatial variations across the pupil.
 The result models optical contrast without pixel response.

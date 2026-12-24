@@ -74,6 +74,6 @@ differ only in `fields`. State the wavelengths, weights and frequencies in each,
 
 `launch_grid` goes up to 256. For the MTF at more pupil samples than that, or for hundreds of field directions, use
 [sensor imaging](sensor-imaging.md) with `sensor_shifts_mm`. Its shifts follow the lens axis. The two MTFs agree to about 0.001 on the example lens.
-Where the absolute value matters, prefer sensor imaging: it does not depend on the size of a point image map.
+Where the absolute value matters, prefer sensor imaging: it takes a denser pupil and measures on the sensor itself.
 
 See [the model, the sharing rules and the limits](../engine/THROUGH_FOCUS.md).

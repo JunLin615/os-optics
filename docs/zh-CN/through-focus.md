@@ -73,6 +73,6 @@ for position in report["positions"]:
 
 `launch_grid` 最大为 256。若要用更多的光瞳采样计算 MTF，或计算数百个视场方向，请使用
 [传感器成像分析](sensor-imaging.md)的 `sensor_shifts_mm`，其位移沿镜头光轴方向。在示例镜头上，两种方法的 MTF 相差约 0.001。
-若关注 MTF 的绝对值，优先使用传感器成像分析，它不受点像图范围的影响。
+若关注 MTF 的绝对值，优先使用传感器成像分析：它的光瞳采样可以更密，并且直接在传感器面上计算。
 
 详见[模型、光线共用条件与限制](../engine/THROUGH_FOCUS.md)。

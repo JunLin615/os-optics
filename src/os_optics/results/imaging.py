@@ -34,9 +34,11 @@ their point spread functions add in irradiance. The rays that reach the image pl
   tube fills (from its grid neighbours) and carries the phase of its optical path difference. Up to an image-space sine of
   ``SCALAR_SINE_LIMIT`` the field is scalar; above it the vector form of the same kernel is used, for unpolarized light (two
   orthogonal pupil polarizations added in irradiance, each carried as by an aplanatic lens). From it: the Strehl ratio (the peak
-  against that of the same rays without their phase), the MTF (the Fourier transform of the point spread function, tangential
-  along the projection of the plane's normal and sagittal across it, with the light beyond the map: ``imaging_otf.map_transfer``),
-  the diffraction-limited MTF of the same pupil, and the radii holding 50 % and 80 % of the light.
+  against that of the same rays without their phase) and the radii holding 50 % and 80 % of the light. The MTF (tangential
+  along the projection of the plane's normal and sagittal across it) is the autocorrelation of the pupil's field, which reads no
+  map (``imaging_otf.PupilField``). Where the directions have no smooth map to the rays it is the Fourier transform of the point
+  spread function's map with the light beyond it (``imaging_otf.map_transfer``). The record of the map says which (``transfer``),
+  and the diffraction-limited MTF is that of the same pupil without its phase.
 
 Validity and evidence. The diffraction quantities need the rays' optical paths (not after an ideal or tabulated thin lens, a
 Faraday rotator or a grating: ``RAY_OPL_UNDEFINED``), neighbouring rays within half a wave of each other and a map window inside
@@ -75,7 +77,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import replace
-from functools import partial
+from functools import cached_property, partial
 from typing import Any
 
 import numpy as np
@@ -96,11 +98,14 @@ from ..math.vectors import dot
 from ..optics.rays.path_ids import root_path_id
 from ..units import NM_TO_MM
 from .imaging_otf import (
+    POINT_IMAGE_MAP,
     POLYCHROMATIC_VERSION,
+    PUPIL_PAIRS,
     TRANSMITTED_FLUX,
     TRANSMITTED_FLUX_VERSION,
     ImageFrame,
     LineSpread,
+    PupilField,
     Spectrum,
     map_transfer,
     selected_weights,
@@ -108,6 +113,7 @@ from .imaging_otf import (
 from .imaging_trace import FieldRays, launch_grid, trace_fields
 from .model import ResultsError
 from .pupil_field import SCALAR_SINE_LIMIT
+from .pupil_transfer import _aim
 
 IMAGING_ANALYSIS = "IMAGING"
 IMAGING_ANALYSIS_VERSION = "1.2"
@@ -198,7 +204,8 @@ ASSUMPTIONS_DIFFRACTION = (
     "irradiance, each by its share of the light that reaches the plane",
     "each ray stands for the solid angle its tube fills in image space and carries the phase of its optical path difference",
     "Debye integral over the rays' directions about the reference point (Fresnel number of the converging cone much above 1)",
-    "in the MTF, the light beyond the map is spread evenly in angle and falls as 1 / r^3 on average, as behind an aperture's edge",
+    "the MTF is the autocorrelation of the pupil's field, read linearly between the rays; where a field's map record "
+    "says POINT_IMAGE_MAP it is the transform of the map, whose missing light is spread evenly in angle and falls as 1 / r^3",
     "monochromatic: one spectral line per field",
 )
 
@@ -354,7 +361,8 @@ class _Level:
         size = grid.count
         u_map = np.full((size, size), np.nan)
         v_map = np.full((size, size), np.nan)
-        columns, rows = grid.index[arrived, 0], grid.index[arrived, 1]
+        self.cells = grid.index[arrived]
+        columns, rows = self.cells[:, 0], self.cells[:, 1]
         u_map[rows, columns], v_map[rows, columns] = self.u, self.v
         derivatives = []
         for values in (u_map, v_map):
@@ -384,7 +392,8 @@ class _Level:
         usable = np.isfinite(tube) & (tube > 0.0)
         self.isolated = int((~usable).sum())
         self.usable = usable
-        self.solid_angle = np.where(usable, tube, 0.0) / self.c
+        self.tube = np.where(usable, tube, 0.0)  # (in direction cosines on the image's plane)
+        self.solid_angle = self.tube / self.c
         # the largest spacing of neighbouring rays in direction sines, and the largest phase step between them
         spacing = 0.0
         step = 0.0
@@ -446,6 +455,28 @@ class _Level:
             field = scattered_on_grid(k, directions, amplitudes, a, a)
             out = out + (np.abs(field) ** 2).sum(axis=0)
         return out / self.total
+
+    def pupil(self) -> PupilField | None:
+        """The field on the pupil for the transfer without a map. ``None`` where no smooth map leads from the directions to the rays:
+        they are too few, or the pupil folds."""
+
+        if self.aim is None:
+            return None
+        directions, modes = self.amplitudes(with_phase=False)
+        keep = self.usable
+        return PupilField(self.wavelength_mm / self.n, self.rays.grid.count, self.cells[keep], directions.T, self.tube[keep],
+                          np.concatenate(modes) / self.tube[keep], self.opd[keep] / self.n,
+                          np.stack((self.spot_a, self.spot_b), axis=1)[keep], self.direction_spacing, self.aim)
+
+    @cached_property
+    def aim(self) -> Callable[[np.ndarray], np.ndarray] | None:
+        keep = self.usable
+        directions, cells = np.stack((self.u[keep], self.v[keep]), axis=1), self.cells[keep].astype(np.float64)
+        maps = _aim(cells, directions, float((np.ptp(directions, axis=0) / np.maximum(np.ptp(cells, axis=0), 1.0)).min()))
+        if maps is None:
+            return None
+        turn = maps[0].determinant(cells)
+        return maps[1] if float(turn.min() * turn.max()) > 0.0 else None
 
     def psf_at(self, a: np.ndarray, b: np.ndarray, with_phase: bool = True) -> np.ndarray:
         directions, modes = self.amplitudes(with_phase)
@@ -509,7 +540,9 @@ def _line_spread(level: _Level, result: dict[str, Any], request: ImagingRequestV
         return failed("PSF_WINDOW_TOO_SMALL")
     if window > 1.0 + WINDOW_SHARE_ROUNDOFF:
         return failed("PSF_UNDERSAMPLED")
-    return LineSpread(evidence, coordinates, np.stack((image.sum(axis=0), image.sum(axis=1))) * pitch * pitch, half, displacement)
+    pupil = level.pupil()
+    evidence["transfer"] = POINT_IMAGE_MAP if pupil is None else PUPIL_PAIRS
+    return LineSpread(evidence, coordinates, np.stack((image.sum(axis=0), image.sum(axis=1))) * pitch * pitch, half, displacement, pupil)
 
 
 def _with_throughput(spread: LineSpread, level: _Level) -> LineSpread:
@@ -570,9 +603,14 @@ def _field_result(level: _Level, request: ImagingRequestV1, half: float, samples
     free = level.psf_map(a, with_phase=False)
     out["psf"] = psf
     out["axis"] = a
-    # the MTF: the Fourier transform of the map's line-spread functions with the light beyond the map (the map is normalized to
-    # unit integral over the whole plane, so what its samples leave of 1 is that light)
-    for name, image in (("mtf", psf), ("reference_mtf", free)):
+    # the MTF: the autocorrelation of the pupil's field, which needs no map. Where the pupil has no smooth map, the Fourier transform of
+    # the map's line-spread functions with the light beyond the map (the map is normalized to unit integral over the whole plane, so
+    # what its samples leave of 1 is that light)
+    pupil = level.pupil()
+    out["transfer"] = POINT_IMAGE_MAP if pupil is None else PUPIL_PAIRS
+    if pupil is not None:
+        out["mtf"], out["reference_mtf"] = (list(np.abs(transfer)) for transfer in pupil.transfer(frequencies))
+    for name, image in (("mtf", psf), ("reference_mtf", free)) if pupil is None else ():
         out[name] = [np.abs(map_transfer(line * pitch * pitch, a, half, frequencies)) for line in (image.sum(axis=0), image.sum(axis=1))]
     # encircled energy around the peak (as a share of all the light), from the maps by cubic-spline interpolation; not on a map
     # that does not resolve the point spread function, whose spline is not the function's
@@ -1229,7 +1267,8 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
         convergence=evidence(coarse.get("strehl"), fine["strehl"], refine, RAY_TOLERANCE))
     arrays[f"{prefix}psf"] = {"window_light_share": [_sig(res["window_share"]) if "window_share" in res else None for res in results_by_level], "half_width_um": _sig(half * MM_TO_UM),
                               "samples": samples, "peak_um": [_sig(fine["peak_position"][0] * MM_TO_UM), _sig(fine["peak_position"][1] * MM_TO_UM)],
-                              "mtf_nyquist_cyc_per_mm": _sig(nyquist), "cutoff_cyc_per_mm": _sig(cutoff), "kernel": "vector" if vector else "scalar"}
+                              "mtf_nyquist_cyc_per_mm": _sig(nyquist), "cutoff_cyc_per_mm": _sig(cutoff), "kernel": "vector" if vector else "scalar",
+                              "transfer": fine["transfer"]}
     if request.include_psf_map:
         arrays[f"{prefix}psf"]["map_per_um2"] = _list(fine["psf"] / (MM_TO_UM * MM_TO_UM))
         arrays[f"{prefix}psf"]["axis_um"] = [_sig(float(v) * MM_TO_UM) for v in fine["axis"]]

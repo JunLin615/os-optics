@@ -87,8 +87,8 @@ def test_real_singlet_keeps_line_results_and_archives_both_grids(results):
             assert q.convergence.difference == pytest.approx(expected.max())
         # A converged curve can still cross a particular threshold on refinement.
         mtf = "mtf_" + direction
-        index = frequencies.index(10)
-        assert coarse[mtf][index] < 0.9376 < fine[mtf][index]
+        index = frequencies.index(50)
+        assert coarse[mtf][index] < 0.6877 < fine[mtf][index]
         assert fine[mtf][0] == pytest.approx(1.0)
         assert np.linalg.norm(fine["otf_" + direction][:-1], axis=1) == pytest.approx(fine[mtf][:-1])
 
