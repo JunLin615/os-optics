@@ -274,6 +274,54 @@ def focal_length(train: SequentialTrain, medium: Medium, axes: tuple[Array, Arra
             "longest_mm": sign / float(singular[1])}
 
 
+def aim(hits: Callable[[Array], Array | None], q: Array, goal: Array, step: float, tolerance: float) -> Array | None:
+    """Newton's method for the coordinates whose rays meet a face at ``goal``, one row per ray. ``hits`` maps coordinates to
+    points of the face, or to ``None`` when a ray has no route. ``None`` when a row does not get within ``tolerance``."""
+
+    offsets = np.array([[0.0, 0.0], [step, 0.0], [-step, 0.0], [0.0, step], [0.0, -step]])
+    for _ in range(_CHIEF_STEPS):
+        found = hits((q[:, None] + offsets).reshape(-1, 2))
+        if found is None:
+            return None
+        h = found.reshape(len(q), 5, 2)
+        slope = np.stack((h[:, 1] - h[:, 2], h[:, 3] - h[:, 4]), axis=2) / (2.0 * step)
+        if not (np.abs(np.linalg.det(slope)) > np.finfo(float).eps).all():
+            return None
+        miss = h[:, 0] - goal
+        if float(np.abs(miss).max()) <= tolerance:
+            return q
+        q = q - np.linalg.solve(slope, miss[:, :, None])[:, :, 0]
+    return None
+
+
+def aim_rim(hits: Callable[[Array], Array | None], start: Array, centre: Array, rim: Array, step: float, tolerance: float) -> Array | None:
+    """Coordinates of the rays that meet the points of a rim, reached in stages from ``start``, the ray through its centre."""
+
+    q: Array | None = start[None, :]
+    for share in _RIM_STAGES:
+        goal = centre + share * (rim - centre)
+        q = aim(hits, np.broadcast_to(q, goal.shape).copy(), goal, step, tolerance)  # type: ignore[arg-type]
+        if q is None:
+            return None
+    return q
+
+
+def rim_points(centre: Array, radius: float) -> Array:
+    """Points of a circle at equal angles, as ``outline_diameter`` expects."""
+
+    turn = 2.0 * math.pi * np.arange(_RIM_POINTS) / _RIM_POINTS
+    return centre + radius * np.column_stack((np.cos(turn), np.sin(turn)))
+
+
+def outline_diameter(q: Array) -> float:
+    """Diameter of the circle with the area of a smooth closed curve sampled at equal parameter steps. The area is
+    ``pi sum(n |c_n|^2)`` of the curve's Fourier coefficients."""
+
+    outline = np.fft.fft(q[:, 0] + 1j * q[:, 1]) / len(q)
+    order = np.fft.fftfreq(len(q), 1.0 / len(q))
+    return 2.0 * math.sqrt(abs(float(np.sum(order * np.abs(outline) ** 2))))
+
+
 @dataclass(frozen=True)
 class EntrancePupil:
     """The axial light that fills the stop, measured across the incoming light."""
@@ -285,8 +333,8 @@ class EntrancePupil:
 def entrance_pupil(train: SequentialTrain, medium: Medium, axes: tuple[Array, Array]) -> EntrancePupil | None:
     """The axial bundle bounded by the rim of a circular stop. ``None`` where the stop is not circular or its rim is not reached.
 
-    Rays are aimed at points of the rim. Their launch coordinates outline the pupil, whose area follows from the outline's Fourier
-    coefficients ``c_n`` as ``pi sum(n |c_n|^2)``. It does not depend on a sampling grid."""
+    Rays are aimed at points of the rim. Their launch coordinates outline the pupil, whose area
+    (``outline_diameter``) does not depend on a sampling grid."""
 
     chief = chief_ray(train, medium, axes, 0.0, 0.0)
     if chief is None or train.stop is None:
@@ -295,39 +343,19 @@ def entrance_pupil(train: SequentialTrain, medium: Medium, axes: tuple[Array, Ar
     if opening.shape != CIRCLE:
         return None
     frame = field_frame(train, axes, 0.0, 0.0)
-    turn = 2.0 * math.pi * np.arange(_RIM_POINTS) / _RIM_POINTS
     centre = np.array([opening.offset_u, opening.offset_v])
-    rim = centre + opening.p1 * np.column_stack((np.cos(turn), np.sin(turn)))
-    step = _DIFFERENCE * _length(train)
-    offsets = np.array([[0.0, 0.0], [step, 0.0], [-step, 0.0], [0.0, step], [0.0, -step]])
+    rim = rim_points(centre, opening.p1)
 
-    def aimed(q: Array) -> tuple[Array, Array] | None:
-        rays = train.continue_rays(medium, frame.points((q[:, None] + offsets).reshape(-1, 2)), frame.directions(5 * len(q)))
-        if not rays.ok.all():
-            return None
-        h = rays.hits[train.stop].reshape(len(q), 5, 2)  # type: ignore[index]
-        return h[:, 0], np.stack((h[:, 1] - h[:, 2], h[:, 3] - h[:, 4]), axis=2) / (2.0 * step)
+    def hits(q: Array) -> Array | None:
+        rays = train.continue_rays(medium, frame.points(q), frame.directions(len(q)))
+        return rays.hits[train.stop] if rays.ok.all() else None  # type: ignore[index]
 
-    q = chief.launch[None, :]
-    for share in _RIM_STAGES:
-        goal = centre + share * (rim - centre)
-        q = np.broadcast_to(q, goal.shape).copy()
-        for _ in range(_CHIEF_STEPS):
-            found = aimed(q)
-            if found is None or not (np.abs(np.linalg.det(found[1])) > np.finfo(float).eps).all():
-                return None
-            miss = found[0] - goal
-            if float(np.abs(miss).max()) <= _CHIEF_TOL * _length(train):
-                break
-            q = q - np.linalg.solve(found[1], miss[:, :, None])[:, :, 0]
-        else:
-            return None
-    outline = np.fft.fft(q[:, 0] + 1j * q[:, 1]) / len(q)
-    order = np.fft.fftfreq(len(q), 1.0 / len(q))
-    area = abs(float(np.sum(order * np.abs(outline) ** 2)))  # over pi
+    q = aim_rim(hits, chief.launch, centre, rim, _DIFFERENCE * _length(train), _CHIEF_TOL * _length(train))
+    if q is None:
+        return None
     inside = chief.launch + (1.0 - _RIM_INSIDE) * (q - chief.launch)
     rays = train.trace(medium, frame.points(inside), frame.directions(len(inside)), power=False)
-    return EntrancePupil(2.0 * math.sqrt(area), bool(rays.passed.all()))
+    return EntrancePupil(outline_diameter(q), bool(rays.passed.all()))
 
 
 # ----------------------------------------------------------------------------------------------- polynomial aiming

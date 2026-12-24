@@ -278,6 +278,12 @@ ANALYSES: tuple[Capability, ...] = (
                request_schema="sensor-imaging-request",
                method="Direct sequential rays of each field and colour, autocorrelation of the clipped pupil and reverse projected "
                "irradiance, at successive pupil densities until the request's tolerances hold."),
+    Capability("cold_stop", LOCAL, ANALYSIS, "Exit pupil of an infrared lens and its match with the cold stop of a cooled detector: the "
+               "warm share of what the detector sees and the share of the beam that is cut, per configuration.",
+               entry_point="os_optics.local.cold_stop(project, request, configuration_ids=None, catalog=None, session=None)",
+               command="os-optics project cold-stop PROJECT --request FILE", request_schema="cold-stop-request",
+               method="First-order exit pupil from finite differences of real rays. Directions from each detector point traced backwards "
+               "on a grid that is refined beside every edge."),
     Capability("ghosts", LOCAL, ANALYSIS, "The interface-reflection ghost images of an image plane, with a bound on those "
                "not listed.", requires=(PLANE_READINGS,), entry_point="os_optics.results.RunResults.ghosts(monitor, request=None)",
                command="os-optics results ghosts RUN --monitor ID [--request FILE]",
