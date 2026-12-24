@@ -103,11 +103,11 @@ See the [microscope and two-mirror reference traces](../ZMX_IMPORT.md) and the [
 
 ### Reading `.len`
 
-The same command accepts centered sequential `.len` files. The [`.len` reader guide](../LEN_IMPORT.md) lists supported records, glass lookup, and the three-wavelength comparison for a double Gauss design.
+The same command accepts sequential `.len` files, with mirrors, decentres and tilts. The [`.len` reader guide](../LEN_IMPORT.md) lists supported records, glass lookup, and the three-wavelength comparison for a double Gauss design.
 
 ### Reading `.seq`
 
-The same command accepts centered sequential `.seq` files. The [`.seq` reader guide](../SEQ_IMPORT.md) covers the supported command subset, private glass tables, and the catalog asphere's measured focal length and ray intercepts.
+The same command accepts sequential `.seq` files, with mirrors, decentres and tilts. The [`.seq` reader guide](../SEQ_IMPORT.md) covers the supported command subset, private glass tables, and the catalog asphere's measured focal length and ray intercepts.
 
 ### Archive and session inputs
 
@@ -520,10 +520,10 @@ or coating is narrowed to the part all of them cover; the report's `wavelength_b
 
 These are refused with an `UNSUPPORTED_FEATURE` error naming the row:
 
-- decentres, tilts and coordinate breaks outside `.zmx`, and in `.zmx` between two faces of one element (place a decentred or
-  tilted group as its own component);
+- decentres and tilts in a CSV table, and in any format between two faces of one element (place a decentred or tilted
+  group as its own component);
 - a clear aperture decentred on its own surface (an off-axis section);
-- reflecting surfaces in the sequence (`MIRROR`): import the lens groups on each side and place a mirror component;
+- reflecting surfaces in a CSV table (`MIRROR`): import the lens groups on each side and place a mirror component;
 - non-sequential surfaces, gradient-index media, diffractive surfaces, ideal paraxial surfaces;
 - profiles other than plane, sphere, conic, even asphere, axicon, cylinder, Zernike, XY polynomial, biconic and toroid
   (extended polynomial, Chebyshev, Q-type, odd asphere beyond its r^1 term, ...).

@@ -121,8 +121,8 @@ def test_curvature_mode_cm_object_fields_and_catalog_qualification():
 
 
 @pytest.mark.parametrize(('original', 'edited', 'code', 'row'), [
-    ('S -0.25 6', 'S -0.25 6\n XDE 1', E.UNSUPPORTED_FEATURE, 7),
-    ('G1_CATALOG', 'REFL', E.UNSUPPORTED_FEATURE, 4),
+    ('S -0.25 6', 'S -0.25 6\n XOD 1', E.UNSUPPORTED_FEATURE, 7),
+    ('G1_CATALOG', 'MIRROR', E.UNSUPPORTED_FEATURE, 4),
     ('G1_CATALOG', '516.642', E.UNSUPPORTED_FEATURE, 4),
     ('CIR 0.4; CIR EDG', 'CIR EDG', E.FIELD_MISSING, 4),
     ('CIR EDG 0.5', 'CIR EDG 0.1', E.EDGE_INVALID, 5),
