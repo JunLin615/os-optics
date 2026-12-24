@@ -1639,7 +1639,9 @@ stated. Light left out as negligible may still reach the detector: a target on `
 the interval that light leaves (as steady current it lowers `lock_in_snr`, as signal it raises it); on a plane whose power is
 an upper end (a share taken before it, an annular beam counted whole) the `detector_snr` interval starts at the SNR of the
 least power the plane's entry allows, below the traced value, and a target is graded on that interval whether or not light
-was left out as negligible (that light only widens its upper end). Where that light may
+was left out as negligible (that light only widens its upper end). Each quantity states its interval (`interval`). Light at a
+wavelength outside the quantum-efficiency table leaves the photocurrent of the covered light as a lower bound, with the most
+the rest may add (a quantum efficiency of 1), and widens the intervals by it. Where that light may
 pass the saturation current or be chopped above the bandwidth, the target names the open check in `validity` and is graded
 only on what holds without the detector model. Quantities read from a sample's sampled rays carry `sampling_relative_sigma`.
 

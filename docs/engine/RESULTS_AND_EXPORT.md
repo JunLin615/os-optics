@@ -103,8 +103,8 @@ radii). The coherent sums on the plane (`superpositions`: `monitor()`, `superpos
 `evaluate_project`) whose beams a finding reaches carry its checks on their powers, and a two-beam interference record (`monitor()`'s
 `interference`) on the numbers whose kind the finding touches. A detector on the plane (`detection()`, `monitor()`'s `detection`, the
 `detection` query and CLI) carries them in `value_basis["value"]` of each quantity that reads light a finding reaches (detected power,
-photocurrent, shot and total noise, SNR, NEP, the lock-in's signal, noise and SNR), not on its bandwidths or dark noise; its `power_state`
-stays the plane's. A beam a finding reaches keeps its handoff (`handoff()`, the `handoff` query, export and CLI): its numbers and
+photocurrent, shot and total noise, SNR, NEP, the lock-in's signal, noise and SNR), not on its bandwidths or dark noise; such a quantity
+states no `interval`, and the detection's `power_state` stays the plane's. A beam a finding reaches keeps its handoff (`handoff()`, the `handoff` query, export and CLI): its numbers and
 `tem00_field_applicable` stay, `validity.model_scope` lists the finding (code, element, the kinds it touches, its checks of that beam's
 light), the statement names it, and `value_basis` carries the checks on the power, the chief ray, the Jones vector, the phase and optical
 path length and, under `gaussian.value_basis["*"]`, the Gaussian state, each where the finding touches its kind. A field built from such a
@@ -635,6 +635,7 @@ the same fact; `setting` is a key of the run's settings record (`manifest.numeri
 | `EDGE_DIFFRACTION` | uncertainty | the effect of a hard edge on a beam's profile beyond the truncation of its power |
 | `SOURCE_NOT_DERIVED` | uncertainty | the light of a source whose emitted power the model does not derive |
 | `UNRESOLVED_MODES` | uncertainty | power coupled into resonator modes above the highest mode order resolved |
+| `WAVELENGTH_OUTSIDE_QE_TABLE` | uncertainty | the photocurrent of light on a detector at a wavelength its quantum-efficiency table does not cover |
 
 An accounting part is left out by a stated level: the number is the model's value truncated there, and the part changes
 no state, status or assessment. An uncertainty part is light whose contribution is not known to be below a stated level.
@@ -1747,9 +1748,7 @@ source at each wavelength the plane counts: `power_W`, `modulated_fraction`, `re
 `total_noise_current_A`, `detector_snr`, `noise_equivalent_power_W_per_rtHz`, and with a lock-in `modulation_frequency_Hz`,
 `lock_in_enbw_Hz`, `modulated_photocurrent_A`, `lock_in_signal_A`, `lock_in_noise_A`, `lock_in_snr`,
 `detector_response_at_modulation`; where the plane's light holds a sample's sampled rays, `sampling_relative_sigma`: the
-quantity's relative standard error from the lines' `collection_fraction_sigma`, an upper guide; on a lit plane whose power
-is `BOUNDED` or `UNKNOWN`, `value_basis` with the key `value`: the number is computed from the traced light, and the entry
-gives its kind and the parts the plane's power leaves out, `PHYSICS_SCOPE.md` P9d) and `validity` (each with
+quantity's relative standard error from the lines' `collection_fraction_sigma`, an upper guide) and `validity` (each with
 `parameter`, `value`, `limit`, `comparison`, `within`, `meaning`: `modulation_frequency_within_detector_bandwidth`,
 `modulation_periods_per_time_constant` with a lock-in, `peak_photocurrent_within_linear_range` where the detector states
 `saturation_current_A`). With a first-order response the lock-in's signal and noise are those at the detector's output
@@ -1757,6 +1756,23 @@ gives its kind and the parts the plane's power leaves out, `PHYSICS_SCOPE.md` P9
 [--monitor ID]`, `RunResults.detection(monitor)` and json_api `run_results` kind `detection` print it. `os-optics results
 sample-emission RUN` (kind `sample_emission`) prints how each fluorescence or Raman sample's line powers follow from its
 excitation (`PHYSICS_SCOPE.md` P9c).
+
+What a number leaves out (`PHYSICS_SCOPE.md` P9d derives each case). `value_basis["value"]` gives the kind and the causes:
+
+| The light on the plane | The quantities that read it |
+|---|---|
+| power `KNOWN` or `KNOWN_ZERO`, every line in the quantum-efficiency table | the model's values, no entry |
+| some lines outside the table | the covered lines' values. `photocurrent_A` is a `LOWER_BOUND` with part `WAVELENGTH_OUTSIDE_QE_TABLE` and `upper` the sum of `q λ/(h c) P` over the lines left out (a quantum efficiency of 1); the noises and `detector_snr` are `LOWER_BOUND`, `noise_equivalent_power_W_per_rtHz` `UPPER_BOUND`, `lock_in_snr` `ESTIMATE`. The lines are the `contributions` without `responsivity_A_per_W` |
+| every line outside the table | `UNAVAILABLE`, reason `WAVELENGTH_OUTSIDE_QE_TABLE` (`detected_power_W` stays) |
+| power `BOUNDED` or `UNKNOWN`, with traced light of known power | the traced light's values with the parts the plane's power leaves out |
+| power `OUT_OF_MODEL_SCOPE`, with traced light of known power | the detector follows its plane: `ESTIMATE` with the plane's cause, no interval; `power_state` stays the plane's |
+| no traced light of known power while light may arrive | `UNAVAILABLE`, reason `PLANE_POWER_NOT_KNOWN` |
+| the plane bounds did not run (`quantity_state` `NOT_COMPUTED`) | no detection: a query, a target or a reading names `plane_bounds` as the capability to add |
+
+`interval` (`lower`, `upper`, `kind` `PROVEN`) is where the quantity lies given the light its value does not count; `upper` is null
+where nothing bounds it. A target on `detector_snr` or `lock_in_snr` is graded on it, and a reading of the metric states it.
+Light left out as negligible is in it too: on a `KNOWN` plane it changes neither the value nor the entry. The interval is absent
+where nothing moves the value and where none is proven.
 
 ## Source spectra
 
