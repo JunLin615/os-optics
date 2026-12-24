@@ -148,7 +148,9 @@ behind it. Section letters are kept so that references to them stay valid.
   chief ray turns out of the beam (a mirror, a lens or plate face, a splitter) is bounded, not traced (`TURNED_LIGHT`): its bound is wide behind a curved
   surface (the whole beam may count as turned, and one cone holds what the surface sends on), and a transparent plane that other optics may send it across
   again and again without a loss is `UNKNOWN`. Not in that bound: the diffraction at the edge that cuts the light out of the beam, light an element
-  beside a probe's (a ghost's) chief ray or beside a beam behind a central obstruction turns away, and pieces at or below the line's negligible level.
+  beside a probe's (a ghost's) chief ray or beside a beam behind a central obstruction turns away, the
+  tail of a beam without a valid Gaussian state on a surface none of its pupil rays meets, light that passes beside an absorbing plane's active area,
+  and pieces at or below the line's negligible level.
   The bound covers observation planes only: a power rating does not count such light on the surfaces it lands on.
   Light inside an element's own medium (a medium of its surfaces other than the surround) that falls beyond
   a surface's support is booked as the element's edge loss, not followed except to the element's other faces (`TURNED_LIGHT`): an element whose surfaces bound a medium that also fills the space outside it (a
