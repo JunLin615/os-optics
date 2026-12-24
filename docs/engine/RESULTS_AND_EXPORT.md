@@ -426,7 +426,7 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   A plane with no traced arrival is one of three things, and `quantity_state` says which:
 
   * `KNOWN_ZERO`, `total_power_W` 0.0: every launched watt of the run's lines ended somewhere known, and no untraced
-    reflection, coating transmission, clipped beam, partial crossing or light left out as negligible reaches it above
+    reflection, coating transmission, clipped beam, partial crossing, light turned out of a beam or light left out as negligible reaches it above
     the line's negligible level (`negligible_power_fraction` of its input). A partial crossing at or below that level is left out, so a known zero means nothing above that level
     reaches the plane, with two stated limits of what is counted. On a plane with no active area it covers the reach of a leg that leaves the scene (below), and the message says so. Behind a hard edge that keeps the beam's Gaussian state (it takes at most `gaussian_clip_scope_fraction` of the power), aperture diffraction is not propagated, so a side plane reads a known zero: behind a 0.6 mm stop on a 0.5 mm beam, about 5e-8 W reaches a 20 mm disc 5 mm beside the beam 100 mm on. That diffraction is not in the result: to read a monitor there, compute the aperture's far field separately. A
     `power_W` target on it evaluates 0 W (`NO_TRACED_ARRIVAL`); a `coherent_power_W` target does where the square r^2 of
@@ -434,7 +434,7 @@ No exported value is NaN or infinite: a quantity the model does not define is em
     zero*, above).
   * `BOUNDED`, [0, `power_upper_bound_W`]: only light the probe traces followed reaches it, under a supported bound
     (an untraced reflection or coating transmission, light passing an aperture or an element its chief ray misses, a
-    beam's tail, part of a beam crossing where its chief ray does not), named in `followed_light`: `total_power_W` null,
+    beam's tail, part of a beam crossing where its chief ray does not, light an element beside a beam turns out of it), named in `followed_light`: `total_power_W` null,
     `power_lower_bound_W` 0, status `PASS`, an `OBSERVATION_NOT_REACHED` notice. Or nothing followed reaches it and only
     light left out as negligible may bring more than the negligible level, under a finite bound
     (`FAINT_LIGHT_BOUNDED`): `total_power_W` 0.0 (the traced zero), `power_lower_bound_W` null, `followed_light` empty,
@@ -468,7 +468,10 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   `UNTRACED_LIGHT_BUDGET`, `UNTRACED_LIGHT_INTERACTION_LIMIT`, `UNTRACED_LIGHT_POWER_FLOOR`; `PARTIAL_CROSSING`: part of a
   traced beam reaches the plane where its chief ray does not cross it, bounded by that part's Gaussian share of the
   beam's power; then also `partial_before_surface_id` / `partial_before_surface_ids`, the surface id(s) that part reaches
-  the plane before, `observation/<id>` for an observation plane, which the message names "observation plane <id>").
+  the plane before, `observation/<id>` for an observation plane, which the message names "observation plane <id>");
+  `TURNED_LIGHT`: a mirror, a lens or plate face or a splitter beside a traced beam's chief ray turns part of the beam toward the
+  plane, bounded by the part that meets it (`surface_id` in `followed_light`; PHYSICS_SCOPE P10); `TURNED_LIGHT_RETURNING`: that
+  light may cross the plane again and again, without a bound.
   Where only light the probes followed reaches it under a supported bound, the plane is `BOUNDED` between 0 W and
   `power_upper_bound_W` (`followed_light` lists that light) and the issue is a notice (`NOT_APPLICABLE`); where no ray of a
   sampled line is counted on it, the plane reads that line's sampled zero (`KNOWN`, `power_sampling_resolution_W`) and the

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -14,12 +14,12 @@ from ....config import NumericalConfig
 from ....errors import ErrorCode, Status, make_issue
 from ....math.exact_erf import erfc_float
 from ....math.exact_linalg import Array
-from ....math.exact_trig import exp_float, incidence_deg
+from ....math.exact_trig import asin, exp_float, incidence_deg
 from ....math.vectors import correctly_rounded_sum, dot
 from ....scene.model import ApertureG, Scene, SurfaceG
 from ....units import NM_TO_MM
 from ... import apertures
-from ...gaussian import propagate, transmission_fraction
+from ...gaussian import GState, propagate, transmission_fraction
 from ...surfaces import Hits, aperture_miss_distance
 from ...surfaces.conic import bounded_root
 from ...surfaces.freeform import hessian_bound as freeform_hessian_bound
@@ -29,6 +29,7 @@ from ...surfaces.sag import local_normals as sag_local_normals
 from ..computation import path_lengths_after, point_along_ray
 from ..decisions import (
     PREFILTER_REL_MARGIN,
+    RAY_ENVELOPE_MARGIN,
     SETTLE_MARGIN,
     SETTLE_STEPS,
     Leg,
@@ -45,7 +46,7 @@ from ..lower_share import possible_meeting_share
 from ..operations import PacketOperations, TraceAccounting
 from ..packet import _Packet
 from ..propagation import straight
-from ..records import TraceOutput
+from ..records import TraceOutput, TurnedShare
 from ..share_bounds import (
     _box_terms,
     _linear_ranges_of,
@@ -644,15 +645,22 @@ def off_area_far(index: SceneIndex, area_planes: list[int], pk: _Packet, times: 
         times[beyond, 0] = np.inf
 
 
+def _on_the_support(cfg: NumericalConfig, pk: _Packet, surf: SurfaceG,
+                    h: Hits) -> tuple[GState, ApertureG, tuple[float, float], Array, Array, float]:
+    """The packet's Gaussian beam at the chief ray's hit, and the surface's support across it."""
+    normal = surf.normal if surf.geometry == "plane" else h.normal[0]
+    frame = clipping.aperture_frame(cfg, surf, h, abs(float(dot(pk.d[0], normal))))
+    return (propagate(pk.gstate, float(h.t[0])), replace(support_of(surf), obstruction=0.0), (float(h.u[0]), float(h.v[0])), *frame)
+
+
 def on_support(cfg: NumericalConfig, quad_rule: tuple[Array, Array], pk: _Packet, surf: SurfaceG, h: Hits) -> float:
     """The share of the packet's Gaussian beam, propagated to the chief ray's hit, that falls on the surface's support."""
-    g = propagate(pk.gstate, float(h.t[0]))
-    normal = surf.normal if surf.geometry == "plane" else h.normal[0]
-    chief_cos = abs(float(dot(pk.d[0], normal)))
-    ap_u, ap_v, ap_cos = clipping.aperture_frame(cfg, surf, h, chief_cos)
-    support = support_of(surf)
-    return transmission_fraction(g, replace(support, obstruction=0.0), (float(h.u[0]), float(h.v[0])), ap_u, ap_v, ap_cos,
-                                 cfg, quad_rule)
+    return transmission_fraction(*_on_the_support(cfg, pk, surf, h), cfg, quad_rule)
+
+
+def beside_support(cfg: NumericalConfig, quad_rule: tuple[Array, Array], pk: _Packet, surf: SurfaceG, h: Hits) -> float:
+    """The share of that beam that falls beyond the support (``clipping.beyond_share``)."""
+    return clipping.beyond_share(cfg, quad_rule, *_on_the_support(cfg, pk, surf, h))
 
 
 def off_axis_curved(surf: SurfaceG, d0: Array) -> bool:
@@ -705,7 +713,8 @@ class FootprintBounds:
     pupil_cells: PupilCells
     straight: StraightPropagation
 
-    def tail_surfaces(self, pk: _Packet, leg: Leg | None, skip: set[str], lead: int | None) -> list[tuple[int, float | None]]:
+    def tail_surfaces(self, pk: _Packet, leg: Leg | None, skip: set[str], lead: int | None, *,
+                      own: bool = False) -> list[tuple[int, float | None]]:
         """The physical surfaces beside the chief ray that the beam's energy-flow lines within ``K`` radii may meet on the leg
         ``leg`` before its end plane while no pupil ray need meet them -- launched on a converging beam the pupil rays close
         toward its waist and pass well inside the Gaussian envelope there --, with the fraction of the beam that may meet each
@@ -714,8 +723,11 @@ class FootprintBounds:
         chief ray's stretch the leg's light occupies (``reach_stretch``) and not lie wholly beyond the end plane or behind the
         start plane. Left out: ``skip`` (ids weighed already), the surface the chief ray meets next (``lead``) and the one the
         leg began at, the other surfaces of their elements (light reaching them first passes beside the surface met: its clear
-        aperture books it), and the faces of the body the beam travels in. None without a leg (no valid Gaussian state), for
-        a probe, a beam of unknown power or behind a central obstruction (``Obstruction.met_beside_obstruction``)."""
+        aperture books it), and the faces of the body the beam travels in. ``own``: those last two alone, for what they turn
+        out of the beam (``own_faces_beside``), without a face of the element that light in ``pk.medium`` cannot meet (a cube's
+        coating, for light outside it), one wholly on or behind the plane the leg starts at, or another patch of the same
+        facet surface (``clipping.facet_edge``). None without a leg (no valid Gaussian state), for a probe, a beam of unknown
+        power or behind a central obstruction (``Obstruction.met_beside_obstruction``)."""
         if (leg is None or self.bounding or pk.power_bound_W is not None or pk.chief_obstructed or not pk.gstate.valid
                 or leg.end_offset is None or not math.isfinite(leg.length)):
             return []
@@ -739,8 +751,13 @@ class FootprintBounds:
         out: list[tuple[int, float | None]] = []
         for si in self.index.physical_ids:
             surf = surfaces[si]
-            if (si in ends or surf.surface_id in skip or surf.owner_id in owners
-                    or pk.medium in self.interior.get(surf.owner_id, ())):
+            inside = self.interior.get(surf.owner_id, ())
+            if si in ends or surf.surface_id in skip or (surf.owner_id in owners or pk.medium in inside) != own:
+                continue
+            if own and ((pk.medium not in (media := {surf.medium_pos, surf.medium_neg}) and media <= set(inside))
+                        or (surf.facet is not None and any((f := surfaces[i].facet) is not None and f.mesh_id == surf.facet.mesh_id for i in ends))
+                        or (surf.geometry == "plane" and not surf.walls
+                            and _support_side(surf, start_point + 2.0 * tol * d, leg.start_normal, side_s, tol) < 0)):
                 continue
             if surf.geometry == "plane" and not apertures.bounded(support_of(surf)):
                 along = float(dot(d, surf.normal))
@@ -749,9 +766,7 @@ class FootprintBounds:
                 near = f0 * f1 <= 0.0 or min(abs(f0), abs(f1)) <= reach * math.sqrt(max(1.0 - along * along, 0.0)) + tol
             else:
                 near = False
-                balls = self.balls.get(si)
-                if balls is None:  # (the scene does not move during the trace)
-                    balls = self.balls[si] = _surface_balls(surf)
+                balls = self.surface_balls(si)
                 # (a plane surface lies at least as far from the stretch as its plane when the stretch keeps to one side)
                 plane_gap = 0.0
                 if surf.geometry == "plane" and not surf.walls:
@@ -793,14 +808,20 @@ class FootprintBounds:
         ``POWER_TAKEN_BEFORE_PLANE`` warning stating the bound; otherwise -- no bound, or a surface that turns the light (a
         mirror, a lens or plate face, a splitter, a scattering absorber), which may send it to a plane behind, so ``P`` is no
         upper end there -- it joins ``power_scope`` (the beam's power behind it is out of model scope) with an
-        ``OUT_OF_MODEL_SCOPE`` issue."""
+        ``OUT_OF_MODEL_SCOPE`` issue. What such a surface turns, on this leg and on every later one that meets it, is recorded
+        (``turn_aside``)."""
         if self.bounding or pk.power_bound_W is not None or pk.chief_obstructed or not pk.gstate.valid:
             return
         leg = self.straight.leg(pk, (lead_hit.point[0], lead_hit.normal[0], float(lead_hit.t[0])), lead)
         p_in = pk.chief_power()
         lead_id = self.scene.surfaces[lead].surface_id
-        for si, share in self.tail_surfaces(pk, leg, {*pk.power_scope, *met}, lead):
+        tail = self.tail_surfaces(pk, leg, set(met), lead)
+        self.turn_aside(pk, leg, [*tail, *((si, self.share_beside(pk, leg, si)) for si in (self.surface_index[at] for at in met)),
+                                  *self.own_faces_beside(pk, leg, set(met), lead, lead_hit)])
+        for si, share in tail:
             surface_id = self.scene.surfaces[si].surface_id
+            if surface_id in pk.power_scope:
+                continue
             action = ("move the element or the beam so the beam clears it by more of its radius, or read the power at a plane "
                       "before that surface")
             if share is None or not straight.stops_light(self.scene, surface_id):
@@ -819,6 +840,97 @@ class FootprintBounds:
                 f"at most {p_in * share:.4g} W of beam {pk.path_id} may meet {surface_id} before {lead_id}",
                 location=f"surface:{surface_id}", path_id=pk.path_id, surface_ids=[surface_id], next_surface_id=lead_id,
                 tail_fraction_upper=share, tail_power_upper_W=p_in * share, suggested_action=action))
+
+    def share_beside(self, pk: _Packet, leg: Leg | None, si: int) -> float | None:
+        """A bound of the fraction of the beam that may meet the surface ``si`` beside its chief ray on the leg
+        (``lower_share.possible_meeting_share``; ``None``: not bounded, as for a face of the body the beam travels in)."""
+        if leg is None or pk.medium in self.interior.get(self.scene.surfaces[si].owner_id, ()):
+            return None
+        return possible_meeting_share(self.scene.surfaces[si], leg, straight.beam_envelope_sigmas(self.accounting, pk), self.cfg)
+
+    def own_faces_beside(self, pk: _Packet, leg: Leg | None, skip: set[str], lead: int, lead_hit: Hits) -> list[tuple[int, float | None]]:
+        """The other faces of the element the chief ray meets next (``lead``), of the one it comes from and of the body it
+        travels in that part of the beam may meet on the leg, with the fraction that may. A face of ``lead``'s element may
+        lie beyond the plane of ``lead`` and take light that passes beside ``lead`` (the second face of a knife-edge mirror):
+        at most what falls beyond ``lead``'s support besides what meets the face before that plane. The probe of the light
+        beside ``lead`` meets no face of its element (``_Packet.passes_owner``)."""
+        surfaces, d = self.scene.surfaces, pk.d[0]
+        found = dict(self.tail_surfaces(pk, leg, skip, lead, own=True))
+        others = [si for si in self.index.physical_ids if si != lead and surfaces[si].owner_id == surfaces[lead].owner_id]
+        if leg is None or not others or surfaces[lead].facet is not None or not apertures.bounded(support_of(surfaces[lead])):
+            return list(found.items())  # (the light beyond a facet patch's edge has an unknown fate already: ``clipping.facet_edge``)
+        spill = beside_support(self.cfg, self.clipping.quad_rule, pk, surfaces[lead], lead_hit)
+        far = max(float(dot(centre - pk.o[0], d)) + radius for si in others for centre, radius in self.surface_balls(si))
+        if self.accounting.negligible(pk, spill * pk.chief_power()) or not (0.0 < far < math.inf):
+            return list(found.items())
+        past = self.straight.leg(pk, (point_along_ray(pk.o[0], d, far), d, far))
+        for si, share in self.tail_surfaces(pk, past, skip, lead, own=True):
+            if surfaces[si].owner_id == surfaces[lead].owner_id:
+                before = found.get(si, 0.0)
+                found[si] = None if before is None else min(1.0 if share is None else share, before + spill)
+        return list(found.items())
+
+    def turn_aside(self, pk: _Packet, leg: Leg | None, shares: Iterable[tuple[int, float | None]]) -> None:
+        """Record what the surfaces ``shares`` (scene index, the fraction of the beam that may meet it, ``None``: up to all of
+        it) turn out of a beam with a valid Gaussian state on ``leg`` (``TurnedShare``). Only surfaces that turn light: one
+        that stops all it meets (``straight.stops_light``) sends none on. The light comes from the beam's envelope: the lines
+        of the ``K`` square lie within ``sqrt(2) K`` beam radii of the chief ray, and their directions, the beam's own
+        divergence included, within ``sqrt(2) K`` of its far-field half angles."""
+        turning = [(si, share) for si, share in shares if not straight.stops_light(self.scene, self.scene.surfaces[si].surface_id)]
+        k_sigma = straight.beam_envelope_sigmas(self.accounting, pk)
+        if not turning or leg is None or k_sigma is None:
+            return
+        g = leg.beam
+        scale = g.wavelength_nm * NM_TO_MM / (math.pi * g.n)
+        far_field = max(math.sqrt(m2 * scale / q.imag) for q, m2 in ((g.qx, g.m2x), (g.qy, g.m2y)))
+        extent = math.sqrt(2.0) * k_sigma
+        s_lo, s_hi = reach_stretch(leg, k_sigma, self.cfg)
+        radius = extent * widest(g, (min(s_lo - leg.first, 0.0), max(s_hi - leg.first, leg.length)))
+        for si, share in turning:
+            self._turned(pk, si, pk.chief_power() * (1.0 if share is None else share), radius, extent * far_field)
+
+    def turned_on_the_way(self, pk: _Packet, end: tuple[Array, Array, float] | None) -> None:
+        """``turn_aside`` for a leg that does not end at a physical surface: the absorbing plane that stops the beam (``end``: the
+        chief ray's point, the plane's normal, the chief-ray parameter), or, for a beam that leaves the scene (``None``), a
+        plane across the ray beyond the last surface."""
+        if self.bounding or pk.power_bound_W is not None or pk.chief_obstructed or not pk.gstate.valid or not self.index.physical_ids:
+            return
+        if end is None:
+            o, d = pk.o[0], pk.d[0]
+            far = max(float(dot(centre - o, d)) + radius for si in self.index.physical_ids for centre, radius in self.surface_balls(si))
+            if not far > 0.0 or not math.isfinite(far):
+                return
+            end = (point_along_ray(o, d, far), d, far)
+        leg = self.straight.leg(pk, end)
+        self.turn_aside(pk, leg, [*self.tail_surfaces(pk, leg, set(), None), *self.tail_surfaces(pk, leg, set(), None, own=True)])
+
+    def rays_turned(self, pk: _Packet, rows: NDArray[np.bool_], nearest: NDArray[np.intp]) -> None:
+        """What surfaces turn out of a beam without a valid Gaussian state: the pupil rays ``rows`` meet ``nearest`` first,
+        beside the chief ray. Those rays alone tell where the light is: up to the whole beam meets each such surface, anywhere
+        on it, in directions within ``RAY_ENVELOPE_MARGIN`` times the widest of the live rays (as ``within_ray_envelope``)."""
+        if self.bounding or pk.gstate.valid or pk.power_bound_W is not None or pk.chief_obstructed or not pk.pupil_total:
+            return
+        met = rows & pk.pupil_mask() & (nearest >= 0)
+        found = [si for si in sorted({int(si) for si in nearest[met]}) if self.scene.surfaces[si].interaction.kind != "observe"
+                 and not straight.stops_light(self.scene, self.scene.surfaces[si].surface_id)]
+        if not found:
+            return
+        across = np.cross(pk.d[pk.alive], pk.d[0])
+        widest_ray = float(np.max(asin(np.minimum(np.sqrt(np.sum(across * across, axis=1)), 1.0))))
+        for si in found:
+            self._turned(pk, si, pk.chief_power(), math.inf, RAY_ENVELOPE_MARGIN * widest_ray)
+
+    def _turned(self, pk: _Packet, si: int, power_W: float, radius_mm: float, reach_rad: float) -> None:
+        self.out.turned_shares.append(TurnedShare(
+            pk.src.source_id, pk.spectral_index, pk.wavelength_nm, pk.path_id, self.scene.surfaces[si].surface_id, power_W, pk.chief_power(),
+            pk.medium, pk.o[0].copy(), pk.d[0].copy(), radius_mm, reach_rad))
+
+    def surface_balls(self, si: int) -> list[tuple[Array, float]]:
+        """``decisions._surface_balls`` of a surface, kept (the scene does not move during the trace)."""
+        found = self.balls.get(si)
+        if found is None:
+            found = self.balls[si] = _surface_balls(self.scene.surfaces[si])
+        return found
 
     def start_surface(self, pk: _Packet, leg: Leg | None) -> StartSurface | None:
         """The physical surface the leg began at, when it reflected the beam (``straight.turned_back``; ``None`` otherwise), with the
