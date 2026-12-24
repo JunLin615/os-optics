@@ -497,6 +497,7 @@ def test_sensor_imaging_transmits_the_orders_share_or_says_that_it_is_not_known(
     front, phase = (GLASS_INDEX - 1) * 0.02, 120 * 550 * NM / (math.pi * 25)
     assert documents["ideal"]["focal_length"]["value"] == pytest.approx(1 / (front + phase * (1 - front * 4 / GLASS_INDEX)), rel=1e-6)
     assert not unavailable_quantities(documents["ideal"])
+    assert "light in untraced diffraction orders" in documents["relief"]["model"]["not_included"]
     assert {reason for _, _, reason in unavailable_quantities(documents["unstated"])} == {"INTERFACE_RESPONSE_NOT_ESTABLISHED"}
 
 
