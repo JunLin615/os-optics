@@ -281,8 +281,7 @@ def _trace_transfer(ready: _Ready, item: _Field, level: _Level, trace: int, pupi
 def _light(ready: _Ready, item: _Field, level: _Level, colour: int, shift: int) -> Found | None:
     """The directions from which one colour reaches the reference point of a sensor position. ``None`` for a field proven blocked.
 
-    Each position is searched from the directions of the field's light, which positions without a body between them share. The first of
-    those also surveys the hemisphere. When that shows light from elsewhere, the others do the same."""
+    Each position is searched from the directions of the field's light, which positions without a body between them share."""
 
     if (colour, shift) in item.reverse:
         return item.reverse[colour, shift]
@@ -290,9 +289,7 @@ def _light(ready: _Ready, item: _Field, level: _Level, colour: int, shift: int) 
     pupil = item.pupils[ready.traces.index(members)]
     if pupil.blocked[colour] is not None:
         return None
-    earlier = [item.reverse[colour, s] for s in members if (colour, s) in item.reverse]
-    found = direction_box(ready.moved[shift], ready.media[colour], item.chief[shift].uv, pupil.arriving[colour],  # type: ignore[union-attr]
-                          survey=not earlier or not all(f.alone for f in earlier))
+    found = direction_box(ready.moved[shift], ready.media[colour], item.chief[shift].uv, pupil.arriving[colour])  # type: ignore[union-attr]
     level.traced += found.traced
     item.reverse[colour, shift] = found
     return found

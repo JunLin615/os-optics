@@ -62,10 +62,11 @@ nothing about the others. The search therefore boxes the light that the openings
 part, and samples the real lens inside that box. An obstructed pupil fills less of its box, so it needs more samples.
 
 The light at a sensor point is found by a reverse search. It starts from the directions in which the field's own light arrives through
-the openings, so a slow cone at steep incidence cannot fall between two samples. The box grows until its border is dark. A coarse grid
-over the whole hemisphere then looks for light from elsewhere, and if there is some, the hemisphere is searched too. The hemisphere is
-also searched when the field has no light to start from. The integral traces the grid cells beside light found
-by the search or by the previous density, and goes on until that light has a dark border.
+the openings, so a slow cone at steep incidence cannot fall between two samples. The box grows until its border is dark. At every
+sensor position a coarse grid over the hemisphere then looks for light from elsewhere, such as the outer zone of a strongly aberrated lens.
+It leaves out directions that miss the clear aperture of the last face. If there is such light, the hemisphere is searched too, and the integral
+traces its whole box. The hemisphere is also searched when the field has no light to start from. Light in one part takes fewer rays: the integral
+traces the grid cells beside light found by the search or by the previous density, and goes on until that light has a dark border.
 
 **Transfer.** Let `q` label a ray on a plane across the incoming light, `p = n(d·u, d·v)` be its direction cosines on the
 sensor, and `W = OPL − p·(r − r_ref)`. The intensity spectrum of one colour is the autocorrelation of the pupil,
@@ -103,8 +104,7 @@ body lies in the range. Each face is bounded over its whole mounted radius from 
 cancel does not count as reaching the sensor. Otherwise each position is traced again and its blockage is judged on its own. `fields[].traces`
 lists the ray evidence once per trace, with the shifts it serves and the status `LIT`, `BLOCKED` or `PUPIL_NOT_FOUND`.
 `reuse_rays: false` traces every position separately. Only the transfer shares rays. Illumination, chief rays and distortion are always traced per
-position. Positions that share rays start their illumination searches from the same directions, and only the first of them looks over the whole
-hemisphere, unless that shows light from elsewhere. Their irradiances equal those of separate traces. Shared and separate transfers
+position. Positions that share rays start their illumination searches from the same directions. Their irradiances equal those of separate traces. Shared and separate transfers
 differ by the square of the partner rays' small aiming error: at most 8e-8 at 32 samples and 1e-9 at 64 and 128 in the MTF of the test lens over ±0.04 mm.
 
 ## Refinement and status
@@ -210,6 +210,8 @@ Contacts within the aperture tolerance are `TOUCHING`. Rounding allowances are f
 - Diffraction inside the lens. The field on the last pupil is geometric.
 - A proof of blockage by non-circular apertures.
 - Holes through a stop or a face.
+- Thin separate parts of the light at a sensor point. The survey samples direction cosines 0.03 apart, so a narrower ring from the outer zone of a
+  strongly aberrated lens can fall between its samples. The stated irradiance then lacks it.
 
 ## Checks
 
@@ -223,7 +225,7 @@ Contacts within the aperture tolerance are `TOUCHING`. Rounding allowances are f
 - [The tests of the caller's choices](../../tests/test_sensor_imaging_choices.py) cover one and several densities with and without tolerances, 17 and
   37 directions split between requests, uneven sensor positions with shared and separate rays, and a centred reference focal length.
 - [The search tests](../../tests/test_sensor_imaging_search.py) compare f/100 at 45° and f/25 at 65° with the independent tracer's integral, divided
-  pupils with their area, and the rays and results of nine sensor positions with one position and with separate traces.
+  pupils with their area, a disc and a ring of light behind an aberrated singlet with a count along one radius, and the rays and results of nine sensor positions with one position and with separate traces.
 - [The geometry tests](../../tests/test_train_geometry.py) compare extrema with closed forms and dense scans.
 - [The interface tests](../../tests/test_sensor_imaging_interfaces.py) compare every entry point and the stored example.
 

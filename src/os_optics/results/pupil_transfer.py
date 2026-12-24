@@ -30,6 +30,7 @@ from ..math.vectors import dot
 from ..optics.apertures import CIRCLE
 from ..optics.surfaces import sag as sg
 from ..scene.model import ApertureG
+from .direct_pupil import _vertex
 from .sequential import (
     LOSS_NAMES,
     REVERSED,
@@ -40,6 +41,8 @@ from .sequential import (
     SequentialError,
     SequentialTrain,
     _joined,
+    _reach,
+    axial_extent,
     field_frame,
 )
 
@@ -174,7 +177,6 @@ class Found(NamedTuple):
     rays: Rays | None = None  # through the openings, on the last grid
     lit: Lit | None = None
     closed: bool = True  # no light reaches the border of ``box``
-    alone: bool = True  # a survey of all directions finds no light outside the part that the start led to
 
 
 def _search(trace: Callable[[Array], Rays], whole: Box, start: Box | None = None) -> Found:
@@ -648,8 +650,8 @@ class LineIrradiance:
     lit: Lit | None = None  # where a finer grid over the same box needs rays
 
 
-def _reverse(train: SequentialTrain, medium: Medium, uv: Array, c: Array, power: bool) -> Rays:
-    """Rays that leave a sensor point against light of direction cosines ``c``. Cosines beyond the unit circle never pass."""
+def _against(train: SequentialTrain, uv: Array, c: Array) -> tuple[Array, Array, NDArray[np.bool_]]:
+    """A sensor point, the directions from it against light of direction cosines ``c``, and which cosines lie in the unit circle."""
 
     image = train.image
     toward = -math.copysign(1.0, float(dot(image.normal, train.axis))) * image.normal
@@ -658,8 +660,35 @@ def _reverse(train: SequentialTrain, medium: Medium, uv: Array, c: Array, power:
     real = squared < 1.0
     c = np.where(real[:, None], c, 0.0)
     d = -c[:, 0:1] * image.u_axis - c[:, 1:2] * image.v_axis + np.sqrt(np.where(real, 1.0 - squared, 1.0))[:, None] * toward
+    return point, d, real
+
+
+def _reverse(train: SequentialTrain, medium: Medium, uv: Array, c: Array, power: bool) -> Rays:
+    """Rays that leave a sensor point against light of direction cosines ``c``. Cosines beyond the unit circle never pass."""
+
+    point, d, real = _against(train, uv, c)
     rays = train.trace(medium, np.broadcast_to(point, d.shape).copy(), d, reverse=True, power=power)
     return replace(rays, loss=np.where(real, rays.loss, REVERSED).astype(rays.loss.dtype))
+
+
+def _toward_lens(train: SequentialTrain, uv: Array, c: Array) -> NDArray[np.bool_]:
+    """Which reverse rays from a sensor point can meet the clear aperture of the last face. The others are certainly dark.
+
+    A ray leaves in a straight line, so it must pass the cylinder about the face's normal that holds the aperture and the face's height."""
+
+    face, tol = train.faces[-1], train.cfg.aperture_edge_tol_mm
+    point, d, real = _against(train, uv, c)
+    extent, radius = axial_extent(face, point, face.normal, tol), _reach(face.aperture) + tol
+    if not math.isfinite(extent.high - extent.low + radius):
+        return real
+    start = point - _vertex(face)
+    start = np.array([start @ face.u_axis, start @ face.v_axis])
+    across, along = np.column_stack((dot(d, face.u_axis), dot(d, face.v_axis))), dot(d, face.normal)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ends = np.sort(np.column_stack((extent.low / along, extent.high / along)), axis=1)
+        nearest = np.clip(-(across @ start) / np.sum(across * across, axis=1), ends[:, 0], ends[:, 1])
+        misses = np.hypot(*(start + nearest[:, None] * across).T) > radius
+    return real & ~misses
 
 
 def arriving(train: SequentialTrain, found: Found) -> Box | None:
@@ -674,11 +703,12 @@ def arriving(train: SequentialTrain, found: Found) -> Box | None:
     return Box(c[0], c[0]).around(c, _GROW * np.ptp(c, axis=0) + _LEAST_START)
 
 
-def direction_box(train: SequentialTrain, medium: Medium, uv: Array, start: Box | None = None, *, survey: bool = True) -> Found:
+def direction_box(train: SequentialTrain, medium: Medium, uv: Array, start: Box | None = None) -> Found:
     """The direction cosines from which light reaches a sensor point.
 
-    The search begins in ``start``, where a slow cone cannot fall between two samples. ``survey`` also samples the whole hemisphere, so
-    that light from elsewhere is not missed. Without ``start``, or without light in it, the hemisphere is searched."""
+    The search begins in ``start``, where a slow cone cannot fall between two samples. A survey of all other directions that can meet the
+    lens then looks for light from elsewhere. If it finds some, or without light in ``start``, the hemisphere is searched. Light in
+    separate parts comes without ``lit``: a part can be thinner than the cells of the search, so every cell of the box needs a ray."""
 
     def trace(t: SequentialTrain, c: Array) -> Rays:
         return _reverse(t, medium, uv, c, False)
@@ -689,33 +719,32 @@ def direction_box(train: SequentialTrain, medium: Medium, uv: Array, start: Box 
     openings = train.openings
     whole = Box(np.array([-1.0, -1.0]), np.array([1.0, 1.0]))
     if start is None:
-        return _confirm(train, trace, search(None))
+        return _confirm(train, trace, search(None)._replace(lit=None))
     found, elsewhere = search(start), True
     traced = found.traced
     if found.box is not None and found.closed:
-        elsewhere = False
-        if survey:
-            c = whole.grid(_SEARCH)
-            elsewhere = bool((trace(openings, c).passed & ~found.box.holds(c)).any())
-            traced += len(c)
+        c = whole.grid(_SEARCH)
+        c = c[~found.box.holds(c) & _toward_lens(train, uv, c)]
+        elsewhere = bool(len(c)) and bool(trace(openings, c).passed.any())
+        traced += len(c)
     if elsewhere:
-        near, found = found.box, search(None)
+        near, found = found.box, search(None)._replace(lit=None)
         traced += found.traced
         if found.box is None:
             found = found._replace(box=near)
-        elif near is not None and not found.box.holds(np.array([near.lo, near.hi])).all():
-            found = found._replace(box=found.box.around(np.array([found.box.lo, found.box.hi, near.lo, near.hi]), np.zeros(2)), lit=None)
-    return _confirm(train, trace, found._replace(traced=traced, alone=not elsewhere))
+        elif near is not None:
+            found = found._replace(box=found.box.around(np.array([found.box.lo, found.box.hi, near.lo, near.hi]), np.zeros(2)))
+    return _confirm(train, trace, found._replace(traced=traced))
 
 
 def irradiance(train: SequentialTrain, medium: Medium, uv: Array, box: Box, count: int, losses: Losses, lit: Lit | None = None) -> LineIrradiance:
     """Reverse trace from one sensor point. ``du dv`` already carries the obliquity on the sensor.
 
-    With ``lit`` of another grid over ``box``, only the cells it marks are traced, and then their neighbours until the light has a dark
-    border. All other cells are dark."""
+    With ``lit`` of another grid over ``box``, for light in one part, only the cells it marks are traced, and then their neighbours until
+    the light has a dark border. All other cells are dark."""
 
     issues = Issues()
-    traced, searched = 0, box
+    traced, searched, one_part = 0, box, lit is not None
     for _ in range(_SEARCH_PASSES):
         c = box.grid(count)
         rows = np.flatnonzero(lit.near(c)) if lit is not None else np.arange(len(c))
@@ -742,7 +771,7 @@ def irradiance(train: SequentialTrain, medium: Medium, uv: Array, box: Box, coun
     if not tally.passed:
         issues.numerical["PUPIL_NOT_SAMPLED"] = "no sampled direction reaches this sensor point"
     shown = None
-    if box is searched and train.openings is train and not issues.numerical:  # an absorber would hide light that the openings pass
+    if one_part and box is searched and train.openings is train and not issues.numerical:  # an absorber would hide light that the openings pass
         shown = Lit(box, _spread(passed.reshape(count, count)))
     return LineIrradiance(float(power.sum()) * cell, tally.passed * cell, tally, traced, issues, shown)
 

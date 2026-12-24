@@ -1422,7 +1422,7 @@
    "levels": [
     {
      "pupil_samples": 65,
-     "rays_traced": 82511,
+     "rays_traced": 75062,
      "seconds": null
     },
     {
@@ -1538,7 +1538,7 @@
    "levels": [
     {
      "pupil_samples": 65,
-     "rays_traced": 82261,
+     "rays_traced": 74626,
      "seconds": null
     },
     {
@@ -1654,7 +1654,7 @@
    "levels": [
     {
      "pupil_samples": 65,
-     "rays_traced": 82281,
+     "rays_traced": 74592,
      "seconds": null
     },
     {
@@ -1770,7 +1770,7 @@
    "levels": [
     {
      "pupil_samples": 65,
-     "rays_traced": 82268,
+     "rays_traced": 74597,
      "seconds": null
     },
     {

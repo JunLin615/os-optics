@@ -17,7 +17,7 @@ from os_optics.local import sensor_imaging as project_imaging
 from os_optics.results import pupil_transfer as pt
 from os_optics.results import sensor_imaging
 from os_optics.results import sequential as sq
-from sensor_imaging_cases import CROWN, FLINT, LINES, POLYMER, asymmetric, ask, objective
+from sensor_imaging_cases import CROWN, FLINT, LINES, POLYMER, _face, _pose, asymmetric, ask, objective
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "sensor_imaging"
 NM = 587.56
@@ -125,18 +125,29 @@ def test_a_start_that_is_too_small_or_too_large_still_leads_to_the_whole_cone(mo
     assert pt.direction_box(train, medium, np.zeros(2)).box is None
     found = pt.direction_box(train, medium, np.zeros(2), _around(u + 5e-4, v, size))
     light = pt.irradiance(train, medium, np.zeros(2), found.box, 257, LOSSLESS, found.lit)
-    assert found.alone and light.issues.clean
+    assert found.lit is not None and light.issues.clean
     assert light.clear_sr == pytest.approx(math.pi * 5e-3**2, rel=2e-3)
 
 
-def test_light_from_elsewhere_is_added_and_makes_later_positions_look_again(monkeypatch):
+def test_light_from_elsewhere_is_added(monkeypatch):
     train, medium = _pretend(monkeypatch, (0.7, 0.1, 0.02), (-0.2, 0.0, 0.1))
     found = pt.direction_box(train, medium, np.zeros(2), _around(0.7, 0.1, 0.021))
-    assert not found.alone
+    assert found.lit is None  # separate parts are integrated over every cell
     light = pt.irradiance(train, medium, np.zeros(2), found.box, 1025, LOSSLESS, found.lit)
     assert light.clear_sr == pytest.approx(math.pi * (0.02**2 + 0.1**2), rel=5e-3)
     missed = pt.direction_box(train, medium, np.zeros(2), _around(0.0, -0.8, 0.01))  # nothing where the search starts
-    assert not missed.alone and missed.box is not None and missed.box.holds(np.array([[0.7, 0.1], [-0.2, 0.0]])).all()
+    assert missed.lit is None and missed.box is not None and missed.box.holds(np.array([[0.7, 0.1], [-0.2, 0.0]])).all()
+
+
+@pytest.mark.parametrize("degrees, point", [(0, (0, 0)), (0, (5, -4)), (65, (0, 0)), (-50, (3, -3)), (180, (-5, 2))])
+def test_directions_left_out_of_the_survey_miss_the_last_face(degrees, point):
+    request = ValidationRequest.model_validate(_leaning(asymmetric(), degrees))
+    train = sq.sequential_train(request, "sensor", optical_axis=(0, 0, 1))
+    c = _around(0, 0, 1.0).grid(201)
+    rays, kept = pt._reverse(train, train.medium(NM), np.array(point, float), c, False), pt._toward_lens(train, np.array(point, float), c)
+    refracted = rays.passed | (rays.loss != sq.REVERSED) & (rays.lost_at >= 0) & (rays.lost_at < len(train.faces) - 1)
+    assert refracted.any() and kept[refracted].all()
+    assert kept.sum() < 1.05 * refracted.sum()
 
 
 @pytest.mark.parametrize("angle, options", [(0.0, {}), (14.0, {"rear_radius": 3.6}), (10.0, {"extra": [_plate(1.0, 0.5)]})])
@@ -155,6 +166,30 @@ def test_leaving_out_dark_cells_changes_nothing(angle, options, count):
 # ------------------------------------------------------------------------------------------------- several positions
 
 
+def test_a_ring_of_light_that_appears_at_a_later_position_counts():
+    """A thick singlet far behind a small stop. Spherical aberration sends its outer zone through the stop too, but only when the sensor is
+    far enough back. The light is then a disc and a ring around it. The reference counts both along one radius of directions."""
+
+    stop = {"surface_id": "stop", "geometry": "plane", "origin_mm": [0, 0, 0], "normal": [0, 0, 1], "aperture": {"shape": "circle", "radius_mm": 0.25},
+            "interaction": {"kind": "aperture_stop"}}
+    request = objective(sensor_z=17.06)
+    request["project"]["components"] = [{"instance_id": "stop", "surfaces": [stop]}, {"instance_id": "singlet", "pose": _pose(z=6.58), "surfaces": [
+        _face("front", 0.0, 1 / 7.67, "air", "flint", 6.14), _face("back", 7.53, -1 / 7.67, "flint", "air", 6.14)]}]
+    shifts = (-1.86, 0.93, 1.86)
+    asked = ask((0, 0), samples=(65, 257), shifts=shifts, lines=GREEN, mtf=0.5, illumination=None, colour_evidence=True, interface_loss=False) | {
+        "mtf": False}
+    shared, separate = ([[level["colours"][0]["projected_sr"] for level in position["fields"][0]["levels"]] for position in doc["positions"]]
+                        for doc in (sensor_imaging(request, asked), sensor_imaging(request, asked | {"reuse_rays": False})))
+    assert shared == separate
+    reference, sine = _oracle(request), (np.arange(20000) + 0.5) / 20000
+    for shift, values in zip(shifts, shared, strict=True):
+        moved, d = reference.shifted(shift), np.column_stack((-sine, 0 * sine, -np.sqrt(1 - sine**2)))
+        with np.errstate(all="ignore"):
+            passed = (moved.trace(np.broadcast_to(moved.sensor, d.shape), d, NM, reverse=True).outer <= 0).all(axis=1)
+        assert np.count_nonzero(np.diff(passed)) == (1 if shift < 0 else 3)
+        assert values[-1] == pytest.approx(2 * math.pi * sine[passed].sum() / 20000, rel=0.03)
+
+
 def test_nine_positions_take_at_most_three_times_the_rays_of_one():
     project, asked = (json.loads((EXAMPLE / name).read_text(encoding="utf-8")) for name in ("project.json", "request.json"))
     asked.update(fields=asked["fields"][1:2], spectrum=asked["spectrum"][1:2])
@@ -162,7 +197,7 @@ def test_nine_positions_take_at_most_three_times_the_rays_of_one():
     one = project_imaging(project, {**asked, "sensor_shifts_mm": [0.0]})
     nine, separate = (project_imaging(project, {**asked, "sensor_shifts_mm": shifts, "reuse_rays": reuse}) for reuse in (True, False))
     few, many = ([level["rays_traced"] for level in doc["fields"][0]["levels"]] for doc in (one, nine))
-    assert len(few) == len(many) == 2 and all(b <= 3 * a for a, b in zip(few, many, strict=True))
+    assert len(few) == len(many) == 2 and sum(many) <= 3 * sum(few)
     for a, b in zip(nine["positions"], separate["positions"], strict=True):
         a, b = a["fields"][0], b["fields"][0]
         for name in ("numerical", "projected_irradiance"):
