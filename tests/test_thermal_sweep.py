@@ -21,7 +21,7 @@ import pytest
 
 from declared_helpers import compound_model, cylinder, declared_component, nbk7, sequence, stop_model, surface, thin_lens_model, with_models
 from freeform_reference import base_sag, biconic_surface, toroid_surface, xy_surface, zernike_surface
-from local_helpers import ALONG_X, PCX_F100, catalog_document, element, plane, project, source
+from local_helpers import ALONG_X, PCX_F100, catalog_document, element, plane, project, quat_multiply, source
 from os_optics.cli import main as cli_main
 from os_optics.local import (
     LocalRunError,
@@ -405,6 +405,29 @@ def test_a_finite_object_is_imaged_at_each_temperature():
     (a, b), (c, d) = refract(1 / r2, n, 1.0) @ move(t, n) @ refract(1 / r1, 1.0, n) @ move(away, 1.0)
     assert row["object_distance_mm"] == pytest.approx(away, abs=1e-12)
     assert row["image_distance_mm"] == pytest.approx(-b / d, abs=1e-6)
+
+
+def test_the_reply_says_which_light_the_numbers_follow():
+    """A second source on the axis, shining the other way, leaves the direction to the order of the components: the sweep says so.
+    Named, each source gives its own back focal distance (the lens's two sides)."""
+
+    doc = singlet_project()
+    asked = request((20, 70), "L", detector=None, expansion={"material_cte_per_K": {CROWN: CTE[CROWN]}})
+    alone = thermal_sweep(doc, asked)
+    assert alone.light_direction["rule"] == "PROJECT_SOURCE" and alone.light_direction["source_ids"] == ["SRC"]
+    other = source("BACK", position=(60.0, 0.0, 0.0), wavelength_nm=WAVELENGTH, quaternion=quat_multiply(ALONG_X, (0.0, 0.0, 1.0, 0.0)))
+    both = {**doc, "components": [*doc["components"], other]}
+    reply = thermal_sweep(both, asked).as_dict()
+    assert reply["light_direction"] == paraxial_analysis(both, asked["first_order"])["light_direction"]
+    assert reply["light_direction"]["rule"] == "ASSUMED" and reply["light_direction"]["notes"][0]["source_ids"] == ["SRC", "BACK"]
+    named = {}
+    for name in ("SRC", "BACK"):
+        sweep = thermal_sweep(both, {**asked, "first_order": {**asked["first_order"], "source_id": name}})
+        assert sweep.light_direction["rule"] == "SOURCE" and sweep.light_direction["source_ids"] == [name]
+        named[name] = sweep.states[1].first_order
+    assert named["SRC"]["bfl_mm"] == reply["temperatures"][1]["first_order"]["bfl_mm"] != named["BACK"]["bfl_mm"]
+    assert all("light_direction" not in row["first_order"] for row in reply["temperatures"])
+    assert thermal_sweep(doc, {"temperatures_c": [20], "expansion": {}, "evaluate": {}}).light_direction is None
 
 
 # ------------------------------------------------------------------------------------------------ catalog products

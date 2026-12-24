@@ -61,6 +61,8 @@ os-optics project thermal project.json --request thermal.json --projects-dir at-
 
 `--projects-dir` 保存每个温度下膨胀后的 Project，可以像其他 Project 一样运行或打开。发生膨胀的目录透镜已不再是目录中的产品，会列在 `declared_copies` 中。
 
+若光可能从两侧进入镜头，请查看 `light_direction.rule`。`ASSUMED` 表示没有光源能确定方向，后焦距和离焦量按元件列表的顺序计算。可在 `first_order` 中加入 `source_id` 指定光源。
+
 Python 调用方式：
 
 ```python
