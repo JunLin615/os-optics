@@ -401,8 +401,9 @@ def test_configuration_recovery_keeps_the_customer_table(zoom_table, tmp_path):
     assert details["next_argv"][1] == [*PLAN, "derive", "RUN_DIR/configurations/config-1/project.json", "--run",
                                        "RUN_DIR/configurations/config-1", "--from", command_path(z.plan), "--out",
                                        "NEW_PLAN_DIR_config-1", *TABLE_FLAGS, *inputs(ZOOM_CATALOG)]
-    assert not any(argv[:2] == ["os-optics", "view"] for argv in z.derived["next_argv"])
-    assert "catalog import" in z.derived["next_note"] and "active" in z.derived["next_note"]
+    assert [argv for argv in z.derived["next_argv"] if argv[:2] == ["os-optics", "view"]] == [
+        ["os-optics", "view", command_path(z.plan), *inputs(ZOOM_CATALOG)]]  # (#160: view reads the same catalog file)
+    assert "catalog import" not in z.derived.get("next_note", "")
     c1 = (tmp_path / "c1").as_posix()
     code, planned = run(*filled(details["next_argv"][1], RUN_DIR=z.run, **{"NEW_PLAN_DIR_config-1": c1}))
     assert code == 0 and planned["optics_results"] == "CURRENT" and planned["board"] == TABLE, planned
@@ -695,12 +696,9 @@ def test_a_command_a_note_names_reads_back_in_both_shells():
     space or an apostrophe included -- with the inputs of the printing command."""
     import shlex
 
-    from os_optics.cli_plan_recovery import CommandInputs, named_command, view_note
+    from os_optics.cli_plan_recovery import CommandInputs, named_command
 
     catalog = "/tmp/a catalog/it's.json"
-    note = view_note(CommandInputs(catalog=catalog))
-    text = note.rsplit(": ", 1)[1]
-    assert shlex.split(text) == ["os-optics", "catalog", "import", command_path(catalog)]
     argv = ["os-optics", "assembly", "plan", "run-optics", "NEW_PLAN_DIR", "--out", "RUN_DIR",
             *CommandInputs(catalog=catalog, mechanical=("/tmp/my parts.json",)).argv()]
     assert shlex.split(named_command(argv)) == argv
