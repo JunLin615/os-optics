@@ -72,7 +72,7 @@ is planned on its base geometry; plan one configuration from
 `RUN_DIR/configurations/ID/project.json` with `--run RUN_DIR/configurations/ID` (run the
 derive's `next_argv` without a shell, or `next_commands[shell]`; replace only `RUN_DIR` /
 `NEW_PLAN_DIR_<id>`, in a text by a name without spaces or quotes). `RUN_HAS_CONFIGURATIONS`: a whole configurations run given as
-`--run`; its `details.next_argv` lists the per-configuration commands.
+`--run`; its `details.next_argv` lists the per-configuration commands, with the refused command's settings, `--plan-id` and `--tolerance`. A command that `next_note` names in prose is written so both shells read it back unchanged.
 For `DRAWING_NOTHING_TO_DIMENSION`, read `error.details.reason` and
 [`error.details.remedy`](docs/en/assembly-plan.md) (`null` when no change is suggested).
 `details.mountable` names the optics a re-derive with the same mechanical catalog would mount.

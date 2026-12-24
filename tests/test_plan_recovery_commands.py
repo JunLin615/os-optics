@@ -568,22 +568,25 @@ def test_run_directory_refusals_carry_the_derive_settings_and_inputs(zoom_table,
     z = zoom_table
     digest = shown(z.plan, "--catalog", ZOOM_CATALOG)["content_digest"]
     code, refused = run(*PLAN[1:], "derive", z.project_file, "--run", z.run, "--from", z.plan, *TABLE_FLAGS[:3],
-                        "--customer-owned", "L1", "--catalog", ZOOM_CATALOG, *mech())
+                        "--customer-owned", "L1", "--plan-id", "zoom-plan", "--catalog", ZOOM_CATALOG, *mech())
     assert code == 65 and refused["error"]["code"] == "RUN_HAS_CONFIGURATIONS"
     commands = refused["error"]["details"]["next_argv"]
     directory = command_path(Path(z.run) / "configurations" / "config-1")
+    # (#160: the refused command's --plan-id goes with each derive, and check's --tolerance with each check)
     assert commands[0] == [*PLAN, "derive", f"{directory}/project.json", "--run", directory, "--from", command_path(z.plan),
-                           "--out", "NEW_PLAN_DIR_config-1", *TABLE_FLAGS, "--customer-owned=L1", *inputs(ZOOM_CATALOG)]
+                           "--out", "NEW_PLAN_DIR_config-1", *TABLE_FLAGS, "--customer-owned=L1", "--plan-id", "zoom-plan",
+                           *inputs(ZOOM_CATALOG)]
     assert len(commands) == 3 and len(refused["error"]["details"]["next"]) == 3
     c1 = (tmp_path / "from run dir").as_posix()
     code, planned = run(*filled(commands[0], **{"NEW_PLAN_DIR_config-1": c1}))
     assert code == 0 and planned["optics_results"] == "CURRENT" and planned["board"] == TABLE, planned
     assert shown(z.plan, "--catalog", ZOOM_CATALOG)["content_digest"] == digest
-    code, refused = run(*PLAN[1:], "check", z.plan, "--run", z.run, "--revision", "1", "--catalog", ZOOM_CATALOG, *mech())
+    code, refused = run(*PLAN[1:], "check", z.plan, "--run", z.run, "--revision", "1", "--tolerance", "max_total_triangles=250000",
+                        "--catalog", ZOOM_CATALOG, *mech())
     assert code == 65 and refused["error"]["code"] == "RUN_HAS_CONFIGURATIONS"
     commands = refused["error"]["details"]["next_argv"]
     assert commands[1] == [*PLAN, "check", command_path(z.plan), "--run", command_path(Path(z.run) / "configurations" / "config-2"),
-                           "--revision", "1", *inputs(ZOOM_CATALOG)]
+                           "--revision", "1", "--tolerance", "max_total_triangles=250000", *inputs(ZOOM_CATALOG)]
     code, checked = run(*filled(commands[1]))
     assert code == 0 and checked["optics_results"] == "STALE"
 
@@ -685,3 +688,19 @@ def test_printed_recovery_runs_verbatim_in_shells(runner, tmp_path):
     assert item(after, "opt-1")["placement"]["pose_in_lab"] == item(before, "opt-1")["placement"]["pose_in_lab"]
     code, skus = purchase_skus(root / "p 4")
     assert code == 0 and not BREADBOARDS & set(skus) and LENS in skus
+
+
+def test_a_command_a_note_names_reads_back_in_both_shells():
+    """#160: a note that names a command in prose writes it as a text both shells read back unchanged -- a path with a
+    space or an apostrophe included -- with the inputs of the printing command."""
+    import shlex
+
+    from os_optics.cli_plan_recovery import CommandInputs, named_command, view_note
+
+    catalog = "/tmp/a catalog/it's.json"
+    note = view_note(CommandInputs(catalog=catalog))
+    text = note.rsplit(": ", 1)[1]
+    assert shlex.split(text) == ["os-optics", "catalog", "import", command_path(catalog)]
+    argv = ["os-optics", "assembly", "plan", "run-optics", "NEW_PLAN_DIR", "--out", "RUN_DIR",
+            *CommandInputs(catalog=catalog, mechanical=("/tmp/my parts.json",)).argv()]
+    assert shlex.split(named_command(argv)) == argv
