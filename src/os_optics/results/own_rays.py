@@ -14,7 +14,7 @@ the analysis is still made and its document says so (``arrays["own_ray_scope"]``
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from types import SimpleNamespace
+from dataclasses import dataclass
 from typing import Any
 
 from ..contracts.request import ValidationRequest
@@ -26,6 +26,35 @@ from .model import RUN_INPUT_MISMATCH, RUN_NOT_READABLE, ResultsError
 NOT_CHECKED_KEY = "own_ray_scope"
 #: Two observed values (an angle, a wavelength) are the same fact within this relative difference.
 SAME_VALUE_REL = 1e-9
+
+
+@dataclass(frozen=True)
+class _Beam:
+    path_id: str
+    geometric_length_mm: float
+
+
+@dataclass(frozen=True)
+class _Arrival:
+    beam: _Beam
+    crossing_index: int
+
+
+@dataclass(frozen=True)
+class _Plane:
+    observation_id: str
+    arrivals: tuple[_Arrival, ...]
+    sampled_light: tuple[Any, ...] = ()
+
+
+@dataclass(frozen=True)
+class _Traced:
+    """What ``local.validity`` reads of a result, for beams of another trace than the run's."""
+
+    paths: tuple[Any, ...]
+    issues: tuple[Any, ...]
+    observations: tuple[_Plane, ...]
+    targets: tuple[Any, ...] = ()
 
 
 class OwnRays:
@@ -80,12 +109,10 @@ class OwnRays:
         held = self._lowered() if self.wanted and paths else None
         if held is None:
             return []
-        planes: dict[str, list[Any]] = {}
+        planes: dict[str, list[_Arrival]] = {}
         for observation_id, path_id, crossing, length in arrivals:
-            planes.setdefault(observation_id, []).append(
-                SimpleNamespace(beam=SimpleNamespace(path_id=path_id, geometric_length_mm=length), crossing_index=crossing))
-        traced: Any = SimpleNamespace(paths=tuple(paths), issues=tuple(issues), targets=(), observations=tuple(
-            SimpleNamespace(observation_id=oid, arrivals=tuple(rows), sampled_light=()) for oid, rows in planes.items()))
+            planes.setdefault(observation_id, []).append(_Arrival(_Beam(path_id, length), crossing))
+        traced: Any = _Traced(tuple(paths), tuple(issues), tuple(_Plane(oid, tuple(rows)) for oid, rows in planes.items()))
         elements, poses = held
         return [issue.as_dict() for issue in element_scope_issues(traced, elements, poses=poses, targets=(), numerical=self.results.numerical)]
 

@@ -57,25 +57,27 @@ def _coated_singlet(max_deg: str) -> dict:
     return document
 
 
-def test_a_marginal_ray_outside_a_coatings_angles_marks_what_reads_the_coating():
+def test_the_numbers_a_marginal_ray_outside_a_coatings_angles_withholds_name_the_angles():
+    """The numbers that need every pupil ray's transmission are withheld there already; the document now names the angles behind
+    that. Where the light goes needs no coefficient and stays as it is."""
+
     wide, narrow = (load_run(run(_coated_singlet(limit))) for limit in ("40", "5"))
     assert not wide.targets()["model_scope_issues"] and not narrow.targets()["model_scope_issues"]
     reference, scoped = wide.imaging("image", SETTINGS), narrow.imaging("image", SETTINGS)
-    assert scoped.arrays == reference.arrays and NOT_CHECKED_KEY not in scoped.arrays
-    assert scoped.execution.outcome.value == "COMPLETED"
-    marked = 0
+    assert NOT_CHECKED_KEY not in scoped.arrays and scoped.execution.outcome.value == "COMPLETED"
+    assert not any(_checks(q, AOI) for q in reference.quantities)
+    withheld = set()
     for before, after in zip(reference.quantities, scoped.quantities, strict=True):
-        assert (after.quantity_id, after.value, after.values_ref, after.convergence) == (before.quantity_id, before.value, before.values_ref, before.convergence)
-        name = after.quantity_id.rsplit(".", 1)[-1]
-        if name in GEOMETRY or not _valued(after):
+        if after.quantity_id.rsplit(".", 1)[-1] in GEOMETRY:
             assert after == before
-            continue
-        marked += 1
-        assert after.state is QuantityState.OUT_OF_MODEL_SCOPE and after.value_basis.kind is ValueKind.ESTIMATE
-        (check,) = _checks(after, AOI)
-        assert check.maximum == 5.0 and check.within is False and 5.0 < check.observed < 15.0
-        assert check.at and check.at[0].startswith("LENS")
-    assert marked >= 8
+        elif _valued(before):
+            withheld.add(after.quantity_id)
+            assert not _valued(after) and after.reason == "COATING_OUT_OF_RANGE"
+    record = scoped.arrays["SRC#0.rays"]["transfer_validity"]
+    assert withheld and set(record["quantity_ids"]) == withheld
+    (check,) = record["checks"]
+    assert check["code"] == AOI and check["maximum"] == 5.0 and check["within"] is False and 5.0 < check["observed"] < 15.0
+    assert check["at"][0].startswith("LENS")
 
 
 def test_an_evaluation_in_memory_and_its_run_judge_the_same_rays():
@@ -85,9 +87,10 @@ def test_an_evaluation_in_memory_and_its_run_judge_the_same_rays():
     assert held.imaging("image", SETTINGS) == load_run(run(document)).imaging("image", SETTINGS)
 
 
-def test_an_evaluation_without_a_model_scope_judges_no_rays():
-    held = EvaluationSession().evaluate(_coated_singlet("5"), outputs=("readings",), exclude=("model_scope",)).results()
-    doc = held.imaging("image", SETTINGS)
+def test_where_the_run_judged_no_model_scope_the_analysis_judges_none(monkeypatch):
+    results = load_run(run(_coated_singlet("5")))
+    monkeypatch.setattr(type(results), "_scope_findings", lambda self: None)
+    doc = results.imaging("image", SETTINGS)
     assert not any(_checks(q, AOI) for q in doc.quantities) and NOT_CHECKED_KEY not in doc.arrays
 
 
@@ -99,9 +102,14 @@ def test_where_the_elements_cannot_be_had_the_document_says_the_rays_were_not_ch
     assert doc.execution.outcome.value == "COMPLETED" and not any(_checks(q, AOI) for q in doc.quantities)
 
 
-def _window(model_id: str, *, band=("400", "900"), diameter: str = "25", index: str = "1.5") -> dict:
-    return json_api.build_native_model("plate.window", {"material": {"constant_index": index, "valid_band_nm": list(band)}, "thickness_mm": "5",
-                                                        "diameter_mm": diameter, "model_id": model_id})
+def _window(model_id: str, *, band: tuple[str, str] | None = None, diameter: str = "25", index: str = "1.5") -> dict:
+    """A window; ``band``: its model is published for these wavelengths (nm), its glass for 400 to 900."""
+
+    window = json_api.build_native_model("plate.window", {"material": {"constant_index": index, "valid_band_nm": ["400", "900"]}, "thickness_mm": "5",
+                                                          "diameter_mm": diameter, "model_id": model_id})
+    if band is not None:
+        window["optical_model"]["model"]["valid_band_nm"] = {"min_nm": band[0], "max_nm": band[1], "status": "SPECIFIED"}
+    return window
 
 
 def _with_windows(document: dict, *windows: dict) -> dict:
@@ -143,7 +151,8 @@ def _source_and_side(filter_band: tuple[str, str]) -> dict:
 def test_a_ghost_through_an_element_outside_its_band_marks_that_ghosts_numbers_from_there_on():
     reference, scoped = (load_run(run(_source_and_side(band))) for band in (("400", "900"), ("700", "900")))
     assert not scoped.targets()["model_scope_issues"]  # (no light of the run meets a filter)
-    lit = [side for side in ("up", "down") if any(row["reaches_image_plane"] for row in reference.ghosts(side).arrays["SRC#0.ghosts"])]
+    lit = [side for side in ("up", "down") if any(row["reaches_image_plane"] and len(row["bounce_surfaces"]) == 1
+                                                  for row in reference.ghosts(side).arrays["SRC#0.ghosts"])]
     assert len(lit) == 1
     before, after = reference.ghosts(lit[0]), scoped.ghosts(lit[0])
     assert "model_scope" not in before.arrays

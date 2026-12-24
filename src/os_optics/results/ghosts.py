@@ -516,7 +516,7 @@ def _own_findings(own_rays: OwnRays, line: _Line) -> list[dict[str, Any]]:
     reads = []
     for pid in ghosts_:
         length = paths[pid].geometric_path_length_mm
-        born = length - sum(s.length_mm or 0.0 for s in paths[pid].segments)
+        born = length - correctly_rounded_sum(s.length_mm or 0.0 for s in paths[pid].segments)
         reads += [(_AT_BIRTH, pid, 0, born + _PAST_BIRTH_MM), (_AT_END, pid, 0, length + _PAST_BIRTH_MM)]
         reads += [(line.monitor, pid, a.crossing_index, a.length_mm) for a in arrivals.get(pid, ())]
     issues = [i for i in line.fine.out.issues if i.numerical_context.get("path_id") in chain]
