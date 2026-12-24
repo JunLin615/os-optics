@@ -46,6 +46,8 @@ def test_the_purchase_bom_is_the_v2_request_body(tmp_path):
     assert [line["line_id"] for line in body["lines"]] == ["L1", "L2", "L3", "L4", "L5"]
     assert all(line["purpose"] == "PLAN" and line["quantity"] == 1 for line in body["lines"])
     assert report["source"]["content_digest"] == plan.head.content_digest and report["units"] == 5
+    # (#152: the report states the revision's status and its ERROR / UNKNOWN findings; this plan has none)
+    assert report["plan_status"] == plan.head.status.state.value and report["findings"] == []
     assert report["excluded"] == [{"item_ids": ["cmp-1"], "opensci_sku": None, "reason": "CUSTOMER_OWNED"}]
 
 
