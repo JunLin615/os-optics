@@ -398,10 +398,10 @@ def test_a_relief_blazed_for_the_opposite_order_sends_the_traced_one_nothing_at_
 
 
 def test_fine_zones_carry_a_warning_that_the_scalar_efficiency_is_too_high():
-    waist = 1.5
-    turning = -60000 * 100 / (2 * waist**2)  # (d phi / d r = 0 at the beam radius, where the outermost rays run: the finest zones lie inside)
-    specs = [{**RELIEF, "coefficients_rad": a} for a in (["-300"], ["-60000"], ["60000", f"{turning:.12g}"])]
-    found = [run(plate(d, waist=waist, screen=8.0)).result for d in specs]
+    edge = 1.77  # (the outermost rays of the beam; there the last phase is flat, and its finest zones lie further in)
+    turned = ["100000", f"{-100000 * 100 / (2 * edge**2):.12g}"]
+    specs = [{**RELIEF, "coefficients_rad": a} for a in (["-300"], ["-60000"], turned)]
+    found = [run(plate(d, waist=1.5, screen=8.0)).result for d in specs]
     assert ["DIFFRACTIVE_EFFICIENCY_APPROXIMATE" in codes(r) for r in found] == [False, True, True]
 
 
