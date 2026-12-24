@@ -85,6 +85,18 @@ Any set of directions works, up to 512 per request. Set `mtf` or `relative_illum
 - `geometry` gives the thinnest and thickest points of each element and gap, and any overlap.
   It compares faces and stop plates, not the sides of elements.
 
+## Include the pixels
+
+The MTF describes the lens alone. To compare it with a slanted-edge measurement of a camera, add the sensor's pixels:
+
+```json
+"detector": {"pixel_pitch_mm": [0.004, 0.004], "fill_factor": 0.8}
+```
+
+Each field then has `sfr`, the MTF times the blur of one pixel, for both directions. `sfr_at_nyquist` is the response at the highest frequency the
+pixels can sample and `sfr50_frequency` is where it falls to one half. Ask for frequencies close to that point to locate it more precisely.
+The response is always positive, also where the image contrast is reversed. Demosaicing, sharpening and other processing in a real camera are not included.
+
 ## When a number is missing
 
 Each missing number has a `cause` and a `reason`.
@@ -110,5 +122,5 @@ Add `"colour_evidence": true` to list each colour's transmitted light, complex t
 density under `levels`. These terms are raw: a program that uses them must check convergence itself. The example rebuilds the MTF
 from them. See [the keys and conventions](../engine/SENSOR_IMAGING.md#data-for-another-program).
 
-The calculation covers direct light from a distant object through refracting surfaces. It leaves out ghosts, scattered light and
-pixel response. See [the model and its limits](../engine/SENSOR_IMAGING.md) and [other analyses](results.md).
+The calculation covers direct light from a distant object through refracting surfaces. It leaves out ghosts and scattered
+light. See [the model and its limits](../engine/SENSOR_IMAGING.md) and [other analyses](results.md).
