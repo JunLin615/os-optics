@@ -3558,6 +3558,19 @@ G   = exp(-sum_j p_j^2 z^2 / (2 w0_j^2 (1 + i tau_j)))   (type II: the two funda
   `NONLINEAR_CONVERSION_OUT_OF_SCOPE`: no irradiance, fluence or pulse energy) and a `power_rating_utilization` target of its
   element -- for a pulsed source the harmonic follows the peak power, not the average power, so the continuous-wave value
   would understate its fluence by orders of magnitude.
+* A crystal whose material states no bulk loss converts an amount that is not known: the pass is `UNKNOWN`
+  (`BULK_LOSS_NOT_ESTABLISHED`) and its harmonic is not traced. Other light of the harmonic's wavelength keeps its own numbers:
+  * A `power_W` target with `wavelength_nm` at the harmonic, and without a `path_id`, is decided on an interval where some light of that wavelength
+    has a known power on the plane. The lower end is that power. The harmonic adds at most the pump power that can convert
+    (`converting_power_W`), since conversion creates no power, or its source's launched power where that is not known either
+    ([`_with_open_harmonics`](../../src/os_optics/validation/metrics.py)). The bound holds for every plane, also one the harmonic does not reach:
+    where it goes is not traced. A `source_id` of another source leaves the harmonic out.
+  * The plane's `power_by_wavelength` row keeps the known power with `complete` false, no `untraced_power_W` and a `value_basis` of kind
+    `LOWER_BOUND` whose omitted part names the harmonic ([`_open_harmonic_basis`](../../src/os_optics/validation/observations.py)).
+  * A `coherent_power_W` target stays `UNKNOWN` (the harmonic's field may lower the sum as well as raise it), and so do a power target where no light of
+    that wavelength has a known power on the plane, the harmonic's exit power and the conversion efficiency.
+
+  Tests: [`test_second_harmonic_bulk_loss.py`](../../tests/test_second_harmonic_bulk_loss.py).
 * A slab only: two parallel plane faces. A crystal of another shape is traced as the linear crystal it also is; each pass into it
   reports its conversion `OUT_OF_MODEL_SCOPE` (`NONLINEAR_CONVERSION_OUT_OF_SCOPE`, the reason names the faces) and the powers
   behind its entrance face are out of model scope (`power_out_of_scope_at`): the fundamental's depletion is not computed. Light of a probe trace

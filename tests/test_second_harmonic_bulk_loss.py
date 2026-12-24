@@ -264,6 +264,14 @@ def test_established_power_bounds_a_target_beside_an_unknown_harmonic(plane, lim
     assert [part.code for part in line.value_basis["power_W"].omitted] == ["BULK_LOSS_NOT_ESTABLISHED"]
 
 
+def test_a_target_of_another_source_leaves_the_unknown_harmonic_out():
+    result = _green_beside_unknown_harmonic(
+        Target(target_id="green", metric="power_W", observation_id="OUT", wavelength_nm=532.0, source_id="green", minimum=0.005))
+    target = _targets(result)["green"]
+    assert target.status.value == "PASS" and target.value == pytest.approx(0.01)
+    assert "BULK_LOSS_NOT_ESTABLISHED" not in target.issue_codes
+
+
 def test_unknown_harmonic_of_an_unknown_pump_is_bounded_by_the_launched_power():
     window = ConstantIndexMaterial(material_id="G", refractive_index=1.5, valid_wavelength_nm=(400.0, 1100.0))
     result = _green_beside_unknown_harmonic(
