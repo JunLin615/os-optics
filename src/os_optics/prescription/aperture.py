@@ -1,7 +1,7 @@
 """Check a numerical system aperture against the original sequential surfaces on axis."""
 
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
-from ..local.system_aperture import trace_system_pupil
+from ..local.system_aperture import trace_chief_rays, trace_system_pupil
 from . import PrescriptionImport
 from .errors import ImportWarning, PrescriptionErrorCode as E, refuse
 
@@ -70,6 +70,36 @@ def validate_aperture(project: ProjectDocumentV2, imported: PrescriptionImport) 
                                  f'of it (up to {passes:g} mm of {radius:g} mm), clipped first at source surface {label}.')
 
 
+def follow_sequence(project: ProjectDocumentV2, imported: PrescriptionImport) -> None:
+    """Trace each field's chief ray through a prescription with coordinate breaks and compare the surfaces it meets with the rows.
+
+    The native scene is not sequential: light meets whatever stands in its way. A tilted design leads the light past its own
+    elements, so the rows' order is checked on the light instead of on positions along one axis. A field whose chief ray does
+    not follow the rows is reported (``SEQUENCE_NOT_FOLLOWED``); when none does, and not because an aperture stops it, the native
+    design is not the one the file describes and the import is refused."""
+
+    rx = imported.prescription
+    expected, labels = _expected(project, imported)
+    traced = trace_chief_rays(project)
+    found = {}
+    for name, paths in traced.items():
+        failures = [_path_conflict(path, expected, labels, imported.prescription.has_breaks) for path in paths]
+        if not any(failure is None for failure in failures):
+            _, surface, reason = max(failures)
+            clipped = reason == _VIGNETTING and any(path['termination'] == 'CLIPPED' for path in paths)
+            found[name] = (labels[surface], surface, reason, clipped)
+    where = {s.label: s.location for s in rx.surfaces}
+    for name, (label, surface, reason, _) in found.items():
+        imported.report.setdefault('warnings', []).append(ImportWarning(
+            'SEQUENCE_NOT_FOLLOWED', f'the chief ray of {name} {reason} source surface {label} ({surface}): the native trace meets the '
+            "surfaces in the light's way, and for this field they are not the file's rows in order", where[label]).as_dict())
+    if found and len(found) == len(traced) and not any(clipped for *_, clipped in found.values()):
+        label, surface, reason, _ = next(iter(found.values()))
+        raise refuse(E.UNSUPPORTED_FEATURE, f"no field's chief ray follows the rows in order: it {reason} source surface {label} "
+                     f'({surface}). The light meets the elements in another order than the file lists them, so the native design '
+                     'would not be the one the file describes. Check the coordinate breaks and spacings', where[label])
+
+
 def _axial(project: ProjectDocumentV2):
     # An explicitly off-axis-only design still defines its pupil on the optical axis. A separate axial launch also
     # keeps a field's annular Gaussian alignment point from becoming the center of a system aperture.
@@ -100,13 +130,8 @@ def _passing_fraction(project, imported, axial, source, definition) -> float:
     return low
 
 
-def _conflict(project, imported, axial, source, definition, fraction):
-    """``(source label, model surface, why)`` for the first surface the axial marginal ray cannot traverse; ``None``
-    when it traverses every prescribed interface."""
-    trace = _trace(axial, source, definition, fraction)
-    if 'unavailable' in trace:
-        return None
-
+def _expected(project, imported):
+    """The optical events the rows ask for, in order, as ``(event, source label, is a stop)``, and each model surface's label."""
     # A ray may miss a glass element altogether and still cross the image plane. Follow the ordered optical
     # interactions to find the first missed, blocked or internally reflected surface, including in folded systems.
     expected = []
@@ -118,9 +143,19 @@ def _conflict(project, imported, axial, source, definition, fraction):
         for i, label in enumerate(member['surfaces'], 1):
             surface = 'stop' if role == 'aperture' else f'S{i}'
             expected.append((f'{component}/{surface}:{event}', label, role == 'aperture'))
-    labels = {event.split(':')[0]: label for event, label, _ in expected}
+    return expected, {event.split(':')[0]: label for event, label, _ in expected}
+
+
+def _conflict(project, imported, axial, source, definition, fraction):
+    """``(source label, model surface, why)`` for the first surface the axial marginal ray cannot traverse; ``None``
+    when it traverses every prescribed interface."""
+    trace = _trace(axial, source, definition, fraction)
+    if 'unavailable' in trace:
+        return None
+
+    expected, labels = _expected(project, imported)
     for ray in trace['rays']:
-        failures = [_path_conflict(path, expected, labels) for path in ray['paths']]
+        failures = [_path_conflict(path, expected, labels, imported.prescription.has_breaks) for path in ray['paths']]
         if any(failure is None for failure in failures):
             continue
         # If a coating splits the ray, report the path that reached the most prescribed interfaces.
@@ -129,11 +164,14 @@ def _conflict(project, imported, axial, source, definition, fraction):
     return None
 
 
-def _path_conflict(path, expected, labels):
+def _path_conflict(path, expected, labels, folded):
     lineage = path['lineage']
     observed = 'observation/image:observe' in lineage
     if observed:
-        lineage = lineage[:lineage.index('observation/image:observe')]
+        # (a tilted leg can cross the image plane beside its aperture on the way in; only the last crossing is the image's)
+        crossings = [i for i, event in enumerate(lineage) if event == 'observation/image:observe']
+        lineage = lineage[:crossings[-1 if folded else 0]]
+        lineage = [event for event in lineage if event != 'observation/image:observe']
     interfaces = iter(lineage)
     for i, (event, _, is_stop) in enumerate(expected):
         # A curved lens can extend through a nearby stop's opening. Its front face may precede the stop
