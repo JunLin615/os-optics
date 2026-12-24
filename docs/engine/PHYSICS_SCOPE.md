@@ -821,9 +821,11 @@ not vary across the axis, so a ray keeps its transverse optical direction `k = n
 `k`; with `R(z) = √(n² − |k|²)`:
 
 * `x(z) = x0 + k_x ∫ dz / R`, `y` alike; the length `∫ n / R dz`, the optical path `∫ n² / R dz` and the group path
-  `∫ (n − λ ∂n0/∂λ) n / R dz`, by Gauss-Legendre quadrature (16 panels of 8 nodes over the leg; smooth integrands);
+  `∫ (n − λ ∂n0/∂λ) n / R dz`, by Gauss-Legendre quadrature with 8 nodes a panel. `1 / R` grows without bound where `n = |k|`, so
+  a panel is at most 0.465 of a proven distance to the nearest such point, real or complex (`clear_distance`): the relative
+  error stays near 1e-13 up to the angle limit;
 * the least index over an interval exactly (the ends and the roots of `dn/dz`): a ray whose angle to the axis exceeds
-  `acos 0.05` (87.1°) (near its turning point `n = |k|`) is not followed, and a medium whose index falls below 1 within its rod at
+  `acos 0.01` (89.4°) (near its turning point `n = |k|`) is not followed, and a medium whose index falls below 1 within its rod at
   the run's wavelength ends the path (`GRADIENT_INDEX_UNSUPPORTED`);
 * the polarization in closed form: the component across the ray's plane is kept, the one in it turns with the ray (parallel
   transport on a plane curve);
@@ -833,7 +835,8 @@ not vary across the axis, so a ray keeps its transverse optical direction `k = n
 
 References (`tests/test_gradient_index_axial_faces.py`): the ray equation integrated by DOP853 for meridional and skew rays
 through 12 mm of a cubic profile (points 1e-9, directions 1e-10, optical path and length 1e-10 relative -- the integration's
-own error -- and exact `∫ n dz` on the axis to 1e-14); the Project rod's chief ray, power (s and p Fresnel with the field
+own error -- and exact `∫ n dz` on the axis to 1e-14); the closed form of a linear profile for rays that come to cosines from 0.5
+to 0.0101 of the axis (1e-12 plus the closed form's own rounding), and a cubic profile with its least index inside the leg; the Project rod's chief ray, power (s and p Fresnel with the field
 carried along), Gaussian `q` against `i z_R + ∫ dz / n + δ` (1e-9) and the paraxial matrix of a lens with curved faces
 (1e-12).
 
