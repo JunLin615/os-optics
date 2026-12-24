@@ -249,3 +249,28 @@ def test_a_customer_table_of_any_accepted_size_derives_and_a_larger_one_is_refus
     code, edited = run("assembly", "plan", "edit", (tmp_path / "plan-2400").as_posix(), "--op",
                        json.dumps({"op": "set_board", "customer_table": table}), catalog=catalog_file)
     assert code == 65 and edited["error"]["details"]["location"] == "customer_table.size", edited
+
+
+def test_the_documented_project_pose_recipe_lays_keck_horizontal_at_the_beam_height(projects, tmp_path):
+    """#145: the PROJECT_POSE recipe of docs/en/assembly-plan.md -- a quarter turn about the axis the components are spread
+    along, pivot selection_centroid, then a translation by minus the mean origin height -- clears Keck's height findings:
+    no PLACEMENT_ABOVE_HEIGHT_RANGE and no PLACEMENT_BELOW_BOARD remain (only the span beside the board)."""
+    project, catalog_file, _ = projects["keck"]
+    components = json.loads(project.read_text(encoding="utf-8"))["components"]
+    ids = [c["instance_id"] for c in components]
+    height = sum(c["nominal_pose"]["position_mm"][2] for c in components) / len(components)
+    plan = (tmp_path / "plan").as_posix()
+    code, derived = run("assembly", "plan", "derive", str(project), "--out", plan, catalog=catalog_file)
+    assert code == 1 and codes(derived)[ABOVE] == 2 and codes(derived)[BELOW] == 2
+    ops = tmp_path / "turn.json"
+    ops.write_text(json.dumps([
+        {"op": "transform", "selector": {"ids": ids}, "rotation": {"axis": [1, 0, 0], "angle_deg": 90}, "pivot": "selection_centroid"},
+        {"op": "transform", "selector": {"ids": ids}, "translation_mm": [0, 0, -height]}]), encoding="utf-8")
+    turned = tmp_path / "turned.project.json"
+    code, _ = run("project", "update", str(project), "--ops", str(ops), "-o", str(turned), mechanical=False)
+    assert code == 0
+    for c in json.loads(turned.read_text(encoding="utf-8"))["components"]:
+        assert abs(c["nominal_pose"]["position_mm"][2]) < 10.0  # the axis at design z = 0 (the sources' 8 mm field offset)
+    code, again = run("assembly", "plan", "derive", str(turned), "--from", plan, catalog=catalog_file)
+    assert code == 0 and again["status"] == "READY_WITH_WARNINGS", again
+    assert set(codes(again)) == {OUTSIDE}
