@@ -121,6 +121,15 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
     sensor.add_argument("--configuration", help="configuration id of a Project with multiple states")
     sensor.add_argument("--catalog", help="public optical catalog JSON")
     sensor.set_defaults(handler=_sensor_imaging)
+    cold = project_commands.add_parser(
+        "cold-stop", help="exit pupil of an infrared lens and its match with the cold stop of a cooled detector",
+        epilog="exit codes: 0 = every value is given, 2 = some are unknown or not resolved to the request's tolerance, 65 = refused, "
+               "64 = file or usage error")
+    cold.add_argument("project", help="path to a Project JSON file")
+    cold.add_argument("--request", required=True, help="the request JSON file ('os-optics schema cold-stop-request' prints its schema)")
+    cold.add_argument("--configuration", action="append", metavar="ID", help="only this configuration of a Project with several (repeatable; default all)")
+    cold.add_argument("--catalog", help="public optical catalog JSON")
+    cold.set_defaults(handler=_cold_stop)
     cavity = project_commands.add_parser("cavity", help="stability, Gaussian eigenmode, Gouy phase, free spectral range, transverse-mode spacing, finesse, "
                                                         "mode matching and the resonant build-up of injected light of a linear cavity of placed mirrors",
                                          description=CAVITY_DESCRIPTION, epilog=CAVITY_EPILOG)
@@ -213,6 +222,27 @@ def _sensor_imaging(args: argparse.Namespace) -> int:
         return REFUSED
     print(json.dumps({key: value for key, value in reply.items() if key != "ok"}, indent=2, ensure_ascii=True))
     return NOT_EVALUATED if unavailable_quantities(reply) else 0
+
+
+def _cold_stop(args: argparse.Namespace) -> int:
+    from .local import LocalRunError
+    from .local.cold_stop import cold_stop
+    from .results.cold_stop import unavailable_quantities
+    from .results.sequential import SequentialError
+
+    try:
+        document, request = (json.loads(Path(p).read_bytes()) for p in (args.project, args.request))
+        catalog = Path(args.catalog).read_bytes() if args.catalog else None
+    except (OSError, ValueError) as exc:
+        print(f"error: cannot read the input: {exc}")
+        return USAGE_ERROR
+    try:
+        doc = cold_stop(document, request, configuration_ids=args.configuration, catalog=catalog)
+    except (LocalRunError, SequentialError) as exc:
+        print(json.dumps({"status": "ERROR", "error": exc.as_dict()}, indent=2, ensure_ascii=True))
+        return REFUSED
+    print(json.dumps(doc.model_dump(mode="json", by_alias=True), indent=2, ensure_ascii=True))
+    return NOT_EVALUATED if unavailable_quantities(doc) else 0
 
 
 def _paraxial(args: argparse.Namespace) -> int:
