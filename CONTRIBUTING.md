@@ -101,6 +101,8 @@ External contributions retain maintainer review. Publication needs separate auth
 
 Link a relevant issue if available and describe the behavior that changed.
 
+Owner-authorized Developers can [manage issues within their assignment](AGENTS.md#github-issues) without further approval.
+
 ## Choose the checks
 
 Request a run in Actions by choosing a workflow and the branch to check. For example,
