@@ -25,16 +25,33 @@ The file describes four glass elements, a separate central stop, a 12.5 mm entra
 | --- | --- |
 | `LEN NEW "title" [focal-length count]`, `NXT`, `END count` | The first block describes the object. Each `NXT` advances one surface. The final block describes the image. The reader checks any stated count. The optional header focal length is a reference value. |
 | `UNI` | Millimetres per lens unit. The supported scales are 1, 10, 1000 and 25.4. The default is millimetres. |
-| `RD`, `TH`, `CC` | Signed vertex radius, distance to the next vertex, conic constant. An absent or zero radius specifies a plane. Axial gaps between optical surfaces must be positive. The final optical thickness locates the image. |
+| `RD`, `TH`, `CC` | Signed vertex radius, distance to the next vertex, conic constant. An absent or zero radius specifies a plane. Without mirrors, decentres or tilts, axial gaps between optical surfaces must be positive. The final optical thickness locates the image. |
 | `AD`, `AE`, `AF`, `AG` | Rotationally symmetric coefficients of radial powers 4, 6, 8 and 10. Coefficients scale by the length conversion raised to `1 − power`. |
 | `AIR`, `GLA name` | Medium immediately after the surface. An omitted glass means air. Named glasses must resolve in the supplied or active catalog. |
-| `AP CHK r`, `AST` | Circular clear semi-diameter and aperture stop. Each optical surface needs an explicit checked radius. Plain `AP r` is also accepted at the stop. `AST` defaults to surface 1. An optional checked radius on the image sets the detector radius. |
+| `RFL`, `RFH` | A mirror in air. The following gaps keep the file's signs. |
+| `AP CHK r`, `AP r`, `AST` | Circular clear semi-diameter and aperture stop. Each lens face, mirror and stop needs a radius. Without `CHK` the file lets light pass outside the radius. The imported element ends there, and the warning `APERTURE_NOT_CHECKED` names the surface. A checked plane in air becomes an aperture, and an unchecked one is a reference surface. `AST` defaults to surface 1. A checked radius on the image sets the detector radius. |
+| `APN 1`, `AY1`, `AY2`, `AX1`, `AX2`, `ATP A 1`, `AAC A 1` | One special aperture on a mirror: a centred round hole the light passes. |
+| `DCX`, `DCY`, `DCZ`, `TLA`, `TLB`, `TLC`, `DT`, `BEN`, `RCO`, `GC` | Decentres in lens units and tilts in degrees, described [below](#decentres-tilts-and-folds). |
 | `EBR`, `NAO` | Axial beam radius for an object at infinity or object-space numerical aperture for a finite real object in air. The reader treats object distance magnitudes of at least 10⁸ lens units as infinity. |
 | `ANG`, `OBH` | Maximum signed meridional half-field angle in degrees at infinity, or finite object height in lens units. A nonzero maximum creates an on-axis field and a field at the specified maximum. |
 | `WV`, `WW` | One list of wavelengths in micrometres and a corresponding list of relative weights. The first wavelength is primary. The default spectral lines are 0.58756, 0.48613 and 0.65627 µm, with equal weights. This subset interprets the visible spectral line labels as air wavelengths at 20 °C and 101325 Pa and converts them to vacuum wavelengths for the Project. |
-| `DES`, `SNO…`, `//` | Designer and system-note text and line comments. A semicolon separates commands outside quoted strings. |
+| `DES`, `SNO…`, `NOT`, `LMO ELE`, `LMO EGR`, `LME`, `DRW`, `DL…`, `SD…`, `//` | Text, element names, drawing and spot-diagram settings, and line comments, all without effect on the light. A semicolon separates commands outside quoted strings. |
 
-Solves, pickups, configurations, decentered or reflective surfaces, model glass commands, obscurations and noncircular apertures return a located error. An unchecked drawing radius away from the stop also returns an error, since treating it as a clipping radius changes the trace. Object and image must be planes in air.
+Solves, pickups, configurations, non-sequential groups, mirrors in glass, model glass commands, obscurations and noncircular apertures return a located error. Object and image must be planes in air.
+
+## Decentres, tilts and folds
+
+`TLA` and `TLB` are left-handed about X and Y, and `TLC` is right-handed about Z. With `DT 1` the decentre comes first, then the tilts about X, the new Y and the newest Z. With `DT -1` the tilts come first, about Z, Y and X, and the decentre is measured along the turned axes.
+
+| Command | Meaning |
+| --- | --- |
+| `BEN` | On a mirror, the tilt is applied again behind it, without the decentre, so the new Z axis follows the reflected light. One of `TLA` and `TLB` can be nonzero. |
+| `RCO`, `RCO n` | The thickness after this surface is measured in the frame before its own decentre, or in the frame of surface `n`. |
+| `GC n` | This surface's decentre and tilt are measured from surface `n`, and the thickness before it is not used. |
+
+A positive `n` counts from the object, zero or a negative one from the current surface. These rules follow the OSLO [Optics Reference](https://lambdares.com/hubfs/Support/support/oslo/oslo_edu/oslo-optics-reference.pdf) and [Program Reference](https://lambdares.com/hubfs/Support/support/oslo/oslo_releases/OSLOProgramReference.pdf). A face tilted against the other faces of its own element and a bend about both axes are refused at their record. The import traces each field's chief ray and compares the surfaces it meets with the rows, as for [coordinate breaks in `.zmx`](engine/PRESCRIPTION_IMPORT.md#coordinate-breaks).
+
+The [tests](../tests/test_prescription_row_tilts.py) import D. Shafer's five-mirror telescope as OSLO distributes it and compare its chief rays with a separate sequential trace to 10⁻⁸ mm. Its image height at 1° agrees with the stated 901.15 mm focal length on the plane tilted by 19°. The penta prism distributed with `BEN` and again with `GC` gives the same vertices and axes both ways.
 
 ## Optical references
 

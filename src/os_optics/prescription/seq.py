@@ -1,4 +1,7 @@
-"""Read a centred, transmissive .seq prescription with explicit circular apertures."""
+"""Read a sequential .seq prescription with explicit circular apertures: lenses, mirrors, decentres and tilts.
+
+``ADE`` and ``BDE`` are left-handed about X and Y, ``CDE`` is right-handed about Z; the decentres come before them. The type of
+the decentre says what the rows after the surface see (``_Surface.stand``)."""
 
 from __future__ import annotations
 
@@ -12,6 +15,7 @@ from .._vendor.shared_contracts.design_catalog.material_physics import AIR_MODEL
 from . import ir
 from .csv_table import MATERIAL_ID_MAX, MATERIAL_ID_PATTERN, NUMBER_MAX, NUMBER_MIN, NUMBER_PATTERN
 from .errors import ImportWarning, PrescriptionErrorCode as E, SourceLocation, refuse
+from .moves import Move, RowFrames
 
 FORMAT_ID = ".seq"
 # SO uses a large positive spacing in lens units as an alternative to the INF spelling.
@@ -21,6 +25,11 @@ _TOKEN = re.compile(r'''"[^"\n]*"|'[^'\n]*'|![^\n]*|[^\s"'!;&]+|[;&]|["']''')
 _GLOBALS = {"LEN", "TITLE", "DIM", "RDM", "EPD", "NAO", "FNO", "WL", "REF", "WTW", "TEM", "INI",
             "XAN", "YAN", "XOB", "YOB", "WTF", "VUX", "VLX", "VUY", "VLY"}
 _ASPHERES = tuple("ABCDEFGH")  # A is r^4, H is r^18
+_DECENTRES = ("XDE", "YDE", "ZDE")
+_TILTS = ("ADE", "BDE", "CDE")
+#: Decentre and return; bend; reverse decentre. Without one the rows after the surface keep its frame.
+_DECENTRE_TYPES = ("DAR", "BEN", "REV")
+_FLAGS = {"STO", "SPH", "CON", "ASP", *_DECENTRE_TYPES}
 
 
 @dataclass(frozen=True)
@@ -100,26 +109,66 @@ class _Surface:
 
     def modifier(self, cmd: _Command) -> None:
         key = cmd.key
-        if key == 'CIR' and len(cmd.args) == 2 and cmd.args[0].upper() == 'EDG':
-            key = 'EDGE'
+        if key == 'CIR' and len(cmd.args) == 2 and cmd.args[0].upper() in {'EDG', 'HOL'}:
+            key = {'EDG': 'EDGE', 'HOL': 'HOLE'}[cmd.args[0].upper()]
             cmd = _Command(key, cmd.args[1:], cmd.location)
-        if key not in {'STO', 'CIR', 'EDGE', 'SLB', 'SPH', 'CON', 'ASP', 'K', 'CUF', *_ASPHERES}:
+        if key not in {'CIR', 'EDGE', 'HOLE', 'SLB', 'K', 'CUF', *_FLAGS, *_ASPHERES, *_DECENTRES, *_TILTS}:
             raise cmd.unsupported('unrecognized surface instruction')
-        if key in {'STO', 'SPH', 'CON', 'ASP'}:
+        if key in _FLAGS:
             cmd.expect(0)
         else:
             cmd.expect(1)
         _add(self.modifiers, cmd, key)
 
-    def build(self, label: str, unit: str, radius_mode: bool, private_names: set[str], warnings: list[ImportWarning]) -> ir.IrSurface:
+    def stand(self, frames: RowFrames, surface: ir.IrSurface | None, label: str, unit: str) -> None:
+        """Put the surface (``None``: the image) where its decentre says, and leave the frame of the rows after it."""
+
+        mods = self.modifiers
+        here = [k for k in mods if k in {*_DECENTRES, *_TILTS}]
+        kinds = [k for k in mods if k in _DECENTRE_TYPES]
+        if len(kinds) > 1:
+            raise refuse(E.ROW_INVALID, 'Give one of DAR, BEN and REV', mods[kinds[-1]].location)
+        kind = kinds[0] if kinds else None
+        x, y, z = (ir.to_mm(mods[k].scalar(), unit) if k in mods else Decimal(0) for k in _DECENTRES)
+        a, b, c = (mods[k].scalar() if k in mods else Decimal(0) for k in _TILTS)
+        move = Move(label, mods[here[0]].location if here else self.start.location, (x, y, z), (-a or a, -b or b, c))
+        if kind == 'BEN' and (c or (a and b)):
+            raise mods['BEN'].unsupported('a bend about one axis is read (ADE or BDE). For a compound fold write the frame of '
+                                          'the next surface with its own tilts')
+        if kind == 'BEN' and (surface is None or not surface.is_mirror):
+            raise mods['BEN'].unsupported('only a mirror (REFL) bends the axis')
+        start = frames.here
+        if kind != 'REV':
+            frames.move(move)
+        if surface is None:
+            return
+        frames.place(surface)
+        if kind == 'DAR':
+            frames.back_to(start)
+        elif kind == 'BEN':
+            frames.move(move.tilts_only)
+        elif kind == 'REV':
+            frames.move(move.opposite)
+        frames.advance(surface.thickness_mm)  # type: ignore[arg-type]
+
+    def build(self, label: str, unit: str, radius_mode: bool, private_names: set[str], in_glass: bool,
+              warnings: list[ImportWarning]) -> ir.IrSurface:
+        """``in_glass``: the light arrives through glass, so this row is one of its faces."""
+
         row, mods = self.start, self.modifiers
         row.expect(2, 3)
         location = SourceLocation(row=row.location.row, column='S', surface=label, section='surfaces')
-        if 'CIR' not in mods:
-            raise refuse(E.FIELD_MISSING, 'Give the physical clear radius with CIR on each surface', location)
-        clear = ir.to_mm(mods['CIR'].scalar(), unit)
-        if clear <= 0:
-            raise refuse(E.VALUE_INVALID, 'CIR clear radius must be positive', mods['CIR'].location)
+        token = row.args[2].upper() if len(row.args) == 3 else 'AIR'
+        mirror = token == 'REFL'
+        inert = token == 'AIR' and not in_glass
+        if 'CIR' in mods:
+            clear = ir.to_mm(mods['CIR'].scalar(), unit)
+            if clear <= 0:
+                raise refuse(E.VALUE_INVALID, 'CIR clear radius must be positive', mods['CIR'].location)
+        elif inert and 'STO' not in mods:
+            clear = Decimal(0)  # a reference surface in air: it only carries a spacing or a decentre
+        else:
+            raise refuse(E.FIELD_MISSING, 'Give the physical clear radius with CIR on each lens face, mirror and stop', location)
         edge = ir.to_mm(mods['EDGE'].scalar(), unit) if 'EDGE' in mods else None
         if edge is not None and edge < clear:
             raise refuse(E.EDGE_INVALID, 'CIR EDG is smaller than the clear radius', mods['EDGE'].location)
@@ -149,10 +198,16 @@ class _Surface:
                 warnings.append(ImportWarning('CONVERSION_ROUNDED', 'Asphere coefficient rounded to 28 digits', mods[key].location))
             coefficients.extend([Decimal(0)] * (i - len(coefficients)))
             coefficients.append(value)
+        hole = ir.to_mm(mods['HOLE'].scalar(), unit) if 'HOLE' in mods else None
+        if hole is not None and not mirror:
+            raise mods['HOLE'].unsupported('only a mirror (REFL) can have a central hole')
+        if hole is not None and not 0 < hole < clear:
+            raise refuse(E.VALUE_INVALID, 'CIR HOL is a positive radius inside the clear radius', mods['HOLE'].location)
+        if inert and 'CIR' in mods and 'STO' not in mods and (radius or coefficients):
+            raise mods['CIR'].unsupported('a clear radius on a curved surface in air. Give a plane aperture')
         material = None
-        if len(row.args) == 3 and row.args[2].upper() != 'AIR':
-            token = row.args[2].upper()
-            if token in {'REFL', 'MIRROR'} or NUMBER_PATTERN.fullmatch(token) or not MATERIAL_ID_PATTERN.fullmatch(token):
+        if not mirror and token != 'AIR':
+            if token == 'MIRROR' or NUMBER_PATTERN.fullmatch(token) or not MATERIAL_ID_PATTERN.fullmatch(token):
                 raise row.unsupported(f'expected a named transmissive glass, got {token!r}')
             designation, separator, maker = token.rpartition('_') if token not in private_names else ('', '', token)
             if separator and (not designation or not maker):
@@ -160,7 +215,8 @@ class _Surface:
             material = ir.MaterialRef(designation if separator else token, location.at('glass'), manufacturer=maker if separator else None)
         return ir.IrSurface(label, location, clear, radius_mm=radius, thickness_mm=thickness, material=material,
                             conic=k, aspheric_mm=tuple(coefficients), mechanical_semi_diameter_mm=edge,
-                            is_stop='STO' in mods, comment=mods['SLB'].args[0] if 'SLB' in mods else None)
+                            is_stop='STO' in mods, is_mirror=mirror, hole_radius_mm=hole,
+                            has_clear_aperture=inert and 'CIR' in mods, comment=mods['SLB'].args[0] if 'SLB' in mods else None)
 
 
 def _private_materials(commands: list[_Command]) -> tuple[ir.MaterialDefinition, ...]:
@@ -196,7 +252,8 @@ def read_seq(text: str, *, default_unit: str = 'mm', requested_unit: str | None 
     settings: dict[str, _Command] = {}
     private: list[_Command] | None = None
     materials: tuple[ir.MaterialDefinition, ...] = ()
-    obj = image = None
+    obj: _Command | None = None
+    image: _Surface | None = None
     rows: list[_Surface] = []
     end = False
     for cmd in _commands(text):
@@ -228,7 +285,7 @@ def read_seq(text: str, *, default_unit: str = 'mm', requested_unit: str | None 
             cmd.expect(2)
             if any(cmd.numbers()):
                 raise cmd.unsupported('curved image surfaces and image defocus are outside this subset')
-            image = cmd
+            image = _Surface(cmd)
         elif key == 'GO' and image:
             cmd.expect(0)
             end = True
@@ -236,6 +293,8 @@ def read_seq(text: str, *, default_unit: str = 'mm', requested_unit: str | None 
             raise refuse(E.SURFACE_ORDER_INVALID, 'Expected SO, one or more S rows, then SI', cmd.location)
         elif rows and not image:
             rows[-1].modifier(replace(cmd, location=replace(cmd.location, surface=str(len(rows)), section='surfaces')))
+        elif image and key in {*_DECENTRES, *_TILTS} or image and key == 'CIR' and len(cmd.args) == 1:
+            image.modifier(cmd)
         else:
             raise cmd.unsupported('unrecognized instruction or misplaced surface modifier')
     if private is not None:
@@ -276,16 +335,28 @@ def read_seq(text: str, *, default_unit: str = 'mm', requested_unit: str | None 
         raise obj.unsupported('only positive real-object distances and objects at infinity are supported')
     warnings: list[ImportWarning] = []
     private_names = {m.name for m in materials}
-    surfaces = tuple(row.build(str(i), unit, radius_mode, private_names, warnings) for i, row in enumerate(rows, 1))
-    previous_medium = None
-    for surface in surfaces:
-        if previous_medium is None and surface.material is None and not surface.is_stop:
-            raise refuse(E.UNSUPPORTED_FEATURE, 'An apertured air-space surface needs STO to become a physical stop', surface.location)
-        previous_medium = surface.material
-    for surface in surfaces[:-1]:
-        if surface.thickness_mm <= 0:
-            raise refuse(E.THICKNESS_INVALID, 'Expected positive spacing between surfaces', surface.location)
-    if surfaces[-1].material:
+    frames = RowFrames()
+    in_glass = False
+    built = []
+    for i, row in enumerate(rows, 1):
+        surface = row.build(str(i), unit, radius_mode, private_names, in_glass, warnings)
+        built.append(surface)
+        row.stand(frames, surface, str(i), unit)
+        # A mirror stays in its medium; glass before one is refused with its place by the lowering.
+        in_glass = in_glass if surface.is_mirror else surface.material is not None
+    image.stand(frames, None, 'SI', unit)
+    surfaces = tuple(frames.surfaces)
+    if distance is not None:
+        distance += frames.lead_mm
+    if not any(s.is_mirror for s in surfaces) and not frames.breaks and not any(s.breaks_before for s in surfaces):
+        # (after a mirror or a tilt, spacings are signed; the lowering checks the order of the faces)
+        for surface in built[:-1]:
+            if surface.thickness_mm <= 0:
+                raise refuse(E.THICKNESS_INVALID, 'Expected positive spacing between surfaces', surface.location)
+    image_radius = image.modifiers['CIR'].scalar() if 'CIR' in image.modifiers else None
+    if image_radius is not None and image_radius <= 0:
+        raise refuse(E.VALUE_INVALID, 'CIR clear radius must be positive', image.modifiers['CIR'].location)
+    if in_glass:
         raise refuse(E.UNSUPPORTED_FEATURE, 'The image medium must be air', surfaces[-1].location)
     if sum(s.is_stop for s in surfaces) > 1:
         raise refuse(E.SURFACE_ORDER_INVALID, 'The prescription declares multiple stops', next(s.location for s in reversed(surfaces) if s.is_stop))
@@ -330,7 +401,10 @@ def read_seq(text: str, *, default_unit: str = 'mm', requested_unit: str | None 
     return ir.Prescription(
         FORMAT_ID, hashlib.sha256(text.encode('utf-8')).hexdigest(), unit, surfaces,
         name=settings['TITLE'].args[0] if 'TITLE' in settings else None, object=ir.ObjectSpace(obj.location, distance, infinite),
-        image=image.location, materials=materials, wavelengths_nm=vacuum, wavelength_weights=weights, primary_wavelength_index=primary,
+        image=image.start.location, breaks_before_image=tuple(frames.breaks),
+        image_semi_diameter_mm=ir.to_mm(image_radius, unit) if image_radius is not None else None, materials=materials, wavelengths_nm=vacuum, wavelength_weights=weights, primary_wavelength_index=primary,
+        # a design of mirrors has no glass whose data would bound its band
+        band_nm=None if not vacuum or any(s.material for s in surfaces) else (min(vacuum), max(vacuum)),
         wavelengths_in=ir.WAVELENGTHS_AIR, wavelengths_air_nm=wavelengths,
         environment=ir.ReferenceEnvironment(temperature, STANDARD_PRESSURE_PA, ('temperature_c',) if 'TEM' in settings else ()),
         fields=fields, field_type=field_type, field_location=axis_commands[-1].location if axis_commands else None,
