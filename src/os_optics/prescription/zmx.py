@@ -109,7 +109,6 @@ class _Block(dict[str, _Record]):
 # Header records that state a system setting the sequential model does not carry: they are reported and skipped, because
 # none of them changes a surface, a spacing or a material -- the layout is what the file states either way.
 _UNMODELLED_HEADER = {
-    "OBDC": "object-space distance solve", "SQOB": "object-space square", "SQAP": "aperture square",
     "PUSH": "system push factors", "GFAC": "system global factors", "FNUM": "an f-number aperture definition",
     "PPAR": "paraxial surface data",
 }
@@ -201,8 +200,11 @@ def _blocks(text: str, warnings: list[ImportWarning], problems: ProblemList) -> 
             elif key == "OBSC" and surfaces:
                 raise record.unsupported("defines a central obscuration; the sequential model has no surface that blocks "
                                          "the centre of the pupil")
-            elif key == "OBDC" and surfaces:
+            elif key in {"OBDC", "SQAP"} and surfaces:
                 current.add(record)
+            elif key == "SQOB" and surfaces:
+                raise record.unsupported("defines a rectangular obscuration; the sequential model has no surface that blocks "
+                                         "part of the pupil")
             elif key in _UNMODELLED_HEADER:
                 warnings.append(ImportWarning("SYSTEM_SETTING_NOT_MODELLED", f"{key} states {_UNMODELLED_HEADER[key]}, which the "
                                               "sequential model does not carry; the surfaces, spacings and materials are read as the "
@@ -300,6 +302,12 @@ def _check_end(block: _Block, *, image: bool = False, warnings: list[ImportWarni
         raise block["OEMA"].unsupported("requires a physical optical surface")
     if xdat := block.indexed.get("XDAT"):
         raise next(iter(xdat.values())).unsupported("requires an extended aspheric surface")
+    decentre, square = block.get("OBDC"), block.get("SQAP")
+    if decentre is not None and any(decentre.number(i) for i in range(len(decentre.args))):
+        raise decentre.unsupported("decentres an aperture on the object or image")
+    if square is not None and warnings is not None:
+        warnings.append(ImportWarning("APERTURE_SHAPE_NOT_MODELLED", f"SQAP states a rectangular aperture on the {'image' if image else 'object'}, "
+                                      "which is not read: the image observation records light beside it too", square.where))
     for key in forbidden:
         if key in block and not (key == "GLAS" and block[key].word().upper() == "AIR"):
             if key == "GLAS" and warnings is not None:
@@ -331,16 +339,40 @@ def _check_end(block: _Block, *, image: bool = False, warnings: list[ImportWarni
         raise block["SURF"].unsupported("defines a profiled object or image")
 
 
+def _section(block: _Block, unit: str, face: bool, warnings: list[ImportWarning]) -> dict:
+    """The rectangle (``SQAP``) and the decentre (``OBDC``) of the clear aperture of a mirror or a plane in air, as ``IrSurface``
+    fields. ``face``: the surface is a lens face, whose native clear aperture is a circle about its vertex."""
+
+    square, decentre = block.get("SQAP"), block.get("OBDC")
+    moved = decentre is not None and any(decentre.number(i) for i in range(len(decentre.args)))
+    if moved and face:
+        raise decentre.unsupported("decentres the clear aperture of a lens face; that is read on a mirror or an aperture in air. Export this "  # type: ignore[union-attr]
+                                   "surface with a centred aperture")
+    if square is not None and face:
+        warnings.append(ImportWarning("APERTURE_SHAPE_NOT_MODELLED", "SQAP states a rectangular aperture on a lens face. The "
+                                      "circle of its semi-diameter is used, so light in the circle beside the rectangle passes", square.where))
+        return {}
+    if square is not None and ("CLAP" in block or "FLAP" in block):
+        raise square.unsupported("conflicts with a second aperture record")
+    if moved and square is None and "CLAP" not in block and "FLAP" not in block:
+        raise decentre.unsupported("decentres an aperture the surface does not state")  # type: ignore[union-attr]
+    found: dict = {}
+    if square is not None:
+        half = tuple(to_mm(square.number(i), unit) for i in (0, 1))
+        if min(half) <= 0:
+            raise refuse(E.VALUE_INVALID, "SQAP requires positive half widths in X and Y", square.where)
+        found = {"clear_half_widths_mm": half, "clear_semi_diameter_mm": (half[0] ** 2 + half[1] ** 2).sqrt()}
+    if moved:
+        found["aperture_center_mm"] = tuple(to_mm(decentre.number(i), unit) for i in (0, 1))  # type: ignore[union-attr]
+    return found
+
+
 def _aperture(block: _Block, unit: str) -> tuple[Decimal, Decimal] | None:
     aperture = block.get("CLAP") or block.get("FLAP")
     if aperture is None:
         return None
     if "CLAP" in block and "FLAP" in block:
         raise aperture.unsupported("conflicts with a second aperture record")
-    decentre = block.get("OBDC")
-    if decentre is not None and any(decentre.number(i) for i in range(len(decentre.args))):
-        raise decentre.unsupported("decentres the clear aperture on its surface (an off-axis section). Export the parent surface with "
-                                   "a centred aperture, or place the section as a native off-axis mirror")
     if len(aperture.args) > 3 or len(aperture.args) > 2 and aperture.number(2):
         raise aperture.unsupported("has an unsupported aperture flag")
     inner, outer = (to_mm(aperture.number(i), unit) for i in (0, 1))
@@ -535,13 +567,17 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, inciden
         raise block["OEMA"].unsupported("requires a physical optical surface")
     if clear <= 0 and not automatic:
         raise refuse(E.VALUE_INVALID, "the optical surface requires a positive clear semi-diameter", diam.where)
-    return IrSurface(where.surface, where, clear, radius_mm=radius, conic=block["CONI"].number() if "CONI" in block else None,
+    section = _section(block, unit, not mirror and (material is not None or incident_glass), warnings)
+    if section:
+        # the section's own size and place, not the beam's distance from the vertex or a round blank's edge, bound the mirror
+        clear, profile, mechanical, automatic = section.pop("clear_semi_diameter_mm", clear), None, None, False
+    return IrSurface(where.surface, where, clear, **section, radius_mm=radius, conic=block["CONI"].number() if "CONI" in block else None,
                      aspheric_mm=asphere, sag=sag, thickness_mm=_distance(block.require("DISZ"), unit), material=material,
                      profile_semi_diameter_mm=profile, profile_location=block.get("OEMA", diam).where if profile is not None else None,
                      mechanical_location=block["MEMA"].where if "MEMA" in block else None,
                      mechanical_semi_diameter_mm=mechanical or None, is_stop="STOP" in block, is_mirror=mirror,
                      coating=CoatingRef(coating.word().upper(), coating.where) if coating else None, hole_radius_mm=hole,
-                     has_clear_aperture=aperture is not None, automatic_clear_aperture=automatic,
+                     has_clear_aperture=aperture is not None or bool(section), automatic_clear_aperture=automatic,
                      automatic_mechanical_edge="MEMA" in block and len(block["MEMA"].args) > 1 and block["MEMA"].integer(1) == 0)
 
 

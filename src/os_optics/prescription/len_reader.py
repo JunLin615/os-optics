@@ -37,9 +37,10 @@ _SUPPORTED_AIR_BAND_UM = (Decimal('0.2'), Decimal('99'))
 _ASPHERE_POWERS = {"AD": 4, "AE": 6, "AF": 8, "AG": 10}
 _DECENTRES = ("DCX", "DCY", "DCZ")
 _TILTS = ("TLA", "TLB", "TLC")
-#: One special aperture: its bounds in Y and X, its shape and what it does. A centred round hole is read.
+#: One special aperture: its bounds in Y and X, its shape (1 an ellipse, 2 a rectangle) and what it does (1: light passes
+#: undeviated, a hole; 4: light outside is blocked).
 _SPECIAL_APERTURE = ("APN", "AY1", "AY2", "AX1", "AX2", "ATP", "AAC")
-_ELLIPSE, _HOLE = Decimal(1), Decimal(1)
+_ELLIPSE, _RECTANGLE, _HOLE, _TRANSMIT = 1, 2, 1, 4
 _COORDINATES = {*_DECENTRES, *_TILTS, "DT", "BEN", "RCO", "GC"}
 #: RFH is a mirror drawn hatched.
 _MIRRORS = ("RFL", "RFH")
@@ -158,22 +159,32 @@ def _aperture(record: _Record, unit: str) -> Decimal:
     return to_mm(value, unit)
 
 
-def _hole(data: dict[str, _Record], unit: str) -> Decimal | None:
-    """The radius of a mirror's central round hole (one elliptical special aperture that lets the light pass)."""
+def _special_aperture(data: dict[str, _Record], unit: str, lens_face: bool) -> dict:
+    """The one special aperture of a surface as ``IrSurface`` fields: a mirror's central round hole, or the circle or rectangle
+    that bounds the light on a mirror or in air."""
 
     found = [data[key] for key in _SPECIAL_APERTURE if key in data]
     if not found:
-        return None
-    problem = refuse(E.UNSUPPORTED_FEATURE, "of the special apertures only one centred round hole in a mirror is read "
-                     "(ATP A 1, AAC A 1 and equal AY1, AY2, AX1, AX2)", found[0].loc)
-    if len(found) != len(_SPECIAL_APERTURE) or not any(key in data for key in _MIRRORS) or data["APN"].scalar() != 1:
+        return {}
+    problem = refuse(E.UNSUPPORTED_FEATURE, "of the special apertures one is read, on a mirror or in air: a circle or rectangle that passes the "
+                     "light inside it (AAC A 4), or a mirror's centred round hole (ATP A 1, AAC A 1)", found[0].loc)
+    if len(found) != len(_SPECIAL_APERTURE) or lens_face or data["APN"].scalar() != 1:
         raise problem
     if any(len(record.args) != 2 or record.args[0].upper() != "A" for record in found[1:]):
         raise problem
     low_y, high_y, low_x, high_x, shape, action = (record.number(1) for record in found[1:])
-    if (shape, action) != (_ELLIPSE, _HOLE) or not (0 < high_y == high_x == -low_y == -low_x):
+    if not (low_y < high_y and low_x < high_x):
+        raise refuse(E.VALUE_INVALID, "a special aperture needs AY1 < AY2 and AX1 < AX2", found[1].loc)
+    half = to_mm((high_x - low_x) / 2, unit), to_mm((high_y - low_y) / 2, unit)
+    centre = to_mm((high_x + low_x) / 2, unit), to_mm((high_y + low_y) / 2, unit)
+    if action == _HOLE and shape == _ELLIPSE and half[0] == half[1] and not any(centre) and any(key in data for key in _MIRRORS):
+        return {"hole_radius_mm": half[0]}
+    if action != _TRANSMIT or shape not in (_ELLIPSE, _RECTANGLE) or shape == _ELLIPSE and half[0] != half[1]:
         raise problem
-    return to_mm(high_y, unit)
+    fields: dict = {"aperture_center_mm": centre} if any(centre) else {}
+    if shape == _RECTANGLE:
+        return {**fields, "clear_half_widths_mm": half, "clear_semi_diameter_mm": (half[0] ** 2 + half[1] ** 2).sqrt()}
+    return {**fields, "clear_semi_diameter_mm": half[0]}
 
 
 def _surface(block, unit: str, is_stop: bool, in_glass: bool, warnings: list[ImportWarning]) -> IrSurface:
@@ -208,7 +219,18 @@ def _surface(block, unit: str, is_stop: bool, in_glass: bool, warnings: list[Imp
                 coeffs.append(Decimal(0))
             coeffs.append(power_to_mm(data[key].scalar(), unit, 1 - power)[0])
     checked = "AP" in data and len(data["AP"].args) == 2
-    if inert and not is_stop and not checked:
+    special = _special_aperture(data, unit, not mirror and not inert)
+    bounded = "clear_semi_diameter_mm" in special
+    if bounded:  # (a checked AP would cut the special aperture once more)
+        clear = special.pop("clear_semi_diameter_mm")
+        x, y = special.get("aperture_center_mm", (Decimal(0), Decimal(0)))
+        reach = [abs(c) + w for c, w in zip((x, y), special["clear_half_widths_mm"])] if "clear_half_widths_mm" in special else None
+        farthest = (reach[0] ** 2 + reach[1] ** 2).sqrt() if reach else (x * x + y * y).sqrt() + clear
+        if checked and _aperture(data["AP"], unit) < farthest:
+            raise refuse(E.UNSUPPORTED_FEATURE, "a checked aperture that cuts the special aperture is not read; remove one of them", data["AP"].loc)
+        if inert and not is_stop and (radius or coeffs):
+            raise refuse(E.UNSUPPORTED_FEATURE, "an aperture on a curved surface in air. Give a plane aperture", data["APN"].loc)
+    elif inert and not is_stop and not checked:
         clear = Decimal(0)  # a reference surface in air: it only carries a spacing or a decentre
     elif "AP" not in data:
         raise refuse(E.FIELD_MISSING, "give each lens face, mirror and stop a circular aperture (AP CHK radius)", loc.at("AP"))
@@ -222,8 +244,7 @@ def _surface(block, unit: str, is_stop: bool, in_glass: bool, warnings: list[Imp
                                           data["AP"].loc))
     return IrSurface(label=loc.surface, location=loc, radius_mm=to_mm(radius, unit) if radius else None,
                      thickness_mm=to_mm(thickness, unit), clear_semi_diameter_mm=clear, conic=conic or None, aspheric_mm=tuple(coeffs),
-                     material=material, is_stop=is_stop, is_mirror=mirror, hole_radius_mm=_hole(data, unit),
-                     has_clear_aperture=inert and checked)
+                     material=material, is_stop=is_stop, is_mirror=mirror, has_clear_aperture=inert and (checked or bounded), **special)
 
 
 class _Rows:

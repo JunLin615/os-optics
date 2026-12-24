@@ -32,8 +32,18 @@ def validate_aperture(project: ProjectDocumentV2, imported: PrescriptionImport) 
     if definition is None or definition.kind == 'FLOAT_BY_STOP':
         return None
     rx = imported.prescription
-    where = rx.aperture_location or next((s.location for s in rx.surfaces if s.is_stop), rx.surfaces[0].location)
-    axial, source = _axial(project)
+    stop = next((s for s in rx.surfaces if s.is_stop), rx.surfaces[0])
+    where = rx.aperture_location or stop.location
+    if stop.is_section:
+        imported.report.setdefault('warnings', []).append(ImportWarning(
+            'APERTURE_NOT_SAMPLED', f'the stop {stop.label} uses a section of its surface, and the declared pupil is a circle on the '
+            "object's axis: the section passes the part of that pupil it covers", where).as_dict())
+        return None
+    # The marginal ray is that of the axial field. A design that uses sections of its mirrors serves the fields beside the axis,
+    # so there it is the ray of the first field the file states.
+    sectioned = any(s.is_section for s in rx.surfaces)
+    axial, source = (project, project.components[0]) if sectioned else _axial(project)
+    ray = f"marginal ray of field {source.instance_id}" if sectioned else 'axial marginal ray'
     first = _trace(axial, source, definition, _RIM_FRACTION)
     if 'unavailable' in first:
         # The probe is a diagnostic, not a gate: when the engine cannot build the geometry it needs to sample the
@@ -51,27 +61,27 @@ def validate_aperture(project: ProjectDocumentV2, imported: PrescriptionImport) 
     label, model, reason = conflict
     if reason in _STRUCTURAL:
         raise refuse(E.UNSUPPORTED_FEATURE,
-                     f'The primary-wavelength axial marginal ray at entrance pupil radius {radius:g} mm {reason} '
+                     f'The primary-wavelength {ray} at entrance pupil radius {radius:g} mm {reason} '
                      f'source surface {label} ({model}). Reduce the declared system aperture or verify the physical '
                      f'clear aperture.', where)
     if _conflict(project, imported, axial, source, definition, _FLOOR_FRACTION) is not None:
         raise refuse(E.UNSUPPORTED_FEATURE,
-                     f'The primary-wavelength axial marginal ray at entrance pupil radius {radius:g} mm {reason} '
+                     f'The primary-wavelength {ray} at entrance pupil radius {radius:g} mm {reason} '
                      f'source surface {label} ({model}). Even half the declared aperture does not pass: verify the '
                      f'length unit and the physical clear apertures.', where)
     passes = _passing_fraction(project, imported, axial, source, definition) * radius
     imported.report.setdefault('warnings', []).append(ImportWarning(
         'APERTURE_VIGNETTING',
-        f'the primary-wavelength axial marginal ray at the declared entrance pupil radius {radius:g} mm {reason} source '
+        f'the primary-wavelength {ray} at the declared entrance pupil radius {radius:g} mm {reason} source '
         f'surface {label} ({model}); the design passes a marginal ray up to {passes:g} mm ({passes / radius * _PERCENT:.1f}% '
         f'of the declared pupil). The surfaces are imported as written: the declared aperture is wider than the design',
         where).as_dict())
-    return model.split('/')[0], (f'Vignetted at the declared pupil: the axial marginal ray passes {passes / radius * _PERCENT:.1f}% '
+    return model.split('/')[0], (f'Vignetted at the declared pupil: the {ray} passes {passes / radius * _PERCENT:.1f}% '
                                  f'of it (up to {passes:g} mm of {radius:g} mm), clipped first at source surface {label}.')
 
 
 def follow_sequence(project: ProjectDocumentV2, imported: PrescriptionImport) -> None:
-    """Trace each field's chief ray through a prescription with coordinate breaks and compare the surfaces it meets with the rows.
+    """Trace each field's chief ray through a prescription whose light leaves the axis and compare the surfaces it meets with the rows.
 
     The native scene is not sequential: light meets whatever stands in its way. A tilted design leads the light past its own
     elements, so the rows' order is checked on the light instead of on positions along one axis. A field whose chief ray does
@@ -83,7 +93,7 @@ def follow_sequence(project: ProjectDocumentV2, imported: PrescriptionImport) ->
     traced = trace_chief_rays(project)
     found = {}
     for name, paths in traced.items():
-        failures = [_path_conflict(path, expected, labels, imported.prescription.has_breaks) for path in paths]
+        failures = [_path_conflict(path, expected, labels, imported.prescription.leaves_axis) for path in paths]
         if not any(failure is None for failure in failures):
             _, surface, reason = max(failures)
             clipped = reason == _VIGNETTING and any(path['termination'] == 'CLIPPED' for path in paths)
@@ -97,7 +107,7 @@ def follow_sequence(project: ProjectDocumentV2, imported: PrescriptionImport) ->
         label, surface, reason, _ = next(iter(found.values()))
         raise refuse(E.UNSUPPORTED_FEATURE, f"no field's chief ray follows the rows in order: it {reason} source surface {label} "
                      f'({surface}). The light meets the elements in another order than the file lists them, so the native design '
-                     'would not be the one the file describes. Check the coordinate breaks and spacings', where[label])
+                     'would not be the one the file describes. Check the coordinate breaks, clear apertures and spacings', where[label])
 
 
 def _axial(project: ProjectDocumentV2):
@@ -155,7 +165,7 @@ def _conflict(project, imported, axial, source, definition, fraction):
 
     expected, labels = _expected(project, imported)
     for ray in trace['rays']:
-        failures = [_path_conflict(path, expected, labels, imported.prescription.has_breaks) for path in ray['paths']]
+        failures = [_path_conflict(path, expected, labels, imported.prescription.leaves_axis) for path in ray['paths']]
         if any(failure is None for failure in failures):
             continue
         # If a coating splits the ray, report the path that reached the most prescribed interfaces.

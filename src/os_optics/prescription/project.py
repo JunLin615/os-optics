@@ -28,9 +28,9 @@ from .zmx_config import configuration_states
 _IMAGE_BEHIND_MM = 1e-9
 #: Less room (mm) than this around the image's centre is no image aperture; the trace then says what the light meets.
 _IMAGE_ROOM_MIN_MM = 1e-3
-#: How far (mm) back the light from an infinite object is followed, and the slope below which a leg runs along the plane's normal.
+#: How far (mm) back the light from an infinite object is followed, and the sides of the prism that stands for a leg's tube.
 _OBJECT_AT_INFINITY_MM = 1e6
-_PARALLEL = 1e-12
+_TUBE_SIDES = 72
 _READERS = {".zmx": read_zmx, ".seq": read_seq, ".len": read_len}
 
 
@@ -47,8 +47,12 @@ def _dot(a, b) -> float:
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 
+def _cross(a, b) -> tuple[float, float, float]:
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
 def _tilted_image(rx: Prescription, imported: PrescriptionImport, details: dict) -> tuple[list[dict], list[str]]:
-    """The image observation of a prescription with coordinate breaks, and the sentence where none can record it."""
+    """The image observation of a prescription whose light leaves the axis, and the sentence where none can record it."""
 
     at, image = places(rx)
     if image is None or rx.image is None:
@@ -83,10 +87,11 @@ def _tilted_image(rx: Prescription, imported: PrescriptionImport, details: dict)
 def _image_room(rx: Prescription, at: list[Place], image: Place, physical: set[str]) -> float | None:
     """The radius (mm) about the image's centre that the light's earlier legs leave free; ``None`` when none comes near the plane.
 
-    A leg is a tube between consecutive vertices as wide as the narrower of their clear apertures (the first comes from the
-    object). Its axis and the two rim lines that reach furthest along the plane's normal say where the tube cuts the plane."""
+    A leg is a tube between the centres of consecutive elements' clear apertures, as wide as the narrower of the two (the first
+    comes from the object). It is cut with the plane as a prism of ``_TUBE_SIDES`` sides."""
 
-    stands = [(place.vertex_mm, float(surface.clear_semi_diameter_mm)) for surface, place in zip(rx.surfaces, at) if surface.label in physical]
+    stands = [(place.frame.point(*(float(c) for c in surface.aperture_center_mm or (0, 0)), place.z_mm), float(surface.clear_semi_diameter_mm))
+              for surface, place in zip(rx.surfaces, at) if surface.label in physical]
     finite = rx.object is not None and rx.object.distance_mm is not None and not rx.object.infinite
     start = (0.0, 0.0, -float(rx.object.distance_mm) if finite else -_OBJECT_AT_INFINITY_MM)  # type: ignore[union-attr, arg-type]
     legs = [(start, stands[0][0], stands[0][1]), *((a, b, min(ra, rb)) for (a, ra), (b, rb) in zip(stands, stands[1:]))]
@@ -97,23 +102,37 @@ def _image_room(rx: Prescription, at: list[Place], image: Place, physical: set[s
         length = norm(step)
         if length == 0.0:
             continue
-        climb = _dot(step, normal) / length
-        rise = math.sqrt(max(0.0, 1.0 - climb * climb))
-        # a unit vector across the leg, as far along the normal as one can be
-        across = tuple((n - climb * c / length) / rise for n, c in zip(normal, step)) if rise > _PARALLEL else (0.0, 0.0, 0.0)
-        cuts = []
-        for side in (-wide, 0.0, wide):
-            rel = tuple(b - c + side * e for b, c, e in zip(begin, centre, across))
-            low, high = _dot(rel, normal), _dot(rel, normal) + climb * length
-            if low * high < 0.0:
-                part = low / (low - high)
-                cuts.append(tuple(a + part * b for a, b in zip(rel, step)))
-        for one, other in zip(cuts, cuts[1:] or cuts):
-            way = sub(other, one)
-            square = _dot(way, way)
-            nearest = min(max(-_dot(one, way) / square, 0.0), 1.0) if square else 0.0
-            free.append(norm(tuple(a + nearest * b for a, b in zip(one, way))) - wide)
+        along = tuple(c / length for c in step)
+        aside = _cross(along, min(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), key=lambda e: abs(_dot(e, along))))
+        aside = tuple(c / norm(aside) for c in aside)
+        other = _cross(along, aside)
+        rel = sub(begin, centre)
+        rims = [tuple(r + wide * (math.cos(turn) * a + math.sin(turn) * b) for r, a, b in zip(rel, aside, other))
+                for turn in (2.0 * math.pi * k / _TUBE_SIDES for k in range(_TUBE_SIDES))]
+        way = -_dot(rel, along)
+        if 0.0 <= way <= length and norm(tuple(r + way * a for r, a in zip(rel, along))) <= wide:
+            free.append(0.0)
+            continue
+        for one, two in zip(rims, (*rims[1:], rims[0])):
+            side = (one, two, tuple(a + b for a, b in zip(two, step)), tuple(a + b for a, b in zip(one, step)))
+            cuts = []
+            for a, b in zip(side, (*side[1:], side[0])):
+                low, high = _dot(a, normal), _dot(b, normal)
+                if (low < 0.0) != (high < 0.0):
+                    part = low / (low - high)
+                    cuts.append(tuple(p + part * (q - p) for p, q in zip(a, b)))
+            if len(cuts) == 2:
+                free.append(_from_origin(*cuts))
     return min(free, default=None)
+
+
+def _from_origin(a, b) -> float:
+    """The distance of the origin from the segment between two points."""
+
+    way = sub(b, a)
+    square = _dot(way, way)
+    nearest = min(max(-_dot(a, way) / square, 0.0), 1.0) if square else 0.0
+    return norm(tuple(p + nearest * w for p, w in zip(a, way)))
 
 
 def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
@@ -206,7 +225,7 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
                            "optical_model_id": member.model_id, "nominal_pose": member.pose})
     observations = []
     image_z = imported.report["image_plane_z_mm"]
-    if rx.has_breaks:
+    if rx.leaves_axis:
         observations, notes = _tilted_image(rx, imported, details)
         carried += notes
     elif image_z is not None:
@@ -251,7 +270,7 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
         "system_aperture": aperture,
     }
     project = ProjectDocumentV2.model_validate(payload)
-    if rx.has_breaks:
+    if rx.leaves_axis:
         follow_sequence(project, imported)
     vignetting = validate_aperture(project, imported)
     if vignetting is None:
