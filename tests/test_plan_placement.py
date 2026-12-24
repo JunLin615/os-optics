@@ -390,9 +390,15 @@ def test_cli_keck_derive_check_show_draw(tmp_path, projects):
     code, drawn, _ = run("assembly", "plan", "draw", str(plan), "--out", str(tmp_path / "drawing"), "--catalog", cat)
     assert code == 65 and drawn["error"]["code"] == "PLAN_HAS_FINDINGS" and drawn["error"]["code"] != "DRAWING_NOTHING_TO_DIMENSION"
     assert {f["finding_id"] for f in drawn["error"]["details"]["findings"]} == ids(placement(doc["findings"], BELOW))
-    code, bom, _ = run("assembly", "plan", "bom", str(plan), "--purchase", "--out", str(tmp_path / "bom.json"), "--catalog", cat,
-                       mechanical=None)
-    assert code == 0
+    # (#152: the purchase BOM is an aid, not a gate -- it is written, and its report states the plan's status and errors
+    # for the caller to weigh; the BOM file itself is the order request body and is unchanged)
+    code, bom, err = run("assembly", "plan", "bom", str(plan), "--purchase", "--out", str(tmp_path / "bom.json"), "--catalog", cat,
+                         mechanical=None)
+    assert code == 0 and bom["report"]["plan_status"] == "HAS_ERRORS"
+    below = ids(placement(doc["findings"], BELOW))
+    assert {f["finding_id"] for f in bom["report"]["findings"] if f["severity"] == "ERROR"} == below
+    assert any("ERROR finding" in w and BELOW in w for w in bom["report"]["warnings"]) and "warning: the plan revision has 2 ERROR" in err
+    assert list(json.loads((tmp_path / "bom.json").read_text(encoding="utf-8"))) == ["schema", "schema_version", "lines"]
 
 
 def test_cli_kingslake_derive_check_ready(tmp_path, projects):

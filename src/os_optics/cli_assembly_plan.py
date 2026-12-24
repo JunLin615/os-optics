@@ -449,6 +449,8 @@ def _bom(args: argparse.Namespace) -> int:
     else:
         document, report = purchase_bom(plan, revision=args.revision, schema_version=args.schema_version)
     text = json.dumps(document, indent=2, sort_keys=False, ensure_ascii=True) + "\n"
+    for warning in (report or {}).get("warnings", ()):
+        _note(f"warning: {warning}")
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
     if args.report and report is not None:

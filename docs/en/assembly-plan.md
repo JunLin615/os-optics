@@ -189,7 +189,7 @@ os-optics assembly plan bom plan --purchase --out bom.json        # what you buy
 os-optics order quote bom.json
 ```
 
-The design BOM lists every item, in lines `D1`, `D2`, ...: OpenSci optics, then OpenSci hardware by role, then your own hardware, your optical table and your own components, with who supplies each. The purchase BOM is exactly the request body of a quote: one `PLAN` line per part number you buy and one `SPARE` line per part number with spare units. Items you own or did not select are left out and listed in the report (`--report FILE`). `--schema-version 1` writes the earlier body for a service that reads only version 1 (spares are added to the quantities). A plan that buys nothing has no purchase BOM (exit 65, `PURCHASE_BOM_EMPTY`).
+The design BOM lists every item, in lines `D1`, `D2`, ...: OpenSci optics, then OpenSci hardware by role, then your own hardware, your optical table and your own components, with who supplies each. The purchase BOM is exactly the request body of a quote: one `PLAN` line per part number you buy and one `SPARE` line per part number with spare units. Items you own or did not select are left out and listed in the report (`--report FILE`). `--schema-version 1` writes the earlier body for a service that reads only version 1 (spares are added to the quantities). A plan that buys nothing has no purchase BOM (exit 65, `PURCHASE_BOM_EMPTY`). The purchase BOM is an aid, not a gate: it is written whatever the plan's status. Its report states `plan_status` and the revision's ERROR and UNKNOWN `findings`, a plan with errors adds a warning there and on standard error, and you or your agent decide whether to use it.
 
 ## Exit codes
 

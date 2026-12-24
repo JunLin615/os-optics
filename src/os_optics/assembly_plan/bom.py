@@ -10,9 +10,11 @@ Purchase BOM (``purchase_bom``): exactly the request body of ``POST /api/v1/part
 ``2`` (default): one ``PLAN`` line per selected SKU (the sum of the purchased quantities) and one ``SPARE`` line per SKU
 with spares (the sum of the spare units), PLAN lines first, each group by SKU, ``L1..Ln``, no line of quantity 0; schema
 version ``1`` (for a service that reads only version 1): spares merged into the quantities and
-``mechanical_supply: "NONE"``. The report beside it states the plan revision it came from and every item it leaves out
-(``CUSTOMER_OWNED``, ``UNRESOLVED`` or ``NOT_SELECTED``). A plan that selects nothing has no purchase BOM
-(``PURCHASE_BOM_EMPTY``).
+``mechanical_supply: "NONE"``. The report beside it states the plan revision it came from, its status
+(``plan_status``) and its ERROR and UNKNOWN findings (``findings``), and every item it leaves out (``CUSTOMER_OWNED``,
+``UNRESOLVED`` or ``NOT_SELECTED``). The purchase BOM is an aid, not a gate: it is written whatever the plan's status, and
+the caller -- a person or the client's agent -- decides from the report whether to use it (#152). A plan that selects
+nothing has no purchase BOM (``PURCHASE_BOM_EMPTY``).
 """
 
 from __future__ import annotations
@@ -20,8 +22,8 @@ from __future__ import annotations
 from typing import Any
 
 from .._vendor.shared_contracts.common.hashes import osc1_digest
-from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1, ItemIdentityKindV1, ItemRoleV1,
-                       SupplyV1)
+from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1, FindingSeverityV1, ItemIdentityKindV1,
+                       ItemRoleV1, SupplyV1)
 
 DESIGN_BOM_SCHEMA = "os-optics.design_bom"
 DESIGN_BOM_SCHEMA_VERSION = "1.0"
@@ -130,8 +132,16 @@ def purchase_bom(revision: AssemblyPlanRevisionV1, *, schema_version: str = "2")
                                 "the plan buys nothing: select items for purchase (set_purchase) to write a purchase BOM",
                                 {"plan_id": revision.plan_id, "revision": revision.revision})
     design = design_bom(revision)
+    # (the facts a caller weighs before using the BOM: the revision's status and its ERROR / UNKNOWN findings, recorded)
+    open_findings = [{"finding_id": f.finding_id, "code": f.code.value, "severity": f.severity.value, "item_ids": list(f.item_ids)}
+                     for f in revision.findings if f.severity in (FindingSeverityV1.ERROR, FindingSeverityV1.UNKNOWN)]
+    errors = [f for f in open_findings if f["severity"] == FindingSeverityV1.ERROR.value]
+    if errors:
+        warnings.append(f"the plan revision has {len(errors)} ERROR finding(s) ({', '.join(sorted({f['code'] for f in errors}))}): "
+                        "the hardware this BOM lists may not build the design as planned")
     report = {"source": {"plan_id": revision.plan_id, "revision": revision.revision, "content_digest": revision.content_digest,
                          "design_bom_digest": design["bom_digest"]},
+              "plan_status": revision.status.state.value, "findings": open_findings,
               "schema_version": schema_version, "lines": len(lines), "units": sum(line["quantity"] for line in lines),
               "excluded": _excluded(revision), "warnings": warnings}
     return body, report
