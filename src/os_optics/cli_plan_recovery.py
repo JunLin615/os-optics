@@ -257,20 +257,8 @@ def named_command(argv: Sequence[str]) -> str:
     return " ".join(words) if all(word is not None for word in words) else command_line([str(w) for w in argv], POSIX)  # type: ignore[arg-type]
 
 
-def view_note(inputs: CommandInputs) -> str:
-    command = named_command(["os-optics", "catalog", "import", command_path(inputs.catalog or "")])
-    return ("'os-optics view' has no --catalog, so it is left out: it reads the optical catalog release the Project pins "
-            "from the local catalog store. To view the plan, import the catalog file first (this also makes that release "
-            f"the active one on this device): {command}")
-
-
 def _view(plan_dir: str, inputs: CommandInputs, revision: list[str], recovery: Recovery) -> None:
-    if inputs.catalog:
-        note = view_note(inputs)
-        if note not in recovery.notes:
-            recovery.notes.append(note)
-        return
-    recovery.argvs.append(["os-optics", "view", plan_dir, *revision, *inputs.argv(catalog=False)])
+    recovery.argvs.append(["os-optics", "view", plan_dir, *revision, *inputs.argv()])
 
 
 def summary_tail(plan_dir: Any, inputs: CommandInputs, *, drawable: bool) -> Recovery:

@@ -17,13 +17,13 @@ from .contract import (PLAN_SCHEMA_ID, PLAN_SCHEMA_VERSION, AssemblyPlanContentV
 from .mechanical import MechanicalCatalogError, MechanicalSources, PublicMechanicalCatalogV1, load_mechanical_catalog
 
 
-def open_plan_view(plan_dir, *, revision=None, mechanical=(), on_recovery=None):
+def open_plan_view(plan_dir, *, revision=None, mechanical=(), on_recovery=None, catalog=None):
     """``(revision, context, findings)`` of a plan directory for ``os-optics view PLAN_DIR``
     (``workflow.open_plan_view``; a module attribute of its own, so the viewer finds it without loading the workflow)."""
 
     from .workflow import open_plan_view as opener
 
-    return opener(plan_dir, revision=revision, mechanical=mechanical, on_recovery=on_recovery)
+    return opener(plan_dir, revision=revision, mechanical=mechanical, on_recovery=on_recovery, catalog=catalog)
 
 
 def __getattr__(name: str):

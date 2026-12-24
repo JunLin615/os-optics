@@ -351,15 +351,18 @@ def test_draw_of_an_imported_prescription_plan_says_there_is_nothing_to_dimensio
                for a in details["anchor_items"])
     assert details["mountable"] == []
     p, inputs = command_path(plan), _inputs(catalog_file=catalog_file)
-    # no edit or derive: nothing OpenSci can mount; no view: it has no --catalog (next_note names the missing input)
+    # no edit or derive: nothing OpenSci can mount; view reads the same --catalog file (#160)
     assert doc["next_argv"] == [["os-optics", "assembly", "plan", "preview", p, "--out", "preview.zip", *inputs],
+                                ["os-optics", "view", p, *inputs],
                                 ["os-optics", "assembly", "plan", "bom", p, "--design", *inputs]]
-    assert "catalog import" in doc["next_note"] and "active" in doc["next_note"]
+    assert "next_note" not in doc
     monkeypatch.chdir(tmp_path)
     for argv in doc["next_argv"]:
-        code, out, err = run(*_command(argv), mechanical=None)
+        # (the viewer opens a browser: its command is checked by writing its page instead)
+        extra = ["--write-html", str(tmp_path / "view.html")] if argv[1] == "view" else []
+        code, out, err = run(*_command(argv), *extra, mechanical=None)
         assert code == 0, (argv, out, err)
-    assert (tmp_path / "preview.zip").is_file()
+    assert (tmp_path / "preview.zip").is_file() and (tmp_path / "view.html").is_file()
 
 
 def test_derive_from_keeps_the_recorded_settings_unless_a_flag_changes_them(tmp_path, project_file):
