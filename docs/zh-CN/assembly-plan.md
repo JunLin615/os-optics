@@ -18,7 +18,7 @@ os-optics assembly plan derive project.json --out plan
 
 如果已装架的光学元件或自备部件的原点落在板外，`derive` 会沿用同一套支架，把光源以外所有元件的原点都计入占地范围，重新尝试选孔和选板。它可以改用其他固定孔或更大的允许面包板。光源可以留在板外。若在你的约束和搜索预算内仍无法放下这些部件，方案会保留原布局，并对每个仍在板外的自备光学元件报告 `PLACEMENT_OUTSIDE_BOARD` 警告。
 
-选项：`--max-board-size-mm X Y` 限制面包板尺寸，`--beam-height-mm H` 设定设计平面的高度，`--customer-table X Y` 把方案放到你自己的光学平台上，`--customer-owned INSTANCE_ID` 标记你已有的光学元件，`--run RUN_DIR` 绑定一次光学运行，`--from PLAN` 从已有方案重新推导，保留其条目 ID、供应方、采购选择和已固定的硬件。`--mechanical FILE`（可重复）或 `OS_OPTICS_MECHANICAL_CATALOG` 使用你指定的机械文档，包括你自己的 `USER-MECH-*` 硬件。
+选项：`--max-board-size-mm X Y` 限制面包板尺寸，`--beam-height-mm H` 设定设计平面的高度，`--customer-table X Y` 把方案放到你自己的光学平台上，`--customer-owned INSTANCE_ID` 标记你已有的光学元件，`--run RUN_DIR` 绑定一次光学运行，`--from PLAN` 从已有方案重新推导，保留其条目 ID、供应方、采购选择和已固定的硬件。它还会沿用基础方案记录的设置（客户光学平台、光束高度、面包板尺寸上限、时间上限和客户自有的光学元件），并在标准错误输出中说明沿用了哪些：给出某个选项即可改变对应设置，`--no-inherit` 只按你给出的选项推导。`--mechanical FILE`（可重复）或 `OS_OPTICS_MECHANICAL_CATALOG` 使用你指定的机械文档，包括你自己的 `USER-MECH-*` 硬件。
 
 对于尺寸为 600 × 450 mm、孔距为一英寸、螺纹为 1/4-20 的光学平台，可以用毫米指定实际厚度。
 
