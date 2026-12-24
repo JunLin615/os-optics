@@ -299,8 +299,9 @@ MIN_PYTHON = (3, 11)
 # 1.14.0 records optional finite profile limits, opaque flanges and side walls on Engine surfaces, and the optional
 # reflection-matrix elements of a modulator's table response (`ModulatorTableResponse.orthogonal_amplitude`, ...) and the
 # optional sub-pixel fields of a modulator pattern (`ModulatorPattern.subpixel_fields`); a Project that states none of
-# them keeps its hash.
-SCHEMA_VERSION = "1.14.0"
+# them keeps its hash. 1.15.0: where a detection quantity lies (`DetectionQuantity.interval`), a detection condition the
+# light not counted leaves open (`DetectionValidity.within` null) and the omitted part `WAVELENGTH_OUTSIDE_QE_TABLE`.
+SCHEMA_VERSION = "1.15.0"
 
 # The last release of DISTRIBUTION_NAME published on PyPI and the SCHEMA_VERSION it carries. Publishing a release sets
 # both to that release's values. A published version's contracts never change in place, so tests/generate_fixtures.py
