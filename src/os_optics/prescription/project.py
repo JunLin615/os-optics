@@ -14,6 +14,7 @@ from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from ..composition.rotation import norm, sub
 from . import DESCRIPTION_MAX, PrescriptionImport, _contract_text, _import_models
 from .aperture import follow_sequence, validate_aperture
+from .csv_table import read_csv_surface_table
 from .errors import PrescriptionErrorCode as E, PrescriptionImportError, ProblemList, SourceLocation, refuse
 from .glass import UNKNOWN_GLASS, Catalog, CatalogSource, _Catalog
 from .illumination import illumination
@@ -31,7 +32,7 @@ _IMAGE_ROOM_MIN_MM = 1e-3
 #: How far (mm) back the light from an infinite object is followed, and the sides of the prism that stands for a leg's tube.
 _OBJECT_AT_INFINITY_MM = 1e6
 _TUBE_SIDES = 72
-_READERS = {".zmx": read_zmx, ".seq": read_seq, ".len": read_len}
+_READERS = {".zmx": read_zmx, ".seq": read_seq, ".len": read_len, ".csv": read_csv_surface_table}
 
 
 def _text(path: Path) -> str:

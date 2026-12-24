@@ -237,9 +237,15 @@ def import_prescription(text: str | bytes, *, format: str = CSV_SURFACE_TABLE, m
     with localcontext(DECIMAL_CONTEXT):
         rx = READERS[format](_text(text), default_unit=unit, requested_unit=None if units is None else unit,  # type: ignore[arg-type]
                              ignore_columns=tuple(ignore_columns))
-        return _import_models(rx, model_id=model_id, catalog=catalog, glass_source=glass_source,
-                              wavelength_band_nm=wavelength_band_nm, edge_review_ratio=edge_review_ratio,
-                              unknown_glass=unknown_glass)
+        imported = _import_models(rx, model_id=model_id, catalog=catalog, glass_source=glass_source,
+                                  wavelength_band_nm=wavelength_band_nm, edge_review_ratio=edge_review_ratio,
+                                  unknown_glass=unknown_glass)
+    if rx.leaves_axis:
+        imported.report["warnings"].append(ImportWarning(
+            "SEQUENCE_NOT_TRACED", "the light leaves the axis, and a unit has no fields to follow it with: whether the light meets the elements in "
+            "the order of the rows is not checked here. Run the Project with your sources, or open the file with read_prescription_project, "
+            "which traces the axial ray through the rows").as_dict())
+    return imported
 
 
 def _import_models(rx: Prescription, *, model_id: str = DEFAULT_MODEL_ID,

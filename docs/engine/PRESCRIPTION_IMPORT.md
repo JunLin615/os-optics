@@ -199,9 +199,9 @@ One row per surface, in the order light meets them. Header names are not case-se
 | `surface` | yes | the surface label: `OBJ` (object), `IMA` (image), `STO` (aperture stop) or any other label, e.g. `1`, `2a`: up to 200 printable ASCII characters (a label that is not, such as `Fläche1` or a stray byte-order mark, is refused naming the character) |
 | `radius` | yes, or `curvature` | signed radius of curvature at the vertex; blank or `inf` for a plane |
 | `curvature` | instead of `radius` | 1 / radius; blank or `0` for a plane |
-| `thickness` | yes | distance along the axis from this surface's vertex to the next one's, positive; for the last surface only the distance to the image: any number (0, or negative for an image before the last surface), `inf` (an image at infinity, an afocal lens) or blank |
-| `material` | yes (the column) | the medium after this surface; blank or `AIR` for air |
-| `semi_diameter` | yes | radius of the surface's clear aperture |
+| `thickness` | yes | distance along the axis from this surface's vertex to the next one's, positive in a table without mirrors and coordinate breaks and signed otherwise; for the last surface only the distance to the image: any number (0, or negative for an image before the last surface), `inf` (an image at infinity, an afocal lens) or blank |
+| `material` | yes (the column) | the medium after this surface; blank or `AIR` for air, `MIRROR` for a mirror in air |
+| `semi_diameter` | yes | radius of the surface's clear aperture. Blank with a rectangular one. |
 | `mech_semi_diameter` | no | the radius this surface is edged to (its mechanical semi-diameter); also accepted as `edge_semi_diameter` |
 | `conic` | no | conic constant k |
 | `a2` | no | coefficient of r², in inverse lens units. Use a blank type or `EVENASPH`. See the drawing example below. |
@@ -210,17 +210,41 @@ One row per surface, in the order light meets them. Header names are not case-se
 | `cylinder_axis` | no | `X` or `Y`: the axis a cylindrical surface is straight along |
 | `stop` | no | `yes` marks the aperture stop (same as the label `STO`) |
 | `coating` | no | a coating defined in the file's `[coatings]` table, or a coating id published in the OpenSci catalog; blank for an uncoated surface |
-| `type` | no | `STANDARD`, `PLANE`, `CONIC`, `EVENASPH`, `AXICON` or `CYLINDER` (also `SPHERE`, `CONE`), or a two-variable sag shape: `ZERNIKE`, `FZERNSAG`, `XY_POLY`, `BICONIC`, `TOROIDAL` (see below); other types are refused. The values decide the profile; a stated type is checked against them (see below) |
+| `type` | no | `STANDARD`, `PLANE`, `CONIC`, `EVENASPH`, `AXICON` or `CYLINDER` (also `SPHERE`, `CONE`), or a two-variable sag shape: `ZERNIKE`, `FZERNSAG`, `XY_POLY`, `BICONIC`, `TOROIDAL`, or `COORDBRK` for a row that moves the frame (see below); other types are refused. The values decide the profile; a stated type is checked against them (see below) |
 | `norm_radius` | with `ZERNIKE`, `FZERNSAG`, `XY_POLY` | the normalization radius |
 | `sag_terms` | with `ZERNIKE`, `FZERNSAG`, `XY_POLY`; optional with `TOROIDAL` | the shape's terms, `name=value` separated by `;` (see below) |
 | `radius_x`, `conic_x` | with `BICONIC` | the radius and conic constant of the section along X |
 | `radius_of_rotation` | with `TOROIDAL` | the distance from the vertex to the axis the curve turns about; blank or `inf`: no rotation |
 | `comment` | no | free text, not imported |
-| `decenter_x`, `decenter_y`, `tilt_x`, `tilt_y`, `tilt_z` | no | accepted only when blank or zero |
+| `half_width_x`, `half_width_y` | no | half widths of a rectangular clear aperture, on a mirror or an aperture stop in air |
+| `aperture_decenter_x`, `aperture_decenter_y` | no | the centre of that surface's clear aperture (round or rectangular) from its vertex: an [off-axis section](#off-axis-sections) |
+| `hole_semi_diameter` | no | radius of a mirror's central hole |
+| `decenter_x`, `decenter_y`, `tilt_x`, `tilt_y`, `tilt_z`, `tilts_first` | no | the move of a `COORDBRK` row (see below), refused on other rows unless blank or zero |
 
 Accepted alternative header names: `glass` or `medium` for `material`; `sd` or `clear_semi_diameter` for
 `semi_diameter` (also `sdia`); `r` for `radius`; `t` for `thickness`; `k` for `conic`; `mech_sd`, `mech` or `edge_sd` for
 `mech_semi_diameter`.
+
+**Mirrors and tilts.** After an odd number of mirrors light travels towards −Z, so the spacings there are negative. A row of
+type `COORDBRK` is no surface. It moves the frame of every row after it: by `decenter_x` and `decenter_y` in the file's unit,
+then by the right-handed `tilt_x`, `tilt_y` (about the new Y) and `tilt_z` (about the newest Z) in degrees, then by its
+`thickness` along the new Z. `tilts_first` = `yes` reverses the order, so opposite values undo an earlier row
+([details](#coordinate-breaks)). A 45° fold mirror stands between two equal rows:
+
+```csv
+surface,type,radius,thickness,material,semi_diameter,tilt_x
+1,,100,4,N-BK7,10,
+2,,-100,60,,10,
+B1,COORDBRK,,0,,,45
+3,,inf,0,MIRROR,20,
+B2,COORDBRK,,-37,,,45
+IMA,,,,,,
+```
+
+`read_prescription_project("lens.csv")` opens such a table as a standalone Project, traces the axial ray and compares the
+surfaces it meets with the rows. `import_prescription` makes one unit to place in your own Project. It has no light to follow,
+so a unit whose light leaves the axis carries the warning `SEQUENCE_NOT_TRACED`. A table with mirrors and no glass needs the
+wavelength band directives.
 
 The surface profile is `z(r) = c r^2 / (1 + sqrt(1 - (1 + k) c^2 r^2)) + a2 r^2 + a4 r^4 + a6 r^6 + ... + a r` with
 `c = 1 / radius` and `a` = `linear_sag`. A cone alone (an axicon face) has `linear_sag` and no radius: a face of base
@@ -342,7 +366,8 @@ MY_AR,,900,30,0.022,0.006,0.968,0.993,0.2,0.5
 
 ## Conventions
 
-- **Coaxial and sequential.** All surfaces are centred on one optical axis, in row order. Light travels along +Z.
+- **Sequential.** Surfaces stand in row order on one optical axis, unless coordinate break rows move it. Light starts along +Z
+  and turns back at each mirror.
 - **Assembly plans.** An assembly plan puts design +Z along lab height, so an imported lens stack stands upright above
   the board, and a long one is reported by the placement findings. Turn the Project first (`os-optics project update`,
   op `transform` with a rotation about a horizontal axis) to lay its optical axis along the board. In a plan the
@@ -526,10 +551,9 @@ or coating is narrowed to the part all of them cover; the report's `wavelength_b
 
 These are refused with an `UNSUPPORTED_FEATURE` error naming the row:
 
-- decentres and tilts in a CSV table, and in any format between two faces of one element (place a decentred or tilted
-  group as its own component);
+- decentres and tilts between two faces of one element;
 - a decentred clear aperture on a lens face, and an elliptical one on any surface;
-- reflecting surfaces in a CSV table (`MIRROR`): import the lens groups on each side and place a mirror component;
+- mirrors in glass;
 - non-sequential surfaces, gradient-index media, diffractive surfaces, ideal paraxial surfaces;
 - profiles other than plane, sphere, conic, even asphere, axicon, cylinder, Zernike, XY polynomial, biconic and toroid
   (extended polynomial, Chebyshev, Q-type, odd asphere beyond its r^1 term, ...).
