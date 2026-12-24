@@ -215,10 +215,14 @@ def _sub(values: np.ndarray, oversampling: tuple[int, int], aperture: tuple[floa
 
 
 @pytest.mark.parametrize("oversampling", [(2, 2), (4, 4), (3, 2)])
-def test_a_piecewise_constant_field_propagates_exactly_as_its_pixels(oversampling):
+def test_a_piecewise_constant_field_propagates_exactly_as_its_pixels(monkeypatch, oversampling):
     """With the same field on every sample of a pixel, the samples' apertures tile the pixel's and their envelopes sum to its
     envelope (``sum_j (a / s) sinc(a alpha / (s lambda)) exp(-i k alpha dx_j) = a sinc(a alpha / lambda)``): the propagating
-    integral of the normalization and the far field equal the per-pixel ones to rounding, term by term."""
+    integral of the normalization, on the same samples of the lattice period, and the far field equal the per-pixel ones to
+    rounding, term by term."""
+    monkeypatch.setattr(kernel, "_zone_samples", lambda evaluations: 64)
+    kernel._lattice_weights.cache_clear()
+    kernel._subpixel_weights.cache_clear()
     dev = kernel.device_of(small("LCOS_PHASE", "0.81"))
     values = np.random.default_rng(3).normal(size=(12, 16)) + 1j * np.random.default_rng(4).normal(size=(12, 16))
     wavelength, light_dir = 500e-6, (-0.24, 0.24)
@@ -231,6 +235,8 @@ def test_a_piecewise_constant_field_propagates_exactly_as_its_pixels(oversamplin
     sub = _sub(held(values, oversampling), oversampling, aperture, x, y)
     samples = kernel._split(kernel._State(sub.values, light_dir), sub)
     assert kernel._subpixel_propagating_total(samples, light_dir, dev, sub, wavelength, k) == pytest.approx(per_pixel, rel=1e-13)
+    kernel._lattice_weights.cache_clear()
+    kernel._subpixel_weights.cache_clear()
     # the far field: the pixels' envelope times their array factor against the samples'
     alpha, beta = np.linspace(-0.9, 0.4, 57), np.linspace(-0.3, 0.8, 43)
     envelope = kernel._envelope(beta, light_dir[1], aperture[1], wavelength)[:, None] * kernel._envelope(alpha, light_dir[0], aperture[0], wavelength)[None, :]

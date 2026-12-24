@@ -3727,81 +3727,63 @@ the least of two: the forms', `|N(J)| / T(J)` times `Q_o(J)` with `N = P - kappa
 than the generalized eigenvalues' reach times `Q_o(J)`; and power conservation's. The normalization makes an output's propagating total its
 power on the apertures, so no summed power holds more of the output than all of it: `0 <= v_o(J) <= D_o(J)`, `D_o` the output's delivered
 relative power (`weight / P_array` times `P_o(J)`), and `|v_o - kappa_1 Q_o| <= max(D_o(J), kappa_1 Q_o(J))`, whatever `T_o` and `Q_o`
-say near `h_0`. The second keeps the bound finite where `T_o(J)` vanishes: an `h_0` that is evanescent, its propagating integral `d_0`
-computed at or below zero (the quadrature resolves it no better than about `-d_0`, here `1e-6` of `d_1`, which the forms' bound takes off
-`T` once more). There `kappa_o` has no finite bound near `h_0`, yet `v_o` does, and its reach is real: at `J` within `1e-2` of `h_0`,
-where `T(J)` is a hundred times that error, order (-1, -1) of a checkerboard at a pitch of 0.6 wavelengths takes `1.5e-6` of the incident
-power, though a constant `kappa_1` put its most at `9.2e-9` (the share of `h_0`'s own few propagating directions, amplified by its
-normalization), and order (0, 0) of a dense sample exceeds the constant's most by `2e-4`. The branch and bound takes such an output on each
-cell as `v_o = P(J) w(J)` with `w = Q_o / T_o = w_1 + M(J) / (d_1 T(J))`, `w_1 = Q_o(u_1) / d_1` and `M = d_1 Q_o - Q_o(u_1) T` zero on
-`u_1`: `w_1 P(J)` is linear in the Stokes vector and the rest at most `P`'s most times `|M| / (d_1 T)` over the cell, or `kappa_1 Q_o` and
-the widening where that is smaller, or `[0, D_o]` on the cells around `h_0` where neither is finite or below `D_o`; near `h_0` the interval
-then reaches `D_o(h_0)` of every summed power it may hold (the output's power in that field, `0.008` of the incident there): finite and
+say near `h_0`. The second keeps the bound finite where `T_o(J)` vanishes: an `h_0` that sends nothing into propagating directions that
+the quadrature resolves. There `d_0` is taken at the least its error estimate allows, `kappa_o` has no finite bound near `h_0`, yet `v_o`
+does. The branch and bound takes such an output on each cell as `v_o = P(J) w(J)` with `w = Q_o / T_o = w_1 + M(J) / (d_1 T(J))`, `w_1 =
+Q_o(u_1) / d_1` and `M = d_1 Q_o - Q_o(u_1) T` zero on `u_1`: `w_1 P(J)` is linear in the Stokes vector and the rest at most `P`'s most
+times `|M| / (d_1 T)` over the cell, or `kappa_1 Q_o` and the widening where that is smaller, or `[0, D_o]` on the cells around `h_0`
+where neither is finite or below `D_o`; near `h_0` the interval then reaches `D_o(h_0)` of every summed power it may hold: finite and
 valid JSON, never `inf` or `nan` (`0 * inf` is zero where a form is), and the run path states an upper side that is not finite as open
-rather than raise. The intervals stay rigorous enclosures of the physical value there, but a stated polarization's own value may not
-be: its normalization takes `T_o(J) = |alpha|^2 d_1 + |beta|^2 d_0 + 2 Re(conj alpha beta t_10)` (`beta = J . u_0`) with the computed
-`d_0`, whose error is at least `|d_0|` since the true integral is not negative, so its normalization, and that output's share of every
-value, is too large, relative to the true value, by a factor of at least about `1 + |d_0| |beta|^2 / T_o(J)`: off by at least about
-`|d_0| |beta|^2 / T_o(J)` of itself (a lower estimate of the error, not a bound on it). That error decays slowly with the angle from `h_0`, as `|beta|^2 / T_o(J)`, with no cone beyond which it vanishes, and `-d_0 /
-d_1` is not tied to rounding: a plain passive checkerboard at a sub-`lambda / sqrt 2` pitch (`aa` 0.1 on every pixel, `ab` `+-0.6`,
-`ba` 0.1, `bb` 0.3, 0.3 um at 500 nm) puts it at `1.5e-3` on 32 x 24 pixels lit over six pitches and at `0.134` on `512^2` lit over a
-quarter of the array, where stated tables exceed the intervals by `1.8e-3` to 31 % of their scale and exceed the stated delivered
-fraction (or 1, for a passive device), at five times `sqrt(-d_0 / d_1)` from `h_0` too. The analysis states where its normalization is
-not resolved (`validity.normalization_unresolved`, reason `MODULATOR_NORMALIZATION_UNRESOLVED`, present only then): each output whose
-`d_0` is at or below `NORMALIZATION_ROUNDING` (`512 eps`) of `h_0`'s power on the apertures (`NULL_FIELD_NOT_PROPAGATING`: `u_0`,
-`d_0 / d_1`, and for a stated polarization its share `|beta|^2` and the estimate `|d_0| |beta|^2 / T_o(J)`; a stated polarization's
-forms serve only this check and are skipped only where it provably cannot fire, below), and each field whose own
-propagating integral, a stated `T_o(J)` included, is at or below that of its power (`FIELD_NOT_PROPAGATING`); `intervals_hold` says
-whether the intervals still enclose (a beam of unknown polarization through the coupling matrix) and the run path names the failed check
+rather than raise.
+
+**What the normalization resolves.** Light at the horizon sets the error: the obliquity `gamma` ends there as a square root, so the
+Fourier coefficients of the weights fall slowly with the lag. The weights take 64 to 1024 samples per lattice period and axis, as many as
+`NORMALIZATION_ZONE_BUDGET` allows (512 at a pitch of 2 wavelengths, 128 at 16), and every lag that the field and the samples both have
+enters. Once the samples are twice the field's pixels the sum is the mean of `|AF|^2` times weights that are not negative, so no field's
+integral can be. The integral is taken from all samples, every second and every fourth; the change at the last doubling, or half of the
+change before it where that is larger, estimates its error. `tests/test_modulator_normalization.py` compares it with an independent
+quadrature of the hemisphere (Gauss-Legendre along alpha, Gauss-Chebyshev of the second kind along beta, whose weight is `gamma`
+itself; it converges to rounding). Relative errors, with those of the 32 samples used before:
+
+| Field (pitch in wavelengths, incidence) | Share of its power that propagates | Error, 32 samples | Error now |
+| --- | --- | --- | --- |
+| uniform, 1.9, normal | 0.925 | 3e-5 | below 1e-11 |
+| 7-level blaze to the horizon, 1.0, 61.2 deg | 0.029 | 63 % | 1.2e-4 |
+| 3-level blaze, 1.9, 56.7 deg | 0.186 | 4.9 % | 5e-5 |
+| pi checkerboard, 0.6, normal | 1.7e-4 | 170 % (negative) | 1e-6 |
+| pi checkerboard, 0.64, normal | 3.0e-4 | 59 % | 1.2e-4 |
+| 10-level blaze, 1.0, 65.5 deg | 0.045 | 40 % | 4e-4 |
+
+The order table of the first blaze, which delivers 1, summed to 7.13 and is now within 0.2 % of 1. An order table's cells hold at least 256
+samples per lattice period where the region has fewer pixels and the table at most `2^20` directions (`ORDER_PERIOD_SAMPLES`), for the same
+reason.
+
+A normalization is named as not resolved (`validity.normalization_unresolved`, reason `MODULATOR_NORMALIZATION_UNRESOLVED`, present only
+then) with its cause: `QUADRATURE_NOT_CONVERGED`, a field whose error estimate is above `NORMALIZATION_RTOL` (1 %) of its integral
+(`relative_error_estimate`), of a DMD each state's own too, or an output of a beam of unknown polarization whose form `T_o` changes by more
+than that at some polarization (its intervals may then not hold); `FIELD_NOT_PROPAGATING`, a field whose integral is at or below `512 eps`
+of its power; `NULL_FIELD_NOT_PROPAGATING`, an output of rank one whose null field is either (its intervals hold). A pi checkerboard at 0.6
+wavelengths under a beam of 64 pitches or more is such a field: 2e-5 of its power or less propagates. The estimate is an estimate, not a
+bound. `intervals_hold` says whether the intervals of a beam of unknown polarization still enclose, and the run path names the failed check
 (`normalization_unresolved_outputs`) and states every value that rests on such a normalization, but not those intervals, as an estimate
 out of the model's scope. The values are not changed or clamped.
 
-A stated polarization skips its output forms only where the quadrature itself finds every field on the beam's lattice propagating
-by at least `NORMALIZATION_FORMS_FLOOR` (`1e-6`) of its power (`_propagating_floor`), so that no null field can be at or below
-`NORMALIZATION_ROUNDING`. The pitch alone does not settle it: the pixel envelope is centred on the specular direction `(alpha_0,
-beta_0)`, not on the normal, so at oblique incidence the replica of a frequency nearest the normal can carry almost nothing (a
-passive ten-level blaze at 0.5 um pitch and 500 nm, lit at 65.5 deg, `s_0 = 0.91`, has `d_0 / d_1 = -0.147`, and a stated
-polarization's table is 4.43 against a delivered fraction of 0.343, flagged). Nor does the specular replica's geometry alone: if the
-replica within `lambda / (2 p)` per axis of `(alpha_0, beta_0)` lies inside `|sin| <= sqrt(1 - m)`, its `sinc^2` weight is at least
-`4 / pi^2` per axis for any aperture up to the pitch, and the exact integral of every field is at least `(16 / pi^4) sqrt(m)
-a_x a_y / (p_x p_y)` of its power (`sum_m sinc^2` over the replicas is `p / a` per axis), but the quadrature's own error near the
-horizon is not bounded by that. The bound is therefore taken on the quadrature: its total is `sum_{|l| <= 15} R_l w_l` (`R` the
-field's autocorrelation, `w` the weights' coefficients), which is exactly the mean over the zero-padded correlation's `2 N` phases
-per axis of `|A(theta)|^2 V(theta)`, `V` the weights' truncated series (for `N > 15` the continuous mean), so it is at least `min Re
-V` times `R_0`: `min Re V a_x a_y / (p_x p_y)` of the field's power `R_0 a_x a_y`, for every field, whatever its pattern or
-polarization. `min Re V` is bounded below on a grid of `NORMALIZATION_FLOOR_GRID` (512) phases per axis less `(pi / 512) sum_l (|l_x|
-+ |l_y|) |w_l|`, the most the series can fall between grid phases. On the sub-pixel path the field is a vector of its samples' array
-factors and the quadrature a Hermitian form in it, `B_{s', s}(theta) = V_{s - s'}(theta)`; the bound is the least eigenvalue of the
-lag-0 matrix's Hermitian part less the sum, over the other lags and the offsets, of the coefficients' moduli (each lag's matrix
-depends on the offset alone, so its norm is at most that sum), which is looser. `1e-6` is far above the rounding of the quadrature's
-sums (below `1e-11` of the power for any field and oversampling) and above `NORMALIZATION_ROUNDING`, so a skipped check is one that
-would not have fired. Far above the wavelength the floor is near the delivered share (0.92 at 8 wavelengths' pitch at normal
-incidence, 0.31 at 65.5 deg; 0.15 at 4 wavelengths and 65.5 deg), so a stated 1920 x 1080 run at 8 um stays as fast as before
-(about 2 s; with the forms computed it took about 9 s); at a wavelength's pitch and 65.5 deg it is below zero and the forms are computed, and below
-a wavelength at near-normal incidence it can be positive (0.30 at 0.4 um, normal), where the forms are skipped too. The forms of a
-beam of unknown polarization are computed, and checked, always.
-
-The quadrature error near the horizon can reach `1e-4` to `1e-2` of the power. A small positive `d_0` can pass the
-`512 eps` rounding check even when the output violates energy conservation. For example, the passive checkerboard above at
-0.32 um on 32 x 24 pixels lit over 8 pitches gives an order sum of 1.52 against a delivered fraction of 0.449 for a polarization
-0.02 rad from `b`. For a matrix response or sub-pixel field that passed the rounding check, the engine compares the integrated
-orders, grid or collection with the delivered fraction under the same illumination. Unknown polarization uses the equal split
-on both sides. A negative result or an excess over 0.2% of the delivered fraction gives `OUTPUT_POWER_OUTSIDE_BUDGET`.
-When a beam's equal split already failed the rounding check but its bounds still hold, compare intervals instead.
+The engine also compares the integrated orders, grid or collection with the delivered fraction under the same illumination. Unknown
+polarization uses the equal split on both sides. A negative result or an excess over 0.2% of the delivered fraction gives
+`OUTPUT_POWER_OUTSIDE_BUDGET`: this also covers the error of the output's own sum over directions near the horizon.
+When a beam's equal split rests on an unresolved normalization but its bounds still hold, the intervals are compared instead.
 The output cannot lie entirely below zero or entirely above the delivered upper bound with the same allowance.
 The affected powers remain available as estimates. The allowance comes from the reference hemisphere examples below.
 Passing this check gives no error bound. In particular, a positive result below the budget can still be inaccurate.
 
-The scalar path has the same limit: its propagating integral of a field that is nearly evanescent (a near-`pi` checkerboard at the same
-pitch) is a quadrature too, and its stated tables can leave `[0, 1]` (1.02 at `pi - 0.1`, `-2.20` at `pi - 0.01`); only an integral at
-or below rounding is flagged there. Where `h_0` is no larger than the rounding of the combination that makes it (`RANK_FIELD_ROUNDING`,
+**Intervals over the polarizations.** Where `h_0` is no larger than the rounding of the combination that makes it (`RANK_FIELD_ROUNDING`,
 `64 eps` of the output's field), the two fields are proportional to their own rounding and the widening is `KAPPA_RANK_FLOOR` of `kappa_1`
 times `Q_o`'s reach. Where every normalization is resolved, the interval holds every stated polarization's value of every summed output
 (orders, the table, a collection, a grid) to rounding relative to that output's own power, since `v` is exactly the stated path's
 arithmetic (near an unresolved `h_0` it holds the physical value, not necessarily the stated one, above). It exceeds `v`'s exact extremes by at
-most that tolerance and those widenings while the branch and bound settles; at its cell limits (`POLARIZATION_BOUND_MAX_CELLS` cells at
-once, `POLARIZATION_BOUND_MAX_LEVELS` refinements) it keeps the bound it holds, which may stay as wide as the generalized eigenvalues'
-envelope, and an interval near an evanescent `h_0` stays as wide as power conservation allows
+most that tolerance and those widenings while the branch and bound settles. It refines the cells whose bounds reach furthest first,
+`POLARIZATION_BOUND_MAX_CELLS` at once; after `POLARIZATION_BOUND_MAX_ROUNDS` rounds it keeps the bound it holds, which is wider where `v`
+is flat about its extreme (up to 1 % for the table of the nearly evanescent checkerboard below), and an interval near an evanescent `h_0` stays as wide as power conservation allows
 (`tests/test_modulator_polarization_bounds.py`); the delivered fraction's interval is the extreme eigenvalues of `fill <M^H M>`. Through a
 coupling matrix an unpolarized beam, and the estimate of one of unknown polarization, is the mean of the beam all along `a` and all along
 `b`, each half with its own `kappa_o`: since `kappa_o` depends on `J`, another basis for the two incoherent halves (`+-45` deg, or
@@ -3829,10 +3811,8 @@ T_ss`, `T_ss` the state's own propagating integral and `P_s` its power on its ac
 makes the state alone carry `P_s` = its share of the lit mirrors x `fill_factor`; the coherent sum, its interference between the states and the
 lattice orders are kept, and one common factor brings the total to the delivered fraction (`arrays.summary.beams[].state_scale`). A uniform
 pattern (one state) and an LCOS are unchanged by it. The propagating integral uses the lattice's periodicity (the field's
-autocorrelation by FFT against the Fourier coefficients of the obliquity-weighted envelope summed over all lattice replicas, resolved with 32
-samples per lattice period). In the reference cases the sum over all propagating orders matches the delivered fraction within
-1e-4 (relative) near normal incidence, 5e-4 up to 40 deg and 2e-3 up to 60 deg for pitches of 1.9 wavelengths and more, less for a coarser
-pitch (6e-4 at 60 deg for 3.8 wavelengths). A steep blaze near the horizon can have much larger errors. `absolute` values
+autocorrelation by FFT against the Fourier coefficients of the obliquity-weighted envelope summed over all lattice replicas; its error
+and the check on it: *What the normalization resolves*, above). `absolute` values
 multiply by the incident power on the array and the reflectance: known when both are stated, else an upper bound (`REFLECTANCE_NOT_STATED`: the
 reflectance taken as 1; `INCIDENT_POWER_UNKNOWN`: a beam's power bound), else unavailable. Several beams add in irradiance, weighted by their
 power on the array.
@@ -3898,13 +3878,12 @@ across a pixel, the per-pixel orders and focal map within 1e-6; the samples' lat
 for a random field (1e-4); the documented sample positions and the device-plane power; an 8-pixel blaze at 4 x 4 samples, 2 um pixels,
 500 nm: the staircase's orders against the samples' Fourier series (5e-6, first order 0.9604 renormalized), and the staircase smoothed
 by a Gaussian of 0.8 um across its flyback loses 0.22 of its first order (0.7400) and puts 0.031 in the zero order, as the series predicts
-(5e-6); the per-pixel model, holding the beam over each pixel, is within 5e-4 of the staircase's samples. `tests/test_modulator_polarization_bounds.py`: the
-reviewer's checkerboard (`aa` 0.1, `ab` `+-0.6`, 32 x 24, 0.3 um at 500 nm) is flagged `NULL_FIELD_NOT_PROPAGATING` with `d_0 / d_1` near
-`-1.5e-3`, its intervals finite and holding; each stated polarization from 0.1 to 1.2 rad of `u_0` is flagged with an estimate within a
-factor of two of how far its table exceeds its own delivered fraction (3.9 % at 0.2 rad), and its table over one plus the estimate lies
-in the interval; along `u_0` the a output itself is flagged `FIELD_NOT_PROPAGATING`; the run path fails the check and states such a stated
-polarization's values as estimates, the unknown one's intervals `BOUNDED`; ordinary devices (the coupled matrix at one and two
-wavelengths' pitch, the nearly rank-one output, an uncoupled matrix, the ideal element) carry no flag.
+(5e-6); the per-pixel model, holding the beam over each pixel, is within 5e-4 of the staircase's samples. `tests/test_modulator_polarization_bounds.py`: a
+passive checkerboard whose null field is nearly evanescent (`aa` 0.1, `ab` `+-0.6`, 32 x 24, 0.3 and 0.32 um at 500 nm) and a ten-level blaze
+at a wavelength's pitch lit at 65.5 deg put in their orders the light they deliver, for every polarization (2e-3); the checkerboard on
+256 x 192 pixels under 64 pitches is not resolved, and the run states its values as estimates; ordinary devices carry no flag.
+`tests/test_modulator_normalization.py`: the propagating integral of the pixel, sub-pixel and two-state paths against the independent
+quadrature, and the order tables of steep lossless blazes against 1 (2e-3).
 
 ## P10. Tracer semantics
 
