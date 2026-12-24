@@ -23,8 +23,9 @@ What changes with ``dT = temperature_c - T0``. Every length of a body of coeffic
 * Mirror, stop and any element without a stated body material: their coefficient is ``component_cte_per_K``.
 
 What the request states no coefficient for keeps its size, and a material without thermo-optic data keeps its index.
-``held_constant`` names each of them. Also constant: coatings, declared focal lengths, sources, detector pixels, modulators,
-nonlinear crystals (which state their own temperature), absorption, an entrance pupil's stated diameter and the pressure.
+``held_constant`` names each of them. Also constant: coatings, stated retardances and rotations, declared focal lengths, sources,
+detector pixels, modulators, nonlinear crystals (which state their own temperature), absorption, an entrance pupil's stated
+diameter and the pressure.
 
 A catalog product whose glass expands is no longer that product: its component uses a declared copy of its model
 (``declared_copies``). At ``dT = 0`` the Project is returned unchanged.
@@ -345,8 +346,8 @@ class _Expander:
         for k, z in enumerate(old):
             glass = media[k - 1] if k else None
             new.append(z * self.mount if glass is None or glass in RESERVED else new[-1] + (z - old[k - 1]) * scales[glass])
-        # the frame origin stays the mount point of the whole element
-        shift = next((n for z, n in zip(old, new, strict=True) if z == 0), Decimal(0))
+        # the frame origin stays the mount point of the whole element, also where it lies inside a glass
+        shift = next((new[k] - old[k] * scales[g] for k, g in enumerate(media) if g not in RESERVED and old[k] <= 0 <= old[k + 1]), Decimal(0))
         if len(set(of_surface) | set(scales.values()) | ({self.mount} if any(m in RESERVED for m in media) else set())) == 1:
             return _scaled(physics, of_surface[0])  # (one factor throughout: a similar body)
         largest = max(of_surface)

@@ -239,6 +239,17 @@ def test_a_doublet_and_a_lens_in_a_barrel_match_an_independent_matrix(form):
     assert sweep.held_constant == ()
 
 
+def test_a_cemented_element_posed_at_a_point_inside_its_glass_grows_from_that_point():
+    """The origin of the frame is the mount point: it stays put in the crown, and the mount's coefficient moves no surface about it."""
+
+    faces = [surface(1, "-2", radius="61.47"), surface(2, "4", radius="-44.64"), surface(3, "6.5", radius="-129.94")]
+    doc = project([source(wavelength_nm=WAVELENGTH), declared_component("T", "lens", "doublet", quaternion=ALONG_X)], [plane("image", (90.0, 0.0, 0.0))])
+    doc = with_models(doc, [{"model_id": "doublet", "model": sequence(faces, [CROWN, FLINT])}], [glass(), flint_glass()])
+    made = project_at_temperature(doc, 120, {"material_cte_per_K": CTE, "mount_cte_per_K": BARREL}).project.payload()
+    crown, second = 1 + Decimal("0.00145"), 1 + Decimal("0.00072")
+    assert [Decimal(s["vertex_z_mm"]) for s in made["optical_models"][0]["model"]["surfaces"]] == [-2 * crown, 4 * crown, 4 * crown + Decimal("2.5") * second]
+
+
 def test_the_expanded_project_runs_and_its_traced_waist_moves_as_the_matrix_says():
     """The trace of the saved Project sees the expansion: the Gaussian waist against a q-parameter propagated here, in the air of 60 C."""
 

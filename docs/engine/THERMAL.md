@@ -25,7 +25,7 @@ caller states every coefficient; the Engine has no table of them.
 | --- | --- |
 | Index | The Project's environment takes `T` at its own pressure. Materials with Schott dn/dT data or a temperature law, and the air, are evaluated there |
 | Element of one material | A similar body about its frame origin: thicknesses, radii, clear apertures, edges, solids, grating period. Conic constants and angles stay. The coefficient of `r^p` scales by `s^(1 - p)`; Zernike, XY, biconic and toroidal terms scale so that `z'(s x, s y) = s z(x, y)`. A gradient-index profile stretches with its rod |
-| Cemented element | Each glass keeps its own thickness coefficient. The shared surface takes the mean of the two coefficients, listed in `cemented_surfaces`. Mechanical edges take the largest factor of the element. Bending and stress are not modelled |
+| Cemented element | Each glass keeps its own thickness coefficient. It grows from the frame origin, also where that lies inside a glass. The shared surface takes the mean of the two coefficients, listed in `cemented_surfaces`. Mechanical edges take the largest factor of the element. Bending and stress are not modelled |
 | Mount points | The mount holds each component at its frame origin, the point its pose places: the first vertex of a lens, the reflecting vertex of a mirror. Vectors between these points and to the observation planes scale with `mount_cte_per_K`. Positions scale about the design origin; orientations stay |
 | Air gap | The mount's growth less the glass's, because glass grows from its own mount point. The same rule holds for each glass group of an element with air gaps and for the members of a `COMPOUND` unit, whose cell belongs to the mount |
 | Span | `spans` gives the vector from one component or plane to another its own coefficient. Spans can follow one another; each point is the end of one span at most |
@@ -52,8 +52,9 @@ reference temperature. At `T0` the Project is returned unchanged, with its hash.
 | `DECLARED_FOCAL_LENGTH` | A thin lens states its focal length as data |
 | `SYSTEM_APERTURE` | The stated aperture value is kept; its pupil plane moves with the mount |
 
-Coatings, sources and their beams, detector pixels, bulk absorption and the air pressure also stay. Temperature gradients, stress,
-stress birefringence and mount distortion are not modelled.
+Coatings, stated retardances, rotations and transmittances, sources and their beams, detector pixels, bulk absorption and the air
+pressure also stay, without a row of their own. Temperature gradients, stress, stress birefringence and mount distortion are not
+modelled.
 
 ## First-order numbers
 
