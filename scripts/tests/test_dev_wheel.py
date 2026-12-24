@@ -3,6 +3,7 @@ it refuses. Run with ``python -m pytest scripts/tests`` (no Engine installation,
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import zipfile
@@ -69,6 +70,27 @@ def test_the_working_tree_is_built_as_it_is_and_says_so(clone, tmp_path):
     assert (staged["a.py"], staged["new.py"]) == ("A = 2\n", "NEW = 1\n")
     assert staged.keys() == {"_version.py", "a.py", "new.py"}
     assert (_git(clone, "status", "--porcelain"), _git(clone, "count-objects")) == before
+
+
+def test_an_edit_of_the_same_size_right_after_a_commit_is_built(clone, tmp_path):
+    """The file keeps its size and, to the second, its time: Git sees such an edit by the time of the index alone."""
+    edited, index, moment = clone / "src" / "os_optics" / "a.py", clone / ".git" / "index", (1_700_000_000, 1_700_000_000)
+    _git(clone, "config", "core.trustctime", "false")  # a test cannot set that time
+    os.utime(edited, moment)
+    _git(clone, "update-index", "--refresh")
+    os.utime(index, moment)
+    (tmp_path / "clean").mkdir()
+    clean, _ = dev_wheel.working_tree_source(tmp_path / "clean" / "objects")
+    assert clean == {**dev_wheel.commit_source("HEAD"), "from": "checkout"}
+
+    edited.write_text("A = 2\n", encoding="utf-8")
+    os.utime(edited, moment)
+    before = index.read_bytes(), index.stat().st_mtime_ns
+    source, env = dev_wheel.working_tree_source(tmp_path / "objects")
+    dev_wheel.stage(source, tmp_path / "stage", None, env)
+    assert source.get("local_edits") == ["src/os_optics/a.py"] and source["tree"] != clean["tree"]
+    assert _package(tmp_path / "stage")["a.py"] == "A = 2\n"
+    assert (index.read_bytes(), index.stat().st_mtime_ns) == before
 
 
 def test_local_edits_and_unknown_commits_are_refused(clone):
