@@ -2083,7 +2083,8 @@ quantity with its status: `MODELED`, `EXTERNALLY_CHARACTERIZED` (a stated parame
   anything else; there the interval up to the traced value holds and is graded with or without light left out as
   negligible, which only widens its upper end. Its upper end is the SNR with that light's largest photocurrent (a quantum efficiency of 1 at the longest
   launched wavelength); there is none where nothing bounds that light or where a check it may leave open applies
-  (`peak_photocurrent_A`, a `SQUARE` chop above the band), those checks carried in the target's `validity`.
+  (`peak_photocurrent_A`, a `SQUARE` chop above the band), those checks carried in the target's `validity`; where such a check
+  applies the lower end is 0 as well, on every plane, because the detector model may not hold.
   `lock_in_snr`: from that photocurrent taken as steady to it taken as modulated, on a plane of the model's value or one
   whose power is a lower end; on a plane whose power is an upper end it is graded with its entry, which carries light left
   out as negligible as the stated truncation (`BELOW_NEGLIGIBLE_LEVEL`, how far that light may move the value either way)

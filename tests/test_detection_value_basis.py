@@ -680,11 +680,11 @@ def test_a_lock_in_snr_on_a_taken_share_carries_the_light_left_out_as_negligible
     assert "light left out as negligible" in graded.message and "at most 1e-12 W" in graded.message
 
 
-def test_a_detector_snr_on_a_taken_share_whose_left_out_light_may_leave_the_linear_range_has_no_upper_end(monkeypatch):
+def test_a_detector_snr_on_a_taken_share_whose_left_out_light_may_leave_the_linear_range_is_not_decided(monkeypatch):
     """The same plane with a saturation current just above the traced photocurrent: the light left out as negligible may
-    push the peak photocurrent past the linear range, where the detector model does not hold. The target is graded from the
-    SNR of the least power with no upper end -- a maximum far above the value is not decided -- and carries that open
-    validity condition."""
+    push the peak photocurrent past the linear range, where the detector model does not hold. Only the
+    SNR's sign stands -- neither a maximum far above the value nor a minimum far below it is decided -- and the target
+    carries that open validity condition."""
     from os_optics.config import NumericalConfig
     from os_optics.validation import metrics as M
 
@@ -697,6 +697,9 @@ def test_a_detector_snr_on_a_taken_share_whose_left_out_light_may_leave_the_line
     graded = M._evaluate(target, {"T": obs}, [], None, None, NumericalConfig(), detections={"T": detection})
     assert graded.assessment.value == "INDETERMINATE", graded.message
     assert [c.parameter for c in graded.validity] == ["peak_photocurrent_A"]
+    # (nor a lower one above 0: the SNR of the least power is the linear detector's)
+    least = Target(target_id="s", metric="detector_snr", observation_id="T", minimum=1e-3 * value, unit="1")
+    assert M._evaluate(least, {"T": obs}, [], None, None, NumericalConfig(), detections={"T": detection}).assessment.value == "INDETERMINATE"
 
 
 # ------------------------------------------------------------------ light outside the quantum-efficiency table (#54)
@@ -865,6 +868,24 @@ def test_light_outside_the_table_that_may_leave_the_linear_range_leaves_the_phot
     # the covered light alone above it: the detector is not linear whatever the other line gives
     over = quantities_of(run(_two_line_project(saturation_current_A=0.5 * inside)))
     assert (over["photocurrent_A"].status, over["photocurrent_A"].reason) == ("UNAVAILABLE", "PHOTOCURRENT_ABOVE_LINEAR_RANGE")
+
+
+def test_light_left_out_as_negligible_changes_no_entry_beside_light_outside_the_table():
+    """Light left out as negligible is the stated truncation of a value (decision W28): beside a line outside the table it
+    leaves the photocurrent the lower bound it is and the condition held, also where nothing bounds it, and only the
+    intervals and the targets read the linear range it may pass."""
+    run_ = run(_two_line_project(saturation_current_A=1.0))
+    plane_ = observation(run_)
+    spec = next(o for o in run_.request.project.observations if o.observation_id == "D").detection
+    alone = detect(plane_, spec, plane_.quantity_state).result
+    beside = detect(plane_, spec, plane_.quantity_state, left_out_W=math.inf)
+    for quantity in alone.quantities:
+        other = beside.result.quantity(quantity.name)
+        assert (other.value, other.value_basis) == (quantity.value, quantity.value_basis), quantity.name
+    assert beside.result.validity == alone.validity and alone.validity[0].within is True
+    assert [c.parameter for c in beside.open_checks["detector_snr"]] == ["peak_photocurrent_A"]
+    assert beside.result.quantity("photocurrent_A").interval is None
+    assert beside.result.quantity("detector_snr").interval.lower == 0.0
 
 
 def test_a_chopped_line_outside_the_table_above_the_band_leaves_the_open_state_an_estimate():

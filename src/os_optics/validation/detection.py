@@ -458,7 +458,9 @@ def detect(obs: ObservationResult, spec: Detection, state: QuantityState | None,
     # (the photocurrent that light adds at most: a quantum efficiency of 1 at the longest launched wavelength)
     unit_A_per_W = responsivity_A_per_W(1.0, max(launched)) if launched else None
     add_A = None if add_W is None or (unit_A_per_W is None and add_W > 0.0) else (unit_A_per_W or 0.0) * add_W
+    # the conditions left open, and those of them the entries state: light left out as negligible is in no entry
     checks: dict[str, tuple[ValidityCheck, ...]] = {}
+    stated_checks: dict[str, tuple[ValidityCheck, ...]] = {}
     reach: dict[str, float | None] = {}
 
     current = modulated = power = None
@@ -499,13 +501,11 @@ def detect(obs: ObservationResult, spec: Detection, state: QuantityState | None,
     resp = [r or 0.0 for r in responsivities]
     mods = [c.modulated_fraction for c in contributions]
     out_A = out_steady + out_modulated
-    # (what the entries and the conditions state: light that may add and light outside the table, not light left out as negligible)
-    qualified = may_add or out_A > 0.0
 
     def entry_of(name: str) -> ValueBasis | None:
         if name == "detected_power_W":
             return light
-        open_checks = checks.get(name, ()) if qualified else ()
+        open_checks = stated_checks.get(name, ())
         if name == "noise_equivalent_power_W_per_rtHz" and len(set(launched)) == 1 and not open_checks:
             return None  # (one wavelength: the ratio to its responsivity does not depend on the amount of light)
         own = None
@@ -561,19 +561,26 @@ def detect(obs: ObservationResult, spec: Detection, state: QuantityState | None,
         if lock_in is not None and lock_in.modulation.waveform == "SINE":
             peak = current + lock_in.modulation.modulation_depth * modulated  # type: ignore[operator]
         linear = peak <= saturation
-        if linear and (qualified or faint):
+        if linear and (may_add or out_A > 0.0 or faint):
             # (the peak with the light that may add: within the linear range too, or the photocurrent's quantities are estimates;
             # where only light left out as negligible may pass it, the targets are not decided by the linear model,
             # ``Detected.open_checks``)
             depth = lock_in.modulation.modulation_depth if lock_in is not None and lock_in.modulation.waveform == "SINE" else 0.0
-            peak_upper = None if add_A is None else peak + out_A + depth * out_modulated + (1.0 + depth) * add_A  # type: ignore[operator]
-            if peak_upper is None or peak_upper > saturation:
-                open_range = ValidityCheck(parameter=PEAK_PHOTOCURRENT, unit="A", maximum=saturation, observed=peak_upper,
-                                           within=None)
-                checks.update({name: (open_range,) for name in PHOTOCURRENT_QUANTITIES})
+
+            def range_check(added_A: float | None) -> tuple[ValidityCheck, ...]:
+                upper_A = None if added_A is None else peak + out_A + depth * out_modulated + (1.0 + depth) * added_A
+                return () if upper_A is not None and upper_A <= saturation else (ValidityCheck(
+                    parameter=PEAK_PHOTOCURRENT, unit="A", maximum=saturation, observed=upper_A, within=None),)
+
+            stated = range_check(add_A if may_add else 0.0)
+            open_range = stated or range_check(add_A)
+            if stated:
+                stated_checks.update({name: stated for name in PHOTOCURRENT_QUANTITIES})
+            if open_range:
+                checks.update({name: open_range for name in PHOTOCURRENT_QUANTITIES})
         validity.append(DetectionValidity(
             parameter="peak_photocurrent_within_linear_range", value=peak, limit=saturation, comparison="AT_MOST",
-            within=None if checks and qualified else linear,
+            within=None if stated_checks else linear,
             meaning="the photocurrent at its peak (a chopped source open, a sine at its crest) stays within the detector's stated "
                     "linear range (electrical.saturation_current_A): the photocurrent, its noise and the lock-in's signal follow "
                     "the power"))
@@ -595,7 +602,8 @@ def detect(obs: ObservationResult, spec: Detection, state: QuantityState | None,
         if lock_in.modulation.frequency_Hz > limit:
             above = ValidityCheck(parameter=MODULATION_FREQUENCY, unit="Hz", maximum=limit, observed=lock_in.modulation.frequency_Hz,
                                   within=False)
-            checks.update({name: (*checks.get(name, ()), above) for name in OPEN_STATE_QUANTITIES})
+            for states in (checks, stated_checks) if may_add or out_modulated > 0.0 else (checks,):
+                states.update({name: (*states.get(name, ()), above) for name in OPEN_STATE_QUANTITIES})
     if current is None or not linear:
         reason, missing = light_reason if current is None else (PHOTOCURRENT_ABOVE_LINEAR_RANGE, ())  # type: ignore[misc]
         for name in light_names[1:]:
@@ -661,9 +669,8 @@ def detect(obs: ObservationResult, spec: Detection, state: QuantityState | None,
                     snr_ends = ends_of("detector_snr", low, high)
                     if faint:
                         if checks.get("detector_snr"):
-                            # (that light may leave the detector model: the SNR of the least current stands where the plane's
-                            # power is an upper end, else only the sign)
-                            snr_ends = (low if upper else 0.0, math.inf)
+                            # (the detector model may not hold, whatever the least current: only the sign stands)
+                            snr_ends = (0.0, math.inf)
                         reach["detector_snr"] = max(high - value, 0.0) if math.isfinite(snr_ends[1]) else None  # type: ignore[index]
                     out["detector_snr"] = _quantity("detector_snr", value, entry=entry_of("detector_snr"), ends=snr_ends,
                                                     sigma=sampled_sigma(None if log_i is None or log_total is None
