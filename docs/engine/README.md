@@ -11,7 +11,7 @@ assembly detail after confirming receipt. The product site is <https://opensci-o
   Jones polarization), and at every observation plane each arriving beam's position, direction, size, waist, phase,
   polarization and power, the plane's power with its bounds, two-beam interference and coherent sums, irradiance maps;
   the exposure of every element surface against its power ratings; and, from a run's light, the point spread function
-  and MTF of an image plane (diffraction and geometric), [full-pupil geometric image formation](GEOMETRIC_IMAGE.md),
+  and MTF of an image plane (diffraction and geometric), [full-pupil geometric image formation](https://github.com/JunLin615/os-optics/blob/main/docs/engine/GEOMETRIC_IMAGE.md),
   ghost images, the vector focal field of an objective, the
   coherent field of a sampled source, paraxial spacing and optical cavities.
 * **How a number states its basis.** Every quantity carries its state (`KNOWN`, `KNOWN_ZERO`, `BOUNDED`, `UNKNOWN`,
@@ -136,7 +136,7 @@ catalog corrections arrive without a new engine release:
   a retained release for a plan. A named release becomes active only if none is active. Use `OPENSCI_MECHANICAL_CATALOG_URL`
   for a separate manifest or service origin. A manifest HTTP 404 means `NOT_OFFERED`. Other 4xx manifest answers
   mean `UNAVAILABLE`. Neither fails an ordinary optical sync. An explicit mechanical request needs the requested
-  release to succeed. See [mechanical catalogs](../en/mechanical-catalog.md).
+  release to succeed. See [mechanical catalogs](https://github.com/JunLin615/os-optics/blob/main/docs/en/mechanical-catalog.md).
 * **Offline computers.** Copy a catalog release file to the computer and run `os-optics catalog import
   public_optical_catalog.json`.
 * **Several programs at once.** Agents and commands on one computer may share the catalog store; its changes are
@@ -177,7 +177,7 @@ os-optics catalog mechanical status        # which mechanical documents are in e
 
 `catalog sync` also fetches the public mechanical catalog when the service offers it (verified by SHA-256; a service
 without it is not an error), and `catalog status | check | verify` report it in a `mechanical` block. See the
-[mechanical catalog](../en/mechanical-catalog.md) page.
+[mechanical catalog](https://github.com/JunLin615/os-optics/blob/main/docs/en/mechanical-catalog.md) page.
 
 ## Quick start
 
@@ -1886,7 +1886,7 @@ print(run.status.value, run.catalog_version, [e["optical_model_id"] for e in run
 
 * **Trace a system aperture.** `os-optics project pupil objective.json --source SRC1 --sample 0 0 --sample 0 .999`
   traces the field center and a near-rim ray through the saved surfaces. Select a zoom state with `--configuration ID`.
-  See [System aperture analysis and ray sampling](SYSTEM_APERTURE.md) for the four definitions and the Python API.
+  See [System aperture analysis and ray sampling](https://github.com/JunLin615/os-optics/blob/main/docs/engine/SYSTEM_APERTURE.md) for the four definitions and the Python API.
 * **Import a lens prescription.** `os-optics project import-prescription design.csv --model-id objective --into
   project.json --instance-id OBJ --out project.json` reads a `csv-surface-table/1` surface table (radius, thickness,
   glass, semi-diameters, stop, conic and aspheric terms; mm, cm, m or inch) and adds one `COMPOUND` unit with an element
@@ -1919,7 +1919,7 @@ print(run.status.value, run.catalog_version, [e["optical_model_id"] for e in run
   `--configuration ID` for one zoom state. The report states each feature as `EXACT`, `DEGRADED` (with the consequence)
   or `REFUSED` (no file is written) under a stable code, and the written text is reopened with the engine's reader of
   that format to list every difference. See
-  [Exporting a lens prescription](PRESCRIPTION_EXPORT.md) for the supported subset, the mapping and the refusal list.
+  [Exporting a lens prescription](https://github.com/JunLin615/os-optics/blob/main/docs/engine/PRESCRIPTION_EXPORT.md) for the supported subset, the mapping and the refusal list.
 * **Build a supplier-independent component.** `os-optics native list` lists the component classes (stops, slits,
   annular apertures, central obstructions, ideal thin lenses, singlets designed for a focal length, cemented achromats,
   axicons, wedge prisms, windows, layered plates (a cuvette), mirrors, hollow roof mirrors and corner-cube
@@ -2070,7 +2070,7 @@ beam), click a part for its id, name, SKU and size, toggle classes and beams, an
   `&projection=orthographic`), and from a script: `window.__opensciViewer.setCamera({angle_to_axis_deg: 86,
   elevation_deg: 8})`, `setView("iso")` and `frame(direction, up, box)` (three.js vectors and box).
 * To carry the reader's camera to another page, use `window.__opensciViewer.getCameraPose()` and
-  `setCameraPose(pose)`. The [camera pose](VIEWER_MATERIALS.md#camera-pose) is a JSON object that includes the
+  `setCameraPose(pose)`. The [camera pose](https://github.com/JunLin615/os-optics/blob/main/docs/engine/VIEWER_MATERIALS.md#camera-pose) is a JSON object that includes the
   projection, zoom and any region to refit on resize.
 
 From Python: `os_optics.viewer.view_run("run")`, `render_snapshots("run", "shots")`, `scene_summary("run")`.
@@ -2128,12 +2128,12 @@ that no process uses the plan, then retry `os-optics assembly plan show PLAN`.
 `cmp-1`, `env-1`) across revisions.
 
 For a customer table, `--table-thread 1/4-20 --table-pitch-mm 25.4 --table-thickness-mm 31.75` records the input thread
-and a 31.75 mm slab below lab z = 0. [CustomerTableV1](../../src/os_optics/assembly_plan/contract.py) defaults to
+and a 31.75 mm slab below lab z = 0. [CustomerTableV1](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/contract.py) defaults to
 12.7 mm and preserves the payload of older plans that omitted thickness. The maximum thickness is 31,999.95 mm.
 The 0.05 mm marker tops then stay within 32 m of the base, where float32 GLB coordinates meet the preview's
-1 micrometre tolerance. On thin slabs the markers stop at the underside. [Thread designations](../../src/os_optics/assembly_plan/designations.py)
+1 micrometre tolerance. On thin slabs the markers stop at the underside. [Thread designations](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/designations.py)
 encode the grid as `1-4-20` and the holder mate as `1-4-20-GRID25.4`. The
-[customer table tests](../../tests/test_plan_customer_table.py) check the board height against exported GLB vertices,
+[customer table tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_plan_customer_table.py) check the board height against exported GLB vertices,
 board replacements, revision history, JSON API refusals and the drawing package.
 
 `edit` applies operations as one new revision or writes nothing: `move_optic`, `adjust` (within a declared range),

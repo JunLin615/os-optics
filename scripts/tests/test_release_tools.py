@@ -162,3 +162,20 @@ def test_check_dist_accepts_a_clean_pair_and_names_each_defect(tmp_path):
     assert "NOTICE.txt: earlier licence or notice file" in problems
     assert "tests/test_x.py: outside the package" in problems
     assert "os_optics/x.py: names the repository JunLin615/another-repository" in problems
+
+
+def test_the_package_description_has_no_relative_links():
+    """The PyPI page renders docs/engine/README.md with no repository behind it (#280)."""
+    check_dist = _load("check_dist")
+    assert check_dist.relative_links((ROOT / "docs/engine/README.md").read_text(encoding="utf-8")) == []
+
+
+def test_check_dist_names_a_relative_link_in_the_description(tmp_path):
+    check_dist = _load("check_dist")
+    description = ("See [the guide](GUIDE.md), [the source](https://github.com/JunLin615/os-optics), [below](#below),\n"
+                   "<img src=\"assets/logo.png\"> and `[code](code.md)`.\n\n[ref]: ../en/page.md\n")
+    problems = check_dist.metadata_problems(
+        f"Name: os-optics\nDescription-Content-Type: text/markdown\n\n{description}", "METADATA", VERSION)
+    relative = [problem for problem in problems if "does not resolve on PyPI" in problem]
+    assert relative == [f"METADATA: the description links to {target!r}, which does not resolve on PyPI"
+                        for target in ("GUIDE.md", "assets/logo.png", "../en/page.md")]
