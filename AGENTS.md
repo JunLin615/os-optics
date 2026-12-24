@@ -67,3 +67,15 @@ In the [pull request](CONTRIBUTING.md#pull-requests), link the issue and record 
 results. See [where to record a change](CONTRIBUTING.md#where-to-record-a-change) for proposals, lessons
 from regressions and release notes. Update this guide when a repository responsibility, entry point or
 setup command changes.
+
+## GitHub issues
+
+Owner-authorized Developers may create, update, comment on, close and reopen GitHub issues
+within their assignment without further approval. Never delete issues.
+
+- For a full fix, prefer `Closes #123` in the PR description so the issue closes on merge
+  into `main`. Developers may also close resolved issues directly, including earlier fixes.
+- For partial work, use `Refs #123`, record what remains and keep the issue open.
+  Reopen an issue if the problem persists or returns.
+- Close duplicates with a link to the issue that tracks the work. Briefly explain why
+  an obsolete issue no longer applies.
