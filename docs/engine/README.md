@@ -1961,12 +1961,19 @@ JSON callers.
 elements, sources and observation planes at their design poses, drawn as the run's Optical Simulation View draws them,
 and each source's nominal beam axis, with a GLB (`optical_layout.glb`). Nothing is traced: the layout holds no beam path,
 power, result status or target result (only the design inputs it draws, such as a model's status or an observation
-plane's target ids). The nominal axis runs from the source along its emission axis to the surfaces it meets; it turns
-at mirrors (law of reflection) and ideal thin lenses, goes straight through a surface that transmits where that needs no
-refractive index (the same medium on both sides, or normal incidence) and ends where it would need one or a trace
-(`NOT_FOLLOWED`: oblique refraction, a grating, a crystal), at an absorbing plane or the back of a mirror (`ABSORBED`), when
-it meets one surface a third time (`RETURNS`), or as it leaves the design (`FREE`). Where it is followed it is the start of
-the chief ray a run traces from that source. The JSON API provides it before the Project has a complete run.
+plane's target ids). The nominal axis runs from the source along its emission axis to the surfaces it meets, at the
+source's first wavelength. It turns at mirrors (law of reflection) and ideal thin lenses and refracts between two media by
+Snell's law. In a uniaxial crystal it is the ordinary wave: light polarized as the extraordinary wave walks off it. Through a
+gradient-index rod it is the ray's own curve, drawn as the chord between its faces. At a diffraction grating it follows one stated order: the one named in
+`grating_orders` (`json_api.project_layout(project, grating_orders={"G1": -1})`, by the grating's instance id), else the only
+stated order that propagates, else the one its response table gives most light, else the only one besides order 0. The axis then
+lists the orders it took (`grating_orders`: `surface_id` and `order`). An instance id that is not a grating, or an order the
+grating does not state, gives `LAYOUT_INVALID`. The axis ends at a grating that leaves the order open, and wherever else its
+direction would need a trace (`NOT_FOLLOWED`), at an absorbing plane or the back of a mirror (`ABSORBED`), when it meets one
+surface a third time (`RETURNS`), or as it leaves the design (`FREE`). Where it is followed it is the start of a chief ray a
+run traces from that source: the first one, or at a grating the one of that order. To put a part on the axis, take a point and
+the direction of the leg after the element from `points_mm` and `display_extension_to_mm`. The JSON API provides the layout
+before the Project has a complete run.
 
 `os_optics.local.json_api` (`opensci.local_json_api` 1.9, `capabilities()["json_api_version"]`) answers every call with JSON-safe data.
 `json_api.capabilities()["json_api_methods"]` lists its methods, and `json_api.call_method(method, params, file_map=...,
