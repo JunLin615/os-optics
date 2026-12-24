@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 from ..contracts.optics import CircularAperture, SphereSurface
-from .compile import IDENTITY, _check_paraxial_profiles, _multiply, _sequence_matrix, _xy_vertex_curvature, paraxial_matrix, reflecting_surface
+from .compile import IDENTITY, _check_paraxial_profiles, _multiply, _sequence_matrix, _xy_vertex_curvature, paraxial_matrix, reflecting_surface, reflector_vertex_z_mm
 from .paraxial import (
     AXIS_COSINE_TOLERANCE, LATERAL_TOLERANCE_MM, PERPENDICULAR_COSINE_TOLERANCE, _holds_crystal,
     _local_axes, _member_stations, _turn, _vertex_span,
@@ -15,7 +15,7 @@ from .paraxial import (
 def _span(element):
     mirror = reflecting_surface(element)
     if mirror is not None:
-        return (float(mirror.vertex_z_mm),) * 2
+        return (reflector_vertex_z_mm(mirror),) * 2
     if element.model_kind == 'SURFACE_SEQUENCE':
         return _vertex_span(element)
     return (float(getattr(element.model, 'plane_z_mm', 0)),) * 2

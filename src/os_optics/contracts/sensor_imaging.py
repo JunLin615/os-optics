@@ -7,10 +7,11 @@ densities and the differences between densities it accepts. The Engine holds no 
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, SerializerFunctionWrapHandler, model_serializer, model_validator
 
+from .._vendor.shared_contracts.optical_design.detector import DetectorModelV1
 from .base import StrictModel
 
 SENSOR_IMAGING_REQUEST_KIND = "sensor-imaging-request"
@@ -92,6 +93,10 @@ class SensorImagingRequestV1(StrictModel):
     relative_illumination: bool = True
     colour_evidence: bool = Field(False, description="Also list what each colour contributes at every pupil density: transmitted DC, complex "
                                   "transfer and projected irradiance. These are the terms of the sums, not values with established convergence.")
+    detector: DetectorModelV1 | None = Field(
+        None, description="The sensor's pixels, for the spatial frequency response (sfr): the optical MTF times the MTF of the light-sensitive area. "
+        "Only pixel_pitch_mm and fill_factor are used, and both are required. The pixel rows follow the observation plane's u and v axes. "
+        "Weigh the spectrum by the detector's response yourself, because quantum_efficiency is not applied.")
     prescribed_focal_length_mm: float | None = Field(
         None, gt=0, description="Nominal focal length. When stated, distortion is also given against it, next to the one against the measured focal length.")
 
@@ -110,7 +115,19 @@ class SensorImagingRequestV1(StrictModel):
                 raise ValueError(f"{name} values must be unique")
         if self.mtf and not self.frequencies_cyc_per_mm:
             raise ValueError("frequencies_cyc_per_mm is required when mtf is requested")
+        if self.detector is not None:
+            if not self.mtf:
+                raise ValueError("detector needs mtf true: its spatial frequency response is computed from the MTF")
+            if self.detector.pixel_pitch_mm is None or self.detector.fill_factor is None:
+                raise ValueError("detector needs pixel_pitch_mm and fill_factor")
         return self
+
+    @model_serializer(mode="wrap")
+    def _without_absent_detector(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        doc = handler(self)
+        if self.detector is None:
+            doc.pop("detector", None)
+        return doc
 
 
 __all__ = ["SENSOR_IMAGING_REQUEST_KIND", "SENSOR_IMAGING_VERSION", "SensorConvergenceV1", "SensorCrossingLevelsV1", "SensorFieldV1",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from decimal import Decimal, localcontext
 from pathlib import Path
@@ -10,17 +11,26 @@ from pydantic import ValidationError
 
 from .._vendor.shared_contracts.design_catalog.optical_catalog import DECIMAL_CONTEXT
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
+from ..composition.rotation import norm, sub
 from . import DESCRIPTION_MAX, PrescriptionImport, _contract_text, _import_models
-from .aperture import validate_aperture
+from .aperture import follow_sequence, validate_aperture
 from .errors import PrescriptionErrorCode as E, PrescriptionImportError, ProblemList, SourceLocation, refuse
 from .glass import UNKNOWN_GLASS, Catalog, CatalogSource, _Catalog
 from .illumination import illumination
 from .ir import ImportWarning, Prescription
 from .len_reader import read_len
+from .placement import Place, places
 from .seq import read_seq
 from .zmx import read_zmx
 from .zmx_config import configuration_states
 
+#: An image this far (mm) behind the last surface is virtual; nearer, it lies on it to rounding.
+_IMAGE_BEHIND_MM = 1e-9
+#: Less room (mm) than this around the image's centre is no image aperture; the trace then says what the light meets.
+_IMAGE_ROOM_MIN_MM = 1e-3
+#: How far (mm) back the light from an infinite object is followed, and the sides of the prism that stands for a leg's tube.
+_OBJECT_AT_INFINITY_MM = 1e6
+_TUBE_SIDES = 72
 _READERS = {".zmx": read_zmx, ".seq": read_seq, ".len": read_len}
 
 
@@ -31,6 +41,98 @@ def _text(path: Path) -> str:
         return data.decode(encoding)
     except UnicodeDecodeError as exc:
         raise refuse(E.TEXT_INVALID, f"Cannot read {path.name} at byte {exc.start}. Save a text prescription as UTF-8 or UTF-16 with a byte-order mark.") from None
+
+
+def _dot(a, b) -> float:
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _cross(a, b) -> tuple[float, float, float]:
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _tilted_image(rx: Prescription, imported: PrescriptionImport, details: dict) -> tuple[list[dict], list[str]]:
+    """The image observation of a prescription whose light leaves the axis, and the sentence where none can record it."""
+
+    at, image = places(rx)
+    if image is None or rx.image is None:
+        return [], []
+    reversed_axis = sum(surface.is_mirror for surface in rx.surfaces) % 2 == 1
+    physical = {label for member in details.values() for label in member["surfaces"]}
+    last = next(place for surface, place in zip(reversed(rx.surfaces), reversed(at)) if surface.label in physical)
+    axis = image.frame.axis
+    ahead = _dot(axis, sub(image.vertex_mm, last.vertex_mm)) * (-1.0 if reversed_axis else 1.0)
+    if ahead < -_IMAGE_BEHIND_MM:
+        imported.report.setdefault("warnings", []).append(ImportWarning(
+            "IMAGE_NOT_RECORDED", "the saved image is virtual (it lies behind the last surface along the light, so arrivals cannot be "
+            "recorded on it); the optics are imported as written and no image plane is recorded -- add an observation plane where the "
+            "image should form", rx.image).as_dict())
+        return [], ["The saved image is virtual: it lies behind the last surface along the light, so no plane inside the prescription "
+                    "records an arrival. Add an observation plane where the image should form."]
+    pose = {"position_mm": image.vertex_mm, "quaternion_wxyz": image.frame.turned((0.0, 1.0, 0.0, 0.0) if reversed_axis else (1.0, 0.0, 0.0, 0.0))}
+    observation = {"observation_id": "image", "pose": pose}
+    if rx.image_semi_diameter_mm:
+        observation["aperture"] = {"shape": "circle", "radius_mm": float(rx.image_semi_diameter_mm)}
+    else:
+        room = _image_room(rx, at, image, physical)
+        if room is not None and room > _IMAGE_ROOM_MIN_MM:
+            observation["aperture"] = {"shape": "circle", "radius_mm": room}
+            imported.report.setdefault("warnings", []).append(ImportWarning(
+                "IMAGE_APERTURE_BOUNDED", f"an earlier leg of the light passes the image plane {room:g} mm from its centre. The image observation "
+                "is bounded to that radius so that it records the image alone and does not stand in the light's way; give it another "
+                "aperture to see more of the plane", rx.image).as_dict())
+    return [observation], []
+
+
+def _image_room(rx: Prescription, at: list[Place], image: Place, physical: set[str]) -> float | None:
+    """The radius (mm) about the image's centre that the light's earlier legs leave free; ``None`` when none comes near the plane.
+
+    A leg is a tube between the centres of consecutive elements' clear apertures, as wide as the narrower of the two (the first
+    comes from the object). It is cut with the plane as a prism of ``_TUBE_SIDES`` sides."""
+
+    stands = [(place.frame.point(*(float(c) for c in surface.aperture_center_mm or (0, 0)), place.z_mm), float(surface.clear_semi_diameter_mm))
+              for surface, place in zip(rx.surfaces, at) if surface.label in physical]
+    finite = rx.object is not None and rx.object.distance_mm is not None and not rx.object.infinite
+    start = (0.0, 0.0, -float(rx.object.distance_mm) if finite else -_OBJECT_AT_INFINITY_MM)  # type: ignore[union-attr, arg-type]
+    legs = [(start, stands[0][0], stands[0][1]), *((a, b, min(ra, rb)) for (a, ra), (b, rb) in zip(stands, stands[1:]))]
+    centre, normal = image.vertex_mm, image.frame.axis
+    free = []
+    for begin, end, wide in legs:
+        step = sub(end, begin)
+        length = norm(step)
+        if length == 0.0:
+            continue
+        along = tuple(c / length for c in step)
+        aside = _cross(along, min(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), key=lambda e: abs(_dot(e, along))))
+        aside = tuple(c / norm(aside) for c in aside)
+        other = _cross(along, aside)
+        rel = sub(begin, centre)
+        rims = [tuple(r + wide * (math.cos(turn) * a + math.sin(turn) * b) for r, a, b in zip(rel, aside, other))
+                for turn in (2.0 * math.pi * k / _TUBE_SIDES for k in range(_TUBE_SIDES))]
+        way = -_dot(rel, along)
+        if 0.0 <= way <= length and norm(tuple(r + way * a for r, a in zip(rel, along))) <= wide:
+            free.append(0.0)
+            continue
+        for one, two in zip(rims, (*rims[1:], rims[0])):
+            side = (one, two, tuple(a + b for a, b in zip(two, step)), tuple(a + b for a, b in zip(one, step)))
+            cuts = []
+            for a, b in zip(side, (*side[1:], side[0])):
+                low, high = _dot(a, normal), _dot(b, normal)
+                if (low < 0.0) != (high < 0.0):
+                    part = low / (low - high)
+                    cuts.append(tuple(p + part * (q - p) for p, q in zip(a, b)))
+            if len(cuts) == 2:
+                free.append(_from_origin(*cuts))
+    return min(free, default=None)
+
+
+def _from_origin(a, b) -> float:
+    """The distance of the origin from the segment between two points."""
+
+    way = sub(b, a)
+    square = _dot(way, way)
+    nearest = min(max(-_dot(a, way) / square, 0.0), 1.0) if square else 0.0
+    return norm(tuple(p + nearest * w for p, w in zip(a, way)))
 
 
 def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
@@ -123,7 +225,10 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
                            "optical_model_id": member.model_id, "nominal_pose": member.pose})
     observations = []
     image_z = imported.report["image_plane_z_mm"]
-    if image_z is not None:
+    if rx.leaves_axis:
+        observations, notes = _tilted_image(rx, imported, details)
+        carried += notes
+    elif image_z is not None:
         mirrors = [surface for surface in rx.surfaces if surface.is_mirror]
         reversed_axis = len(mirrors) % 2
         if len(mirrors) == 2 and Decimal(image_z) <= Decimal(details["M1"]["z_mm"]):
@@ -165,6 +270,8 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
         "system_aperture": aperture,
     }
     project = ProjectDocumentV2.model_validate(payload)
+    if rx.leaves_axis:
+        follow_sequence(project, imported)
     vignetting = validate_aperture(project, imported)
     if vignetting is None:
         return project

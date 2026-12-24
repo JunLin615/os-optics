@@ -7,8 +7,10 @@ format.
 
 Conventions (binding for every adapter):
 
-* **Sequential and coaxial.** Surfaces use a common coordinate frame with an initial propagation direction of +Z.
-  Reflection reverses the propagation direction. An adapter diagnoses unsupported decentres, tilts and coordinate breaks.
+* **Sequential.** Surfaces use a common coordinate frame with an initial propagation direction of +Z. Reflection reverses
+  the propagation direction. A coordinate break (``IrBreak``, ``IrSurface.breaks_before`` and
+  ``Prescription.breaks_before_image``) decentres and turns the frame of every row after it (``placement.py``). An adapter
+  that does not read decentres and tilts diagnoses them.
 * **Lengths in millimetres.** An adapter converts the file's unit to mm exactly (``to_mm``: 1 in = 25.4 mm, 1 cm = 10 mm,
   1 m = 1000 mm) and keeps every value an exact ``Decimal`` -- never a binary float.
 * **Radius sign.** ``radius_mm`` is the signed vertex radius of curvature, positive when the centre of curvature lies
@@ -28,7 +30,8 @@ Conventions (binding for every adapter):
 * **Apertures.** ``clear_semi_diameter_mm`` is the radius of the surface's clear aperture (required: it is never
   guessed); ``mechanical_semi_diameter_mm`` optionally gives the surface's own mechanical edge (the radius it is edged
   to; the element's outline is the largest of them). An explicit ``profile_semi_diameter_mm`` ends the curved
-  profile earlier, with a constant-sag land out to the stated mechanical edge.
+  profile earlier, with a constant-sag land out to the stated mechanical edge. A mirror can use a section of its surface
+  only, and an aperture in air can open beside the axis: ``clear_half_widths_mm`` makes the clear aperture a rectangle and ``aperture_center_mm`` moves it off the vertex.
 * **Declared ranges.** ``edge_limits`` optionally states what the author expects of the elements: the glass thickness at
   the edge and each surface's mechanical over clear semi-diameter. An element outside them is refused (``lowering.py``).
 * **Stop.** ``is_stop`` marks the aperture stop. A stop on a plane with air on both sides is an opaque plate with a
@@ -277,6 +280,29 @@ class IrSagShape:
 
 
 @dataclass(frozen=True)
+class IrBreak:
+    """A coordinate break: it moves the frame of the rows after it and has no optical effect of its own (``placement.py``).
+
+    Tilts are right-handed, in degrees, each about the axis the earlier ones already turned. ``tilts_first`` False: decentre
+    X and Y, then tilt about X, Y, Z. True: tilt about Z, Y, X, then decentre along the turned axes. ``thickness_mm`` is
+    applied last, along the new Z axis."""
+
+    label: str
+    location: SourceLocation
+    decenter_x_mm: Decimal = Decimal(0)
+    decenter_y_mm: Decimal = Decimal(0)
+    tilt_x_deg: Decimal = Decimal(0)
+    tilt_y_deg: Decimal = Decimal(0)
+    tilt_z_deg: Decimal = Decimal(0)
+    tilts_first: bool = False
+    thickness_mm: Decimal = Decimal(0)
+
+    @property
+    def moves_only_along_z(self) -> bool:
+        return not (self.decenter_x_mm or self.decenter_y_mm or self.tilt_x_deg or self.tilt_y_deg or self.tilt_z_deg)
+
+
+@dataclass(frozen=True)
 class IrSurface:
     """One real surface (module docstring for every convention)."""
 
@@ -303,6 +329,16 @@ class IrSurface:
     profile_semi_diameter_mm: Decimal | None = None
     profile_location: SourceLocation | None = None
     mechanical_location: SourceLocation | None = None
+    breaks_before: tuple[IrBreak, ...] = ()  # between the previous row's spacing and this vertex
+    #: A rectangular clear aperture along the surface's X and Y; ``clear_semi_diameter_mm`` is then its half diagonal.
+    clear_half_widths_mm: tuple[Decimal, Decimal] | None = None
+    aperture_center_mm: tuple[Decimal, Decimal] | None = None  # of the clear aperture, from the vertex; ``None``: centred
+
+    @property
+    def is_section(self) -> bool:
+        """Whether the clear aperture is anything but a circle about the vertex."""
+
+        return self.clear_half_widths_mm is not None or self.aperture_center_mm is not None
 
     @property
     def is_plane(self) -> bool:
@@ -396,6 +432,20 @@ class Prescription:
     field_weights: tuple[Decimal, ...] = ()  # per-field merit weights in source order
     aperture_location: SourceLocation | None = None  # location of the declared system aperture, including float by stop
     wavelengths_air_nm: tuple[Decimal, ...] = ()  # original air wavelengths before conversion and vacuum rounding
+    breaks_before_image: tuple[IrBreak, ...] = ()  # between the last surface's spacing and the image vertex
+
+    @property
+    def has_breaks(self) -> bool:
+        """Whether a coordinate break moves any row off the common axis."""
+
+        return bool(self.breaks_before_image) or any(s.breaks_before for s in self.surfaces)
+
+    @property
+    def leaves_axis(self) -> bool:
+        """Whether the light can leave the common axis: a coordinate break, or a mirror of which an off-axis section is used.
+        The order of the rows is then checked on the traced light instead of on positions along the axis."""
+
+        return self.has_breaks or any(s.is_section for s in self.surfaces)
 
 
 __all__ = [
@@ -415,6 +465,7 @@ __all__ = [
     "CoatingRef",
     "ConstantIndexDefinition",
     "EdgeLimits",
+    "IrBreak",
     "IrSagShape",
     "IrSurface",
     "MaterialDefinition",

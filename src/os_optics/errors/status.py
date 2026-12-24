@@ -235,6 +235,8 @@ class OmittedPart(StrEnum):
     SOURCE_NOT_DERIVED = "SOURCE_NOT_DERIVED"
     #: Power coupled into resonator modes above the highest mode order resolved.
     UNRESOLVED_MODES = "UNRESOLVED_MODES"
+    #: The photocurrent of light on a detector at a wavelength its quantum-efficiency table does not cover.
+    WAVELENGTH_OUTSIDE_QE_TABLE = "WAVELENGTH_OUTSIDE_QE_TABLE"
 
 
 #: The accounting parts of ``OmittedPart``: left out by a stated level, they change no state or status; a target whose

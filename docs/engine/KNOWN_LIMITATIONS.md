@@ -162,7 +162,7 @@ behind it. Section letters are kept so that references to them stay valid.
   geometric pupil-sample basis when it has no valid Gaussian state) and is analysed. Extended emitters are not fields. Partial coherence and image simulation are not modelled.
   One request names at most 32 fields and a launch grid of at most 256. See [the routes for more](THROUGH_FOCUS.md#many-fields-or-a-dense-pupil).
 * **Sensor imaging.** `project sensor-imaging` and `results sensor-imaging` follow direct light from infinity through refracting faces in order. Mirrors, gratings, freeform and
-  toroidal faces, gradient or birefringent media, ghosts, scattered light and pixel response are outside the model. A field counts as blocked only when circular
+  toroidal faces, gradient or birefringent media, ghosts and scattered light are outside the model. A field counts as blocked only when circular
   apertures or flat circular absorbers are proven to stop all of it. Otherwise a field without light stays unknown. See [its limits](SENSOR_IMAGING.md#not-covered).
 * **Central obstruction.** A chief ray on a central obstruction transmits the annulus with its exact Gaussian power; behind it the annulus is traced as geometric
   rays with the chief ray as reference axis, bounded paraxially by the envelope of the unobstructed Gaussian beam and by the image of the opening that cut it.

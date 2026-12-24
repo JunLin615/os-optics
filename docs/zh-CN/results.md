@@ -36,8 +36,9 @@ os-optics project verify run
 改按倾斜镜面的投影面积分配后，两个强衍射级次的功率分别增加和减少约 9.5%。即使级次功率标为 `KNOWN`，也依赖这项模型假设。
 
 对于 LCOS，`arrays.summary.reflection_matrix` 表示各驱动级使用完整的偏振响应矩阵，
-`arrays.summary.subpixel_field` 记录像素内的场采样。使用功率结果前，请检查
-`arrays.summary.validity.normalization_unresolved`。若出现 `OUTPUT_POWER_OUTSIDE_BUDGET`，
+`arrays.summary.subpixel_field` 记录像素内的场采样。使用任何调制器的功率结果前，请检查
+`arrays.summary.validity.normalization_unresolved`。若出现 `QUADRATURE_NOT_CONVERGED`，
+说明该光场能够传播的光太少，其功率标度无法确定到 1% 以内。若出现 `OUTPUT_POWER_OUTSIDE_BUDGET`，
 说明积分功率为负，或比器件送出的功率高出 0.2% 以上。受影响的结果只能作为估算值。
 详见[调制器输出参考](../engine/RESULTS_AND_EXPORT.md#modulator-field)。
 

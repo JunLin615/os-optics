@@ -48,7 +48,8 @@ Mirrors. A reflector (``SURFACE_SEQUENCE`` whose reflecting surface is the last 
 arriving on the side its local +Z faces, ``PARAXIAL_REFLECTOR_BACK_FACE`` otherwise. Curved: ``((1, 0), (-2 / R, 1))`` at its
 vertex (``R > 0`` is concave, focal length ``R / 2``), its local Z along the axis (``PARAXIAL_CURVED_REFLECTOR_TILTED``
 otherwise). Plane: the identity, at any tilt, folding the axis by the law of reflection. A reflector the light reaches
-through other surfaces of its element is refused (``PARAXIAL_REFLECTOR_BEHIND_SURFACES``), and so is a ``SURFACE_SET``.
+through other surfaces of its element is refused (``PARAXIAL_REFLECTOR_BEHIND_SURFACES``), and so is a ``SURFACE_SET``,
+but for one mirror face about its own axis (an off-axis section): its first-order numbers are its parent surface's.
 With a reflector in the request the light starts along the light's direction; assumed, it arrives along the first element's
 axis for a curved first mirror (normal incidence), as the mirror image of the direction to the next element for a plane
 first mirror, or from the first element to the next. The axis is then followed element by
@@ -107,7 +108,7 @@ from .._vendor.shared_contracts.optical_design import OpticalRoleV1
 from ..contracts.materials import UniaxialMaterial
 from ..math.exact_trig import asin
 from .catalog import load_project
-from .compile import IDENTITY, PARAXIAL_SURFACE_NOT_SUPPORTED, CompiledElement, Matrix, ParaxialSurfaceNotSupported, _multiply, paraxial_matrix, reflecting_surface, surrounding_index
+from .compile import IDENTITY, PARAXIAL_SURFACE_NOT_SUPPORTED, CompiledElement, Matrix, ParaxialSurfaceNotSupported, _multiply, paraxial_matrix, reflecting_surface, reflector_vertex_z_mm, surrounding_index
 from .lowering import lower_project
 
 class ParaxialErrorCode(StrEnum):
@@ -556,7 +557,7 @@ def _place_reflector(walk: _AxisWalk, instance_id: str, element: CompiledElement
         raise _refuse(REFLECTOR_BEHIND_SURFACES, f"{who} surface {surface.surface_id} is a reflector the light reaches through other surfaces of "
                       "the element: the paraxial analysis takes a reflector on the element's outer +Z face", where)
     normal = axes[2]
-    vertex = _add(origin, normal, float(Decimal(surface.vertex_z_mm)))
+    vertex = _add(origin, normal, reflector_vertex_z_mm(surface))
     along, off = walk.locate(vertex)
     if tolerance.off(off):
         raise _off_axis(instance_id, element, f"has its reflecting vertex {off:.6g} mm off the optical axis ({tolerance.lateral_text()})")
@@ -586,7 +587,7 @@ def _place_element(walk: _AxisWalk, instance_id: str, element: CompiledElement, 
                    axis: str | None, wavelength_nm: float, frame_reference: str, tolerance: CoaxialTolerance) -> _Placed:
     """One element (a component, or a compound member) on the current stretch of the axis."""
 
-    if element.model_kind in ("SURFACE_SET", "FACET_SOLID"):
+    if element.model_kind in ("SURFACE_SET", "FACET_SOLID") and reflecting_surface(element) is None:
         raise _refuse(ELEMENT_UNSUPPORTED, f"{element.identity.name} is a {element.model_kind} element: its surfaces need not be coaxial, so it has "
                       "no paraxial matrix", _where(instance_id, element))
     if reflecting_surface(element) is not None:
@@ -889,7 +890,7 @@ def _lay_out(project: Any, ids: Sequence[str], wavelength_nm: float, axis: str |
             frame_label = f"{ids[0]} member {stations[0][0].member_id}"
         lead = reflecting_surface(stations[0][0])
         if lead is not None:
-            first = _add(stations[0][1], stations[0][2][2], float(Decimal(lead.vertex_z_mm)))
+            first = _add(stations[0][1], stations[0][2][2], reflector_vertex_z_mm(lead))
     # the light path: the named source, else the Project's source on the line through the first element (the same verdict either way)
     notes: list[Mapping[str, Any]] = list(set_aside or ())
     if source is not None:

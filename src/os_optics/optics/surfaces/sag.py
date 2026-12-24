@@ -34,7 +34,8 @@ the Gaussian beam model (``principal_curvatures`` returns ``None``; the tracer i
 Every function below computes exactly what it did before when ``L = 0``.
 
 Two-variable shapes (``SurfaceG.freeform``: Zernike, XY polynomial, biconic, toroid) are ``freeform.py``: the functions below
-that take ``(a, b)`` hand such a surface over to it; ``transverse_s`` and the functions of ``s`` alone never see one.
+that take ``(a, b)`` hand such a surface over to it. Of the functions of ``s`` alone, ``sag`` and ``sag_ds`` accept the one such
+shape that is a function of ``s``: an XY polynomial of equal ``x^2`` and ``y^2`` terms, which adds ``A_2 s``.
 """
 
 from __future__ import annotations
@@ -85,12 +86,21 @@ def _poly(surf: SurfaceG, s: Array, order: int) -> Array:
     return total
 
 
+def _radial_a2(surf: SurfaceG) -> float:
+    a2 = freeform.radial_quadratic(surf)
+    if a2 is None:
+        raise ValueError(f"{surf.surface_id}: a two-variable sag is not a function of the radius")
+    return a2
+
+
 def sag(surf: SurfaceG, s: Array) -> tuple[Array, NDArray[np.bool_]]:
     """Sag ``z(s)`` and the domain mask (``z`` is NaN outside the domain)."""
     big_s, ok = sqrt_term(surf, s)
     z = surf.curvature * s / (1.0 + big_s)
     if surf.coefficients:
         z = z + _poly(surf, s, 0)
+    if surf.freeform is not None:
+        z = z + _radial_a2(surf) * s
     if surf.linear != 0.0:
         z = z + surf.linear * np.sqrt(s)
     return np.where(ok, z, np.nan), ok
@@ -102,6 +112,8 @@ def sag_ds(surf: SurfaceG, s: Array, big_s: Array) -> Array:
         base = np.where(big_s > 0.0, surf.curvature / (2.0 * np.where(big_s > 0.0, big_s, 1.0)), np.inf)
     base = np.where(surf.curvature == 0.0, 0.0, base)
     total = base + (_poly(surf, s, 1) if surf.coefficients else 0.0)
+    if surf.freeform is not None:
+        total = total + _radial_a2(surf)
     if surf.linear != 0.0:  # d(L sqrt(s)) / ds, infinite at the apex
         with np.errstate(divide="ignore", invalid="ignore"):
             total = total + np.where(s > 0.0, surf.linear / (2.0 * np.sqrt(np.where(s > 0.0, s, 1.0))), np.inf)

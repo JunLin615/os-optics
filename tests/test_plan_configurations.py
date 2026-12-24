@@ -118,10 +118,10 @@ def inputs(catalog: str | None = None, *, mechanical: bool = True) -> list[str]:
 
 def expected_next(plan_dir: str, catalog: str | None = None, *, drawable: bool) -> list[list[str]]:
     """The summary's commands of a plan derived with the fixture mechanical document (and ``catalog``): show, check,
-    view (left out with ``--catalog``: it has none), draw when available, purchase BOM."""
+    view (with the same ``--catalog``), draw when available, purchase BOM."""
 
     p = command_path(plan_dir)
-    view = [] if catalog else [["os-optics", "view", p, *inputs()]]
+    view = [["os-optics", "view", p, *inputs(catalog)]]
     draw = [[*PLAN, "draw", p, "--out", "DRAWING_DIR", *inputs(catalog)]] if drawable else []
     return [[*PLAN, "show", p, "--items", *inputs(catalog)], [*PLAN, "check", p, *inputs(catalog)], *view,
             *draw,
@@ -213,7 +213,7 @@ def test_derive_of_a_project_with_configurations_reports_its_base_geometry(zoom)
         assert result["drawable"] is False and result["drawing_refusal"] == "DRAWING_NOTHING_TO_DIMENSION"
         assert result["remedy"] == "REPLACE_WITH_CATALOG_OPTIC"
         assert all(command[:4] != [*PLAN, "draw"] for command in result["next_argv"])
-    assert "catalog import" in zoom.derived["next_note"]  # view has no --catalog: the missing input is named
+    assert "catalog import" not in zoom.derived.get("next_note", "")  # view takes the same --catalog (#160)
     assert len(zoom.derived["next"]) == len(nxt) and all(parses(command) for command in nxt)
 
 

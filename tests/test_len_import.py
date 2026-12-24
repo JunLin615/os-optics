@@ -69,7 +69,6 @@ def test_archive_project_traces_to_reference_foci_and_image_heights(tmp_path):
 @pytest.mark.parametrize(("old", "new", "code", "row", "command"), [
     ("RD 25.907", "TY 1", "UNSUPPORTED_FEATURE", 9, "TY"),
     ("GLA SK4", "GLA MOD X 1.60", "UNSUPPORTED_FEATURE", 10, "GLA"),
-    ("AP CHK 8.7071934", "AP 8.7071934", "UNSUPPORTED_FEATURE", 11, "AP"),
     ("AP CHK 8.7071934", "AP CHK nan", "VALUE_INVALID", 11, "AP"),
     ("AP CHK 8.7071934", "AP CHK -1", "VALUE_INVALID", 11, "AP"),
     ("TH 5.083", "TH -5.083", "THICKNESS_INVALID", 12, "TH"),
@@ -84,6 +83,13 @@ def test_rejects_unsupported_or_malformed_input_at_source(old, new, code, row, c
         read_len(SOURCE.replace(old, new, 1))
     problem = err.value.problems[0]
     assert (problem.code, problem.location.row, problem.location.column) == (code, row, command)
+
+
+def test_an_aperture_the_file_does_not_check_still_bounds_the_element():
+    rx = read_len(SOURCE.replace("AP CHK 8.7071934", "AP 8.7071934", 1))
+    assert rx.surfaces[0].clear_semi_diameter_mm == Decimal("8.7071934")
+    (warning,) = rx.warnings
+    assert (warning.code, warning.location.row) == ("APERTURE_NOT_CHECKED", 11)
 
 
 def test_units_finite_conjugate_asphere_and_quotes():

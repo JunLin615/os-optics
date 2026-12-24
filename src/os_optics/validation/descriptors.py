@@ -384,16 +384,17 @@ DETECTION_BASIS = ("photodetector on the observation plane (Observation.detectio
                    "stated bandwidth; lock-in: rms fundamental of the modulated current over the noise in the output filter's "
                    "noise-equivalent bandwidth")
 DETECTION_VALIDITY = ("UNKNOWN (DETECTION_QUANTITY_UNAVAILABLE, with the reason) when the detector does not state what the "
-                      "quantity needs (PARAMETER_NOT_STATED), the light holds a wavelength outside the quantum-efficiency table, "
-                      "the plane has no traced light of known power while light may arrive, its power is out of model scope or "
-                      "its bounds were not computed (PLANE_POWER_NOT_KNOWN), the peak photocurrent is above the "
+                      "quantity needs (PARAMETER_NOT_STATED), all the light lies outside the quantum-efficiency table "
+                      "(WAVELENGTH_OUTSIDE_QE_TABLE), the plane has no traced light of known power while light may arrive "
+                      "(PLANE_POWER_NOT_KNOWN), the peak photocurrent is above the "
                       "detector's stated saturation current (PHOTOCURRENT_ABOVE_LINEAR_RANGE), the modulation lies above the "
                       "detector's bandwidth (MODULATION_ABOVE_DETECTOR_BANDWIDTH: above the -3 dB frequency of a first-order "
                       "response, or 2/pi of a noise-equivalent bandwidth), or the lock-in's filter averages over fewer than 10 "
-                      "modulation periods per time constant (LOCK_IN_AVERAGING_TOO_SHORT). On a lit plane whose power is BOUNDED "
-                      "or UNKNOWN the value is computed from the traced light and value_basis['value'] says what it is: where the "
-                      "light that may add is bounded and the linear range holds for it, the target is graded on the interval the "
-                      "quantity lies in; else a LOWER_BOUND decides a minimum it meets and a maximum it exceeds, an UPPER_BOUND "
+                      "modulation periods per time constant (LOCK_IN_AVERAGING_TOO_SHORT). OUT_OF_MODEL_SCOPE without a value where the "
+                      "plane's power is. On a lit plane whose power is BOUNDED or UNKNOWN, or where the table covers part of the "
+                      "light, the value is computed from the traced light it covers and value_basis['value'] says what it is: "
+                      "where the light not counted is bounded and the linear range holds for it, the target is graded on the "
+                      "interval the quantity states (interval); else a LOWER_BOUND decides a minimum it meets and a maximum it exceeds, an UPPER_BOUND "
                       "the reverse, and an ESTIMATE leaves the target INDETERMINATE")
 
 

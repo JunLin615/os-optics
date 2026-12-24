@@ -492,8 +492,9 @@ def _scoped_detection(o: ObservationResult, named: list[Mapping[str, Any]]) -> A
     (``LIGHT_QUANTITIES``) and has a value carries an ``ESTIMATE`` with the checks of the light the detector reads (its
     contributions' sources and wavelengths: those arrivals, and the plane's sampled light where a sampled line is among
     them; every arrival and line read: the plane total's checks), merged into ``value_basis["value"]``. A detector that reads
-    only light no finding reaches stays unmarked; the bandwidths and the dark noise are not marked. ``power_state`` stays
-    the plane's (it says what the Engine computed)."""
+    only light no finding reaches stays unmarked; the bandwidths and the dark noise are not marked. A marked quantity states
+    no ``interval``: its ends are proven under a model that is outside its validity there. ``power_state`` stays the
+    plane's (it says what the Engine computed)."""
 
     from ..validation.detection import LIGHT_QUANTITIES
 
@@ -508,7 +509,8 @@ def _scoped_detection(o: ObservationResult, named: list[Mapping[str, Any]]) -> A
     if not checks:
         return detection
     quantities = tuple(
-        q.model_copy(update={"value_basis": {**(q.value_basis or {}), "value": _with_checks(basis_of(q, "value"), checks)}})
+        q.model_copy(update={"value_basis": {**(q.value_basis or {}), "value": _with_checks(basis_of(q, "value"), checks)},
+                             "interval": None})
         if q.name in LIGHT_QUANTITIES and q.value is not None else q for q in detection.quantities)
     return detection.model_copy(update={"quantities": quantities})
 

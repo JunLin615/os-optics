@@ -1030,7 +1030,7 @@ leaves such a crossing out is refused with `PARAXIAL_ELEMENT_CROSSED_AGAIN`, whi
 `PARAXIAL_BIREFRINGENT_ELEMENT` (an element holding a crystal: its ordinary and extraordinary waves see different matrices),
 `PARAXIAL_REFLECTOR_BACK_FACE`, `PARAXIAL_CURVED_REFLECTOR_TILTED`, `PARAXIAL_REFLECTOR_BEHIND_SURFACES` (a second-surface
 mirror), `PARAXIAL_REFLECTOR_REPEATED`, `PARAXIAL_LIGHT_DIRECTION_AMBIGUOUS` (sources on the line through the first element
-that emit in different directions: name one), `PARAXIAL_NOT_COAXIAL`, `PARAXIAL_ORDER_INVALID`, and `PARAXIAL_ELEMENT_UNSUPPORTED` for a `SURFACE_SET` element or an
+that emit in different directions: name one), `PARAXIAL_NOT_COAXIAL`, `PARAXIAL_ORDER_INVALID`, and `PARAXIAL_ELEMENT_UNSUPPORTED` for a `SURFACE_SET` element (but a single mirror face about its own axis, which counts as its parent mirror) or an
 axicon.
 
 ```python
@@ -1639,7 +1639,9 @@ stated. Light left out as negligible may still reach the detector: a target on `
 the interval that light leaves (as steady current it lowers `lock_in_snr`, as signal it raises it); on a plane whose power is
 an upper end (a share taken before it, an annular beam counted whole) the `detector_snr` interval starts at the SNR of the
 least power the plane's entry allows, below the traced value, and a target is graded on that interval whether or not light
-was left out as negligible (that light only widens its upper end). Where that light may
+was left out as negligible (that light only widens its upper end). Each quantity states its interval (`interval`). Light at a
+wavelength outside the quantum-efficiency table leaves the photocurrent of the covered light as a lower bound, with the most
+the rest may add (a quantum efficiency of 1), and widens the intervals by it. Where that light may
 pass the saturation current or be chopped above the bandwidth, the target names the open check in `validity` and is graded
 only on what holds without the detector model. Quantities read from a sample's sampled rays carry `sampling_relative_sigma`.
 
@@ -1961,12 +1963,19 @@ JSON callers.
 elements, sources and observation planes at their design poses, drawn as the run's Optical Simulation View draws them,
 and each source's nominal beam axis, with a GLB (`optical_layout.glb`). Nothing is traced: the layout holds no beam path,
 power, result status or target result (only the design inputs it draws, such as a model's status or an observation
-plane's target ids). The nominal axis runs from the source along its emission axis to the surfaces it meets; it turns
-at mirrors (law of reflection) and ideal thin lenses, goes straight through a surface that transmits where that needs no
-refractive index (the same medium on both sides, or normal incidence) and ends where it would need one or a trace
-(`NOT_FOLLOWED`: oblique refraction, a grating, a crystal), at an absorbing plane or the back of a mirror (`ABSORBED`), when
-it meets one surface a third time (`RETURNS`), or as it leaves the design (`FREE`). Where it is followed it is the start of
-the chief ray a run traces from that source. The JSON API provides it before the Project has a complete run.
+plane's target ids). The nominal axis runs from the source along its emission axis to the surfaces it meets, at the
+source's first wavelength. It turns at mirrors (law of reflection) and ideal thin lenses and refracts between two media by
+Snell's law. In a uniaxial crystal it is the ordinary wave: light polarized as the extraordinary wave walks off it. Through a
+gradient-index rod it is the ray's own curve, drawn as the chord between its faces. At a diffraction grating it follows one stated order: the one named in
+`grating_orders` (`json_api.project_layout(project, grating_orders={"G1": -1})`, by the grating's instance id), else the only
+stated order that propagates, else the one its response table gives most light, else the only one besides order 0. The axis then
+lists the orders it took (`grating_orders`: `surface_id` and `order`). An instance id that is not a grating, or an order the
+grating does not state, gives `LAYOUT_INVALID`. The axis ends at a grating that leaves the order open, and wherever else its
+direction would need a trace (`NOT_FOLLOWED`), at an absorbing plane or the back of a mirror (`ABSORBED`), when it meets one
+surface a third time (`RETURNS`), or as it leaves the design (`FREE`). Where it is followed it is the start of a chief ray a
+run traces from that source: the first one, or at a grating the one of that order. To put a part on the axis, take a point and
+the direction of the leg after the element from `points_mm` and `display_extension_to_mm`. The JSON API provides the layout
+before the Project has a complete run.
 
 `os_optics.local.json_api` (`opensci.local_json_api` 1.9, `capabilities()["json_api_version"]`) answers every call with JSON-safe data.
 `json_api.capabilities()["json_api_methods"]` lists its methods, and `json_api.call_method(method, params, file_map=...,
@@ -2154,8 +2163,19 @@ customer-owned optics; the search budget comes from the current policy). A flag 
 flag one field of the recorded table, and `--no-inherit` uses only the flags given. Standard error names the settings kept.
 
 A plan puts the Project's design +Z axis along lab height. Design items the plan does not mount are checked against the
-board by their origins (`PLACEMENT_BELOW_BOARD`, an error; `PLACEMENT_OUTSIDE_BOARD` and `PLACEMENT_ABOVE_HEIGHT_RANGE`,
-warnings, whose `details.changes` name what can clear them). Light sources may stand beside the board. With no optic
+board (`_placement_findings` in `assembly_plan/interfaces.py`, `tests/test_plan_placement.py`).
+`PLACEMENT_BELOW_BOARD`, an error, judges the body of an item that reserves an envelope: the corners of its box or
+polyhedron, else the cylinder (the reserved envelope is a cylinder about local Z, wider than a square part). The body is
+below when it enters the board rectangle under lab z = 0, tested by separating directions, or reaches under the board's
+underside anywhere. An item without an envelope is judged by its origin. `details.judged_by`, `body_z_mm` and
+`below_by_mm` state the basis and the extent. `PLACEMENT_OUTSIDE_BOARD` and `PLACEMENT_ABOVE_HEIGHT_RANGE`, warnings,
+judge the origin: where the item stands and where the beam passes. Light sources may stand beside the board.
+`details.changes` names only what can clear a finding: `BOARD` when a catalog board holds the chains' hardware and every
+other non-source origin with the edge margin after a recentring `set_board`; `CUSTOMER_TABLE` when a table of
+`MAX_TABLE_SIZE_MM` a side does (`customer_table_min_size_mm` is a size that derive lays the design out on: with
+hardware it counts the reserved envelopes and one hole pitch, because the holders stand on the holes);
+`BEAM_HEIGHT` when a height within the policy range clears it without causing the opposite finding. The messages of the
+finding rules are fixed: a stored revision with another message does not load. With no optic
 to mount, `derive` sizes and centres the board on the XY span of the non-source origins, using all origins only when
 every part is a light source. On the anchor-only path, an explicit `--beam-height-mm` outside the mechanical policy's
 inclusive range is refused before writing a revision (`PROJECT_REJECTED`, with the requested and supported heights).

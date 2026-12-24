@@ -17,7 +17,8 @@ from os_optics.contracts import CircularAperture, SphereSurface
 from os_optics.contracts.optics import RefractInteraction
 from os_optics.results.direct_pupil import direct_pupil
 from os_optics.results.train_geometry import train_geometry
-from os_optics.scene.model import ApertureG, InteractionG, SurfaceG
+from os_optics.scene.model import ApertureG, FreeformG, InteractionG, SurfaceG
+from os_optics._vendor.shared_contracts.common.sag_shapes import SagForm
 
 from test_radiometry import _request, _slab, _stop
 from test_sag_surfaces import sag
@@ -631,3 +632,31 @@ def test_only_a_decentred_element_opens_a_common_axis_pair_to_each_other():
 def test_the_summary_names_the_contacts_it_leaves_out():
     summary = train_geometry(train(face("a", 0.0), face("b", 3.0)))["summary"]
     assert summary["status"] == "CLEAR" and summary["not_compared"] == ["ELEMENT_SIDES", "STOP_PLATE_PAIRS"]
+
+
+def _r2(a2, scale=0.5):
+    return FreeformG(SagForm("XY_POLYNOMIAL", scale=scale, terms=((2, 0, a2 / scale**2), (0, 2, a2 / scale**2))), "XY_POLYNOMIAL")
+
+
+@pytest.mark.parametrize("c, k, a2, turns", [(0.0, 0.0, 0.01, False), (0.02, -1.0, -0.004, False), (0.02, -1.0, -0.01, False), (0.03, 0.5, -0.0155, True)])
+def test_an_r2_term_adds_to_the_profile(c, k, a2, turns):
+    r = 10.0
+    lens = face("a", 0.0, c, k=k, r=r, freeform=_r2(a2)), face("b", 8.0)
+    g = train_geometry(train(*lens))
+    first, gap = g["surface_validity"][0], g["gaps"][0]
+    x = np.linspace(0.0, r, 200001)
+    y = profile(c, k, (), x) + a2 * x * x
+    assert first["status"] == "VALID" and first["vertex_curvature_per_mm"] == pytest.approx(c + 2 * a2, abs=1e-15)
+    assert (first["polynomial_terms"], first["highest_order"]) == (1, 2)
+    steepest = math.degrees(math.atan(np.abs(np.gradient(y, x)).max()))
+    assert first["clear_aperture"]["steepest_slope"]["value_deg"] == pytest.approx(steepest, abs=1e-3)
+    assert gap["clear_aperture"]["minimum"]["value_mm"] == pytest.approx((8.0 - y).min(), abs=1e-8)
+    assert gap["clear_aperture"]["maximum"]["value_mm"] == pytest.approx((8.0 - y).max(), abs=1e-8)
+    turning = first["turning_points"]
+    assert turning["complete"] and len(turning["radii_mm"]) == turns
+    if turns:
+        # c / S + 2 A2 = 0
+        assert turning["radii_mm"][0] == pytest.approx(math.sqrt((1 - (c / (2 * a2)) ** 2) / ((1 + k) * c * c)), abs=1e-9)
+    unequal = SagForm("XY_POLYNOMIAL", scale=1.0, terms=((2, 0, a2), (0, 2, 2 * a2)))
+    refused = train_geometry(train(replace(lens[0], freeform=FreeformG(unequal, "XY_POLYNOMIAL")), lens[1]))["surface_validity"][0]
+    assert refused["status"] == "UNSUPPORTED" and "freeform" in refused["reason"]
