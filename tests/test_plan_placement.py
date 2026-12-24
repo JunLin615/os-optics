@@ -330,6 +330,8 @@ def test_outside_levers_clear_the_finding(tmp_path, projects):
     (finding,) = placement(head.findings)
     assert (finding.code.value, finding.item_ids, finding.severity.value) == (OUTSIDE, ("brd-1", "opt-1"), "WARNING")
     assert finding.details["outside_by_mm"] == pytest.approx(25.0) and finding.details["outside_axes"] == ["x"]
+    # (#143: a catalog board beyond the derive's --max-board-size-mm still holds it, and the edit may choose it)
+    assert finding.details["changes"] == ["BOARD", "CUSTOMER_TABLE", "PROJECT_POSE"]
     op = json.dumps({"op": "set_board", "opensci_sku": BOARD_300, "recentre": True})
     code, doc, _ = run("assembly", "plan", "edit", str(plan), "--op", op, "--catalog", fcat)
     assert code == 0 and finding.finding_id not in ids(doc["findings"]) and not placement(doc["findings"])
@@ -346,7 +348,9 @@ def test_outside_levers_clear_the_finding(tmp_path, projects):
     assert set(outside) == {"cmp-3", "cmp-4"}
     for f in outside.values():
         assert f.severity.value == "WARNING" and f.details["outside_by_mm"] == pytest.approx(1545.0)
-        assert f.details["outside_axes"] == ["x"] and f.details["changes"] == ["BOARD", "CUSTOMER_TABLE", "PROJECT_POSE"]
+        # (#143: no catalog board holds the mirrors' 3.2 m span; a customer table of the stated size does)
+        assert f.details["outside_axes"] == ["x"] and f.details["changes"] == ["CUSTOMER_TABLE", "PROJECT_POSE"]
+        assert 3240.0 < f.details["customer_table_min_size_mm"][0] <= 3400.0
     below = ids(placement(doc["findings"], BELOW))
     code, doc, _ = run("assembly", "plan", "derive", str(stored_project(keck)), "--from", str(keck), "--customer-table", "3400", "400",
                        "--catalog", str(KECK[1]))

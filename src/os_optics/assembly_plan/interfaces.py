@@ -32,7 +32,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from .._vendor.shared_contracts.assembly_preview.validation import AssemblyIssueCodeV1
-from .contract import (CUSTOMER_TABLE_SKU, AssemblyPlanContentV1, ChainLinkKindV1, FindingCheckV1, FindingSourceV1, FindingV1,
+from .contract import (CUSTOMER_TABLE_SKU, MAX_TABLE_SIZE_MM, AssemblyPlanContentV1, ChainLinkKindV1, FindingCheckV1, FindingSourceV1, FindingV1,
                        ItemIdentityKindV1, ItemRoleV1, MountingV1, PlanFindingCodeV1, PlanItemV1, SettingKindV1, SupplyReasonV1,
                        SupplyV1)
 from .designations import same_board_thread
@@ -305,7 +305,9 @@ def _placement_findings(content: AssemblyPlanContentV1, board: KBoard | None, ch
     placement, except an optic on a complete chain. Origins only (no envelope, no rotation): below the board top (lab
     z = 0), outside the board rectangle (lab x 0..size_x, y 0..size_y; not a customer light source, which may stand beside
     the board) and above the policy's highest beam height. ``changes`` names what can clear each: BEAM_HEIGHT only when a
-    beam height within the policy range alone can."""
+    beam height within the policy range alone can; for an item outside the board, BOARD only when a catalog board holds
+    the span of the design items' origins within its edge margin, and CUSTOMER_TABLE only when a table of an accepted size
+    (``MAX_TABLE_SIZE_MM`` a side) does, with ``customer_table_min_size_mm`` the size that holds it."""
 
     if board is None:
         return []
@@ -314,6 +316,16 @@ def _placement_findings(content: AssemblyPlanContentV1, board: KBoard | None, ch
     board_id = content.board_item_id
     complete = {chain.optic.item_id for chain in chains if chain.complete}
     beam = float(content.frame.translation_mm[2])
+    # (the board or table a set_board edit with recentre, or a derive with --customer-table, would need: the span of the
+    # design items' origins, light sources aside as on the board, plus the edge margin on both sides; no quarter turn)
+    origins = [pose_of(i).position for i in content.items if i.design_instance_id is not None and i.placement is not None  # type: ignore[union-attr]
+               and i.supply_reason is not SupplyReasonV1.CUSTOMER_LIGHT_SOURCE]
+    margin = 2.0 * policy.board_edge_margin_mm
+    needed = ((max(p[0] for p in origins) - min(p[0] for p in origins) + margin, max(p[1] for p in origins) - min(p[1] for p in origins) + margin)
+              if origins else (margin, margin))
+    board_holds = any(needed[0] <= b.size_x_mm + SIZE_TOL and needed[1] <= b.size_y_mm + SIZE_TOL for b in context.kcatalog.boards)
+    table_holds = max(needed) <= MAX_TABLE_SIZE_MM
+    outside_changes = sorted(["PROJECT_POSE"] + (["BOARD"] if board_holds else []) + (["CUSTOMER_TABLE"] if table_holds else []))
     out: list[FindingV1] = []
     for item in content.items:
         if item.design_instance_id is None or item.placement is None or item.item_id in complete:
@@ -335,7 +347,7 @@ def _placement_findings(content: AssemblyPlanContentV1, board: KBoard | None, ch
         if axes and item.supply_reason is not SupplyReasonV1.CUSTOMER_LIGHT_SOURCE:
             out.append(_finding(_I.PLACEMENT_OUTSIDE_BOARD, items, FindingCheckV1.PLAN_LAYOUT,
                                 details={**common, "outside_by_mm": math.hypot(dx, dy), "outside_axes": axes,
-                                         "changes": ["BOARD", "CUSTOMER_TABLE", "PROJECT_POSE"]}))
+                                         "customer_table_min_size_mm": [round(v, 3) for v in needed], "changes": outside_changes}))
         if z > policy.max_beam_height_mm + tol:
             above = z - policy.max_beam_height_mm
             changes = ["PROJECT_POSE"] + (["BEAM_HEIGHT"] if beam - above >= policy.min_beam_height_mm - tol else [])
