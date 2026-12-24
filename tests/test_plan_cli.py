@@ -360,3 +360,33 @@ def test_draw_of_an_imported_prescription_plan_says_there_is_nothing_to_dimensio
         code, out, err = run(*_command(argv), mechanical=None)
         assert code == 0, (argv, out, err)
     assert (tmp_path / "preview.zip").is_file()
+
+
+def test_derive_from_keeps_the_recorded_settings_unless_a_flag_changes_them(tmp_path, project_file):
+    """#163: ``derive --from PLAN`` keeps the base revision's customer table, beam height, board-size limit, time limit and
+    customer-owned optics; a flag changes one of them, and ``--no-inherit`` derives with only the flags given."""
+    from os_optics import assembly_plan as ap
+
+    base = tmp_path / "base"
+    code, _, _ = run("assembly", "plan", "derive", str(project_file), "--out", str(base), "--customer-table", "600", "450",
+                     "--table-pitch-mm", "25.4", "--table-edge-offset-mm", "12.7", "--table-thread", "1/4-20",
+                     "--beam-height-mm", "90", "--time-limit", "30", "--customer-owned", "L1")
+    assert code in (0, 1)
+    recorded = ap.open_plan(base).head.derive_options
+
+    def options(name: str, *flags: str) -> tuple[object, str]:
+        out = tmp_path / name
+        code, _, err = run("assembly", "plan", "derive", str(project_file), "--from", str(base), "--out", str(out), *flags)
+        assert code in (0, 1), err
+        return ap.open_plan(out).head.derive_options, err
+
+    kept, err = options("kept")
+    assert kept == recorded
+    assert "kept the settings of" in err and "customer table" in err and "beam height" in err and "customer-owned" in err
+    changed, _ = options("changed", "--beam-height-mm", "120", "--table-pitch-mm", "25")
+    assert changed.beam_height_mm == 120.0 and changed.customer_table.pitch_mm == 25.0
+    assert changed.customer_table.thread == recorded.customer_table.thread and changed.customer_owned == recorded.customer_owned
+    assert changed.budget.time_limit_s == 30.0
+    fresh, err = options("fresh", "--no-inherit")
+    assert fresh.customer_table is None and fresh.beam_height_mm is None and fresh.customer_owned == ()
+    assert fresh.budget.time_limit_s == 120.0 and "kept the settings" not in err

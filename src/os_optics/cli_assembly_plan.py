@@ -155,6 +155,28 @@ def _open(args: argparse.Namespace) -> Any:
 # ------------------------------------------------------------------------------------------------ commands
 
 
+def _recorded_options(args: argparse.Namespace) -> tuple[dict[str, Any] | None, list[str], int | None]:
+    """The derive settings the ``--from`` plan's head records (none without ``--from``, with ``--no-inherit`` or when the
+    plan does not open: the derive then reports that itself), an empty list for the names of those kept, and the revision.
+    The customer-owned optics leave out those the head now supplies from OpenSci."""
+
+    if not args.from_plan or args.no_inherit:
+        return None, [], None
+    from .assembly_plan import open_plan
+    from .assembly_plan.contract import AssemblyPlanError
+
+    try:
+        head = open_plan(args.from_plan, on_recovery=report_plan_recovery).head
+    except (AssemblyPlanError, OSError, ValueError):
+        return None, [], None
+    recorded = head.derive_options.model_dump(mode="json")
+    # (an optic a later edit supplies from OpenSci is no longer the customer's: the same rule as the printed commands)
+    opensci = {item.design_instance_id for item in head.items
+               if item.role.value == "OPTIC" and item.supply.value == "OPENSCI" and item.design_instance_id is not None}
+    recorded["customer_owned"] = [instance for instance in recorded.get("customer_owned") or () if instance not in opensci]
+    return recorded, [], head.revision
+
+
 def _derive(args: argparse.Namespace) -> int:
     from .assembly_plan import derive_plan
     from .assembly_plan.contract import AssemblyPlanErrorCode
@@ -163,22 +185,48 @@ def _derive(args: argparse.Namespace) -> int:
     data = _read(args.project, "project")
     if data is None:
         return USAGE_ERROR
-    options: dict[str, Any] = {"time_limit_s": args.time_limit if args.time_limit > 0 else None}
-    if args.max_board_size_mm:
-        options["max_board_size_mm"] = list(args.max_board_size_mm)
-    if args.beam_height_mm is not None:
-        options["beam_height_mm"] = args.beam_height_mm
-    if args.customer_table:
-        options["customer_table"] = {"size_x_mm": args.customer_table[0], "size_y_mm": args.customer_table[1],
-                                     "pitch_mm": args.table_pitch_mm, "edge_offset_mm": args.table_edge_offset_mm,
-                                     "thread": args.table_thread}
-        if args.table_thickness_mm is not None:
-            options["customer_table"]["thickness_mm"] = args.table_thickness_mm
+    recorded, inherited, base_revision = _recorded_options(args)
+    options: dict[str, Any] = {}
+    if args.time_limit is not None:
+        options["time_limit_s"] = args.time_limit if args.time_limit > 0 else None
+    elif recorded is not None:
+        options["time_limit_s"] = recorded["budget"].get("time_limit_s")
+        if options["time_limit_s"] != DEFAULT_TIME_LIMIT_S:
+            inherited.append("time limit")
+    else:
+        options["time_limit_s"] = DEFAULT_TIME_LIMIT_S
+    for key, flag, label in (("max_board_size_mm", args.max_board_size_mm, "board-size limit"),
+                             ("beam_height_mm", args.beam_height_mm, "beam height")):
+        if flag is not None:
+            options[key] = list(flag) if isinstance(flag, list) else flag
+        elif recorded is not None and recorded.get(key) is not None:
+            options[key] = recorded[key]
+            inherited.append(label)
+    table_flags = {"pitch_mm": args.table_pitch_mm, "edge_offset_mm": args.table_edge_offset_mm, "thread": args.table_thread,
+                   "thickness_mm": args.table_thickness_mm}
+    recorded_table = None if recorded is None else recorded.get("customer_table")
+    if args.customer_table or recorded_table:
+        # (a table flag overrides that one setting of the recorded table; a new table takes the defaults for the rest)
+        base = dict(recorded_table or {})
+        if not args.customer_table:
+            inherited.append("customer table")
+        elif not recorded_table:
+            base = {"pitch_mm": DEFAULT_TABLE_PITCH_MM, "edge_offset_mm": DEFAULT_TABLE_EDGE_MM, "thread": DEFAULT_TABLE_THREAD}
+        if args.customer_table:
+            base.update(size_x_mm=args.customer_table[0], size_y_mm=args.customer_table[1])
+        base.update({key: value for key, value in table_flags.items() if value is not None})
+        options["customer_table"] = base
     elif args.table_thickness_mm is not None:
         _note("error: --table-thickness-mm requires --customer-table X Y")
         return USAGE_ERROR
     if args.customer_owned:
         options["customer_owned"] = sorted(set(args.customer_owned))
+    elif recorded is not None and recorded.get("customer_owned"):
+        options["customer_owned"] = list(recorded["customer_owned"])
+        inherited.append("customer-owned optics")
+    if inherited:
+        _note(f"derive --from: kept the settings of {args.from_plan} revision {base_revision}: {', '.join(inherited)} "
+              "(a flag changes one; --no-inherit derives with only the flags given)")
     out = args.out if args.out else (args.from_plan if args.from_plan else None)
     if out is None:
         _note("error: give --out PLAN_DIR (or --from PLAN_DIR to derive that plan again)")
@@ -192,7 +240,7 @@ def _derive(args: argparse.Namespace) -> int:
                              catalog=_catalog(args), options=options, plan_id=args.plan_id, on_recovery=report_plan_recovery)
     except AssemblyPlanError as exc:
         if (exc.details or {}).get("location") == "customer_table.thread":
-            _note(f"error: --table-thread {args.table_thread!r}: {exc.message}")
+            _note(f"error: --table-thread {options['customer_table'].get('thread')!r}: {exc.message}")
             _error(exc)
             return USAGE_ERROR
         if exc.code is AssemblyPlanErrorCode.RUN_HAS_CONFIGURATIONS:
@@ -502,15 +550,19 @@ def register(assembly: Any) -> None:
                              "change it when a placement finding lists BEAM_HEIGHT in details.changes")
     derive.add_argument("--customer-table", nargs=2, type=float, metavar=("X", "Y"),
                         help="place the plan on your own optical table of this size instead of an OpenSci breadboard")
-    derive.add_argument("--table-pitch-mm", type=float, default=DEFAULT_TABLE_PITCH_MM)
-    derive.add_argument("--table-edge-offset-mm", type=float, default=DEFAULT_TABLE_EDGE_MM)
-    derive.add_argument("--table-thread", default=DEFAULT_TABLE_THREAD,
+    derive.add_argument("--table-pitch-mm", type=float, help=f"customer table hole pitch (default {DEFAULT_TABLE_PITCH_MM:g} mm)")
+    derive.add_argument("--table-edge-offset-mm", type=float,
+                        help=f"customer table edge to first hole (default {DEFAULT_TABLE_EDGE_MM:g} mm)")
+    derive.add_argument("--table-thread",
                         help="customer table thread (default M6). Write 1/4-20 for a 1-4-20 interface designation")
     derive.add_argument("--table-thickness-mm", type=float,
                         help="customer table thickness below the mounting surface at lab z = 0 (default 12.7 mm)")
-    derive.add_argument("--time-limit", type=float, default=DEFAULT_TIME_LIMIT_S, metavar="S",
+    derive.add_argument("--time-limit", type=float, metavar="S",
                         help="stop the hardware search after S seconds with the best candidate (SEARCH_BUDGET_EXHAUSTED); "
                              "0 = only the work budget (default 120)")
+    derive.add_argument("--no-inherit", action="store_true",
+                        help="with --from: derive with only the flags given, not the base plan's recorded table, beam height, "
+                             "board-size limit, time limit and customer-owned optics")
     derive.add_argument("--plan-id", help="the plan id (default: derived from the inputs)")
     derive.add_argument("--json", action="store_true", help="print the revision document. The default summary reports "
                         "drawable and offers draw only when true. See drawing_refusal and, for missing dimensions, remedy.")

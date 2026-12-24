@@ -2144,7 +2144,9 @@ through `set_purchase` and `pin`, and `revert_to` restores the target revision's
 `--expect-base DIGEST` refuses it when the head moved, `--require-check` refuses one that adds an error. Moving an optic
 edits the plan's Project, so a bound optics run reads `STALE` until `assembly plan run-optics plan --out RUN_DIR` runs it
 again on this computer. `derive --from plan` derives again, keeping item ids, supply, purchase choices and pinned
-hardware.
+hardware, and the head revision's recorded `derive_options` (customer table, beam height, board-size limit, time limit,
+customer-owned optics; the search budget comes from the current policy). A flag given overrides that one setting, a table
+flag one field of the recorded table, and `--no-inherit` uses only the flags given. Standard error names the settings kept.
 
 A plan puts the Project's design +Z axis along lab height. Design items the plan does not mount are checked against the
 board by their origins (`PLACEMENT_BELOW_BOARD`, an error; `PLACEMENT_OUTSIDE_BOARD` and `PLACEMENT_ABOVE_HEIGHT_RANGE`,
