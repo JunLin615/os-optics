@@ -57,9 +57,9 @@ from .pupil_transfer import (
     _SEARCH_PASSES,
     Box,
     _length,
-    _locate,
     _reverse,
     _ring,
+    _search,
     _widen,
     aim,
     aim_rim,
@@ -292,14 +292,14 @@ class _Lens:
     def seen(self, uv: Array) -> Box | None:
         """A box around every direction that passes the cold stop or carries the beam."""
 
-        def through(train: SequentialTrain, c: Array) -> Any:
-            rays = _reverse(train, self.medium, uv, c, False)
+        def through(c: Array) -> Any:
+            rays = _reverse(self.train.openings, self.medium, uv, c, False)
             passes = (np.sum(c * c, axis=1) < 1.0) & (rays.passed | (rays.lost_at < self.cold))
             return replace(rays, loss=np.where(passes, PASSED, np.where(rays.passed, MISSED, rays.loss)).astype(np.int8))
 
         whole = Box(np.array([-1.0, -1.0]), np.array([1.0, 1.0]))
-        boxes = [_locate(self.train, through, whole)[0],
-                 _locate(self.open_train, lambda t, c: _reverse(t, self.medium, uv, c, False), whole)[0]]
+        beam = self.open_train.openings  # an absorber can split what is seen, so the box is drawn around the openings alone
+        boxes = [_search(through, whole).box, _search(lambda c: _reverse(beam, self.medium, uv, c, False), whole).box]
         found = [b for b in boxes if b is not None]
         if not found:
             return None
