@@ -13,10 +13,19 @@ import json
 import math
 import warnings
 
+import numpy as np
 import pytest
 
 from os_optics.local import EXAMPLE_KINDS, json_api
 from os_optics.optical_view import parse_glb
+
+from declared_helpers import declared_component, with_models
+from local_helpers import ALONG_X, plane, project, quat_multiply, source, turn_about_z
+from test_diffraction_grating import NORMAL_ROWS, grating, laser, reflection_pose, table, theta_m
+from test_gradient_index_axial_faces import (axial_grad, axial_material, axial_n, plane_entry, plane_exit, radial_grad, radial_material, radial_n,
+                                             reference_path, rod_project, sequence_rod, to_design)
+from test_project_crystals import N_O, displacer
+from test_project_crystals import scene as crystal_scene
 
 LAYOUT_KEYS = {"schema", "schema_version", "view_kind", "view_notice", "frame", "length_unit", "up_axis", "project", "catalog_version",
                "settings", "elements", "observation_planes", "axis_markers", "display_media", "nominal_axes", "nominal_axes_unavailable",
@@ -256,3 +265,124 @@ def test_a_design_too_large_to_draw_is_refused_in_customer_words(position_mm):
     # no internal model or exception names, no Python wording
     for word in ("CameraHint", "V1", "validation error", "Error", "min()", "iterable"):
         assert word not in message, (word, message)
+
+
+# ------------------------------------------------------------------- past a grating, a crystal and a gradient-index rod
+
+
+def _leg_after(axis: dict, k: int) -> np.ndarray:
+    """The unit direction of the axis after its point ``k`` (the free end drawn on included)."""
+
+    points = [*axis["points_mm"], *([axis["display_extension_to_mm"]] if axis["display_extension_to_mm"] else [])]
+    step = np.subtract(points[k + 1], points[k])
+    return step / np.linalg.norm(step)
+
+
+def _grating_document(parts: list[dict] | None = None, observations: list[dict] | None = None, **model) -> dict:
+    """A 600 lines/mm transmission grating at the origin across a 532 nm beam along +X; its grating vector is design +Y."""
+
+    return with_models(project([laser(532.0), declared_component("G", "other_optical", "g", (0.0, 0.0, 0.0), ALONG_X), *(parts or [])],
+                               observations or [plane("OUT", (200.0, 0.0, 0.0), radius_mm=300.0)]),
+                       [grating(mode="TRANSMISSION", **model)], design_intent="OPTICAL_SYSTEM")
+
+
+def _axis_of(document: dict, **params) -> dict:
+    reply, _files = json_api.call_method("project_layout", {"document": document, **params})
+    assert reply["ok"] is True, reply
+    (axis,) = reply["layout"]["nominal_axes"]
+    return axis
+
+
+@pytest.mark.parametrize("order", [-1, 1])
+def test_the_axis_leaves_a_grating_along_its_order_and_meets_a_part_placed_there(order):
+    """One stated order: the leg after the grating is at ``asin(m lambda / L)``, and a plane put 100 mm along that analytic
+    direction, across it, is met at its centre."""
+
+    angle = math.radians(theta_m(0.0, order, 532.0, 600.0))
+    along = (math.cos(angle), math.sin(angle), 0.0)
+    placed = plane("ON_AXIS", tuple(100.0 * a for a in along), quat_multiply(turn_about_z(math.cos(angle / 2), math.sin(angle / 2)), ALONG_X), radius_mm=5.0)
+    document = _grating_document(observations=[placed], orders=(order,))
+    axis = _axis_of(document)
+    paths = json_api.run_project(document)["optical_scene"]["beam_paths"]  # (the order is a path of its own, from the grating on)
+    assert [p["chief_ray"]["points_mm"] for p in paths] == [axis["points_mm"][:2], axis["points_mm"][1:]]
+    assert axis["grating_orders"] == [{"surface_id": axis["surface_ids"][0], "order": order}]
+    np.testing.assert_allclose(_leg_after(axis, 1), along, atol=1e-7)
+    np.testing.assert_allclose(axis["points_mm"][2], np.multiply(100.0, along), atol=1e-5)
+    assert axis["surface_ids"][1].endswith("ON_AXIS")
+
+
+def test_the_axis_turns_back_from_a_reflection_grating_along_its_order():
+    pose, k, normal = reflection_pose(10.0)
+    document = with_models(project([laser(550.0), declared_component("G", "other_optical", "g", (0.0, 0.0, 0.0), pose)],
+                                   [plane("OUT", (500.0, 0.0, 0.0))]), [grating(orders=(1,))], design_intent="OPTICAL_SYSTEM")
+    axis = _axis_of(document)
+    angle = math.radians(theta_m(10.0, 1, 550.0, 600.0))
+    np.testing.assert_allclose(_leg_after(axis, 1), math.sin(angle) * np.array(k) + math.cos(angle) * np.array(normal), atol=1e-7)
+
+
+def test_which_order_of_several_the_axis_follows():
+    """The chosen order, else the brightest of the response, else the only one besides order 0; with ``-1, 0, 1`` and no response
+    nothing singles one out and the axis ends at the grating."""
+
+    open_choice = _axis_of(_grating_document(orders=(-1, 0, 1)))
+    assert open_choice["end"] == "NOT_FOLLOWED" and "grating_orders" not in open_choice
+    assert open_choice["end_surface_id"] == open_choice["surface_ids"][-1]
+    for order in (-1, 0, 1):
+        axis = _axis_of(_grating_document(orders=(-1, 0, 1)), grating_orders={"G": order})
+        assert axis["grating_orders"][0]["order"] == order
+        assert math.degrees(math.atan2(*_leg_after(axis, 1)[1::-1])) == pytest.approx(theta_m(0.0, order, 532.0, 600.0), abs=1e-5)
+    assert _axis_of(_grating_document(orders=(0, 1)))["grating_orders"][0]["order"] == 1
+    # TE + TM at 532 nm, between the rows at 500 and 600 nm: order 1 has the most
+    assert _axis_of(_grating_document(orders=(-1, 0, 1), response=table(NORMAL_ROWS)))["grating_orders"][0]["order"] == 1
+    # a second order (2 * 0.532 * 1.2 > 1) does not propagate: the first is the only one that does
+    assert _axis_of(_grating_document(density="1200", orders=(1, 2)))["grating_orders"][0]["order"] == 1
+    assert _axis_of(_grating_document(density="1200", orders=(1, 2)), grating_orders={"G": 2})["end"] == "NOT_FOLLOWED"
+
+
+@pytest.mark.parametrize("choice, words", [({"SRC": 1}, "not a diffraction grating"), ({"G": 3}, "the order 3"), ({"G": "1"}, "an integer"),
+                                           ({"G": True}, "an integer"), ([1], "an integer")])
+def test_an_order_choice_the_design_does_not_state_is_refused(choice, words):
+    reply = json_api.project_layout(_grating_document(orders=(-1, 0, 1)), grating_orders=choice)
+    assert reply["ok"] is False and reply["error"]["code"] == "LAYOUT_INVALID"
+    assert words in reply["error"]["problems"][0]["message"]
+
+
+@pytest.mark.parametrize("tilt_deg", [0.0, 20.0])
+def test_the_axis_follows_a_crystal_s_ordinary_wave(tilt_deg):
+    """A calcite plate turned about Z, its optic axis in the plane of incidence: Snell's law with the ordinary index, and the
+    leaving axis displaced by the plate formula for that index."""
+
+    laser_780 = source(wavelength_nm=780.0, waist_mm=0.3, polarization_deg=90.0)  # (across the plane of incidence: the ordinary wave)
+    document = crystal_scene(laser_780, ("BD", displacer(), 0.0))
+    crystal = document["components"][1]
+    a = math.radians(tilt_deg)
+    crystal["nominal_pose"]["quaternion_wxyz"] = list(quat_multiply(turn_about_z(math.cos(a / 2), math.sin(a / 2)), ALONG_X))
+    axis = _axis_of(document)
+    inside = math.asin(math.sin(a) / N_O)
+    # (the plate's normal is at +a from the beam, so the refracted ray is turned toward it by a - inside)
+    np.testing.assert_allclose(_leg_after(axis, 1), (math.cos(a - inside), math.sin(a - inside), 0.0), atol=1e-6)
+    np.testing.assert_allclose(_leg_after(axis, 2), (1.0, 0.0, 0.0), atol=1e-6)
+    assert axis["points_mm"][-1][1] == pytest.approx(10.0 * math.sin(a - inside) / math.cos(inside), abs=1e-5)
+    assert axis["surface_ids"][-1].endswith("OUT")
+    run = json_api.run_project(document)
+    assert any(p["chief_ray"]["points_mm"][: len(axis["points_mm"])] == axis["points_mm"] for p in run["optical_scene"]["beam_paths"])
+
+
+@pytest.mark.parametrize("medium, start, tilt", [("GRIN", (0.3, 0.1), 0.0), ("GRIN", (0.0, 0.0), 0.05), ("AGRIN", (0.3, 0.0), 0.1)])
+def test_the_axis_curves_through_a_gradient_index_rod_as_the_ray_equation_says(medium, start, tilt):
+    material = radial_material() if medium == "GRIN" else axial_material()
+    index, grad = (radial_n, radial_grad) if medium == "GRIN" else (axial_n, axial_grad)
+    document = rod_project(sequence_rod(medium, "5"), material, start=start, tilt=tilt)
+    axis = _axis_is_the_start_of_the_traced_chief_ray(document)
+    reference = reference_path(start, tilt, plane_entry((0, 0, 0), (0, 0, -1)), plane_exit(5.0), index, grad)
+    np.testing.assert_allclose(axis["points_mm"][-2], to_design(reference["exit"]), atol=2e-6)
+    out = to_design(reference["out"])
+    # OUT, 3 mm behind the rod, is met where the leaving ray gets to
+    np.testing.assert_allclose(axis["points_mm"][-1], to_design(reference["exit"]) + out * 3.0 / out[0], atol=3e-6)
+    assert axis["surface_ids"][-1].endswith("OUT")
+
+
+def test_the_axis_ends_in_a_rod_it_leaves_through_the_side():
+    axis = _axis_of(rod_project(sequence_rod("GRIN", "8"), radial_material(), start=(0.6, 0.0), tilt=0.4))
+    assert axis["end"] == "NOT_FOLLOWED" and axis["end_surface_id"].startswith("G1/")
+    assert len(axis["points_mm"]) == 2

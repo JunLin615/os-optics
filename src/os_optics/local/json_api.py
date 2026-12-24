@@ -2848,19 +2848,32 @@ def optical_section(document_or_run: Any, instance_id: str, plane: str = "XZ", s
 LAYOUT_INVALID = "LAYOUT_INVALID"
 
 
+def _axis_orders(value: Any) -> dict[str, int]:
+    """``project_layout``'s ``grating_orders``, checked (``ValueError``)."""
+
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or any(not isinstance(k, str) or type(m) is not int for k, m in value.items()):
+        raise ValueError("grating_orders is an object of a grating's instance id to the order (an integer) its axis follows")
+    return dict(value)
+
+
 @api_method("analysis")
-def project_layout(document: Any, view_settings: Any = None) -> dict[str, Any]:
+def project_layout(document: Any, view_settings: Any = None, grating_orders: Any = None) -> dict[str, Any]:
     """The layout of a Project without a run (``os_optics.optical_view.layout``): its optical elements, sources and
     observation planes at their design poses, drawn as a run's Optical Simulation View draws them, and each source's
     nominal beam axis (straight, turned at mirrors and thin lenses, refracted between two media by Snell's law at the source's
-    first line, ended where its direction would need a trace: a grating, a crystal, a gradient-index medium, a material
-    without an index at that wavelength). Nothing is traced: no beam path, power, result status or target result (the design
-    inputs it draws keep theirs, such as a model's status and an observation plane's target ids).
+    first line, turned into one order at a grating, as the ordinary wave in a uniaxial crystal, along the ray's curve through a
+    gradient-index rod, ended where its direction would need a trace: ``local.nominal_axes``). Nothing is traced: no beam path,
+    power, result status or target result (the design inputs it draws keep theirs, such as a model's status and an observation
+    plane's target ids).
 
     ``{"ok": True, "layout": {...}, "files": {"optical_layout.glb": bytes}}``; ``layout`` holds ``schema``
     (``opensci.optical_layout_view``), ``project`` (the Project hash), ``elements``, ``observation_planes``,
     ``axis_markers``, ``nominal_axes`` (per source: ``wavelength_nm``, ``points_mm``, ``surface_ids``, ``end`` ``FREE`` / ``ABSORBED`` /
-    ``NOT_FOLLOWED`` / ``RETURNS``, ``end_surface_id``, ``display_extension_to_mm``), ``bounds`` and ``camera_hint``. The
+    ``NOT_FOLLOWED`` / ``RETURNS``, ``end_surface_id``, ``display_extension_to_mm`` and, where it left a grating,
+    ``grating_orders``), ``bounds`` and ``camera_hint``. ``grating_orders`` (an object of instance id to order) chooses the order
+    followed at a grating that states several; a choice the Project does not state gives ``LAYOUT_INVALID``. The
     Project is lowered as a run lowers it (optical-solid findings do not refuse a layout; a Project without a source has
     one). A Project the lowering refuses gives the ``LOCAL_RUN_ERROR`` envelope; one whose elements cannot be drawn
     ``LAYOUT_INVALID``."""
@@ -2874,7 +2887,10 @@ def project_layout(document: Any, view_settings: Any = None) -> dict[str, Any]:
         settings = _view_settings(view_settings) or OpticalViewSettingsV1()
         lowered = lower_project(project, check_solids=False, require_source=False, require_pattern_files=False)  # (geometry alone)
         catalog = load_public_catalog(None, catalog_version=lowered.catalog_version) if lowered.catalog_version is not None else None
-        axes, unavailable = nominal_axes(lowered.request, settings.free_ray_display_length_mm, settings.coordinate_decimals)
+        try:
+            axes, unavailable = nominal_axes(lowered.request, settings.free_ray_display_length_mm, settings.coordinate_decimals, _axis_orders(grating_orders))
+        except ValueError as exc:
+            return _drawing_error(LAYOUT_INVALID, str(exc))
         layout = build_project_layout(project=project, catalog=catalog, request=lowered.request, compiled={e.instance_id: e for e in lowered.elements},
                                       nominal_axes=axes, nominal_axes_unavailable=unavailable, settings=settings)
     except LocalRunError as exc:

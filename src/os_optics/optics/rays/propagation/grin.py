@@ -76,20 +76,21 @@ def gradient_rays(scene: Scene, library: MaterialLibrary, medium: str, pk: _Pack
     return n * np.sqrt(np.maximum(0.0, 1.0 - (g * g) * r2))
 
 
-def gradient_profile(library: MaterialLibrary, pk: _Packet) -> tuple[gradient.Profile | gradient.AxialProfile | None, ValidationIssue | None]:
-    """The packet's gradient-index medium at its wavelength (``gradient.Profile``, an axial one ``gradient.AxialProfile``), or
+def gradient_profile(library: MaterialLibrary, medium: str, wavelength_nm: float
+                     ) -> tuple[gradient.Profile | gradient.AxialProfile | None, ValidationIssue | None]:
+    """The gradient-index ``medium`` at a vacuum wavelength (``gradient.Profile``, an axial one ``gradient.AxialProfile``), or
     the material issue outside its band."""
-    laws = library.gradient(pk.medium)
+    laws = library.gradient(medium)
     assert laws is not None
-    n0, issue = laws.base_index.index(pk.wavelength_nm, location=f"material:{pk.medium}")
+    n0, issue = laws.base_index.index(wavelength_nm, location=f"material:{medium}")
     if n0 is None:
         return None, issue
-    derivatives = library.gradient_derivatives(laws, pk.wavelength_nm, n0)
+    derivatives = library.gradient_derivatives(laws, wavelength_nm, n0)
     if laws.axial is not None:
         if derivatives is None:
             return gradient.AxialProfile(n0, laws.axial), None
         return gradient.AxialProfile(n0, laws.axial, derivatives[0], derivatives[1]), None
-    g, dg = laws.gradient(pk.wavelength_nm)
+    g, dg = laws.gradient(wavelength_nm)
     if derivatives is None:
         return gradient.Profile(n0, g, dg=dg), None
     return gradient.Profile(n0, g, derivatives[0], derivatives[1], dg), None
@@ -412,7 +413,7 @@ class GradientPropagation:
         first-order transfer about the chief ray (``gradient_gaussian``). Returns whether the path ended."""
         cfg, scene = self.cfg, self.scene
         grin = self.scene.gradients[pk.medium]
-        profile, issue = gradient_profile(self.library, pk)
+        profile, issue = gradient_profile(self.library, pk.medium, pk.wavelength_nm)
         if profile is None:
             if issue is not None:
                 self.accounting.issue(issue)
