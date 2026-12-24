@@ -23,9 +23,8 @@ behind it. Section letters are kept so that references to them stay valid.
   centred on it, or planes at any slant on a round body (the Gaussian beam by its first-order transfer about the chief ray, out
   of model scope for a skew chief ray with an astigmatic beam -- a beam off the plane of a slanted face's tilt); a combined
   radial and axial profile, other profiles, aspheric or decentred curved faces, light reaching the rod's side, an element or
-  observation plane inside the rod, a ray in an axial medium more than acos 0.05 (87.1°) from the axis (near turning back; close to that limit the leg's fixed
-  quadrature loses accuracy: at a cosine of 0.05-0.06 at the least index the exit point may be off by up to 0.3 mm on a 300 mm leg and
-  the optical path by 0.9 waves on a 10 mm leg; at 0.1 by up to 1.5e-3 mm and 0.3 waves on a 300 mm leg; from 0.3 on below 1e-9 mm) and a ray whose slope times the
+  observation plane inside the rod, a ray in an axial medium more than acos 0.01 (89.4°) from the axis (near turning back)
+  and a ray whose slope times the
   face's largest slope reaches 1 are outside the model (`GRADIENT_INDEX_UNSUPPORTED`; part of a beam doing so -- a pupil ray,
   or the beam's envelope at its negligible-share radius -- puts the beam's power behind the rod out of model scope); the ray-path export draws each pupil ray inside
   the rod as the chord between its end-face points (the chief ray's segments follow its curved path, and the local runtime's

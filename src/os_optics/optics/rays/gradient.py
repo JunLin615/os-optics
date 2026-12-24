@@ -284,15 +284,20 @@ def transported(points: Array, tangents: Array, r0: Array) -> Array:
 
 # ------------------------------------------------------------------------------------------------ axial gradient-index media
 
-#: Gauss-Legendre panels (``GL_NODES`` points each) over a whole leg in an axial medium and over one piece of it, and the
-#: points of its polyline (the check against the scene's other surfaces, the recorded path): the ray lies in one plane, so its
+#: Longest Gauss-Legendre panel (``GL_NODES`` points) of a path integral in an axial medium, as a share of the distance from its
+#: start to where the integrand is singular (``AxialLegs.clear_distance``). The singularity then lies at least 3.3 half-panels from
+#: the panel's middle, where 8 nodes leave a relative error of about 1e-13.
+AXIAL_PANEL_SHARE = 0.465
+#: Most panels of one integral (a leg that comes to ``AXIAL_MIN_COS`` takes about 40; the rest is one last panel).
+AXIAL_MAX_PANELS = 256
+#: Newton steps of ``AxialLegs.clear_distance`` (it is a bound after any number of them; three come within a few percent).
+CLEAR_DISTANCE_STEPS = 3
+#: Points of the leg's polyline (the check against the scene's other surfaces, the recorded path): the ray lies in one plane, so its
 #: polarization is carried in closed form (``planar_transport``).
-AXIAL_PANELS = 16
-AXIAL_PIECE_PANELS = 2
 AXIAL_POINTS = 32
 #: A ray in an axial medium is followed while the cosine of its angle to the axis stays at least this; nearer the turning
 #: point (``n(z) = |k|``, where the ray would turn back) it is out of model scope.
-AXIAL_MIN_COS = 0.05
+AXIAL_MIN_COS = 0.01
 
 
 @dataclass(frozen=True)
@@ -344,8 +349,9 @@ class AxialLegs:
     * ``x(tau) = x0 + kx int_0^tau dtau' / R``, ``y`` alike, ``z = z0 + sign tau`` (``dx / dtau = kx / R``);
     * the length ``int n / R dtau`` and the optical path ``int n^2 / R dtau``;
 
-    integrals of smooth functions summed by Gauss-Legendre panels (``AXIAL_PANELS``). Per ray: the start ``x0``, ``y0``,
-    ``z0``, ``kx``, ``ky``, the axial length ``z_len`` and the direction ``sign``."""
+    summed by Gauss-Legendre panels. The integrands grow without bound where ``n = |k|`` (the ray turns back), so the panels
+    shorten towards such a point (``AXIAL_PANEL_SHARE``). Per ray: the start ``x0``, ``y0``, ``z0``, ``kx``, ``ky``, the axial
+    length ``z_len`` and the direction ``sign``."""
 
     profile: AxialProfile
     x0: Array
@@ -366,21 +372,47 @@ class AxialLegs:
     def _k2(self) -> Array:
         return self.kx * self.kx + self.ky * self.ky
 
-    def _integrals(self, t0: Array, t1: Array, panels: int) -> tuple[Array, Array, Array]:
+    def clear_distance(self, z: Array, k: Array) -> Array:
+        """A distance (mm) from the axial positions ``z`` within which ``n^2 - |k|^2`` has no zero, real or complex: with
+        ``n(z + w) = n(z) + d1 w + d2 w^2 + d3 w^3``, the ``w`` at which ``|d1| w + |d2| w^2 + |d3| w^3`` reaches ``n - |k|``, from
+        below. Infinite in a uniform medium."""
+
+        a1, a2, a3 = (*self.profile.terms, 0.0, 0.0)[:3]
+        d1, d2, d3 = np.abs(a1 + z * (a2 + a2 + 3.0 * a3 * z)), np.abs(a2 + 3.0 * a3 * z), abs(a3)
+        gap = self.profile.index_z(z) - k
+        with np.errstate(invalid="ignore", divide="ignore"):
+            w = np.minimum(np.minimum(gap / d1, np.sqrt(gap / d2)), np.maximum(1.0, np.divide(gap, d3)))
+            uniform = np.isinf(w)
+            for _ in range(CLEAR_DISTANCE_STEPS):  # (Newton from above on an increasing convex function)
+                w = w - (w * (d1 + w * (d2 + w * d3)) - gap) / (d1 + w * (d2 + d2 + 3.0 * w * d3))
+            w = gap / (d1 + w * (d2 + w * d3))  # (convex and 0 at 0: this is not beyond the root)
+        return np.where(uniform, np.inf, w)
+
+    def _integrals(self, t0: Array, t1: Array) -> tuple[Array, Array, Array]:
         """``int dtau / R``, ``int n dtau / R`` and ``int n^2 dtau / R`` from ``t0`` to ``t1`` (arrays shaped like the rays, or
-        ``(k, rays)``)."""
+        ``(k, rays)``). A ray that turns back on the way has no value (``turns``)."""
 
         nodes, weights = gauss_legendre_rule(GL_NODES)
-        u = ((np.arange(panels)[:, None] + 0.5 * (nodes[None, :] + 1.0)) / panels).ravel()
-        wu = np.tile(0.5 * weights / panels, panels)
-        span = t1 - t0
-        shape = (1,) * (np.ndim(span) - 1) + (u.size, 1)
-        tau = np.expand_dims(t0, -2) + u.reshape(shape) * np.expand_dims(span, -2)
-        n = self.profile.index_z(self.z0 + self.sign * tau)
-        with np.errstate(invalid="ignore"):
-            inv = 1.0 / np.sqrt(n * n - self._k2())
-        w = wu.reshape(shape) * np.expand_dims(span, -2)
-        return np.sum(w * inv, axis=-2), np.sum(w * n * inv, axis=-2), np.sum(w * n * n * inv, axis=-2)
+        u, wu = 0.5 * (nodes[:, None] + 1.0), 0.5 * weights[:, None]
+        k = np.sqrt(self._k2())
+        at, left = np.array(t0, dtype=np.float64), np.asarray(t1 - t0, dtype=np.float64)
+        sums = [np.zeros(left.shape) for _ in range(3)]
+        for step in range(AXIAL_MAX_PANELS):
+            z = self.z0 + self.sign * at
+            n = self.profile.index_z(z)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                panel = AXIAL_PANEL_SHARE * self.clear_distance(z, k)
+                # (a ray beyond the limit gets no ever shorter panels up to its turning point)
+                lost = ~(n - k > 0.25 * AXIAL_MIN_COS * AXIAL_MIN_COS * n)
+                panel = np.where(lost | ~(panel < left) | (step == AXIAL_MAX_PANELS - 1), left, panel)
+                n = self.profile.index_z(self.z0 + self.sign * (np.expand_dims(at, -2) + u * np.expand_dims(panel, -2)))
+                share = wu * np.expand_dims(panel, -2) / np.sqrt((n - k) * (n + k))
+            for i, value in enumerate((share, n * share, n * n * share)):
+                sums[i] = sums[i] + np.sum(value, axis=-2)
+            at, left = at + panel, np.where(panel == left, 0.0, left - panel)
+            if not bool(np.any(left > 0.0)):
+                break
+        return sums[0], sums[1], sums[2]
 
     def _slopes(self, z: Array) -> tuple[Array, Array]:
         n = self.profile.index_z(z)
@@ -392,7 +424,7 @@ class AxialLegs:
         """``(x, y, z, x', y')`` at the axial distance ``t`` (``x' = dx / dtau``)."""
 
         t = np.asarray(t, dtype=np.float64)
-        i1, _i2, _i3 = self._integrals(np.zeros(t.shape), t, AXIAL_PANELS)
+        i1, _i2, _i3 = self._integrals(np.zeros(t.shape), t)
         z = self.z0 + self.sign * t
         dx, dy = self._slopes(z)
         return self.x0 + self.kx * i1, self.y0 + self.ky * i1, z, dx, dy
@@ -407,17 +439,17 @@ class AxialLegs:
         return self.profile.index_z(self.z0 + self.sign * self.z_len)
 
     def optical_path(self, _profile: AxialProfile | None = None) -> Array:
-        return self._integrals(np.zeros(self.z_len.shape), self.z_len, AXIAL_PANELS)[2]
+        return self._integrals(np.zeros(self.z_len.shape), self.z_len)[2]
 
     def lengths(self, _profile: AxialProfile | None = None) -> Array:
-        return self._integrals(np.zeros(self.z_len.shape), self.z_len, AXIAL_PANELS)[1]
+        return self._integrals(np.zeros(self.z_len.shape), self.z_len)[1]
 
     def group(self, profile: AxialProfile, wavelength_nm: float, nm3_per_nm2_to_mm: float) -> tuple[float, float]:
         """The chief ray's group path ``int (n - lambda dn0/dlambda) ds`` and its group-delay dispersion ``int k2 ds`` (the
         terms do not vary with wavelength, so ``dn / dlambda = dn0 / dlambda`` everywhere)."""
 
         chief = self.rows(0)
-        _i1, length, opl = chief._integrals(np.zeros(1), chief.z_len, AXIAL_PANELS)
+        _i1, length, opl = chief._integrals(np.zeros(1), chief.z_len)
         lam = wavelength_nm
         group = float(opl[0]) - lam * profile.dn0 * float(length[0])
         k2 = lam * lam * lam * profile.d2n0 * nm3_per_nm2_to_mm / TWO_PI
@@ -427,7 +459,7 @@ class AxialLegs:
         """``count + 1`` points along each leg (axial steps of ``z_len / count``) and the unit tangents there (local frame)."""
 
         t = (np.arange(count + 1, dtype=np.float64)[:, None] / count) * self.z_len[None, :]
-        pieces = self._integrals(t[:-1], t[1:], AXIAL_PIECE_PANELS)[0]
+        pieces = self._integrals(t[:-1], t[1:])[0]
         i1 = np.concatenate([np.zeros((1, t.shape[1])), np.cumsum(pieces, axis=0)], axis=0)
         z = self.z0 + self.sign * t
         x, y = self.x0 + self.kx * i1, self.y0 + self.ky * i1
