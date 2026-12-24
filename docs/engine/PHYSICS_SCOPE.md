@@ -3045,15 +3045,24 @@ the last gap misses it). Validated against the defocus wavefront `dz NA^2 / (4 s
 difference. The sum is separable in `a` and `b`: two matrix products for a map. It is normalized to unit integral over the plane (Parseval over the rays: `Σ p_j / cos θ_j`). Up to an
 image-space sine of 0.2 the field is scalar; above it each ray carries the vector field of an aplanatic lens's polarization map (`e_p`, `e_s` about `w`), for unpolarized light (two
 orthogonal pupil polarizations added in irradiance). From the map: the Strehl ratio (the peak, found by golden-section searches, over that of the same rays without their phase at the
-reference point), the MTF (the Fourier transform of the line-spread functions along the tangential and sagittal axes over all the light -- the light beyond the map is missing only below `1 / (2 half width)`; values beyond the map's Nyquist
+reference point), the MTF (the Fourier transform of the line-spread functions along the tangential and sagittal axes with the light beyond the map, below; values beyond the map's Nyquist
 frequency are null) and the diffraction-limited MTF of the same rays without their phase, and the radii holding 50 % and 80 % of the light (Gauss-Legendre annuli over the map's cubic
-spline, each at most `1 / cutoff` wide: at least 32 out to the map's half width) with the diffraction-limited 80 % radius. `psf_samples` is doubled until the map's Nyquist frequency
+spline, each at most `1 / cutoff` wide: at least 32 out to the map's half width, with 32 azimuths) with the diffraction-limited 80 % radius. `psf_samples` is doubled until the map's Nyquist frequency
 reaches the cut-off `2 NA / λ`, the last step to the 512-sample limit. The geometric MTF is `|Σ_j p_j exp(-i 2π f (r_j - r_c))|` of the ray spot.
+
+**Light beyond the map.** The rays fix the whole power, so the share `m` that the samples leave out is known: about 1 % of the light on the default map of a round pupil, and
+more where the pupil is obscured or clipped. Every MTF, per line and polychromatic, is `F(f) + m G(f)`
+([`map_transfer`](../../src/os_optics/results/imaging_otf.py)): `F` is the transform of the samples, and `G` is that of light spread evenly in angle outside the square map
+with an irradiance falling as `1 / r³`, the average over the rings behind an aperture's edge. `G(0) = 1`, so the MTF is one at zero frequency. `m` is
+`1 − window_light_share`. Against the overlap of two round pupils, plain, half obscured or with 1.5 waves of defocus, the error is below 1e-3 at every frequency on maps 16 and 30 Airy radii
+wide each way. `F` alone is low by up to `m` below `1 / (2 half width)`, and `F / F(0)` is high by up to `m` above it. A pupil with straight edges
+sends its light along two axes instead, which `G` does not follow. The error on the default map is then up to 0.007 for a square and 0.02 for a 4:1 slit, and halves on a map
+twice as wide.
 
 **Validity.** The diffraction quantities need the rays' optical paths (`RAY_OPL_UNDEFINED` after an ideal or tabulated thin lens, a Faraday rotator or a grating), an image (light
 converging at the plane after a surface: `EXIT_PUPIL_UNDEFINED`), neighbouring rays at most π apart in phase and a map half width at most half the period `λ / (n Δs)` the ray
 spacing `Δs` in direction sines gives the summed field (`PUPIL_UNDERSAMPLED`), and a map holding at least 95 % of the light (`PSF_WINDOW_TOO_SMALL`). A map still coarser than the cut-off's Nyquist pitch at the 512-sample limit does not resolve the point spread function: its MTF is null
-above `2 Nyquist − cutoff`, where the folded transfer begins, and the encircled-energy radii are `PSF_UNDERSAMPLED`; below half that rate, or where the map's samples sum to more than all
+above `2 Nyquist − cutoff`, where the folded transfer begins, and the encircled energy is not computed (its radii are `PSF_UNDERSAMPLED`); below half that rate, or where the map's samples sum to more than all
 the light (`window_light_share` at most `1 + 1e-4`), the MTF is `PSF_UNDERSAMPLED` too. The geometric MTF needs a
 wavefront error of at least one wave RMS (`GEOMETRIC_REGIME_NOT_MET`): below it diffraction sets the MTF; where no wavefront is defined (`RAY_OPL_UNDEFINED`) whether it holds is
 not known (`GEOMETRIC_REGIME_UNKNOWN`, `UNKNOWN`). In both cases the geometric curve of the traced spot is stated beside that state, with a `value_basis` that says what it is: an
@@ -3079,10 +3088,11 @@ medium's local index and Snell's law. A response outside either domain, a sample
 an unresolved competing route prevents a resolved spectral sum on that grid.
 
 For each direction, [the OTF sum](../../src/os_optics/results/imaging_otf.py) is
-`Σᵢ wᵢ Σⱼ Iᵢⱼ exp(−2π i f xᵢⱼ) / Σⱼ Iᵢⱼ`, where each line spread `Iᵢ` comes from its sampled PSF
-and the positive spectral weights sum to one. MTF is the magnitude of that sum. Per-line DC
-normalization removes the overall throughput factor while preserving spatial variations across the pupil.
-The result models optical contrast without pixel response. Window truncation still affects the shape.
+`Σᵢ wᵢ exp(−2π i f Δxᵢ) [Σⱼ Iᵢⱼ exp(−2π i f xⱼ) + mᵢ G(f)]`, where each line spread `Iᵢ` comes from its
+sampled PSF as shares of all of the line's light, `Δxᵢ` is the displacement of its map, and `mᵢ G` is the light beyond that map (above).
+The positive spectral weights sum to one. MTF is the magnitude of that sum. Each line has unit transfer at zero frequency, which
+removes the overall throughput factor while preserving spatial variations across the pupil.
+The result models optical contrast without pixel response.
 The PSF map must resolve the optical cutoff and meet the same light-share and pupil-sampling checks.
 The grid comparison measures sensitivity to launch density at fixed map sampling. It does not bound
 window, spectral or model error.
@@ -3097,8 +3107,8 @@ squared field of the ray relative to its launch: interface, coating and sample t
 for the ray's own path in each medium. The same field sets the pupil amplitude of `Hᵢ`, which therefore includes
 `exp(−α L / 2)` in both normalizations. Source power enters through `wᵢ` alone. When the launch disc itself is the pupil,
 its area is part of `Dᵢ`, so lines with different beam radii then carry different flux.
-Omitted bulk loss gives no `Dᵢ`. A stated absorption of 0 is a lossless assumption. Each PSF is normalized over the map window
-before weighting, so light beyond the window counts in `Dᵢ` but not in the shape of `Hᵢ`.
+Omitted bulk loss gives no `Dᵢ`. A stated absorption of 0 is a lossless assumption. Light beyond a line's map
+counts in `Dᵢ` and in `Hᵢ`.
 
 [The throughput tests](../../tests/test_imaging_throughput.py) compare the curves with the Fourier transform
 of a weighted sum of point images computed on one plane, and with an absorbing plano-hyperbolic lens whose

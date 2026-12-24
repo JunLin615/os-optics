@@ -71,7 +71,8 @@ for position in report["positions"]:
 一次请求最多可在 `fields` 中指定 32 个视场。视场更多时，可以省略 `fields`，分析运行中的所有光源；也可以分成几次请求，
 各次只改变 `fields`。分批时应在每次请求中写明波长、权重和空间频率，最后在所有批次中找出最差视场。
 
-`launch_grid` 最大为 256。若要在光瞳采样数恰好为 257 或 513 时计算 MTF，或计算数百个视场方向，请使用
-[传感器成像分析](sensor-imaging.md)的 `sensor_shifts_mm`，其位移沿镜头光轴方向。
+`launch_grid` 最大为 256。若要用更多的光瞳采样计算 MTF，或计算数百个视场方向，请使用
+[传感器成像分析](sensor-imaging.md)的 `sensor_shifts_mm`，其位移沿镜头光轴方向。在示例镜头上，两种方法的 MTF 相差约 0.001。
+若关注 MTF 的绝对值，优先使用传感器成像分析，它不受点像图范围的影响。
 
 详见[模型、光线共用条件与限制](../engine/THROUGH_FOCUS.md)。

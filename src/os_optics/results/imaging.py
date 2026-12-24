@@ -35,8 +35,8 @@ their point spread functions add in irradiance. The rays that reach the image pl
   ``SCALAR_SINE_LIMIT`` the field is scalar; above it the vector form of the same kernel is used, for unpolarized light (two
   orthogonal pupil polarizations added in irradiance, each carried as by an aplanatic lens). From it: the Strehl ratio (the peak
   against that of the same rays without their phase), the MTF (the Fourier transform of the point spread function, tangential
-  along the projection of the plane's normal and sagittal across it), the diffraction-limited MTF of the same pupil, and the
-  radii holding 50 % and 80 % of the light.
+  along the projection of the plane's normal and sagittal across it, with the light beyond the map: ``imaging_otf.map_transfer``),
+  the diffraction-limited MTF of the same pupil, and the radii holding 50 % and 80 % of the light.
 
 Validity and evidence. The diffraction quantities need the rays' optical paths (not after an ideal or tabulated thin lens, a
 Faraday rotator or a grating: ``RAY_OPL_UNDEFINED``), neighbouring rays within half a wave of each other and a map window inside
@@ -62,7 +62,7 @@ analysis, and its settings do not name them. The arrays name default lines left 
 (``omitted_fields``) and requests with no matching line (``unmatched_wavelengths``) where either occurs.
 
 With ``polychromatic`` true, the first selected source line sets a shared frame. The per-line curves above keep their own
-frames. A second set of transfer curves combines the DC-normalized complex OTFs in the shared frame and reports both pupil
+frames. A second set of transfer curves combines the unit-DC complex OTFs in the shared frame and reports both pupil
 grids and their absolute differences (``results.imaging_otf``). ``spectral_normalization`` ``TRANSMITTED_FLUX`` also weighs
 each line by its transmitted DC, the launch-plane integral of its rays' transmission.
 
@@ -102,6 +102,7 @@ from .imaging_otf import (
     ImageFrame,
     LineSpread,
     Spectrum,
+    map_transfer,
     selected_weights,
 )
 from .imaging_trace import FieldRays, launch_grid, trace_fields
@@ -197,6 +198,7 @@ ASSUMPTIONS_DIFFRACTION = (
     "irradiance, each by its share of the light that reaches the plane",
     "each ray stands for the solid angle its tube fills in image space and carries the phase of its optical path difference",
     "Debye integral over the rays' directions about the reference point (Fresnel number of the converging cone much above 1)",
+    "in the MTF, the light beyond the map is spread evenly in angle and falls as 1 / r^3 on average, as behind an aperture's edge",
     "monochromatic: one spectral line per field",
 )
 
@@ -507,7 +509,7 @@ def _line_spread(level: _Level, result: dict[str, Any], request: ImagingRequestV
         return failed("PSF_WINDOW_TOO_SMALL")
     if window > 1.0 + WINDOW_SHARE_ROUNDOFF:
         return failed("PSF_UNDERSAMPLED")
-    return LineSpread(evidence, coordinates + displacement[:, None], np.stack((image.sum(axis=0), image.sum(axis=1))))
+    return LineSpread(evidence, coordinates, np.stack((image.sum(axis=0), image.sum(axis=1))) * pitch * pitch, half, displacement)
 
 
 def _with_throughput(spread: LineSpread, level: _Level) -> LineSpread:
@@ -530,8 +532,9 @@ def _with_throughput(spread: LineSpread, level: _Level) -> LineSpread:
     return replace(spread, evidence=evidence, dc_mm2=None if "reason" in evidence else dc)
 
 
-def _field_result(level: _Level, request: ImagingRequestV1, half: float, samples: int, frequencies: np.ndarray) -> dict[str, Any]:
-    """The diffraction and geometric quantities of one field at one ray grid, on a map of half width ``half`` (mm)."""
+def _field_result(level: _Level, request: ImagingRequestV1, half: float, samples: int, frequencies: np.ndarray, cutoff: float) -> dict[str, Any]:
+    """The diffraction and geometric quantities of one field at one ray grid, on a map of half width ``half`` (mm) chosen for the
+    cut-off frequency ``cutoff``."""
 
     out: dict[str, Any] = {"spot_rms": level.spot_rms, "na": level.na, "count": level.count}
     if level.opd_waves is not None:
@@ -567,19 +570,25 @@ def _field_result(level: _Level, request: ImagingRequestV1, half: float, samples
     free = level.psf_map(a, with_phase=False)
     out["psf"] = psf
     out["axis"] = a
-    # the MTF: the Fourier transform of the map's line-spread functions over all the light (the map is normalized to unit
-    # integral over the whole plane), so the light beyond the map is missing only from frequencies below 1 / (2 half)
+    # the MTF: the Fourier transform of the map's line-spread functions with the light beyond the map (the map is normalized to
+    # unit integral over the whole plane, so what its samples leave of 1 is that light)
     for name, image in (("mtf", psf), ("reference_mtf", free)):
-        curves = []
-        for line in (image.sum(axis=0), image.sum(axis=1)):
-            phase = -2.0 * math.pi * np.outer(frequencies, a)
-            curves.append(np.abs(np.exp(1j * phase) @ line) * pitch * pitch)
-        out[name] = curves
-    # encircled energy around the peak (as a share of all the light), from the maps by cubic-spline interpolation
+        out[name] = [np.abs(map_transfer(line * pitch * pitch, a, half, frequencies)) for line in (image.sum(axis=0), image.sum(axis=1))]
+    # encircled energy around the peak (as a share of all the light), from the maps by cubic-spline interpolation; not on a map
+    # that does not resolve the point spread function, whose spline is not the function's
+    if not resolves_psf(samples / (4.0 * half), cutoff, window):
+        return out
     annuli = max(ENCIRCLED_ANNULI, math.ceil(half * 2.0 * level.na / level.wavelength_mm))
     for name, image, centre in (("encircled", psf, (pa, pb)), ("reference_encircled", free, (0.0, 0.0))):
         out[name] = _encircled(image, a, centre, half, annuli)
     return out
+
+
+def resolves_psf(nyquist: float, cutoff: float, window_share: float | None) -> bool:
+    """Whether a map's samples stand for the point spread function: its pitch reaches the cut-off's Nyquist rate, and the samples
+    sum to at most all of the light."""
+
+    return nyquist >= cutoff and (window_share is None or window_share <= 1.0 + WINDOW_SHARE_ROUNDOFF)
 
 
 def _encircled(image: np.ndarray, a: np.ndarray, centre: tuple[float, float], reach: float,
@@ -1098,7 +1107,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     # and its samples neither integrate nor interpolate the point spread function.
     undersampled = nyquist < cutoff
     resolved = frequencies <= min(nyquist, 2.0 * nyquist - cutoff)
-    results_by_level = [_field_result(lv, request, half, samples, frequencies) for lv in levels]
+    results_by_level = [_field_result(lv, request, half, samples, frequencies, cutoff) for lv in levels]
     coarse, fine = results_by_level[0], results_by_level[-1]
     if spectrum is not None:
         if spectrum.frame is None:
@@ -1197,9 +1206,10 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     over_one = window is not None and window > 1.0 + WINDOW_SHARE_ROUNDOFF
     sums_exact = 2.0 * nyquist > cutoff and not over_one
     window_problem = problem is None and sums_exact and window is not None and window < MIN_WINDOW_SHARE
-    sampling_problem = problem is None and not window_problem and (undersampled or over_one)
+    unresolved = not resolves_psf(nyquist, cutoff, window)
+    sampling_problem = problem is None and not window_problem and unresolved
     pitch_um = 2.0 * half / samples * MM_TO_UM
-    sampling_message = "" if not sampling_problem else (f"the map's pitch {pitch_um:.3g} um does not resolve the point spread function (Nyquist {nyquist:.4g} cycles/mm "
+    sampling_message = "" if not unresolved else (f"the map's pitch {pitch_um:.3g} um does not resolve the point spread function (Nyquist {nyquist:.4g} cycles/mm "
                         f"below the cut-off {cutoff:.4g}, {samples} samples per axis at most): narrow psf_half_width_um" if undersampled else
                         f"the map's samples sum to {window:.4g} of the light, more than all of it: they do not integrate the point "
                         "spread function; narrow psf_half_width_um")
@@ -1256,7 +1266,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
             convergence=evidence(None if values[0] is None else values[0] * MM_TO_UM, values[-1] * MM_TO_UM, refine, RAY_TOLERANCE))
     reference = [res["reference_encircled"]["radii"][ENCIRCLED_FRACTIONS[-1]] if "reference_encircled" in res else None
                  for res in results_by_level]
-    if sampling_problem:
+    if unresolved:
         add("diffraction_limited_encircled_radius_80", "diffraction-limited 80 % radius", "um", None, basis=diffraction_id,
             reason="PSF_UNDERSAMPLED", message=sampling_message)
     elif reference[-1] is not None:
@@ -1265,6 +1275,8 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     else:
         add("diffraction_limited_encircled_radius_80", "diffraction-limited 80 % radius", "um", None, basis=diffraction_id, reason="PSF_WINDOW_TOO_SMALL",
             message="80 % of the light is not within the map's half width")
+    if "encircled" not in fine:
+        return
     edges = fine["encircled"]["edges"]
     arrays[f"{prefix}encircled_energy"] = {"radius_um": [_sig(float(r) * MM_TO_UM) for r in edges],
                                           "fraction": [_sig(v) for v in fine["encircled"]["cumulative"]],

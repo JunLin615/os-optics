@@ -13,7 +13,7 @@ import pytest
 from os_optics import evaluate
 from os_optics.cli import main as cli_main
 from os_optics.contracts.request import ValidationRequest
-from os_optics.local import EvaluationSession, json_api, run_optical_project
+from os_optics.local import EvaluationSession, json_api, run_optical_project, sensor_imaging
 from os_optics.results import ImagingError, ResultsError, RunResults, load_run
 from os_optics.results.imaging_trace import launch_grid, trace_fields
 
@@ -249,6 +249,25 @@ def test_the_example_summary_is_reproduced():
     summary = json.loads(json.dumps(example.summary(results.through_focus_imaging("sensor", example.read("request.json")))))
     assert_same_analysis(summary, example.read("summary.json"), at="summary")
     assert all(curve["converged"] is True for p in summary["positions"] for row in p["fields"].values() for curve in row.values())
+
+
+def test_the_mtf_agrees_with_sensor_imaging_whatever_the_map():
+    """#273: the two analyses differed by 0.8 % on the example at +0.03 mm. A sum over pairs of rays needs no map and decides."""
+
+    project_, asked = (json.loads((EXAMPLE / name).read_text(encoding="utf-8")) for name in ("project.json", "request.json"))
+    f = [5.0, 25.0, 50.0]
+    results = EvaluationSession().evaluate(project_, outputs=("readings",)).results()
+    imaging = {**asked["imaging"], "fields": ["AXIS"], "launch_grid": 64, "convergence": False, "frequencies_cyc_per_mm": f}
+    spectrum = [{"wavelength_nm": w, "weight": k} for w, k in zip(imaging["wavelengths_nm"], imaging["spectral_weights"], strict=True)]
+    direct = sensor_imaging(project_, {"observation_id": "sensor", "spectrum": spectrum, "reference_wavelength_nm": 587.56, "pupil_samples": [65],
+                                       "fields": [{"field_id": "axis", "angle_deg": 0, "azimuth_deg": 0}], "frequencies_cyc_per_mm": f,
+                                       "sensor_shifts_mm": [0.03], "relative_illumination": False})
+    pairs = direct["positions"][0]["fields"][0]["mtf"]
+    for half in (15.0, 25.0):
+        arrays = through_focus(results, "sensor", (0.03,), {**imaging, "psf_half_width_um": half})["positions"][0]["analysis"]["arrays"]
+        for curve, axis in (("mtf_tangential", "meridional"), ("mtf_sagittal", "sagittal")):
+            expected = [row[axis]["numerical"]["values"][0] for row in pairs]
+            assert arrays["AXIS#poly." + curve] == pytest.approx(expected, abs=2.5e-3), (half, curve)
 
 
 def test_a_run_without_its_request_is_refused(axial):
