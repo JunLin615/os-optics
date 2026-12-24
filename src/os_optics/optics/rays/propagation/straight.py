@@ -14,7 +14,7 @@ from ....math.exact_linalg import Array
 from ....math.vectors import dot
 from ....scene.model import Scene, SurfaceG
 from ... import apertures
-from ...gaussian import GState, propagate, transmission_fraction
+from ...gaussian import GState, propagate
 from ...materials.library import MaterialLibrary
 from ...surfaces import Hits, aperture_inside, intersect
 from ...surfaces.geometry import support_of
@@ -435,6 +435,6 @@ class StraightPropagation:
             return SurfaceCoincidenceRecord(surf.surface_id, "ARRIVING", event)
         cos_i = abs(float(dot(pk.d[0], surf.normal)))
         ap_u, ap_v, ap_cos = clipping.aperture_frame(self.cfg, surf, surface_hit, cos_i)
-        beside = clipping.beyond_share(self.cfg, transmission_fraction(pk.gstate, surf.aperture, (float(surface_hit.u[0]), float(surface_hit.v[0])), ap_u,
-                                                          ap_v, ap_cos, self.cfg, self.quad_rule))
+        beside = clipping.beyond_share(self.cfg, self.quad_rule, pk.gstate, surf.aperture, (float(surface_hit.u[0]), float(surface_hit.v[0])),
+                                       ap_u, ap_v, ap_cos)
         return SurfaceCoincidenceRecord(surf.surface_id, "ARRIVING", event, pk.chief_power() * min(1.0, share + beside))

@@ -992,6 +992,15 @@ about as fast as a round beam. Circular aperture, centred round beam closed
 form: `T = 1 − exp(−2a²/w²)`; rectangle with the beam's axes: `erf` products
 (both used as tests).
 
+The light beside a support, or beside a surface the beam coincides with, is the part of the
+beam outside the edge. Its share is integrated directly
+(`optics/gaussian/tail.py`): with the beam centre inside the edge, in the beam's whitened
+frame, `1 − T = (1/2π) ∮ e^{−2|P|²} (P × P′)/|P|² dt` along the edge, Gauss–Legendre panels
+no longer than the distance to the centre or two beam radii. Where that share is above 1e-2,
+or the edge passes within 1e-3 beam radii of the centre, it is `1 − T`. A share below 1e-15
+keeps its relative accuracy (checked against series for the circle and `erfc` for the
+rectangle to 1e-12 relative).
+
 ### Assumptions and applicability
 
 Four of the checks are accuracy limits of the first-order model, each held by a caller setting

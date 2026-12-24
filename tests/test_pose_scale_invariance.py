@@ -723,19 +723,22 @@ def test_a_stated_gaussian_angle_limit_reads_normal_incidence_as_zero_under_a_sc
         assert checks and set(checks) == {0.0}, checks
 
 
-def test_the_share_beside_a_support_is_resolved_upward_to_the_ledger_resolution():
-    """The share beyond a support, ``1 - inside``, is resolved upward to ``power_ledger_fraction_resolution``: two fractions
-    a few units in the last place apart give one share, never below ``1 - inside`` (it bounds the light left out from above),
-    and a whole beam inside gives none."""
+def test_the_share_beside_a_support_does_not_follow_the_last_bits_of_the_poses():
+    """The share beyond a support is integrated itself, not taken as ``1 - inside``: the last bits of the chief ray's place on
+    the surface move a share of 1e-11 by the same few parts in 1e13 as any other, and a beam found whole inside has none."""
 
     from os_optics.optics.rays.footprint.clipping import beyond_share
+    from os_optics.scene.model import ApertureG
+    from test_gaussian_tail import CFG, U, V, beam
+    from os_optics.optics.gaussian import gauss_legendre_rule
 
-    quantum = DEFAULT_NUMERICAL_CONFIG.power_ledger_fraction_resolution
-    for inside in (0.9999999931137297, 0.9999992469161214, 0.9999999997784799, 0.75):
-        near = float(np.nextafter(np.nextafter(inside, 2.0), 2.0))
-        share = beyond_share(DEFAULT_NUMERICAL_CONFIG, inside)
-        assert share == beyond_share(DEFAULT_NUMERICAL_CONFIG, near) and 1.0 - inside <= share < 1.0 - inside + quantum, inside
-    assert beyond_share(DEFAULT_NUMERICAL_CONFIG, 1.0) == 0.0
+    rule = gauss_legendre_rule(CFG.aperture_quad_sector_nodes)
+    for radius in (3.0, 3.55, 1.5):
+        shares = []
+        for u in (0.3, float(np.nextafter(0.3, 1.0)), float(np.nextafter(0.3, 0.0))):
+            shares.append(beyond_share(CFG, rule, beam(), ApertureG("circle", radius), (u, 0.1), U, V, 1.0))
+        assert min(shares) > 0.0 and max(shares) - min(shares) <= 1e-13 * max(shares), radius
+    assert beyond_share(CFG, rule, beam(), ApertureG("circle", 6.0), (0.3, 0.1), U, V, 1.0) == 0.0
 
 
 def test_an_orthogonal_pair_reports_its_phase_difference_on_the_stated_convention_whatever_its_overlap_noise():

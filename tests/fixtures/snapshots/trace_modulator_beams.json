@@ -687,7 +687,7 @@
    ],
    "power_complete": false,
    "power_lower_bound_W": 0.0008999999999489892,
-   "power_upper_bound_W": 0.002,
+   "power_upper_bound_W": 0.001999999999999999,
    "quantity_state": "BOUNDED",
    "status": "PASS",
    "superpositions": [],
@@ -710,7 +710,7 @@
        "code": "FAINT_LIGHT_BOUNDED",
        "part": "BELOW_NEGLIGIBLE_LEVEL",
        "setting": "negligible_power_fraction",
-       "upper": 5.7e-14
+       "upper": 5.667783823068507e-14
       }
      ]
     }

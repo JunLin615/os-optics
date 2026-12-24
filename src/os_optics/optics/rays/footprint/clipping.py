@@ -17,6 +17,7 @@ from ....math.vectors import correctly_rounded_sum, dot, matmul, normalize, para
 from ....scene.model import ApertureG, Scene, SurfaceG
 from ... import apertures
 from ...gaussian import GState, mark_truncation, transmission_fraction
+from ...gaussian.tail import outside_fraction
 from ...surfaces import Hits, aperture_inside, intersect
 from ...surfaces.geometry import support_of
 from ..computation import path_lengths_after
@@ -73,14 +74,20 @@ def _inverse4(m: list[list[float]]) -> list[list[float]] | None:
     return [row[4:] for row in a]
 
 
-def beyond_share(cfg: NumericalConfig, inside: float) -> float:
-    """The share of a beam beyond an aperture or support of which the fraction ``inside`` (``transmission_fraction``)
-    falls inside it, resolved upward to ``power_ledger_fraction_resolution`` (the resolution of the beam's
-    ``APERTURE_TRUNCATION`` ledger entry): ``1 - inside`` of a fraction next to 1 keeps the quadrature's rounding of the
-    whole beam (a few 1e-15), which is all the digits a share of 1e-10 has, and which follows the last bits of the poses.
-    Upward: the share bounds the light left out or branched beside the support from above (a faint-light bound)."""
-    quantum = cfg.power_ledger_fraction_resolution
-    return math.ceil(max(1.0 - inside, 0.0) / quantum) * quantum
+def beyond_share(cfg: NumericalConfig, rule: tuple[Array, Array], state: GState, region: ApertureG, chief_uv: tuple[float, float],
+                 u_axis: Array, v_axis: Array, cos_alpha: float, inside: float | None = None) -> float:
+    """The share of a beam beyond the clear aperture or support ``region`` (its central obstruction not counted), integrated
+    directly (``gaussian.tail.outside_fraction``): ``1 - inside`` of a fraction next to 1 would keep the quadrature's rounding
+    of the whole beam, which is all the digits a share of 1e-15 has and which follows the last bits of the poses. ``inside``:
+    ``transmission_fraction`` of the same arguments, where the caller has it. A beam that function finds whole
+    (``cross_runtime_abs_tol``) has no share beyond."""
+    if region.obstruction > 0.0:
+        region, inside = replace(region, obstruction=0.0), None
+    if inside is None:
+        inside = transmission_fraction(state, region, chief_uv, u_axis, v_axis, cos_alpha, cfg, rule)
+    if inside >= 1.0:
+        return 0.0
+    return outside_fraction(state, region, chief_uv, u_axis, v_axis, cos_alpha, cfg, rule, inside=inside)
 
 
 def facet_diverged(scene: Scene, pk: _Packet, diverged: NDArray[np.bool_], nearest: NDArray[np.intp], surf: SurfaceG) -> int:
@@ -430,17 +437,18 @@ class ApertureClipping:
         support = support_of(surf)
         if not apertures.bounded(support):
             return
-        beyond_W = beyond_share(self.cfg, opening_fraction) * p_in  # (at most this much passes beside the support)
+        ap_u, ap_v, ap_cos = aperture_frame(self.cfg, surf, h, chief_cos)
+        centre = (float(h.u[0]), float(h.v[0]))
+        # (at most this much passes beside the support)
+        beyond_W = beyond_share(self.cfg, self.quad_rule, gstate, surf.aperture, centre, ap_u, ap_v, ap_cos, opening_fraction) * p_in
         if self.accounting.negligible(pk, beyond_W):
             if self.keep_faint:
                 self.accounting.branch(pk, SINK_APERTURE_TRUNCATION, surf, pk.d[0], gstate, beyond_W)
             else:
                 self.accounting.leave_out(pk, beyond_W)
             return
-        ap_u, ap_v, ap_cos = aperture_frame(self.cfg, surf, h, chief_cos)
-        on_support = transmission_fraction(gstate, replace(support, obstruction=0.0), (float(h.u[0]), float(h.v[0])), ap_u, ap_v,
-                                           ap_cos, self.cfg, self.quad_rule)
-        self.accounting.branch(pk, SINK_APERTURE_TRUNCATION, surf, pk.d[0], gstate, beyond_share(self.cfg, on_support) * p_in)
+        beside = beyond_share(self.cfg, self.quad_rule, gstate, support, centre, ap_u, ap_v, ap_cos)
+        self.accounting.branch(pk, SINK_APERTURE_TRUNCATION, surf, pk.d[0], gstate, beside * p_in)
 
     def annulus_through_aperture(self, pk: _Packet, surf: SurfaceG, h: Hits, chief_cos: float) -> str | None:
         """An obstructed packet meets a surface with its reference axis: the annulus passes the clear aperture only when
