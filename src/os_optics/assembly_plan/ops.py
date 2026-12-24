@@ -522,6 +522,8 @@ def op_set_board(edit: _Edit, op: Any) -> None:
     if op.customer_table is not None:
         table = op.customer_table.at_plan_precision()
         edit.require_table_mate(table)
+        if problem := table.size_problem():
+            raise edit.fail(PlanOpErrorCode.OP_MALFORMED, problem, location="customer_table.size")
         new = table_board(CUSTOMER_TABLE_SKU, size_x_mm=table.size_x_mm, size_y_mm=table.size_y_mm, pitch_mm=table.pitch_mm,
                           edge_offset_mm=table.edge_offset_mm, thread=table.thread, thickness_mm=table.thickness_mm)
         edit.data["derive_options"]["customer_table"] = table.model_dump(mode="json")

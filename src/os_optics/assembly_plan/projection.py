@@ -106,6 +106,12 @@ POSITION_DECIMALS = 6
 DIRECTION_DECIMALS = 12
 #: Radius of the dark hole markers drawn on a breadboard's top (mm), as OpenSci's delivered packages draw them.
 BOARD_HOLE_MARKER_RADIUS_MM = 3.0
+#: A customer table marks every hole while it has at most this many (32 triangles each, about a third of the local
+#: checker's default triangle budget). A larger table marks only the holes within ``TABLE_MARKER_REACH_HOLES`` of a part
+#: or a fixing hole, or, if those are still too many, only the holes nearest them: the markers are a visual aid, and the
+#: package's hole grid states the whole table either way.
+MAX_TABLE_MARKERS = 1024
+TABLE_MARKER_REACH_HOLES = 2
 CUSTOMER_TABLE_RGB = (0.32, 0.34, 0.37)
 #: A delivered DOF moves at least this much along the DOF's own axis (cosine) for its travel to be stated.
 PARALLEL_COSINE = 0.999999
@@ -536,11 +542,34 @@ class _Projection:
             grid = self._hole_grid()
             pose = item.placement.pose_in_lab  # type: ignore[union-attr]
             origin = _inverse_apply(pose, (grid.origin_xy_mm[0], grid.origin_xy_mm[1], self._board_top()))
-            slab = thickness if item.identity.kind is ItemIdentityKindV1.CUSTOMER_TABLE else None
+            table = item.identity.kind is ItemIdentityKindV1.CUSTOMER_TABLE
+            slab = thickness if table else None
+            holes = self._table_marker_holes(grid) if table else None
             markers = board_hole_markers((origin[0], origin[1]), grid.pitch_mm, grid.count, origin[2], BOARD_HOLE_MARKER_RADIUS_MM,
-                                         slab_thickness_mm=slab)
+                                         slab_thickness_mm=slab, holes=holes)
             return tessellate(primitives + markers, marker_primitives=len(markers))
         return tessellate(tuple(self._identity_doc(item).visual))
+
+    def _table_marker_holes(self, grid: BoardHoleGridV1) -> list[tuple[int, int]] | None:
+        """The holes a customer table marks: every hole (None) up to ``MAX_TABLE_MARKERS``, else those near the plan's parts."""
+
+        count_x, count_y = grid.count
+        if count_x * count_y <= MAX_TABLE_MARKERS:
+            return None
+        near: set[tuple[int, int]] = set()
+        for item in self.r.items:
+            if item.item_id == self.board.item_id or item.placement is None:
+                continue
+            x, y = item.placement.pose_in_lab.position_mm[0], item.placement.pose_in_lab.position_mm[1]
+            near.add((round((x - grid.origin_xy_mm[0]) / grid.pitch_mm[0]), round((y - grid.origin_xy_mm[1]) / grid.pitch_mm[1])))
+            if item.placement.fixation is not None:
+                near.update(tuple(hole) for hole in item.placement.fixation.board_holes)  # type: ignore[misc]
+        def within(reach: int) -> list[tuple[int, int]]:
+            return sorted({(i + di, j + dj) for i, j in near for di in range(-reach, reach + 1) for dj in range(-reach, reach + 1)
+                           if 0 <= i + di < count_x and 0 <= j + dj < count_y})
+
+        holes = within(TABLE_MARKER_REACH_HOLES)
+        return holes if len(holes) <= MAX_TABLE_MARKERS else within(0)
 
     def _appearance(self, item: PlanItemV1) -> AppearanceV1:
         if item.role is ItemRoleV1.OPTIC:

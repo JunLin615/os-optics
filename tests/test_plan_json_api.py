@@ -165,7 +165,8 @@ def test_drawability_reuses_the_checked_projection_without_rendering_files(monke
 
 
 @pytest.mark.parametrize(("width", "height", "pitch", "edge", "gap"), [
-    (300, 300, 50, 12.5, None), (50000, 300, 100, 50, None),
+    # (the widest table a plan accepts, MAX_TABLE_SIZE_MM; a wider one is refused, test_imported_project_plans.py)
+    (300, 300, 50, 12.5, None), (32000, 300, 100, 50, None),
     (2000, 150, 25, 12.5, 1225), (2000, 150, 25, 12.5, 1250)])
 def test_table_drawability_agrees_with_the_drawing_geometry_and_sheet_limits(width, height, pitch, edge, gap):
     cat, project, mechanical = _inputs()

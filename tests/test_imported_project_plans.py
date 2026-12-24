@@ -222,3 +222,30 @@ def test_an_optic_no_mount_holds_is_not_offered_for_mounting(projects, mirror_mo
     assert ops == [*expected[0]["ops"], {"op": "set_mounting", "item_id": "opt-1", "mounting": "CHAIN"}]
     assert any(c[:4] == ["os-optics", "assembly", "plan", "draw"] for c in drawn["next_argv"])
     assert not any(c[:4] == ["os-optics", "assembly", "plan", "derive"] for c in drawn["next_argv"])
+
+
+def test_a_customer_table_of_any_accepted_size_derives_and_a_larger_one_is_refused(projects, tmp_path):
+    """#144: the hole markers of a large customer table no longer exceed the part's triangle limit (exit 70) or the local
+    checker's budget (GEOMETRY_BUDGET_EXCEEDED); a side above MAX_TABLE_SIZE_MM is refused with its reason (exit 65)."""
+    from os_optics import assembly_plan as ap
+    from os_optics.assembly_plan.contract import MAX_TABLE_SIZE_MM
+    from os_optics.assembly_plan.projection import MAX_TABLE_MARKERS
+
+    project, catalog_file, _ = projects["kingslake"]
+    for size in (("2400", "1200"), ("3600", "1500"), (str(MAX_TABLE_SIZE_MM), "600")):
+        plan = (tmp_path / f"plan-{size[0]}").as_posix()
+        code, derived = run("assembly", "plan", "derive", str(project), "--out", plan, "--customer-table", *size, catalog=catalog_file)
+        assert code == 0 and derived["status"] == "READY" and not derived["findings"], derived
+        opened = ap.open_plan(plan, catalog=load_public_catalog(Path(catalog_file)), mechanical=MECHANICAL)
+        package = ap.plan_preview(opened)
+        board = package.scene.part(opened.head.board_item_id)
+        assert board.geometry.triangle_count <= 12 + 32 * MAX_TABLE_MARKERS
+        grid = package.scene.breadboard.hole_grid
+        assert grid.count[0] * grid.count[1] > MAX_TABLE_MARKERS  # the package still states the whole table's holes
+    code, refused = run("assembly", "plan", "derive", str(project), "--out", (tmp_path / "too-large").as_posix(),
+                        "--customer-table", str(MAX_TABLE_SIZE_MM + 1.0), "600", catalog=catalog_file)
+    assert code == 65 and refused["error"]["code"] == "PROJECT_REJECTED" and "at most 32000 mm" in refused["error"]["message"]
+    table = {"size_x_mm": MAX_TABLE_SIZE_MM + 1.0, "size_y_mm": 600.0, "pitch_mm": 25.0, "edge_offset_mm": 12.5, "thread": "M6"}
+    code, edited = run("assembly", "plan", "edit", (tmp_path / "plan-2400").as_posix(), "--op",
+                       json.dumps({"op": "set_board", "customer_table": table}), catalog=catalog_file)
+    assert code == 65 and edited["error"]["details"]["location"] == "customer_table.size", edited

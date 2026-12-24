@@ -28,6 +28,8 @@ os-optics assembly plan derive project.json --out plan --customer-table 600 450 
 
 `derive_plan(..., options=...)` 和 `set_board` 编辑都使用同样的 `customer_table` 对象。
 
+平台每边最长 32000 mm；更大的平台会被拒绝（`PROJECT_REJECTED`，编辑中为 `OP_MALFORMED`，退出码 65）。孔数不超过 1024 的平台，预览会标出每个孔。更大的平台只标出方案零件周围的孔，数据包中的孔网格仍然描述整个平台。
+
 ```json
 {"op":"set_board","customer_table":{"size_x_mm":600,"size_y_mm":450,"pitch_mm":25.4,"edge_offset_mm":12.7,"thread":"1/4-20","thickness_mm":31.75}}
 ```
