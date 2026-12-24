@@ -776,7 +776,9 @@ def apply_ops(base: AssemblyPlanContentV1 | AssemblyPlanRevisionV1, project: Pro
             edit.invalidated |= touched_now
         after_ids = {i["item_id"] for i in edit.data["items"]}
         results.append(OpResultV1(op_index=index, op=op.op,
-                                  changed_items=tuple(sorted((edit.touched - touched_before) & before_ids & after_ids)),
+                                  # (this op's own changes: an item an earlier op of the edit touched, such as a
+                                  # revert_to, is still changed again by this one)
+                                  changed_items=tuple(sorted(touched_now & before_ids & after_ids)),
                                   retired_items=tuple(sorted(edit.retired - retired_before)),
                                   created_items=tuple(sorted(after_ids - before_ids)), project_changed=edit.project_changed))
         edit.project_changed = edit.project_changed or changed_project
