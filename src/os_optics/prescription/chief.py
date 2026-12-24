@@ -21,6 +21,12 @@ _MET_MM = 1e-9
 _STEPS = 40
 #: Finite-difference step of the launch: relative to its own size, at least this (mm, or a slope).
 _NUDGE = 1e-6
+#: A ray meets a surface when it is this near it (mm), plus this fraction of the way to it.
+_ON_SURFACE_MM = 1e-12
+_ON_SURFACE_REL = 1e-14
+#: A step shortened below this fraction improves no further; the ray it stops at is kept within this distance of its target (mm).
+_SHORTEST_STEP = 1e-6
+_STALLED_MM = 1e-6
 
 
 class _Missed(Exception):
@@ -78,7 +84,7 @@ def _meet(s: IrSurface, p: Vector, d: Vector) -> tuple[Vector, Vector]:
         if closing == 0.0:
             raise _Missed
         way -= gap / closing
-        if abs(gap) <= 1e-12 + 1e-14 * (abs(way) + abs(p[2])):
+        if abs(gap) <= _ON_SURFACE_MM + _ON_SURFACE_REL * (abs(way) + abs(p[2])):
             break
     else:
         raise _Missed
@@ -144,8 +150,8 @@ def aim(rx: Prescription, at: Sequence[Place], indices: Sequence[float], stop: i
                 except _Missed:
                     pass
                 share /= 2.0
-                if share < 1e-6:
-                    return (u, v) if size <= 1e3 * _MET_MM else None
+                if share < _SHORTEST_STEP:
+                    return (u, v) if size <= _STALLED_MM else None
             u, v, left = u - share * step_u, v - share * step_v, trial
     except _Missed:
         return None

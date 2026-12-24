@@ -26,6 +26,7 @@ from numpy.typing import NDArray
 from ...config import NumericalConfig
 from ...math.exact_trig import cos_sin
 from ...math.exact_trig import exp as exact_exp
+from ...math.vectors import correctly_rounded_sum
 from ...scene.model import ApertureG
 from .. import apertures
 from .aperture_regions import _nodes, region_integral
@@ -43,6 +44,8 @@ NEAREST = 1e-3
 PANEL_MAX = 2.0
 #: Squared distance (beam radii) beyond the nearest boundary point at which a stretch no longer counts: exp(-40) = 4e-18.
 CUT_SQUARED = 20.0
+#: Shortest step over a stretch beyond the cut, relative to the cut.
+SKIP_MIN = 1e-3
 #: Samples of an arc for its nearest point, and how often the stretch beside the nearest one is sampled again.
 ARC_SAMPLES = 128
 ARC_REFINEMENTS = 3
@@ -108,7 +111,7 @@ def _beyond_edge(ap: ApertureG, s: Array, det_s: float, chief_uv: Point, rule: t
     if nearest < NEAREST * NEAREST:
         return None
     cut = math.sqrt(nearest + CUT_SQUARED)
-    total = sum(_edge(a, b, cut, rule) for a, b in edges) + sum(_arc(*arc, cut, rule) for arc in arcs)
+    total = correctly_rounded_sum([*(_edge(a, b, cut, rule) for a, b in edges), *(_arc(*arc, cut, rule) for arc in arcs)])
     return max(0.0, orientation * total / (2.0 * math.pi))
 
 
@@ -119,7 +122,7 @@ def _panels(distance: Callable[[float], float], speed: float, start: float, end:
     while t < end:
         rho = distance(t)
         if rho > cut:  # the curve cannot come back within the cut before this
-            t += max((rho - cut) / speed, 1e-3 * cut / speed)
+            t += max((rho - cut) / speed, SKIP_MIN * cut / speed)
             continue
         step = min(end, t + min(rho, PANEL_MAX) / speed)
         found.append((t, step))

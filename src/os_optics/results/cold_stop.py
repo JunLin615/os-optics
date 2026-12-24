@@ -78,6 +78,8 @@ COLD_STOP_INVALID = "COLD_STOP_INVALID"
 STOP_TIE = 1e-3
 #: A stated opening diameter equals the modelled one within this many mm.
 DIAMETER_MATCH_MM = 1e-6
+#: A sensor point this near the axis, relative to the train's length, lies on it.
+_ON_AXIS_REL = 1e-9
 #: What a direction leads to. ``_BEAM`` is added where it reaches the scene without the cold stop.
 _BLOCKED, _WARM, _OPEN, _UNSOLVED = range(4)
 _BEAM = 4
@@ -489,7 +491,7 @@ def _pupil_of_point(lens: _Lens, uv: Array, stop: int | None, distance: float | 
     across = direction - float(direction @ lens.back) * lens.back
     off = rel - float(rel @ lens.back) * lens.back
     row["chief_ray_angle_deg"] = math.degrees(math.asin(min(1.0, float(np.linalg.norm(across)))))
-    if float(np.linalg.norm(off)) <= 1e-9 * _length(train):
+    if float(np.linalg.norm(off)) <= _ON_AXIS_REL * _length(train):
         place = distance
     elif float(np.linalg.norm(across)) <= _AFOCAL:
         place = None

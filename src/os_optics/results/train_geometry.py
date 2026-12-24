@@ -45,7 +45,7 @@ from numpy.typing import NDArray
 
 from ..config import NumericalConfig
 from ..math.exact_trig import atan2_deg
-from ..math.vectors import dot, transverse_basis
+from ..math.vectors import correctly_rounded_sum, dot, transverse_basis
 from ..optics import apertures
 from ..optics.surfaces.conic import EQUATOR_ROUNDOFF
 from ..optics.surfaces.freeform import radial_quadratic
@@ -1063,7 +1063,7 @@ def _turning_points(face: _Face, r: float) -> Json:
     poly = np.zeros(ORDERS)
     poly[:-2] = face.profile.poly[2:] * np.arange(2, ORDERS)
     # C / S of a parabola is the constant C, which can cancel the r^2 term.
-    poly[0] += sum(big_c for big_c, kappa in face.profile.conics if kappa == 0.0)
+    poly[0] += correctly_rounded_sum(big_c for big_c, kappa in face.profile.conics if kappa == 0.0)
     conics = tuple(c for c in face.profile.conics if c[1] != 0.0)
     if not conics and np.any(poly):
         first = int(np.flatnonzero(poly)[0])
