@@ -246,7 +246,7 @@ def _derive(args: argparse.Namespace) -> int:
         if exc.code is AssemblyPlanErrorCode.RUN_HAS_CONFIGURATIONS:
             own = list(dict.fromkeys(args.customer_owned or ()))
             recovery = run_directory_argvs(exc, args.run, "derive", inputs=inputs, from_plan=args.from_plan,
-                                           settings=settings_argv(options, customer_owned=own))
+                                           settings=settings_argv(options, customer_owned=own), plan_id=args.plan_id)
             exc.details.update(next_payload(recovery.argvs, recovery.note))
         raise
     revision = result.revision
@@ -315,7 +315,7 @@ def _check(args: argparse.Namespace) -> int:
             from .cli_plan_recovery import inputs_of, next_payload, run_directory_argvs
 
             recovery = run_directory_argvs(exc, args.run, "check", inputs=inputs_of(args), plan_dir=plan.path,
-                                           revision=args.revision)
+                                           revision=args.revision, tolerances=list(args.tolerance or ()))
             exc.details.update(next_payload(recovery.argvs, recovery.note))
         raise
     revision = outcome.revision(target)

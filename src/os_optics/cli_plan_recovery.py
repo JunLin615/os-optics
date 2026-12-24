@@ -35,7 +35,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from .client.shell_words import POSIX, POWERSHELL, command_line, command_path, device_shells, printed_commands
+from .client.shell_words import POSIX, POWERSHELL, command_line, command_path, device_shells, printed_commands, quote_portable
 
 PLAN = ("os-optics", "assembly", "plan")
 RUN_DIR = "RUN_DIR"
@@ -250,10 +250,18 @@ def _stored(plan_dir: Any, revision: Any) -> str:
     return command_path(Path(plan_dir) / PROJECTS_DIR / f"{revision.bindings.project.project_hash.digest}.json")
 
 
+def named_command(argv: Sequence[str]) -> str:
+    """A command a note names in prose: a text both shells read back unchanged, or the ``sh`` text where none does."""
+
+    words = [quote_portable(str(word)) for word in argv]
+    return " ".join(words) if all(word is not None for word in words) else command_line([str(w) for w in argv], POSIX)  # type: ignore[arg-type]
+
+
 def view_note(inputs: CommandInputs) -> str:
+    command = named_command(["os-optics", "catalog", "import", command_path(inputs.catalog or "")])
     return ("'os-optics view' has no --catalog, so it is left out: it reads the optical catalog release the Project pins "
-            f"from the local catalog store. To view the plan, import the catalog file first with 'os-optics catalog import "
-            f"{command_path(inputs.catalog or '')}' (this also makes that release the active one on this device).")
+            "from the local catalog store. To view the plan, import the catalog file first (this also makes that release "
+            f"the active one on this device): {command}")
 
 
 def _view(plan_dir: str, inputs: CommandInputs, revision: list[str], recovery: Recovery) -> None:
@@ -374,8 +382,8 @@ def _fallback(plan_dir: Any, head: Any, inputs: CommandInputs, mountable: Sequen
     if not settings.unexpressible:
         bound = ["--run", command_path(run_record)] if run_record is not None else []
         if not bound:
-            out.notes.append("NEW_PLAN_DIR has no optics run bound: bind one with 'os-optics assembly plan run-optics "
-                             "NEW_PLAN_DIR --out RUN_DIR'.")
+            command = named_command(["os-optics", "assembly", "plan", "run-optics", NEW_PLAN_DIR, "--out", "RUN_DIR", *inputs.argv()])
+            out.notes.append(f"NEW_PLAN_DIR has no optics run bound: bind one with: {command}")
         out.argvs += [_plan("derive", _stored(plan_dir, head), "--out", NEW_PLAN_DIR, *settings.argv, *bound, *inputs.argv()),
                       _plan("draw", NEW_PLAN_DIR, "--out", DRAWING_DIR, *inputs.argv())]
     return out.extend(read_only_tail(p, inputs))
@@ -397,10 +405,11 @@ def bound_run_record(plan: Any, head: Any) -> Path | None:
 
 
 def run_directory_argvs(exc: Any, run: Any, command: str, *, inputs: CommandInputs, plan_dir: Any = None,
-                        settings: SettingsArgv | None = None, from_plan: Any = None, revision: int | None = None) -> Recovery:
+                        settings: SettingsArgv | None = None, from_plan: Any = None, revision: int | None = None,
+                        plan_id: str | None = None, tolerances: Sequence[tuple[str, Any]] = ()) -> Recovery:
     """The commands of a ``RUN_HAS_CONFIGURATIONS`` refusal, per completed configuration of the run: ``derive`` its
-    Project with its run, with the user's own derive ``settings`` (and ``--from``), into ``NEW_PLAN_DIR_<id>``; or
-    ``check`` the plan against its run (``--revision`` when given)."""
+    Project with its run, with the user's own derive ``settings`` (and ``--from``, ``--plan-id``), into
+    ``NEW_PLAN_DIR_<id>``; or ``check`` the plan against its run (``--revision`` and each ``--tolerance`` when given)."""
 
     from .local.configurations import configuration_directory
 
@@ -413,12 +422,20 @@ def run_directory_argvs(exc: Any, run: Any, command: str, *, inputs: CommandInpu
         directory = command_path(Path(str(run)) / configuration_directory(cid))
         if command == "derive":
             base = ["--from", command_path(from_plan)] if from_plan else []
+            named = ["--plan-id", plan_id] if plan_id else []
             out.argvs.append(_plan("derive", f"{directory}/project.json", "--run", directory, *base, "--out",
-                                   f"NEW_PLAN_DIR_{cid}", *(settings.argv if settings else []), *inputs.argv()))
+                                   f"NEW_PLAN_DIR_{cid}", *(settings.argv if settings else []), *named, *inputs.argv()))
         else:
             pinned = [] if revision is None else ["--revision", str(revision)]
-            out.argvs.append(_plan("check", command_path(plan_dir), "--run", directory, *pinned, *inputs.argv()))
+            limits = [word for name, value in tolerances for word in ("--tolerance", f"{name}={_tolerance_text(value)}")]
+            out.argvs.append(_plan("check", command_path(plan_dir), "--run", directory, *pinned, *limits, *inputs.argv()))
     return out
+
+
+def _tolerance_text(value: Any) -> str:
+    """A ``--tolerance`` value as the command line reads it back: an integer as written, a number without an exponent."""
+
+    return str(value) if isinstance(value, int) else (number_text(value) or str(value))
 
 
 # ------------------------------------------------------------------------------------------------ the output keys
