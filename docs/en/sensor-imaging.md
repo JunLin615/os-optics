@@ -113,6 +113,7 @@ Treat `MODEL` and `NUMERICAL` as unknown. They do not show that the lens fails.
 
 Add `"sensor_shifts_mm": [-0.02, 0, 0.02]`. Positive values move the sensor away from the lens. The report has
 one entry in `positions` for each. The steps can be uneven. The light is normally traced once, so more positions cost little for MTF.
+Relative illumination traces each position's own light, but the search for it starts from what the positions share.
 Where something lies between two positions, each is traced on its own. Set `reuse_rays` to `false` to trace them all separately.
 For the spot, wavefront or point spread function through focus, use [through-focus imaging](through-focus.md).
 
