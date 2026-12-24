@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -348,6 +349,70 @@ def apply_grating(state: GState, d_in: Array, d_out: Array, normal: Array, n1: f
     if not bool(ok[0]):  # pragma: no cover - the order does not run along the plane
         return _no_state(state, ErrorCode.GAUSSIAN_LARGE_AOI, "the diffraction order leaves along the plane")
     out = state.with_(qx=state.qx * (scale * xx), qy=state.qy * (scale * yy), n=n2, bx=x_out[0], by=np.cross(d_out, x_out[0]))
+    return check_divergence(out, cfg)
+
+
+def apply_surface_phase(state: GState, d_in: Array, d_out: Array, normal: Array, n: float, form: Callable[[Array, Array], float],
+                        cfg: NumericalConfig) -> GState:
+    """The phase a diffractive face adds to the beam behind its refraction (``optics/surfaces/diffractive.py``), in the medium
+    of index ``n``. ``form(p, p')`` is the second derivative along the face of the added optical path less the part the change
+    of direction takes on a curved face (``phase_form``), for tangent vectors ``p``. The optical path of the beam at the
+    face's points is continuous up to the added one, so with ``p_i`` the image of the beam axis ``b_i`` on the face and
+    ``m_i`` that of ``p_i`` across ``d_out``, ``1/q'_i = (1/q_i + form(p_i, p_i) / n) / |m_i|^2``. The two axes must be free
+    of cross terms (else ``GAUSSIAN_TWISTED_ASTIGMATISM``); a round beam is rotated onto axes that are."""
+
+    if not state.valid:
+        return state
+    if abs(float(dot(d_out, normal))) <= math.cos(math.radians(cfg.grazing_fail_aoi_deg)):
+        return _no_state(state, ErrorCode.GAUSSIAN_LARGE_AOI, "the diffraction order leaves near grazing: its Gaussian tangential magnification diverges")
+    along = float(dot(d_in, normal))
+
+    def on_face(x: Array) -> Array:
+        return x - (float(dot(x, normal)) / along) * d_in
+
+    def across(p: Array) -> Array:
+        return p - float(dot(p, d_out)) * d_out
+
+    def measure(bx: Array, by: Array) -> tuple[Array, tuple[float, float, float], tuple[float, float, float]]:
+        px, py = on_face(bx), on_face(by)
+        mx, my = across(px), across(py)
+        return mx, (form(px, px), form(py, py), form(px, py)), (float(dot(mx, mx)), float(dot(my, my)), float(dot(mx, my)))
+
+    bx, by = state.bx, state.by
+    mx, (s_x, s_y, s_xy), (xx, yy, xy) = measure(bx, by)
+    spread = math.sqrt((s_x - s_y) * (s_x - s_y) + 4.0 * s_xy * s_xy)
+    strongest = 0.5 * (abs(s_x + s_y) + spread)
+    if strongest > 0.0:
+        aoi_deg = float(incidence_deg(abs(along), d_in, normal))
+        state = _aoi_limit(state, aoi_deg, f"{aoi_deg:.3g} deg to the normal of a focusing diffractive face exceeds the Gaussian model limit", cfg)
+        if not state.valid:
+            return state
+        w_max = max(state.radius("x"), state.radius("y"))
+        state = _strength_limit(state, w_max, 1.0 / strongest, w_max * strongest > cfg.gaussian_max_w_over_radius,
+                                f"beam radius {w_max:.4g} mm is not small against the {1.0 / strongest:.4g} mm focal length of a diffractive face "
+                                "there", cfg)
+        if not state.valid:
+            return state
+    astigmatic = spread > cfg.gaussian_umbilic_rel_tol * strongest
+    skew_form = astigmatic and abs(s_xy) > cfg.gaussian_astig_align_tol * spread
+    skew_image = abs(xy) > cfg.gaussian_astig_align_tol * math.sqrt(xx * yy)
+    if (skew_form or skew_image) and _is_round(state, cfg):
+        y, x = (2.0 * s_xy, s_x - s_y) if skew_form else (2.0 * xy, xx - yy)
+        c_arr, s_arr = cos_sin(np.array(0.5 * float(atan2(np.array(y), np.array(x)))))
+        c, s = float(c_arr), float(s_arr)
+        bx, by = c * bx + s * by, c * by - s * bx
+        mx, (s_x, s_y, s_xy), (xx, yy, xy) = measure(bx, by)
+        skew_form = astigmatic and abs(s_xy) > cfg.gaussian_astig_align_tol * spread
+        skew_image = abs(xy) > cfg.gaussian_astig_align_tol * math.sqrt(xx * yy)
+    if skew_form:
+        return state.twisted(GaussianAlignment.SURFACE_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES)
+    if skew_image:
+        return state.twisted(GaussianAlignment.PROJECTION_PRINCIPAL_DIRECTIONS_VS_BEAM_AXES)
+    x_out, ok = normalize(mx[None, :], cfg.zero_vector_tol)
+    if not bool(ok[0]):  # pragma: no cover - the order does not run along the face
+        return _no_state(state, ErrorCode.GAUSSIAN_LARGE_AOI, "the diffraction order leaves along the face")
+    out = state.with_(qx=_interface(state.qx, 1.0 / xx, -s_x / (n * xx)), qy=_interface(state.qy, 1.0 / yy, -s_y / (n * yy)),
+                      bx=x_out[0], by=np.cross(d_out, x_out[0]))
     return check_divergence(out, cfg)
 
 

@@ -34,7 +34,12 @@ terms at a normalization radius of 1 mm, preserving both principal curvatures.
 For [extended aspheres](https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v251/en/OpticStudio_User_Guide/OpticStudio_Help/topics/Extended_Asphere.html),
 `XDAT 1` gives the term count and `XDAT 2` the positive normalization radius. Term i in `XDAT i+2` contributes
 αᵢ (r/R)²ⁱ. Convert both αᵢ and R from lens units to mm before forming A₂ᵢ = αᵢ / R²ⁱ. A2 uses the additive
-XY quadratic, A4 through A18 the native even polynomial. State active zero terms explicitly. Missing terms, mixed
+XY quadratic, A4 through A18 the native even polynomial. State active zero terms explicitly. `BINARY_2` is an even asphere (`PARM 1..8`) with a
+[diffractive phase](PHYSICS_SCOPE.md#p10o-diffractive-phases-on-refracting-faces-refractinteractiondiffractive-project-diffractive):
+`PARM 0` is the diffraction order, `XDAT 1` the number of terms, `XDAT 2` the normalization radius R in lens units, and `XDAT 3, 4, ...` the radians
+that multiply (r/R)², (r/R)⁴ ... A file without `PARM 0` is read in order 1 (`DIFFRACTION_ORDER_ASSUMED`). The format states no
+relief, so the import adds none and reports `DIFFRACTIVE_RELIEF_NOT_STATED`. An A2 term together with a phase, and a phase on a mirror or with
+air on both sides, are refused. Missing terms, mixed
 encodings, unrecognized solve data and orders above the native limit are refused. Conversion rounding is reported.
 The IR retains the original air wavelengths alongside the converted vacuum wavelengths.
 
@@ -210,11 +215,14 @@ One row per surface, in the order light meets them. Header names are not case-se
 | `cylinder_axis` | no | `X` or `Y`: the axis a cylindrical surface is straight along |
 | `stop` | no | `yes` marks the aperture stop (same as the label `STO`) |
 | `coating` | no | a coating defined in the file's `[coatings]` table, or a coating id published in the OpenSci catalog; blank for an uncoated surface |
-| `type` | no | `STANDARD`, `PLANE`, `CONIC`, `EVENASPH`, `AXICON` or `CYLINDER` (also `SPHERE`, `CONE`), or a two-variable sag shape: `ZERNIKE`, `FZERNSAG`, `XY_POLY`, `BICONIC`, `TOROIDAL`, or `COORDBRK` for a row that moves the frame (see below); other types are refused. The values decide the profile; a stated type is checked against them (see below) |
-| `norm_radius` | with `ZERNIKE`, `FZERNSAG`, `XY_POLY` | the normalization radius |
+| `type` | no | `STANDARD`, `PLANE`, `CONIC`, `EVENASPH`, `AXICON` or `CYLINDER` (also `SPHERE`, `CONE`), or a two-variable sag shape: `ZERNIKE`, `FZERNSAG`, `XY_POLY`, `BICONIC`, `TOROIDAL`, or a diffractive phase `DIFFRACTIVE`, or `COORDBRK` for a row that moves the frame (see below); other types are refused. The values decide the profile; a stated type is checked against them (see below) |
+| `norm_radius` | with `ZERNIKE`, `FZERNSAG`, `XY_POLY`, `DIFFRACTIVE` | the normalization radius |
 | `sag_terms` | with `ZERNIKE`, `FZERNSAG`, `XY_POLY`; optional with `TOROIDAL` | the shape's terms, `name=value` separated by `;` (see below) |
 | `radius_x`, `conic_x` | with `BICONIC` | the radius and conic constant of the section along X |
 | `radius_of_rotation` | with `TOROIDAL` | the distance from the vertex to the axis the curve turns about; blank or `inf`: no rotation |
+| `phase_terms` | with `DIFFRACTIVE` | the phase in radians, `A1=-300; A2=5.2` (see below) |
+| `diffraction_order` | no | the traced order of a `DIFFRACTIVE` surface; blank: 1 |
+| `relief_design_nm`, `relief_depth_um`, `relief_levels` | no | the relief of a `DIFFRACTIVE` surface: the vacuum wavelength it is blazed for or its depth, and its number of steps |
 | `comment` | no | free text, not imported |
 | `half_width_x`, `half_width_y` | no | half widths of a rectangular clear aperture, on a mirror or an aperture stop in air |
 | `aperture_decenter_x`, `aperture_decenter_y` | no | the centre of that surface's clear aperture (round or rectangular) from its vertex: an [off-axis section](#off-axis-sections) |
@@ -307,6 +315,20 @@ with their reason codes (`SAG_TERM_NOT_SUPPORTED`, `SAG_OUTSIDE_DOMAIN`). A Zern
 beyond its normalization radius is imported: the stated terms are evaluated there (`ρ > 1`), and a run states the reach
 on the surface (`surface_profiles[].aperture_reach_mm`). The `.zmx` `TOROIDAL` and `BICONIC` conventions apply. The
 `radius` is the Y section.
+
+`DIFFRACTIVE` (also `DIFFRACT`, `BINARY`, `BINARY_2`, `DOE`, `KINOFORM`) adds a diffractive phase to a glass surface. Its profile is
+the row's `radius`, `conic` and `a4` .. as usual. `phase_terms` `Ai` multiplies `(r / R)^(2 i)`, `R` is `norm_radius` in the file's unit:
+
+```text
+surface,type,radius,thickness,material,semi_diameter,norm_radius,phase_terms,diffraction_order,relief_design_nm,relief_levels
+OBJ,,inf,inf,,,,,,,
+STO,,52.6,4,N-BK7,9,,,,,
+2,DIFFRACTIVE,inf,95,,9,10,A1=-300; A2=5.2,1,587.6,16
+IMA,,,,,9,,,,,
+```
+
+Give `relief_design_nm` or `relief_depth_um` when the relief is known: the run then computes the share of the light in the order. Without one it
+bounds the power (`DIFFRACTIVE_RELIEF_NOT_STATED`).
 
 ### Materials table
 
@@ -554,7 +576,8 @@ These are refused with an `UNSUPPORTED_FEATURE` error naming the row:
 - decentres and tilts between two faces of one element;
 - a decentred clear aperture on a lens face, and an elliptical one on any surface;
 - mirrors in glass;
-- non-sequential surfaces, gradient-index media, diffractive surfaces, ideal paraxial surfaces;
+- non-sequential surfaces, gradient-index media, gratings, holograms, ideal paraxial surfaces, and a diffractive phase on a
+  mirror or with air on both sides;
 - profiles other than plane, sphere, conic, even asphere, axicon, cylinder, Zernike, XY polynomial, biconic and toroid
   (extended polynomial, Chebyshev, Q-type, odd asphere beyond its r^1 term, ...).
 - an object or image space that is not air;

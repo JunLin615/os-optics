@@ -90,5 +90,25 @@ os-optics surface sag project.json --surface S1 --at 0,3,6,9,12,13.8,14.2
 Read `sag_mm` in input order. Use `--axis X` for local X instead of Y, and `--component LENS --surface L1-S1`
 to distinguish repeated surfaces. All points must lie inside the clear aperture or on its boundary.
 
+## Check a diffractive surface
+
+`BINARY_2` opens as an even asphere with a diffractive phase. `PARM 0` is the order, `XDAT 1` the number of terms,
+`XDAT 2` the normalization radius, and `XDAT 3` onwards the radians on (r/R)², (r/R)⁴ and so on. Focal lengths, rays and wavefronts
+follow that order at every wavelength.
+
+The file does not say how deep the relief is, so the import reports `DIFFRACTIVE_RELIEF_NOT_STATED` and a run only bounds the
+transmitted power. State the relief on the surface in the saved Project to get the efficiency at each wavelength:
+
+```json
+"diffractive": {
+  "normalization_radius_mm": "10", "coefficients_rad": ["-300", "5.2"], "order": 1,
+  "relief": {"design_wavelength_nm": "4000", "levels": 16}
+}
+```
+
+Leave out `levels` for a continuous relief, or give `depth_um` instead of `design_wavelength_nm`. `"ideal_efficiency": true` in place of `relief` puts
+all transmitted light in the order. The light in other orders is not traced. The power budget lists it as `UNTRACED_DIFFRACTION_ORDERS`,
+and image quality results leave out the veil it adds.
+
 Missing active terms, unsupported solves and non-representable orders produce located errors.
 See [reading](../engine/PRESCRIPTION_IMPORT.md#reading-zmx) and [export reports](../engine/PRESCRIPTION_EXPORT.md).

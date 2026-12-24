@@ -12,7 +12,8 @@ to, and there it is
 * passed: refracted (``resonance._snell``, ``_snell_curved``), turned by at most a thin lens's largest deflection, or
   straight on through an element without a thickness. A coated mirror passes what its coating transmits;
 * stopped by an absorber, a stop's plate or an uncoated mirror's back;
-* sent into every direction by a grating, a modulator, a transmission mask or a scattering surface.
+* sent into every direction by a grating, a face with a diffractive phase, a modulator, a transmission mask or a scattering
+  surface.
 A surface whose clear aperture certainly catches the whole cone hides what lies wholly behind it. Which surface light
 meets first is otherwise not asked: a hidden plane may count as reached, never the other way round. An interface takes
 only light in its own medium (the rule of ``validation/resonance.py``, whose cones, faces and reflectance bounds this
@@ -42,7 +43,7 @@ from ..optics.materials.library import MaterialLibrary
 from ..optics.rays.records import TurnedShare
 from ..scene.model import Scene
 from .resonance import (EITHER, NEGATIVE, OVERLAP_COS_RESOLUTION, POSITIVE, _angle, _asin, _cone, _cos_sin, _critical, _dot, _extent, _Face,
-                        _face, _HALF_PI, _incidence, _Leg, _leg, _other, _overlap, _PI, _point, _reflected, _Scene, _side_from,
+                        _face, _HALF_PI, _incidence, _kind, _Leg, _leg, _other, _overlap, _PI, _point, _reflected, _Scene, _side_from,
                         _side_resolution, _snell_curved, _unit)
 
 #: The lights kept apart per surface, side and event before a further one is taken from the surface's whole aperture, and before it
@@ -350,7 +351,7 @@ class TurnedLight:
         found = []
         for i in self.catching:
             face, s = self.faces[i], self.scene.surfaces[i]
-            if (light.patch.index == i) or not math.isfinite(face.high - face.low) or s.interaction.kind == "diffraction_grating":
+            if (light.patch.index == i) or not math.isfinite(face.high - face.low) or _kind(s) == "diffraction_grating":
                 continue
             least, _most = _along(light.cone, face.axis)
             sense = 1.0 if least > 0.0 else -1.0
@@ -402,7 +403,7 @@ class TurnedLight:
                 if met is False:
                     continue  # (light of another medium: it met that medium's own interface first)
                 index = sc.side_index(i, side)
-            if inter.scatter is not None or kind in _ANYWHERE:
+            if inter.scatter is not None or _kind(s) in _ANYWHERE:
                 if kind == "modulator" and side == NEGATIVE and inter.scatter is None:
                     continue  # (its back stops the light)
                 out.append(("anywhere", _Light(patch, _any(patch, side), index), 1.0))

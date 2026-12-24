@@ -7,10 +7,10 @@ from dataclasses import dataclass, replace
 from decimal import Context, Decimal, Inexact, InvalidOperation, ROUND_HALF_EVEN, localcontext
 
 from .._vendor.shared_contracts.design_catalog.material_physics import AIR_MODEL_BAND_NM, STANDARD_PRESSURE_PA, STANDARD_TEMPERATURE_C
-from .._vendor.shared_contracts.design_catalog.optical_catalog import MAX_ASPHERIC_TERMS
+from .._vendor.shared_contracts.design_catalog.optical_catalog import MAX_ASPHERIC_TERMS, MAX_DIFFRACTIVE_ORDER, MAX_DIFFRACTIVE_TERMS
 from .errors import ImportWarning, PrescriptionErrorCode as E, PrescriptionImportError, ProblemList, SourceLocation, refuse
 from .ir import (
-    CONVERSION_DIGITS, MM_PER_UNIT, NM_PER_UM, UNIT_SPELLINGS, VACUUM_WAVELENGTH_QUANTUM_NM, CoatingRef, IrBreak, IrSagShape,
+    CONVERSION_DIGITS, MM_PER_UNIT, NM_PER_UM, UNIT_SPELLINGS, VACUUM_WAVELENGTH_QUANTUM_NM, CoatingRef, IrBreak, IrDiffractive, IrSagShape,
     IrSurface, MaterialRef, ObjectSpace, Prescription, ReferenceEnvironment, WAVELENGTHS_AIR,
     air_to_vacuum_nm, power_to_mm, reciprocal, to_mm,
 )
@@ -18,6 +18,8 @@ from .ir import (
 FORMAT_ID = ".zmx"
 # EVENASPH has eight PARM slots (A2 .. A16). The IR holds A4 .. A18 and an optional XY quadratic.
 MAX_EVENASPH_TERMS = 7
+#: The surface type of a rotationally symmetric diffractive phase on an even asphere.
+BINARY_2 = "BINARY_2"
 _MAX_RECORD_INDEX = 1_000_000
 _MAX_DECIMAL_EXPONENT = 300
 #: The largest clear-aperture deficit, as a fraction of the entrance pupil radius, a file may state and still be read
@@ -91,7 +93,7 @@ class _Block(dict[str, _Record]):
         if record.key in {"PARM", "WAVM", "XDAT"}:
             table = self.indexed.setdefault(record.key, {})
             key = record.integer()
-            if key < 1 or key in table:
+            if key < (0 if record.key == "PARM" else 1) or key in table:
                 raise refuse(E.ROW_INVALID, f"invalid or repeated {record.key} index {key}", record.where)
             table[key] = record
         else:
@@ -180,7 +182,8 @@ def _blocks(text: str, warnings: list[ImportWarning], problems: ProblemList) -> 
                 elif key in {"DIAM", "MEMA"} and record.number() < 0:
                     raise refuse(E.VALUE_INVALID, f"{key} cannot be negative", record.where)
                 elif key == "XDAT":
-                    _fixed_data(record, 2, (0, 0, 1, 0, 0))
+                    # A phase coefficient marked as an optimization variable (flag 1) is saved at its value.
+                    _fixed_data(record, 2, (1 if _kind(current) == BINARY_2 else 0, 0, 1, 0, 0))
             elif key in _ZERO_VIGNETTING and not surfaces:
                 if any(record.number(i) for i in range(len(record.args))):
                     raise record.unsupported("specifies field-dependent pupil vignetting")
@@ -431,6 +434,46 @@ def _profile_edge(block: _Block, unit: str, diameter: Decimal, clear: Decimal, m
     return edge
 
 
+def _kind(block: _Block) -> str:
+    return block["TYPE"].word().upper() if "TYPE" in block else "STANDARD"
+
+
+def _diffractive(block: _Block, unit: str, warnings: list[ImportWarning]) -> IrDiffractive | None:
+    """The phase of a ``BINARY_2`` surface: ``PARM 0`` is the diffraction order, ``XDAT 1`` the number of terms, ``XDAT 2`` the
+    normalization radius in the file's length unit and ``XDAT 3, 4, ...`` the radians multiplying ``(r / R)^2, (r / R)^4, ...``
+    (``None``: every term is zero). ``PARM 1`` to ``PARM 8`` are the even terms of its profile, as on ``EVENASPH``."""
+
+    extra = block.indexed.get("XDAT", {})
+    if 1 not in extra:
+        raise refuse(E.FIELD_MISSING, f"{BINARY_2} requires XDAT 1 (term count)", block["TYPE"].where)
+    count = extra[1].integer(1)
+    if not 0 <= count <= MAX_DIFFRACTIVE_TERMS:
+        raise extra[1].unsupported(f"declares {count} phase terms. A diffractive phase holds at most {MAX_DIFFRACTIVE_TERMS}")
+    for index, record in extra.items():
+        if index > count + 2 and record.number(1):
+            raise record.unsupported(f"coefficient {index} lies beyond the declared term count {count}")
+    missing = [str(i) for i in range(3, count + 3) if i not in extra]
+    if missing:
+        raise refuse(E.FIELD_MISSING, f"state every active {BINARY_2} term including zeros. Missing XDAT {', '.join(missing)}", extra[1].where)
+    terms = [extra[i].number(1) for i in range(3, count + 3)]
+    while terms and not terms[-1]:
+        terms.pop()
+    if not terms:
+        return None
+    if 2 not in extra or extra[2].number(1) <= 0:
+        raise refuse(E.VALUE_INVALID, "XDAT 2 requires a positive normalization radius", (extra.get(2) or extra[1]).where)
+    stated = block.indexed.get("PARM", {}).get(0)
+    order = 1
+    if stated is None:
+        warnings.append(ImportWarning("DIFFRACTION_ORDER_ASSUMED", f"surface {block['SURF'].where.surface} states no diffraction order (PARM 0), "
+                                      "as files older than that parameter do: order 1 is read", block["TYPE"].where))
+    else:
+        order = stated.integer(1)
+        if abs(order) > MAX_DIFFRACTIVE_ORDER:
+            raise stated.unsupported(f"states diffraction order {order}. Orders to +-{MAX_DIFFRACTIVE_ORDER} are read")
+    return IrDiffractive(extra[3].where, to_mm(extra[2].number(1), unit), tuple(terms), order)
+
+
 def _asphere(block: _Block, unit: str, kind: str, warnings: list[ImportWarning]):
     """Map both even-power encodings to the same physical millimetre coefficients."""
 
@@ -456,6 +499,8 @@ def _asphere(block: _Block, unit: str, kind: str, warnings: list[ImportWarning])
             raise refuse(E.FIELD_MISSING, f"state every active XASPHERE term including zeros. Missing XDAT {', '.join(missing)}",
                          extra[1].where)
         params = {i: extra[i + 2] for i in range(1, count + 1)}
+    elif kind == BINARY_2:
+        params = {i: param for i, param in params.items() if i}  # (PARM 0: its diffraction order)
     elif extra:
         raise next(iter(extra.values())).unsupported(f"has no supported mapping for {kind}")
     asphere = [Decimal(0)] * MAX_ASPHERIC_TERMS
@@ -472,7 +517,7 @@ def _asphere(block: _Block, unit: str, kind: str, warnings: list[ImportWarning])
             if abs(coeff.adjusted()) > _MAX_DECIMAL_EXPONENT:
                 raise refuse(E.VALUE_INVALID, f"normalized A{2 * i} is outside the supported coefficient range", param.where)
         else:
-            if kind != "EVENASPH" or i > 1 + MAX_EVENASPH_TERMS:
+            if kind not in {"EVENASPH", BINARY_2} or not 1 <= i <= 1 + MAX_EVENASPH_TERMS:
                 raise param.unsupported(f"parameter {i} has no supported mapping for {kind}")
             coeff, exact = power_to_mm(value, unit, 1 - 2 * i)
         if not exact:
@@ -488,8 +533,8 @@ def _asphere(block: _Block, unit: str, kind: str, warnings: list[ImportWarning])
 
 def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, incident_glass: bool) -> IrSurface:
     where = block["SURF"].where
-    kind = block["TYPE"].word().upper() if "TYPE" in block else "STANDARD"
-    if kind not in {"STANDARD", "EVENASPH", "XASPHERE"}:
+    kind = _kind(block)
+    if kind not in {"STANDARD", "EVENASPH", "XASPHERE", BINARY_2}:
         raise block["TYPE"].unsupported(f"{kind} requires a different surface geometry")
     curvature = block["CURV"].number() if "CURV" in block else Decimal(0)
     radius = None
@@ -500,6 +545,9 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, inciden
         if not exact:
             warnings.append(ImportWarning("CONVERSION_ROUNDED", "the reciprocal curvature was rounded to 28 significant digits", block["CURV"].where))
     asphere, sag = _asphere(block, unit, kind, warnings)
+    diffractive = _diffractive(block, unit, warnings) if kind == BINARY_2 else None
+    if diffractive is not None and sag is not None:
+        raise block.indexed["PARM"][1].unsupported(f"gives a {BINARY_2} surface a sag in r^2, which is not read together with its phase")
     glass = block.get("GLAS")
     name = glass.word().upper() if glass else "AIR"
     source_index = None
@@ -572,7 +620,7 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, inciden
         # the section's own size and place, not the beam's distance from the vertex or a round blank's edge, bound the mirror
         clear, profile, mechanical, automatic = section.pop("clear_semi_diameter_mm", clear), None, None, False
     return IrSurface(where.surface, where, clear, **section, radius_mm=radius, conic=block["CONI"].number() if "CONI" in block else None,
-                     aspheric_mm=asphere, sag=sag, thickness_mm=_distance(block.require("DISZ"), unit), material=material,
+                     aspheric_mm=asphere, sag=sag, diffractive=diffractive, thickness_mm=_distance(block.require("DISZ"), unit), material=material,
                      profile_semi_diameter_mm=profile, profile_location=block.get("OEMA", diam).where if profile is not None else None,
                      mechanical_location=block["MEMA"].where if "MEMA" in block else None,
                      mechanical_semi_diameter_mm=mechanical or None, is_stop="STOP" in block, is_mirror=mirror,
@@ -600,7 +648,7 @@ def _break(block: _Block, unit: str) -> IrBreak:
     parameters = block.indexed.get("PARM", {})
     values = [Decimal(0)] * _BREAK_PARAMETERS
     for i, record in parameters.items():
-        if i <= _BREAK_PARAMETERS:
+        if 1 <= i <= _BREAK_PARAMETERS:
             values[i - 1] = record.number(1)
         elif record.number(1):
             raise record.unsupported(f"parameter {i} has no supported mapping for COORDBRK")

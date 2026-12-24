@@ -31,7 +31,7 @@ from os_optics.results.modulator_field import SUBPIXEL_ASSUMPTIONS, IncidentBeam
 from local_helpers import plane, project, source
 from test_modulator_field import HEMISPHERE, oblique, small
 from test_modulator_interaction import COUNT, face, lcos, mirror_run
-from test_modulator_jones import MATRIX, PHASES, RECORDED_HASHES, device, matrices, native_scene
+from test_modulator_jones import MATRIX, PHASES, RECORDED_HASHES, device, hash_at_recording, matrices, native_scene
 
 FIELD = {"wavelength_nm": "532", "oversampling": [2, 2], "file_name": "field.npy", "sha256": "b" * 64, "data_kind": "INDEPENDENTLY_COMPUTED"}
 DEVICE_PLANE = {"output": {"kind": "DEVICE_PLANE"}}
@@ -112,7 +112,7 @@ SMOOTH = np.exp(1j * np.linspace(0.0, 3.0, 384 * 512)).reshape(384, 512) * 0.95 
 
 
 def test_a_project_without_a_field_keeps_its_recorded_hashes_and_a_stated_field_is_bound_by_its_digest():
-    assert lower_project(native_scene({})).engine_input_hash == RECORDED_HASHES[False][0]
+    assert hash_at_recording(lower_project(native_scene({}))) == RECORDED_HASHES[False][0]
     data = npy(SMOOTH)
     lowered = lower_project(small_scene([a_field(data)]), pattern_files={"field.npy": data})
     request = lowered.request.model_dump(mode="json")
@@ -221,8 +221,6 @@ def test_a_piecewise_constant_field_propagates_exactly_as_its_pixels(monkeypatch
     integral of the normalization, on the same samples of the lattice period, and the far field equal the per-pixel ones to
     rounding, term by term."""
     monkeypatch.setattr(kernel, "_zone_samples", lambda evaluations: 64)
-    kernel._lattice_weights.cache_clear()
-    kernel._subpixel_weights.cache_clear()
     dev = kernel.device_of(small("LCOS_PHASE", "0.81"))
     values = np.random.default_rng(3).normal(size=(12, 16)) + 1j * np.random.default_rng(4).normal(size=(12, 16))
     wavelength, light_dir = 500e-6, (-0.24, 0.24)
@@ -235,8 +233,6 @@ def test_a_piecewise_constant_field_propagates_exactly_as_its_pixels(monkeypatch
     sub = _sub(held(values, oversampling), oversampling, aperture, x, y)
     samples = kernel._split(kernel._State(sub.values, light_dir), sub)
     assert kernel._subpixel_propagating_total(samples, light_dir, dev, sub, wavelength, k) == pytest.approx(per_pixel, rel=1e-13)
-    kernel._lattice_weights.cache_clear()
-    kernel._subpixel_weights.cache_clear()
     # the far field: the pixels' envelope times their array factor against the samples'
     alpha, beta = np.linspace(-0.9, 0.4, 57), np.linspace(-0.3, 0.8, 43)
     envelope = kernel._envelope(beta, light_dir[1], aperture[1], wavelength)[:, None] * kernel._envelope(alpha, light_dir[0], aperture[0], wavelength)[None, :]

@@ -972,6 +972,10 @@ def cavity_analysis(project: Any, request: Any, *, catalog: Any = None, run_resu
             raise _cavity_refuse(CAVITY_NOT_CLOSED, f"the end mirror {item.instance_id!r} does not send the light back along its path (it is not normal to "
                                  f"the axis: the light returns {returned:.6g} rad off its path, and {tolerance.tilt_text()} for the mirror's tilt, "
                                  "half of that): a linear cavity's end mirrors meet the light at normal incidence", f"component {item.instance_id}")
+    for item in placed:
+        if any(getattr(s.interaction, "diffractive", None) is not None for s in item.element.surfaces):
+            raise _cavity_refuse(CAVITY_ELEMENT_UNSUPPORTED, f"{item.instance_id!r} has a diffractive surface: the light it sends into other orders at each "
+                                 "pass is not part of the cavity's loss, so its finesse and mode are not computed", f"component {item.instance_id}")
     for item in placed[1:-1]:
         if item.element.is_compound and item.reflector:
             raise _cavity_refuse(CAVITY_ELEMENT_UNSUPPORTED, f"{item.instance_id!r} is a unit with a mirror inside the cavity: list its members as separate "

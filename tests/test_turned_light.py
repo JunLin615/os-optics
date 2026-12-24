@@ -13,7 +13,7 @@ import pytest
 
 from os_optics import ValidationRequest, builders as B, validate
 from os_optics.contracts import ProjectSnapshot, Target
-from os_optics.contracts.optics import PlaneSurface, RectangularAperture, SagSurface
+from os_optics.contracts.optics import CircularAperture, PlaneSurface, RectangularAperture, SagSurface, SphereSurface
 from os_optics.validation.turned_light import _Graph
 
 Q = math.sqrt(0.5)
@@ -144,6 +144,32 @@ def test_every_plane_the_turned_part_of_the_beam_lights_is_no_known_zero(optics,
                 if (o.total_power_W or 0.0) + ghosts > 0.0:
                     lit.add(o.observation_id)
     assert "ahead" in lit and not lit & dark
+
+
+def _phase_face(shape):
+    """An interface between air and air whose diffractive phase turns light that meets it 5 mm off its axis by more than 60 deg."""
+    spec = {"normalization_radius_mm": 1.0, "coefficients_rad": [725.0], "ideal_efficiency": True}
+    more = {"interaction": {"kind": "refract", "diffractive": spec}, "medium_positive": "air", "medium_negative": "air"}
+    at = (0.0, 20.0, -5.0)
+    if shape == "sphere":
+        return SphereSurface(surface_id="face", center_mm=(0.0, 320.0, -5.0), radius_mm=300.0, cap_axis=(0.0, -1.0, 0.0), aperture_radius_mm=8.0, **more)
+    aperture = CircularAperture(radius_mm=8.0)
+    if shape == "plane":
+        return PlaneSurface(surface_id="face", origin_mm=at, normal=(0.0, 1.0, 0.0), aperture=aperture, **more)
+    return SagSurface(surface_id="face", origin_mm=at, normal=(0.0, 1.0, 0.0), u_axis=(1.0, 0.0, 0.0), curvature_per_mm=1.0 / 300.0, aperture=aperture, **more)
+
+
+@pytest.mark.parametrize("shape", ["plane", "sag", "sphere"])
+def test_turned_light_that_meets_a_diffractive_phase_goes_where_its_orders_go(shape):
+    """The mirror beside the beam sends its part through a diffractive face, which turns it to a plane the law of refraction
+    would leave dark."""
+    element = B.mirror("D", position=(0.0, 0.0, 0.0), normal=(0.0, 0.0, 1.0), up=(0.0, 1.0, 0.0))  # (its frame is the scene's)
+    face = element.model_copy(update={"surfaces": (_phase_face(shape),)})
+    narrow = _run(_laser(1.3, 0.0, waist=0.1), _mirror(), face)
+    assert [o.observation_id for o in narrow.observations if (o.total_power_W or 0.0) > 0.9 * POWER_W] == ["side"]
+    side = _observation(_run(_laser(), _mirror(), face), "side")
+    assert side.quantity_state.value == "BOUNDED" and side.power_upper_bound_W >= POWER_W * _share_on_mirror(1.3)
+    assert _states(_run(_laser(), _mirror()))["side"] == "KNOWN_ZERO"
 
 
 def _knife_edge(ridge_y):

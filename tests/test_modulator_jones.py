@@ -13,9 +13,11 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
+from os_optics import SCHEMA_VERSION
 from os_optics._vendor.shared_contracts.design_catalog.modulator import ModulatorModelV1, TabulatedPhaseResponseV1
 from os_optics.contracts import ModulatorPattern, ModulatorTableResponse
 from os_optics.local import lower_project, run_optical_project
+from os_optics.manifest import hash_exact
 from os_optics.native_library import add_to_project, build_native_model
 from os_optics.optics.rays.tracer import MODULATOR_DIFFRACTION_IN_ANALYSIS, MODULATOR_POLARIZATION_COUPLED, MODULATOR_POWER_BOUNDED
 from os_optics.results.modulator_field import JONES_ASSUMPTION, modulator_field
@@ -31,7 +33,8 @@ MATRIX = {"amplitude": ("0.8", "0.75", "0.7", "0.8"), "orthogonal_amplitude": ("
           "coupling_ab_phase_rad": ("0", "1", "2", "3"), "coupling_ba_amplitude": ("0.2", "0.1", "0.3", "0.1"),
           "coupling_ba_phase_rad": ("1", "0", "2", "0")}
 #: The Engine input and Project hashes of ``native_scene`` (with and without ``amplitude``) recorded on main before the
-#: reflection-matrix fields existed (dd23cc1): a response that states none keeps them.
+#: reflection-matrix fields existed (dd23cc1): a response that states none keeps them. The Engine input states the schema version it is
+#: written in, which moves its hash at every new one: ``hash_at_recording`` reads it as of the recording.
 RECORDED_HASHES = {
     False: ("a3ca1f58a2f3254af3baa6514e4a201c85248a639de6c85987e2734f956b71eb", "b16daead59f049ba6fbfa3f14aa7a6d8fffce9c4da7364d87047bb11889d0959"),
     True: ("5062b57865910ad01be594510256bef24426f1aee07e20ed51a23f30c3de5c6c", "e28d22c278db213b4a8dbb7687de312ec794b62c5d66a8be6b46731ae67330b7"),
@@ -95,17 +98,28 @@ def native_scene(fields: dict) -> dict:
     return doc
 
 
+def hash_at_recording(lowered) -> str:
+    """The Engine input hash of ``lowered`` as the schema version of ``RECORDED_HASHES`` states it."""
+
+    assert lowered.engine_input_hash == hash_exact(lowered.request.model_dump(mode="json"))
+    request = lowered.request.model_dump(mode="json")
+    assert request["project"]["project_schema_version"] == SCHEMA_VERSION
+    request["project"]["project_schema_version"] = "1.14.0"
+    return hash_exact(request)
+
+
 @pytest.mark.parametrize("with_amplitude", [False, True])
 def test_a_project_without_the_fields_keeps_its_recorded_hashes(with_amplitude):
     fields = {"amplitude": ("1", "0.95", "0.9", "0.975")} if with_amplitude else {}
     run = run_optical_project(native_scene(fields))
-    assert (run.engine_input_hash, run.summary()["project_hash"]) == RECORDED_HASHES[with_amplitude]
-    assert lower_project(native_scene(fields)).engine_input_hash == RECORDED_HASHES[with_amplitude][0]
+    lowered = lower_project(native_scene(fields))
+    assert run.engine_input_hash == lowered.engine_input_hash
+    assert (hash_at_recording(lowered), run.summary()["project_hash"]) == RECORDED_HASHES[with_amplitude]
 
 
 def test_stated_fields_reach_the_engine_request():
     lowered = lower_project(native_scene(MATRIX))
-    assert lowered.engine_input_hash not in {h for h, _ in RECORDED_HASHES.values()}
+    assert hash_at_recording(lowered) not in {h for h, _ in RECORDED_HASHES.values()}
     request = lowered.request.model_dump(mode="json")
     (surface,) = [s for c in request["project"]["components"] for s in c["surfaces"] if s["interaction"]["kind"] == "modulator"]
     (response,) = surface["interaction"]["responses"]

@@ -86,7 +86,7 @@ from ..optical_solids.checks import (
 from ..optical_solids.report import ERROR
 from .errors import ImportWarning, PrescriptionErrorCode as E, ProblemList, SourceLocation
 from .glass import ResolvedMaterials
-from .ir import IrSagShape, IrSurface, Prescription
+from .ir import IrDiffractive, IrSagShape, IrSurface, Prescription
 from .placement import EXACT, Frame, Place, places
 from .profile_bounds import ENVELOPE_QUANTUM, radial_quadratic, radial_sag_range
 
@@ -220,10 +220,11 @@ def _directions(*groups: _Group) -> tuple:
 
 
 def _same_profile(a: IrSurface, b: IrSurface) -> bool:
-    """Two faces state the same profile: same vertex curvature, conic, aspheric terms and two-variable sag."""
+    """Two faces state the same profile: same vertex curvature, conic, aspheric terms and two-variable sag, and neither
+    carries a diffractive phase (each face's own)."""
 
     return (a.radius_mm == b.radius_mm and a.conic == b.conic and a.aspheric_mm == b.aspheric_mm
-            and a.linear_sag == b.linear_sag and a.sag == b.sag)
+            and a.linear_sag == b.linear_sag and a.sag == b.sag and a.diffractive is None and b.diffractive is None)
 
 
 def _sag(profile: PrescriptionSurfaceV1, rho: Decimal, along) -> Decimal | None:
@@ -310,13 +311,27 @@ def _sag_document(shape: IrSagShape | None) -> dict | None:
     return document
 
 
+def _diffractive_document(phase: IrDiffractive | None) -> dict | None:
+    """An IR diffractive phase as the native contract's document."""
+
+    if phase is None:
+        return None
+    document: dict = {"normalization_radius_mm": _s(phase.normalization_radius_mm), "coefficients_rad": [_s(a) for a in phase.coefficients_rad],
+                      "order": phase.order}
+    if phase.states_relief:
+        relief = {"depth_um": phase.depth_um, "design_wavelength_nm": phase.design_wavelength_nm}
+        document["relief"] = {**{key: _s(value) for key, value in relief.items() if value is not None},
+                              **({"levels": phase.levels} if phase.levels is not None else {})}
+    return document
+
+
 def _profile(surface: IrSurface, surface_id: str, vertex_z: Decimal, coating_id: str | None, edge: Decimal | None) -> PrescriptionSurfaceV1:
     return PrescriptionSurfaceV1(
         surface_id=surface_id, vertex_z_mm=_s(vertex_z), radius_mm=_s(surface.radius_mm) if surface.radius_mm is not None else None,
         conic=_s(surface.conic) if surface.conic is not None else None,
         aspheric_coefficients=tuple(_s(a) for a in surface.aspheric_mm) or None, cylinder_axis=surface.cylinder_axis,
         linear_sag_coefficient=_s(surface.linear_sag) if surface.linear_sag is not None else None, sag=_sag_document(surface.sag),
-        clear_radius_mm=_s(surface.clear_semi_diameter_mm), edge_radius_mm=_s(edge) if edge is not None else None,
+        diffractive=_diffractive_document(surface.diffractive), clear_radius_mm=_s(surface.clear_semi_diameter_mm), edge_radius_mm=_s(edge) if edge is not None else None,
         holes=({"center_mm": ("0", "0"), "radius_mm": _s(surface.hole_radius_mm)},) if surface.hole_radius_mm else None,
         coating_id=coating_id, traced="REFLECTED" if surface.is_mirror else "TRANSMITTED", status=FactStatus.SPECIFIED,
     )
@@ -418,6 +433,17 @@ class _Lowering:
                 self.problems.add(E.UNSUPPORTED_FEATURE, "a rectangular or decentred clear aperture is read on a mirror or an aperture in "
                                   "air; give this lens face a circular aperture about its vertex", surface.location)
                 continue
+            if surface.diffractive is not None:
+                if surface.is_mirror or before in (AIR, VACUUM) and self.medium(surface) in (AIR, VACUUM):
+                    self.problems.add(E.UNSUPPORTED_FEATURE, "a diffractive phase is imported on a glass surface that transmits. For a "
+                                      "phase in air, give its substrate as glass between two surfaces", surface.diffractive.location)
+                    continue
+                if not surface.diffractive.states_relief:
+                    self.warnings.append(ImportWarning(
+                        "DIFFRACTIVE_RELIEF_NOT_STATED", f"surface {surface.label} states a diffractive phase and not the depth of its "
+                        "relief, so the share of the light in its order is not known: rays, focal lengths and wavefronts are computed "
+                        "and the transmitted power is only bounded. State relief (depth_um or design_wavelength_nm) or "
+                        "ideal_efficiency on the imported surface's diffractive phase", surface.diffractive.location))
             if surface.is_mirror:
                 if before != AIR or surface.material is not None:
                     self.problems.add(E.UNSUPPORTED_FEATURE, "an immersed or back-silvered mirror needs its substrate and return path",

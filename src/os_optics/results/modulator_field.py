@@ -154,9 +154,8 @@ as separate beams (the plane far enough for them not to overlap).
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
 from typing import Any
 
 import numpy as np
@@ -410,6 +409,26 @@ class _Device:
     on_tilt_deg: float | None = None
     off_tilt_deg: float | None = None
     tilt_axis_angle_deg: float | None = None
+    #: the normalization weights of this device's lattice under one light, which the fields of a beam share
+    weights: _Weights = field(default_factory=lambda: _Weights(), compare=False, repr=False)
+
+
+class _Weights:
+    """The normalization weights of the latest light (``_lattice_weights``, ``_subpixel_weights``): every field of a beam is
+    integrated with the same ones, so each is computed once. Another light's take their place."""
+
+    def __init__(self) -> None:
+        self._light: tuple[Any, ...] = ()
+        self._held: dict[tuple[Any, ...], Any] = {}
+
+    def of(self, compute: Callable[..., Any], light: tuple[Any, ...], *key: Any) -> Any:
+        """``compute(*light, *key)``, ``light`` the light's direction on the lattice (direction, pitch, aperture, wavelength)."""
+
+        if light != self._light:
+            self._light, self._held = light, {}
+        if (compute, *key) not in self._held:
+            self._held[(compute, *key)] = compute(*light, *key)
+        return self._held[(compute, *key)]
 
 
 @dataclass
@@ -725,9 +744,8 @@ def _zone_samples(evaluations: int) -> int:
     return zone
 
 
-@lru_cache(maxsize=4)  # (the fields of a beam share them)
-def _lattice_weights(centres: tuple[tuple[float, float], ...], light_dir: tuple[float, float], pitch: tuple[float, float],
-                     aperture: tuple[float, float], wavelength: float) -> dict[tuple[int, int], tuple[CArray, ...]]:
+def _lattice_weights(light_dir: tuple[float, float], pitch: tuple[float, float], aperture: tuple[float, float], wavelength: float,
+                     centres: tuple[tuple[float, float], ...]) -> dict[tuple[int, int], tuple[CArray, ...]]:
     """The obliquity-weighted envelope products summed over every lattice replica, ``sum_m gamma E_i conj(E_j)``, sampled at
     ``_zone_samples`` points per lattice period along each axis from the light's direction, for each pair of envelope
     ``centres`` (``_propagating_terms``), as their Fourier coefficients (``_coefficients``)."""
@@ -802,7 +820,7 @@ def _propagating_terms(states: list[_State], light_dir: tuple[float, float], dev
     normalization)."""
 
     pairs = [(i, j) for i in range(len(states)) for j in range(len(states))]
-    weights = _lattice_weights(tuple(s.centre for s in states), light_dir, device.pitch_mm, aperture, wavelength)
+    weights = device.weights.of(_lattice_weights, (light_dir, device.pitch_mm, aperture, wavelength), tuple(s.centre for s in states))
     rows, columns = states[0].values.shape
     spectra = [np.fft.fft2(s.values, s=(2 * rows, 2 * columns)) for s in states]
     return {(i, j): _lag_sums(np.fft.ifft2(spectra[i] * np.conj(spectra[j])), weights[(i, j)], (rows, columns)) for i, j in pairs}
@@ -870,9 +888,8 @@ def _fine_values(states: list[_State], sub: _Sub) -> CArray:
     return out
 
 
-@lru_cache(maxsize=1)
-def _subpixel_weights(light_dir: tuple[float, float], pitch: tuple[float, float], aperture: tuple[float, float],
-                      oversampling: tuple[int, int], wavelength: float, k: float) -> tuple[CArray, ...]:
+def _subpixel_weights(light_dir: tuple[float, float], pitch: tuple[float, float], aperture: tuple[float, float], wavelength: float,
+                      oversampling: tuple[int, int], k: float) -> tuple[CArray, ...]:
     """The weights of ``_subpixel_propagating_total`` for each offset ``(d_i, d_j)`` between two samples of a pixel, ``[d_i + s_y -
     1, d_j + s_x - 1]``: the obliquity-weighted sample envelope ``E_s^2`` times the offset's phase, summed over every lattice
     replica and sampled at ``_zone_samples`` points per lattice period along each axis, as their Fourier coefficients
@@ -917,7 +934,7 @@ def _subpixel_propagating_total(states: list[_State], light_dir: tuple[float, fl
     gx, gy = wavelength / device.pitch_mm[0], wavelength / device.pitch_mm[1]
     sx, sy = sub.oversampling
     ax, ay = sub.aperture
-    weights = _subpixel_weights(light_dir, device.pitch_mm, sub.aperture, sub.oversampling, wavelength, k)
+    weights = device.weights.of(_subpixel_weights, (light_dir, device.pitch_mm, sub.aperture, wavelength), sub.oversampling, k)
     rows, columns = states[0].values.shape
     shape = (2 * rows, 2 * columns)
     spectra = [np.fft.fft2(s.values, s=shape) for s in states]

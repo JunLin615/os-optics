@@ -29,7 +29,9 @@ from .group import group_dispersion
 from .index import DEFAULT_TEMPERATURE_C, build_evaluator, vacuum_wavelength_nm
 
 #: The spectral lines of ``n_d`` and ``V_d`` (nm in standard air): He d, H F and H C.
-LINE_D_NM, LINE_F_NM, LINE_C_NM = 587.5618, 486.1327, 656.2725
+LINE_D_NM = 587.5618
+LINE_F_NM = 486.1327
+LINE_C_NM = 656.2725
 #: Standard air (20 C, 101325 Pa), which ``n_d`` is relative to where the source names no air of its own.
 _STANDARD_AIR = IndexReference(wavelength="air", index="relative_to_air", reference_air_temperature_c=20.0, reference_air_pressure_pa=101325.0)
 

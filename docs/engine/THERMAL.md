@@ -70,7 +70,11 @@ each temperature's Project.
 | `efl_shift_mm`, `bfl_shift_mm`, `focus_shift_mm` | EFL, BFL and defocus less their values at `T0` |
 | `refractive_indices` | Absolute indices of the air and of the listed components' materials |
 
-The reply's `reference` holds the values at `T0`. A `null` image distance is an image at infinity.
+The reply's `reference` holds the values at `T0`. A `null` image distance is an image at infinity. The reply's
+`light_direction` is `paraxial_analysis`' record of the light these numbers follow, at `T0`. Its `rule` is `ASSUMED` where no source of the
+Project decides the direction (`notes` name the sources that disagree). `bfl_mm`, `ffd_mm` and `defocus_mm` then belong to light that runs
+through the components in the order listed, and `source_id` in `first_order` fixes the direction. A temperature whose light differs from it
+states its own `light_direction` in its `first_order`.
 
 ## Results of a sweep
 

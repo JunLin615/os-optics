@@ -75,6 +75,9 @@ Exit 65 indicates a refused request and exit 64 a file or usage error.
 `--projects-dir` saves the expanded Project of each temperature. Run or open one like any other Project. A catalog lens that
 expanded is listed in `declared_copies`, because it is no longer the catalog's part.
 
+Check `light_direction.rule` when light can enter the lenses from either side. `ASSUMED` means no source settled the direction,
+so the back focal distance and defocus follow the order of your component list. Add `source_id` to `first_order` to choose the light.
+
 From Python:
 
 ```python

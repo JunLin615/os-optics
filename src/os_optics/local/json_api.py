@@ -238,7 +238,8 @@ cannot answer gives ``{"ok": False, "error": {"code": "PARAXIAL_ANALYSIS_INVALID
 ``thermal-sweep-request`` (``json_schema``): ``temperatures_c``; ``expansion`` with the coefficients the caller states
 (``material_cte_per_K``, ``component_cte_per_K``, ``mount_cte_per_K``, ``spans``); ``first_order`` (``components``, ``wavelength_nm``,
 ``detector_id``?, ``object_id``?) and ``evaluate`` (``outputs``, ``targets``) for what to compute at each one -> ``{"ok": True, "reference",
-"expansion", "held_constant", "cemented_surfaces", "declared_copies", "conventions", "temperatures"}``. Each temperature states its own
+"light_direction", "expansion", "held_constant", "cemented_surfaces", "declared_copies", "conventions", "temperatures"}``.
+``light_direction`` is ``paraxial_analysis``' record of the light the first-order numbers follow. Each temperature states its own
 ``temperature_c``, ``project_hash``, ``first_order`` (EFL, BFL, image and detector distances, ``defocus_mm`` and the shifts from the
 Project's own temperature), ``evaluation`` (the ``evaluate_project`` reply), ``problems`` and, with ``include_projects``, ``project``.
 There is no verdict over the temperatures. ``held_constant`` names every material and part without the data to change. A request

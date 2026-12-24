@@ -194,6 +194,9 @@ from .records import (
     SINK_UNMODELLED_RESPONSE as SINK_UNMODELLED_RESPONSE,
 )
 from .records import (
+    SINK_UNTRACED_DIFFRACTION_ORDERS as SINK_UNTRACED_DIFFRACTION_ORDERS,
+)
+from .records import (
     SINK_UNTRACED_REFLECTION as SINK_UNTRACED_REFLECTION,
 )
 from .records import (

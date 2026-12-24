@@ -42,6 +42,9 @@ class TraceAccounting:
         self.detail = ""
         self.unknown_left = 0
         self.gaussian_reported: set[tuple[str, str]] = set()
+        self.diffractive_reported: set[tuple[object, ...]] = set()
+        #: (surface id, wavelength) of the diffractive faces behind which a beam's power is only bounded.
+        self.diffractive_open: set[tuple[str, float]] = set()
         self.branch = tracer._branch
         self.clipped_branch = tracer._clipped_branch
         self.extinction = tracer._extinction
