@@ -8,9 +8,9 @@ by the Debye integral over the traced rays; its Fourier transform gives the MTF.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, SerializerFunctionWrapHandler, model_serializer, model_validator
 
 from .base import StrictModel
 
@@ -26,6 +26,8 @@ MAX_FREQUENCIES = 128
 LAUNCH_SEARCH_DEFAULT_RADII = 16.0
 LAUNCH_SEARCH_MIN_RADII = 2.0
 LAUNCH_SEARCH_MAX_RADII = 1024.0
+#: Options that a request names only when it uses them, so a request without them reads and hashes as it always has.
+_ADDED_OPTIONS = {"polychromatic_psf": False, "image_plane": "BEAM_NORMAL"}
 
 
 class ImagingRequestV1(StrictModel):
@@ -53,6 +55,10 @@ class ImagingRequestV1(StrictModel):
     reference: Literal["CENTROID", "CHIEF"] = Field(
         "CENTROID", description="Centre of the reference sphere and of the maps: the centroid of the traced rays on the image plane, or the source axis's ray (where that ray fell beside a clear aperture, the passing pupil ray that carries the beam's reference from there).")
     include_psf_map: bool = Field(False, description="Also return the point spread function map of every field.")
+    image_plane: Literal["BEAM_NORMAL", "OBSERVATION"] = Field(
+        "BEAM_NORMAL", description="The plane of the spot, the point spread function and the MTF. BEAM_NORMAL: through the reference point, "
+        "normal to the light's mean direction. OBSERVATION: the observation plane itself, such as a tilted detector. Lengths and "
+        "frequencies are then measured on it, and light counts by its flux through it.")
     polychromatic: bool = Field(
         False, description="Also combine the selected spectral lines of each source in a common image plane. Each complex optical "
         "transfer function is normalized at zero frequency before spectral weighting. No pixel response is applied.")
@@ -63,6 +69,9 @@ class ImagingRequestV1(StrictModel):
         "PER_LINE_DC", description="How polychromatic imaging weighs the lines. PER_LINE_DC: the spectral weights alone, each line "
         "normalized at zero frequency. TRANSMITTED_FLUX: the weights are incident power per unit area of the launch plane and each "
         "line also counts by the area-integrated transmission of its pupil (interfaces, coatings, samples and bulk loss along each ray).")
+    polychromatic_psf: bool = Field(
+        False, description="Also return the point spread function map and the encircled energy of each source's combined lines, with the "
+        "weights, reference point and plane of the combined transfer function. Needs polychromatic true.")
     convergence: bool = Field(
         True, description="Repeat the analysis with twice the rays per axis: each value is the finer grid's, with how far the two "
         "grids differ (its convergence). False: the analysis runs once, on launch_grid rays: the values are that grid's, each "
@@ -81,6 +90,8 @@ class ImagingRequestV1(StrictModel):
             raise ValueError("include_psf_map needs the diffraction quantities (diffraction true)")
         if self.polychromatic and not self.diffraction:
             raise ValueError("polychromatic needs diffraction true")
+        if self.polychromatic_psf and not self.polychromatic:
+            raise ValueError("polychromatic_psf needs polychromatic true")
         if self.spectral_normalization != "PER_LINE_DC" and not self.polychromatic:
             raise ValueError("spectral_normalization TRANSMITTED_FLUX needs polychromatic true")
         if self.spectral_weights is not None:
@@ -91,6 +102,11 @@ class ImagingRequestV1(StrictModel):
         if self.wavelengths_nm is not None and any(w <= 0.0 for w in self.wavelengths_nm):
             raise ValueError("wavelengths_nm must be positive")
         return self
+
+    @model_serializer(mode="wrap")
+    def _without_unused_options(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        doc = handler(self)
+        return {k: v for k, v in doc.items() if k not in _ADDED_OPTIONS or v != _ADDED_OPTIONS[k]}
 
 
 __all__ = ["IMAGING_REQUEST_KIND", "ImagingRequestV1"]
