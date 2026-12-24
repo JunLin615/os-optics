@@ -48,7 +48,7 @@ os-optics assembly plan derive project.json --out plan --customer-table 600 450 
 
 你自己放置的零件按其原点与面包板比对。低于面包板顶面是错误（`PLACEMENT_BELOW_BOARD`），超出面包板是警告（`PLACEMENT_OUTSIDE_BOARD`，光源可以放在面包板旁边），高于面包板硬件能达到的最高光束高度是警告（`PLACEMENT_ABOVE_HEIGHT_RANGE`）。`details.changes` 列出能消除各发现项的改动。
 
-- `PROJECT_POSE`：在 Project 中转动或移动设计，然后重新推导。对于沿 +Z 排列的导入透镜组：`os-optics project update project.json --ops turn.json -o project.json`，其中 `turn.json` 为 `[{"op": "transform", "selector": {"ids": ["SRC1", "L1", "L2"]}, "rotation": {"axis": [0, 1, 0], "angle_deg": 90}, "pivot": "selection_centroid"}]`（列出所有部件），然后运行 `os-optics assembly plan derive project.json --from plan`；
+- `PROJECT_POSE`：在 Project 中转动或移动设计，然后重新推导。对于沿 +Z 排列的导入设计，先转动四分之一圈使光轴水平，再向下移动，使光轴位于设计 z = 0（方案把它放在面包板以上 `--beam-height-mm` 处）：`os-optics project update project.json --ops turn.json -o project.json`，其中 `turn.json` 为 `[{"op": "transform", "selector": {"ids": ["SRC1", "SRC2", "M1", "M2"]}, "rotation": {"axis": [1, 0, 0], "angle_deg": 90}, "pivot": "selection_centroid"}, {"op": "transform", "selector": {"ids": ["SRC1", "SRC2", "M1", "M2"]}, "translation_mm": [0, 0, -H]}]`（列出所有部件），然后运行 `os-optics assembly plan derive project.json --from plan`。绕零件分布所沿的水平轴转动（光源沿 X 偏开的望远镜取 `[1, 0, 0]`），这样分布仍保持水平。`H` 是转动前各零件原点设计 z 的平均值：绕其质心转动后，光轴仍在这一高度；
 - `BEAM_HEIGHT`（仅当单独改变光束高度就能消除该发现项时列出）：`os-optics assembly plan derive project.json --from plan --beam-height-mm H`；
 - `BOARD`（仅当某块目录面包板在边缘余量之内容得下设计原点（光源除外）的范围时列出；该面包板可以大于 `--max-board-size-mm`）：`os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`；
 - `CUSTOMER_TABLE`（仅当每边不超过 32000 mm 的平台容得下该范围时列出；`details.customer_table_min_size_mm` 给出容得下它的尺寸）：`os-optics assembly plan derive project.json --from plan --customer-table X Y`。
