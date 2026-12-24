@@ -706,7 +706,8 @@ class FootprintBounds:
     pupil_cells: PupilCells
     straight: StraightPropagation
 
-    def tail_surfaces(self, pk: _Packet, leg: Leg | None, skip: set[str], lead: int | None) -> list[tuple[int, float | None]]:
+    def tail_surfaces(self, pk: _Packet, leg: Leg | None, skip: set[str], lead: int | None, *,
+                      own: bool = False) -> list[tuple[int, float | None]]:
         """The physical surfaces beside the chief ray that the beam's energy-flow lines within ``K`` radii may meet on the leg
         ``leg`` before its end plane while no pupil ray need meet them -- launched on a converging beam the pupil rays close
         toward its waist and pass well inside the Gaussian envelope there --, with the fraction of the beam that may meet each
@@ -715,8 +716,11 @@ class FootprintBounds:
         chief ray's stretch the leg's light occupies (``reach_stretch``) and not lie wholly beyond the end plane or behind the
         start plane. Left out: ``skip`` (ids weighed already), the surface the chief ray meets next (``lead``) and the one the
         leg began at, the other surfaces of their elements (light reaching them first passes beside the surface met: its clear
-        aperture books it), and the faces of the body the beam travels in. None without a leg (no valid Gaussian state), for
-        a probe, a beam of unknown power or behind a central obstruction (``Obstruction.met_beside_obstruction``)."""
+        aperture books it), and the faces of the body the beam travels in. ``own``: those last two alone, for what they turn
+        out of the beam (``own_faces_beside``), without a face of the element that light in ``pk.medium`` cannot meet (a cube's
+        coating, for light outside it), one wholly on or behind the plane the leg starts at, or another patch of the same
+        facet surface (``clipping.facet_edge``). None without a leg (no valid Gaussian state), for a probe, a beam of unknown
+        power or behind a central obstruction (``Obstruction.met_beside_obstruction``)."""
         if (leg is None or self.bounding or pk.power_bound_W is not None or pk.chief_obstructed or not pk.gstate.valid
                 or leg.end_offset is None or not math.isfinite(leg.length)):
             return []
@@ -740,8 +744,13 @@ class FootprintBounds:
         out: list[tuple[int, float | None]] = []
         for si in self.index.physical_ids:
             surf = surfaces[si]
-            if (si in ends or surf.surface_id in skip or surf.owner_id in owners
-                    or pk.medium in self.interior.get(surf.owner_id, ())):
+            inside = self.interior.get(surf.owner_id, ())
+            if si in ends or surf.surface_id in skip or (surf.owner_id in owners or pk.medium in inside) != own:
+                continue
+            if own and ((pk.medium not in (media := {surf.medium_pos, surf.medium_neg}) and media <= set(inside))
+                        or (surf.facet is not None and any((f := surfaces[i].facet) is not None and f.mesh_id == surf.facet.mesh_id for i in ends))
+                        or (surf.geometry == "plane" and not surf.walls
+                            and _support_side(surf, start_point + 2.0 * tol * d, leg.start_normal, side_s, tol) < 0)):
                 continue
             if surf.geometry == "plane" and not apertures.bounded(support_of(surf)):
                 along = float(dot(d, surf.normal))
@@ -800,7 +809,8 @@ class FootprintBounds:
         p_in = pk.chief_power()
         lead_id = self.scene.surfaces[lead].surface_id
         tail = self.tail_surfaces(pk, leg, set(met), lead)
-        self.turn_aside(pk, leg, [*tail, *((si, self.share_beside(pk, leg, si)) for si in (self.surface_index[at] for at in met))])
+        self.turn_aside(pk, leg, [*tail, *((si, self.share_beside(pk, leg, si)) for si in (self.surface_index[at] for at in met)),
+                                  *self.own_faces_beside(pk, leg, set(met), lead, lead_hit)])
         for si, share in tail:
             surface_id = self.scene.surfaces[si].surface_id
             if surface_id in pk.power_scope:
@@ -830,6 +840,28 @@ class FootprintBounds:
         if leg is None or pk.medium in self.interior.get(self.scene.surfaces[si].owner_id, ()):
             return None
         return possible_meeting_share(self.scene.surfaces[si], leg, straight.beam_envelope_sigmas(self.accounting, pk), self.cfg)
+
+    def own_faces_beside(self, pk: _Packet, leg: Leg | None, skip: set[str], lead: int, lead_hit: Hits) -> list[tuple[int, float | None]]:
+        """The other faces of the element the chief ray meets next (``lead``), of the one it comes from and of the body it
+        travels in that part of the beam may meet on the leg, with the fraction that may. A face of ``lead``'s element may
+        lie beyond the plane of ``lead`` and take light that passes beside ``lead`` (the second face of a knife-edge mirror):
+        at most what falls beyond ``lead``'s support besides what meets the face before that plane. The probe of the light
+        beside ``lead`` meets no face of its element (``_Packet.passes_owner``)."""
+        surfaces, d = self.scene.surfaces, pk.d[0]
+        found = dict(self.tail_surfaces(pk, leg, skip, lead, own=True))
+        others = [si for si in self.index.physical_ids if si != lead and surfaces[si].owner_id == surfaces[lead].owner_id]
+        if leg is None or not others or surfaces[lead].facet is not None or not apertures.bounded(support_of(surfaces[lead])):
+            return list(found.items())  # (the light beyond a facet patch's edge has an unknown fate already: ``clipping.facet_edge``)
+        spill = clipping.beyond_share(self.cfg, on_support(self.cfg, self.clipping.quad_rule, pk, surfaces[lead], lead_hit))
+        far = max(float(dot(centre - pk.o[0], d)) + radius for si in others for centre, radius in self.surface_balls(si))
+        if self.accounting.negligible(pk, spill * pk.chief_power()) or not (0.0 < far < math.inf):
+            return list(found.items())
+        past = self.straight.leg(pk, (point_along_ray(pk.o[0], d, far), d, far))
+        for si, share in self.tail_surfaces(pk, past, skip, lead, own=True):
+            if surfaces[si].owner_id == surfaces[lead].owner_id:
+                before = found.get(si, 0.0)
+                found[si] = None if before is None else min(1.0 if share is None else share, before + spill)
+        return list(found.items())
 
     def turn_aside(self, pk: _Packet, leg: Leg | None, shares: Iterable[tuple[int, float | None]]) -> None:
         """Record what the surfaces ``shares`` (scene index, the fraction of the beam that may meet it, ``None``: up to all of
@@ -863,7 +895,7 @@ class FootprintBounds:
                 return
             end = (point_along_ray(o, d, far), d, far)
         leg = self.straight.leg(pk, end)
-        self.turn_aside(pk, leg, self.tail_surfaces(pk, leg, set(), None))
+        self.turn_aside(pk, leg, [*self.tail_surfaces(pk, leg, set(), None), *self.tail_surfaces(pk, leg, set(), None, own=True)])
 
     def rays_turned(self, pk: _Packet, rows: NDArray[np.bool_], nearest: NDArray[np.intp]) -> None:
         """What surfaces turn out of a beam without a valid Gaussian state: the pupil rays ``rows`` meet ``nearest`` first,

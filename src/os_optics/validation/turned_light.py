@@ -54,6 +54,9 @@ MOST_LEGS = 600
 #: The most rounds a sum over returning light takes, and the relative step at which it is settled.
 MOST_ROUNDS = 400
 SETTLED = 1e-9
+#: A sum whose step has not halved over this many rounds, once twice as many have run, would not settle within ``MOST_ROUNDS``:
+#: it is given up.
+SLOW_ROUNDS = 32
 
 #: Elements without a thickness that pass light straight on.
 _STRAIGHT_ON = frozenset({"polarizer", "retarder", "faraday_rotator", "neutral_density", "aperture_stop", "beam_splitter", "mirror"})
@@ -461,6 +464,11 @@ def _holds(held: _Light, light: _Light, whole: _Face) -> bool:
     return not light.cone.wide and _angle(held.cone.u, light.cone.u) + light.cone.reach <= held.cone.reach + OVERLAP_COS_RESOLUTION
 
 
+def _stalled(changes: list[float]) -> bool:
+    """Whether the steps of a sum over returning light shrink too slowly to settle (``SLOW_ROUNDS``)."""
+    return len(changes) > 2 * SLOW_ROUNDS and changes[-1] > 0.5 * changes[-1 - SLOW_ROUNDS]
+
+
 class _Graph:
     """Where one share goes: per node (0: the share as it arrives at the surface that turns it; else light leaving a patch
     within a cone) the planes its leg may cross, and the nodes that may follow, each with the most of the node's power that
@@ -506,30 +514,34 @@ class _Graph:
     def _total(self, plane: int | None, field: bool) -> float:
         """The value of the share's node, summed round by round from below. Without a closed path the rounds end exact; with
         one, a last step of ``change`` leaves at most ``change`` times the legs of the longest way (``_most_legs``) to come."""
-        value = [0.0] * len(self.lights)
-        for turn in range(MOST_ROUNDS):
+        value, changes = [0.0] * len(self.lights), []
+        for _ in range(MOST_ROUNDS):
             after = [self._step(k, value, plane, field) for k in range(len(value))]
             change = max(a - b for a, b in zip(after, value))
             value = after
+            changes.append(change)
             if change <= 0.0:
                 return value[0]
             if change <= SETTLED:
                 return value[0] + change * self._most_legs(field)
-            if turn > len(value) and change >= 1.0 - SETTLED:
-                break  # (more legs than nodes, each a whole crossing more: a closed path without a loss)
+            if _stalled(changes):
+                break  # (a closed path without a loss, or with one too small to bound its returns)
         return math.inf
 
     def _most_legs(self, field: bool) -> float:
         """``_total`` with a crossing on every leg (``inf``: not settled). With ``W`` a round's values and ``change`` its step,
         ``(1 + e) W`` bounds the sum once ``change <= e / (1 + e)``."""
         if field not in self._legs:
-            value, found = [0.0] * len(self.lights), math.inf
+            value, found, changes = [0.0] * len(self.lights), math.inf, []
             for _ in range(MOST_ROUNDS):
                 after = [self._step(k, value, None, field) for k in range(len(value))]
                 change = max(a - b for a, b in zip(after, value))
                 value = after
+                changes.append(change)
                 if change <= SETTLED:
                     found = (1.0 + 2.0 * SETTLED) * value[0]
+                    break
+                if _stalled(changes):
                     break
             self._legs[field] = found
         return self._legs[field]

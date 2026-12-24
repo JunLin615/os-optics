@@ -151,7 +151,7 @@ behind it. Section letters are kept so that references to them stay valid.
   beside a probe's (a ghost's) chief ray or beside a beam behind a central obstruction turns away, and pieces at or below the line's negligible level.
   The bound covers observation planes only: a power rating does not count such light on the surfaces it lands on.
   Light inside an element's own medium (a medium of its surfaces other than the surround) that falls beyond
-  a surface's support is booked as the element's edge loss, not followed: an element whose surfaces bound a medium that also fills the space outside it (a
+  a surface's support is booked as the element's edge loss, not followed except to the element's other faces (`TURNED_LIGHT`): an element whose surfaces bound a medium that also fills the space outside it (a
   window that is the wall of a liquid cell) is therefore not covered by the check for that light.
 * **Vector focal field.** `results focal-field` models an ideal aplanatic objective (no aberration at any field point, sine condition) with an optional stated
   Zernike phase and one plane-parallel window (single pass, its internal reflections not included). A real objective's prescription, a measured pupil or point spread

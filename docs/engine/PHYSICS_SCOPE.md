@@ -4011,7 +4011,7 @@ wavelengths' pitch, the nearly rank-one output, an uncoupled matrix, the ideal e
   it; probe light whose fate is not known (the probes' budget -- then a `MAX_PATHS` issue at `untraced_light` --, an
   interaction limit, a path ended out of model scope, light at the power floor) may reach every plane, so a design
   whose ghost cascade the budget cannot follow (several uncoated lenses) keeps its dark planes `UNKNOWN`. Light passing
-  beside an element (beyond its support), travelling in the element's surround, does not meet that element's surfaces on its way past; inside the element's own body (a lens's glass) that part meets the element's edge or mount, an ordinary known loss booked `APERTURE_TRUNCATION` like the main beam's, with no branch. Probe light whose fate is not known is reported by why: `UNTRACED_LIGHT_OUT_OF_MODEL` (a probe path ended out of model scope), `UNTRACED_LIGHT_BUDGET`, `UNTRACED_LIGHT_INTERACTION_LIMIT`, `UNTRACED_LIGHT_POWER_FLOOR` (codes `OUT_OF_MODEL_SCOPE`, `MAX_PATHS`, `MAX_INTERACTIONS`, `ZERO_POWER`). A beam that crosses the plane beside its active area is not an arrival when less than
+  beside an element (beyond its support), travelling in the element's surround, does not meet that element's surfaces on its way past (what another face of it may turn is bounded, `TURNED_LIGHT`); inside the element's own body (a lens's glass) that part meets the element's edge or mount, an ordinary known loss booked `APERTURE_TRUNCATION` like the main beam's, with no branch (another face of the body it may meet is bounded the same way). Probe light whose fate is not known is reported by why: `UNTRACED_LIGHT_OUT_OF_MODEL` (a probe path ended out of model scope), `UNTRACED_LIGHT_BUDGET`, `UNTRACED_LIGHT_INTERACTION_LIMIT`, `UNTRACED_LIGHT_POWER_FLOOR` (codes `OUT_OF_MODEL_SCOPE`, `MAX_PATHS`, `MAX_INTERACTIONS`, `ZERO_POWER`). A beam that crosses the plane beside its active area is not an arrival when less than
   `capture_min_power_fraction` of it falls on the area, but its Gaussian tail there must still be negligible -- or
   rejected by the plane's acceptance cone, as a counted beam outside it is. The tail lies off the chief ray: it travels
   along the beam's local wavefront normal, tilted from the chief by up to `rho_max |1/R|` (`rho_max`: the farthest point
@@ -4101,7 +4101,9 @@ wavelengths' pitch, the nearly rank-one output, an uncoupled matrix, the ideal e
   Light that a surface beside a traced beam's chief ray turns out of the beam (`TURNED_LIGHT`; a mirror, a lens or plate face, a
   splitter, a grating) is bounded instead (`validation/turned_light.py`). The tracer records at most how much of the beam
   meets that surface, `S`: the cell bound of the beam's share above, the whole beam for a curved surface or a face its pupil rays
-  meet without a valid Gaussian state. From there the light is held by a patch and a cone of directions, at first the beam's
+  meet without a valid Gaussian state. The other faces of the element the chief ray meets or comes from, and of the body it travels
+  in, count too: a face beyond the plane of the one the chief ray meets (the second face of a knife-edge mirror) takes at most
+  what falls beyond that one's support. From there the light is held by a patch and a cone of directions, at first the beam's
   envelope (`sqrt(2) K` radii wide, `sqrt(2) K` far-field half angles about the chief ray). At each surface the cone may meet it
   goes on reflected (the mirror image, widened by twice the cone of the normals of the part it meets), refracted (Snell's law over
   the cone), straight on through an element without a thickness, or into every direction from a grating, a modulator, a

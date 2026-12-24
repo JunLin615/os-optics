@@ -13,7 +13,7 @@ import pytest
 
 from os_optics import ValidationRequest, builders as B, validate
 from os_optics.contracts import ProjectSnapshot, Target
-from os_optics.contracts.optics import SagSurface
+from os_optics.contracts.optics import PlaneSurface, RectangularAperture, SagSurface
 from os_optics.validation.turned_light import _Graph
 
 Q = math.sqrt(0.5)
@@ -144,6 +144,45 @@ def test_every_plane_the_turned_part_of_the_beam_lights_is_no_known_zero(optics,
                 if (o.total_power_W or 0.0) + ghosts > 0.0:
                     lit.add(o.observation_id)
     assert "ahead" in lit and not lit & dark
+
+
+def _knife_edge(ridge_y):
+    """One mirror block with two 45 deg faces that meet in a ridge along z at ``(0, ridge_y, 0)``."""
+    block = B.mirror("K", position=(0.0, ridge_y, 0.0), normal=(0.0, 0.0, 1.0), up=(0.0, 1.0, 0.0), reflectance=1.0)
+    aperture = RectangularAperture(half_width_mm=5.0 / Q, half_height_mm=5.0)
+    faces = tuple(PlaneSurface(surface_id=name, origin_mm=(5.0, 5.0 * way, 0.0), normal=(-Q, Q * way, 0.0), aperture=aperture,
+                               aperture_u_axis=(Q, Q * way, 0.0), medium_positive="air", medium_negative="air",
+                               interaction=block.surfaces[0].interaction) for name, way in (("lower", -1.0), ("upper", 1.0)))
+    return block.model_copy(update={"surfaces": faces})
+
+
+@pytest.mark.parametrize("ridge", [0.1, 0.3, 0.6])
+def test_the_second_face_of_a_knife_edge_mirror_turns_what_passes_the_first(ridge):
+    """The chief ray meets the lower face; the beam beyond the ridge meets the upper face of the same element."""
+    result = _run(_laser(), _knife_edge(ridge), targets=(
+        Target(target_id="dark", metric="power_W", observation_id="up", maximum=1e-9, unit="W"),))
+    beyond = POWER_W * 0.5 * math.erfc(math.sqrt(2.0) * ridge / WAIST_MM)
+    up, down = _observation(result, "up"), _observation(result, "down")
+    assert down.total_power_W == pytest.approx(POWER_W - beyond, rel=1e-3)
+    assert up.quantity_state.value == "BOUNDED" and beyond <= up.power_upper_bound_W <= 2.0 * beyond
+    assert {f.surface_id for f in up.followed_light if f.kind == "TURNED_LIGHT"} == {"K/upper"}
+    assert result.targets[0].assessment.value == "INDETERMINATE"
+
+
+def test_a_knife_edge_mirror_whose_ridge_clears_the_beam_keeps_the_other_plane_dark():
+    assert _states(_run(_laser(), _knife_edge(2.0)))["up"] == "KNOWN_ZERO"
+
+
+@pytest.mark.parametrize("dump", [True, False], ids=["to a dump", "out of the scene"])
+def test_a_face_of_the_body_the_beam_leaves_beside_its_chief_ray_turns_its_part(dump):
+    """The chief ray enters a tilted plate and passes beside its back face; the outer rays that meet that face go straight on."""
+    plate = _bare(B.window("W", position=(-1.578, 2.066, 0.0), axis=(0.5, math.sqrt(0.75), 0.0), clear_radius_mm=3.0,
+                           thickness_mm=2.0, material="N-BK7"))
+    far = B.observation_plane("far", position=(60.0, 0.0, 0.0), normal=(1.0, 0.0, 0.0), radius_mm=10.0)
+    stop = B.observation_plane("stop", position=(80.0, 0.0, 0.0), normal=(1.0, 0.0, 0.0), radius_mm=70.0, absorbing=True)
+    seen = _observation(_run(_laser(), plate, planes=(far, stop) if dump else (far,)), "far")
+    (through,) = [f for f in seen.followed_light if f.kind == "TURNED_LIGHT"]
+    assert seen.quantity_state.value == "BOUNDED" and through.surface_id == "W/back" and through.power_W > 0.01 * POWER_W
 
 
 def test_a_beam_without_a_gaussian_state_is_followed_by_its_pupil_rays():
