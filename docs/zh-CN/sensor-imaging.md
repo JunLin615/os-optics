@@ -83,6 +83,18 @@ for row in report["positions"][0]["fields"]:
 - `extremes` 指出各项指标最差的视场。
 - `geometry` 给出每片镜片和每个间隔的最薄与最厚处，并报告重叠。比较对象是镜面和光阑板，不包括镜片侧壁。
 
+## 计入像素
+
+MTF 只描述镜头。若要与相机的斜边测量结果比较，请加入传感器的像素参数：
+
+```json
+"detector": {"pixel_pitch_mm": [0.004, 0.004], "fill_factor": 0.8}
+```
+
+每个视场会增加 `sfr`，即两个方向上 MTF 与单个像素模糊的乘积。`sfr_at_nyquist` 是像素所能采样的最高频率处的响应，
+`sfr50_frequency` 是响应降到一半时的频率。在该频率附近多取几个频率，可以更准确地定位它。
+响应始终为正，图像对比度反转时也是如此。结果不含真实相机中的去马赛克、锐化等处理。
+
 ## 数值缺失时
 
 每个缺失的数值都带有 `cause` 和 `reason`。
@@ -108,5 +120,5 @@ for row in report["positions"][0]["fields"]:
 这些是未经收敛判断的原始项，使用它们的程序需要自行检查收敛。示例会用这些项重新合成 MTF。
 各字段和约定见[数据说明](../engine/SENSOR_IMAGING.md#data-for-another-program)。
 
-本计算针对远处物体经折射面直接成像的光线，不含鬼像、散射光和像素响应。
+本计算针对远处物体经折射面直接成像的光线，不含鬼像和散射光。
 详见[模型与限制](../engine/SENSOR_IMAGING.md)及[其他分析](results.md)。

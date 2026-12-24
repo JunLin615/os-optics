@@ -74,7 +74,24 @@ leaves switched on. `a` is the three-dimensional field of either of two incohere
 `D = F(0)` is the transmitted area in mm² (`transmitted_dc_mm2`).
 
 **Colours.** The combined transfer is `Σ w D H / Σ w D` with `H = F/D`, and its modulus is taken last. The weight `w` is
-incident power per unit area. Losses enter once, through `D`. There is no pixel response.
+incident power per unit area. Losses enter once, through `D`. The transfer has no pixel response.
+
+**Pixel response.** With a `detector` that states `pixel_pitch_mm` and `fill_factor`, [`sensor_sfr.py`](../../src/os_optics/results/sensor_sfr.py)
+gives the spatial frequency response `|H(f)| · |sinc(f e_u w_u) sinc(f e_v w_v)|` along each axis `e` of the field. `sinc(x) = sin(πx)/(πx)`, and
+`w = pitch · √fill_factor` is the width of the light-sensitive rectangle, as in the [detector response](RESULTS_AND_EXPORT.md#detector-response). The pixel rows follow the
+sensor's `u` and `v` axes. Each field row then has `sfr.meridional` and `sfr.sagittal`:
+
+| Key | Meaning |
+| --- | --- |
+| `nyquist_cyc_per_mm` | the largest frequency the pixel grid samples along this direction, `min(1 / (2 pitch_u abs(e_u)), 1 / (2 pitch_v abs(e_v)))`. On the diagonal of square pixels it is `√2` times that of a row |
+| `sfr_at_nyquist` | the response there, with its factors `pixel_mtf` and `optical_mtf`. The transfer is computed at this frequency and obeys the request's convergence |
+| `sfr50_frequency` | the lowest frequency where the response falls to one half, between the two computed frequencies in `between_cyc_per_mm`. The optical MTF is taken as linear between them, so closer `frequencies_cyc_per_mm` make it sharper. `SFR_ABOVE_HALF` means it is not reached at any computed frequency |
+| `curve` | `pixel_mtf` and `sfr` at each requested frequency |
+
+The response is a magnitude, as a slanted-edge measurement gives it. A contrast reversal reads positive, and `mtf[].*.transfer` keeps its sign.
+The colours keep the request's weights, so include the detector's quantum efficiency in them for its own response. Aliased light, crosstalk,
+charge diffusion and image processing are not modelled. The report states these assumptions in `model.sfr`. `mtf`, `transfer` and `colour_evidence`
+stay optical.
 
 **Relative illumination.** The projected irradiance at the reference chief-ray point is `Σ w ∫ T du dv` over the
 direction cosines on the sensor, for uniform unpolarized object radiance. The colours are added before the sum is divided by
@@ -197,7 +214,7 @@ Contacts within the aperture tolerance are `TOUCHING`. Rounding allowances are f
 
 - Mirrors, gratings, gradient or birefringent media, and freeform, axicon, cylindrical and toroidal faces. An XY polynomial of equal
   `x²` and `y²` terms alone is not freeform here: it is the `r²` term (`A2`) of an even asphere, as [prescription import](PRESCRIPTION_IMPORT.md) writes it.
-- Ghosts, scattered light, pixel response and polarized object light.
+- Ghosts, scattered light and polarized object light. Of the detector, only the [pixel's light-sensitive area](#model) is modelled.
 - Finite object distances. Every field is collimated.
 - Diffraction inside the lens. The field on the last pupil is geometric.
 - A proof of blockage by non-circular apertures.
