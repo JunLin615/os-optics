@@ -36,12 +36,15 @@ uv run --no-sync os-optics --help
 uv run --no-sync pytest tests/test_evaluation_plan.py
 ```
 
-Use the [local checks](CONTRIBUTING.md#run-the-checks-locally) for changed-line Ruff, the native suite, wheel
-installation and Pyodide parity. [Choose the checks](CONTRIBUTING.md#choose-the-checks) from what the change
-touches and what reads it; ordinary prose is finished by the agent's own text review. Stay within the
-[CI budget](CONTRIBUTING.md#ci-budget): price a new recurring check in runner minutes and say what it replaces.
-[Benchmarks](benchmarks) exercise performance. The [workflows](.github/workflows) show which checks run on
-PRs, on main and at release; [releases](CONTRIBUTING.md#releases) describes what a release involves.
+Choose any useful checks, including none. An authorized Developer can merge their own focused PR
+when Git can combine the branches. Resolve actual conflicts. A moving base alone requires no update,
+review or rerun. Report known failures honestly. Fix new defects that prevent the requested result
+and file useful follow-ups separately. Finish at the confirmed merge without waiting on CI.
+External contributions retain maintainer review. Publication needs separate authorization.
+
+Use [local checks](CONTRIBUTING.md#run-the-checks-locally) for a targeted question. See [Choose the checks](CONTRIBUTING.md#choose-the-checks) for optional hosted runs and [releases](CONTRIBUTING.md#releases) for publication.
+
+[Benchmarks](benchmarks) exercise performance. The [workflows](.github/workflows) describe manual verification and release checks; [releases](CONTRIBUTING.md#releases) describes what a release involves.
 
 Editor settings live in [.editorconfig](.editorconfig). Dependency constraints and Ruff rules live in
 [pyproject.toml](pyproject.toml). When you change a dependency, run `uv lock` and include the updated
