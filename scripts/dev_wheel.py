@@ -10,7 +10,8 @@ with ``.d<tree[:7]>`` for local edits. The wheel is built with pip (or uv, in an
 build environment, so it needs none of the pinned release tools. ``scripts/build_dist.py`` stays the build of a release.
 
 Prints one JSON document and writes it to ``DIR/os-optics.build.json``: ``commits`` says which sources were used,
-``builds`` which file they gave (version, SHA-256, Engine build id, build backend). Exit 0 on success, 1 on a failure.
+``builds`` which file they gave (version, SHA-256, Engine build id, build backend). Exit 0 on success, 1 on a failure, which
+leaves no record of an earlier run in ``DIR``.
 
 What the version changes: the Engine build id (``os_optics.manifest.build``) starts with the version and hashes every
 ``.py`` file, ``_version.py`` included, so two wheels of one commit with different versions have different build ids, and
@@ -43,6 +44,7 @@ from build_dist import DISTRIBUTION, PACKAGE, BuildError  # noqa: E402
 ROOT = build_dist.ROOT
 REPOSITORY = "https://github.com/JunLin615/os-optics.git"
 VERSION_FILE = build_dist.VERSION_FILE.relative_to(build_dist.ROOT).as_posix()
+RECORD = f"{DISTRIBUTION}.build.json"
 
 
 def git(*args: str, env: dict[str, str] | None = None) -> str:
@@ -148,6 +150,7 @@ def check_wheel(wheel: Path, folder: Path, version: str) -> str:
 
 
 def build(outdir: Path, *, revision: str | None = None, working_tree: bool = False, version: str | None = None) -> dict:
+    (outdir / RECORD).unlink(missing_ok=True)  # a run that fails leaves no earlier record
     if version is not None and not re.fullmatch(r"[A-Za-z0-9.!+_-]+", version):
         raise BuildError(f"{version!r} is no version")
     with tempfile.TemporaryDirectory(prefix="os-optics-dev-") as temporary:
@@ -169,7 +172,7 @@ def build(outdir: Path, *, revision: str | None = None, working_tree: bool = Fal
                   "commit": source["commit"], "tree": source["tree"], "version": version, "source_version": stated,
                   "wheel": wheel.name, "sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(), "path": str(wheel),
                   "engine_build_id": build_dist.engine_build_id(wheel), "backend": backend}}}
-    (outdir / f"{DISTRIBUTION}.build.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    (outdir / RECORD).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     return record
 
 

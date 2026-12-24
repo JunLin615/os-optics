@@ -80,6 +80,19 @@ def test_local_edits_and_unknown_commits_are_refused(clone):
         dev_wheel.checkout_source()
 
 
+def test_a_failed_run_leaves_no_record_of_an_earlier_one(clone, tmp_path, monkeypatch, capsys):
+    def fail(*_):
+        raise dev_wheel.BuildError("the wheel build failed")
+    monkeypatch.setattr(dev_wheel, "build_wheel", fail)
+    record, other = tmp_path / dev_wheel.RECORD, tmp_path / "other.build.json"
+    for arguments in ([], ["--revision", "0" * 40], ["--version", "not a version"]):
+        record.write_text("{}", encoding="utf-8")
+        other.write_text("{}", encoding="utf-8")
+        assert dev_wheel.main(["--out", str(tmp_path), *arguments]) == 1
+        assert not record.exists() and other.exists()
+        assert capsys.readouterr().out == ""
+
+
 def test_an_all_digit_commit_gives_the_version_a_wheel_can_carry():
     assert dev_wheel.dev_version("1.2.3", {"commit": "0123456" + "a" * 33}) == "1.2.3+git.123456"
 
