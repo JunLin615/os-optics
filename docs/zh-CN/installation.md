@@ -99,15 +99,13 @@ uv tool upgrade os-optics
 之后使用 `os-optics` 命令和 `import os_optics`。以该名称通过 `uv tool` 安装的环境运行
 `uv tool install os-optics`，之后使用 `os-optics`。
 
-升级到 0.18.0 时，Project 文件无需修改，引擎输入也全部不变：0.17.0 或 0.16.0 生成的运行在 `os-optics results freshness`
-中为 `CURRENT`（`engine_build_matches` 为 false），在 `os-optics project verify` 中为 `CONSISTENT`。
-0.18.0 新增监视器提供者（入口点组 `os_optics.monitor_providers`）和浅色、深色查看器主题；0.17.0 新增了处方导出（`os-optics project export-prescription`）。
+升级到 0.19.0 时，Project 文件无需修改，其哈希也不变。引擎输入有变化（Engine schema 1.14.0），因此 0.18.0 或更早版本
+生成的运行在 `os-optics results freshness` 中为 `HISTORICAL`（原因 `ENGINE_CHANGED`）。如需与 0.19.0 的结果比较或继续使用，
+请重新运行 Project。已保存的文件仍可读取，0.18.0 生成的运行在 `os-optics project verify` 中为 `CONSISTENT`。
 
-从 0.15.0 升级时：0.15.0 生成的运行在 `os-optics results freshness`
-中为 `CURRENT`（`engine_build_matches` 为 false），在 `os-optics project verify` 中为 `CONSISTENT`。
-若 Project 的未追迹光（鬼像、镀膜透射、被截光）或带孔的面片零件很重要，请用 0.16.0 重新运行：除非有功率目标读取，
-0.16.0 只按默认预算追迹未追迹光，此类目标可能为 `UNKNOWN`（`MAX_PATHS`）。0.14.0 生成的运行为
-`HISTORICAL`（原因 `ENGINE_CHANGED`），请重新运行。
+照到透镜法兰或侧壁的光现在会在该处被挡住，因此光束到达透镜边缘时结果可能不同，见[有限边缘](finite-rims.md)。
+如果 `.zmx` 文件中的机械半径 `MEMA` 大于 `DIAM`，请重新打开该文件，并检查导入报告中是否有
+`PROFILE_EXTENT_AMBIGUOUS`，见 [ZMX 文件](zmx.md)。
 
 工具、案例和 Agent 技能是独立的软件包。`python -m pip install os-optics-kit` 将它们安装到同一环境中；该软件包声明了它支持的 os-optics 版本。
 
@@ -132,6 +130,6 @@ uv tool install "os-optics[protected]"      # 使用 uv 工具安装时
 | doctor 显示 `DOWNLOAD_ON_FIRST_USE` | 运行 `os-optics catalog sync`，或开始使用目录创建设计 |
 | 目录下载失败 | 用 `os-optics catalog check` 检查连接；离线导入方式见[目录指南](catalog.md) |
 | 服务要求更新引擎 | 升级软件包、更新项目目录版本，重新运行设计后再提交 |
-| `results freshness` 将 0.14.0 的运行报告为 `HISTORICAL` | 重新运行该 Project |
+| `results freshness` 将早期版本生成的运行报告为 `HISTORICAL` | 重新运行该 Project |
 
 下一步：[运行第一个光学设计](getting-started.md)。

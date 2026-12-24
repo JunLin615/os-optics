@@ -101,17 +101,14 @@ Up to 0.9.0 the package was published as `opensci-engine` (command `opensci-engi
 Then use the `os-optics` command and `import os_optics`. A `uv tool` installation under the
 earlier name installs the new one with `uv tool install os-optics`, then uses `os-optics`.
 
-Projects need no change for 0.18.0, and every engine input is unchanged: a run made with 0.17.0 or 0.16.0 reports
-`CURRENT` in `os-optics results freshness` (`engine_build_matches` false) and `CONSISTENT` in
-`os-optics project verify`. 0.18.0 adds monitor providers (entry-point group `os_optics.monitor_providers`) and light
-and dark viewer themes; 0.17.0 added prescription export (`os-optics project export-prescription`).
+Projects need no change for 0.19.0 and keep their hashes. The engine input does change (Engine schema 1.14.0),
+so a run made with 0.18.0 or earlier reports `HISTORICAL` (reason `ENGINE_CHANGED`) in `os-optics results freshness`.
+Run the Project again to compare or continue it with 0.19.0. The saved files stay readable, and
+`os-optics project verify` reports a run made with 0.18.0 as `CONSISTENT`.
 
-For an upgrade from 0.15.0: a run made with 0.15.0 reports
-`CURRENT` in `os-optics results freshness` (`engine_build_matches` false) and `CONSISTENT` in
-`os-optics project verify`. Run a Project again with 0.16.0 when its untraced light (ghosts, coating
-transmissions, clipped light) or a faceted part with holes matters: 0.16.0 traces untraced light only up to
-the default budget unless a power target reads it, and may leave such a target `UNKNOWN` (`MAX_PATHS`).
-Runs made with 0.14.0 report `HISTORICAL` (reason `ENGINE_CHANGED`); run them again.
+Light that meets the flange or the side of a lens is now blocked there, so results can differ where a beam reaches
+the edge of a lens: see [finite rims](finite-rims.md). Reopen a `.zmx` file in which the mechanical radius `MEMA` is
+larger than `DIAM` and check the import report for `PROFILE_EXTENT_AMBIGUOUS`: see [ZMX files](zmx.md).
 
 Tools, cases and agent skills are a separate package. `python -m pip install os-optics-kit` installs them into the same environment; the package declares the os-optics releases it supports.
 
@@ -138,6 +135,6 @@ without it. `os-optics doctor` reports `protected_extra.installed`; opening a de
 | `DOWNLOAD_ON_FIRST_USE` in doctor | Run `os-optics catalog sync` or start a catalog-based design |
 | Catalog download fails | Check connectivity with `os-optics catalog check`; offline catalog import is described in the [catalog guide](catalog.md) |
 | Service requests a newer engine | Upgrade, update the project's catalog, and rerun the design before submitting it |
-| `results freshness` reports a 0.14.0 run `HISTORICAL` | Run the Project again |
+| `results freshness` reports a run made with an earlier version `HISTORICAL` | Run the Project again |
 
 Next: [Run your first optical design](getting-started.md).

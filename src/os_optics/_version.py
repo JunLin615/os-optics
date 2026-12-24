@@ -249,7 +249,18 @@
 # (PROJECT_REJECTED, OUTSIDE_SUPPORTED_RANGE); and reports IDEAL_THIN_ELEMENT for the LCOS and DMD rows of the run
 # manifest's element_models. The Engine schema (1.13.0), numerical config (1.7.0), json_api (1.9) and every Project and
 # Engine input hash are unchanged.
-__version__ = "0.18.0"
+# 0.19.0 traces finite lens rims: a face that ends inside the glass outline continues as an opaque flange and the side walls
+# block light (ray_geometry 1.3), and close asphere crossings are separated; adds sensor imaging for lenses with tilted or
+# decentred elements (`project|results sensor-imaging`, `json_api.sensor_imaging`), through-focus imaging, direct relative
+# illumination (`results radiometry`), sampled ghost power on a pixel array, combined polychromatic transfer and
+# TRANSMITTED_FLUX weights in imaging; the reflection matrix per drive level and the sub-pixel fields of an LCOS modulator;
+# sequential ZMX profiles with chip zones and even aspheres through A18, the r^2 term (a2) in CSV, pinned AGF materials and
+# `surface sag`; axis-angle absolute poses; assembly boards fitted to non-source origins, customer table threads and
+# thickness, drawing eligibility, plan head recovery and the offline `check_bom_review`; and the viewer's camera pose API.
+# The Engine schema is 1.14.0, part of the lowered request, so every Engine input hash moves and a run saved with 0.18.0
+# reads HISTORICAL (ENGINE_CHANGED): run it again. The numerical config (1.7.0), json_api (1.9) and every Project hash are
+# unchanged.
+__version__ = "0.19.0"
 ENGINE_VERSION = __version__
 
 # The PyPI distribution this package is published as (``importlib.metadata.distribution(DISTRIBUTION_NAME)``; the import
@@ -295,8 +306,8 @@ SCHEMA_VERSION = "1.14.0"
 # both to that release's values. A published version's contracts never change in place, so tests/generate_fixtures.py
 # --freeze --unreleased (re-recording the contract baseline within an unpublished SCHEMA_VERSION) refuses when __version__
 # or SCHEMA_VERSION is not past them (tests/test_fixtures_cli_freeze.py).
-LAST_PUBLISHED_VERSION = "0.18.0"
-LAST_PUBLISHED_SCHEMA_VERSION = "1.13.0"
+LAST_PUBLISHED_VERSION = "0.19.0"
+LAST_PUBLISHED_SCHEMA_VERSION = "1.14.0"
 MANIFEST_VERSION = "1.0.0"
 # The version of the NumericalConfig defaults. Like SCHEMA_VERSION it moves once per release: the first change of a default
 # (or a new setting) after a published release bumps it, and later changes before the next release keep that unreleased
