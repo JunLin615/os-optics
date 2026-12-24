@@ -304,8 +304,9 @@ SCHEMA_VERSION = "1.14.0"
 
 # The last release of DISTRIBUTION_NAME published on PyPI and the SCHEMA_VERSION it carries. Publishing a release sets
 # both to that release's values. A published version's contracts never change in place, so tests/generate_fixtures.py
-# --freeze --unreleased (re-recording the contract baseline within an unpublished SCHEMA_VERSION) refuses when __version__
-# or SCHEMA_VERSION is not past them (tests/test_fixtures_cli_freeze.py).
+# --freeze --unreleased (re-recording the contract baseline within an unpublished SCHEMA_VERSION) refuses unless
+# SCHEMA_VERSION is past the published one; __version__ may still be the published version, but not older
+# (tests/test_fixtures_cli_freeze.py).
 LAST_PUBLISHED_VERSION = "0.19.0"
 LAST_PUBLISHED_SCHEMA_VERSION = "1.14.0"
 MANIFEST_VERSION = "1.0.0"
