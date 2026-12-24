@@ -146,12 +146,15 @@ class ThermalSweep:
     states: tuple[ThermalState, ...]
     include_projects: bool = False
     configuration_id: str | None = None
+    #: The light the first-order numbers belong to, at the Project's own temperature (``paraxial_analysis``' ``light_direction``).
+    light_direction: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """The JSON reply. The evaluations are objects of ``states``; the JSON API adds their replies."""
 
         return {**({} if self.configuration_id is None else {"configuration_id": self.configuration_id}),
                 "reference": {"temperature_c": self.reference_temperature_c, "first_order": self.reference},
+                "light_direction": self.light_direction,
                 "expansion": self.expansion.model_dump(mode="json"), "held_constant": [dict(r) for r in self.held_constant],
                 "cemented_surfaces": [dict(r) for r in self.cemented_surfaces], "declared_copies": [dict(r) for r in self.declared_copies],
                 "conventions": dict(CONVENTIONS),
@@ -166,6 +169,9 @@ CONVENTIONS = {
     "index": "materials with thermo-optic data and the surrounding air are evaluated at the temperature, at the Project's pressure",
     "efl_mm": "relative to the surrounding air at that temperature, as paraxial_analysis states it",
     "image_distance_mm": "from the last exit vertex along the light to the paraxial image of the object (at infinity: the rear focal point, bfl_mm)",
+    "light_direction": "the direction of the light at the first listed component, which every first-order number follows; rule ASSUMED: no source "
+                       "of the Project decides it (notes), so it is taken from the order of the components: name source_id in first_order to fix "
+                       "it. A temperature whose light differs states its own light_direction",
     "detector_distance_mm": "from the last exit vertex along the axis to the detector's plane, which moves with its mount point",
     "defocus_mm": "image_distance_mm - detector_distance_mm: positive when the image lies beyond the detector",
     "shifts": "each *_shift_mm is the value at this temperature less the value at the reference temperature",
@@ -703,7 +709,9 @@ def _plane_of(document: ProjectDocumentV2, name: str, where: str) -> tuple[Any, 
     return tuple(float(v) for v in pose.position_mm), _local_z(pose.quaternion_wxyz)
 
 
-def _first_order(session: EvaluationSession, document: ProjectDocumentV2, asked: ThermalFirstOrderV1) -> dict[str, Any]:
+def _first_order(session: EvaluationSession, document: ProjectDocumentV2, asked: ThermalFirstOrderV1) -> tuple[dict[str, Any], dict[str, Any]]:
+    """``(the first-order numbers, the light they belong to)``."""
+
     request = asked.model_dump(mode="json", exclude={"detector_id", "object_id"}, exclude_none=True)
     reply = session.paraxial_analysis(document, request)
     system, path = reply["system"], reply["axis_path"]
@@ -726,7 +734,7 @@ def _first_order(session: EvaluationSession, document: ProjectDocumentV2, asked:
                           "first_order.detector_id")
         row["detector_distance_mm"] = _dot(_add(point, tuple(system["output_plane_mm"]), -1.0), normal) / _dot(out, normal)
         row["defocus_mm"] = None if image is None else image - row["detector_distance_mm"]
-    return row
+    return row, reply["light_direction"]
 
 
 def _indices(session: EvaluationSession, document: ProjectDocumentV2, asked: ThermalFirstOrderV1) -> dict[str, float | None]:
@@ -790,21 +798,21 @@ def thermal_sweep(project: Any, request: Any, *, catalog: Any = None) -> Thermal
     catalog = project_catalog(document, catalog)  # (loaded once for every temperature)
     session = EvaluationSession(catalog=catalog, pattern_dir=project_directory(project))
     home = project_at_temperature(document, document.effective_environment.temperature_c, asked.expansion, catalog=catalog)
-    reference = None
+    reference = light = None
     if asked.first_order is not None:
         try:
-            reference = _first_order(session, document, asked.first_order)
+            reference, light = _first_order(session, document, asked.first_order)
         except ParaxialError as exc:
             raise ThermalError(exc.problems) from None
-    states = [_state(session, document, temperature, asked, reference, catalog) for temperature in asked.temperatures_c]
+    states = [_state(session, document, temperature, asked, reference, light, catalog) for temperature in asked.temperatures_c]
     # what the expansion assumed is the same at every temperature but the reference, where no catalog part needs a copy
     record = next((made for _state_row, made in states if made is not None and made.temperature_c != home.temperature_c), home)
     return ThermalSweep(home.temperature_c, reference, asked.expansion, record.held_constant, record.cemented_surfaces, record.declared_copies,
-                        tuple(row for row, _made in states), asked.include_projects, asked.configuration_id)
+                        tuple(row for row, _made in states), asked.include_projects, asked.configuration_id, light)
 
 
 def _state(session: EvaluationSession, document: ProjectDocumentV2, temperature: float, asked: ThermalSweepRequestV1,
-           reference: Mapping[str, Any] | None, catalog: Any) -> tuple[ThermalState, ThermalProject | None]:
+           reference: Mapping[str, Any] | None, light: Mapping[str, Any] | None, catalog: Any) -> tuple[ThermalState, ThermalProject | None]:
     try:
         made = project_at_temperature(document, temperature, asked.expansion, catalog=catalog)
     except ThermalError as exc:
@@ -814,7 +822,8 @@ def _state(session: EvaluationSession, document: ProjectDocumentV2, temperature:
     first_order, evaluation, problems = None, None, ()
     if asked.first_order is not None and reference is not None:
         try:
-            first_order = _with_shifts(_first_order(session, made.project, asked.first_order), reference)
+            row, own_light = _first_order(session, made.project, asked.first_order)
+            first_order = {**_with_shifts(row, reference), **({} if own_light == light else {"light_direction": own_light})}
         except (ParaxialError, ThermalError, LocalRunError) as exc:
             problems += _problems("FIRST_ORDER", exc.problems)
     if asked.evaluate is not None:
