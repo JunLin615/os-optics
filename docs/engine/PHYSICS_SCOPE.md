@@ -3006,11 +3006,14 @@ image-space sine of 0.2 the field is scalar; above it each ray carries the vecto
 orthogonal pupil polarizations added in irradiance). From the map: the Strehl ratio (the peak, found by golden-section searches, over that of the same rays without their phase at the
 reference point), the MTF (the Fourier transform of the line-spread functions along the tangential and sagittal axes over all the light -- the light beyond the map is missing only below `1 / (2 half width)`; values beyond the map's Nyquist
 frequency are null) and the diffraction-limited MTF of the same rays without their phase, and the radii holding 50 % and 80 % of the light (Gauss-Legendre annuli over the map's cubic
-spline) with the diffraction-limited 80 % radius. The geometric MTF is `|Σ_j p_j exp(-i 2π f (r_j - r_c))|` of the ray spot.
+spline, each at most `1 / cutoff` wide: at least 32 out to the map's half width) with the diffraction-limited 80 % radius. `psf_samples` is doubled until the map's Nyquist frequency
+reaches the cut-off `2 NA / λ`, the last step to the 512-sample limit. The geometric MTF is `|Σ_j p_j exp(-i 2π f (r_j - r_c))|` of the ray spot.
 
 **Validity.** The diffraction quantities need the rays' optical paths (`RAY_OPL_UNDEFINED` after an ideal or tabulated thin lens, a Faraday rotator or a grating), an image (light
 converging at the plane after a surface: `EXIT_PUPIL_UNDEFINED`), neighbouring rays at most π apart in phase and a map half width at most half the period `λ / (n Δs)` the ray
-spacing `Δs` in direction sines gives the summed field (`PUPIL_UNDERSAMPLED`), and a map holding at least 95 % of the light (`PSF_WINDOW_TOO_SMALL`). The geometric MTF needs a
+spacing `Δs` in direction sines gives the summed field (`PUPIL_UNDERSAMPLED`), and a map holding at least 95 % of the light (`PSF_WINDOW_TOO_SMALL`). A map still coarser than the cut-off's Nyquist pitch at the 512-sample limit does not resolve the point spread function: its MTF is null
+above `2 Nyquist − cutoff`, where the folded transfer begins, and the encircled-energy radii are `PSF_UNDERSAMPLED`; below half that rate, or where the map's samples sum to more than all
+the light (`window_light_share` at most `1 + 1e-4`), the MTF is `PSF_UNDERSAMPLED` too. The geometric MTF needs a
 wavefront error of at least one wave RMS (`GEOMETRIC_REGIME_NOT_MET`): below it diffraction sets the MTF; where no wavefront is defined (`RAY_OPL_UNDEFINED`) whether it holds is
 not known (`GEOMETRIC_REGIME_UNKNOWN`, `UNKNOWN`). In both cases the geometric curve of the traced spot is stated beside that state, with a `value_basis` that says what it is: an
 `ESTIMATE` holding the regime check (`opd_rms_waves`, minimum 1, the observed value, `within` false or null); it lies above the diffraction MTF below one wave and decides no
