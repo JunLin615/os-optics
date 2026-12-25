@@ -470,8 +470,9 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   beam's power; then also `partial_before_surface_id` / `partial_before_surface_ids`, the surface id(s) that part reaches
   the plane before, `observation/<id>` for an observation plane, which the message names "observation plane <id>");
   `TURNED_LIGHT`: a mirror, a lens or plate face or a splitter beside a traced beam's chief ray turns part of the beam toward the
-  plane, bounded by the part that meets it (`surface_id` in `followed_light`; PHYSICS_SCOPE P10); `TURNED_LIGHT_RETURNING`: that
-  light may cross the plane again and again, without a bound.
+  plane, bounded by the part that meets it (`surface_id` in `followed_light`; PHYSICS_SCOPE P10); `PAST_ACTIVE_AREA`: part of a
+  traced beam passes beside the active area of the absorbing plane the beam ends on (`surface_id`: that plane's surface) and goes on toward
+  the plane, bounded by that part; `TURNED_LIGHT_RETURNING`: light of either kind may cross the plane again and again, without a bound.
   Where only light the probes followed reaches it under a supported bound, the plane is `BOUNDED` between 0 W and
   `power_upper_bound_W` (`followed_light` lists that light) and the issue is a notice (`NOT_APPLICABLE`); where no ray of a
   sampled line is counted on it, the plane reads that line's sampled zero (`KNOWN`, `power_sampling_resolution_W`) and the

@@ -29,6 +29,9 @@ beams by a model approximation while going on physically:
   or plate face, a splitter) turns out of the beam. ``validation/turned_light.py`` follows it over every surface it may meet
   and bounds what it brings to each plane it may reach; planes it cannot reach are left alone. A transparent plane that
   surfaces may send it across again and again without a bound has no upper bound (``TURNED_LIGHT_RETURNING``).
+* **light past an active area** (``PAST_ACTIVE_AREA``): what an absorbing plane that ends a traced beam does not stop, because it
+  falls beside the plane's active area. It goes straight on and is followed like turned light. A plane behind that some pupil
+  ray of the beam reaches past the area already counts the whole beam (a partial crossing): that direct crossing is not added again.
 
 Each untraced branch of a line that is dark somewhere is followed by a **probe trace**: the same tracer, from the branch's
 own state (chief ray, Jones vector, Gaussian beam, medium), through every optic it meets -- refracted, reflected, split,
@@ -105,6 +108,9 @@ DIFFRACTED_BEAM = "DIFFRACTED_BEAM"
 #: (``validation/turned_light.py``); and of such light nothing bounds there (surfaces may send it across again and again).
 TURNED_LIGHT = "TURNED_LIGHT"
 TURNED_LIGHT_RETURNING = "TURNED_LIGHT_RETURNING"
+#: Hazard kind of the part of a traced beam that passes beside the active area of the absorbing plane the beam ends on, followed
+#: like turned light (without a bound: ``TURNED_LIGHT_RETURNING``).
+PAST_ACTIVE_AREA = "PAST_ACTIVE_AREA"
 #: Hazard kinds of untraced light whose fate its probe trace does not know, by why (it may reach any plane).
 PROBE_OUT_OF_MODEL = "UNTRACED_LIGHT_OUT_OF_MODEL"  # a probe path ended out of model scope (grazing, medium mismatch, ...)
 PROBE_BUDGET = "UNTRACED_LIGHT_BUDGET"  # the probes' trace budget did not reach it
@@ -518,13 +524,22 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
     turned_light = TurnedLight(scene, library, cfg) if turned and observation_ids else None
     stopping = {s.interaction.observation_id for s in scene.surfaces if s.interaction.kind == "observe" and s.interaction.absorbing}
     ends = {(rec.observation_id, rec.path_id, (rec.source_id, rec.spectral_index)): _arrival_power(rec) for rec in counted if rec.observation_id in stopping}
+    past = {s.surface_id for s in scene.surfaces if s.interaction.kind == "observe"}
+    # (path, line, the absorbing plane it ends on) -> the most power a plane beyond counts as its partial crossing, per plane
+    direct: dict[tuple[str, LineKey, str | None], dict[str, float]] = {}
+    for part in trace.partial_crossings if turned_light is not None else ():
+        powers = direct.setdefault((part.path_id, (part.source_id, part.spectral_index), part.ends_at), {})
+        powers[part.observation_id] = max(part.power_W, powers.get(part.observation_id, 0.0))
     brought: dict[tuple[str, str, LineKey], float] = {}  # (what a path's turned light already counts for on such a plane)
     for share in turned if turned_light is not None else ():  # what surfaces beside the chief rays turn out of the traced beams
         line = (share.source_id, share.spectral_index)
         negligible = cfg.negligible_power_fraction * inputs[line]
         if share.power_W <= negligible:
             continue
-        for oid, crossing in turned_light.crossings(share, negligible / share.power_W).items():  # type: ignore[union-attr]
+        kind = PAST_ACTIVE_AREA if share.surface_id in past else TURNED_LIGHT
+        whole = frozenset(oid for oid, power in direct.get((share.path_id, line, share.surface_id), {}).items()
+                          if kind == PAST_ACTIVE_AREA and power >= share.beam_power_W)
+        for oid, crossing in turned_light.crossings(share, negligible / share.power_W, whole).items():  # type: ignore[union-attr]
             key = (oid, line)
             if not math.isfinite(crossing.power):
                 _add(arriving.setdefault(key, {}), TURNED_LIGHT_RETURNING, share.power_W)
@@ -540,9 +555,9 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
                 if power > spare:
                     power, root = spare, math.sqrt(spare)
                 brought[end] = brought.get(end, 0.0) + power
-            _add(arriving.setdefault(key, {}), TURNED_LIGHT, power)
-            _add(roots.setdefault(key, {}), TURNED_LIGHT, root)
-            note(oid, line, TURNED_LIGHT, share.surface_id, share.path_id, power, PARTIAL_CROSSING)
+            _add(arriving.setdefault(key, {}), kind, power)
+            _add(roots.setdefault(key, {}), kind, root)
+            note(oid, line, kind, share.surface_id, share.path_id, power, PARTIAL_CROSSING)
     planes = {s.interaction.observation_id: s for s in scene.surfaces if s.interaction.kind == "observe"}
     wavelengths = {(i.source_id, i.spectral_index): i.wavelength_nm for i in trace.inputs}
     reach: PlaneReach = {}

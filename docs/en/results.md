@@ -105,6 +105,9 @@ Read `untraced_power_parts` in watts.
   An entry of kind `TURNED_LIGHT` is light that the element in `surface_id`, beside the beam, turns
   toward the plane. Its power is an upper bound. To read the plane as dark, move that element or the
   beam until the beam clears it.
+  An entry of kind `PAST_ACTIVE_AREA` is light that misses the active area of the absorbing plane in
+  `surface_id`, where the beam ends, and goes on. To read the plane as dark, enlarge that active area
+  or center it on the beam.
 
 The same beam can contribute bounds on several legs of its path. Their sum can exceed
 the launched power even at an absorbing detector. Never add this diagnostic to
