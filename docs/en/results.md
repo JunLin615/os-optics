@@ -126,6 +126,11 @@ lens face beyond the critical angle or passes a face twice before its next refle
 notice gives the lens faces and the angles. Reduce the beam or its angle at that lens to
 obtain a bound. `CLOSED_RETURN_NOT_BOUNDED` names the surfaces the light can circulate through.
 
+An element beside a beam can turn part of it onto a rated surface. That surface's exposure lists the light
+in `turned_light`, with the surfaces that turn it (`turned_at`) and the most irradiance it can bring there. The
+bound is wide, so the rating can stay undecided even where little light arrives. Move the element in
+`turned_at` clear of the beam to remove it.
+
 ## Exit codes
 
 `project run`, `workspace run` and `validate` choose their exit code with

@@ -109,6 +109,10 @@ os-optics results freshness run --project project.json
 或在下一次反射前两次穿过同一表面；提示会列出透镜的各个表面和角度。减小该透镜处的光束尺寸或入射角即可得到上界。
 `CLOSED_RETURN_NOT_BOUNDED` 会列出光可能循环经过的表面。
 
+光束旁边的元件可能把一部分光转到有功率额定值的表面上。该表面的曝光结果会在 `turned_light` 中列出这部分光，
+包括使其转向的表面（`turned_at`）以及它在该处可能产生的最大辐照度。这个上界较宽，因此即使到达的光很少，
+额定值也可能无法判定。将 `turned_at` 中的元件移出光束即可消除这部分光。
+
 ## 退出码
 
 `project run`、`workspace run` 和 `validate` 通过 `--status-contract` 选择退出码规则；运行的

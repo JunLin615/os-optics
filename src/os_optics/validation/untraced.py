@@ -100,7 +100,7 @@ from ..optics.rays.hits import SurfaceHit
 from ..optics.rays.records import TurnedShare
 from ..scene.model import Scene
 from .resonance import ReturnGains
-from .turned_light import TurnedLight
+from .turned_light import Arrival, TurnedLight
 
 #: Hazard kind of a crossing beside the active area whose Gaussian tail on it is not negligible.
 ACTIVE_AREA_TAIL = "ACTIVE_AREA_TAIL"
@@ -439,7 +439,7 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
                 gains: Mapping[float, ReturnGains] | None = None,
                 limit: Callable[[str, LineKey], float] | None = None,
                 followed: dict[str, list[FollowedLight]] | None = None, *,
-                run_budget: bool = True) -> tuple[PlaneReach, list[ValidationIssue]]:
+                run_budget: bool = True, turned_light: TurnedLight | None = None) -> tuple[PlaneReach, list[ValidationIssue]]:
     """For every observation plane and every source line no counted beam of which reaches it: the power that may still
     reach it, per hazard kind (only kinds above the line's negligible level). A line absent from a plane's map is a known
     zero there as far as this light is concerned (the ledger's unknown-fate sinks are checked separately). Also returns a
@@ -458,7 +458,8 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
 
     ``followed`` (a dict to fill): observation id -> the contributions of followed light on that plane, one per probe
     crossing, tail and partial crossing whose kind is above the line's negligible level there
-    (``ObservationResult.followed_light``), in the order the reach adds them."""
+    (``ObservationResult.followed_light``), in the order the reach adds them. ``turned_light``: the scene's, shared with the
+    rated surfaces (``turned_arrivals``)."""
     observation_ids, counted = list(observation_ids), list(counted)
     # (plane, line) -> its contributions as (kind, where it left the traced beam, traced path, power, how it meets the plane)
     listed: dict[tuple[str, LineKey], list[tuple[str, str | None, str | None, float, str]]] = {}
@@ -527,7 +528,10 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
     turned: list[tuple[TurnedShare, UntracedBranch | None]] = [
         (share, None) for share in trace.turned_shares if (share.source_id, share.spectral_index) in relevant]
     turned.extend((share, branch) for branch, outcome in probes.results for share in outcome.turned_shares)  # (a probe's: its own light)
-    turned_light = TurnedLight(scene, library, cfg) if turned and observation_ids else None
+    if turned and observation_ids:
+        turned_light = turned_light or TurnedLight(scene, library, cfg)
+    else:
+        turned_light = None
     stopping = {s.interaction.observation_id for s in scene.surfaces if s.interaction.kind == "observe" and s.interaction.absorbing}
     ends = {(rec.observation_id, rec.path_id, (rec.source_id, rec.spectral_index)): _arrival_power(rec)
             for rec in (counted if turned else ()) if rec.observation_id in stopping}
@@ -723,6 +727,34 @@ def faint_power_sum(reach: PlaneReach | None, observation_id: str | None, lines:
 
 
 @dataclass(frozen=True)
+class TurnedArrival:
+    """Light a surface beside a beam's chief ray turns out of the beam (``share``; ``kind``: ``TURNED_LIGHT``, ``PAST_ACTIVE_AREA`` or
+    the kind of the untraced branch whose light it is) where it may meet the rated surface ``surface_id``, and what it may bring there
+    (``turned_light.Arrival``)."""
+
+    surface_id: str
+    kind: str
+    share: TurnedShare
+    arrival: Arrival
+
+
+def turned_arrivals(trace: TraceOutput, probes: Probes, turned_light: TurnedLight, cfg: NumericalConfig) -> tuple[TurnedArrival, ...]:
+    """The rated surfaces the turned light of the traced beams and of the probes may reach. Shares at or below their line's
+    negligible level are left out, as at the planes. A deeper pass adds none: its further branches lie below that level."""
+    inputs = {(i.source_id, i.spectral_index): i.power_W for i in trace.inputs}
+    past = {s.surface_id for s in turned_light.scene.surfaces if s.interaction.kind == "observe"}
+    shares = [(PAST_ACTIVE_AREA if share.surface_id in past else TURNED_LIGHT, share) for share in trace.turned_shares]
+    shares.extend((branch.kind, share) for branch, outcome in probes.results for share in outcome.turned_shares)
+    out: list[TurnedArrival] = []
+    for kind, share in shares:
+        negligible = cfg.negligible_power_fraction * inputs.get((share.source_id, share.spectral_index), 0.0)
+        if share.power_W > negligible:
+            out.extend(TurnedArrival(surface_id, kind, share, arrival)
+                       for surface_id, arrival in turned_light.arrivals(share, negligible / share.power_W).items())
+    return tuple(out)
+
+
+@dataclass(frozen=True)
 class SurfaceReach:
     """Light the trace does not follow, followed to the physical surfaces (the exposures of a run with power ratings).
 
@@ -735,7 +767,8 @@ class SurfaceReach:
     (``validation/exposures.py`` bounds it by its diffraction limit); ``left_out_root`` the sum of the square roots of
     those pieces' powers (sqrt(W)): mutually coherent, they may meet in phase, so their field is bounded by this sum, not
     by the square root of the total. ``levels_W``: per source line, the power down to which its untraced light was
-    followed (the negligible level, ``negligible_power_fraction`` x the line input, or a deeper pass's level)."""
+    followed (the negligible level, ``negligible_power_fraction`` x the line input, or a deeper pass's level). ``turned``: the
+    light surfaces beside the chief rays turn out of the beams that may reach a rated surface (``turned_arrivals``)."""
 
     hits: tuple[tuple[str, SurfaceHit], ...] = ()
     unfollowed: dict[LineKey, dict[str, float]] = field(default_factory=dict)
@@ -743,6 +776,7 @@ class SurfaceReach:
     levels_W: dict[LineKey, float] = field(default_factory=dict)
     left_out_root: dict[LineKey, float] = field(default_factory=dict)
     unfollowed_root: dict[LineKey, dict[str, float]] = field(default_factory=dict)
+    turned: tuple[TurnedArrival, ...] = ()
 
     def anywhere(self) -> dict[str, float]:
         """Untraced power of unknown fate (any line), per kind: it may reach every surface."""
@@ -845,4 +879,4 @@ def merge_reach(first: SurfaceReach, deeper: SurfaceReach, lines: set[LineKey]) 
                  **{k: v for k, v in deeper.left_out_root.items() if k in lines}}
     unfollowed_root = {**{k: v for k, v in first.unfollowed_root.items() if k not in lines},
                        **{k: v for k, v in deeper.unfollowed_root.items() if k in lines}}
-    return SurfaceReach(hits, unfollowed, left_out, levels, left_root, unfollowed_root)
+    return SurfaceReach(hits, unfollowed, left_out, levels, left_root, unfollowed_root, first.turned)

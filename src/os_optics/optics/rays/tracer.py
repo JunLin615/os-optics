@@ -888,7 +888,7 @@ class Tracer:
                 _t, nearest = self.straight.first_blocking(times, pk.leg_crossed)
                 diverged = pk.alive & (nearest >= 0)
                 self.footprint_bounds.turned_on_the_way(pk, None)
-                self.footprint_bounds.rays_turned(pk, diverged, nearest)
+                self.footprint_bounds.rays_turned(pk, diverged, nearest, None, math.inf)
                 if self.recorder is not None and bool(diverged.any()):
                     rays = np.flatnonzero(diverged)
                     self.recorder.pupil_rays_diverged(pk, rays, tuple(surfaces[int(nearest[r])].surface_id for r in rays),
@@ -939,7 +939,7 @@ class Tracer:
                     return
                 continue
             diverged = pk.alive & ~stays
-            self.footprint_bounds.rays_turned(pk, diverged, nearest)
+            self.footprint_bounds.rays_turned(pk, diverged, nearest, lead, float(lead_hit.t[0]))
             if self.recorder is not None and bool(diverged.any()):
                 rays = np.flatnonzero(diverged)
                 self.recorder.pupil_rays_diverged(pk, rays, tuple(

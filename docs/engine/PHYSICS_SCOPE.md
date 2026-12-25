@@ -4313,7 +4313,10 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   Light that a surface beside a traced beam's chief ray turns out of the beam (`TURNED_LIGHT`; a mirror, a lens or plate face, a
   splitter, a grating) is bounded instead (`validation/turned_light.py`). The tracer records at most how much of the beam
   meets that surface, `S`: the cell bound of the beam's share above, the whole beam for a curved surface or a face its pupil rays
-  meet without a valid Gaussian state. The other faces of the element the chief ray meets or comes from, and of the body it travels
+  meet without a valid Gaussian state. A face that no pupil ray of such a beam meets takes `N / N_live exp(-2 D^2 / w^2)` of it: `D` is at
+  most its distance from the chief ray, `N_live` of the `N` pupil rays are left, and `w` is the largest radius a live ray implies beside the
+  face (its distance from the chief ray over its launch radius in source radii), with the spread diffraction adds, `min(l / theta, l L / r)`
+  for `l = M^2 lambda / (pi n)`, the largest slope `theta` the rays imply, their narrowest radius `r` and the path `L` from the source. The other faces of the element the chief ray meets or comes from, and of the body it travels
   in, count too: a face beyond the plane of the one the chief ray meets (the second face of a knife-edge mirror) takes at most
   what falls beyond that one's support. From there the light is held by a patch and a cone of directions, at first the beam's
   envelope (`sqrt(2) K` radii wide, `sqrt(2) K` far-field half angles about the chief ray). At each surface the cone may meet it
@@ -4327,7 +4330,16 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   Reference (`tests/test_turned_light.py`): a 1 mW, 780 nm beam of 0.5 mm waist passes a 45 deg mirror of 1 mm clear
   radius whose centre lies 1.6 / 1.3 / 1.0 mm beside its axis. The Gaussian share on the mirror's disc, by direct integration, is
   0.14 / 7.2 / 105 uW, and the bound at the plane it is turned to 0.88 / 29.6 / 258 uW.
+  Without a Gaussian state (`tests/test_probe_turned_light.py`): a 1 mW beam of 0.3 x 0.6 mm waist, its axes 45 deg off the plane of
+  incidence of a fold, passes such a mirror whose centre lies 1.4 / 1.6 mm beside its axis. The share on the disc is 0.80 / 0.021 uW, the
+  estimate 74 / 13 uW.
   The part of a traced beam beside the active area of the absorbing plane it ends on goes on in the same way (`PAST_ACTIVE_AREA`).
+  On a power-rated surface the turned light counts with a bound of its irradiance (`SurfaceExposure.turned_light`). Light of
+  power `P` that leaves a patch of any phase brings at most `n² P Ω / λ²` to a point from which the patch fills the solid angle `Ω`
+  (Cauchy's inequality in the diffraction integral). The engine takes `Ω / 2π <= 1 - sqrt(1 - (r / D)²)`, with `r` the radius of the patch
+  on the last surface before and `D` its least distance, and at most the diffraction limit `2 π n² P / λ²`. The pieces' field amplitudes
+  add. Reference (`tests/test_turned_light_ratings.py`): the diffraction integral over the mirror of the example above, on a rated
+  surface 30 mm above it.
   Its power `S` is the one the ledger books `OUTSIDE_ACTIVE_AREA` (behind a central obstruction, the bound of the annulus's power beside the
   area). It leaves the plane on the far side in the beam's own directions, from anywhere within the beam's envelope there. Where a pupil ray
   that passes beside the area already gives a plane the whole beam (`PARTIAL_CROSSING`), the direct crossing is not added again. Reference
