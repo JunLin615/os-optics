@@ -2075,14 +2075,20 @@ leaves the Engine's records, by which any run then completes there.
   named) before anything is written, and stays. A file of the earlier run that a completed run could not remove (held
   open by another program) stays and is recorded by name in `.manifest.json.leftover`, beside the run; the next run
   there, the same one or another, accepts it and removes it. A name the commit did remove is not recorded: a file put
-  there later is the person's own. `run_stopped.json`, the copies, the kept staged manifests, that record and the
-  temporary names are the Engine's own. Every other file in the directory is left alone.
-* A modulator pattern file (`.npy`) follows the same rule by name: the manifest lists the pattern files of its run, and does
-  not tell a copy the run made from a file that was there with the same content. Two limits follow. A later run that
-  shows another pattern keeps the earlier file and no longer lists it, so a run that then writes other content under that
-  name is refused (`RunDirectoryOccupiedError`) until the file is moved, renamed or deleted, also when an earlier run made
-  it. A run whose pattern of the same name has other content replaces a listed file, also one that was there before the
-  first run: keep the only copy of a pattern outside a run directory, or give each pattern its own file name.
+  there later is the person's own. `run_stopped.json`, the copies, the kept staged manifests, that record, the record of the
+  pattern copies (below) and the temporary names are the Engine's own. Every other file in the directory is left alone.
+* A modulator pattern file (`.npy`) is decided by its bytes, not by the manifest: the manifest lists the pattern files of
+  its run, also a file the run found there with the bytes it reads (a Project run in its own directory lists the person's
+  pattern file there), so it does not tell a copy the run made from a file it found. The pattern files a run made are
+  recorded instead, by name with the SHA-256 the run wrote, in `.manifest.json.copies` beside the run; a file the run
+  found there is never recorded. A run whose pattern of a name has other content replaces the file there only when it is
+  recorded with its present bytes -- a copy a run made, also one a later run keeps and no longer lists -- and refuses
+  (`RunDirectoryOccupiedError`) any other before anything is written: the person's own file, a copy changed since a run
+  made it, and every pattern file of a directory written before the record existed (read on the safe side). A run whose
+  pattern has the same content as the file there completes, and the file keeps its standing. A commit records the copies
+  it makes before it moves any file, beside the earlier ones, so a kill leaves each copy recorded with the bytes it holds;
+  a record that cannot be written leaves a copy unrecorded, which a later run then refuses to replace. A later run that
+  shows another pattern still keeps the earlier file and no longer lists it.
 * `project.json` is also the name of a design file, so it keeps one protection: it is replaced when it is missing, holds
   the Project being run (the same `ProjectDocumentV2` payload, whatever its formatting; it is written again in canonical
   form) or is listed with its present SHA-256 by the Engine manifest there (or its copy) or by the staged manifest of a
