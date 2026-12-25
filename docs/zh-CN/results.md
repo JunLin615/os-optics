@@ -98,6 +98,8 @@ os-optics results freshness run --project project.json
 
 光束大于透镜时，从透镜旁边通过的光会继续追迹，不计入此诊断值：它作为单独的光束到达观测面，`lineage` 中有一步以
 `:beside` 结尾，给出功率和光线，但不给出高斯光束参数。透镜边缘的衍射不在模型内。
+针对单束光或一对光束的目标读取穿过透镜的光；若要读取透镜旁边的光，请指定其 `path_id`（光束对用 `path_id_a` 或 `path_id_b`）。
+`power_W` 和 `coherent_power_W` 目标则计入两束光。
 
 同一束光可能在多段光路上分别贡献上界。即使观测面吸收光，这些上界的合计也可能超过输入功率。
 请勿将诊断值与 `total_power_W` 相加或当作损耗。核对能量守恒请看 `results power-budget`。

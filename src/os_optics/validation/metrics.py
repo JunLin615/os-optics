@@ -164,7 +164,7 @@ from ..optics.rays.tracer import REFLECTION_EVENTS, SINK_BULK_LOSS_UNKNOWN
 from ..optics.interference.coherence import MM_PER_FS, delay_bound_fs, pass_id
 from ..math.phase import reported_phase
 from ..math.vectors import correctly_rounded_sum
-from .pair_selection import target_selects_pair
+from .pair_selection import pairs_through_lenses, target_selects_pair, through_lenses
 from .alignment import ALIGNMENT_METRICS, alignment_operands, measure_alignment
 from .exposures import ELEMENT_METRICS, measure_utilization
 from .observations import POWER_SUM_METRICS, capped_by_launch
@@ -224,6 +224,10 @@ def beam_row(a: ArrivalResult) -> dict[str, Any]:
     """A beam on a plane as a selection names it: its source, wavelength, path and crossing."""
     return {"source_id": a.beam.source_id, "wavelength_nm": a.beam.wavelength_nm, "path_id": a.beam.path_id,
             "crossing_index": a.crossing_index}
+
+
+def _pair_keys(r: InterferenceResult) -> tuple[tuple[str, int], tuple[str, int]]:
+    return (r.path_id_a, r.crossing_index_a), (r.path_id_b, r.crossing_index_b)
 
 
 def _pair_row(r: InterferenceResult) -> dict[str, Any]:
@@ -548,6 +552,8 @@ def _select_arrivals(obs: ObservationResult | None, t: Target, cfg: NumericalCon
     crossing = t.parameters.get("crossing_index")
     if crossing is not None:
         arr = [a for a in arr if a.crossing_index == crossing]
+    if pid is None and t.metric not in POWER_SUM_METRICS:  # (a power adds the light beside a lens; one beam's metric reads the light through it)
+        arr = through_lenses(arr)
     return arr, ""
 
 
@@ -832,16 +838,18 @@ def selected_light(t: Target, obs: ObservationResult | None, cfg: NumericalConfi
         return [a for a in obs.arrivals if id(a) in operands], []
     if t.metric in PAIR_METRICS:
         arrivals = list(obs.arrivals)
-        chosen: set[int] = set()
-        wavelengths: list[float] = []
+        selected: list[tuple[int, int]] = []
         for i, a in enumerate(arrivals):
             for j in range(i + 1, len(arrivals)):
                 b = arrivals[j]
                 if abs(a.beam.wavelength_nm - b.beam.wavelength_nm) <= tol and target_selects_pair(
                         t, a.beam.source_id, b.beam.source_id, a.beam.wavelength_nm, a.beam.path_id, a.crossing_index,
                         b.beam.path_id, b.crossing_index, cfg):
-                    chosen |= {i, j}
-                    wavelengths.append(a.beam.wavelength_nm)
+                    selected.append((i, j))
+        key = [(a.beam.path_id, a.crossing_index) for a in arrivals]
+        selected = pairs_through_lenses(t, selected, lambda p: (key[p[0]], key[p[1]]), arrivals)
+        chosen = {k for p in selected for k in p}
+        wavelengths = [arrivals[i].beam.wavelength_nm for i, _ in selected]
         if t.metric not in PAIR_PLANE_METRICS:
             return [arrivals[k] for k in sorted(chosen)], []
 
@@ -887,6 +895,7 @@ def _selected_pair(t: Target, obs: ObservationResult, cfg: NumericalConfig,
         return [a_beams[0], b_beams[0]] if len(a_beams) == 1 and len(b_beams) == 1 else None
     pairs = [r for r in interference if r.observation_id == obs.observation_id and target_selects_pair(
         t, r.source_id_a, r.source_id_b, r.wavelength_nm, r.path_id_a, r.crossing_index_a, r.path_id_b, r.crossing_index_b, cfg)]
+    pairs = pairs_through_lenses(t, pairs, _pair_keys, obs.arrivals)
     if len(pairs) != 1:
         return None
     keys = {(pairs[0].path_id_a, pairs[0].crossing_index_a), (pairs[0].path_id_b, pairs[0].crossing_index_b)}
@@ -1692,6 +1701,8 @@ def _measure(
         # (``pair_selection.target_selects_pair``; the run lists every pair it selects, of mutually incoherent sources too).
         pairs = [r for r in interference if r.observation_id == t.observation_id and target_selects_pair(
             t, r.source_id_a, r.source_id_b, r.wavelength_nm, r.path_id_a, r.crossing_index_a, r.path_id_b, r.crossing_index_b, cfg)]
+        if pairs:
+            pairs = pairs_through_lenses(t, pairs, _pair_keys, observations[t.observation_id].arrivals)
         pa, pb = t.parameters.get("path_id_a"), t.parameters.get("path_id_b")
         if t.observation_id in truncated_pairs and len(pairs) <= 1 and (pa is None or pb is None or not pairs):
             # only the first max_interference_pairs pairs of this plane were analysed: the pair the target asks for, or a

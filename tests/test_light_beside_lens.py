@@ -18,7 +18,7 @@ from shapely.geometry import MultiPoint
 
 from os_optics import builders as B
 from os_optics.config import NumericalConfig
-from os_optics.contracts import EngineeringComponentSnapshot, ProjectSnapshot
+from os_optics.contracts import EngineeringComponentSnapshot, ProjectSnapshot, Target
 
 from helpers import arrivals, issue_codes, one_arrival, run
 
@@ -254,3 +254,33 @@ def test_the_path_budget_books_the_light_it_does_not_follow() -> None:
     assert len(arrivals(result, "END")) == 1
     assert _sink(result, "PATH_LIMIT") == pytest.approx(P_W * (1.0 - disc(RIM, 0.0, W)), rel=2e-7)
     assert result.power_budget.conserved
+
+
+def test_a_target_without_a_path_reads_the_light_through_the_lens() -> None:
+    """A one-beam, alignment or pair target reads the light through the lens unless it names the path of the light beside it;
+    references: the ideal lens's focus on its axis, the crossing angle of the two beams and their fringe period on the plane,
+    ``lambda / sin(angle)`` (one beam along the plane's normal)."""
+    angle = 0.3
+    probe = B.laser("B", wavelength_nm=LAM, power_W=P_W, waist_radius_mm=2.0, direction=(math.cos(angle), -math.sin(angle), 0.0),
+                    position=(100.0 - 300.0 * math.cos(angle), 300.0 * math.sin(angle), 0.0), coherence_group="G")
+    focus = B.observation_plane("F", position=(100.0, 0.0, 0.0), normal=X)
+
+    def read(metric: str, **selection):
+        target = Target(target_id="t", metric=metric, observation_id="F", maximum=1e6, **selection)
+        project = _project(_thin(), probe, planes=(focus,), coherence_group="G").model_copy(update={"targets": (target,)})
+        result = run(project)
+        return result, result.targets[0]
+
+    result, spot = read("spot_rms_mm", source_id="SRC")
+    (past,) = [a for a in arrivals(result, "F") if any(step.endswith(":beside") for step in a.lineage)]
+    assert spot.value == pytest.approx(0.0, abs=1e-6)
+    beside = read("spot_rms_mm", parameters={"path_id": past.beam.path_id})[1]
+    assert beside.value == past.pupil_rms_radius_mm > RIM  # (an annulus outside the lens's edge)
+    pair = {"source_id": "SRC", "source_id_b": "B"}
+    assert read("angular_separation_rad", **pair)[1].value == pytest.approx(angle, abs=1e-12)
+    assert read("beam_crossing_angle_deg", **pair)[1].value == pytest.approx(math.degrees(angle), abs=1e-9)
+    assert read("fringe_period_nm", **pair)[1].value == pytest.approx(LAM / math.sin(angle), rel=1e-9)
+    named = read("beam_crossing_angle_deg", **pair, parameters={"path_id_a": past.beam.path_id})[1]
+    assert named.value == pytest.approx(math.degrees(angle), abs=1e-9)
+    power = read("power_W", source_id="SRC")[1]
+    assert power.value == pytest.approx(sum(a.beam.power_W for a in arrivals(result, "F", "SRC")), rel=1e-12)

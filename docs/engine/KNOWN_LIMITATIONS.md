@@ -224,7 +224,9 @@ behind it. Section letters are kept so that references to them stay valid.
   plane whose active area takes part of the annulus reads an upper bound and lets the annulus go on. The light beside
   the lens stays an untraced branch, whose planes read bounds, where the chief ray does not cross all of the lens's faces, a face has holes or is a
   facet solid's, faces with a circular and a cornered outline (or ellipses or D shapes) make up one lens, the beam has no pupil rays there or no valid Gaussian state, or
-  the beam is an annulus already. Ghost and imaging analyses keep the untraced branch too.
+  the beam is an annulus already. Ghost, imaging and sampled-field analyses keep the untraced branch too.
+  A one-beam or pair target that names no path reads the light through the lens; the light beside it is read by its path id, or where no other light
+  arrives. The power metrics take both.
 * **Geometric pupil-sample power.** A beam whose Gaussian state is invalid (severely truncated, a surface too strong for the paraxial model) and whose
   pupil rays a later clear aperture cuts goes on with the share of its equal-power pupil samples that pass (`GEOMETRIC_POWER_BASIS`,
   `power_sampling_resolution_W`): a sampled value, not a proven interval; the default 8 x 12 samples give a resolution of a few to tens of percent behind

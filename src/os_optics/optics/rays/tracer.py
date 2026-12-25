@@ -272,7 +272,7 @@ class Tracer:
     #: run; a probe's light and an extended emitter's sampled rays pass the crystal unconverted
     _converts_harmonics = True
     #: Whether the light passing beside a lens inside a beam goes on as a traced branch (``LightBeside``): for the beams of a
-    #: run; an analysis that accounts for that light as untraced (ghosts, imaging) keeps the untraced branch
+    #: run; an analysis of the light through the elements (ghosts, imaging, a sampled field) keeps the untraced branch
     _follows_beside = True
 
     def __init__(self, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, *, include_pupil: bool = True,

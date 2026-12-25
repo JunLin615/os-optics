@@ -28,6 +28,26 @@ from ..config import NumericalConfig
 Selector = Callable[[Any, Any], bool]
 
 
+def through_lenses(arrivals: Sequence[Any]) -> list[Any]:
+    """The beams a target that names no path reads one of: those of ``arrivals`` that went through every lens on their way.
+    The light that passed beside a lens inside its beam arrives as a beam of its own (lineage step ``<surface>:beside``) next
+    to the light through the lens; a target reads it by its path id, or where no other beam arrives."""
+    return [a for a in arrivals if not beside_a_lens(a)] or list(arrivals)
+
+
+def beside_a_lens(arrival: Any) -> bool:
+    return any(step.endswith(":beside") for step in arrival.lineage)
+
+
+def pairs_through_lenses(t: Any, pairs: Sequence[Any], keys: Callable[[Any], tuple[Any, Any]], arrivals: Sequence[Any]) -> list[Any]:
+    """The pairs of ``pairs`` a pair-metric target reads one of (``through_lenses``): without those that hold light that
+    passed beside a lens and whose path the target does not name, unless no other pair is there. ``keys``: a pair ->
+    the ``(path_id, crossing_index)`` of its two beams."""
+    named = {t.parameters.get("path_id_a"), t.parameters.get("path_id_b")}
+    left = {(a.beam.path_id, a.crossing_index) for a in arrivals if beside_a_lens(a) and a.beam.path_id not in named}
+    return [p for p in pairs if left.isdisjoint(keys(p))] or list(pairs)
+
+
 def target_selects_pair(t: Any, source_a: str, source_b: str, wavelength_nm: float, path_a: str, crossing_a: int,
                         path_b: str, crossing_b: int, cfg: NumericalConfig) -> bool:
     """Whether the pair-metric target ``t`` selects the pair of beams with these sources, paths and crossings (beam
@@ -140,4 +160,4 @@ def plane_pairs(recs: Sequence[Any], targets: Sequence[Any], cfg: NumericalConfi
     return walk()
 
 
-__all__ = ["plane_pairs", "same_wavelength_pair_count", "target_selects_pair"]
+__all__ = ["beside_a_lens", "pairs_through_lenses", "plane_pairs", "same_wavelength_pair_count", "target_selects_pair", "through_lenses"]

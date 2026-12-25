@@ -37,6 +37,7 @@ from ..contracts.basis import ValidityCheck
 from ..contracts.project import Target
 from ..contracts.results import ArrivalResult, ObservationResult
 from ..errors import ErrorCode, Status
+from .pair_selection import through_lenses
 
 #: metric -> (unit, needs valid Gaussian states)
 ALIGNMENT_METRICS: dict[str, tuple[str, bool]] = {
@@ -91,7 +92,9 @@ def alignment_operands(t: Target, obs: ObservationResult, cfg: NumericalConfig) 
     wavelength_b = t.wavelength_nm_b if t.wavelength_nm_b is not None else t.wavelength_nm
     a_beams = [a for a in obs.arrivals if _matches(a, t.source_id, t.wavelength_nm, p.get("path_id_a"), p.get("crossing_index_a"), tol)]
     b_beams = [a for a in obs.arrivals if _matches(a, source_b, wavelength_b, p.get("path_id_b"), p.get("crossing_index_b"), tol)]
-    return a_beams, b_beams
+    # (an operand that names no path is the light through a lens, not the light beside it)
+    return (a_beams if p.get("path_id_a") is not None else through_lenses(a_beams),
+            b_beams if p.get("path_id_b") is not None else through_lenses(b_beams))
 
 
 def measure_alignment(t: Target, obs: ObservationResult | None, cfg: NumericalConfig) -> AlignmentValue:
