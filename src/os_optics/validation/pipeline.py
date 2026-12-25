@@ -118,7 +118,8 @@ from .scattered_light import scatter_issues, scattered_reach, scattered_sources,
 from ..optics.interference.source_coherence import source_coherence
 from ..optics.interference.spectrum import source_spectra
 from .untraced import (FAINT_POWER, STORED_KINDS, PlaneReach, Probes, follow_untraced, merge_reach, partial_surfaces, plane_reach, probe_budget_issues,
-                       probe_budget, probe_budget_advice, surface_reach)
+                       probe_budget, probe_budget_advice, surface_reach, turned_arrivals)
+from .turned_light import TurnedLight
 from .window_bound import surface_room
 from .polarization_mixture import with_polarization_mixtures
 from ..optics.polarization.partial import GROUP_MARK, component_pair
@@ -280,6 +281,8 @@ class _Untraced:
     issues: tuple[ValidationIssue, ...]
     gains: dict[str, ReturnAnalysis] = field(default_factory=dict)
     solver: dict[str, SolverRecord] = field(default_factory=dict)
+    #: where the light turned out of the beams may go, followed once for the planes and the rated surfaces (the surfaces it holds them for)
+    turned: dict[frozenset[str], TurnedLight] = field(default_factory=dict)
 
 
 @dataclass
@@ -532,6 +535,15 @@ def _untraced_light_node(ev: _Evaluation) -> _Untraced:
     return _Untraced(probes, tuple(issues))
 
 
+def _turned_light(ev: _Evaluation) -> TurnedLight:
+    """Where the light surfaces beside the chief rays turn out of the beams may go, for the planes and the rated surfaces."""
+    lowered: _Lowered = ev.product(SCENE)
+    turned, watch = ev.product(UNTRACED_LIGHT).turned, ev.product(BEAM_TRACE).watch
+    if watch not in turned:
+        turned[watch] = TurnedLight(lowered.scene, lowered.library, ev.cfg, watch)
+    return turned[watch]
+
+
 def _return_gains(ev: _Evaluation, readers: str) -> ReturnAnalysis | None:
     """The return-light analysis of the evaluation's probe pass for one chain of readers (surfaces facing each other that
     may return light left out as negligible, and their factors: validation/resonance.py). A wavelength is analysed when a
@@ -584,7 +596,8 @@ def _plane_bounds_node(ev: _Evaluation) -> _Bounds:
     with phase("bounds"):
         followed: dict = {}
         reach, reach_issues = plane_reach(trace, scene, lowered.library, readings.kept, readings.rejected, obs_ids, cfg, probes, gains,
-                                          diffraction_roots(project, scene, _media(ev)), followed, run_budget=_probes_run_budget(ev))
+                                          diffraction_roots(project, scene, _media(ev)), followed, run_budget=_probes_run_budget(ev),
+                                          turned_light=_turned_light(ev))
         reach = sampled_reach(reach, secondary.sampled, trace, obs_ids, cfg)
         reach = scattered_reach(reach, secondary.scattered, obs_ids, cfg)
         unknown_harmonics = tuple(sorted({c.harmonic_wavelength_nm for c in trace.nonlinear_conversions
@@ -618,7 +631,8 @@ def _surface_exposures_node(ev: _Evaluation) -> _Exposed:
     readers = _exposure_readers(ev)
     probes = ev.product(UNTRACED_LIGHT).probes if readers != TRACED else None
     gains = _return_gains(ev, readers) if readers != TRACED else None
-    untraced = surface_reach(trace, probes, cfg) if probes is not None and _rated(ev) else None
+    untraced = replace(surface_reach(trace, probes, cfg), turned=turned_arrivals(trace, probes, _turned_light(ev), cfg)) if (
+        probes is not None and _rated(ev)) else None
     held = _held(trace, scene, lowered.library, cfg, probes) if untraced is not None and probes is not None else {}
     room = surface_room(scene)
     surface_hits = combine_surface_hits(trace.surface_hits, secondary.sampled)

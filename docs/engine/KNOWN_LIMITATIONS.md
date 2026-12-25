@@ -152,7 +152,8 @@ behind it. Section letters are kept so that references to them stay valid.
   surface (the whole beam may count as turned, and one cone holds what the surface sends on), and a transparent plane that other optics may send it across
   again and again without a loss is `UNKNOWN`. Not in that bound: the diffraction at the edge that cuts the light out of the beam, the
   tail of a beam without a valid Gaussian state on a surface, or beside an active area, that none of its pupil rays meets or passes, and pieces at or below the line's negligible level.
-  The bound covers observation planes only: a power rating does not count such light on the surfaces it lands on.
+  On a power-rated surface the same light counts with the most irradiance it can reach there (`turned_light` of the surface's exposure). That
+  bound is wide too, above all close behind the surface the light left, so a rating may stay undecided where little light arrives.
   Light inside an element's own medium (a medium of its surfaces other than the surround) that falls beyond
   a surface's support is booked as the element's edge loss, not followed except to the element's other faces (`TURNED_LIGHT`): an element whose surfaces bound a medium that also fills the space outside it (a
   window that is the wall of a liquid cell) is therefore not covered by the check for that light. An element that encloses the medium of a
