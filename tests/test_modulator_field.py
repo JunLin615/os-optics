@@ -5,6 +5,9 @@ physics against independent references is ``test_modulator_field_reference.py``.
 
 from __future__ import annotations
 
+import hashlib
+import importlib
+import io
 import json
 import math
 
@@ -15,6 +18,7 @@ from os_optics._vendor.shared_contracts.design_catalog.modulator import Modulato
 from os_optics.contracts.modulator_field import ModulatorFieldRequestV1
 from os_optics.contracts.optics import ModulatorInteraction
 from os_optics.local import json_api
+from os_optics.optics.modulator import SubpixelFieldG
 from os_optics.results.modulator_field import (
     CollectionPlane,
     IncidentBeam,
@@ -25,6 +29,7 @@ from os_optics.results.modulator_field import (
 from os_optics.scene.model import ApertureG, ModulatorG, ModulatorPatternG
 
 RNG_SEED = 574
+modulator_field_module = importlib.import_module("os_optics.results.modulator_field")
 
 
 def small(mechanism: str, fill: str = "1", **extra: str) -> ModulatorModelV1:
@@ -34,6 +39,15 @@ def small(mechanism: str, fill: str = "1", **extra: str) -> ModulatorModelV1:
     else:
         document.update(on_tilt_deg="12", off_tilt_deg="-12", tilt_axis_angle_deg="45")
     return ModulatorModelV1.model_validate(document)
+
+
+def wide_lcos() -> tuple[ModulatorModelV1, IncidentBeam]:
+    """A 1024 x 1024 LCOS of 8 um pixels under a normal beam 150 pitches in radius: about 900 x 900 pixels in the region."""
+    model = ModulatorModelV1.model_validate({"mechanism": "LCOS_PHASE", "pixel_count": [1024, 1024], "pitch_mm": ["0.008", "0.008"], "fill_factor": "0.5",
+                                             "modulated_polarization_angle_deg": "0", "status": "DECLARED"})
+    beam = IncidentBeam(position_mm=(0.0, 0.0), direction=(0.0, 0.0, -1.0), radius_mm=(1.2, 1.2), axis_x=(1.0, 0.0, 0.0), wavelength_nm=532.0,
+                        jones=(1.0 + 0.0j, 0.0j), power_w=1e-3)
+    return model, beam
 
 
 def oblique(angle_deg: float = 20.0, **extra) -> IncidentBeam:
@@ -167,7 +181,7 @@ def test_a_beam_from_its_complex_beam_parameter():
     (lambda: modulator_field(small("LCOS_PHASE"), 0.0, "PHASE_RAD", [oblique(), oblique(wavelength_nm=600.0)], HEMISPHERE), "MODULATOR_FIELD_WAVELENGTH_REQUIRED"),
     (lambda: modulator_field(small("LCOS_PHASE"), 0.0, "PHASE_RAD", [oblique(position_mm=(5.0, 0.0))], HEMISPHERE), "MODULATOR_FIELD_NO_LIGHT_ON_ARRAY"),
     (lambda: modulator_field(small("LCOS_PHASE"), 0.0, "PHASE_RAD", [oblique(direction=(0.0, 0.0, 1.0))], HEMISPHERE), "MODULATOR_FIELD_BEAM_INVALID"),
-    (lambda: modulator_field(small("LCOS_PHASE"), 0.0, "PHASE_RAD", [oblique()], {"output": {"kind": "ORDERS", "period_px": [1, 1], "max_order": 64}}),
+    (lambda: modulator_field(*wide_lcos()[:1], 0.0, "PHASE_RAD", wide_lcos()[1:], {"output": {"kind": "ORDERS", "period_px": [1, 1], "max_order": 64}}),
      "MODULATOR_FIELD_GRID_TOO_LARGE"),
     (lambda: modulator_field(small("LCOS_PHASE"), 0.0, "PHASE_RAD", [oblique()], {"output": {"kind": "COLLECTION", "observation_id": "screen"}}),
      "MODULATOR_FIELD_COLLECTION_REQUIRED"),
@@ -193,3 +207,85 @@ def test_the_documented_far_field_distance_is_where_the_collection_bound_reaches
     k = COLLECTION_FAR_FIELD_RAYLEIGH_RANGES
     assert 2 * _gaussian_spread_error(1 + 1 / (k * k)) == pytest.approx(COLLECTION_FAR_FIELD_MAX_ERROR, rel=2e-3)
     assert _gaussian_spread_error(1.0) == 0.0 and _gaussian_spread_error(2.0) == pytest.approx(_gaussian_spread_error(0.5), rel=1e-12)
+
+
+def order_table(result) -> list[tuple]:
+    scalars = result.scalars
+    rows = [(o["p"], o["q"], o["relative_power"], o.get("relative_power_bounds")) for o in scalars["orders"]]
+    return rows + [("table", None, scalars["table_relative_power"], scalars.get("table_relative_power_bounds"))]
+
+
+def subpixel_field(values: np.ndarray) -> tuple[SubpixelFieldG, ...]:
+    buffer = io.BytesIO()
+    np.save(buffer, values, allow_pickle=False)
+    return (SubpixelFieldG(500.0, (2, 2), hashlib.sha256(buffer.getvalue()).hexdigest(), "assumed", values=values),)
+
+
+def coupled_lcos() -> ModulatorModelV1:
+    table = {"kind": "TABLE", "wavelength_nm": "500", "phase_rad": ["0", "3.14159", "1.0", "2.0"], "data_kind": "ASSUMED",
+             "amplitude": ["0.6"] * 4, "orthogonal_amplitude": ["0.5"] * 4, "coupling_ab_amplitude": ["0.5"] * 4,
+             "coupling_ab_phase_rad": ["0", "0", "0", "3.14159"], "coupling_ba_amplitude": ["0.2"] * 4, "coupling_ba_phase_rad": ["0", "1", "2", "3"]}
+    return ModulatorModelV1.model_validate({"mechanism": "LCOS_PHASE", "pixel_count": [64, 48], "pitch_mm": ["0.001", "0.001"], "fill_factor": "1",
+                                            "status": "DECLARED", "modulated_polarization_angle_deg": "0", "phase_responses": [table]})
+
+
+def normal(pitch_mm: float, **extra) -> IncidentBeam:
+    values = {"position_mm": (0.0, 0.0), "direction": (0.0, 0.0, -1.0), "radius_mm": (12.0 * pitch_mm,) * 2, "axis_x": (1.0, 0.0, 0.0),
+              "wavelength_nm": 500.0, "jones": (1.0 + 0.0j, 0.0j)}
+    values.update(extra)
+    return IncidentBeam(**values)
+
+
+_TABLE_RNG = np.random.default_rng(RNG_SEED)
+_PHASES = _TABLE_RNG.uniform(0.0, math.tau, (48, 64))
+_MIRRORS = (_TABLE_RNG.random((48, 64)) < 0.5).astype(np.int8)
+_LEVELS = np.minimum((np.arange(64)[None, :] % 2) * np.ones((48, 1), int) + 2 * (_TABLE_RNG.random((48, 64)) < 0.3), 3)
+_SAMPLES = 0.9 * np.exp(1j * _TABLE_RNG.uniform(0.0, math.tau, (96, 128)))
+_MATRICES = np.array([[0.6, 0.4], [0.2, 0.5]])[None, None] * np.exp(1j * _TABLE_RNG.uniform(0.0, math.tau, (96, 128, 2, 2)))
+TABLE_CASES = {
+    "two LCOS beams": lambda request: modulator_field(small("LCOS_PHASE", fill="0.8"), _PHASES, "PHASE_RAD",
+                                                      [oblique(power_w=1e-3, label="a"), oblique(10.0, position_mm=(0.01, 0.0), power_w=2e-3, label="b")], request),
+    "micromirrors": lambda request: modulator_field(small("DMD_BINARY_TILT", fill="0.9"), _MIRRORS, "BINARY", [oblique()], request),
+    "unknown polarization": lambda request: modulator_field(small("LCOS_PHASE", fill="0.8"), _PHASES, "PHASE_RAD", [oblique(polarization_known=False)], request),
+    "coupling matrix, unknown polarization": lambda request: modulator_field(coupled_lcos(), _LEVELS, "LEVELS", [normal(0.001, polarization_known=False)], request),
+    "sub-pixel field": lambda request: modulator_field(small("LCOS_PHASE", fill="0.8"), 0.0, "PHASE_RAD", [oblique()], request,
+                                                       subpixel_fields=subpixel_field(_SAMPLES)),
+}
+
+
+@pytest.mark.parametrize("period, max_order", [((1, 1), (2, 1)), ((3, 2), (4, 3))])
+@pytest.mark.parametrize("case", sorted(TABLE_CASES))
+def test_an_order_table_taken_one_lattice_period_at_a_time_is_the_table_taken_at_once(monkeypatch, case, period, max_order):
+    """A table of more bins than one evaluation holds is taken one lattice period at a time, each beam's array factors on the
+    first period only and in strips of rows (``_order_cells``): its orders, their bounds over the polarizations and its total are
+    those of the table taken at once, to rounding. One evaluation of 997 bins splits the cells across strips; a period of 3 x 2
+    pixels leaves a part of a period at the table's edge."""
+    request = {"output": {"kind": "ORDERS", "period_px": list(period), "max_order": list(max_order)}}
+    at_once = order_table(TABLE_CASES[case](request))
+    monkeypatch.setattr(modulator_field_module, "MAX_GRID_POINTS", 997)
+    by_period = order_table(TABLE_CASES[case](request))
+    scale = max(row[2] for row in at_once)
+    assert [row[:2] for row in by_period] == [row[:2] for row in at_once]
+    for got, expected in zip(by_period, at_once):
+        assert abs(got[2] - expected[2]) <= 1e-13 * scale, (got, expected)
+        assert (got[3] is None) == (expected[3] is None)
+        if expected[3] is not None:
+            assert all(abs(a - b) <= 1e-13 * scale for a, b in zip(got[3], expected[3])), (got, expected)
+
+
+def test_coupled_sub_pixel_matrices_taken_one_lattice_period_at_a_time_hold_their_bounds(monkeypatch):
+    """A field stated as whole matrices per sample, lit with an unknown polarization: by lattice periods as at once."""
+    model = ModulatorModelV1.model_validate({"mechanism": "LCOS_PHASE", "pixel_count": [64, 48], "pitch_mm": ["0.001", "0.001"], "fill_factor": "1",
+                                             "status": "DECLARED", "modulated_polarization_angle_deg": "0"})
+    request = {"output": {"kind": "ORDERS", "period_px": [1, 1], "max_order": [2, 1]}}
+
+    def table() -> list[tuple]:
+        return order_table(modulator_field(model, 0.0, "PHASE_RAD", [normal(0.001, polarization_known=False)], request,
+                                           subpixel_fields=subpixel_field(_MATRICES)))
+
+    at_once = table()
+    monkeypatch.setattr(modulator_field_module, "MAX_GRID_POINTS", 997)
+    by_period = table()
+    scale = max(row[2] for row in at_once)
+    for got, expected in zip(by_period, at_once, strict=True):
+        assert abs(got[2] - expected[2]) <= 1e-13 * scale and all(abs(a - b) <= 1e-13 * scale for a, b in zip(got[3], expected[3]))
