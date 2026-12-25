@@ -207,7 +207,7 @@ class Observations:
                           (end_hit.point[0], surfaces[crossing[stop]].normal, float(end_hit.t[0])), surfaces[crossing[stop]].surface_id,
                           crossing[stop])
             self.bounds.turned_on_the_way(pk, (end_hit.point[0], surfaces[crossing[stop]].normal, float(end_hit.t[0])))
-            self.bounds.rays_turned(pk, live & ~reach[stop], nearest)
+            self.bounds.rays_turned(pk, live & ~reach[stop], nearest, None, float(end_hit.t[0]))
             for k, si in enumerate(crossing):
                 if surfaces[si].interaction.absorbing:
                     continue

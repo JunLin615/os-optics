@@ -1323,6 +1323,12 @@ def json_api_calls() -> dict[str, list]:
 
     calls["cavity_source"] = ["cavity_analysis", [fed_cavity(), {"components": ["M1", "M2"], "wavelength_nm": 1064.0,
                                                                  "injection": {"source_id": "S", "beam": "SOURCE", "length_offset_nm": 50.0}}]]
+    # the same source, part of its beam taken by a round absorbing plane beside its chief ray
+    screened = fed_cavity()
+    screened["observations"].append({"observation_id": "beside", "absorbing": True, "aperture": {"shape": "circle", "radius_mm": 12.0},
+                                     "pose": {"position_mm": [-40.0, 12.1, 0.0], "quaternion_wxyz": screened["observations"][0]["pose"]["quaternion_wxyz"]}})
+    calls["cavity_screened"] = ["cavity_analysis", [screened, {"components": ["M1", "M2"], "wavelength_nm": 1064.0,
+                                                               "injection": {"source_id": "S", "beam": "SOURCE", "length_offset_nm": 50.0}}]]
     calls.update(composition_calls())
     calls.update(project_update_calls())
     calls.update(evaluation_calls())
@@ -1330,14 +1336,26 @@ def json_api_calls() -> dict[str, list]:
 
 
 #: The selective-evaluation calls that are refusals (``evaluation_calls``).
-EVALUATION_REFUSED = {"evaluate_excluded_refused", "evaluate_unknown_target_refused", "scene_glb_refused"}
+EVALUATION_REFUSED = {"evaluate_excluded_refused", "evaluate_malformed_readings_refused", "evaluate_unknown_target_refused", "scene_glb_refused"}
+
+
+#: Quantities of the example Project's image plane read without a target (``readings``): its power, radius and centroid, and
+#: a source that is not one (refused alone).
+FOCUS_READINGS = [{"reading_id": "power", "metric": "power_W", "observation_id": "focal_plane", "source_id": "SRC"},
+                  {"reading_id": "radius", "metric": "beam_radius_mm", "observation_id": "focal_plane"},
+                  {"reading_id": "centroid", "metric": "spot_centroid_u_mm", "observation_id": "focal_plane"},
+                  {"reading_id": "stranger", "metric": "power_W", "observation_id": "focal_plane", "source_id": "NOPE"}]
 
 
 def evaluation_calls() -> dict[str, list]:
     """Selective evaluations of a Project (``evaluate_project``) as a JSON host makes them: the default readings, the
     requirements of the example Project, one selected target of two, a source outside a declared lens's published band
     (its target undecided, the model-scope finding), a view with every pupil ray and the GLBs of both the default and
-    full views. Also refuse an exclusion a requested capability needs, an unknown target and an invalid scene."""
+    full views; readings without a target: the example's beam, the same source outside and inside the lens's band read on
+    the lens, and a pair of mutually incoherent sources no target pairs (``test_readings``). Also refuse an exclusion a
+    requested capability needs, an unknown target and an invalid scene."""
+    from test_readings import PAIR, SCOPED, _crossed_sources, _two_lines, reading
+
     from os_optics.local import json_api
 
     focus = json_api.example_project_document()["project"]
@@ -1352,6 +1370,11 @@ def evaluation_calls() -> dict[str, list]:
         "evaluate_requirements": ["evaluate_project", [focus, ["readings", "requirements"]]],
         "evaluate_one_target": ["evaluate_project", [focus, None, None, ["spot_radius"]]],
         "evaluate_out_of_band": ["evaluate_project", [lens, ["readings", "requirements"]]],
+        "evaluate_focus_readings": ["evaluate_project", [focus, None, None, None, None, None, FOCUS_READINGS]],
+        "evaluate_scoped_readings": ["evaluate_project", [_two_lines(), ["readings", "requirements"], None, None, None, None, [
+            *SCOPED, reading("ambiguous", "position_u_mm", observation_id="image")]]],
+        "evaluate_pair_readings": ["evaluate_project", [_crossed_sources(1.0, declared=False), ["complete"], None, None, None, None, PAIR]],
+        "evaluate_malformed_readings_refused": ["evaluate_project", [focus, None, None, None, None, None, [{"metric": "power_W"}]]],
         "evaluate_view": ["evaluate_project", [focus, ["view"], None, None, all_rays]],
         "scene_glb": ["optical_scene_glb", [default_scene]],
         "scene_glb_all": ["optical_scene_glb", [full_scene]],
@@ -1370,7 +1393,7 @@ import json
 
 
 def sequence(json_api, documents):
-    focus, moved = documents["focus"], documents["moved"]
+    focus, moved, readings = documents["focus"], documents["moved"], documents["readings"]
     out = {"bound": json_api.evaluation_handles(2)}
     out["prepare_a"] = json_api.prepare_evaluation(focus)
     out["prepare_b"] = json_api.prepare_evaluation(focus)
@@ -1384,6 +1407,8 @@ def sequence(json_api, documents):
     out["fresh_candidate"] = json_api.evaluate_project(moved, ["readings"])
     out["view"] = json_api.evaluate_prepared(a, ["view"], None, None, {"pupil_ray_selection": "ALL"})
     out["fresh_view"] = json_api.evaluate_project(moved, ["view"], None, None, {"pupil_ray_selection": "ALL"})
+    out["read"] = json_api.evaluate_prepared(a, None, None, None, None, None, None, readings)
+    out["fresh_read"] = json_api.evaluate_project(moved, None, None, None, None, None, readings)
     out["prepare_c"] = json_api.prepare_evaluation(focus)
     out["evicted"] = json_api.evaluate_prepared(b)
     out["cancel_idle"] = json_api.cancel_evaluation(a)
@@ -1401,13 +1426,13 @@ def sequence(json_api, documents):
 
 def prepared_documents() -> dict[str, dict]:
     """The Projects of ``PREPARED_SEQUENCE``: the example Project (on the catalog the harness installs) and the same with its
-    lens moved 0.4 mm along the beam."""
+    lens moved 0.4 mm along the beam, with the readings asked of it."""
     from os_optics.local import example_project
 
     focus = example_project(REAL_CATALOG).payload()
     moved = json.loads(json.dumps(focus))
     next(c for c in moved["components"] if c["optical_role"] == "lens")["nominal_pose"]["position_mm"][0] += 0.4
-    return {"focus": focus, "moved": moved}
+    return {"focus": focus, "moved": moved, "readings": FOCUS_READINGS}
 
 
 #: The Project update / freshness calls that are refusals (``project_update_calls``).
@@ -2281,6 +2306,13 @@ def test_the_browser_json_api_is_semantically_identical_to_native(pyodide_run, t
                                                                              "monitor": monitors["result"][0]["observation_id"]})
         if name.startswith("ghost_"):  # the ghost-path analysis, as the harness asks for it
             native_results["ghosts"] = json_api.run_results(want["files"], {"kind": "ghosts", "monitor": "image"})
+        if name == "ghost_singlet":  # quantities of the run read without a target, as the harness asks for them
+            native_results["readings"] = json_api.run_results(want["files"], {"kind": "readings", "readings": [
+                {"reading_id": "power", "metric": "power_W", "observation_id": "image", "source_id": "SRC"},
+                {"reading_id": "radius", "metric": "beam_radius_mm", "observation_id": "image"},
+                {"reading_id": "stranger", "metric": "power_W", "observation_id": "image", "source_id": "NOPE"}]})
+            assert [r["quantity"]["state"] if "quantity" in r else r["refusal"]["code"] for r in native_results["readings"]["result"]] == [
+                "BOUNDED", "KNOWN", "UNKNOWN_SOURCE_REFERENCE"]
         if name == "ghost_on_a_plane":
             native_results["imaging"] = json_api.run_results(want["files"], {"kind": "imaging", "monitor": "T", "request": {"wavelengths_nm": [780.0, 779.0]}})
         if name == "ghost_singlet":  # the same analysis with the plane moved, as the harness asks for it
@@ -2615,12 +2647,20 @@ def test_the_other_json_api_entry_points_in_pyodide_are_identical_to_native(pyod
     assert browser["cavity_refused"]["error"]["code"] == "CAVITY_ANALYSIS_INVALID"
     assert browser["cavity_injected"]["arrays"]["injection"]["power_budget"]["injected_W"] == 1.5
     assert browser["cavity_source"]["arrays"]["injection"]["traced_arrival"]["arriving_W"] == 2.0
+    assert browser["cavity_screened"]["arrays"]["injection"]["traced_arrival"]["screen"]["surface_id"] == "observation/beside"
     # (the browser runtime's selective evaluations: what each computed, decided and refused)
     assert browser["evaluate_readings"]["targets"] == [] and browser["evaluate_readings"]["monitors"][0]["quantity_state"] == "NOT_COMPUTED"
     assert {t["target_id"]: t["assessment"] for t in browser["evaluate_requirements"]["targets"]} == {"focus_position": "MET", "spot_radius": "MET"}
     assert [t["target_id"] for t in browser["evaluate_one_target"]["evaluation"]["targets_not_evaluated"]] == ["focus_position"]
     assert [t["assessment"] for t in browser["evaluate_out_of_band"]["targets"]] == ["INDETERMINATE"]
     assert [i["code"] for i in browser["evaluate_out_of_band"]["model_scope_issues"]] == ["MODEL_WAVELENGTH_OUTSIDE_BAND"]
+    read = {name: {r["reading_id"]: r for r in browser[f"evaluate_{name}_readings"]["readings"]} for name in ("focus", "scoped", "pair")}
+    assert [r["quantity"]["state"] for r in list(read["focus"].values())[:3]] == ["BOUNDED", "KNOWN", "KNOWN"]
+    assert read["focus"]["stranger"]["refusal"]["code"] == "UNKNOWN_SOURCE_REFERENCE"
+    assert {k: r["quantity"]["state"] for k, r in read["scoped"].items() if "quantity" in r} == {
+        "out": "OUT_OF_MODEL_SCOPE", "in": "KNOWN", "out_radius": "OUT_OF_MODEL_SCOPE"}
+    assert read["scoped"]["ambiguous"]["refusal"]["code"] == "READING_AMBIGUOUS"
+    assert read["pair"]["fringe_visibility"]["quantity"]["value"] == 0.0 and read["pair"]["beam_crossing_angle_deg"]["quantity"]["value"] == pytest.approx(1.0)
     view = browser["evaluate_view"]
     assert view["optical_scene"]["engine_run"]["result_hash"]["digest"] == view["identity"]["result_hash"] and not view["evaluation"]["complete"]
     assert browser["scene_glb"]["files"] != browser["scene_glb_all"]["files"]
@@ -2656,6 +2696,9 @@ def test_prepared_evaluation_handles_in_pyodide_are_identical_to_native(pyodide_
     assert without_handle(browser["again"]) == browser["fresh_requirements"] and "beam_trace" in browser["again"]["reuse"]["reused"]
     assert without_handle(browser["candidate"]) == browser["fresh_candidate"]
     assert without_handle(browser["view"]) == browser["fresh_view"] and "optical_scene" in browser["view"]
+    assert without_handle(browser["read"]) == browser["fresh_read"]
+    assert [r["quantity"]["state"] if "quantity" in r else r["refusal"]["code"] for r in browser["read"]["readings"]] == [
+        "BOUNDED", "KNOWN", "KNOWN", "UNKNOWN_SOURCE_REFERENCE"]
     assert [(n["code"], n["handle"]) for n in browser["prepare_c"]["notices"]] == [("EVALUATION_HANDLE_EVICTED", "<B>")]
     assert browser["evicted"]["error"]["problems"][0]["context"] == {"handle": "<B>", "reason": "EVICTED"}
     assert browser["released"]["error"]["problems"][0]["context"] == {"handle": "<A>", "reason": "RELEASED"}

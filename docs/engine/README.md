@@ -1127,11 +1127,14 @@ orders only; a round one its Laguerre-Gauss `LG_p0`) up to `--mode-order-max` (d
 paraxial limits admit, is bounded for any detuning and loss: the powers are then `BOUNDED` with a proven interval. A source of the
 Project feeds the cavity when it lies on the axis behind the first mirror and emits along it: its light is traced to the mirror,
 whose arriving power is injected, and its own Gaussian beam, carried through the mirror's substrate, is the injected beam (its mode
-matching is reported). With anything else on its way (a stop, a lens) the cavity's own quantities stand, the injected power is
-the traced arriving power and the powers are bounded by it; its mode matching is outside the model. With a crystal in the
+matching is reported). One stop or absorbing plane that cuts the beam, beside its chief ray or across it, is computed: the injected
+power lies between the least that must arrive and all that passes it (its edge may diffract some past the mirror), and the cut beam's content in the cavity's modes (odd orders too) gives the powers as lower bounds with a
+proven interval; a larger `--mode-order-max` narrows it. With anything else on its way (a lens, a second screen) the cavity's own
+quantities stand and the powers are bounded by the most power that can arrive; its mode matching is outside the model. With a crystal in the
 cavity its polarization divides its power between the crystal's two families (`polarization_family_power_fraction`). A source
 that is pulsed or has a linewidth above `--source-linewidth-fraction-max` (1 %) of the cavity's has its powers bounded over every
-detuning; one with an `M²` above 1 (a higher-order or multimode beam) has them bounded as light not resolved. A bounded power
+detuning; one with an `M²` above 1 (a higher-order or multimode beam) has them bounded as light not resolved. A source has no field for a
+transverse mode order: state the mode's `M²` (`2m + 1` and `2n + 1` for `HG_mn`), and the interval holds for it. A bounded power
 carries its value beside the interval where one exists, with a `value_basis` that says what the number is.
 
 Two R = 0.99 / T = 0.009 mirrors 300 mm apart (R = 500 mm) with 2 W injected on resonance: 180 W circulate (a build-up of 90),
@@ -2176,7 +2179,7 @@ part of yours known only by its size), `rebind_catalogs` and `revert_to`. A deri
 through `set_purchase` and `pin`, and `revert_to` restores the target revision's. `--op-id ID` makes an edit replay safely,
 `--expect-base DIGEST` refuses it when the head moved, `--require-check` refuses one that adds an error. Moving an optic
 edits the plan's Project, so a bound optics run reads `STALE` until `assembly plan run-optics plan --out RUN_DIR` runs it
-again on this computer. `derive --from plan` derives again, keeping item ids, supply, purchase choices and pinned
+again on this computer (`--pattern-dir DIR`: the directory of the Project's `FILE` modulator patterns, which a plan does not hold). `derive --from plan` derives again, keeping item ids, supply, purchase choices and pinned
 hardware, and the head revision's recorded `derive_options` (customer table, beam height, board-size limit, time limit,
 customer-owned optics; the search budget comes from the current policy). A flag given overrides that one setting, a table
 flag one field of the recorded table, and `--no-inherit` uses only the flags given. Standard error names the settings kept.

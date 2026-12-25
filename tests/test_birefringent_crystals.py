@@ -20,6 +20,7 @@ from os_optics import builders as B
 from os_optics.config import NumericalConfig
 from os_optics.contracts import (
     CircularAperture,
+    ConstantCoating,
     EngineeringComponentSnapshot,
     JonesVector,
     MirrorInteraction,
@@ -32,6 +33,7 @@ from os_optics.contracts import (
 from os_optics.contracts.materials import ConstantIndexLaw, SellmeierIndexLaw
 from os_optics.errors import EngineInputError
 
+from anisotropic_interface import cross, entering, isotropic_eps
 from helpers import arrivals, issue_codes, run
 
 #: Calcite at 633 nm.
@@ -344,7 +346,7 @@ def test_a_wollaston_prism_splits_symmetric_beams_at_the_snell_angles(alpha_deg:
     assert split == pytest.approx(2.0 * (NO - NE) * math.tan(alpha), rel=0.08)
     total = found["eo"].beam.power_W + found["oe"].beam.power_W
     assert found["eo"].beam.power_W / total == pytest.approx(0.5, abs=0.01)
-    assert "BIREFRINGENT_INTERFACE_APPROXIMATE" in issue_codes(result)
+    assert "BIREFRINGENT_INTERFACE_APPROXIMATE" not in issue_codes(result)
 
 
 def test_a_rochon_prism_passes_the_ordinary_beam_undeviated() -> None:
@@ -396,18 +398,12 @@ def test_an_air_spaced_glan_prism_reflects_the_ordinary_beam_and_passes_the_extr
 # ------------------------------------------------------------------------------------------------- exact split at oblique faces
 
 
-@pytest.mark.parametrize("aoi_deg,tolerance,axis", [
-    (2.0, 6e-4, (math.cos(math.radians(45.0)), math.sin(math.radians(45.0)), 0.0)),
-    (10.0, 3e-3, (math.cos(math.radians(45.0)), math.sin(math.radians(45.0)), 0.0)),
-    (30.0, 2.5e-2, (math.cos(math.radians(45.0)), math.sin(math.radians(45.0)), 0.0)),
-    (30.0, 1e-12, (0.0, 0.0, 1.0)),  # the axis perpendicular to the plane of incidence: exact at any angle
-])
-def test_the_oblique_face_split_is_close_to_the_exact_plane_wave_solution(aoi_deg: float, tolerance: float, axis) -> None:
-    """Calcite plate entered obliquely: the powers of the two beams just inside the crystal against the exact 4 x 4 boundary
-    solution. With the optic axis at 45 deg in the plane of incidence (the approximate case) the difference grows about
-    linearly with the angle of incidence, 2.6e-4 of the incident power per degree up to 10 deg, 0.023 at 30 deg (the most over
-    axis directions and input polarizations); faces met beyond ``birefringent_interface_warn_aoi_deg`` (2 deg)
-    warn. With the axis perpendicular to the plane of incidence the split is exact."""
+@pytest.mark.parametrize("aoi_deg", [2.0, 10.0, 30.0])
+@pytest.mark.parametrize("axis", [(math.cos(math.radians(45.0)), math.sin(math.radians(45.0)), 0.0), (0.3, 0.8, 0.52), (0.0, 0.0, 1.0)])
+def test_the_oblique_face_split_is_the_exact_plane_wave_solution(aoi_deg: float, axis) -> None:
+    """Calcite plate entered obliquely: the powers of the two beams just inside the crystal equal the exact 4 x 4 boundary
+    solution, with the optic axis at 45 deg in the plane of incidence, in no symmetry plane and across the plane of incidence
+    (a rule with isotropic coefficients per wave missed it by 0.023 of the incident power at 30 deg)."""
     material = crystal(axis)
     aoi = math.radians(aoi_deg)
     d = (math.cos(aoi), math.sin(aoi), 0.0)
@@ -428,8 +424,51 @@ def test_the_oblique_face_split_is_close_to_the_exact_plane_wave_solution(aoi_de
         tran, _refl = exact_split(np.array(d), e_in.astype(complex), np.array([1.0, 0.0, 0.0]), np.eye(3), eps_tensor(axis, NO, NE))
         exact = {("ORDINARY" if abs(np.linalg.norm(k) - NO) < 1e-9 else "EXTRAORDINARY"): f for k, _s, f in tran}
         for mode in ("ORDINARY", "EXTRAORDINARY"):
-            assert engine.get(mode, 0.0) == pytest.approx(exact[mode], abs=tolerance), (psi, mode, engine, exact)
-        assert ("BIREFRINGENT_INTERFACE_APPROXIMATE" in issue_codes(result)) is (aoi_deg > 2.0 and axis[2] == 0.0)
+            assert engine.get(mode, 0.0) == pytest.approx(exact[mode], abs=1e-11), (psi, mode, engine, exact)
+
+
+@pytest.mark.parametrize("aoi_deg", [1.0, 10.0, 30.0])
+@pytest.mark.parametrize("axis", [(math.cos(math.radians(45.0)), math.sin(math.radians(45.0)), 0.0), (0.3, 0.8, 0.52), (0.0, 0.0, 1.0)])
+def test_the_two_waves_leaving_a_plate_with_overlapping_fields_state_their_cross_term(aoi_deg: float, axis) -> None:
+    """The ordinary and the extraordinary beam leave a plate along one direction. With the axis in or across the plane of incidence their fields
+    are orthogonal and their powers add; elsewhere the light's power depends on their relative phase, by up to the overlap of the two
+    fields (the exact solution's) of the sum: warned beyond 2 deg with that share."""
+
+    aoi = math.radians(aoi_deg)
+    d = np.array([math.cos(aoi), math.sin(aoi), 0.0])
+    block = body("X", plane("front", (0.0, 0.0, 0.0), (-1, 0, 0), "air", "calcite"), plane("back", (10.0, 0.0, 0.0), (1, 0, 0), "air", "calcite"))
+    result = run(project([crystal(axis)], [source(direction=tuple(d), position=tuple(-30.0 * d), polarization_deg=35.0), block]))
+    issues = [i for i in result.issues if i.code.value == "BIREFRINGENT_INTERFACE_APPROXIMATE"]
+    x, eps, air = np.array([1.0, 0.0, 0.0]), eps_tensor(axis, NO, NE), isotropic_eps(1.0)
+    entered = cross(entering(d, np.array([0.3, 0.5, 0.7]), 1.0), x, air, eps)
+    out = [cross(w, x, eps, air).transmitted[0].E for w in entered.transmitted]
+    overlap = abs(np.vdot(out[0], out[1])) / math.sqrt(np.vdot(out[0], out[0]).real * np.vdot(out[1], out[1]).real)
+    if aoi_deg > 2.0 and overlap > 1e-9:
+        assert axis == (0.3, 0.8, 0.52)
+        (issue,) = issues
+        assert issue.location == "surface:X/back"
+        assert issue.numerical_context["cross_term_share_max"] == pytest.approx(overlap, rel=1e-9)
+    else:
+        assert not issues and (aoi_deg == 1.0 or axis != (0.3, 0.8, 0.52))
+
+
+def test_a_coated_face_met_obliquely_states_its_approximate_split() -> None:
+    """A coating states s and p powers, not its layers: the face's split between the waves stays the per-wave rule, warned beyond
+    ``birefringent_interface_warn_aoi_deg`` and conserving the power."""
+
+    material = crystal((math.cos(math.radians(45.0)), math.sin(math.radians(45.0)), 0.0))
+    front = plane("front", (0.0, 0.0, 0.0), (-1, 0, 0), "air", "calcite")
+    front = front.model_copy(update={"interaction": RefractInteraction(coating=ConstantCoating(reflectance_s=0.01, reflectance_p=0.01,
+                                                                                                  transmittance_s=0.99, transmittance_p=0.99))})
+    block = body("X", front, plane("back", (10.0, 0.0, 0.0), (1, 0, 0), "air", "calcite"))
+    for aoi_deg in (1.0, 10.0):
+        aoi = math.radians(aoi_deg)
+        d = (math.cos(aoi), math.sin(aoi), 0.0)
+        result = run(project([material], [source(direction=d, position=(-30.0 * d[0], -30.0 * d[1], 0.0), polarization_deg=35.0), block]))
+        assert result.power_budget.conserved
+        entered = [s.power_start_W for p in result.paths for s in p.segments if s.crystal_mode is not None]
+        assert sum(entered) == pytest.approx(0.99 * POWER, rel=1e-12)
+        assert ("BIREFRINGENT_INTERFACE_APPROXIMATE" in issue_codes(result)) is (aoi_deg > 2.0)
 
 
 def test_the_exact_solver_reproduces_normal_incidence_fresnel() -> None:

@@ -158,7 +158,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         "power ratings: that light on each surface, the upper bounds and the rating comparisons.",
         requires=(BEAM_TRACE, SECONDARY_RAYS),
         produces=("exposures.untraced_light_included", "exposures.faint_light", "exposures.surfaces[].untraced_hits",
-                  RETURN_ANALYSIS_RECORDS),
+                  "exposures.surfaces[].turned_light", RETURN_ANALYSIS_RECORDS),
         controls=("max_paths", "max_trace_steps", "max_interactions_per_path", "negligible_power_fraction",
                   "max_return_analysis_work"),
         phases=("untraced_light",), request_flag=FLAG_PHYSICS,

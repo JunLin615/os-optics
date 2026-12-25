@@ -18,23 +18,26 @@ normal ``k = K / |K|``. ``c`` is the crystal's unit optic axis (scene frame), ``
   with ``n_g(theta) = n - lambda dn/dlambda`` at fixed ``theta`` (the ray path is stationary, so the change of ``k`` with
   wavelength does not enter to first order); its group-delay dispersion per mm is ``lambda^3/(2 pi) d^2n/dlambda^2 cos(rho)``
   at the same fixed geometry, as for an isotropic medium (``optics/materials/group.py``).
-* Power at a face (the interface's own anisotropic coefficients are not solved): the incident field, taken transverse to its
-  wave normal, is split on an orthonormal pair ``(u_o, u_e)`` -- ``u_o`` the ordinary outgoing wave's field projected
-  transverse to the incident wave normal -- and each part passes with the isotropic Fresnel transmittance (or the face
-  coating's) at the outgoing wave's index, for its own share of s and p. Reflection takes the rest: the face's power is
-  conserved exactly. The reflected field is the sum of the parts' Fresnel reflections, scaled to that power, and in a crystal
-  is split again on the reflected waves' pair. At normal incidence this is the exact plane-wave result for any orientation of
-  the optic axis (the tangential fields of each eigenwave then obey the isotropic boundary conditions at its own index); at
-  oblique incidence it is exact where every crystal's optic axis is perpendicular to the plane of incidence (s-polarized light
-  then meets only ``n_e``, p-polarized light only ``n_o``: two isotropic interfaces; ``decoupled``), and an approximation
-  elsewhere, which ``optics/rays/interactions/crystal.py`` reports (``BIREFRINGENT_INTERFACE_APPROXIMATE``).
-* Along the optic axis (the wave normal within ``AXIAL_SIN_TOL`` of it) the two waves are one: both have the index ``n_o``,
-  the same wave vector and ray, and every field transverse to the axis is an eigenwave (it is perpendicular to the axis).
-  The light crosses such a face as at an isotropic medium of index ``n_o`` (from an isotropic medium the exact plane-wave
-  result; from a crystal the face rule above) and travels on as one wave carrying its whole field (``AXIAL``; ``RaySegment.crystal_mode`` ``ORDINARY``): it is not split on a
-  basis the crystal does not define. Within the band the waves' indices differ by at most ``|n_o^3 (1/n_e^2 - 1/n_o^2)| /
-  2 * AXIAL_SIN_TOL^2`` and the extraordinary ray walks off by at most ``|n_o^2 / n_e^2 - 1| * AXIAL_SIN_TOL``, so the
-  coherent sum of the two waves the general rule gives there equals the one wave to about ``1e-12`` of the field.
+* Power at a bare face: Maxwell's boundary conditions, solved for every wave leaving it (``crystal_interface.py``), exact for plane
+  waves at any direction of the optic axes and any incidence.
+* Power at a coated face (a coating states s and p powers, not its layers, so there are no conditions to solve): the
+  incident field, taken transverse to its wave normal, is split on an orthonormal pair ``(u_o, u_e)`` -- ``u_o`` the
+  ordinary outgoing wave's field projected transverse to the incident wave normal -- and each part passes with the
+  coating's transmittance for its own share of s and p. Reflection takes the rest: the face's power is conserved exactly.
+  The reflected field is the sum of the parts' reflections, scaled to that power, and in a crystal is split again on the
+  reflected waves' pair. This split into waves is exact at normal incidence for any orientation of the optic axis (the
+  tangential fields of each eigenwave then obey the isotropic boundary conditions at its own index) and at oblique
+  incidence where every crystal's optic axis is perpendicular to the plane of incidence (s-polarized light then meets only
+  ``n_e``, p-polarized light only ``n_o``: two isotropic interfaces; ``decoupled``), and an approximation elsewhere, which
+  ``optics/rays/interactions/crystal.py`` reports (``BIREFRINGENT_INTERFACE_APPROXIMATE``).
+* Along the optic axis (the wave normal within ``AXIAL_SIN_TOL`` of it) the two waves are one: both have the index
+  ``n_o``, the same wave vector and ray, and every field transverse to the axis is an eigenwave (it is perpendicular to
+  the axis). The light crosses such a face as at an isotropic medium of index ``n_o`` and travels on as one wave carrying
+  its whole field (``AXIAL``; ``RaySegment.crystal_mode`` ``ORDINARY``): it is not split on a basis the crystal does not
+  define. Within the band the waves' indices differ by at most ``|n_o^3 (1/n_e^2 - 1/n_o^2)| / 2 * AXIAL_SIN_TOL^2`` and
+  the extraordinary ray walks off by at most ``|n_o^2 / n_e^2 - 1| * AXIAL_SIN_TOL``, so the two waves stay in
+  phase to about ``1e-12``; the one wave leaves out the extraordinary part's lean by that walk-off (at most 3e-7 of the
+  field for calcite).
 * Gaussian beam: an ordinary beam diffracts as in an isotropic medium of index ``n_o``. An extraordinary beam's transverse
   wave-vector spread ``kappa`` (perpendicular to ``S``) adds ``-kappa^T M kappa / (2 |M K|)`` to its longitudinal wave
   vector: it diffracts like an isotropic medium of index ``1/D`` along each of its two field axes, ``D_1 = B / |M K|``
@@ -312,7 +315,7 @@ AXIS_ALIGNMENT_TOL = 1e-9
 
 
 def decoupled(axes: list[Array], s: Array) -> bool:
-    """Whether the split at a face is exact at any incidence: every crystal's optic axis on it is perpendicular to the plane of
+    """Whether the per-wave split at a coated face is exact at any incidence: every crystal's optic axis on it is perpendicular to the plane of
     incidence (along ``s``), so s-polarized light meets only ``n_e`` and p-polarized light only ``n_o``, each an isotropic
     interface."""
 

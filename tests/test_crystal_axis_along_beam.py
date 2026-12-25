@@ -222,9 +222,9 @@ def tilted(theta: float) -> tuple[tuple[float, float, float, float], float]:
 def test_the_axial_band_holds_the_exact_coherent_solution_and_ends_where_the_waves_are_split() -> None:
     """The band ``AXIAL_SIN_TOL`` (1e-6) of the wave normal about the optic axis. Inside it (0.5 and 0.8 of it) prism A carries
     one wave and every output beam follows the exact solution at that tilt (whose two waves in prism A are one index to
-    1e-12 there and travel as one coherent field): the on-axis prism is exact to 1e-12 (above), and the tilt adds the
-    contact's per-wave face approximation (BIREFRINGENT_INTERFACE_APPROXIMATE: prism A's axis is no longer in the plane of
-    incidence), first order in the tilt -- 3.1e-3 x theta of the undeviated beam's power, 4.3e-2 x theta of the weak
+    1e-12 there and travel as one coherent field): the on-axis prism is exact to 1e-12 (above), and off the axis the one
+    wave's field is taken across its wave normal while its extraordinary part leans off it by up to ``|n_o^2 / n_e^2 - 1|
+    theta``: an error of first order in the tilt -- 3.1e-3 x theta of the undeviated beam's power, 4.3e-2 x theta of the weak
     deviated one's: the deviations at 0.8 and 0.5 of the band stand in their ratio (0.9-0.98 of it at this roll are poses the
     contact check refuses, OPTICAL_BODIES_TOUCH). Just outside (1.01 of it) the two
     waves are split on the crystal's own basis; at the contact prism B splits each of them again into its two waves, each fed
@@ -238,7 +238,7 @@ def test_the_axial_band_holds_the_exact_coherent_solution_and_ends_where_the_wav
         out = traced(design(element_q))
         conserved(out)
         assert all("X/A-S1:refract_e" not in p.lineage for p in out.result.paths)
-        assert "BIREFRINGENT_INTERFACE_APPROXIMATE" in {i.code for i in out.result.issues}
+        assert "BIREFRINGENT_INTERFACE_APPROXIMATE" not in {i.code for i in out.result.issues}
         expected = [e for e in reference(element_q, ALONG_X, 45.0) if e[1] > 1e-12 * POWER_W]
         found = beams(out)
         assert len(found) == len(expected) == 2
@@ -271,7 +271,8 @@ def test_a_rochon_tilted_off_its_axis_at_a_skew_azimuth_states_no_power_its_spli
     to prism B's axes): prism A carries two waves of nearly one index (they stay one coherent field), prism B splits each into
     both of its waves, and a power sum gave the deviated beam 7.5 times the exact power. Every beam's power behind the contact is
     out of model scope now (no power_W target decided on it); tilted about (0, cos 30, sin 30) (an azimuth along prism B's axes:
-    each wave of A passes into one wave of B) every beam keeps the exact axial power to 2e-3."""
+    each wave of A passes into one wave of B but for a leakage below 1e-9 of the input) every beam keeps the exact axial power
+    to 2e-3."""
     element_q = quat_multiply(ALONG_X, qaxis((0.0, 0.0, 1.0), 30.0))
     expected = [e for e in reference(element_q, ALONG_X, 45.0) if e[1] > 1e-12 * POWER_W]
 
@@ -283,6 +284,7 @@ def test_a_rochon_tilted_off_its_axis_at_a_skew_azimuth_states_no_power_its_spli
     assert all(a.power_out_of_scope_at for a in beams(out))
     assert any(i.code.value == "OUT_OF_MODEL_SCOPE" and i.location == "surface:X/A-S2" for i in out.result.issues)
     aligned = beams(traced(design(element_q, tilted_source((0.0, math.cos(math.radians(30.0)), math.sin(math.radians(30.0)))), 45.0)))
+    aligned = [a for a in aligned if bounded_power(a) > 1e-9 * POWER_W]
     assert len(aligned) == len(expected) and not any(a.power_out_of_scope_at for a in aligned)
     for _direction, power, _field in expected:
         assert min(abs(bounded_power(a) - power) for a in aligned) <= 2e-3 * power

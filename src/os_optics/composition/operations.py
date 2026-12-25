@@ -25,6 +25,11 @@ request with ``require_check`` true makes the check a condition: a result with a
 (``CHECK_PROJECT_REFUSED``). ``require_check`` is an option of the call, not part of the operation: it does not enter
 the request digest, and a replayed ``op_id`` returns the recorded result whatever it says. In a ``batch`` the final
 state is checked, and the batch carries the option.
+
+The check reads the ``FILE`` modulator patterns of the Project (``os_optics.local.patterns``) from ``pattern_files``
+(``{file name: bytes}``) and ``pattern_dir`` (default: the directory of a workspace given as a file path), as
+``check_project`` does; a file found in neither is a problem of the Project (``MODULATOR_PATTERN_MISSING``). They are inputs of
+the call, not of the operation: they do not enter the request digest.
 """
 
 from __future__ import annotations
@@ -189,11 +194,11 @@ def _pose_value(value: Any, name: str) -> tuple[rot.Vector, rot.Quaternion]:
         raise refuse(_E.REQUEST_INVALID, f"{name}.quaternion_wxyz is a non-zero quaternion (its length does not matter)", name) from None
 
 
-def _project_problems(project: ProjectDocumentV2, catalog: Any) -> list[Any]:
+def _project_problems(project: ProjectDocumentV2, catalog: Any, patterns: Mapping[str, Any]) -> list[Any]:
     from ..local.lowering import lower_project
 
     try:
-        lower_project(project, catalog)
+        lower_project(project, catalog, **patterns)
     except LocalRunError as exc:
         return list(exc.problems)
     return []
@@ -204,15 +209,16 @@ def _problem_key(problem: Any) -> tuple[Any, ...]:
     return (problem.code.value, problem.location, details.get("other_instance_id"), details.get("other_member_id"))
 
 
-def _gate(base: ProjectDocumentV2, result: ProjectDocumentV2, catalog: Any, require_check: bool = False) -> dict[str, Any]:
+def _gate(base: ProjectDocumentV2, result: ProjectDocumentV2, catalog: Any, require_check: bool, patterns: Mapping[str, Any]) -> dict[str, Any]:
     """The local check of ``result`` (module docstring): whether it passes, the problems ``base`` did not have and the
     ones it had. With ``require_check`` a new problem refuses the operation. A result that is the base's Project is not
-    checked."""
+    checked. ``patterns``: where both read their ``FILE`` modulator patterns (``lower_project``'s ``pattern_files`` and
+    ``pattern_dir``)."""
 
     if base.content_hash() == result.content_hash():
         return {"checked": False, "carried_problems": []}
-    after = _project_problems(result, catalog)
-    before = {_problem_key(p) for p in _project_problems(base, catalog)} if after else set()
+    after = _project_problems(result, catalog, patterns)
+    before = {_problem_key(p) for p in _project_problems(base, catalog, patterns)} if after else set()
     new = [p for p in after if _problem_key(p) not in before]
     if new and require_check:
         raise refuse(_E.CHECK_PROJECT_REFUSED, "the result has problems the local check refuses: "
@@ -250,12 +256,16 @@ def _object_pose(project: ProjectDocumentV2, kind: str, object_id: str) -> dict[
 # ------------------------------------------------------------------------------------------------ the operation frame
 
 
-def apply_operation(kind: str, workspace: Any, request: Any, *, module: Any = None, catalog: Any = None) -> OperationResult:
+def apply_operation(kind: str, workspace: Any, request: Any, *, module: Any = None, catalog: Any = None, pattern_files: Any = None,
+                    pattern_dir: Any = None) -> OperationResult:
     """Apply one operation (``kind``: a key of ``REQUEST_KEYS``) with the journal, base and physical-check rules of the
-    module docstring."""
+    module docstring. ``pattern_files`` / ``pattern_dir``: where the check reads the ``FILE`` modulator patterns."""
+
+    from ..local.patterns import project_directory
 
     if kind not in REQUEST_KEYS:
         raise refuse(_E.REQUEST_INVALID, f"unknown operation {kind!r}; operations: {sorted(REQUEST_KEYS)}")
+    patterns = {"pattern_files": pattern_files, "pattern_dir": pattern_dir if pattern_dir is not None else project_directory(workspace)}
     ws = load_workspace(workspace)
     base = ws.workspace_digest()
     try:
@@ -303,7 +313,7 @@ def apply_operation(kind: str, workspace: Any, request: Any, *, module: Any = No
                            "summary": _bounded(result)})
             return OperationResult(validate_payload(out), result, replayed=True)
         new_ws = validate_payload(payload)
-        check = _gate(ws.project, new_ws.project, catalog, require_check)
+        check = _gate(ws.project, new_ws.project, catalog, require_check, patterns)
         result = {"op_id": op_id, "kind": kind, **summary, "warnings": [w.as_dict() for w in warnings], "check": check}
         out = new_ws.payload()
         _journal(out, {"op_id": op_id, "kind": kind, "request_digest": request_digest, "base_digest": base,
@@ -1633,7 +1643,8 @@ _MUTATORS: dict[str, Callable[..., tuple[dict[str, Any], dict[str, Any], list[Co
 # ------------------------------------------------------------------------------------------------ public functions
 
 
-def import_layout(workspace: Any, module: Any, request: Any, *, catalog: Any = None) -> OperationResult:
+def import_layout(workspace: Any, module: Any, request: Any, *, catalog: Any = None, pattern_files: Any = None,
+                  pattern_dir: Any = None) -> OperationResult:
     """Import ``module`` (a module workspace or a Project) into ``workspace`` as instance ``request["instance_key"]``
     (``importing`` module docstring). Request: ``instance_key``, ``placement`` (the module's design frame in the
     workspace's design frame; default identity), ``label``, ``group_id`` (of the import's group; default the instance
@@ -1642,10 +1653,11 @@ def import_layout(workspace: Any, module: Any, request: Any, *, catalog: Any = N
     ``op_id``, ``expected_base``. ``result``: the id map, fixture outcomes, carried requirements, the module's interfaces
     in the workspace frame and warnings."""
 
-    return apply_operation("import", workspace, request, module=module, catalog=catalog)
+    return apply_operation("import", workspace, request, module=module, catalog=catalog, pattern_files=pattern_files, pattern_dir=pattern_dir)
 
 
-def transform(workspace: Any, request: Any, *, catalog: Any = None) -> OperationResult:
+def transform(workspace: Any, request: Any, *, catalog: Any = None, pattern_files: Any = None,
+              pattern_dir: Any = None) -> OperationResult:
     """Move the selected objects as one rigid body (``selector``) by ``translation_mm`` and / or ``rotation``
     (``{quaternion_wxyz}`` or ``{axis, angle_deg}``), both stated in the axes of ``frame`` (``"design"``, ``{group}``,
     ``{component}``, ``{instance}``), rotating about ``pivot`` (``"frame_origin"`` (default), ``"selection_centroid"``,
@@ -1655,7 +1667,7 @@ def transform(workspace: Any, request: Any, *, catalog: Any = None) -> Operation
     group's frame move with it when all their members moved. ``result.affected`` lists every moved object's pose before
     and after (design frame)."""
 
-    return apply_operation("transform", workspace, request, catalog=catalog)
+    return apply_operation("transform", workspace, request, catalog=catalog, pattern_files=pattern_files, pattern_dir=pattern_dir)
 
 
 def group_create(workspace: Any, request: Any) -> OperationResult:
@@ -1689,7 +1701,8 @@ def group_remove(workspace: Any, request: Any) -> OperationResult:
     return apply_operation("group_remove", workspace, request)
 
 
-def replace_instance(workspace: Any, module: Any, request: Any, *, catalog: Any = None) -> OperationResult:
+def replace_instance(workspace: Any, module: Any, request: Any, *, catalog: Any = None, pattern_files: Any = None,
+                     pattern_dir: Any = None) -> OperationResult:
     """Replace instance ``instance_key`` with ``module`` (normally a new revision of its module) at the same placement:
     the instance's members are removed and the module imported under the same key, at the same place in the Project's
     lists; group memberships follow the source ids. The instances its import created from a composed module
@@ -1713,10 +1726,11 @@ def replace_instance(workspace: Any, module: Any, request: Any, *, catalog: Any 
     outside them use stays with its content as the workspace's own (``result.replaced.kept_definitions``,
     ``kept_definitions``)."""
 
-    return apply_operation("replace_instance", workspace, request, module=module, catalog=catalog)
+    return apply_operation("replace_instance", workspace, request, module=module, catalog=catalog, pattern_files=pattern_files, pattern_dir=pattern_dir)
 
 
-def update_project(workspace: Any, request: Any, *, catalog: Any = None) -> OperationResult:
+def update_project(workspace: Any, request: Any, *, catalog: Any = None, pattern_files: Any = None,
+                   pattern_dir: Any = None) -> OperationResult:
     """Replace the workspace's Project by ``request["project"]`` (a revision edited outside this workspace):
     groups and the module descriptor drop the objects that are no longer there (reported). An instance member that is no
     longer there stays in its instance's record as a deleted member, an edit of the instance (``removed_instance_members``
@@ -1725,14 +1739,15 @@ def update_project(workspace: Any, request: Any, *, catalog: Any = None) -> Oper
     moved in between) and rejoins the instance's import group (``restored_instance_members``). A catalog component whose
     only change is its catalog release pin (``product.catalog_version``) is not an edit of its instance."""
 
-    return apply_operation("update_project", workspace, request, catalog=catalog)
+    return apply_operation("update_project", workspace, request, catalog=catalog, pattern_files=pattern_files, pattern_dir=pattern_dir)
 
 
-def batch(workspace: Any, request: Any, *, catalog: Any = None) -> OperationResult:
+def batch(workspace: Any, request: Any, *, catalog: Any = None, pattern_files: Any = None,
+          pattern_dir: Any = None) -> OperationResult:
     """Apply ``request["operations"]`` (``[{kind, request, module?}]``, kinds: ``BATCH_KINDS``) in order as one
     operation: all or nothing, one journal entry, the physical check on the final state only."""
 
-    return apply_operation("batch", workspace, request, catalog=catalog)
+    return apply_operation("batch", workspace, request, catalog=catalog, pattern_files=pattern_files, pattern_dir=pattern_dir)
 
 
 def select(workspace: Any, selector: Any) -> dict[str, Any]:

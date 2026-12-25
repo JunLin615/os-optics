@@ -46,15 +46,17 @@ def test_capabilities_describe_this_runtime_and_summarize_the_catalog():
     assert caps["ok"] is True and caps["json_api"] == "opensci.local_json_api" and caps["json_api_version"] == "1.9"
     assert caps["engine_build_id"] == engine_build_id() and caps["runtime_kind"] == "PYTHON_LOCAL"
     assert caps["catalog_version"] == catalog.catalog_version
-    # no per-SKU list, whatever the catalog size; the size bound grows only with the Engine's vocabulary (35 kB since the
-    # prepared evaluation handles -- their five calls, bound and codes -- and the view settings of an evaluation joined it,
+    # no per-SKU list, whatever the catalog size; the size bound grows only with the Engine's vocabulary (39 kB since the
+    # calls that check, run or export a Project take its modulator pattern files, 35.0 kB measured, plus 10 %, rounded up to
+    # the next 1,000 bytes; 35 kB since the prepared evaluation handles -- their five calls, bound and codes -- and the view
+    # settings of an evaluation joined it,
     # 31.2 kB measured, plus 10 %, rounded up to the next 1,000 bytes; 34 kB since the
     # descriptors of the settings block and of the value-basis contract joined it, 30.1 kB measured with every round-2
     # descriptor in place, plus 10 %, rounded up to the next 1,000 bytes; 30 kB since the
     # numerical settings -- every field with its default, unit and direction -- and their edit operation joined it; 26 kB
     # since the capabilities of a selective evaluation and its two methods joined it; 24 kB since the analyses -- focal field, imaging,
     # ghost paths, cavity, configurations -- and the model-scope boundary joined it; 20 kB before)
-    assert "optical_skus" not in caps and len(json.dumps(caps)) < 35000
+    assert "optical_skus" not in caps and len(json.dumps(caps)) < 39000
     summary = caps["catalog"]
     assert summary["catalog_version"] == catalog.catalog_version
     assert (summary["product_count"], summary["material_count"], summary["coating_count"]) == (len(catalog.products), len(catalog.materials), len(catalog.coatings))

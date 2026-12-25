@@ -780,13 +780,14 @@ def _problems(stage: str, problems: Any) -> tuple[dict[str, Any], ...]:
     return tuple({"stage": stage, "code": r["code"], "message": r["message"], "location": r.get("location")} for r in rows)
 
 
-def thermal_sweep(project: Any, request: Any, *, catalog: Any = None) -> ThermalSweep:
+def thermal_sweep(project: Any, request: Any, *, catalog: Any = None, pattern_files: Any = None, pattern_dir: Any = None) -> ThermalSweep:
     """The design at every temperature of ``request`` (a ``ThermalSweepRequestV1`` or its JSON; module docstring).
 
     Each ``ThermalState`` holds the Project of its temperature (``project``), with ``first_order`` its first-order numbers and their
     shifts from the Project's own temperature, and with ``evaluate`` its ordinary ``Evaluation`` (``evaluation``: its own status,
     requirements and issues). A temperature that cannot be computed, for instance outside a material's stated range, says why in
-    ``problems`` and leaves the others standing.
+    ``problems`` and leaves the others standing. ``pattern_files`` / ``pattern_dir`` (default: the directory of a Project given as a file
+    path): where the evaluations read the Project's ``FILE`` modulator patterns (``local/patterns.py``).
 
     Raises ``ThermalError`` for a request that does not fit the Project (also when the first-order numbers do not exist at the Project's
     own temperature, which the shifts need), ``LocalRunError`` for a document that is no Project and ``EvaluationPlanError`` for outputs
@@ -803,7 +804,8 @@ def thermal_sweep(project: Any, request: Any, *, catalog: Any = None) -> Thermal
         raise _refuse(REQUEST_INVALID, "the Project declares configurations: name the one to sweep in configuration_id "
                       f"({', '.join(c.configuration_id for c in document.configurations)})", "configuration_id")
     catalog = project_catalog(document, catalog)  # (loaded once for every temperature)
-    session = EvaluationSession(catalog=catalog, pattern_dir=project_directory(project))
+    session = EvaluationSession(catalog=catalog, pattern_files=pattern_files,
+                                pattern_dir=pattern_dir if pattern_dir is not None else project_directory(project))
     home = project_at_temperature(document, document.effective_environment.temperature_c, asked.expansion, catalog=catalog)
     reference = light = None
     if asked.first_order is not None:

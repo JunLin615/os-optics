@@ -43,7 +43,9 @@ outputs.
 
 `os_optics.local.export_linear_optical_network(project, options=...)` returns the same document as a
 `LinearOpticalNetworkV1` model; an Engine request (`ValidationRequest` JSON) is accepted too. The browser runtime runs
-the same function. `json_api.json_schema("linear-optical-network")` and `os-optics schema linear-optical-network`
+the same function. A Project with a `FILE` modulator pattern needs the pattern's file, as for `check_project`: beside a Project
+given as a path, in `pattern_dir` (`project network --pattern-dir`), or in `pattern_files` (`{file name: bytes}`, the call's file map
+in JSON). `json_api.json_schema("linear-optical-network")` and `os-optics schema linear-optical-network`
 return the JSON Schema of the document.
 
 Options (all optional):

@@ -51,11 +51,14 @@ behind it. Section letters are kept so that references to them stay valid.
   beam (odd transverse orders) and the coatings' own reflection phases are not modelled; a plane-plane Fabry-Perot etalon has no
   Gaussian eigenmode (its build-up is `OUT_OF_MODEL_SCOPE`). The content of a source with `M² > 1` in the cavity's modes is not
   decomposed and a pulsed or broad-linewidth source is not averaged over its spectrum: their powers are bounds
-  (`SOURCE_NOT_FUNDAMENTAL_MODE`, `SOURCE_NOT_SINGLE_FREQUENCY`), not values. A source's beam is injected only when nothing but
-  observation planes lies between it and the input mirror, whose substrate faces are spherical or plane: with a stop or a lens on
-  the way the powers are bounded by the traced arriving power and the mode matching is not formed (carrying the beam through
-  coaxial elements before the mirror is open), and where part of its beam meets an element beside its chief ray the arriving
-  power is not known. The detuning must be stated (`detuning_Hz`, or `length_offset_nm` from the resonance): a Project's positions do not fix it,
+  (`SOURCE_NOT_FUNDAMENTAL_MODE`, `SOURCE_NOT_SINGLE_FREQUENCY`), not values. A source cannot declare a transverse mode order
+  (Hermite-Gauss or Laguerre-Gauss): state its `M²`, and the bound holds for any mode content. A source's beam is injected through an
+  input mirror whose substrate faces are spherical or plane, past at most one opaque screen that cuts it (a stop with a round or
+  rectangular opening and plate, or an absorbing plane's active area, normal to the beam): the power and mode content behind that screen are
+  computed (thin screen, no light scattered by its edge); how much of the light above the resolved orders its edge diffracts past the
+  mirror is not, so the injected power is an interval. With a lens, a window or a second screen on the way the powers are bounded
+  by the traced arriving power and the mode matching is not formed (carrying the beam through coaxial elements before the mirror is
+  open); where part of its beam meets such an element beside its chief ray the arriving power is bounded by the source's. The detuning must be stated (`detuning_Hz`, or `length_offset_nm` from the resonance): a Project's positions do not fix it,
   and without it the powers are bounded over every detuning. Losses of intracavity elements enter only as a stated `round_trip_loss`
   (without it the finesse is an upper bound and the injected powers are bounded for any loss).
 * **Gaussian model domain**: paraxial/moderate-NA, untwisted astigmatism only. Twisted astigmatism, anisotropic `M²` with rotated axes, severe truncation, high NA,
@@ -150,9 +153,12 @@ behind it. Section letters are kept so that references to them stay valid.
   chief ray turns out of the beam (a mirror, a lens or plate face, a splitter) is bounded, not traced (`TURNED_LIGHT`; for a ghost, under the ghost's own kind), and so is light that passes beside the
   active area of the absorbing plane a beam ends on (`PAST_ACTIVE_AREA`): the bound is wide behind a curved
   surface (the whole beam may count as turned, and one cone holds what the surface sends on), and a transparent plane that other optics may send it across
-  again and again without a loss is `UNKNOWN`. Not in that bound: the diffraction at the edge that cuts the light out of the beam, the
-  tail of a beam without a valid Gaussian state on a surface, or beside an active area, that none of its pupil rays meets or passes, and pieces at or below the line's negligible level.
-  The bound covers observation planes only: a power rating does not count such light on the surfaces it lands on.
+  again and again without a loss is `UNKNOWN`. For a beam without a
+  valid Gaussian state, the tail on a surface that none of its pupil rays meets comes from the beam radius those rays imply: an estimate that is mostly
+  high, but low for a beam that diffracted much on its way through optics that changed its width. Not in that bound: the diffraction at the edge that cuts the light out of the beam, the
+  tail of a beam without a valid Gaussian state beside an active area that none of its pupil rays passes, and pieces at or below the line's negligible level.
+  On a power-rated surface the same light counts with the most irradiance it can reach there (`turned_light` of the surface's exposure). That
+  bound is wide too, above all close behind the surface the light left, so a rating may stay undecided where little light arrives.
   Light inside an element's own medium (a medium of its surfaces other than the surround) that falls beyond
   a surface's support is booked as the element's edge loss, not followed except to the element's other faces (`TURNED_LIGHT`): an element whose surfaces bound a medium that also fills the space outside it (a
   window that is the wall of a liquid cell) is therefore not covered by the check for that light. An element that encloses the medium of a
@@ -252,8 +258,10 @@ behind it. Section letters are kept so that references to them stay valid.
   polarized part is coherent. No depolarizing element or stress birefringence; the
   linear optical network export takes fully polarized sources only.
 * **Birefringent crystals** are uniaxial with plane faces (`UniaxialMaterial` in the Engine request's materials): biaxial crystals, optical activity
-  and curved crystal faces are outside the model. A face's split between the ordinary and extraordinary waves is exact at normal incidence and where
-  the optic axis is perpendicular to the plane of incidence, approximate elsewhere (warned beyond 2°). Light whose wave normal lies within 1e-6
+  and curved crystal faces are outside the model. A bare face's split between the ordinary and extraordinary waves is exact for plane waves; a coated
+  face's is exact at normal incidence and where the optic axis is perpendicular to the plane of incidence, approximate elsewhere (warned beyond 2°).
+  The two waves leaving a plate obliquely on a skew axis overlap in polarization: their powers' sum leaves out a cross term (warned with its bound).
+  A beam's power follows its chief ray, so a polarizer's leakage that only the beam's divergence brings is not in it. Light whose wave normal lies within 1e-6
   (sine) of a crystal's optic axis, where the two waves coincide, crosses as one wave of index `n_o` carrying its whole field (a rolled Rochon
   prism had split it on a basis the crystal does not define: +646 % / -46 % in its two beams at a 30 deg roll; now each beam equals an exact
   plane-wave solution to 1e-12 at every roll tested; a contacted pair at some rotated poses -- 10 to 39 of 72 roll angles for the catalog
@@ -272,11 +280,12 @@ behind it. Section letters are kept so that references to them stay valid.
   one diffraction index within a stated error. A Project declares a crystal as a material with `birefringence` and the optic axis on each model
   made of it (`optic_axes`); a cemented crystal pair (Wollaston, Rochon, Glan-Thompson) is a `COMPOUND` unit of two prisms joined face to face
   (`joints`): an optical contact is one interface between the two crystals, a cement layer a uniform isotropic layer between
-  parallel faces whose thin-film interference is not modelled (nor is that of an air-spaced pair's gap, as in a Glan-Taylor or Glan-laser
-  prism: with coherent light a 20 um gap's passed-wave transmission ranges over 0.816-1.000 at 633 nm against the 0.901 traced); a joined
-  face carries no coating. Where a crystal's optic axis lies neither in nor across the plane of incidence the per-wave face rule
-  underestimates the rejected polarization's leakage (a Glan-Taylor 8 deg skew: 1.4e-8 W against 1.0e-6 W; a Rochon 3 deg: 1.7e-15 against
-  1.7e-9 W), flagged `BIREFRINGENT_INTERFACE_APPROXIMATE`; such skew incidence also puts the beam's Gaussian state out of model scope. Behind a joint the local runtime's edge check
+  parallel faces. Light is traced through that layer, or through an air-spaced pair's gap, once; the interference in it is stated as a range of the passed
+  power (`CRYSTAL_LAYER_INTERFERENCE`: a Glan-Taylor's 20 um gap passes 0.816-1.000 of coherent light at 633 nm against the 0.901
+  traced), not as a value. Each beam that crosses the layer has its own range, for the stronger wave it enters the second crystal as, for bare faces and
+  for reflections that overlap; the leakage of a totally
+  reflected wave through a gap of a few wavelengths is not modelled. A joined face carries no coating. Skew incidence (an optic axis neither in nor
+  across the plane of incidence) puts the beam's Gaussian state out of model scope; the powers and directions at bare faces are exact. Behind a joint the local runtime's edge check
   reads the light as inside the next prism's crystal or the cement layer, bounded by that body's faces (light leaving such a body through its side is
   `RAY_LEFT_ELEMENT_THROUGH_EDGE`). A catalog polarizing prism (catalog schema 3.5, `JOINED_BODIES`) is traced the same way; `catalog_model`
   does not copy it into a Project as one declared model. The linear optical network export and the assembly routing do not follow light through crystals.

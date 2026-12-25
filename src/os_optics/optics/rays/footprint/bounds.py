@@ -16,7 +16,7 @@ from ....math.exact_erf import erfc_float
 from ....math.exact_linalg import Array
 from ....math.exact_trig import asin, exp_float, incidence_deg
 from ....math.vectors import correctly_rounded_sum, dot
-from ....scene.model import ApertureG, Scene, SurfaceG
+from ....scene.model import ApertureG, Scene, SurfaceG, line_coherence_length_mm
 from ....units import NM_TO_MM
 from ... import apertures
 from ...gaussian import GState, propagate, transmission_fraction
@@ -947,20 +947,101 @@ class FootprintBounds:
         leg = self.straight.leg(pk, end)
         self.turn_aside(pk, leg, [*self.tail_surfaces(pk, leg, set(), None), *self.tail_surfaces(pk, leg, set(), None, own=True)])
 
-    def rays_turned(self, pk: _Packet, rows: NDArray[np.bool_], nearest: NDArray[np.intp]) -> None:
+    def rays_turned(self, pk: _Packet, rows: NDArray[np.bool_], nearest: NDArray[np.intp], lead: int | None, s_end: float) -> None:
         """What surfaces turn out of a beam without a valid Gaussian state: the pupil rays ``rows`` meet ``nearest`` first,
         beside the chief ray. Those rays alone tell where the light is: up to the whole beam meets each such surface, anywhere
-        on it, in directions within ``RAY_ENVELOPE_MARGIN`` times the widest of the live rays (as ``within_ray_envelope``)."""
+        on it, in directions within ``RAY_ENVELOPE_MARGIN`` times the widest of the live rays (as ``within_ray_envelope``). A surface
+        none of them meets on the leg to ``lead`` (``s_end``: the chief-ray parameter there) takes the tail beyond them (``ray_tail``)."""
         if not self.record_turned or pk.gstate.valid or pk.power_bound_W is not None or pk.chief_obstructed or not pk.pupil_total:
             return
         met = rows & pk.pupil_mask() & (nearest >= 0)
         found = [si for si in sorted({int(si) for si in nearest[met]}) if self.scene.surfaces[si].interaction.kind != "observe"
                  and not straight.stops_light(self.scene, self.scene.surfaces[si].surface_id)]
-        if not found:
+        shares = [(si, 1.0) for si in found]
+        shares.extend(self.ray_tail(pk, {*found, *(int(si) for si in nearest[met])}, lead, s_end))
+        if not shares:
             return
         reach = self._ray_reach(pk)
-        for si in found:
-            self._turned(pk, si, pk.chief_power(), math.inf, reach)
+        for si, share in shares:
+            self._turned(pk, si, pk.chief_power() * share, math.inf, reach)
+
+    def ray_tail(self, pk: _Packet, skip: set[int], lead: int | None, s_end: float) -> list[tuple[int, float]]:
+        """The surfaces beside the chief ray of a beam without a valid Gaussian state that turn light and that none of its live pupil
+        rays meets (``skip``: those met), with the fraction of the beam that may still meet each, above the line's negligible level.
+        A live ray launched ``rho`` source radii off the chief ray and found ``r`` mm off it implies a local beam radius ``r / rho``
+        (as ``pupil_reach``); ``w`` is the largest over the rays and over the stretch beside the surface, with what diffraction adds
+        (rays alone meet in a point at a focus and stay parallel in a collimated beam): the smaller of the waist ``M^2 lambda / (pi n theta)``
+        of the slopes they imply and the spread ``M^2 lambda L / (pi n r)`` of the narrowest radius over the path from the source. A Gaussian launch has
+        ``exp(-2 D^2 / w^2)`` of its power beyond the surface's distance ``D`` from the chief ray, and the live samples' share of all
+        samples of that launch is left. The surfaces ``tail_surfaces`` leaves out are left out here, and so is one whose bounds hold the chief
+        ray's line: its own rays tell there."""
+        live = np.flatnonzero(pk.alive & pk.pupil_mask())
+        power = pk.chief_power()
+        if not live.size or self.accounting.negligible(pk, power):
+            return []
+        o, d = pk.o[0], pk.d[0]
+        launch = self.pupil_cells.pupil_launch(pk, live)
+        rho = np.sqrt(np.sum(launch * launch, axis=1))
+        live, rho = live[rho > 0.0], rho[rho > 0.0]
+        forward = dot(pk.d[live], d)
+        live, rho, forward = live[forward > 0.0], rho[forward > 0.0], forward[forward > 0.0]
+        if not live.size:
+            return []
+        rel = pk.o[live] - o
+        offset = (rel - dot(rel, d)[:, None] * d) / rho[:, None]
+        slope = (pk.d[live] / forward[:, None] - d) / rho[:, None]
+        # (a ray that starts ahead of or behind the chief ray's start, on a tilted or curved surface, is carried to its start plane)
+        offset = offset - dot(rel, d)[:, None] * slope
+        theta = float(np.max(np.sqrt(np.sum(slope * slope, axis=1))))
+        narrow = float(np.min(np.sqrt(np.sum(offset * offset, axis=1))))
+        limit = max(pk.gstate.m2x, pk.gstate.m2y) * pk.wavelength_nm * NM_TO_MM / (math.pi * pk.n)
+        waist = limit / theta if theta > 0.0 else math.inf
+        spare = pk.pupil_total / float(np.count_nonzero(pk.alive & pk.pupil_mask()))
+        surfaces = self.scene.surfaces
+        ends = {i for i in (lead, self.surface_index.get(pk.segment_start or "")) if i is not None}
+        owners = {surfaces[i].owner_id for i in ends}
+        out: list[tuple[int, float]] = []
+        for si in self.index.physical_ids:
+            surf = surfaces[si]
+            if (si in ends or si in skip or surf.owner_id in owners or surf.owner_id == pk.passes_owner
+                    or pk.medium in self.interior.get(surf.owner_id, ()) or straight.stops_light(self.scene, surf.surface_id)):
+                continue
+            away = self._off_line(surf, si, o, d, s_end)
+            if away is None:
+                continue
+            distance, stretch = away
+            geometric = max(float(np.max(np.sum((offset + s * slope) ** 2, axis=1))) for s in stretch)
+            spread = min(waist, limit * (float(pk.length[0]) + stretch[1]) / narrow if narrow > 0.0 else math.inf)
+            width2 = geometric + spread * spread
+            share = min(spare * exp_float(-2.0 * distance * distance / width2), 1.0) if width2 > 0.0 else 0.0
+            if not self.accounting.negligible(pk, power * share):
+                out.append((si, share))
+        return out
+
+    def _off_line(self, surf: SurfaceG, si: int, o: Array, d: Array, s_end: float) -> tuple[float, tuple[float, float]] | None:
+        """A lower bound of a surface's distance from the line ``o + s d`` and the stretch of ``s`` beside it within ``[0, s_end]``
+        (``None``: it lies beyond the stretch, has no bounds, or its bounds hold the line)."""
+        if surf.geometry == "plane" and not surf.walls and not apertures.bounded(support_of(surf)):
+            return None
+        nearest, first, last = math.inf, math.inf, -math.inf
+        for centre, radius in self.surface_balls(si):
+            rel = centre - o
+            along = float(dot(rel, d))
+            if along + radius <= 0.0 or along - radius >= s_end:
+                continue
+            across = rel - along * d
+            nearest = min(nearest, math.sqrt(float(dot(across, across))) - radius)
+            first, last = min(first, max(along - radius, 0.0)), max(last, min(along + radius, s_end))
+        if first > last:
+            return None
+        facing = float(dot(d, surf.normal))
+        if surf.geometry == "plane" and not surf.walls and abs(facing) > self.cfg.parallel_dot_tol:
+            # (a point of the plane lies at least the cosine of the incidence times its distance from the line's crossing off the line)
+            point = point_along_ray(o, d, float(dot(surf.origin - o, surf.normal)) / facing)
+            rel = point - surf.origin
+            outside = aperture_miss_distance(support_of(surf), float(dot(rel, surf.u_axis)), float(dot(rel, surf.v_axis)))
+            nearest = max(nearest, outside * min(abs(facing), 1.0))
+        return (nearest, (first, last)) if nearest > 0.0 else None
 
     def _ray_reach(self, pk: _Packet) -> float:
         """The directions of a beam without a valid Gaussian state: ``RAY_ENVELOPE_MARGIN`` times the widest of its live rays'."""
@@ -996,7 +1077,8 @@ class FootprintBounds:
     def _turned(self, pk: _Packet, si: int, power_W: float, radius_mm: float, reach_rad: float) -> None:
         self.out.turned_shares.append(TurnedShare(
             pk.src.source_id, pk.spectral_index, pk.wavelength_nm, pk.path_id, self.scene.surfaces[si].surface_id, power_W, pk.chief_power(),
-            pk.medium, pk.o[0].copy(), pk.d[0].copy(), radius_mm, reach_rad))
+            pk.medium, pk.o[0].copy(), pk.d[0].copy(), radius_mm, reach_rad, pk.src.coherence_group,
+            line_coherence_length_mm(pk.src, pk.spectral_index), tuple(pk.lineage), pk.scope_behind()))
 
     def surface_balls(self, si: int) -> list[tuple[Array, float]]:
         """``decisions._surface_balls`` of a surface, kept (the scene does not move during the trace)."""

@@ -598,7 +598,7 @@ def test_a_finding_at_a_single_design_angle_carries_the_point_the_tolerance_and_
     recorded = stated.local_validation.simulation.model_scope_issues[0].model_dump(mode="json", exclude_none=True)
     from os_optics.local.record import LISTING_ONLY_FIELDS
 
-    listing_only = {"details", "validity", "affected_arrivals", "affected_sampled_lines", "validity_reach"}
+    listing_only = {"details", "validity", "affected_arrivals", "affected_sampled_lines", "affected_element_beams", "validity_reach"}
     assert LISTING_ONLY_FIELDS == listing_only and "validity_reach" in issue.as_dict()
     assert not listing_only & recorded.keys() and recorded == {k: v for k, v in issue.as_dict().items() if k not in listing_only}
     # the finding's validity check: the published point as its range, the angle the light met, the setting of its tolerance

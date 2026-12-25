@@ -130,6 +130,11 @@ lens face beyond the critical angle or passes a face twice before its next refle
 notice gives the lens faces and the angles. Reduce the beam or its angle at that lens to
 obtain a bound. `CLOSED_RETURN_NOT_BOUNDED` names the surfaces the light can circulate through.
 
+An element beside a beam can turn part of it onto a rated surface. That surface's exposure lists the light
+in `turned_light`, with the surfaces that turn it (`turned_at`) and the most irradiance it can bring there. The
+bound is wide, so the rating can stay undecided even where little light arrives. Move the element in
+`turned_at` clear of the beam to remove it.
+
 ## Exit codes
 
 `project run`, `workspace run` and `validate` choose their exit code with
@@ -383,7 +388,7 @@ For the MTF, relative illumination and distortion of a lens with tilted or decen
 | `results focal-field --request FILE [RUN --monitor ID]` | Vector focal field of an ideal aplanatic objective at any numerical aperture; with a run, lit by the beams at that plane |
 | `results modulator RUN --device ID [--request FILE]` | Light a spatial light modulator of the run returns from its pixels: the focal plane of an ideal lens, directions, diffraction orders, the power through an observation plane's active area, or the reflected field on the device ([reference](../engine/RESULTS_AND_EXPORT.md#modulator-field)) |
 | `results field RUN --monitor ID` | Coherent field of a sampled-field or speckle source: irradiance, power and speckle contrast |
-| `project cavity PROJECT --components M1 M2 --wavelength-nm NM` | Stability, eigenmode and resonances of a linear cavity in a Project, and the build-up of light injected through a mirror |
+| `project cavity PROJECT --components M1 M2 --wavelength-nm NM` | Stability, eigenmode and resonances of a linear cavity in a Project, and the build-up of light injected through a mirror, also where one stop or absorbing plane cuts the source's beam before it |
 | `project thermal PROJECT --request FILE` | Focal distances, defocus and requirements at stated temperatures, with expansion of the elements and the mount ([guide](thermal.md)) |
 | `results configurations RUN` | The configurations of a Project with `configurations`, side by side; each runs into `RUN/configurations/ID` |
 | `results readings RUN --readings FILE` | Named quantities of a run read without a requirement (a metric and a target's selectors, no comparison): value, unit, state and value basis of each; `project evaluate --readings FILE` reads them in an evaluation |

@@ -304,7 +304,8 @@ MIN_PYTHON = (3, 11)
 # and a diffractive phase on a refracting face (`RefractInteraction.diffractive`; a Project without one keeps its hash) with its
 # issue codes and the sink `UNTRACED_DIFFRACTION_ORDERS`; a sample's excitation between two ends
 # (`SampleEmission.excitation_power_max_W`, `SampleEmissionLine.power_max_W`) and the sink `SOURCE_NOT_DERIVED`; a
-# radial gradient in an axial gradient-index medium (`AxialGradientIndexMaterial.gradient`).
+# radial gradient in an axial gradient-index medium (`AxialGradientIndexMaterial.gradient`); the issue code
+# `CRYSTAL_LAYER_INTERFERENCE`.
 SCHEMA_VERSION = "1.15.0"
 
 # The last release of DISTRIBUTION_NAME published on PyPI and the SCHEMA_VERSION it carries. Publishing a release sets
@@ -332,7 +333,7 @@ MODEL_VERSIONS: dict[str, str] = {
     "fresnel": "1.0",
     "gaussian_q": "1.1",
     "polarization_jones": "1.2",
-    "birefringence_uniaxial": "1.0",
+    "birefringence_uniaxial": "1.1",
     "continuous_spectrum": "1.0",
     "interference_two_beam": "1.0",
     "power_ledger": "1.2",

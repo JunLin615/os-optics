@@ -112,6 +112,10 @@ os-optics results freshness run --project project.json
 或在下一次反射前两次穿过同一表面；提示会列出透镜的各个表面和角度。减小该透镜处的光束尺寸或入射角即可得到上界。
 `CLOSED_RETURN_NOT_BOUNDED` 会列出光可能循环经过的表面。
 
+光束旁边的元件可能把一部分光转到有功率额定值的表面上。该表面的曝光结果会在 `turned_light` 中列出这部分光，
+包括使其转向的表面（`turned_at`）以及它在该处可能产生的最大辐照度。这个上界较宽，因此即使到达的光很少，
+额定值也可能无法判定。将 `turned_at` 中的元件移出光束即可消除这部分光。
+
 ## 退出码
 
 `project run`、`workspace run` 和 `validate` 通过 `--status-contract` 选择退出码规则；运行的
@@ -332,7 +336,7 @@ NPZ 内的 `uv_mm`、`weights` 和 `pixels` 均为 float64 数组。`metadata_js
 | `results focal-field --request FILE [RUN --monitor ID]` | 任意数值孔径下理想齐明物镜的矢量焦场；给出运行时，以该平面上的光束照明 |
 | `results modulator RUN --device ID [--request FILE]` | 运行中空间光调制器经其像素返回的光：理想透镜的焦平面、方向分布、衍射级次、通过观测平面有效区域的功率，或器件面上的反射场（[参考](../engine/RESULTS_AND_EXPORT.md#modulator-field)） |
 | `results field RUN --monitor ID` | 采样场或散斑光源的相干场：辐照度、功率和散斑对比度 |
-| `project cavity PROJECT --components M1 M2 --wavelength-nm NM` | Project 中线性谐振腔的稳定性、本征模和谐振，以及经腔镜注入光的共振增强 |
+| `project cavity PROJECT --components M1 M2 --wavelength-nm NM` | Project 中线性谐振腔的稳定性、本征模和谐振，以及经腔镜注入光的共振增强（光源光束在腔镜前被一个光阑或吸收面部分遮挡时也可计算） |
 | `project thermal PROJECT --request FILE` | 指定温度下的焦距、离焦量和设计要求，计入元件与支撑结构的热膨胀（[说明](thermal.md)） |
 | `results configurations RUN` | 含 `configurations` 的 Project 各配置并列比较；每个配置运行到 `RUN/configurations/ID` |
 | `results readings RUN --readings FILE` | 不设要求地读取运行中指定的量（一个指标加目标的选择器，不做比较）：每个量的值、单位、状态和值依据；`project evaluate --readings FILE` 在一次评估中读取 |

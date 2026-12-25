@@ -18,6 +18,7 @@ from os_optics.contracts import UniaxialMaterial
 from os_optics.local import json_api, lower_project, run_optical_project
 from os_optics.native_library import NativeComponentError, add_to_project, build_native_model, describe_native_class
 
+from anisotropic_interface import PlaneWave, cross, isotropic_eps, uniaxial_eps
 from local_helpers import ALONG_X, POWER_W, plane, project, source
 
 WAVELENGTH = 633.0
@@ -139,8 +140,10 @@ def test_the_glan_foucault_passes_the_extraordinary_wave_with_the_exact_fresnel_
 
 
 def test_the_glan_taylor_passes_light_polarized_along_its_axes() -> None:
-    """Axes along local X (design Y): the transmitted beam is the design-Y polarized half; its power is the p-polarized gap
-    transmission to within the stated face approximation (warned)."""
+    """Axes along local X (design Y): the transmitted beam is the design-Y polarized half; its power is the exact
+    transverse-magnetic transmittance of the gap's two faces (axes in the plane of incidence, ``anisotropic_interface``). The run
+    states the range the 0.02 mm gap's interference gives, the Airy formula's with the two faces' equal reflectance ``R``: the
+    traced single passage ``(1 - R)^2`` (0.883) lies in a gap transmission from ``((1 - R) / (1 + R))^2`` (0.785) to 1."""
 
     build = build_native_model("polarizer.glan", CLASSES_CRYSTAL["polarizer.glan"])
     request = lower_project(place(build), catalog=None).request
@@ -150,18 +153,22 @@ def test_the_glan_taylor_passes_light_polarized_along_its_axes() -> None:
     assert result.power_budget.conserved
     (through,) = outputs(result)
     angle = math.radians(float(build.design["gap_angle_deg"]))
-
-    def t_p(n1: float, n2: float, cos_i: float) -> float:
-        sin_t = n1 / n2 * math.sqrt(1.0 - cos_i * cos_i)
-        cos_t = math.sqrt(1.0 - sin_t * sin_t)
-        return 1.0 - ((n2 * cos_i - n1 * cos_t) / (n2 * cos_i + n1 * cos_t)) ** 2
-    reference = 0.5 * POWER_W * t_normal(N_E) ** 2 * t_p(N_E, 1.0, math.cos(angle)) * t_p(1.0, N_E, math.sqrt(1.0 - (N_E * math.sin(angle)) ** 2))
-    assert through.beam.power_W == pytest.approx(reference, rel=0.05)
+    # (the beam along z, the optic axes along x, the gap's normal at A_g from the beam)
+    eps, normal = uniaxial_eps(N_O, N_E, (1.0, 0.0, 0.0)), (-math.sin(angle), 0.0, math.cos(angle))
+    out = cross(PlaneWave(np.array([0.0, 0.0, N_E]), np.array([1.0, 0.0, 0.0], dtype=complex)), normal, eps, isotropic_eps(1.0))
+    (crossing,) = out.transmitted
+    back = cross(crossing, normal, isotropic_eps(1.0), eps)
+    gap = out.share(crossing) * max(back.share(w) for w in back.transmitted)
+    assert through.beam.power_W == pytest.approx(0.5 * POWER_W * t_normal(N_E) ** 2 * gap, rel=1e-9)
+    (issue,) = [i for i in result.issues if i.code == "CRYSTAL_LAYER_INTERFERENCE"]
+    reflectance = 1.0 - math.sqrt(gap)
+    assert gap * issue.numerical_context["power_factor_min"] == pytest.approx(gap / (1.0 + reflectance) ** 2, rel=1e-4)
+    assert gap * issue.numerical_context["power_factor_max"] == pytest.approx(1.0, rel=1e-4)
     j = through.beam.polarization
     e1, e2 = np.array(through.beam.basis.e1), np.array(through.beam.basis.e2)
     field = complex(*j.ex) * e1 + complex(*j.ey) * e2
     assert abs(field[1]) / np.linalg.norm(field) == pytest.approx(1.0, abs=1e-9)  # along design Y = local X
-    assert "BIREFRINGENT_INTERFACE_APPROXIMATE" in {i.code for i in result.issues}
+    assert "BIREFRINGENT_INTERFACE_APPROXIMATE" not in {i.code for i in result.issues}
 
 
 def test_a_glan_polarizer_needs_a_negative_crystal_and_a_gap_angle_in_the_window() -> None:

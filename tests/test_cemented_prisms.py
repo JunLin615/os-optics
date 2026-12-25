@@ -81,10 +81,11 @@ def test_a_wollaston_prism_sends_the_two_polarizations_to_either_side_by_snells_
     assert design_separation == pytest.approx(float(build.design["separation_deg"]), abs=1e-8)
     assert separation == pytest.approx(design_separation, rel=1e-3)
     assert separation == pytest.approx(2.0 * math.degrees(math.asin((N_O - N_E) * math.tan(math.radians(THETA_DEG)))), rel=0.01)
-    # each half of the 45-degree input, within the face approximation the run states (prism A's axis lies in the plane of incidence)
+    # each half of the 45-degree input (prism A's axis lies in the plane of incidence at the joint: tests/test_crystal_interface.py
+    # holds the exact powers of such a face)
     for arrival in beams:
         assert arrival.beam.power_W == pytest.approx(0.5 * POWER_W * 0.9, rel=0.05)
-    assert "BIREFRINGENT_INTERFACE_APPROXIMATE" in {i.code for i in result.issues}
+    assert "BIREFRINGENT_INTERFACE_APPROXIMATE" not in {i.code for i in result.issues}
 
 
 def test_a_rochon_prism_passes_one_polarization_undeviated() -> None:

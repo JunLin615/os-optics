@@ -57,7 +57,8 @@ handle this runtime does not hold is refused with ``EVALUATION_HANDLE_UNKNOWN`` 
 memory: a restarted host process holds none.
 
 Modulator patterns: a Project whose modulator shows a ``FILE`` pattern (``os_optics.local.patterns``) needs the pattern
-file's bytes. ``check_project``, ``run_project``, ``evaluate_project`` and ``prepare_evaluation`` take them as
+file's bytes. ``check_project``, ``run_project``, ``evaluate_project``, ``prepare_evaluation``, ``linear_optical_network``,
+``thermal_sweep``, ``cavity_analysis`` and the ``workspace_*`` calls that check or run the Project take them as
 ``pattern_files``, the ``{file name: bytes}`` file map of the call (from a Python host ``check_project`` and
 ``evaluate_project`` also take ``pattern_dir``, and a Project given as a file path finds them in its directory); a missing, altered or unsuitable file is refused with its
 ``MODULATOR_PATTERN_*`` code, and ``run_project`` returns each pattern file among its run ``files``.
@@ -245,7 +246,7 @@ Project's own temperature), ``evaluation`` (the ``evaluate_project`` reply), ``p
 There is no verdict over the temperatures. ``held_constant`` names every material and part without the data to change. A request
 that does not fit gives ``THERMAL_SWEEP_INVALID`` with ``problems``.
 
-``cavity_analysis(document, request)``: a linear cavity of placed mirrors (``os_optics.local.cavity``): ``request``
+``cavity_analysis(document, request, pattern_files=None)``: a linear cavity of placed mirrors (``os_optics.local.cavity``): ``request``
 ``{"components": [end mirror, ..., end mirror], "wavelength_nm", "axis"?, "reflectances"?: {instance_id: R}, "transmittances"?: {end mirror: T},
 "round_trip_loss"?, "input_beam"?: {"waist_radius_mm", "waist_radius_y_mm"?, "waist_after_reference_mm"}, "polarization"?: "ORDINARY" |
 "EXTRAORDINARY" (the eigen-polarization of the cavity's crystals) | "S" | "P" (relative to the tilted mirrors' common plane of incidence), "injection"?: {"power_w" | "source_id", "beam": "EIGENMODE" | "INPUT_BEAM" | "SOURCE",
@@ -302,9 +303,9 @@ changes nothing: ``{"ok": False, "error": {"code": "WORKSPACE_OPERATION_REFUSED"
   ``workspace_update_project(workspace, {project})`` (-> ``result``: ``removed_group_members``,
   ``removed_instance_members``: deleted instance members, which their instances keep as edits,
   ``restored_instance_members``: deleted members added back), ``workspace_batch(workspace, {operations: [{kind,
-  request, module}]})``;
+  request, module}]})``; each of these takes the Project's modulator pattern files as a last argument, ``pattern_files``;
 * ``workspace_export_module(workspace, descriptor)`` -> ``{"ok", "module", "module_digest"}``;
-* ``workspace_run(workspace, options=None)`` (``{view_settings, include_files}``) -> ``{"ok", "workspace",
+* ``workspace_run(workspace, options=None, pattern_files=None)`` (``{view_settings, include_files}``) -> ``{"ok", "workspace",
   "workspace_digest", "status", "validation", "summary", "local_validation", "files"?}``;
   ``workspace_record_validation(workspace, {local_validation, design_projection_hash})`` records a run made elsewhere;
 * ``workspace_status(workspace)`` -> ``{"ok", "status"}`` (validations with ``CURRENT`` / ``HISTORICAL`` freshness and
@@ -340,6 +341,7 @@ from ..interop import entry_ids as interop_entry_ids
 from ..interop import interop_catalog as _interop_catalog
 from ..interop import interop_entry as _interop_entry
 from ..composition.json_wrappers import (  # noqa: F401  (the composition calls of this API)
+    PATTERN_FUNCTIONS,
     WORKSPACE_FUNCTIONS,
     workspace_batch,
     workspace_export_module,
@@ -467,7 +469,7 @@ api_method = API_METHODS.method
 for _name, _function in WORKSPACE_FUNCTIONS.items():
     if _function.__name__ != _name:  # pragma: no cover - the composition table names each function by its own name
         raise RuntimeError(f"WORKSPACE_FUNCTIONS names {_function.__name__} {_name}")
-    API_METHODS.add(_function, "workspace")
+    API_METHODS.add(_function, "workspace", file_map="pattern_files" if _name in PATTERN_FUNCTIONS else None)
 LOCAL_RUN_ERROR = "LOCAL_RUN_ERROR"
 ASSEMBLY_PACKAGE_INVALID = "ASSEMBLY_PACKAGE_INVALID"
 ASSEMBLY_SCHEMA_KIND = "assembly-validation"
@@ -737,9 +739,16 @@ def capabilities() -> dict[str, Any]:
                                                       "BOUNDED over every detuning, SOURCE_NOT_SINGLE_FREQUENCY",
                                                       "a beam wider than a third of the input mirror's clear radius: BOUNDED as light not "
                                                       "resolved, INPUT_BEAM_CLIPPED",
-                                                      "a source whose light meets anything on its way to the input mirror: BOUNDED by the "
-                                                      "traced arriving power, CAVITY_SOURCE_UNSUPPORTED"],
-                                          "out_of_model": ["a tilted or offset input beam; a plane-plane (marginal) cavity's eigenmode and "
+                                                      "a source whose light meets a lens, a window or more than one screen on its way to the input "
+                                                      "mirror: BOUNDED by the most power that can arrive, CAVITY_SOURCE_UNSUPPORTED"],
+                                          "screens": "one opaque screen that cuts a source's beam before the input mirror (a stop with a round or "
+                                                     "rectangular opening and plate, an absorbing plane's active area), normal to the beam: the "
+                                                     "powers of the cut beam's content in the cavity's modes, odd orders included; the injected power BOUNDED "
+                                                     "between the least that must arrive and all the light behind the screen",
+                                          "out_of_model": ["a declared transverse mode order of a source: no field states it. HG_mn has M^2 = 2 m + 1 "
+                                                           "and 2 n + 1 along its axes; a source with that M^2 has the powers bounded for any mode "
+                                                           "content (SOURCE_NOT_FUNDAMENTAL_MODE)",
+                                                           "a tilted or offset input beam; a plane-plane (marginal) cavity's eigenmode and "
                                                            "build-up"]},
                             "target_metrics": dict(CAVITY_METRICS), "target_metric_units": dict(CAVITY_METRIC_UNITS)},
         "interop_catalog": {"schema": INTEROP_SCHEMA, "schema_version": INTEROP_SCHEMA_VERSION, "entries": interop_entry_ids(),
@@ -3039,9 +3048,9 @@ def _engine_request_document(document: Any) -> Any:
     return None
 
 
-@api_method("analysis")
-def linear_optical_network(document: Any, options: Any = None, configuration_id: str | None = None, *,
-                           catalog: Any = None, pattern_files: Any = None, pattern_dir: Any = None) -> dict[str, Any]:
+@api_method("analysis", file_map="pattern_files")
+def linear_optical_network(document: Any, options: Any = None, configuration_id: str | None = None, pattern_files: Any = None, *,
+                           catalog: Any = None, pattern_dir: Any = None) -> dict[str, Any]:
     """The linear optical network of a Project (module docstring): ``{"ok": True, "network", "contract_hash"}``.
 
     ``document``: a Project document (as ``check_project`` takes it) or an Engine request; ``options``: ``{"wavelength_nm",
@@ -3049,9 +3058,9 @@ def linear_optical_network(document: Any, options: Any = None, configuration_id:
     of the one the Project pins (Python hosts; the browser installs its catalog with ``install_catalog``);
     ``configuration_id`` (``project network --configuration``): the configuration to export, of a Project that declares
     configurations (named in the reply as ``configuration_id``; ``CONFIGURATION_UNKNOWN`` for an id it does not declare);
-    the export equals that of the configured Project given as a Project of its own. ``pattern_files`` / ``pattern_dir``
-    (Python hosts; ``project network --pattern-dir``): where the Project's ``FILE`` modulator patterns are read from, as
-    for ``check_project`` (a Project given as a file path finds them beside it)."""
+    the export equals that of the configured Project given as a Project of its own. ``pattern_files``
+    (``{file name: bytes}``) and ``pattern_dir`` (Python hosts; ``project network --pattern-dir``): where the Project's ``FILE``
+    modulator patterns are read from, as for ``check_project`` (a Project given as a file path finds them beside it)."""
 
     from ..network import NetworkExportError
     from .network import export_linear_optical_network, export_request_network
@@ -3148,15 +3157,17 @@ def paraxial_analysis(document: Any, request: Any, *, catalog: Any = None) -> di
         return _error(exc.problems)
 
 
-@api_method("analysis")
-def thermal_sweep(document: Any, request: Any, *, catalog: Any = None) -> dict[str, Any]:
-    """One design at stated temperatures (module docstring; ``os_optics.local.thermal``)."""
+@api_method("analysis", file_map="pattern_files")
+def thermal_sweep(document: Any, request: Any, pattern_files: Any = None, *, catalog: Any = None, pattern_dir: Any = None) -> dict[str, Any]:
+    """One design at stated temperatures (module docstring; ``os_optics.local.thermal``). ``pattern_files``: ``{file name: bytes}`` of
+    the Project's ``FILE`` modulator patterns, which an evaluation at each temperature reads (``check_project``)."""
 
     from .thermal import ThermalError
     from .thermal import thermal_sweep as analyse
 
     try:
-        sweep = analyse(document, request, catalog=catalog)
+        files, pattern_dir = _pattern_sources(pattern_files, document, pattern_dir)
+        sweep = analyse(document, request, catalog=catalog, pattern_files=files, pattern_dir=pattern_dir)
     except ThermalError as exc:
         return {"ok": False, "error": exc.as_dict()}
     except EvaluationPlanError as exc:
@@ -3202,16 +3213,18 @@ def cold_stop(document: Any, request: Any, *, configuration_ids: list[str] | Non
     return {"ok": True, "analysis": doc.model_dump(mode="json", by_alias=True)}
 
 
-@api_method("analysis")
-def cavity_analysis(document: Any, request: Any, *, catalog: Any = None) -> dict[str, Any]:
+@api_method("analysis", file_map="pattern_files")
+def cavity_analysis(document: Any, request: Any, pattern_files: Any = None, *, catalog: Any = None, pattern_dir: Any = None) -> dict[str, Any]:
     """Stability, eigenmode, Gouy phase, free spectral range, finesse and mode matching of a linear cavity (module docstring;
-    ``os_optics.local.cavity``)."""
+    ``os_optics.local.cavity``). ``pattern_files``: ``{file name: bytes}`` of the Project's ``FILE`` modulator patterns, which the
+    trace of the source ``injection.source_id`` reads."""
 
     from .cavity import CavityError
     from .cavity import cavity_analysis as analyse
 
     try:
-        return {"ok": True, **analyse(document, request, catalog=catalog).model_dump(mode="json", by_alias=True)}
+        files, pattern_dir = _pattern_sources(pattern_files, document, pattern_dir)
+        return {"ok": True, **analyse(document, request, catalog=catalog, pattern_files=files, pattern_dir=pattern_dir).model_dump(mode="json", by_alias=True)}
     except CavityError as exc:
         return {"ok": False, "error": exc.as_dict()}
     except LocalRunError as exc:

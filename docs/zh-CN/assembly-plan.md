@@ -147,7 +147,7 @@ os-optics assembly plan edit plan --op '{"op": "move_optic", "item_id": "opt-2",
 
 推导得到的发现项（例如 `MOUNT_NOT_FOUND`）会一直保留在其部件上，直到某个操作改变该部件的放置、夹持或供应方式：`set_purchase` 和 `pin` 会保留它们。`revert_to` 会连同目标修订版的决定一起恢复该修订版记录的发现项。要清除这类发现项，请安装能夹持该部件的硬件，或用 `--from` 重新推导方案。
 
-移动光学元件会改变 Project，因此绑定到方案的光学结果失效。编辑报告 `project_changed` 和 `run_freshness`，状态显示 `optics_results: STALE`。`os-optics assembly plan run-optics PLAN --out RUN_DIR` 在你的电脑上运行 Project 并绑定新的运行，结果重新变为 `CURRENT`。
+移动光学元件会改变 Project，因此绑定到方案的光学结果失效。编辑报告 `project_changed` 和 `run_freshness`，状态显示 `optics_results: STALE`。`os-optics assembly plan run-optics PLAN --out RUN_DIR` 在你的电脑上运行 Project 并绑定新的运行，结果重新变为 `CURRENT`。方案不保存调制器的图案文件（`.npy`）：用 `--pattern-dir DIR` 指定其所在目录。
 
 ## 预览、查看与绘图
 

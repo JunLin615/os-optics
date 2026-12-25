@@ -1293,22 +1293,49 @@ normal), `A = 1/n_o²`, `B = 1/n_e²`:
   (the ray path is stationary, so the change of `K` with `λ` does not enter to first order), its dispersion
   `λ³/(2π) ∂²n/∂λ²|θ cos ρ` at the same fixed geometry, as for an isotropic medium.
 
-Power at a face: the incident field, taken transverse to its wave normal, is split on the orthonormal pair `(u_o, u_e)`
-(`u_o` the ordinary outgoing wave's field projected transverse to the incident wave normal); each part passes with the
-isotropic Fresnel transmittance (or the face coating's) at the outgoing wave's index for its own share of `s` and `p`, the
-reflection takes the rest (the face conserves power exactly) and is split again on the reflected waves' pair. This is the
-exact plane-wave result at normal incidence for every optic-axis direction (each eigenwave's tangential fields then obey the
-isotropic boundary conditions at its own phase index) and at every angle where each crystal's axis is perpendicular to
-the plane of incidence (s light meets `n_e` only, p light `n_o` only). Elsewhere it is an approximation: against the exact
-4 × 4 boundary solution (calcite, `tests/test_birefringent_crystals.py`) the wave powers differ by at most about 2.6e-4 of
-the incident power per degree of incidence up to 10°, 0.023 at 30°; a face met beyond `birefringent_interface_warn_aoi_deg`
-(2°) warns `BIREFRINGENT_INTERFACE_APPROXIMATE` once per face.
+Power at a bare face ([crystal_interface.py](../../src/os_optics/optics/polarization/crystal_interface.py)): Maxwell's boundary
+conditions. With `H = K × E` the two tangential components of `E` and of `H` are continuous, four linear equations for the
+amplitudes of the two transmitted and two reflected waves (ordinary and extraordinary in a crystal, `s` and `p` in an isotropic
+medium). A wave without a real normal component is evanescent and enters the solution with its complex wave vector
+(ordinary field `c × K`, extraordinary field `n_o² c − K (K·c)`); it carries no power. A wave of unit field `f` carries
+`|a|² |K·N − (f·N)(f·K)|` through the face. The split is exact for plane waves at every axis direction and incidence, for
+light entering, leaving and crossing between crystals. A share below 1e-24 of the incident power is rounding and reads zero. Reference
+(`tests/test_crystal_interface.py`, a separate 4 × 4 solver in Berreman's form): more than 800 random faces, each wave's share to 1e-11, and
+Glan-Taylor, Glan-Foucault, Wollaston and Rochon prisms and prisms of skew axes met 3° and 8° out of their plane: every passed,
+leaked and rejected beam's direction to 1e-11 and its power to 1e-7 of itself. Two coherent waves
+that leave a plate obliquely along one direction have orthogonal fields only where the axis lies in or across the plane of
+incidence; elsewhere the light's power differs from the sum of the two beams' powers by a cross term of unknown phase (calcite, 400
+random axes and polarizations: up to 0.003 of it at 10° and 0.024 at 30°), warned beyond 2° as `BIREFRINGENT_INTERFACE_APPROXIMATE` with its largest share
+(`cross_term_share_max`, the largest of the beams met at that face; a plate's faces may be up to 0.01 rad from parallel). A wave a bare
+face transmits only below the line's negligible level does not take the path from the light the face reflects: a totally reflected wave that leaks
+goes on as the reflected beam. The power of a beam is its chief ray's: the
+leakage a beam's own divergence adds where its chief ray has none (a Glan prism met in its plane) is not in it.
+
+Power at a coated face: a coating states `s` and `p` powers, not its layers, so there are no conditions to solve. The incident
+field, taken transverse to its wave normal, is split on the orthonormal pair `(u_o, u_e)` (`u_o` the ordinary outgoing wave's
+field projected transverse to the incident wave normal); each part passes with the coating's transmittance for its own share of `s`
+and `p`, the reflection takes the rest (the face conserves power exactly) and is split again on the reflected waves' pair.
+The split is exact at normal incidence for every optic-axis direction and at every angle where each crystal's axis is perpendicular
+to the plane of incidence. Elsewhere it is an approximation; a coated face met beyond `birefringent_interface_warn_aoi_deg` (2°)
+warns `BIREFRINGENT_INTERFACE_APPROXIMATE` once per face.
+
+A thin isotropic layer between two parallel bare crystal faces (a Glan prism's air gap, a joint's cement; up to 1 mm) is crossed once: the
+trace follows the light's single passage, and the light reflected at its second face is a reflection of that face like any other. Coherent light
+interferes in the layer. Its thickness is not known to a fraction of the wavelength, so the run states the range of the passed
+power over every phase `z = e^{iφ}` of the layer's round trip in one `CRYSTAL_LAYER_INTERFERENCE` warning per beam that crosses the layer (two for a gap both crystal waves pass), over all of the source's
+spectral lines:
+`power_factor_min` and `power_factor_max` multiply the beam's stated power (of the stronger wave where it enters the second crystal as two). The field at the second face is `(1 − z M)⁻¹ v`, `v` the
+once-crossing field and `M` the 2 × 2 product of the two faces' reflections; for one polarization this is the Airy factor
+`1/|1 − z r₁r₂|²`. The range is the full one, for reflections that overlap; it is not stated for a line whose coherence length is under a
+third of the round trip `2 n d cos θ`. Reference: the layer's exact transfer matrix scanned over one fringe of its thickness
+(`tests/test_crystal_interface.py`, 1e-3), the Airy factors of both waves of a positive crystal (1e-3) and fringes far narrower than a
+degree (3e-3).
 Along the optic axis (the wave normal within `AXIAL_SIN_TOL` = 1e-6, sine, of it) the two waves are one: both have the index
 `n_o` and the same wave vector and ray, and every field transverse to the axis is an eigenwave. The light crosses such a face as
 at an isotropic medium of index `n_o` and travels on as one wave carrying its whole field (`crystal_mode` `ORDINARY`), split
 only where it leaves into a crystal whose axis is not along it (a Rochon prism's second prism). Within the band the waves'
 indices differ by at most `|n_o³ (1/n_e² − 1/n_o²)| / 2 · AXIAL_SIN_TOL²` (2e-13 for calcite) and the extraordinary ray walks
-off by at most `|n_o²/n_e² − 1| · AXIAL_SIN_TOL`. Its Gaussian beam has parts of both kinds (`D_o = 1/n_o`, `D_e = n_o/n_e²`),
+off by at most `|n_o²/n_e² − 1| · AXIAL_SIN_TOL` (at the band's edge the powers behind the next face are off by up to about 5e-8 of themselves). Its Gaussian beam has parts of both kinds (`D_o = 1/n_o`, `D_e = n_o/n_e²`),
 carried with their mean and half their difference as the stated error. Reference (`tests/test_crystal_axis_along_beam.py`,
 an independent 4 × 4 plane-wave boundary solver): the catalog Rochon rolled (eight rolls, and the bench at eight turns the solids check accepts), and the
 source frame rolled, give each beam's direction, power and field to 1e-12. Outside the band the waves are split on the crystal's own basis and traced apart.
@@ -1353,7 +1380,7 @@ Two `SURFACE_SET` members of a unit whose plane body faces face each other are j
 medium on its front side, so light crosses from one crystal into the other by the face rule above (a Wollaston or Rochon
 interface between two crystals cut differently). A cement joint keeps both faces, parallel and more than 1e-6 mm and at most
 1 mm apart, with the declared isotropic cement between them: light is refracted (or totally reflected: the Glan-Thompson's
-ordinary wave) at each face of the layer; the layer's thin-film interference is not modelled. Faces that do not meet as
+ordinary wave) at each face of the layer; the layer's thin-film interference is stated as a range between two crystals (above). Faces that do not meet as
 declared are refused when the unit is compiled (`OPTICAL_MODEL_INVALID`). References (`tests/test_cemented_prisms.py`): the
 Wollaston's and Rochon's exit directions against the vector Snell law at the joint and the exit face (1e-12; every wave there
 travels perpendicular to or along its crystal's optic axis, so its index does not depend on its direction), the
@@ -2942,18 +2969,45 @@ resonance (`local/cavity_build_up.py`):
   alone); `P` is the power the trace delivers to `M1`'s coating (after `M1`'s own substrate surfaces, e.g. the Fresnel loss of an
   uncoated back face). How the light reaches the mirror is a condition of the injection quantities alone: the cavity's own
   quantities are those of the request without the source. With anything else on the way (a stop, a lens, a window; an observation
-  plane only records), a source off the axis or one that is not a single-line Gaussian beam, the beam at the mirror is not the
+  plane only records; one opaque screen is computed, below), a source off the axis or one that is not a single-line Gaussian beam, the beam at the mirror is not the
   source's (`CAVITY_SOURCE_UNSUPPORTED`): mode matching and the mode fractions are `OUT_OF_MODEL_SCOPE`, the injected power is the
   traced arriving power, and the seven powers are `BOUNDED` from zero by it as light not resolved. Where the light does not reach
   the mirror, or one of the elements' model conditions fails on the source's path (`local/validity.py` on its pupil rays): part of
   the beam meeting an element its chief ray misses (`BEAM_PARTIALLY_INTERCEPTED`, the message stating the share of the equal-power
   pupil samples it takes), light leaving an element through its edge -- the chief ray's power counts the whole beam there --, the
-  arriving power is not known either and the injected power and the seven powers are `OUT_OF_MODEL_SCOPE`.
+  arriving power is not known: it is `BOUNDED` (`PROVEN`) between zero and the source's power (every element on the way is passive),
+  or what the first screen in the beam lets through, and the seven powers follow. Light that does not arrive for another reason
+  leaves them `OUT_OF_MODEL_SCOPE`.
   `arrays.injection.traced_arrival` records the emitted and arriving power, the path, the elements met and the conditions found.
+  The trace reads the Project's `FILE` modulator patterns (beside a Project given as a path, or `pattern_files` of `cavity_analysis`);
+  where nothing could be traced, for one because a pattern file is missing, `arriving_W` is `null` and the problem says so.
   Open: carrying the beam through coaxial elements before the mirror. That test reads
   the pupil samples, with their detection limit (P1, partial interception: an edge beyond the outermost ring, about 1.14 beam
-  radii from the chief ray at the default 8 x 12, takes up to about 1 % of the beam unseen; a stop 1.2 / 1.5 beam radii from the
-  axis, 0.8 / 0.13 % of the beam, leaves the injection as without it).
+  radii from the chief ray at the default 8 x 12, takes up to about 1 % of the beam unseen); the screens below are not found by the
+  samples but by their geometry.
+* One opaque screen in the source's beam (`local/cavity_screen.py`): an aperture stop with a round or rectangular opening and plate
+  (no sample), or the active area of an absorbing observation plane, in the surrounding medium between the source and `M1`, normal to
+  the beam, every radius and half width at least 10 wavelengths (below that the injected power is bounded by the source's). Its edge may lie beside the chief ray or across it. Kirchhoff's thin
+  screen: behind it the field is the source's in the open part `A` and zero elsewhere. Free space and `M1`'s substrate keep overlap
+  integrals, so the content is taken in the screen's plane with the eigenmode carried back there:
+  `c_mn = ∫∫_A e(x, y) conj(u_m(x) u_n(y)) dx dy`; `p = ∫∫_A |e|²` is the open share, `P p` (times what `M1`'s substrate passes) the
+  power behind the screen and `|c_mn|² / p` the fractions, odd orders included. The integrals run over chords by Gauss-Legendre
+  panels; the whole-plane integral must equal the closed form of the uncut beam within 1e-10, and the order is halved where a side
+  needs more than 4096 nodes. A sharp edge's series converges slowly (a stop that takes a quarter of the beam leaves 5 % above order
+  10, 2 % above order 60), so the powers are lower bounds with a `PROVEN` interval; the light not resolved counts from zero at the
+  lower end, because the edge may diffract it beside `M1` or onto a further screen. For the same reason the injected power is `BOUNDED`
+  (`PROVEN`) between the least that must arrive and all the power behind the screen (its value, an `UPPER_BOUND`; `KNOWN` where the two
+  are a negligible share apart). The least is the larger of the resolved modes' power, which arrives, and `P (1 - 2 s)`, `s = 1 - p` the
+  share the screen takes: the light behind it is the uncut beam, which arrives, less the part taken, and only that part's `s` can miss (`M1`'s
+  finite clear radius is counted: `(√s + exp(-(a/w)²))²`). The build-up, transmission and reflection, ratios to it, hold for every power
+  in that range. A cut of power share `s` changes a mode's amplitude by up to `√s`, so `negligible_power_fraction` does not decide
+  whether a screen counts: only a screen with no edge within 5 radii of the beam's axis (at most `e⁻⁵⁰` of the power) changes
+  nothing; one of them behind the cut must also be 5 radii `w √(N + 1)` clear of the resolved modes. A plane at the source's own
+  position is not met: the light starts behind it, as in the trace. Two screens in the beam, or one in a beam whose radius at `M1` is
+  above a third of its clear radius, are not computed: the injected power is bounded from zero by what the first screen lets through.
+  A tilted screen, one with another shape of opening and one behind a lens are left to the trace as any other element (above).
+  `arrays.injection.traced_arrival.screen` names the screen, its place and its open share;
+  `arriving_at_most_W` is the bound where the arriving power is not known.
   The injected beam is the source's own TEM00 beam (waist and position from its model; an astigmatic one with its axes along the
   sections) carried through `M1`'s substrate by the paraxial matrix of its spherical faces (gaps `t / n`, faces `(n2 - n1) / R`) to the
   reference plane; its mode matching is reported (`mode_matching_efficiency`) and its HG content used. A stated `input_beam` must equal
@@ -2986,7 +3040,8 @@ resonance (`local/cavity_build_up.py`):
 * A failed source or beam condition selects the bound that still holds (the condition is the powers' `reason`, its numbers a row
   of the injection model's `validity`): a pulsed source, or one whose linewidth is above `injection.source_linewidth_fraction_max`
   (default 0.01) of the cavity's (`SOURCE_NOT_SINGLE_FREQUENCY`): bounded over every detuning, each spectral component sitting at
-  some detuning; a source with `M² > 1` (`SOURCE_NOT_FUNDAMENTAL_MODE`) or an injected beam whose radius at the reference plane is
+  some detuning; a source with `M² > 1` (`SOURCE_NOT_FUNDAMENTAL_MODE`; a source declares no transverse mode order -- `HG_mn` has
+  `M² = 2m + 1` and `2n + 1` along its axes, and the bound holds for it, reached on that mode's resonance) or an injected beam whose radius at the reference plane is
   above `1 / aperture_over_mode_min` of `M1`'s clear radius (`INPUT_BEAM_CLIPPED`): all the light is light not resolved, bounded
   from zero.
 * Out of the model: an unstable or marginal cavity (no eigenmode: `OUT_OF_MODEL_SCOPE` with its reason); a tilted or offset input
@@ -3016,10 +3071,14 @@ half the linewidth; complex field sums for the reflection; the round-trip phase 
 content of waist, position and combined mismatches against overlap integrals by quadrature (Hermite polynomials) and the closed form
 `(2 w0 w / (w0² + w²))²`; the LG content against radial overlap integrals (Laguerre polynomials); Gouy-shifted resonances; the
 confocal cavity's even orders resonating together; bounds that contain the higher-order result. `tests/test_cavity_injection_scope.py`:
-the power a stop passes `P (1 - exp(-2 a²/w²))` (the refusal's traced power), the Fresnel loss `((n - 1)/(n + 1))²` of the input
+the power a stop passes `P (1 - exp(-2 a²/w²))` and the overlap of two Gaussians over its opening in closed form, the Fresnel loss `((n - 1)/(n + 1))²` of the input
 mirror's back face and the beam through its substrate by hand-written ABCD matrices, the source's mode matching by the closed-form
 overlap of two Gaussian beams, Malus's law for the crystal families, the Airy range over every detuning, the unresolved fraction against
 the listed fractions summed in rationals, the lossy input mirror's matching reflectance against complex field sums.
+`tests/test_cavity_screen.py`: a straight edge's mode content by the error function of a complex argument (also behind a hand-written
+ABCD substrate) and by quadrature; a round rim's by carrying the cut field to the input mirror with the Fresnel transfer function and
+projecting it there; the interval from order 10 against projections up to order 40; cuts below the negligible level against the closed form over a disc;
+the injected power behind a small opening against the encircled energy of the Airy pattern; a pure `HG_n0` inside the `M² > 1` bound.
 
 ### Independent references
 
@@ -3126,13 +3185,20 @@ their phase come from the pupil (below; values beyond the map's Nyquist frequenc
 **MTF from pairs of pupil points.** Every MTF, per line and polychromatic, is the autocorrelation of the pupil's field, `H(f) = Σ_j ΔΩ_j E(s_j) E*(s_j − λf/n) / Σ_j ΔΩ_j |E(s_j)|²`
 over the rays' directions `s_j` ([`PupilField`](../../src/os_optics/results/imaging_otf.py)). No map of the point image enters, so no light is missing at any frequency
 and `H(0) = 1`. A smooth map from directions to the launch grid finds the three rays around `s_j − λf/n`. Each is continued to that direction along its own optical path to first
-order, and the field is linear between them. A cell without a ray holds no light. At a `launch_grid` of 128 the error against the exact overlap is below 1e-3 at every frequency for a
+order, and the field is linear between them.
+
+A second trace finds the pupil's rim within the cells of the launch grid ([`rim_grid`](../../src/os_optics/results/imaging_trace.py)). Every cell with an arriving ray beside one
+without, or the other way round, gets 16 more rays, none two in one of its 16 columns or rows. Two such cells overlap by the points lit in both: exactly to a sixteenth of a cell at a shift by whole cells, linearly
+between. A cell whose own ray is dark takes the mean direction, place and optical path of its lit points, and the field of the lit cells beside it. The spot, the wavefront and the point image keep
+one ray per cell. Where the second trace cannot be had (its rays leave a coating's data, or take another route) a cell counts whole or not at all.
+
+At a `launch_grid` of 128 the error against the exact overlap is below 1e-3 at every frequency for a
 round pupil, for a square one and a 4:1 slit whose edges lie on the borders of launch cells, along either image axis or oblique to them and with 1.5 waves of defocus, and below 2e-3 with a cross of vanes
 a sixteenth of the diameter wide ([tests](../../tests/test_imaging_pupil_shapes.py)).
 
-What remains comes from the staircase the ray grid makes of an edge, and falls as the grid grows. The rays place a straight edge along the grid only to within half a launch cell, which moves the MTF by up to
-half a cell over the pupil's half width: 0.011 for that square at 128, 0.033 across the slit. An edge oblique to the grid loses light at shifts along it: 0.005 for the square and 0.014 for the slit.
-Doubling `launch_grid` can leave an edge where it was, so a small `convergence.difference` does not exclude this error. `arrays.<field>.psf.transfer` says `PUPIL_PAIRS`.
+An edge anywhere between the launch cells, along the grid or at 10° or 45° to it, leaves up to 0.0024 for the square and 0.0062 for the slit at 128. The largest errors lie where the overlap across the slit ends: a line
+between two whole-cell shifts cannot follow that corner. With whole cells the same slit was 0.028 off. An obstruction thinner than a cell that no launched ray meets stays unseen.
+`arrays.<field>.psf.transfer` says `PUPIL_PAIRS`.
 
 **Light beyond the map.** Where the rays are too few for that smooth map or lie on too few rows (a slit two rays wide), or the pupil folds onto itself, `transfer` says `POINT_IMAGE_MAP` and the MTF is the transform of the point
 image's map. The rays fix the whole power, so the share `m` that the samples leave out is known: about 1 % of the light on the default map of a round pupil, and
@@ -4314,7 +4380,10 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   Light that a surface beside a traced beam's chief ray turns out of the beam (`TURNED_LIGHT`; a mirror, a lens or plate face, a
   splitter, a grating) is bounded instead (`validation/turned_light.py`). The tracer records at most how much of the beam
   meets that surface, `S`: the cell bound of the beam's share above, the whole beam for a curved surface or a face its pupil rays
-  meet without a valid Gaussian state. The other faces of the element the chief ray meets or comes from, and of the body it travels
+  meet without a valid Gaussian state. A face that no pupil ray of such a beam meets takes `N / N_live exp(-2 D^2 / w^2)` of it: `D` is at
+  most its distance from the chief ray, `N_live` of the `N` pupil rays are left, and `w` is the largest radius a live ray implies beside the
+  face (its distance from the chief ray over its launch radius in source radii), with the spread diffraction adds, `min(l / theta, l L / r)`
+  for `l = M^2 lambda / (pi n)`, the largest slope `theta` the rays imply, their narrowest radius `r` and the path `L` from the source. The other faces of the element the chief ray meets or comes from, and of the body it travels
   in, count too: a face beyond the plane of the one the chief ray meets (the second face of a knife-edge mirror) takes at most
   what falls beyond that one's support. From there the light is held by a patch and a cone of directions, at first the beam's
   envelope (`sqrt(2) K` radii wide, `sqrt(2) K` far-field half angles about the chief ray). At each surface the cone may meet it
@@ -4328,7 +4397,16 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   Reference (`tests/test_turned_light.py`): a 1 mW, 780 nm beam of 0.5 mm waist passes a 45 deg mirror of 1 mm clear
   radius whose centre lies 1.6 / 1.3 / 1.0 mm beside its axis. The Gaussian share on the mirror's disc, by direct integration, is
   0.14 / 7.2 / 105 uW, and the bound at the plane it is turned to 0.88 / 29.6 / 258 uW.
+  Without a Gaussian state (`tests/test_probe_turned_light.py`): a 1 mW beam of 0.3 x 0.6 mm waist, its axes 45 deg off the plane of
+  incidence of a fold, passes such a mirror whose centre lies 1.4 / 1.6 mm beside its axis. The share on the disc is 0.80 / 0.021 uW, the
+  estimate 74 / 13 uW.
   The part of a traced beam beside the active area of the absorbing plane it ends on goes on in the same way (`PAST_ACTIVE_AREA`).
+  On a power-rated surface the turned light counts with a bound of its irradiance (`SurfaceExposure.turned_light`). Light of
+  power `P` that leaves a patch of any phase brings at most `n² P Ω / λ²` to a point from which the patch fills the solid angle `Ω`
+  (Cauchy's inequality in the diffraction integral). The engine takes `Ω / 2π <= 1 - sqrt(1 - (r / D)²)`, with `r` the radius of the patch
+  on the last surface before and `D` its least distance, and at most the diffraction limit `2 π n² P / λ²`. The pieces' field amplitudes
+  add. Reference (`tests/test_turned_light_ratings.py`): the diffraction integral over the mirror of the example above, on a rated
+  surface 30 mm above it.
   Its power `S` is the one the ledger books `OUTSIDE_ACTIVE_AREA` (behind a central obstruction, the bound of the annulus's power beside the
   area). It leaves the plane on the far side in the beam's own directions, from anywhere within the beam's envelope there. Where a pupil ray
   that passes beside the area already gives a plane the whole beam (`PARTIAL_CROSSING`), the direct crossing is not added again. Reference

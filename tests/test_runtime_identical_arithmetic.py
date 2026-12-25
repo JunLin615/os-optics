@@ -61,7 +61,7 @@ DETERMINISTIC_MODULES = (
     # the return-light analysis' closed-return screen and its work count, and the internal returns of plane-faced solids
     "validation/closed_returns.py", "validation/return_work.py", "validation/pair_selection.py", "validation/solid_folds.py",
     # the cavity analysis (its eigenmode, Gouy phase, finesse and linewidth) and the build-up of injected light
-    "local/cavity.py", "local/cavity_build_up.py",
+    "local/cavity.py", "local/cavity_build_up.py", "local/cavity_screen.py",
     # uniaxial crystals: their waves, power split, optical and group paths
     "optics/polarization/uniaxial.py",
     # the comparison of a Project's configurations (values copied from each configuration's run, identity hashes)
@@ -90,7 +90,7 @@ LIBM_FREE_MODULES = (
     "validation/exposures.py", "validation/rating_conditions.py", "validation/window_bound.py", "validation/mechanical.py",
     "optics/polarization/partial.py", "validation/polarization_mixture.py", "validation/time_delay.py", "optics/gaussian/aperture_regions.py",
     "validation/closed_returns.py", "validation/return_work.py", "validation/pair_selection.py", "validation/solid_folds.py", "local/cavity.py",
-    "local/cavity_build_up.py", "optics/polarization/uniaxial.py", "optics/rays/gradient.py", "optics/rays/lower_share.py",
+    "local/cavity_build_up.py", "local/cavity_screen.py", "optics/polarization/uniaxial.py", "optics/rays/gradient.py", "optics/rays/lower_share.py",
     "optics/rays/share_bounds.py", "optics/rays/interactions/grating.py",
     "analysis/configurations.py", "local/configurations.py",
     "results/ghost_trace.py",

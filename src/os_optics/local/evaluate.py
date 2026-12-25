@@ -542,7 +542,7 @@ class EvaluationSession:
             if plan.runs(PLANE_BOUNDS) and scope_issues is not None:
                 from .material_budgets import material_budget_reports
 
-                budgets = material_budget_reports(document, request, result, scope_issues)
+                budgets = material_budget_reports(document, request, result, scope_issues, lowered.patterns)
             else:
                 budgets = tuple({**selection.model_dump(mode="json", exclude_none=True), "status": "NOT_COMPUTED",
                                 "reason": "evaluate plane_bounds and model_scope, or use project run"}

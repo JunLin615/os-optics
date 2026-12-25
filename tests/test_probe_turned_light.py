@@ -127,3 +127,46 @@ def test_a_ghost_that_passes_beside_a_detector_is_in_the_bound_of_the_plane_behi
     passed = POWER_W * ((n - 1.0) / (n + 1.0)) ** 2 * math.exp(-2.0 * 0.8**2 / _radius(130.0) ** 2)
     behind = _observation(result, "behind")
     assert behind.quantity_state.value == "BOUNDED" and behind.power_upper_bound_W >= 0.98 * passed
+
+
+def _rotated_ellipse(mirror_x, *targets):
+    """A beam of 0.3 and 0.6 mm waist whose axes lie 45 deg off the plane of incidence of a fold: behind the fold no Gaussian state is
+    carried (twisted astigmatism), and the pupil rays reach about 1.1 beam radii. It goes on along +y past a 45 deg mirror whose centre
+    lies ``mirror_x`` beside it 60 mm behind the fold, which turns what it meets along +x."""
+    source = B.laser("L", wavelength_nm=780.0, waist_radius_mm=0.3, waist_radius_y_mm=0.6, power_W=POWER_W, position=(-50.0, 0.0, 0.0),
+                     direction=X, up=(0.0, 1.0, 1.0))
+    fold = B.mirror("F", position=(0.0, 0.0, 0.0), normal=(-Q, Q, 0.0), clear_radius_mm=10.0, reflectance=1.0)
+    beside = B.mirror("M", position=(mirror_x, 60.0, 0.0), normal=(Q, -Q, 0.0), clear_radius_mm=1.0, reflectance=1.0)
+    planes = (B.observation_plane("aside", position=(60.0, 60.0, 0.0), normal=X, radius_mm=20.0),
+              B.observation_plane("other", position=(-60.0, 60.0, 0.0), normal=X, radius_mm=20.0),
+              B.observation_plane("ahead", position=(0.0, 120.0, 0.0), normal=(0.0, 1.0, 0.0), radius_mm=20.0, absorbing=True))
+    return _run(source, fold, beside, planes=planes, targets=targets)
+
+
+def _share_of_ellipse(mirror_x):
+    """The part of the 45 deg rotated elliptical Gaussian beam on the mirror's disc, by direct integration (110 mm from its waist)."""
+    u, v = np.meshgrid(np.linspace(-1.0, 1.0, 1501), np.linspace(-1.0, 1.0, 1501))
+    inside = u * u + v * v <= 1.0
+    x, z = mirror_x + Q * u[inside], v[inside]
+    wx, wy = (w * math.sqrt(1.0 + (110.0 * 780e-6 / (math.pi * w * w)) ** 2) for w in (0.3, 0.6))
+    density = [2.0 / (math.pi * wx * wy) * np.exp(-2.0 * (((x + s * z) * Q / wx) ** 2 + ((z - s * x) * Q / wy) ** 2)) for s in (1.0, -1.0)]
+    first, second = (float(np.sum(part)) * Q * (2.0 / 1500) ** 2 for part in density)
+    assert first == pytest.approx(second, rel=1e-3)  # (the mirror is symmetric: either sense of the rotation)
+    return first
+
+
+@pytest.mark.parametrize("x", [1.6, 1.9])
+def test_the_tail_of_a_beam_without_a_gaussian_state_a_mirror_beside_it_turns_is_in_the_planes_bound(x):
+    """None of the pupil rays meets the mirror (issue #333)."""
+    turned = POWER_W * _share_of_ellipse(x)
+    result = _rotated_ellipse(x, Target(target_id="dark", metric="power_W", observation_id="aside", unit="W", maximum=0.5 * turned))
+    aside = _observation(result, "aside")
+    (light,) = [f for f in aside.followed_light if f.surface_id == "M/face"]
+    assert light.kind == "TURNED_LIGHT" and turned <= light.power_W
+    assert aside.quantity_state.value == "BOUNDED" and light.power_W <= aside.power_upper_bound_W < 0.2 * POWER_W
+    assert result.targets[0].assessment.value == "INDETERMINATE"
+    assert _observation(result, "other").quantity_state.value == "KNOWN_ZERO"
+
+
+def test_a_mirror_the_beam_without_a_gaussian_state_clears_turns_nothing():
+    assert _observation(_rotated_ellipse(6.0), "aside").quantity_state.value == "KNOWN_ZERO"

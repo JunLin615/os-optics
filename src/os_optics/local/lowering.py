@@ -1415,7 +1415,7 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
             configuration=configuration,
         )
         # (a FLUORESCENCE / RAMAN sample's emitter from the excitation its plane receives, and each plane's detection)
-        request = complete_request(project, request, engine_state=engine_state)
+        request = complete_request(project, request, engine_state=engine_state, patterns=pattern_store)
     except ValidationError as exc:
         raise LocalRunError([LocalRunProblem(LocalRunErrorCode.ENGINE_INPUT_INVALID, _validation_message(exc))]) from None
     if project.material_budget_selections:

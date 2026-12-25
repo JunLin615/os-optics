@@ -151,7 +151,7 @@ os-optics assembly plan edit plan --op '{"op": "move_optic", "item_id": "opt-2",
 
 Findings of the derivation, such as `MOUNT_NOT_FOUND`, stay with their part until an operation changes how it is placed, held or supplied: `set_purchase` and `pin` keep them. `revert_to` restores the findings the target revision recorded, together with its decisions. To clear such a finding, fit hardware that holds the part or derive the plan again with `--from`.
 
-Moving an optic changes the Project, so the optics results bound to the plan become stale. The edit reports `project_changed` and `run_freshness`, and the status says `optics_results: STALE`. `os-optics assembly plan run-optics PLAN --out RUN_DIR` runs the Project on your computer and binds the new run; the results are then `CURRENT` again.
+Moving an optic changes the Project, so the optics results bound to the plan become stale. The edit reports `project_changed` and `run_freshness`, and the status says `optics_results: STALE`. `os-optics assembly plan run-optics PLAN --out RUN_DIR` runs the Project on your computer and binds the new run; the results are then `CURRENT` again. A plan does not hold the pattern files of a modulator (`.npy`): name their directory with `--pattern-dir DIR`.
 
 ## Preview, view and draw
 

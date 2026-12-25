@@ -21,6 +21,7 @@ from ..contracts.components import SourceSpec
 from ..contracts.imaging import ImagingRequestV1
 from ..diffraction.debye import scattered_at_points, scattered_on_grid
 from ..errors.status import QuantityState
+from .imaging_trace import RIM_SAMPLES
 
 POLYCHROMATIC_VERSION = "1.3"
 #: The spectral sum weighted by the light each line brings to the plane (``spectral_normalization`` TRANSMITTED_FLUX).
@@ -92,13 +93,16 @@ class PupilField:
     path: np.ndarray
     spot: np.ndarray
     spacing: float  # largest step of the direction cosines between neighbouring rays
+    lit: np.ndarray  # the part of each ray's cell that is lit: a bit per point of ``imaging_trace.RIM_PATTERN``
+    offset: np.ndarray  # each ray's place from the middle of its cell, in cells
     cell_of: Callable[[np.ndarray], np.ndarray]  # the smooth map from direction cosines to launch cells
 
     def transfer(self, frequencies: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """The complex transfer (2, frequencies) along both axes, and that of the same pupil without its phase.
 
         It is the autocorrelation of the pupil's field, one at zero frequency. The field between the rays is read linearly from the three
-        around it, each continued along its own optical path to first order. A cell without a ray holds no light. The triangle's long
+        around it, each continued along its own optical path to first order. A cell without a ray holds no light, and two cells on the pupil's
+        rim overlap by the points lit in both: exactly at a shift by whole cells, linearly between. The triangle's long
         side lies towards the shift: with all four rays of the cell, the corners of the pixelated rim would each cost light, and a shift
         oblique to the grid by less than a cell would lose up to 1.4 times too much."""
 
@@ -110,18 +114,21 @@ class PupilField:
         places, spot = (np.concatenate((v, np.zeros((1, 2)))) for v in (self.directions, self.spot))
         path = np.append(self.path, 0.0)
         # (what the smooth map misses each ray's own cell by, so that a target on a ray reads that ray alone)
-        miss = np.concatenate((self.cells - self.cell_of(self.directions), np.zeros((1, 2))))
-        low, high = self.directions.min(axis=0) - self.spacing, self.directions.max(axis=0) + self.spacing
+        miss = np.concatenate((self.cells + self.offset - self.cell_of(self.directions), np.zeros((1, 2))))
+        lit = np.append(self.lit, np.uint16(0))
+        aside = np.append(np.abs(self.offset).sum(axis=1), 0.0)
+        reach = 3.0 * self.spacing  # (one cell past the outermost ray, and as far again as two rays lie off the middles of their cells)
+        low, high = self.directions.min(axis=0) - reach, self.directions.max(axis=0) + reach
         k = 2.0 * math.pi / self.wavelength_mm
         light = self.fields * self.solid
-        whole = float((np.conj(self.fields) * light).real.sum())
+        whole = float(((np.conj(self.fields) * light).real.sum(axis=0) * np.bitwise_count(self.lit)).sum()) / RIM_SAMPLES
         out, ideal = np.zeros((2, 2, len(frequencies)), dtype=np.complex128)
         for axis in (0, 1):
             for j, frequency in enumerate(frequencies):
                 target = self.directions.copy()
                 target[:, axis] -= self.wavelength_mm * frequency
                 rows = np.flatnonzero(((target >= low) & (target <= high)).all(axis=1))
-                cell = self.cell_of(target[rows]) + 1.0
+                cell = self.cell_of(target[rows]) + 1.0 - self.offset[rows]
                 nearest = np.clip(np.floor(cell + 0.5), 0, self.count + 1).astype(np.intp)
                 cell = cell + miss[node[nearest[:, 1], nearest[:, 0]]]
                 inside = ((cell >= 0.0) & (cell < self.count + 1)).all(axis=1)
@@ -135,11 +142,12 @@ class PupilField:
                         ray = node[corner[:, 1] + up, corner[:, 0] + right]
                         step = target - places[ray]
                         # (beyond the pupil the smooth map can fold back onto it: only a cell that is there counts)
-                        near = (ray < rays) & (np.abs(step) <= 2.0 * self.spacing).all(axis=1)
+                        near = (ray < rays) & (np.abs(step) <= ((2.0 + aside[rows] + aside[ray]) * self.spacing)[:, None]).all(axis=1)
                         ahead = np.where(falling, 1 - up, up)
                         on_diagonal = np.minimum(across, along) if right else 1.0 - np.maximum(across, along)
                         off_diagonal = np.maximum(across - along if right else along - across, 0.0)
                         weight = np.where(near, np.where(ahead == right, on_diagonal, off_diagonal), 0.0)
+                        weight = weight * (np.bitwise_count(self.lit[rows] & lit[ray]) / RIM_SAMPLES)
                         pairs = weight * (light[:, rows] * np.conj(fields[:, ray])).sum(axis=0)
                         difference = self.path[rows] - path[ray] + (spot[ray] * step).sum(axis=1)
                         ideal[axis, j] += pairs.sum()

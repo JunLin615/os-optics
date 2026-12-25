@@ -1357,7 +1357,8 @@ class CoherentExposureGroup(StrictModel):
     from either side, between some of which the degree of coherence is not zero.
 
     ``members`` name the contributions as ``<light>:<path_id>:<pass_index>`` (``light`` ``traced``, ``untraced`` or
-    ``beside``, as in ``SurfaceExposure``). ``incidence``: the chief rays' direction against the surface's normal --
+    ``beside``, as in ``SurfaceExposure``; ``turned`` with its place in ``SurfaceExposure.turned_light``; the side turned light
+    arrives from is not known and not counted in ``incidence``). ``incidence``: the chief rays' direction against the surface's normal --
     ``ALONG_NORMAL`` (d . n > 0) or ``AGAINST_NORMAL`` when every member arrives from that side, ``BOTH_SIDES`` when they
     arrive from both (counter-propagating beams: a standing wave). ``largest_coherence_factor``: the largest degree of
     coherence between two members anywhere on the surface where both carry light: gamma = exp(-(tau / L_c)^2) from the
@@ -1372,6 +1373,30 @@ class CoherentExposureGroup(StrictModel):
     incidence: Literal["ALONG_NORMAL", "AGAINST_NORMAL", "BOTH_SIDES"]
     members: tuple[str, ...]
     largest_coherence_factor: float
+
+
+class TurnedLightAtSurface(StrictModel):
+    """Light that a surface beside a beam's chief ray turns out of the beam (or that passes beside the active area of the absorbing
+    plane the beam ends on) and that may meet a rated surface: what of one kind, source line and coherence group the engine
+    bounds there. It is not traced as a beam, so its size and place on the surface are not known."""
+
+    model_config = schema_description("Light that surfaces beside the beams' chief rays turn out of the beams and that may meet this rated surface: a bound, not a traced beam.")
+
+    kind: str = Field(description="TURNED_LIGHT (a mirror, a lens or plate face or a splitter beside the chief ray turns it), PAST_ACTIVE_AREA "
+                      "(it passes beside the active area of the absorbing plane its beam ends on), or the kind of the untraced branch whose light it is.")
+    path_id: str = Field(description="The path of the beam the strongest share is turned out of.")
+    source_id: str
+    spectral_index: int
+    wavelength_nm: float
+    turned_at: tuple[str, ...] = Field(description="The surfaces that turn it out of the beams, or the planes it passes beside.")
+    turned_power_W: float = Field(description="The most power turned out of the beams there, in W, before any loss on the way to this surface.")
+    in_phase_power_W: float | None = Field(
+        description="The square of the most field its pieces may add up to on this surface, as a power in W. Null: nothing bounds it.")
+    peak_irradiance_upper_bound_W_per_cm2: float | None = Field(
+        description="The most irradiance it may bring to a point of this surface, in W/cm^2: the diffraction limit of in_phase_power_W, "
+        "times the part of it that light from the last surface it left can reach over the distance between them. The comparisons "
+        "count it. Null: nothing bounds it.")
+    reason: str = Field(description="The code of why the surface's exposure is not complete with it.")
 
 
 class SurfaceExposure(BasisCarrier, OmitAbsentFields, StrictModel):
@@ -1458,7 +1483,9 @@ class SurfaceExposure(BasisCarrier, OmitAbsentFields, StrictModel):
     beams of its line, may lower their lower bounds. ``beside_hits``: in a run with power ratings, beams (traced or
     untraced) whose chief ray misses this surface while their Gaussian footprint reaches its support (within
     ``aperture_quad_extent_sigmas`` beam radii; ``INCOMPLETE_ENVELOPE``): a lower bound 0 and an upper bound from the
-    profile at the nearest point -- never a known zero. ``rating_status`` from the comparisons' utilization bounds
+    profile at the nearest point -- never a known zero. ``turned_light``: in a run with power ratings, light that surfaces
+    beside the chief rays turn out of the beams and that may meet this surface; it raises the comparisons' upper bounds
+    (``TurnedLightAtSurface``) and may lower their lower bounds. ``rating_status`` from the comparisons' utilization bounds
     (exposure / damage threshold): a lower bound, the largest of the ``AS_RATED`` and ``THRESHOLD_AT_MOST_RATED``
     comparisons' lower bounds; an upper bound only when an ``AS_RATED`` or ``THRESHOLD_AT_LEAST_RATED`` comparison
     exists, then the largest upper bound of those and of the ``NOT_VERIFIED`` ones (a rating that may apply as stated
@@ -1487,7 +1514,7 @@ class SurfaceExposure(BasisCarrier, OmitAbsentFields, StrictModel):
 
     model_config = schema_description("The exposure of one element surface (surface_id = <component>/<surface>) by the light that meets it: the traced beams (hits), their combined peak values with the bounds that light the trace does not follow and coherent addition allow, whether the values are complete, and the comparisons with the element's power ratings. A value is null where nothing bounds it; complete, the bound fields and the issue codes say why. The model, its derivations and its cases: help(os_optics.contracts.SurfaceExposure).")
 
-    absent_omitted: ClassVar[tuple[str, ...]] = ("untraced_hits", "beside_hits", "coherent_groups", "faint_light_peak_W_per_cm2",
+    absent_omitted: ClassVar[tuple[str, ...]] = ("untraced_hits", "beside_hits", "turned_light", "coherent_groups", "faint_light_peak_W_per_cm2",
                                                  "faint_light_return_factor", "value_basis")
 
     surface_id: str
@@ -1504,6 +1531,7 @@ class SurfaceExposure(BasisCarrier, OmitAbsentFields, StrictModel):
     ratings: tuple[RatingComparison, ...] = ()
     untraced_hits: tuple[ExposureHit, ...] = ()
     beside_hits: tuple[ExposureHit, ...] = ()
+    turned_light: tuple[TurnedLightAtSurface, ...] = ()
     coherent_groups: tuple[CoherentExposureGroup, ...] = ()
     faint_light_peak_W_per_cm2: float | None = None
     faint_light_return_factor: float | None = None

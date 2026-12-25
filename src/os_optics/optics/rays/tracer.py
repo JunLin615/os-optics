@@ -503,6 +503,7 @@ class Tracer:
         self._drain()
         for (source_id, index), (owner, wavelength_nm, power_W, parent) in sorted(self._generated.items()):
             self.out.inputs.append(SourceInput(source_id, owner, index, wavelength_nm, power_W, parent))
+        self.crystal.report()
         self._report_budget()
         return self.out
 
@@ -902,7 +903,7 @@ class Tracer:
                 _t, nearest = self.straight.first_blocking(times, pk.leg_crossed)
                 diverged = pk.alive & (nearest >= 0)
                 self.footprint_bounds.turned_on_the_way(pk, None)
-                self.footprint_bounds.rays_turned(pk, diverged, nearest)
+                self.footprint_bounds.rays_turned(pk, diverged, nearest, None, math.inf)
                 if self.recorder is not None and bool(diverged.any()):
                     rays = np.flatnonzero(diverged)
                     self.recorder.pupil_rays_diverged(pk, rays, tuple(surfaces[int(nearest[r])].surface_id for r in rays),
@@ -958,7 +959,7 @@ class Tracer:
                     self._complete_times(pk, times, culled)
                 pk.beside = self.light_beside.find(pk, surfaces[lead], lead_hit, times, lead)
             diverged = pk.alive & ~stays
-            self.footprint_bounds.rays_turned(pk, diverged, nearest)
+            self.footprint_bounds.rays_turned(pk, diverged, nearest, lead, float(lead_hit.t[0]))
             if self.recorder is not None and bool(diverged.any()):
                 rays = np.flatnonzero(diverged)
                 self.recorder.pupil_rays_diverged(pk, rays, tuple(
