@@ -126,7 +126,8 @@ class SampledScope:
     id, source id, spectral index, termination). ``exits``: (surface entered by, surface the medium ends on or ``None``, source id, spectral index,
     medium) -> rays. ``segments``: (source id, spectral index, medium) -> the straight segments as a flat list of ``x0, y0, z0, x1, y1, z1``.
 
-    Where the rays went on to: ``places`` gives every plane (``("plane", observation id)``) and surface (``("surface", surface id)``) they came to a
+    Where the rays went on to: ``places`` gives every plane whose active area they crossed (``("plane", observation id)``: its numbers rest on these
+    rays, not on those that cross its extension) and surface (``("surface", surface id)``) they came to a
     bit, and the sets are sums of these bits: ``met_behind`` by (surface id, source id, spectral index), ``exit_behind`` by the key of ``exits`` (from the start of the run),
     ``segment_behind`` by the key of ``segments``, one set per segment. Rays an analysis reads for itself (``results/own_rays.py``) have none."""
 
@@ -446,10 +447,12 @@ class SampleTracer(Tracer):
         self.sampled.hit_W[key] = self.sampled.hit_W.get(key, 0.0) + p_in
 
     def _do_observe(self, pk: _Packet, surf: SurfaceG, h: Hits, inter) -> str | None:
-        self._came_to(pk, PLANE, inter.observation_id or "")  # (light of unknown power reaches the plane too, though no row states it)
         cos_i = abs(float(dot(pk.d[0], surf.normal)))
+        on_area, _fraction = counts_on_active_area(pk.gstate, surf, h, cos_i, self.cfg, self.quad_rule)
+        if on_area:  # (light of unknown power reaches the plane too, though no row states it)
+            self._came_to(pk, PLANE, inter.observation_id or "")
         if pk.power_bound_W is not None and not self._geometric_pupil:
-            if inter.absorbing and counts_on_active_area(pk.gstate, surf, h, cos_i, self.cfg, self.quad_rule)[0]:
+            if inter.absorbing and on_area:
                 pk.alive[:] = False
                 return DETECTED
             return None
@@ -458,7 +461,6 @@ class SampleTracer(Tracer):
                                    "the beam medium at the observation plane differs from the declared plane medium",
                                    location=f"observation:{inter.observation_id}", tracked_medium=pk.medium,
                                    declared_medium=inter.observation_medium))
-        on_area, _fraction = counts_on_active_area(pk.gstate, surf, h, cos_i, self.cfg, self.quad_rule)
         half = inter.acceptance_half_angle_deg
         accepted = None if half is None else float(incidence_deg(cos_i, pk.d[0], surf.normal)) <= half
         key = (inter.observation_id or "", pk.src.source_id, pk.spectral_index)

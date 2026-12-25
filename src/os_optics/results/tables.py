@@ -325,7 +325,8 @@ SAMPLED_CROSSING_COLUMNS: tuple[Column, ...] = (
     ("direction_v", "1", "direction cosine of the ray on the plane's v axis"),
     ("direction_n", "1", "direction cosine of the ray on the plane's normal"),
     ("power_W", "W", "power of the ray at the crossing; rays add incoherently, so a bin's irradiance is the sum of its rows' power_W over the bin's area"),
-    ("counted", "", "the ray lands on the active area (the whole plane without one) inside the acceptance cone"),
+    ("counted", "", "the ray lands on the active area (the whole plane without one) inside the acceptance cone; value_basis "
+                    "carries a model-scope finding of the rays that land on the active area"),
     ("value_basis", "", VALUE_BASIS_TEXT + "; a crossing's power_W carries its line's power_W entry"),
 )
 METRIC_COLUMNS: tuple[Column, ...] = (

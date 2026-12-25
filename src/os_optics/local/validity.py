@@ -31,7 +31,7 @@ Angle checks are evaluated on the chief ray. The rays of an extended emitter are
 checked, whether or not it is among the rays kept as whole paths (``optics/rays/sampled.py``, ``SampledScope``): per surface against the range of
 angles they met it at, whose two ends the issue names; an issue of theirs counts its rays, and reaches the planes and elements the rays of that line
 went on to from there: behind the surface they met, behind the leg through a body, behind the surface by which they entered the element they left by its
-edge. A plane they cross only before is not marked. The rays of the light a surface scattered out of a beam (``optics/rays/scatter_trace.py``) are checked the same way, origin
+edge. A plane they cross only before, or outside its active area, is not marked. The rays of the light a surface scattered out of a beam (``optics/rays/scatter_trace.py``) are checked the same way, origin
 by origin (``ScatterLine.scope``): the wavelength, coating and angle checks on every surface they met, and the data ranges where
 they stopped; an issue of theirs reaches the planes that origin's rays cross behind it (its own ``sampled_light`` line, ``scatter_surface_id``,
 ``parent_path_id``) and the elements they meet. The edge and body checks (``RAY_LEFT_ELEMENT_THROUGH_EDGE``,
