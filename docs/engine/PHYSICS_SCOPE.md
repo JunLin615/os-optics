@@ -3072,6 +3072,17 @@ wide each way. `F` alone is low by up to `m` below `1 / (2 half width)`, and `F 
 sends its light along two axes instead, which `G` does not follow. The error on the default map is then up to 0.007 for a square and 0.02 for a 4:1 slit, and halves on a map
 twice as wide.
 
+**On the observation plane.** With `image_plane: OBSERVATION` the spot, the point spread function and the MTF lie on the observation plane itself, tilted against the light or not,
+and lengths and frequencies are measured on it. The wavefront and the numerical aperture stay those of the light about its own axis `w`. The Debye sum gives the field anywhere near
+the reference point, so on the plane it takes each ray's direction cosines along two axes of that plane: the tangential axis in the plane of incidence of `w`, and the sagittal axis
+across it. Points along the tilt are out of focus, which the sum contains. A detector collects the flux through it, so a ray's field weighs by the square root of its cosine
+`γ_j` to the plane's normal: `A_j = sqrt(p_j γ_j ΔΩ_j) n / λ`, and the map's integral is `Σ p_j`. A cone of half angle `α` at incidence `θ` projects onto the plane as an ellipse
+with semi-axes `sin α cos θ` and `sin α`. The spot therefore stretches by `1 / cos θ` along the tilt, the tangential transfer ends at `cos θ · 2 NA / λ`, and the
+sagittal one at `2 NA / λ`. The default map widens by `1 / cos θ`, and `G` below stretches with it. Light that reaches the plane from both sides forms no image
+on it (`IMAGE_PLANE_GRAZED`). [The tests](../../tests/test_imaging_observation_plane.py) compare cones at up to 60° with that closed form (1.5e-3 for a pupil filled evenly on the
+plane, 2.5e-3 for one filled evenly across the light), a mirror telescope on a detector tilted by 40° with its diffraction limit, and a lens on sensors leaning by 25° with
+[`sensor_imaging`](SENSOR_IMAGING.md) (3e-3; across the light the tangential MTF there is 0.07 higher at 50 cycles/mm).
+
 **Validity.** The diffraction quantities need the rays' optical paths (`RAY_OPL_UNDEFINED` after an ideal or tabulated thin lens, a Faraday rotator or a grating), an image (light
 converging at the plane after a surface: `EXIT_PUPIL_UNDEFINED`), neighbouring rays at most π apart in phase and a map half width at most half the period `λ / (n Δs)` the ray
 spacing `Δs` in direction sines gives the summed field (`PUPIL_UNDERSAMPLED`), and a map holding at least 95 % of the light (`PSF_WINDOW_TOO_SMALL`). A map still coarser than the cut-off's Nyquist pitch at the 512-sample limit does not resolve the point spread function: its MTF is null
@@ -3110,6 +3121,14 @@ The PSF map must resolve the optical cutoff and meet the same light-share and pu
 The grid comparison measures sensitivity to launch density at fixed map sampling. It does not bound
 window, spectral or model error.
 
+**Polychromatic point spread function.** With `polychromatic_psf` the lines' point images add on one map about the common origin,
+`P(x) = Σᵢ sᵢ Pᵢ(x − Δxᵢ)`, where each `Pᵢ` has unit integral over the plane and `sᵢ` is the line's share in the transfer sum: `wᵢ`, or `wᵢDᵢ / Σ wD` with
+transmitted-flux weighting. Its Fourier transform is therefore the combined OTF. The lines' own maps differ in centre and width, so the Debye sum
+of each is evaluated again on the common map. By default that map is as wide as the widest of them plus the largest displacement, and its pitch resolves the largest cutoff.
+The rays' period must be at least twice the map's reach from each line's own centre (`PUPIL_UNDERSAMPLED`). The encircled energy is taken about the peak of the sum, out to the
+nearest edge of the map. [The tests](../../tests/test_imaging_combined_psf.py) compare the map with displaced Airy patterns (1 % of the peak), its transform with the combined OTF
+(1.5e-3) and its radii with `1 − J0² − J1²` (1 %).
+
 **Transmitted-flux weighting.** With `spectral_normalization: TRANSMITTED_FLUX` the sum is
 `Σᵢ wᵢ Dᵢ Hᵢ(f) / Σᵢ wᵢ Dᵢ`, where `Hᵢ` is the unit-DC transfer above and the modulus is again taken last. The
 weight `wᵢ` is an incident irradiance on the launch plane, uniform over the pupil and defined on the same area
@@ -3143,7 +3162,7 @@ the double-Gauss fixture (about F/3) on axis and at 5° (scalar; the MTF below t
 axis), the Cassegrain of `tests/test_paraxial_mirrors_compounds.py` (its third, focusing crossing) and an F/1.2 plano-hyperbolic singlet (vector kernel, Strehl 1 within 0.01). A thin ideal
 lens refuses the diffraction quantities and keeps the spot. Not validated: any design against an external lens-design program's MTF, or against a measurement.
 
-**Not modelled.** Polychromatic point spread functions (one line per field), partial coherence, image simulation beyond the point spread function, a source beam whose
+**Not modelled.** Partial coherence, image simulation beyond the point spread function, a source beam whose
 chief ray an aperture cuts (the tracer ends it there: such a field is `NO_ARRIVAL`; a beam that fills the stop around its chief ray arrives, P10 truncation), extended emitters as fields.
 
 ## P10i. Ghost paths: interface reflections up to a bounce order

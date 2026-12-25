@@ -110,6 +110,8 @@ What is left between them has three sources:
 - The plane. The imaging MTF lies on the plane normal to the light's mean direction, and `sensor_imaging` measures on the sensor. Where the light
   meets the sensor at an angle, a tangential frequency on one is the other's times about the cosine of that angle.
 
+The last two disappear with `"image_plane": "OBSERVATION"` in `imaging`, which [measures on the sensor](RESULTS_AND_EXPORT.md#imaging-analysis) and counts the flux through it.
+
 For more than 32 named fields in `through_focus_imaging`, send several requests that differ only in `fields`:
 
 1. State `wavelengths_nm`, `spectral_weights`, `spectral_normalization` and `frequencies_cyc_per_mm`. The default frequencies depend
