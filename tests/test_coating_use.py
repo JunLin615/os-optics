@@ -568,9 +568,11 @@ def test_a_refusal_leaves_a_planes_power_bound_as_the_record_states_and_withhold
     assert not [i for i in refused.issues if i.location == "observation:screen" and i.code.value == "EXPOSURE_BOUND_WITHHELD"]
     if rated_lens:
         faces = {s.surface_id: s for s in refused.exposures.surfaces}
-        notices = {i.location: i for i in refused.issues if i.code.value == "EXPOSURE_BOUND_WITHHELD"}
-        assert "surface:L1/front" in notices and faces["L1/front"].ratings[0].exposure_upper_bound is None
-        assert notices["surface:L1/front"].numerical_context["cause"] == "COATING_USE_REFUSED"
+        causes = {i.numerical_context["cause"] for i in refused.issues
+                  if i.code.value == "EXPOSURE_BOUND_WITHHELD" and i.location == "surface:L1/front"}
+        assert faces["L1/front"].ratings[0].exposure_upper_bound is None
+        # (rays at the edge of this beam also pass the critical angle inside the lens, validation/lens_bodies.py)
+        assert causes == {"COATING_USE_REFUSED", "LIGHT_HELD_IN_LENS"}
 
 
 def _upper(result, sid: str):

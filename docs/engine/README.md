@@ -1337,9 +1337,10 @@ returns where one converges (`1/(1 − A)` with `A = Σ m_s r_s < 1`, else the a
 the planes' normal) and is withheld the same way where none does (reference: rings, folded and coupled cavities, plate
 stacks, `tests/test_closed_returns.py`, `tests/test_closed_return_stacks.py`). A plane-faced solid's internal folds
 (and total internal reflection in it) add their certified closed walks to the open paths' count, or make it a closed
-return where they have no certified sum (`validation/solid_folds.py`, `tests/test_solid_folds.py`). Not counted: total
-internal reflection in a curved lens body; light that refraction turns back onto a lens or a refracting surface it already
-passed, before it is reflected again.
+return where they have no certified sum (`validation/solid_folds.py`, `tests/test_solid_folds.py`). A lens
+whose left-out light meets a face beyond its critical angle, or passes a face twice before its next reflection, has no
+exposure upper bound on its faces (`validation/lens_bodies.py`), and a strong closed return through curved lens faces is a
+closed return (`tests/test_exposure_bound_references.py`).
 Between two parallel planes a refracting
 plane parallel to them keeps the light's momentum and counts in its walk; a tilted plate or a wedge beside them, which
 shifts the light sideways, is screened as a surface that turns it. Where that light alone keeps a comparison from being decided,

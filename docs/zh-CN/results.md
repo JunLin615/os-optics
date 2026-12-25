@@ -104,6 +104,11 @@ os-optics results freshness run --project project.json
 
 未计算观测面功率界限时，`untraced_power_W` 为 null，分项省略。旧记录缺少拆分所需证据时也会省略分项。
 
+声明功率额定值后，若某个表面的曝光没有上界，运行会给出 `EXPOSURE_BOUND_WITHHELD` 提示，`cause` 说明原因，
+对应的额定值目标保持 `INDETERMINATE`。`LIGHT_HELD_IN_LENS` 表示追迹未跟随的光以超过临界角的角度射到透镜表面，
+或在下一次反射前两次穿过同一表面；提示会列出透镜的各个表面和角度。减小该透镜处的光束尺寸或入射角即可得到上界。
+`CLOSED_RETURN_NOT_BOUNDED` 会列出光可能循环经过的表面。
+
 ## 退出码
 
 `project run`、`workspace run` 和 `validate` 通过 `--status-contract` 选择退出码规则；运行的

@@ -117,16 +117,12 @@ PLANE_POWER_VALIDITY = ("a plane with no traced arrival reads 0 W only where it 
                         "both ends of [0, bound] agree. A plane without an active area counts light within the scene's extent; a monitor beyond it needs "
                         "its active area stated. A plane through a physical surface's chief-ray hit point reads the power arriving at "
                         "that surface before the interaction (arrivals[].surface_coincidence, code SURFACE_COINCIDENT_ARRIVAL)")
-#: What the exposure bounds do not count, with the magnitudes and the rule that follows (``EXPOSURE_MODEL``, ``power_rating_utilization``).
+#: What the exposure bounds count inside solids and lenses, withhold and do not count (``EXPOSURE_MODEL``, ``power_rating_utilization``).
 EXPOSURE_NOT_COUNTED = ("the internal folds of a plane-faced solid (a cube's diagonal and faces, a penta prism's mirrors, total internal "
                         "reflection there) counted: its certified closed walks add to the open paths' count, and a solid without a certified "
-                        "sum of them is a closed return; not counted: light that total internal reflection holds in a curved lens body: none "
-                        "at the reference designs' feeds (internal angle at most 0.9 deg against a critical angle of 41.4 deg), 2.6 % of the "
-                        "power at a 75 deg entry cone and 13-16.9 % near grazing, with no bound on its consecutive total internal "
-                        "reflections; light that refraction turns back onto a refracting surface it already passed "
-                        "before its next reflection: no such path in a search of 14 fixture runs and 540 two-singlet configurations, which did "
-                        "not cover plane-faced prisms and retroreflectors, ball and hemispherical refractors, trains of three or more elements "
-                        "and catalog products")
+                        "sum of them is a closed return; no bound on the faces of a curved lens body in which left-out light, followed as "
+                        "sampled rays through at most two reflections at lens faces, meets a face beyond its critical angle or passes a face "
+                        "twice before its next reflection (EXPOSURE_BOUND_WITHHELD); not counted: such light reflected more often")
 
 DESCRIPTORS: tuple[MetricDescriptor, ...] = (
     _obs("power_W", "W", "Power the plane receives from the matching beams, the sum of their powers with no interference term (counted "
