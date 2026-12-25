@@ -449,6 +449,39 @@ def test_ghosts_of_coated_windows_used_inside_their_range_carry_no_model_scope(w
     assert "model_scope" not in doc.arrays
 
 
+def test_a_finding_on_another_line_leaves_a_ghost_at_the_same_element_alone(tmp_path):
+    """W1 stands at 45 deg to SRC and sends a reflection up to W3, which it meets head on, inside its coating's 0-10 deg, and
+    whose reflection comes back down onto ``image``. OTHER crosses W3 at 20 deg and leaves the scene, so its finding lists no
+    light: it says nothing of SRC's ghosts, whose own beam never met W3."""
+
+    from local_helpers import quat_multiply, turn_about_z
+
+    def window(name: str, **coating) -> dict:
+        return json_api.build_native_model("plate.window", {"material": {"constant_index": "1.5", "valid_band_nm": ["400", "900"]}, "thickness_mm": "3",
+                                                            "diameter_mm": "12.7", "model_id": name, **coating})
+
+    def turned(degrees: float):
+        return quat_multiply(turn_about_z(math.cos(math.radians(degrees / 2.0)), math.sin(math.radians(degrees / 2.0))), ALONG_X)
+
+    bare, coated = window("bare"), window("coated", ar_coating={"reflectance": str(COATING_R), "valid_aoi_deg": [0, 10]})
+    document = with_models(project([source(position=(-50.0, 0.0, 0.0), wavelength_nm=632.8, waist_mm=0.5),
+                                    source("OTHER", position=(-30.0 * math.tan(math.radians(20.0)), 60.0, 0.0), wavelength_nm=632.8, waist_mm=0.5,
+                                           quaternion=turned(-70.0)),
+                                    declared_component("W1", "window", "bare", (0.0, 0.0, 0.0), turned(-45.0)),
+                                    declared_component("W3", "window", "coated", (0.0, 30.0, 0.0), turned(90.0))],
+                                   [plane("image", (0.0, -30.0, 0.0), turned(-90.0), radius_mm=8.0)]),
+                           [bare["optical_model"], coated["optical_model"]], bare["model_materials"], coated["model_coatings"], design_intent="OPTICAL_SYSTEM")
+    run = run_optical_project(document, catalog=None, output_dir=str(tmp_path / "run"))
+    findings = [i for i in run.model_scope_issues if i.code == AOI_OUTSIDE]
+    assert {i.instance_id for i in findings} == {"W3"} and all(not i.affected_arrivals for i in findings)
+    doc = load_run(str(tmp_path / "run")).ghosts("image")
+    at_w3 = [row for row in _rows(doc) if any(s.startswith("W3/") for s in row["bounce_surfaces"])]
+    assert any(row["reaches_image_plane"] for row in at_w3)
+    for row in at_w3:
+        for quantity in map(doc.quantity, row["quantities"]):
+            assert quantity.value is None or (quantity.state is QuantityState.KNOWN and quantity.value_basis is None), quantity.quantity_id
+
+
 def test_a_ghost_that_bounces_at_an_element_a_finding_names_carries_its_check_on_a_plane_before_that_element(tmp_path):
     """On ``early``, between W1 and W2, SRC's primary light has not met W2 yet: the findings at W2 do not list it, and the
     primary and the ghosts that only bounce at W1 stay KNOWN with no basis. A ghost that bounces at W2 reflects W2's

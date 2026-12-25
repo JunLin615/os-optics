@@ -31,7 +31,7 @@ Angle checks are evaluated on the chief ray. The rays of an extended emitter are
 checked, whether or not it is among the rays kept as whole paths (``optics/rays/sampled.py``, ``SampledScope``): per surface against the range of
 angles they met it at, whose two ends the issue names; an issue of theirs counts its rays, and reaches the planes and elements the rays of that line
 went on to from there: behind the surface they met, behind the leg through a body, behind the surface by which they entered the element they left by its
-edge. A plane they cross only before is not marked. The rays of the light a surface scattered out of a beam (``optics/rays/scatter_trace.py``) are checked the same way, origin
+edge. A plane they cross only before, or outside its active area, is not marked. The rays of the light a surface scattered out of a beam (``optics/rays/scatter_trace.py``) are checked the same way, origin
 by origin (``ScatterLine.scope``): the wavelength, coating and angle checks on every surface they met (its smallest and largest angle, as for an
 emitter: the power of a ray outside a coating's angles is not known, however few there are), the edge and body checks, and the data ranges where
 they stopped; an issue of theirs reaches the planes that origin's rays cross behind it (its own ``sampled_light`` line, ``scatter_surface_id``,
@@ -1429,10 +1429,6 @@ def _near_zones(zones, start: np.ndarray, end: np.ndarray) -> np.ndarray:
     return (np.sum(nearest * nearest, axis=1) <= reach * reach) & (np.minimum(start[:, 2], end[:, 2]) <= high) & (np.maximum(start[:, 2], end[:, 2]) >= low)
 
 
-def _rays(count: int, source_id: str, spectral_index: int) -> str:
-    return f"{count} rays of {source_id}#{spectral_index}"
-
-
 def _reach_of_rays(found: _Collector, scope: SampledScope, key: tuple[str, int], wavelength_nm: float, reached: int,
                    owners: dict[str, tuple[CompiledElement, SurfaceEnvelope]]) -> None:
     """What the next issue of the rays of one sampled line (``key``: source id, spectral index) reaches: the line on the planes of the set
@@ -1480,7 +1476,8 @@ def _check_scattered(found: _Collector, scattered: ScatterTrace, owners: dict[st
         key = (origin.source_id, origin.spectral_index)
         _check_line(found, item.scope, key, origin.wavelength_nm, owners)
         own = owners.get(origin.surface_id)
-        _check_runs(found, item.scope, key, origin.wavelength_nm, owners, elements, poses, joined or {}, left_out=None if own is None else own[0].instance_id)
+        _check_runs(found, item.scope, key, origin.wavelength_nm, owners, elements, poses, joined or {},
+                    scattered_at=origin.surface_id, left_out=None if own is None else own[0].instance_id)
 
 
 def _check_sampled(found: _Collector, sampled: SampledTrace, owners: dict[str, tuple[CompiledElement, SurfaceEnvelope]], elements: tuple[CompiledElement, ...],
@@ -1494,8 +1491,13 @@ def _check_sampled(found: _Collector, sampled: SampledTrace, owners: dict[str, t
 
 
 def _check_runs(found: _Collector, scope: SampledScope, key: tuple[str, int], wavelength_nm: float, owners: dict[str, tuple[CompiledElement, SurfaceEnvelope]],
-                elements: tuple[CompiledElement, ...], poses: dict[str, Pose] | None, joined: dict[str, list[_JoinedBody]], left_out: str | None = None) -> None:
-    """The edge and body checks of the rays of one sampled line, but for the element ``left_out``."""
+                elements: tuple[CompiledElement, ...], poses: dict[str, Pose] | None, joined: dict[str, list[_JoinedBody]], *,
+                scattered_at: str | None = None, left_out: str | None = None) -> None:
+    """The edge and body checks of the rays of one sampled line (those scattered at the surface ``scattered_at``), but for the element
+    ``left_out``."""
+
+    def rays(number: int) -> str:
+        return f"{number} rays of {key[0]}#{key[1]}" + (f" scattered at {scattered_at}" if scattered_at is not None else "")
 
     for (entered, ended, source_id, j, medium), count in scope.exits.items():
         owner = _medium_owner(owners, joined, entered, medium) if (source_id, j) == key else None
@@ -1503,7 +1505,7 @@ def _check_runs(found: _Collector, scope: SampledScope, key: tuple[str, int], wa
             continue
         end = "leave the scene" if ended is None else f"reach {ended}"
         _reach_of_rays(found, scope, key, wavelength_nm, scope.exit_behind.get((entered, ended, source_id, j, medium), 0), owners)
-        found.add(owner[0], owner[1].surface_id, RAY_LEFT_ELEMENT_THROUGH_EDGE, (_rays(count, source_id, j), wavelength_nm, end))
+        found.add(owner[0], owner[1].surface_id, RAY_LEFT_ELEMENT_THROUGH_EDGE, (rays(count), wavelength_nm, end))
     media = sorted(ENGINE_SURROUNDINGS)
     flat = [end for medium in media for end in scope.segments.get((*key, medium), ())]
     behind = [reached for medium in media for reached in scope.segment_behind.get((*key, medium), ())]  # (none for an analysis's own rays)
@@ -1522,7 +1524,7 @@ def _check_runs(found: _Collector, scope: SampledScope, key: tuple[str, int], wa
                     reached |= behind[k]
             if count:
                 _reach_of_rays(found, scope, key, wavelength_nm, reached, owners)
-                found.add(element, None, RAY_CROSSES_ELEMENT_BODY, (_rays(count, *key), wavelength_nm))
+                found.add(element, None, RAY_CROSSES_ELEMENT_BODY, (rays(count), wavelength_nm))
 
 
 def _transmitting_coated_face(element: CompiledElement) -> str | None:

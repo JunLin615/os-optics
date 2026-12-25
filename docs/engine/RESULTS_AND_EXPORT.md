@@ -111,7 +111,7 @@ path length and, under `gaussian.value_basis["*"]`, the Gaussian state, each whe
 handoff beam (`focal_field()`: its quantities `OUT_OF_MODEL_SCOPE` with the checks; `pupil_field()`), an irradiance map of its light
 (`irradiance_map()`) and a camera reading of that map (`detector_response()`, every number read from the light) list the finding under
 `model_scope` and carry its checks in `value_basis`; an in-band beam on the same plane keeps its own. A polarization mixture of a route whose components a finding reaches (`monitor()`'s `polarization_mixtures`) keeps its
-Stokes values, degree of polarization and `quantity_state` and carries the checks on each of them. A sampled line the finding lists (`affected_sampled_lines`: on the planes its rays reach after the element, not on those they cross on the way to it) carries its checks on its row's power and collection
+Stokes values, degree of polarization and `quantity_state` and carries the checks on each of them. A sampled line the finding lists (`affected_sampled_lines`: on the planes whose active area its rays cross after the element, not on those they cross on the way to it) carries its checks on its row's power and collection
 fractions, not on `emitted_W` (`monitor()`, `monitors()`, `sampled_light()`, the `sampled-light` table and its exports, the run summary,
 `evaluate_project`), and on its crossings' powers (the `sampled-crossings` rows); the plane's line of that wavelength carries them too. The
 other arrivals, lines, sampled lines, sums and detectors on the plane keep their own entries: a second emitter of the same wavelength whose
