@@ -102,6 +102,9 @@ Read `untraced_power_parts` in watts.
 - `followed_crossings_W` sums the recorded crossing bounds. Its `followed_by_reach_W`
   breakdown separates arrivals, tails on the active area and partial crossings.
   The single-plane query lists their sources and paths in `followed_light` where available.
+  An entry of kind `TURNED_LIGHT` is light that the element in `surface_id`, beside the beam, turns
+  toward the plane. Its power is an upper bound. To read the plane as dark, move that element or the
+  beam until the beam clears it.
 
 The same beam can contribute bounds on several legs of its path. Their sum can exceed
 the launched power even at an absorbing detector. Never add this diagnostic to

@@ -53,12 +53,13 @@ from ..optics.rays.tracer import (
 )
 from .superposition import received_power_W
 from .untraced import (ACTIVE_AREA_TAIL, DIFFRACTED_BEAM, NEVER_LEFT_OUT_SINKS, PARTIAL_CROSSING, PROBE_BUDGET, PROBE_INTERACTION_LIMIT,
-                       PROBE_OUT_OF_MODEL, PROBE_POWER_FLOOR, PROBE_SCATTERED, SAMPLED_BRANCH, left_out_ledger_W)
+                       PROBE_OUT_OF_MODEL, PROBE_POWER_FLOOR, PROBE_SCATTERED, SAMPLED_BRANCH, TURNED_LIGHT, TURNED_LIGHT_RETURNING,
+                       left_out_ledger_W)
 
 #: Light that may reach one plane although no traced beam of its line does (``validation/untraced.py``), in report order.
 REACH_KINDS = (SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION, SINK_CLIPPED, SINK_APERTURE_TRUNCATION, ACTIVE_AREA_TAIL,
-               PARTIAL_CROSSING, DIFFRACTED_BEAM, PROBE_OUT_OF_MODEL, PROBE_BUDGET, PROBE_INTERACTION_LIMIT, PROBE_POWER_FLOOR, SAMPLED_BRANCH,
-               PROBE_SCATTERED)
+               PARTIAL_CROSSING, TURNED_LIGHT, TURNED_LIGHT_RETURNING, DIFFRACTED_BEAM, PROBE_OUT_OF_MODEL, PROBE_BUDGET,
+               PROBE_INTERACTION_LIMIT, PROBE_POWER_FLOOR, SAMPLED_BRANCH, PROBE_SCATTERED)
 #: Why power has an unknown fate: the issue code a result names for each unknown-fate sink (and each kind of light that
 #: may reach a plane no traced beam reaches). Light the probes followed to the plane (``BOUNDED_KINDS``) is
 #: ``UNTRACED_LIGHT_BOUNDED`` in every result, whatever else is unknown: its code does not depend on whether the probes'
@@ -82,6 +83,8 @@ UNKNOWN_FATE_CAUSES: dict[str, ErrorCode] = {
     SINK_APERTURE_TRUNCATION: ErrorCode.UNTRACED_LIGHT_BOUNDED,
     ACTIVE_AREA_TAIL: ErrorCode.INCOMPLETE_ENVELOPE,
     PARTIAL_CROSSING: ErrorCode.UNTRACED_LIGHT_BOUNDED,
+    TURNED_LIGHT: ErrorCode.UNTRACED_LIGHT_BOUNDED,
+    TURNED_LIGHT_RETURNING: ErrorCode.OUT_OF_MODEL_SCOPE,
     DIFFRACTED_BEAM: ErrorCode.GAUSSIAN_SEVERE_TRUNCATION,
     PROBE_OUT_OF_MODEL: ErrorCode.OUT_OF_MODEL_SCOPE,
     PROBE_BUDGET: ErrorCode.MAX_PATHS,
@@ -110,6 +113,8 @@ OMITTED_PARTS: dict[str, OmittedPart] = {
     SINK_APERTURE_TRUNCATION: OmittedPart.NOT_FOLLOWED,
     ACTIVE_AREA_TAIL: OmittedPart.NOT_FOLLOWED,
     PARTIAL_CROSSING: OmittedPart.NOT_FOLLOWED,
+    TURNED_LIGHT: OmittedPart.NOT_FOLLOWED,
+    TURNED_LIGHT_RETURNING: OmittedPart.NOT_FOLLOWED,
     DIFFRACTED_BEAM: OmittedPart.EDGE_DIFFRACTION,
     PROBE_OUT_OF_MODEL: OmittedPart.OUT_OF_MODEL,
     PROBE_BUDGET: OmittedPart.BUDGET,
@@ -146,6 +151,10 @@ _CAUSE_TEXT = {
     PARTIAL_CROSSING: ("part of a traced beam reaches it before the surface where that beam's chief ray goes next, or on its way "
                        "out of the scene, while the chief ray does not cross it; the power that reaches it is not computed and "
                        "is at most {w} W"),
+    TURNED_LIGHT: ("a surface beside a traced beam's chief ray turns part of the beam (a mirror, a lens or plate face, a splitter), and "
+                   "at most {w} W of that light may cross this plane"),
+    TURNED_LIGHT_RETURNING: ("a surface beside a traced beam's chief ray turns at most {w} W out of the beam, and surfaces may send that "
+                             "light across this plane again and again"),
     DIFFRACTED_BEAM: ("a hard edge truncated a beam severely: its diffraction is not computed and reaches beyond its rays, so at most "
                       "{w} W of it may reach this plane ahead of that edge"),
     PROBE_OUT_OF_MODEL: ("{w} W of untraced light (reflections, coating transmissions, clipped light followed through the optics) "
@@ -164,20 +173,25 @@ BOUND_DECIDES = ("a finite bound decides a power target on this plane only in th
 #: What makes a plane only part of a traced beam reaches (``PARTIAL_CROSSING``) readable, and what its bound decides.
 PARTIAL_CROSSING_PLACEMENT = "place the plane where the beam's chief ray crosses it, or outside the beam's envelope, to read its power"
 PARTIAL_CROSSING_ACTION = f"{PARTIAL_CROSSING_PLACEMENT}; {BOUND_DECIDES}"
+#: What takes away light a surface beside a beam's chief ray turns out of it (``TURNED_LIGHT``), and what its bound decides.
+TURNED_LIGHT_ACTION = ("move the element beside the beam, or the beam, until the beam clears it by more of its radius, or make the beam "
+                       f"narrower there; {BOUND_DECIDES}")
 #: What makes a plane readable behind a severe hard-edge truncation (``DIFFRACTED_BEAM``), and what its bound decides.
 DIFFRACTED_BEAM_ACTION = ("open the aperture until the beam keeps its Gaussian state, or place the plane where this source line lights it; "
                           f"{BOUND_DECIDES}")
 #: Kinds of light that may reach a plane whose power there the probe traces measured (every crossing): a finite amount.
 FOLLOWED_REACH_KINDS = frozenset({SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION, SINK_CLIPPED, SINK_APERTURE_TRUNCATION,
-                                  ACTIVE_AREA_TAIL, PARTIAL_CROSSING, DIFFRACTED_BEAM})
+                                  ACTIVE_AREA_TAIL, PARTIAL_CROSSING, TURNED_LIGHT, DIFFRACTED_BEAM})
 #: Followed untraced light that bounds a result by a known amount: ``UNTRACED_LIGHT_BOUNDED`` (not the OUT_OF_MODEL_SCOPE of
 #: light whose path left the model). A clipped beam and a tail keep their own codes (CLIPPED, INCOMPLETE_ENVELOPE).
-BOUNDED_KINDS = frozenset({SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION, SINK_APERTURE_TRUNCATION, PARTIAL_CROSSING})
+BOUNDED_KINDS = frozenset({SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION, SINK_APERTURE_TRUNCATION, PARTIAL_CROSSING,
+                           TURNED_LIGHT})
 
 
 def bounded_cause(kind: str) -> str:
     """The code a result names for a kind of light the probes followed (``UNTRACED_LIGHT_BOUNDED`` for an untraced
-    reflection / transmission / light beside an element / part of a beam crossing a plane its chief ray does not; else
+    reflection / transmission / light beside an element / part of a beam crossing a plane its chief ray does not / light an
+    element beside a beam's chief ray turns out of it; else
     the kind's unknown-fate cause): ``UNKNOWN_FATE_CAUSES``."""
     return UNKNOWN_FATE_CAUSES[kind].value
 
