@@ -932,13 +932,15 @@ class FootprintBounds:
         """What the absorbing plane ``si`` that ends the beam does not stop: the fraction ``share`` of the beam beside its active
         area goes straight on. It is recorded like light a surface turns out of the beam (``TurnedShare``), from the chief
         ray's point on the plane (where ``pk`` is) and with the beam's envelope there; its lines cross the plane within ``radius_mm`` of the
-        chief ray, measured across it. Without a valid Gaussian state the pupil rays give the directions (as ``rays_turned``) and nothing
-        bounds the width. A beam whose power is not computed is booked as light of unknown fate already."""
+        chief ray, measured across it. Without a valid Gaussian state the live pupil rays give the width and the directions, each
+        ``RAY_ENVELOPE_MARGIN`` times the widest ray's (as ``within_ray_envelope``). A beam whose power is not computed is booked as light of unknown fate already."""
         if self.bounding or pk.power_bound_W is not None or share <= 0.0:
             return
         k_sigma = straight.beam_envelope_sigmas(self.accounting, pk)
         if not pk.gstate.valid:
-            self._turned(pk, si, pk.chief_power() * share, math.inf, self._ray_reach(pk))
+            off = pk.o[pk.alive] - pk.o[0]  # (every ray lies on the plane: no nearer to the chief ray than measured across it)
+            across = float(np.max(np.sqrt(np.sum(off * off, axis=1))))
+            self._turned(pk, si, pk.chief_power() * share, RAY_ENVELOPE_MARGIN * across if across > 0.0 else math.inf, self._ray_reach(pk))
             return
         if k_sigma is None:  # (no level bounds the envelope)
             self._turned(pk, si, pk.chief_power() * share, math.inf, 0.5 * math.pi)

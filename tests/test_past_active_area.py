@@ -158,8 +158,7 @@ def test_a_detector_inside_a_cone_of_light_lets_the_rest_of_the_rays_pass():
         detected = _observation(result, "detector").total_power_W
         (past,) = [f for f in _observation(result, "up").followed_light if f.kind == "PAST_ACTIVE_AREA"]
         assert 0.0 < detected < reaching
-        # (nothing bounds the width of such a beam, so the light may cross the plane before the mirror as well as after it)
-        assert (1.0 - 1e-9) * (reaching - detected) <= past.power_W <= (2.0 + 1e-9) * (reaching - detected)
+        assert past.power_W == pytest.approx(reaching - detected, rel=1e-6)
         assert not [f for f in _observation(result, "down").followed_light if f.kind == "PAST_ACTIVE_AREA"]
 
 
