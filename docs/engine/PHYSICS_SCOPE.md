@@ -4061,7 +4061,11 @@ pixels is a matrix Fourier transform (two matrix products) onto the requested gr
 **Coordinates.** Direction cosines `(alpha, beta)` along device +X and +Y; the reference `(alpha_0, beta_0)` is the strongest beam's specular
 direction. `FOURIER_LENS`: `u = f (alpha - alpha_0)`, `v = f (beta - beta_0)`, so a phase rising along +X puts its first order at `u = +lambda f /
 period`. `ORDERS` of a pattern period `(P_x, P_y)` pixels lie at `alpha_0 + p lambda / (P_x pitch_x)`, `beta_0 + q lambda / (P_y pitch_y)`, `q > 0`
-toward +Y (rows run along -Y); an order's power is the density summed over its cell. `COLLECTION` projects each direction bin straight from the
+toward +Y (rows run along -Y); an order's power is the density summed over its cell. A table of more than 4,194,304 bins (a period
+of one pixel puts as many samples in each cell as the region has pixels along that axis) is taken one lattice period `lambda / pitch` at a
+time: each beam's array factors are computed on the first period alone and repeat over the others up to a phase that all of its fields
+share, so the table has the bins and sums of the table taken at once (to rounding), up to `2^28` bins (`MODULATOR_FIELD_GRID_TOO_LARGE`
+above). `COLLECTION` projects each direction bin straight from the
 beam's hit point to the observation plane and sums the bins landing inside its active area. `DEVICE_PLANE` returns the reflected field at the
 pixel centres (x / y components when the beam states a Jones vector).
 
@@ -4126,7 +4130,11 @@ vortex (`5 atan2(y, x)`, 532 nm, `w` = 0.5 mm, `f` = 100 mm, 8 um pitch, 1920 x 
 through a `LINEAR` and a `TABLE` response equal to their phases (1e-12); micromirrors (+/-12 deg about the diagonal, 24 deg incidence) by the
 law of reflection (on along the normal, off at 48 deg, flat at 24 deg; 1e-12), brightest at the lattice order nearest it; striped mirrors'
 orders by the grating equation (1e-12) and their powers against the plane-wave array factor x single-mirror envelope with per-state flux
-conservation (3.2e-4 relative on the orders above 1e-2, tolerance 1e-3; without it the strongest order is 21 % high); half the mirrors on and
+conservation (3.2e-4 relative on the orders above 1e-2, tolerance 1e-3; without it the strongest order is 21 % high); a uniform pattern's
+5 x 5 pixel-lattice orders (period 1, fill factor 0.5, 900 x 900 pixels under a beam 150 pitches in radius, 22.5 million bins taken by lattice
+periods) against the plane-wave `gamma sinc^2 sinc^2` shares (2e-5 relative, tolerance 1e-4); order tables taken by lattice periods in strips of
+997 bins equal to the tables taken at once for two LCOS beams, micromirrors, unknown polarization, a coupling matrix and sub-pixel fields
+(1e-13 of the largest order, their bounds too); half the mirrors on and
 half off under a beam centred on the boundary: each state's cluster of lattice orders carries half of the delivered fraction, 0.4591 and
 0.4609 against 0.46, within the leakage of the uniform patterns across the boundary (0.005); reflectance or power removed giving bounds with relative values unchanged; an aperture following an order
 17 Rayleigh ranges away (1e-3); the collection against a Gaussian beam propagated to the plane (waist on, before or past the device,

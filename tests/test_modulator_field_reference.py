@@ -181,6 +181,32 @@ def test_a_blazed_staircase_puts_sinc_squared_of_its_power_in_the_first_order():
     assert first["relative_power"] == pytest.approx(expected, rel=1e-3)
 
 
+def test_a_pixel_lattice_order_table_of_a_wide_beam_has_the_plane_wave_envelope_powers():
+    """``ORDERS`` with period 1 under a beam 150 pitches in radius: each order cell holds as many samples as the region has
+    pixels (about 900 x 900), 22.5 million bins for 5 x 5 orders, more than one evaluation holds, so the table is taken one
+    lattice period at a time. A uniform pattern on pixels of fill factor 0.5 sends order ``(p, q)`` of the pixel lattice the
+    plane-wave share ``gamma_pq sinc^2(a alpha_pq / lambda) sinc^2(a beta_pq / lambda)``, normalized to the fill factor over the
+    propagating orders (``a = pitch sqrt(fill)``); the beam's width moves it by about ``(a / w)^2``."""
+    fill = 0.5
+    model = lcos(1024, 1024, fill=str(fill))
+    result = modulator_field(model, 0.0, "PHASE_RAD", [normal_beam(radius_mm=150 * LCOS_PITCH_MM)],
+                             {"output": {"kind": "ORDERS", "period_px": [1, 1], "max_order": 2}})
+    grid = result.scalars["order_grid"]
+    assert grid["samples_per_order"][0] * grid["samples_per_order"][1] * 25 > 4194304
+    aperture, step = LCOS_PITCH_MM * math.sqrt(fill), LAMBDA_MM / LCOS_PITCH_MM
+    reach = int(1.0 / step) + 1
+    share = {}
+    for p in range(-reach, reach + 1):
+        for q in range(-reach, reach + 1):
+            alpha, beta = p * step, q * step
+            if alpha * alpha + beta * beta < 1.0:
+                share[(p, q)] = math.sqrt(1.0 - alpha * alpha - beta * beta) * (np.sinc(aperture * alpha / LAMBDA_MM) * np.sinc(aperture * beta / LAMBDA_MM)) ** 2
+    total = math.fsum(share.values())
+    for row in result.scalars["orders"]:
+        assert row["relative_power"] == pytest.approx(fill * share[(row["p"], row["q"])] / total, rel=1e-4), row
+    assert result.scalars["table_relative_power"] == pytest.approx(fill * math.fsum(share[(p, q)] for p in range(-2, 3) for q in range(-2, 3)) / total, rel=1e-4)
+
+
 # ----------------------------------------------------------------------------------------------------------- LEVELS
 
 

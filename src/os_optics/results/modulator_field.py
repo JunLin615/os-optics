@@ -121,7 +121,10 @@ beam's); ``DIRECTIONS`` the density ``rho`` and the bin powers ``rho d_alpha d_b
 order cell (``|alpha - alpha_p| <= lambda / (2 P_x pitch_x)``, likewise along beta), sampled at ``max(MIN_SAMPLES_PER_ORDER,
 ceil(N / P))`` points per cell (``N`` the region's pixels along that axis: one lattice period holds ``N`` samples, which
 sums its trigonometric polynomial exactly), and at 256 per lattice period where ``N`` is less and the table small
-(``ORDER_PERIOD_SAMPLES``: the obliquity's end at the horizon); ``COLLECTION`` the bin powers whose ray from the beam's hit point lands inside
+(``ORDER_PERIOD_SAMPLES``: the obliquity's end at the horizon); a table of more bins than one evaluation holds
+(``MAX_GRID_POINTS``: a period of one pixel under a wide beam) is taken one lattice period at a time, each beam's array factors
+on the first period alone, which repeat over the others up to a phase its fields share (``_order_cells``), the same bins and
+sums, up to ``ORDER_TABLE_MAX_POINTS`` bins; ``COLLECTION`` the bin powers whose ray from the beam's hit point lands inside
 the plane's aperture (bins of ``lambda / (N pitch)``, finer where the aperture's directions span fewer than
 ``COLLECTION_MIN_BINS_ACROSS`` of them; ``step`` per beam), valid in the far field only (below); ``DEVICE_PLANE`` the reflected relative field at the pixel centres,
 normalized so that ``sum |E|^2 a_x a_y`` is the delivered relative power (LCOS ``field_a`` / ``field_b`` along ``a_t`` /
@@ -305,8 +308,11 @@ MIN_SAMPLES_PER_ORDER = 4
 #: square root: a small region's orders there need more.
 ORDER_PERIOD_SAMPLES = 256
 ORDER_FINE_POINTS = 1 << 20
-#: The most direction bins one evaluation computes (an order table, a collection grid).
+#: The most points one evaluation computes (a collection grid, a narrow beam's samples, one part of an order table).
 MAX_GRID_POINTS = 4194304
+#: The most direction bins of an order table. A table of more than ``MAX_GRID_POINTS`` is taken one lattice period at a time
+#: (``_order_cells``): each beam's array factors once, on the first period, every other period as a shift of it.
+ORDER_TABLE_MAX_POINTS = 1 << 28
 #: Points per side of the bounding box of an aperture traced to directions (the box of a projected aperture).
 COLLECTION_EDGE_POINTS = 64
 #: Bins added on each side of a collection grid beyond the aperture's directions.
@@ -1729,33 +1735,63 @@ class _Spread:
 
 
 def _maps(lights: list[_Light], alpha: Array, beta: Array, device: _Device, wavelength: float, k: float, x: Array, y: Array,
-          want_fields: bool, sub: _Sub | None = None) -> tuple[Array, dict[str, CArray], list[_Spread]]:
+          want_fields: bool, sub: _Sub | None = None, shift: tuple[float, float] = (0.0, 0.0),
+          factors: dict[tuple[int, int, int], CArray] | None = None) -> tuple[Array, dict[str, CArray], list[_Spread]]:
     """The relative density ``rho`` on the grid ``[beta][alpha]``, when asked each beam's complex fields (module docstring),
     and per LCOS beam of unknown polarization the difference of its modulated and orthogonal densities (``_spread``). A
-    field stated finer than one pixel (``sub``) radiates from its samples, each with its own aperture's envelope."""
+    field stated finer than one pixel (``sub``) radiates from its samples, each with its own aperture's envelope.
 
+    ``factors`` (a table taken one lattice period at a time, ``_order_cells``): the grid is ``(alpha, beta)`` moved by
+    ``shift``, a whole number of lattice periods ``lambda / pitch`` along each axis, and the array factors are taken on the
+    unmoved grid and kept in ``factors`` for the next shift. Over the pixel lattice an array factor repeats each period up to
+    one phase that every field of a beam shares, ``exp(-i k (m_x G_x x_0 + m_y G_y y_0))``, so the densities and the output
+    forms are those of the moved grid; the complex fields would lack that phase (none is asked). A field stated finer than one
+    pixel is taken as its samples' pixel lattices, each with its offset's phase on the moved grid (``_State.sub_index``)."""
+
+    assert factors is None or not want_fields
     fill = device.fill_factor
     aperture = (device.pitch_mm[0] * math.sqrt(fill), device.pitch_mm[1] * math.sqrt(fill)) if sub is None else sub.aperture
     prefactor = aperture[0] * aperture[1] / wavelength
-    gamma = np.sqrt(np.maximum(1.0 - (alpha * alpha)[None, :] - (beta * beta)[:, None], 0.0))
+    alpha_at, beta_at = (alpha, beta) if factors is None else (alpha + shift[0], beta + shift[1])
+    gamma = np.sqrt(np.maximum(1.0 - (alpha_at * alpha_at)[None, :] - (beta_at * beta_at)[:, None], 0.0))
     density = np.zeros((beta.size, alpha.size))
     fields: dict[str, list[CArray]] = {}
     spreads: list[_Spread] = []
-    for light in lights:
+    for index, light in enumerate(lights):
         alpha0, beta0 = float(light.direction[0]), float(light.direction[1])
         coupled = light.ratios is not None and any(f.name in ("field_ab", "field_ba") for f in light.fields)
         far: dict[str, CArray] = {}  # (coupled: each half's far field, without its normalization, for the output forms)
         if light.open_split:
             spreads.append(_Spread(mean=np.zeros((beta.size, alpha.size))) if coupled else _Spread(np.zeros((beta.size, alpha.size))))
-        for f in light.fields:
+        for field_index, f in enumerate(light.fields):
             total = np.zeros((beta.size, alpha.size), dtype=np.complex128)
-            if sub is not None:  # (every sample shares its envelope: one transform over the sample positions)
+            if sub is not None and factors is None:  # (every sample shares its envelope: one transform over the sample positions)
                 centre = f.states[0].centre
                 envelope = _envelope(beta, centre[1], aperture[1], wavelength)[:, None] * _envelope(alpha, centre[0], aperture[0], wavelength)[None, :]
                 total += envelope * _array_factor(_fine_values(f.states, sub), sub.xs, sub.ys, alpha - alpha0, beta - beta0, k)
-            for s in f.states if sub is None else ():
-                envelope = _envelope(beta, s.centre[1], aperture[1], wavelength)[:, None] * _envelope(alpha, s.centre[0], aperture[0], wavelength)[None, :]
-                term = envelope * _array_factor(s.values, x, y, alpha - alpha0, beta - beta0, k)
+            elif sub is not None:
+                centre = f.states[0].centre
+                envelope = _envelope(beta_at, centre[1], aperture[1], wavelength)[:, None] * _envelope(alpha_at, centre[0], aperture[0], wavelength)[None, :]
+                for state_index, s in enumerate(f.states):
+                    i, j = s.sub_index  # type: ignore[misc]
+                    key = (index, field_index, state_index)
+                    if key not in factors:  # type: ignore[operator]
+                        factors[key] = _array_factor(s.values, x, y, alpha - alpha0, beta - beta0, k)  # type: ignore[index]
+                    offset = (np.exp(-1j * k * (beta_at - beta0) * sub.offsets_y[i])[:, None]
+                              * np.exp(-1j * k * (alpha_at - alpha0) * sub.offsets_x[j])[None, :])
+                    total += offset * factors[key]  # type: ignore[index]
+                total *= envelope
+            for state_index, s in enumerate(f.states if sub is None else ()):
+                envelope = (_envelope(beta_at, s.centre[1], aperture[1], wavelength)[:, None]
+                            * _envelope(alpha_at, s.centre[0], aperture[0], wavelength)[None, :])
+                if factors is None:
+                    factor = _array_factor(s.values, x, y, alpha - alpha0, beta - beta0, k)
+                else:
+                    key = (index, field_index, state_index)
+                    if key not in factors:
+                        factors[key] = _array_factor(s.values, x, y, alpha - alpha0, beta - beta0, k)
+                    factor = factors[key]
+                term = envelope * factor
                 total += term if s.scale == 1.0 else s.scale * term
             total *= prefactor * light.phase_constant
             share = light.weight * f.kappa / light.power_on_array
@@ -1871,9 +1907,9 @@ def _pair(value: Any) -> tuple[Any, Any]:
     return (value[0], value[1]) if isinstance(value, tuple) else (value, value)
 
 
-def _check_points(count: int, what: str) -> None:
-    if count > MAX_GRID_POINTS:
-        raise ModulatorFieldError(GRID_TOO_LARGE, f"{what} needs {count} direction bins, more than {MAX_GRID_POINTS}: narrow the "
+def _check_points(count: int, what: str, limit: int = MAX_GRID_POINTS) -> None:
+    if count > limit:
+        raise ModulatorFieldError(GRID_TOO_LARGE, f"{what} needs {count} direction bins, more than {limit}: narrow the "
                                                   "beam or the region it reaches, or ask for fewer orders")
 
 
@@ -1951,15 +1987,21 @@ def _orders(output: OrdersOutputV1, lights: list[_Light], reference: _Light, ctx
     per_x, per_y = samples(ORDER_PERIOD_SAMPLES)
     if cells_x * per_x * cells_y * per_y > ORDER_FINE_POINTS:  # (a large table: the pixels' own resolution)
         per_x, per_y = samples(1)
-    _check_points(cells_x * per_x * cells_y * per_y, "the order table")
+    points = cells_x * per_x * cells_y * per_y
+    _check_points(points, "the order table", ORDER_TABLE_MAX_POINTS)
     sa = (np.arange(cells_x * per_x) + 0.5) * (step_x / per_x) - (max_p + 0.5) * step_x
     sb = (np.arange(cells_y * per_y) + 0.5) * (step_y / per_y) - (max_q + 0.5) * step_y
     alpha0, beta0 = float(reference.direction[0]), float(reference.direction[1])
-    density, _, spreads = _maps(lights, alpha0 + sa, beta0 + sb, device, wavelength, ctx["k"], ctx["x"], ctx["y"], False, ctx.get("sub"))
     measure = (step_x / per_x) * (step_y / per_y)
-    cells = density.reshape(cells_y, per_y, cells_x, per_x).sum(axis=(1, 3)) * measure
-    # (per beam of unknown polarization, the difference of its modulated and orthogonal powers in each cell)
-    cell_spreads = [d.binned(lambda a: a.reshape(cells_y, per_y, cells_x, per_x).sum(axis=(1, 3)) * measure) for d in spreads]
+    if points <= MAX_GRID_POINTS:
+        density, _, spreads = _maps(lights, alpha0 + sa, beta0 + sb, device, wavelength, ctx["k"], ctx["x"], ctx["y"], False, ctx.get("sub"))
+        cells = density.reshape(cells_y, per_y, cells_x, per_x).sum(axis=(1, 3)) * measure
+        # (per beam of unknown polarization, the difference of its modulated and orthogonal powers in each cell)
+        cell_spreads = [d.binned(lambda a: a.reshape(cells_y, per_y, cells_x, per_x).sum(axis=(1, 3)) * measure) for d in spreads]
+    else:  # (more bins than one evaluation holds: one lattice period at a time)
+        cells, cell_spreads = _order_cells(lights, (alpha0 + sa, beta0 + sb), (period_x, period_y), (per_x, per_y), (cells_y, cells_x), ctx)
+        cells = cells * measure
+        cell_spreads = spreads = [d.binned(lambda a: a * measure) for d in cell_spreads]
     rows = []
     for iq in range(cells_y):
         for ip in range(cells_x):
@@ -1984,6 +2026,69 @@ def _orders(output: OrdersOutputV1, lights: list[_Light], reference: _Light, ctx
         scalars["table_relative_power_bounds"] = table_bounds
     scalars["table_power"] = _absolute(table_power, scalars["normalization"], table_bounds)
     scalars["validity"]["output_marginal_sine"] = _sine(alpha0 + sa, beta0 + sb)
+
+
+def _cell_sums(values: Array, rows: Array, columns: Array, shape: tuple[int, int]) -> Array:
+    """``values`` summed into the cells ``shape``: ``rows`` / ``columns`` the cell of each of its rows / columns, ascending."""
+
+    row_starts = np.flatnonzero(np.r_[True, rows[1:] != rows[:-1]])
+    column_starts = np.flatnonzero(np.r_[True, columns[1:] != columns[:-1]])
+    out = np.zeros(shape, dtype=values.dtype)
+    out[np.ix_(rows[row_starts], columns[column_starts])] = np.add.reduceat(np.add.reduceat(values, row_starts, axis=0), column_starts, axis=1)
+    return out
+
+
+def _add_spreads(held: list[_Spread], new: list[_Spread]) -> list[_Spread]:
+    """The spreads of two parts of a table added cell by cell (``_Spread.binned`` sums of the same beams)."""
+
+    if not held:
+        return new
+    return [_Spread(None if a.diff is None else a.diff + b.diff, None if a.mean is None else a.mean + b.mean,  # type: ignore[operator]
+                    [(ratio, tuple(x + y for x, y in zip(form, other)))  # type: ignore[misc]
+                     for (ratio, form), (_ratio_b, other) in zip(a.outputs, b.outputs)]) for a, b in zip(held, new)]
+
+
+def _order_cells(lights: list[_Light], grid: tuple[Array, Array], period: tuple[int, int], per: tuple[int, int], shape: tuple[int, int],
+                 ctx: dict[str, Any]) -> tuple[Array, list[_Spread]]:
+    """The summed densities (not yet times the bin measure) of the order cells ``shape`` ``[cells_y][cells_x]`` on ``grid`` (the
+    table's direction cosines along alpha and beta, ``per`` samples per cell) and the cells' spreads, for a table of more bins
+    than one evaluation holds (``MAX_GRID_POINTS``). ``period`` cells are one lattice period ``lambda / pitch`` along each axis:
+    the table is taken one period at a time, the array factors of each beam on the first period (in strips of rows within
+    ``MAX_GRID_POINTS`` for all of them, ``_maps``' ``factors``) and every other period as a shift of it. The bins and their
+    sums are those of the table taken at once."""
+
+    device: _Device = ctx["device"]
+    sub: _Sub | None = ctx.get("sub")
+    (alpha, beta), (period_x, period_y), (per_x, per_y), (cells_y, cells_x) = grid, period, per, shape
+    gx, gy = ctx["wavelength"] / device.pitch_mm[0], ctx["wavelength"] / device.pitch_mm[1]
+    block_x, block_y = min(period_x, cells_x) * per_x, min(period_y, cells_y) * per_y  # (samples in one period)
+    blocks_x, blocks_y = math.ceil(cells_x / period_x), math.ceil(cells_y / period_y)
+    held = sum(len(f.states) for light in lights for f in light.fields)  # (array factors kept per strip)
+    strip = max(1, MAX_GRID_POINTS // (block_x * max(held, 1)))
+    cells = np.zeros(shape)
+    spreads: list[_Spread] = []
+    for r0 in range(0, block_y, strip):
+        rows = np.arange(r0, min(r0 + strip, block_y))
+        factors: dict[tuple[int, int, int], CArray] = {}
+        for by in range(blocks_y):
+            sample_rows = by * block_y + rows
+            keep_rows = sample_rows < cells_y * per_y
+            if not bool(keep_rows.any()):
+                continue
+            for bx in range(blocks_x):
+                sample_columns = bx * block_x + np.arange(block_x)
+                keep_columns = sample_columns < cells_x * per_x
+                density, _, parts = _maps(lights, alpha[:block_x], beta[rows], device, ctx["wavelength"], ctx["k"], ctx["x"], ctx["y"], False, sub,
+                                          shift=(bx * gx, by * gy), factors=factors)
+                row_cells, column_cells = sample_rows[keep_rows] // per_y, sample_columns[keep_columns] // per_x
+
+                def fold(values: Array, keep_rows: Array = keep_rows, keep_columns: Array = keep_columns, row_cells: Array = row_cells,
+                         column_cells: Array = column_cells) -> Array:
+                    return _cell_sums(values[np.ix_(keep_rows, keep_columns)], row_cells, column_cells, shape)
+
+                cells += fold(density)
+                spreads = _add_spreads(spreads, [d.binned(fold) for d in parts])
+    return cells, spreads
 
 
 def _collection(output: CollectionOutputV1, plane: CollectionPlane | None, lights: list[_Light], ctx: dict[str, Any], scalars: dict[str, Any]) -> None:

@@ -1435,7 +1435,8 @@ beam behind a TE / TM response, whose relative phase is open): it is never taken
 | `ORDERS` | `period_px` `[columns, rows]` of a periodic pattern, `max_order` (one or `[p, q]`) | `orders` (`rows`: `p`, `q`, `alpha`, `beta`, `gamma`, `propagating`, `relative_power`, absolute power), `table_relative_power`, `table_power_W` |
 | `COLLECTION` | `observation_id` of an observation plane of the run | the power through that plane's active area: `collected_relative_power`, `collected_power_W` (scope `observation_id`), `arrays.collection` |
 
-A grid holds at most 4,194,304 points (`MODULATOR_FIELD_GRID_TOO_LARGE`).
+A collection grid, and the samples of a beam narrower than the pixels, hold at most 4,194,304 points; an order table at most 268,435,456,
+taken one lattice period at a time above 4,194,304 (`MODULATOR_FIELD_GRID_TOO_LARGE`).
 
 **Conventions** (`arrays.conventions`). The device frame: x along device +X, y along +Y, z along the active face's outward normal; pixel (row r,
 column c) is centred at `x = (c - (Nx - 1) / 2) pitch_x`, `y = ((Ny - 1) / 2 - r) pitch_y` (row 0 at +Y). `alpha`, `beta` are the direction
