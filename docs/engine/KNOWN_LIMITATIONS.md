@@ -18,12 +18,12 @@ behind it. Section letters are kept so that references to them stay valid.
   (`CompoundMemberV1.array`) is its cells as members of one unit: a beam is traced through the cell its chief ray meets, the share over other
   cells goes on beside it as for any element; a beam spanning many cells needs sampled light (an extended emitter), and the paraxial analysis
   refuses an array (its cells lie off the unit's axis). A gradient-index element is a radial
-  GRIN rod (`n(r)^2 = n0^2 (1 - (g r)^2)`, rays in closed form) or an axial one (`n(z) = n0 + a1 z + a2 z^2 + a3 z^3`, rays by
-  Gauss-Legendre quadrature of their path integrals), between two end faces that are planes across the axis, spheres or conics
+  GRIN rod (`n(r)^2 = n0^2 (1 - (g r)^2)`, rays in closed form), an axial one (`n(z) = n0 + a1 z + a2 z^2 + a3 z^3`, rays by
+  Gauss-Legendre quadrature of their path integrals) or one with both gradients (`n(r, z)^2 = n(z)^2 - (n0 g r)^2`), between two end faces that are planes across the axis, spheres or conics
   centred on it, or planes at any slant on a round body (the Gaussian beam by its first-order transfer about the chief ray, out
-  of model scope for a skew chief ray with an astigmatic beam -- a beam off the plane of a slanted face's tilt); a combined
-  radial and axial profile, other profiles, aspheric or decentred curved faces, light reaching the rod's side, an element or
-  observation plane inside the rod, a ray in an axial medium more than acos 0.01 (89.4°) from the axis (near turning back)
+  of model scope for a skew chief ray with an astigmatic beam -- a beam off the plane of a slanted face's tilt); other
+  profiles (a radial constant that varies along the axis, higher radial terms), aspheric or decentred curved faces, light reaching the rod's side, an element or
+  observation plane inside the rod, a ray in a medium with an axial gradient more than acos 0.01 (89.4°) from the axis (near turning back)
   and a ray whose slope times the
   face's largest slope reaches 1 are outside the model (`GRADIENT_INDEX_UNSUPPORTED`; part of a beam doing so -- a pupil ray,
   or the beam's envelope at its negligible-share radius -- puts the beam's power behind the rod out of model scope); the ray-path export draws each pupil ray inside

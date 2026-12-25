@@ -139,7 +139,7 @@
       "sha256": "b45998db46a3184fb6e87292dc70b103d3a7cd053d2f5f292306cdcfe569283c"
     },
     "shared_contracts/optical_design/optical_model.py": {
-      "sha256": "fb98825e84bb175052159acf80aabe1406f9d602cb9cf4e3e0c1b528b7782675"
+      "sha256": "776be30d6bcc53488f8aff1403be483722f780578e8c4cb4fb3e4a0fd321e132"
     },
     "shared_contracts/optical_design/project.py": {
       "sha256": "38f57e8fbfb2489bb6d0ed7865881e6f1c2bd3bb62fca7900b1085b8d2ba9bbc"

@@ -108,7 +108,7 @@ def _through_rod(rod: Any, o: np.ndarray, v: np.ndarray, scene: Any, cfg: Any, l
     (``optics.rays.propagation.grin``): the point there, its direction and the face; ``None`` where the trace refuses it."""
 
     profile, _issue = rods.gradient_profile(library, rod.medium, wavelength_nm)
-    if profile is None or (isinstance(profile, gradient.AxialProfile) and rods.axial_least(profile, rod) < 1.0):
+    if profile is None or (isinstance(profile, (gradient.AxialProfile, gradient.CombinedProfile)) and rods.axial_least(profile, rod) < 1.0):
         return None
     rel = o - rod.origin
     local = np.stack([dot(v, rod.ex), dot(v, rod.ey), dot(v, rod.axis)], axis=-1)
@@ -153,7 +153,10 @@ def _axis(start: np.ndarray, direction: np.ndarray, source_id: str, scene: Any, 
             rel = point - rod.origin
             if isinstance(profile, gradient.AxialProfile):
                 return float(profile.index_z(dot(rel, rod.axis))[0])
-            return float(profile.index(dot(rel, rod.ex) ** 2 + dot(rel, rod.ey) ** 2)[0])
+            r2 = dot(rel, rod.ex) ** 2 + dot(rel, rod.ey) ** 2
+            if isinstance(profile, gradient.CombinedProfile):
+                return float(profile.index_at(r2, dot(rel, rod.axis))[0])
+            return float(profile.index(r2)[0])
         laws = library.uniaxial(name) if name in crystals else None
         value, issue = (library.evaluator(name) if laws is None else laws.ordinary_index).index(wavelength_nm)
         return None if issue is not None or value is None else float(value)

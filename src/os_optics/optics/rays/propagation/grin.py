@@ -41,8 +41,11 @@ GRADIENT_GRAZING_COS = 1e-9
 #: Angles per turn of the beam's envelope rays checked against a rod's side (``grin.gradient_envelope``).
 GRADIENT_ENVELOPE_STEPS = 16
 
-#: The chief ray's leg in an axial gradient-index medium is recorded as this many straight pieces.
+#: The chief ray's leg in an axial gradient-index medium is recorded as this many straight pieces (at least, with a radial
+#: gradient too).
 GRADIENT_AXIAL_SEGMENTS = 8
+
+RodProfile = gradient.Profile | gradient.AxialProfile | gradient.CombinedProfile
 
 
 def _to_scene(grin: Any, local: Array, *, point: bool = True) -> Array:
@@ -70,27 +73,30 @@ def gradient_rays(scene: Scene, library: MaterialLibrary, medium: str, pk: _Pack
     n = n if n0 is None else n0  # (outside its band: the caller has already stopped on the medium's evaluator)
     g, _dg = laws.gradient(pk.wavelength_nm)
     rel = np.where(np.isfinite(points), points, 0.0) - grin.origin
-    if laws.axial is not None:  # (an axial medium: its index at each point's position along the axis)
+    if laws.axial is not None and g == 0.0:  # (an axial medium: its index at each point's position along the axis)
         return gradient.AxialProfile(n, laws.axial).index_z(dot(rel, grin.axis))
     r2 = dot(rel, grin.ex) ** 2 + dot(rel, grin.ey) ** 2
+    if laws.axial is not None:
+        return gradient.CombinedProfile(n, laws.axial, g).index_at(r2, dot(rel, grin.axis))
     return n * np.sqrt(np.maximum(0.0, 1.0 - (g * g) * r2))
 
 
 def gradient_profile(library: MaterialLibrary, medium: str, wavelength_nm: float
-                     ) -> tuple[gradient.Profile | gradient.AxialProfile | None, ValidationIssue | None]:
-    """The gradient-index ``medium`` at a vacuum wavelength (``gradient.Profile``, an axial one ``gradient.AxialProfile``), or
-    the material issue outside its band."""
+                     ) -> tuple[RodProfile | None, ValidationIssue | None]:
+    """The gradient-index ``medium`` at a vacuum wavelength (``gradient.Profile``, an axial one ``gradient.AxialProfile``, one
+    with both gradients ``gradient.CombinedProfile``), or the material issue outside its band."""
     laws = library.gradient(medium)
     assert laws is not None
     n0, issue = laws.base_index.index(wavelength_nm, location=f"material:{medium}")
     if n0 is None:
         return None, issue
     derivatives = library.gradient_derivatives(laws, wavelength_nm, n0)
-    if laws.axial is not None:
-        if derivatives is None:
-            return gradient.AxialProfile(n0, laws.axial), None
-        return gradient.AxialProfile(n0, laws.axial, derivatives[0], derivatives[1]), None
     g, dg = laws.gradient(wavelength_nm)
+    if laws.axial is not None:
+        d1, d2 = (0.0, 0.0) if derivatives is None else (derivatives[0], derivatives[1])
+        if g == 0.0:
+            return gradient.AxialProfile(n0, laws.axial, d1, d2), None
+        return gradient.CombinedProfile(n0, laws.axial, g, d1, d2, dg), None
     if derivatives is None:
         return gradient.Profile(n0, g, dg=dg), None
     return gradient.Profile(n0, g, derivatives[0], derivatives[1], dg), None
@@ -106,7 +112,7 @@ def gradient_refusal(paths: PacketOperations, accounting: TraceAccounting, pk: _
     return True
 
 
-def gradient_envelope(accounting: TraceAccounting, pk: _Packet, profile: gradient.Profile | gradient.AxialProfile, grin: Any,
+def gradient_envelope(accounting: TraceAccounting, pk: _Packet, profile: RodProfile, grin: Any,
                        chief_sign: float) -> float | None:
     """``K`` (``straight.beam_envelope_sigmas``) when the beam's envelope reaches the rod's side on this leg, else ``None``: the rays of
     the beam's family at ``K`` beam radii -- per Gaussian axis, from its waist (``w0``, ``qx`` / ``qy``), the rays at
@@ -162,8 +168,12 @@ def gradient_envelope(accounting: TraceAccounting, pk: _Packet, profile: gradien
     return k_sigma if bool(out.any()) else None
 
 
-def axial_least(profile: gradient.AxialProfile, grin: Any) -> float:
-    """The least index of an axial medium over its rod (between its end faces' outermost axial positions)."""
+def axial_least(profile: gradient.AxialProfile | gradient.CombinedProfile, grin: Any) -> float:
+    """The least index of an axial medium over its rod (between its end faces' outermost axial positions); of a medium with a
+    radial gradient too, at the rod's side there (0 where ``n^2`` is not positive)."""
+    if isinstance(profile, gradient.CombinedProfile):
+        axis, side = axial_least(profile.axis, grin), profile.n0 * profile.g * grin.radius
+        return math.sqrt(max(0.0, axis * axis - side * side)) if axis > 0.0 else 0.0
     z_lo, z_hi = (grin.z_lo, grin.z_hi) if grin.faces is None else (grin.faces[0].z_min, grin.faces[1].z_max)
     return float(profile.least(np.array([z_lo]), np.array([z_hi]))[0])
 
@@ -246,7 +256,7 @@ def gradient_side(bounding: bool, accounting: TraceAccounting, pk: _Packet, reti
                          "stays inside the rod; or read the power at a plane before the rod"))
 
 
-def gradient_segments(pk: _Packet, leg: gradient.Legs | gradient.AxialLegs, profile: gradient.Profile | gradient.AxialProfile,
+def gradient_segments(pk: _Packet, leg: gradient.Legs | gradient.AxialLegs | gradient.CombinedLegs, profile: RodProfile,
                        grin: Any, start: Array,
                        power_start: float, w_start: float | None, face: SurfaceG) -> None:
     """The chief ray's leg as ``GRADIENT_SEGMENTS_PER_PERIOD`` straight pieces per period (at least one), each from one point
@@ -254,8 +264,9 @@ def gradient_segments(pk: _Packet, leg: gradient.Legs | gradient.AxialLegs, prof
     if isinstance(leg, gradient.AxialLegs):
         pieces = GRADIENT_AXIAL_SEGMENTS
     else:
-        periods = float(leg.w[0] * leg.z_len[0]) / gradient.TWO_PI
-        pieces = max(1, min(GRADIENT_MAX_SEGMENTS, int(math.ceil(periods * GRADIENT_SEGMENTS_PER_PERIOD))))
+        periods = float(leg.phase()[0]) / gradient.TWO_PI
+        least = GRADIENT_AXIAL_SEGMENTS if isinstance(leg, gradient.CombinedLegs) else 1
+        pieces = max(least, min(GRADIENT_MAX_SEGMENTS, int(math.ceil(periods * GRADIENT_SEGMENTS_PER_PERIOD))))
     chief = leg.rows(0)
     axial_positions = np.arange(pieces + 1, dtype=np.float64) / pieces * float(chief.z_len[0])
     x, y, z, _dx, _dy = chief.at(axial_positions)
@@ -275,7 +286,7 @@ def gradient_segments(pk: _Packet, leg: gradient.Legs | gradient.AxialLegs, prof
             beam_radius_start_mm=w_start if k == 0 else None, beam_radius_end_mm=bounds._max_radius(pk) if last else None))
 
 
-def gradient_gaussian(cfg: NumericalConfig, pk: _Packet, profile: gradient.Profile | gradient.AxialProfile, grin: Any, exit_point: Array,
+def gradient_gaussian(cfg: NumericalConfig, pk: _Packet, profile: RodProfile, grin: Any, exit_point: Array,
                        exit_d: Array, path: Array, tangents: Array) -> GState:
     """The Gaussian beam behind a gradient-index leg: its first-order transfer about the chief ray, from central differences
     of the closed-form leg (``GRADIENT_JACOBIAN_STEP``), in reduced coordinates (``x``, ``n theta``) from the beam's axes at the
@@ -328,7 +339,10 @@ def gradient_gaussian(cfg: NumericalConfig, pk: _Packet, profile: gradient.Profi
         n_out = float(profile.index_z(np.array([float(dot(r_out, axis))]))[0])  # type: ignore[union-attr]
     else:
         r2 = float(dot(r_out, grin.ex)) ** 2 + float(dot(r_out, grin.ey)) ** 2
-        n_out = profile.n0 * math.sqrt(max(0.0, 1.0 - profile.g * profile.g * r2))  # type: ignore[union-attr]
+        if isinstance(profile, gradient.CombinedProfile):
+            n_out = float(profile.index_at(np.array([r2]), np.array([float(dot(r_out, axis))]))[0])
+        else:
+            n_out = profile.n0 * math.sqrt(max(0.0, 1.0 - profile.g * profile.g * r2))  # type: ignore[union-attr]
     qs = []
     for k, q in ((0, g0.qx), (1, g0.qy)):
         a, b, c, d = jac[k, k], jac[k, 2 + k] / n_in, n_out * jac[2 + k, k], n_out * jac[2 + k, 2 + k] / n_in
@@ -342,7 +356,7 @@ def gradient_gaussian(cfg: NumericalConfig, pk: _Packet, profile: gradient.Profi
     return check_divergence(state, cfg)
 
 
-def gradient_transfer(profile: gradient.Profile | gradient.AxialProfile, grin: Any, p_in: Array, d_in: Array, bx: Array,
+def gradient_transfer(profile: RodProfile, grin: Any, p_in: Array, d_in: Array, bx: Array,
                        by: Array, exit_point: Array, exit_d: Array, bx_out: Array) -> tuple[Array, Array, Array, Array] | None:
     """``J`` (4 x 4) of the leg's map from (position across the chief ray along ``bx``, ``by``; direction tilt toward them) at its
     start to the same at its end (axes ``bx_out``, ``d x bx_out``), by central differences of the closed-form leg; the
@@ -424,11 +438,11 @@ class GradientPropagation:
         d_local = np.stack([dot(pk.d, grin.ex), dot(pk.d, grin.ey), dot(pk.d, grin.axis)], axis=-1)
         leg, along = gradient.legs(profile, dot(rel, grin.ex), dot(rel, grin.ey), dot(rel, grin.axis), d_local, grin.z_lo, grin.z_hi)
         chief_sign = float(leg.sign[0])
-        if isinstance(profile, gradient.AxialProfile):
+        if isinstance(profile, (gradient.AxialProfile, gradient.CombinedProfile)):
             least = axial_least(profile, grin)
             if least < 1.0:
                 return gradient_refusal(self.paths, self.accounting,
-                    pk, f"at {pk.wavelength_nm:.6g} nm the index of the axial gradient-index medium {pk.medium} falls to {least:.6g} "
+                    pk, f"at {pk.wavelength_nm:.6g} nm the index of the gradient-index medium {pk.medium} falls to {least:.6g} "
                     "within the rod: below 1 the medium is outside the model", f"material:{pk.medium}", least_index=least)
         # (rays in the rod's frame that do not reach the end face ahead: too oblique to a slanted or curved face to cross it once,
         # or turning back along the axis of an axial medium)
@@ -517,7 +531,7 @@ class GradientPropagation:
         pk.e1, pk.e2 = np.where(live, e1, pk.e1), np.where(live, e2, pk.e2)
         pk.opl = pk.opl + np.where(pk.alive, opl, 0.0)
         pk.length = pk.length + np.where(pk.alive, lengths, 0.0)
-        if isinstance(leg, gradient.AxialLegs):
+        if isinstance(leg, (gradient.AxialLegs, gradient.CombinedLegs)):
             pk.n = float(leg.exit_index()[0])
         else:
             r2_exit = float(leg.r2(leg.z_len[:1])[0])

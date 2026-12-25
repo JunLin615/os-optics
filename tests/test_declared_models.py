@@ -542,7 +542,7 @@ def test_capabilities_name_the_project_features():
                         "rating_value_definition", "rating_test_protocol", "partially_polarized_sources", "retained_dof_limits", "aperture_shapes", "surface_holes", "lens_arrays",
                         "configurations", "uniaxial_crystals", "continuous_spectra", "facet_solids", "sampled_intensity_sources",
                         "sampled_field_sources", "speckle_sources", "nonlinear_crystals", "sample_emission", "detection",
-                        "compound_joints", "gradient_index_media", "axial_gradient_media"]
+                        "compound_joints", "gradient_index_media", "axial_gradient_media", "combined_gradient_media"]
     assert "exposures" in json_api.capabilities()["results"]["queries"]
 
 

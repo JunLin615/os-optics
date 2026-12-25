@@ -68,7 +68,7 @@ class UniaxialLaws:
 class GradientLaws:
     """A gradient-index medium: its index on the axis (a radial medium) or at its axis point (an axial one) as an isotropic
     model (``law_material``) and its evaluator, and the gradient's law (``GradientIndexMaterial``: the radial constant ``g``;
-    ``AxialGradientIndexMaterial``: the axial terms; ``scene/lower.py`` turns its axis into the scene frame)."""
+    ``AxialGradientIndexMaterial``: the axial terms, and ``g`` where it has both; ``scene/lower.py`` turns its axis into the scene frame)."""
 
     material: GradientIndexMaterial | AxialGradientIndexMaterial
     base: MaterialOpticalModel
@@ -82,11 +82,11 @@ class GradientLaws:
 
     def gradient(self, wavelength_nm: float) -> tuple[float, float]:
         """``(g, dg/dlambda)`` at a vacuum wavelength inside the band (1/mm, 1/mm per nm): a constant, or linear between rows
-        (``(0, 0)`` for an axial medium, which has no radial gradient)."""
+        (``(0, 0)`` for an axial medium without a radial gradient)."""
 
-        if isinstance(self.material, AxialGradientIndexMaterial):
-            return 0.0, 0.0
         law = self.material.gradient
+        if law is None:
+            return 0.0, 0.0
         if not isinstance(law, TabulatedGradient):
             return law.per_mm, 0.0
         rows = list(zip(law.wavelength_nm, law.per_mm))

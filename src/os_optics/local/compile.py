@@ -290,6 +290,7 @@ from .._vendor.shared_contracts.optical_design.optical_model import (
     TabulatedThinLensModelV1,
     ProjectModelMaterialV1,
     ProjectOpticalModelV1,
+    RadialGradientIndexV1,
     gradient_rod,
 )
 from ..config import DEFAULT_NUMERICAL_CONFIG
@@ -853,13 +854,22 @@ def crystal_material(material: ProjectModelMaterialV1 | PublicMaterialV1, engine
     )
 
 
+def _gradient_law(law: RadialGradientIndexV1) -> ConstantGradient | TabulatedGradient:
+    if law.gradient_constant_per_mm is not None:
+        return ConstantGradient(per_mm=_number(law.gradient_constant_per_mm))
+    rows = law.gradient_rows or ()
+    return TabulatedGradient(wavelength_nm=tuple(_number(r.wavelength_nm) for r in rows),
+                             per_mm=tuple(_number(r.gradient_constant_per_mm) for r in rows))
+
+
 def gradient_material(material: ProjectModelMaterialV1, engine_id: str, radius_mm: float, component: str, *,
                       entrance_z_mm: float = 0.0) -> GradientIndexMaterial | AxialGradientIndexMaterial:
     """The Engine ``GradientIndexMaterial`` of a declared radial gradient-index material in one element: the index on the axis
     ``dispersion``, the gradient constant (constant or rows), valid on exactly the material's band, its bulk absorption and
     scattering, the axis the element's local Z axis (``axis_component`` = the component) and the rod's radius ``radius_mm``.
     A declared axial one (``axial_gradient``) is the Engine ``AxialGradientIndexMaterial``: the index at the entrance
-    ``dispersion``, its terms, the axis point ``(0, 0, entrance_z_mm)`` (``z = 0``) on local Z, the rod's radius."""
+    ``dispersion``, its terms, the axis point ``(0, 0, entrance_z_mm)`` (``z = 0``) on local Z, the rod's radius, and its radial
+    gradient where it states both."""
 
     _crystal_physics_problem(material, "gradient-index medium")
     extra: dict[str, Any] = {}
@@ -870,21 +880,15 @@ def gradient_material(material: ProjectModelMaterialV1, engine_id: str, radius_m
     if material.bulk_loss is not None:
         extra["bulk_loss"] = engine_bulk_loss(material.bulk_loss)
     band = (_number(material.valid_band_nm.min_nm), _number(material.valid_band_nm.max_nm))
+    gradient = None if material.gradient is None else _gradient_law(material.gradient)
     if material.axial_gradient is not None:
         return AxialGradientIndexMaterial(
             material_id=engine_id, valid_wavelength_nm=band, base=_index_law(material.dispersion),
-            coefficients_per_mm=tuple(_number(t) for t in material.axial_gradient.index_terms),
+            coefficients_per_mm=tuple(_number(t) for t in material.axial_gradient.index_terms), gradient=gradient,
             axis_point_mm=(0.0, 0.0, entrance_z_mm), axis_direction=LOCAL_Z, axis_component=component, radius_mm=radius_mm,
             **extra,  # type: ignore[arg-type]
         )
-    assert material.gradient is not None  # (compile_declared passes gradient materials only)
-    law = material.gradient
-    if law.gradient_constant_per_mm is not None:
-        gradient = ConstantGradient(per_mm=_number(law.gradient_constant_per_mm))
-    else:
-        rows = law.gradient_rows or ()
-        gradient = TabulatedGradient(wavelength_nm=tuple(_number(r.wavelength_nm) for r in rows),
-                                     per_mm=tuple(_number(r.gradient_constant_per_mm) for r in rows))
+    assert gradient is not None  # (compile_declared passes gradient materials only)
     return GradientIndexMaterial(
         material_id=engine_id, valid_wavelength_nm=(_number(material.valid_band_nm.min_nm), _number(material.valid_band_nm.max_nm)),
         base=_index_law(material.dispersion), gradient=gradient, axis_point_mm=(0.0, 0.0, 0.0), axis_direction=LOCAL_Z,
@@ -3089,7 +3093,8 @@ def _sequence_matrix(element: CompiledElement, wavelength_nm: float, axis: str |
                 matrix = _multiply(gradient_gap_matrix(index(before), _gradient_at(rod, wavelength_nm), gap), matrix)
             elif rod_z is not None:
                 terms = rod_z.coefficients_per_mm if n_air == 1.0 else tuple(a / n_air for a in rod_z.coefficients_per_mm)
-                matrix = _multiply(axial_gap_matrix(index(before), terms, gap), matrix)
+                radial = 0.0 if rod_z.gradient is None else _gradient_at(rod_z, wavelength_nm)
+                matrix = _multiply(axial_gap_matrix(index(before), terms, gap, radial), matrix)
                 # (the face behind an axial rod: the index there, n(L))
                 n_back = index(before) + _axial_offset(terms, gap)
                 if i != stop_index and surface.radius_mm is not None and (surface.curved_axis is None or surface.curved_axis == axis):
@@ -3146,10 +3151,12 @@ def _axial_offset(terms: tuple[float, ...], z: float) -> float:
     return acc
 
 
-def axial_gap_matrix(n0: float, terms: tuple[float, ...], length_mm: float) -> Matrix:
+def axial_gap_matrix(n0: float, terms: tuple[float, ...], length_mm: float, g: float = 0.0) -> Matrix:
     """The reduced ABCD matrix (rays ``(y, n u)``) of a length ``L`` of an axial gradient-index medium on its axis,
     ``n(z) = n0 + a1 z + a2 z^2 + a3 z^3``: the index does not vary across the axis, so a paraxial ray keeps its reduced slope
-    ``n u`` and ``((1, int_0^L dz / n(z)), (0, 1))`` (Gauss-Legendre quadrature of the smooth ``1 / n``)."""
+    ``n u`` and ``((1, S), (0, 1))``, ``S = int_0^L dz / n(z)`` (Gauss-Legendre quadrature of the smooth ``1 / n``). With a radial
+    gradient ``g`` too, ``n(r, z)^2 = n(z)^2 - (n0 g r)^2``, the ray oscillates in that variable:
+    ``((cos W S, sin(W S) / W), (-W sin W S, cos W S))``, ``W = n0 g``."""
 
     nodes, weights = gauss_legendre_rule(8)
     total = 0.0
@@ -3157,10 +3164,14 @@ def axial_gap_matrix(n0: float, terms: tuple[float, ...], length_mm: float) -> M
         for x, w in zip(nodes, weights):
             z = length_mm * (k + 0.5 * (float(x) + 1.0)) / AXIAL_PARAXIAL_PANELS
             total += 0.5 * float(w) * length_mm / AXIAL_PARAXIAL_PANELS / (n0 + _axial_offset(terms, z))
+    if g != 0.0:
+        w0 = n0 * g
+        c, s = cos_sin(np.array(w0 * total))
+        return ((float(c), float(s) / w0), (-w0 * float(s), float(c)))
     return ((1.0, total), (0.0, 1.0))
 
 
-def _gradient_at(material: GradientIndexMaterial, wavelength_nm: float) -> float:
+def _gradient_at(material: GradientIndexMaterial | AxialGradientIndexMaterial, wavelength_nm: float) -> float:
     """``g`` of a gradient-index material at a vacuum wavelength (a constant, or linear between its rows)."""
 
     law = material.gradient

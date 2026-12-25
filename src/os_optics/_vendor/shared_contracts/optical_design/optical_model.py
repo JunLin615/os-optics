@@ -372,7 +372,10 @@ class AxialGradientIndexV1(StrictContractModel):
     the same at every wavelength. ``z`` (mm) is measured along local Z from the medium's entrance: the vertex of the surface
     in front of it (a ``SURFACE_SEQUENCE`` model), or the point where the body's face toward local -Z crosses local Z (a
     ``SURFACE_SET`` model with a round body). The index does not vary across the axis, so a ray keeps its transverse optical
-    direction ``n t_perp`` and bends in the plane of the axis and its direction (``x(z) = x0 + k_x int dz / sqrt(n^2 - k^2)``)."""
+    direction ``n t_perp`` and bends in the plane of the axis and its direction (``x(z) = x0 + k_x int dz / sqrt(n^2 - k^2)``).
+
+    A material that states ``gradient`` too has both: ``n(r, z)^2 = N(z)^2 - (n0 g r)^2``, ``N(z)`` the polynomial above, the
+    index on the axis, and ``g`` the radial constant. For a small radial change that is ``n = N(z) - (n0 g r)^2 / (2 N(z))``."""
 
     kind: Literal["AXIAL_POLYNOMIAL"] = "AXIAL_POLYNOMIAL"
     index_terms: tuple[OpticalDecimal, ...] = Field(min_length=1, max_length=MAX_AXIAL_GRADIENT_TERMS)
@@ -430,8 +433,8 @@ class ProjectModelMaterialV1(OmitAbsentFields, StrictContractModel):
     ordinary index and ``birefringence.extraordinary`` its extraordinary index, held to the same rules; absent, the material
     is isotropic. ``gradient``: the material is a radial gradient-index medium (``RadialGradientIndexV1``): ``dispersion`` is
     then its index on the axis; it is not a crystal as well. ``axial_gradient``: the material is an axial gradient-index
-    medium (``AxialGradientIndexV1``): ``dispersion`` is then its index at the medium's entrance; it is neither a crystal nor
-    a radial gradient-index medium as well.
+    medium (``AxialGradientIndexV1``): ``dispersion`` is then its index at the medium's entrance; it is not a crystal as well.
+    Both stated: a combined radial and axial gradient (``AxialGradientIndexV1``).
 
     The material physics a catalog material carries (``design_catalog.material_physics``; all optional, copied verbatim from
     the catalog by ``catalog_copy``): ``index_reference`` -- the wavelength and index convention of the law (absent: vacuum
@@ -526,9 +529,8 @@ class ProjectModelMaterialV1(OmitAbsentFields, StrictContractModel):
             if problem is not None:
                 raise ValueError(f"material {self.material_id}: {label}{problem}")
         if self.axial_gradient is not None:
-            if self.birefringence is not None or self.gradient is not None:
-                raise ValueError(f"material {self.material_id}: state one of axial_gradient, gradient and birefringence (an axial "
-                                 "gradient-index medium is isotropic and has no radial gradient)")
+            if self.birefringence is not None:
+                raise ValueError(f"material {self.material_id}: a gradient-index medium is isotropic (state axial_gradient or birefringence)")
         if self.gradient is not None:
             if self.birefringence is not None:
                 raise ValueError(f"material {self.material_id}: a gradient-index medium is isotropic (state gradient or birefringence)")
@@ -1895,7 +1897,8 @@ def _check_gradients(model: ProjectOpticalModelV1, material_by_id: dict[str, Pro
                 wavelength = low + (high - low) * k / (GRADIENT_CHECK_SAMPLES - 1)
                 n0 = _index_at(material.dispersion, wavelength)
                 if least is not None:
-                    if n0 + least < 1:
+                    side = Decimal(0) if material.gradient is None else n0 * material.gradient.gradient_at(wavelength) * radius
+                    if n0 + least < 0 or (n0 + least) ** 2 - side * side < 1:
                         raise ValueError(f"model {model.model_id}: at {wavelength:.7g} nm the axial gradient-index medium {material_id} "
                                          f"falls below index 1 within the rod (between z = {z_low:.6g} and {z_high:.6g} mm)")
                     continue

@@ -29,6 +29,7 @@ Trigonometry is ``math.exact_trig`` (no library transcendentals): the same bits 
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -200,8 +201,13 @@ class Legs:
         tan = tan / np.sqrt(np.sum(tan * tan, axis=-1, keepdims=True))
         return pts, tan
 
+    def phase(self) -> Array:
+        """How far each ray's path turns through its period on the leg (rad)."""
+
+        return self.w * self.z_len
+
     def point_count(self) -> int:
-        periods = float(np.max(self.w * self.z_len, initial=0.0)) / TWO_PI
+        periods = float(np.max(self.phase(), initial=0.0)) / TWO_PI
         return int(min(MAX_POINTS, max(MIN_POINTS, math.ceil(periods * POINTS_PER_PERIOD))))
 
     def with_length(self, z_len: Array) -> Legs:
@@ -234,14 +240,17 @@ def _sin_over_w(s: Array, phase: Array, w: Array, t: Array) -> Array:
     return np.where(tiny, t * (1.0 - phase * phase / SINE_SERIES_DIVISOR), s / np.where(tiny, 1.0, w))
 
 
-def legs(profile: Profile | AxialProfile, x0: Array, y0: Array, z0: Array, d_local: Array, z_lo: float, z_hi: float
-         ) -> tuple[Legs | AxialLegs, Array]:
+def legs(profile: Profile | AxialProfile | CombinedProfile, x0: Array, y0: Array, z0: Array, d_local: Array, z_lo: float, z_hi: float
+         ) -> tuple[Legs | AxialLegs | CombinedLegs, Array]:
     """The legs of rays at ``(x0, y0, z0)`` travelling along ``d_local`` (unit, local frame) to the end face ahead
     (``z_hi`` travelling +z, ``z_lo`` travelling -z). Returns the legs and a mask of rays that have one (a ray across
-    the axis, ``d_z = 0``, has none: it leaves through the side). An axial medium's legs are ``AxialLegs``."""
+    the axis, ``d_z = 0``, has none: it leaves through the side). An axial medium's legs are ``AxialLegs``, a combined
+    one's ``CombinedLegs``."""
 
     if isinstance(profile, AxialProfile):
         return _axial_legs(profile, x0, y0, z0, d_local, z_lo, z_hi)
+    if isinstance(profile, CombinedProfile):
+        return _combined_legs(profile, x0, y0, z0, d_local, z_lo, z_hi)
     dz = d_local[:, 2]
     along = np.abs(dz) > ACROSS_AXIS
     sign = np.where(dz >= 0.0, 1.0, -1.0)
@@ -392,27 +401,39 @@ class AxialLegs:
         """``int dtau / R``, ``int n dtau / R`` and ``int n^2 dtau / R`` from ``t0`` to ``t1`` (arrays shaped like the rays, or
         ``(k, rays)``). A ray that turns back on the way has no value (``turns``)."""
 
+        sums = [np.zeros(np.shape(t1 - t0)) for _ in range(3)]
+        for _at, _nodes, n, share in self.panels(t0, t1):
+            for i, value in enumerate((share, n * share, n * n * share)):
+                sums[i] = sums[i] + np.sum(value, axis=-2)
+        return sums[0], sums[1], sums[2]
+
+    def panels(self, t0: Array, t1: Array, longest: float = math.inf, most: int = AXIAL_MAX_PANELS
+               ) -> Iterator[tuple[Array, Array, Array, Array]]:
+        """The Gauss-Legendre panels of the path integrals from ``t0`` to ``t1`` in order: where each starts, its nodes
+        (``(GL_NODES, rays)``), the index there and the nodes' shares of ``int dtau / R``. ``longest``: the most of that integral
+        a panel spans, about; ``most``: the most panels."""
+
         nodes, weights = gauss_legendre_rule(GL_NODES)
         u, wu = 0.5 * (nodes[:, None] + 1.0), 0.5 * weights[:, None]
         k = np.sqrt(self._k2())
         at, left = np.array(t0, dtype=np.float64), np.asarray(t1 - t0, dtype=np.float64)
-        sums = [np.zeros(left.shape) for _ in range(3)]
-        for step in range(AXIAL_MAX_PANELS):
+        for step in range(most):
             z = self.z0 + self.sign * at
             n = self.profile.index_z(z)
             with np.errstate(invalid="ignore", divide="ignore"):
                 panel = AXIAL_PANEL_SHARE * self.clear_distance(z, k)
+                if longest < math.inf:
+                    panel = np.minimum(panel, longest * np.sqrt((n - k) * (n + k)))
                 # (a ray beyond the limit gets no ever shorter panels up to its turning point)
                 lost = ~(n - k > 0.25 * AXIAL_MIN_COS * AXIAL_MIN_COS * n)
-                panel = np.where(lost | ~(panel < left) | (step == AXIAL_MAX_PANELS - 1), left, panel)
-                n = self.profile.index_z(self.z0 + self.sign * (np.expand_dims(at, -2) + u * np.expand_dims(panel, -2)))
+                panel = np.where(lost | ~(panel < left) | (step == most - 1), left, panel)
+                t = np.expand_dims(at, -2) + u * np.expand_dims(panel, -2)
+                n = self.profile.index_z(self.z0 + self.sign * t)
                 share = wu * np.expand_dims(panel, -2) / np.sqrt((n - k) * (n + k))
-            for i, value in enumerate((share, n * share, n * n * share)):
-                sums[i] = sums[i] + np.sum(value, axis=-2)
+            yield at, t, n, share
             at, left = at + panel, np.where(panel == left, 0.0, left - panel)
             if not bool(np.any(left > 0.0)):
                 break
-        return sums[0], sums[1], sums[2]
 
     def _slopes(self, z: Array) -> tuple[Array, Array]:
         n = self.profile.index_z(z)
@@ -502,6 +523,195 @@ def _axial_legs(profile: AxialProfile, x0: Array, y0: Array, z0: Array, d_local:
     return AxialLegs(profile, x0, y0, z0, n * d_local[:, 0], n * d_local[:, 1], z_len, sign), along
 
 
+# --------------------------------------------------------------------------- combined radial and axial gradient-index media
+
+#: Most panels of ``CombinedLegs``' length and dispersion sums (each at most a quarter period of ``r^2``).
+COMBINED_MAX_PANELS = 4096
+
+
+@dataclass(frozen=True)
+class CombinedProfile:
+    """A medium with a radial and an axial gradient at one wavelength: ``n(r, z)^2 = N(z)^2 - (n0 g r)^2`` with the axial
+    polynomial ``N(z) = n0 + a1 z + a2 z^2 + a3 z^3`` on the axis (``terms``) and the radial constant ``g`` (1/mm), and the
+    derivatives of ``n0`` and ``g`` the group path needs (per nm)."""
+
+    n0: float
+    terms: tuple[float, ...]
+    g: float
+    dn0: float = 0.0
+    d2n0: float = 0.0
+    dg: float = 0.0
+
+    @property
+    def axis(self) -> AxialProfile:
+        """The profile on the axis, ``N(z)``."""
+
+        return AxialProfile(self.n0, self.terms, self.dn0, self.d2n0)
+
+    def index_at(self, r2: Array, z: Array) -> Array:
+        n, w = self.axis.index_z(z), self.n0 * self.g
+        return np.sqrt(n * n - (w * w) * r2)
+
+
+@dataclass(frozen=True)
+class CombinedLegs:
+    """Legs of rays in a combined medium (local frame). With ``d sigma = ds / n`` the ray equation ``d/ds (n dr/ds) = grad n`` is
+    ``d^2 r / d sigma^2 = grad n^2 / 2``, and ``n^2`` is a function of ``z`` less one of ``r``, so the axes separate exactly:
+
+    * across the axis ``x'' = -W^2 x``, ``W = n0 g``: ``x = x0 cos(W sigma) + (k_x / W) sin(W sigma)``, ``y`` alike, with
+      ``k = n (t_x, t_y)`` at the start;
+    * along it ``d z / d sigma = sign R(z)``, ``R = sqrt(N(z)^2 - K^2)``, ``K^2 = k_x^2 + k_y^2 + W^2 r^2`` conserved: ``sigma`` is the
+      integral ``int dtau / R`` of an axial medium's ray with the transverse index ``K`` (``axial``, an ``AxialLegs``);
+    * the optical path ``int n^2 d sigma = int N^2 d sigma - W^2 int r^2 d sigma``, the last in closed form (``across``: the
+      transverse motion as a radial medium's ``Legs`` with ``sigma`` for the axial distance).
+
+    The length ``int n d sigma`` is a Gauss-Legendre sum."""
+
+    profile: CombinedProfile
+    axial: AxialLegs
+    across: Legs
+
+    @property
+    def z0(self) -> Array:
+        return self.axial.z0
+
+    @property
+    def z_len(self) -> Array:
+        return self.axial.z_len
+
+    @property
+    def sign(self) -> Array:
+        return self.axial.sign
+
+    def rows(self, index: int) -> CombinedLegs:
+        return CombinedLegs(self.profile, self.axial.rows(index), self.across.rows(index))
+
+    def with_length(self, z_len: Array) -> CombinedLegs:
+        axial = self.axial.with_length(z_len)
+        return CombinedLegs(self.profile, axial, self.across.with_length(axial._integrals(np.zeros(z_len.shape), z_len)[0]))
+
+    def _state(self, sigma: Array, t: Array) -> tuple[Array, Array, Array, Array, Array]:
+        x, y, _s, kx, ky = self.across.at(sigma)
+        z = self.z0 + self.sign * t
+        n = self.profile.axis.index_z(z)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            root = np.sqrt(n * n - self.axial._k2())
+            return x, y, z, kx / root, ky / root
+
+    def at(self, t: Array) -> tuple[Array, Array, Array, Array, Array]:
+        """``(x, y, z, x', y')`` at the axial distance ``t`` (``x' = dx / dtau``)."""
+
+        t = np.asarray(t, dtype=np.float64)
+        return self._state(self.axial._integrals(np.zeros(t.shape), t)[0], t)
+
+    def between(self, t0: float, t1: float) -> CombinedLegs:
+        """The stretch from the axial distance ``t0`` to ``t1`` as legs of their own."""
+
+        start = self.axial._integrals(np.zeros(self.z_len.shape), np.full(self.z_len.shape, t0))[0]
+        axial = replace(self.axial, z0=self.z0 + self.sign * t0, z_len=np.full(self.z_len.shape, t1 - t0))
+        x, y, _s, kx, ky = self.across.at(start)
+        return CombinedLegs(self.profile, axial, _oscillation(self.across.w, x, y, kx, ky, axial))
+
+    def largest_r2(self) -> Array:
+        return self.across.largest_r2()
+
+    def exit_index(self, _profile: CombinedProfile | None = None) -> Array:
+        return self.profile.index_at(self.across.r2(self.across.z_len), self.z0 + self.sign * self.z_len)
+
+    def optical_path(self, _profile: CombinedProfile | None = None) -> Array:
+        w = self.across.w
+        return self.axial._integrals(np.zeros(self.z_len.shape), self.z_len)[2] - (w * w) * self.across.r2_integral()
+
+    def _nodes(self) -> Iterator[tuple[Array, Array, Array]]:
+        """The panels of the sums over the path: at each node its share of ``sigma``, ``N(z)`` and ``r^2``."""
+
+        longest = PANEL_PHASE_RAD / (2.0 * float(self.across.w[0]))
+        zero = np.zeros(self.z_len.shape)
+        start = zero
+        for at, t, n, share in self.axial.panels(zero, self.z_len, longest, COMBINED_MAX_PANELS):
+            inside = self.axial._integrals(np.broadcast_to(at, t.shape), t)[0]
+            yield share, n, self.across.r2(start + inside)
+            start = start + np.sum(share, axis=0)
+
+    def lengths(self, _profile: CombinedProfile | None = None) -> Array:
+        """The geometric length ``int n d sigma`` of each leg."""
+
+        w2 = self.across.w * self.across.w
+        total = np.zeros(self.z_len.shape)
+        for share, n, r2 in self._nodes():
+            total = total + np.sum(share * np.sqrt(n * n - w2 * r2), axis=0)
+        return total
+
+    def group(self, profile: CombinedProfile, wavelength_nm: float, nm3_per_nm2_to_mm: float) -> tuple[float, float]:
+        """The chief ray's group path ``int n_g ds`` and group-delay dispersion ``int k2 ds`` (``Legs.group``): with ``d`` for the
+        derivative by wavelength, ``n dn = N dN - r^2 W dW`` and ``dn^2 + n d2n = dN^2 + N d2N - r^2 (dW^2 + W d2W)``, ``dN = dn0``
+        (the axial terms do not vary with wavelength)."""
+
+        chief = self.rows(0)
+        w = profile.n0 * profile.g
+        dw = profile.dn0 * profile.g + profile.n0 * profile.dg
+        d2w = profile.d2n0 * profile.g + 2.0 * profile.dn0 * profile.dg
+        lam = wavelength_nm
+        first, second = 0.0, 0.0
+        for share, axis_n, r2 in chief._nodes():
+            n2 = axis_n * axis_n - (w * w) * r2
+            slope = axis_n * profile.dn0 - r2 * (w * dw)
+            first += float(np.sum(share * (n2 - lam * slope)))
+            second += float(np.sum(share * (profile.dn0 * profile.dn0 + axis_n * profile.d2n0 - r2 * (dw * dw + w * d2w) - slope * slope / n2)))
+        return first, lam * lam * lam * second * nm3_per_nm2_to_mm / TWO_PI
+
+    def points(self, count: int) -> tuple[Array, Array]:
+        """``count + 1`` points along each leg (axial steps of ``z_len / count``) and the unit tangents there (local frame)."""
+
+        t = (np.arange(count + 1, dtype=np.float64)[:, None] / count) * self.z_len[None, :]
+        pieces = self.axial._integrals(t[:-1], t[1:])[0]
+        sigma = np.concatenate([np.zeros((1, t.shape[1])), np.cumsum(pieces, axis=0)], axis=0)
+        x, y, z, dx, dy = self._state(sigma, t)
+        tan = np.stack([dx, dy, np.broadcast_to(self.sign, dx.shape)], axis=-1)
+        tan = tan / np.sqrt(np.sum(tan * tan, axis=-1, keepdims=True))
+        return np.stack([x, y, z], axis=-1), tan
+
+    def phase(self) -> Array:
+        return self.across.phase()
+
+    def point_count(self) -> int:
+        return max(AXIAL_POINTS, self.across.point_count())
+
+    def slope_bound(self, t0: Array, t1: Array) -> Array:
+        """A bound on the slope across the axis: ``|k| <= K`` everywhere on the ray."""
+
+        return self.axial.slope_bound(t0, t1)
+
+    def turns(self, _profile: CombinedProfile | None = None) -> NDArray[np.bool_]:
+        """Rays that come near turning back along the axis on their leg (``AxialLegs.turns``)."""
+
+        return self.axial.turns()
+
+
+def _oscillation(w: Array, x: Array, y: Array, kx: Array, ky: Array, axial: AxialLegs) -> Legs:
+    """The transverse motion ``x'' = -w^2 x`` from ``x``, ``y`` with the rates ``kx``, ``ky`` over the ``sigma`` of ``axial``'s leg, as a
+    radial medium's ``Legs``."""
+
+    sigma = axial._integrals(np.zeros(axial.z_len.shape), axial.z_len)[0]
+    px, py = kx / w, ky / w
+    a = 0.5 * (x * x + px * px + y * y + py * py)
+    b = 0.5 * (x * x - px * px + y * y - py * py)
+    c = x * px + y * py
+    one = np.ones(w.shape)
+    return Legs(one, w, x, y, kx, ky, np.zeros(w.shape), sigma, one, a, b, c)
+
+
+def _combined_legs(profile: CombinedProfile, x0: Array, y0: Array, z0: Array, d_local: Array, z_lo: float, z_hi: float
+                   ) -> tuple[CombinedLegs, Array]:
+    n = profile.index_at(x0 * x0 + y0 * y0, z0)
+    kx, ky = n * d_local[:, 0], n * d_local[:, 1]
+    w = np.full(x0.shape, profile.n0 * profile.g)
+    whole = np.sqrt(kx * kx + ky * ky + (w * w) * (x0 * x0 + y0 * y0))
+    base, along = _axial_legs(profile.axis, x0, y0, z0, d_local, z_lo, z_hi)
+    axial = replace(base, kx=whole, ky=np.zeros(whole.shape))
+    return CombinedLegs(profile, axial, _oscillation(w, x0, y0, kx, ky, axial)), along
+
+
 def planar_transport(e: Array, d_start: Array, d_end: Array, axis: Array) -> Array:
     """``e`` (unit, across ``d_start``) carried along rays of an axial medium from the directions ``d_start`` to ``d_end`` (scene
     frame, shape ``(rays, 3)``). Each ray lies in the plane of the axis and its start direction and turns in it without
@@ -557,7 +767,7 @@ def face_normal(face: GradientFaceG, x: float, y: float) -> tuple[float, float, 
     return nx / norm, ny / norm, nz / norm
 
 
-def to_face(leg: Legs | AxialLegs, face: GradientFaceG) -> tuple[Legs | AxialLegs, NDArray[np.bool_]]:
+def to_face(leg: Legs | AxialLegs | CombinedLegs, face: GradientFaceG) -> tuple[Legs | AxialLegs | CombinedLegs, NDArray[np.bool_]]:
     """Each ray's leg to where it meets ``face`` (``GradientFaceG``) ahead of it, and a mask of the rays for which that point
     is found. The face spans the axial positions ``[z_min, z_max]`` within the rod's radius, so a ray inside the rod lies
     before it at the near end of that span and beyond it at the far end; between them ``sign (z - face_z(x, y))`` grows
@@ -588,5 +798,5 @@ def to_face(leg: Legs | AxialLegs, face: GradientFaceG) -> tuple[Legs | AxialLeg
     return leg.with_length(np.where(ok, hi, leg.z_len)), ok
 
 
-__all__ = ["GL_NODES", "AxialLegs", "AxialProfile", "Legs", "POINTS_PER_PERIOD", "Profile", "TWO_PI", "face_normal", "face_z", "legs",
+__all__ = ["GL_NODES", "AxialLegs", "AxialProfile", "CombinedLegs", "CombinedProfile", "Legs", "POINTS_PER_PERIOD", "Profile", "TWO_PI", "face_normal", "face_z", "legs",
            "planar_transport", "to_face", "transported"]
