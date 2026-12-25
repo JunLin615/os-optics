@@ -155,7 +155,8 @@ seven powers are ``BOUNDED`` from zero by it as light not resolved. A screen the
 with another shape of opening) takes its share of the traced beam but not the light its edge diffracts past the mirror: where it
 takes more than ``CLEAR_SHARE`` the injected power is ``BOUNDED`` between ``(sqrt(A0) - sum_j sqrt(s_j P0))^2`` and the traced
 power with the first such screen alone in place (``_traced_cut``: ``A0`` the traced power without the screens, ``s_j`` the share of it
-screen ``j`` takes alone, ``P0`` the source's power). Where part of the beam meets an element its chief ray misses or
+screen ``j`` takes alone, ``P0`` the source's power; where the trace reaches the mirror but does not compute the power there, the
+light still arrives: at most the trace's bound, ``s_j`` the share it computes at the screen). Where part of the beam meets an element its chief ray misses or
 another of the elements' model conditions fails on its path (``local.validity``, from the trace's pupil rays: the chief ray's power
 counts the whole beam there), the arriving power is not known: it is ``BOUNDED`` between zero and the source's power (or what the
 first screen in the beam lets through), and the seven powers with it. Where the light does not reach the mirror for another reason
@@ -1770,11 +1771,12 @@ def _opaque_on_the_way(layout: Any, first: _Placed, origin: Sequence[float]) -> 
     return [surface_id for _along, surface_id in sorted(placed)]
 
 
-def _traced_cut(layout: Any, source_id: str, first: _Placed, emitted: float, traced: float,
-                obstacles: Sequence[str]) -> tuple[float | None, float, tuple[tuple[str, float], ...]]:
-    """What the trace's power ``traced`` (with every screen in ``obstacles`` in place, something else on the way as well) says of the
-    light that arrives: ``(the most that arrives or None where it is not known, the least that does, each screen that cuts the beam
-    with the share of the unscreened traced beam it takes alone, in the order the light meets them; empty where none cuts it)``.
+def _traced_cut(layout: Any, source_id: str, first: _Placed, emitted: float, traced: float | None,
+                obstacles: Sequence[str]) -> tuple[float | None, float, tuple[tuple[str, float | None], ...]]:
+    """What the trace's power ``traced`` (with every screen in ``obstacles`` in place, something else on the way as well; None where
+    the trace does not compute it) says of the light that arrives: ``(the most that arrives or None where it is not known, the least
+    that does, each screen that cuts the beam with the share of the unscreened traced beam it takes alone, in the order the light meets
+    them; empty where none cuts it)``.
 
     The trace takes a screen's share ``s`` of the beam it carries there (behind a lens: the beam the lens formed), but not the light
     the screen's edge diffracts past the mirror. With the screens taken out the trace delivers ``A0`` (``None``: not known). Screen
@@ -1784,24 +1786,41 @@ def _traced_cut(layout: Any, source_id: str, first: _Placed, emitted: float, tra
     ``(sqrt(A0) - sum_j sqrt(s_j emitted))^2`` (triangle inequality) and at most the trace's power with the first screen that cuts the
     beam alone in place. Each share is the screen's own of the unscreened beam: behind a screen that takes more than
     ``gaussian_clip_scope_fraction`` the trace carries only the sample rays that pass it, which a later screen may clear although it
-    cuts the unscreened beam."""
+    cuts the unscreened beam.
+
+    Where the trace with a screen alone in place reaches the mirror but does not compute the power there (its pupil rays do not follow
+    the diffraction behind the screen), the bound the trace states stands for its power (the most that passes it and so arrives where it
+    is the first screen), and the share is the one the trace computes at the screen, of the beam arriving there (at most ``emitted``:
+    the same norm bound holds); where the trace does not compute the power behind the screen either, the share is not known (``None``):
+    it may take up to all of the beam, so the least is zero."""
 
     full = _traced_arrival(layout, source_id, first, emitted, obstacles, without=True)[0]
     if full is None:
         return None, 0.0, ()
-    cuts: list[tuple[str, float, float]] = []  # (the screen, its share, the trace's power with it alone in place)
+    # (the screen, its share or None where it is not known, the trace's power with it alone in place or the most of it)
+    cuts: list[tuple[str, float | None, float]] = []
+    first_alone = None
     for screen in obstacles:
-        alone = _traced_arrival(layout, source_id, first, emitted, [other for other in obstacles if other != screen], without=True)[0]
-        if alone is None:
+        alone, _record, _problem, _partly, bounded = _traced_arrival(layout, source_id, first, emitted,
+                                                                     [other for other in obstacles if other != screen], without=True)
+        if alone is None and bounded is None:
             return None, 0.0, ()
-        if alone < full * (1.0 - CLEAR_SHARE):
+        if first_alone is None:
+            first_alone = alone if bounded is None else bounded[0]
+        if bounded is not None:
+            # (the trace gives the share the screen takes where it computes the power behind it, not what then reaches the mirror)
+            cuts.append((screen, bounded[1].get(screen), bounded[0]))
+        elif alone is not None and alone < full * (1.0 - CLEAR_SHARE):
             cuts.append((screen, 1.0 - alone / full, alone))
     if not cuts:
-        return traced, traced, ()
+        return (traced, traced, ()) if traced is not None else (first_alone, 0.0, ())
     upper = cuts[0][2]
-    taken = sum(math.sqrt(share * emitted) for _screen, share, _alone in cuts)
-    least = (math.sqrt(full) - taken) ** 2 if math.sqrt(full) > taken else 0.0
-    return upper, min(least, traced, upper), tuple((screen, share) for screen, share, _alone in cuts)
+    if any(share is None for _screen, share, _alone in cuts):
+        least = 0.0
+    else:
+        taken = sum(math.sqrt(share * emitted) for _screen, share, _alone in cuts)
+        least = (math.sqrt(full) - taken) ** 2 if math.sqrt(full) > taken else 0.0
+    return upper, min(least, upper, *(() if traced is None else (traced,))), tuple((screen, share) for screen, share, _alone in cuts)
 
 
 def _screen_content(source: Mapping[str, Any], modes: Mapping[str, Mapping[str, Any]], order: int,
@@ -1830,11 +1849,13 @@ def _screen_content(source: Mapping[str, Any], modes: Mapping[str, Mapping[str, 
     return None if content is None else (content, order)
 
 
-def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float,
-                    screens: Sequence[str] = (), without: bool = False) -> tuple[float | None, dict[str, Any], str | None, bool]:
+def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float, screens: Sequence[str] = (), without: bool = False
+                    ) -> tuple[float | None, dict[str, Any], str | None, bool, tuple[float, dict[str, float]] | None]:
     """``(power arriving at the back of the first mirror or None, the record of that arrival, what stands between the source's beam and
-    the mirror or None, whether part of the light may arrive although the power is None)`` from the trace of the source alone
-    (``os_optics.validation.ray_paths``: the run's trace with its pupil rays).
+    the mirror or None, whether part of the light may arrive although the power is None, where every root path ends on the back of the
+    mirror and no model condition fails but the trace does not compute the power of some of them: (the most that arrives, the share of
+    the beam each surface on the way takes where the trace computes the power behind it), else None)`` from the trace of the source
+    alone (``os_optics.validation.ray_paths``: the run's trace with its pupil rays).
 
     The power is the traced one where every root path of the source ends on the back of the mirror and no model condition of the
     elements fails on the way: a stop or a lens the chief ray passes changes the beam, and the trace carries its power. It is not
@@ -1842,7 +1863,11 @@ def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float,
     model condition fails (``local.validity``: e.g. ``BEAM_PARTIALLY_INTERCEPTED`` -- the chief ray's power counts that light). The
     beam at the mirror is the source's only when nothing but the mirror's own surfaces and observation planes lies on the way.
     ``screens``: the surface ids of the opaque screens on the way (``_screens``); ``without``: they are taken out of the trace (the
-    caller computes their cut). A chief ray that ends on one does not say that no light passes it."""
+    caller computes their cut). A chief ray that ends on one does not say that no light passes it. A path that ends on the back of the
+    mirror with a power the trace does not compute (``final_power_W`` null: e.g. its pupil rays do not follow the beam's diffraction
+    within reach of the mirror's clear aperture, ``GAUSSIAN_SEVERE_TRUNCATION``) arrives with an unknown power, at most the power the
+    trace states as its bound where it stops computing it (every element after that is passive), not with none. Of a single such path
+    the trace still gives what each surface before that one takes (``1 -`` the power leaving it over the power arriving at it)."""
 
     from dataclasses import replace
 
@@ -1861,14 +1886,38 @@ def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float,
     result, ray_paths = validate_with_ray_paths(request, patterns=layout.lowered.patterns)
     roots = [path for path in result.paths if path.source_id == source_id and path.parent_path_id is None]
     own = f"{first.instance_id}/"
-    reached = [path for path in roots if path.termination == BLOCKED_BACK and (path.termination_surface_id or "").startswith(own)
-               and path.final_power_W is not None]
+    reached = [path for path in roots if path.termination == BLOCKED_BACK and (path.termination_surface_id or "").startswith(own)]
+    #: The reached paths whose power the trace does not compute: (the path, the surfaces at which the trace states a bound on its power,
+    #: the least of those bounds or None).
+    uncomputed: list[tuple[Any, tuple[str | None, ...], float | None]] = []
+    for path in reached:
+        if path.final_power_W is None:
+            bounds = [(issue.location.removeprefix("surface:") if issue.location else None, float(issue.numerical_context["power_upper_bound_W"]))
+                      for issue in result.issues if (issue.numerical_context or {}).get("path_id") == path.path_id
+                      and (issue.numerical_context or {}).get("power_upper_bound_W") is not None]
+            uncomputed.append((path, tuple(surface for surface, _bound in bounds), min((bound for _surface, bound in bounds), default=None)))
     met: list[str] = []
     for path in roots:
         for event in path.lineage:
             if not event.startswith(own) and not event.startswith(OBSERVATION_PREFIX) and event not in met:
                 met.append(event)
-    arriving = sum_left([path.final_power_W for path in reached])
+    arriving = None if uncomputed else sum_left([path.final_power_W for path in reached])
+    #: The most that arrives where the power of a reached path is not computed (None: a path without a stated bound).
+    at_most = None
+    taken: dict[str, float] = {}
+    if uncomputed and all(bound is not None for _path, _surface, bound in uncomputed):
+        at_most = min(emitted, sum_left([path.final_power_W for path in reached if path.final_power_W is not None]
+                                        + [bound for _path, _surface, bound in uncomputed]))
+        if len(roots) == 1:
+            # (the segments up to the first surface at which the power is not computed carry the light's power)
+            segments = roots[0].segments
+            hit = [segment.end_surface_id for segment in segments]
+            where = uncomputed[0][1]
+            stop = min(hit.index(surface) for surface in where) if all(surface in hit for surface in where) else 0
+            for k in range(stop):
+                before, after = segments[k].power_end_W, segments[k + 1].power_start_W
+                if hit[k] is not None and before is not None and after is not None and before > 0.0:
+                    taken[hit[k]] = max(0.0, 1.0 - after / before)
     arrives = bool(roots) and len(reached) == len(roots)
     ends = sorted({f"{path.termination} at {path.termination_surface_id}" for path in roots if path not in reached}) or ([ray_paths.message or "no traced path"] if not roots else [])
     # (no traced path: nothing is known of the light, not that none arrives)
@@ -1900,14 +1949,20 @@ def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float,
                     count = sum(n for surface, n in met_by.items() if surface.startswith(f"{issue.instance_id}/"))
                     if count:
                         text += (f": {count} of its {samples} equal-power pupil samples meet it while the chief ray does not, about "
-                                 f"{count / samples:.3g} of the power ({arriving * count / samples:.6g} W)")
+                                 f"{count / samples:.3g} of the power" + (f" ({arriving * count / samples:.6g} W)" if arriving is not None else ""))
                 found.append(text)
             record["model_conditions"] = [{"code": str(issue.code), "instance_id": issue.instance_id, "surface_id": issue.surface_id} for issue in issues]
     parts = []
     named = ", ".join(event.replace(":", " (") + ")" for event in met)
+    delivered = (f"{arriving:.6g} W" if arriving is not None else "a power it does not compute" if at_most is None
+                 else f"at most {at_most:.6g} W")
     if met and arrives:
         parts.append(f"the light of source {source_id!r} meets {named} before the input mirror {first.instance_id!r} (the trace delivers "
-                     f"{arriving:.6g} W of its {emitted:.6g} W to {first.instance_id!r}): the beam arriving there is no longer the source's")
+                     f"{delivered} of its {emitted:.6g} W to {first.instance_id!r}): the beam arriving there is no longer the source's")
+    if uncomputed and arrives:
+        behind = sorted({surface for _path, where, _bound in uncomputed for surface in where if surface is not None})
+        parts.append(f"the trace does not compute the power of the light of source {source_id!r} that reaches the back of {first.instance_id!r}"
+                     + (f" from {', '.join(behind)} on" if behind else "") + f" ({delivered} of its {emitted:.6g} W arrive)")
     if not roots:
         parts.append(f"the light of source {source_id!r} was not traced to the back of {first.instance_id!r} ({'; '.join(ends)})")
     elif not arrives:
@@ -1915,13 +1970,14 @@ def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float,
                      + (f"; it meets {named}" if met else "") + ")")
     if found:
         parts.append(f"the beam of source {source_id!r} on its way to the input mirror {first.instance_id!r} is outside the elements' model: "
-                     f"{'; '.join(found)}. The trace's chief ray delivers {arriving:.6g} W of its {emitted:.6g} W, which counts the whole "
+                     f"{'; '.join(found)}. The trace's chief ray delivers {delivered} of its {emitted:.6g} W, which counts the whole "
                      "beam; the beam that arrives is not the source's Gaussian beam, so neither its power nor its mode matching is known")
     if not parts:
-        return arriving, record, None, True
+        return arriving, record, None, True, None
     problem = "; ".join(parts) + ". State the power and the beam that arrive (injection power_w with beam INPUT_BEAM and input_beam)"
     partly = arrives or bool(roots) and all(path in reached or path.termination_surface_id in screens for path in roots)
-    return (arriving if arrives and not found else None), record, problem, partly
+    return (arriving if arrives and not found else None), record, problem, partly, \
+        ((at_most, taken) if arrives and not found and at_most is not None else None)
 
 
 def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: float, wavelength_mm: float) -> dict[str, Any]:
@@ -1998,14 +2054,14 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
     # (every screen the beam is not clear of: the power it takes is no measure of what it does to the mode content, which follows the amplitude)
     cutting = [screen for screen in screens if not screen.clear]
     screen = None
-    arriving, arrival, on_the_way, partly = None, blank["arrival"], None, False
+    arriving, arrival, on_the_way, partly, bounded = None, blank["arrival"], None, False, None
     #: The most and the least that arrive where the trace takes a screen's share but not the light its edge diffracts (``_traced_cut``).
     cut_most: float | None = None
     cut_least: float | None = None
     #: Nothing but the screens stands in the beam: up to the first one that cuts it the beam is the source's.
     bare = False
     if screens:
-        arriving, arrival, on_the_way, partly = _traced_arrival(layout, source_id, first, emitted, names, without=True)
+        arriving, arrival, on_the_way, partly, bounded = _traced_arrival(layout, source_id, first, emitted, names, without=True)
         bare = on_the_way is None
         if bare and len(cutting) == 1 and not reaches_edge and cutting[0].computed and cutting[0].share > cfg.negligible_power_fraction:
             screen = cutting[0]
@@ -2014,7 +2070,7 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
             arrival = {**arrival, "arriving_W": arriving, "screen": {"surface_id": screen.surface_id, "along_axis_mm": screen.along_mm,
                                                                     "open_power_fraction": screen.share}}
     if not bare or cutting and screen is None:
-        arriving, arrival, on_the_way, partly = _traced_arrival(layout, source_id, first, emitted, names)
+        arriving, arrival, on_the_way, partly, bounded = _traced_arrival(layout, source_id, first, emitted, names)
         if bare and cutting:
             # (the trace gives each chief ray's power behind the screens, not what the light their edges diffract brings to the mirror)
             arriving, partly = None, True
@@ -2025,26 +2081,29 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
                                  if not cutting[0].computed else "a screen that takes nearly all of it" if not reaches_edge
                                  else "a screen in a beam that reaches the mirror's edge")
                               + " is not computed. State the power and the beam that arrive (injection power_w with beam INPUT_BEAM and input_beam)")
-        elif arriving is not None and (obstacles := _opaque_on_the_way(layout, first, origin)):
+        elif (arriving is not None or bounded is not None) and (obstacles := _opaque_on_the_way(layout, first, origin)):
             # (a screen behind a lens or a window, a tilted one, one of another shape: the trace takes its share of the beam it carries,
-            # not the light its edge diffracts past the mirror)
+            # not the light its edge diffracts past the mirror; where it does not compute the power behind it, its share is not known)
             upper, least, cuts = _traced_cut(layout, source_id, first, emitted, arriving, obstacles)
-            if cuts or upper is None:
+            if cuts or upper is None or arriving is None:
                 spread = upper is None or upper - least > cfg.negligible_power_fraction * upper
                 cut_most = emitted if upper is None else upper
                 cut_least = 0.0 if upper is None else least
-                if spread:
+                if spread or arriving is None:
                     arriving, partly = None, True
                 what = (f"with the screens on the way ({', '.join(obstacles)}) taken out, the trace does not deliver the light of source "
                         f"{source_id!r} to {first.instance_id!r}: what they take of it is not known" if upper is None else
-                        f"{', '.join(f'{cutter} takes {share:.6g}' for cutter, share in cuts)} of the traced beam of source {source_id!r} "
+                        f"{', '.join(f'{cutter} takes ' + ('a share the trace does not compute' if share is None else f'{share:.6g}') for cutter, share in cuts)} "
+                        f"of the traced beam of source {source_id!r} "
                         f"(each alone), and the light {'its edge diffracts' if len(cuts) == 1 else 'their edges diffract'} may pass beside the "
-                        f"input mirror {first.instance_id!r}: at least {cut_least:.9g} W and at most {cut_most:.9g} W arrive")
+                        f"input mirror {first.instance_id!r}: at least {cut_least:.9g} W and at most {cut_most:.9g} W arrive" if cuts else
+                        f"at least {cut_least:.9g} W and at most {cut_most:.9g} W of the light of source {source_id!r} arrive at {first.instance_id!r}")
                 on_the_way = what if on_the_way is None else f"{what}; {on_the_way}"
     most = None
     if arriving is None and partly:
         # (every element on the way is passive: no more arrives than the first screen lets through)
-        most = cut_most if cut_most is not None else emitted * (max(cutting[0].share, cfg.negligible_power_fraction) if bare and cutting else 1.0)
+        most = cut_most if cut_most is not None else bounded[0] if bounded is not None else \
+            emitted * (max(cutting[0].share, cfg.negligible_power_fraction) if bare and cutting else 1.0)
         arrival = {**arrival, "arriving_at_most_W": most}
     if on_the_way is not None:
         problems.append(on_the_way)

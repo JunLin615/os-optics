@@ -430,6 +430,33 @@ def test_a_second_stop_after_one_that_cuts_the_beam_lowers_the_least_that_arrive
     assert "P/" in injected.message and "P0/" in injected.message
 
 
+def test_a_stop_whose_traced_power_is_not_computed_at_the_mirror_still_bounds_the_injected_power():
+    """#381: with the stop 870 mm before the mirror opened to 0.23-0.25 mm the trace does not compute the power that reaches the back
+    of the mirror (the pupil rays behind the stop do not follow the beam's diffraction within reach of M1's clear aperture; the path's
+    ``final_power_W`` is null, bounded by the power behind the stop). That light still arrives: the injected power is a bound, not 0 W
+    and not out of scope. The trace still gives the share the stop takes, so the least is the per-screen one, and the interval moves
+    with the opening as on both sides of that range (0.22 and 0.28 mm, where the trace computes the power)."""
+
+    full = _beside_a_lens("").quantity("injected_power_W").value
+    previous = (0.0, 0.0)
+    for opening in ("0.22", "0.23", "0.24", "0.25", "0.28"):
+        run = _beside_a_lens(opening)
+        injected = run.quantity("injected_power_W")
+        arrival = run.arrays["injection"]["traced_arrival"]
+        assert injected.state.value == "BOUNDED" and injected.reason == "CAVITY_SOURCE_UNSUPPORTED", opening
+        assert injected.interval.kind.value == "PROVEN" and "does not reach" not in injected.message
+        lower, upper = injected.interval.lower, injected.interval.upper
+        assert 0.0 < lower < upper < full and lower == pytest.approx(_diffracted_least(full, upper), rel=1e-9), opening
+        assert lower > previous[0] and upper > previous[1], opening
+        previous = (lower, upper)
+        if opening in ("0.22", "0.28"):
+            assert arrival["arriving_W"] == upper
+        else:  # (the power at the mirror is not computed: not known, at most what passes the stop)
+            assert arrival["arriving_W"] is None and arrival["arriving_at_most_W"] == upper and arrival["path_ids"] == ["S#0"]
+            assert "the trace does not compute the power" in injected.message and "M1/S1" in injected.message
+        assert run.quantity("circulating_power_W").state.value == "BOUNDED"
+
+
 def test_a_tilted_stop_does_not_state_the_traced_power_as_arriving():
     """A stop tilted by 10 degrees is left to the trace, which takes its share of the beam: the light its edge diffracts may miss the
     mirror, so the injected power is bounded; tilted, but clear of the beam, it leaves the source's power KNOWN."""
