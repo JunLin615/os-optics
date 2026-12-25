@@ -523,7 +523,8 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
     turned = [share for share in trace.turned_shares if (share.source_id, share.spectral_index) in relevant]
     turned_light = TurnedLight(scene, library, cfg) if turned and observation_ids else None
     stopping = {s.interaction.observation_id for s in scene.surfaces if s.interaction.kind == "observe" and s.interaction.absorbing}
-    ends = {(rec.observation_id, rec.path_id, (rec.source_id, rec.spectral_index)): _arrival_power(rec) for rec in counted if rec.observation_id in stopping}
+    ends = {(rec.observation_id, rec.path_id, (rec.source_id, rec.spectral_index)): _arrival_power(rec)
+            for rec in (counted if turned else ()) if rec.observation_id in stopping}
     past = {s.surface_id for s in scene.surfaces if s.interaction.kind == "observe"}
     # (path, line, the absorbing plane it ends on) -> the most power a plane beyond counts as its partial crossing, per plane
     direct: dict[tuple[str, LineKey, str | None], dict[str, float]] = {}
