@@ -1706,7 +1706,8 @@ Exit codes: 0 the analysis ran to its end, 1 an invalid request (`IMAGING_INVALI
 
 `RunResults.ghosts(monitor, request=None, catalog=None)`, `os-optics results ghosts RUN --monitor ID [--request R.json] [--catalog FILE]` and `json_api.run_results(files, {"kind": "ghosts", "monitor", "request"})`
 trace the run's request again with the reflection of every lens or window face followed as a ghost branch (`os-optics schema ghost-request`; `PHYSICS_SCOPE.md`, P10i). The request
-states `fields` (source ids), `wavelengths_nm`, `max_bounce_order` (1-4, default 2), `relative_power_floor` (default 1e-9 of the line's input), `max_listed` (per line, default 64)
+states `fields` (source ids; by default the run's beam sources, the components with a `source`: an extended emitter, a sample's emission among them, is not traced again,
+and named it is a `<source>.field` quantity `NOT_APPLICABLE` with reason `FIELD_NOT_A_BEAM_SOURCE`), `wavelengths_nm`, `max_bounce_order` (1-4, default 2), `relative_power_floor` (default 1e-9 of the line's input), `max_listed` (per line, default 64)
 and the ghost trace's own `max_paths` / `max_trace_steps`, and `convergence` (default `true`: the trace is done again with twice the pupil rings and points per ring, and
 the values are the finer trace's; `false`: one trace with the sources' own pupil sampling, each value's `convergence.method` `NONE` with its sampling resolution kept).
 

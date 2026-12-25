@@ -77,12 +77,9 @@ def test_every_sink_of_unknown_fate_enters_the_bound_with_its_own_reason():
     assert SINK_REASONS["BULK_SCATTER"] == SINK_REASONS["SURFACE_SCATTER"] == "SCATTERED"
 
 
-def test_a_ghost_trace_does_not_meet_a_sample_s_underived_emission():
-    """A glass plate before a fluorescence sample: the reflections between its faces may excite the sample too, so the run books
-    what the sample may emit beyond its traced emission as SOURCE_NOT_DERIVED (``validation.sampled_light.book_underived_emission``,
-    after the trace). The ghost analysis traces the run's beam sources again with no emitter: none of its flows is SOURCE_NOT_DERIVED."""
-
-    from os_optics.results.ghosts import _beam_sources, _trace, parse_request
+@pytest.fixture(scope="module")
+def sample_behind_a_plate() -> RunResults:
+    """A 633 nm Gaussian source SRC, a 5 mm homogeneous plate and, behind it, a fluorescence sample S excited at ``sample_plane``."""
 
     from local_helpers import ALONG_X, plane
     from test_gradient_index import material
@@ -100,12 +97,38 @@ def test_a_ghost_trace_does_not_meet_a_sample_s_underived_emission():
                          "sampling": {"sample_count": 256, "seed": 1}}})
     run = run_optical_project(document, catalog=None)
     assert sum(line.sinks.get("SOURCE_NOT_DERIVED", 0.0) for line in run.result.power_budget.lines if line.source_id == "S") > 0.0
-    results = load_run(run)
-    sources = set(_beam_sources(results))  # (the fields a ghost analysis traces by default, the sample among them)
-    assert sources == {"SRC", "S"}
+    return load_run(run)
+
+
+def test_a_ghost_trace_does_not_meet_a_sample_s_underived_emission(sample_behind_a_plate):
+    """A glass plate before a fluorescence sample: the reflections between its faces may excite the sample too, so the run books
+    what the sample may emit beyond its traced emission as SOURCE_NOT_DERIVED (``validation.sampled_light.book_underived_emission``,
+    after the trace). The ghost analysis traces the run's beam sources again with no emitter: none of its flows is SOURCE_NOT_DERIVED,
+    even with the sample asked for."""
+
+    from os_optics.results.ghosts import _trace, parse_request
+
+    results = sample_behind_a_plate
     for scale in (1, 2):
-        traced = _trace(results.request, sources, parse_request(None), scale, results.patterns)
+        traced = _trace(results.request, {"SRC", "S"}, parse_request(None), scale, results.patterns)
         assert traced.out.power_flows and all(flow.kind != "SOURCE_NOT_DERIVED" for flow in traced.out.power_flows)
+
+
+def test_a_sample_s_emission_is_not_a_ghost_field(sample_behind_a_plate):
+    """The sample's sampled rays are among the run's paths (``S#0.0``, ... at 680 nm), but the ghost trace follows the beam sources
+    alone. Asked for, the sample is a field that is not a beam source; by default it is not among the fields."""
+
+    from os_optics.results.ghosts import _beam_sources
+
+    results = sample_behind_a_plate
+    assert any(path.source_id == "S" for path in results.result.paths)
+    assert set(_beam_sources(results)) == {"SRC"}
+    # before: COMPLETED and proven with no quantity at all, the sample counted as traced while none of its light was
+    asked = results.ghosts("sample_plane", {"fields": ["S"]})
+    assert [(q.quantity_id, q.state, q.reason) for q in asked.quantities] == [("S.field", QuantityState.NOT_APPLICABLE, "FIELD_NOT_A_BEAM_SOURCE")]
+    assert asked.completeness.enumerated == 0
+    default = results.ghosts("sample_plane")
+    assert default.quantities and {q.scope.source_id for q in default.quantities} == {"SRC"}
 
 
 # ------------------------------------------------------------------------------------------------- scattered light
