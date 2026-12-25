@@ -55,6 +55,7 @@ class _Traced:
     issues: tuple[Any, ...]
     observations: tuple[_Plane, ...]
     targets: tuple[Any, ...] = ()
+    nonlinear_conversions: tuple[Any, ...] = ()
 
 
 class OwnRays:
