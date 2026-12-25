@@ -236,6 +236,9 @@ from .records import (
     TraceOutput as TraceOutput,
 )
 from .records import (
+    TurnedShare as TurnedShare,
+)
+from .records import (
     UntracedBranch as UntracedBranch,
 )
 from .scatter import (
@@ -269,7 +272,8 @@ class Tracer:
     def __init__(self, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, *, include_pupil: bool = True,
                  recorder: TraceObserver | None = None, watch: frozenset[str] = frozenset(),
                  quad_rule: tuple[Array, Array] | None = None, follow_W: dict[tuple[str, int], float] | None = None,
-                 keep_faint: bool = False, bounding: bool = False, hold_coating_data: bool = False) -> None:
+                 keep_faint: bool = False, bounding: bool = False, hold_coating_data: bool = False,
+                 record_turned: bool = True) -> None:
         self.paths = PacketOperations(self)
         self.power = TraceAccounting(self)
         self.scene, self.library, self.cfg = scene, library, cfg
@@ -282,6 +286,8 @@ class Tracer:
         # whole power, and a beam whose chief ray falls on a central obstruction goes on without pupil rays (the bounds of
         # its annulus alone decide, ``Obstruction.pass_obstruction``)
         self.bounding = bounding
+        # ``record_turned``: record what surfaces beside the chief rays turn out of the beams (``TraceOutput.turned_shares``)
+        self.record_turned = record_turned
         # ``follow_W``: per source line, the power at or below which a branch is left out (default: the line's negligible
         # level, ``negligible_power_fraction`` x its input); ``keep_faint``: keep the left-out branches' seeds
         # (``TraceOutput.faint_branches``)
@@ -401,7 +407,7 @@ class Tracer:
             scene=self.scene, cfg=self.cfg, index=self.index, bounding=self.bounding, out=self.out,
             paths=self.paths, accounting=self.power, balls=balls, interior=interior,
             surface_index=self._surface_index, watch=self._watch, clipping=self.clipping,
-            pupil_cells=self.pupil_cells, straight=self.straight,
+            pupil_cells=self.pupil_cells, straight=self.straight, record_turned=self.record_turned,
         )
         self.interfaces = Interfaces(
             scene=self.scene, library=self.library, cfg=self.cfg, bounding=self.bounding, paths=self.paths,
@@ -506,6 +512,7 @@ class Tracer:
         arrivals: list[list[ArrivalRecord]] = [[] for _ in roots]
         hits: list[list[SurfaceHit]] = [[] for _ in roots]
         partial: list[list[PartialCrossing]] = [[] for _ in roots]
+        turned: list[list[TurnedShare]] = [[] for _ in roots]
         flows: list[list[PowerFlow]] = [[] for _ in roots]
         not_followed = [0.0] * len(roots)
         not_followed_count = [0] * len(roots)
@@ -525,6 +532,7 @@ class Tracer:
             seed = branch.seed
             first_arrival, first_flow, first_branch = len(self.out.arrivals), len(self.out.power_flows), len(self.out.untraced_branches)
             first_hit, first_partial = len(self.out.surface_hits), len(self.out.partial_crossings)
+            first_turned = len(self.out.turned_shares)
             self._enqueue(replace(seed, o=seed.o.copy(), d=seed.d.copy(), e1=seed.e1.copy(), e2=seed.e2.copy(),
                                   jones=seed.jones.copy(), alive=seed.alive.copy(), opl=seed.opl.copy(), length=seed.length.copy(),
                                   lineage=list(seed.lineage), segments=[], crossings=dict(seed.crossings)))
@@ -532,12 +540,13 @@ class Tracer:
             arrivals[root].extend(self.out.arrivals[first_arrival:])
             hits[root].extend(self.out.surface_hits[first_hit:])
             partial[root].extend(self.out.partial_crossings[first_partial:])
+            turned[root].extend(self.out.turned_shares[first_turned:])
             flows[root].extend(self.out.power_flows[first_flow:])
             for child in self.out.untraced_branches[first_branch:]:
                 heapq.heappush(heap, (-order_power(child.power_W, quantum), order, root, child))
                 order += 1
         return [ProbeOutcome(traced[k], tuple(arrivals[k]), tuple(flows[k]), not_followed[k], not_followed_count[k], tuple(hits[k]),
-                             tuple(partial[k]))
+                             tuple(partial[k]), tuple(turned[k]))
                 for k in range(len(roots))]
 
     def _report_budget(self) -> None:

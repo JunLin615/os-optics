@@ -410,6 +410,8 @@ class ProbeOutcome:
     surface_hits: tuple[SurfaceHit, ...] = ()
     # planes part of its beams crosses where their chief rays do not (``PartialCrossing``)
     partial_crossings: tuple[PartialCrossing, ...] = ()
+    # what surfaces beside its chief rays turn out of its beams, or passes beside a detector's active area (``TurnedShare``)
+    turned_shares: tuple[TurnedShare, ...] = ()
 
 
 @dataclass

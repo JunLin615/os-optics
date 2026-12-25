@@ -36,6 +36,7 @@ from ..decisions import (
     SceneIndex,
     StartSurface,
     _surface_balls,
+    beam_part_W,
     crossing_group,
     flow_stretch,
     reach_stretch,
@@ -330,6 +331,33 @@ def _support_side(surf: SurfaceG, point: Array, normal: Array, side: float, tol:
         half = (support.p1 if support.shape == "circle" else apertures.reach(support)) * math.sqrt(a_u * a_u + a_v * a_v)
     at = side * float(dot(centre - point, normal))
     return 1 if at - half > tol else -1 if at + half < -tol else 0
+
+
+def _curved_side(surf: SurfaceG, point: Array, normal: Array, side: float, tol: float) -> int:
+    """``_support_side`` of a curved surface: of the straight cylinder about its axis that holds its support between the lowest and
+    the highest place its profile reaches there (``0`` where that is not bounded, or with walls)."""
+    if surf.walls:
+        return 0
+    if surf.geometry == "sphere":
+        reach, radius = surf.aperture_radius + surf.mount_margin, abs(surf.radius)
+        if not reach < radius:
+            return 0
+        rim = math.sqrt((radius - reach) * (radius + reach))
+        axis, base, low, high = surf.cap_axis, surf.center, rim, radius
+    else:
+        support = support_of(surf)
+        if not apertures.bounded(support):
+            return 0
+        reach, axis = apertures.reach(support), surf.normal
+        base = surf.origin + support.offset_u * surf.u_axis + support.offset_v * surf.v_axis
+        low, high = _sag_range(surf, _support_rho(surf, support)[1])
+        if not math.isfinite(low + high):
+            return 0
+    along = float(dot(axis, normal))
+    at = side * float(dot(base - point, normal))
+    ends = (at + side * low * along, at + side * high * along)
+    half = reach * math.sqrt(max((1.0 - along) * (1.0 + along), 0.0))
+    return 1 if min(ends) - half > tol else -1 if max(ends) + half < -tol else 0
 
 
 def _facet_list(surf: SurfaceG, shown: int = 8) -> str:
@@ -718,6 +746,7 @@ class FootprintBounds:
     clipping: ApertureClipping
     pupil_cells: PupilCells
     straight: StraightPropagation
+    record_turned: bool  # (whether what surfaces beside the chief rays turn out of the beams is recorded, ``TurnedShare``)
 
     def tail_surfaces(self, pk: _Packet, leg: Leg | None, skip: set[str], lead: int | None, *,
                       own: bool = False) -> list[tuple[int, float | None]]:
@@ -732,9 +761,10 @@ class FootprintBounds:
         aperture books it), and the faces of the body the beam travels in. ``own``: those last two alone, for what they turn
         out of the beam (``own_faces_beside``), without a face of the element that light in ``pk.medium`` cannot meet (a cube's
         coating, for light outside it), one wholly on or behind the plane the leg starts at, or another patch of the same
-        facet surface (``clipping.facet_edge``). None without a leg (no valid Gaussian state), for a probe, a beam of unknown
-        power or behind a central obstruction (``Obstruction.met_beside_obstruction``)."""
-        if (leg is None or self.bounding or pk.power_bound_W is not None or pk.chief_obstructed or not pk.gstate.valid
+        facet surface (``clipping.facet_edge``). None of the element the light passes beside (``_Packet.passes_owner``), and none
+        without a leg (no valid Gaussian state) or for a beam of unknown power. Behind a central obstruction the fractions are of the
+        unobstructed beam, which holds the annulus (``decisions.beam_part_W``)."""
+        if (leg is None or pk.power_bound_W is not None or not pk.gstate.valid
                 or leg.end_offset is None or not math.isfinite(leg.length)):
             return []
         k_sigma = straight.beam_envelope_sigmas(self.accounting, pk)
@@ -753,12 +783,12 @@ class FootprintBounds:
         side_e = 1.0 if float(dot(d, leg.end_normal)) > 0.0 else -1.0
         side_s = 1.0 if float(dot(d, leg.start_normal)) > 0.0 else -1.0
         tol = cfg.aperture_edge_tol_mm
-        power = pk.chief_power()
+        power = pk.chief_power() / pk.annulus_fraction if pk.chief_obstructed and pk.annulus_fraction > 0.0 else pk.chief_power()
         out: list[tuple[int, float | None]] = []
         for si in self.index.physical_ids:
             surf = surfaces[si]
             inside = self.interior.get(surf.owner_id, ())
-            if si in ends or surf.surface_id in skip or (surf.owner_id in owners or pk.medium in inside) != own:
+            if si in ends or surf.surface_id in skip or surf.owner_id == pk.passes_owner or (surf.owner_id in owners or pk.medium in inside) != own:
                 continue
             if own and ((pk.medium not in (media := {surf.medium_pos, surf.medium_neg}) and media <= set(inside))
                         or (surf.facet is not None and any((f := surfaces[i].facet) is not None and f.mesh_id == surf.facet.mesh_id for i in ends))
@@ -784,6 +814,9 @@ class FootprintBounds:
                     if (_support_side(surf, end_point, leg.end_normal, side_e, tol) > 0
                             or _support_side(surf, start_point, leg.start_normal, side_s, tol) < 0):
                         continue
+                elif surf.geometry != "plane" and (_curved_side(surf, end_point, leg.end_normal, side_e, tol) > 0
+                                                   or _curved_side(surf, start_point, leg.start_normal, side_s, tol) < 0):
+                    continue  # (likewise)
                 for centre, radius in balls:
                     rel = centre - a_point
                     along = min(max(float(dot(rel, d)), 0.0), span)
@@ -815,8 +848,10 @@ class FootprintBounds:
         mirror, a lens or plate face, a splitter, a scattering absorber), which may send it to a plane behind, so ``P`` is no
         upper end there -- it joins ``power_scope`` (the beam's power behind it is out of model scope) with an
         ``OUT_OF_MODEL_SCOPE`` issue. What such a surface turns, on this leg and on every later one that meets it, is recorded
-        (``turn_aside``)."""
-        if self.bounding or pk.power_bound_W is not None or pk.chief_obstructed or not pk.gstate.valid:
+        (``turn_aside``). For a probe and behind a central obstruction that record is all: a probe's power is an upper bound
+        already, and an annulus's own rule is ``Obstruction.met_beside_obstruction``."""
+        aside = self.bounding or pk.chief_obstructed
+        if pk.power_bound_W is not None or not pk.gstate.valid or (aside and not self.record_turned):
             return
         leg = self.straight.leg(pk, (lead_hit.point[0], lead_hit.normal[0], float(lead_hit.t[0])), lead)
         p_in = pk.chief_power()
@@ -824,7 +859,7 @@ class FootprintBounds:
         tail = self.tail_surfaces(pk, leg, set(met), lead)
         self.turn_aside(pk, leg, [*tail, *((si, self.share_beside(pk, leg, si)) for si in (self.surface_index[at] for at in met)),
                                   *self.own_faces_beside(pk, leg, set(met), lead, lead_hit)])
-        for si, share in tail:
+        for si, share in () if aside else tail:
             surface_id = self.scene.surfaces[si].surface_id
             if surface_id in pk.power_scope:
                 continue
@@ -884,20 +919,21 @@ class FootprintBounds:
         divergence included, within ``sqrt(2) K`` of its far-field half angles."""
         turning = [(si, share) for si, share in shares if not straight.stops_light(self.scene, self.scene.surfaces[si].surface_id)]
         k_sigma = straight.beam_envelope_sigmas(self.accounting, pk)
-        if not turning or leg is None or k_sigma is None:
+        if not turning or leg is None or k_sigma is None or not self.record_turned:
             return
+        beam = straight.view(self.accounting, pk)
         g = leg.beam
         extent = math.sqrt(2.0) * k_sigma
         s_lo, s_hi = reach_stretch(leg, k_sigma, self.cfg)
         radius = extent * widest(g, (min(s_lo - leg.first, 0.0), max(s_hi - leg.first, leg.length)))
         for si, share in turning:
-            self._turned(pk, si, pk.chief_power() * (1.0 if share is None else share), radius, extent * _far_field(g))
+            self._turned(pk, si, pk.chief_power() if share is None else beam_part_W(beam, share), radius, extent * _far_field(g))
 
     def turned_on_the_way(self, pk: _Packet, end: tuple[Array, Array, float] | None) -> None:
         """``turn_aside`` for a leg that does not end at a physical surface: the absorbing plane that stops the beam (``end``: the
         chief ray's point, the plane's normal, the chief-ray parameter), or, for a beam that leaves the scene (``None``), a
         plane across the ray beyond the last surface."""
-        if self.bounding or pk.power_bound_W is not None or pk.chief_obstructed or not pk.gstate.valid or not self.index.physical_ids:
+        if not self.record_turned or pk.power_bound_W is not None or not pk.gstate.valid or not self.index.physical_ids:
             return
         if end is None:
             o, d = pk.o[0], pk.d[0]
@@ -912,7 +948,7 @@ class FootprintBounds:
         """What surfaces turn out of a beam without a valid Gaussian state: the pupil rays ``rows`` meet ``nearest`` first,
         beside the chief ray. Those rays alone tell where the light is: up to the whole beam meets each such surface, anywhere
         on it, in directions within ``RAY_ENVELOPE_MARGIN`` times the widest of the live rays (as ``within_ray_envelope``)."""
-        if self.bounding or pk.gstate.valid or pk.power_bound_W is not None or pk.chief_obstructed or not pk.pupil_total:
+        if not self.record_turned or pk.gstate.valid or pk.power_bound_W is not None or pk.chief_obstructed or not pk.pupil_total:
             return
         met = rows & pk.pupil_mask() & (nearest >= 0)
         found = [si for si in sorted({int(si) for si in nearest[met]}) if self.scene.surfaces[si].interaction.kind != "observe"
@@ -934,7 +970,7 @@ class FootprintBounds:
         ray's point on the plane (where ``pk`` is) and with the beam's envelope there; its lines cross the plane within ``radius_mm`` of the
         chief ray, measured across it. Without a valid Gaussian state the pupil rays give the directions (as ``rays_turned``) and nothing
         bounds the width. A beam whose power is not computed is booked as light of unknown fate already."""
-        if self.bounding or pk.power_bound_W is not None or share <= 0.0:
+        if not self.record_turned or pk.power_bound_W is not None or share <= 0.0:
             return
         k_sigma = straight.beam_envelope_sigmas(self.accounting, pk)
         if not pk.gstate.valid:
