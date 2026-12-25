@@ -58,7 +58,9 @@ behind it. Section letters are kept so that references to them stay valid.
   computed (thin screen, no light scattered by its edge); how much of the light above the resolved orders its edge diffracts past the
   mirror is not, so the injected power is an interval. With a lens, a window or a second screen on the way the powers are bounded
   by the traced arriving power and the mode matching is not formed (carrying the beam through coaxial elements before the mirror is
-  open); where part of its beam meets such an element beside its chief ray the arriving power is bounded by the source's. The detuning must be stated (`detuning_Hz`, or `length_offset_nm` from the resonance): a Project's positions do not fix it,
+  open); a stop or absorbing plane there, or a tilted one or one with another shape of opening, that takes a share of the traced
+  beam makes the injected power an interval as well, from `(√A0 - √(s P0))²` (the trace's `A0` without the screens, `s` the share,
+  `P0` the source's power) to the traced power; where part of its beam meets such an element beside its chief ray the arriving power is bounded by the source's. The detuning must be stated (`detuning_Hz`, or `length_offset_nm` from the resonance): a Project's positions do not fix it,
   and without it the powers are bounded over every detuning. Losses of intracavity elements enter only as a stated `round_trip_loss`
   (without it the finesse is an upper bound and the injected powers are bounded for any loss).
 * **Gaussian model domain**: paraxial/moderate-NA, untwisted astigmatism only. Twisted astigmatism, anisotropic `M²` with rotated axes, severe truncation, high NA,
