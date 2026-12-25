@@ -261,7 +261,7 @@ def sampled_ghosts(results: Any, monitor: str, request: GhostRequestV1) -> Analy
             line: list[Samples] = []
             key = f"{sid}#{j}"
             record: dict[str, Any] = {"wavelength_nm": wavelength, "line_input_W": source.power_W * weight, "components": []}
-            relevant = _line_findings(findings, (sid, j), wavelength)
+            relevant = _line_findings(findings, (sid, j), wavelength)  # (its launch disc is wider than the run's beam: no element is ruled out)
             if relevant:
                 record["model_scope"] = relevant
             for component, share in source_components(source):

@@ -3280,8 +3280,10 @@ polarization of it. The scatter leaves from the chief-ray hit point: the footpri
 description holds where it is small against the distances to what the light reaches). Measured BSDF tables, ABg / Harvey laws,
 volume single scattering (Henyey-Greenstein emission along the path) and multiple bulk scattering are not modelled; a `bsdf` other than
 `LAMBERTIAN` / `COSINE_POWER` is refused. The scattered rays are held to the published models of the elements they meet like an
-extended emitter's (wavelength, coating and angle ranges, data ranges where they stop; not the edge and body checks, which a diffuse law
-meets by design): a model-scope finding lists the event's line on the planes its rays cross (`affected_sampled_lines`), and so does a
+extended emitter's (wavelength, coating and angle ranges, data ranges where they stop, light that leaves an element through its edge or crosses
+its body in air); the scattering element's own edges and body are left out, since a diffuse law lights them by design. One ray outside a
+coating's angles is enough for a finding, because its power behind that coating is not known. A model-scope finding lists the event's line on the
+planes whose active area its rays cross behind the element (`affected_sampled_lines`), and so does a
 finding on a beam the light scatters out of behind the point of the finding (`RESULTS_AND_EXPORT.md`).
 
 **Validated** (`tests/test_surface_and_bulk_scatter.py`, 4096 rays, absolute 0.004 of the scattered power, set before the first run):

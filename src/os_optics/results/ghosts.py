@@ -458,11 +458,24 @@ def _line_pattern(key: tuple[str, int]) -> re.Pattern[str]:
     return re.compile(re.escape(root_path_id(*key)) + BRANCH_SUFFIX_PATTERN)
 
 
-def _line_findings(findings: Any, key: tuple[str, int], wavelength: float) -> list[dict[str, Any]]:
+#: The findings on light that need not meet a surface of the element with its chief ray.
+_BESIDE_CHIEF_CODES = ("BEAM_PARTIALLY_INTERCEPTED", "RAY_CROSSES_ELEMENT_BODY")
+
+
+def _elements_met(result: Any, key: tuple[str, int]) -> set[str]:
+    """The elements whose surfaces the run's own beams of the line ``key`` met."""
+
+    return {segment.end_surface_id.split("/", 1)[0] for path in result.paths if (path.source_id, path.spectral_index) == key
+            for segment in path.segments if segment.end_surface_id is not None}
+
+
+def _line_findings(findings: Any, key: tuple[str, int], wavelength: float, met: set[str] | None = None) -> list[dict[str, Any]]:
     """The model-scope findings (rows) that reach the light of the line ``key`` anywhere, as ``{code, instance_id, touches,
     validity}`` (``handoff.model_scope``): a finding that lists an arrival of the line's paths or its sampled line (with the
     checks whose light is among them), and a finding that lists no light at all (with its wavelength checks of the line's
-    wavelength alone; one whose wavelength checks all name another wavelength does not reach it)."""
+    wavelength alone; one whose wavelength checks all name another wavelength does not reach it). A finding without listed light says how a beam
+    used the element it met: where no beam of the line is among those (``met``, ``_elements_met``), it is another line's: the ghosts' own use of
+    the elements is checked on the ghost trace (``_own_findings``). ``met`` ``None``: not known, such a finding is kept."""
 
     from ..local.validity import finding_quantity_kinds
     from .basis import WAVELENGTH_CHECK, _arrival_keys, _finding_row, _line_keys
@@ -481,6 +494,8 @@ def _line_findings(findings: Any, key: tuple[str, int], wavelength: float) -> li
                           or not lines.isdisjoint(_line_keys(met.get("affected_sampled_lines")))] or checks
         elif row.get("affected_arrivals") or row.get("affected_sampled_lines"):
             continue  # (it lists the light it reaches: another line's)
+        elif met is not None and row["code"] not in _BESIDE_CHIEF_CODES and row["instance_id"] not in met:
+            continue
         elif any(c.parameter == WAVELENGTH_CHECK for c in checks):
             checks = [c for c in checks if c.parameter != WAVELENGTH_CHECK
                       or (c.observed is not None and abs(c.observed - wavelength) <= WAVELENGTH_MATCH_NM)]
@@ -552,7 +567,7 @@ def _mark_line(results: Any, findings: Any, monitor: str, key: tuple[str, int], 
     pattern = _line_pattern(key)
     light = {(monitor, a.beam.path_id, a.crossing_index) for a in results._observation(monitor).arrivals if pattern.fullmatch(a.beam.path_id)}
     line_scope = model_scope(findings, monitor, light, wavelength_nm=wavelength) if light else []
-    on_line = _line_findings(findings, key, wavelength)
+    on_line = _line_findings(findings, key, wavelength, _elements_met(results.result, key))
     ghost_of = {qid: row for row in table for qid in row.get("quantities", ())}
     listed = {row["path_id"] for row in table}
     unlisted = {a for f in own for a in _arrival_keys(f.get("affected_arrivals")) if a[0] == _AT_END and a[1] not in listed}

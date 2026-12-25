@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from os_optics.errors.status import QuantityState
-from os_optics.local import EvaluationSession, json_api
+from os_optics.local import EvaluationSession, json_api, run_optical_project
 from os_optics.local.json_api import _evaluation_reply
 
 HERE = Path(__file__).resolve().parent
@@ -1366,6 +1366,76 @@ def test_light_a_surface_scatters_through_an_element_used_outside_its_band_carri
     assert control["model_scope_issues"] == []
     assert assessments(control)["side_power"] == "MET"
     assert {m["observation_id"]: m["quantity_state"] for m in control["monitors"]}["side"] == "BOUNDED"
+
+
+def _lamp_beside(rod: dict, *, coating: dict | None = None) -> dict:
+    """A 1 mW beam along +X onto a glass PLATE at x = 0 whose front face scatters 5 % LAMBERTIAN back; beside the beam, at
+    (-30, 12, 0), an element ``rod`` (its model) facing the plate along -X, a plane ``before`` between them and ``behind`` it."""
+
+    from declared_helpers import declared_component, sequence, surface
+    from local_helpers import AGAINST_X, plane, project, source
+
+    glass = {"material_id": "CLEAR", "display_name": "Clear glass", "dispersion": {"kind": "CONSTANT_INDEX", "refractive_index": "1.5"},
+             "valid_band_nm": {"min_nm": "300", "max_nm": "2000", "status": "SPECIFIED"},
+             "absorption_coefficient_per_mm": "0", "basis": "Ideal lossless plate for isolating surface scatter"}
+    plate = sequence([surface(1, "0", clear="5", scatter={"bsdf": "LAMBERTIAN", "fraction": "0.05", "side": "REFLECT", "sample_count": 4096}),
+                      surface(2, "5", clear="5")], ["CLEAR"], edge="6")
+    document = project([source("SRC", (-100.0, 0.0, 0.0), wavelength_nm=633.0, waist_mm=0.5),
+                        declared_component("PLATE", "window", "plate", (0.0, 0.0, 0.0)),
+                        declared_component("ROD", "other_optical", "rod", (-30.0, 12.0, 0.0), AGAINST_X)],
+                       [plane("before", (-15.0, 6.0, 0.0), radius_mm=4.0), plane("behind", (-90.0, 36.0, 0.0), radius_mm=20.0)])
+    document["optical_models"] = [{"model_id": "plate", "model": plate}, {"model_id": "rod", "model": rod}]
+    document["model_materials"] = [glass]
+    if coating is not None:
+        document["model_coatings"] = [coating]
+    document["design_intent"] = "OPTICAL_SYSTEM"
+    return document
+
+
+def _finding_of(document: dict, code: str):
+    issues = run_optical_project(document, catalog=None).model_scope_issues
+    assert all(issue.instance_id == "ROD" for issue in issues), issues  # (never the scattering plate's own edges and body)
+    return next(issue for issue in issues if issue.code == code)
+
+
+def test_a_scattered_ray_that_leaves_an_element_through_its_edge_is_a_finding_on_the_light_behind():
+    """The light PLATE scatters back enters a long thin ROD at 22 deg and leaves through its side wall, which the rod's model does
+    not describe. The plane in front of the rod keeps its state, and PLATE's own edges, which a diffuse law always lights, give
+    no finding."""
+
+    from declared_helpers import sequence, surface
+
+    issue = _finding_of(_lamp_beside(sequence([surface(1, "0", clear="3"), surface(2, "40", clear="3")], ["CLEAR"], edge="3.5")), "RAY_LEFT_ELEMENT_THROUGH_EDGE")
+    assert issue.surface_id == "S1" and "rays of SRC#0 scattered at PLATE/S1" in issue.message
+    assert issue.affected_observation_ids == ("behind",) and issue.affected_sampled_lines == (("behind", "SRC", 0),)
+
+
+def test_a_scattered_ray_that_crosses_the_body_of_an_element_is_a_finding():
+    """The same rod, its side wall lit by the scattered light that passes beside its face: the Engine traces that light in air."""
+
+    from declared_helpers import sequence, surface
+
+    issue = _finding_of(_lamp_beside(sequence([surface(1, "0", clear="3"), surface(2, "40", clear="3")], ["CLEAR"], edge="3.5")), "RAY_CROSSES_ELEMENT_BODY")
+    assert "rays of SRC#0 scattered at PLATE/S1" in issue.message and "before" not in issue.affected_observation_ids
+
+
+@pytest.mark.parametrize("limit, outside", [("10", True), ("40", False)])
+def test_scattered_rays_past_a_coatings_angles_are_a_finding_on_the_light_behind(limit, outside):
+    """A thin window with an anti-reflection coating stated for 0-10 deg beside a scatterer: the scattered rays meet it at 13 to 27
+    deg. Any ray outside the stated angles has an unknown power, so the range raises the finding, on the light behind the window
+    alone; a coating stated to 40 deg raises none."""
+
+    from catalog3_products import AR, coatings
+    from declared_helpers import sequence, surface
+
+    coating = {**coatings()[AR], "valid_aoi_deg": {"min_deg": "0", "max_deg": limit, "status": "SPECIFIED"}}
+    window = sequence([surface(1, "0", clear="3", coating_id=coating["coating_id"]), surface(2, "0.5", clear="3")], ["CLEAR"], edge="3.5")
+    issues = run_optical_project(_lamp_beside(window, coating=coating), catalog=None).model_scope_issues
+    angles = [issue for issue in issues if issue.code == "COATING_AOI_OUTSIDE_RANGE"]
+    assert bool(angles) is outside
+    for issue in angles:
+        assert issue.instance_id == "ROD" and issue.affected_observation_ids == ("behind",)
+        assert all(12.0 < check.observed < 30.0 for check in issue.validity)
 
 
 def test_a_finding_lists_only_the_planes_of_the_scattered_light_whose_rays_met_its_element():
