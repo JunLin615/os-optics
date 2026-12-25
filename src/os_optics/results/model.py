@@ -1072,7 +1072,7 @@ class RunResults:
             raise ResultsError(RUN_NOT_READABLE, f"this run carries no {PROJECT_FILE}: a cavity analysis reads the Project that was run")
         try:
             analysis = cavity_analysis(self.project, request, catalog=catalog, run_result_hash=self.identity()["result_hash"],
-                                       engine_build_id=self.engine_build_id)
+                                       engine_build_id=self.engine_build_id, pattern_files=self.pattern_files)
         except CavityError as exc:
             raise ResultsError(exc.as_dict()["code"], "; ".join(f"{p['code']}: {p['message']}" for p in exc.problems)) from None
         except LocalRunError as exc:
@@ -1095,7 +1095,8 @@ class RunResults:
                 element: str | None = None) -> dict[str, Any]:
         """The transverse-plane handoff of an observation plane (``os_optics.results.handoff``): the arriving beams' Engine
         state in the plane's (u, v, n) frame with the TEM00 field-construction convention and each beam's validity, and with
-        ``element`` (a component instance id) that element's clear apertures in the same frame."""
+        ``element`` (a component instance id) that element's clear apertures in the same frame; ``configuration_id`` names the
+        configuration of a configuration's run."""
 
         self._need("handoff")
         self._observation(monitor)
@@ -1103,8 +1104,9 @@ class RunResults:
         crossing_index = None if crossing_index is None else _query_integer("crossing_index", crossing_index)
         if element is not None and not isinstance(element, str):
             raise ResultsError(RESULTS_QUERY_INVALID, f"element is a component instance id, not {element!r}")
-        return handoff(self.result, self.request, monitor, path=path, crossing_index=crossing_index, element=element, cfg=self.numerical,
-                       findings=self._scope_findings() or ())
+        doc = handoff(self.result, self.request, monitor, path=path, crossing_index=crossing_index, element=element, cfg=self.numerical,
+                      findings=self._scope_findings() or ())
+        return doc if self.configuration_id is None else {**doc, "configuration_id": self.configuration_id}
 
     def readings(self, readings: Any) -> list[dict[str, Any]]:
         """Quantities of this run read without a requirement (``contracts/readings.py``, ``local/readings.py``): each reading

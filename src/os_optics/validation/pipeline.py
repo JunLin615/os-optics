@@ -17,7 +17,7 @@ import itertools
 import math
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -812,19 +812,49 @@ def _exposures(trace, scene, library, cfg, project, watch, surface_hits, power_b
     return exposure
 
 
-def _interference(project, cfg, kept, obs_ids, sources, issues, interference, incoherent) -> None:
-    """The beam pairs of every plane (``_beam_pairs_node``): the pairs that can interfere analysed into ``interference``, the
-    pairs of mutually incoherent sources counted into ``incoherent``, their issues into ``issues``."""
+def _pair_beams(kept: Iterable[ArrivalRecord]) -> dict[str, list[ArrivalRecord]]:
+    """Per plane, the beams that can form a pair, in the order the pairs are listed in."""
     by_obs: dict[str, list[ArrivalRecord]] = {}
     for rec in kept:
         if rec.power_bound_W is None and not rec.polarization_open:  # (a beam of unknown field forms no pair)
             by_obs.setdefault(rec.observation_id, []).append(rec)
+    return {oid: sorted(recs, key=lambda r: (r.path_id, r.crossing_index, r.spectral_index)) for oid, recs in by_obs.items()}
+
+
+def _reading_pairs(ev: _Evaluation, readings: Sequence[Target]) -> Iterator[tuple[list[InterferenceResult], bool]]:
+    """Per reading of a pair metric, the pairs of its plane as a run lists them whose declared targets include the reading
+    (``pair_selection.plane_pairs``: the pairs of mutually incoherent sources it selects are among them), and whether the
+    pair budget cuts them. A pair the evaluation analysed is taken as it is; one it only counted is analysed here."""
+    beams: _Readings = ev.product(PLANE_READINGS)
+    by_obs = _pair_beams(beams.kept)
+    analysed = {(r.observation_id, r.path_id_a, r.crossing_index_a, r.path_id_b, r.crossing_index_b, r.wavelength_nm): r
+                for r in ev.product(BEAM_PAIRS).interference}
+    cfg = ev.cfg
+    for reading in readings:
+        oid = reading.observation_id
+        declared = [t for t in ev.project.targets if t.metric in PAIR_METRICS and t.observation_id == oid]
+        same = (pair for pair in plane_pairs(by_obs.get(oid, []), (*declared, reading), cfg) if not component_pair(*pair))
+        pairs = list(itertools.islice(same, cfg.max_interference_pairs + 1))
+        listed = []
+        for a, b in pairs[: cfg.max_interference_pairs]:
+            key = (oid, a.path_id, a.crossing_index, b.path_id, b.crossing_index, a.wavelength_nm)
+            if key not in analysed:
+                analysed[key] = analyse_pair(a, b, cfg, beams.sources)[0]
+                checkpoint()
+            listed.append(analysed[key])
+        yield listed, len(pairs) > cfg.max_interference_pairs
+
+
+def _interference(project, cfg, kept, obs_ids, sources, issues, interference, incoherent) -> None:
+    """The beam pairs of every plane (``_beam_pairs_node``): the pairs that can interfere analysed into ``interference``, the
+    pairs of mutually incoherent sources counted into ``incoherent``, their issues into ``issues``."""
+    by_obs = _pair_beams(kept)
     pair_targets: dict[str, list] = {}
     for t in project.targets:
         if t.metric in PAIR_METRICS and t.observation_id is not None:
             pair_targets.setdefault(t.observation_id, []).append(t)
     for oid in obs_ids:
-        recs = sorted(by_obs.get(oid, []), key=lambda r: (r.path_id, r.crossing_index, r.spectral_index))
+        recs = by_obs.get(oid, [])
         # beams of different wavelengths never interfere, and beams of mutually incoherent sources form no fringe: the
         # same-wavelength pairs of one coherence group (and the pairs a target selects) are analysed and counted against
         # the cap (validation/pair_selection.py), the others counted. The pairs are enumerated lazily, so a plane many
@@ -1377,8 +1407,9 @@ def measure_readings(request: ValidationRequest, readings: tuple[Target, ...], *
                      executed: Iterable[str]) -> list[tuple[MetricValue, TargetResult]]:
     """Each reading's measurement and its result through the targets' measurement path (``metrics.measure_targets``),
     read from the products an evaluation of ``request`` that executed ``executed`` left in ``state`` (``evaluate`` with that
-    state, just before): nothing is computed again. A reading is a target without a comparison (``local/readings.py``);
-    one whose capability the state does not hold reads as a target does where it did not run."""
+    state, just before): nothing is computed again, but the beam pairs of mutually incoherent sources that a reading
+    selects and no declared target does (``_reading_pairs``). A reading is a target without a comparison
+    (``local/readings.py``); one whose capability the state does not hold reads as a target does where it did not run."""
     cfg = request.configuration.numerical
     ran = tuple(c for c in executed if state.has(c))
     ev = _Evaluation(request.project, cfg, state, ran, PhysicsPlan(capabilities=frozenset(c for c in ran if c in PHYSICS_CAPABILITIES)),
@@ -1387,7 +1418,16 @@ def measure_readings(request: ValidationRequest, readings: tuple[Target, ...], *
     control = ev.product(CONTROL).control if ev.runs(CONTROL) else None
     complete_scope = enabled_capabilities(request, ENGINE)
     inputs = _assessment_inputs(ev, _observations(ev), layout, control, ev.runs(PLANE_BOUNDS) or PLANE_BOUNDS not in complete_scope)
-    return measure_targets(readings, **inputs)
+    paired = [t for t in readings if t.metric in PAIR_METRICS and t.observation_id is not None] if ev.runs(BEAM_PAIRS) else []
+    if not paired:
+        return measure_targets(readings, **inputs)
+    own = {t.target_id: found for t, found in zip(paired, _reading_pairs(ev, paired), strict=True)}
+    measured = []
+    for t in readings:
+        found = own.get(t.target_id)
+        measured += measure_targets((t,), **(inputs if found is None else {
+            **inputs, "interference": found[0], "truncated_pairs": frozenset({t.observation_id} if found[1] else ())}))
+    return measured
 
 
 def _evaluate_checked(request: ValidationRequest, plan: EvaluationPlan, ev: _Evaluation, input_hash: str, project_hash: str,

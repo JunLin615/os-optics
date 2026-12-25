@@ -114,17 +114,20 @@ def _entry(record: LocalValidationRecordV1, projection: str | None, targets_dige
     return entry
 
 
-def run_workspace(workspace: Any, *, catalog: Any = None, output_dir: Path | str | None = None, view_settings: Any = None
-                  ) -> tuple[OpticalWorkspaceV1, Any, dict[str, Any]]:
+def run_workspace(workspace: Any, *, catalog: Any = None, output_dir: Path | str | None = None, view_settings: Any = None,
+                  pattern_files: Any = None, pattern_dir: Any = None) -> tuple[OpticalWorkspaceV1, Any, dict[str, Any]]:
     """Run the workspace's Project (``run_optical_project``; ``output_dir`` receives the run directory) and append its
     ``SYSTEM`` validation. Returns ``(workspace, run, entry)``; a Project the local run refuses raises
-    ``CompositionError`` (``RUN_REFUSED``, with the run's problems in ``details.problems``)."""
+    ``CompositionError`` (``RUN_REFUSED``, with the run's problems in ``details.problems``). ``pattern_files`` / ``pattern_dir``
+    (default: the directory of a workspace given as a file path): where the run reads the ``FILE`` modulator patterns."""
 
+    from ..local.patterns import project_directory
     from ..local.run import run_optical_project
 
     ws = load_workspace(workspace)
     try:
-        run = run_optical_project(ws.project, catalog=catalog, output_dir=output_dir, view_settings=view_settings)
+        run = run_optical_project(ws.project, catalog=catalog, output_dir=output_dir, view_settings=view_settings, pattern_files=pattern_files,
+                                  pattern_dir=pattern_dir if pattern_dir is not None else project_directory(workspace))
     except LocalRunError as exc:
         raise CompositionError([CompositionProblem(_E.RUN_REFUSED, "the local run refused the Project: "
                                                    + "; ".join(f"{p.code.value}: {p.message}" for p in exc.problems[:5]), None,

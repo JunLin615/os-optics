@@ -373,6 +373,7 @@ class _Edit:
         op: dict[str, Any] = {"op": "set_component_pose", "instance_id": instance, "position_mm": [float(v) for v in position]}
         if quaternion is not None:
             op["quaternion_wxyz"] = [float(v) for v in quaternion]
+        # (the plan takes the edited Project alone and never its check, so the check needs no modulator pattern files)
         try:
             update = update_project(self.project, [op], expected_project_hash=self.project.content_hash(), catalog=self.context.catalog)
         except ProjectUpdateError as exc:

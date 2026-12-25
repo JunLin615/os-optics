@@ -4,6 +4,9 @@ Success: ``{"ok": True, "workspace", "workspace_digest", "replayed", "result"}``
 workspace; a read-only call returns its own fields. Refusal: ``{"ok": False, "error": {"code":
 "WORKSPACE_OPERATION_REFUSED", "problems": [{"code", "message", "location"?, "details"?}]}, "workspace_digest"}`` (the
 digest of the unchanged input, or ``None`` when it could not be read).
+
+``pattern_files`` (a JSON host's ``{file name: bytes}`` map; ``PATTERN_FUNCTIONS``) and ``pattern_dir`` (Python hosts): where
+the physical check, and the run, read the Project's ``FILE`` modulator patterns (``os_optics.local.patterns``).
 """
 
 from __future__ import annotations
@@ -38,6 +41,20 @@ def _operation(result: ops.OperationResult) -> dict[str, Any]:
     return {"ok": True, **result.as_dict()}
 
 
+def _patterns(workspace: Any, pattern_files: Any, pattern_dir: Any) -> dict[str, Any]:
+    """The pattern sources of a call, as ``check_project`` takes them; refused when ``pattern_files`` is no ``{file name: bytes}``
+    map."""
+
+    from ..local.errors import LocalRunError
+    from ..local.json_api import _pattern_sources
+
+    try:
+        files, directory = _pattern_sources(pattern_files, workspace, pattern_dir)
+    except LocalRunError as exc:
+        raise refuse(_E.REQUEST_INVALID, "; ".join(p.message for p in exc.problems), "pattern_files") from None
+    return {"pattern_files": files, "pattern_dir": directory}
+
+
 def workspace_init(document: Any, options: Any = None) -> dict[str, Any]:
     """A workspace from a Project (or a workspace to normalize); ``options.module``: a module descriptor to set."""
 
@@ -50,10 +67,11 @@ def workspace_init(document: Any, options: Any = None) -> dict[str, Any]:
     return _guard(call)
 
 
-def workspace_import(workspace: Any, module: Any, request: Any) -> dict[str, Any]:
+def workspace_import(workspace: Any, module: Any, request: Any, pattern_files: Any = None, *,
+                     pattern_dir: Any = None) -> dict[str, Any]:
     """Import a module as a new instance (``composition.import_layout``)."""
 
-    return _guard(lambda: _operation(ops.import_layout(workspace, module, request)))
+    return _guard(lambda: _operation(ops.import_layout(workspace, module, request, **_patterns(workspace, pattern_files, pattern_dir))))
 
 
 def workspace_select(workspace: Any, selector: Any) -> dict[str, Any]:
@@ -62,10 +80,11 @@ def workspace_select(workspace: Any, selector: Any) -> dict[str, Any]:
     return _guard(lambda: {"ok": True, "selection": ops.select(workspace, selector)})
 
 
-def workspace_transform(workspace: Any, request: Any) -> dict[str, Any]:
+def workspace_transform(workspace: Any, request: Any, pattern_files: Any = None, *,
+                        pattern_dir: Any = None) -> dict[str, Any]:
     """Translate / rotate a selection as one rigid body (``composition.transform``)."""
 
-    return _guard(lambda: _operation(ops.transform(workspace, request)))
+    return _guard(lambda: _operation(ops.transform(workspace, request, **_patterns(workspace, pattern_files, pattern_dir))))
 
 
 def workspace_group_create(workspace: Any, request: Any) -> dict[str, Any]:
@@ -98,22 +117,25 @@ def workspace_group_remove(workspace: Any, request: Any) -> dict[str, Any]:
     return _guard(lambda: _operation(ops.group_remove(workspace, request)))
 
 
-def workspace_replace_instance(workspace: Any, module: Any, request: Any) -> dict[str, Any]:
+def workspace_replace_instance(workspace: Any, module: Any, request: Any, pattern_files: Any = None, *,
+                               pattern_dir: Any = None) -> dict[str, Any]:
     """Replace an instance with another module revision (``composition.replace_instance``)."""
 
-    return _guard(lambda: _operation(ops.replace_instance(workspace, module, request)))
+    return _guard(lambda: _operation(ops.replace_instance(workspace, module, request, **_patterns(workspace, pattern_files, pattern_dir))))
 
 
-def workspace_update_project(workspace: Any, request: Any) -> dict[str, Any]:
+def workspace_update_project(workspace: Any, request: Any, pattern_files: Any = None, *,
+                             pattern_dir: Any = None) -> dict[str, Any]:
     """Replace the workspace's Project by a revision edited elsewhere (``composition.update_project``)."""
 
-    return _guard(lambda: _operation(ops.update_project(workspace, request)))
+    return _guard(lambda: _operation(ops.update_project(workspace, request, **_patterns(workspace, pattern_files, pattern_dir))))
 
 
-def workspace_batch(workspace: Any, request: Any) -> dict[str, Any]:
+def workspace_batch(workspace: Any, request: Any, pattern_files: Any = None, *,
+                    pattern_dir: Any = None) -> dict[str, Any]:
     """Apply several operations atomically (``composition.batch``)."""
 
-    return _guard(lambda: _operation(ops.batch(workspace, request)))
+    return _guard(lambda: _operation(ops.batch(workspace, request, **_patterns(workspace, pattern_files, pattern_dir))))
 
 
 def workspace_export_module(workspace: Any, request: Any) -> dict[str, Any]:
@@ -126,7 +148,7 @@ def workspace_export_module(workspace: Any, request: Any) -> dict[str, Any]:
     return _guard(call)
 
 
-def workspace_run(workspace: Any, options: Any = None) -> dict[str, Any]:
+def workspace_run(workspace: Any, options: Any = None, pattern_files: Any = None, *, pattern_dir: Any = None) -> dict[str, Any]:
     """Run the workspace's Project and append its system validation: ``{"ok": True, "workspace", "workspace_digest",
     "status", "outcome", "targets", "validation", "summary", "local_validation", "files"?}`` (``options``: ``{view_settings?,
     include_files?}``; ``files``: the run directory's ``{name: bytes}``). As in the reply of ``os-optics workspace run``,
@@ -145,7 +167,7 @@ def workspace_run(workspace: Any, options: Any = None) -> dict[str, Any]:
             settings = _view_settings(opts.get("view_settings"))
         except LocalRunError as exc:
             raise refuse(_E.REQUEST_INVALID, "; ".join(p.message for p in exc.problems), "view_settings") from None
-        ws, run, entry = val.run_workspace(workspace, view_settings=settings)
+        ws, run, entry = val.run_workspace(workspace, view_settings=settings, **_patterns(workspace, pattern_files, pattern_dir))
         record = run.local_validation.simulation
         summary = run_summary(run)
         # (the summary's rows, at its quantization: each value with its entry and failed checks, the record's assessment)
@@ -215,5 +237,9 @@ WORKSPACE_FUNCTIONS = {
     "workspace_history": workspace_history,
 }
 
-__all__ = ["WORKSPACE_FUNCTIONS", *WORKSPACE_FUNCTIONS]
+#: The ones that check or run the Project: they take its ``FILE`` modulator patterns (their ``pattern_files`` file map).
+PATTERN_FUNCTIONS = frozenset({"workspace_import", "workspace_transform", "workspace_replace_instance", "workspace_update_project",
+                               "workspace_batch", "workspace_run"})
+
+__all__ = ["PATTERN_FUNCTIONS", "WORKSPACE_FUNCTIONS", *WORKSPACE_FUNCTIONS]
 

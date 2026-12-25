@@ -189,6 +189,11 @@ def json_api_cases(cases_json):
                                                                            "monitor": monitors["result"][0]["observation_id"]})
             if name.startswith("ghost_"):  # the ghost-path analysis of the image plane (json_api.run_results kind "ghosts")
                 reply["results"]["ghosts"] = json_api.run_results(files, {"kind": "ghosts", "monitor": "image"})
+            if name == "ghost_singlet":  # quantities of the run read without a target (json_api.run_results kind "readings")
+                reply["results"]["readings"] = json_api.run_results(files, {"kind": "readings", "readings": [
+                    {"reading_id": "power", "metric": "power_W", "observation_id": "image", "source_id": "SRC"},
+                    {"reading_id": "radius", "metric": "beam_radius_mm", "observation_id": "image"},
+                    {"reading_id": "stranger", "metric": "power_W", "observation_id": "image", "source_id": "NOPE"}]})
             if name == "ghost_on_a_plane":  # main beam outside T, one requested wavelength absent
                 reply["results"]["imaging"] = json_api.run_results(files, {"kind": "imaging", "monitor": "T", "request": {"wavelengths_nm": [780.0, 779.0]}})
             if name == "ghost_singlet":  # its image plane moved to both sides (shared rays) and into the lens (evaluated and traced again)

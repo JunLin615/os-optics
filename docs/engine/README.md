@@ -2176,7 +2176,7 @@ part of yours known only by its size), `rebind_catalogs` and `revert_to`. A deri
 through `set_purchase` and `pin`, and `revert_to` restores the target revision's. `--op-id ID` makes an edit replay safely,
 `--expect-base DIGEST` refuses it when the head moved, `--require-check` refuses one that adds an error. Moving an optic
 edits the plan's Project, so a bound optics run reads `STALE` until `assembly plan run-optics plan --out RUN_DIR` runs it
-again on this computer. `derive --from plan` derives again, keeping item ids, supply, purchase choices and pinned
+again on this computer (`--pattern-dir DIR`: the directory of the Project's `FILE` modulator patterns, which a plan does not hold). `derive --from plan` derives again, keeping item ids, supply, purchase choices and pinned
 hardware, and the head revision's recorded `derive_options` (customer table, beam height, board-size limit, time limit,
 customer-owned optics; the search budget comes from the current policy). A flag given overrides that one setting, a table
 flag one field of the recorded table, and `--no-inherit` uses only the flags given. Standard error names the settings kept.
