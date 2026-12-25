@@ -194,7 +194,6 @@ from .._vendor.shared_contracts.design_catalog import (
     CoatingKind,
     OpticalCategory,
     PolarizationElementModelV1,
-    PrescriptionSurfaceV1,
     PublicCoatingV1,
     SimulationApproximation,
     SurfaceSequenceModelV1,

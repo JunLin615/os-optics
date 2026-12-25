@@ -94,6 +94,7 @@ from ..diffraction.quadrature import gauss_legendre
 from ..errors.status import AssumedInput, QuantityState, ValueKind
 from ..math.vectors import dot
 from ..optics.rays.path_ids import root_path_id
+from ..optics.rays.sampled import SampledScope
 from ..units import NM_TO_MM
 from .handoff import scope_marks
 from .imaging_otf import (
@@ -770,6 +771,14 @@ def _field_light(results: Any, monitor: str, source: str, index: int, preferred:
     return {(monitor, path_id, at) for path_id in ids}
 
 
+def _scopes(traces: list[FieldRays]) -> list[SampledScope]:
+    """How the rays of one field's traces used the elements: the surfaces each trace met, and the legs of the finest grid's rays."""
+
+    scopes = [(rays.grid.count, rays.scope) for rays in traces if rays.scope is not None]
+    finest = max((count for count, _ in scopes), default=0)
+    return [scope if count == finest else SampledScope(meets=scope.meets) for count, scope in scopes]
+
+
 def _field_marks(findings: list[tuple[dict[str, Any], set[Arrival]]], light: set[Arrival]
                  ) -> list[tuple[str, frozenset[Any], tuple[ValidityCheck, ...]]]:
     """The findings that reach the light a field analyses (``_field_light``): ``(code, the kinds of quantity it touches, the
@@ -899,7 +908,7 @@ class ImagingAnalysis:
         marks = _field_marks(self.findings, _field_light(self.results, self.monitor, source, index, self.preferred.get((source, wavelength)),
                                                          self.request.crossing_index)) if self.findings else []
         # (the pupil rays of this analysis's own traces, beside the run's beams the findings judge)
-        own = self.own_rays.of_scopes((rays.scope for rays in read if rays is not None), source, index, wavelength)
+        own = self.own_rays.of_scopes(_scopes([rays for rays in read if rays is not None]), source, index, wavelength)
         marks += scope_marks(beyond([{"code": code, "validity": [c.model_dump(mode="json") for c in checks]} for code, _, checks in marks], own))
         if marks:
             quantities[start:] = [outside_model(q, marks) for q in quantities[start:]]

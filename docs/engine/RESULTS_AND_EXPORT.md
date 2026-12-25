@@ -1629,7 +1629,7 @@ Model scope: where the run found a field's light outside an element's published 
 
 The run's findings judge the run's beams at their chief rays. The analysis traces a denser pupil, and judges those rays by the
 same rules: every ray that arrives at the plane at every surface it met (wavelength, coating and element angle), and the
-arriving rays at the rim of the pupil with every eighth row and column inside it against the elements' solid bodies. What it
+arriving rays at the rim of the finest grid's pupil with every sixteenth row and column inside it against the elements' solid bodies. What it
 finds marks the field's numbers as above, each check with the smallest and the largest angle met. A design whose chief ray
 meets a coating inside its published angles can therefore have `OUT_OF_MODEL_SCOPE` imaging numbers and no
 `model_scope_issues`. The elements come from the evaluation in memory, or the run's Project is lowered again (`catalog` /

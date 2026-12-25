@@ -187,7 +187,7 @@ READS_ELEMENT = {"refract": "refract", "mirror": "reflect", "beam_splitter": "sp
 #: Every how many grid rows and columns an interior ray's legs are kept for the check against the elements' solid bodies. The
 #: rays at the rim of the arriving pupil are all kept: a body reaches into a bundle from its rim, or stops rays inside it,
 #: which leaves a rim around it.
-LEG_STRIDE = 8
+LEG_STRIDE = 16
 
 
 def _outside_coating(pk: _Packet, coating: CoatingEvaluator, aoi_deg: Array, tracer: Tracer | None = None) -> NDArray[np.intp]:

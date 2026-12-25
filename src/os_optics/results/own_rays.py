@@ -121,11 +121,12 @@ def lowered_again(results: Any, catalog: Any) -> Any:
     """The run's Project lowered here (``LoweredProject``), refused where that is not the run's Engine input."""
 
     from ..local.catalog import load_project
-    from ..local.evaluate import EvaluationSession
+    from ..local.lowering import lower_project
 
     if results.project is None:
         raise ResultsError(RUN_NOT_READABLE, "the elements' published models need the run's Project (project.json)")
-    lowered = EvaluationSession(catalog=catalog, pattern_files=results.pattern_files).lowering(load_project(results.project), check_solids=False)
+    # (the run checked its optical solids; the elements and the Engine input hash do not depend on that check)
+    lowered = lower_project(load_project(results.project), catalog, check_solids=False, inspect_solids=False, pattern_files=results.pattern_files)
     if lowered.engine_input_hash != hash_exact(ValidationRequest.model_validate(results.request).model_dump(mode="json")):
         raise ResultsError(RUN_INPUT_MISMATCH, "the run's Project lowers here to another Engine input (another catalog release, model kind or Engine)")
     return lowered

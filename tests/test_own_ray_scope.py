@@ -15,7 +15,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from os_optics.errors.status import QuantityState, ValueKind
+from os_optics.errors.status import QuantityState
 from os_optics.local import EvaluationSession, json_api
 from os_optics.optics.rays.sampled import SampledScope
 from os_optics.results import load_run
