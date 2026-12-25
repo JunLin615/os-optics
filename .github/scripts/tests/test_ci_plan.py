@@ -117,7 +117,7 @@ def write(repo: Path, files: dict[str, str | None]) -> None:
             path.unlink()
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def commit(repo: Path) -> str:
@@ -374,7 +374,7 @@ def this_repository():
 def test_every_numerical_module_is_in_the_shared_core_or_in_a_physics_domain():
     source = SCRIPT.parents[2] / "src" / "os_optics"
     prefixes = tuple(prefix for _, domain, _ in ci_plan.DOMAINS for prefix in domain)
-    numerical = [str(path.relative_to(source.parents[1])) for package in (
+    numerical = [path.relative_to(source.parents[1]).as_posix() for package in (
         "optics", "math", "scene", "validation", "results", "diffraction", "evaluation", "network", "control", "layout",
         "optical_solids") for path in (source / package).rglob("*.py") if path.name != "__init__.py"]
     assert not [p for p in numerical if not ci_plan._under(p, ci_plan.SHARED_CORE) and not p.startswith(prefixes)]
@@ -411,7 +411,7 @@ def test_a_physics_module_runs_the_tests_of_its_domain_that_enter_through_a_hub(
 def test_the_anchors_and_domains_name_tests_and_sources_of_this_repository():
     root = SCRIPT.parents[2]
     tests = [path.name for path in (root / "tests").glob("test_*.py")]
-    sources = [str(path.relative_to(root)) for path in (root / "src").rglob("*.py")]
+    sources = [path.relative_to(root).as_posix() for path in (root / "src").rglob("*.py")]
     assert not [path for path in ci_plan.ANCHOR_TESTS if not (root / path).is_file()]
     for name, prefixes, pattern in ci_plan.DOMAINS:
         assert any(re.search(pattern, test) for test in tests), name
