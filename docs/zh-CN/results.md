@@ -93,6 +93,8 @@ os-optics results freshness run --project project.json
   落在有效区域内的光束尾部、部分穿越分列。单面查询的 `followed_light` 可用于逐项核对光源和路径。
   其中 `kind` 为 `TURNED_LIGHT` 的条目，表示光束旁边的元件（见 `surface_id`）把一部分光转向了该观测面，
   所列功率是上界。若要让该面读为暗面，请移开该元件或光束，使光束完全避开它。
+  `kind` 为 `PAST_ACTIVE_AREA` 的条目，表示光束终止于 `surface_id` 所示的吸收观测面时，从其有效区域旁边漏过并继续传播的光。
+  若要让该面读为暗面，请增大那个有效区域，或使其对准光束中心。
 
 同一束光可能在多段光路上分别贡献上界。即使观测面吸收光，这些上界的合计也可能超过输入功率。
 请勿将诊断值与 `total_power_W` 相加或当作损耗。核对能量守恒请看 `results power-budget`。
