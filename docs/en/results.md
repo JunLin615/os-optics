@@ -102,6 +102,9 @@ Read `untraced_power_parts` in watts.
 - `followed_crossings_W` sums the recorded crossing bounds. Its `followed_by_reach_W`
   breakdown separates arrivals, tails on the active area and partial crossings.
   The single-plane query lists their sources and paths in `followed_light` where available.
+  An entry of kind `TURNED_LIGHT` is light that the element in `surface_id`, beside the beam, turns
+  toward the plane. Its power is an upper bound. To read the plane as dark, move that element or the
+  beam until the beam clears it.
 
 The same beam can contribute bounds on several legs of its path. Their sum can exceed
 the launched power even at an absorbing detector. Never add this diagnostic to
@@ -276,6 +279,15 @@ using its array. The `SRC#poly.sampling` entries retain the launch grids and the
 per-frequency differences in `SRC#poly.absolute_difference` when both grids are valid. A null
 sample lies above the shared Nyquist frequency. The individual lines keep their own image planes
 and their original normalization.
+
+To get the point spread function of the lines together, add `"polychromatic_psf": true`. `SRC#poly.psf` holds the map
+(`map_per_um2`) and its axis (`axis_um`), measured from the same reference point as the curves, so lateral colour is visible in it.
+`SRC#poly.encircled_radius_50` and `SRC#poly.encircled_radius_80` give its encircled energy.
+
+By default the MTF and the point spread function lie on a plane across the light. For the image on a detector that the light meets
+at an angle, add `"image_plane": "OBSERVATION"`. Frequencies and lengths are then those on the detector, for single lines and for
+the combination. `rays.plane` gives the angle of incidence and the image's axes in the detector's own axes.
+This also works behind mirrors and for the beams of a run, which [sensor imaging](sensor-imaging.md) does not cover.
 
 To weigh each line by the light that also passes the system, add `"spectral_normalization": "TRANSMITTED_FLUX"`.
 The weights are then incident power per unit area. Each is multiplied by the line's transmitted DC, which includes the

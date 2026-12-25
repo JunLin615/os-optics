@@ -193,6 +193,8 @@ class Observations:
             self.paths.leg_end(pk, times, (*pk.leg_crossed, *crossing),
                           (end_hit.point[0], surfaces[crossing[stop]].normal, float(end_hit.t[0])), surfaces[crossing[stop]].surface_id,
                           crossing[stop])
+            self.bounds.turned_on_the_way(pk, (end_hit.point[0], surfaces[crossing[stop]].normal, float(end_hit.t[0])))
+            self.bounds.rays_turned(pk, live & ~reach[stop], nearest)
             for k, si in enumerate(crossing):
                 if surfaces[si].interaction.absorbing:
                     continue

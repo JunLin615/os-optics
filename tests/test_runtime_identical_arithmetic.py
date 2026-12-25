@@ -50,7 +50,7 @@ DETERMINISTIC_MODULES = (
     # the left-out light's bounds and the coherence from the group delay (facing pairs, envelope spread, group index,
     # coatings' angle ranges, probes, plane power): their numbers reach a run's files too
     "validation/resonance.py", "validation/coating_use.py", "optics/rays/envelope.py", "optics/interference/coherence.py", "optics/materials/group.py",
-    "optics/materials/library.py", "optics/materials/coatings.py", "optics/rays/hits.py", "validation/untraced.py",
+    "optics/materials/library.py", "optics/materials/coatings.py", "optics/rays/hits.py", "validation/untraced.py", "validation/turned_light.py",
     "validation/pipeline.py", "validation/metrics.py", "validation/power.py", "validation/window_bound.py",
     # partially polarized sources (their components and Stokes sums) and the time-domain readings
     "optics/polarization/partial.py", "validation/polarization_mixture.py", "validation/time_delay.py",
@@ -86,7 +86,7 @@ DETERMINISTIC_MODULES = (
 #: ``sin``, ``atan``, ``hypot``, ``pow``, ...) and of non-integer powers: they use ``math.exact_trig``.
 LIBM_FREE_MODULES = (
     "validation/resonance.py", "validation/coating_use.py", "optics/rays/envelope.py", "optics/interference/coherence.py", "optics/materials/group.py",
-    "optics/rays/hits.py", "validation/untraced.py", "validation/pipeline.py", "validation/metrics.py", "validation/power.py",
+    "optics/rays/hits.py", "validation/untraced.py", "validation/turned_light.py", "validation/pipeline.py", "validation/metrics.py", "validation/power.py",
     "validation/exposures.py", "validation/rating_conditions.py", "validation/window_bound.py", "validation/mechanical.py",
     "optics/polarization/partial.py", "validation/polarization_mixture.py", "validation/time_delay.py", "optics/gaussian/aperture_regions.py",
     "validation/closed_returns.py", "validation/return_work.py", "validation/pair_selection.py", "validation/solid_folds.py", "local/cavity.py",

@@ -146,9 +146,16 @@ behind it. Section letters are kept so that references to them stay valid.
   cascade that a raised budget would have finished may leave it `UNKNOWN` (`MAX_PATHS`) where it would be `FAIL` (`OBSERVATION_NOT_REACHED`), and a power
   target on that plane keeps the run's budget. A plane's own bounds (`untraced_power_W`, `power_upper_bound_W`, irradiance maps, a reading of a quantity that
   is no declared target) are those of the probes the declared requirements asked for. To follow ghost light further without a power requirement, analyse it
-  with `os-optics results ghosts` (its own `max_paths` / `max_trace_steps`) or trace the reflections of the surfaces involved. The tail of a beam whose chief ray misses a surface
-  its outer rays meet (`DIVERGED`) is not part of the check. Light inside an element's own medium (a medium of its surfaces other than the surround) that falls beyond
-  a surface's support is booked as the element's edge loss, not followed: an element whose surfaces bound a medium that also fills the space outside it (a
+  with `os-optics results ghosts` (its own `max_paths` / `max_trace_steps`) or trace the reflections of the surfaces involved. Light that a surface beside a traced beam's
+  chief ray turns out of the beam (a mirror, a lens or plate face, a splitter) is bounded, not traced (`TURNED_LIGHT`): its bound is wide behind a curved
+  surface (the whole beam may count as turned, and one cone holds what the surface sends on), and a transparent plane that other optics may send it across
+  again and again without a loss is `UNKNOWN`. Not in that bound: the diffraction at the edge that cuts the light out of the beam, light an element
+  beside a probe's (a ghost's) chief ray or beside a beam behind a central obstruction turns away, the
+  tail of a beam without a valid Gaussian state on a surface none of its pupil rays meets, light that passes beside an absorbing plane's active area,
+  and pieces at or below the line's negligible level.
+  The bound covers observation planes only: a power rating does not count such light on the surfaces it lands on.
+  Light inside an element's own medium (a medium of its surfaces other than the surround) that falls beyond
+  a surface's support is booked as the element's edge loss, not followed except to the element's other faces (`TURNED_LIGHT`): an element whose surfaces bound a medium that also fills the space outside it (a
   window that is the wall of a liquid cell) is therefore not covered by the check for that light.
 * **Vector focal field.** `results focal-field` models an ideal aplanatic objective (no aberration at any field point, sine condition) with an optional stated
   Zernike phase and one plane-parallel window (single pass, its internal reflections not included). A real objective's prescription, a measured pupil or point spread
@@ -159,7 +166,7 @@ behind it. Section letters are kept so that references to them stay valid.
   The diffraction orders it reports do not propagate further through the Project (the run follows the device's specular or uniform-state
   reflection only). A `COLLECTION` output projects each direction straight to the observation plane and refuses one with an element in between.
   Absolute powers are upper bounds when the device states no reflectance.
-* **Imaging analysis.** `results imaging` is monochromatic per field, for a uniformly lit pupil (a point object), and traces the run's request again with a dense pupil grid.
+* **Imaging analysis.** `results imaging` analyses each spectral line apart, and on request the incoherent sum of a source's lines, for a uniformly lit pupil (a point object), and traces the run's request again with a dense pupil grid.
   A source beam whose chief ray an aperture cuts ends there, so such a field reports `NO_ARRIVAL`; a beam that fills the stop around its chief ray arrives (on the
   geometric pupil-sample basis when it has no valid Gaussian state) and is analysed. Extended emitters are not fields. Partial coherence and image simulation are not modelled.
   One request names at most 32 fields and a launch grid of at most 256. See [the routes for more](THROUGH_FOCUS.md#many-fields-or-a-dense-pupil).
