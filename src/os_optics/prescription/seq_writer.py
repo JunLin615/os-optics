@@ -221,6 +221,9 @@ class _SeqWriter:
             if s.r2:
                 self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, f"the surface has an r^2 term ({_w(s.r2)}); the format's "
                          "polynomial starts at r^4 (A)", s.where, "aspheric_coefficients")
+            if s.diffractive is not None:
+                self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, "the surface has a diffractive phase: this subset of the format "
+                         "holds none. Export the design as .zmx or as a CSV surface table", s.where, "diffractive")
             if len(s.aspheric_mm) > len(ASPHERE_LETTERS):
                 self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, f"the surface has {len(s.aspheric_mm)} aspheric terms (A4 .. "
                          f"A{2 + 2 * len(s.aspheric_mm)}); the format holds r^4 .. r^18 (A .. H)", s.where, "aspheric_coefficients")

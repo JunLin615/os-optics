@@ -10,7 +10,7 @@ Supported subset (version 1): one configuration (``configuration_id`` selects on
 optic a component with a declared ``SURFACE_SEQUENCE`` model (transmitting surfaces, glass or Project air between
 elements) or ``APERTURE_STOP`` model, on the Project's Z axis (position ``x = y = 0``, identity rotation); spherical,
 conic and even aspheric profiles (the ``r^2`` term written as a rotationally symmetric XY polynomial is read back as
-that term); circular clear apertures and edges.
+that term), each with an optional rotationally symmetric diffractive phase; circular clear apertures and edges.
 
 Sequential order is proved, never assumed from a sort:
 
@@ -44,6 +44,7 @@ from .._vendor.shared_contracts.design_catalog.material_physics import STANDARD_
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from ..composition.rotation import normalize_quaternion
 from ..project_document import parse_project_document
+from ..units import NM_TO_MM
 from .export_report import DEGRADED, EXACT, REFUSED, ExportCode as C, ExportEntry
 from .ir import air_to_vacuum_nm
 from .profile_bounds import radial_quadratic, radial_sag_range
@@ -73,7 +74,7 @@ _EXACT = Context(prec=200, rounding=ROUND_HALF_EVEN)
 
 # Fields of the native models the table states; any other field that is set is refused by name.
 _SURFACE_FIELDS = {"surface_id", "vertex_z_mm", "radius_mm", "conic", "aspheric_coefficients", "clear_radius_mm", "edge_radius_mm",
-                   "coating_id", "traced", "status", "sag"}
+                   "coating_id", "traced", "status", "sag", "diffractive"}
 _SEQUENCE_FIELDS = {"model_kind", "model_version", "fidelity", "surfaces", "media", "edge_radius_mm", "valid_band_nm",
                     "approximations", "status"}
 _STOP_FIELDS = {"model_kind", "model_version", "opening_radius_mm", "edge_radius_mm", "plane_z_mm", "status"}
@@ -129,6 +130,71 @@ class TableMaterial:
 
 
 @dataclass(frozen=True)
+class TablePhase:
+    """A surface's diffractive phase (``DiffractivePhaseV1``) as the table states it: the radians multiplying ``(r / R)^2``,
+    ``(r / R)^4`` ... without trailing zeros, the traced order, and what the Project says of the light in that order.
+
+    ``relief_*`` is the relief (its blaze wavelength or its depth, and its steps); ``relief_blaze_order`` is set only where the
+    relief is blazed for something else than the traced order, which no text format states."""
+
+    normalization_radius_mm: Decimal
+    coefficients_rad: tuple[Decimal, ...]
+    order: int
+    relief_design_nm: Decimal | None = None
+    relief_depth_um: Decimal | None = None
+    relief_levels: int | None = None
+    relief_blaze_order: int | None = None
+    ideal_efficiency: bool = False
+
+    @property
+    def states_relief(self) -> bool:
+        return self.relief_design_nm is not None or self.relief_depth_um is not None
+
+    @property
+    def efficiency_text(self) -> str | None:
+        """What the Project says of the light in the traced order, in words (``None``: nothing)."""
+
+        if self.ideal_efficiency:
+            return "ideal_efficiency (all transmitted light in the order)"
+        if not self.states_relief:
+            return None
+        depth = f"{_s(self.relief_depth_um)} um deep" if self.relief_depth_um is not None else f"blazed for {_s(self.relief_design_nm)} nm"
+        order = "" if self.relief_blaze_order is None else f" in order {self.relief_blaze_order}"
+        return f"a relief {depth}{order}{'' if self.relief_levels is None else f' of {self.relief_levels} levels'}"
+
+    def as_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"normalization_radius_mm": _s(self.normalization_radius_mm),
+                                "coefficients_rad": [_s(a) for a in self.coefficients_rad], "order": self.order}
+        if self.states_relief:
+            relief = {"depth_um": _s(self.relief_depth_um), "design_wavelength_nm": _s(self.relief_design_nm),
+                      "blaze_order": self.relief_blaze_order, "levels": self.relief_levels}
+            data["relief"] = {key: value for key, value in relief.items() if value is not None}
+        if self.ideal_efficiency:
+            data["ideal_efficiency"] = True
+        return data
+
+
+def _phase(phase) -> TablePhase | None:
+    """The table's form of a surface's ``DiffractivePhaseV1``."""
+
+    if phase is None:
+        return None
+    terms = [Decimal(a) for a in phase.coefficients_rad]
+    while len(terms) > 1 and not terms[-1]:
+        terms.pop()
+    relief = phase.relief
+    if relief is None:
+        return TablePhase(Decimal(phase.normalization_radius_mm), tuple(terms), phase.order, ideal_efficiency=bool(phase.ideal_efficiency))
+    # A relief is blazed for the traced order unless it says otherwise (order 0: for order 1). Of a stated depth only the sign counts.
+    blaze, usual = relief.blaze_order, phase.order or 1
+    if blaze is not None and (blaze == usual or relief.depth_um is not None and (blaze > 0) == (usual > 0)):
+        blaze = None
+    return TablePhase(Decimal(phase.normalization_radius_mm), tuple(terms), phase.order,
+                      None if relief.design_wavelength_nm is None else Decimal(relief.design_wavelength_nm),
+                      None if relief.depth_um is None else Decimal(relief.depth_um), relief.levels, blaze)
+
+
+@dataclass(frozen=True)
 class TableSurface:
     """One surface in sequence: its element (component instance id) and the element's surface id (``stop`` for an aperture
     plate), the profile, the signed thickness to the next surface (to the image after the last; ``None``: infinity), the
@@ -152,6 +218,7 @@ class TableSurface:
     profile_semi_diameter_mm: Decimal | None = None
     #: The glass interval after this surface lacks a blocking side wall.
     open_side_wall: bool = False
+    diffractive: TablePhase | None = None
 
     @property
     def profile_radius_mm(self) -> Decimal:
@@ -168,6 +235,7 @@ class TableSurface:
                 "material": self.material, "clear_semi_diameter_mm": _s(self.clear_semi_diameter_mm),
                 "profile_semi_diameter_mm": _s(self.profile_radius_mm),
                 **({"open_side_wall": True} if self.open_side_wall else {}),
+                **({"diffractive": self.diffractive.as_dict()} if self.diffractive is not None else {}),
                 "mechanical_semi_diameter_mm": _s(self.mechanical_semi_diameter_mm), "stop": self.stop, "coating_id": self.coating_id}
 
 
@@ -272,6 +340,14 @@ def _direction(quaternion) -> tuple[float, float, float]:
 
     w, x, y, z = (float(q) for q in quaternion)
     return 2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)
+
+
+def _phase_power(phase: TablePhase | None, wavelength_nm: float) -> float:
+    """The paraxial power ``-m lambda A_1 / (pi R^2)`` of a diffractive phase (1/mm; 0 without one)."""
+
+    if phase is None:
+        return 0.0
+    return -phase.order * (wavelength_nm * NM_TO_MM / math.pi) * float(phase.coefficients_rad[0]) / float(phase.normalization_radius_mm) ** 2
 
 
 def _field_names(model, allowed: set[str]) -> list[str]:
@@ -404,7 +480,8 @@ class _Extraction:
                 radius_mm=None if surface.radius_mm is None else Decimal(surface.radius_mm),
                 conic=None if surface.conic is None else Decimal(surface.conic), r2=r2,
                 aspheric_mm=tuple(Decimal(a) for a in surface.aspheric_coefficients or ()),
-                material=None if medium in (None, AIR) else medium, coating_id=surface.coating_id))
+                material=None if medium in (None, AIR) else medium, coating_id=surface.coating_id,
+                diffractive=_phase(surface.diffractive)))
             element.media.append(None if medium in (None, AIR) else medium)
         if refused:
             return None
@@ -686,10 +763,10 @@ class _Extraction:
             for i in reversed(range(stop)):
                 s = surfaces[i]
                 b += a * float(surfaces[i + 1].z_mm - s.z_mm)
-                if indices[i] != indices[i + 1]:
+                if indices[i] != indices[i + 1] or s.diffractive is not None:
                     curvature = (1.0 / float(s.radius_mm) if s.radius_mm else 0.0) + (2 * float(s.r2) if s.r2 else 0.0)
                     b /= indices[i + 1]
-                    a -= b * (indices[i + 1] - indices[i]) * curvature
+                    a -= b * ((indices[i + 1] - indices[i]) * curvature + _phase_power(s.diffractive, primary_nm))
                     b *= indices[i]
             result.append((float(surfaces[0].z_mm) + b / a, 1.0 / abs(a)) if a else None)
         return result
@@ -1012,4 +1089,4 @@ def extract_surface_table(project: Any, *, configuration_id: str | None = None) 
     return (None if any(e.status == REFUSED for e in entries) else table), entries
 
 
-__all__ = ["SCHEMA", "SCHEMA_VERSION", "SurfaceTable", "TableMaterial", "TableSurface", "extract_surface_table"]
+__all__ = ["SCHEMA", "SCHEMA_VERSION", "SurfaceTable", "TableMaterial", "TablePhase", "TableSurface", "extract_surface_table"]

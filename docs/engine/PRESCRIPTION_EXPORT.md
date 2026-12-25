@@ -62,8 +62,11 @@ position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or
 - A `SURFACE_SEQUENCE` model may have transmitting surfaces, glass media, and Project air between elements.
   Spherical, conic and even aspheric profiles are supported. EVENASPH holds A4 to A16. XASPHERE also carries A18.
   An `r^2` term counts when it is
-  written as the rotationally symmetric XY polynomial that an import makes of it. A surface with a diffractive phase is
-  refused (`SURFACE_TYPE_UNREPRESENTABLE`).
+  written as the rotationally symmetric XY polynomial that an import makes of it.
+- A surface may carry a
+  [diffractive phase](PHYSICS_SCOPE.md#p10o-diffractive-phases-on-refracting-faces-refractinteractiondiffractive-project-diffractive).
+  `.zmx` holds the phase and its order as `BINARY_2`, whose profile ends at A16. The CSV table also holds the relief. `.seq` refuses
+  the surface, and so does either other format when the profile has an `r^2` term (`SURFACE_TYPE_UNREPRESENTABLE`).
 - An `APERTURE_STOP` model may have a circular opening in a round plate.
 - Field sources must be Gaussian beams pointing toward +Z. A source that points backward or across the axis is
   refused (`FIELDS_UNDETERMINED`), for a finite object as for one at infinity, whether or not the read-back runs.
@@ -92,6 +95,7 @@ position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or
 | Surface radius | `CURV`. This is 1 / radius with the fewest digits (at least 28) whose reciprocal is the radius again; every digit is written. |
 | Conic, A4 .. A16 (optional A2) | `CONI` and `TYPE EVENASPH` with `PARM 1..8` |
 | Profile through A18 | `TYPE XASPHERE` with `XDAT 1` = 9 terms, `XDAT 2` = 1 mm normalization, `XDAT 3..11` = A2 through A18 |
+| Diffractive phase | `TYPE BINARY_2` with `PARM 0` = the order, `PARM 1..8` the profile through A16, `XDAT 1` the number of terms, `XDAT 2` the normalization radius (mm) and `XDAT 3..` the radians |
 | Vertex positions (component pose + `vertex_z_mm`) | `DISZ`: the exact signed difference between consecutive vertices. A pose is read as the shortest decimal of its binary64 value. |
 | Medium after a surface | `GLAS`; see [glass](#glass) |
 | Clear radius, profile and glass outline | `DIAM` and `CLAP` for the clear radius, `OEMA` for any extension of the profile beyond it, `MEMA` for the glass outline |
@@ -241,6 +245,7 @@ through it exactly. The format states the optics only.
 | Object | The `OBJ` row's thickness: the object distance, or `inf` |
 | Surfaces | One row per surface in encounter order: `radius` (blank for a plane), the signed `thickness` to the next vertex, `material`, `semi_diameter` (clear), `mech_semi_diameter` (the surface's edge), `conic`, `a4` .. `a18`, `stop` |
 | An `r^2` term | `type` `XY_POLY` with `norm_radius` 1 and `sag_terms` `X2Y0=c; X0Y2=c`, the form an import makes of it |
+| A diffractive phase | `type` `DIFFRACTIVE` with `norm_radius`, `phase_terms`, `diffraction_order` and the relief: `relief_design_nm` or `relief_depth_um`, and `relief_levels` |
 | Image plane | The last thickness (`inf` with no image plane, `IMAGE_NOT_STATED`), then the `IMA` row |
 | Coatings | The `coating` column; see [CSV materials](#csv-materials) |
 | Component and surface ids | `comment` `component/surface` |
@@ -275,7 +280,7 @@ positive), `SURFACE_TYPE_UNREPRESENTABLE` (more than A18; a surface with air on 
 `APERTURE_UNREPRESENTABLE` (an aperture plate that is not the stop) and `MATERIAL_UNREPRESENTABLE` are refused. These
 are written with a `DEGRADED` entry: `FIELDS_NOT_EXPORTED`, `WAVELENGTHS_NOT_EXPORTED`, `SYSTEM_APERTURE_NOT_EXPORTED`,
 `IMAGE_DETAIL_NOT_EXPORTED` (the `IMA` row has no aperture), `IMAGE_NOT_STATED`, `VALID_BAND_NOT_EXPORTED`,
-`COATING_NOT_EXPORTED` and `MATERIAL_DETAIL_NOT_EXPORTED`.
+`COATING_NOT_EXPORTED`, `DIFFRACTIVE_RELIEF_NOT_EXPORTED` and `MATERIAL_DETAIL_NOT_EXPORTED`.
 
 ## The report
 
@@ -369,6 +374,7 @@ These are written with a `DEGRADED` entry:
 | `FIELD_WEIGHTS_UNKNOWN` | The Project carries no field weights, so the target applies its default. |
 | `FIELD_AIM_NOT_EXPORTED` | A field probe is not aimed along the field's chief ray through the stop's paraxial entrance pupil centre, within 1e-9. For a finite object this is its direction; for an object at infinity, its launch point. The file states only the field point, and the target aims the chief ray at the pupil centre, so natively the probe samples another ray of that field. An import aims each probe this way. |
 | `COATING_NOT_EXPORTED` | A coated surface is bare (Fresnel) in the file. |
+| `DIFFRACTIVE_RELIEF_NOT_EXPORTED` | The file holds a diffractive phase and not what the Project says of the light in its order: any relief or `ideal_efficiency` in a `.zmx` file, and in a CSV table `ideal_efficiency` or a relief blazed for another order than the traced one. Rays, focal lengths and wavefronts are the same. A Project opened from the file only bounds the transmitted power. |
 | `PUPIL_CLIPPED` | The native trace clips sampled rays that a sequential file can pass. The export checks the pupil centre and four cardinal rim points at the primary wavelength. If the rim clips or bypasses faces met by the centre, the export samples one such radius at 1% intervals and reports each run of samples blocked by the same surface. A miss between samples or in another direction can go undetected. The finite last face in `US04384765-1.zmx` passes the F/0.6 pupil. At F/0.3 the outer ray misses the entire first lens while several inner bands are clipped. |
 | `MATERIAL_DETAIL_NOT_EXPORTED` | Absorption, spectral loss or thermo-optic data under a model glass, or scattering under any glass, which the glass record does not hold |
 | `MODEL_GLASS` | See [glass](#glass). |
