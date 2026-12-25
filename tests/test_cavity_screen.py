@@ -15,13 +15,13 @@ import math
 import numpy as np
 import pytest
 from scipy.integrate import quad
-from scipy.special import erf, eval_hermite, gammaln
+from scipy.special import erf, eval_hermite, gammaln, j0, j1
 
 from declared_helpers import declared_component, flint, plano_convex_model, sequence, stop_model, surface, nbk7
-from local_helpers import ALONG_X, plane
+from local_helpers import ALONG_X, plane, source
 from os_optics.local import json_api
-from os_optics.local.cavity_screen import Disc, HalfPlanes, Section, mode_content, open_share
-from test_cavity_injection import LAMBDA_MM, PARTIAL, POWER, _airy, _g_mode
+from os_optics.local.cavity_screen import Disc, HalfPlanes, Section, is_clear, mode_content, open_share
+from test_cavity_injection import LAMBDA_MM, LAMBDA_NM, PARTIAL, POWER, _airy, _g_mode, cavity
 from test_cavity_injection_scope import PEAK, POWERS, _analyse, _fed, _own_quantities_stand, _value
 
 K = 2.0 * math.pi / LAMBDA_MM
@@ -56,6 +56,19 @@ def _stop(offset: float, name: str = "A", at: float = -40.0) -> dict:
     return declared_component(name, "aperture", "stop", (at, offset, 0.0), ALONG_X)
 
 
+def _behind(analysis) -> float:
+    """The power behind the screen: the most that arrives, the upper end of an interval that starts at the least that must: the resolved
+    modes' power, or the power behind the screen less as much again as the screen took."""
+
+    quantity = analysis.quantity("injected_power_W")
+    resolved = sum(row["power_fraction"] for row in analysis.arrays["injection"]["modes"])
+    share = analysis.arrays["injection"]["traced_arrival"]["screen"]["open_power_fraction"]
+    least = quantity.value * max(resolved, 1.0 - (1.0 - share) / share)
+    assert quantity.state.value == "BOUNDED" and quantity.value_basis.kind.value == "UPPER_BOUND" and quantity.interval.kind.value == "PROVEN"
+    assert quantity.interval.upper == quantity.value and quantity.interval.lower == pytest.approx(least, rel=1e-12)
+    return quantity.value
+
+
 STOP = stop_model("stop", opening_radius_mm="0.5", edge_radius_mm="12")
 
 
@@ -70,7 +83,7 @@ def test_a_straight_absorbing_edge_beside_the_beam_leaves_the_closed_form_mode_c
     doc["observations"].append(_absorber(edge))
     analysis = _analyse(doc, ON_RESONANCE)
     share = 0.5 * (1.0 + math.erf(math.sqrt(2.0) * edge / _width(Q_SOURCE)))
-    assert _value(analysis, "injected_power_W") == pytest.approx(POWER * share, rel=1e-12)
+    assert _behind(analysis) == pytest.approx(POWER * share, rel=1e-12)
 
     p = 0.5j * K * (1.0 / Q_SOURCE - (1.0 / Q_MODE).conjugate())
     root = np.sqrt(p)
@@ -103,7 +116,7 @@ def test_a_straight_absorbing_edge_beside_the_beam_leaves_the_closed_form_mode_c
     assert transmitted.interval.lower == transmitted.value
     assert transmitted.interval.upper == pytest.approx(expected + injected * left * PEAK, rel=1e-10)
     budget = analysis.arrays["injection"]["power_budget"]
-    assert abs(budget["closure_residual_W"]) < 1e-13 and budget["injected_W"] == _value(analysis, "injected_power_W")
+    assert abs(budget["closure_residual_W"]) < 1e-13 and budget["injected_W"] == _behind(analysis)
     _own_quantities_stand(analysis, _analyse(doc, None))
 
 
@@ -138,7 +151,7 @@ def test_a_beam_partly_cut_by_a_stop_beside_its_chief_ray_couples_as_the_diffrac
     rows = {(row["m"], row["n"]): row["power_fraction"] for row in analysis.arrays["injection"]["modes"]}
     axis_first = (1, 0) in rows and rows[1, 0] > rows.get((0, 1), 0.0)
     x, dx, field, share = _grid_field(offset, axis_first)
-    injected = _value(analysis, "injected_power_W")
+    injected = _behind(analysis)
     assert injected == pytest.approx(POWER * share, rel=1e-4)
     f = np.fft.fftfreq(x.size, dx)
     transfer = np.exp(1j * math.pi * LAMBDA_MM * 40.0 * f * f)
@@ -170,11 +183,96 @@ def test_a_cut_beam_is_carried_through_the_input_mirror_s_substrate():
     doc["observations"].append(_absorber(0.1))
     analysis = _analyse(doc, ON_RESONANCE)
     share = 0.5 * (1.0 + math.erf(math.sqrt(2.0) * 0.1 / _width(Q_SOURCE)))
-    assert _value(analysis, "injected_power_W") == pytest.approx(POWER * share * (1.0 - ((n - 1.0) / (n + 1.0)) ** 2), rel=1e-9)
+    assert _behind(analysis) == pytest.approx(POWER * share * (1.0 - ((n - 1.0) / (n + 1.0)) ** 2), rel=1e-9)
     q = 1.0 / (1.0 / MODE["q"] - (n - 1.0) / 500.0) - 6.0 / n - 34.0  # (the face's power (1 - n) / R undone; 34 mm from the edge to the plate)
     p = 0.5j * K * (1.0 / Q_SOURCE - (1.0 / q).conjugate())
     c = 2.0 / math.pi / (_width(Q_SOURCE) * _width(q)) * math.pi / p * 0.5 * (1.0 + erf(np.sqrt(p) * 0.1))
     assert _value(analysis, "mode_matching_efficiency") == pytest.approx(abs(c) ** 2 / share, rel=1e-10)
+
+
+@pytest.mark.parametrize("level, opening", [(1e-2, 0.1525), (1e-4, 0.2155), (1e-9, 0.3225), (1e-9, 0.4)])
+def test_a_cut_below_the_negligible_level_still_changes_the_mode_content(level, opening):
+    """A centred iris whose opening leaves exp(-2 r^2 / w^2) = 0.96 % / 9.4e-5 / 9.5e-10 / 1.4e-14 of a 0.1 mm beam outside, each below the
+    Project's negligible_power_fraction. The beam is narrower than the mode, so the light at its rim counts with its amplitude: the
+    first cut takes 15 % off the light coupled into TEM00. The reference is the closed form of two Gaussians over a disc. The uncut
+    beam's values, stated as KNOWN there, lie outside what the cut beam transmits."""
+
+    waist = 0.1
+    iris = declared_component("P", "aperture", "iris", (-40.0, 0.0, 0.0), ALONG_X)
+    doc = cavity("500", "500", 300.0, extra=(source("S", (-41.0, 0.0, 0.0), wavelength_nm=LAMBDA_NM, waist_mm=waist, power_w=POWER), iris),
+                 models=(stop_model("iris", opening_radius_mm=str(opening), edge_radius_mm="12"),))
+    doc["numerical_settings"] = {"negligible_power_fraction": level}
+    analysis = _analyse(doc, {**ON_RESONANCE, "mode_order_max": 60})
+    q_beam = complex(1.0, math.pi * waist ** 2 / LAMBDA_MM)
+    w, w_mode = _width(q_beam), _width(Q_MODE)
+    p = 0.5j * K * (1.0 / q_beam - (1.0 / Q_MODE).conjugate())
+    taken = math.exp(-2.0 * opening ** 2 / w ** 2)
+    assert taken < level
+    coupled = abs(2.0 / (w * w_mode) * (1.0 - np.exp(-p * opening ** 2)) / p) ** 2
+    uncut = abs(2.0 / (w * w_mode) / p) ** 2
+    assert _value(analysis, "mode_matching_efficiency") == pytest.approx(coupled / (1.0 - taken), rel=1e-10)
+    if opening == 0.1525:
+        assert coupled / uncut < 0.86
+    injected = analysis.quantity("injected_power_W")
+    assert injected.value == pytest.approx(POWER * (1.0 - taken), rel=1e-12)
+    if level == 1e-9:  # (at most as much again as the iris took misses the mirror: below the level)
+        assert injected.state.value == "KNOWN" and injected.interval.lower >= POWER * (1.0 - 2.0 * taken) - 1e-14
+    transmitted = analysis.quantity("transmitted_power_W")
+    resolved = POWER * (1.0 - taken) * sum(row["power_fraction"] * _airy(0.99, 0.009, 0.99, 0.009, 1.0, -row["order"] * MODE["gouy"])["transmitted"]
+                                           for row in analysis.arrays["injection"]["modes"])
+    assert transmitted.interval.lower == pytest.approx(resolved, rel=1e-10)
+
+
+def test_light_the_edge_diffracts_past_the_input_mirror_is_not_stated_as_arriving():
+    """A 0.011 mm opening 900 mm in front of the 12.7 mm input mirror lets 5.4 mW through, of which the Airy pattern's encircled
+    energy 1 - J0^2 - J1^2 (Fraunhofer: a^2 / (lambda z) = 1e-4) puts 19 % on the mirror. The injected power is bounded and the
+    interval holds that; a minimum of 2 mW is not MET. The transmission, a ratio to the power that does arrive, is bounded for every
+    share of the light not resolved that misses."""
+
+    a = 0.011
+    hole = declared_component("P", "aperture", "hole", (-900.0, 0.0, 0.0), ALONG_X)
+    iris = declared_component("Q", "aperture", "iris", (-20.0, 0.0, 0.0), ALONG_X)
+    models = (stop_model("hole", opening_radius_mm=str(a), edge_radius_mm="12"), stop_model("iris", opening_radius_mm="1.5", edge_radius_mm="12"))
+    targets = [{"target_id": "t", "quantity_id": "injected_power_W", "minimum": 0.002}]
+
+    def analysed(extra):
+        doc = cavity("500", "500", 300.0, extra=(source("S", (-901.0, 0.0, 0.0), wavelength_nm=LAMBDA_NM, waist_mm=0.3, power_w=POWER), *extra),
+                     models=models[:len(extra)])
+        return _analyse(doc, ON_RESONANCE, targets=targets)
+
+    one = analysed((hole,))
+    passed = POWER * -math.expm1(-2.0 * a ** 2 / _width(complex(1.0, Q_SOURCE.imag)) ** 2)
+
+    def arriving(radius: float, distance: float) -> float:
+        v = K * a * radius / math.hypot(radius, distance)
+        return passed * (1.0 - j0(v) ** 2 - j1(v) ** 2)
+
+    assert _behind(one) == pytest.approx(passed, rel=1e-9)
+    injected = one.quantity("injected_power_W").interval
+    assert injected.lower < arriving(12.7, 900.0) < 0.2 * passed < 0.002 < injected.upper
+    assert one.arrays["targets"][0]["assessment"] == "INDETERMINATE"
+    transmitted, transmission = one.quantity("transmitted_power_W"), one.quantity("transmission")
+    assert transmission.interval.lower == pytest.approx(transmitted.interval.lower / passed, rel=1e-9)
+    assert transmission.interval.upper >= transmitted.interval.lower / injected.lower * (1.0 - 1e-12)
+    # a second opening on the way passes 0.3 % of that light: nothing is known but the most that can arrive
+    two = analysed((hole, iris))
+    interval = two.quantity("injected_power_W").interval
+    assert two.quantity("injected_power_W").state.value == "BOUNDED" and interval.lower == 0.0 < arriving(1.5, 880.0) < interval.upper
+    assert interval.upper == pytest.approx(passed, rel=1e-9) and two.arrays["targets"][0]["assessment"] == "INDETERMINATE"
+
+
+def test_two_edges_the_pupil_samples_do_not_reach_are_not_taken_for_an_uncut_beam():
+    """Two stops whose rims lie 0.4 mm to either side of the 0.3 mm beam take 0.4 % each, less than the trace's pupil samples show: the
+    injection was the uncut beam's, KNOWN. It is bounded by what the first one lets through."""
+
+    doc = _fed(extra=(_stop(12.4), _stop(-12.4, "B", -20.0)), models=(STOP,))
+    analysis = _analyse(doc, ON_RESONANCE)
+    injected = analysis.quantity("injected_power_W")
+    share = _behind(_analyse(_fed(extra=(_stop(12.4),), models=(STOP,)), ON_RESONANCE)) / POWER
+    assert 1.0 - share == pytest.approx(0.5 * math.erfc(math.sqrt(2.0) * 0.4 / _width(Q_SOURCE)), rel=0.02)  # (the rim is nearly straight)
+    assert injected.state.value == "BOUNDED" and injected.interval.lower == 0.0 and injected.interval.upper == pytest.approx(POWER * share, rel=1e-12)
+    assert "A/stop, B/stop" in injected.message
+    assert analysis.quantity("mode_matching_efficiency").state.value == "OUT_OF_MODEL_SCOPE"
 
 
 def test_two_screens_in_the_beam_bound_the_powers_by_what_the_first_lets_through():
@@ -185,7 +283,7 @@ def test_two_screens_in_the_beam_bound_the_powers_by_what_the_first_lets_through
     doc["observations"].append(_absorber(0.1, at=-20.0))
     analysis = _analyse(doc, ON_RESONANCE, targets=[{"target_id": "t", "quantity_id": "circulating_power_W", "minimum": 150.0}])
     injected = analysis.quantity("injected_power_W")
-    most = _value(_analyse(_fed(extra=(_stop(12.1, at=-60.0),), models=(STOP,)), ON_RESONANCE), "injected_power_W")
+    most = _behind(_analyse(_fed(extra=(_stop(12.1, at=-60.0),), models=(STOP,)), ON_RESONANCE))
     assert injected.state.value == "BOUNDED" and injected.value is None and injected.reason == "CAVITY_SOURCE_UNSUPPORTED"
     assert injected.interval.kind.value == "PROVEN" and injected.interval.lower == 0.0 and injected.interval.upper == pytest.approx(most, rel=1e-12)
     for quantity_id in POWERS:
@@ -227,16 +325,16 @@ def test_a_screen_far_beside_the_beam_does_not_stand_in_the_way_of_a_cut_one():
 
 
 def test_a_further_edge_the_modes_reach_limits_the_orders_resolved():
-    """An open iris (1.5 mm) behind the cutting edge is clear of the 0.3 mm beam, but a mode of order N has the classical radius
-    w sqrt(N + 1): three of them fit in the opening up to N = 1 there (w = 0.32 mm), so the orders stop at 1 and the values are the
+    """An open iris (2.5 mm) behind the cutting edge is clear of the 0.3 mm beam, but a mode of order N has the classical radius
+    w sqrt(N + 1): five of them fit in the opening up to N = 1 there (w = 0.32 mm), so the orders stop at 1 and the values are the
     lower bounds of that order."""
 
     iris = declared_component("B", "aperture", "iris", (-20.0, 0.0, 0.0), ALONG_X)
-    doc = _fed(extra=(iris,), models=(stop_model("iris", opening_radius_mm="1.5", edge_radius_mm="12"),))
+    doc = _fed(extra=(iris,), models=(stop_model("iris", opening_radius_mm="2.5", edge_radius_mm="12"),))
     doc["observations"].append(_absorber(0.1))
     record = _analyse(doc, ON_RESONANCE).arrays["injection"]
     width = _width(MODE["q"] - 20.0)
-    assert 3.0 * width * math.sqrt(2.0) < 1.5 < 3.0 * width * math.sqrt(3.0)
+    assert 5.0 * width * math.sqrt(2.0) < 2.5 < 5.0 * width * math.sqrt(3.0)
     assert record["resolved_order"] == record["order_limit"] == 1 and max(row["order"] for row in record["modes"]) == 1
 
 
@@ -296,6 +394,21 @@ def test_the_open_share_of_a_disc_equals_the_integral_over_its_chords(disc, radi
     marks = [low + 10.0 ** -k for k in range(1, 7)]  # (the chord opens steeply at the rim)
     taken = quad(strip, low, high, epsabs=1e-14, limit=1000, points=marks)[0]
     assert 1.0 - open_share([(-1.0, Disc(cx, cy, r))], radii) == pytest.approx(taken, abs=1e-10)
+
+
+def test_a_screen_is_clear_only_where_no_edge_comes_within_five_radii():
+    """The clearance is read from the edges, for a beam of radii 0.2 and 0.4 mm along the sections; the difference 1 - share cannot tell."""
+
+    radii = (0.2, 0.4)
+    plate = (-1.0, Disc(0.0, 0.0, 12.0))
+    assert is_clear([plate, (1.0, Disc(0.0, 0.0, 2.01))], radii) and not is_clear([plate, (1.0, Disc(0.0, 0.0, 1.99))], radii)
+    assert not is_clear([plate, (1.0, Disc(0.1, 0.0, 2.01))], radii)
+    assert is_clear([(-1.0, Disc(0.0, 14.01, 12.0))], radii) and not is_clear([(-1.0, Disc(0.0, 13.99, 12.0))], radii)
+    assert not is_clear([plate], radii) and not is_clear([plate, (1.0, Disc(0.0, 0.0, 5.0)), (-1.0, Disc(0.0, 0.0, 0.05))], radii)
+    # (a hole in an absorbing plane; a half plane at 1.01 / 0.99 mm across the narrow section, 2.01 across the wide one)
+    assert is_clear([(-1.0, Disc(0.0, 0.0, 6.0)), (1.0, Disc(0.0, 0.0, 2.5))], radii)
+    assert is_clear([(-1.0, HalfPlanes(((-1.0, 0.0, -1.01),)))], radii) and not is_clear([(-1.0, HalfPlanes(((-1.0, 0.0, -0.99),)))], radii)
+    assert is_clear([(-1.0, HalfPlanes(((0.0, 1.0, -2.01),)))], radii) and not is_clear([(-1.0, HalfPlanes(((0.0, 1.0, -1.99),)))], radii)
 
 
 # ------------------------------------------------------------------------------------------------ a source of a higher-order mode

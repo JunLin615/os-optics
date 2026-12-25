@@ -39,6 +39,10 @@ from .cavity_build_up import mode_fractions
 
 #: The window's half width in radii (module docstring): a field amplitude there is exp(-36) of its peak.
 WINDOW_RADII = 6.0
+#: A beam (or mode) whose axis lies this many radii from every edge of a screen, on open ground, is clear of it: at most exp(-50) of its
+#: power lies outside, and a share ``s`` taken changes an overlap integral by at most ``2 sqrt(s)`` (3e-11), below ``CONTENT_ABS``.
+#: The level is one of amplitude: a screen that takes 1e-9 of the power still changes a mode's power by up to 6e-5.
+CLEAR_RADII = 5.0
 #: Nodes of one Gauss-Legendre panel and the most phase (or Gaussian exponent) the integrand turns by within it (rad).
 PANEL_NODES = 16
 PANEL_PHASE = 6.0
@@ -169,6 +173,23 @@ def _integral(shape: Shape, window: tuple[float, float], rates: tuple[float, flo
     return [(correctly_rounded_sum(re), correctly_rounded_sum(im)) for re, im in parts]
 
 
+def is_clear(shapes: Sequence[tuple[float, Shape]], radii: tuple[float, float]) -> bool:
+    """Whether every point within ``CLEAR_RADII`` radii (``radii`` along the sections) of the axis lies in the open part of a screen, read
+    from the shapes' edges: a share near 1 formed as a difference does not resolve it."""
+
+    inside_open = 1.0
+    for sign, shape in shapes:
+        if isinstance(shape, Disc):
+            gap = (shape.r - math.sqrt(shape.cx * shape.cx + shape.cy * shape.cy)) / max(radii)
+        else:
+            gap = min(c / math.sqrt(a * a * radii[0] * radii[0] + b * b * radii[1] * radii[1]) for a, b, c in shape.planes)
+        if abs(gap) < CLEAR_RADII:
+            return False
+        if gap > 0.0:
+            inside_open += sign
+    return inside_open == 1.0
+
+
 def open_share(shapes: Sequence[tuple[float, Shape]], radii: tuple[float, float]) -> float | None:
     """The share of a Gaussian beam's power (1/e^2 radii ``radii`` along the sections) in the open part of a screen."""
 
@@ -246,4 +267,4 @@ def mode_content(shapes: Sequence[tuple[float, Shape]], sections: tuple[Section,
     return content if math.fsum(f for _m, _n, f in content) <= 1.0 + CONTENT_ABS / share else None
 
 
-__all__ = ["Disc", "HalfPlanes", "Section", "Shape", "mode_content", "open_share"]
+__all__ = ["CLEAR_RADII", "Disc", "HalfPlanes", "Section", "Shape", "is_clear", "mode_content", "open_share"]

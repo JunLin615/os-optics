@@ -113,7 +113,9 @@ def test_a_stop_between_the_source_and_the_input_mirror_injects_only_what_its_op
     doc = _fed(extra=(stop,), models=(stop_model("stop", opening_radius_mm="0.05", edge_radius_mm="12"),))
     analysis = _analyse(doc, {"source_id": "S", "beam": "SOURCE", "detuning_Hz": 0.0})
     record = analysis.arrays["injection"]
-    arriving = _value(analysis, "injected_power_W")
+    injected = analysis.quantity("injected_power_W")
+    arriving = injected.value  # (the light behind the opening: the most that arrives)
+    assert injected.state.value == "BOUNDED" and 0.0 < injected.interval.lower < injected.interval.upper == arriving
     q_beam = complex(40.0, math.pi * 0.3 ** 2 / LAMBDA_MM)
     w = 0.3 * math.sqrt(1.0 + (40.0 / q_beam.imag) ** 2)
     assert arriving == pytest.approx(POWER * (1.0 - math.exp(-2.0 * 0.05 ** 2 / w ** 2)), rel=1e-12)
@@ -133,10 +135,10 @@ def test_a_stop_between_the_source_and_the_input_mirror_injects_only_what_its_op
 
 
 def test_a_stop_well_clear_of_the_beam_leaves_the_injection_as_without_it():
-    """A stop (opaque from 0.5 to 12 mm) 13.5 mm off the axis (its rim 1.5 mm = 5 beam radii away: e^-50 of the power) touches no pupil sample: the
-    injection is the one without the stop, value for value."""
+    """A stop (opaque from 0.5 to 12 mm) 13.52 mm off the axis (its rim 1.52 mm = 5.04 beam radii away: e^-50 of the power) is clear of the
+    beam: the injection is the one without the stop, value for value."""
 
-    stop = declared_component("A", "aperture", "stop", (-40.0, 13.5, 0.0), ALONG_X)
+    stop = declared_component("A", "aperture", "stop", (-40.0, 13.52, 0.0), ALONG_X)
     beside = _analyse(_fed(extra=(stop,), models=(stop_model("stop", opening_radius_mm="0.5", edge_radius_mm="12"),)),
                       {"source_id": "S", "beam": "SOURCE", "detuning_Hz": 0.0})
     alone = _analyse(_fed(), {"source_id": "S", "beam": "SOURCE", "detuning_Hz": 0.0})

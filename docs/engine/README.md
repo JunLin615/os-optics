@@ -1128,7 +1128,7 @@ paraxial limits admit, is bounded for any detuning and loss: the powers are then
 Project feeds the cavity when it lies on the axis behind the first mirror and emits along it: its light is traced to the mirror,
 whose arriving power is injected, and its own Gaussian beam, carried through the mirror's substrate, is the injected beam (its mode
 matching is reported). One stop or absorbing plane that cuts the beam, beside its chief ray or across it, is computed: the injected
-power is what passes it, and the cut beam's content in the cavity's modes (odd orders too) gives the powers as lower bounds with a
+power lies between the least that must arrive and all that passes it (its edge may diffract some past the mirror), and the cut beam's content in the cavity's modes (odd orders too) gives the powers as lower bounds with a
 proven interval; a larger `--mode-order-max` narrows it. With anything else on its way (a lens, a second screen) the cavity's own
 quantities stand and the powers are bounded by the most power that can arrive; its mode matching is outside the model. With a crystal in the
 cavity its polarization divides its power between the crystal's two families (`polarization_family_power_fraction`). A source

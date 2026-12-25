@@ -138,11 +138,14 @@ beam: its mode matching is reported and used. How the light reaches the mirror i
 cavity's own quantities (stability, eigenmode, resonances, finesse, reflectances, the resonant quantities and the coupling) are those of
 the same request without the source. One opaque screen that cuts the source's beam on its way -- a stop with a round or
 rectangular opening and plate, the active area of an absorbing observation plane, normal to the beam, whether its edge lies beside
-the chief ray or across it -- is computed (``os_optics.local.cavity_screen``): the injected power is the power its open part lets
-through, and the light behind it is split into the cavity's modes by the overlap integral over the open part, in the screen's plane
-with the modes carried back to it. Such a beam feeds odd orders too, and its modes converge slowly (a sharp edge), so the powers are
-lower bounds with a proven interval; the light not resolved counts from zero, for the edge diffracts some of it beside the mirror.
-A screen that takes at most ``negligible_power_fraction`` of the beam leaves it as it is.
+the chief ray or across it -- is computed (``os_optics.local.cavity_screen``): the light its open part lets through is split into the cavity's modes by the
+overlap integral over the open part, in the screen's plane with the modes carried back to it. Such a beam feeds odd orders too, and its
+modes converge slowly (a sharp edge), so the powers are lower bounds with a proven interval; the light not resolved counts from zero, for
+the edge may diffract it beside the mirror. The injected power is therefore ``BOUNDED`` between the least that must arrive (``_arriving_least``: the
+resolved modes' power, or the light behind the screen less as much again as the screen took) and all the light behind the screen, its
+value (``KNOWN`` where the two are a negligible share apart); the ratios to it are bounded over that range.
+Only a screen the beam is clear of by ``cavity_screen.CLEAR_RADII`` radii leaves it as it is, whatever ``negligible_power_fraction``
+says: a cut of power ``s`` changes the mode content by the order of ``sqrt(s)``.
 
 Where a source is not a single-line Gaussian beam, does not lie on the axis behind the first mirror, meets anything else on its way (a
 lens, a window, more than one screen in its beam), or its beam is not carried through the mirror's substrate, the beam at the mirror is
@@ -227,6 +230,7 @@ from ..contracts.basis import Assumed, Omitted, ValueBasis, merge_bases
 from ..contracts.optics import CircularAperture, RectangularAperture
 from ..errors.status import AssumedInput, OmittedPart, QuantityState, RequirementAssessment, ValueKind
 from ..math.exact_trig import acos_deg, asin, atan2
+from ..math.exact_trig import exp as exact_exp
 from ..math.pose import Pose
 from ..optics.materials.coatings import CoatingEvaluator
 from ..contracts.materials import GRADIENT_MEDIA, UniaxialMaterial
@@ -237,7 +241,7 @@ from ..validation.scope import CAVITY_METRIC_UNITS, CAVITY_METRICS
 from .catalog import load_project
 from .cavity_build_up import (CHANNELS, MAX_MODE_ORDER, MAX_SCAN_POINTS, TARGET_KEYS, Coupler, judge, lg_fractions, mode_fractions, steady_state,
                               sum_left, swept_extremes, unresolved_bounds, unresolved_fraction)
-from .cavity_screen import Disc, HalfPlanes, Section, Shape, mode_content, open_share
+from .cavity_screen import CLEAR_RADII, Disc, HalfPlanes, Section, Shape, is_clear, mode_content, open_share
 from .compile import AIR, VACUUM, CompiledElement, Matrix, _media, _multiply, in_air, reflecting_surface, surrounding_index
 from .lowering import source_polarization
 from .paraxial import (DEFAULT_TILT_RAD, LATERAL_TOLERANCE_MM, NM_TO_MM, REQUEST_INVALID, SECTIONS, ParaxialError, _angle, _axis_path, _dot, _in_frame,
@@ -319,8 +323,6 @@ DETUNING_NOT_STATED = "DETUNING_NOT_STATED"
 INPUT_BEAM_CLIPPED = "INPUT_BEAM_CLIPPED"
 #: Every radius and half width of a screen's openings and plates is at least this many wavelengths (Kirchhoff's thin screen).
 SCREEN_MIN_WAVELENGTHS = 10.0
-#: The most of a mode's power a further screen on the way may cover: a Gaussian's outside ``APERTURE_OVER_MODE_MIN`` radii, exp(-18).
-MODE_EDGE_SHARE = 1.523e-8
 #: A target whose ``unit`` is not its metric's (``validation.scope.CAVITY_METRIC_UNITS``).
 TARGET_UNIT_MISMATCH = "TARGET_UNIT_MISMATCH"
 #: An ``input_beam`` stated with a source equals the source's beam at the reference plane within this, relative to the waist radius
@@ -1640,6 +1642,7 @@ class _Screen:
     along_mm: float  # its plane, from the reference plane along the light (negative: before it)
     shapes: tuple[tuple[float, Shape], ...]
     share: float  # of the undisturbed beam's power in its open part
+    clear: bool  # of the undisturbed beam: it changes nothing (``cavity_screen.CLEAR_RADII``)
 
 
 def _shape(aperture: Any, centre: tuple[float, float], u: tuple[float, float], v: tuple[float, float]) -> Shape:
@@ -1720,7 +1723,7 @@ def _screens(layout: Any, first: _Placed, origin: Sequence[float], direction: Se
         at_plane = tuple(_radius(complex(along - waist_mm, math.pi * w * w / wavelength_mm), wavelength_mm) for w in radii)
         share = open_share(shapes, at_plane)
         if share is not None:
-            screens.append(_Screen(surface_id, along, tuple(shapes), share))
+            screens.append(_Screen(surface_id, along, tuple(shapes), share, is_clear(shapes, at_plane)))
     return tuple(sorted(screens, key=lambda screen: (screen.along_mm, screen.surface_id)))
 
 
@@ -1728,7 +1731,7 @@ def _screen_content(source: Mapping[str, Any], modes: Mapping[str, Mapping[str, 
                     wavelength_mm: float) -> tuple[list[tuple[int, int, float]], int] | None:
     """The mode fractions up to ``order`` of the source's light behind the screen that cuts it (``cavity_screen.mode_content``), with
     the order; ``None`` where it is not decomposed. A further screen between that one and the first mirror, clear of the source's beam, must
-    also be clear of the modes: a Gaussian of the order's classical radius leaves it at most ``exp(-2 APERTURE_OVER_MODE_MIN^2)``."""
+    also be clear of the modes (``cavity_screen.is_clear`` at the order's classical radius)."""
 
     screen = source["screen"]
     sections, etas = [], []
@@ -1744,8 +1747,7 @@ def _screen_content(source: Mapping[str, Any], modes: Mapping[str, Mapping[str, 
         for radii, other in zip(behind, source["screens_behind"]):
             radii.append(math.sqrt(order + 1.0) * _radius(q_mode + other.along_mm, wavelength_mm))
     for radii, other in zip(behind, source["screens_behind"]):
-        share = open_share(other.shapes, (radii[0], radii[1]))
-        if share is None or 1.0 - share > MODE_EDGE_SHARE:
+        if not is_clear(other.shapes, (radii[0], radii[1])):
             return None
     content = mode_content(screen.shapes, (sections[0], sections[1]), (etas[0], etas[1]), order, screen.share)
     return None if content is None else (content, order)
@@ -1854,7 +1856,7 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
     trace does not give the arriving power; ``power_most_w`` is then the most that can arrive, where some of the light may.
 
     One opaque screen that cuts the beam (``_screens``) is computed: the trace runs without it, ``power_w`` is the power its open part
-    lets through and ``screen`` holds it for the mode content (``_screen_content``)."""
+    lets through (the most that arrives: its edge may diffract light past the mirror) and ``screen`` holds it for the mode content (``_screen_content``)."""
 
     first = layout.placed[0]
     component = next((c for c in load_project(project).components if c.instance_id == source_id), None)
@@ -1913,7 +1915,8 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
     # (a mirror whose edge the undisturbed beam reaches would take light from the trace that the screen has already taken)
     clear = _clear_radius(first.element)
     reaches_edge = clear is not None and clear < APERTURE_OVER_MODE_MIN * max(_radius(q + back_z, wavelength_mm) for q in before.values())
-    cutting = [screen for screen in screens if 1.0 - screen.share > cfg.negligible_power_fraction]
+    # (every screen the beam is not clear of: the power it takes is no measure of what it does to the mode content, which follows the amplitude)
+    cutting = [screen for screen in screens if not screen.clear]
     screen = None
     arriving, arrival, on_the_way, partly = None, blank["arrival"], None, False
     #: Nothing but the screens stands in the beam: up to the first one that cuts it the beam is the source's.
@@ -1929,6 +1932,15 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
                                                                     "open_power_fraction": screen.share}}
     if not bare or cutting and screen is None:
         arriving, arrival, on_the_way, partly = _traced_arrival(layout, source_id, first, emitted, names)
+        if bare and cutting:
+            # (the trace gives each chief ray's power behind the screens, not what the light their edges diffract brings to the mirror)
+            arriving, partly = None, True
+            if on_the_way is None:
+                on_the_way = (f"the beam of source {source_id!r} is cut on its way to the input mirror {first.instance_id!r} by "
+                              f"{', '.join(screen.surface_id for screen in cutting)}, and its content behind "
+                              + ("more than one screen" if len(cutting) > 1 else "a screen that takes nearly all of it" if not reaches_edge
+                                 else "a screen in a beam that reaches the mirror's edge")
+                              + " is not computed. State the power and the beam that arrive (injection power_w with beam INPUT_BEAM and input_beam)")
     most = None
     if arriving is None and partly:
         # (every element on the way is passive: no more arrives than the first screen lets through)
@@ -2062,6 +2074,39 @@ def _order_limit(ctx: _Context) -> tuple[int, str]:
     return (-1 if value < 0.0 else int(min(value, float(MAX_MODE_ORDER)))), what
 
 
+def _arriving_least(ctx: _Context, power: float) -> float:
+    """The proven least of the ``power`` (W) behind the source's screen that arrives at the first mirror, whose edge or a further screen
+    may take what the first edge diffracts. The better of two: the light in the resolved modes arrives (they are clear of
+    both, and orthogonal to the rest); and the light behind the screen is the uncut beam less the part the screen took, of which the
+    first misses with the amplitude ``t`` of a beam that is clear of both, the second with at most all of its own, ``sqrt(s)``: the
+    power missing is at most ``(sqrt(s) + t)^2`` of the uncut beam's."""
+
+    source, inj = ctx.source, ctx.extra.injection
+    assert source is not None and inj is not None
+    screen, first = source["screen"], ctx.placed[0]
+    clear = ctx.clear.get(first.instance_id)
+    beside = len(source["screens_behind"]) * exact_exp(-CLEAR_RADII * CLEAR_RADII)
+    if clear is not None:
+        ratio = clear / max(_radius(q + source["back_mm"], ctx.wavelength_mm) for q in source["q_before"].values())
+        beside += exact_exp(-ratio * ratio)
+    amplitude = math.sqrt(1.0 - screen.share) + beside
+    least = power - power / screen.share * amplitude * amplitude
+    if ctx.screened is not None and ctx.reason is None:
+        order = min(inj["mode_order_max"], _resolved_order_limit(ctx)[0])
+        least = max(least, power * math.fsum(f for m, n, f in ctx.screened[0] if m + n <= order))
+    return min(power, max(0.0, least))
+
+
+def _resolved_order_limit(ctx: _Context) -> tuple[int, str]:
+    """``_order_limit``, and behind a screen the highest order whose overlap integrals were formed."""
+
+    limit, what = _order_limit(ctx)
+    assert ctx.extra.injection is not None
+    if ctx.screened is not None and ctx.screened[1] < min(limit, ctx.extra.injection["mode_order_max"]):
+        return ctx.screened[1], "the overlap integrals behind the screen"
+    return limit, what
+
+
 INJECTION_QUANTITIES = (
     ("circulating_power_W", "power of the field circulating in the cavity: the forward field leaving the input mirror", "W"),
     ("transmitted_power_W", "power transmitted through the last mirror", "W"),
@@ -2127,13 +2172,31 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
         out.add("injected_power_W", "power injected into the cavity through its first mirror (arriving at it from outside)", "W", None,
                 basis=MODEL_INJECTION, state=QuantityState.OUT_OF_MODEL_SCOPE, reason=unsupported[0], message=unsupported[1],
                 source=f"source {source['source_id']}")
+    elif source is not None and source["screen"] is not None:
+        # Behind the screen: ``power``. The edge may diffract some of it past the mirror or onto a further screen.
+        screen = source["screen"]
+        least = _arriving_least(ctx, power)
+        behind: dict[str, Any] = {}
+        if least < power:
+            behind["interval"] = Interval(lower=least, upper=power, kind=IntervalKind.PROVEN)
+            if power - least <= ctx.negligible * power:
+                behind["resolution"] = power - least
+                if ctx.negligible != DEFAULT_NUMERICAL_CONFIG.negligible_power_fraction:
+                    behind["value_basis"] = ValueBasis(kind=ValueKind.MODEL, omitted=(
+                        Omitted(part=OmittedPart.BELOW_NEGLIGIBLE_LEVEL, upper=power - least, setting="negligible_power_fraction"),))
+            else:
+                behind.update(state=QuantityState.BOUNDED, value_basis=ValueBasis(kind=ValueKind.UPPER_BOUND, omitted=(
+                    Omitted(part=OmittedPart.UNRESOLVED_MODES, upper=power - least),)))
+        out.add("injected_power_W", "power injected into the cavity through its first mirror (arriving at it from outside)", "W", power,
+                basis=MODEL_INJECTION, source=f"source {source['source_id']}",
+                message=f"{screen.surface_id} takes {1.0 - screen.share:.6g} of the beam of source {source['source_id']}: {power:.9g} W are behind it, "
+                        f"the most that arrives at {first.instance_id}; at least {least:.9g} W of them arrive (its edge may diffract the rest beside the "
+                        "mirror)", **behind)
     elif source is not None:
         arrival = source["arrival"]
-        cut = "" if source["screen"] is None else f": the light behind {source['screen'].surface_id}, what its edge diffracts beside the mirror included"
-        out.add("injected_power_W", f"power injected into the cavity through its first mirror (arriving at it from outside{cut})", "W", power,
+        out.add("injected_power_W", "power injected into the cavity through its first mirror (arriving at it from outside)", "W", power,
                 basis=MODEL_INJECTION, source=f"source {source['source_id']}",
-                message=f"traced from source {source['source_id']} to {first.instance_id}: {arrival['arriving_W']:.9g} W of its {arrival['emitted_W']:.9g} W arrive"
-                + (f"; {source['screen'].surface_id} takes {1.0 - source['screen'].share:.6g} of the beam" if source["screen"] is not None else ""))
+                message=f"traced from source {source['source_id']} to {first.instance_id}: {arrival['arriving_W']:.9g} W of its {arrival['emitted_W']:.9g} W arrive")
     else:
         out.add("injected_power_W", "power injected into the cavity through its first mirror (arriving at it from outside)", "W", power,
                 basis=MODEL_INJECTION, origin=QuantityOrigin.EXTERNALLY_CHARACTERIZED, source="the request's injection.power_w")
@@ -2396,9 +2459,7 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
         return record, tuple(checks)
 
     # ---- the transverse content
-    order_limit, limited_by = _order_limit(ctx)
-    if ctx.screened is not None and ctx.screened[1] < min(order_limit, inj["mode_order_max"]):
-        order_limit, limited_by = ctx.screened[1], "the overlap integrals behind the screen"
+    order_limit, limited_by = _resolved_order_limit(ctx)
     resolved_order = -1 if whole else min(inj["mode_order_max"], order_limit)
     record.update(resolved_order=resolved_order, order_limit=order_limit, order_limited_by=limited_by)
     etas = None
@@ -2604,9 +2665,19 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
         if whole:
             lo = 0.0  # (how much of a beam that is not decomposed enters the cavity is not known)
         scale = 1.0 if unit == "W" else 1.0 / power
+        most = hi * scale
+        if may_miss and unit is None and high[key] > 0.0:
+            # (the light not resolved adds to both sides of the ratio, so the ratio is largest with all of that light or with none; nor is
+            # it above the most of the one over the least of the other)
+            most = max(most, high[key] / (power * math.fsum(f for _m, _n, f in content)))
+            least = _arriving_least(ctx, power)
+            if least > 0.0:
+                most = max(hi * scale, min(most, hi / least))
+            if quantity_id in _CAPPED:
+                most = min(most, followed * scale)
         # (with unstated losses: the most the light not resolved can add to the value, for any loss)
         tail_most = (followed * unresolved if key == "lost_W" else unresolved_bounds(coupler, followed * unresolved)[key][1]) * scale
-        report(quantity_id, name, unit, lo * scale, hi * scale, None if resolved is None else resolved[key] * scale, tail_most, sides)
+        report(quantity_id, name, unit, lo * scale, most, None if resolved is None else resolved[key] * scale, tail_most, sides)
     budget = {"injected_W": power, "reflected_W": low["reflected_W"] if evaluated else 0.0, "transmitted_W": low["transmitted_W"] if evaluated else 0.0}
     for key in _LOSS_CHANNELS:
         budget[key] = sum_left([state[key] for state in states]) if evaluated else 0.0

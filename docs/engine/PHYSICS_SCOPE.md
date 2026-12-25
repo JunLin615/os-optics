@@ -2930,15 +2930,22 @@ resonance (`local/cavity_build_up.py`):
   the beam, every radius and half width at least 10 wavelengths. Its edge may lie beside the chief ray or across it. Kirchhoff's thin
   screen: behind it the field is the source's in the open part `A` and zero elsewhere. Free space and `M1`'s substrate keep overlap
   integrals, so the content is taken in the screen's plane with the eigenmode carried back there:
-  `c_mn = ∫∫_A e(x, y) conj(u_m(x) u_n(y)) dx dy`; `p = ∫∫_A |e|²` is the open share, the injected power `P p` (times what `M1`'s
-  substrate passes) and `|c_mn|² / p` the fractions, odd orders included. The integrals run over chords by Gauss-Legendre
+  `c_mn = ∫∫_A e(x, y) conj(u_m(x) u_n(y)) dx dy`; `p = ∫∫_A |e|²` is the open share, `P p` (times what `M1`'s substrate passes) the
+  power behind the screen and `|c_mn|² / p` the fractions, odd orders included. The integrals run over chords by Gauss-Legendre
   panels; the whole-plane integral must equal the closed form of the uncut beam within 1e-10, and the order is halved where a side
   needs more than 4096 nodes. A sharp edge's series converges slowly (a stop that takes a quarter of the beam leaves 5 % above order
   10, 2 % above order 60), so the powers are lower bounds with a `PROVEN` interval; the light not resolved counts from zero at the
-  lower end, because the edge diffracts some of it beside `M1` (it is part of the injected power). Screens that take at most
-  `negligible_power_fraction` of the undisturbed beam change nothing; one of them behind the cut must also leave the resolved modes
-  clear. Two screens in the beam, a tilted one, another shape of opening, and a beam whose radius at `M1` is above a third of its clear
-  radius are not computed: bounded as above.
+  lower end, because the edge may diffract it beside `M1` or onto a further screen. For the same reason the injected power is `BOUNDED`
+  (`PROVEN`) between the least that must arrive and all the power behind the screen (its value, an `UPPER_BOUND`; `KNOWN` where the two
+  are a negligible share apart). The least is the larger of the resolved modes' power, which arrives, and `P (1 - 2 s)`, `s = 1 - p` the
+  share the screen takes: the light behind it is the uncut beam, which arrives, less the part taken, and only that part's `s` can miss (`M1`'s
+  finite clear radius is counted: `(√s + exp(-(a/w)²))²`). The build-up, transmission and reflection, ratios to it, hold for every power
+  in that range. A cut of power share `s` changes a mode's amplitude by up to `√s`, so `negligible_power_fraction` does not decide
+  whether a screen counts: only a screen with no edge within 5 radii of the beam's axis (at most `e⁻⁵⁰` of the power) changes
+  nothing; one of them behind the cut must also be 5 radii `w √(N + 1)` clear of the resolved modes. A plane at the source's own
+  position is not met: the light starts behind it, as in the trace. Two screens in the beam, or one in a beam whose radius at `M1` is
+  above a third of its clear radius, are not computed: the injected power is bounded from zero by what the first screen lets through.
+  A tilted screen, one with another shape of opening and one behind a lens are left to the trace as any other element (above).
   `arrays.injection.traced_arrival.screen` names the screen, its place and its open share;
   `arriving_at_most_W` is the bound where the arriving power is not known.
   The injected beam is the source's own TEM00 beam (waist and position from its model; an astigmatic one with its axes along the
@@ -3010,7 +3017,8 @@ overlap of two Gaussian beams, Malus's law for the crystal families, the Airy ra
 the listed fractions summed in rationals, the lossy input mirror's matching reflectance against complex field sums.
 `tests/test_cavity_screen.py`: a straight edge's mode content by the error function of a complex argument (also behind a hand-written
 ABCD substrate) and by quadrature; a round rim's by carrying the cut field to the input mirror with the Fresnel transfer function and
-projecting it there; the interval from order 10 against projections up to order 40; a pure `HG_n0` inside the `M² > 1` bound.
+projecting it there; the interval from order 10 against projections up to order 40; cuts below the negligible level against the closed form over a disc;
+the injected power behind a small opening against the encircled energy of the Airy pattern; a pure `HG_n0` inside the `M² > 1` bound.
 
 ### Independent references
 
