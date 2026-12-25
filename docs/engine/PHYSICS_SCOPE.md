@@ -3067,11 +3067,14 @@ their phase come from the pupil (below; values beyond the map's Nyquist frequenc
 over the rays' directions `s_j` ([`PupilField`](../../src/os_optics/results/imaging_otf.py)). No map of the point image enters, so no light is missing at any frequency
 and `H(0) = 1`. A smooth map from directions to the launch grid finds the three rays around `s_j − λf/n`. Each is continued to that direction along its own optical path to first
 order, and the field is linear between them. A cell without a ray holds no light. At a `launch_grid` of 128 the error against the exact overlap is below 1e-3 at every frequency for a
-round pupil, a square one and a 4:1 slit, aligned with the grid or oblique to it, the last two also with 1.5 waves of defocus, and below 2e-3 with a cross of vanes a sixteenth of the diameter wide
-([tests](../../tests/test_imaging_pupil_shapes.py)). It comes from the staircase the ray grid makes of an edge and shrinks as the grid grows. `arrays.<field>.psf.transfer` says
-`PUPIL_PAIRS`.
+round pupil, for a square one and a 4:1 slit whose edges lie on the borders of launch cells, along either image axis or oblique to them and with 1.5 waves of defocus, and below 2e-3 with a cross of vanes
+a sixteenth of the diameter wide ([tests](../../tests/test_imaging_pupil_shapes.py)).
 
-**Light beyond the map.** Where the rays are too few for that smooth map, or the pupil folds onto itself, `transfer` says `POINT_IMAGE_MAP` and the MTF is the transform of the point
+What remains comes from the staircase the ray grid makes of an edge, and falls as the grid grows. The rays place a straight edge along the grid only to within half a launch cell, which moves the MTF by up to
+half a cell over the pupil's half width: 0.011 for that square at 128, 0.033 across the slit. An edge oblique to the grid loses light at shifts along it: 0.005 for the square and 0.014 for the slit.
+Doubling `launch_grid` can leave an edge where it was, so a small `convergence.difference` does not exclude this error. `arrays.<field>.psf.transfer` says `PUPIL_PAIRS`.
+
+**Light beyond the map.** Where the rays are too few for that smooth map or lie on too few rows (a slit two rays wide), or the pupil folds onto itself, `transfer` says `POINT_IMAGE_MAP` and the MTF is the transform of the point
 image's map. The rays fix the whole power, so the share `m` that the samples leave out is known: about 1 % of the light on the default map of a round pupil, and
 more where the pupil is obscured or clipped. The MTF is `F(f) + m G(f)`
 ([`map_transfer`](../../src/os_optics/results/imaging_otf.py)): `F` is the transform of the samples, and `G` is that of light spread evenly in angle outside the square map

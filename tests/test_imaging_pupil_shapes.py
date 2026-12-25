@@ -28,9 +28,9 @@ def results():
     return load_run(run(_lens_project(_hyperbolic(8.0, 40.0, NM), waist_mm=1.0)))
 
 
-def _pupil(monkeypatch, inside, waves=0.0, turn_deg=0.0):
+def _pupil(monkeypatch, inside, waves=0.0, turn_deg=0.0, warp=0.0):
     """A pupil of a stated shape on the launch grid, uniform in direction cosines, with ``waves`` of defocus at the round pupil's rim.
-    ``turn_deg`` turns the image's axes against the grid."""
+    ``turn_deg`` turns the image's axes against the grid. ``warp`` bends its columns in direction."""
 
     curvature = waves * NM * 1e-6 / SINE**2
     cos, sin = math.cos(math.radians(turn_deg)), math.sin(math.radians(turn_deg))
@@ -38,7 +38,8 @@ def _pupil(monkeypatch, inside, waves=0.0, turn_deg=0.0):
     def trace(results, monitor, source, preferred, count, radius, crossing):
         grid = launch_grid(count, radius)
         x, y = grid.offsets.T / radius
-        u, v = SINE * (cos * x - sin * y), SINE * (sin * x + cos * y)
+        bent = x + warp * np.sin(9.0 * x + 0.3)
+        u, v = SINE * (cos * bent - sin * y), SINE * (sin * bent + cos * y)
         directions = np.column_stack((np.sqrt(1.0 - u * u - v * v), u, v))
         points = np.column_stack((np.zeros(len(u)), -2.0 * curvature * u, -2.0 * curvature * v))
         path = curvature * (u * u + v * v) + (directions * points).sum(axis=1)
@@ -153,3 +154,28 @@ def test_too_few_rays_for_a_smooth_pupil_read_the_map(monkeypatch, results):
     doc = _imaging(results)
     assert doc.arrays["SRC#0.psf"]["transfer"] == "POINT_IMAGE_MAP"
     assert _worst(doc, (_disc, _disc)) < 1.5e-3
+
+
+def test_a_slit_two_rays_wide_is_not_read_as_dark(monkeypatch, results):
+    """Two rows of rays fix no smooth map across them, although a fit meets every ray. Read through it, the MTF across the slit was
+    zero at every frequency above zero, with a difference of 2e-16 between the grids."""
+
+    rows = 2.0 / 48
+    _pupil(monkeypatch, lambda x, y: (np.abs(x) < 0.9375) & (np.abs(y) < 1.5 * rows))
+    f = [0.0, 0.8, 4.0, 8.0]
+    doc = _imaging(results, launch_grid=48, frequencies_cyc_per_mm=f)
+    assert doc.arrays["SRC#0.psf"]["transfer"] == "POINT_IMAGE_MAP"
+    across = np.array(doc.arrays["SRC#0.mtf_sagittal"])
+    assert np.abs(across - [_box(rows)(s * NM * 1e-6 / SINE) for s in f]).max() < 0.1
+
+
+@pytest.mark.parametrize("warp", [0.0, 0.005])
+def test_the_transfer_is_one_at_zero_frequency(monkeypatch, results, warp):
+    """The fitted map from directions to rays misses the rays of a bent pupil by hundredths of a cell."""
+
+    _pupil(monkeypatch, lambda x, y: x * x + y * y <= 1.0, turn_deg=20.0, warp=warp)
+    doc = _imaging(results, frequencies_cyc_per_mm=[0.0, 1e-6])
+    assert doc.arrays["SRC#0.psf"]["transfer"] == "PUPIL_PAIRS"
+    for curve in CURVES:
+        assert doc.arrays["SRC#0." + curve] == pytest.approx([1.0, 1.0], abs=1e-6)
+        assert doc.arrays["SRC#0." + curve][0] == 1.0

@@ -81,7 +81,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import replace
-from functools import cached_property, partial
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -168,6 +168,10 @@ MTF_STEPS = 32
 #: Strehl and radii; absolute for MTF values.
 RAY_TOLERANCE = 1e-2
 MTF_TOLERANCE = 3e-2
+#: Largest error (launch cells) of the smooth map from directions to rays at points between neighbouring rays (``_holds_between_rays``).
+AIM_BETWEEN_RAYS = 0.25
+#: Those points, in steps from one ray to its neighbour: between the two, and half a step before the one and past the other.
+AIM_PROBES = (-0.5, 0.5, 1.5)
 #: Encircled energy: annuli out to the map's half width, Gauss-Legendre nodes per annulus and azimuths. An annulus is at most
 #: ``1 / cutoff`` wide (the finest period of the point spread function, about 0.8 Airy radii): a wide map gets more annuli.
 ENCIRCLED_ANNULI = 32
@@ -524,25 +528,20 @@ class _Level:
 
     def pupil(self) -> PupilField | None:
         """The field on the pupil for the transfer without a map. ``None`` where no smooth map leads from the directions to the rays:
-        they are too few, or the pupil folds."""
+        they are too few or on too few rows, or the pupil folds."""
 
-        if self.aim is None:
-            return None
+        keep = self.usable
         directions, modes = self.amplitudes(with_phase=False)
-        keep = self.usable
-        return PupilField(self.wavelength_mm / self.n, self.rays.grid.count, self.cells[keep], directions.T, self.tube[keep],
-                          np.concatenate(modes) / self.tube[keep], self.opd[keep] / self.n,
-                          np.stack((self.spot_a, self.spot_b), axis=1)[keep], self.direction_spacing, self.aim)
-
-    @cached_property
-    def aim(self) -> Callable[[np.ndarray], np.ndarray] | None:
-        keep = self.usable
-        directions, cells = np.stack((self.u[keep], self.v[keep]), axis=1), self.cells[keep].astype(np.float64)
-        maps = _aim(cells, directions, float((np.ptp(directions, axis=0) / np.maximum(np.ptp(cells, axis=0), 1.0)).min()))
+        directions, cells = directions.T, self.cells[keep]
+        maps = _aim(cells.astype(np.float64), directions, float((np.ptp(directions, axis=0) / np.maximum(np.ptp(cells, axis=0), 1.0)).min()))
         if maps is None:
             return None
         turn = maps[0].determinant(cells)
-        return maps[1] if float(turn.min() * turn.max()) > 0.0 else None
+        if not float(turn.min() * turn.max()) > 0.0 or not _holds_between_rays(maps[1], cells, directions):
+            return None
+        return PupilField(self.wavelength_mm / self.n, self.rays.grid.count, cells, directions, self.tube[keep],
+                          np.concatenate(modes) / self.tube[keep], self.opd[keep] / self.n,
+                          np.stack((self.spot_a, self.spot_b), axis=1)[keep], self.direction_spacing, maps[1])
 
     def psf_at(self, a: np.ndarray, b: np.ndarray, with_phase: bool = True) -> np.ndarray:
         return self.image(with_phase).at(a, b)
@@ -552,6 +551,23 @@ class _Level:
         """The scale of the light along each axis of the image over that across it (``map_transfer``)."""
 
         return self.incidence_cosine, 1.0 / self.incidence_cosine
+
+
+def _holds_between_rays(cell_of: Callable[[np.ndarray], np.ndarray], cells: np.ndarray, directions: np.ndarray) -> bool:
+    """Whether a smooth map from directions to launch cells also holds between neighbouring rays and half a cell past them.
+
+    Two or three rows of rays do not determine a polynomial across them, and its misfit at the rays themselves does not show that."""
+
+    node = np.full(cells.max(axis=0)[::-1] + 2, -1)
+    node[cells[:, 1], cells[:, 0]] = np.arange(len(cells))
+    for step in np.eye(2, dtype=np.intp):
+        other = node[cells[:, 1] + step[1], cells[:, 0] + step[0]]
+        near, far = np.flatnonzero(other >= 0), other[other >= 0]
+        for share in AIM_PROBES:
+            found = cell_of(directions[near] + share * (directions[far] - directions[near]))
+            if not len(near) or np.abs(found - cells[near] - share * step).max() > AIM_BETWEEN_RAYS:
+                return False
+    return True
 
 
 def _line_spread(level: _Level, result: dict[str, Any], request: ImagingRequestV1, plane: Any, frame: ImageFrame,
@@ -607,7 +623,7 @@ def _line_spread(level: _Level, result: dict[str, Any], request: ImagingRequestV
         return failed("PSF_WINDOW_TOO_SMALL")
     if window > 1.0 + WINDOW_SHARE_ROUNDOFF:
         return failed("PSF_UNDERSAMPLED")
-    pupil = level.pupil()
+    pupil = result["pupil"] if aligned else level.pupil()
     evidence["transfer"] = POINT_IMAGE_MAP if pupil is None else PUPIL_PAIRS
     return LineSpread(evidence, coordinates, np.stack((image.sum(axis=0), image.sum(axis=1))) * pitch * pitch, half, displacement, pupil,
                       aspects=level.aspects, image=level.image() if request.polychromatic_psf else None)
@@ -670,7 +686,7 @@ def _field_result(level: _Level, request: ImagingRequestV1, half: float, samples
     # the MTF: the autocorrelation of the pupil's field, which needs no map. Where the pupil has no smooth map, the Fourier transform of
     # the map's line-spread functions with the light beyond the map (the map is normalized to unit integral over the whole plane, so
     # what its samples leave of 1 is that light)
-    pupil = level.pupil()
+    pupil = out["pupil"] = level.pupil()
     out["transfer"] = POINT_IMAGE_MAP if pupil is None else PUPIL_PAIRS
     if pupil is not None:
         out["mtf"], out["reference_mtf"] = (list(np.abs(transfer)) for transfer in pupil.transfer(frequencies))

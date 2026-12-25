@@ -109,6 +109,8 @@ class PupilField:
         fields = np.concatenate((self.fields, np.zeros((len(self.fields), 1))), axis=1)
         places, spot = (np.concatenate((v, np.zeros((1, 2)))) for v in (self.directions, self.spot))
         path = np.append(self.path, 0.0)
+        # (what the smooth map misses each ray's own cell by, so that a target on a ray reads that ray alone)
+        miss = np.concatenate((self.cells - self.cell_of(self.directions), np.zeros((1, 2))))
         low, high = self.directions.min(axis=0) - self.spacing, self.directions.max(axis=0) + self.spacing
         k = 2.0 * math.pi / self.wavelength_mm
         light = self.fields * self.solid
@@ -120,6 +122,8 @@ class PupilField:
                 target[:, axis] -= self.wavelength_mm * frequency
                 rows = np.flatnonzero(((target >= low) & (target <= high)).all(axis=1))
                 cell = self.cell_of(target[rows]) + 1.0
+                nearest = np.clip(np.floor(cell + 0.5), 0, self.count + 1).astype(np.intp)
+                cell = cell + miss[node[nearest[:, 1], nearest[:, 0]]]
                 inside = ((cell >= 0.0) & (cell < self.count + 1)).all(axis=1)
                 rows, cell = rows[inside], cell[inside]
                 target, corner = target[rows], np.floor(cell).astype(np.intp)
