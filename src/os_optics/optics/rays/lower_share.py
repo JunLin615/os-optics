@@ -253,10 +253,13 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
     ii, jj = np.meshgrid(np.arange(LOWER_GRID) * step, np.arange(LOWER_GRID) * step, indexing="ij")
     cells = np.stack([ii.ravel(), ii.ravel() + step, jj.ravel(), jj.ravel() + step], axis=1).astype(np.intp)
     # the zone of the chief ray where a line of the profile may meet the surface, from a coarse cut, then cut finely there
-    zone = boxes(cells)[0].any(axis=0)
+    coarse = boxes(cells)
+    zone = coarse[4 if possible else 0].any(axis=0)
     if not bool(zone.any()):
         return outside
-    if not possible:  # (a share from above needs no fine cut: a coarse box is only wider)
+    if possible:  # (a share from above needs no fine cut: a coarse box is only wider. A cell's parts lie in its boxes: they meet nothing elsewhere)
+        cuts = cuts[int(np.argmax(zone)):len(zone) + 1 - int(np.argmax(zone[::-1]))]
+    else:
         first_z = int(np.argmax(zone))
         last_z = len(zone) - 1 - int(np.argmax(zone[::-1]))
         z0, z1 = cuts[max(first_z - 1, 0)], cuts[min(last_z + 2, len(cuts) - 1)]
@@ -266,10 +269,10 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
     below: list[float] | None = None  # (``_below`` of every grid edge, once the first cell is weighed)
     for level in range(LOWER_CELL_DEPTH + 1):
         if possible:
-            may = boxes(cells)[4].any(axis=1)
+            may = (coarse if level == 0 else boxes(cells))[4].any(axis=1)
             # (the cells that may meet it count whole at the last level, or once cutting them again would weigh more than
-            # LOWER_BOX_BUDGET boxes)
-            last = level == LOWER_CELL_DEPTH or 4 * int(may.sum()) * (len(cuts) - 1) > LOWER_BOX_BUDGET
+            # LOWER_BOX_BUDGET boxes on the whole stretch)
+            last = level == LOWER_CELL_DEPTH or 4 * int(may.sum()) * LOWER_ZONE_STRETCHES > LOWER_BOX_BUDGET
             sure = may if last else np.zeros(len(cells), dtype=bool)
         else:
             last = False
