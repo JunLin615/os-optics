@@ -175,7 +175,7 @@ def test_a_lens_agrees_with_sensor_imaging_on_the_sensor(sensor):
         "fields": [{"field_id": "axis", "angle_deg": 0, "azimuth_deg": 0}], "frequencies_cyc_per_mm": f}, catalog=catalog_document())
     row = direct["positions"][0]["fields"][0]
     asked = {"polychromatic": True, "spectral_normalization": "TRANSMITTED_FLUX", "wavelengths_nm": lines, "spectral_weights": weights,
-             "launch_grid": 100, "psf_half_width_um": 40.0, "convergence": False, "frequencies_cyc_per_mm": f}
+             "launch_grid": 72, "psf_half_width_um": 40.0, "convergence": False, "frequencies_cyc_per_mm": f}
     lens = evaluated(document)
     doc = lens.imaging("sensor", {**asked, **PLANE})
     expected = [np.array([m[axis]["numerical"]["values"][0] for m in row["mtf"]]) for axis in ("meridional", "sagittal")]
