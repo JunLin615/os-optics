@@ -6,13 +6,16 @@ emitters in two steps:
 
 1. the request without the samples' emission and without targets is traced (the complete evaluation,
    ``validation.validate``): the excitation trace;
-2. at each sample's excitation plane the power ``P_ex`` of the excitation wavelength must be a known quantity (that
-   wavelength's ``power_by_wavelength`` entry complete, and none of its beams there out of model scope or bounded only, whatever
-   other wavelengths do); it gives the emitted lines
+2. at each sample's excitation plane the power ``P_ex`` of the excitation wavelength must be known, or lie between two known
+   ends (``Excitation``: light the trace does not follow, a ghost of a lens for one, may arrive too; a share of a beam may be
+   taken before the plane or miss its active area); it gives the emitted lines
    (fluorescence: ``P_i = P_ex a QY f_i lambda_ex / lambda_i``, ``f_i`` the line's photon share; Raman:
    ``P_j = P_ex N sigma_j L lambda_ex / lambda_j``), recorded as the component's ``SampleEmission`` and traced as its
-   ``ExtendedEmitter`` (none when it emits nothing). A power that is not known refuses the Project
-   (``SAMPLE_EXCITATION_NOT_KNOWN``): the emission is never guessed. A sample outside its model's validity limit (absorbance
+   ``ExtendedEmitter`` (none when it emits nothing). The emission is linear in ``P_ex``: between two ends the emitter carries
+   the least, and what the rest may add is booked on its lines as power of unknown fate (``SOURCE_NOT_DERIVED``,
+   ``validation/sampled_light.py``), so every reading of the emission is a lower bound with a stated part left out. A power
+   without an upper end, or out of model scope, refuses the Project (``SAMPLE_EXCITATION_NOT_KNOWN``): the emission is never
+   guessed. A sample outside its model's validity limit (absorbance
    above 0.1; a Raman scattered share above 0.01) is computed by the same formulas and its record carries the exceeded
    condition (``SampleEmission.validity``).
 
@@ -28,6 +31,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -46,7 +50,7 @@ from ..contracts.detection import (
     SampleExcitationShare,
 )
 from ..contracts.request import ValidationRequest
-from ..contracts.results import ObservationResult, ValidationResult
+from ..contracts.results import ObservationResult, SpectralPower, ValidationResult
 from ..errors import ExecutionOutcome, QuantityState
 from ..manifest import hash_exact
 from ..math.exact_trig import _LN10 as LN10, expm1
@@ -82,38 +86,69 @@ def _match(a: float, b: float) -> bool:
     return abs(a - b) <= WAVELENGTH_MATCH_NM
 
 
-def excitation_at(obs: ObservationResult, wavelength_nm: float) -> tuple[float | None, dict[str, float], str | None]:
-    """``(P_ex, power per source, why it is not known)`` of ``wavelength_nm`` on ``obs``."""
+@dataclass(frozen=True)
+class Excitation:
+    """The excitation power on a plane: known (``most_W`` ``None``), or between ``least_W`` and ``most_W``; ``by_source``: the traced
+    power each source delivers."""
+
+    least_W: float
+    most_W: float | None
+    by_source: dict[str, float]
+
+
+def _traced_excitation(obs: ObservationResult, wavelength_nm: float) -> tuple[SpectralPower, Excitation] | str:
+    """The spectral entry of ``wavelength_nm`` on ``obs`` and its excitation by the traced light alone, or why that is not known."""
 
     entry = next((e for e in obs.power_by_wavelength if _match(e.wavelength_nm, wavelength_nm)), None)
     if entry is None:
-        return None, {}, f"no source of the Project emits {wavelength_nm} nm, the excitation wavelength"
+        return f"no source of the Project emits {wavelength_nm} nm, the excitation wavelength"
     if entry.untraced_power_W is None:
         if obs.quantity_state is QuantityState.NOT_COMPUTED:
-            return None, {}, (f"whether the power of {wavelength_nm} nm arriving at the plane is complete was not computed: the "
-                              "evaluation did not run the plane bounds")
-        return None, {}, f"the power of {wavelength_nm} nm arriving at the plane is not established"
-    if not entry.complete or entry.power_W is None:
-        return None, {}, (f"the power of {wavelength_nm} nm arriving at the plane is not complete: {entry.untraced_power_W:.4g} W of it "
-                          "is not followed, or light the trace does not follow may reach the plane")
+            return (f"whether the power of {wavelength_nm} nm arriving at the plane is complete was not computed: the "
+                    "evaluation did not run the plane bounds")
+        return f"the power of {wavelength_nm} nm arriving at the plane is not established"
     arrivals = [a for a in obs.arrivals if _match(a.beam.wavelength_nm, wavelength_nm)]
     if any(a.power_out_of_scope_at for a in arrivals):
-        return None, {}, "the power of an excitation beam at the plane is out of model scope (power_out_of_scope_at)"
+        return "the power of an excitation beam at the plane is out of model scope (power_out_of_scope_at)"
     if any(line.power_out_of_scope_at for line in obs.sampled_light if _match(line.wavelength_nm, wavelength_nm)):
-        return None, {}, ("light scattered out of a beam whose power is out of model scope reaches the plane at the excitation wavelength "
-                          "(power_out_of_scope_at)")
-    if any(a.power_taken_before_upper_W is not None for a in arrivals):
-        return None, {}, "part of an excitation beam is taken before the plane by a bounded share: its power there is bounded, not known"
-    if any(a.detected_power_min_W is not None and a.detected_power_min_W < received_power_W(a) for a in arrivals):
-        return None, {}, "part of an excitation beam may miss the plane's active area: its power there is bounded, not known"
+        return ("light scattered out of a beam whose power is out of model scope reaches the plane at the excitation wavelength "
+                "(power_out_of_scope_at)")
     shares: dict[str, list[float]] = defaultdict(list)
-    for arrival in obs.arrivals:
-        if _match(arrival.beam.wavelength_nm, wavelength_nm):
-            shares[arrival.beam.source_id].append(received_power_W(arrival))
+    elsewhere = 0.0  # the most of the traced power that may not arrive
+    for arrival in arrivals:
+        if arrival.beam.power_W is None:  # (at most a stated power, which the plane's untraced power holds)
+            continue
+        received = received_power_W(arrival)
+        shares[arrival.beam.source_id].append(received)
+        least = received - min(received, arrival.power_taken_before_upper_W or 0.0)
+        if arrival.detected_power_min_W is not None:
+            least = min(least, arrival.detected_power_min_W)
+        elsewhere += received - least
     for line in obs.sampled_light:
         if line.crossing_count and _match(line.wavelength_nm, wavelength_nm):  # (a sampled zero adds no share)
             shares[line.source_id].append(line.power_W)
-    return entry.power_W, {source: math.fsum(values) for source, values in sorted(shares.items())}, None
+    by_source = {source: math.fsum(values) for source, values in sorted(shares.items())}
+    traced = entry.power_W or 0.0
+    if elsewhere > 0.0 and abs(math.fsum(by_source.values()) - traced) > EXCITATION_REPEAT_RTOL * traced:
+        return "excitation beams that interfere at the plane carry a share that may not arrive: its power there has no stated lower end"
+    return entry, Excitation(traced - min(traced, elsewhere), traced if elsewhere > 0.0 else None, by_source)
+
+
+def excitation_at(obs: ObservationResult, wavelength_nm: float) -> Excitation | str:
+    """The excitation of ``wavelength_nm`` on ``obs``, or why it has no two ends."""
+
+    found = _traced_excitation(obs, wavelength_nm)
+    if isinstance(found, str):
+        return found
+    entry, traced = found
+    if entry.complete and entry.power_W is not None:
+        return traced
+    if obs.power_upper_bound_W is None:
+        return (f"the power of {wavelength_nm} nm arriving at the plane is not complete: {entry.untraced_power_W:.4g} W of it is not followed, and "
+                "nothing bounds how much crosses the plane, since light may cross a plane that does not absorb again and again; an absorbing "
+                "excitation plane receives it once (behind the sample, where the emission has to come back past the plane)")
+    # (the bound is the plane's: what it holds beyond the traced light of every wavelength may all be excitation)
+    return replace(traced, most_W=(entry.power_W or 0.0) + max(0.0, obs.power_upper_bound_W - (obs.total_power_W or 0.0)))
 
 
 def absorbed_share(model: Any) -> float:
@@ -138,9 +173,13 @@ def model_validity(model: Any, instance_id: str) -> tuple[ValidityCheck, ...]:
     return (ValidityCheck(parameter=parameter, maximum=limit, observed=observed, within=False, at=(f"component {instance_id}",)),)
 
 
-def emission_record(model: Any, excitation_W: float, shares: dict[str, float], input_hash: str,
-                    resolution_W: float | None, instance_id: str = "") -> SampleEmission:
-    """The ``SampleEmission`` of ``model`` excited by ``excitation_W`` (module docstring)."""
+def emission_record(model: Any, excitation: Excitation, input_hash: str, resolution_W: float | None, instance_id: str = "") -> SampleEmission:
+    """The ``SampleEmission`` of ``model`` under ``excitation`` (module docstring)."""
+
+    excitation_W, most_W = excitation.least_W, excitation.most_W
+
+    def most(share: float) -> dict[str, float]:  # (a line's share of the excitation power -> the most it can carry)
+        return {} if most_W is None else {"power_max_W": most_W * share}
 
     wavelength = model.excitation.wavelength_nm
     rate = excitation_W / photon_energy_j(wavelength)
@@ -152,23 +191,24 @@ def emission_record(model: Any, excitation_W: float, shares: dict[str, float], i
             ratio = wavelength / line.wavelength_nm
             lines.append(SampleEmissionLine(wavelength_nm=line.wavelength_nm, photon_fraction=share,
                                             photons_per_excitation_photon=conversion, energy_ratio=ratio,
-                                            photon_rate_per_s=rate * conversion, power_W=excitation_W * conversion * ratio))
+                                            photon_rate_per_s=rate * conversion, power_W=excitation_W * conversion * ratio, **most(conversion * ratio)))
         extra = {"absorbed_fraction": absorbed, "quantum_yield": model.quantum_yield, "absorbed_power_W": excitation_W * absorbed}
         process, text = "FLUORESCENCE", FLUORESCENCE_MODEL
     else:
         for line, emitted, conversion in zip(model.raman_lines, model.wavelengths_nm, model.scattered_fractions):
             ratio = wavelength / emitted
             lines.append(SampleEmissionLine(wavelength_nm=emitted, raman_shift_cm1=line.shift_cm1, photons_per_excitation_photon=conversion,
-                                            energy_ratio=ratio, photon_rate_per_s=rate * conversion, power_W=excitation_W * conversion * ratio))
+                                            energy_ratio=ratio, photon_rate_per_s=rate * conversion, power_W=excitation_W * conversion * ratio,
+                                            **most(conversion * ratio)))
         extra = {}
         process, text = "RAMAN", RAMAN_MODEL
     return SampleEmission(
         process=process, model=text, excitation_observation_id=model.excitation.observation_id, excitation_wavelength_nm=wavelength,
         excitation_power_W=excitation_W, excitation_power_resolution_W=resolution_W, excitation_photon_rate_per_s=rate,
-        excitation_by_source=tuple(SampleExcitationShare(source_id=s, power_W=p) for s, p in shares.items()),
+        excitation_by_source=tuple(SampleExcitationShare(source_id=s, power_W=p) for s, p in excitation.by_source.items()),
         excitation_input_hash=input_hash, lines=tuple(lines), emitted_power_W=math.fsum(line.power_W for line in lines),
         emitted_photon_rate_per_s=math.fsum(line.photon_rate_per_s for line in lines), validity=model_validity(model, instance_id),
-        **extra)
+        **({} if most_W is None else {"excitation_power_max_W": most_W}), **extra)
 
 
 def emitter_of(component: EngineeringComponentSnapshot, model: Any, record: SampleEmission) -> EngineeringComponentSnapshot:
@@ -200,9 +240,11 @@ def _lock_in_shares(lock_in: Any, records: dict[str, SampleEmission]) -> tuple[M
     named = set(lock_in.modulation.source_ids)
     sources = [ModulatedSource(source_id=s, fraction=1.0) for s in lock_in.modulation.source_ids]
     for instance_id, record in records.items():
-        if instance_id in named or record.excitation_power_W <= 0.0:
+        # (of the traced excitation: with an upper end beside it, the light that may add is not counted in either)
+        excited_W = record.excitation_power_W if record.excitation_power_max_W is None else math.fsum(s.power_W for s in record.excitation_by_source)
+        if instance_id in named or excited_W <= 0.0:
             continue
-        share = math.fsum(s.power_W for s in record.excitation_by_source if s.source_id in named) / record.excitation_power_W
+        share = math.fsum(s.power_W for s in record.excitation_by_source if s.source_id in named) / excited_W
         if share > 0.0:
             sources.append(ModulatedSource(source_id=instance_id, fraction=min(share, 1.0)))
     return tuple(sources)
@@ -259,12 +301,11 @@ def complete_request(project: Any, request: ValidationRequest, *, engine_state: 
             if failed or obs is None:
                 problems.append(_refusal(instance_id, model, "the trace of the Project's other sources did not complete"))
                 continue
-            power, shares, why = excitation_at(obs, model.excitation.wavelength_nm)
-            if why is not None:
-                problems.append(_refusal(instance_id, model, why, obs.quantity_state))
+            excitation = excitation_at(obs, model.excitation.wavelength_nm)
+            if isinstance(excitation, str):
+                problems.append(_refusal(instance_id, model, excitation, obs.quantity_state))
                 continue
-            records[instance_id] = emission_record(model, power, shares, input_hash, obs.power_sampling_resolution_W,  # type: ignore[arg-type]
-                                                   instance_id)
+            records[instance_id] = emission_record(model, excitation, input_hash, obs.power_sampling_resolution_W, instance_id)
         if problems:
             raise LocalRunError(problems)
         components = [emitter_of(c, samples[c.instance_id], records[c.instance_id]) if c.instance_id in records else c
@@ -287,13 +328,17 @@ def check_excitation(request: ValidationRequest, result: ValidationResult) -> No
         if record is None:
             continue
         obs = observations.get(record.excitation_observation_id)
-        power = None if obs is None else excitation_at(obs, record.excitation_wavelength_nm)[0]
-        expected = record.excitation_power_W
-        if power is None or abs(power - expected) > EXCITATION_REPEAT_RTOL * max(abs(expected), abs(power)):
+        found = "the plane is not in the run" if obs is None else _traced_excitation(obs, record.excitation_wavelength_nm)
+        # (the emission's own light opens the plane's bound: what may add to the excitation is read from its own wavelength)
+        power = None if isinstance(found, str) else found[1].least_W
+        may_add = 0.0 if isinstance(found, str) or found[0].complete else found[0].untraced_power_W or 0.0
+        expected, most = record.excitation_power_W, record.excitation_power_max_W
+        if (power is None or abs(power - expected) > EXCITATION_REPEAT_RTOL * max(abs(expected), abs(power))
+                or may_add > 0.0 and (most is None or (found[0].power_W or 0.0) + may_add > most * (1.0 + EXCITATION_REPEAT_RTOL))):
             problems.append(LocalRunProblem(
                 LocalRunErrorCode.SAMPLE_EXCITATION_NOT_KNOWN,
-                f"the run with the samples' emission delivers {power!r} W of {record.excitation_wavelength_nm} nm to observation "
-                f"{record.excitation_observation_id}, the excitation trace {expected!r} W (the trace budget or the emission changed "
+                f"the run with the samples' emission delivers {power!r} W ({may_add!r} W more may arrive) of {record.excitation_wavelength_nm} nm to observation "
+                f"{record.excitation_observation_id}, the excitation trace {expected!r} W{'' if most is None else f' to {most!r} W'} (the trace budget or the emission changed "
                 f"the excitation's trace): the emission of sample {component.instance_id} is not known",
                 f"component {component.instance_id}",
                 {"observation_id": record.excitation_observation_id, "wavelength_nm": record.excitation_wavelength_nm,

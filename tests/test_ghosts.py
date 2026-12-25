@@ -254,9 +254,9 @@ def double_gauss():
 
 def test_a1_like_double_gauss_lists_its_strongest_ghosts_with_focus_order_and_relative_power(double_gauss):
     results, doc = double_gauss
-    # the steep inner faces leave most ghost beams without a valid Gaussian state: there the reflectance is bounded over the
-    # beam's pupil rays only, so the bound is not proven (NOMINAL) and each line counts those ghost-surface meetings
-    assert doc.execution.complete and not doc.completeness.proven
+    # the steep inner faces leave most ghost beams without a valid Gaussian state: the bound follows their light in cells and is
+    # proven all the same
+    assert doc.execution.complete and doc.completeness.proven
     surfaces = 10  # the double Gauss's refracting faces (two of them cemented)
     for field in ("SRC", "FIELD1"):
         line = f"{field}#0."
@@ -283,8 +283,11 @@ def test_a1_like_double_gauss_lists_its_strongest_ghosts_with_focus_order_and_re
                 # a ghost whose paraxial Gaussian beam is not valid keeps its ray focus and states why its waist is not given
                 assert waist.state is QuantityState.KNOWN or (waist.state is QuantityState.OUT_OF_MODEL_SCOPE and waist.reason.startswith("GAUSSIAN_"))
         bound = doc.quantity(line + "unlisted_power_upper_relative_to_primary")
-        assert bound.state is QuantityState.BOUNDED and bound.interval.kind.value == "NOMINAL" and bound.interval.upper >= bound.value > 0.0
-        assert doc.arrays[line + "completeness"]["ghost_surface_meetings_with_sampled_angles"] > 0
+        # (a worst case, and a loose one: most ghosts spread so far between the ten faces that they may meet any of them)
+        assert bound.state is QuantityState.BOUNDED and bound.interval.kind.value == "PROVEN" and bound.interval.upper >= bound.value > 0.0
+        completeness = doc.arrays[line + "completeness"]
+        assert completeness["ghost_surface_meetings_with_sampled_angles"] == 0
+        assert doc.quantity(line + "unlisted_power_upper_relative_to_line").interval.upper < 0.5
     assert any(_q(doc, row, "waist_offset_x_mm", LINE).state is QuantityState.OUT_OF_MODEL_SCOPE for row in _rows(doc, LINE)
                if row["reaches_image_plane"])
     assert "PASS" not in json.dumps(doc.model_dump(mode="json", by_alias=True))
@@ -447,6 +450,39 @@ def test_ghosts_of_coated_windows_used_inside_their_range_carry_no_model_scope(w
     numbers = [q for q in doc.quantities if q.value is not None]
     assert numbers and all(q.state in (QuantityState.KNOWN, QuantityState.BOUNDED) and q.value_basis is None for q in numbers)
     assert "model_scope" not in doc.arrays
+
+
+def test_a_finding_on_another_line_leaves_a_ghost_at_the_same_element_alone(tmp_path):
+    """W1 stands at 45 deg to SRC and sends a reflection up to W3, which it meets head on, inside its coating's 0-10 deg, and
+    whose reflection comes back down onto ``image``. OTHER crosses W3 at 20 deg and leaves the scene, so its finding lists no
+    light: it says nothing of SRC's ghosts, whose own beam never met W3."""
+
+    from local_helpers import quat_multiply, turn_about_z
+
+    def window(name: str, **coating) -> dict:
+        return json_api.build_native_model("plate.window", {"material": {"constant_index": "1.5", "valid_band_nm": ["400", "900"]}, "thickness_mm": "3",
+                                                            "diameter_mm": "12.7", "model_id": name, **coating})
+
+    def turned(degrees: float):
+        return quat_multiply(turn_about_z(math.cos(math.radians(degrees / 2.0)), math.sin(math.radians(degrees / 2.0))), ALONG_X)
+
+    bare, coated = window("bare"), window("coated", ar_coating={"reflectance": str(COATING_R), "valid_aoi_deg": [0, 10]})
+    document = with_models(project([source(position=(-50.0, 0.0, 0.0), wavelength_nm=632.8, waist_mm=0.5),
+                                    source("OTHER", position=(-30.0 * math.tan(math.radians(20.0)), 60.0, 0.0), wavelength_nm=632.8, waist_mm=0.5,
+                                           quaternion=turned(-70.0)),
+                                    declared_component("W1", "window", "bare", (0.0, 0.0, 0.0), turned(-45.0)),
+                                    declared_component("W3", "window", "coated", (0.0, 30.0, 0.0), turned(90.0))],
+                                   [plane("image", (0.0, -30.0, 0.0), turned(-90.0), radius_mm=8.0)]),
+                           [bare["optical_model"], coated["optical_model"]], bare["model_materials"], coated["model_coatings"], design_intent="OPTICAL_SYSTEM")
+    run = run_optical_project(document, catalog=None, output_dir=str(tmp_path / "run"))
+    findings = [i for i in run.model_scope_issues if i.code == AOI_OUTSIDE]
+    assert {i.instance_id for i in findings} == {"W3"} and all(not i.affected_arrivals for i in findings)
+    doc = load_run(str(tmp_path / "run")).ghosts("image")
+    at_w3 = [row for row in _rows(doc) if any(s.startswith("W3/") for s in row["bounce_surfaces"])]
+    assert any(row["reaches_image_plane"] for row in at_w3)
+    for row in at_w3:
+        for quantity in map(doc.quantity, row["quantities"]):
+            assert quantity.value is None or (quantity.state is QuantityState.KNOWN and quantity.value_basis is None), quantity.quantity_id
 
 
 def test_a_ghost_that_bounces_at_an_element_a_finding_names_carries_its_check_on_a_plane_before_that_element(tmp_path):

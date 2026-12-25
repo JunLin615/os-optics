@@ -1945,8 +1945,14 @@ usually just before it) and the excitation's vacuum wavelength `lambda_ex`.
 
 1. The Project without the samples' emission and without targets is traced (the excitation trace, identified by
    `excitation_input_hash`). The power `P_ex` of `lambda_ex` arriving at the plane is read from `power_by_wavelength` (every
-   source that emits `lambda_ex` adds; the other wavelengths do not excite the sample). It must be a known quantity: complete,
-   with no beam of it out of model scope, bounded only or partly beside the active area. Otherwise the Project is refused
+   source that emits `lambda_ex` adds; the other wavelengths do not excite the sample). It is known, or lies between two ends:
+   the light the trace does not follow, such as the reflections between the faces of a lens before the sample, may arrive too, up to
+   the plane's `power_upper_bound_W`, and a share taken before the plane or beside its active area may not. The emission is linear in
+   `P_ex`, so it is traced from the least excitation (`excitation_power_W`); what the rest may add (`excitation_power_max_W`,
+   `power_max_W` of each line) is part of the emission line's input and booked as the ledger's `SOURCE_NOT_DERIVED`, power of unknown fate.
+   Every reading of the emission is then a lower bound with that part named in its `value_basis`; an excitation that may be 0 traces no
+   emission and leaves the emission's planes undecided up to that power. Where nothing bounds the excitation from above (light that may
+   cross a transparent plane again and again; an absorbing excitation plane receives it once), or a beam of it is out of model scope, the Project is refused
    with `SAMPLE_EXCITATION_NOT_KNOWN` (`details`: `observation_id`, `wavelength_nm`, `quantity_state`): the emission is never
    guessed. A source that emits no `lambda_ex` is refused the same way; light that does not reach the plane is a known zero,
    and the sample then emits nothing.
@@ -3211,23 +3217,37 @@ image side; `BACKWARD`: an odd order, back toward the source), its end, and the 
 **Completeness.** Every piece of a line's light the ghost trace does not follow is entered with its power where it leaves the traced beams: reflections beyond the bounce order
 (`BOUNCE_LIMIT`), ghost reflections at or below `relative_power_floor` of the line's input (default 1e-9; `BELOW_FLOOR`), light the ghost budget leaves untraced, a whole source line
 included (`PATH_BUDGET`), paths ended outside the model and source lines not launched (`OUT_OF_MODEL`), light a rough surface or a scattering medium scatters (`SURFACE_SCATTER`,
-`BULK_SCATTER`: `SCATTERED`), light an element's response model does not deliver (`UNMODELLED_RESPONSE`), other untraced light (light beside an element, a coating's transmission:
+`BULK_SCATTER`: `SCATTERED`), light that may leave the path the trace follows (`OFF_PATH`, below), light an element's response model does not deliver (`UNMODELLED_RESPONSE`), other untraced light (light beside an element, a coating's transmission:
 `UNTRACED_<kind>`), and the enumerated ghost paths beyond `max_listed` per line (`NOT_LISTED`, at the power they were born with). A passive system never raises a beam's power, so
 the sum (at most the line's input: the pieces are disjoint parts of its light) bounds the power every unlisted ghost brings to any plane (`completeness.unenumerated_power_upper_W`;
 per line `unlisted_power_upper_relative_to_line` and `_to_primary`, `BOUNDED`, with the trace's own powers of the pieces as the nominal value). Each piece's bound undoes the
-single-line approximations on its way. Past a geometric pupil-sample cut: the light past an aperture is at most the light that met it. At each ghost surface the trace applies the
-chief ray's reflectance and transmittance to the whole beam, and the beam's mean reflectance exceeds the chief ray's where the reflectance is convex in the angle (1.1 to 2 times for
-cones of NA 0.3 to 0.5 at 45 to 60 deg); the bound takes instead an upper bound on the beam's mean over its light. The paraxial Gaussian beam's position and direction are Gaussian
-(its plane-wave spectrum has the far-field half angle `θ0` at every distance), so the light within `ρ` whitened radii of its centre meets a plane within `ρ θ0` of the chief ray's
-angle of incidence, and a sphere of radius `R` at normals whose angle to the chief ray's line has its sine within `(ρ w + 2 ρ θ0 R) / R` of the chief ray's (`w` the beam radius).
-Shell by shell (`ρ` = 0.25 to 6 in steps of 0.25) the bound adds the shell's share times the largest coefficient over those angles and both polarizations (a bare face's s reflectance
-at the widest angle and 1 from the critical angle on; for the transmittance 1 less the smallest p reflectance, 0 where Brewster's angle is inside; a coating's largest reflectance and
-transmittance over its table), and counts the light beyond whole. That bound is `PROVEN` under the stated model (every other interaction acts on the whole beam with its chief ray's
-coefficients, as in the run). A beam without a valid Gaussian state, an annular beam or a sag surface has no stated distribution of angles: there the bound takes the mean, over its
-live pupil rays (equal-power samples), of each ray's larger coefficient at its own angle -- a sampled value -- and every piece after such a face makes the line's interval `NOMINAL`
-(not proven; `completeness.proven` false; each line's `completeness` array counts the ghost-surface meetings with sampled angles). It bounds power, not irradiance: a weak ghost may
-focus. Light whose power the trace does not know (`POWER_NOT_KNOWN`, behind a grating without a response) is listed without a bound, and the bound is then not `proven`. The bound
-covers every plane, so on an image plane it also counts light travelling back toward the source.
+single-line approximations on its way: the trace applies the chief ray's reflectance and transmittance to the whole beam, and the beam's mean reflectance exceeds the chief ray's
+where the reflectance is convex in the angle (1.1 to 2 times for cones of NA 0.3 to 0.5 at 45 to 60 deg).
+
+*The light in cells* (`os_optics/results/ghost_cells.py`). A paraxial Gaussian beam's light is a Gaussian in position and direction together: on each axis a ray lies `X w0` off the
+waist with the slope `T θ0`, `X` and `T` independent with the densities `exp(-2 X²)` and `exp(-2 T²)`. At the source (valid Gaussian state) that distribution is cut into 1344 cells: 28
+rings times 48 sectors, to 4 whitened radii, of the resolved coordinates (direction where the first surface lies beyond the Rayleigh range, else position), the other two free
+within 4 radii; the `2 exp(-32)` beyond is added to the bound. A cell is a centre ray, a radius `a` and an angle `b` that hold all its rays. The centre ray is traced through the actual
+surfaces, and `a` and `b` grow by bounds that hold for every ray of the cell. After a length `L` a ray passes within `δ = a + L b`. On a surface whose unit normal turns by at most `K` per
+mm (0 for a plane, `1/R` for a sphere, the largest second derivative of the sag for a conic or an even asphere), met by the centre ray at the angle `θ`, every ray meets a normal within
+`ψ = asin(sin(θ + b) + K δ) - (θ + b)` of the centre's, at an angle of incidence within `b + ψ` of the centre's and within `δ / cos(θ + b + ψ/2)` of its hit. A reflection leaves the
+angle `b + 2 ψ`, a refraction the angle `max(m, m c) b + |1 - m c| ψ` (`m = n1/n2`, `c = cos i / cos t` at the largest angle). None of this needs a valid Gaussian state behind the source.
+
+Each cell carries the most power its light can have: at every ghost surface it is multiplied by the largest coefficient of either polarization over the cell's own angles (a bare
+face's s reflectance at the widest angle and 1 from the critical angle on; for the transmittance 1 less the smallest p reflectance, 0 where Brewster's angle is inside; a coating's
+largest reflectance and transmittance over its table), and an aperture takes nothing from a cell that may pass it in part. A medium takes extinction from a cell over the shortest
+way of its rays, and the light it scatters is bounded over the longest. A piece's bound is the sum over the cells. Light that may
+leave the path the trace follows is entered whole (`OFF_PATH`): a cell that may pass beside the surface, meet another surface's clear aperture first, meet the surface it left again, be
+totally reflected where the chief ray is refracted (or the other way round), or whose rays the bounds above no longer hold together. A branch adds at most the power it was born with, so a
+wider enumeration never raises the bound. Behind an element that has no such bound (a grating or other diffractive face, a modulator, a gradient-index medium, a crystal, a tabulated
+thin lens) the cells are cut anew from the beam's Gaussian state there; without a valid state its light is entered whole. A two-variable (freeform) shape and an axicon have no `K`:
+their light is entered whole too.
+
+That bound is `PROVEN` under the stated model: rays of a Gaussian beam (light diffracted at an aperture's edge is not part of it), and every other interaction acting on the whole beam
+with its chief ray's coefficients, as in the run. It is `NOMINAL`, with the reason in the quantity's message, where the light met a crystal's face (its waves split) or the face of a gradient-index medium
+(its index differs from ray to ray): those keep the chief ray's coefficients, `completeness.proven` is false, and each line's `completeness` array counts those meetings
+(`ghost_surface_meetings_with_sampled_angles`). It bounds power, not irradiance: a weak ghost may focus. Light whose power the trace does not know (`POWER_NOT_KNOWN`, behind a grating
+without a response) is listed without a bound, and the bound is then not `proven`. The bound covers every plane, so on an image plane it also counts light travelling back toward the source.
 
 **Sampled powers.** A ghost or primary power on the geometric pupil-sample basis states its sampling resolution (`convergence.resolution`, in the quantity's units; a ratio's from
 both of its powers) and its message says so; a ratio whose primary power is not resolved from zero is `UNKNOWN` (`SAMPLING_NOT_RESOLVED`).
@@ -3244,7 +3264,9 @@ beam-averaged reflectance (an independent integral over its plane-wave spectrum,
 a plate of bulk-scattering glass (87 % of the line scattered) and a rough face: the scattered light enters the bound and is listed in `not_followed` with the reason `SCATTERED`; two windows with a stated 0.5 % coating -- the `N (N - 1) / 2 = 6` two-bounce ghosts at `R² T^(2 (i - j - 1))` (1e-9); a biconvex singlet's
 two-surface ghost focus against the paraxial trace of the folded path (refract, reflect, reflect, refract; signed indices) within 0.02 mm of 36 mm, its Gaussian waists likewise; a cut
 ghost budget (`PARTIAL`, `PATH_BUDGET`, its bound covering every ghost it did not list). The double-Gauss fixture (about F/3) on axis and at 5°: every two-bounce ghost listed with its
-focus, order and relative power (the strongest about 0.3 % of the primary), the ghosts whose Gaussian state the steep inner faces invalidate keeping their ray focus. Not validated:
+focus, order and relative power (the strongest about 0.3 % of the primary), the ghosts whose Gaussian state the steep inner faces invalidate keeping their ray focus. The bound of fast light (`tests/test_ghost_cells.py`): an uncoated f/1.5 biconvex singlet whose Gaussian beam no face keeps valid,
+against an independent ray count (40000 rays of the Gaussian beam through two spheres, each with its own polarization and Fresnel coefficients, the light beside the lens included) at
+bounce orders 1 to 4, and against its own wider enumerations; rays drawn at random inside each cell stay inside it through spheres and aspheres. Not validated:
 any design against an external ghost-focus program or a measurement.
 
 **Not modelled.** The ghosts of scattered light (bounded, not enumerated), diffraction of a ghost at an aperture edge, coherence between a ghost and the primary light, polychromatic ghost images (one line at a time), the
@@ -3292,8 +3314,10 @@ polarization of it. The scatter leaves from the chief-ray hit point: the footpri
 description holds where it is small against the distances to what the light reaches). Measured BSDF tables, ABg / Harvey laws,
 volume single scattering (Henyey-Greenstein emission along the path) and multiple bulk scattering are not modelled; a `bsdf` other than
 `LAMBERTIAN` / `COSINE_POWER` is refused. The scattered rays are held to the published models of the elements they meet like an
-extended emitter's (wavelength, coating and angle ranges, data ranges where they stop; not the edge and body checks, which a diffuse law
-meets by design): a model-scope finding lists the event's line on the planes its rays cross (`affected_sampled_lines`), and so does a
+extended emitter's (wavelength, coating and angle ranges, data ranges where they stop, light that leaves an element through its edge or crosses
+its body in air); the scattering element's own edges and body are left out, since a diffuse law lights them by design. One ray outside a
+coating's angles is enough for a finding, because its power behind that coating is not known. A model-scope finding lists the event's line on the
+planes whose active area its rays cross behind the element (`affected_sampled_lines`), and so does a
 finding on a beam the light scatters out of behind the point of the finding (`RESULTS_AND_EXPORT.md`).
 
 **Validated** (`tests/test_surface_and_bulk_scatter.py`, 4096 rays, absolute 0.004 of the scattered power, set before the first run):
@@ -4256,6 +4280,11 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   that passes beside the area already gives a plane the whole beam (`PARTIAL_CROSSING`), the direct crossing is not added again. Reference
   (`tests/test_past_active_area.py`): the same beam on a centred detector of 0.75 / 1.0 / 1.4 mm radius leaves
   `exp(-2 r^2 / w^2)` of its power, 11 uW / 0.34 uW / 0.15 nW, and the plane behind reads a bound within 2 % above it.
+  Behind a central obstruction the annulus is bounded by the unobstructed beam's light on the surface. A probe's light (a ghost's) is followed
+  the same way and counts under the probe's own kind, e.g. `UNTRACED_REFLECTION` with the surface that made the ghost, as its partial
+  crossings do. Reference (`tests/test_probe_turned_light.py`, the Gaussian integrated over the mirror): a mirror of 1 mm radius
+  whose centre lies 1.0 / 1.4 mm beside a window's 41 uW ghost turns 4.4 / 0.099 uW of it, and the plane it turns them to reads a
+  bound of 10.2 / 0.39 uW. An annulus behind a 0.25 mm obstruction, 1.4 / 1.6 mm from the mirror's centre: 2.2 / 0.14 uW, bound 6.2 / 0.47 uW.
   The light left out as negligible still bounds a plane's
   power targets, the one case of a plane with no traced arrival graded on a bound (`quantity_state` `BOUNDED`): `power_W` from 0 to its
   power on an absorbing plane, on a transparent one to its power times its open paths' crossings of the plane (at least

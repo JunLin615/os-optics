@@ -24,7 +24,7 @@ from .quadrature import CartesianGrid
 Array = NDArray[np.float64]
 CArray = NDArray[np.complex128]
 
-#: Most products (points x sphere samples) held in memory at once by ``at_points``.
+#: Most products (points x sphere samples) held in memory at once by the direct sums and by ``scattered_on_grid``.
 CHUNK_PRODUCTS = 1 << 21
 
 
@@ -67,11 +67,17 @@ def scattered_on_grid(k: float, directions: Array, amplitudes: CArray, a: Array,
     """``sum_j A_cj exp(i k (s_tj a + s_sj b))`` (C, len(b), len(a)) of sphere samples at scattered directions: ``directions``
     (2, J) their transverse components along the plane's two axes, ``amplitudes`` (C, J) the weighted fields (the solid angle,
     the pupil phase and any prefactor included). The exponent is linear in ``a`` and ``b`` apart, so the sum is two matrix
-    products, whatever the samples' layout."""
+    products, whatever the samples' layout. The samples are added in blocks, so the memory does not grow with their number."""
 
-    mx = np.exp(1j * k * np.outer(directions[0], a))
-    my = np.exp(1j * k * np.outer(b, directions[1]))
-    return np.stack([my @ (amplitudes[c][:, None] * mx) for c in range(len(amplitudes))])
+    out = np.zeros((len(amplitudes), b.size, a.size), dtype=np.complex128)
+    block = max(1, CHUNK_PRODUCTS // max(a.size, b.size, 1))
+    for start in range(0, directions.shape[1], block):
+        part = slice(start, start + block)
+        mx = np.exp(1j * k * np.outer(directions[0, part], a))
+        my = np.exp(1j * k * np.outer(b, directions[1, part]))
+        for c, field in enumerate(amplitudes):
+            out[c] += my @ (field[part, None] * mx)
+    return out
 
 
 def scattered_at_points(k: float, directions: Array, amplitudes: CArray, a: Array, b: Array) -> CArray:

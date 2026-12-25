@@ -204,7 +204,8 @@ os-optics results ghosts run-focus --monitor focal_plane
 ```
 
 `results imaging` 给出像面上每个视场的点扩散函数、MTF 和环围能量。`results ghosts` 列出透镜和窗口
-表面反射形成的鬼像，并给出未列出鬼像光功率的上界。两条命令默认都输出 `opensci.analysis_result`
+表面反射形成的鬼像，并给出未列出鬼像光功率的上界。该上界按最坏情况估计：若系统含有许多大孔径面，它可能远高于实际光功率；
+`completeness.proven` 说明该上界是否已得到证明。两条命令默认都输出 `opensci.analysis_result`
 JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效性检查及完整性说明。
 
 要查看 50 或 100 线对/毫米处的 MTF，可在 `results imaging` 后加 `--format text`。

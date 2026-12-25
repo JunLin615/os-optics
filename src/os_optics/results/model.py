@@ -799,26 +799,32 @@ class RunResults:
         if report is None:
             return {"available": False}
         doc = report.model_dump(mode="json")
-        recorded_scope = _object(self._facts().get("status")).get("model_scope_issues")
-        scope = _objects(recorded_scope)
-        scoped = isinstance(recorded_scope, list) and all(isinstance(issue.get("affected_element_ids"), list) for issue in scope)
-        def applicability(issues):
-            return {"state": "OUT_OF_MODEL_SCOPE" if issues else "NO_RECORDED_LIMITATION" if scoped else "UNRECORDED",
-                    "issue_codes": sorted({i["code"] for i in issues})}
         for row in [*doc["surfaces"], *doc["elements"]]:
-            issues = [i for i in scope if row["element_id"] in (i.get("affected_element_ids") or ())]
-            row["local_model_applicability"] = applicability(issues)
-            row["model_scope_issues"] = issues
+            row["local_model_applicability"], row["model_scope_issues"] = self._element_applicability(row["element_id"])
             for rating in row.get("ratings", ()):
-                rating["local_model_applicability"] = applicability(issues)
+                rating["local_model_applicability"] = self._element_applicability(row["element_id"])[0]
         if element is not None:
             if element not in {e.element_id for e in report.elements}:
                 raise ResultsError(ELEMENT_NOT_FOUND, f"no optical element {element!r} in this run; elements: "
                                                       f"{[e.element_id for e in report.elements]}")
             doc["surfaces"] = [s for s in doc["surfaces"] if s["element_id"] == element]
             doc["elements"] = [e for e in doc["elements"] if e["element_id"] == element]
-        selected_scope = scope if element is None else [i for i in scope if element in (i.get("affected_element_ids") or ())]
-        return {"available": True, **doc, "local_model_applicability": applicability(selected_scope), "model_scope_issues": selected_scope}
+        applicability, issues = self._element_applicability(element)
+        return {"available": True, **doc, "local_model_applicability": applicability, "model_scope_issues": issues}
+
+    def _element_applicability(self, element: str | None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """``({"state", "issue_codes"}, the findings)``: whether light the run's model-scope findings qualify meets ``element``
+        (any element when ``None``). ``UNRECORDED``: the run does not say which elements a finding reaches."""
+
+        recorded = _object(self._facts().get("status")).get("model_scope_issues")
+        scope = _objects(recorded)
+        scoped = isinstance(recorded, list) and all(isinstance(issue.get("affected_element_ids"), list) for issue in scope)
+        issues = scope if element is None else [i for i in scope if element in (i.get("affected_element_ids") or ())]
+        return {"state": "OUT_OF_MODEL_SCOPE" if issues else "NO_RECORDED_LIMITATION" if scoped else "UNRECORDED",
+                "issue_codes": sorted({i["code"] for i in issues})}, issues
+
+    def _element_scope(self, element: str) -> dict[str, Any]:
+        return self._element_applicability(element)[0]
 
     def grating_orders(self, element: str | None = None) -> list[dict[str, Any]]:
         """Every diffraction order of every beam's pass through a grating (``GratingOrderResult``), optionally for one
@@ -1034,7 +1040,8 @@ class RunResults:
         """Per FLUORESCENCE / RAMAN sample: how its emission follows from its excitation -- the excitation plane and wavelength, the
         power delivered there (and by which sources), the absorbed share and quantum yield or the Raman conversion, and per line
         its photons per excitation photon, energy ratio, photon rate and power -- as the Engine input records it
-        (``contracts/detection.py`` ``SampleEmission``), with the emitter's collection at each plane (``sampled_light``). Empty
+        (``contracts/detection.py`` ``SampleEmission``; ``excitation_power_max_W`` and each line's ``power_max_W`` where the excitation lies
+        between two ends), with the emitter's collection at each plane (``sampled_light``). Empty
         for a run without samples, or a bare Engine result without its request."""
 
         self._need("sample_emission")
@@ -1227,8 +1234,8 @@ class RunResults:
             "sampled-light": lambda: sampled_light_rows(self._scoped_observations(), monitor),
             "sampled-crossings": lambda: sampled_crossing_rows(self._scoped_observations(), monitor),
             "metrics": lambda: metric_rows(metric_descriptors()),
-            "exposures": lambda: exposure_rows(self.result, self._element(filters.get("element"))),
-            "power-ratings": lambda: power_rating_rows(self.result, self._element(filters.get("element"))),
+            "exposures": lambda: exposure_rows(self.result, self._element(filters.get("element")), self._element_scope),
+            "power-ratings": lambda: power_rating_rows(self.result, self._element(filters.get("element")), self._element_scope),
             "grating-orders": lambda: grating_order_rows(self.result, self._element(filters.get("element"))),
             "nonlinear": lambda: nonlinear_rows(self.result, self._element(filters.get("element"))),
         }[kind]()
