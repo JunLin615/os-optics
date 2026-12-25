@@ -39,6 +39,7 @@ from . import bounds, obstruction, pupil_cells
 
 if TYPE_CHECKING:
     from ..propagation.straight import StraightPropagation
+    from .beside import LightBeside
     from .obstruction import Obstruction
     from .pupil_cells import PupilCells
 
@@ -333,6 +334,7 @@ class ApertureClipping:
     keep_faint: bool
     pupil_cells: PupilCells
     straight: StraightPropagation
+    light_beside: LightBeside
 
     def apply(self, pk: _Packet, surf: SurfaceG, h: Hits, plane_normal: Array, chief_cos: float,
               p_in: float, central: Obstruction) -> tuple[Hits, Array, float] | str:
@@ -390,6 +392,7 @@ class ApertureClipping:
                         return term
                 pk.alive = pk.alive & ~pup_out
             if apertures.bounded(surf.aperture) and pk.gstate.valid and not pk.chief_obstructed:
+                beside = 0.0  # (the share of the beam that goes on beside the element as a traced branch)
                 ap_u, ap_v, ap_cos = aperture_frame(self.cfg, surf, h, chief_cos)
                 frac = transmission_fraction(pk.gstate, surf.aperture, (float(h.u[0]), float(h.v[0])), ap_u, ap_v,
                                              ap_cos, cfg, self.quad_rule)
@@ -400,7 +403,7 @@ class ApertureClipping:
                         return ZERO_POWER
                     frac = 1.0
                 else:
-                    self.spill_beside(pk, surf, h, chief_cos, pk.gstate, p_in, frac)
+                    beside = self.spill_beside(pk, surf, h, chief_cos, pk.gstate, p_in, frac)
                 pk.gstate, code = (pk.gstate, None) if surf.facet is not None else mark_truncation(pk.gstate, 1.0 - frac, cfg)
                 if code is not None:
                     status = Status.OUT_OF_MODEL_SCOPE if code is ErrorCode.GAUSSIAN_SEVERE_TRUNCATION else Status.WARNING
@@ -412,7 +415,7 @@ class ApertureClipping:
                     pk.jones = pk.jones.copy()
                     pk.jones[0] = pk.jones[0] * math.sqrt(max(frac, 0.0))
                     quantum = cfg.power_ledger_fraction_resolution
-                    self.accounting.flow(pk, SINK_APERTURE_TRUNCATION, p_in * round((1.0 - frac) / quantum) * quantum, surf, "aperture")
+                    self.accounting.flow(pk, SINK_APERTURE_TRUNCATION, p_in * round((1.0 - frac - beside) / quantum) * quantum, surf, "aperture")
                 if self.accounting.spent(pk):
                     self.paths.end_event(pk, "zero_power")
                     return ZERO_POWER
@@ -424,19 +427,25 @@ class ApertureClipping:
         return h, plane_normal, chief_cos
 
     def spill_beside(self, pk: _Packet, surf: SurfaceG, h: Hits, chief_cos: float, gstate: GState, p_in: float,
-                      opening_fraction: float) -> None:
+                      opening_fraction: float) -> float:
         """The part of a beam whose chief ray passes a clear aperture that falls beyond the element's support (clear
         aperture grown by the mount ring, or the outline): it passes beside the element, booked inside
         ``APERTURE_TRUNCATION`` but going on physically (``UntracedBranch``). Only for light travelling in the element's
         surround: inside the element's own body (a lens's glass) the part beyond the support meets the element's edge or
-        mount, an ordinary known loss like the main beam's (booked ``APERTURE_TRUNCATION``, no branch)."""
+        mount, an ordinary known loss like the main beam's (booked ``APERTURE_TRUNCATION``, no branch).
+
+        Beside a lens inside the beam that light goes on as a traced branch instead (``LightBeside``). Returns the share of the
+        beam's power that branch takes along (0: none): the caller books it nowhere."""
         if not gstate.valid:
-            return
+            return 0.0
         if pk.medium in self.interior.get(surf.owner_id, ()):
-            return
+            return 0.0
         support = support_of(surf)
         if not apertures.bounded(support):
-            return
+            return 0.0
+        traced = self.light_beside.go_on(pk, surf, h, p_in)
+        if traced > 0.0:
+            return traced
         ap_u, ap_v, ap_cos = aperture_frame(self.cfg, surf, h, chief_cos)
         centre = (float(h.u[0]), float(h.v[0]))
         # (at most this much passes beside the support)
@@ -446,9 +455,10 @@ class ApertureClipping:
                 self.accounting.branch(pk, SINK_APERTURE_TRUNCATION, surf, pk.d[0], gstate, beyond_W)
             else:
                 self.accounting.leave_out(pk, beyond_W)
-            return
+            return 0.0
         beside = beyond_share(self.cfg, self.quad_rule, gstate, support, centre, ap_u, ap_v, ap_cos)
         self.accounting.branch(pk, SINK_APERTURE_TRUNCATION, surf, pk.d[0], gstate, beside * p_in)
+        return 0.0
 
     def annulus_through_aperture(self, pk: _Packet, surf: SurfaceG, h: Hits, chief_cos: float) -> str | None:
         """An obstructed packet meets a surface with its reference axis: the annulus passes the clear aperture only when
@@ -506,7 +516,10 @@ class ApertureClipping:
                                         self.quad_rule)
         # (its pupil rays: those inside the opening)
         self.accounting.branch(pk, SINK_CLIPPED, surf, pk.d[0], pk.gstate, opening * p_in, alive=pk.alive & h.inside)
-        self.spill_beside(pk, surf, h, chief_cos, pk.gstate, p_in, opening)
+        beside = self.spill_beside(pk, surf, h, chief_cos, pk.gstate, p_in, opening)
+        if beside > 0.0:  # (the path ends here with the rest)
+            pk.jones = pk.jones.copy()
+            pk.jones[0] = pk.jones[0] * math.sqrt(1.0 - beside)
 
     def promote_reference(self, pk: _Packet, surf: SurfaceG, h: Hits, chief_cos: float,
                            p_in: float) -> tuple[str | None, Hits] | None:
@@ -548,7 +561,7 @@ class ApertureClipping:
                                          self.quad_rule)
             if frac <= 0.0:
                 return None
-            self.spill_beside(pk, surf, h, chief_cos, pk.gstate, p_in, frac)
+            beside = self.spill_beside(pk, surf, h, chief_cos, pk.gstate, p_in, frac)
             gstate, _code = mark_truncation(pk.gstate, 1.0 - frac, cfg)
             text = (f"the chief ray falls outside the clear aperture of {surf.surface_id}, which passes {frac:.4g} of the beam "
                     "power: the light that passes is not a Gaussian beam about the pupil ray that carries its reference from there")
@@ -560,7 +573,7 @@ class ApertureClipping:
             pk.jones = pk.jones.copy()
             pk.jones[0] = pk.jones[0] * math.sqrt(frac)
             quantum = cfg.power_ledger_fraction_resolution
-            lost = round((1.0 - frac) / quantum) * quantum
+            lost = round((1.0 - frac - beside) / quantum) * quantum
             if lost > 0.0:
                 self.accounting.flow(pk, SINK_APERTURE_TRUNCATION, p_in * lost, surf, "aperture")
         else:

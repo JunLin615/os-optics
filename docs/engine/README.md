@@ -1566,6 +1566,9 @@ os-optics catalog material CDGM:F5                                              
   element's local Z from the medium's entrance, `n0` its `dispersion`) in the same places; a ray keeps its transverse optical
   direction, its path, length and optical path are integrals of smooth functions (Gauss-Legendre), its polarization turns with
   it in one plane, and the paraxial gap is `((1, int dz / n), (0, 1))`.
+* A material that states both `gradient` and `axial_gradient` has a combined gradient, `n(r, z)^2 = N(z)^2 - (n0 g r)^2` with `N(z)`
+  the axial polynomial on the axis (for a small radial change `n = N(z) - (n0 g r)^2 / (2 N(z))`). Fit `g` and the
+  `index_terms` to a measured profile of another form before you use it.
 * A gradient rod's end faces are planes across its axis, spheres or conics centred on it (a `SURFACE_SEQUENCE`), or planes at
   any slant bounding a round body of the medium (a `SURFACE_SET` with `side_radius_mm`: an angled fibre-coupling face). Light
   reaching the rod's side, an element or observation plane inside the rod, a ray that would turn back in an axial medium and a

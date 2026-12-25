@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -16,6 +16,9 @@ from ..polarization.uniaxial import Crystal
 from .decisions import SurfaceCoincidenceRecord
 from .envelope import NO_SPREAD, Spread
 from .hits import HeldData
+
+if TYPE_CHECKING:
+    from .footprint.beside import BesideLens, _Outline
 
 # Differential rays per packet: +-x, +-y (position) and +-a, +-b (direction) at the source plane.
 DIFFERENTIAL_RAY_COUNT = 8
@@ -229,6 +232,13 @@ class _Packet:
     transfer_base: Array | None = None
     # The element whose back the chief ray met inside the beam, the annulus passing beside it (``Obstruction.obstruct``)
     shadow: _Shadow | None = None
+    # The light passing beside the lens the chief ray is meeting now, for the branch it starts (``LightBeside``); set at each
+    # physical surface, never forked.
+    beside: BesideLens | None = None
+    # On its first leg beside a lens: the outline of the lens it passes, and the elements it passes in that lens's shadow
+    # (``LightBeside.pass_shaded``); never forked.
+    lens: _Outline | None = None
+    shaded: tuple[str, ...] = ()
     # The crystal faces where this light generated a second harmonic that travels on with it (``SecondHarmonic.generate``):
     # a later conversion of it would add coherently to that harmonic. Inherited by a fork.
     harmonic_at: tuple[str, ...] = ()

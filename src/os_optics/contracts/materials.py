@@ -585,12 +585,21 @@ class AxialGradientIndexMaterial(_MaterialBase):
 
     The index does not vary across the axis, so a ray keeps its transverse optical direction ``k = n t_perp`` and lies in
     the plane of the axis and ``k``: ``x(z) = x0 + k_x int dz / sqrt(n^2 - k^2)``, its optical path
-    ``int n^2 / sqrt(n^2 - k^2) dz`` (``optics/rays/gradient.py``, Gauss-Legendre quadrature of smooth integrands)."""
+    ``int n^2 / sqrt(n^2 - k^2) dz`` (``optics/rays/gradient.py``, Gauss-Legendre quadrature of smooth integrands).
+
+    With ``gradient`` (``g``) the medium has a radial gradient too: ``n(r, z)^2 = N(z)^2 - (n0 g r)^2``, ``N(z)`` the polynomial
+    above on the axis. A ray then oscillates across the axis with ``n0 g`` in the variable ``sigma = int ds / n`` and
+    advances along it as in the axial medium (``CombinedLegs``)."""
+
+    absent_omitted: ClassVar[tuple[str, ...]] = (*_MaterialBase.absent_omitted, "gradient")
 
     kind: Literal["axial_gradient"] = "axial_gradient"
     base: IndexLaw = Field(description="The index n0 at the axis point (z = 0).")
     coefficients_per_mm: tuple[float, ...] = Field(min_length=1, max_length=MAX_AXIAL_TERMS, description=(
         "The terms a1 (1/mm), a2 (1/mm^2), a3 (1/mm^3) of n(z) = n0 + a1 z + a2 z^2 + a3 z^3."))
+    gradient: GradientLaw | None = Field(None, description=(
+        "The radial gradient constant g (1/mm) of a medium with both gradients: n(r, z)^2 = N(z)^2 - (n0 g r)^2, N(z) the "
+        "polynomial on the axis. Omitted: the index does not vary across the axis."))
     axis_point_mm: tuple[float, float, float] = Field(description="The point z = 0 of the axis, in the frame of axis_component.")
     axis_direction: tuple[float, float, float] = Field(description="Unit direction of increasing z.")
     axis_component: Id | None = Field(None, description="The component whose frame the axis is given in; None: the scene frame.")
@@ -606,6 +615,8 @@ class AxialGradientIndexMaterial(_MaterialBase):
         if not all(math.isfinite(a) for a in self.coefficients_per_mm) or not any(a != 0.0 for a in self.coefficients_per_mm):
             raise ValueError("coefficients_per_mm must be finite and not all zero (a medium without a gradient is homogeneous)")
         lo, hi = self.valid_wavelength_nm
+        if isinstance(self.gradient, TabulatedGradient) and (lo < self.gradient.wavelength_nm[0] or hi > self.gradient.wavelength_nm[-1]):
+            raise ValueError("valid_wavelength_nm must lie inside the gradient's wavelength range")
         if isinstance(self.base, TabulatedIndexLaw) and (lo < self.base.wavelength_nm[0] or hi > self.base.wavelength_nm[-1]):
             raise ValueError("valid_wavelength_nm must lie inside the base index's wavelength range")
         return self

@@ -174,8 +174,8 @@ def build_axicon(values: Mapping[str, Any], context: BuildContext) -> NativeBuil
 def build_grin_rod(values: Mapping[str, Any], context: BuildContext) -> NativeBuild:
     material = context.resolver.resolve(values["material"], "material")
     gradient = material.material.gradient
-    if gradient is None:
-        raise invalid("a GRIN rod's material is a gradient-index material: a material document with gradient "
+    if gradient is None or material.material.is_axial_gradient:
+        raise invalid("a GRIN rod's material is a gradient-index material without an axial_gradient: a material document with gradient "
                       '({"kind": "RADIAL_QUADRATIC", "gradient_constant_per_mm": g} or gradient_rows)', "material")
     diameter, edge_radius, clear_radius = _outline(values)
     wavelength = values["design_wavelength_nm"]

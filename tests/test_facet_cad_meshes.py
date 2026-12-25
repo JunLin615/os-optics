@@ -359,9 +359,11 @@ def test_a_beam_without_a_gaussian_state_on_a_ridge_books_the_pupil_share_beyond
         assert 0 < cut < live and ctx["loss_fraction"] == pytest.approx(cut / live, rel=1e-15)
         assert issue.status.value == "OUT_OF_MODEL_SCOPE" and "no valid Gaussian state" in issue.message
         entries = result.power_budget.entries
-        truncated = sum(e.power_W for e in entries if e.kind == "APERTURE_TRUNCATION")
+        # (the light through the pinhole 10 mm behind the 0.3 mm waist; the light beside it goes on as a branch of its own)
+        radius2 = 0.3 ** 2 * (1.0 + (10.0 * WL * 1e-6 / (math.pi * 0.3 ** 2)) ** 2)
+        through = 1e-3 * (1.0 - math.exp(-2.0 * 0.15 ** 2 / radius2))
         (edge,) = [e for e in entries if e.kind == "TERMINATED_OUT_OF_MODEL" and e.detail == "facet edge"]
-        assert edge.power_W == pytest.approx((1e-3 - truncated) * cut / live, rel=1e-9)
+        assert edge.power_W == pytest.approx(through * cut / live, rel=1e-9)
         assert result.power_budget.conserved
         found[x] = (issue.location, cut, live)
     assert found[-0.05][1:] == found[0.05][1:] and found[-0.05][0] != found[0.05][0]

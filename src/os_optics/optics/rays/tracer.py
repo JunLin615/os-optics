@@ -91,6 +91,7 @@ from .computation import path_lengths_after
 from .decisions import PartialCrossing, SceneIndex, crossing_group
 from .envelope import PARALLEL_PLATE_TOL, Spread, add_spread, plate_spread
 from .footprint import bounds, clipping, obstruction
+from .footprint.beside import LightBeside
 from .footprint.bounds import FootprintBounds, _max_radius
 from .footprint.clipping import GEOMETRIC_DIFFRACTION_RATIO, ApertureClipping
 from .footprint.obstruction import Obstruction
@@ -270,6 +271,9 @@ class Tracer:
     #: Whether light entering a crystal that generates a second harmonic generates it (``SecondHarmonic.generate``): for the beams of a
     #: run; a probe's light and an extended emitter's sampled rays pass the crystal unconverted
     _converts_harmonics = True
+    #: Whether the light passing beside a lens inside a beam goes on as a traced branch (``LightBeside``): for the beams of a
+    #: run; an analysis of the light through the elements (ghosts, imaging, a sampled field) keeps the untraced branch
+    _follows_beside = True
 
     def __init__(self, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, *, include_pupil: bool = True,
                  recorder: TraceObserver | None = None, watch: frozenset[str] = frozenset(),
@@ -402,11 +406,15 @@ class Tracer:
             out=self.out, paths=self.paths, accounting=self.power, crystals=crystals,
             generated=self._generated,
         )
+        self.light_beside = LightBeside(
+            scene=self.scene, cfg=self.cfg, bounding=self.bounding, include_pupil=self.include_pupil, quad_rule=self.quad_rule,
+            paths=self.paths, accounting=self.power, interior=interior, straight=self.straight,
+        )
         self.clipping = ApertureClipping(
             scene=self.scene, cfg=self.cfg, bounding=self.bounding, quad_rule=self.quad_rule,
             paths=self.paths, accounting=self.power, axicon_ids=axicon_ids, interior=interior,
             tessellated_ids=tessellated_ids, keep_faint=self.keep_faint, pupil_cells=self.pupil_cells,
-            straight=self.straight,
+            straight=self.straight, light_beside=self.light_beside,
         )
         self.crystal = CrystalInteractions(
             scene=self.scene, library=self.library, cfg=self.cfg, bounding=self.bounding, paths=self.paths,
@@ -429,7 +437,7 @@ class Tracer:
             quad_rule=self.quad_rule, out=self.out, paths=self.paths, accounting=self.power,
             axicon_ids=axicon_ids, interior=interior, surface_index=self._surface_index,
             tessellated_ids=tessellated_ids, bounds=self.footprint_bounds, clipping=self.clipping,
-            pupil_cells=self.pupil_cells, straight=self.straight,
+            pupil_cells=self.pupil_cells, straight=self.straight, light_beside=self.light_beside,
         )
         self.obstruction = Obstruction(
             scene=self.scene, cfg=self.cfg, bounding=self.bounding, include_pupil=self.include_pupil,
@@ -795,9 +803,11 @@ class Tracer:
         if self.recorder is not None:
             self.recorder.path_finished(pk, self.out.paths[-1])
 
-    def _spawn(self, pk: _Packet, surf: SurfaceG, kind: str, power_W: float) -> _Packet | None:
+    def _spawn(self, pk: _Packet, surf: SurfaceG, kind: str, power_W: float,
+               prepare: Callable[[_Packet], None] | None = None) -> _Packet | None:
         """A branch of ``pk`` the trace follows, born at ``surf`` by the event ``kind`` with ``power_W``: its packet (the
-        caller sets its state and queues it), or ``None`` when the path budget refuses it -- its power is then booked to the
+        caller sets its state and queues it; ``prepare``: sets the state its record starts with), or ``None`` when the path
+        budget refuses it -- its power is then booked to the
         ledger's ``PATH_LIMIT`` here."""
         if not self.schedule.reserve_branch(pk.path_id, pk.src.source_id):
             self._flow(pk, SINK_PATH_LIMIT, power_W, surf, kind)
@@ -809,6 +819,8 @@ class Tracer:
         # followed through its reflected branches stops at the limit like one followed by a single path
         child.interactions = pk.interactions + 1
         pk.children += 1
+        if prepare is not None:
+            prepare(child)
         if self.recorder is not None:
             self.recorder.packet_started(child, surf.surface_id)
         return child
@@ -870,6 +882,8 @@ class Tracer:
                 times[list(pk.leg_crossed)] = np.inf
             if pk.passes_owner is not None:  # light beside an element: none of its surfaces is met on this pass
                 times[self._owners == pk.passes_owner] = np.inf
+            if pk.lens is not None:
+                self.light_beside.pass_shaded(pk, times, self._owners)
             if self._area_planes:
                 bounds.off_area_far(self.index, self._area_planes, pk, times)
             if pk.chief_obstructed and self._filled:
@@ -939,6 +953,11 @@ class Tracer:
                 if self.obstruction.obstruct(pk, surf, h, times, chief_s):
                     return
                 continue
+            pk.beside = None
+            if self._follows_beside and self.light_beside.applies(pk, surfaces[lead], lead_hit):
+                if culled:
+                    self._complete_times(pk, times, culled)
+                pk.beside = self.light_beside.find(pk, surfaces[lead], lead_hit, times, lead)
             diverged = pk.alive & ~stays
             self.footprint_bounds.rays_turned(pk, diverged, nearest, lead, float(lead_hit.t[0]))
             if self.recorder is not None and bool(diverged.any()):
@@ -1013,7 +1032,7 @@ class Tracer:
                     self._finish(pk, terminated, observed.surface_id)
                     return
                 if physical:  # observation planes are virtual: they never use the per-path interaction budget
-                    pk.passes_owner = None
+                    pk.passes_owner, pk.lens, pk.shaded = None, None, ()
                     pk.interactions += 1
 
     def _leaves_through_side(self, pk: _Packet, times: Array) -> bool:

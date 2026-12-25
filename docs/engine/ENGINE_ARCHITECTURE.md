@@ -75,7 +75,7 @@ src/os_optics/
     gaussian/          q-parameter / ABCD (x,y independent), truncation, applicability
     rays/              non-sequential scheduling, packets, trace records and virtual observations
       propagation/     straight legs and gradient-index transport
-      footprint/       surface bounds, aperture clipping, central obstructions and pupil cells
+      footprint/       surface bounds, aperture clipping, central obstructions, light beside a lens and pupil cells
       interactions/    interfaces, thin elements, transmission, gratings, modulators, crystals and second harmonics
     interference/      two-beam analytic model
   layout/              footprint, keepout, beam envelope, moving envelope (Shapely, 2D/2.5D only)

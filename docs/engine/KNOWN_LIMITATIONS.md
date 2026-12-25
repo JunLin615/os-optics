@@ -18,12 +18,12 @@ behind it. Section letters are kept so that references to them stay valid.
   (`CompoundMemberV1.array`) is its cells as members of one unit: a beam is traced through the cell its chief ray meets, the share over other
   cells goes on beside it as for any element; a beam spanning many cells needs sampled light (an extended emitter), and the paraxial analysis
   refuses an array (its cells lie off the unit's axis). A gradient-index element is a radial
-  GRIN rod (`n(r)^2 = n0^2 (1 - (g r)^2)`, rays in closed form) or an axial one (`n(z) = n0 + a1 z + a2 z^2 + a3 z^3`, rays by
-  Gauss-Legendre quadrature of their path integrals), between two end faces that are planes across the axis, spheres or conics
+  GRIN rod (`n(r)^2 = n0^2 (1 - (g r)^2)`, rays in closed form), an axial one (`n(z) = n0 + a1 z + a2 z^2 + a3 z^3`, rays by
+  Gauss-Legendre quadrature of their path integrals) or one with both gradients (`n(r, z)^2 = n(z)^2 - (n0 g r)^2`), between two end faces that are planes across the axis, spheres or conics
   centred on it, or planes at any slant on a round body (the Gaussian beam by its first-order transfer about the chief ray, out
-  of model scope for a skew chief ray with an astigmatic beam -- a beam off the plane of a slanted face's tilt); a combined
-  radial and axial profile, other profiles, aspheric or decentred curved faces, light reaching the rod's side, an element or
-  observation plane inside the rod, a ray in an axial medium more than acos 0.01 (89.4°) from the axis (near turning back)
+  of model scope for a skew chief ray with an astigmatic beam -- a beam off the plane of a slanted face's tilt); other
+  profiles (a radial constant that varies along the axis, higher radial terms), aspheric or decentred curved faces, light reaching the rod's side, an element or
+  observation plane inside the rod, a ray in a medium with an axial gradient more than acos 0.01 (89.4°) from the axis (near turning back)
   and a ray whose slope times the
   face's largest slope reaches 1 are outside the model (`GRADIENT_INDEX_UNSUPPORTED`; part of a beam doing so -- a pupil ray,
   or the beam's envelope at its negligible-share radius -- puts the beam's power behind the rod out of model scope); the ray-path export draws each pupil ray inside
@@ -193,9 +193,8 @@ behind it. Section letters are kept so that references to them stay valid.
   its support goes on as an annulus, and a later surface's hole is crossed by the annulus's reference axis on the surface's
   continued profile when the annulus rays' affine map proves the hole inside the element's shadow (else the annulus is not
   followed). A mirror's back, an absorber that does not scatter and the opaque plate of an aperture stop beside its opening
-  (when the opening passes a negligible share) start this; a lens inside a beam does not (the light beside its support is an
-  untraced branch whose planes read bounds), and a scattering absorber or a stop whose opening passes light keep their own
-  rules. Only for a traced beam with pupil rays and a valid Gaussian state. An element with holes of its own proves no later hole dark (light
+  (when the opening passes a negligible share) start this, a lens inside a beam has a rule of its own (below), and a scattering
+  absorber or a stop whose opening passes light keep their own rules. Only for a traced beam with pupil rays and a valid Gaussian state. An element with holes of its own proves no later hole dark (light
   through its holes goes on inside its outline): the annulus is not followed past a later holed surface (an absorber with a hole in line with a
   fold mirror's hole had stated the whole annulus, 1.7 % high). A curved support (sag surface, sphere) met by the chief ray more than 1e-7 (sine)
   off its axis puts the annulus's power behind it out of model scope (an `OUT_OF_MODEL_SCOPE` issue naming it): the share used is the support
@@ -215,6 +214,19 @@ behind it. Section letters are kept so that references to them stay valid.
   outermost ring's radius in beam radii, `K` rings, `M` points per ring: 1.14 % at the default 8 x 12; more rings and points
   narrow it, `compute_budget.pupil_ring_count` / `pupil_points_per_ring`), and an element smaller than the samples' spacing
   may be missed whole.
+* **A lens inside the beam.** The light beside a lens, a window or an ideal thin lens goes on as an annulus of its own beside the
+  light through it (a branch with the lineage step `<surface>:beside`), under the rules of **Central obstruction**: geometric rays and the
+  Gaussian share beside the lens's outline, no Gaussian metrics, no diffraction by the lens's edge, and no value where a later element,
+  aperture or active area takes part of it. The outline is the widest face's rim; what the other rims and the edge between them may still take is
+  an interval (`POWER_TAKEN_BEFORE_PLANE`). The rim must be flat when the beam is tilted to the lens: a cylinder lens or a decentred curved face met
+  off its axis leaves the power beside it out of model scope. An element or absorbing area that lies wholly in the lens's shadow is passed as dark
+  while the shadow is geometric (a Fresnel number of about 1.3 or more), and only up to the next surface that the light beside the lens meets. A transparent
+  plane whose active area takes part of the annulus reads an upper bound and lets the annulus go on. The light beside
+  the lens stays an untraced branch, whose planes read bounds, where the element has a gap in its surround (an air-spaced objective, or two ideal lenses in one component), the chief ray does not cross all of the lens's faces, a face has holes or is a
+  facet solid's, faces with a circular and a cornered outline (or ellipses or D shapes) make up one lens, the beam has no pupil rays there or no valid Gaussian state, or
+  the beam is an annulus already. Ghost, imaging and sampled-field analyses keep the untraced branch too.
+  A one-beam or pair target that names no path reads the light through the lens; the light beside it is read by its path id, or where no other light
+  arrives. The power metrics take both.
 * **Geometric pupil-sample power.** A beam whose Gaussian state is invalid (severely truncated, a surface too strong for the paraxial model) and whose
   pupil rays a later clear aperture cuts goes on with the share of its equal-power pupil samples that pass (`GEOMETRIC_POWER_BASIS`,
   `power_sampling_resolution_W`): a sampled value, not a proven interval; the default 8 x 12 samples give a resolution of a few to tens of percent behind

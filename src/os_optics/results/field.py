@@ -307,6 +307,12 @@ class _Setup:
         return self._phase_rays
 
 
+class _ProbeTracer(Tracer):
+    """The trace of the probe beam: it follows the source's axis through the elements, not the light beside a lens."""
+
+    _follows_beside = False
+
+
 class _LineageTracer(SampleTracer):
     """The run's sampled trace, keeping the interactions before each plane crossing (one entry per crossing row)."""
 
@@ -560,7 +566,7 @@ def _setup(results: Any, monitor: str, parsed: FieldRequestV1) -> _Setup:
     if n_source is None:
         raise FieldError(NOT_A_FIELD_SOURCE, f"source {emitter.source_id}'s medium {emitter.medium} has no index at {wavelength} nm")
     probe_scene = replace(scene, sources=[_probe(emitter, wavelength, cfg)], emitters=[])
-    out = Tracer(probe_scene, library, cfg, include_pupil=True).run()
+    out = _ProbeTracer(probe_scene, library, cfg, include_pupil=True).run()
     crossings = sorted((a for a in out.arrivals if a.observation_id == monitor and a.crossing_index == parsed.crossing_index),
                        key=lambda a: (-a.power_W, a.path_id))
     if not crossings:

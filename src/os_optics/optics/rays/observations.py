@@ -29,6 +29,7 @@ from .decisions import (
     START_SURFACE,
     TAIL_BESIDE,
     AnnulusOnArea,
+    PartialCrossing,
     SceneIndex,
     SurfaceCoincidenceRecord,
     TakenBefore,
@@ -38,6 +39,7 @@ from .decisions import (
     taken_before,
 )
 from .footprint import bounds, obstruction, pupil_cells
+from .footprint.beside import is_beside
 from .lower_share import possible_meeting_share
 from .operations import PacketOperations, TraceAccounting
 from .packet import _Packet
@@ -54,6 +56,7 @@ from .records import (
 )
 
 if TYPE_CHECKING:
+    from .footprint.beside import LightBeside
     from .footprint.bounds import FootprintBounds
     from .footprint.clipping import ApertureClipping
     from .footprint.pupil_cells import PupilCells
@@ -102,6 +105,7 @@ class Observations:
     clipping: ApertureClipping
     pupil_cells: PupilCells
     straight: StraightPropagation
+    light_beside: LightBeside
 
     def pending_crossings(self, pk: _Packet) -> bool:
         """Cross the observation planes through the point where ``pk`` left a physical surface (``pk.pending_observers``)
@@ -158,10 +162,19 @@ class Observations:
             return False
         held = sample(self.paths, self.accounting, pk, hit, rows)
         cos_i = abs(float(dot(pk.d[0], surf.normal)))
-        stops = obstruction.annulus_on_area(self.cfg, self.quad_rule, pk, surf, hit, cos_i)[0] is not False if pk.chief_obstructed else \
-            counts_on_active_area(pk.gstate, surf, hit, cos_i, self.cfg, self.quad_rule)[0]
+        if pk.chief_obstructed:
+            whole = obstruction.annulus_on_area(self.cfg, self.quad_rule, pk, surf, hit, cos_i)[0]
+            stops = whole is not False and not (whole is None and self.passes_area(pk, surf))
+        else:
+            stops = counts_on_active_area(pk.gstate, surf, hit, cos_i, self.cfg, self.quad_rule)[0]
         restore(pk, held)
         return bool(stops)
+
+    def passes_area(self, pk: _Packet, surf: SurfaceG) -> bool:
+        """Light that passed beside a lens reaches a plane whose active area does not take it whole: does it go on unchanged?
+        Past a transparent plane, which takes nothing, and past an absorbing area in the lens's shadow (``LightBeside.shades``)."""
+        area = surf.interaction.active_aperture
+        return is_beside(pk) and (not surf.interaction.absorbing or (area is not None and self.light_beside.shades(pk, [surf], area)))
 
     def observation_event(self, pk: _Packet, crossing: list[int], times: Array) -> bool:
         """The chief ray's next crossing is observation planes only (``decisions.observation_crossing``). They are virtual: none
@@ -305,6 +318,14 @@ class Observations:
             # active area counts it whole or not at all; one that takes part of it has no computable share (diffraction
             # fills the geometric shadow, so a detector there is not dark either): the path is not followed
             whole, area_fraction, why, beside = obstruction.annulus_on_area(self.cfg, self.quad_rule, pk, surf, h, cos_i)
+            if whole is None and self.passes_area(pk, surf):
+                # (what reaches the area is not computed -- diffraction fills the shadow --: at most the annulus)
+                live = int((pk.alive & pk.pupil_mask()).sum())
+                on_area = int(aperture_inside(inter.active_aperture, h.u, h.v, self.cfg.aperture_edge_tol_mm)[pk.alive & pk.pupil_mask()].sum())
+                self.out.partial_crossings.append(PartialCrossing(
+                    oid, surf.surface_id, pk.src.source_id, pk.spectral_index, pk.wavelength_nm, pk.path_id, pk.chief_power(), on_area,
+                    live, None, inter.absorbing))
+                return None
             if whole is None:
                 # (where only the capture level decided, the issue names it: it decides what the plane's power leaves out)
                 level = ({"setting": "capture_min_power_fraction", "capture_min_power_fraction": self.cfg.capture_min_power_fraction,

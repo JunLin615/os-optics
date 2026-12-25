@@ -134,7 +134,8 @@ def test_rays_that_miss_a_sphere_never_decide_its_coating():
     )
     result = run(project)
     assert "COATING_OUT_OF_RANGE" not in issue_codes(result)
-    assert len(arrivals(result, "out")) == 1
+    # (one arrival through the cap, one of the light beside it)
+    assert sorted(any(step.endswith(":beside") for step in a.lineage) for a in arrivals(result, "out")) == [False, True]
 
 
 def test_a_missed_sphere_intersection_has_a_finite_unit_normal():

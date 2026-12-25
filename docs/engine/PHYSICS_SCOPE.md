@@ -294,6 +294,19 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
   (paraboloid primary with a central hole, hyperboloid secondary `k = −((m + 1)/(m − 1))²`) delivers `exp(−2a²/w²)` of the
   beam (rel 1e-6) to its image plane, the annulus rays meeting within 1e-6 mm of the axis; decentred 1.5-5 mm (and 5 mm
   diagonally) it delivers `1 − ∫_disc I dA` of the offset disc (Gauss-Legendre with `I0`, rel 1e-6).
+* A lens, window or ideal thin lens inside the beam (`LightBeside`): the lens is one body (single or cemented, without an air gap),
+  the chief ray crosses every face of it and some pupil
+  rays pass beside it. The light through it goes on with the packet; the light beside it starts a branch, an annulus by the
+  rules above whose power is `1 − ∫_outline I dA` of the arriving beam. A Gaussian beam's energy flows along lines that keep their
+  place in units of the beam radii, so the faces' rims compare in those units at any depth: the outline is the rim that stops
+  the most, and the light the other rims and the straight edge between them may stop beyond it is at most the share between that rim and the
+  same shape grown to hold them all, carried as an interval (`[P − S, P]`, `POWER_TAKEN_BEFORE_PLANE`). A rim at one height is flat, so its outline along a tilted
+  beam is exact; where a rim is not flat and the beam is tilted, the annulus's power is out of model scope. The budget books the branch's power with the branch and only the rest at the lens.
+  An element, or an absorbing plane's active area, that lies in the shadow passes the annulus untouched while the
+  diffraction spread `λz/(πa)` from the lens's edge stays within a quarter of its half width `a` in units of the beam. References
+  (`tests/test_light_beside_lens.py`): `1 − ∫_disc I dA` of centred and offset discs (SciPy quadrature), the closed form
+  `exp(−2a²/w²)` in diverging and converging beams, and for a tilted lens the integral over the convex hull of its projected
+  rims (Shapely); the two arrivals and the light the lens stops add up to the source's power.
 * A beam whose chief ray passes beside an element while some of its pupil rays meet that element first on the way to the
   surface the chief ray meets, where they would reach that surface inside its clear aperture (a Cassegrain secondary beside
   a decentred beam's chief ray): the Gaussian integrals at that surface count the light as the beam's, and the beam's
@@ -862,13 +875,32 @@ to 0.0101 of the axis (1e-12 plus the closed form's own rounding), and a cubic p
 carried along), Gaussian `q` against `i z_R + ∫ dz / n + δ` (1e-9) and the paraxial matrix of a lens with curved faces
 (1e-12).
 
+### Combined radial and axial gradient-index media (`AxialGradientIndexMaterial.gradient`, `optics/rays/gradient.py` `CombinedLegs`)
+
+`n(r, z)² = N(z)² − (n0 g r)²`, `N(z) = n0 + a1 z + a2 z² + a3 z³` the index on the axis and `g` the radial constant (a constant or
+per wavelength): the radial and the axial medium above are its cases `N = n0` and `g = 0`. With `dσ = ds / n` the ray equation
+reads `d²r/dσ² = ∇(n²)/2`, and `n²` is a function of `z` less a function of `r`, so the motions separate exactly:
+
+* across the axis `x(σ) = x0 cos(Wσ) + (k_x / W) sin(Wσ)`, `y` alike, `W = n0 g`, `k = n t⊥` at the start;
+* along it `σ = ∫ dz / √(N² − K²)` with `K² = |k|² + W² r²` conserved: the integral of an axial medium's ray whose transverse
+  index is `K`, with its panels, its angle limit and its bound of the slope;
+* the optical path `∫ N² dσ − W² ∫ r² dσ` (the second part in closed form), the length `∫ n dσ` and the group terms by
+  Gauss-Legendre panels of at most about a quarter period of `r²`; the polarization on the ray's polyline as in a radial rod;
+* the paraxial gap `((cos WS, sin(WS) / W), (−W sin WS, cos WS))`, `S = ∫_0^L dz / N`.
+
+The least index is taken at the rod's side. Other combined profiles (a radial constant that varies along the axis, higher
+radial terms) do not separate and are outside the model. References (`tests/test_gradient_index_combined.py`): the ray
+equation integrated by DOP853 for meridional and skew rays, over seven periods, and for a steep ray towards its turning
+point (points and directions 1e-8, optical path and length 1e-10); the two limits; the group path and its dispersion by differences of the
+index along the integrated ray; the Project rod with plane and curved faces, its Gaussian `q` and its paraxial matrix.
+
 ### End faces of a gradient rod that are not planes across its axis (`GradientFaceG`, `gradient.to_face`)
 
 A face is a plane at any slant (a `SURFACE_SET` round body: an angled face) or a sphere / conic of revolution centred on the
 axis whose profile is defined out to the rod's radius (a `SURFACE_SEQUENCE`). In the rod's frame the face spans
 `[z_min, z_max]` within the rod's radius and has a largest slope `|dz/dr|`; a ray inside the rod is before the face at the
 span's near end and beyond it at the far end, and `sign (z − z_face(x, y))` grows by at least `1 − slope s` per mm of axial
-travel (`s` a bound on the ray's slope across the axis: radial `|(x', y')|² ≤ p² + q² + W² r0²`, axial `|k| / √(n_min² − |k|²)`),
+travel (`s` a bound on the ray's slope across the axis: radial `|(x', y')|² ≤ p² + q² + W² r0²`, axial `|k| / √(n_min² − |k|²)`, combined with `K` for `|k|`),
 so for `slope s < 1` the ray crosses the face once and 64 bisections find it; otherwise the ray is not followed (the chief ray:
 the path ends `GRADIENT_INDEX_UNSUPPORTED`). The faces must not reach past each other along the axis within the rod's radius.
 The Gaussian transfer starts and ends on the faces' tangent planes at the chief ray; a skew chief ray behind a slanted face
