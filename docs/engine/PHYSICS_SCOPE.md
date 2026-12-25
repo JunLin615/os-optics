@@ -3125,13 +3125,20 @@ their phase come from the pupil (below; values beyond the map's Nyquist frequenc
 **MTF from pairs of pupil points.** Every MTF, per line and polychromatic, is the autocorrelation of the pupil's field, `H(f) = Σ_j ΔΩ_j E(s_j) E*(s_j − λf/n) / Σ_j ΔΩ_j |E(s_j)|²`
 over the rays' directions `s_j` ([`PupilField`](../../src/os_optics/results/imaging_otf.py)). No map of the point image enters, so no light is missing at any frequency
 and `H(0) = 1`. A smooth map from directions to the launch grid finds the three rays around `s_j − λf/n`. Each is continued to that direction along its own optical path to first
-order, and the field is linear between them. A cell without a ray holds no light. At a `launch_grid` of 128 the error against the exact overlap is below 1e-3 at every frequency for a
+order, and the field is linear between them.
+
+A second trace finds the pupil's rim within the cells of the launch grid ([`rim_grid`](../../src/os_optics/results/imaging_trace.py)). Every cell with an arriving ray beside one
+without, or the other way round, gets 16 more rays, none two in one of its 16 columns or rows. Two such cells overlap by the points lit in both: exactly to a sixteenth of a cell at a shift by whole cells, linearly
+between. A cell whose own ray is dark takes the mean direction, place and optical path of its lit points, and the field of the lit cells beside it. The spot, the wavefront and the point image keep
+one ray per cell. Where the second trace cannot be had (its rays leave a coating's data, or take another route) a cell counts whole or not at all.
+
+At a `launch_grid` of 128 the error against the exact overlap is below 1e-3 at every frequency for a
 round pupil, for a square one and a 4:1 slit whose edges lie on the borders of launch cells, along either image axis or oblique to them and with 1.5 waves of defocus, and below 2e-3 with a cross of vanes
 a sixteenth of the diameter wide ([tests](../../tests/test_imaging_pupil_shapes.py)).
 
-What remains comes from the staircase the ray grid makes of an edge, and falls as the grid grows. The rays place a straight edge along the grid only to within half a launch cell, which moves the MTF by up to
-half a cell over the pupil's half width: 0.011 for that square at 128, 0.033 across the slit. An edge oblique to the grid loses light at shifts along it: 0.005 for the square and 0.014 for the slit.
-Doubling `launch_grid` can leave an edge where it was, so a small `convergence.difference` does not exclude this error. `arrays.<field>.psf.transfer` says `PUPIL_PAIRS`.
+An edge anywhere between the launch cells, along the grid or at 10° or 45° to it, leaves up to 0.0024 for the square and 0.0062 for the slit at 128. The largest errors lie where the overlap across the slit ends: a line
+between two whole-cell shifts cannot follow that corner. With whole cells the same slit was 0.028 off. An obstruction thinner than a cell that no launched ray meets stays unseen.
+`arrays.<field>.psf.transfer` says `PUPIL_PAIRS`.
 
 **Light beyond the map.** Where the rays are too few for that smooth map or lie on too few rows (a slit two rays wide), or the pupil folds onto itself, `transfer` says `POINT_IMAGE_MAP` and the MTF is the transform of the point
 image's map. The rays fix the whole power, so the share `m` that the samples leave out is known: about 1 % of the light on the default map of a round pupil, and

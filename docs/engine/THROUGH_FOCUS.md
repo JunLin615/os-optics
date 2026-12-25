@@ -103,7 +103,7 @@ higher. Both sum pairs of pupil points, so [no map of the point image enters](PH
 `launch_grid` of 96, whatever the map, and 0.9228 from `sensor_imaging` at 129 and 257 samples.
 What is left between them has three sources:
 
-- The staircase that a square ray grid makes of the pupil's rim. It changes the MTF by under 0.001 at a `launch_grid` of 160 and shrinks as the grid grows.
+- What the ray grid misses of the pupil. More rays find its rim within the grid's cells, and from a `launch_grid` of 96 to 160 this MTF changes by 0.0001.
 - The weight of a ray. The point spread function is `|E|²` on the plane, and `sensor_imaging` counts the flux through the sensor, which is smaller by the cosine of the ray's
   angle. The difference is 0.0003 to 0.0006 at this lens's image-space sine of 0.17 and grows with the square of that sine.
 - The plane. The imaging MTF lies on the plane normal to the light's mean direction, and `sensor_imaging` measures on the sensor. Where the light

@@ -35,21 +35,22 @@ def _pupil(monkeypatch, inside, waves=0.0, turn_deg=0.0, warp=0.0):
     curvature = waves * NM * 1e-6 / SINE**2
     cos, sin = math.cos(math.radians(turn_deg)), math.sin(math.radians(turn_deg))
 
-    def trace(results, monitor, source, preferred, count, radius, crossing):
-        grid = launch_grid(count, radius)
+    def rays(source, grid):
+        radius = grid.radius
         x, y = grid.offsets.T / radius
         bent = x + warp * np.sin(9.0 * x + 0.3)
         u, v = SINE * (cos * bent - sin * y), SINE * (sin * bent + cos * y)
         directions = np.column_stack((np.sqrt(1.0 - u * u - v * v), u, v))
         points = np.column_stack((np.zeros(len(u)), -2.0 * curvature * u, -2.0 * curvature * v))
         path = curvature * (u * u + v * v) + (directions * points).sum(axis=1)
-        return {NM: FieldRays(
+        return FieldRays(
             source_id=source, wavelength_nm=NM, path_id=f"{source}#0", crossing_index=0, crossings=1, grid=grid, arrived=inside(x, y),
             points=points, directions=directions, opl=42.0 + path, opl_defined=True, chief_point=np.zeros(3), chief_direction=np.array([1.0, 0.0, 0.0]),
             previous_point=np.array([-40.0, 0.0, 0.0]), medium_index=1.0, source_jones=np.array([1.0, 0.0], dtype=complex),
-            path_power_W=0.001, irradiance=np.ones(len(u)))}
+            path_power_W=0.001, irradiance=np.ones(len(u)), retrace=lambda points: rays(source, points))
 
-    monkeypatch.setattr(imaging_module, "_trace", trace)
+    monkeypatch.setattr(imaging_module, "_trace", lambda results, monitor, source, preferred, count, radius, crossing: {
+        NM: rays(source, launch_grid(count, radius))})
 
 
 def _imaging(results, **options):
@@ -179,3 +180,21 @@ def test_the_transfer_is_one_at_zero_frequency(monkeypatch, results, warp):
     for curve in CURVES:
         assert doc.arrays["SRC#0." + curve] == pytest.approx([1.0, 1.0], abs=1e-6)
         assert doc.arrays["SRC#0." + curve][0] == 1.0
+
+
+@pytest.mark.parametrize("turn", [0.0, 10.0, 45.0])
+@pytest.mark.parametrize("extra", [0.25, 0.45])
+@pytest.mark.parametrize("half", [SQUARE, SLIT], ids=["square", "slit"])
+def test_edges_between_the_launch_cells(monkeypatch, results, half, extra, turn):
+    """#309: the pupil's edges lie ``extra`` cells past the borders of the launch cells, at an angle to the grid. A cell that counted
+    whole or not at all was up to 0.028 off."""
+
+    wide = [h + extra * 2.0 / GRID for h in half]
+    cos, sin = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+
+    def exact(along, across):
+        return lambda shift: math.prod(max(0.0, 1.0 - shift * abs(part) / (2.0 * h)) for part, h in zip((along, across), wide, strict=True))
+
+    _pupil(monkeypatch, lambda x, y: (np.abs(cos * x + sin * y) < wide[0]) & (np.abs(cos * y - sin * x) < wide[1]))
+    doc = _imaging(results)
+    assert _worst(doc, (exact(cos, sin), exact(sin, cos))) < 7e-3
