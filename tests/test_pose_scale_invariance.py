@@ -502,9 +502,12 @@ def test_a_dark_port_reports_a_coherent_power_of_zero_under_a_scaled_pose(s):
 
 
 #: The floor of the basis-following leaves of the fold-prism designs, whose beams meet a surface |d x n| 4.4e-6 from normal
-#: incidence: their Jones components move by 4.5e-12 under a scaled pose, outside the cross-runtime 1e-12. The stated
-#: resolution is open with the lead (fix3-r8 question 1, accept TRANSPORT_BASIS_RESOLUTION or not); only these designs take
-#: it, every other design keeps the cross-runtime tolerance on those leaves.
+#: incidence: their stated resolution, ``TRANSPORT_BASIS_RESOLUTION`` (docs/engine/NUMERICAL_CONVENTIONS.md, section 3).
+#: Their Jones components move by 4.5e-12 under a scaled pose, outside the cross-runtime 1e-12, and one unit in the last
+#: place of one component of the beam's direction or of the normal turns the exact plane of incidence by up to 2e-11 there
+#: (``test_math_foundation``, the plane of incidence just off normal): the resolution is that of the inputs, not of an
+#: evaluation order, so no arithmetic holds these leaves to 1e-12. Only these designs take it; every other design keeps the
+#: cross-runtime tolerance on those leaves.
 PRISM_FOLD_BASIS_FLOOR = TRANSPORT_BASIS_RESOLUTION
 
 

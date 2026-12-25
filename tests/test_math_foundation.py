@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import itertools
 import math
+from decimal import Decimal, localcontext
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -21,6 +24,7 @@ from os_optics.math import (
     rotation_matrices_between,
     transverse_basis,
 )
+from os_optics.math.vectors import NORMAL_INCIDENCE_SIN, TRANSPORT_BASIS_RESOLUTION, incidence_s_axis
 
 
 def test_normalize_zero_vector_is_flagged_not_nan():
@@ -159,6 +163,52 @@ def test_parallel_transport_keeps_orthonormality_over_many_steps():
         d = nd
     np.testing.assert_allclose(np.cross(e1, e2), d, atol=1e-12)
     np.testing.assert_allclose(np.einsum("ni,ni->n", e1, e1), 1.0, atol=1e-12)
+
+
+def _exact_s_axis(d, n) -> np.ndarray:
+    """``d x n / |d x n|`` of the doubles ``d``, ``n`` in exact arithmetic (rounded once at the end)."""
+    d, n = [Fraction(float(x)) for x in d], [Fraction(float(x)) for x in n]
+    c = [d[1] * n[2] - d[2] * n[1], d[2] * n[0] - d[0] * n[2], d[0] * n[1] - d[1] * n[0]]
+    with localcontext() as ctx:
+        ctx.prec = 60
+        size = sum(x * x for x in c)
+        root = (Decimal(size.numerator) / Decimal(size.denominator)).sqrt()
+        return np.array([float(Decimal(x.numerator) / Decimal(x.denominator) / root) for x in c])
+
+
+@pytest.mark.parametrize("sin", [1.01 * NORMAL_INCIDENCE_SIN, 4.4e-6, 1.3e-5])
+def test_the_plane_of_incidence_just_off_normal_is_resolved_to_the_stated_transport_basis_resolution(sin):
+    """A beam ``sin`` (= |d x n|) from normal incidence, in a frame turned about a general axis, every component of its
+    direction and of the surface normal moved by one unit in the last place (``numpy.nextafter``): the s axis
+    ``incidence_s_axis`` takes moves by at most 8 units of roundoff over ``|d x n|``, within
+    ``TRANSPORT_BASIS_RESOLUTION``. The exact plane of incidence of those same doubles moves by the same order (2e-11 at
+    4.4e-6 from normal: a fold prism's beam on a lens), beyond the cross-runtime 1e-12: the stated resolution is that of
+    the inputs, so no evaluation of ``d x n`` holds the leaves that follow it (transport basis, Jones vector, Gaussian axes,
+    Stokes s1 / s2) to the cross-runtime tolerance under last-bit pose noise (issue #70, item 3)."""
+
+    turn = quat_to_matrix(quat_from_axis_angle(np.array([0.95, 0.12, -0.21]), 0.7))
+    d = turn @ np.array([sin, 0.0, math.sqrt(1.0 - sin * sin)])
+    n = turn @ np.array([0.0, 0.0, 1.0])
+    e1 = turn @ np.array([1.0, 0.0, 0.0])
+    bound = 8 * 2.0 ** -52 / sin
+    assert bound <= TRANSPORT_BASIS_RESOLUTION
+    (s_ref,), (resolved,) = incidence_s_axis(d, n, e1, CFG.zero_vector_tol)
+    assert resolved
+    exact_ref = _exact_s_axis(d, n)
+    assert np.max(np.abs(s_ref - exact_ref)) <= bound
+    computed_moves, exact_moves = [], []
+    for which, i, toward in itertools.product((0, 1), range(3), (-2.0, 2.0)):
+        dd, nn = d.copy(), n.copy()
+        vector = dd if which == 0 else nn
+        vector[i] = np.nextafter(vector[i], toward)
+        (s,), (resolved,) = incidence_s_axis(dd, nn, e1, CFG.zero_vector_tol)
+        assert resolved
+        computed_moves.append(float(np.max(np.abs(s - s_ref))))
+        exact_moves.append(float(np.max(np.abs(_exact_s_axis(dd, nn) - exact_ref))))
+    assert max(computed_moves) <= bound, (max(computed_moves), bound)
+    assert max(exact_moves) <= bound, (max(exact_moves), bound)
+    if sin < 1e-5:
+        assert max(exact_moves) > CFG.cross_runtime_abs_tol, max(exact_moves)
 
 
 def test_reflect_45_degree_mirror_closed_form():

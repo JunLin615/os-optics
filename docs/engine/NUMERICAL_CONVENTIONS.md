@@ -281,7 +281,10 @@ computation as `q / |q|`, which may differ from the unit quaternion in its last 
   incidence whose direction turns with that bit by up to 8 units of roundoff over `|d̂×n̂|`: the components of its
   transport basis, of its Jones vector in that basis, of its Gaussian axes and its Stokes `s1` / `s2` are resolved to
   `math.vectors.TRANSPORT_BASIS_RESOLUTION` (1.8e-9) absolute, not to the cross-runtime tolerance (a fold prism's beam
-  4.4e-6 from normal on a lens: 3e-11). Its powers, positions, directions and its field in the lab frame keep the
+  4.4e-6 from normal on a lens: 3e-11). This is the resolution of the inputs, not of an evaluation order: one unit in
+  the last place of one component of `d̂` or `n̂` turns the exact `d̂×n̂` of those doubles by up to 2e-11 at 4.4e-6
+  from normal, so no arithmetic holds these components to the cross-runtime tolerance under last-bit pose noise, and the
+  pose-scale tests hold them to this resolution. Its powers, positions, directions and its field in the lab frame keep the
   cross-runtime tolerance;
 * a Gaussian beam's waist distance `z = Re q` is resolved to 1e-11 mm (`optics.gaussian.state.WAIST_DISTANCE_RESOLUTION_MM`),
   so its curvature radius `|q|² / z` carries a relative error of 1e-11 mm / `|z|`: within 0.01 mm of the waist
