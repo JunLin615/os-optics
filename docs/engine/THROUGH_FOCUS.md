@@ -97,14 +97,13 @@ Two analyses give an MTF through focus. Choose by the lens and the sampling.
 One `sensor_imaging` request holds any such choice, for example 17 directions at 64 samples, or 90 directions at 100, 300 and 700. With tolerances,
 a field stops at the first density that meets them.
 
-**The same MTF from both.** For an absolute MTF of a lens that `sensor_imaging` takes, use `sensor_imaging`. It sums pairs of rays, so no map of the point image
-enters, and its density can go higher. `through_focus_imaging` transforms a map that holds about 99 % of the light and adds the rest by
-[the model of its edge](PHYSICS_SCOPE.md#p10h-imaging-analysis-point-spread-function-and-mtf-from-the-trace). On the
-[example](../../examples/through_focus/project.json) at +0.03 mm the axial polychromatic MTF at 25 cycles/mm is 0.9219 from `through_focus_imaging` at a
-`launch_grid` of 96, on maps of 25 and 40 µm half width alike, and 0.9228 from `sensor_imaging` at 129 and 257 samples.
+**The same MTF from both.** For an absolute MTF of a lens that `sensor_imaging` takes, use `sensor_imaging`. Its density can go
+higher. Both sum pairs of pupil points, so [no map of the point image enters](PHYSICS_SCOPE.md#p10h-imaging-analysis-point-spread-function-and-mtf-from-the-trace). On the
+[example](../../examples/through_focus/project.json) at +0.03 mm the axial polychromatic MTF at 25 cycles/mm is 0.9218 from `through_focus_imaging` at a
+`launch_grid` of 96, whatever the map, and 0.9228 from `sensor_imaging` at 129 and 257 samples.
 What is left between them has three sources:
 
-- The staircase that a square ray grid makes of the pupil's rim. It lowers the MTF by under 0.001 at a `launch_grid` of 160 and shrinks as the grid grows.
+- The staircase that a square ray grid makes of the pupil's rim. It changes the MTF by under 0.001 at a `launch_grid` of 160 and shrinks as the grid grows.
 - The weight of a ray. The point spread function is `|E|²` on the plane, and `sensor_imaging` counts the flux through the sensor, which is smaller by the cosine of the ray's
   angle. The difference is 0.0003 to 0.0006 at this lens's image-space sine of 0.17 and grows with the square of that sine.
 - The plane. The imaging MTF lies on the plane normal to the light's mean direction, and `sensor_imaging` measures on the sensor. Where the light

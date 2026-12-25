@@ -1542,7 +1542,7 @@ The reply is an analysis document (`os-optics schema analysis-result`) bound to 
 `OUT_OF_MODEL_SCOPE` / `UNKNOWN` and the curve carries a `value_basis` of kind `ESTIMATE` with the regime check), `encircled_radius_50` / `_80` and `diffraction_limited_encircled_radius_80`, each with
 its model basis (`models`: the geometric ray bundle, the geometric MTF and the scalar or vector Debye integral with their validity checks) and its convergence against twice the rays
 per axis (with `convergence` true). `arrays` holds per field `rays` (launch disc, `pupil` -- `APERTURE` or `LAUNCH_DISC` -- and `pupil_search_radii`, rays arrived, path and crossing, reference point, axes, sphere radius), `psf` (window share of the light, half width, samples,
-peak, Nyquist and cut-off frequencies, kernel; with `include_psf_map` the map in 1/µm²) and `encircled_energy` (left out where the map does not resolve the point spread function). `settings.random_seed` is null: the sampling is deterministic.
+peak, Nyquist and cut-off frequencies, kernel; `transfer`, where the MTF comes from: `PUPIL_PAIRS` or, for a pupil too sparse or folded, `POINT_IMAGE_MAP`; with `include_psf_map` the map in 1/µm²) and `encircled_energy` (left out where the map does not resolve the point spread function). `settings.random_seed` is null: the sampling is deterministic.
 
 Imaging also writes two selection lists under `arrays` when nonempty. Older documents may omit both even when a line was left out.
 Neither list changes the settings hash, adds a measurement or changes the execution outcome.
@@ -1610,7 +1610,7 @@ map's Nyquist frequency are null. When all are beyond it the quantity has no arr
 `BEYOND_NYQUIST`. A missing input withholds the combined curves. Estimates retain the contributing
 lines' assumptions and failed validity checks.
 
-`sampling` holds the curves and each line's common-plane OTF and sampling diagnostics on each launch grid. With two valid
+`sampling` holds the curves and each line's common-plane OTF, `transfer` (as in `psf` above) and sampling diagnostics on each launch grid. With two valid
 grids, `absolute_difference` gives the absolute change at every resolved frequency, using complex distance
 for OTF. The maximum is the quantity's `convergence.difference`, with an absolute tolerance of 0.03.
 An unusable coarse grid leaves the fine result available with `converged: false` and no difference.

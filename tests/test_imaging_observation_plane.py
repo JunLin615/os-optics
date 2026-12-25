@@ -166,6 +166,8 @@ def test_a_lens_agrees_with_sensor_imaging_on_the_sensor(sensor):
     reference points, which the modulus does not show."""
 
     document = tilted_lens(fields=(0.0,), sensor=SENSORS[sensor])
+    lamp = next(c for c in document["components"] if c["instance_id"] == "F0")
+    lamp["source_model"]["polarization"] = {"kind": "UNPOLARIZED"}  # the light sensor_imaging assumes
     f, lines, weights = [5.0, 25.0, 50.0], (486.13, 587.56), (1.0, 2.0)
     direct = sensor_imaging(document, {
         "observation_id": "sensor", "optical_axis": [0, 0, 1], "azimuth_axis": [1, 0, 0], "reference_wavelength_nm": 587.56, "pupil_samples": [129],
@@ -179,7 +181,7 @@ def test_a_lens_agrees_with_sensor_imaging_on_the_sensor(sensor):
     expected = [np.array([m[axis]["numerical"]["values"][0] for m in row["mtf"]]) for axis in ("meridional", "sagittal")]
     for curve, exact in zip(CURVES, expected, strict=True):
         assert doc.quantity("F0#poly." + curve).state is QuantityState.KNOWN
-        assert np.abs(np.array(doc.arrays["F0#poly." + curve]) - exact).max() < 3e-3, (curve, exact, doc.arrays["F0#poly." + curve])
+        assert np.abs(np.array(doc.arrays["F0#poly." + curve]) - exact).max() < 2.5e-3, (curve, exact, doc.arrays["F0#poly." + curve])
     plane = doc.arrays["F0#poly.rays"]["plane"]
     assert plane == doc.arrays["F0#0.rays"]["plane"]
     assert plane["incidence_deg"] == pytest.approx(row["chief_ray"]["incidence_deg"], abs=0.05)
