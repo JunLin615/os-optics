@@ -5,7 +5,8 @@
 * A workspace operation checks, and ``workspace run`` runs, the edited Project with its pattern files: beside the workspace
   file, in ``--pattern-dir``, or in the ``pattern_files`` of a JSON host.
 * The network, the temperature sweep and a cavity's injection read them too.
-* A pattern file a run kept from the run before it is not replaced by another pattern of its name.
+
+Which pattern file of a run directory a run may replace: ``test_run_pattern_copies.py``.
 """
 
 from __future__ import annotations
@@ -19,13 +20,12 @@ import pytest
 from declared_helpers import declared_component
 from local_helpers import source
 from os_optics.composition import operations
-from os_optics.local import json_api, run_optical_project, verify_run_artifacts
-from os_optics.local.artifacts import RunDirectoryOccupiedError
+from os_optics.local import json_api, run_optical_project
 from os_optics.local.cavity import cavity_analysis
 from test_assembly_plan_journey import shell  # noqa: F401 (the fixture)
 from test_cavity_injection import LAMBDA_NM, POWER, cavity
 from test_modulator_pattern_plumbing import _cli
-from test_modulator_run import DMD, DMD_PARAMETERS, MODULATOR_CATALOG, SLM_PARAMETERS, catalog_device, file_pattern, native_project, npy, scene
+from test_modulator_run import DMD_PARAMETERS, SLM_PARAMETERS, file_pattern, native_project, npy
 from test_project_material_budgets import choose, window
 from test_weak_signal_chain import RAMAN, chain_project, fluorescence
 
@@ -220,27 +220,3 @@ def test_an_assembly_plan_edits_and_runs_a_file_pattern_project(shell, tmp_path)
     assert [p["code"] for p in refused["problems"]] == ["MODULATOR_PATTERN_MISSING"]
     ran = shell("assembly", "plan", "run-optics", str(plan), "--out", str(tmp_path / "run2"), "--pattern-dir", str(tmp_path / "patterns"), expect=states)
     assert ran["optics_results"] == "CURRENT" and (tmp_path / "run2" / "on.npy").read_bytes() == ON
-
-
-# ----------------------------------------------------------------------------------------------- kept pattern files
-
-
-def test_a_pattern_file_a_run_kept_is_not_replaced_by_another_of_its_name(tmp_path):
-    """A run keeps the pattern file of the run before it, which its manifest no longer lists: whoever wrote that file, a later
-    run that shows another pattern under its name is refused before anything is written, and runs once the file is renamed."""
-    off = npy(np.zeros((1080, 1920), dtype=np.uint8))
-    out, catalog = tmp_path / "out", MODULATOR_CATALOG.read_bytes()
-
-    def show(name: str, data: bytes) -> None:
-        run_optical_project(scene(catalog_device(DMD, file_pattern("BINARY", name, data))), catalog=catalog, output_dir=out, pattern_files={name: data})
-
-    show("p.npy", ON)
-    show("q.npy", ON)
-    listed = [entry["name"] for entry in json.loads((out / "manifest.json").read_bytes())["files"]]
-    assert "q.npy" in listed and "p.npy" not in listed and (out / "p.npy").read_bytes() == ON
-    with pytest.raises(RunDirectoryOccupiedError):
-        show("p.npy", off)
-    assert (out / "p.npy").read_bytes() == ON and verify_run_artifacts(out) == ()
-    (out / "p.npy").rename(out / "kept.npy")
-    show("p.npy", off)
-    assert (out / "p.npy").read_bytes() == off and (out / "kept.npy").read_bytes() == ON

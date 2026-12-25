@@ -46,11 +46,15 @@ The run directory rule (``os_optics.output_files``: the rule of every output a c
   name is replaced when the Engine manifest there (or its copy a killed commit left) lists that name, or a staged
   manifest an interrupted commit left (``.manifest.json.partial``, or kept as ``.manifest.json.interrupted-<n>``) does --
   read by name, no file of an earlier run is hashed -- and a ``configurations/<id>`` the run writes or removes when the
-  directory's manifest (or its copy, or its staged one) names it. Anything else there is the person's own: the run refuses
+  directory's manifest (or its copy, or its staged one) names it. A modulator pattern file is decided by its bytes instead:
+  a manifest lists a pattern file the run found there with the bytes it reads (the Project's own directory) as its copy, so
+  a pattern file is replaced only when it holds the bytes the run writes or is a copy a run made, recorded with its present
+  SHA-256 (``.manifest.json.copies``, also one no manifest lists any longer); a file the run found is never recorded, and a
+  directory without the record holds no recorded copy. Anything else there is the person's own: the run refuses
   (``RunDirectoryOccupiedError``) before anything is written. ``project.json``, which is also the name of a design file,
   is replaced only when it is missing, holds the Project being run or is listed with its present SHA-256 by the manifest
   there (or its copy) or by a staged manifest of a killed commit. The stop record, the copies, the kept staged manifests,
-  the record of what a commit left over and the temporary names are the Engine's. Other files are never touched. A run never writes through a link (``RunDirectoryLinkError``).
+  the record of what a commit left over, the record of the pattern copies and the temporary names are the Engine's. Other files are never touched. A run never writes through a link (``RunDirectoryLinkError``).
 * **An attempt that does not complete leaves the directory as it found it.** A refused Project, a usage error, a failure
   before the run is moved into place, a stop while tracing or while the files are staged: the temporary files of the
   attempt are removed and nothing else changes, so an earlier run there still verifies. A failure while the run is moved
@@ -75,7 +79,7 @@ import json
 import re
 import struct
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -125,6 +129,14 @@ INTERRUPTED_MANIFEST_PREFIX = ".manifest.json.interrupted-"
 #: commit that completes rewrites it, or removes it when nothing is left over.
 LEFTOVER_FILE = ".manifest.json.leftover"
 LEFTOVER_SCHEMA = "opensci.run_leftover"
+#: The modulator pattern files a run made in its directory (``_record_pattern_copies``): by name relative to the run
+#: directory (``on.npy``, ``configurations/<id>/on.npy``), each with the SHA-256 of the bytes a run wrote there. A pattern
+#: file a run found there -- the person's own, also with the bytes the run reads, as in the Project's own directory -- is
+#: never recorded: a later run whose pattern of that name has other content replaces only a file recorded here with its
+#: present bytes, and refuses (``RunDirectoryOccupiedError``) any other. A directory without this record (written before it
+#: existed) holds no recorded copy. The manifest does not name it, and no reader of a run reads it.
+PATTERN_COPIES_FILE = ".manifest.json.copies"
+PATTERN_COPIES_SCHEMA = "opensci.run_pattern_copies"
 #: A run of a Project with configurations (``local/configurations.py``): each configuration's run directory in
 #: ``configurations/<id>``, and the configurations side by side in ``comparison.json``.
 CONFIGURATIONS_DIRECTORY = "configurations"
@@ -661,6 +673,57 @@ def _record_leftover(directory: Path, names: Iterable[str]) -> None:
         _remove_quietly([temporary])
 
 
+def _is_pattern_name(name: Any) -> bool:
+    """``name`` is a modulator pattern file of a run directory, relative to it: one beside its ``project.json``, or one of a
+    ``configurations/<id>``."""
+
+    parts = name.split("/") if isinstance(name, str) and "\\" not in name else []
+    nested = len(parts) == 3 and parts[0] == CONFIGURATIONS_DIRECTORY and parts[1] not in ("", ".", "..")
+    return (len(parts) == 1 or nested) and bool(PATTERN_FILE_NAME.match(parts[-1]))
+
+
+def _pattern_copies(directory: Path) -> dict[str, set[str]]:
+    """What the record of the pattern files runs made in ``directory`` lists (``PATTERN_COPIES_FILE``): per pattern name
+    (relative) the SHA-256 values a run wrote there. An entry of any other shape, or a record that is no such record, lists
+    nothing; a link is never read. No record: no copy (a directory written before the record existed reads as holding the
+    person's own pattern files)."""
+
+    path = directory / PATTERN_COPIES_FILE
+    record = _read_json(path) if _is_plain_file(path) else None
+    entries = record.get("files") if isinstance(record, dict) and record.get("schema") == PATTERN_COPIES_SCHEMA else None
+    copies: dict[str, set[str]] = {}
+    for entry in entries if isinstance(entries, list) else ():
+        name, sha256 = (entry.get("name"), entry.get("sha256")) if isinstance(entry, dict) else (None, None)
+        if _is_pattern_name(name) and isinstance(sha256, str) and len(sha256) == SHA256_HEX_DIGITS:
+            copies.setdefault(name, set()).add(sha256)
+    return copies
+
+
+def _record_pattern_copies(directory: Path, copies: Mapping[str, Iterable[str]], making: Iterable[str] = ()) -> None:
+    """Write the record of the pattern files runs made in ``directory`` (``PATTERN_COPIES_FILE``): of ``copies`` (per
+    relative name the SHA-256 values a run wrote there), the names still there as plain files and those a commit is about
+    to move there (``making``). With none, the record is removed. Written through its temporary file, so a kill leaves the
+    earlier record or the whole new one. A record that cannot be written stays as it was: a copy it does not list reads as
+    the person's own (a later run that would replace it is refused), never the other way round."""
+
+    making = set(making)
+    entries = [{"name": name, "sha256": sha256} for name in sorted(copies)
+               if name in making or _is_plain_file(directory / name) for sha256 in sorted(copies[name])]
+    path = directory / PATTERN_COPIES_FILE
+    if not entries:
+        if _is_link(path) or path.exists():
+            _remove_quietly([path])
+        return
+    temporary = path.with_name(f"{PATTERN_COPIES_FILE}.partial")
+    try:
+        temporary.unlink(missing_ok=True)
+        with temporary.open("xb") as handle:
+            handle.write(canonical_json_bytes({"schema": PATTERN_COPIES_SCHEMA, "files": entries}))
+        temporary.replace(path)  # (a link at the record's name is replaced, never written through)
+    except OSError:
+        _remove_quietly([temporary])
+
+
 def _sub_run_names(relative: str) -> list[str]:
     """The names of a configuration's run directory ``relative`` a run removes by name: its run files, then the directory
     (removed when empty)."""
@@ -801,19 +864,25 @@ def _engine_names(directory: Path) -> tuple[set[str], set[str]]:
 _RUN_FILE_NAMES = (*(name for _, name, _, _ in RUN_FILES), MANIFEST_FILE)
 
 
-def _refuse_unlisted(directory: Path, names: Iterable[str], without_run: Iterable[str], projects: Mapping[str, bytes]) -> None:
-    """A run replaces only what the Engine wrote (keep item of the run directory), decided by name, no file hashed: before
-    anything is written,
+def _refuse_unlisted(directory: Path, names: Iterable[str], without_run: Iterable[str], projects: Mapping[str, bytes],
+                     copies: Mapping[str, set[str]] | None = None) -> set[str]:
+    """A run replaces only what the Engine wrote (keep item of the run directory), decided by name -- a modulator pattern
+    file by its bytes -- and no other file hashed: before anything is written,
 
     * every ``configurations/<id>`` the run writes or removes that holds an Engine manifest -- a run -- must be named by the
       directory's manifest or by a staged manifest of an interrupted commit there (a run the person keeps there stays);
     * every plain file at a name the run writes -- or removes: every run-file name of a configuration that did not run
       (``without_run``) -- must be listed by name by the Engine manifest in its directory, by a staged manifest an
       interrupted commit left there or by the record of what a completed commit could not remove (``_leftover_names``); a ``manifest.json`` must be an Engine manifest; a configuration's ``project.json`` may
-      also hold the Project being run there (``projects``: the bytes the run writes at that name).
+      also hold the Project being run there (``projects``: the bytes the run writes at that name);
+    * a modulator pattern file at a name the run writes is not decided by any manifest (a run lists a pattern file it found
+      with the bytes it reads as its copy): it may hold the bytes the run writes there (``projects``), or be a copy a run
+      made, recorded with its present SHA-256 (``copies``: ``_pattern_copies``) or by the record of what a completed commit
+      could not remove. Any other -- the person's own, or a copy changed since -- is refused.
 
     ``project.json`` of the directory keeps its own rule (``_refuse_another_design``); the stop record and the temporary
-    names are the Engine's. ``RunDirectoryOccupiedError`` otherwise."""
+    names are the Engine's. ``RunDirectoryOccupiedError`` otherwise. Returns the pattern names (relative) the run found
+    there with the bytes it writes and no record of a run's copy: the person's own, which stay unrecorded."""
 
     groups: dict[str, list[str]] = {}
     for name in names:
@@ -824,6 +893,8 @@ def _refuse_unlisted(directory: Path, names: Iterable[str], without_run: Iterabl
         group.extend(name for name in _RUN_FILE_NAMES if name not in group)
     _, configurations = _engine_names(directory)
     leftover = _leftover_names(directory)
+    copies = copies or {}
+    found: set[str] = set()
     for parent in sorted(groups, key=lambda group: group != "."):
         where = directory if parent == "." else directory / parent
         if parent != ".":
@@ -839,27 +910,39 @@ def _refuse_unlisted(directory: Path, names: Iterable[str], without_run: Iterabl
             path = where / name
             if (parent == "." and name == PROJECT_FILE) or not _is_plain_file(path):
                 continue
+            relative = name if parent == "." else f"{parent}/{name}"
+            if PATTERN_FILE_NAME.match(name) and relative in projects:
+                present = _present_sha256(path)
+                made = (present is not None and present in copies.get(relative, ())) or relative in leftover
+                if present == _sha256(projects[relative]):
+                    if not made:
+                        found.add(relative)
+                    continue  # (the pattern the run copies, already there: the Project's own beside it, or a run's copy)
+                if made:
+                    continue
+                raise RunDirectoryOccupiedError(
+                    f"{path} is a modulator pattern file no run made there (it was there before a run, or was changed since), "
+                    f"and the run's {name} holds another pattern; a run never replaces it: move or rename it, give the "
+                    "pattern another file name, or write the run into another directory")
             if name == MANIFEST_FILE and _engine_manifest(where) is not None:
                 continue
             if name != MANIFEST_FILE and name in listed:
                 continue
-            relative = name if parent == "." else f"{parent}/{name}"
             if name == PROJECT_FILE and relative in projects and _same_project(path, projects[relative]):
                 continue
-            if PATTERN_FILE_NAME.match(name) and relative in projects and _same_bytes(path, projects[relative]):
-                continue  # (a pattern file the run copies, already there: the Project's own beside it)
             raise RunDirectoryOccupiedError(
                 f"{path} is no file of an earlier run there (no Engine manifest there lists it); a run never replaces it: move "
                 "or delete it, or write the run into another directory")
+    return found
 
 
-def _same_bytes(path: Path, data: bytes) -> bool:
-    """The plain file ``path`` holds exactly ``data``."""
+def _present_sha256(path: Path) -> str | None:
+    """The SHA-256 of the plain file ``path``; ``None``: no plain file, or unreadable."""
 
     try:
-        return _is_plain_file(path) and _file_sha256(path) == _sha256(data)
+        return _file_sha256(path) if _is_plain_file(path) else None
     except OSError:
-        return False
+        return None
 
 
 @dataclass
@@ -872,6 +955,9 @@ class _RunWrite:
     earlier: tuple[list[str], list[str]]
     #: Configuration directories of this run that hold no run (a configuration that failed): what is there goes.
     without_run: tuple[str, ...] = ()
+    #: The modulator pattern files this run makes (relative name -> SHA-256 of its bytes): every one it writes but those it
+    #: found there with its bytes and no record of a run's copy (the person's own), recorded at the commit.
+    copies: dict[str, str] = field(default_factory=dict)
 
 
 def _open_run_write(out_dir: Path | str, names: Iterable[str], project: bytes | None, without_run: Iterable[str] = (),
@@ -897,9 +983,12 @@ def _open_run_write(out_dir: Path | str, names: Iterable[str], project: bytes | 
         _refuse_link(staged_path(directory / name))
     if project is not None:
         _refuse_another_design(directory, project)
-    _refuse_unlisted(directory, names, without_run, projects or {})
+    projects = projects or {}
+    found = _refuse_unlisted(directory, names, without_run, projects, _pattern_copies(directory))
+    copies = {name: _sha256(projects[name]) for name in names
+              if name in projects and PATTERN_FILE_NAME.match(Path(name).name) and name not in found}
     _keep_interrupted(directory, dict.fromkeys(Path(name).parent.as_posix() for name in names if Path(name).name == MANIFEST_FILE))
-    return _RunWrite(directory, StagedFiles(directory, check=_refuse_link), _earlier_run_names(directory), without_run)
+    return _RunWrite(directory, StagedFiles(directory, check=_refuse_link), _earlier_run_names(directory), without_run, copies)
 
 
 # An attempt to run (``run_control.begin_attempt`` / ``end_attempt``) records the directories whose commit it
@@ -949,6 +1038,8 @@ def _commit_run(write: _RunWrite, artifacts: Any = None) -> None:
     3. The other files are moved; what the earlier run held and this one does not write is removed by name (a
        configuration's run directory, after its copy of the manifest; ``comparison.json``; the files of a single run) --
        never a modulator pattern file beside ``project.json``, which may be the person's own (it stays, no longer listed).
+       The pattern files this run makes are recorded (``_record_pattern_copies``) before any file is moved, beside the
+       copies earlier runs made; once the commit completes, only this run's stay recorded at the names it wrote.
     4. What step 3 could not remove (a file held open elsewhere) stays and is recorded by name (``_record_leftover``),
        then the directory's manifest is moved last, then the copies, the kept staged manifests and the temporary files an
        earlier attempt left at run-file names (``_stray_partials``) are removed."""
@@ -977,8 +1068,14 @@ def _commit_run(write: _RunWrite, artifacts: Any = None) -> None:
               for entry in ((*((f"{name}/{EARLIER_MANIFEST_FILE}",) if name in directories else ()),
                              *(f"{name}/{record.name}" for record in _interrupted_records(write.directory / name)), name)
                             if Path(name).parent.as_posix() == CONFIGURATIONS_DIRECTORY else (name,))]
+    # (the pattern files this run makes are recorded before any is moved into place, beside those earlier runs made, so a
+    # kill at any step leaves each copy recorded with the bytes it holds; once the commit completes only its own stay
+    # recorded at the names it wrote: a file it found there with its bytes is the person's own)
+    earlier_copies = _pattern_copies(write.directory)
     try:
         commits = attempt_commits()
+        _record_pattern_copies(write.directory, {name: {*earlier_copies.get(name, ()), *({write.copies[name]} if name in write.copies else ())}
+                                                 for name in {*earlier_copies, *write.copies}}, making=write.copies)
 
         def completed() -> None:  # (the directory's manifest is in place: this attempt's run is there)
             if commits is not None:
@@ -994,6 +1091,8 @@ def _commit_run(write: _RunWrite, artifacts: Any = None) -> None:
         _remove_quietly([copy for copy in copies
                          if _is_link(copy.parent / MANIFEST_FILE) or (copy.parent / MANIFEST_FILE).exists()])
         raise
+    _record_pattern_copies(write.directory, {**{name: shas for name, shas in earlier_copies.items() if name not in written},
+                                             **{name: {sha256} for name, sha256 in write.copies.items()}})
     _remove_quietly([*copies, *kept, *records, *_stray_partials(write.directory, subs)])
 
 
