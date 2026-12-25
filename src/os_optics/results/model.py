@@ -347,6 +347,9 @@ class RunResults:
     configuration_id: str | None = None
     #: The run's modulator pattern files by file name (the ``.npy`` files its manifest lists beside ``project.json``).
     pattern_files: dict[str, bytes] = field(default_factory=dict)
+    #: The run's Project as lowered (``LoweredProject``: its compiled elements), where an evaluation held in memory gives
+    #: these results; ``None``: an analysis that judges its own rays lowers ``project`` again (``results.own_rays``).
+    lowered: Any = field(default=None, compare=False, repr=False)
 
     @property
     def patterns(self) -> dict[str, Any]:
@@ -967,15 +970,16 @@ class RunResults:
         doc["run"] = identity
         return doc
 
-    def imaging(self, monitor: str, request: Any = None) -> Any:
+    def imaging(self, monitor: str, request: Any = None, *, catalog: Any = None) -> Any:
         """The imaging analysis of the plane ``monitor`` (``ImagingRequestV1``; ``None``: the defaults): point spread function, MTF and
-        encircled energy per field from a dense trace of the run's own request, an ``AnalysisResultV1`` bound to this run. See
-        ``os_optics.results.imaging``."""
+        encircled energy per field from a dense trace of the run's own request, an ``AnalysisResultV1`` bound to this run.
+        ``catalog``: the public optical catalog of the run, against whose models the traced rays are judged
+        (``os_optics.results.own_rays``); omitted, the runtime's own. See ``os_optics.results.imaging``."""
 
         self._need("imaging")
         from .imaging import imaging
 
-        return imaging(self, monitor, request)
+        return imaging(self, monitor, request, catalog=catalog)
 
     def through_focus_imaging(self, monitor: str, request: Any, *, catalog: Any = None) -> dict[str, Any]:
         """The imaging analysis of the plane ``monitor`` at the displacements along its normal a ``ThroughFocusImagingRequestV1``
@@ -988,25 +992,27 @@ class RunResults:
 
         return through_focus_imaging(self, monitor, request, catalog=catalog)
 
-    def field(self, monitor: str, request: Any = None) -> Any:
+    def field(self, monitor: str, request: Any = None, *, catalog: Any = None) -> Any:
         """The coherent field of the run's sampled-field or speckle source at the plane ``monitor`` (``FieldRequestV1``; ``None``:
         the defaults): its propagation by the angular spectrum or the paraxial transfer, irradiance maps, power, contrast and
-        their convergence over realizations; an ``AnalysisResultV1`` bound to this run. See ``os_optics.results.field``."""
+        their convergence over realizations; an ``AnalysisResultV1`` bound to this run. ``catalog``: as for ``imaging``. See
+        ``os_optics.results.field``."""
 
         self._need("field")
         from .field import field
 
-        return field(self, monitor, request)
+        return field(self, monitor, request, catalog=catalog)
 
-    def ghosts(self, monitor: str, request: Any = None) -> Any:
+    def ghosts(self, monitor: str, request: Any = None, *, catalog: Any = None) -> Any:
         """The ghost paths of the plane ``monitor`` (``GhostRequestV1``; ``None``: the defaults): every ghost reflection of the
         transmitting interfaces up to the bounce order, where it lands and how bright it is against the primary image, with a
-        proven bound on every ghost not listed; an ``AnalysisResultV1`` bound to this run. See ``os_optics.results.ghosts``."""
+        proven bound on every ghost not listed; an ``AnalysisResultV1`` bound to this run. ``catalog``: as for ``imaging``. See
+        ``os_optics.results.ghosts``."""
 
         self._need("ghosts")
         from .ghosts import ghosts
 
-        return ghosts(self, monitor, request)
+        return ghosts(self, monitor, request, catalog=catalog)
 
     def detection(self, monitor: str | None = None) -> list[dict[str, Any]]:
         """Per observation plane that states a detector (``Observation.detection``): the light it reads, each source at each

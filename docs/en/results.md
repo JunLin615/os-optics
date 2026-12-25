@@ -239,6 +239,12 @@ linearly interpolates each component between adjacent samples. It skips frequenc
 range and gaps with missing values. A geometric MTF marked `OUT_OF_MODEL_SCOPE` and `ESTIMATE`
 keeps its reason and guidance on the same line. Use `--format json` for all samples and scalar quantities.
 
+Imaging, ghost and field analyses trace rays of their own, such as the marginal rays of a lens. Where those rays
+leave the wavelengths or angles an element's data cover, the numbers they produce are marked
+`OUT_OF_MODEL_SCOPE`, with the range and the value met in the quantity's `value_basis`. This can happen even
+when the run itself reports no `model_scope_issues`. If the document has `own_ray_scope` with `NOT_CHECKED`,
+the check could not be made. Pass the catalog the run used with `--catalog` and repeat the analysis.
+
 If an imaging run is `COMPLETED` but a line is missing, use `--format json` to check two
 optional lists in `arrays`. Older documents may lack both lists.
 

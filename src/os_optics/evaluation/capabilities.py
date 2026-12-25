@@ -256,7 +256,7 @@ def _retrace_controls(*replaced: str) -> tuple[str, ...]:
 #: ``Evaluation.results()`` or ``os_optics.results.load_run(RUN)``.
 ANALYSES: tuple[Capability, ...] = (
     Capability("imaging", LOCAL, ANALYSIS, "Point spread function, MTF and encircled energy of an image plane.",
-               requires=(PLANE_READINGS,), entry_point="os_optics.results.RunResults.imaging(monitor, request=None)",
+               requires=(PLANE_READINGS,), entry_point="os_optics.results.RunResults.imaging(monitor, request=None, catalog=None)",
                command="os-optics results imaging RUN --monitor ID [--request FILE]", request_schema="imaging-request",
                controls=_retrace_controls("pupil_ring_count", "pupil_points_per_ring"),
                method="The run's fields traced again with a dense pupil grid and once more with twice the rays per axis: the values "
@@ -285,7 +285,7 @@ ANALYSES: tuple[Capability, ...] = (
                method="First-order exit pupil from finite differences of real rays. Directions from each detector point traced backwards "
                "on a grid that is refined beside every edge."),
     Capability("ghosts", LOCAL, ANALYSIS, "The interface-reflection ghost images of an image plane, with a bound on those "
-               "not listed.", requires=(PLANE_READINGS,), entry_point="os_optics.results.RunResults.ghosts(monitor, request=None)",
+               "not listed.", requires=(PLANE_READINGS,), entry_point="os_optics.results.RunResults.ghosts(monitor, request=None, catalog=None)",
                command="os-optics results ghosts RUN --monitor ID [--request FILE]",
                request_schema="ghost-request", controls=_retrace_controls("max_paths", "max_trace_steps"),
                method="Every lens or window face's reflection followed up to a bounce order, traced "
@@ -293,7 +293,7 @@ ANALYSES: tuple[Capability, ...] = (
                "its convergence. A request can leave out the finer trace (convergence false: the values are then the single "
                "trace's, with no convergence)."),
     Capability("field", LOCAL, ANALYSIS, "The coherent field of a sampled-field or speckle source propagated to a plane.",
-               requires=(PLANE_READINGS,), entry_point="os_optics.results.RunResults.field(monitor, request=None)",
+               requires=(PLANE_READINGS,), entry_point="os_optics.results.RunResults.field(monitor, request=None, catalog=None)",
                command="os-optics results field RUN --monitor ID [--request FILE]", request_schema="field-request",
                controls=_retrace_controls(),
                method="Angular spectrum in free space; the Collins integral of the first-order transfer through elements."),

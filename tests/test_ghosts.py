@@ -377,6 +377,12 @@ def _checks(quantity) -> list[tuple[str, tuple[str, ...]]]:
     return sorted((c.code, tuple(c.at)) for c in (basis.validity if basis is not None else ()) or ())
 
 
+def _runs_checks(quantity) -> list[tuple[str, tuple[str, ...]]]:
+    """The checks at the angle the run's own light meets W2's coating (15 deg); the ghosts meet further ones."""
+
+    return sorted((c.code, tuple(c.at)) for c in quantity.value_basis.validity if c.observed == pytest.approx(15.0, abs=1e-6))
+
+
 def test_ghost_powers_of_light_a_coating_finding_reaches_read_out_of_model_scope_with_its_check(tmp_path, capsys):
     """W2's coating met at 15 deg (published 0-10 deg): the run's findings at W2 list SRC's arrival on ``image``. Every
     ghost-analysis number of SRC's line that reads a power -- the primary's, each ghost's (those that bounce at W2 and those
@@ -407,11 +413,14 @@ def test_ghost_powers_of_light_a_coating_finding_reaches_read_out_of_model_scope
             if qid.rsplit(".", 1)[-1] in LANDING:
                 assert q.value_basis is None and q.state is not QuantityState.OUT_OF_MODEL_SCOPE or q.value is None, qid
             elif q.value is not None:
-                assert q.state is QuantityState.OUT_OF_MODEL_SCOPE and _checks(q) == expected, qid
+                assert q.state is QuantityState.OUT_OF_MODEL_SCOPE and _runs_checks(q) == expected, qid
+    # light W2 sends back meets W1 at twice W2's tilt, which no light of the run does
+    turned = _q(doc, _row(doc, ["W2/S1", "W1/S2"]), "reflected_power_relative_to_line")
+    assert {round(check.observed, 6) for check in turned.value_basis.validity if check.at[0].startswith("W1/")} == {30.0}
     bound = doc.quantity(LINE + "unlisted_power_upper_relative_to_line")
-    assert bound.state is QuantityState.OUT_OF_MODEL_SCOPE and bound.interval is not None and _checks(bound) == expected
+    assert bound.state is QuantityState.OUT_OF_MODEL_SCOPE and bound.interval is not None and _runs_checks(bound) == expected
     assert doc.quantity(LINE + "primary_spot_rms_radius_um").state is QuantityState.KNOWN
-    assert {(f["code"], f["instance_id"]) for f in doc.arrays["model_scope"]} == {(AOI_OUTSIDE, "W2")}
+    assert {(f["code"], f["instance_id"]) for f in doc.arrays["model_scope"]} == {(AOI_OUTSIDE, "W1"), (AOI_OUTSIDE, "W2")}
 
     free = "FREE#0."
     assert all("W2" not in s for row in _rows(doc, free) for s in row["bounce_surfaces"])
@@ -456,9 +465,9 @@ def test_a_ghost_that_bounces_at_an_element_a_finding_names_carries_its_check_on
             if q.value is None:
                 continue
             if at_w2 and qid.rsplit(".", 1)[-1] not in LANDING:
-                assert q.state is QuantityState.OUT_OF_MODEL_SCOPE and _checks(q) == expected, qid
+                assert q.state is QuantityState.OUT_OF_MODEL_SCOPE and _runs_checks(q) == expected, qid
             else:
                 assert q.state is QuantityState.KNOWN and q.value_basis is None, qid
     assert any(any(s.startswith("W2/") for s in row["bounce_surfaces"]) and row["reaches_image_plane"] for row in _rows(doc))
     assert any(not any(s.startswith("W2/") for s in row["bounce_surfaces"]) and row["reaches_image_plane"] for row in _rows(doc))
-    assert {(f["code"], f["instance_id"]) for f in doc.arrays["model_scope"]} == {(AOI_OUTSIDE, "W2")}
+    assert {(f["code"], f["instance_id"]) for f in doc.arrays["model_scope"]} == {(AOI_OUTSIDE, "W1"), (AOI_OUTSIDE, "W2")}
