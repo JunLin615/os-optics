@@ -97,7 +97,9 @@ from ..diffraction.quadrature import gauss_legendre
 from ..errors.status import AssumedInput, QuantityState, ValueKind
 from ..math.vectors import dot
 from ..optics.rays.path_ids import root_path_id
+from ..optics.rays.sampled import SampledScope
 from ..units import NM_TO_MM
+from .handoff import scope_marks
 from .imaging_otf import (
     POLYCHROMATIC_VERSION,
     TRANSMITTED_FLUX,
@@ -112,6 +114,7 @@ from .imaging_otf import (
 )
 from .imaging_trace import FieldRays, launch_grid, trace_fields
 from .model import ResultsError
+from .own_rays import NOT_CHECKED_KEY, OwnRays, beyond
 from .pupil_field import SCALAR_SINE_LIMIT
 
 IMAGING_ANALYSIS = "IMAGING"
@@ -840,6 +843,14 @@ def _field_light(results: Any, monitor: str, source: str, index: int, preferred:
     return {(monitor, path_id, at) for path_id in ids}
 
 
+def _scopes(traces: list[FieldRays]) -> list[SampledScope]:
+    """How the rays of one field's traces used the elements: the surfaces each trace met, and the legs of the finest grid's rays."""
+
+    scopes = [(rays.grid.count, rays.scope) for rays in traces if rays.scope is not None]
+    finest = max((count for count, _ in scopes), default=0)
+    return [scope if count == finest else SampledScope(meets=scope.meets) for count, scope in scopes]
+
+
 def _field_marks(findings: list[tuple[dict[str, Any], set[Arrival]]], light: set[Arrival]
                  ) -> list[tuple[str, frozenset[Any], tuple[ValidityCheck, ...]]]:
     """The findings that reach the light a field analyses (``_field_light``): ``(code, the kinds of quantity it touches, the
@@ -910,10 +921,10 @@ def _launch_rim_arrivals(rays: FieldRays) -> int:
 Traces = Callable[[str, dict[tuple[str, float], str], int, float, "int | None"], dict[float, FieldRays]]
 
 
-def imaging(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
-    """The imaging analysis of the run ``results`` at the observation plane ``monitor`` (module docstring)."""
+def imaging(results: Any, monitor: str, request: Any, *, catalog: Any = None) -> AnalysisResultV1:
+    """The imaging analysis of the run ``results`` at the observation plane ``monitor`` (module docstring). ``catalog``: ``results.own_rays``."""
 
-    analysis = ImagingAnalysis(results, monitor, parse_request(request))
+    analysis = ImagingAnalysis(results, monitor, parse_request(request), catalog=catalog)
     for line in analysis.lines:
         analysis.add(*line)
     return analysis.document()
@@ -923,10 +934,10 @@ class ImagingAnalysis:
     """One imaging analysis, line by line: ``add`` every entry of ``lines`` in order, then read ``document``.
 
     ``traces`` supplies the rays (default: each call traces the run again) and ``plane`` the frame they are read in (default: the
-    run's own plane). ``displacement`` goes into the settings, so an analysis at another position has another settings hash."""
+    run's own plane). ``catalog``: ``results.own_rays``. ``displacement`` goes into the settings, so an analysis at another position has another settings hash."""
 
     def __init__(self, results: Any, monitor: str, parsed: ImagingRequestV1, *, traces: Traces | None = None, plane: Any = None,
-                 displacement: dict[str, Any] | None = None) -> None:
+                 displacement: dict[str, Any] | None = None, catalog: Any = None) -> None:
         if results.request is None:
             raise ResultsError("REQUEST_NOT_AVAILABLE", "this run carries no Engine request (engine_request.json): its light cannot be traced again")
         self.results, self.monitor, self.request = results, monitor, parsed
@@ -958,15 +969,26 @@ class ImagingAnalysis:
                                             state=QuantityState.NOT_APPLICABLE, reason="FIELD_NOT_A_BEAM_SOURCE", basis=GEOMETRIC_MODEL_ID,
                                             message=f"{source} is not a beam source of this run (an extended emitter, or no such source)"))
         self.findings = _scope_findings(results, monitor)
+        self.own_rays = OwnRays(results, catalog)
 
     def add(self, source: str, wavelength: float, index: int) -> None:
         """Analyse one line."""
 
         quantities, start = self.quantities, len(self.quantities)
+        read: list[FieldRays | None] = []
+
+        def traces(*request: Any) -> dict[float, FieldRays]:
+            traced = self.traces(*request)
+            read.append(traced.get(wavelength))
+            return traced
+
         _analyse_field(self.results, self.monitor, self.request, self.plane, source, wavelength, index, self.preferred, self.models, quantities,
-                       self.arrays, self.spectra.get(source), traces=self.traces)
+                       self.arrays, self.spectra.get(source), traces=traces)
         marks = _field_marks(self.findings, _field_light(self.results, self.monitor, source, index, self.preferred.get((source, wavelength)),
                                                          self.request.crossing_index)) if self.findings else []
+        # (the pupil rays of this analysis's own traces, beside the run's beams the findings judge)
+        own = self.own_rays.of_scopes(_scopes([rays for rays in read if rays is not None]), source, index, wavelength)
+        marks += scope_marks(beyond([{"code": code, "validity": [c.model_dump(mode="json") for c in checks]} for code, _, checks in marks], own))
         if marks:
             quantities[start:] = [outside_model(q, marks) for q in quantities[start:]]
             # A withheld curve has no number to which a value_basis could attach. Preserve
@@ -986,6 +1008,8 @@ class ImagingAnalysis:
             spectrum.report(parsed, self.monitor, self.models, self.quantities, self.arrays, MTF_STEPS, MTF_TOLERANCE)
             if parsed.polychromatic_psf:
                 _combined_image(spectrum, parsed, self.monitor, self.quantities, self.arrays)
+        if self.own_rays.problem is not None:
+            self.arrays[NOT_CHECKED_KEY] = self.own_rays.problem
         identity = self.results.identity()
         version = IMAGING_ANALYSIS_VERSION
         if parsed.polychromatic:

@@ -214,6 +214,11 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 超出频率范围或缺少所需采样值时会跳过该频率。若几何 MTF 标有 `OUT_OF_MODEL_SCOPE` 和 `ESTIMATE`，
 同一行会保留原因和阅读建议。使用 `--format json` 可查看全部采样值和标量。
 
+成像、鬼像和场传播分析会自行追迹光线，例如镜头的边缘光线。若这些光线超出元件数据覆盖的波长或角度范围，
+相关数值会标为 `OUT_OF_MODEL_SCOPE`，并在该物理量的 `value_basis` 中给出适用范围和实际值。
+即使运行结果没有 `model_scope_issues`，也可能出现这种标记。若文档的 `own_ray_scope` 为 `NOT_CHECKED`，
+说明未能完成这项检查。可用 `--catalog` 指定运行时使用的目录文件，再重新分析。
+
 成像分析显示 `COMPLETED` 但缺少谱线时，用 `--format json` 查看 `arrays` 中的两个可选列表。旧版文档可能没有这两项。
 
 - 省略 `fields` 或设为 null 时，若主光线落在像面有效区外，`omitted_fields` 会为因此漏掉的每条
