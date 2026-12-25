@@ -532,7 +532,7 @@ def test_every_part_of_a_divided_pupil_counts(half_width, x):
     assert line.clear_area_mm2 == pytest.approx(area, abs=0.01 * math.pi * radius**2)
     # The reverse search sees the same parts: compare with one box over the whole cone.
     whole = pt.Box(np.array([-0.35, -0.35]), np.array([0.35, 0.35]))
-    found = pt.irradiance(train, medium, np.zeros(2), pt.direction_box(train, medium, np.zeros(2))[0], 257, lossless)
+    found = pt.total_irradiance(train, medium, np.zeros(2), pt.direction_box(train, medium, np.zeros(2)), 257, lossless)
     wide = pt.irradiance(train, medium, np.zeros(2), whole, 1025, lossless)
     assert found.projected_sr == pytest.approx(wide.projected_sr, rel=0.05)
 
@@ -714,7 +714,8 @@ def test_an_r2_term_equals_the_curvature_it_stands_for(share):
     plain, moved = (_numbers(sensor_imaging(_parabolas(s), asked)) for s in (1.0, share))
     assert plain.keys() == moved.keys() and len(plain) > 500
     for name, value in plain.items():
-        if name != "/request_hash" and not name.endswith("/polynomial_terms"):
+        # The survey knows how a ray misses a conic and not how it misses a polynomial, so it may need more rays to find the same light.
+        if name != "/request_hash" and not name.endswith(("/polynomial_terms", "/rays_traced")):
             assert moved[name] == (pytest.approx(value, rel=1e-9, abs=1e-9) if isinstance(value, float) else value), name
 
 

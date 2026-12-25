@@ -107,7 +107,8 @@ Each missing number has a `cause` and a `reason`.
 | `MODEL` | data are missing, such as the bulk loss of a glass | supply the data, or set `bulk_loss` to `false` for a lossless estimate |
 | `NUMERICAL` | the pupil densities do not agree yet, or were not compared | add a higher value to `pupil_samples`, or see [the sampling](#choose-the-sampling) |
 
-Treat `MODEL` and `NUMERICAL` as unknown. They do not show that the lens fails.
+Treat `MODEL` and `NUMERICAL` as unknown. They do not show that the lens fails. The reason `PUPIL_SEARCH_OPEN` means that light from other
+parts of the lens may reach the point and could not be excluded. A denser pupil does not change that.
 
 ## Try other sensor positions
 

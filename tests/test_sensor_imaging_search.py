@@ -1,5 +1,5 @@
-"""How the light that reaches a sensor point is found: slow cones at steep incidence, divided and blocked pupils, light from elsewhere, and
-the rays that several sensor positions take."""
+"""How the light that reaches a sensor point is found: slow cones at steep incidence, divided and blocked pupils, thin light from elsewhere,
+and the rays that several sensor positions take."""
 
 from __future__ import annotations
 
@@ -100,7 +100,7 @@ def test_a_blocked_slow_field_never_has_an_illumination(extra, reason):
 
 
 def _pretend(monkeypatch, *discs):
-    """Replace the lens by discs ``(u, v, radius)`` of directions that pass."""
+    """Replace the lens by discs ``(u, v, radius)`` of directions that pass. A square of the survey is open where it may meet one."""
 
     original = pt._reverse
 
@@ -109,7 +109,12 @@ def _pretend(monkeypatch, *discs):
         lit = np.any([np.hypot(c[:, 0] - u, c[:, 1] - v) < r for u, v, r in discs], axis=0)
         return replace(rays, loss=np.where(lit, sq.PASSED, sq.APERTURE).astype(np.int8))
 
+    def open_squares(train, medium, uv, heights, squares, side):
+        c = (squares + 0.5) * side - 1.0
+        return np.any([np.hypot(c[:, 0] - u, c[:, 1] - v) < r + side / math.sqrt(2) for u, v, r in discs], axis=0), 0
+
     monkeypatch.setattr(pt, "_reverse", reverse)
+    monkeypatch.setattr(pt, "_open_squares", open_squares)
     train = sq.sequential_train(ValidationRequest.model_validate(objective()), "sensor")
     return train, train.medium(NM)
 
@@ -120,34 +125,37 @@ def _around(u, v, size):
 
 @pytest.mark.parametrize("size", [1e-6, 1e-4, 4e-3, 6e-3, 0.04])
 def test_a_start_that_is_too_small_or_too_large_still_leads_to_the_whole_cone(monkeypatch, size):
-    u, v = 218 / 128.5 - 1, 141 / 128.5 - 1  # between four samples of the finest grid over the hemisphere
+    u, v = 218 / 128.5 - 1, 141 / 128.5 - 1
     train, medium = _pretend(monkeypatch, (u, v, 5e-3))
-    assert pt.direction_box(train, medium, np.zeros(2)).box is None
     found = pt.direction_box(train, medium, np.zeros(2), _around(u + 5e-4, v, size))
-    light = pt.irradiance(train, medium, np.zeros(2), found.box, 257, LOSSLESS, found.lit)
-    assert found.lit is not None and light.issues.clean
+    light = pt.total_irradiance(train, medium, np.zeros(2), found, 257, LOSSLESS)
+    assert found.lit is not None and found.parts is None and light.issues.clean
     assert light.clear_sr == pytest.approx(math.pi * 5e-3**2, rel=2e-3)
 
 
 def test_light_from_elsewhere_is_added(monkeypatch):
     train, medium = _pretend(monkeypatch, (0.7, 0.1, 0.02), (-0.2, 0.0, 0.1))
-    found = pt.direction_box(train, medium, np.zeros(2), _around(0.7, 0.1, 0.021))
-    assert found.lit is None  # separate parts are integrated over every cell
-    light = pt.irradiance(train, medium, np.zeros(2), found.box, 1025, LOSSLESS, found.lit)
-    assert light.clear_sr == pytest.approx(math.pi * (0.02**2 + 0.1**2), rel=5e-3)
-    missed = pt.direction_box(train, medium, np.zeros(2), _around(0.0, -0.8, 0.01))  # nothing where the search starts
-    assert missed.lit is None and missed.box is not None and missed.box.holds(np.array([[0.7, 0.1], [-0.2, 0.0]])).all()
+    for start in (_around(0.7, 0.1, 0.021), _around(0.0, -0.8, 0.01), None):  # one part known, and nothing known
+        found = pt.direction_box(train, medium, np.zeros(2), start)
+        assert (found.box is None) == (found.parts.known is None)
+        light = pt.total_irradiance(train, medium, np.zeros(2), found, 257, LOSSLESS)
+        assert light.issues.clean and light.clear_sr == pytest.approx(math.pi * (0.02**2 + 0.1**2), rel=5e-3)
 
 
-@pytest.mark.parametrize("degrees, point", [(0, (0, 0)), (0, (5, -4)), (65, (0, 0)), (-50, (3, -3)), (180, (-5, 2))])
-def test_directions_left_out_of_the_survey_miss_the_last_face(degrees, point):
-    request = ValidationRequest.model_validate(_leaning(asymmetric(), degrees))
-    train = sq.sequential_train(request, "sensor", optical_axis=(0, 0, 1))
-    c = _around(0, 0, 1.0).grid(201)
-    rays, kept = pt._reverse(train, train.medium(NM), np.array(point, float), c, False), pt._toward_lens(train, np.array(point, float), c)
-    refracted = rays.passed | (rays.loss != sq.REVERSED) & (rays.lost_at >= 0) & (rays.lost_at < len(train.faces) - 1)
-    assert refracted.any() and kept[refracted].all()
-    assert kept.sum() < 1.05 * refracted.sum()
+def test_parts_that_are_smaller_than_the_first_squares_are_found(monkeypatch):
+    train, medium = _pretend(monkeypatch, (0.3, 0.1, 0.05), (-0.41, 0.23, 2.5e-3), (0.55, -0.6, 4e-3))
+    found = pt.direction_box(train, medium, np.zeros(2), _around(0.3, 0.1, 0.05))
+    light = pt.total_irradiance(train, medium, np.zeros(2), found, 257, LOSSLESS)
+    assert light.issues.clean and light.clear_sr == pytest.approx(math.pi * (0.05**2 + 2.5e-3**2 + 4e-3**2), rel=1e-3)
+
+
+def test_light_that_cannot_be_excluded_is_a_numerical_reason(monkeypatch):
+    train, medium = _pretend(monkeypatch, (0.3, 0.1, 0.05))
+    monkeypatch.setattr(pt, "_open_squares", lambda train, medium, uv, heights, squares, side: (np.ones(len(squares), dtype=bool), 0))
+    monkeypatch.setattr(pt, "_SURVEY_RAYS", 2000)
+    found = pt.direction_box(train, medium, np.zeros(2), _around(0.3, 0.1, 0.05))
+    light = pt.total_irradiance(train, medium, np.zeros(2), found, 65, LOSSLESS)
+    assert found.unseen_sr > 0.0 and list(light.issues.numerical) == ["PUPIL_SEARCH_OPEN"]
 
 
 @pytest.mark.parametrize("angle, options", [(0.0, {}), (14.0, {"rear_radius": 3.6}), (10.0, {"extra": [_plate(1.0, 0.5)]})])
@@ -159,6 +167,7 @@ def test_leaving_out_dark_cells_changes_nothing(angle, options, count):
     lit = pt.launch_box(train, medium, sq.field_frame(train, axes, angle, 0.0))
     found = pt.direction_box(train, medium, uv, pt.arriving(train, lit))
     part, full = (pt.irradiance(train, medium, uv, found.box, count, pt.Losses(), hint) for hint in (found.lit, None))
+    assert found.parts is None
     assert part.projected_sr == pytest.approx(full.projected_sr, rel=1e-13) and part.tally.passed == full.tally.passed > 0
     assert part.traced < full.traced == count**2
 
@@ -166,16 +175,28 @@ def test_leaving_out_dark_cells_changes_nothing(angle, options, count):
 # ------------------------------------------------------------------------------------------------- several positions
 
 
+def _behind_a_stop(*singlets, stop_radius, sensor_z):
+    """Flint singlets ``(z, front and back radius, thickness, clear radius, pose)`` behind a stop at z = 0."""
+
+    stop = {"surface_id": "stop", "geometry": "plane", "origin_mm": [0, 0, 0], "normal": [0, 0, 1],
+            "aperture": {"shape": "circle", "radius_mm": stop_radius}, "interaction": {"kind": "aperture_stop"}}
+    request = objective(sensor_z=sensor_z)
+    request["project"]["components"] = [{"instance_id": "stop", "surfaces": [stop]}, *[
+        {"instance_id": f"singlet{k}", "pose": _pose(z=z, **pose), "surfaces": [
+            _face("front", 0.0, 1 / front, "air", "flint", clear), _face("back", thickness, 1 / back, "flint", "air", clear)]}
+        for k, (z, front, back, thickness, clear, pose) in enumerate(singlets)]]
+    return request
+
+
+THICK = (6.58, 7.67, -7.67, 7.53, 6.14)
+
+
 def test_a_ring_of_light_that_appears_at_a_later_position_counts():
     """A thick singlet far behind a small stop. Spherical aberration sends its outer zone through the stop too, but only when the sensor is
-    far enough back. The light is then a disc and a ring around it. The reference counts both along one radius of directions."""
+    far enough back. The light is then a disc and a ring around it, which is 0.0014 wide in direction cosines at the second position.
+    The reference counts both along one radius of directions."""
 
-    stop = {"surface_id": "stop", "geometry": "plane", "origin_mm": [0, 0, 0], "normal": [0, 0, 1], "aperture": {"shape": "circle", "radius_mm": 0.25},
-            "interaction": {"kind": "aperture_stop"}}
-    request = objective(sensor_z=17.06)
-    request["project"]["components"] = [{"instance_id": "stop", "surfaces": [stop]}, {"instance_id": "singlet", "pose": _pose(z=6.58), "surfaces": [
-        _face("front", 0.0, 1 / 7.67, "air", "flint", 6.14), _face("back", 7.53, -1 / 7.67, "flint", "air", 6.14)]}]
-    shifts = (-1.86, 0.93, 1.86)
+    request, shifts = _behind_a_stop((*THICK, {}), stop_radius=0.25, sensor_z=17.06), (-1.86, -0.93, 0.93, 1.86)
     asked = ask((0, 0), samples=(65, 257), shifts=shifts, lines=GREEN, mtf=0.5, illumination=None, colour_evidence=True, interface_loss=False) | {
         "mtf": False}
     shared, separate = ([[level["colours"][0]["projected_sr"] for level in position["fields"][0]["levels"]] for position in doc["positions"]]
@@ -186,8 +207,42 @@ def test_a_ring_of_light_that_appears_at_a_later_position_counts():
         moved, d = reference.shifted(shift), np.column_stack((-sine, 0 * sine, -np.sqrt(1 - sine**2)))
         with np.errstate(all="ignore"):
             passed = (moved.trace(np.broadcast_to(moved.sensor, d.shape), d, NM, reverse=True).outer <= 0).all(axis=1)
-        assert np.count_nonzero(np.diff(passed)) == (1 if shift < 0 else 3)
+        assert np.count_nonzero(np.diff(passed)) == (1 if shift < -1 else 3)
         assert values[-1] == pytest.approx(2 * math.pi * sine[passed].sum() / 20000, rel=0.03)
+
+
+@pytest.mark.parametrize("singlets, stop_radius, sensor_z, uv", [
+    ([(*THICK, {"tilt_y_deg": 2.0})], 0.25, 16.1, (0.0, 0.0)),  # an uneven ring
+    ([(*THICK, {})], 0.12, 16.4, (0.4, -0.1)),
+    ([(3.0, 5.0, 40.0, 4.0, 3.6, {}), (7.6, 9.0, -6.0, 4.0, 3.9, {"x": 0.1})], 0.15, 15.5, (0.0, 0.2))])
+def test_thin_parts_of_the_light_match_an_independent_count(singlets, stop_radius, sensor_z, uv):
+    request = _behind_a_stop(*singlets, stop_radius=stop_radius, sensor_z=sensor_z)
+    train, reference, uv = sq.sequential_train(ValidationRequest.model_validate(request), "sensor"), _oracle(request), np.array(uv)
+    found = pt.direction_box(train, train.medium(NM), uv, _around(0.0, 0.0, 0.05))
+    light = pt.total_irradiance(train, train.medium(NM), uv, found, 257, LOSSLESS)
+    count, passed = 1200, 0
+    for u in np.array_split((np.arange(count) + 0.5) * 2 / count - 1, 8):
+        c = np.stack(np.meshgrid(u, (np.arange(count) + 0.5) * 2 / count - 1, indexing="ij"), axis=-1).reshape(-1, 2)
+        c = c[np.sum(c * c, axis=1) < 1]
+        d = np.column_stack((-c, -np.sqrt(1 - np.sum(c * c, axis=1))))
+        with np.errstate(all="ignore"):
+            rays = reference.trace(np.broadcast_to(reference.sensor + [*uv, 0.0], d.shape), d, NM, reverse=True)
+            passed += int((rays.outer <= 0).all(axis=1).sum())
+    assert light.issues.clean and found.parts is not None
+    assert light.clear_sr == pytest.approx(passed * (2 / count) ** 2, rel=0.03)
+
+
+@pytest.mark.parametrize("request_, uv, half", [
+    (_behind_a_stop((*THICK, {"tilt_y_deg": 2.0}), stop_radius=0.25, sensor_z=16.1), (0.0, 0.3), 0.9),
+    (asymmetric(stop_radius=0.4), (0.5, 0.2), 0.1), (_leaning(asymmetric(), -20), (3.0, -3.0), 0.6)])
+def test_a_square_called_dark_holds_no_light(request_, uv, half):
+    train = sq.sequential_train(ValidationRequest.model_validate(request_), "sensor", optical_axis=(0, 0, 1))
+    medium, uv, c = train.medium(NM), np.array(uv), _around(0, 0, half).grid(300)
+    c, heights = c[pt._reverse(train, medium, uv, c, False).passed], pt.dark_cells.spans(train)
+    assert len(c) > 100
+    for side in 2 / 33 * 0.5 ** np.arange(6):
+        squares = np.unique(np.floor((c + 1) / side).astype(np.int64), axis=0)
+        assert pt._open_squares(train, medium, uv, heights, squares, side)[0].all()
 
 
 def test_nine_positions_take_at_most_three_times_the_rays_of_one():
