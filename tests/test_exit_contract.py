@@ -314,27 +314,22 @@ def test_a_project_that_cannot_run_keeps_its_code_under_every_contract(tmp_path,
 def test_a_project_without_targets_whose_engine_run_fails_keeps_the_input_code_and_the_engine_diagnosis(tmp_path, capsys) -> None:
     # A Project with no targets passes the "every target evaluated" check (0 of 0) even when the Engine rejected its input;
     # the failed execution itself now stops the run with the Engine's own diagnosis (it used to surface later as an
-    # OPTICAL_VIEW_BINDING_FAILED of the 3D view). The case: an observation plane whose medium names a declared model
-    # material, which the Engine knows only by its Project id (project:CALCITE; UNKNOWN_MATERIAL, termination INVALID_INPUT).
-    # (A declared crystal there is refused before the Engine: test_project_crystals.py.)
-    import copy
+    # OPTICAL_VIEW_BINDING_FAILED of the 3D view). The case: a diffractive phase on the exit face of a gradient-index rod, which
+    # the lowering passes and the Engine refuses (INVALID_INPUT: the structure is modelled between homogeneous isotropic media).
+    # (An observation plane in a declared material is no longer such a case: the lowering gives it the Engine id of that
+    # material, and a medium no element has is refused before the Engine: test_local_optical_workflow.py.)
+    from test_gradient_index import grin_project
 
-    from test_project_crystals import CALCITE, WAVELENGTH, displacer, scene
-
-    glass = copy.deepcopy(CALCITE)
-    del glass["birefringence"]
-    model = displacer()
-    del model["optic_axes"]
-    document = scene(source(wavelength_nm=WAVELENGTH), ("BD", model, 0.0))
-    document["model_materials"] = [glass]
-    document["observations"][0]["medium"] = "CALCITE"
+    document = grin_project()
+    document["optical_models"][0]["model"]["surfaces"][1]["diffractive"] = {
+        "normalization_radius_mm": "1", "coefficients_rad": ["-10"], "ideal_efficiency": True}
     assert not document.get("targets")
     path = _write(tmp_path / "project.json", document)
     for contract in CONTRACTS:
         assert main(["project", "run", str(path), "--status-contract", contract]) == 65
         problems = json.loads(capsys.readouterr().out)["problems"]
         assert [p["code"] for p in problems] == ["ENGINE_RUN_INCOMPLETE"], problems
-        assert "(UNKNOWN_MATERIAL)" in problems[0]["message"]
+        assert "(INVALID_INPUT)" in problems[0]["message"] and "gradient-index medium" in problems[0]["message"]
         assert main(["workspace", "run", str(path), "-o", str(tmp_path / "ws.json"), "--status-contract", contract]) == 65
         capsys.readouterr()
 
