@@ -495,6 +495,7 @@ class Tracer:
         self._drain()
         for (source_id, index), (owner, wavelength_nm, power_W, parent) in sorted(self._generated.items()):
             self.out.inputs.append(SourceInput(source_id, owner, index, wavelength_nm, power_W, parent))
+        self.crystal.report()
         self._report_budget()
         return self.out
 

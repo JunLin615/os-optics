@@ -266,7 +266,8 @@ behind it. Section letters are kept so that references to them stay valid.
   (`joints`): an optical contact is one interface between the two crystals, a cement layer a uniform isotropic layer between
   parallel faces. Light is traced through that layer, or through an air-spaced pair's gap, once; the interference in it is stated as a range of the passed
   power (`CRYSTAL_LAYER_INTERFERENCE`: a Glan-Taylor's 20 um gap passes 0.816-1.000 of coherent light at 633 nm against the 0.901
-  traced), not as a value. The range holds for the strongest passed wave, for bare faces and for reflections that overlap; the leakage of a totally
+  traced), not as a value. Each beam that crosses the layer has its own range, for the stronger wave it enters the second crystal as, for bare faces and
+  for reflections that overlap; the leakage of a totally
   reflected wave through a gap of a few wavelengths is not modelled. A joined face carries no coating. Skew incidence (an optic axis neither in nor
   across the plane of incidence) puts the beam's Gaussian state out of model scope; the powers and directions at bare faces are exact. Behind a joint the local runtime's edge check
   reads the light as inside the next prism's crystal or the cement layer, bounded by that body's faces (light leaving such a body through its side is

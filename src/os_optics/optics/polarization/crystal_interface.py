@@ -24,6 +24,7 @@ every runtime.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -41,9 +42,11 @@ CArray = NDArray[np.complex128]
 #: vectors, of the optic axes and of the solve, not light: it is set to zero, so a wave that symmetry leaves dark stays dark.
 ROUNDING_SHARE = 1e-24
 
-#: Round-trip phases of a thin layer at which ``layer_range`` reads its interference (steps of 1 degree: the extremes of the
-#: fringe to about 1e-4 of its size).
+#: Round-trip phases of a thin layer at which ``layer_range`` reads its interference: steps of 1 degree, and beside each resonance
+#: of the layer steps of 5 % of the distance from it, from 0.1 rad down to 3e-7 rad (an extreme to about 2e-3 of itself, however
+#: sharp the fringe).
 LAYER_PHASES = 360
+RESONANCE_OFFSETS = np.cumprod(np.concatenate([[0.1], np.full(249, 0.95)]))
 
 
 @dataclass(frozen=True)
@@ -200,6 +203,38 @@ def solve(field: CArray, k_in: Array, weight_in: Array, normal: Array, s: Array,
     return Solved(out[:, :2], out[:, 2:], np.where(incident > 0.0, balance, 0.0))
 
 
+def _phase(angle: Array) -> CArray:
+    out = np.empty(angle.shape, dtype=np.complex128)
+    out.real, out.imag = cos_sin(angle)
+    return out
+
+
+def _root(z: complex) -> complex:
+    """A square root of ``z`` from real operations."""
+
+    size = math.sqrt(z.real * z.real + z.imag * z.imag)
+    if size == 0.0:
+        return 0j
+    major = math.sqrt(0.5 * (size + abs(z.real)))
+    minor = 0.5 * z.imag / major
+    return complex(major, minor) if z.real >= 0.0 else complex(minor, major)
+
+
+def _resonances(trace: complex, det: complex) -> list[CArray]:
+    """Round-trip phase factors ``z`` close to the resonances of a layer whose round trip has this trace and determinant: around the
+    phase of ``1 / m`` for each of its two eigenvalues ``m``, where ``1 - z m`` is least."""
+
+    trace, det = complex(trace), complex(det)
+    root = _root(complex(cmul(trace, trace) - 4.0 * det))
+    out = []
+    for eigenvalue in (0.5 * (trace + root), 0.5 * (trace - root)):
+        size = math.sqrt(eigenvalue.real * eigenvalue.real + eigenvalue.imag * eigenvalue.imag)
+        if size > 0.0:
+            near = _phase(np.concatenate([[0.0], RESONANCE_OFFSETS, -RESONANCE_OFFSETS]))
+            out.append(cmul(near, complex(eigenvalue.real / size, -eigenvalue.imag / size)))
+    return out
+
+
 def layer_range(jones: CArray, kt: Array, normal: Array, s: Array, n_layer: float, behind: Crystal, beyond: Crystal,
                 zero_tol: float) -> tuple[float, float] | None:
     """Interference in a thin isotropic layer (index ``n_layer``) between two crystals with parallel bare faces: by what factors the
@@ -235,9 +270,7 @@ def layer_range(jones: CArray, kt: Array, normal: Array, s: Array, n_layer: floa
     loop = times(rear.reflected, front.reflected)  # (row k: the round trip of the unit field k)
     trace = loop[0, 0] + loop[1, 1]
     det = cmul(loop[0, 0], loop[1, 1]) - cmul(loop[0, 1], loop[1, 0])
-    cos, sin = cos_sin(np.arange(LAYER_PHASES) * (2.0 * np.pi / LAYER_PHASES))
-    z = np.empty(LAYER_PHASES, dtype=np.complex128)
-    z.real, z.imag = cos, sin
+    z = np.concatenate([_phase(np.arange(LAYER_PHASES) * (2.0 * np.pi / LAYER_PHASES)), *_resonances(trace, det)])
     # (1 - z M)^-1 = ((1 - z tr M) 1 + z M) / (1 - z tr M + z^2 det M)
     free = 1.0 - cmul(z, trace)
     field = cmul(free[:, None], v) + cmul(z[:, None], times(loop, v))

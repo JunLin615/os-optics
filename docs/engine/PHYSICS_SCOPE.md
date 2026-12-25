@@ -1275,7 +1275,9 @@ leaked and rejected beam's direction to 1e-11 and its power to 1e-7 of itself. T
 that leave a plate obliquely along one direction have orthogonal fields only where the axis lies in or across the plane of
 incidence; elsewhere the light's power differs from the sum of the two beams' powers by a cross term of unknown phase (calcite, 400
 random axes and polarizations: up to 0.003 of it at 10° and 0.024 at 30°), warned beyond 2° as `BIREFRINGENT_INTERFACE_APPROXIMATE` with its largest share
-(`cross_term_share_max`). The power of a beam is its chief ray's: the
+(`cross_term_share_max`, the largest of the beams met at that face; a plate's faces may be up to 0.01 rad from parallel). A wave a bare
+face transmits only below the line's negligible level does not take the path from the light the face reflects: a totally reflected wave that leaks
+goes on as the reflected beam. The power of a beam is its chief ray's: the
 leakage a beam's own divergence adds where its chief ray has none (a Glan prism met in its plane) is not in it.
 
 Power at a coated face: a coating states `s` and `p` powers, not its layers, so there are no conditions to solve. The incident
@@ -1289,12 +1291,14 @@ warns `BIREFRINGENT_INTERFACE_APPROXIMATE` once per face.
 A thin isotropic layer between two parallel bare crystal faces (a Glan prism's air gap, a joint's cement; up to 1 mm) is crossed once: the
 trace follows the light's single passage, and the light reflected at its second face is a reflection of that face like any other. Coherent light
 interferes in the layer. Its thickness is not known to a fraction of the wavelength, so the run states the range of the passed
-power over every phase `z = e^{iφ}` of the layer's round trip in one `CRYSTAL_LAYER_INTERFERENCE` warning per layer and source line:
-`power_factor_min` and `power_factor_max` multiply the stated power. The field at the second face is `(1 − z M)⁻¹ v`, `v` the
+power over every phase `z = e^{iφ}` of the layer's round trip in one `CRYSTAL_LAYER_INTERFERENCE` warning per beam that crosses the layer (two for a gap both crystal waves pass), over all of the source's
+spectral lines:
+`power_factor_min` and `power_factor_max` multiply the beam's stated power (of the stronger wave where it enters the second crystal as two). The field at the second face is `(1 − z M)⁻¹ v`, `v` the
 once-crossing field and `M` the 2 × 2 product of the two faces' reflections; for one polarization this is the Airy factor
 `1/|1 − z r₁r₂|²`. The range is the full one, for reflections that overlap; it is not stated for a line whose coherence length is under a
 third of the round trip `2 n d cos θ`. Reference: the layer's exact transfer matrix scanned over one fringe of its thickness
-(`tests/test_crystal_interface.py`, 1e-3).
+(`tests/test_crystal_interface.py`, 1e-3), the Airy factors of both waves of a positive crystal (1e-3) and fringes far narrower than a
+degree (3e-3).
 Along the optic axis (the wave normal within `AXIAL_SIN_TOL` = 1e-6, sine, of it) the two waves are one: both have the index
 `n_o` and the same wave vector and ray, and every field transverse to the axis is an eigenwave. The light crosses such a face as
 at an isotropic medium of index `n_o` and travels on as one wave carrying its whole field (`crystal_mode` `ORDINARY`), split

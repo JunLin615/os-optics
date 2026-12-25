@@ -47,6 +47,31 @@ FACE_BALANCE_TOL = 1e-9
 #: and how far (1 - |cosine|) its faces may be from parallel (as a joint's).
 THIN_LAYER_MM = 1.0
 PARALLEL_TOL = 1e-12
+#: How far (1 - |cosine|: 0.01 rad) a plate's faces may be from parallel for its two waves to leave it as one beam: a wedge turns
+#: them apart by about the wedge times the difference of their indices, at most 1.7 mrad in calcite.
+PLATE_PARALLEL_TOL = 5e-5
+
+
+@dataclass
+class _LayerRange:
+    """What a run states of the interference in a thin layer for one beam that crosses it, over the source's spectral lines."""
+
+    path_id: str
+    near_id: str
+    medium: str
+    thickness_mm: float
+    round_trip_mm: float
+    low: float
+    high: float
+    wavelengths_nm: list[float]
+
+
+@dataclass(frozen=True)
+class _CrossTerm:
+    """The largest cross term met at a face two coherent waves leave with fields that are not orthogonal."""
+
+    share: float
+    aoi_deg: float
 
 
 def crystal_face(scene: Scene, surf: SurfaceG) -> bool:
@@ -166,8 +191,10 @@ class CrystalInteractions:
     crystals: dict[tuple[str, float], Crystal]
     second_harmonic: SecondHarmonic
     crystal_reported: set[str] = field(default_factory=set)
-    #: (surface id, source id, spectral index) of the thin layers between crystals whose interference is stated
-    layer_reported: set[tuple[str, str, int]] = field(default_factory=set)
+    #: What ``report`` states when the trace ends: per face, source and beam (the events of its path) the interference of the thin
+    #: layer it crossed; per face the largest cross term of two overlapping waves
+    layer_ranges: dict[tuple[str, str, tuple[str, ...]], _LayerRange] = field(default_factory=dict)
+    cross_terms: dict[str, _CrossTerm] = field(default_factory=dict)
 
     def _bare_waves(self, pk: _Packet, before: Crystal | None, after: Crystal | None, n_after: float | None, normal: Array,
                     k_in: Array, kt: Array, s: Array, k_hat: Array) -> tuple[LeavingWaves, LeavingWaves, Array]:
@@ -275,22 +302,27 @@ class CrystalInteractions:
                     reflected.append((along, uniaxial.mode_jones(along, y)))
         return transmitted, reflected
 
-    def _entered_by(self, pk: _Packet, n_hat: Array) -> SurfaceG | None:
-        """The plane surface the light last met, if it is parallel to the face of normal ``n_hat`` it meets now."""
+    def _entered_by(self, pk: _Packet, n_hat: Array, tol: float) -> tuple[SurfaceG, str] | None:
+        """The plane surface the light last met and what it did there (its lineage event), if that surface is parallel (1 - |cosine|
+        within ``tol``) to the face of normal ``n_hat`` it meets now."""
         crossed = next((step for step in reversed(pk.lineage) if not step.endswith(":observe")), None)
-        index = None if crossed is None else self.scene.surface_index.get(crossed.rsplit(":", 1)[0])
+        if crossed is None:
+            return None
+        surface_id, event = crossed.rsplit(":", 1)
+        index = self.scene.surface_index.get(surface_id)
         if index is None:
             return None
         face = self.scene.surfaces[index]
-        return face if face.geometry == "plane" and abs(float(dot(face.normal, n_hat))) >= 1.0 - PARALLEL_TOL else None
+        return (face, event) if face.geometry == "plane" and abs(float(dot(face.normal, n_hat))) >= 1.0 - tol else None
 
     def _twin_overlap(self, pk: _Packet, surf: SurfaceG, n_after: float, normal: Array, kt: Array, s: Array, aoi_deg: float) -> None:
         """One of the two coherent waves of an earlier split leaves a crystal plate obliquely through a bare face into an
-        isotropic medium: its twin leaves along the same direction, and unless the axis lies in or across the plane of
+        isotropic medium: its twin leaves along the same direction (within the turn of a small wedge), and unless the axis lies in or across the plane of
         incidence the two fields are not orthogonal, so the light's power differs from the sum of the two by a cross term of
-        unknown phase. Warned with the most it may be, the overlap of the two unit fields (a share of the two powers' sum)."""
+        unknown phase. Warned once per face (``report``) with the most it may be for any beam met there, the overlap of the two unit
+        fields (a share of the two powers' sum)."""
         assert pk.crystal is not None
-        if self.bounding or surf.surface_id in self.crystal_reported or self._entered_by(pk, normal[0]) is None:
+        if self.bounding or self._entered_by(pk, normal[0], PLATE_PARALLEL_TOL) is None:
             return
         tol, before = self.cfg.zero_vector_tol, pk.crystal.crystal
         kt, normal, s = kt[:1], normal[:1], s[:1]
@@ -308,26 +340,24 @@ class CrystalInteractions:
         share = math.sqrt(cross_term.real * cross_term.real + cross_term.imag * cross_term.imag) / size if size > 0.0 else 0.0
         if share * pk.power0_W <= self.accounting.negligible_level(pk):
             return
-        self.crystal_reported.add(surf.surface_id)
-        self.accounting.issue(make_issue(
-            ErrorCode.BIREFRINGENT_INTERFACE_APPROXIMATE, Status.WARNING,
-            f"the two coherent waves of a crystal leave the face {surf.surface_id} at {aoi_deg:.3g} deg along one direction with fields that are "
-            f"not orthogonal: where they overlap, the light's power differs from the sum of the two beams' powers by up to {share:.3g} of it",
-            location=f"surface:{surf.surface_id}", aoi_deg=aoi_deg, warn_deg=self.cfg.birefringent_interface_warn_aoi_deg,
-            cross_term_share_max=share, suggested_action="turn the optic axis into the plane of incidence, or across it"))
+        held = self.cross_terms.get(surf.surface_id)
+        if held is None or share > held.share:
+            self.cross_terms[surf.surface_id] = _CrossTerm(share, aoi_deg)
 
     def _layer_interference(self, pk: _Packet, surf: SurfaceG, after: Crystal, normal: Array, kt: Array, s: Array) -> None:
         """Light that crossed a thin isotropic layer (an air gap, a cement) between two parallel bare crystal faces enters the second
         crystal at ``surf``: the trace follows its single passage, so the run states between what factors the layer's
-        interference may put the passed wave's power (``crystal_interface.layer_range``), once per layer and source line.
-        Nothing where the line's coherence length is under a third of the layer's round trip (visibility below 1.3e-4)."""
-        line = (surf.surface_id, pk.src.source_id, pk.spectral_index)
-        if self.bounding or isinstance(pk.src, EmitterG) or line in self.layer_reported:
+        interference may put the passed wave's power (``crystal_interface.layer_range``), once per layer, source and beam
+        (``report``: the range over the source's spectral lines). Nothing for light below the line's negligible level, for light
+        that was reflected in the layer (part of the interference), or where the line's coherence length is under a third of the
+        layer's round trip (visibility below 1.3e-4)."""
+        if self.bounding or isinstance(pk.src, EmitterG) or self.accounting.negligible(pk, pk.chief_power()):
             return
         n_hat = normal[0]
-        face = self._entered_by(pk, n_hat)
-        if face is None:
+        entered = self._entered_by(pk, n_hat, PARALLEL_TOL)
+        if entered is None or not entered[1].startswith("refract"):
             return
+        face = entered[0]
         medium = face.medium_neg if face.medium_pos == pk.medium else face.medium_pos
         if medium not in self.scene.optic_axes or face.interaction.coating is not None or face.interaction.kind != "refract":
             return
@@ -350,16 +380,40 @@ class CrystalInteractions:
         if factors is None:
             return
         low, high = factors
-        self.layer_reported.add(line)
-        self.accounting.issue(make_issue(
-            ErrorCode.CRYSTAL_LAYER_INTERFERENCE, Status.WARNING,
-            f"light crosses the {thickness:.4g} mm layer of {pk.medium} between the crystal faces {face.surface_id} and "
-            f"{surf.surface_id}: the run follows its single passage, and the interference of its reflections in the layer, which depends on "
-            f"the layer's thickness to a fraction of the wavelength, puts the passed power between {low:.4g} and {high:.4g} times "
-            f"the stated one (the full range where the light is coherent over {round_trip:.4g} mm and its reflections overlap)",
-            location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm,
-            surface_ids=[face.surface_id, surf.surface_id], layer_thickness_mm=thickness, round_trip_path_mm=round_trip,
-            power_factor_min=low, power_factor_max=high))
+        held = self.layer_ranges.setdefault((surf.surface_id, pk.src.source_id, tuple(pk.lineage)), _LayerRange(
+            pk.path_id, face.surface_id, pk.medium, thickness, round_trip, low, high, []))
+        held.round_trip_mm = max(held.round_trip_mm, round_trip)
+        held.low, held.high = min(held.low, low), max(held.high, high)
+        if pk.wavelength_nm not in held.wavelengths_nm:
+            held.wavelengths_nm.append(pk.wavelength_nm)
+
+    def report(self) -> None:
+        """State what the finished trace met at its crystal faces: the interference of each thin layer per beam, the largest cross
+        term of the overlapping waves per face."""
+        for surface_id, cross_term in self.cross_terms.items():
+            self.accounting.issue(make_issue(
+                ErrorCode.BIREFRINGENT_INTERFACE_APPROXIMATE, Status.WARNING,
+                f"the two coherent waves of a crystal leave the face {surface_id}, met at up to {cross_term.aoi_deg:.3g} deg, along one direction "
+                "with fields that are not orthogonal: where they overlap, the light's power differs from the sum of the two beams' "
+                f"powers by up to {cross_term.share:.3g} of it",
+                location=f"surface:{surface_id}", aoi_deg=cross_term.aoi_deg, warn_deg=self.cfg.birefringent_interface_warn_aoi_deg,
+                cross_term_share_max=cross_term.share,
+                suggested_action="turn the optic axis into the plane of incidence, or across it"))
+        for (surface_id, _source, _beam), layer in self.layer_ranges.items():
+            first, last = min(layer.wavelengths_nm), max(layer.wavelengths_nm)
+            lines = "" if first == last else f" at each of its {len(layer.wavelengths_nm)} wavelengths ({first:.6g}-{last:.6g} nm)"
+            waves = {"wavelength_nm": first} if first == last else {"wavelength_min_nm": first, "wavelength_max_nm": last}
+            self.accounting.issue(make_issue(
+                ErrorCode.CRYSTAL_LAYER_INTERFERENCE, Status.WARNING,
+                f"beam {layer.path_id} crosses the {layer.thickness_mm:.4g} mm layer of {layer.medium} between the crystal faces "
+                f"{layer.near_id} and {surface_id}: the run follows its single passage, and the interference of its reflections in the "
+                "layer, which depends on the layer's thickness to a fraction of the wavelength, puts the beam's passed power between "
+                f"{layer.low:.4g} and {layer.high:.4g} times the stated one{lines} (the full range where the light is coherent over "
+                f"{layer.round_trip_mm:.4g} mm and its reflections overlap)",
+                location=f"surface:{surface_id}", path_id=layer.path_id, **waves,
+                surface_ids=[layer.near_id, surface_id], layer_thickness_mm=layer.thickness_mm, round_trip_path_mm=layer.round_trip_mm,
+                power_factor_min=layer.low, power_factor_max=layer.high))
+        self.cross_terms, self.layer_ranges = {}, {}
 
     def cross_face(self, pk: _Packet, surf: SurfaceG, h: Hits, inter: InteractionG, from_pos: bool, med_to: str) -> str | None:
         """A plane face with a uniaxial crystal on a side (``optics/polarization/uniaxial.py``): the light leaving it is up to
@@ -367,8 +421,8 @@ class CrystalInteractions:
         a crystal -- each a beam of its own along its ray direction, with its share of the power. The packet goes on as the
         first transmitted wave that carries power above the line's negligible level (ordinary before extraordinary); the other transmitted wave is a branch
         (``birefringent_split``); the reflected waves are traced branches (``trace_fresnel_reflection``) or untraced light
-        (``UNTRACED_REFLECTION``). Where no wave is transmitted (total internal reflection of the incident wave) the packet
-        goes on as the first reflected wave and the other is a branch. Light of a crystal on the far side whose wave is
+        (``UNTRACED_REFLECTION``). Where no wave is transmitted, or a bare face transmits only below the negligible level (total
+        internal reflection of the incident wave), the packet goes on as the first reflected wave and the others are branches. Light of a crystal on the far side whose wave is
         evanescent is reflected (its share of the face's reflection)."""
         cfg = self.cfg
         tol = cfg.zero_vector_tol
@@ -485,20 +539,29 @@ class CrystalInteractions:
         # A stated surface scatter share was booked immediately before the interface handler.
         incident_W = pk.chief_power() + self.accounting.children_W if unknown_modes else 0.0
         med_from = pk.medium
+        # (a wave a face only leaks into, below the line's negligible level, does not take the packet from the light it reflects)
+        def shows(jones: CArray) -> bool:
+            return carries(jones) and not self.accounting.negligible(pk, power(jones))
+
         transmits = any(carries(j) for _, j in transmitted)
-        if transmits:
+        leaks = (transmits and not coated and pk.power_bound_W is None and not any(shows(j) for _, j in transmitted)
+                 and any(shows(j) for _, j in reflected))
+        if leaks:
+            goes_on = [*((w, j, med_from, before, pk.n, "tir") for w, j in reflected),
+                       *((w, j, med_to, after, n_after, "refract") for w, j in transmitted)]
+            branches = []
+        elif transmits:
             goes_on = [(w, j, med_to, after, n_after, "refract") for w, j in transmitted]
             branches = reflected
         else:
             goes_on = [(w, j, med_from, before, pk.n, "tir") for w, j in reflected]
             branches = []
-        # (the first wave above the line's negligible level, else the first that carries power: a wave a skew face only leaks into
-        # does not take the packet)
-        lead = next((k for k, (_w, j, *_rest) in enumerate(goes_on) if carries(j) and not self.accounting.negligible(pk, power(j))),
+        # (the first wave above the line's negligible level, else the first that carries power)
+        lead = next((k for k, (_w, j, *_rest) in enumerate(goes_on) if shows(j)),
                     next((k for k, (_w, j, *_rest) in enumerate(goes_on) if carries(j)), 0)) if goes_on else None
         # (the face splits the light into two crystal waves that both carry more than the negligible level)
         split = sum(1 for w, j, _m, crystal, *_r in goes_on
-                    if crystal is not None and w.mode is not None and carries(j) and not self.accounting.negligible(pk, power(j))) >= 2
+                    if crystal is not None and w.mode is not None and shows(j)) >= 2
         if split and pk.coherent_twin:
             twins_mixed(self.accounting, pk, surf)
         # the other wave of the light that goes on: a branch of its own

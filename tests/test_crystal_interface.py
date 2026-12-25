@@ -25,7 +25,7 @@ from anisotropic_interface import PlaneWave, _berreman, _frame, _modes, _psi, cr
 from helpers import arrivals, issue_codes, run
 from local_helpers import ALONG_Y, POWER_W
 from local_helpers import plane as design_plane
-from test_birefringent_crystals import NE, NO, POWER, body, by_mode, crystal, plane, project, source
+from test_birefringent_crystals import NE, NO, POWER, body, by_mode, crystal, fresnel_t_normal, plane, project, source
 from test_native_crystals import CLASSES_CRYSTAL, N_O, place, t_normal
 
 
@@ -329,3 +329,175 @@ def test_the_gaps_range_is_stated_only_for_a_thin_layer_and_light_coherent_over_
     assert stated(0.02) and stated(0.02, coherence_length_mm=0.05)
     assert not stated(0.02, coherence_length_mm=0.002)
     assert not stated(1.5) and not stated(0.0)
+
+
+def _layer_issues(result) -> list:
+    return [i for i in result.issues if i.code is ErrorCode.CRYSTAL_LAYER_INTERFERENCE]
+
+
+def _airy(n: float, alpha_deg: float, polarization: str) -> tuple[float, float]:
+    """The least and the most a gap between two like faces passes, over its single passage: ``1 / (1 +- R)^2`` with the Fresnel
+    reflectance ``R`` of light of index ``n`` meeting air at ``alpha_deg``."""
+
+    a = math.radians(alpha_deg)
+    c, ct = math.cos(a), math.sqrt(1.0 - (n * math.sin(a)) ** 2)
+    r = (n * c - ct) / (n * c + ct) if polarization == "s" else (c - n * ct) / (c + n * ct)
+    return 1.0 / (1.0 + r * r) ** 2, 1.0 / (1.0 - r * r) ** 2
+
+
+@pytest.mark.parametrize("alpha_deg", [15.0, 26.3])
+@pytest.mark.parametrize("polarization_deg", [45.0, 88.0])
+def test_each_beam_that_crosses_a_gap_has_its_own_range(alpha_deg: float, polarization_deg: float) -> None:
+    """Both waves of a positive crystal (n_o 1.9929, n_e 2.2154, the axes across the plane of incidence) cross the gap below their
+    critical angles: the ordinary beam meets it as p light of index n_o, the extraordinary one as s light of index n_e, and each
+    has the range of its own Airy formula. Before, only the ordinary beam's was stated, at 26.3 deg 0.999-1.001 of the passed
+    power where the extraordinary beam (98.7 % of the passed light at 88 deg) has 0.354-9.75."""
+
+    n_o, n_e = 1.9929, 2.2154
+    materials, bodies, _n = _prism(alpha_deg, Z, Z, gap_mm=0.02)
+    materials = [crystal(Z, m.material_id, n_o, n_e) for m in materials]
+    result = run(project(materials, [source(polarization_deg=polarization_deg), *bodies]))
+    stated = {i.numerical_context["path_id"]: i.numerical_context for i in _layer_issues(result)}
+    modes = {p.path_id: p.lineage[0].rsplit("_", 1)[-1] for p in result.paths if any("split_2" in step for step in p.lineage)}
+    assert sorted(modes[k] for k in stated) == ["e", "o"]
+    for path_id, facts in stated.items():
+        low, high = _airy(*((n_o, alpha_deg, "p") if modes[path_id] == "o" else (n_e, alpha_deg, "s")))
+        assert facts["power_factor_min"] == pytest.approx(low, rel=1e-3)
+        assert facts["power_factor_max"] == pytest.approx(high, rel=1e-3)
+
+
+def test_a_spectrum_through_a_gap_states_one_range_for_all_its_lines() -> None:
+    """Many lines of one source: one statement per beam, naming the first and the last wavelength."""
+
+    materials, bodies, _n = _prism(39.0, Y, Y, gap_mm=0.02)
+    laser = B.laser("L", spectrum=tuple((620.0 + 5.0 * k, 0.25) for k in range(4)), waist_radius_mm=0.3, position=(-30.0, 0.0, 0.0),
+                    direction=X, power_W=POWER)
+    (issue,) = _layer_issues(run(project(materials, [laser, *bodies])))
+    assert issue.numerical_context["wavelength_min_nm"] == 620.0 and issue.numerical_context["wavelength_max_nm"] == 635.0
+
+
+#: Layers whose fringe is far narrower than a degree of round-trip phase (a crystal wave at a face is evanescent):
+#: (layer index, tangential wave vector, optic axis before, optic axis beyond, linear polarization in the layer from s, deg)
+SHARP_LAYERS = [
+    (1.6885, 1.5389, (0.762, 0.069, 0.644), (-0.760, -0.121, -0.639), 36.0),
+    (1.6971, 1.5454, (-0.114, -0.595, -0.796), (0.140, 0.547, 0.825), 3.0),
+    (1.8023, 1.6448, (-0.997, -0.018, 0.073), (-0.512, -0.859, 0.001), 274.0),
+    (1.7091, 1.6463, (0.757, 0.009, -0.653), (-0.719, -0.082, 0.690), 332.0),
+]
+
+
+@pytest.mark.parametrize("layer", SHARP_LAYERS)
+def test_a_layers_range_reaches_the_extremes_of_a_sharp_fringe(layer) -> None:
+    """The stated range against the reflected fields of the separate solver, taken once around the layer and summed at every
+    round-trip phase (fine around each extreme): to 3e-3. Phases 1 degree apart miss the largest factor of each by 75 % or more."""
+
+    n_layer, tangential, axis_a, axis_b, psi_deg = layer
+    normal, s = np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0])
+    first, second = (uniaxial.Crystal(NO, NE, np.array(a) / np.linalg.norm(a), None, None, 633.0) for a in (axis_a, axis_b))
+    eps_a, eps_b, eps_l = uniaxial_eps(NO, NE, axis_a), uniaxial_eps(NO, NE, axis_b), isotropic_eps(n_layer)
+    q = math.sqrt(n_layer**2 - tangential**2)
+    forth, back = np.array([q, tangential, 0.0]), np.array([-q, tangential, 0.0])
+    fields = [s.astype(complex), np.cross(forth, s).astype(complex) / n_layer]
+    loop, through = np.empty((2, 2), dtype=complex), []
+    for j, field in enumerate(fields):
+        far = cross(PlaneWave(forth, field), normal, eps_l, eps_b)
+        through.append(far.transmitted)
+        (returned,) = far.reflected
+        (again,) = cross(PlaneWave(back, returned.E), -normal, eps_l, eps_a).reflected
+        loop[:, j] = [np.dot(f, again.E) for f in fields]
+    psi = math.radians(psi_deg)
+    v = np.array([math.cos(psi), math.sin(psi)], dtype=complex)
+    # (a transmitted wave's field per unit s and p field: its polarization is fixed, so its amplitude is the sum along it)
+    strengths = []
+    for a, b in zip(*through):
+        unit = a.E / np.linalg.norm(a.E)
+        strengths.append((np.array([np.vdot(unit, a.E), np.vdot(unit, b.E)]), PlaneWave(a.K, unit).flux(normal)))
+    row = max(strengths, key=lambda r: abs(r[0] @ v) ** 2 * r[1])[0]
+
+    def factor(phase: np.ndarray) -> np.ndarray:
+        m = np.eye(2)[None] - np.exp(1j * phase)[:, None, None] * loop[None]
+        return np.abs(np.linalg.solve(m, np.broadcast_to(v[None, :, None], (len(phase), 2, 1)))[..., 0] @ row) ** 2 / abs(row @ v) ** 2
+
+    def extreme(pick) -> float:
+        phase = np.linspace(0.0, 2.0 * math.pi, 40001)
+        for _ in range(3):
+            step = phase[1] - phase[0]
+            best = phase[pick(factor(phase))]
+            phase = np.linspace(best - step, best + step, 2001)
+        return float(factor(phase)[pick(factor(phase))])
+
+    lines = np.array([[0.0, tangential, 0.0]]), normal[None], s[None]
+    e1 = uniaxial.outgoing(*lines[:2], None, n_layer, None, True, lines[2], 1e-12)
+    jones = np.array([np.dot(e1.e1[0], v @ np.array(fields)), np.dot(e1.e2[0], v @ np.array(fields))])
+    low, high = crystal_interface.layer_range(jones, *lines, n_layer, first, second, 1e-12)
+    assert low == pytest.approx(extreme(np.argmin), rel=3e-3)
+    assert high == pytest.approx(extreme(np.argmax), rel=3e-3)
+
+
+# ------------------------------------------------------------------------------------------------- waves leaving a plate
+
+
+def _plate(wedge_rad: float = 0.0):
+    return [crystal((0.3, 0.8, 0.52))], body("X", plane("front", (0.0, 0.0, 0.0), (-1, 0, 0), "air", "calcite"),
+                                             plane("back", (1.0, 0.0, 0.0), (math.cos(wedge_rad), math.sin(wedge_rad), 0.0), "air", "calcite"))
+
+
+def _cross_terms(result) -> list[float]:
+    return [i.numerical_context["cross_term_share_max"] for i in result.issues if i.code is ErrorCode.BIREFRINGENT_INTERFACE_APPROXIMATE]
+
+
+def test_the_cross_term_stated_at_a_face_is_the_largest_of_its_beams() -> None:
+    """Two lasers through one plate at 10 and 45 deg, in either order: the one statement holds the 45 deg light's cross term, 22
+    times the other's."""
+
+    materials, block = _plate()
+
+    def at(*angles: float) -> list[float]:
+        lasers = []
+        for deg in angles:
+            d = (math.cos(math.radians(deg)), math.sin(math.radians(deg)), 0.0)
+            lasers.append(B.laser(f"L{deg:.0f}", wavelength_nm=633.0, waist_radius_mm=0.3, position=(-30.0 * d[0], -30.0 * d[1], 0.0),
+                                  direction=d, polarization=B.JonesVector.linear(35.0), power_W=POWER))
+        return _cross_terms(run(project(materials, [*lasers, block])))
+
+    (small,), (large,) = at(10.0), at(45.0)
+    assert large > 20.0 * small
+    assert at(10.0, 45.0) == at(45.0, 10.0) == [large]
+
+
+def test_a_small_wedge_keeps_the_cross_term_and_a_separating_one_does_not() -> None:
+    """A plate's wedge of 1e-5 or 1e-3 rad leaves its two waves overlapped with the same fields; one of 5 deg sends them apart."""
+
+    d = (math.cos(math.radians(30.0)), math.sin(math.radians(30.0)), 0.0)
+    laser = source(direction=d, position=(-30.0 * d[0], -30.0 * d[1], 0.0), polarization_deg=35.0)
+
+    def at(wedge_rad: float) -> list[float]:
+        materials, block = _plate(wedge_rad)
+        return _cross_terms(run(project(materials, [laser, block])))
+
+    (flat,) = at(0.0)
+    for wedge in (1e-5, 1e-3):
+        assert at(wedge) == [pytest.approx(flat, rel=1e-2)]
+    assert at(math.radians(5.0)) == []
+
+
+# ------------------------------------------------------------------------------------------------- total reflection with a leak
+
+
+@pytest.mark.parametrize("skew_deg", [0.0, 0.01])
+def test_light_a_contact_reflects_whole_but_for_a_leak_is_traced_on(skew_deg: float) -> None:
+    """The extraordinary wave of a crystal (1.66, 1.72) is totally reflected at 65 deg from calcite; tilted out of the plane by
+    0.01 deg it leaks 1e-12 of itself into calcite's ordinary wave. The beam goes on as the reflected one with its power either
+    way. Before, the leak took the path and the reflected light was booked as not traced."""
+
+    alpha = math.radians(65.0)
+    n = np.array([math.cos(alpha), math.sin(alpha), 0.0])
+    materials = [crystal(Z, "a", 1.66, 1.72), crystal(Z, "b")]
+    bodies = [body("A", plane("entrance", (-5.0, 0, 0), (-1, 0, 0), "air", "a"), plane("split", (0, 0, 0), n, "b", "a", radius=30.0)),
+              body("B", plane("exit", (60.0, 0, 0), (1, 0, 0), "air", "b", radius=30.0))]
+    tilt = math.radians(skew_deg)
+    d = (math.cos(tilt), 0.0, math.sin(tilt))
+    result = run(project(materials, [source(direction=d, position=(-10.0, 0.0, -10.0 * math.tan(tilt)), polarization_deg=90.0), *bodies]))
+    assert result.power_budget.conserved
+    reflected = [s.power_start_W for p in result.paths if p.lineage[-1] == "A/split:tir_e" for s in p.segments[-1:]]
+    assert max(reflected) == pytest.approx(POWER * fresnel_t_normal(1.0, 1.72), rel=1e-6)
