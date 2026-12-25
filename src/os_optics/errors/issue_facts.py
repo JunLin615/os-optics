@@ -72,6 +72,12 @@ ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
         IssueFact("aoi_deg", "deg", "angle of incidence on the polarizing element"),
         IssueFact("warn_deg", "deg", "angle above which the thin-element polarization model is reported (retarder_warn_aoi_deg)"),
     ),
+    ErrorCode.CRYSTAL_LAYER_INTERFERENCE: (
+        IssueFact("layer_thickness_mm", "mm", "thickness of the layer between the two parallel crystal faces"),
+        IssueFact("round_trip_path_mm", "mm", "optical path difference between successive passages of the layer"),
+        IssueFact("power_factor_min", None, "least share of the stated power the passed wave may have, over every phase of the layer"),
+        IssueFact("power_factor_max", None, "largest multiple of the stated power the passed wave may have, over every phase of the layer"),
+    ),
     ErrorCode.ND_DENSITY_VARIES_ACROSS_BEAM: (
         IssueFact("od_min", None, "least optical density across the beam's footprint"),
         IssueFact("od_max", None, "greatest optical density across the beam's footprint"),

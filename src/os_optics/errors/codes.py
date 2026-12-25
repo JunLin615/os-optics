@@ -55,10 +55,13 @@ class ErrorCode(StrEnum):
     RETARDER_OBLIQUE_INCIDENCE = "RETARDER_OBLIQUE_INCIDENCE"
     POLARIZATION_BASIS_DRIFT = "POLARIZATION_BASIS_DRIFT"
     # uniaxial crystals: a use of a crystal outside the model (a curved face, a face that does not refract, light starting or
-    # observed inside it, light in it meeting another element); a face met obliquely, where its power split is approximate;
-    # a Gaussian beam whose anisotropic diffraction in a crystal exceeds what one index represents
+    # observed inside it, light in it meeting another element); a coated face met obliquely, where its power split is
+    # approximate, or two coherent waves leaving a face with overlapping fields; a thin layer between two crystal faces whose
+    # interference is stated as a range; a Gaussian beam whose anisotropic diffraction in a crystal exceeds what one index
+    # represents
     BIREFRINGENT_MEDIUM_UNSUPPORTED = "BIREFRINGENT_MEDIUM_UNSUPPORTED"
     BIREFRINGENT_INTERFACE_APPROXIMATE = "BIREFRINGENT_INTERFACE_APPROXIMATE"
+    CRYSTAL_LAYER_INTERFERENCE = "CRYSTAL_LAYER_INTERFERENCE"
     GAUSSIAN_ANISOTROPIC_MEDIUM = "GAUSSIAN_ANISOTROPIC_MEDIUM"
     NONLINEAR_CONVERSION_OUT_OF_SCOPE = "NONLINEAR_CONVERSION_OUT_OF_SCOPE"
     HARMONIC_BEAM_NOT_GAUSSIAN = "HARMONIC_BEAM_NOT_GAUSSIAN"

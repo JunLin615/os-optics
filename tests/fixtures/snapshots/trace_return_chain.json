@@ -8310,7 +8310,7 @@
    "unsupported:stray_light"
   ],
   "model_versions": {
-   "birefringence_uniaxial": "1.0",
+   "birefringence_uniaxial": "1.1",
    "bulk_scatter": "1.0",
    "complex_transmission": "1.0",
    "continuous_spectrum": "1.0",

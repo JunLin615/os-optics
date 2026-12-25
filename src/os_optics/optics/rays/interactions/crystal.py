@@ -2,21 +2,23 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
+from numpy.typing import NDArray
 
 from ....config import NumericalConfig
 from ....errors import ErrorCode, Status, ValidationIssue, make_issue
-from ....math.exact_linalg import CArray, cmul, power2
+from ....math.exact_linalg import CArray, cmul, cvdot, power2
 from ....math.exact_trig import incidence_deg
 from ....math.vectors import dot
-from ....scene.model import InteractionG, Scene, SurfaceG
+from ....scene.model import EmitterG, InteractionG, Scene, SurfaceG, line_coherence_length_mm
 from ...gaussian import GState, apply_grating
 from ...materials.coatings import CoatingCoefficients
 from ...materials.library import MaterialLibrary
-from ...polarization import field_3d, fresnel, s_axis, uniaxial
+from ...polarization import crystal_interface, field_3d, fresnel, s_axis, uniaxial
 from ...polarization.phases import PhaseValues, coated_interface
 from ...polarization.uniaxial import Crystal, Waves
 from ...surfaces import Hits
@@ -33,6 +35,19 @@ from . import interfaces, second_harmonic
 
 if TYPE_CHECKING:
     from .second_harmonic import SecondHarmonic
+
+Array = NDArray[np.float64]
+#: The waves leaving a face on one side, each with its Jones vectors (rows).
+LeavingWaves = list[tuple[Waves, CArray]]
+
+#: By how much (share of the incident power) a bare crystal face's solved powers may miss the incident power (their rounding,
+#: about 1e-15, grows where two evanescent waves of a crystal nearly coincide).
+FACE_BALANCE_TOL = 1e-9
+#: The thickest layer between two crystal faces whose interference a run states (mm: the most a joint's cement layer may have),
+#: and how far (1 - |cosine|) its faces may be from parallel (as a joint's).
+THIN_LAYER_MM = 1.0
+PARALLEL_TOL = 1e-12
+
 
 def crystal_face(scene: Scene, surf: SurfaceG) -> bool:
     """Whether a uniaxial crystal lies on a side of ``surf`` (``scene/lower.py`` checked it is a refracting plane)."""
@@ -151,12 +166,206 @@ class CrystalInteractions:
     crystals: dict[tuple[str, float], Crystal]
     second_harmonic: SecondHarmonic
     crystal_reported: set[str] = field(default_factory=set)
+    #: (surface id, source id, spectral index) of the thin layers between crystals whose interference is stated
+    layer_reported: set[tuple[str, str, int]] = field(default_factory=set)
+
+    def _bare_waves(self, pk: _Packet, before: Crystal | None, after: Crystal | None, n_after: float | None, normal: Array,
+                    k_in: Array, kt: Array, s: Array, k_hat: Array) -> tuple[LeavingWaves, LeavingWaves, Array]:
+        """The transmitted and the reflected waves of an uncoated face and their fields from Maxwell's boundary conditions
+        (``optics/polarization/crystal_interface.py``), exact for plane waves at any direction of the optic axes, and per ray by how much
+        the face's powers miss the incident power (rounding; more where the solution is ill-conditioned)."""
+        tol = self.cfg.zero_vector_tol
+
+        beyond = crystal_interface.leaving(kt, normal, s, after, n_after, True, tol)
+        back = crystal_interface.leaving(kt, normal, s, before, pk.n, False, tol)
+        if pk.crystal is not None and pk.crystal.mode == uniaxial.EXTRAORDINARY:
+            field = field_3d(pk.jones, pk.e1, pk.e2)
+            weight = crystal_interface.wave_weight(k_in, pk.e2, normal)
+        else:  # (the field is transverse to the wave normal)
+            j_s, j_p, p_in = uniaxial.transverse_field(field_3d(pk.jones, pk.e1, pk.e2), k_hat, s, tol)
+            field = j_s[:, None] * s + j_p[:, None] * p_in
+            weight = np.abs(dot(k_in, normal))
+        solved = crystal_interface.solve(field, k_in, weight, normal, s, crystal_interface.side(beyond, kt, normal, s, after, n_after, True),
+                                         crystal_interface.side(back, kt, normal, s, before, pk.n, False))
+
+        def fields(waves: list[Waves], amplitudes: CArray) -> LeavingWaves:
+            out: LeavingWaves = []
+            for k, wave in enumerate(waves):
+                pk.alive = pk.alive & (wave.ok == bool(wave.ok[0]))
+                if bool(wave.ok[0]):
+                    out.append((wave, amplitudes if len(waves) == 1 else uniaxial.mode_jones(wave, amplitudes[:, k])))
+            return out
+
+        return fields(beyond, solved.transmitted), fields(back, solved.reflected), solved.balance
+
+    def _coated_waves(self, pk: _Packet, before: Crystal | None, after: Crystal | None, n_after: float | None, normal: Array,
+                      kt: Array, s: Array, k_hat: Array, k_size: Array, cos_i: Array, cc: CoatingCoefficients,
+                      ph: PhaseValues | None) -> tuple[LeavingWaves, LeavingWaves]:
+        """The transmitted and the reflected waves of a coated face and their fields by the per-wave rule: the coating states s
+        and p powers, not its layers, so its boundary conditions cannot be solved (``optics/polarization/uniaxial.py``)."""
+        tol = self.cfg.zero_vector_tol
+        j_s, j_p, p_in = uniaxial.transverse_field(field_3d(pk.jones, pk.e1, pk.e2), k_hat, s, tol)
+        k_ref = k_hat - (2.0 * dot(k_hat, normal))[:, None] * normal  # the incident wave normal mirrored in the face
+        p_ref = np.cross(k_ref, s)
+        floor = np.maximum(cos_i, np.finfo(float).tiny)
+        transmitted: LeavingWaves = []
+        ordinary = None if after is None else uniaxial.outgoing(kt, normal, after, None, uniaxial.ORDINARY, True, s, tol)
+        # (along the crystal's optic axis its two waves are one: the light passes as into an isotropic medium of index n_o)
+        axial_t = after is not None and uniaxial.axial(after, ordinary)  # type: ignore[arg-type]
+        if after is None or axial_t:
+            n_t = n_after if after is None else after.n_o
+            waves = (uniaxial.outgoing(kt, normal, None, n_t, None, True, s, tol) if after is None
+                     else uniaxial.axial_wave(kt, normal, after, True, s, tol))
+            fr = fresnel(k_size, float(n_t), floor)  # type: ignore[arg-type]
+            tau_s, tau_p, r_s, r_p = fr.tau_s, fr.tau_p, fr.r_s, fr.r_p
+            chief_tir = bool(fr.tir[0])
+            pk.alive = pk.alive & (fr.tir == chief_tir)
+            if not chief_tir:
+                tau_s, tau_p, r_s, r_p = coated_interface(cc.rs, cc.rp, cc.ts, cc.tp, tau_s, tau_p, r_s, r_p, ph)
+            if not chief_tir:
+                transmitted.append((waves, np.stack([cmul(tau_s, j_s), cmul(tau_p, j_p)], axis=1)))
+            field_ref = cmul(r_s, j_s)[:, None] * s + cmul(r_p, j_p)[:, None] * p_ref
+        else:
+            extraordinary = uniaxial.outgoing(kt, normal, after, None, uniaxial.EXTRAORDINARY, True, s, tol)
+            u_o, u_e = uniaxial.split_axes(ordinary.e1, k_hat, s, tol)  # type: ignore[union-attr]
+            field_ref = np.zeros((kt.shape[0], 3), dtype=np.complex128)
+            reflected_W = np.zeros(kt.shape[0])
+            for waves, u in ((ordinary, u_o), (extraordinary, u_e)):
+                x, c_s, c_p = uniaxial.along(j_s, j_p, s, p_in, u)
+                index = np.where(waves.ok, np.sqrt(dot(waves.K, waves.K)), k_size)
+                fr = fresnel(k_size, index, floor)
+                _ts, _tp, r_s, r_p = coated_interface(cc.rs, cc.rp, cc.ts, cc.tp, fr.tau_s, fr.tau_p, fr.r_s, fr.r_p, ph)
+                share_t = np.where(waves.ok, c_s * c_s * cc.ts + c_p * c_p * cc.tp, 0.0)
+                # (an evanescent wave reflects its whole part, with a phase the model does not resolve)
+                share_r = np.where(waves.ok, c_s * c_s * cc.rs + c_p * c_p * cc.rp, 1.0)
+                r_s = np.where(waves.ok, r_s, 1.0)
+                r_p = np.where(waves.ok, r_p, 1.0)
+                along = uniaxial.oriented(waves, u)
+                if bool(waves.ok[0]):
+                    transmitted.append((along, uniaxial.mode_jones(along, x * np.sqrt(share_t))))
+                field_ref = field_ref + cmul(x * c_s, r_s)[:, None] * s + cmul(x * c_p, r_p)[:, None] * p_ref
+                reflected_W = reflected_W + (x.real * x.real + x.imag * x.imag) * share_r
+            pk.alive = pk.alive & (ordinary.ok == bool(ordinary.ok[0])) & (extraordinary.ok == bool(extraordinary.ok[0]))  # type: ignore[union-attr]
+            # the parts' reflections add to the face's reflected power (its conservation): their sum keeps its polarization
+            parts = field_ref.real * field_ref.real + field_ref.imag * field_ref.imag
+            size = parts[:, 0] + parts[:, 1] + parts[:, 2]
+            field_ref = field_ref * np.sqrt(np.where(size > 0.0, reflected_W, 0.0) / np.where(size > 0.0, size, 1.0))[:, None]
+        reflected: LeavingWaves = []
+        if before is None:
+            waves = uniaxial.outgoing(kt, normal, None, pk.n, None, False, s, tol)
+            reflected.append((waves, np.stack([second_harmonic._cdot(field_ref, waves.e1), second_harmonic._cdot(field_ref, waves.e2)], axis=1)))
+        elif uniaxial.axial(before, back := uniaxial.outgoing(kt, normal, before, None, uniaxial.ORDINARY, False, s, tol)):
+            # (reflected along the optic axis: one wave, the reflected field whole on its transverse pair)
+            waves = uniaxial.axial_wave(kt, normal, before, False, s, tol)
+            v_1, v_2 = uniaxial.split_axes(waves.e1, k_ref, s, tol)
+            reflected.append((waves, np.stack([second_harmonic._cdot(field_ref, v_1), second_harmonic._cdot(field_ref, v_2)], axis=1)))
+        else:
+            ordinary = back
+            extraordinary = uniaxial.outgoing(kt, normal, before, None, uniaxial.EXTRAORDINARY, False, s, tol)
+            v_o, v_e = uniaxial.split_axes(ordinary.e1, k_ref, s, tol)
+            y_o, y_e = second_harmonic._cdot(field_ref, v_o), second_harmonic._cdot(field_ref, v_e)
+            # (an evanescent reflected wave: the reflection goes to the other wave)
+            total = (y_o.real * y_o.real + y_o.imag * y_o.imag) + (y_e.real * y_e.real + y_e.imag * y_e.imag)
+            for waves, y, other_ok in ((ordinary, y_o, extraordinary.ok), (extraordinary, y_e, ordinary.ok)):
+                own = y.real * y.real + y.imag * y.imag
+                lone = waves.ok & ~other_ok & (own > 0.0)
+                y = np.where(lone, y * np.sqrt(total / np.where(own > 0.0, own, 1.0)), y)
+                if bool(waves.ok[0]):
+                    along = uniaxial.oriented(waves, v_o if waves.mode == uniaxial.ORDINARY else v_e)
+                    reflected.append((along, uniaxial.mode_jones(along, y)))
+        return transmitted, reflected
+
+    def _entered_by(self, pk: _Packet, n_hat: Array) -> SurfaceG | None:
+        """The plane surface the light last met, if it is parallel to the face of normal ``n_hat`` it meets now."""
+        crossed = next((step for step in reversed(pk.lineage) if not step.endswith(":observe")), None)
+        index = None if crossed is None else self.scene.surface_index.get(crossed.rsplit(":", 1)[0])
+        if index is None:
+            return None
+        face = self.scene.surfaces[index]
+        return face if face.geometry == "plane" and abs(float(dot(face.normal, n_hat))) >= 1.0 - PARALLEL_TOL else None
+
+    def _twin_overlap(self, pk: _Packet, surf: SurfaceG, n_after: float, normal: Array, kt: Array, s: Array, aoi_deg: float) -> None:
+        """One of the two coherent waves of an earlier split leaves a crystal plate obliquely through a bare face into an
+        isotropic medium: its twin leaves along the same direction, and unless the axis lies in or across the plane of
+        incidence the two fields are not orthogonal, so the light's power differs from the sum of the two by a cross term of
+        unknown phase. Warned with the most it may be, the overlap of the two unit fields (a share of the two powers' sum)."""
+        assert pk.crystal is not None
+        if self.bounding or surf.surface_id in self.crystal_reported or self._entered_by(pk, normal[0]) is None:
+            return
+        tol, before = self.cfg.zero_vector_tol, pk.crystal.crystal
+        kt, normal, s = kt[:1], normal[:1], s[:1]
+        sides = (crystal_interface.side(crystal_interface.leaving(kt, normal, s, None, n_after, True, tol), kt, normal, s, None, n_after, True),
+                 crystal_interface.side(crystal_interface.leaving(kt, normal, s, before, None, False, tol), kt, normal, s, before, None, False))
+        fields = []
+        for wave in crystal_interface.leaving(kt, normal, s, before, None, True, tol):  # (the waves travelling toward the face)
+            axis = wave.field_axis()
+            weight = crystal_interface.wave_weight(wave.K, axis, normal)
+            fields.append(crystal_interface.solve(axis.astype(np.complex128), wave.K, weight, normal, s, *sides).transmitted[0])
+        if len(fields) < 2:
+            return
+        size = math.sqrt(power2(fields[0]) * power2(fields[1]))
+        cross_term = cvdot(fields[0], fields[1])
+        share = math.sqrt(cross_term.real * cross_term.real + cross_term.imag * cross_term.imag) / size if size > 0.0 else 0.0
+        if share * pk.power0_W <= self.accounting.negligible_level(pk):
+            return
+        self.crystal_reported.add(surf.surface_id)
+        self.accounting.issue(make_issue(
+            ErrorCode.BIREFRINGENT_INTERFACE_APPROXIMATE, Status.WARNING,
+            f"the two coherent waves of a crystal leave the face {surf.surface_id} at {aoi_deg:.3g} deg along one direction with fields that are "
+            f"not orthogonal: where they overlap, the light's power differs from the sum of the two beams' powers by up to {share:.3g} of it",
+            location=f"surface:{surf.surface_id}", aoi_deg=aoi_deg, warn_deg=self.cfg.birefringent_interface_warn_aoi_deg,
+            cross_term_share_max=share, suggested_action="turn the optic axis into the plane of incidence, or across it"))
+
+    def _layer_interference(self, pk: _Packet, surf: SurfaceG, after: Crystal, normal: Array, kt: Array, s: Array) -> None:
+        """Light that crossed a thin isotropic layer (an air gap, a cement) between two parallel bare crystal faces enters the second
+        crystal at ``surf``: the trace follows its single passage, so the run states between what factors the layer's
+        interference may put the passed wave's power (``crystal_interface.layer_range``), once per layer and source line.
+        Nothing where the line's coherence length is under a third of the layer's round trip (visibility below 1.3e-4)."""
+        line = (surf.surface_id, pk.src.source_id, pk.spectral_index)
+        if self.bounding or isinstance(pk.src, EmitterG) or line in self.layer_reported:
+            return
+        n_hat = normal[0]
+        face = self._entered_by(pk, n_hat)
+        if face is None:
+            return
+        medium = face.medium_neg if face.medium_pos == pk.medium else face.medium_pos
+        if medium not in self.scene.optic_axes or face.interaction.coating is not None or face.interaction.kind != "refract":
+            return
+        thickness = abs(float(dot(surf.origin - face.origin, n_hat)))
+        if not 0.0 < thickness <= THIN_LAYER_MM:
+            return
+        # (the path difference between successive passages: 2 n d cos(theta) = 2 d K_n)
+        round_trip = 2.0 * thickness * pk.n * float(dot(pk.d[0], n_hat))
+        coherence = line_coherence_length_mm(pk.src, pk.spectral_index)
+        if coherence is not None and round_trip > 3.0 * coherence:
+            return
+        behind, _issue = crystal_at(self.scene, self.library, self.crystals, medium, pk.wavelength_nm, f"surface:{surf.surface_id}")
+        if behind is None:
+            return
+        tol = self.cfg.zero_vector_tol
+        forth = crystal_interface.leaving(kt[:1], normal[:1], s[:1], None, pk.n, True, tol)[0]
+        field = field_3d(pk.jones[:1], pk.e1[:1], pk.e2[:1])
+        jones = np.array([second_harmonic._cdot(field, forth.e1)[0], second_harmonic._cdot(field, forth.e2)[0]])
+        factors = crystal_interface.layer_range(jones, kt[:1], normal[:1], s[:1], pk.n, behind, after, tol)
+        if factors is None:
+            return
+        low, high = factors
+        self.layer_reported.add(line)
+        self.accounting.issue(make_issue(
+            ErrorCode.CRYSTAL_LAYER_INTERFERENCE, Status.WARNING,
+            f"light crosses the {thickness:.4g} mm layer of {pk.medium} between the crystal faces {face.surface_id} and "
+            f"{surf.surface_id}: the run follows its single passage, and the interference of its reflections in the layer, which depends on "
+            f"the layer's thickness to a fraction of the wavelength, puts the passed power between {low:.4g} and {high:.4g} times "
+            f"the stated one (the full range where the light is coherent over {round_trip:.4g} mm and its reflections overlap)",
+            location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm,
+            surface_ids=[face.surface_id, surf.surface_id], layer_thickness_mm=thickness, round_trip_path_mm=round_trip,
+            power_factor_min=low, power_factor_max=high))
 
     def cross_face(self, pk: _Packet, surf: SurfaceG, h: Hits, inter: InteractionG, from_pos: bool, med_to: str) -> str | None:
         """A plane face with a uniaxial crystal on a side (``optics/polarization/uniaxial.py``): the light leaving it is up to
         two transmitted and two reflected plane waves -- one per isotropic medium, the ordinary and the extraordinary wave in
         a crystal -- each a beam of its own along its ray direction, with its share of the power. The packet goes on as the
-        first transmitted wave that carries power (ordinary before extraordinary); the other transmitted wave is a branch
+        first transmitted wave that carries power above the line's negligible level (ordinary before extraordinary); the other transmitted wave is a branch
         (``birefringent_split``); the reflected waves are traced branches (``trace_fresnel_reflection``) or untraced light
         (``UNTRACED_REFLECTION``). Where no wave is transmitted (total internal reflection of the incident wave) the packet
         goes on as the first reflected wave and the other is a branch. Light of a crystal on the far side whose wave is
@@ -189,10 +398,6 @@ class CrystalInteractions:
             return term
         kt = k_in - dot(k_in, normal)[:, None] * normal
         s = s_axis(k_hat, -normal, pk.e1, tol)
-        j_s, j_p, p_in = uniaxial.transverse_field(field_3d(pk.jones, pk.e1, pk.e2), k_hat, s, tol)
-        k_ref = k_hat - (2.0 * dot(k_hat, normal))[:, None] * normal  # the incident wave normal mirrored in the face
-        p_ref = np.cross(k_ref, s)
-        floor = np.maximum(cos_i, np.finfo(float).tiny)
         coated = inter.coating is not None
         cc: CoatingCoefficients | None = None
         ph: PhaseValues | None = None
@@ -202,85 +407,35 @@ class CrystalInteractions:
                 return COATING_RANGE
             ph = interfaces.stated_phases(self.accounting, pk, surf, inter)
         state = interfaces.sp_state(pk, s, float(aoi_deg[0])) if coated else None
-        transmitted: list[tuple[Waves, CArray]] = []
-        ordinary = None if after is None else uniaxial.outgoing(kt, normal, after, None, uniaxial.ORDINARY, True, s, tol)
-        # (along the crystal's optic axis its two waves are one: the light passes as into an isotropic medium of index n_o)
-        axial_t = after is not None and uniaxial.axial(after, ordinary)  # type: ignore[arg-type]
-        if after is None or axial_t:
-            n_t = n_after if after is None else after.n_o
-            waves = (uniaxial.outgoing(kt, normal, None, n_t, None, True, s, tol) if after is None
-                     else uniaxial.axial_wave(kt, normal, after, True, s, tol))
-            fr = fresnel(k_size, float(n_t), floor)  # type: ignore[arg-type]
-            tau_s, tau_p, r_s, r_p = fr.tau_s, fr.tau_p, fr.r_s, fr.r_p
-            chief_tir = bool(fr.tir[0])
-            pk.alive = pk.alive & (fr.tir == chief_tir)
-            if coated and not chief_tir:
-                tau_s, tau_p, r_s, r_p = coated_interface(cc.rs, cc.rp, cc.ts, cc.tp, tau_s, tau_p, r_s, r_p, ph)  # type: ignore[union-attr]
-            if not chief_tir:
-                transmitted.append((waves, np.stack([cmul(tau_s, j_s), cmul(tau_p, j_p)], axis=1)))
-            field_ref = cmul(r_s, j_s)[:, None] * s + cmul(r_p, j_p)[:, None] * p_ref
+        if cc is not None:
+            transmitted, reflected = self._coated_waves(pk, before, after, n_after, normal, kt, s, k_hat, k_size, cos_i, cc, ph)
+            axes = [c.axis for c in (before, after) if c is not None]
+            if (float(aoi_deg[0]) > cfg.birefringent_interface_warn_aoi_deg and not uniaxial.decoupled(axes, s[0])
+                    and surf.surface_id not in self.crystal_reported):
+                self.crystal_reported.add(surf.surface_id)
+                self.accounting.issue(make_issue(ErrorCode.BIREFRINGENT_INTERFACE_APPROXIMATE, Status.WARNING,
+                                       f"light meets the crystal face {surf.surface_id} at {float(aoi_deg[0]):.3g} deg: its split between the "
+                                       "ordinary and extraordinary waves uses its coating's s and p powers for each wave (exact at normal "
+                                       "incidence), so the powers of the waves leaving the face are approximate",
+                                       location=location, aoi_deg=float(aoi_deg[0]), warn_deg=cfg.birefringent_interface_warn_aoi_deg,
+                                       suggested_action="meet the crystal faces near normal incidence where the wave powers matter"))
         else:
-            extraordinary = uniaxial.outgoing(kt, normal, after, None, uniaxial.EXTRAORDINARY, True, s, tol)
-            u_o, u_e = uniaxial.split_axes(ordinary.e1, k_hat, s, tol)  # type: ignore[union-attr]
-            field_ref = np.zeros((k_in.shape[0], 3), dtype=np.complex128)
-            reflected_W = np.zeros(k_in.shape[0])
-            for waves, u in ((ordinary, u_o), (extraordinary, u_e)):
-                x, c_s, c_p = uniaxial.along(j_s, j_p, s, p_in, u)
-                index = np.where(waves.ok, np.sqrt(dot(waves.K, waves.K)), k_size)
-                fr = fresnel(k_size, index, floor)
-                t_s, t_p, r_s, r_p = fr.T_s, fr.T_p, fr.r_s, fr.r_p
-                big_r_s, big_r_p = fr.R_s, fr.R_p
-                if coated:
-                    t_s, t_p, big_r_s, big_r_p = cc.ts, cc.tp, cc.rs, cc.rp  # type: ignore[union-attr]
-                    _ts, _tp, r_s, r_p = coated_interface(cc.rs, cc.rp, cc.ts, cc.tp, fr.tau_s, fr.tau_p, fr.r_s, fr.r_p, ph)  # type: ignore[union-attr]
-                share_t = np.where(waves.ok, c_s * c_s * t_s + c_p * c_p * t_p, 0.0)
-                # (an evanescent wave reflects its whole part, with a phase the model does not resolve)
-                share_r = np.where(waves.ok, c_s * c_s * big_r_s + c_p * c_p * big_r_p, 1.0)
-                r_s = np.where(waves.ok, r_s, 1.0)
-                r_p = np.where(waves.ok, r_p, 1.0)
-                along = uniaxial.oriented(waves, u)
-                if bool(waves.ok[0]):
-                    transmitted.append((along, uniaxial.mode_jones(along, x * np.sqrt(share_t))))
-                field_ref = field_ref + cmul(x * c_s, r_s)[:, None] * s + cmul(x * c_p, r_p)[:, None] * p_ref
-                reflected_W = reflected_W + (x.real * x.real + x.imag * x.imag) * share_r
-            pk.alive = pk.alive & (ordinary.ok == bool(ordinary.ok[0])) & (extraordinary.ok == bool(extraordinary.ok[0]))  # type: ignore[union-attr]
-            # the parts' reflections add to the face's reflected power (its conservation): their sum keeps its polarization
-            parts = field_ref.real * field_ref.real + field_ref.imag * field_ref.imag
-            size = parts[:, 0] + parts[:, 1] + parts[:, 2]
-            field_ref = field_ref * np.sqrt(np.where(size > 0.0, reflected_W, 0.0) / np.where(size > 0.0, size, 1.0))[:, None]
-        reflected: list[tuple[Waves, CArray]] = []
-        if before is None:
-            waves = uniaxial.outgoing(kt, normal, None, pk.n, None, False, s, tol)
-            reflected.append((waves, np.stack([second_harmonic._cdot(field_ref, waves.e1), second_harmonic._cdot(field_ref, waves.e2)], axis=1)))
-        elif uniaxial.axial(before, back := uniaxial.outgoing(kt, normal, before, None, uniaxial.ORDINARY, False, s, tol)):
-            # (reflected along the optic axis: one wave, the reflected field whole on its transverse pair)
-            waves = uniaxial.axial_wave(kt, normal, before, False, s, tol)
-            v_1, v_2 = uniaxial.split_axes(waves.e1, k_ref, s, tol)
-            reflected.append((waves, np.stack([second_harmonic._cdot(field_ref, v_1), second_harmonic._cdot(field_ref, v_2)], axis=1)))
-        else:
-            ordinary = back
-            extraordinary = uniaxial.outgoing(kt, normal, before, None, uniaxial.EXTRAORDINARY, False, s, tol)
-            v_o, v_e = uniaxial.split_axes(ordinary.e1, k_ref, s, tol)
-            y_o, y_e = second_harmonic._cdot(field_ref, v_o), second_harmonic._cdot(field_ref, v_e)
-            # (an evanescent reflected wave: the reflection goes to the other wave)
-            total = (y_o.real * y_o.real + y_o.imag * y_o.imag) + (y_e.real * y_e.real + y_e.imag * y_e.imag)
-            for waves, y, other_ok in ((ordinary, y_o, extraordinary.ok), (extraordinary, y_e, ordinary.ok)):
-                own = y.real * y.real + y.imag * y.imag
-                lone = waves.ok & ~other_ok & (own > 0.0)
-                y = np.where(lone, y * np.sqrt(total / np.where(own > 0.0, own, 1.0)), y)
-                if bool(waves.ok[0]):
-                    along = uniaxial.oriented(waves, v_o if waves.mode == uniaxial.ORDINARY else v_e)
-                    reflected.append((along, uniaxial.mode_jones(along, y)))
-        axes = [c.axis for c in (before, after) if c is not None]
-        if (float(aoi_deg[0]) > cfg.birefringent_interface_warn_aoi_deg and not uniaxial.decoupled(axes, s[0])
-                and surf.surface_id not in self.crystal_reported):
-            self.crystal_reported.add(surf.surface_id)
-            self.accounting.issue(make_issue(ErrorCode.BIREFRINGENT_INTERFACE_APPROXIMATE, Status.WARNING,
-                                   f"light meets the crystal face {surf.surface_id} at {float(aoi_deg[0]):.3g} deg: its split between the "
-                                   "ordinary and extraordinary waves uses the isotropic Fresnel transmittance at each wave's index (exact at "
-                                   "normal incidence), so the powers of the waves leaving the face are approximate",
-                                   location=location, aoi_deg=float(aoi_deg[0]), warn_deg=cfg.birefringent_interface_warn_aoi_deg,
-                                   suggested_action="meet the crystal faces near normal incidence where the wave powers matter"))
+            transmitted, reflected, balance = self._bare_waves(pk, before, after, n_after, normal, k_in, kt, s, k_hat)
+            solved = np.abs(balance) <= FACE_BALANCE_TOL
+            if not bool(solved[0]):
+                self.accounting.issue(make_issue(
+                    ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
+                    f"the boundary conditions at the crystal face {surf.surface_id} have no accurate solution for this wave: its two "
+                    "evanescent crystal waves coincide there", location=location, path_id=pk.path_id, surface_ids=[surf.surface_id],
+                    suggested_action="turn the crystal or the light slightly"))
+                self.paths.end_event(pk, "birefringent_unsupported")
+                pk.alive[:] = False
+                return ErrorCode.OUT_OF_MODEL_SCOPE.value
+            pk.alive = pk.alive & solved
+            if before is None and after is not None:
+                self._layer_interference(pk, surf, after, normal, kt, s)
+            if pk.coherent_twin and n_after is not None and float(aoi_deg[0]) > cfg.birefringent_interface_warn_aoi_deg:
+                self._twin_overlap(pk, surf, n_after, normal, kt, s, float(aoi_deg[0]))
         # the crystal legs behind this face: their Gaussian error
         error_mm = pk.gaussian_error_mm
         if pk.crystal is not None:
@@ -337,7 +492,10 @@ class CrystalInteractions:
         else:
             goes_on = [(w, j, med_from, before, pk.n, "tir") for w, j in reflected]
             branches = []
-        lead = next((k for k, (_w, j, *_rest) in enumerate(goes_on) if carries(j)), 0) if goes_on else None
+        # (the first wave above the line's negligible level, else the first that carries power: a wave a skew face only leaks into
+        # does not take the packet)
+        lead = next((k for k, (_w, j, *_rest) in enumerate(goes_on) if carries(j) and not self.accounting.negligible(pk, power(j))),
+                    next((k for k, (_w, j, *_rest) in enumerate(goes_on) if carries(j)), 0)) if goes_on else None
         # (the face splits the light into two crystal waves that both carry more than the negligible level)
         split = sum(1 for w, j, _m, crystal, *_r in goes_on
                     if crystal is not None and w.mode is not None and carries(j) and not self.accounting.negligible(pk, power(j))) >= 2
