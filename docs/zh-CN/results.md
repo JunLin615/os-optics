@@ -247,6 +247,14 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 `SRC#poly.sampling` 保存各档网格和曲线，两档均有效时可在 `SRC#poly.absolute_difference`
 查看逐频绝对差。超出共同奈奎斯特频率的样本为 `null`。单色曲线仍沿用各自的像面和归一方式。
 
+若要得到各谱线合成的点扩散函数，可加入 `"polychromatic_psf": true`。`SRC#poly.psf` 给出分布图 `map_per_um2` 和坐标 `axis_um`，
+坐标原点与多色曲线的参考点相同，因此图中可以看到横向色差。`SRC#poly.encircled_radius_50` 和
+`SRC#poly.encircled_radius_80` 给出合成像的环围能量半径。
+
+默认情况下，MTF 和点扩散函数位于与光线平均方向垂直的平面上。若光线斜射到探测器，可加入 `"image_plane": "OBSERVATION"`，
+直接在探测器平面上计算。此时单色和多色结果的频率与长度都在探测器平面上度量，`rays.plane` 给出入射角，以及两个方向在探测器自身坐标轴中的分量。
+该选项也适用于含反射镜的系统和运行中的各光束，这些情形不在[传感器成像分析](sensor-imaging.md)的范围内。
+
 若要按实际透过系统的光量为各谱线加权，可加入 `"spectral_normalization": "TRANSMITTED_FLUX"`。
 此时权重表示单位面积上的入射功率，再乘以该谱线的透射直流量，其中计入每条光线经过的镀膜、界面和材料体吸收。
 `SRC#poly.sampling` 逐条列出 `transmitted_dc_mm2` 和 `effective_weight`。被完全阻挡的谱线按零计，不影响其余谱线。

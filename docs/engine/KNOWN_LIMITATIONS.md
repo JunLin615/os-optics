@@ -167,7 +167,7 @@ behind it. Section letters are kept so that references to them stay valid.
   The diffraction orders it reports do not propagate further through the Project (the run follows the device's specular or uniform-state
   reflection only). A `COLLECTION` output projects each direction straight to the observation plane and refuses one with an element in between.
   Absolute powers are upper bounds when the device states no reflectance.
-* **Imaging analysis.** `results imaging` is monochromatic per field, for a uniformly lit pupil (a point object), and traces the run's request again with a dense pupil grid.
+* **Imaging analysis.** `results imaging` analyses each spectral line apart, and on request the incoherent sum of a source's lines, for a uniformly lit pupil (a point object), and traces the run's request again with a dense pupil grid.
   A source beam whose chief ray an aperture cuts ends there, so such a field reports `NO_ARRIVAL`; a beam that fills the stop around its chief ray arrives (on the
   geometric pupil-sample basis when it has no valid Gaussian state) and is analysed. Extended emitters are not fields. Partial coherence and image simulation are not modelled.
   One request names at most 32 fields and a launch grid of at most 256. See [the routes for more](THROUGH_FOCUS.md#many-fields-or-a-dense-pupil).
