@@ -57,12 +57,12 @@ from ..optics.surfaces.geometry import aperture_miss_distance
 from ..scene.model import ApertureG, Scene, SurfaceG
 from ..units import NM_TO_MM
 from ..run_control import checkpoint
-from .power import DIFFRACTED_BEAM_ACTION, PARTIAL_CROSSING_ACTION, LineFate, left_out_parts, line_fate
+from .power import DIFFRACTED_BEAM_ACTION, PARTIAL_CROSSING_ACTION, PAST_ACTIVE_AREA_ACTION, TURNED_LIGHT_ACTION, LineFate, left_out_parts, line_fate
 from .sampled_light import sampled_at_plane
 from .scattered_light import scattered_at_plane
 from .superposition import superpositions
-from .untraced import (DIFFRACTED_BEAM, PROBE_BUDGET, PlaneReach, faint_once_sum, faint_power_sum, hazards, return_causes, withheld_by_work,
-                       probe_budget_capped_action, probe_budget_raisable)
+from .untraced import (DIFFRACTED_BEAM, PAST_ACTIVE_AREA, PROBE_BUDGET, TURNED_LIGHT, TURNED_LIGHT_RETURNING, PlaneReach, faint_once_sum,
+                       faint_power_sum, hazards, probe_budget_capped_action, probe_budget_raisable, return_causes, withheld_by_work)
 
 Array = NDArray[np.float64]
 
@@ -972,7 +972,9 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
         follow = (f"let the trace follow that light ({larger}, the issue that ended a "
                   "path out of model scope, or a traced reflection / a beam that passes the aperture whole), then read "
                   "this plane again" + (f"; if light should reach it: {issue.suggested_action}" if issue.suggested_action else ""))
-        own = [action for kind, action in ((DIFFRACTED_BEAM, DIFFRACTED_BEAM_ACTION), (PROBE_BUDGET, probe_budget_capped_action()))
+        own = [action for kind, action in ((DIFFRACTED_BEAM, DIFFRACTED_BEAM_ACTION), (TURNED_LIGHT, TURNED_LIGHT_ACTION),
+                                           (PAST_ACTIVE_AREA, PAST_ACTIVE_AREA_ACTION),
+                                           (TURNED_LIGHT_RETURNING, TURNED_LIGHT_ACTION), (PROBE_BUDGET, probe_budget_capped_action()))
                if kind in fate.unknown_W and (kind != PROBE_BUDGET or capped)]
         if own:
             follow = "; ".join(own) if len(fate.unknown_W) == len(own) else f"{'; '.join(own)}; for the other light: {follow}"

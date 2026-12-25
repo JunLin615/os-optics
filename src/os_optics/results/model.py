@@ -347,6 +347,9 @@ class RunResults:
     configuration_id: str | None = None
     #: The run's modulator pattern files by file name (the ``.npy`` files its manifest lists beside ``project.json``).
     pattern_files: dict[str, bytes] = field(default_factory=dict)
+    #: The run's Project as lowered (``LoweredProject``: its compiled elements), where an evaluation held in memory gives
+    #: these results; ``None``: an analysis that judges its own rays lowers ``project`` again (``results.own_rays``).
+    lowered: Any = field(default=None, compare=False, repr=False)
 
     @property
     def patterns(self) -> dict[str, Any]:
@@ -796,26 +799,32 @@ class RunResults:
         if report is None:
             return {"available": False}
         doc = report.model_dump(mode="json")
-        recorded_scope = _object(self._facts().get("status")).get("model_scope_issues")
-        scope = _objects(recorded_scope)
-        scoped = isinstance(recorded_scope, list) and all(isinstance(issue.get("affected_element_ids"), list) for issue in scope)
-        def applicability(issues):
-            return {"state": "OUT_OF_MODEL_SCOPE" if issues else "NO_RECORDED_LIMITATION" if scoped else "UNRECORDED",
-                    "issue_codes": sorted({i["code"] for i in issues})}
         for row in [*doc["surfaces"], *doc["elements"]]:
-            issues = [i for i in scope if row["element_id"] in (i.get("affected_element_ids") or ())]
-            row["local_model_applicability"] = applicability(issues)
-            row["model_scope_issues"] = issues
+            row["local_model_applicability"], row["model_scope_issues"] = self._element_applicability(row["element_id"])
             for rating in row.get("ratings", ()):
-                rating["local_model_applicability"] = applicability(issues)
+                rating["local_model_applicability"] = self._element_applicability(row["element_id"])[0]
         if element is not None:
             if element not in {e.element_id for e in report.elements}:
                 raise ResultsError(ELEMENT_NOT_FOUND, f"no optical element {element!r} in this run; elements: "
                                                       f"{[e.element_id for e in report.elements]}")
             doc["surfaces"] = [s for s in doc["surfaces"] if s["element_id"] == element]
             doc["elements"] = [e for e in doc["elements"] if e["element_id"] == element]
-        selected_scope = scope if element is None else [i for i in scope if element in (i.get("affected_element_ids") or ())]
-        return {"available": True, **doc, "local_model_applicability": applicability(selected_scope), "model_scope_issues": selected_scope}
+        applicability, issues = self._element_applicability(element)
+        return {"available": True, **doc, "local_model_applicability": applicability, "model_scope_issues": issues}
+
+    def _element_applicability(self, element: str | None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """``({"state", "issue_codes"}, the findings)``: whether light the run's model-scope findings qualify meets ``element``
+        (any element when ``None``). ``UNRECORDED``: the run does not say which elements a finding reaches."""
+
+        recorded = _object(self._facts().get("status")).get("model_scope_issues")
+        scope = _objects(recorded)
+        scoped = isinstance(recorded, list) and all(isinstance(issue.get("affected_element_ids"), list) for issue in scope)
+        issues = scope if element is None else [i for i in scope if element in (i.get("affected_element_ids") or ())]
+        return {"state": "OUT_OF_MODEL_SCOPE" if issues else "NO_RECORDED_LIMITATION" if scoped else "UNRECORDED",
+                "issue_codes": sorted({i["code"] for i in issues})}, issues
+
+    def _element_scope(self, element: str) -> dict[str, Any]:
+        return self._element_applicability(element)[0]
 
     def grating_orders(self, element: str | None = None) -> list[dict[str, Any]]:
         """Every diffraction order of every beam's pass through a grating (``GratingOrderResult``), optionally for one
@@ -967,15 +976,16 @@ class RunResults:
         doc["run"] = identity
         return doc
 
-    def imaging(self, monitor: str, request: Any = None) -> Any:
+    def imaging(self, monitor: str, request: Any = None, *, catalog: Any = None) -> Any:
         """The imaging analysis of the plane ``monitor`` (``ImagingRequestV1``; ``None``: the defaults): point spread function, MTF and
-        encircled energy per field from a dense trace of the run's own request, an ``AnalysisResultV1`` bound to this run. See
-        ``os_optics.results.imaging``."""
+        encircled energy per field from a dense trace of the run's own request, an ``AnalysisResultV1`` bound to this run.
+        ``catalog``: the public optical catalog of the run, against whose models the traced rays are judged
+        (``os_optics.results.own_rays``); omitted, the runtime's own. See ``os_optics.results.imaging``."""
 
         self._need("imaging")
         from .imaging import imaging
 
-        return imaging(self, monitor, request)
+        return imaging(self, monitor, request, catalog=catalog)
 
     def through_focus_imaging(self, monitor: str, request: Any, *, catalog: Any = None) -> dict[str, Any]:
         """The imaging analysis of the plane ``monitor`` at the displacements along its normal a ``ThroughFocusImagingRequestV1``
@@ -988,25 +998,27 @@ class RunResults:
 
         return through_focus_imaging(self, monitor, request, catalog=catalog)
 
-    def field(self, monitor: str, request: Any = None) -> Any:
+    def field(self, monitor: str, request: Any = None, *, catalog: Any = None) -> Any:
         """The coherent field of the run's sampled-field or speckle source at the plane ``monitor`` (``FieldRequestV1``; ``None``:
         the defaults): its propagation by the angular spectrum or the paraxial transfer, irradiance maps, power, contrast and
-        their convergence over realizations; an ``AnalysisResultV1`` bound to this run. See ``os_optics.results.field``."""
+        their convergence over realizations; an ``AnalysisResultV1`` bound to this run. ``catalog``: as for ``imaging``. See
+        ``os_optics.results.field``."""
 
         self._need("field")
         from .field import field
 
-        return field(self, monitor, request)
+        return field(self, monitor, request, catalog=catalog)
 
-    def ghosts(self, monitor: str, request: Any = None) -> Any:
+    def ghosts(self, monitor: str, request: Any = None, *, catalog: Any = None) -> Any:
         """The ghost paths of the plane ``monitor`` (``GhostRequestV1``; ``None``: the defaults): every ghost reflection of the
         transmitting interfaces up to the bounce order, where it lands and how bright it is against the primary image, with a
-        proven bound on every ghost not listed; an ``AnalysisResultV1`` bound to this run. See ``os_optics.results.ghosts``."""
+        proven bound on every ghost not listed; an ``AnalysisResultV1`` bound to this run. ``catalog``: as for ``imaging``. See
+        ``os_optics.results.ghosts``."""
 
         self._need("ghosts")
         from .ghosts import ghosts
 
-        return ghosts(self, monitor, request)
+        return ghosts(self, monitor, request, catalog=catalog)
 
     def detection(self, monitor: str | None = None) -> list[dict[str, Any]]:
         """Per observation plane that states a detector (``Observation.detection``): the light it reads, each source at each
@@ -1028,7 +1040,8 @@ class RunResults:
         """Per FLUORESCENCE / RAMAN sample: how its emission follows from its excitation -- the excitation plane and wavelength, the
         power delivered there (and by which sources), the absorbed share and quantum yield or the Raman conversion, and per line
         its photons per excitation photon, energy ratio, photon rate and power -- as the Engine input records it
-        (``contracts/detection.py`` ``SampleEmission``), with the emitter's collection at each plane (``sampled_light``). Empty
+        (``contracts/detection.py`` ``SampleEmission``; ``excitation_power_max_W`` and each line's ``power_max_W`` where the excitation lies
+        between two ends), with the emitter's collection at each plane (``sampled_light``). Empty
         for a run without samples, or a bare Engine result without its request."""
 
         self._need("sample_emission")
@@ -1221,8 +1234,8 @@ class RunResults:
             "sampled-light": lambda: sampled_light_rows(self._scoped_observations(), monitor),
             "sampled-crossings": lambda: sampled_crossing_rows(self._scoped_observations(), monitor),
             "metrics": lambda: metric_rows(metric_descriptors()),
-            "exposures": lambda: exposure_rows(self.result, self._element(filters.get("element"))),
-            "power-ratings": lambda: power_rating_rows(self.result, self._element(filters.get("element"))),
+            "exposures": lambda: exposure_rows(self.result, self._element(filters.get("element")), self._element_scope),
+            "power-ratings": lambda: power_rating_rows(self.result, self._element(filters.get("element")), self._element_scope),
             "grating-orders": lambda: grating_order_rows(self.result, self._element(filters.get("element"))),
             "nonlinear": lambda: nonlinear_rows(self.result, self._element(filters.get("element"))),
         }[kind]()

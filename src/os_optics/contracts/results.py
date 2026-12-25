@@ -618,14 +618,16 @@ class FollowedLight(OmitAbsentFields, StrictModel):
     """One contribution of light the trace does not follow as beams that a probe trace followed to an observation plane
     (``ObservationResult.followed_light``): a ghost reflection, a coating's transmission, the part of a clipped beam inside
     an opening, light beside an element, a traced beam's tail on the active area, part of a traced beam crossing the plane
-    where its chief ray does not. Its power is part of the plane's ``untraced_power_W``, never of ``total_power_W``."""
+    where its chief ray does not, light an element beside a traced beam's chief ray turns out of the beam, light past the active area a traced beam ends on. Its power is part of the plane's ``untraced_power_W``, never of ``total_power_W``."""
 
     absent_omitted: ClassVar[tuple[str, ...]] = ("surface_id", "path_id")
 
     kind: str = Field(description="What the light is: UNTRACED_REFLECTION, UNTRACED_TRANSMISSION, CLIPPED, "
                       "APERTURE_TRUNCATION (light a probe trace followed from where it left a traced beam), ACTIVE_AREA_TAIL (a "
                       "traced beam's tail on the active area it crosses beside), PARTIAL_CROSSING or DIFFRACTED_BEAM (part of a "
-                      "traced beam on a leg whose chief ray does not cross the plane).")
+                      "traced beam on a leg whose chief ray does not cross the plane), TURNED_LIGHT (light a mirror, lens, plate or "
+                      "splitter beside a traced beam's chief ray turns out of the beam), PAST_ACTIVE_AREA (light that passes beside the "
+                      "active area of the absorbing plane a traced beam ends on, ``surface_id``).")
     source_id: str
     spectral_index: int = Field(ge=0)
     surface_id: str | None = Field(None, description="The surface where the light left the traced beam (a probe's start). "
@@ -1047,10 +1049,11 @@ class PowerBudget(StrictModel):
     (light a reflector's coating transmits), ``COATING_ABSORPTION`` (1 - R - T), ``BULK_ABSORPTION``, ``POLARIZER_REJECTION``,
     ``ELEMENT_TRANSMISSION_LOSS``, ``NONLINEAR_CONVERSION`` (power a crystal converts into a generated second harmonic, the input
     of that harmonic's own line), ``BLOCKED_BACK_SIDE``, ``TERMINATED_OUT_OF_MODEL`` (grazing incidence, medium mismatch,
-    material / coating data out of range), ``PATH_LIMIT`` (power the run's trace budget left untraced) / ``INTERACTION_LIMIT`` (trace limits), ``BELOW_POWER_FLOOR`` and
-    ``SOURCE_NOT_TRACED``. Every sink is power that left the modelled beams; ``UNTRACED_*`` and ``TERMINATED_OUT_OF_MODEL``
-    say how much power the model does not follow. ``PATH_LIMIT``, ``INTERACTION_LIMIT``, ``SOURCE_NOT_TRACED`` and
-    ``TERMINATED_OUT_OF_MODEL`` are power of unknown fate: it may still reach any plane, so a plane no traced beam reaches is
+    material / coating data out of range), ``PATH_LIMIT`` (power the run's trace budget left untraced) / ``INTERACTION_LIMIT`` (trace limits), ``BELOW_POWER_FLOOR``,
+    ``SOURCE_NOT_TRACED`` and ``SOURCE_NOT_DERIVED`` (what a sample may emit beyond its traced emission, part of its line's input:
+    ``SampleEmission.excitation_power_max_W``). Every sink is power that left the modelled beams; ``UNTRACED_*`` and ``TERMINATED_OUT_OF_MODEL``
+    say how much power the model does not follow. ``PATH_LIMIT``, ``INTERACTION_LIMIT``, ``SOURCE_NOT_TRACED``,
+    ``SOURCE_NOT_DERIVED`` and ``TERMINATED_OUT_OF_MODEL`` are power of unknown fate: it may still reach any plane, so a plane no traced beam reaches is
     known to be dark only when the lines in question have none (``ObservationResult.power_complete``). ``residual_W`` = input - sum of sinks (numerical; ``conserved`` within
     ``tolerance_W``). Scattering, diffraction losses and multiple ghost interference are not modelled.
     """

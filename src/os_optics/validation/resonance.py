@@ -143,7 +143,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -320,7 +320,14 @@ def _kind(s: SurfaceG) -> str:
 
 
 def _face(index: int, s: SurfaceG) -> _Face:
-    if _kind(s) == "diffraction_grating":
+    face = _shape(index, s)
+    if s.interaction.diffractive is None or s.geometry == "plane":
+        return face
+    return replace(face, cone=max(face.cone, _HALF_PI))  # (a curved diffractive face: its place and sag, and orders in every direction)
+
+
+def _shape(index: int, s: SurfaceG) -> _Face:
+    if _kind(s) == "diffraction_grating" and s.geometry == "plane":
         # (its orders leave in directions the law of reflection does not give: for these bounds, a flat face with normals in
         # every direction, which may send light it meets anywhere)
         return _Face(index, tuple(float(x) for x in s.origin), _aperture_radius(s.aperture), _unit(s.normal), _HALF_PI, False, 0.0, 0.0)  # type: ignore[arg-type]

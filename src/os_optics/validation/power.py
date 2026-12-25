@@ -30,6 +30,7 @@ from ..contracts.results import ElementPowerLine, ObservationResult, PowerBudget
 from ..errors import ErrorCode, Status, ValidationIssue, make_issue
 from ..errors.status import OmittedPart
 from ..math.vectors import correctly_rounded_sum
+from ..optics.rays.records import SINK_SOURCE_NOT_DERIVED
 from ..optics.rays.tracer import (
     SINK_APERTURE_TRUNCATION,
     SINK_BELOW_POWER_FLOOR,
@@ -52,13 +53,14 @@ from ..optics.rays.tracer import (
     TraceOutput,
 )
 from .superposition import received_power_W
-from .untraced import (ACTIVE_AREA_TAIL, DIFFRACTED_BEAM, NEVER_LEFT_OUT_SINKS, PARTIAL_CROSSING, PROBE_BUDGET, PROBE_INTERACTION_LIMIT,
-                       PROBE_OUT_OF_MODEL, PROBE_POWER_FLOOR, PROBE_SCATTERED, SAMPLED_BRANCH, left_out_ledger_W)
+from .untraced import (ACTIVE_AREA_TAIL, DIFFRACTED_BEAM, NEVER_LEFT_OUT_SINKS, PARTIAL_CROSSING, PAST_ACTIVE_AREA, PROBE_BUDGET,
+                       PROBE_INTERACTION_LIMIT, PROBE_OUT_OF_MODEL, PROBE_POWER_FLOOR, PROBE_SCATTERED, SAMPLED_BRANCH, TURNED_LIGHT,
+                       TURNED_LIGHT_RETURNING, left_out_ledger_W)
 
 #: Light that may reach one plane although no traced beam of its line does (``validation/untraced.py``), in report order.
 REACH_KINDS = (SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION, SINK_CLIPPED, SINK_APERTURE_TRUNCATION, ACTIVE_AREA_TAIL,
-               PARTIAL_CROSSING, DIFFRACTED_BEAM, PROBE_OUT_OF_MODEL, PROBE_BUDGET, PROBE_INTERACTION_LIMIT, PROBE_POWER_FLOOR, SAMPLED_BRANCH,
-               PROBE_SCATTERED)
+               PARTIAL_CROSSING, TURNED_LIGHT, PAST_ACTIVE_AREA, TURNED_LIGHT_RETURNING, DIFFRACTED_BEAM, PROBE_OUT_OF_MODEL, PROBE_BUDGET,
+               PROBE_INTERACTION_LIMIT, PROBE_POWER_FLOOR, SAMPLED_BRANCH, PROBE_SCATTERED)
 #: Why power has an unknown fate: the issue code a result names for each unknown-fate sink (and each kind of light that
 #: may reach a plane no traced beam reaches). Light the probes followed to the plane (``BOUNDED_KINDS``) is
 #: ``UNTRACED_LIGHT_BOUNDED`` in every result, whatever else is unknown: its code does not depend on whether the probes'
@@ -75,6 +77,7 @@ UNKNOWN_FATE_CAUSES: dict[str, ErrorCode] = {
     SINK_UNTRACED_DIFFRACTION_ORDERS: ErrorCode.OUT_OF_MODEL_SCOPE,
     SINK_BULK_LOSS_UNKNOWN: ErrorCode.BULK_LOSS_NOT_ESTABLISHED,
     SINK_SURFACE_SCATTER: ErrorCode.SCATTERED_LIGHT_NOT_FOLLOWED,
+    SINK_SOURCE_NOT_DERIVED: ErrorCode.UNTRACED_LIGHT_BOUNDED,
     SINK_BULK_SCATTER: ErrorCode.SCATTERED_LIGHT_NOT_FOLLOWED,
     SINK_UNTRACED_REFLECTION: ErrorCode.UNTRACED_LIGHT_BOUNDED,
     SINK_UNTRACED_TRANSMISSION: ErrorCode.UNTRACED_LIGHT_BOUNDED,
@@ -82,6 +85,9 @@ UNKNOWN_FATE_CAUSES: dict[str, ErrorCode] = {
     SINK_APERTURE_TRUNCATION: ErrorCode.UNTRACED_LIGHT_BOUNDED,
     ACTIVE_AREA_TAIL: ErrorCode.INCOMPLETE_ENVELOPE,
     PARTIAL_CROSSING: ErrorCode.UNTRACED_LIGHT_BOUNDED,
+    TURNED_LIGHT: ErrorCode.UNTRACED_LIGHT_BOUNDED,
+    PAST_ACTIVE_AREA: ErrorCode.UNTRACED_LIGHT_BOUNDED,
+    TURNED_LIGHT_RETURNING: ErrorCode.OUT_OF_MODEL_SCOPE,
     DIFFRACTED_BEAM: ErrorCode.GAUSSIAN_SEVERE_TRUNCATION,
     PROBE_OUT_OF_MODEL: ErrorCode.OUT_OF_MODEL_SCOPE,
     PROBE_BUDGET: ErrorCode.MAX_PATHS,
@@ -103,6 +109,7 @@ OMITTED_PARTS: dict[str, OmittedPart] = {
     SINK_BULK_LOSS_UNKNOWN: OmittedPart.OUT_OF_MODEL,
     SINK_UNTRACED_DIFFRACTION_ORDERS: OmittedPart.NOT_FOLLOWED,
     SINK_SURFACE_SCATTER: OmittedPart.NOT_FOLLOWED,
+    SINK_SOURCE_NOT_DERIVED: OmittedPart.SOURCE_NOT_DERIVED,
     SINK_BULK_SCATTER: OmittedPart.NOT_FOLLOWED,
     SINK_UNTRACED_REFLECTION: OmittedPart.NOT_FOLLOWED,
     SINK_UNTRACED_TRANSMISSION: OmittedPart.NOT_FOLLOWED,
@@ -110,6 +117,9 @@ OMITTED_PARTS: dict[str, OmittedPart] = {
     SINK_APERTURE_TRUNCATION: OmittedPart.NOT_FOLLOWED,
     ACTIVE_AREA_TAIL: OmittedPart.NOT_FOLLOWED,
     PARTIAL_CROSSING: OmittedPart.NOT_FOLLOWED,
+    TURNED_LIGHT: OmittedPart.NOT_FOLLOWED,
+    PAST_ACTIVE_AREA: OmittedPart.NOT_FOLLOWED,
+    TURNED_LIGHT_RETURNING: OmittedPart.NOT_FOLLOWED,
     DIFFRACTED_BEAM: OmittedPart.EDGE_DIFFRACTION,
     PROBE_OUT_OF_MODEL: OmittedPart.OUT_OF_MODEL,
     PROBE_BUDGET: OmittedPart.BUDGET,
@@ -133,6 +143,8 @@ _CAUSE_TEXT = {
                                "orders it follows)"),
     SINK_UNTRACED_DIFFRACTION_ORDERS: ("{w} W at diffractive faces is outside the order the trace follows, or reflected there, and may "
                                        "reach it (UNTRACED_DIFFRACTION_ORDERS)"),
+    SINK_SOURCE_NOT_DERIVED: ("a sample may emit {w} W more than its traced emission, excited by light that may reach it and is not "
+                              "traced, and that may reach the plane (SOURCE_NOT_DERIVED)"),
     SINK_BULK_LOSS_UNKNOWN: "{w} W traversed a material whose bulk absorption is not established; zero to this upper bound may reach it",
     SINK_SURFACE_SCATTER: "{w} W scattered by surfaces is not followed as rays and may reach it (SURFACE_SCATTER)",
     SINK_BULK_SCATTER: "{w} W scattered in the bulk of media is not followed and may reach it (BULK_SCATTER)",
@@ -146,6 +158,12 @@ _CAUSE_TEXT = {
     PARTIAL_CROSSING: ("part of a traced beam reaches it before the surface where that beam's chief ray goes next, or on its way "
                        "out of the scene, while the chief ray does not cross it; the power that reaches it is not computed and "
                        "is at most {w} W"),
+    TURNED_LIGHT: ("a surface beside a traced beam's chief ray turns part of the beam (a mirror, a lens or plate face, a splitter), and "
+                   "at most {w} W of that light may cross this plane"),
+    PAST_ACTIVE_AREA: ("part of a traced beam passes beside the active area of the absorbing plane the beam ends on, and at most {w} W of "
+                       "that light may cross this plane"),
+    TURNED_LIGHT_RETURNING: ("a surface beside a traced beam's chief ray turns light out of the beam, or light passes beside the active area "
+                             "of the absorbing plane the beam ends on: at most {w} W, which surfaces may send across this plane again and again"),
     DIFFRACTED_BEAM: ("a hard edge truncated a beam severely: its diffraction is not computed and reaches beyond its rays, so at most "
                       "{w} W of it may reach this plane ahead of that edge"),
     PROBE_OUT_OF_MODEL: ("{w} W of untraced light (reflections, coating transmissions, clipped light followed through the optics) "
@@ -164,20 +182,28 @@ BOUND_DECIDES = ("a finite bound decides a power target on this plane only in th
 #: What makes a plane only part of a traced beam reaches (``PARTIAL_CROSSING``) readable, and what its bound decides.
 PARTIAL_CROSSING_PLACEMENT = "place the plane where the beam's chief ray crosses it, or outside the beam's envelope, to read its power"
 PARTIAL_CROSSING_ACTION = f"{PARTIAL_CROSSING_PLACEMENT}; {BOUND_DECIDES}"
+#: What takes away light a surface beside a beam's chief ray turns out of it (``TURNED_LIGHT``), and what its bound decides.
+TURNED_LIGHT_ACTION = ("move the element beside the beam, or the beam, until the beam clears it by more of its radius, or make the beam "
+                       f"narrower there; {BOUND_DECIDES}")
+#: What takes away light that passes beside an absorbing plane's active area (``PAST_ACTIVE_AREA``), and what its bound decides.
+PAST_ACTIVE_AREA_ACTION = ("give the absorbing plane the beam ends on a larger active area, center it on the beam, or make the beam narrower "
+                           f"there; {BOUND_DECIDES}")
 #: What makes a plane readable behind a severe hard-edge truncation (``DIFFRACTED_BEAM``), and what its bound decides.
 DIFFRACTED_BEAM_ACTION = ("open the aperture until the beam keeps its Gaussian state, or place the plane where this source line lights it; "
                           f"{BOUND_DECIDES}")
 #: Kinds of light that may reach a plane whose power there the probe traces measured (every crossing): a finite amount.
 FOLLOWED_REACH_KINDS = frozenset({SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION, SINK_CLIPPED, SINK_APERTURE_TRUNCATION,
-                                  ACTIVE_AREA_TAIL, PARTIAL_CROSSING, DIFFRACTED_BEAM})
+                                  ACTIVE_AREA_TAIL, PARTIAL_CROSSING, TURNED_LIGHT, PAST_ACTIVE_AREA, DIFFRACTED_BEAM})
 #: Followed untraced light that bounds a result by a known amount: ``UNTRACED_LIGHT_BOUNDED`` (not the OUT_OF_MODEL_SCOPE of
 #: light whose path left the model). A clipped beam and a tail keep their own codes (CLIPPED, INCOMPLETE_ENVELOPE).
-BOUNDED_KINDS = frozenset({SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION, SINK_APERTURE_TRUNCATION, PARTIAL_CROSSING})
+BOUNDED_KINDS = frozenset({SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION, SINK_APERTURE_TRUNCATION, PARTIAL_CROSSING,
+                           TURNED_LIGHT, PAST_ACTIVE_AREA})
 
 
 def bounded_cause(kind: str) -> str:
     """The code a result names for a kind of light the probes followed (``UNTRACED_LIGHT_BOUNDED`` for an untraced
-    reflection / transmission / light beside an element / part of a beam crossing a plane its chief ray does not; else
+    reflection / transmission / light beside an element / part of a beam crossing a plane its chief ray does not / light an
+    element beside a beam's chief ray turns out of it / light past the active area a beam ends on; else
     the kind's unknown-fate cause): ``UNKNOWN_FATE_CAUSES``."""
     return UNKNOWN_FATE_CAUSES[kind].value
 

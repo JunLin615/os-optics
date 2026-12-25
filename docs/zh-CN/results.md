@@ -91,6 +91,10 @@ os-optics results freshness run --project project.json
 - `unknown_fate_W` 表示去向尚未确定的光功率，包括追迹预算耗尽时未能继续跟随的探测分支。
 - `followed_crossings_W` 汇总各次交会的功率上界。`followed_by_reach_W` 将同一组记录按到达、
   落在有效区域内的光束尾部、部分穿越分列。单面查询的 `followed_light` 可用于逐项核对光源和路径。
+  其中 `kind` 为 `TURNED_LIGHT` 的条目，表示光束旁边的元件（见 `surface_id`）把一部分光转向了该观测面，
+  所列功率是上界。若要让该面读为暗面，请移开该元件或光束，使光束完全避开它。
+  `kind` 为 `PAST_ACTIVE_AREA` 的条目，表示光束终止于 `surface_id` 所示的吸收观测面时，从其有效区域旁边漏过并继续传播的光。
+  若要让该面读为暗面，请增大那个有效区域，或使其对准光束中心。
 
 同一束光可能在多段光路上分别贡献上界。即使观测面吸收光，这些上界的合计也可能超过输入功率。
 请勿将诊断值与 `total_power_W` 相加或当作损耗。核对能量守恒请看 `results power-budget`。
@@ -205,7 +209,8 @@ os-optics results ghosts run-focus --monitor focal_plane
 ```
 
 `results imaging` 给出像面上每个视场的点扩散函数、MTF 和环围能量。`results ghosts` 列出透镜和窗口
-表面反射形成的鬼像，并给出未列出鬼像光功率的上界。两条命令默认都输出 `opensci.analysis_result`
+表面反射形成的鬼像，并给出未列出鬼像光功率的上界。该上界按最坏情况估计：若系统含有许多大孔径面，它可能远高于实际光功率；
+`completeness.proven` 说明该上界是否已得到证明。两条命令默认都输出 `opensci.analysis_result`
 JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效性检查及完整性说明。
 
 要查看 50 或 100 线对/毫米处的 MTF，可在 `results imaging` 后加 `--format text`。
@@ -214,6 +219,11 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 命令优先使用对应的采样值，必要时对各分量分别在相邻采样点之间线性插值。
 超出频率范围或缺少所需采样值时会跳过该频率。若几何 MTF 标有 `OUT_OF_MODEL_SCOPE` 和 `ESTIMATE`，
 同一行会保留原因和阅读建议。使用 `--format json` 可查看全部采样值和标量。
+
+成像、鬼像和场传播分析会自行追迹光线，例如镜头的边缘光线。若这些光线超出元件数据覆盖的波长或角度范围，
+相关数值会标为 `OUT_OF_MODEL_SCOPE`，并在该物理量的 `value_basis` 中给出适用范围和实际值。
+即使运行结果没有 `model_scope_issues`，也可能出现这种标记。若文档的 `own_ray_scope` 为 `NOT_CHECKED`，
+说明未能完成这项检查。可用 `--catalog` 指定运行时使用的目录文件，再重新分析。
 
 成像分析显示 `COMPLETED` 但缺少谱线时，用 `--format json` 查看 `arrays` 中的两个可选列表。旧版文档可能没有这两项。
 
@@ -247,6 +257,14 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 结果保留横向色差，不含像素响应。读取数组前先检查物理量的状态和收敛性。
 `SRC#poly.sampling` 保存各档网格和曲线，两档均有效时可在 `SRC#poly.absolute_difference`
 查看逐频绝对差。超出共同奈奎斯特频率的样本为 `null`。单色曲线仍沿用各自的像面和归一方式。
+
+若要得到各谱线合成的点扩散函数，可加入 `"polychromatic_psf": true`。`SRC#poly.psf` 给出分布图 `map_per_um2` 和坐标 `axis_um`，
+坐标原点与多色曲线的参考点相同，因此图中可以看到横向色差。`SRC#poly.encircled_radius_50` 和
+`SRC#poly.encircled_radius_80` 给出合成像的环围能量半径。
+
+默认情况下，MTF 和点扩散函数位于与光线平均方向垂直的平面上。若光线斜射到探测器，可加入 `"image_plane": "OBSERVATION"`，
+直接在探测器平面上计算。此时单色和多色结果的频率与长度都在探测器平面上度量，`rays.plane` 给出入射角，以及两个方向在探测器自身坐标轴中的分量。
+该选项也适用于含反射镜的系统和运行中的各光束，这些情形不在[传感器成像分析](sensor-imaging.md)的范围内。
 
 若要按实际透过系统的光量为各谱线加权，可加入 `"spectral_normalization": "TRANSMITTED_FLUX"`。
 此时权重表示单位面积上的入射功率，再乘以该谱线的透射直流量，其中计入每条光线经过的镀膜、界面和材料体吸收。

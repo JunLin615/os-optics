@@ -10,10 +10,12 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import pytest
 
 from declared_helpers import declared_component, sequence, surface, with_models
 from local_helpers import ALONG_X, ALONG_Y, plane, project, source
 from os_optics.local import run_optical_project
+from os_optics.results import load_run
 from test_paraxial_mirrors_compounds import HR, _material
 
 
@@ -146,3 +148,69 @@ def test_a_scope_issue_of_an_emitter_names_the_target_on_the_plane_its_rays_reac
     run = run_optical_project(document, catalog=None)
     (issue,) = [i for i in run.model_scope_issues if i.code == "COATING_AOI_OUTSIDE_RANGE"]
     assert issue.affected_target_ids == ("p",)
+
+
+# ---------------------------------------------------------------------------------------------- the light behind the element only
+
+
+def _early(document: dict, *planes: dict) -> dict:
+    """``document`` with more planes (passing the light on)."""
+
+    document["observations"] = [*planes, *document["observations"]]
+    return document
+
+
+def _only(run, code: str):
+    (issue,) = [i for i in run.model_scope_issues if i.code == code]
+    return issue
+
+
+def test_a_scope_issue_of_an_emitter_leaves_the_plane_in_front_of_the_element_alone():
+    """The emitter's rays cross E on the way to the mirror: its angles say nothing about the light there."""
+
+    run = run_optical_project(_early(_oblique_mirror(emitter()), plane("E", (50.0, 0.0, 0.0), radius_mm=40.0)), catalog=None)
+    issue = _only(run, "COATING_AOI_OUTSIDE_RANGE")
+    assert issue.affected_observation_ids == ("D",) and issue.affected_sampled_lines == (("D", "EM", 0),)
+    results = load_run(run)
+    (before,), (behind,) = (results.table("sampled-light", monitor=name)[0] for name in ("E", "D"))
+    assert before["value_basis"] is None and behind["value_basis"]["power_W"]["kind"] == "ESTIMATE"
+    assert results.monitor("E")["quantity_state"] == "KNOWN" and results.monitor("D")["quantity_state"] == "OUT_OF_MODEL_SCOPE"
+
+
+def test_a_leg_through_a_body_qualifies_the_planes_behind_it():
+    plate = {"model_id": "p", "model": sequence([surface(1, "0", clear="1.5"), surface(2, "2", clear="1.5")], ["N-BK7"], edge="2")}
+    document = with_models(project([emitter(), declared_component("P", "other_optical", "p", (30.0, 0.0, -1.0), ALONG_Y)],
+                                   [plane("E", (15.0, 0.0, 0.0), radius_mm=40.0), plane("D", (80.0, 0.0, 0.0), radius_mm=40.0)]),
+                           [plate], [_material()], design_intent="OPTICAL_SYSTEM")
+    assert _only(run_optical_project(document, catalog=None), "RAY_CROSSES_ELEMENT_BODY").affected_observation_ids == ("D",)
+
+
+def test_leaving_a_body_through_its_edge_qualifies_the_planes_behind_it():
+    rod = {"model_id": "r", "model": sequence([surface(1, "0", clear="1"), surface(2, "60", clear="1")], ["N-BK7"], edge="1.2")}
+    document = with_models(project([emitter(), declared_component("R", "other_optical", "r", (30.0, 0.0, 0.0), ALONG_X)],
+                                   [plane("E", (15.0, 0.0, 0.0), radius_mm=150.0), plane("D", (200.0, 0.0, 0.0), radius_mm=150.0)]),
+                           [rod], [_material()], design_intent="OPTICAL_SYSTEM")
+    assert _only(run_optical_project(document, catalog=None), "RAY_LEFT_ELEMENT_THROUGH_EDGE").affected_observation_ids == ("D",)
+
+
+@pytest.mark.parametrize("unfit, behind", [("P", ("R1", "R2", "T")), ("W", ("R2",))])
+def test_each_arm_of_a_split_carries_what_its_rays_met(unfit, behind):
+    """A 45 deg plate whose front face sends light to a second arm with a window: used outside its band, the plate qualifies the
+    light of both arms and the window only the light behind itself."""
+
+    half = math.sqrt(0.5)
+    tilted = quaternion_of(np.array([0.0, 0.0, 1.0]), np.array([-half, -half, 0.0]), np.array([half, -half, 0.0]))
+    other = {"min_nm": "900", "max_nm": "1000", "status": "SPECIFIED"}
+    models = [{"model_id": name, "model": sequence([surface(1, "0", clear="4", **split), surface(2, "2", clear="4")], ["N-BK7"], edge="5", band=other if name == unfit else None)}
+              for name, split in (("P", {"traced": "TRANSMITTED_AND_REFLECTED"}), ("W", {}))]
+    document = with_models(project(
+        [emitter(), declared_component("P", "other_optical", "P", (40.0, 0.0, 0.0), tilted), declared_component("W", "other_optical", "W", (40.0, 40.0, 0.0), ALONG_Y)],
+        [plane("E", (20.0, 0.0, 0.0), radius_mm=5.0), plane("R1", (40.0, 25.0, 0.0), ALONG_Y, radius_mm=5.0),
+         {**plane("R2", (40.0, 60.0, 0.0), ALONG_Y, radius_mm=40.0), "absorbing": True}, plane("T", (80.0, 0.0, 0.0), radius_mm=20.0)]),
+        models, [_material()], design_intent="OPTICAL_SYSTEM")
+    run = run_optical_project(document, catalog=None)
+    assert all(o.sampled_light[0].counted_crossing_count > 0 for o in run.result.observations)
+    issue = _only(run, "MODEL_WAVELENGTH_OUTSIDE_BAND")
+    assert issue.instance_id == unfit and issue.affected_observation_ids == behind
+    # (the window lies behind the plate, not the plate behind the window)
+    assert set(issue.affected_element_ids) == ({"P", "W"} if unfit == "P" else {"W"})

@@ -973,7 +973,8 @@ wavefront states it as the full analysis does. Outside a model's domain a quanti
 a reason (`RAY_OPL_UNDEFINED` behind an ideal thin lens, `PUPIL_UNDERSAMPLED`, `PSF_WINDOW_TOO_SMALL`, `PSF_UNDERSAMPLED` for a map coarser than the cut-off allows at 512 samples, `GEOMETRIC_REGIME_NOT_MET`; the
 geometric MTF is `UNKNOWN`, `GEOMETRIC_REGIME_UNKNOWN`, where no wavefront is defined; in both regime states its curve is stated with a
 `value_basis` of kind `ESTIMATE` that carries the regime check) and
-the geometric quantities stay. The run's own result is not changed. `docs/engine/PHYSICS_SCOPE.md` (P10h) has the model and its checks.
+the geometric quantities stay. With `"image_plane": "OBSERVATION"` the spot, point spread function and MTF lie on the observation plane itself, such as a tilted
+detector, and with `"polychromatic": true` and `"polychromatic_psf": true` a source's lines also add to one point spread function. The run's own result is not changed. `docs/engine/PHYSICS_SCOPE.md` (P10h) has the model and its checks.
 
 ## Ghost images of an image plane
 
@@ -989,8 +990,8 @@ and where it crosses the image plane: its power relative to the primary image, i
 least-squares focus, and the Gaussian waists where the Gaussian beam is valid), its spot and its peak irradiance relative to the
 primary image. Every reflection beyond the bounce order, below the floor or left out by the trace budget, and light scattered or ended
 outside the model, enters a bound on the power of every ghost not listed, with each ghost surface's reflectance and transmittance taken
-at their largest over the beam's angles of incidence. The bound is proven where every ghost surface met a valid Gaussian beam on a plane
-or a sphere; elsewhere it rests on the beam's pupil rays and says it is not proven. With `"convergence": false` in the request the
+at their largest over the light's angles of incidence. The bound is proven for the rays of a Gaussian beam, also in a fast lens or on
+an asphere, where the Gaussian beam itself is no longer valid; light that met the face of a crystal or of a gradient-index medium leaves it not proven, and it says so. With `"convergence": false` in the request the
 ghosts are traced once, with the sources' own pupil sampling: the values are that trace's, not those of the trace at twice the
 sampling that the default reports, and none carries a convergence. Powers are ratios to the primary image or to the
 source line; the ghosts of scattered light are not enumerated: `completeness.not_followed` names that light and the bound counts it. The analysis's execution is `COMPLETED` unless a budget stopped it (`PARTIAL`, exit 2); what a quantity lacks is stated at that quantity. The run's own result is not changed. `docs/engine/PHYSICS_SCOPE.md` (P10i) has the model and its checks.

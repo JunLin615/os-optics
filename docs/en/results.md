@@ -102,6 +102,12 @@ Read `untraced_power_parts` in watts.
 - `followed_crossings_W` sums the recorded crossing bounds. Its `followed_by_reach_W`
   breakdown separates arrivals, tails on the active area and partial crossings.
   The single-plane query lists their sources and paths in `followed_light` where available.
+  An entry of kind `TURNED_LIGHT` is light that the element in `surface_id`, beside the beam, turns
+  toward the plane. Its power is an upper bound. To read the plane as dark, move that element or the
+  beam until the beam clears it.
+  An entry of kind `PAST_ACTIVE_AREA` is light that misses the active area of the absorbing plane in
+  `surface_id`, where the beam ends, and goes on. To read the plane as dark, enlarge that active area
+  or center it on the beam.
 
 The same beam can contribute bounds on several legs of its path. Their sum can exceed
 the launched power even at an absorbing detector. Never add this diagnostic to
@@ -231,7 +237,9 @@ os-optics results ghosts run-focus --monitor focal_plane
 
 `results imaging` gives the point spread function, MTF and encircled energy of every field
 at an image plane. `results ghosts` lists the ghost images formed by reflections at lens and
-window faces, with a bound on the light of the ghosts not listed. Both commands default to an
+window faces, with a bound on the light of the ghosts not listed. That bound is a worst case: in
+a system of many fast faces it can lie far above the light really there. `completeness.proven`
+says whether it is proven. Both commands default to an
 `opensci.analysis_result` JSON document with each quantity's state, interval and convergence
 evidence, model validity checks and a completeness statement.
 
@@ -242,6 +250,12 @@ OTF sample counts once and appears as `(real,imaginary)`. The command uses exact
 linearly interpolates each component between adjacent samples. It skips frequencies outside the
 range and gaps with missing values. A geometric MTF marked `OUT_OF_MODEL_SCOPE` and `ESTIMATE`
 keeps its reason and guidance on the same line. Use `--format json` for all samples and scalar quantities.
+
+Imaging, ghost and field analyses trace rays of their own, such as the marginal rays of a lens. Where those rays
+leave the wavelengths or angles an element's data cover, the numbers they produce are marked
+`OUT_OF_MODEL_SCOPE`, with the range and the value met in the quantity's `value_basis`. This can happen even
+when the run itself reports no `model_scope_issues`. If the document has `own_ray_scope` with `NOT_CHECKED`,
+the check could not be made. Pass the catalog the run used with `--catalog` and repeat the analysis.
 
 If an imaging run is `COMPLETED` but a line is missing, use `--format json` to check two
 optional lists in `arrays`. Older documents may lack both lists.
@@ -281,6 +295,15 @@ using its array. The `SRC#poly.sampling` entries retain the launch grids and the
 per-frequency differences in `SRC#poly.absolute_difference` when both grids are valid. A null
 sample lies above the shared Nyquist frequency. The individual lines keep their own image planes
 and their original normalization.
+
+To get the point spread function of the lines together, add `"polychromatic_psf": true`. `SRC#poly.psf` holds the map
+(`map_per_um2`) and its axis (`axis_um`), measured from the same reference point as the curves, so lateral colour is visible in it.
+`SRC#poly.encircled_radius_50` and `SRC#poly.encircled_radius_80` give its encircled energy.
+
+By default the MTF and the point spread function lie on a plane across the light. For the image on a detector that the light meets
+at an angle, add `"image_plane": "OBSERVATION"`. Frequencies and lengths are then those on the detector, for single lines and for
+the combination. `rays.plane` gives the angle of incidence and the image's axes in the detector's own axes.
+This also works behind mirrors and for the beams of a run, which [sensor imaging](sensor-imaging.md) does not cover.
 
 To weigh each line by the light that also passes the system, add `"spectral_normalization": "TRANSMITTED_FLUX"`.
 The weights are then incident power per unit area. Each is multiplied by the line's transmitted DC, which includes the

@@ -9,7 +9,8 @@ f-number, ``OBNA`` object-space NA, ``FLOA`` float by stop), ``ENVD`` (temperatu
 catalogues of the named glasses, first used first), ``FTYP`` with ``XFLN`` / ``YFLN`` (angles in degrees, or object
 heights in mm), ``WAVM`` (air wavelengths in um at the system temperature and pressure, with weights) and ``PWAV``; then
 ``SURF 0`` (the object), one ``SURF`` per table surface (``COMM`` element/surface, ``STOP``, ``TYPE STANDARD`` or
-``EVENASPH`` with ``PARM 1..8`` = the ``r^2 .. r^16`` coefficients or ``XASPHERE`` with ``XDAT`` through ``r^18``,
+``EVENASPH`` with ``PARM 1..8`` = the ``r^2 .. r^16`` coefficients, ``XASPHERE`` with ``XDAT`` through ``r^18`` or, with a
+diffractive phase, ``BINARY_2`` with ``PARM 0`` the order, ``PARM 1..8`` the profile and ``XDAT`` the phase's radians,
 ``CURV``, ``CONI``, ``DISZ``, ``GLAS``, ``DIAM`` and ``CLAP`` the clear semi-diameter, ``OEMA`` the radial chip zone,
 ``MEMA`` the mechanical semi-diameter), and the
 image surface.
@@ -41,8 +42,8 @@ from .._vendor.shared_contracts.design_catalog.optical_catalog import MAX_ASPHER
 from .export_report import DEGRADED, EXACT, REFUSED, ExportCode as C, ExportEntry
 from .glass import _Catalog
 from .ir import CONVERSION_DIGITS, NM_PER_UM, VACUUM_WAVELENGTH_QUANTUM_NM, air_to_vacuum_nm, reciprocal
-from .surface_table import SurfaceTable, TableMaterial
-from .zmx import MAX_EVENASPH_TERMS
+from .surface_table import SurfaceTable, TableMaterial, TableSurface
+from .zmx import BINARY_2, MAX_EVENASPH_TERMS
 
 FORMAT_ID = "zemax-zmx/1"
 GLASS_MODES = ("name", "model")
@@ -262,8 +263,11 @@ class _Writer:
                 emit("  STOP")
             asphere = s.r2 is not None or bool(s.aspheric_mm)
             extended = len(s.aspheric_mm) > MAX_EVENASPH_TERMS
-            emit(f"  TYPE {'XASPHERE' if extended else 'EVENASPH' if asphere else 'STANDARD'}")
+            phase = s.diffractive
+            emit(f"  TYPE {BINARY_2 if phase is not None else 'XASPHERE' if extended else 'EVENASPH' if asphere else 'STANDARD'}")
             emit(f"  CURV {curvature_text(s.radius_mm) if s.radius_mm is not None else '0.0'} 0 0 0 0 \"\"")
+            if phase is not None:
+                emit(f"  PARM 0 {phase.order}")
             if asphere:
                 terms = [s.r2 or Decimal(0), *s.aspheric_mm]
                 if extended:
@@ -273,6 +277,10 @@ class _Writer:
                 else:
                     for index, value in enumerate(terms, 1):
                         emit(f"  PARM {index} {_w(value)}")
+            if phase is not None:
+                values = [Decimal(len(phase.coefficients_rad)), phase.normalization_radius_mm, *phase.coefficients_rad]
+                for index, value in enumerate(values, 1):
+                    emit(f'  XDAT {index} {_w(value)} 0 0 1 0 0 ""')
             if s.conic is not None:
                 emit(f"  CONI {_w(s.conic)}")
             emit(f"  DISZ {'INFINITY' if s.thickness_mm is None else _w(s.thickness_mm)}")
@@ -316,6 +324,8 @@ class _Writer:
             if len(s.aspheric_mm) > MAX_ASPHERIC_TERMS:
                 self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, f"the surface reaches A{2 + 2 * len(s.aspheric_mm)}. "
                          f"The native XASPHERE subset holds through A{2 + 2 * MAX_ASPHERIC_TERMS}.", s.where, "aspheric_coefficients")
+            if s.diffractive is not None:
+                self.phase(s)
             if not 0 < s.clear_semi_diameter_mm <= s.profile_radius_mm <= s.mechanical_semi_diameter_mm:
                 self.add(C.APERTURE_UNREPRESENTABLE, REFUSED, "require 0 < clear radius <= profile radius <= mechanical radius",
                          s.where, "profile_semi_diameter_mm")
@@ -324,6 +334,19 @@ class _Writer:
                      "outline. The file states the clear aperture (DIAM and CLAP), profile extension (OEMA) and Project "
                      "outline (MEMA). It cannot recover source lands omitted during import or specify the rim's physical "
                      "interaction outside the clear aperture.", "surfaces", "clear_radius_mm")
+
+    def phase(self, s: TableSurface) -> None:
+        """What a ``BINARY_2`` surface does not hold of a diffractive one."""
+
+        if s.r2 is not None or len(s.aspheric_mm) > MAX_EVENASPH_TERMS:
+            held = "an r^2 term" if s.r2 is not None else f"terms to A{2 + 2 * len(s.aspheric_mm)}"
+            self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, f"the surface has a diffractive phase and {held} in its profile. "
+                     f"{BINARY_2} is read with A4 to A{2 + 2 * MAX_EVENASPH_TERMS}", s.where, "aspheric_coefficients")
+        stated = s.diffractive.efficiency_text
+        if stated is not None:
+            self.add(C.DIFFRACTIVE_RELIEF_NOT_EXPORTED, DEGRADED, f"the Project states {stated}, and {BINARY_2} holds the phase and its "
+                     "order only: the target traces the same rays and does not know how much light the order carries. A Project "
+                     "opened from the file only bounds the transmitted power until its relief is stated again", s.where, "diffractive")
 
     def write(self) -> str | None:
         self.check()

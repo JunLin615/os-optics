@@ -443,6 +443,18 @@ def test_the_extracted_sag_window_keeps_the_bits_of_intersect(seed: int):
             assert _differs(_old_intersect_sag(s, o, d, CFG), intersect(s, o, d, CFG)) is None
 
 
+@pytest.mark.parametrize("seed", range(6))
+def test_a_bundle_searched_in_blocks_of_rays_keeps_the_bits_of_intersect(seed: int, monkeypatch):
+    surfaces, rng = _random_surfaces(200 + seed)
+    for s in surfaces:
+        o, d = _rays(s, rng)
+        with np.errstate(all="ignore"):
+            whole = intersect(s, o, d, CFG)
+            with monkeypatch.context() as blocks:
+                blocks.setattr(geometry, "_SAG_BLOCK_SAMPLES", 7 * CFG.sag_bracket_samples)  # 7 of the 400 rays at once
+                assert _differs(whole, intersect(s, o, d, CFG)) is None
+
+
 # ----------------------------------------------------------------------------------------------- identical results
 @pytest.mark.parametrize("path", REQUESTS, ids=[p.stem for p in REQUESTS])
 def test_fixture_requests_are_identical_with_and_without_culling(path: Path, monkeypatch):

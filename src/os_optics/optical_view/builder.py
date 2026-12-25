@@ -394,7 +394,7 @@ def _bind(project: ProjectDocumentV2, catalog: PublicOpticalCatalogV2 | None, mo
         engine = engine_components[instance_id]
         if component.optical_role is OpticalRoleV1.SOURCE:
             emission = engine.source if engine.source is not None else engine.emitter
-            silent_sample = emission is None and engine.sample_emission is not None  # (a sample its excitation leaves dark)
+            silent_sample = emission is None and engine.sample_emission is not None  # (a sample the traced excitation leaves dark)
             if (emission is None and not silent_sample) or (emission is not None and emission.source_id != instance_id) or engine.surfaces:
                 raise OpticalViewBindingError(
                     f"source {instance_id!r}: the Engine component must carry one source with source_id {instance_id!r} and no surfaces"

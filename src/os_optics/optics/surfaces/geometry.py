@@ -689,9 +689,30 @@ def _residual_slope(s: SurfaceG, a: Array, b: Array, z: Array, da: Array, db: Ar
         return z - zs, dz - sg.sag_dtau(s, a, b, da, db, ss, big_s)
 
 
+#: Most residual samples (rays x samples per ray) the root search holds at once: a few MB per intermediate array.
+_SAG_BLOCK_SAMPLES = 1 << 18
+
+
 def _sag_polynomial_root(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, Array, Array], tau_min: Array,
                          support: ApertureG, cfg: NumericalConfig) -> Array:
-    """Nearest root ``tau > tau_min`` of ``F`` inside the support (``inf``: none), see ``_intersect_sag``."""
+    """Nearest root ``tau > tau_min`` of ``F`` inside the support (``inf``: none), see ``_intersect_sag``.
+
+    Each ray's root is its own, so a dense bundle is searched in blocks of rays: the same roots in bounded memory."""
+    count = tau_min.size
+    block = max(1, _SAG_BLOCK_SAMPLES // cfg.sag_bracket_samples)
+    if count <= block:
+        return _sag_root_block(s, p, d, tau_min, support, cfg)
+    result = np.empty(count)
+    for start in range(0, count, block):
+        part = slice(start, start + block)
+        result[part] = _sag_root_block(s, (p[0][part], p[1][part], p[2][part]), (d[0][part], d[1][part], d[2][part]),
+                                       tau_min[part], support, cfg)
+    return result
+
+
+def _sag_root_block(s: SurfaceG, p: tuple[Array, Array, Array], d: tuple[Array, Array, Array], tau_min: Array,
+                    support: ApertureG, cfg: NumericalConfig) -> Array:
+    """``_sag_polynomial_root`` of one block of rays."""
     a0, b0, z0 = p
     da, db, dz = d
     tol = cfg.aperture_edge_tol_mm

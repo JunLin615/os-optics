@@ -106,7 +106,14 @@ from .observations import (
 from .scope import MODEL_SCOPE_SUPPORTED, OUT_OF_SCOPE_METRICS
 from .target_parameters import PAIR_PATH_SELECTION
 from .resonance import ReturnAnalysis, ReturnGains
-from .sampled_light import combine_surface_hits, sampled_reach, sampled_sources, trace_sampled_light
+from .sampled_light import (
+    book_underived_emission,
+    combine_surface_hits,
+    sampled_reach,
+    sampled_sources,
+    trace_sampled_light,
+    underived_lines,
+)
 from .scattered_light import scatter_issues, scattered_reach, scattered_sources, trace_scattered_light
 from ..optics.interference.source_coherence import source_coherence
 from ..optics.interference.spectrum import source_spectra
@@ -440,6 +447,8 @@ def _secondary_rays_node(ev: _Evaluation) -> _Secondary:
         # (the rays of extended emitters; control readings and the network export read the beams alone)
         sampled = (trace_sampled_light(scene, library, ev.cfg, trace, beams.quad_rule, observer)
                    if scene.emitters and ev.physics.secondary_rays else None)
+        if ev.physics.secondary_rays:
+            book_underived_emission(ev.project, trace)
         # (the light the surfaces scatter out of the beams, traced as secondary emitters: validation/scattered_light.py)
         scattered = (trace_scattered_light(scene, library, ev.cfg, trace, beams.quad_rule)
                      if trace.scatter_origins and ev.physics.secondary_rays else None)
@@ -1015,6 +1024,10 @@ def diffraction_roots(project: ProjectSnapshot, scene: Scene,
         for index, (wavelength_nm, _weight) in enumerate(src.spectrum):
             length = line_coherence_length_mm(src, index)
             lines[(src.source_id, index)] = (wavelength_nm, spectral_factor(wavelength_nm, length, pulses.get(src.source_id)))
+    for component in project.components:  # (a sample's lines, those its emitter does not trace too: no coherence length, no pulse)
+        record = component.sample_emission
+        if record is not None:
+            lines.update({(component.instance_id, k): (line.wavelength_nm, 1.0) for k, line in enumerate(underived_lines(record))})
 
     def line_of(line: tuple[str, int]) -> tuple[float, float]:
         # a line a crystal generates (index = its fundamental's + the source's line count, half the wavelength)
