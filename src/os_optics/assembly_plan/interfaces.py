@@ -511,15 +511,25 @@ def _catalog_findings(content: AssemblyPlanContentV1, context: Any) -> list[Find
         if not known:
             out.append(_finding(_I.IDENTITY_NOT_IN_CATALOG, (item.item_id,), FindingCheckV1.PLAN_INTERFACES,
                                 details={"opensci_sku": sku}))
+    for catalog, (bound, supplied) in catalog_binding_changes(content, context).items():
+        out.append(_finding(_I.CATALOG_BINDING_CHANGED, (), FindingCheckV1.PLAN_INTERFACES,
+                            details={"catalog": catalog, "bound": bound, "supplied": supplied}))
+    return out
+
+
+def catalog_binding_changes(content: AssemblyPlanContentV1, context: Any) -> dict[str, tuple[Any, Any]]:
+    """``{catalog: (bound, supplied)}`` of each catalog the context supplies that is not the one ``content`` is bound to
+    (``mechanical``: the documents' SHA-256 values; ``optical``: the catalog version), in that order; empty when the
+    plan is bound to the catalogs supplied now (a ``rebind_catalogs`` op would change nothing)."""
+
+    out: dict[str, tuple[Any, Any]] = {}
     bound = [b.model_dump(mode="json") for b in content.bindings.mechanical]
     supplied = [r.model_dump(mode="json") for r in context.mechanical.binding()]
     if bound != supplied:
-        out.append(_finding(_I.CATALOG_BINDING_CHANGED, (), FindingCheckV1.PLAN_INTERFACES,
-                            details={"catalog": "mechanical", "bound": [b["sha256"] for b in bound], "supplied": [s["sha256"] for s in supplied]}))
+        out["mechanical"] = ([b["sha256"] for b in bound], [s["sha256"] for s in supplied])
     version = getattr(context.catalog, "catalog_version", None)
     if version is not None and version != content.bindings.optical_catalog.catalog_version:
-        out.append(_finding(_I.CATALOG_BINDING_CHANGED, (), FindingCheckV1.PLAN_INTERFACES,
-                            details={"catalog": "optical", "bound": content.bindings.optical_catalog.catalog_version, "supplied": version}))
+        out["optical"] = (content.bindings.optical_catalog.catalog_version, version)
     return out
 
 

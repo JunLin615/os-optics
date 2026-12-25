@@ -133,6 +133,7 @@ EXCEPTIONS: tuple[Raised, ...] = (
     Raised("os_optics.local.submission:ConfigurationsNotSubmittableError", "run directory", A),
     Raised("os_optics.local.parametric:ParametricError", "parametric candidates", A),  # its codes: module constants
     Raised("os_optics.local.bom_review:BomReviewError", "purchase BOM review", A),  # its codes: module constants
+    Raised("os_optics.local.thermal:ThermalError", "thermal sweep", A),  # its codes: module constants
     # ----- analyses
     Raised("os_optics.local.paraxial:ParaxialError", "paraxial analysis", A, PARAXIAL),
     Raised("os_optics.local.cavity:CavityError", "cavity analysis", A, CAVITY),
@@ -157,6 +158,7 @@ EXCEPTIONS: tuple[Raised, ...] = (
     Raised("os_optics.catalog.errors:CatalogError", "catalog", A, CATALOG),
     Raised("os_optics.catalog_materials:MaterialQueryError", "catalog material discovery", A),
     Raised("os_optics.prescription.errors:PrescriptionImportError", "prescription import", A, PRESCRIPTION),
+    Raised("os_optics.prescription.chief:_Missed", "prescription import", X),  # the chief-ray aim tries a shorter step, or finds no ray
     Raised("os_optics.composition.errors:CompositionError", "workspace edit", A, COMPOSITION),
     Raised("os_optics.composition.operations:_Unchanged", "workspace edit", X),
     Raised("os_optics.native_library.errors:NativeComponentError", "native component library", A, NATIVE),

@@ -174,7 +174,9 @@ Every command uses 64 for a usage error, 65 for a Project or catalog that cannot
 as given and 66 when `project verify` finds an inconsistent run directory. Ctrl+C stops a run
 with exit 130 and leaves `run_stopped.json` in place of the run; your other files, and a
 `project.json` beside the run, are kept. A run never replaces a file it did not write: a file
-of yours under a run-file name in `--out-dir` stops it with exit 64 and stays unchanged.
+of yours under a run-file name in `--out-dir` stops it with exit 64 and stays unchanged. This
+includes a modulator pattern file (`.npy`) of yours there, also one an earlier run read and
+listed: a run whose pattern of that name has other content stops with exit 64.
 
 The read command `results targets` exits 0 when it answers, including an unmet target.
 `results freshness` uses 0 for `CURRENT`, 1 for `HISTORICAL` and 2 for `UNDETERMINED`.

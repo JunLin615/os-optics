@@ -57,6 +57,7 @@ from local_helpers import (
     thickness,
     with_lossless_bulk,
 )
+from test_gradient_index import grin_project
 
 SOURCE_X, W0_MM, WAVELENGTH_NM = -200.0, 1.0, 780.0
 # Lowering drift guard: the exact Engine input the reference design lowers to, with the schema version the Engine request
@@ -409,15 +410,38 @@ def test_a_model_scope_issue_takes_precedence_over_unknown_catalog_glass_loss():
     assert "MODEL_WAVELENGTH_OUTSIDE_BAND" in [i.code for i in run.model_scope_issues]
 
 
+def _engine_rejected() -> dict:
+    """A Project the lowering passes and the Engine rejects (INVALID_INPUT): a diffractive phase on the exit face of a
+    gradient-index rod, a structure the Engine models between homogeneous isotropic media only (``scene/lower.py``)."""
+
+    document = grin_project()
+    document["optical_models"][0]["model"]["surfaces"][1]["diffractive"] = {
+        "normalization_radius_mm": "1", "coefficients_rad": ["-10"], "ideal_efficiency": True}
+    return document
+
+
 def test_engine_input_rejection_is_engine_run_incomplete():
-    document = _reference()
-    document["observations"][0]["medium"] = "water"  # a valid Project id, but not an Engine material
-    assert _lower(document).request.project.observations[0].medium == "water"
+    document = _engine_rejected()
+    assert _lower(document).request.project.components  # (the lowering passes it: the refusal is the Engine's)
     with pytest.raises(LocalRunError) as exc:
-        _run(document)
+        _run(document, catalog=None)
     assert [c.value for c in exc.value.codes] == ["ENGINE_RUN_INCOMPLETE"]
     (problem,) = exc.value.problems
-    assert "UNKNOWN_MATERIAL" in problem.message and "water" in problem.message
+    assert "(INVALID_INPUT)" in problem.message and "gradient-index medium" in problem.message and problem.location == "surface:G1/S2"
+
+
+def test_a_plane_in_a_medium_no_element_has_is_refused_before_the_run():
+    # (the Engine used to refuse it as an unknown material: the lowering names the media the Project's elements have)
+    document = _reference()
+    document["observations"][0]["medium"] = "water"  # a valid Project id, but the medium of no element of the Project
+    with pytest.raises(LocalRunError) as exc:
+        _lower(document)
+    (problem,) = exc.value.problems
+    assert problem.code.value == "PROJECT_INVALID" and problem.location == "observation focal_plane"
+    assert "'water'" in problem.message and "media of its elements: N-BK7" in problem.message
+    with pytest.raises(LocalRunError) as exc:
+        _run(document)
+    assert [c.value for c in exc.value.codes] == ["PROJECT_INVALID"]
 
 
 def test_target_metrics_are_the_optical_metrics():
@@ -907,6 +931,8 @@ def test_cli_project_run_exit_codes(tmp_path):
     water = _reference()
     water["observations"][0]["medium"] = "water"
     out = _cli("project", "run", _write(tmp_path / "water.json", water), *catalog)
+    assert out.returncode == 65 and [p["code"] for p in json.loads(out.stdout)["problems"]] == ["PROJECT_INVALID"]
+    out = _cli("project", "run", _write(tmp_path / "rejected.json", _engine_rejected()))
     assert out.returncode == 65 and [p["code"] for p in json.loads(out.stdout)["problems"]] == ["ENGINE_RUN_INCOMPLETE"]
 
     band = _write(tmp_path / "band.json", _reference(wavelength_nm=1200.0, screen_x=_screen_x(1200.0)))

@@ -68,10 +68,44 @@ def _bound(doc) -> tuple[float, str]:
 
 
 def test_every_sink_of_unknown_fate_enters_the_bound_with_its_own_reason():
-    # Unstated bulk loss is of unknown fate and uses the ghost tracer's OUT_OF_MODEL fallback, not SCATTERED.
-    assert set(UNKNOWN_FATE_SINKS) - {"BULK_LOSS_UNKNOWN"} <= set(SINK_REASONS)
-    assert "BULK_LOSS_UNKNOWN" in UNKNOWN_FATE_SINKS and SINK_REASONS.get("BULK_LOSS_UNKNOWN", "OUT_OF_MODEL") == "OUT_OF_MODEL"
+    # Unstated bulk loss is of unknown fate and uses the ghost tracer's OUT_OF_MODEL fallback, not SCATTERED. A sample's emission
+    # beyond its traced emission (SOURCE_NOT_DERIVED) is booked after the trace, never by a tracer: a ghost trace does not meet it
+    # (test_a_ghost_trace_does_not_meet_a_sample_s_underived_emission); were it met, the fallback would enter it as OUT_OF_MODEL.
+    assert set(UNKNOWN_FATE_SINKS) - {"BULK_LOSS_UNKNOWN", "SOURCE_NOT_DERIVED"} <= set(SINK_REASONS)
+    for sink in ("BULK_LOSS_UNKNOWN", "SOURCE_NOT_DERIVED"):
+        assert sink in UNKNOWN_FATE_SINKS and SINK_REASONS.get(sink, "OUT_OF_MODEL") == "OUT_OF_MODEL"
     assert SINK_REASONS["BULK_SCATTER"] == SINK_REASONS["SURFACE_SCATTER"] == "SCATTERED"
+
+
+def test_a_ghost_trace_does_not_meet_a_sample_s_underived_emission():
+    """A glass plate before a fluorescence sample: the reflections between its faces may excite the sample too, so the run books
+    what the sample may emit beyond its traced emission as SOURCE_NOT_DERIVED (``validation.sampled_light.book_underived_emission``,
+    after the trace). The ghost analysis traces the run's beam sources again with no emitter: none of its flows is SOURCE_NOT_DERIVED."""
+
+    from os_optics.results.ghosts import _beam_sources, _trace, parse_request
+
+    from local_helpers import ALONG_X, plane
+    from test_gradient_index import material
+
+    document = grin_project(length=5.0, planes=[plane("sample_plane", (19.0, 0.0, 0.0), radius_mm=5.0)])
+    glass = material()
+    del glass["gradient"]  # (a homogeneous plate)
+    document["model_materials"] = [glass]
+    document["components"].append({
+        "instance_id": "S", "optical_role": "source", "custom_part": {"custom_part_key": "cuvette", "description": "Dye cuvette."},
+        "nominal_pose": {"position_mm": [20.0, 0.0, 0.0], "quaternion_wxyz": list(ALONG_X)},
+        "source_model": {"model_kind": "FLUORESCENCE", "excitation": {"observation_id": "sample_plane", "wavelength_nm": 633.0},
+                         "absorbance": 0.01, "quantum_yield": 0.9, "emission_lines": [{"wavelength_nm": 680.0, "photon_fraction": 1.0}],
+                         "emitting_surface": {"shape": "DISC", "diameter_mm": 0.02}, "angular_law": "ISOTROPIC",
+                         "sampling": {"sample_count": 256, "seed": 1}}})
+    run = run_optical_project(document, catalog=None)
+    assert sum(line.sinks.get("SOURCE_NOT_DERIVED", 0.0) for line in run.result.power_budget.lines if line.source_id == "S") > 0.0
+    results = load_run(run)
+    sources = set(_beam_sources(results))  # (the fields a ghost analysis traces by default, the sample among them)
+    assert sources == {"SRC", "S"}
+    for scale in (1, 2):
+        traced = _trace(results.request, sources, parse_request(None), scale, results.patterns)
+        assert traced.out.power_flows and all(flow.kind != "SOURCE_NOT_DERIVED" for flow in traced.out.power_flows)
 
 
 # ------------------------------------------------------------------------------------------------- scattered light
