@@ -17,6 +17,7 @@ from os_optics.results.imaging_trace import FieldRays, launch_grid
 
 from local_helpers import catalog_document, quat_multiply, run
 from test_imaging import _hyperbolic, _lens_project
+from test_imaging_polychromatic import WAVES, _two_line_singlet
 from test_paraxial_mirrors_compounds import _cassegrain
 from through_focus_cases import FACING, assert_same_analysis, evaluated, tilted_lens, turned
 
@@ -32,8 +33,9 @@ def results():
     return load_run(run(_lens_project(_hyperbolic(8.0, 40.0, NM), waist_mm=1.0)))
 
 
-def _cone(monkeypatch, sine, incidence_deg, azimuth_deg=0.0, uniform_on_plane=False):
-    """A focused cone with an aberration-free, uniformly filled round pupil, at an angle to the plane's normal (x)."""
+def _cone(monkeypatch, sine, incidence_deg, azimuth_deg=0.0, uniform_on_plane=False, lines={NM: (0.0, 0.0, 0.0)}):
+    """A focused cone with an aberration-free, uniformly filled round pupil, at an angle to the plane's normal (x). ``lines`` gives the
+    offset (mm) of each wavelength's focus."""
 
     t, p = math.radians(incidence_deg), math.radians(azimuth_deg)
     beam = np.array([math.cos(t), math.sin(t) * math.cos(p), math.sin(t) * math.sin(p)])
@@ -47,11 +49,11 @@ def _cone(monkeypatch, sine, incidence_deg, azimuth_deg=0.0, uniform_on_plane=Fa
         size, centre = len(x), np.array([0.0, 0.3, -0.2])
         # (a pupil that is uniform in the direction cosines on the plane has an exact transfer there)
         light = directions[:, 0] / (directions @ beam) if uniform_on_plane else np.ones(size)
-        return {NM: FieldRays(
-            source_id=source, wavelength_nm=NM, path_id=f"{source}#0", crossing_index=0, crossings=1, grid=grid, arrived=np.ones(size, dtype=bool),
-            points=np.tile(centre, (size, 1)), directions=directions, opl=np.full(size, 42.0), opl_defined=True, chief_point=centre,
-            chief_direction=beam, previous_point=centre - 40.0 * beam, medium_index=1.0, source_jones=np.array([1.0, 0.0], dtype=complex),
-            path_power_W=0.001, irradiance=light)}
+        return {nm: FieldRays(
+            source_id=source, wavelength_nm=nm, path_id=f"{source}#{k}", crossing_index=0, crossings=1, grid=grid, arrived=np.ones(size, dtype=bool),
+            points=np.tile(centre + offset, (size, 1)), directions=directions, opl=np.full(size, 42.0), opl_defined=True, chief_point=centre + offset,
+            chief_direction=beam, previous_point=centre + offset - 40.0 * beam, medium_index=1.0, source_jones=np.array([1.0, 0.0], dtype=complex),
+            path_power_W=0.001, irradiance=light) for k, (nm, offset) in enumerate(lines.items())}
 
     monkeypatch.setattr(importlib.import_module("os_optics.results.imaging"), "_trace", trace)
 
@@ -116,6 +118,31 @@ def test_the_image_is_the_flux_per_area_of_the_plane_in_stated_axes(monkeypatch,
     assert record["half_width_um"] == pytest.approx(16.0 * 0.61 * NM * 1e-3 / sine / cosine, rel=0.02)
     assert doc.analysis_version == "1.5" and "flux through that plane" in doc.arrays["conventions"]["plane"]
     assert any("observation plane itself" in text for m in doc.models for text in m.assumptions)
+
+
+def test_lateral_colour_keeps_its_place_on_a_tilted_detector(monkeypatch):
+    """The second line's focus lies 12 um along the detector's u and -9 um along its v axis. The combined map shows it there, read in the
+    stated axes."""
+
+    lens = load_run(run(_two_line_singlet()))
+    frame = lens._observation("image").plane
+    u, v = np.array(frame.u_axis), np.array(frame.v_axis)
+    incidence, sine, weights = 40.0, 0.0625, (1.0, 2.0)
+    _cone(monkeypatch, sine, incidence, 30.0, lines={WAVES[0]: np.zeros(3), WAVES[1]: 0.012 * u - 0.009 * v})
+    doc = lens.imaging("image", {**PLANE, "polychromatic": True, "polychromatic_psf": True, "wavelengths_nm": WAVES,
+                                 "spectral_weights": weights, "launch_grid": 128, "launch_radius_beam_radii": 1, "convergence": False})
+    plane, record = doc.arrays["SRC#poly.rays"]["plane"], doc.arrays["SRC#poly.psf"]
+    a, b = np.meshgrid(record["axis_um"], record["axis_um"])
+    at_u, at_v = (a * t + b * s for t, s in zip(plane["tangential_axis_uv"], plane["sagittal_axis_uv"], strict=True))
+    along = np.array(doc.arrays["SRC#poly.rays"]["tangential_axis"])
+    across = np.array(doc.arrays["SRC#poly.rays"]["sagittal_axis"])
+    cosine, expected = math.cos(math.radians(incidence)), 0.0
+    for nm, weight, (du, dv) in zip(WAVES, weights, ((0.0, 0.0), (12.0, -9.0)), strict=True):
+        x, y = (((at_u - du) * (u @ e) + (at_v - dv) * (v @ e)) for e in (along, across))
+        k = 2.0 * math.pi * sine / (nm * 1e-3)
+        r = np.maximum(k * np.hypot(x * cosine, y), 1e-9)
+        expected = expected + weight / 3.0 * cosine * k * k / (4.0 * math.pi) * (2.0 * special.j1(r) / r) ** 2
+    assert np.abs(np.array(record["map_per_um2"]) - expected).max() < 0.015 * expected.max()
 
 
 def test_light_from_both_sides_of_the_plane_forms_no_image(monkeypatch, results):
