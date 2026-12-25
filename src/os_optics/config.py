@@ -84,9 +84,9 @@ class NumericalConfig(BaseModel):
         20.0, gt=0, description="Retarder/polarizer AOI above which RETARDER_OBLIQUE_INCIDENCE warns."
     )
     birefringent_interface_warn_aoi_deg: float = Field(
-        2.0, gt=0, lt=90, description="Angle of incidence (deg, the incident wave normal on a crystal face) above which the face's "
-        "power split between the crystal's ordinary and extraordinary waves warns BIREFRINGENT_INTERFACE_APPROXIMATE: it uses the "
-        "isotropic Fresnel (or coating) transmittance at each wave's index, exact at normal incidence for any optic-axis direction."
+        2.0, gt=0, lt=90, description="Angle of incidence (deg, the incident wave normal on a coated crystal face) above which the "
+        "face's power split between the crystal's ordinary and extraordinary waves warns BIREFRINGENT_INTERFACE_APPROXIMATE: it gives each "
+        "wave the coating's s and p powers, exact at normal incidence for any optic-axis direction. A bare face's split is exact."
     )
     birefringent_gaussian_rel_tol: float = Field(
         1e-2, gt=0, description="A Gaussian beam crossing a uniaxial crystal as an extraordinary wave is carried with one diffraction "

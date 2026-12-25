@@ -199,6 +199,12 @@ def test_a_catalog_glan_taylor_passes_the_extraordinary_wave_with_the_exact_tm_t
     expected = 0.5 * POWER_W * AR_T ** 2 * t_out * t_in
     assert bounded_power(through) == pytest.approx(expected, rel=1e-9)
     assert any(step.endswith("tir_o") for p in result.paths for step in p.lineage)
+    # the gap's interference is stated as a range about the single passage traced (Airy, equal faces)
+    (issue,) = [i for i in result.issues if i.code.value == "CRYSTAL_LAYER_INTERFERENCE"]
+    low, high = issue.numerical_context["power_factor_min"], issue.numerical_context["power_factor_max"]
+    assert t_out == pytest.approx(t_in, rel=1e-12)
+    assert (low, high) == pytest.approx((1.0 / (2.0 - t_out) ** 2, 1.0 / t_out ** 2), rel=1e-4)
+    assert [t_out * t_in * f for f in (low, 1.0, high)] == pytest.approx([0.816, 0.901, 1.000], abs=6e-4)
 
 
 @pytest.mark.parametrize("form", ["WOLLASTON_PRISM", "ROCHON_PRISM"])

@@ -284,12 +284,12 @@ class SimulationApproximation(StrEnum):
     ``PRESCRIPTION_FROM_MANUFACTURER_LENS_FILE``: the surface prescription (radii, conic constants, polynomial
     coefficients, thicknesses, materials) is taken from the manufacturer's lens data file of the product.
     ``CRYSTAL_INTERFACE_PER_WAVE``: light crossing a face of a uniaxial crystal splits into the ordinary and extraordinary
-    waves, each with the isotropic Fresnel coefficients at its own index (exact at normal incidence and when every optic
-    axis is perpendicular to the plane of incidence; at other faces a run warns BIREFRINGENT_INTERFACE_APPROXIMATE once
-    the angle of incidence passes its set limit).
+    waves. A bare face's split solves Maxwell's boundary conditions; at a coated face each wave has the coating's s and p
+    powers (exact at normal incidence and when every optic axis is perpendicular to the plane of incidence; at other
+    coated faces a run warns BIREFRINGENT_INTERFACE_APPROXIMATE once the angle of incidence passes its set limit).
     ``CEMENT_LAYER_INTERFERENCE_NOT_MODELLED``: a cement layer between two joined bodies is a slab of its isotropic
     material: light crosses, or is totally reflected at, each of its two faces; interference within the layer is not
-    modelled.
+    traced (between two crystals a run states the range it gives the passed power, CRYSTAL_LAYER_INTERFERENCE).
     """
 
     NOMINAL_PRESCRIPTION = "NOMINAL_PRESCRIPTION"

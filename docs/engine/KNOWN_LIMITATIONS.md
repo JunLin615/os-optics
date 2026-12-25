@@ -248,8 +248,10 @@ behind it. Section letters are kept so that references to them stay valid.
   polarized part is coherent. No depolarizing element or stress birefringence; the
   linear optical network export takes fully polarized sources only.
 * **Birefringent crystals** are uniaxial with plane faces (`UniaxialMaterial` in the Engine request's materials): biaxial crystals, optical activity
-  and curved crystal faces are outside the model. A face's split between the ordinary and extraordinary waves is exact at normal incidence and where
-  the optic axis is perpendicular to the plane of incidence, approximate elsewhere (warned beyond 2°). Light whose wave normal lies within 1e-6
+  and curved crystal faces are outside the model. A bare face's split between the ordinary and extraordinary waves is exact for plane waves; a coated
+  face's is exact at normal incidence and where the optic axis is perpendicular to the plane of incidence, approximate elsewhere (warned beyond 2°).
+  The two waves leaving a plate obliquely on a skew axis overlap in polarization: their powers' sum leaves out a cross term (warned with its bound).
+  A beam's power follows its chief ray, so a polarizer's leakage that only the beam's divergence brings is not in it. Light whose wave normal lies within 1e-6
   (sine) of a crystal's optic axis, where the two waves coincide, crosses as one wave of index `n_o` carrying its whole field (a rolled Rochon
   prism had split it on a basis the crystal does not define: +646 % / -46 % in its two beams at a 30 deg roll; now each beam equals an exact
   plane-wave solution to 1e-12 at every roll tested; a contacted pair at some rotated poses -- 10 to 39 of 72 roll angles for the catalog
@@ -268,11 +270,12 @@ behind it. Section letters are kept so that references to them stay valid.
   one diffraction index within a stated error. A Project declares a crystal as a material with `birefringence` and the optic axis on each model
   made of it (`optic_axes`); a cemented crystal pair (Wollaston, Rochon, Glan-Thompson) is a `COMPOUND` unit of two prisms joined face to face
   (`joints`): an optical contact is one interface between the two crystals, a cement layer a uniform isotropic layer between
-  parallel faces whose thin-film interference is not modelled (nor is that of an air-spaced pair's gap, as in a Glan-Taylor or Glan-laser
-  prism: with coherent light a 20 um gap's passed-wave transmission ranges over 0.816-1.000 at 633 nm against the 0.901 traced); a joined
-  face carries no coating. Where a crystal's optic axis lies neither in nor across the plane of incidence the per-wave face rule
-  underestimates the rejected polarization's leakage (a Glan-Taylor 8 deg skew: 1.4e-8 W against 1.0e-6 W; a Rochon 3 deg: 1.7e-15 against
-  1.7e-9 W), flagged `BIREFRINGENT_INTERFACE_APPROXIMATE`; such skew incidence also puts the beam's Gaussian state out of model scope. Behind a joint the local runtime's edge check
+  parallel faces. Light is traced through that layer, or through an air-spaced pair's gap, once; the interference in it is stated as a range of the passed
+  power (`CRYSTAL_LAYER_INTERFERENCE`: a Glan-Taylor's 20 um gap passes 0.816-1.000 of coherent light at 633 nm against the 0.901
+  traced), not as a value. Each beam that crosses the layer has its own range, for the stronger wave it enters the second crystal as, for bare faces and
+  for reflections that overlap; the leakage of a totally
+  reflected wave through a gap of a few wavelengths is not modelled. A joined face carries no coating. Skew incidence (an optic axis neither in nor
+  across the plane of incidence) puts the beam's Gaussian state out of model scope; the powers and directions at bare faces are exact. Behind a joint the local runtime's edge check
   reads the light as inside the next prism's crystal or the cement layer, bounded by that body's faces (light leaving such a body through its side is
   `RAY_LEFT_ELEMENT_THROUGH_EDGE`). A catalog polarizing prism (catalog schema 3.5, `JOINED_BODIES`) is traced the same way; `catalog_model`
   does not copy it into a Project as one declared model. The linear optical network export and the assembly routing do not follow light through crystals.

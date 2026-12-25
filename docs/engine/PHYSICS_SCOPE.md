@@ -1262,22 +1262,49 @@ normal), `A = 1/n_o²`, `B = 1/n_e²`:
   (the ray path is stationary, so the change of `K` with `λ` does not enter to first order), its dispersion
   `λ³/(2π) ∂²n/∂λ²|θ cos ρ` at the same fixed geometry, as for an isotropic medium.
 
-Power at a face: the incident field, taken transverse to its wave normal, is split on the orthonormal pair `(u_o, u_e)`
-(`u_o` the ordinary outgoing wave's field projected transverse to the incident wave normal); each part passes with the
-isotropic Fresnel transmittance (or the face coating's) at the outgoing wave's index for its own share of `s` and `p`, the
-reflection takes the rest (the face conserves power exactly) and is split again on the reflected waves' pair. This is the
-exact plane-wave result at normal incidence for every optic-axis direction (each eigenwave's tangential fields then obey the
-isotropic boundary conditions at its own phase index) and at every angle where each crystal's axis is perpendicular to
-the plane of incidence (s light meets `n_e` only, p light `n_o` only). Elsewhere it is an approximation: against the exact
-4 × 4 boundary solution (calcite, `tests/test_birefringent_crystals.py`) the wave powers differ by at most about 2.6e-4 of
-the incident power per degree of incidence up to 10°, 0.023 at 30°; a face met beyond `birefringent_interface_warn_aoi_deg`
-(2°) warns `BIREFRINGENT_INTERFACE_APPROXIMATE` once per face.
+Power at a bare face ([crystal_interface.py](../../src/os_optics/optics/polarization/crystal_interface.py)): Maxwell's boundary
+conditions. With `H = K × E` the two tangential components of `E` and of `H` are continuous, four linear equations for the
+amplitudes of the two transmitted and two reflected waves (ordinary and extraordinary in a crystal, `s` and `p` in an isotropic
+medium). A wave without a real normal component is evanescent and enters the solution with its complex wave vector
+(ordinary field `c × K`, extraordinary field `n_o² c − K (K·c)`); it carries no power. A wave of unit field `f` carries
+`|a|² |K·N − (f·N)(f·K)|` through the face. The split is exact for plane waves at every axis direction and incidence, for
+light entering, leaving and crossing between crystals. A share below 1e-24 of the incident power is rounding and reads zero. Reference
+(`tests/test_crystal_interface.py`, a separate 4 × 4 solver in Berreman's form): more than 800 random faces, each wave's share to 1e-11, and
+Glan-Taylor, Glan-Foucault, Wollaston and Rochon prisms and prisms of skew axes met 3° and 8° out of their plane: every passed,
+leaked and rejected beam's direction to 1e-11 and its power to 1e-7 of itself. Two coherent waves
+that leave a plate obliquely along one direction have orthogonal fields only where the axis lies in or across the plane of
+incidence; elsewhere the light's power differs from the sum of the two beams' powers by a cross term of unknown phase (calcite, 400
+random axes and polarizations: up to 0.003 of it at 10° and 0.024 at 30°), warned beyond 2° as `BIREFRINGENT_INTERFACE_APPROXIMATE` with its largest share
+(`cross_term_share_max`, the largest of the beams met at that face; a plate's faces may be up to 0.01 rad from parallel). A wave a bare
+face transmits only below the line's negligible level does not take the path from the light the face reflects: a totally reflected wave that leaks
+goes on as the reflected beam. The power of a beam is its chief ray's: the
+leakage a beam's own divergence adds where its chief ray has none (a Glan prism met in its plane) is not in it.
+
+Power at a coated face: a coating states `s` and `p` powers, not its layers, so there are no conditions to solve. The incident
+field, taken transverse to its wave normal, is split on the orthonormal pair `(u_o, u_e)` (`u_o` the ordinary outgoing wave's
+field projected transverse to the incident wave normal); each part passes with the coating's transmittance for its own share of `s`
+and `p`, the reflection takes the rest (the face conserves power exactly) and is split again on the reflected waves' pair.
+The split is exact at normal incidence for every optic-axis direction and at every angle where each crystal's axis is perpendicular
+to the plane of incidence. Elsewhere it is an approximation; a coated face met beyond `birefringent_interface_warn_aoi_deg` (2°)
+warns `BIREFRINGENT_INTERFACE_APPROXIMATE` once per face.
+
+A thin isotropic layer between two parallel bare crystal faces (a Glan prism's air gap, a joint's cement; up to 1 mm) is crossed once: the
+trace follows the light's single passage, and the light reflected at its second face is a reflection of that face like any other. Coherent light
+interferes in the layer. Its thickness is not known to a fraction of the wavelength, so the run states the range of the passed
+power over every phase `z = e^{iφ}` of the layer's round trip in one `CRYSTAL_LAYER_INTERFERENCE` warning per beam that crosses the layer (two for a gap both crystal waves pass), over all of the source's
+spectral lines:
+`power_factor_min` and `power_factor_max` multiply the beam's stated power (of the stronger wave where it enters the second crystal as two). The field at the second face is `(1 − z M)⁻¹ v`, `v` the
+once-crossing field and `M` the 2 × 2 product of the two faces' reflections; for one polarization this is the Airy factor
+`1/|1 − z r₁r₂|²`. The range is the full one, for reflections that overlap; it is not stated for a line whose coherence length is under a
+third of the round trip `2 n d cos θ`. Reference: the layer's exact transfer matrix scanned over one fringe of its thickness
+(`tests/test_crystal_interface.py`, 1e-3), the Airy factors of both waves of a positive crystal (1e-3) and fringes far narrower than a
+degree (3e-3).
 Along the optic axis (the wave normal within `AXIAL_SIN_TOL` = 1e-6, sine, of it) the two waves are one: both have the index
 `n_o` and the same wave vector and ray, and every field transverse to the axis is an eigenwave. The light crosses such a face as
 at an isotropic medium of index `n_o` and travels on as one wave carrying its whole field (`crystal_mode` `ORDINARY`), split
 only where it leaves into a crystal whose axis is not along it (a Rochon prism's second prism). Within the band the waves'
 indices differ by at most `|n_o³ (1/n_e² − 1/n_o²)| / 2 · AXIAL_SIN_TOL²` (2e-13 for calcite) and the extraordinary ray walks
-off by at most `|n_o²/n_e² − 1| · AXIAL_SIN_TOL`. Its Gaussian beam has parts of both kinds (`D_o = 1/n_o`, `D_e = n_o/n_e²`),
+off by at most `|n_o²/n_e² − 1| · AXIAL_SIN_TOL` (at the band's edge the powers behind the next face are off by up to about 5e-8 of themselves). Its Gaussian beam has parts of both kinds (`D_o = 1/n_o`, `D_e = n_o/n_e²`),
 carried with their mean and half their difference as the stated error. Reference (`tests/test_crystal_axis_along_beam.py`,
 an independent 4 × 4 plane-wave boundary solver): the catalog Rochon rolled (eight rolls, and the bench at eight turns the solids check accepts), and the
 source frame rolled, give each beam's direction, power and field to 1e-12. Outside the band the waves are split on the crystal's own basis and traced apart.
@@ -1322,7 +1349,7 @@ Two `SURFACE_SET` members of a unit whose plane body faces face each other are j
 medium on its front side, so light crosses from one crystal into the other by the face rule above (a Wollaston or Rochon
 interface between two crystals cut differently). A cement joint keeps both faces, parallel and more than 1e-6 mm and at most
 1 mm apart, with the declared isotropic cement between them: light is refracted (or totally reflected: the Glan-Thompson's
-ordinary wave) at each face of the layer; the layer's thin-film interference is not modelled. Faces that do not meet as
+ordinary wave) at each face of the layer; the layer's thin-film interference is stated as a range between two crystals (above). Faces that do not meet as
 declared are refused when the unit is compiled (`OPTICAL_MODEL_INVALID`). References (`tests/test_cemented_prisms.py`): the
 Wollaston's and Rochon's exit directions against the vector Snell law at the joint and the exit face (1e-12; every wave there
 travels perpendicular to or along its crystal's optic axis, so its index does not depend on its direction), the

@@ -597,8 +597,8 @@ def _registry() -> dict[str, NativeClass]:
                "Uniaxial crystal (Engine model): the ordinary beam (polarized along local Y) goes straight; the extraordinary beam "
                "(polarized along local X) walks off by rho, tan(theta + rho) = (n_o / n_e)^2 tan(theta), and leaves parallel, displaced by "
                "L tan(rho) along local +X for a negative crystal (-X for a positive one).",
-               (*REFRACTIVE, "the crystal faces' power split per wave is the isotropic Fresnel result at each wave's index (exact at normal "
-                "incidence; a run states the approximation beyond a few degrees)"),
+               (*REFRACTIVE, "a coated crystal face's power split per wave is exact at normal incidence (a run states the approximation beyond "
+                "a few degrees)"),
                (REF_BORN_WOLF, REF_SALEH_TEICH), ("beam displacer", "walk-off", "calcite", "birefringent", "polarizing beam displacer",
                                                   "double refraction", "crystal"), build_beam_displacer),
         _class("polarizer.glan", "POLARIZATION", "Glan polarizer (air-spaced crystal prisms)", "Two right-angle prisms of a negative "
@@ -620,8 +620,7 @@ def _registry() -> dict[str, NativeClass]:
                "reflected, the extraordinary wave (critical angle asin(1 / n_e)) refracts into the gap and into the second prism and "
                "leaves along local +Z. Prism length a tan(A_g) + gap / cos(A_g).",
                (*REFRACTIVE, "faces with no traced surface (the prisms' top, bottom and back) absorb the light that reaches them",
-                "GLAN_TAYLOR: the gap's power split of the extraordinary wave is the isotropic Fresnel result at its index (a run states "
-                "the approximation); GLAN_FOUCAULT: exact (the axes are perpendicular to the plane of incidence)"),
+                "the light crosses the gap once; a run states the range the gap's interference gives the passed power"),
                (REF_BENNETT, REF_BORN_WOLF), ("Glan-Taylor", "Glan-laser", "Glan-Foucault", "Glan polarizer", "calcite polarizer",
                                               "crystal polarizer", "high extinction polarizer"), build_glan),
         _class("lens.grin_rod", "LENS", "GRIN rod lens (radial gradient index)", "A cylindrical rod of a radial gradient-index material "
@@ -663,8 +662,8 @@ def _registry() -> dict[str, NativeClass]:
                "along local +Z. Both optic axes along local Y (perpendicular to the plane of reflection). Prism length "
                "a tan(A_g) + t / cos(A_g).",
                (*REFRACTIVE, "faces with no traced surface (the prisms' top, bottom and back) absorb the light that reaches them",
-                "the cement layer is a uniform isotropic layer between parallel faces (its thin-film interference is not modelled)",
-                "the faces' power split is exact (the optic axes are perpendicular to the plane of incidence)"),
+                "the cement layer is a uniform isotropic layer between parallel faces that the light crosses once; a run states the range "
+                "the layer's interference gives the passed power"),
                (REF_BENNETT, REF_BORN_WOLF), ("Glan-Thompson", "cemented polarizer", "calcite polarizer", "crystal polarizer",
                                               "high extinction polarizer"), build_glan_thompson),
         _class("splitter.wollaston", "SPLITTER", "Wollaston prism (crystal polarizing beam splitter)", "Two right-angle prisms of a "
@@ -688,9 +687,8 @@ def _registry() -> dict[str, NativeClass]:
                "other way round, so the two refract at the joint with indices exchanged and leave on either side of local +Z; "
                "separation close to 2 asin((n_o - n_e) tan(theta)).",
                (*REFRACTIVE, "faces with no traced surface (the prisms' sides) absorb the light that reaches them",
-                "the joint's power split of the wave polarized along local X is the isotropic Fresnel result at each wave's index (prism "
-                "A's optic axis lies in the plane of incidence: a run states the approximation beyond a few degrees)",
-                "a cement layer is a uniform isotropic layer between parallel faces (its thin-film interference is not modelled)"),
+                "a cement layer is a uniform isotropic layer between parallel faces that the light crosses once; a run states the range the "
+                "layer's interference gives the passed power"),
                (REF_BENNETT, REF_BORN_WOLF), ("Wollaston", "Wollaston prism", "polarizing beam splitter", "crystal splitter", "calcite",
                                               "birefringent prism"), build_wollaston),
         _class("splitter.rochon", "SPLITTER", "Rochon prism (crystal polarizing beam splitter)", "Two right-angle prisms of a uniaxial "
@@ -713,9 +711,8 @@ def _registry() -> dict[str, NativeClass]:
                "polarizations travel as the ordinary wave; in prism B light polarized along local X stays ordinary (undeviated) and "
                "light polarized along local Y is extraordinary, deviated by close to asin((n_o - n_e) tan(theta)).",
                (*REFRACTIVE, "faces with no traced surface (the prisms' sides) absorb the light that reaches them",
-                "the joint's power split is the isotropic Fresnel result at each wave's index (prism A's optic axis lies in the plane "
-                "of incidence: a run states the approximation beyond a few degrees)",
-                "a cement layer is a uniform isotropic layer between parallel faces (its thin-film interference is not modelled)"),
+                "a cement layer is a uniform isotropic layer between parallel faces that the light crosses once; a run states the range the "
+                "layer's interference gives the passed power"),
                (REF_BENNETT, REF_BORN_WOLF), ("Rochon", "Rochon prism", "polarizing beam splitter", "crystal splitter", "quartz",
                                               "birefringent prism"), build_rochon),
         _class("filter.variable_nd", "FILTER", "Variable neutral-density filter", "A filter wheel or a linear gradient filter whose "

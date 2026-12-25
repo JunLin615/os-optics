@@ -302,6 +302,7 @@ class SampleTracer(Tracer):
 
     def _close(self) -> None:
         """Turn the sums into the run's ledger entries, surface hits and its one budget issue."""
+        self.crystal.report()
         for (kind, source_id, j, wavelength_nm, surface_id, owner_id, detail), power in self._flows.items():
             self.out.power_flows.append(PowerFlow(kind, power, source_id, j, wavelength_nm, None, surface_id, owner_id, detail))
         if not self.sampled.budget_reached and not self.schedule.exhausted:

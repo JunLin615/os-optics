@@ -292,13 +292,14 @@ plane holds local Y; the axial beam meets it at `gap_angle_deg` (default: the mi
 extraordinary critical angles at `design_wavelength_nm`). The ordinary wave is totally reflected and leaves prism A through its
 side face at local +X; the extraordinary wave passes along +Z. `GLAN_TAYLOR` (default): optic axes along local X, the
 transmitted light polarized along local X (p at the gap); `GLAN_FOUCAULT`: axes along local Y, the transmitted light polarized
-along local Y (s at the gap, an exact split). Faces with no traced surface absorb what reaches them.
+along local Y (s at the gap). A run states the range the gap's interference gives the passed power
+(`CRYSTAL_LAYER_INTERFERENCE`). Faces with no traced surface absorb what reaches them.
 
 **`polarizer.glan_thompson`**: the Glan geometry cemented: the gap is a layer of `cement` (an isotropic material whose index is
 below the crystal's ordinary index), `cement_thickness_mm` thick (default 0.01), joined as a `COMPOUND` joint. The ordinary wave is
 totally reflected at the crystal-cement face when `gap_angle_deg` exceeds `asin(n_c / n_o)`; the extraordinary wave crosses the
 layer below `asin(n_c / n_e)` (at any angle when `n_c >= n_e`: then state `gap_angle_deg`). Optic axes along local Y: the
-transmitted light is polarized along local Y, an exact split.
+transmitted light is polarized along local Y.
 
 **`splitter.wollaston`** and **`splitter.rochon`**: two right-angle prisms of one crystal joined along a plane through local Y
 at `wedge_angle_deg` to the entrance face, square aperture `aperture_mm`, each prism `edge_thickness_mm` thick at its thin end
