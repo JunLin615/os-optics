@@ -33,6 +33,9 @@ beams by a model approximation while going on physically:
   falls beside the plane's active area. It goes straight on and is followed like turned light. A plane behind that some pupil
   ray of the beam reaches past the area already counts the whole beam (a partial crossing): that direct crossing is not added again.
 
+  A probe's light (below) that a surface beside it turns, or that passes beside an active area, is followed the same way and counts as the
+  probe's own light, as its partial crossings do.
+
 Each untraced branch of a line that is dark somewhere is followed by a **probe trace**: the same tracer, from the branch's
 own state (chief ray, Jones vector, Gaussian beam, medium), through every optic it meets -- refracted, reflected, split,
 absorbed, clipped exactly as a traced beam -- with the pupil rays of two whole rings of the beam it leaves (the outermost

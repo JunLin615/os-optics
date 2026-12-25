@@ -16,6 +16,8 @@ def _point_count(values: object) -> int:
     if isinstance(values, dict):
         if "electric_irradiance_W_per_um2" in values:
             return _point_count(values["electric_irradiance_W_per_um2"])
+        if "map_per_um2" in values:
+            return _point_count(values["map_per_um2"])
         return sum(_point_count(v) for k, v in values.items() if k not in ("x_um", "y_um", "z_um"))
     if isinstance(values, (list, tuple)):
         if values and isinstance(values[0], (list, tuple, dict)):

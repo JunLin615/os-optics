@@ -38,6 +38,9 @@ keeps its Project, request and report beside it.
 - The transfer kernel is `exp(-2πi f·r)`, with `r` from the field's reference chief-ray point. Lateral colour
   therefore stays in the phase of each colour before the colours are added.
 - `sensor_shifts_mm` moves the sensor along the axis, positive away from the lens. The lens stays fixed.
+- The same field in an ordinary Project evaluation is the source turned by `t` about the axis across the beam and aimed
+  through the entrance-pupil centre. [`examples/field_angle`](../../examples/field_angle/evaluate.py) checks that its chief ray
+  meets the sensor at this analysis's image point.
 
 ## Model
 
@@ -230,6 +233,9 @@ Contacts within the aperture tolerance are `TOUCHING`. Rounding allowances are f
 - Holes through a stop or a face.
 - Thin separate parts of the light at a sensor point. The survey samples direction cosines 0.03 apart, so a narrower ring from the outer zone of a
   strongly aberrated lens can fall between its samples. The stated irradiance then lacks it.
+
+For the MTF on the sensor of a system with mirrors, or of a run's own beams, use [`results imaging`](RESULTS_AND_EXPORT.md#imaging-analysis)
+with `"image_plane": "OBSERVATION"`.
 
 ## Checks
 

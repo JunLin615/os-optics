@@ -373,7 +373,7 @@ class UntracedBranch:
 
 @dataclass(frozen=True)
 class TurnedShare:
-    """The part of a traced beam that a surface beside its chief ray meets and turns (``FootprintBounds.turn_aside``): a mirror, a
+    """The part of a beam (traced, or a probe's) that a surface beside its chief ray meets and turns (``FootprintBounds.turn_aside``): a mirror, a
     lens or plate face, a splitter, any physical surface but one that stops all light. At most ``power_W`` of the beam's
     ``beam_power_W`` meets ``surface_id``. It arrives there in ``medium`` from within ``radius_mm`` (``inf``: not bounded) of the line from ``start``
     along ``direction`` (unit), in directions within ``reach_rad`` of it. ``validation/turned_light.py`` follows it to the
