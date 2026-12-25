@@ -253,11 +253,12 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
     ii, jj = np.meshgrid(np.arange(LOWER_GRID) * step, np.arange(LOWER_GRID) * step, indexing="ij")
     cells = np.stack([ii.ravel(), ii.ravel() + step, jj.ravel(), jj.ravel() + step], axis=1).astype(np.intp)
     # the zone of the chief ray where a line of the profile may meet the surface, from a coarse cut, then cut finely there
-    coarse = boxes(cells)
-    zone = coarse[4 if possible else 0].any(axis=0)
+    # (a share from above needs no fine cut: a coarse box is only wider. The boxes of the whole profile hold those of its
+    # cells, which therefore meet nothing outside the stretches where the whole profile may meet the surface)
+    zone = boxes(np.array([[0, fine, 0, fine]], dtype=np.intp))[4][0] if possible else boxes(cells)[0].any(axis=0)
     if not bool(zone.any()):
         return outside
-    if possible:  # (a share from above needs no fine cut: a coarse box is only wider. A cell's parts lie in its boxes: they meet nothing elsewhere)
+    if possible:
         cuts = cuts[int(np.argmax(zone)):len(zone) + 1 - int(np.argmax(zone[::-1]))]
     else:
         first_z = int(np.argmax(zone))
@@ -269,7 +270,7 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
     below: list[float] | None = None  # (``_below`` of every grid edge, once the first cell is weighed)
     for level in range(LOWER_CELL_DEPTH + 1):
         if possible:
-            may = (coarse if level == 0 else boxes(cells))[4].any(axis=1)
+            may = boxes(cells)[4].any(axis=1)
             # (the cells that may meet it count whole at the last level, or once cutting them again would weigh more than
             # LOWER_BOX_BUDGET boxes on the whole stretch)
             last = level == LOWER_CELL_DEPTH or 4 * int(may.sum()) * LOWER_ZONE_STRETCHES > LOWER_BOX_BUDGET
