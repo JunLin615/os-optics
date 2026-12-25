@@ -2927,7 +2927,7 @@ resonance (`local/cavity_build_up.py`):
   samples but by their geometry.
 * One opaque screen in the source's beam (`local/cavity_screen.py`): an aperture stop with a round or rectangular opening and plate
   (no sample), or the active area of an absorbing observation plane, in the surrounding medium between the source and `M1`, normal to
-  the beam, every radius and half width at least 10 wavelengths. Its edge may lie beside the chief ray or across it. Kirchhoff's thin
+  the beam, every radius and half width at least 10 wavelengths (below that the injected power is bounded by the source's). Its edge may lie beside the chief ray or across it. Kirchhoff's thin
   screen: behind it the field is the source's in the open part `A` and zero elsewhere. Free space and `M1`'s substrate keep overlap
   integrals, so the content is taken in the screen's plane with the eigenmode carried back there:
   `c_mn = ∫∫_A e(x, y) conj(u_m(x) u_n(y)) dx dy`; `p = ∫∫_A |e|²` is the open share, `P p` (times what `M1`'s substrate passes) the

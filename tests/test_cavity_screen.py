@@ -261,6 +261,17 @@ def test_light_the_edge_diffracts_past_the_input_mirror_is_not_stated_as_arrivin
     assert interval.upper == pytest.approx(passed, rel=1e-9) and two.arrays["targets"][0]["assessment"] == "INDETERMINATE"
 
 
+def test_an_opening_too_small_for_the_thin_screen_bounds_the_injection():
+    """An opening of 0.01 mm, 9.4 wavelengths: the model of the thin screen does not hold, and the light behind it spreads past the
+    mirror. The injected power, once the traced one as KNOWN, lies between zero and the source's."""
+
+    hole = declared_component("P", "aperture", "hole", (-40.0, 0.0, 0.0), ALONG_X)
+    analysis = _analyse(_fed(extra=(hole,), models=(stop_model("hole", opening_radius_mm="0.01", edge_radius_mm="12"),)), ON_RESONANCE)
+    injected = analysis.quantity("injected_power_W")
+    assert injected.state.value == "BOUNDED" and injected.value is None and (injected.interval.lower, injected.interval.upper) == (0.0, POWER)
+    assert analysis.quantity("mode_matching_efficiency").state.value == "OUT_OF_MODEL_SCOPE"
+
+
 def test_two_edges_the_pupil_samples_do_not_reach_are_not_taken_for_an_uncut_beam():
     """Two stops whose rims lie 0.4 mm to either side of the 0.3 mm beam take 0.4 % each, less than the trace's pupil samples show: the
     injection was the uncut beam's, KNOWN. It is bounded by what the first one lets through."""

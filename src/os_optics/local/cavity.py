@@ -1641,7 +1641,8 @@ class _Screen:
     surface_id: str  # of the run: ``<instance>/stop`` or ``observation/<id>``
     along_mm: float  # its plane, from the reference plane along the light (negative: before it)
     shapes: tuple[tuple[float, Shape], ...]
-    share: float  # of the undisturbed beam's power in its open part
+    share: float  # of the undisturbed beam's power in its open part (1.0 where that is not computed: the most it can be)
+    computed: bool  # every opening and plate is at least ``SCREEN_MIN_WAVELENGTHS`` wide, the limit of Kirchhoff's thin screen
     clear: bool  # of the undisturbed beam: it changes nothing (``cavity_screen.CLEAR_RADII``)
 
 
@@ -1718,12 +1719,9 @@ def _screens(layout: Any, first: _Placed, origin: Sequence[float], direction: Se
                 disc = shapes[-1][1]
                 shapes.append((-sign, Disc(disc.cx, disc.cy, obstruction)))
                 smallest = min(smallest, obstruction)
-        if smallest < SCREEN_MIN_WAVELENGTHS * wavelength_mm:
-            continue
         at_plane = tuple(_radius(complex(along - waist_mm, math.pi * w * w / wavelength_mm), wavelength_mm) for w in radii)
-        share = open_share(shapes, at_plane)
-        if share is not None:
-            screens.append(_Screen(surface_id, along, tuple(shapes), share, is_clear(shapes, at_plane)))
+        share = open_share(shapes, at_plane) if smallest >= SCREEN_MIN_WAVELENGTHS * wavelength_mm else None
+        screens.append(_Screen(surface_id, along, tuple(shapes), 1.0 if share is None else share, share is not None, is_clear(shapes, at_plane)))
     return tuple(sorted(screens, key=lambda screen: (screen.along_mm, screen.surface_id)))
 
 
@@ -1924,7 +1922,7 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
     if screens:
         arriving, arrival, on_the_way, partly = _traced_arrival(layout, source_id, first, emitted, names, without=True)
         bare = on_the_way is None
-        if bare and len(cutting) == 1 and not reaches_edge and cutting[0].share > cfg.negligible_power_fraction:
+        if bare and len(cutting) == 1 and not reaches_edge and cutting[0].computed and cutting[0].share > cfg.negligible_power_fraction:
             screen = cutting[0]
             assert arriving is not None
             arriving = arriving * screen.share
@@ -1938,7 +1936,8 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
             if on_the_way is None:
                 on_the_way = (f"the beam of source {source_id!r} is cut on its way to the input mirror {first.instance_id!r} by "
                               f"{', '.join(screen.surface_id for screen in cutting)}, and its content behind "
-                              + ("more than one screen" if len(cutting) > 1 else "a screen that takes nearly all of it" if not reaches_edge
+                              + ("more than one screen" if len(cutting) > 1 else f"an opening or plate below {SCREEN_MIN_WAVELENGTHS:g} wavelengths"
+                                 if not cutting[0].computed else "a screen that takes nearly all of it" if not reaches_edge
                                  else "a screen in a beam that reaches the mirror's edge")
                               + " is not computed. State the power and the beam that arrive (injection power_w with beam INPUT_BEAM and input_beam)")
     most = None
