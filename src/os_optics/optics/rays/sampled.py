@@ -22,7 +22,9 @@ followed on every plane.
 
 Model scope: the rays kept as whole paths are a display, so what the validity check (``local/validity.py``) needs of every ray is kept here
 in a compact form (``SampledScope``), outside the result: per surface, the range of angles the rays met it at; where rays stopped for want of
-data; between which surfaces rays left a medium; and each ray's straight segments, which the check clips against the bodies.
+data; between which surfaces rays left a medium; each ray's straight segments, which the check clips against the bodies; and for each of these
+which planes and surfaces the rays went on to from there, so that an issue marks the light behind it and not the planes the rays crossed on their
+way to it.
 
 A ray that meets a diffraction grating goes on in the orders whose power its response gives; the power of the others goes to the
 ledger's ``UNMODELLED_RESPONSE``, with no ray: a sampled result is a sum of powers, and a ray of unknown power has none to add.
@@ -77,6 +79,8 @@ SAMPLE_NOT_GAUSSIAN = "a sampled ray of an extended emitter is not a Gaussian be
 _PATH_PREFIX = "path:"
 _NO_PATH_LIMIT = 2 ** 62
 _PERCENT = 100.0
+#: The kinds of ``SampledScope.places``.
+PLANE, SURFACE = "plane", "surface"
 #: Below this length the emitter's x projected off a ray is taken as lying along the ray (its y is used instead).
 _BASIS_DEGENERATE = 1e-12
 
@@ -120,12 +124,29 @@ class SampledScope:
     """What the model-scope check reads of every ray, kept rays or not. ``meets``: (surface id, source id, spectral index, end event, index of the
     medium the light arrives from) -> [smallest angle of incidence, largest, rays] (``None`` angles: an event that states none). ``stops``: (surface
     id, source id, spectral index, termination). ``exits``: (surface entered by, surface the medium ends on or ``None``, source id, spectral index,
-    medium) -> rays. ``segments``: (source id, spectral index, medium) -> the straight segments as a flat list of ``x0, y0, z0, x1, y1, z1``."""
+    medium) -> rays. ``segments``: (source id, spectral index, medium) -> the straight segments as a flat list of ``x0, y0, z0, x1, y1, z1``.
+
+    Where the rays went on to: ``places`` gives every plane (``("plane", observation id)``) and surface (``("surface", surface id)``) they came to a
+    bit, and the sets are sums of these bits: ``met_behind`` by (surface id, source id, spectral index), ``exit_behind`` by the key of ``exits`` (from the start of the run),
+    ``segment_behind`` by the key of ``segments``, one set per segment. Rays an analysis reads for itself (``results/own_rays.py``) have none."""
 
     meets: dict[tuple[str, str, int, str, float], list] = field(default_factory=dict)
     stops: set[tuple[str, str, int, str]] = field(default_factory=set)
     exits: dict[tuple[str | None, str | None, str, int, str], int] = field(default_factory=dict)
     segments: dict[tuple[str, int, str], list[float]] = field(default_factory=dict)
+    places: dict[tuple[str, str], int] = field(default_factory=dict)
+    met_behind: dict[tuple[str, str, int], int] = field(default_factory=dict)
+    exit_behind: dict[tuple[str | None, str | None, str, int, str], int] = field(default_factory=dict)
+    segment_behind: dict[tuple[str, int, str], list[int]] = field(default_factory=dict)
+
+    def behind(self, reached: int) -> tuple[set[str], set[str]]:
+        """The observation ids and the surface ids of one set."""
+
+        planes, surfaces = set(), set()
+        for (kind, name), bit in self.places.items():
+            if reached & bit:
+                (planes if kind == PLANE else surfaces).add(name)
+        return planes, surfaces
 
 
 @dataclass
@@ -187,6 +208,9 @@ class SampleTracer(Tracer):
         self._seen: dict[tuple[str, str | None], int] = {}
         self._meeting: tuple[str, float] | None = None  # the surface being met and the index of the medium the light arrives from
         self._entered: dict[str, str | None] = {}  # path id -> the surface its current run through a medium began on
+        # path id -> what the ray has done so far, as the entries of ``SampledScope``'s sets (container, key) its next place is added to
+        self._done: dict[str, list[tuple[dict | list, object]]] = {}
+        self._run_reached: dict[str, int] = {}  # path id -> the planes crossed in its current run through a medium
         self._flows: dict[tuple[str, str, int, float, str | None, str | None, str], float] = {}
         self.pupil_cells.unit_offsets[(0, 0)] = np.zeros((0, 2))  # (a ray has no pupil rings)
 
@@ -324,6 +348,8 @@ class SampleTracer(Tracer):
 
     def _finish(self, pk: _Packet, termination: str, surface_id: str | None) -> None:
         self._entered.pop(pk.path_id, None)
+        self._done.pop(pk.path_id, None)
+        self._run_reached.pop(pk.path_id, None)
         if surface_id is not None:
             self.sampled.scope.stops.add((surface_id, pk.src.source_id, pk.spectral_index, termination))
         surface = None if surface_id is None else self._surface_by_id.get(surface_id)
@@ -342,8 +368,32 @@ class SampleTracer(Tracer):
         if self.recorder is not None:
             self.recorder.path_finished(pk, self.out.paths[-1])
 
+    def _enqueue(self, pk: _Packet) -> None:
+        """A branch goes on from what the ray it left has done up to here."""
+        if pk.parent_path_id is not None:
+            self._done[pk.path_id] = list(self._done.get(pk.parent_path_id, ()))
+        super()._enqueue(pk)
+
+    def _came_to(self, pk: _Packet, kind: str, name: str) -> None:
+        """The ray is at this plane or surface: it lies behind everything the ray has done."""
+        places = self.sampled.scope.places
+        bit = places.get((kind, name))
+        if bit is None:
+            bit = places[(kind, name)] = 1 << len(places)
+        for sets, key in self._done.get(pk.path_id, ()):
+            sets[key] |= bit  # type: ignore[index]
+        if kind == PLANE:
+            self._run_reached[pk.path_id] = self._run_reached.get(pk.path_id, 0) | bit
+
+    def _did(self, pk: _Packet, sets: dict, key: tuple) -> None:
+        sets.setdefault(key, 0)
+        self._done.setdefault(pk.path_id, []).append((sets, key))
+
     def _interact(self, pk: _Packet, surf: SurfaceG, h: Hits) -> str | None:
         self._meeting = (surf.surface_id, pk.n)
+        if surf.interaction.kind != "observe":
+            self._came_to(pk, SURFACE, surf.surface_id)
+            self._did(pk, self.sampled.scope.met_behind, (surf.surface_id, pk.src.source_id, pk.spectral_index))
         termination = super()._interact(pk, surf, h)
         self._meeting = None
         return termination
@@ -369,11 +419,16 @@ class SampleTracer(Tracer):
             begin = pk.o[0] if start is None else start
             scope.segments.setdefault((source_id, j, pk.medium), []).extend(
                 (float(begin[0]), float(begin[1]), float(begin[2]), float(end[0]), float(end[1]), float(end[2])))
+            behind = scope.segment_behind.setdefault((source_id, j, pk.medium), [])
+            behind.append(0)
+            self._done.setdefault(pk.path_id, []).append((behind, len(behind) - 1))
         if surf is not None and surf.interaction.kind == "observe":
             return
         surface_id = None if surf is None else surf.surface_id
         key = (self._entered.get(pk.path_id, pk.branch_surface_id), surface_id, source_id, j, pk.medium)
         scope.exits[key] = scope.exits.get(key, 0) + 1
+        self._did(pk, scope.exit_behind, key)
+        scope.exit_behind[key] |= self._run_reached.pop(pk.path_id, 0)  # (where in the run a ray left the element is not known)
         self._entered[pk.path_id] = surface_id
 
     def _segment(self, pk: _Packet, start, end, length, surf, *, power_start=None, w_start=None, w_end=None) -> None:
@@ -391,9 +446,13 @@ class SampleTracer(Tracer):
         self.sampled.hit_W[key] = self.sampled.hit_W.get(key, 0.0) + p_in
 
     def _do_observe(self, pk: _Packet, surf: SurfaceG, h: Hits, inter) -> str | None:
-        if pk.power_bound_W is not None and not self._geometric_pupil:
-            return None
+        self._came_to(pk, PLANE, inter.observation_id or "")  # (light of unknown power reaches the plane too, though no row states it)
         cos_i = abs(float(dot(pk.d[0], surf.normal)))
+        if pk.power_bound_W is not None and not self._geometric_pupil:
+            if inter.absorbing and counts_on_active_area(pk.gstate, surf, h, cos_i, self.cfg, self.quad_rule)[0]:
+                pk.alive[:] = False
+                return DETECTED
+            return None
         if inter.observation_medium is not None and inter.observation_medium != pk.medium:
             self._issue(make_issue(ErrorCode.MEDIUM_MISMATCH, Status.WARNING,
                                    "the beam medium at the observation plane differs from the declared plane medium",

@@ -8,7 +8,7 @@ values: numbers, strings, booleans, or ``None`` where the quantity is not define
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from ..contracts.results import ArrivalResult, ObservationResult, ValidationResult
@@ -406,6 +406,14 @@ HANDOFF_COLUMNS: tuple[Column, ...] = (
     ("value_basis", "", VALUE_BASIS_TEXT + "; keyed by the handoff document's names (power_W, chief_ray.uv_mm, gaussian.*, ...)"),
 )
 
+#: Whether the light on the row's element is qualified by a model-scope finding (``RunResults.exposures()``).
+ELEMENT_SCOPE_COLUMNS: tuple[Column, ...] = (
+    ("local_model_applicability", "", "OUT_OF_MODEL_SCOPE: light a model-scope finding qualifies (an element used outside its published "
+                                      "band, angles or data) meets this element, and the row's numbers rest on it; NO_RECORDED_LIMITATION; "
+                                      "UNRECORDED (a run that does not say which elements a finding reaches)"),
+    ("model_scope_issue_codes", "", "the codes of those findings, joined by ';'"),
+)
+
 EXPOSURE_COLUMNS: tuple[Column, ...] = (
     ("surface_id", "", "element surface the beam meets (<component>/<surface>)"),
     ("element_id", "", "component the surface belongs to"),
@@ -439,6 +447,7 @@ EXPOSURE_COLUMNS: tuple[Column, ...] = (
     ("rating_status", "", "WITHIN_RATING, EXCEEDS_RATING, RATING_MISSING, CONDITIONS_MISMATCH, CONDITIONS_NOT_VERIFIED or UNKNOWN "
                           "(the surface)"),
     ("value_basis", "", VALUE_BASIS_TEXT),
+    *ELEMENT_SCOPE_COLUMNS,
 )
 
 POWER_RATING_COLUMNS: tuple[Column, ...] = (
@@ -484,6 +493,7 @@ POWER_RATING_COLUMNS: tuple[Column, ...] = (
                                 "W/cm2 value whose definition is not stated, or a typical value"),
     ("rated_threshold_high", "", "the same threshold's upper end (equal to rated_threshold_low; empty: none)"),
     ("value_basis", "", VALUE_BASIS_TEXT),
+    *ELEMENT_SCOPE_COLUMNS,
 )
 
 GRATING_ORDER_COLUMNS: tuple[Column, ...] = (
@@ -870,7 +880,15 @@ def nonlinear_rows(result: ValidationResult, element_id: str | None = None) -> l
             for row in result.nonlinear_conversions if element_id is None or row.element_id == element_id]
 
 
-def exposure_rows(result: ValidationResult, element_id: str | None = None) -> list[dict[str, Any]]:
+def _scope_cells(element_id: str, scope_of: Callable[[str], dict[str, Any]] | None) -> dict[str, Any]:
+    """The model-scope columns of one element's rows, from ``RunResults.exposures()``'s ``local_model_applicability``."""
+
+    scope = scope_of(element_id) if scope_of is not None else {"state": "UNRECORDED", "issue_codes": []}
+    return {"local_model_applicability": scope["state"], "model_scope_issue_codes": list(scope["issue_codes"])}
+
+
+def exposure_rows(result: ValidationResult, element_id: str | None = None,
+                  scope_of: Callable[[str], dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     report = result.exposures
     rows: list[dict[str, Any]] = []
     for surface in report.surfaces if report is not None else ():
@@ -886,11 +904,13 @@ def exposure_rows(result: ValidationResult, element_id: str | None = None) -> li
                 "surface_peak_irradiance_W_per_cm2": surface.peak_irradiance_W_per_cm2, "surface_complete": surface.complete,
                 "rating_status": surface.rating_status,
                 "value_basis": row_basis_cell([(name, hit, name) for name in EXPOSURE_VALUE_COLUMNS]),
+                **_scope_cells(surface.element_id, scope_of),
             }))
     return rows
 
 
-def power_rating_rows(result: ValidationResult, element_id: str | None = None) -> list[dict[str, Any]]:
+def power_rating_rows(result: ValidationResult, element_id: str | None = None,
+                      scope_of: Callable[[str], dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     report = result.exposures
     rows: list[dict[str, Any]] = []
     for surface in report.surfaces if report is not None else ():
@@ -909,6 +929,7 @@ def power_rating_rows(result: ValidationResult, element_id: str | None = None) -
                 "design_values": [t for t in (_design_text(x) for x in c.conditions if x.state != "NOT_STATED") if t],
                 "value_basis": row_basis_cell([(name, c, name) for name in ("exposure_value", "exposure_lower_bound",
                                                                           "exposure_upper_bound", "utilization")]),
+                **_scope_cells(surface.element_id, scope_of),
             }))
     return rows
 

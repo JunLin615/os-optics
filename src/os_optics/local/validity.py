@@ -29,10 +29,11 @@ ray's angle of incidence ``theta`` in the medium it arrives from (index ``n``):
 
 Angle checks are evaluated on the chief ray. The rays of an extended emitter are each their own chief ray, and every one of them is
 checked, whether or not it is among the rays kept as whole paths (``optics/rays/sampled.py``, ``SampledScope``): per surface against the range of
-angles they met it at, whose two ends the issue names; an issue of theirs counts its rays, and reaches every plane and element the rays of that line
-reach. The rays of the light a surface scattered out of a beam (``optics/rays/scatter_trace.py``) are checked the same way, origin
+angles they met it at, whose two ends the issue names; an issue of theirs counts its rays, and reaches the planes and elements the rays of that line
+went on to from there: behind the surface they met, behind the leg through a body, behind the surface by which they entered the element they left by its
+edge. A plane they cross only before is not marked. The rays of the light a surface scattered out of a beam (``optics/rays/scatter_trace.py``) are checked the same way, origin
 by origin (``ScatterLine.scope``): the wavelength, coating and angle checks on every surface they met, and the data ranges where
-they stopped; an issue of theirs reaches the planes that origin's rays cross (its own ``sampled_light`` line, ``scatter_surface_id``,
+they stopped; an issue of theirs reaches the planes that origin's rays cross behind it (its own ``sampled_light`` line, ``scatter_surface_id``,
 ``parent_path_id``) and the elements they meet. The edge and body checks (``RAY_LEFT_ELEMENT_THROUGH_EDGE``,
 ``RAY_CROSSES_ELEMENT_BODY``) are not applied to scattered rays: a diffuse law sends light into every direction, through the edges
 of the scattering element itself, so these would state the scattering model rather than a use of an element's model.
@@ -1431,24 +1432,31 @@ def _rays(count: int, source_id: str, spectral_index: int) -> str:
     return f"{count} rays of {source_id}#{spectral_index}"
 
 
-def _check_line(found: _Collector, scope: SampledScope, key: tuple[str, int], wavelength_nm: float, planes: set[str],
-                owners: dict[str, tuple[CompiledElement, SurfaceEnvelope]]) -> None:
-    """The interaction checks of the rays of one sampled line (``key``: source id, spectral index) on every surface they met,
-    and the data ranges where they stopped (``scope``), each issue reaching the line on ``planes`` and the elements the rays
-    met."""
+def _reach_of_rays(found: _Collector, scope: SampledScope, key: tuple[str, int], wavelength_nm: float, reached: int,
+                   owners: dict[str, tuple[CompiledElement, SurfaceEnvelope]]) -> None:
+    """What the next issue of the rays of one sampled line (``key``: source id, spectral index) reaches: the line on the planes of the set
+    ``reached`` (``SampledScope.behind``) and the elements of its surfaces."""
 
+    planes, surfaces = scope.behind(reached)
     found.location = found.resolved_location = None
+    found.context, found.context_arrivals = planes, set()
     found.context_lines = {(oid, *key) for oid in planes}
-    found.context = set(planes)
-    found.context_arrivals = set()
-    found.context_devices = {owners[surface_id][0].instance_id for surface_id, source_id, j, *_ in scope.meets
-                             if (source_id, j) == key and surface_id in owners}
+    found.context_devices = {owners[surface_id][0].instance_id for surface_id in surfaces if surface_id in owners}
     found.beam = (key[0], wavelength_nm)
     found.context_device_beams = {(instance_id, *found.beam) for instance_id in found.context_devices}
+
+
+def _check_line(found: _Collector, scope: SampledScope, key: tuple[str, int], wavelength_nm: float,
+                owners: dict[str, tuple[CompiledElement, SurfaceEnvelope]]) -> None:
+    """The interaction checks of the rays of one sampled line (``key``: source id, spectral index) on every surface they met,
+    and the data ranges where they stopped (``scope``), each issue reaching the line on the planes and the elements the rays
+    went on to from that surface."""
+
     for (surface_id, source_id, j, event, index), (smallest, largest, _count) in scope.meets.items():
         owner = owners.get(surface_id)
         if owner is None or (source_id, j) != key or event not in INTERACTION_EVENTS:
             continue
+        _reach_of_rays(found, scope, key, wavelength_nm, scope.met_behind.get((surface_id, *key), 0), owners)
         _check_interaction(found, owner[0], owner[1], wavelength_nm, smallest, index)
         if largest != smallest:
             _check_interaction(found, owner[0], owner[1], wavelength_nm, largest, index)
@@ -1456,17 +1464,18 @@ def _check_line(found: _Collector, scope: SampledScope, key: tuple[str, int], wa
         owner = owners.get(surface_id)
         if owner is not None and (source_id, j) == key and termination in (MATERIAL_OUT_OF_RANGE, COATING_OUT_OF_RANGE):
             code = MATERIAL_DATA_OUTSIDE_RANGE if termination == MATERIAL_OUT_OF_RANGE else COATING_DATA_OUTSIDE_RANGE
+            _reach_of_rays(found, scope, key, wavelength_nm, scope.met_behind.get((surface_id, *key), 0), owners)
             found.add(owner[0], owner[1].surface_id, code, wavelength_nm)
 
 
 def _check_scattered(found: _Collector, scattered: ScatterTrace, owners: dict[str, tuple[CompiledElement, SurfaceEnvelope]]) -> None:
     """The checks of ``_check_line`` for the rays of the light each surface scattered, origin by origin (``ScatterLine.scope``):
-    an issue of an origin's rays reaches its line on the planes that origin's rays cross, not another origin's of the same
+    an issue of an origin's rays reaches its line on the planes that origin's rays cross behind it, not another origin's of the same
     source line. The edge and body checks are not applied to them (module docstring)."""
 
     for item in scattered.lines:
         origin = item.origin
-        _check_line(found, item.scope, (origin.source_id, origin.spectral_index), origin.wavelength_nm, set(item.rows), owners)
+        _check_line(found, item.scope, (origin.source_id, origin.spectral_index), origin.wavelength_nm, owners)
 
 
 def _check_sampled(found: _Collector, sampled: SampledTrace, owners: dict[str, tuple[CompiledElement, SurfaceEnvelope]], elements: tuple[CompiledElement, ...],
@@ -1477,23 +1486,30 @@ def _check_sampled(found: _Collector, sampled: SampledTrace, owners: dict[str, t
     joined = joined or {}
     for line in sampled.lines:
         key = (line.source_id, line.spectral_index)
-        # (an issue of these rays reaches what the rays of the line reach)
-        _check_line(found, scope, key, line.wavelength_nm, {oid for oid, source_id, j in sampled.rows if (source_id, j) == key}, owners)
+        _check_line(found, scope, key, line.wavelength_nm, owners)
         for (entered, ended, source_id, j, medium), count in scope.exits.items():
             owner = _medium_owner(owners, joined, entered, medium) if (source_id, j) == key else None
             if owner is None or (ended is not None and ended in owner[2]):
                 continue
             end = "leave the scene" if ended is None else f"reach {ended}"
+            _reach_of_rays(found, scope, key, line.wavelength_nm, scope.exit_behind.get((entered, ended, source_id, j, medium), 0), owners)
             found.add(owner[0], owner[1].surface_id, RAY_LEFT_ELEMENT_THROUGH_EDGE, (_rays(count, source_id, j), line.wavelength_nm, end))
-        flat = [end for medium in sorted(ENGINE_SURROUNDINGS) for end in scope.segments.get((*key, medium), ())]
+        media = sorted(ENGINE_SURROUNDINGS)
+        flat = [end for medium in media for end in scope.segments.get((*key, medium), ())]
+        behind = [reached for medium in media for reached in scope.segment_behind.get((*key, medium), ())]  # (none for an analysis's own rays)
         if flat and poses is not None:
             ends = np.array(flat).reshape(-1, 2, 3)
             for element, to_local, zones in _solid_bodies(elements, poses):
                 start, end = to_local.apply_points(ends[:, 0]), to_local.apply_points(ends[:, 1])
                 near = _near_zones(zones, start, end) if zones and element.solid is None else np.ones(start.shape[0], dtype=bool)
-                count = sum(1 for k in np.flatnonzero(near)
-                            if _length_in_body(element, zones, [float(v) for v in start[k]], [float(v) for v in end[k]]) > BODY_CROSSING_TOLERANCE_MM)
+                crossing = [int(k) for k in np.flatnonzero(near)
+                            if _length_in_body(element, zones, [float(v) for v in start[k]], [float(v) for v in end[k]]) > BODY_CROSSING_TOLERANCE_MM]
+                count, reached = len(crossing), 0
+                if behind:
+                    for k in crossing:
+                        reached |= behind[k]
                 if count:
+                    _reach_of_rays(found, scope, key, line.wavelength_nm, reached, owners)
                     found.add(element, None, RAY_CROSSES_ELEMENT_BODY, (_rays(count, *key), line.wavelength_nm))
 
 
