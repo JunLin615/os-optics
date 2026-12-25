@@ -88,6 +88,9 @@ def test_every_ray_equals_a_trace_to_the_moved_plane(offset):
         assert clearance.rays(offset, nominal, evidence) == []
         for key, before in nominal.items():
             shifted, expected = module._displaced(before, offset, clearance.normal), again[key]
+            assert np.array_equal(shifted.rim.lit, expected.rim.lit) and np.array_equal(shifted.rim.offset, expected.rim.offset)
+            edge = expected.rim.rays.arrived
+            assert np.abs(shifted.rim.rays.opl[edge] - expected.rim.rays.opl[edge]).max() < 1e-9
             lit = expected.arrived
             assert 0 < lit.sum() < lit.size and np.array_equal(shifted.arrived, lit)
             assert np.abs(shifted.points[lit] - expected.points[lit]).max() < 1e-9
