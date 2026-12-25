@@ -244,8 +244,13 @@ def _trace(request: dict[str, Any], wanted: set[str], parsed: GhostRequestV1, sc
 
 
 def _beam_sources(results: Any) -> dict[str, list[float]]:
+    """The run's beam sources (the components with a ``source``, which ``_trace`` traces again) and the wavelengths of their paths.
+    The paths of an extended emitter's sampled rays, a sample's emission among them, are the run's paths too: they are left out."""
+    beams = {component["instance_id"] for component in results.request["project"]["components"] if component.get("source") is not None}
     lines: dict[str, list[float]] = {}
-    for path in results.result.paths:  # the run's beam paths: its Gaussian sources' spectral lines (an extended emitter has none)
+    for path in results.result.paths:
+        if path.source_id not in beams:
+            continue
         found = lines.setdefault(path.source_id, [])
         if path.wavelength_nm not in found:
             found.append(path.wavelength_nm)
