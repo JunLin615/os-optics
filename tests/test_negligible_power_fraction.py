@@ -80,7 +80,7 @@ def test_at_the_defaults_the_switch_of_the_negligible_reads_moves_no_number():
 #: to the level, would make the two meanings diverge silently).
 LEVEL_READERS = {
     "optics/rays/footprint/obstruction.py",
-    "optics/rays/tracer.py", "validation/untraced.py", "validation/coating_use.py", "validation/power.py",
+    "optics/rays/tracer.py", "validation/untraced.py", "validation/coating_use.py", "validation/lens_bodies.py", "validation/power.py",
     "validation/scattered_light.py", "validation/sampled_light.py",
     # (the floor finding's example level and the cavity analysis's negligible injection read the same level)
     "validation/observations.py", "local/cavity.py",

@@ -25,9 +25,18 @@ internal folds (a prism's or a cube's, total internal reflection there included)
 ``validation/solid_folds.py``: their certified closed walks add to the open paths' count (``ReturnGains.loops``), and a fold
 solid without a certified sum joins this screen's cycles with no series (``resonance._gains_at``: the screen's answer is
 then ``POTENTIAL_RETURN``, never ``COMPLETED_NO_RETURN``; a screen that reached its work limit stays ``INCOMPLETE``). Not
-screened (their surfaces keep the pair and open-path bounds): solids with a crystal body, non-convex or curved faces, the
-bodies of lenses and other curved refracting surfaces, and parallel planes combined with curved refracting surfaces. This
+screened (their surfaces keep the pair and open-path bounds): solids with a crystal body, non-convex or curved faces. Light
+total internal reflection holds in a lens body is ``validation/lens_bodies.py``'s. This
 is not a general refractive trapping solver.
+
+Curved refracting surfaces. ``curved_returns`` searches the closed trails through a curved refracting surface -- two coated
+lens faces that face each other through a fold mirror, three partial reflectors on lens faces in a row, parallel plane
+mirrors beside a lens --, which the search below leaves out. The pairs and the open paths' count hold a closed trail whose
+round gain bound is at most ``HELD_ROUND_GAIN`` (an amplitude reflectance; a power reflectance of 8.6 % on any one of its
+surfaces already keeps it there, so an antireflection-coated face closes no such trail): checked against the field energy
+conservation allows in a chain of reflectors with any phases, for up to 40 surfaces
+(``tests/test_exposure_bound_references.py``). A stronger one has no series here, and its return is a closed return without
+a bound. The trails are of straight legs, as everywhere in this module.
 
 Search. Between the surfaces of separate elements the screen looks for one closed trail of directed legs (no directed
 leg twice; a surface may be met again, as a fold mirror is on a folded return) that the narrowed cone can follow around
@@ -52,6 +61,12 @@ from .return_work import (BUDGET_EXHAUSTED, CLOSED_RETURN_STAGE, PARALLEL_STACK,
 
 if TYPE_CHECKING:
     from .resonance import _Scene
+
+
+#: The round gain bound up to which a closed trail's returns are within the counts the left-out light's bound already makes
+#: (``curved_returns``): ``1 - 1/sqrt(2)``, where all rounds together bring ``1 / (1 - g) = sqrt(2)`` times one -- the factor
+#: ``crossing_field`` has beside the sum over the trail's reflections, each of which it counts at least once.
+HELD_ROUND_GAIN = 0.2928932188134524
 
 
 def closed_returns(sc: _Scene) -> tuple[tuple[tuple[str, ...], ...], float | None]:
@@ -85,10 +100,7 @@ class _Search:
 
 def _closed_returns(sc: _Scene, counter: WorkCounter, search: _Search) -> tuple[tuple[tuple[str, ...], ...], float | None]:
     # Local import keeps resonance's geometry as the single implementation.
-    from .resonance import (
-        EITHER, REFLECTING, _HALF_PI, _cone, _critical, _incidence,
-        _other, _overlap, _reflected, _sides,
-    )
+    from .resonance import EITHER, REFLECTING, _HALF_PI, _critical, _incidence, _other, _sides
 
     candidates = [i for i, kind in enumerate(sc.kinds) if kind in REFLECTING
                   and (sc.faces[i].plane or kind != "refract")]
@@ -110,23 +122,7 @@ def _closed_returns(sc: _Scene, counter: WorkCounter, search: _Search) -> tuple[
                     r = 1.0
         return r
 
-    edges = {(a, b): [] for a in candidates for b in candidates if a != b}
-    for (a, b), targets in edges.items():
-        incoming = sc.leg(a, b)
-        if reflectance(b, incoming) == 0.0:
-            continue
-        face = sc.faces[b]
-        reflected = _cone(_reflected(incoming.u, face.axis),
-                          incoming.reach + 2.0 * face.cone, incoming.side)
-        for c in candidates:
-            if c == b:
-                continue
-            toward = sc.toward(b, c)
-            if incoming.side != EITHER and toward != EITHER and incoming.side != toward:
-                continue
-            counter.spend(1, CLOSED_RETURN_STAGE)
-            if _overlap(reflected, sc.leg(b, c)):
-                targets.append(c)
+    edges = _edges(sc, candidates, reflectance, counter)
 
     # Iterative Kosaraju: no recursion depth depends on customer scene size.
     seen, order = set(), []
@@ -207,7 +203,8 @@ def _closed_returns(sc: _Scene, counter: WorkCounter, search: _Search) -> tuple[
         # the mirror, which no series here bounds: withheld. With curved
         # refracting surfaces (lens trains with flat faces) they retain the pair
         # and open-path treatment; independent aperture cones cannot decide
-        # their correlated multi-pass transverse walk.
+        # their correlated multi-pass transverse walk
+        # (``curved_returns`` follows the strong ones).
         if not any(kind == "refract" and not sc.faces[i].plane for i, kind in enumerate(sc.kinds)):
             search.termination = PARALLEL_STACK
             return groups, None
@@ -218,28 +215,7 @@ def _closed_returns(sc: _Scene, counter: WorkCounter, search: _Search) -> tuple[
     # incoming cone around each directed-leg loop repeatedly before declaring it
     # possible. A plane reflection preserves its width, so a narrow leg cannot
     # silently become an arbitrary direction at the next overlapping aperture.
-    def advance(current, b, c):
-        counter.spend(1, CLOSED_RETURN_STAGE)
-        return carried(current, b, c)
-
-    def carried(current, b, c):
-        face = sc.faces[b]
-        image = _cone(_reflected(current.u, face.axis),
-                      current.reach + 2 * face.cone, current.side)
-        geometric = sc.leg(b, c)
-        if not _overlap(image, geometric):
-            return None
-        chosen = image if image.reach < geometric.reach else geometric
-        return _cone(chosen.u, chosen.reach, geometric.side)
-
-    def possible(path):
-        current = sc.leg(path[-1], path[0])
-        for _ in range(2 * len(path)):
-            for k, b in enumerate(path):
-                current = advance(current, b, path[(k + 1) % len(path)])
-                if current is None:
-                    return False
-        return True
+    walk = _Cones(sc, counter)
 
     # An optical solid's internal faces share aperture edges. Independent
     # aperture cones lose the correlation between entry position and
@@ -255,35 +231,137 @@ def _closed_returns(sc: _Scene, counter: WorkCounter, search: _Search) -> tuple[
     most = max((len(m) * (len(m) - 1) + 1 for m in screened), default=0)
     search.frames_limit = most
     search.candidates = tuple(tuple(sc.surfaces[i].surface_id for i in members) for members in screened)
-    found = _shortest_trail(sc, screened, edges, advance, possible, most, search)
+    found = _shortest_trail(sc, screened, edges, walk, most, search)
     if found is None:
         return (), None
 
-    def round_gain(path):
+    search.cycle_gain = walk.round_gain(found, reflectance)
+    search.termination = RETURN_FOUND
+    return (tuple(sc.surfaces[i].surface_id for i in found),), None
+
+
+def _edges(sc: _Scene, candidates: list[int], reflectance, counter: WorkCounter) -> dict[tuple[int, int], list[int]]:
+    """Per directed leg ``(a, b)`` between ``candidates`` the surfaces a reflection at ``b`` of the leg's cone can meet next."""
+    from .resonance import EITHER, _cone, _overlap, _reflected
+
+    edges: dict[tuple[int, int], list[int]] = {(a, b): [] for a in candidates for b in candidates if a != b}
+    for (a, b), targets in edges.items():
+        incoming = sc.leg(a, b)
+        if reflectance(b, incoming) == 0.0:
+            continue
+        face = sc.faces[b]
+        reflected = _cone(_reflected(incoming.u, face.axis),
+                          incoming.reach + 2.0 * face.cone, incoming.side)
+        for c in candidates:
+            if c == b:
+                continue
+            toward = sc.toward(b, c)
+            if incoming.side != EITHER and toward != EITHER and incoming.side != toward:
+                continue
+            counter.spend(1, CLOSED_RETURN_STAGE)
+            if _overlap(reflected, sc.leg(b, c)):
+                targets.append(c)
+    return edges
+
+
+class _Cones:
+    """The cone of the light carried along a trail of directed legs, from reflection to reflection."""
+
+    def __init__(self, sc: _Scene, counter: WorkCounter) -> None:
+        self.sc, self.counter = sc, counter
+
+    def carried(self, current, b: int, c: int):
+        """The cone of the leg from surface ``b`` to ``c`` that the light arriving at ``b`` in ``current`` is reflected into:
+        the narrower of its mirror image and the leg (``None``: it does not go there)."""
+        from .resonance import _cone, _overlap, _reflected
+
+        face = self.sc.faces[b]
+        image = _cone(_reflected(current.u, face.axis),
+                      current.reach + 2 * face.cone, current.side)
+        geometric = self.sc.leg(b, c)
+        if not _overlap(image, geometric):
+            return None
+        chosen = image if image.reach < geometric.reach else geometric
+        return _cone(chosen.u, chosen.reach, geometric.side)
+
+    def advance(self, current, b: int, c: int):
+        """``carried``, one unit of the search's work."""
+        self.counter.spend(1, CLOSED_RETURN_STAGE)
+        return self.carried(current, b, c)
+
+    def possible(self, path) -> bool:
+        """Whether the narrowed cone can follow the closed trail around twice as many rounds as it has surfaces."""
+        current = self.sc.leg(path[-1], path[0])
+        for _ in range(2 * len(path)):
+            for k, b in enumerate(path):
+                current = self.advance(current, b, path[(k + 1) % len(path)])
+                if current is None:
+                    return False
+        return True
+
+    def round_gain(self, path, reflectance) -> float | None:
         """The amplitude gain bound of one round of the closed trail: the product over its steps of the reflectance bound
         of each surface over the cone that arrives at it, the cones carried as ``possible`` carries them on its first
         round (the widest it accepts: later rounds only narrow them, so their product is no larger). One pass over the
         trail the search already carried its cones around: it is not counted as search work, so the work of a screen and
         the limit at which it stops are what they are without it."""
-        current = sc.leg(path[-1], path[0])
+        current = self.sc.leg(path[-1], path[0])
         gain = 1.0
         for k, b in enumerate(path):
             gain *= reflectance(b, current)
-            current = carried(current, b, path[(k + 1) % len(path)])
+            current = self.carried(current, b, path[(k + 1) % len(path)])
             if current is None:  # (``possible`` carried it around: not reached)
                 return None
         return gain
 
-    search.cycle_gain = round_gain(found)
-    search.termination = RETURN_FOUND
-    return (tuple(sc.surfaces[i].surface_id for i in found),), None
+
+def curved_returns(sc: _Scene) -> tuple[tuple[str, ...], ...]:
+    """The closed return through a curved refracting surface that the pairs and the open paths do not hold, its surfaces in
+    order (module docstring, "Curved refracting surfaces"; none: ``()``). Read where ``closed_returns`` found none and every
+    pair has a gain bound below 1. Its work counts against ``sc.work``; what its search did is left in ``sc.search``."""
+    from .resonance import EITHER, REFLECTING, _HALF_PI, _incidence
+
+    counter = sc.work if sc.work is not None else WorkCounter()
+
+    def reflectance(b, incoming):
+        # (below the critical angle: light total internal reflection holds in a lens body is ``lens_bodies``')
+        low, high = _incidence(incoming, sc.faces[b])
+        return sc.coefficients(b, incoming.side, low, high)[0]
+
+    curved = {i for i, kind in enumerate(sc.kinds) if kind == "refract" and not sc.faces[i].plane}
+    strong = [i for i, kind in enumerate(sc.kinds) if kind in REFLECTING and sc.coefficients(i, EITHER, 0.0, _HALF_PI)[0] > HELD_ROUND_GAIN]
+    if not curved or len(strong) < 3:
+        return ()
+    members = [b for b in strong if any(reflectance(b, sc.leg(a, b)) > HELD_ROUND_GAIN for a in strong if a != b)]
+    # (parallel planes beside curved refracting surfaces: ``closed_returns`` leaves their chained returns to this search)
+    planes_open = len(set(sc.classes.values())) <= 1
+    if len(members) < 3 or not (planes_open or curved.intersection(members)):
+        return ()
+    owner = [s.owner_id for s in sc.surfaces]
+    search = _Search()
+    search.frames_limit = most = len(members) * (len(members) - 1) + 1
+    search.candidates = (tuple(sc.surfaces[i].surface_id for i in members),)
+    walk = _Cones(sc, counter)
+    try:
+        found = _shortest_trail(
+            sc, [members], _edges(sc, members, reflectance, counter), walk, most, search, reflectance,
+            lambda path: bool(curved.intersection(path)) or (planes_open and len({owner[i] for i in path}) >= 2))
+        search.termination = SEARCH_COMPLETED if found is None else RETURN_FOUND
+        search.cycle_gain = None if found is None else walk.round_gain(found, reflectance)
+    except OutOfReturnWork:
+        search.termination, search.candidates, found = BUDGET_EXHAUSTED, (), None
+    sc.search = ClosedReturnSearch(search.depth, search.frames_peak, search.frames_limit, search.termination, search.candidates,
+                                   search.cycle_gain)
+    return () if found is None else (tuple(sc.surfaces[i].surface_id for i in found),)
 
 
-def _shortest_trail(sc: _Scene, screened: list[list[int]], edges: dict[tuple[int, int], list[int]], advance, possible,
-                    most: int, search: _Search) -> tuple[int, ...] | None:
+def _shortest_trail(sc: _Scene, screened: list[list[int]], edges: dict[tuple[int, int], list[int]], walk: _Cones,
+                    most: int, search: _Search, reflectance=None, admits=None) -> tuple[int, ...] | None:
     """The first closed trail of directed legs, shortest first, whose narrowed cone the closure check carries around it
     (``possible``) through surfaces of two or more elements, three or more surfaces: ``None`` when every trail of the
-    screened groups was examined and none closes.
+    screened groups was examined and none closes. With ``reflectance`` only trails whose gain bound stays above
+    ``HELD_ROUND_GAIN`` are followed, and ``admits`` says which closed ones count in place of the two elements
+    (``curved_returns``).
 
     Iterative deepening: every trail of at most ``depth`` surfaces (its return to the first counted), ``depth`` = 4, 5, ...
     until a closed return is found or no trail was cut at ``depth`` (every trail examined). A trail starts on a directed
@@ -301,7 +379,7 @@ def _shortest_trail(sc: _Scene, screened: list[list[int]], edges: dict[tuple[int
                 for second in members:
                     if second == start:
                         continue
-                    found, cut_here = _trails(sc, start, second, member_set, edges, advance, possible, depth, search)
+                    found, cut_here = _trails(sc, start, second, member_set, edges, walk, depth, search, reflectance, admits)
                     if found is not None:
                         return found
                     cut = cut or cut_here
@@ -310,8 +388,8 @@ def _shortest_trail(sc: _Scene, screened: list[list[int]], edges: dict[tuple[int
     return None
 
 
-def _trails(sc: _Scene, start: int, second: int, member_set: set[int], edges: dict[tuple[int, int], list[int]], advance,
-            possible, depth: int, search: _Search) -> tuple[tuple[int, ...] | None, bool]:
+def _trails(sc: _Scene, start: int, second: int, member_set: set[int], edges: dict[tuple[int, int], list[int]], walk: _Cones,
+            depth: int, search: _Search, reflectance=None, admits=None) -> tuple[tuple[int, ...] | None, bool]:
     """The trails of at most ``depth`` surfaces that begin with the leg ``(start, second)`` (``_shortest_trail``): the first
     that closes, and whether a trail was cut at ``depth``. Depth-first with one frame per step (no copy of the trail per
     branch): the path, its legs and its surfaces' and owners' counts change by one step at a time."""
@@ -323,6 +401,7 @@ def _trails(sc: _Scene, start: int, second: int, member_set: set[int], edges: di
     for i in path:
         owners[owner[i]] = owners.get(owner[i], 0) + 1
     frames = [(sc.leg(start, second), iter(edges[(start, second)]))]
+    gains = [1.0]  # (with ``reflectance``: the gain bound of the trail's reflections before each frame's)
     search.frames_peak = max(search.frames_peak, len(frames))
     cut = False
     while frames:
@@ -331,6 +410,7 @@ def _trails(sc: _Scene, start: int, second: int, member_set: set[int], edges: di
         nxt = next(children, None)
         if nxt is None:
             frames.pop()
+            gains.pop()
             gone = path.pop()
             if path:
                 legs.discard((path[-1], gone))
@@ -345,10 +425,14 @@ def _trails(sc: _Scene, start: int, second: int, member_set: set[int], edges: di
         # while extending the walk. Widening it independently at every
         # aperture would enumerate enormous numbers of impossible trails
         # inside cube splitters before checking their geometry.
-        outgoing = advance(incoming, here, nxt)
+        outgoing = walk.advance(incoming, here, nxt)
         if outgoing is None:
             continue
-        if here == start and nxt == second and len(surfaces) >= 3 and len(owners) >= 2 and possible(path[:-1]):
+        gain = 1.0 if reflectance is None else gains[-1] * reflectance(here, incoming)
+        if gain <= HELD_ROUND_GAIN:
+            continue  # (``reflectance`` given: the counts hold every trail that goes on from here)
+        if (here == start and nxt == second and len(surfaces) >= 3 and (len(owners) >= 2 if admits is None else admits(path))
+                and walk.possible(path[:-1])):
             return tuple(path[:-1]), cut
         # A folded return revisits a fold mirror on its other
         # leg. Keep it; only repeating the same directed leg
@@ -363,6 +447,7 @@ def _trails(sc: _Scene, start: int, second: int, member_set: set[int], edges: di
         surfaces[nxt] = surfaces.get(nxt, 0) + 1
         owners[owner[nxt]] = owners.get(owner[nxt], 0) + 1
         frames.append((outgoing, iter(edges[(here, nxt)])))
+        gains.append(gain)
         if len(frames) > search.frames_peak:
             search.frames_peak = len(frames)
     return None, cut

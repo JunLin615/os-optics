@@ -459,15 +459,35 @@ def _envelope(hit: SurfaceHit, i: int, walk: _Walk, level: float, cfg: Numerical
     return None, 0.0, face.radius, _angle(leg.u, tuple(float(v) for v in hit.direction)) + leg.reach
 
 
+def left_out(hit: SurfaceHit, s: SurfaceG, side: int, n1: float, n2: float | None, level: float, every: bool) -> tuple[bool, bool]:
+    """Whether the trace leaves out a followed hit's reflection at surface ``s``, met from ``side``, and its transmission
+    (``every``: any branch counts). A grating's orders and a surface whose light all ends or is followed: neither."""
+    inter, kind = s.interaction, s.interaction.kind
+    if inter.diffractive is not None or kind in ("observe", "absorber", "modulator", "diffraction_grating"):
+        # (a diffractive surface's reflection and other orders are in the ledger, its followed order traced on; a modulator's
+        # face leaves no unfollowed branch: its back stops light)
+        return False, False
+    c = min(abs(float(hit.direction[0] * hit.normal[0] + hit.direction[1] * hit.normal[1] + hit.direction[2] * hit.normal[2])), 1.0)
+    if kind == "mirror":
+        if s.geometry == "plane" and inter.reflective_side != "both" and (inter.reflective_side == "positive") != (side == POSITIVE):
+            return False, False  # (its back side stops the light)
+        r, t = (1.0, 0.0) if inter.coating is None else _powers(hit, s, n1, n2, c)
+    elif kind == "neutral_density":
+        r, t = (inter.attenuator.reflectance if inter.attenuator is not None else 1.0), 1.0
+    elif kind == "refract" and n2 is not None and n1 > n2 and (n1 / n2) * math.sqrt((1.0 - c) * (1.0 + c)) >= 1.0:
+        r, t = 1.0, 0.0  # (total internal reflection: the trace follows it)
+    elif kind in ("refract", "beam_splitter"):
+        r, t = _powers(hit, s, n1, n2, c)
+    else:
+        r, t = 0.0, 1.0
+    return r > 0.0 and (every or hit.power_W * r <= level), t > 0.0 and (every or hit.power_W * t <= level)
+
+
 def _branches(hit: SurfaceHit, i: int, walk: _Walk, level: float, every: bool, cfg: NumericalConfig) -> list[_Branch]:
     """The left-out branches of a followed hit (module docstring)."""
     s = walk.scene.surfaces[i]
     inter = s.interaction
     kind = inter.kind
-    if inter.diffractive is not None:  # (its reflection and other orders are in the ledger; the followed order is traced on)
-        return []
-    if kind in ("observe", "absorber", "modulator"):  # (a modulator's face leaves no unfollowed branch: its back stops light)
-        return []
     d = np.array(hit.direction, dtype=np.float64)
     normal = np.array(hit.normal, dtype=np.float64)
     dn = float(d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2])
@@ -483,20 +503,7 @@ def _branches(hit: SurfaceHit, i: int, walk: _Walk, level: float, every: bool, c
     position = np.array(hit.position, dtype=np.float64)
     if kind == "diffraction_grating":
         return _orders(hit, i, walk, level, cfg, position, d, normal, n1, n2)
-    if kind == "mirror":
-        if s.geometry == "plane" and inter.reflective_side != "both" and (inter.reflective_side == "positive") != (side == POSITIVE):
-            return []  # (its back side stops the light)
-        r, t = (1.0, 0.0) if inter.coating is None else _powers(hit, s, n1, n2, c)
-    elif kind == "neutral_density":
-        r, t = (inter.attenuator.reflectance if inter.attenuator is not None else 1.0), 1.0
-    elif kind == "refract" and n2 is not None and n1 > n2 and (n1 / n2) * sin_i >= 1.0:
-        r, t = 1.0, 0.0  # (total internal reflection: the trace follows it)
-    elif kind in ("refract", "beam_splitter"):
-        r, t = _powers(hit, s, n1, n2, c)
-    else:
-        r, t = 0.0, 1.0
-    left_reflection = r > 0.0 and (every or hit.power_W * r <= level)
-    left_transmission = t > 0.0 and (every or hit.power_W * t <= level)
+    left_reflection, left_transmission = left_out(hit, s, side, n1, n2, level, every)
     if not (left_reflection or left_transmission):
         return []
     g, k, x, a = _envelope(hit, i, walk, level, cfg)
@@ -600,4 +607,4 @@ def coating_uses(scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, h
 
 
 __all__ = ["CoatingUse", "CoatingUses", "NOT_BOUNDED", "NO_AIR_EQUIVALENT", "OUTSIDE_VALIDITY", "OUTSIDE_WAVELENGTH", "coating_uses",
-           "declared_air_equivalent", "is_air", "judge"]
+           "declared_air_equivalent", "is_air", "judge", "left_out"]

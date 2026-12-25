@@ -86,6 +86,7 @@ from .exposures import (POWER_RATING_UTILIZATION, build_exposure_report, closed_
                         named_returns, pair_facts, rated_surfaces, spectral_factor, unbounded_pairs, closed_return_facts,
                         SCENE_WIDE)
 from .detection import detect
+from .lens_bodies import LensHolds, held_light, lens_bodies
 from .metrics import PAIR_METRICS, UNTRACED_BOUND_METRICS, MetricValue, assess_targets, detection_left_out_W, measure_targets
 from .pair_selection import plane_pairs, same_wavelength_pair_count
 from .outcome import quantity_state_of, result_outcome
@@ -609,12 +610,13 @@ def _surface_exposures_node(ev: _Evaluation) -> _Exposed:
     probes = ev.product(UNTRACED_LIGHT).probes if readers != TRACED else None
     gains = _return_gains(ev, readers) if readers != TRACED else None
     untraced = surface_reach(trace, probes, cfg) if probes is not None and _rated(ev) else None
+    held = _held(trace, scene, lowered.library, cfg, probes) if untraced is not None and probes is not None else {}
     room = surface_room(scene)
     surface_hits = combine_surface_hits(trace.surface_hits, secondary.sampled)
     issues: list[ValidationIssue] = []
     with phase("exposures"):
         exposure = _exposures(trace, scene, lowered.library, cfg, ev.project, beams.watch, surface_hits, budget, untraced,
-                              lowered.metric_scope, _media(ev), gains, room, issues)
+                              lowered.metric_scope, _media(ev), gains, room, issues, held)
     issues.extend(exposure.issues)
     return _Exposed(exposure, tuple(issues), tuple(return_work_issues(gains, scene)), return_analysis_records(gains))
 
@@ -752,13 +754,13 @@ def run_physics(
 
 
 def _exposures(trace, scene, library, cfg, project, watch, surface_hits, power_budget, untraced, metric_scope, media, gains, room,
-               issues):
+               issues, held):
     """The per-surface exposures and power-rating comparisons, with the deeper probe passes they ask for
     (``_surface_exposures_node``)."""
     # (the crystals whose second-harmonic generation is out of model scope: the reason code of the light behind them)
     converters = frozenset(c.surface_id for c in trace.nonlinear_conversions)
     exposure = build_exposure_report(surface_hits, project, cfg, power_budget, untraced, metric_scope, media, gains,
-                                     room, converters)
+                                     room, converters, held)
     passes = 0
     while untraced is not None and exposure.deeper_levels and passes < MAX_DEEPER_PASSES:
         # light left out as negligible alone keeps a rating comparison from being decided (its diffraction limit, or its
@@ -781,7 +783,7 @@ def _exposures(trace, scene, library, cfg, project, watch, surface_hits, power_b
             break
         untraced = merge_reach(untraced, found, lines)
         exposure = build_exposure_report(surface_hits, project, cfg, power_budget, untraced, metric_scope, media,
-                                         gains, room, converters)
+                                         gains, room, converters, held)
         if stored:
             break
     return exposure
@@ -980,9 +982,22 @@ def _uses(trace: TraceOutput, scene: Scene, library: MaterialLibrary, cfg: Numer
     """How the left-out light of a probe pass meets coatings from their dense sides (``validation/coating_use.py``)."""
     if not any(declared_air_equivalent(s) is not None for s in scene.surfaces):
         return {}
+    return coating_uses(scene, library, cfg, *_followed(trace, cfg, probes))
+
+
+def _followed(trace: TraceOutput, cfg: NumericalConfig, probes: Probes):
+    """(the followed hits, the trace's and the probes'; each line's input power; the lines whose light above their level the
+    probes did not finish)."""
     hits = [*trace.surface_hits, *(hit for _, outcome in probes.results for hit in outcome.surface_hits)]
     open_lines = frozenset(line for line, kinds in surface_reach(trace, probes, cfg).unfollowed.items() if kinds)
-    return coating_uses(scene, library, cfg, hits, {(i.source_id, i.spectral_index): i.power_W for i in trace.inputs}, open_lines)
+    return hits, {(i.source_id, i.spectral_index): i.power_W for i in trace.inputs}, open_lines
+
+
+def _held(trace: TraceOutput, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, probes: Probes) -> LensHolds:
+    """The lens bodies that may hold the left-out light of a probe pass (``validation/lens_bodies.py``)."""
+    if not lens_bodies(scene):
+        return {}
+    return held_light(scene, library, cfg, *_followed(trace, cfg, probes))
 
 
 def diffraction_roots(project: ProjectSnapshot, scene: Scene,

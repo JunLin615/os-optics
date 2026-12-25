@@ -27,9 +27,10 @@ series that counts them (``closed_series``); where a possible closed return has 
 bounds nothing (``crossings``, ``crossing_field``: inf) and no surface it enters has an upper bound. The closed paths inside
 one plane-faced solid (a prism's or a cube's internal folds, total internal reflection there) are bounded by
 ``validation/solid_folds.py``: its certified closed walks add to the open paths' count (``ReturnGains.loops``), or the solid
-is a closed return without a series. Counted neither by the pairs nor by the open paths: light trapped by total internal
-reflection in a curved lens body (at or beyond the critical angle of a face it meets from its denser side); light that refraction turns back onto a lens or a refracting surface it already passed,
-before it is reflected again (below); parallel planes combined with curved refracting surfaces. Light the trace or a
+is a closed return without a series. Counted neither by the pairs nor by the open paths: light held by total internal
+reflection in a curved lens body (at or beyond the critical angle of a face it meets from its denser side) and light that
+refraction turns back onto a refracting surface it already passed, before it is reflected again (below); the exposure bound
+of a lens in which the left-out light does either is withheld (``validation/lens_bodies.py``). Light the trace or a
 probe trace follows into any cavity meets the per-path interaction limit and leaves every surface it may reach without an
 upper bound (``validation/exposures.py``).
 
@@ -2276,9 +2277,12 @@ def _gains_at(scene: Scene, library: MaterialLibrary, wavelength: float, here: d
             if r > 0.0:
                 reflecting.append((r, 1 if i in once else legs * per_line[i]))
                 loops.append((1.0, 1.0, 1.0, 1.0) if inside is None else (inside[1], inside[2], inside[3], inside[4]))
-    from .closed_returns import closed_returns
+    from .closed_returns import closed_returns, curved_returns
     if folded:
         cycles, series = closed_returns(sc)
+        if not cycles and counter.stage is None and math.isfinite(excess):
+            # (a pair at a gain bound of 1 already leaves every surface without a bound)
+            cycles = curved_returns(sc)
         # (a replaced screen that leaves no record of its search: what its answer and the counter say)
         search = getattr(sc, "search", None) or ClosedReturnSearch(
             termination=BUDGET_EXHAUSTED if counter.stage is not None else RETURN_FOUND if cycles else SEARCH_COMPLETED)
