@@ -386,7 +386,7 @@ class TurnedShare:
     lens or plate face, a splitter, any physical surface but one that stops all light. At most ``power_W`` of the beam's
     ``beam_power_W`` meets ``surface_id``. It arrives there in ``medium`` from within ``radius_mm`` (``inf``: not bounded) of the line from ``start``
     along ``direction`` (unit), in directions within ``reach_rad`` of it. ``validation/turned_light.py`` follows it to the
-    observation planes it may reach.
+    observation planes and the power-rated surfaces it may reach.
 
     Where ``surface_id`` is an absorbing observation plane, the light is what that plane does not stop: it passes beside the
     active area and goes straight on (``FootprintBounds.passed_beside``), and ``start`` is the chief ray's point on the plane."""
@@ -403,6 +403,12 @@ class TurnedShare:
     direction: Array
     radius_mm: float
     reach_rad: float
+    # the beam's coherence group and coherence length, its interactions so far and the surfaces that put its power out of model
+    # scope (``SurfaceHit``'s names: a rated surface this light reaches reads them alike)
+    coherence_group: str = ""
+    coherence_length_mm: float | None = None
+    lineage: tuple[str, ...] = ()
+    power_scope: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -1323,6 +1323,12 @@ def json_api_calls() -> dict[str, list]:
 
     calls["cavity_source"] = ["cavity_analysis", [fed_cavity(), {"components": ["M1", "M2"], "wavelength_nm": 1064.0,
                                                                  "injection": {"source_id": "S", "beam": "SOURCE", "length_offset_nm": 50.0}}]]
+    # the same source, part of its beam taken by a round absorbing plane beside its chief ray
+    screened = fed_cavity()
+    screened["observations"].append({"observation_id": "beside", "absorbing": True, "aperture": {"shape": "circle", "radius_mm": 12.0},
+                                     "pose": {"position_mm": [-40.0, 12.1, 0.0], "quaternion_wxyz": screened["observations"][0]["pose"]["quaternion_wxyz"]}})
+    calls["cavity_screened"] = ["cavity_analysis", [screened, {"components": ["M1", "M2"], "wavelength_nm": 1064.0,
+                                                               "injection": {"source_id": "S", "beam": "SOURCE", "length_offset_nm": 50.0}}]]
     calls.update(composition_calls())
     calls.update(project_update_calls())
     calls.update(evaluation_calls())
@@ -2641,6 +2647,7 @@ def test_the_other_json_api_entry_points_in_pyodide_are_identical_to_native(pyod
     assert browser["cavity_refused"]["error"]["code"] == "CAVITY_ANALYSIS_INVALID"
     assert browser["cavity_injected"]["arrays"]["injection"]["power_budget"]["injected_W"] == 1.5
     assert browser["cavity_source"]["arrays"]["injection"]["traced_arrival"]["arriving_W"] == 2.0
+    assert browser["cavity_screened"]["arrays"]["injection"]["traced_arrival"]["screen"]["surface_id"] == "observation/beside"
     # (the browser runtime's selective evaluations: what each computed, decided and refused)
     assert browser["evaluate_readings"]["targets"] == [] and browser["evaluate_readings"]["monitors"][0]["quantity_state"] == "NOT_COMPUTED"
     assert {t["target_id"]: t["assessment"] for t in browser["evaluate_requirements"]["targets"]} == {"focus_position": "MET", "spot_radius": "MET"}

@@ -995,7 +995,13 @@ line's power, each probe with the pupil rays of two whole rings of the beam it l
 traced beam (an aberration-dominated probe arrival, e.g. a leak focused by a strongly aberrating lens, counts with the
 diffraction limit of its power, never as its paraxial spot): where it meets a surface -- also one traced beams of the
 same line meet, e.g. a window's own ghosts on its faces -- it is listed in `untraced_hits` (`complete` false): it raises
-the upper bound and, coherent with the traced beams of its group, may lower the lower bound (it never raises it). A beam whose chief ray misses a rated surface while its Gaussian footprint reaches the surface's
+the upper bound and, coherent with the traced beams of its group, may lower the lower bound (it never raises it). Light that a
+surface beside a beam's chief ray turns out of the beam, or that passes beside the active area of the absorbing plane the
+beam ends on, is no traced beam: where it may meet a rated surface it is listed in `turned_light`, one entry per kind, source
+line and coherence group, with the surfaces that turn it (`turned_at`), the most power they turn (`turned_power_W`), the power its
+pieces could carry there in phase (`in_phase_power_W`) and the most irradiance it can bring to a point
+(`peak_irradiance_upper_bound_W_per_cm2`), which the comparisons count. Both bounds are `null` where surfaces may send the light
+there again and again without a loss: the exposure then has no upper bound. A beam whose chief ray misses a rated surface while its Gaussian footprint reaches the surface's
 support (within `aperture_quad_extent_sigmas` beam radii) is listed in `beside_hits` (`INCOMPLETE_ENVELOPE`): its
 `miss_distance_mm` and the profile's values at that distance (`exp(-2 d²/w_max²)` of the peaks) bound the exposure from
 above -- never a known zero. A beam without a valid Gaussian state (behind an axicon, an annulus) has no known profile

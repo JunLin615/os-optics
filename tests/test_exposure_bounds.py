@@ -523,12 +523,15 @@ def test_a_beam_tail_on_a_rated_element_its_chief_ray_misses_is_never_a_known_ze
     assert beside.miss_distance_mm == pytest.approx(0.5, abs=1e-9) and w == pytest.approx(2.0, rel=1e-3)
     hand = 2.0 * 1.0 / (math.pi * w * w) * math.exp(-2.0 * 0.5 ** 2 / (w * w)) * 100.0
     assert beside.peak_irradiance_W_per_cm2 == pytest.approx(hand, rel=1e-12) and beside.linear_power_density_W_per_cm is None
+    # (the window's other face, S2, turns 4 % of the tail back to this one: bounded there without its place or size)
+    (ghost,) = s1.turned_light
+    assert ghost.turned_at == ("W/S1",) and ghost.peak_irradiance_upper_bound_W_per_cm2 > 0.04 * hand
     (comparison,) = s1.ratings
-    assert comparison.status == "UNKNOWN" and comparison.exposure_upper_bound == pytest.approx(hand, rel=1e-12)
+    assert comparison.status == "CONDITIONS_NOT_VERIFIED" and comparison.exposure_upper_bound > hand
     element = _element(run, "W")
-    assert element.rating_status == "UNKNOWN" and element.utilization_lower_bound == 0.0
+    assert element.rating_status == "CONDITIONS_NOT_VERIFIED" and element.utilization_lower_bound is None
     (target,) = run.result.targets
-    assert target.status.value == "UNKNOWN" and "INCOMPLETE_ENVELOPE" in target.issue_codes  # was PASS 0.0
+    assert target.status.value == "UNKNOWN" and target.issue_codes == ("POWER_RATING_CONDITIONS_NOT_VERIFIED",)  # was PASS 0.0
     far = run_optical_project(_window_beside_beam(30.0))  # 20 mm = 10 beam radii beside: the tail is negligible
     assert _surface(far, "W/S1").beside_hits == () if any(s.surface_id == "W/S1" for s in far.result.exposures.surfaces) else True
     assert far.result.targets[0].status.value == "PASS" and far.result.targets[0].value == 0.0

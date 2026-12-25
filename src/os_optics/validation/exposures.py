@@ -307,7 +307,7 @@ exponential: the reported values have identical bits in every runtime.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
 import numpy as np
@@ -326,13 +326,15 @@ from ..contracts.results import (
     RatingComparison,
     RatingCondition,
     SurfaceExposure,
+    TurnedLightAtSurface,
     UtilizationOpening,
 )
 from ..contracts.basis import Omitted, ValueBasis
 from ..errors import ErrorCode, Status, ValidationIssue, make_issue
 from ..errors.status import AssumedInput, OmittedPart, ValueKind
 from ..math.exact_linalg import symmetric_eigenvalues_2x2
-from ..math.vectors import dot, transverse_basis
+from ..math.vectors import correctly_rounded_sum, dot, transverse_basis
+from ..optics.gaussian.state import GState
 from ..optics.interference.coherence import delays_agree, largest_coherence, nearest_delay, period_length_mm
 from ..optics.rays.envelope import COHERENCE_K, COHERENCE_SQRT_K, NO_SPREAD, Spread, spread_at
 from ..optics.rays.hits import SurfaceHit
@@ -388,7 +390,7 @@ from .resonance import (
     ReturnPair,
 )
 from .lens_bodies import LensHold, LensHolds
-from .untraced import STORED_KINDS, SurfaceReach
+from .untraced import STORED_KINDS, TURNED_LIGHT_RETURNING, SurfaceReach, TurnedArrival
 from .window_bound import Anchor, WindowBeam, linear_lower, window_lower
 
 #: The most surface pairs or closed returns a withheld-bound notice names; where there are more (the facing facets of a
@@ -547,7 +549,7 @@ BEAM_SIZE_METRIC_SETS = (frozenset({"beam_radius_mm"}), frozenset({"beam_radius_
 #: The power metric a response model's ``supported_metrics`` validate the power behind it with (its ``transmittance``).
 POWER_METRIC = "power_W"
 #: Kinds of light on a surface: the traced beams, untraced light the probes follow there, beams beside the surface.
-TRACED, UNTRACED, BESIDE = "traced", "untraced", "beside"
+TRACED, UNTRACED, BESIDE, TURNED = "traced", "untraced", "beside", "turned"
 _POLARIZATION_TEXT = {"S": "s-polarized", "P": "p-polarized", "LINEAR": "linear", "CIRCULAR": "circular", "UNPOLARIZED": "unpolarized"}
 
 #: (source_id, spectral_index) of a source line.
@@ -568,6 +570,8 @@ class _HitValues:
     # untraced light whose size is not known: its values are the diffraction limit of its power (medium index ``n_max``)
     limited: bool = False
     n_max: float = 1.0
+    # (the most of the diffraction limit's irradiance it can reach there: the ``spectral`` factor of ``_Quantity.limit`` holds it)
+    focus: float = 1.0
     # a beam beside the surface: the share of its peak values that reaches it, exp(-2 d^2 / w_max^2) (1 otherwise)
     tail: float = 1.0
     # a traced beam: (the surface's radius, None on a plane; the distance from its hit to the clear aperture's edge; on a
@@ -637,7 +641,11 @@ def _hit_values(h: SurfaceHit, pass_index: int, pulse: PulseTrain | None, cfg: N
 
 def _power_scope_reason(h: SurfaceHit, converters: frozenset[str]) -> str:
     """The reason code of a hit whose power is out of model scope (``SurfaceHit.power_scope``)."""
-    if any(surface in converters for surface in h.power_scope):
+    return _scope_reason(h.power_scope, converters)
+
+
+def _scope_reason(power_scope: tuple[str, ...], converters: frozenset[str]) -> str:
+    if any(surface in converters for surface in power_scope):
         return ErrorCode.NONLINEAR_CONVERSION_OUT_OF_SCOPE.value
     return ErrorCode.OUT_OF_MODEL_SCOPE.value
 
@@ -679,6 +687,57 @@ def _hit_values_of(h: SurfaceHit, pass_index: int, pulse: PulseTrain | None, cfg
                       peak_irradiance_W_per_cm2=peak, peak_irradiance_surface_W_per_cm2=peak * h.cos_aoi,
                       linear_power_density_W_per_cm=h.power_W / (2.0 * min(wx, wy)) * MM_PER_CM, peak_fluence_J_per_cm2=fluence)
     return _HitValues(hit, pulse is not None, pulse, min(wx, wy), kind, h, light)
+
+
+def _turned_values(arrivals: Iterable[TurnedArrival], pulses: Mapping[str, PulseTrain | None], metric_scope: dict[str, frozenset[str]],
+                   n_of: Callable[[float], float], converters: frozenset[str]) -> list[tuple[_HitValues, TurnedLightAtSurface]]:
+    """Light turned out of the beams that may meet a surface: one contribution per kind, line and coherence group, the pieces'
+    amplitudes added (``in_phase_power_W``, the square of their sum). Where on the surface it falls and how narrow it is there is
+    not known: it is bounded by the diffraction limit of that power, like untraced light of unknown size, times the part of it light
+    from as far away as the last surface it left can reach (``_HitValues.focus``, ``turned_light.Arrival.spot``). Without a bound of
+    its field, or behind a surface that leaves its power out of model scope, nothing bounds it."""
+    groups: dict[tuple, list[TurnedArrival]] = {}
+    for found in arrivals:
+        x = found.share
+        crossed = tuple(dict.fromkeys(s for s in (step.rsplit(":", 1)[0] for step in x.lineage)
+                                      if s in metric_scope and not exposure_validated(metric_scope[s])))
+        groups.setdefault((found.kind, x.source_id, x.spectral_index, x.coherence_group, x.power_scope, crossed), []).append(found)
+    out: list[tuple[_HitValues, TurnedLightAtSurface]] = []
+    for (kind, *_, crossed), group in sorted(groups.items()):
+        strongest = max(group, key=lambda found: found.share.power_W).share
+        root = correctly_rounded_sum(found.arrival.field * math.sqrt(found.share.power_W) for found in group)
+        spot = correctly_rounded_sum(found.arrival.spot * math.sqrt(found.share.power_W) for found in group)
+        shares = correctly_rounded_sum(found.share.power_W for found in group)
+        bounded = math.isfinite(root) and not strongest.power_scope and not crossed
+        if crossed:
+            status, reason = Status.OUT_OF_MODEL_SCOPE, ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT.value
+        elif strongest.power_scope:
+            status, reason = Status.OUT_OF_MODEL_SCOPE, _scope_reason(strongest.power_scope, converters)
+        else:
+            status, reason = Status.UNKNOWN, UNKNOWN_FATE_CAUSES[kind if bounded else TURNED_LIGHT_RETURNING].value
+        pulse, wavelength = pulses.get(strongest.source_id), strongest.wavelength_nm
+        power = root * root if bounded else shares
+        # (a hit without a place, a direction or a field on the surface: only its line, its coherence and its power count)
+        zero = np.zeros(3)
+        raw = SurfaceHit(
+            surface_id=group[0].surface_id, owner_id=group[0].surface_id.split("/", 1)[0], path_id=strongest.path_id,
+            source_id=strongest.source_id, spectral_index=strongest.spectral_index, wavelength_nm=wavelength, power_W=power,
+            gstate=GState(False, Status.UNKNOWN, ErrorCode(reason), "light turned out of a beam", wavelength, 1.0, 1j, 1j, 1.0, 1.0, zero, zero),
+            position=zero, direction=zero, normal=zero, aoi_deg=0.0, lineage=strongest.lineage, power_scope=strongest.power_scope,
+            opl_defined=False, coherence_group=strongest.coherence_group, coherence_length_mm=strongest.coherence_length_mm,
+            envelope_spread=None)
+        hit = ExposureHit(path_id=strongest.path_id, source_id=strongest.source_id, spectral_index=strongest.spectral_index,
+                          wavelength_nm=wavelength, pass_index=len(out), incident_power_W=power, aoi_deg=0.0, status=status, reason=reason,
+                          pulse_energy_J=None if pulse is None or not bounded else power / pulse.repetition_rate_hz)
+        value = _HitValues(hit, pulse is not None, pulse, None, kind if bounded else TURNED_LIGHT_RETURNING, raw, TURNED,
+                           limited=bounded, n_max=n_of(wavelength), focus=min(spot * spot / (root * root), 1.0) if bounded else 1.0)
+        out.append((value,
+                    TurnedLightAtSurface(kind=kind, path_id=strongest.path_id, source_id=strongest.source_id,
+                                         spectral_index=strongest.spectral_index, wavelength_nm=wavelength,
+                                         turned_at=tuple(dict.fromkeys(found.share.surface_id for found in group)),
+                                         turned_power_W=shares, in_phase_power_W=power if bounded else None,
+                                         peak_irradiance_upper_bound_W_per_cm2=_peak(value) if bounded else None, reason=reason)))
+    return out
 
 
 def _beside_values(h: SurfaceHit, base: dict, pulse: PulseTrain | None, metric_scope: dict[str, frozenset[str]],
@@ -735,7 +794,7 @@ class _Quantity:
             energy = None if v.pulse is None else v.hit.incident_power_W / v.pulse.repetition_rate_hz
             length = v.raw.coherence_length_mm if v.raw is not None else None
             return self.limit(v.hit.incident_power_W, energy, v.n_max, v.hit.wavelength_nm,
-                              spectral_factor(v.hit.wavelength_nm, length, v.pulse))
+                              spectral_factor(v.hit.wavelength_nm, length, v.pulse) * v.focus)
         if self.kind == "peak":
             return v.hit.peak_irradiance_W_per_cm2
         if self.kind == "surface":
@@ -3115,7 +3174,9 @@ def _coherent_groups(contribs: list[_HitValues], classes: list[_Class]) -> tuple
             continue
         first = contribs[cls.members[0]]
         assert first.raw is not None
-        sides = {_side(contribs[i].raw) for i in cls.members}  # type: ignore[arg-type]
+        # (the side turned light arrives from is not known)
+        sides = {_side(contribs[i].raw) for i in cls.members if contribs[i].light != TURNED}  # type: ignore[arg-type]
+        sides = sides or {1, -1}
         incidence = "BOTH_SIDES" if len(sides) > 1 else "ALONG_NORMAL" if 1 in sides else "AGAINST_NORMAL"
         out.append(CoherentExposureGroup(
             coherence_group=first.raw.coherence_group, wavelength_nm=first.hit.wavelength_nm, incidence=incidence,
@@ -3323,7 +3384,11 @@ def build_exposure_report(hits: list[SurfaceHit], project: ProjectSnapshot, cfg:
     closed_at: dict[float, tuple[tuple[str, ...], ...]] = {}
     element_scope: dict[str, list[str]] = {}
     power_scope: dict[str, list[str]] = {}
-    for surface_id in sorted(set(by_surface) | set(probe_hits) | set(beside_by_surface) | reached_by_faint):
+    turned_by_surface: dict[str, list[TurnedArrival]] = {}
+    for arrival in (untraced.turned if untraced is not None else ()):
+        turned_by_surface.setdefault(arrival.surface_id, []).append(arrival)
+        owners.setdefault(arrival.surface_id, arrival.surface_id.split("/", 1)[0])
+    for surface_id in sorted(set(by_surface) | set(probe_hits) | set(beside_by_surface) | set(turned_by_surface) | reached_by_faint):
         indices: dict[float, float] = {}
 
         def n_of(wavelength_nm: float, surface_id: str = surface_id, indices: dict[float, float] = indices) -> float:
@@ -3362,7 +3427,8 @@ def build_exposure_report(hits: list[SurfaceHit], project: ProjectSnapshot, cfg:
             beside.append(_hit_values(h, index, pulses.get(h.source_id), cfg, scope, kind,
                                       n_max=None if kind is None else n_of(h.wavelength_nm), converters=converters))
         beside.sort(key=lambda v: (v.hit.path_id, v.hit.pass_index, v.hit.wavelength_nm, v.hit.incident_power_W))
-        contribs = values + light + beside
+        turned = _turned_values(turned_by_surface.get(surface_id, ()), pulses, scope, n_of, converters)
+        contribs = values + light + beside + [v for v, _ in turned]
 
         def factor_of(wavelength_nm: float, surface_id: str = surface_id) -> float:
             if lens_holds and surface_id in lens_holds.get(wavelength_nm, {}):
@@ -3427,7 +3493,7 @@ def build_exposure_report(hits: list[SurfaceHit], project: ProjectSnapshot, cfg:
                        incomplete_codes if not trace_complete else (),
                        [bounded_cause(v.kind) for v in light if v.kind is not None],
                        [ErrorCode.INCOMPLETE_ENVELOPE.value] if beside else (),
-                       [v.hit.reason for v in beside if v.hit.reason is not None], unfollowed_codes,
+                       [v.hit.reason for v in beside if v.hit.reason is not None], [t.reason for _, t in turned], unfollowed_codes,
                        [ErrorCode.COHERENT_BEAMS_BOUNDED.value] if traced_range else (),
                        [ErrorCode.FAINT_LIGHT_BOUNDED.value] if faint_peak > 0.0 else (),
                        [ErrorCode.FAINT_LIGHT_RECIRCULATES.value] if returns else (),
@@ -3442,6 +3508,7 @@ def build_exposure_report(hits: list[SurfaceHit], project: ProjectSnapshot, cfg:
         if stored:
             not_counted.extend(_return_omissions(withheld, closed, by_work))
         not_counted.extend(_omissions([bounded_cause(v.kind) for v in light if v.kind is not None]))
+        not_counted.extend(_omissions([t.reason for _, t in turned]))
         if beside:
             not_counted.extend(_omissions([ErrorCode.INCOMPLETE_ENVELOPE.value]))
         not_counted.extend(_omissions(open_codes))
@@ -3470,6 +3537,7 @@ def build_exposure_report(hits: list[SurfaceHit], project: ProjectSnapshot, cfg:
         if surface_ratings:
             crossed = [s for h in by_surface.get(surface_id, []) for s in _unvalidated(h, scope)]
             crossed += [s for _, h in reaching for s in _unvalidated(h, scope)]
+            crossed += [s for v, _ in turned for s in _unvalidated(v.raw, scope)]  # type: ignore[arg-type]
             if crossed:
                 element_scope.setdefault(element_id, []).extend(crossed)
             behind = [s for v in contribs if v.raw is not None for s in v.raw.power_scope]
@@ -3479,10 +3547,11 @@ def build_exposure_report(hits: list[SurfaceHit], project: ProjectSnapshot, cfg:
             surface_id=surface_id, element_id=element_id, hits=tuple(v.hit for v in values),
             incident_power_W=_incident_power(values, traced_classes), peak_irradiance_W_per_cm2=peak,
             peak_irradiance_surface_W_per_cm2=peak_surface, linear_power_density_W_per_cm=linear, peak_fluence_J_per_cm2=fluence,
-            complete=peak_ok and not open_above and not light and not beside and not traced_range and faint_peak == 0.0
+            complete=peak_ok and not open_above and not light and not beside and not turned and not traced_range and faint_peak == 0.0
             and not returns,
             reason_codes=codes, rating_status=status, ratings=tuple(comparisons),  # type: ignore[arg-type]
             untraced_hits=tuple(v.hit for v in light), beside_hits=tuple(v.hit for v in beside),
+            turned_light=tuple(t for _, t in turned),
             coherent_groups=_coherent_groups(contribs, classes),
             faint_light_peak_W_per_cm2=faint_peak if faint_peak > 0.0 else None if nominal is None else nominal[0],
             faint_light_return_factor=return_factor_here if nominal is None or nominal[1] is None else nominal[1],
