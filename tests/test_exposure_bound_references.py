@@ -18,13 +18,18 @@ import itertools
 import math
 import random
 
+import numpy as np
 import pytest
 
 from os_optics import builders as B
 from os_optics.config import NumericalConfig
 from os_optics.contracts import ProjectSnapshot, Target
 from os_optics.contracts.materials import ConstantIndexMaterial
-from os_optics.validation import closed_returns, pipeline, resonance
+from os_optics.contracts.optics import CircularAperture, SagSurface
+from os_optics.optics.materials.library import MaterialLibrary
+from os_optics.optics.surfaces.geometry import intersect
+from os_optics.scene.lower import lower_scene
+from os_optics.validation import closed_returns, lens_bodies, pipeline, resonance
 
 from helpers import run
 from test_coating_use import _catalog_rating, _example
@@ -577,6 +582,33 @@ def test_a_lens_whose_face_light_passes_twice_between_reflections_has_no_bound()
         bounds = _bounds(result)
         assert bounds.get(f"{lens}/front") is None and bounds.get(f"{lens}/back") is None, (feed, lenses, share)
     assert 0 < found < 180
+
+
+def test_the_screen_finds_the_surface_each_ray_meets_first():
+    """The distances worked out together, block by block, name the surface that comes first when each is crossed by itself: spheres, planes,
+    a tilted mirror and an aspheric face, with rays in every direction and more of them than one block holds."""
+    asphere = _lens("A", 150.0)
+    face = asphere.surfaces[0]
+    bent = SagSurface(surface_id="face", origin_mm=(0.0, 0.0, 20.0), normal=(0.0, 0.0, 1.0), u_axis=(1.0, 0.0, 0.0), curvature_per_mm=0.01,
+                      aspheric_coefficients=(1e-6,), aperture=CircularAperture(radius_mm=10.0), medium_positive=face.medium_negative,
+                      medium_negative=face.medium_negative, interaction=face.interaction)
+    mirror = B.mirror_for_reflection("M", position=(90.0, 0.0, 0.0), d_in=(1.0, 0.0, 0.0), d_out=(0.0, 1.0, 0.0), clear_radius_mm=12.7)
+    project = _project(_laser((-60.0, 0.0, 0.0), (1.0, 0.0, 0.0)), _lens("L", 0.0), _window("W", 40.0), mirror,
+                       asphere.model_copy(update={"surfaces": (*asphere.surfaces, bent)}))
+    cfg = NumericalConfig()
+    library = MaterialLibrary(project.materials, cfg)
+    scene, _ = lower_scene(project, cfg, library)
+    walk = lens_bodies._Walk(scene, library, cfg, LAM)
+    assert walk.alone and {scene.surfaces[i].geometry for i in walk.met} == {"plane", "sphere", "sag"}
+    rng = np.random.default_rng(31)
+    rays = 2 * lens_bodies.BLOCK_RAYS + 77
+    start = rng.uniform((-30.0, -8.0, -8.0), (200.0, 8.0, 8.0), (rays, 3))
+    way = rng.normal(size=(rays, 3)) * (1.0, 0.3, 0.3)
+    way /= np.sqrt(np.sum(way * way, axis=1))[:, None]
+    alone = np.array([intersect(scene.surfaces[i], start, way, cfg).t for i in walk.met])
+    first = np.where(np.isfinite(alone.min(axis=0)), alone.argmin(axis=0), -1)
+    assert np.array_equal(walk.nearest(start, way), first)
+    assert set(first.tolist()) == {-1, *range(len(walk.met))}
 
 
 # ------------------------------------------------------------------------------------------------ common designs
