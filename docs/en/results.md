@@ -105,6 +105,9 @@ Read `untraced_power_parts` in watts.
   An entry of kind `TURNED_LIGHT` is light that the element in `surface_id`, beside the beam, turns
   toward the plane. Its power is an upper bound. To read the plane as dark, move that element or the
   beam until the beam clears it.
+  An entry of kind `PAST_ACTIVE_AREA` is light that misses the active area of the absorbing plane in
+  `surface_id`, where the beam ends, and goes on. To read the plane as dark, enlarge that active area
+  or center it on the beam.
 
 The same beam can contribute bounds on several legs of its path. Their sum can exceed
 the launched power even at an absorbing detector. Never add this diagnostic to
@@ -238,6 +241,12 @@ OTF sample counts once and appears as `(real,imaginary)`. The command uses exact
 linearly interpolates each component between adjacent samples. It skips frequencies outside the
 range and gaps with missing values. A geometric MTF marked `OUT_OF_MODEL_SCOPE` and `ESTIMATE`
 keeps its reason and guidance on the same line. Use `--format json` for all samples and scalar quantities.
+
+Imaging, ghost and field analyses trace rays of their own, such as the marginal rays of a lens. Where those rays
+leave the wavelengths or angles an element's data cover, the numbers they produce are marked
+`OUT_OF_MODEL_SCOPE`, with the range and the value met in the quantity's `value_basis`. This can happen even
+when the run itself reports no `model_scope_issues`. If the document has `own_ray_scope` with `NOT_CHECKED`,
+the check could not be made. Pass the catalog the run used with `--catalog` and repeat the analysis.
 
 If an imaging run is `COMPLETED` but a line is missing, use `--format json` to check two
 optional lists in `arrays`. Older documents may lack both lists.

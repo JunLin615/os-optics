@@ -339,6 +339,12 @@ def _facet_list(surf: SurfaceG, shown: int = 8) -> str:
     return listed + (f" and {len(triangles) - shown} more" if len(triangles) > shown else "")
 
 
+def _far_field(g: GState) -> float:
+    """The larger of the beam's two far-field half angles (1/e^2, rad)."""
+    scale = g.wavelength_nm * NM_TO_MM / (math.pi * g.n)
+    return max(math.sqrt(m2 * scale / q.imag) for q, m2 in ((g.qx, g.m2x), (g.qy, g.m2y)))
+
+
 def _max_radius(pk: _Packet) -> float | None:
     """The Gaussian beam radius drawn along a segment (``None``: no valid Gaussian beam; behind a central obstruction the
     state is only the envelope of the unobstructed beam, not the annulus's radius)."""
@@ -881,13 +887,11 @@ class FootprintBounds:
         if not turning or leg is None or k_sigma is None:
             return
         g = leg.beam
-        scale = g.wavelength_nm * NM_TO_MM / (math.pi * g.n)
-        far_field = max(math.sqrt(m2 * scale / q.imag) for q, m2 in ((g.qx, g.m2x), (g.qy, g.m2y)))
         extent = math.sqrt(2.0) * k_sigma
         s_lo, s_hi = reach_stretch(leg, k_sigma, self.cfg)
         radius = extent * widest(g, (min(s_lo - leg.first, 0.0), max(s_hi - leg.first, leg.length)))
         for si, share in turning:
-            self._turned(pk, si, pk.chief_power() * (1.0 if share is None else share), radius, extent * far_field)
+            self._turned(pk, si, pk.chief_power() * (1.0 if share is None else share), radius, extent * _far_field(g))
 
     def turned_on_the_way(self, pk: _Packet, end: tuple[Array, Array, float] | None) -> None:
         """``turn_aside`` for a leg that does not end at a physical surface: the absorbing plane that stops the beam (``end``: the
@@ -915,10 +919,39 @@ class FootprintBounds:
                  and not straight.stops_light(self.scene, self.scene.surfaces[si].surface_id)]
         if not found:
             return
-        across = np.cross(pk.d[pk.alive], pk.d[0])
-        widest_ray = float(np.max(asin(np.minimum(np.sqrt(np.sum(across * across, axis=1)), 1.0))))
+        reach = self._ray_reach(pk)
         for si in found:
-            self._turned(pk, si, pk.chief_power(), math.inf, RAY_ENVELOPE_MARGIN * widest_ray)
+            self._turned(pk, si, pk.chief_power(), math.inf, reach)
+
+    def _ray_reach(self, pk: _Packet) -> float:
+        """The directions of a beam without a valid Gaussian state: ``RAY_ENVELOPE_MARGIN`` times the widest of its live rays'."""
+        across = np.cross(pk.d[pk.alive], pk.d[0])
+        return RAY_ENVELOPE_MARGIN * float(np.max(asin(np.minimum(np.sqrt(np.sum(across * across, axis=1)), 1.0))))
+
+    def passed_beside(self, pk: _Packet, si: int, normal: Array, share: float) -> None:
+        """What the absorbing plane ``si`` that ends the beam does not stop: the fraction ``share`` of the beam beside its active
+        area goes straight on. It is recorded like light a surface turns out of the beam (``TurnedShare``), from the chief
+        ray's point on the plane (where ``pk`` is) and with the beam's envelope there; its lines cross the plane within ``radius_mm`` of the
+        chief ray, measured across it. Without a valid Gaussian state the live pupil rays give the width and the directions, each
+        ``RAY_ENVELOPE_MARGIN`` times the widest ray's (as ``within_ray_envelope``). A beam whose power is not computed is booked as light of unknown fate already."""
+        if self.bounding or pk.power_bound_W is not None or share <= 0.0:
+            return
+        k_sigma = straight.beam_envelope_sigmas(self.accounting, pk)
+        if not pk.gstate.valid:
+            off = pk.o[pk.alive] - pk.o[0]  # (every ray lies on the plane: no nearer to the chief ray than measured across it)
+            across = float(np.max(np.sqrt(np.sum(off * off, axis=1))))
+            self._turned(pk, si, pk.chief_power() * share, RAY_ENVELOPE_MARGIN * across if across > 0.0 else math.inf, self._ray_reach(pk))
+            return
+        if k_sigma is None:  # (no level bounds the envelope)
+            self._turned(pk, si, pk.chief_power() * share, math.inf, 0.5 * math.pi)
+            return
+        extent = math.sqrt(2.0) * k_sigma
+        reach = extent * _far_field(pk.gstate)
+        # (a line ``r`` off the chief ray crosses the tilted plane up to ``r tan`` along the ray, where the envelope is at most
+        # ``reach`` times that wider)
+        cos_i = abs(float(dot(pk.d[0], normal)))
+        room = 1.0 - reach * math.sqrt(max((1.0 - cos_i) * (1.0 + cos_i), 0.0)) / cos_i if cos_i > self.cfg.parallel_dot_tol else 0.0
+        self._turned(pk, si, pk.chief_power() * share, extent * widest(pk.gstate, (0.0,)) / room if room > 0.0 else math.inf, reach)
 
     def _turned(self, pk: _Packet, si: int, power_W: float, radius_mm: float, reach_rad: float) -> None:
         self.out.turned_shares.append(TurnedShare(

@@ -23,6 +23,7 @@ from ..config import NumericalConfig
 from ..contracts.optics import OpticalPath
 from ..contracts.request import ValidationRequest
 from ..errors.codes import ErrorCode
+from ..math.exact_trig import incidence_deg
 from ..math.vectors import dot
 from ..optics.materials.coatings import CoatingCoefficients, CoatingEvaluator
 from ..optics.materials.library import MaterialLibrary
@@ -30,7 +31,9 @@ from ..optics.polarization.partial import source_components
 from ..optics.rays.path_ids import root_path_id
 from ..optics.rays.propagation.grin import gradient_rays
 from ..optics.rays.records import ZERO_POWER
+from ..optics.rays.sampled import SampledScope
 from ..optics.rays.tracer import Tracer, _Packet
+from ..optics.surfaces import Hits
 from ..scene.lower import lower_scene
 from ..scene.model import Scene, SourceG, SurfaceG
 from ..validation.ray_paths import _RayPathRecorder
@@ -116,6 +119,9 @@ class FieldRays:
     extinguished_routes: tuple[tuple[str, ...], ...] = ()
     # The medium the light arrives in; None where no leg of the route ends at the plane.
     medium_id: str | None = None
+    # How the arriving rays used the elements on the way (``_arrived_scope``), for the model-scope check of this trace's own
+    # rays (``results.own_rays``); None where the trace does not record it.
+    scope: SampledScope | None = None
 
     @property
     def transmitted_area_mm2(self) -> float | None:
@@ -173,6 +179,17 @@ DARK_SHARE = float(np.finfo(float).eps)
 TRANSMITTED_POWER_UNKNOWN = "TRANSMITTED_POWER_UNKNOWN"
 
 
+#: The segment end event an interaction kind leaves (``local/validity.py``, ``INTERACTION_EVENTS``): the kinds at which light
+#: reads an element's published data. A stop, an absorber, a modulator and an observation plane are not among them.
+READS_ELEMENT = {"refract": "refract", "mirror": "reflect", "beam_splitter": "split_transmit", "polarizer": "polarizer", "retarder": "retarder",
+                  "thin_lens": "thin_lens", "neutral_density": "neutral_density", "faraday_rotator": "faraday_rotator",
+                  "diffraction_grating": "grating", "complex_transmission": "complex_transmission"}
+#: Every how many grid rows and columns an interior ray's legs are kept for the check against the elements' solid bodies. The
+#: rays at the rim of the arriving pupil are all kept: a body reaches into a bundle from its rim, or stops rays inside it,
+#: which leaves a rim around it.
+LEG_STRIDE = 16
+
+
 def _outside_coating(pk: _Packet, coating: CoatingEvaluator, aoi_deg: Array, tracer: Tracer | None = None) -> NDArray[np.intp]:
     """Live chief and pupil samples only. Differential rays do not contribute to an image."""
 
@@ -199,6 +216,11 @@ class _ImagingRecorder(_RayPathRecorder):
         self.media: dict[str, tuple[str, ...]] = {}
         self.power_at_plane: dict[str, list[tuple[tuple[str, ...], bool]]] = {}
         self.extinguished: set[str] = set()
+        # How each path's rays used the elements: per meeting (surface id, end event, index of the medium they arrive from, each
+        # ray's angle of incidence), per leg (medium, start and end points), and how many of both lie before each crossing.
+        self.meetings: dict[str, list[tuple[str, str, float, Array]]] = {}
+        self.legs: dict[str, list[tuple[str, Array, Array]]] = {}
+        self.used_at_plane: dict[str, list[tuple[int, int]]] = {}
 
     def packet_started(self, pk: _Packet, surface_id: str | None) -> None:
         super().packet_started(pk, surface_id)
@@ -208,12 +230,32 @@ class _ImagingRecorder(_RayPathRecorder):
         self.power_at_plane[pk.path_id] = []
         self.outside[pk.path_id] = self.outside.get(pk.parent_path_id or "", []).copy()
         self.at_plane[pk.path_id] = []
+        # (a branch starts while its parent is at the surface: what the parent has met so far, that surface included)
+        self.meetings[pk.path_id] = self.meetings.get(pk.parent_path_id or "", []).copy()
+        self.legs[pk.path_id] = self.legs.get(pk.parent_path_id or "", []).copy()
+        self.used_at_plane[pk.path_id] = []
+
+    def meeting(self, pk: _Packet, surf: SurfaceG, h: Hits) -> None:
+        """The rays of ``pk`` meet ``surf``: each live ray's angle of incidence on its own local normal."""
+
+        event = READS_ELEMENT.get(surf.interaction.kind)
+        if event is None or pk.path_id not in self.meetings:
+            return
+        cos = np.minimum(np.abs(dot(pk.d, h.normal)), 1.0)
+        aoi = np.full(cos.shape, np.nan)
+        rows = np.flatnonzero(pk.alive & np.isfinite(cos))
+        aoi[rows] = incidence_deg(cos[rows], pk.d[rows], h.normal[rows])
+        self.meetings[pk.path_id].append((surf.surface_id, event, pk.n, aoi))
 
     def packet_advanced(self, pk: _Packet, surface_id: str | None) -> None:
         super().packet_advanced(pk, surface_id)
         if pk.medium not in self.media[pk.path_id]:
             self.media[pk.path_id] += (pk.medium,)
+        points = self._live[pk.path_id].points
+        if surface_id is not None and len(points) > 1:
+            self.legs[pk.path_id].append((pk.medium, points[-2], points[-1]))
         if surface_id == self.surface:
+            self.used_at_plane[pk.path_id].append((len(self.meetings[pk.path_id]), len(self.legs[pk.path_id])))
             self.power_at_plane[pk.path_id].append((self.media[pk.path_id], pk.power_bound_W is not None))
             # A later stop can remove every held sample. Samples retired by missing data,
             # however, have no established transmission and cannot count as ordinary vignetting.
@@ -230,7 +272,12 @@ class _ImagingRecorder(_RayPathRecorder):
 
 
 class _ImagingTracer(Tracer):
-    """Keep the regular trace intact and record marginal coating failures for spectral analysis."""
+    """Keep the regular trace intact and record marginal coating failures for spectral analysis, and the rays' use of the elements."""
+
+    def _interact(self, pk: _Packet, surf: SurfaceG, h: Hits) -> str | None:
+        if isinstance(self.recorder, _ImagingRecorder):
+            self.recorder.meeting(pk, surf, h)
+        return super()._interact(pk, surf, h)
 
     def _live_coating(self, pk: _Packet, surf: SurfaceG, coating: CoatingEvaluator, aoi_deg: Array) -> CoatingCoefficients | None:
         outside = _outside_coating(pk, coating, aoi_deg, self)
@@ -264,6 +311,39 @@ class _DirectImagingTracer(Tracer):
         if _outside_coating(pk, coating, aoi_deg).size:
             self.unavailable_response[pk.path_id] = f"coating data do not cover all pupil rays at {surf.surface_id}"
         return super()._live_coating(pk, surf, coating, aoi_deg)
+
+
+def _legs_kept(arrived: NDArray[np.bool_], grid: LaunchGrid) -> NDArray[np.intp]:
+    """The arriving rays whose legs are kept (``LEG_STRIDE``): every one beside a grid point without an arrival, and a sparse grid of the others."""
+
+    lit = np.zeros((grid.count + 2, grid.count + 2), dtype=bool)
+    columns, rows = grid.index.T + 1
+    lit[rows, columns] = arrived
+    inside = lit[rows - 1, columns] & lit[rows + 1, columns] & lit[rows, columns - 1] & lit[rows, columns + 1]
+    sparse = np.all(grid.index % LEG_STRIDE == LEG_STRIDE // 2, axis=1)
+    return np.flatnonzero(arrived & (~inside | sparse))
+
+
+def _arrived_scope(recorder: _ImagingRecorder, members: list[tuple[str, int]], arrived: NDArray[np.bool_], grid: LaunchGrid, source_id: str,
+                   spectral_index: int) -> SampledScope:
+    """What the rays that arrive (``arrived``, by launch grid index) met on the way, over the polarization components ``members``
+    (path id, crossing) of their route: per surface the range of their angles of incidence, and the legs of ``_legs_kept``."""
+
+    scope, kept = SampledScope(), _legs_kept(arrived, grid)
+    for path_id, crossing in members:
+        meetings, legs = recorder.used_at_plane[path_id][crossing]
+        for surface_id, event, index, aoi in recorder.meetings[path_id][:meetings]:
+            angles = aoi[1:1 + len(arrived)][arrived]
+            angles = angles[np.isfinite(angles)]
+            if not angles.size:
+                continue
+            low, high = float(angles.min()), float(angles.max())
+            met = scope.meets.setdefault((surface_id, source_id, spectral_index, event, index), [low, high, 0])
+            met[0], met[1], met[2] = min(met[0], low), max(met[1], high), met[2] + int(angles.size)
+        for medium, start, end in recorder.legs[path_id][:legs]:
+            scope.segments.setdefault((source_id, spectral_index, medium), []).extend(
+                np.concatenate((start[1 + kept], end[1 + kept]), axis=1).ravel().tolist())
+    return scope
 
 
 def _unknown_loss(library: MaterialLibrary, media: Iterable[str], wavelength_nm: float) -> str | None:
@@ -379,6 +459,7 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
         undefined_power = None
         unknown_transmission: tuple[str, str] | None = None
         outside: set[str] = set()
+        used: list[tuple[str, int]] = []
         for c in present or [reference]:
             other_path, other, other_steps = members[c]
             if isinstance(tracer, _DirectImagingTracer):
@@ -401,6 +482,7 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
             else:
                 other_step = step
             if isinstance(recorder, _ImagingRecorder):
+                used.append((other_path.path_id, index))
                 outside.update(recorder.at_plane[other_path.path_id][index])
                 crossed, bounded = recorder.power_at_plane[other_path.path_id][index]
                 lossy = _unknown_loss(library, crossed, path.wavelength_nm)
@@ -439,6 +521,7 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
             source_jones=np.array(src.jones, dtype=np.complex128), path_power_W=power, irradiance=irradiance,
             component_irradiance=tuple(parts), problem=problem, physical_chief=rec.physical_chief[step],
             route_surfaces=route_surfaces, unresolved_pupil=unresolved, undefined_power=undefined_power,
+            scope=_arrived_scope(recorder, used, arrived, grid, source_id, spectral_index) if isinstance(recorder, _ImagingRecorder) else None,
             out_of_range_coatings=tuple(sorted(outside)), launch_cell_mm2=cell, unknown_transmission=unknown_transmission,
             medium_id=medium_id)
     if isinstance(recorder, _ImagingRecorder):

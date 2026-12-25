@@ -470,8 +470,9 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   beam's power; then also `partial_before_surface_id` / `partial_before_surface_ids`, the surface id(s) that part reaches
   the plane before, `observation/<id>` for an observation plane, which the message names "observation plane <id>");
   `TURNED_LIGHT`: a mirror, a lens or plate face or a splitter beside a traced beam's chief ray turns part of the beam toward the
-  plane, bounded by the part that meets it (`surface_id` in `followed_light`; PHYSICS_SCOPE P10); `TURNED_LIGHT_RETURNING`: that
-  light may cross the plane again and again, without a bound.
+  plane, bounded by the part that meets it (`surface_id` in `followed_light`; PHYSICS_SCOPE P10); `PAST_ACTIVE_AREA`: part of a
+  traced beam passes beside the active area of the absorbing plane the beam ends on (`surface_id`: that plane's surface) and goes on toward
+  the plane, bounded by that part; `TURNED_LIGHT_RETURNING`: light of either kind may cross the plane again and again, without a bound.
   Where only light the probes followed reaches it under a supported bound, the plane is `BOUNDED` between 0 W and
   `power_upper_bound_W` (`followed_light` lists that light) and the issue is a notice (`NOT_APPLICABLE`); where no ray of a
   sampled line is counted on it, the plane reads that line's sampled zero (`KNOWN`, `power_sampling_resolution_W`) and the
@@ -1523,7 +1524,7 @@ the share of the beam its cold stop cuts, for every configuration of a design.
 
 ## Imaging analysis
 
-`RunResults.imaging(monitor, request=None)`, `os-optics results imaging RUN --monitor ID [--request R.json] [--format json|text]` and `json_api.run_results(files, {"kind": "imaging", "monitor", "request"})`
+`RunResults.imaging(monitor, request=None, catalog=None)`, `os-optics results imaging RUN --monitor ID [--request R.json] [--catalog FILE] [--format json|text]` and `json_api.run_results(files, {"kind": "imaging", "monitor", "request"})`
 trace the run's fields again with a dense pupil grid (`os-optics schema imaging-request`; `PHYSICS_SCOPE.md`, P10h). The request states `fields` (source ids), `wavelengths_nm`,
 `crossing_index`, `launch_grid`, `launch_radius_beam_radii` (the pupil, when stated), `max_launch_radius_beam_radii` (how far the search for the system's aperture grows the launch disc, default 16 beam radii; where
 nothing cuts it the field is analysed on a disc of 2 beam radii and each number carries `value_basis` `ESTIMATE` / `UNIFORM_PUPIL` beside the state `UNKNOWN`, `PUPIL_NOT_BOUNDED`), `psf_samples`, `psf_half_width_um`, `frequencies_cyc_per_mm`, `reference` (`CENTROID`, `CHIEF`), `include_psf_map` and `image_plane` (below),
@@ -1660,6 +1661,16 @@ It raises `ValueError` when no line carries flux.
 
 Model scope: where the run found a field's light outside an element's published model (a `model_scope_issues` finding whose `affected_arrivals` on the plane include the arrivals the field analyses: the line's strongest route at the plane, in both polarization components, at the `crossing_index` asked for, else its last crossing), every number of the field that reads what the finding touches is `OUT_OF_MODEL_SCOPE` (reason the finding's code), keeps its value, and carries a `value_basis` of kind `ESTIMATE` with the finding's validity checks of that light (`parameter`, `minimum` / `maximum` as published, `observed`, `within` false, `setting` of a single point's tolerance, `at` the element, `code`). A finding about a coating's or polarization element's coefficients leaves `image_space_na`, `geometric_spot_rms_radius`, `opd_rms_waves` and `opd_pv_waves` as they are. Another line on the same plane whose light the model covers keeps its quantities.
 
+The run's findings judge the run's beams at their chief rays. The analysis traces a denser pupil, and judges those rays by the
+same rules: every ray that arrives at the plane at every surface it met (wavelength, coating and element angle), and the
+arriving rays at the rim of the finest grid's pupil with every sixteenth row and column inside it against the elements' solid bodies. What it
+finds marks the field's numbers as above, each check with the smallest and the largest angle met. A design whose chief ray
+meets a coating inside its published angles can therefore have `OUT_OF_MODEL_SCOPE` imaging numbers and no
+`model_scope_issues`. The elements come from the evaluation in memory, or the run's Project is lowered again (`catalog` /
+`--catalog`: the catalog the run was made with, where its release is not on this device). Where that is not possible the
+analysis is made without the check and says so: `arrays["own_ray_scope"]` with `status` `NOT_CHECKED`, a code and a message. The
+ghost analysis and the field analysis do the same for the paths and rays they trace (`results.own_rays`).
+
 The CLI defaults to the full JSON document. The [text view](../../src/os_optics/cli_imaging.py) prints one line for each
 `values_ref` with its quantity ID, state, point count and any value basis kind, reason and message. MTF and OTF curves use
 the field's own `frequencies_cyc_per_mm` array for the range and the readings at 50 and 100 cycles/mm. Each complex OTF
@@ -1676,7 +1687,7 @@ Exit codes: 0 the analysis ran to its end, 1 an invalid request (`IMAGING_INVALI
 
 ## Ghost paths
 
-`RunResults.ghosts(monitor, request=None)`, `os-optics results ghosts RUN --monitor ID [--request R.json]` and `json_api.run_results(files, {"kind": "ghosts", "monitor", "request"})`
+`RunResults.ghosts(monitor, request=None, catalog=None)`, `os-optics results ghosts RUN --monitor ID [--request R.json] [--catalog FILE]` and `json_api.run_results(files, {"kind": "ghosts", "monitor", "request"})`
 trace the run's request again with the reflection of every lens or window face followed as a ghost branch (`os-optics schema ghost-request`; `PHYSICS_SCOPE.md`, P10i). The request
 states `fields` (source ids), `wavelengths_nm`, `max_bounce_order` (1-4, default 2), `relative_power_floor` (default 1e-9 of the line's input), `max_listed` (per line, default 64)
 and the ghost trace's own `max_paths` / `max_trace_steps`, and `convergence` (default `true`: the trace is done again with twice the pupil rings and points per ring, and
@@ -1702,7 +1713,10 @@ Model scope: a run's model-scope finding that lists an arrival of a line on the 
 line; one that reaches the line anywhere and names an element a ghost bounces at marks that ghost's numbers, and every finding
 that reaches the line marks the bound on the ghosts not listed. A marked number reads `OUT_OF_MODEL_SCOPE`, keeps its value
 and carries the findings' `ESTIMATE` in `value_basis`; focus, waists and spot are marked only by a finding that touches the
-geometry. `arrays["model_scope"]` lists the findings applied. Light the run follows with its power known only as an upper bound
+geometry. The ghost branches are not in the run, so the ghost trace's own paths are judged by the same rules at their chief rays: a
+ghost's number carries what that ghost met on its way to where the number is read (its last bounce for
+`reflected_power_relative_to_line`, the plane, its end), and what an unlisted ghost met marks the bound.
+`arrays["model_scope"]` lists the findings applied. Light the run follows with its power known only as an upper bound
 (behind a modulator, P10m, or a diffractive face without a stated relief, P10o) is never counted as 0: a primary carrying such light states `primary_power_relative_to_line` `BOUNDED` between its
 known part and that plus the bounds (`BEAM_POWER_UNKNOWN`), a ghost path carrying it states its powers `UNKNOWN` (`BEAM_POWER_UNKNOWN`), and
 ratios to such a primary are `UNKNOWN` and `unlisted_power_upper_relative_to_primary` is left out.
@@ -1874,7 +1888,7 @@ Export kinds: `sampled-light` (one row per plane and line), `sampled-crossings` 
 
 ## Field propagation (sampled-field and speckle sources)
 
-`os-optics results field RUN --monitor ID [--request field.json] [--field-out field.npz]` (`RunResults.field`, json_api
+`os-optics results field RUN --monitor ID [--request field.json] [--catalog FILE] [--field-out field.npz]` (`RunResults.field`, json_api
 `run_results(files, {"kind": "field", "monitor", "request"})`; request schema `os-optics schema field-request`) propagates the
 coherent field of a `SAMPLED_FIELD` or `SPECKLE` source to an observation plane and returns an analysis document (`AnalysisResultV1`,
 analysis `FIELD_PROPAGATION`). Request: `source_id` (omitted: the run's only field source), `method` (`AUTO`, `ANGULAR_SPECTRUM`,
@@ -1915,7 +1929,9 @@ its observed value and its limit; the plane's values are those of the same reque
 the plane (`affected_sampled_lines`), every quantity with a number is `OUT_OF_MODEL_SCOPE` (reason the finding's code), keeps its value
 and carries a `value_basis` of kind `ESTIMATE` with the finding's checks of that line; `arrays.model_scope` lists the findings (code,
 element, the kinds they touch, their checks), the `.npz` holds them as `model_scope_json`, and a pupil field lit by that file lists them
-under `model_scope` with their checks, as one built from a handoff beam. A field source whose light the model covers keeps its
+under `model_scope` with their checks, as one built from a handoff beam. The rays the propagation traces itself through the
+elements, within the 1/e² cone of the light at each, are judged by the same rules and mark the same quantities; where they could not be
+judged, `arrays["own_ray_scope"]` says so (`NOT_CHECKED`, see the imaging analysis). A field source whose light the model covers keeps its
 quantities. The model and its conditions: `docs/engine/PHYSICS_SCOPE.md` P8b.
 
 ## Runs of many beams

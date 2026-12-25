@@ -69,7 +69,10 @@ A plane outside a model's conditions gets no values: its quantities are ``OUT_OF
 condition as reason and every failed condition in ``depends_on``, and the models list every condition with its observed
 value. Light a run's model-scope finding reaches (the finding lists the field's line on the plane, ``affected_sampled_lines``):
 every quantity with a number is ``OUT_OF_MODEL_SCOPE`` with the finding's ``ESTIMATE``, its number kept
-(``imaging.outside_model``), and ``arrays["model_scope"]`` lists the findings, which ``field_npz`` carries into the field file. The analysis has no resource budget of its own: its
+(``imaging.outside_model``), and ``arrays["model_scope"]`` lists the findings, which ``field_npz`` carries into the field file. The
+rays over the field's phase space, which the run did not trace, are judged by the same rules (``results.own_rays``): those that
+reach the plane along the axis's path and lie within the 1/e^2 cone of the field's own diffraction about its local wavevector
+(the rest of them reach further than its light, for the aberration check). The analysis has no resource budget of its own: its
 execution is ``COMPLETED`` either way, and the quantities' states say what is stated.
 
 Statistics, over the request's ``region`` of the plane (default: the whole output window), per realization ``m``: the power
@@ -115,6 +118,7 @@ from ..contracts.basis import ValueBasis
 from ..contracts.request import ValidationRequest
 from ..contracts.source_field import DEFAULT_VALUE_TOLERANCE, FieldRequestV1
 from ..errors.status import QuantityState, ValueKind
+from ..math.exact_trig import incidence_deg
 from ..math.vectors import dot, matvec
 from ..optics.fields.propagation import (
     CHIRP,
@@ -129,13 +133,16 @@ from ..optics.fields.propagation import (
 from ..optics.fields.source_fields import complex_field, realization_phase
 from ..optics.materials.library import MaterialLibrary
 from ..optics.rays.emitter_samples import EmitterSamples, field_samples, sobol_points
-from ..optics.rays.sampled import SampledLine, SampledTrace, SampleTracer, field_bases
+from ..optics.rays.sampled import SampledLine, SampledScope, SampledTrace, SampleTracer, field_bases
 from ..optics.rays.tracer import SINK_APERTURE_TRUNCATION, SINK_CLIPPED, ArrivalRecord, SourceInput, Tracer
 from ..scene.lower import lower_scene
 from ..scene.model import EmitterG, SourceG
 from ..units import NM_TO_MM
+from .handoff import merged_scope, scope_marks
 from .imaging import _sig
+from .imaging_trace import READS_ELEMENT
 from .model import ResultsError
+from .own_rays import NOT_CHECKED_KEY, OwnRays, beyond
 from .quantity import POWER_OUT_OF_MODEL_SCOPE, power_scope_message
 from .pupil_field import SCALAR_SINE_LIMIT
 
@@ -275,6 +282,8 @@ class _AxisRays:
     launched: int
     #: the launch ``(x, y, a, b)`` of each ray (source frame: position, direction sines), when the rays are not the run's
     launch: np.ndarray | None = None
+    #: how the rays of the field's own cone used the elements (``_phase_space_rays``), for the model-scope check
+    scope: SampledScope | None = None
 
 
 @dataclass
@@ -309,7 +318,60 @@ class _LineageTracer(SampleTracer):
 
 
 class _PhaseSpaceTracer(_LineageTracer):
-    """Traces given rays of a field source (``_phase_space_rays``) with the run's physics, keeping each crossing's lineage."""
+    """Traces given rays of a field source (``_phase_space_rays``) with the run's physics, keeping each crossing's lineage and what
+    the ray met before it."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        #: path id -> its meetings ``(surface id, end event, index of the medium it arrives from, angle of incidence)``, and
+        #: its legs ``(medium, start and end)``; a branch starts with its parent's
+        self._met: dict[str, tuple[list, list]] = {}
+        #: per crossing row (as ``crossing_lineages``), the same up to the crossing
+        self.crossing_uses: dict[tuple[str, str, int], list[tuple[list, list]]] = {}
+
+    def _interact(self, pk, surf, h) -> str | None:  # type: ignore[no-untyped-def]
+        event = READS_ELEMENT.get(surf.interaction.kind)
+        if event is not None:
+            cos = min(1.0, abs(float(dot(pk.d[0], h.normal[0]))))
+            self._met.setdefault(pk.path_id, ([], []))[0].append((surf.surface_id, event, pk.n, float(incidence_deg(cos, pk.d[0], h.normal[0]))))
+        return super()._interact(pk, surf, h)
+
+    def _spawn(self, pk, surf, kind, power_W):  # type: ignore[no-untyped-def]
+        child = super()._spawn(pk, surf, kind, power_W)
+        if child is not None:
+            meetings, legs = self._met.get(pk.path_id, ([], []))
+            self._met[child.path_id] = (meetings.copy(), legs.copy())
+        return child
+
+    def _note_segment(self, pk, start, end, length, surf) -> None:  # type: ignore[no-untyped-def]
+        super()._note_segment(pk, start, end, length, surf)
+        if end is not None and length:
+            begin = pk.o[0] if start is None else start
+            self._met.setdefault(pk.path_id, ([], []))[1].append((pk.medium, [*map(float, begin), *map(float, end)]))
+
+    def _do_observe(self, pk, surf, h, inter) -> str | None:  # type: ignore[no-untyped-def]
+        if pk.power_bound_W is None:
+            meetings, legs = self._met.get(pk.path_id, ([], []))
+            key = (inter.observation_id or "", pk.src.source_id, pk.spectral_index)
+            self.crossing_uses.setdefault(key, []).append((meetings.copy(), legs.copy()))
+        return super()._do_observe(pk, surf, h, inter)
+
+    def scope_of(self, trace: SampledTrace, monitor: str, axis: tuple[str, ...], samples: np.ndarray) -> SampledScope:
+        """The use the rays ``samples`` made of the elements on their way to ``monitor`` along the axis's path."""
+
+        scope, wanted = SampledScope(), set(samples.tolist())
+        for key, uses in self.crossing_uses.items():
+            if key[0] != monitor:
+                continue
+            for sample, lineage, (meetings, legs) in zip(trace.rows[key].sample_index, self.crossing_lineages[key], uses, strict=True):
+                if sample not in wanted or _interactions(lineage) != axis:
+                    continue
+                for surface_id, event, index, angle in meetings:
+                    met = scope.meets.setdefault((surface_id, key[1], key[2], event, index), [angle, angle, 0])
+                    met[0], met[1], met[2] = min(met[0], angle), max(met[1], angle), met[2] + 1
+                for medium, ends in legs:
+                    scope.segments.setdefault((key[1], key[2], medium), []).extend(ends)
+        return scope
 
     def trace_rays(self, emitter: EmitterG, points: np.ndarray, directions: np.ndarray, opl: np.ndarray) -> SampledTrace:
         """Rays launched at ``points`` along ``directions`` (unit; the emitter's frame), each of an equal share of its power."""
@@ -391,7 +453,7 @@ def _phase_space_rays(setup: _Setup, scene, library, cfg, axis: tuple[str, ...],
     sx = directions[:, 0] + AMPLITUDE_SPREAD * sigma_x * radius * np.cos(angle)
     sy = directions[:, 1] + AMPLITUDE_SPREAD * sigma_y * radius * np.sin(angle)
     inside = sx * sx + sy * sy < 1.0
-    points, sx, sy, opl = points[inside], sx[inside], sy[inside], opl[inside]
+    points, sx, sy, opl, radius = points[inside], sx[inside], sy[inside], opl[inside], radius[inside]
     turned = np.column_stack([sx, sy, np.sqrt(np.maximum((1.0 - sx * sx) - sy * sy, 0.0))])
     tracer = _PhaseSpaceTracer(replace(scene, sources=[], emitters=[emitter]), library, cfg)
     tracer.crossing_lineages = {}
@@ -400,7 +462,9 @@ def _phase_space_rays(setup: _Setup, scene, library, cfg, axis: tuple[str, ...],
     columns = [np.array([row[c] for row in keep], dtype=np.float64) for c in range(6)]
     index = columns[0].astype(np.intp)
     launch = np.column_stack([points[index, 0], points[index, 1], sx[index], sy[index]])
-    return _AxisRays(index, columns[1], columns[2], columns[3], columns[4], columns[5], points.shape[0], launch)
+    # (two rms widths of the irradiance's spread: its 1/e^2 cone)
+    scope = tracer.scope_of(trace, monitor, axis, np.flatnonzero(AMPLITUDE_SPREAD * radius <= 2.0))
+    return _AxisRays(index, columns[1], columns[2], columns[3], columns[4], columns[5], points.shape[0], launch, scope)
 
 
 def _interactions(lineage: tuple[str, ...]) -> tuple[str, ...]:
@@ -1152,8 +1216,8 @@ def _line_scope(results: Any, monitor: str, source_id: str, wavelength_nm: float
     return model_scope(results._scope_findings() or (), monitor, set(), {(monitor, source_id, 0)}, wavelength_nm=wavelength_nm)
 
 
-def field(results: Any, monitor: str, request: Any = None) -> AnalysisResultV1:
-    """The field analysis of the run ``results`` at the observation plane ``monitor`` (module docstring)."""
+def field(results: Any, monitor: str, request: Any = None, *, catalog: Any = None) -> AnalysisResultV1:
+    """The field analysis of the run ``results`` at the observation plane ``monitor`` (module docstring). ``catalog``: ``results.own_rays``."""
 
     parsed = parse_request(request)
     if results.request is None:
@@ -1169,15 +1233,20 @@ def field(results: Any, monitor: str, request: Any = None) -> AnalysisResultV1:
 
     #: (the model-scope findings that reach the field's own line on the plane: ``_line_scope``)
     line_scope: list[dict[str, Any]] = []
+    own_rays = OwnRays(results, catalog)
 
-    def finish(quantities: list[Quantity], models: list[ModelBasis], arrays: dict[str, Any]) -> AnalysisResultV1:
-        if line_scope:
-            from .handoff import scope_marks
+    def finish(quantities: list[Quantity], models: list[ModelBasis], arrays: dict[str, Any], light: _Setup | None = None) -> AnalysisResultV1:
+        phase = None if light is None else light._phase_rays
+        own = [] if light is None or phase is None else own_rays.of_scopes([phase.scope], light.emitter.source_id, 0, light.wavelength_nm)
+        scope = merged_scope([line_scope, beyond(line_scope, own)])
+        if scope:
             from .imaging import outside_model
 
-            marks = scope_marks(line_scope)
+            marks = scope_marks(scope)
             quantities = [outside_model(q, marks, geometry=frozenset()) for q in quantities]
-            arrays = {**arrays, "model_scope": line_scope}
+            arrays = {**arrays, "model_scope": scope}
+        if own_rays.problem is not None:
+            arrays = {**arrays, NOT_CHECKED_KEY: own_rays.problem}
         return document(FIELD_ANALYSIS, FIELD_ANALYSIS_VERSION, settings, completed(), engine_input_hash=identity.get("engine_input_hash"),
                         run_result_hash=identity.get("result_hash"), models=models, quantities=quantities, arrays=arrays,
                         engine_build_id=results.engine_build_id, configuration_id=identity.get("configuration_id"))
@@ -1214,7 +1283,7 @@ def field(results: Any, monitor: str, request: Any = None) -> AnalysisResultV1:
             quantities.append(Quantity(quantity_id=f"{source_id}.{name}", name=names.get(name, name), scope=scope,
                                        state=QuantityState.OUT_OF_MODEL_SCOPE, basis=route.model.model_id, reason=code, message=reason,
                                        depends_on=tuple(route.failed)))
-        return finish(quantities, models, {"method": route.method})
+        return finish(quantities, models, {"method": route.method}, setup)
 
     if plane is None or route.failed:
         reason = route.reason or "; ".join(f"{_REASONS.get(p, p)}: {p} outside its range" for p in route.failed)
@@ -1357,7 +1426,7 @@ def field(results: Any, monitor: str, request: Any = None) -> AnalysisResultV1:
         arrays["field_v_mm"] = [float(x) for x in plane.v[rows_v[0]:rows_v[-1] + 1]]
         arrays["field_re"] = crop.real.tolist()
         arrays["field_im"] = crop.imag.tolist()
-    return finish(quantities, models, arrays)
+    return finish(quantities, models, arrays, setup)
 
 def field_npz(doc: AnalysisResultV1) -> bytes:
     """The ``field_re`` / ``field_im`` of a field document as an ``.npz`` archive (a pupil-field ``FIELD`` illumination file, with

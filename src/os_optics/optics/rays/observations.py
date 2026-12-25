@@ -390,6 +390,8 @@ class Observations:
         pk.lineage.append(f"{surf.surface_id}:observe")
         self.paths.end_event(pk, "observed", aoi)
         if inter.absorbing and counted:
+            # (light beside the active area goes on; an annulus is counted whole, with a bound of what lies beside)
+            self.bounds.passed_beside(pk, self.surface_index[surf.surface_id], surf.normal, outside if annulus is None else annulus.beside)
             if outside > 0.0:
                 self.accounting.flow(pk, SINK_OUTSIDE_ACTIVE_AREA, pk.chief_power() * outside, surf, "observe")
                 pk.jones = pk.jones * math.sqrt(1.0 - outside)

@@ -19,6 +19,9 @@ meets first is otherwise not asked: a hidden plane may count as reached, never t
 only light in its own medium (the rule of ``validation/resonance.py``, whose cones, faces and reflectance bounds this
 module uses).
 
+Light that passes beside the active area of an absorbing plane that ends its beam is followed the same way: it leaves the
+plane on the far side, within the beam's envelope there, in the beam's own directions.
+
 Each step passes at most its surface's reflectance or transmittance bound of the light, and all that leaves a patch shares
 the light there: no watt is made. So the light crosses a plane at most ``V`` times ``S``: ``V`` counts, over the best split of
 the light among the ways on, 1 for each straight leg that may cross the plane (``_Graph.power``). Light that surfaces send round again without a loss the bounds can state has no finite ``V``: a transparent
@@ -146,12 +149,14 @@ class TurnedLight:
         self._scenes: dict[float, _Scene] = {}
         self._inside: dict[tuple[int, int], bool] = {}
 
-    def crossings(self, share: TurnedShare, floor: float) -> dict[str, Crossing]:
+    def crossings(self, share: TurnedShare, floor: float, counted: frozenset[str] = frozenset()) -> dict[str, Crossing]:
         """Per observation plane (id) the share may reach: what it may bring there, as a multiple of the share. ``floor``: the
-        fraction of the share at or below which a piece is left out."""
+        fraction of the share at or below which a piece is left out. ``counted``: the planes (ids) whose crossing by light that
+        passes beside an absorbing plane, on its first leg, is counted elsewhere."""
         if share.wavelength_nm not in self._scenes:
             self._scenes[share.wavelength_nm] = _Scene(self.scene, self.library, share.wavelength_nm, self.faces)
-        graph = self._follow(self._scenes[share.wavelength_nm], share, floor)
+        graph = self._follow(self._scenes[share.wavelength_nm], share, floor,
+                             frozenset(i for i in self.planes if self.scene.surfaces[i].interaction.observation_id in counted))
         found: dict[str, Crossing] = {}
         for i in self.planes:
             inter = self.scene.surfaces[i].interaction
@@ -164,7 +169,7 @@ class TurnedLight:
             found[inter.observation_id or ""] = Crossing(min(power, 1.0) if inter.absorbing else power, field)
         return found
 
-    def _follow(self, sc: _Scene, share: TurnedShare, floor: float) -> _Graph | None:
+    def _follow(self, sc: _Scene, share: TurnedShare, floor: float, counted: frozenset[int]) -> _Graph | None:
         """Every patch and cone the share may leave a surface from, strongest first, with what follows from each."""
         first = self.index[share.surface_id]
         face, d = self.faces[first], _unit(share.direction)
@@ -175,9 +180,10 @@ class TurnedLight:
         curved = share.medium in self.scene.gradients  # (light does not travel straight there)
         beam = _Light(_point(tuple(start[k] + ahead * d[k] for k in range(3)), share.radius_mm, d),
                       _cone(d, _HALF_PI if curved else share.reach_rad, EITHER), None if curved else sc.index(share.medium))
-        lit = self._lit(beam, first)
+        straight_on = self.scene.surfaces[first].interaction.kind == "observe"  # (it passes beside that plane's active area)
+        lit = None if straight_on else self._lit(beam, first)
         graph = _Graph()
-        if lit is None:  # (only the opaque mount ring around its aperture, or nothing of it)
+        if lit is None and not straight_on:  # (only the opaque mount ring around its aperture, or nothing of it)
             return graph
         waiting: list[tuple[float, int, int, tuple[int, int, str], _Light, float, frozenset[int]]] = []
         order = 0
@@ -190,7 +196,14 @@ class TurnedLight:
                     order += 1
 
         kept: dict[tuple[int, int, str], list[int]] = {}
-        leave(0, 1.0, first, beam, lit, frozenset())
+        if lit is not None:
+            leave(0, 1.0, first, beam, lit, frozenset())
+        else:
+            along = _dot(d, face.axis)
+            patch = replace(face, centre=start, radius=share.radius_mm / abs(along) if along != 0.0 else math.inf, rectangle=None)
+            passed = replace(beam, patch=patch, cone=replace(beam.cone, side=POSITIVE if along > 0.0 else NEGATIVE))
+            waiting.append((-1.0, order, 0, (first, passed.cone.side, "passed"), passed, 1.0, frozenset()))
+            order += 1
         while waiting:
             negative, _, parent, key, light, weight, crossed = heapq.heappop(waiting)
             same = kept.setdefault(key, [])
@@ -206,6 +219,8 @@ class TurnedLight:
                     return None
                 hidden = self._catches(light)
                 reached = frozenset(i for i in self.planes if self._meets(light, i, hidden) is not None)
+                if straight_on and parent == 0:
+                    reached -= counted
                 node = graph.add(light, reached)
                 same.append(node)
                 for i in self.physical:
