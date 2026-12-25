@@ -43,3 +43,24 @@ def test_a_reflected_branch_below_the_power_floor_ends_where_it_starts(tmp_path)
     assert not spectral.complete
     assert spectral.untraced_power_W == pytest.approx(paths["SRC#0.0"].final_power_W + ghost, rel=1e-12, abs=0)
     assert verify_run_artifacts(tmp_path / "run") == ()
+
+
+@pytest.mark.parametrize("reflectance, traced", [("0", 1e-3), ("0.01", 0.9801e-3)])
+def test_light_past_a_plate_does_not_meet_its_entrance_face_again(reflectance, traced):
+    """A 1 mm plate at 45 degrees: the light that left it is past both faces and the side wall between them, so the plane behind
+    is bounded by the beam and the light the plate's own reflections may add, one part in 10^4 of it here."""
+    document = catalog_document() | {"catalog_version": "2026-01-01.2"}
+    limit = [{"target_id": "t", "metric": "power_W", "observation_id": "t", "maximum": 1.01e-3, "unit": "W"}]
+    plate = declared_project(project([source(position=(-100.0, 0.0, 0.0), power_w=1e-3),
+                                      element("BS", "splitter", PLATE_BS, (0.0, 0.0, 0.0), FOLD_X_TO_Y, catalog_version=None)],
+                                     [plane("t", (60.0, 0.0, 0.0), radius_mm=40.0)], limit), document)
+    for coating in plate["model_coatings"]:
+        coating["bands"][0].update(reflectance=reflectance, transmittance=str(1 - float(reflectance)))
+        coating["valid_aoi_deg"].update(min_deg="0", max_deg="80")
+    next(m for m in plate["model_materials"] if m["material_id"] == "N-BK7")["absorption_coefficient_per_mm"] = "0"
+    result = run(plate, catalog=document).result
+    (behind,), (target,) = result.observations, result.targets
+    assert behind.total_power_W == pytest.approx(traced, rel=1e-12)
+    assert traced <= behind.power_upper_bound_W * (1 + 1e-12) and behind.power_upper_bound_W <= traced * (1 + 1.01e-4)
+    assert not [light for light in behind.followed_light if light.kind == "TURNED_LIGHT"]
+    assert target.status.value == "PASS"
