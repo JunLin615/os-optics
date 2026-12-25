@@ -89,7 +89,8 @@ light a surface scattered out of a beam the finding reaches behind the point of 
 meets the scattering surface at or after the finding point, on a path branched after it wherever the light scatters; such a line's planes
 join `affected_observation_ids`, and the targets that read it join `affected_target_ids`), the validity check it states per value the light met (`validity`), and per
 check the light met at that value (`validity_reach`: the targets that read it, `affected_target_ids`, its arrivals, `affected_arrivals`, and its
-sampled lines, `affected_sampled_lines`); the value of a target it names carries the checks of the light the
+sampled lines, `affected_sampled_lines`), and the beams it reaches on the elements it names (`affected_element_beams`: `instance_id`,
+`source_id`, `wavelength_nm`; `null`: any beam); the value of a target it names carries the checks of the light the
 target reads in a `value_basis` of kind `ESTIMATE` (`targets()`, the run summary, `evaluate_project`): a target on one beam states the wavelength, angle or
 intercepted rays that beam met the element at, not another beam's. A plane a finding names (`affected_observation_ids`) reads `OUT_OF_MODEL_SCOPE`, and
 its `total_power_W`, which reads every beam on the plane, carries the finding's checks of the light it reaches there in a `value_basis` of kind `ESTIMATE`; so
@@ -141,6 +142,8 @@ An evaluation of one configuration of a Project with `configurations` (`evaluate
 its own. `load_run(RUN/configurations/ID)`, `load_run(RUN, configuration_id=ID)` and the `configuration` member of a
 `json_api.run_results` query read one configuration's run the same way, and the imaging, field, ghost and focal-field
 documents of such a run or evaluation state `configuration_id` in their `settings` (absent for a Project of its own).
+A handoff names the configuration too (`configuration_id`), and a pupil field lit by its beams repeats it; a pupil field of
+light the request states itself has no run, so its document names no configuration.
 `json_api.linear_optical_network` and `inspect_optical_solids` take `configuration_id` too, and `project solids
 --configuration ID` checks the solids of one configuration.
 
@@ -161,7 +164,12 @@ readings=[...])` and `evaluate_prepared` (the reply's `readings`), `os-optics pr
 results readings RUN --readings FILE` read them. Each reading is measured by the targets' measurement path: it selects
 the beams the target of the same metric and selectors would select and reads the same number, and the model-scope
 findings qualify it as they qualify that target (a beam outside a lens's band: `OUT_OF_MODEL_SCOPE`, the number kept,
-an `ESTIMATE` `value_basis` with the finding's checks; a beam of another wavelength on the same plane keeps its own).
+an `ESTIMATE` `value_basis` with the finding's checks; a beam of another wavelength on the same plane, or on the same
+element where the reading names one (`device_instance_id`), keeps its own). A reading on an element of a run written
+before findings named their beams there (`affected_element_beams`) carries every finding on that element.
+A pair reading selects from the pairs a run lists when its declared targets include the reading: a pair of mutually
+incoherent sources that no target names is analysed for that reading alone (its `fringe_visibility` is 0), and the
+evaluation's own `interference` and `incoherent_pairs` stay as they are.
 The plan adds what each reading's metric reads, `needed_by` `reading:<reading_id>` (`Evaluation.scope.readings`). A run's
 readings evaluate its Engine input again here for what the run computed and what the readings read, and are refused
 (`RUN_NOT_REPRODUCED`) where this Engine traces it to another trace.
@@ -1356,7 +1364,7 @@ wavefront curvature across the plane, no Gouy phase, no diffraction.
 `output` (`half_extent_mm`, `center_uv_mm`, `include_field`, `include_mask`).
 
 The reply holds `status`, `power` (the ledger from the incident power to the focal window), `validity` (`pupil_na`, `field_sine`, `marginal_ray_sine`, `limit`, `in_domain`), `quantities` (each `MODELED`, `EXTERNALLY_CHARACTERIZED` or `UNAVAILABLE`),
-`conventions`, `not_modeled`, and, in the layout of an irradiance map (`grid`, rows are v, columns u), `coherent_W_per_mm2` or `incoherent_W_per_mm2`, `grid_power_*_W` and `power_outside_grid_W`. A coherent result gives its field with
+`conventions`, `not_modeled`, the `configuration_id` of a `HANDOFF_BEAMS` illumination that comes from a configuration's run (a refusal names it too; other light is of no run), and, in the layout of an irradiance map (`grid`, rows are v, columns u), `coherent_W_per_mm2` or `incoherent_W_per_mm2`, `grid_power_*_W` and `power_outside_grid_W`. A coherent result gives its field with
 `include_field` (`field_sqrt_W_per_mm2`: `re`, `im`). `spots` lists each beam or target spot with `power_W` within `radius_mm` and `peak_W_per_mm2` (the largest focal sample there), and `array` the `efficiency` and `uniformity_power` /
 `uniformity_peak` (`1 - (max - min) / (max + min)` of value / weight).
 
@@ -2062,6 +2070,12 @@ leaves the Engine's records, by which any run then completes there.
   there, the same one or another, accepts it and removes it. A name the commit did remove is not recorded: a file put
   there later is the person's own. `run_stopped.json`, the copies, the kept staged manifests, that record and the
   temporary names are the Engine's own. Every other file in the directory is left alone.
+* A modulator pattern file (`.npy`) follows the same rule by name: the manifest lists the pattern files of its run, and does
+  not tell a copy the run made from a file that was there with the same content. Two limits follow. A later run that
+  shows another pattern keeps the earlier file and no longer lists it, so a run that then writes other content under that
+  name is refused (`RunDirectoryOccupiedError`) until the file is moved, renamed or deleted, also when an earlier run made
+  it. A run whose pattern of the same name has other content replaces a listed file, also one that was there before the
+  first run: keep the only copy of a pattern outside a run directory, or give each pattern its own file name.
 * `project.json` is also the name of a design file, so it keeps one protection: it is replaced when it is missing, holds
   the Project being run (the same `ProjectDocumentV2` payload, whatever its formatting; it is written again in canonical
   form) or is listed with its present SHA-256 by the Engine manifest there (or its copy) or by the staged manifest of a

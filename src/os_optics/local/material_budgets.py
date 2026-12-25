@@ -102,8 +102,9 @@ def set_budget_selection(project: dict, *, instance_id: str, material_id: str, b
     return validated.payload()
 
 
-def _reference(request, instance_id, medium, external):
-    """Change only the chosen instance. Keep geometry and material dispersion, including in a window's two faces."""
+def _reference(request, instance_id, medium, external, patterns):
+    """Change only the chosen instance. Keep geometry and material dispersion, including in a window's two faces.
+    ``patterns``: the run's modulator pattern arrays, which its trace needs as the run's did."""
     from ..validation.pipeline import evaluate
 
     doc = request.model_dump(mode="json")
@@ -123,7 +124,7 @@ def _reference(request, instance_id, medium, external):
                 face[side] = unique
         if external:
             face["interaction"] = {"kind": "refract", "coating": {"kind": "constant", "valid_wavelength_nm": _UNIT_COATING_BAND_NM}}
-    reference = evaluate(ValidationRequest.model_validate(doc), capabilities=("plane_bounds",))
+    reference = evaluate(ValidationRequest.model_validate(doc), capabilities=("plane_bounds",), patterns=patterns)
     return reference, unique
 
 
@@ -227,8 +228,9 @@ def _target_limits(target):
     raise ValueError("the target does not specify supported power limits")
 
 
-def material_budget_reports(project, request, result, scope_issues=()):
-    """Persist per-choice comparisons for this actual run. Each choice is evaluated independently against its physical baseline."""
+def material_budget_reports(project, request, result, scope_issues=(), patterns=None):
+    """Persist per-choice comparisons for this actual run. Each choice is evaluated independently against its physical baseline.
+    ``patterns``: the arrays of the run's modulator pattern files by SHA-256 (``LoweredProject.patterns``)."""
     reports = []
     for choice in project.material_budget_selections or ():
         option, component, medium = _selection_option(choice, request)
@@ -237,13 +239,13 @@ def material_budget_reports(project, request, result, scope_issues=()):
                   "comparison": "independent component scenario versus the original physical run", "observations": []}
         reports.append(report)
         try:
-            _report_observations(report, choice, component, medium, option, project, request, result, scope_issues)
+            _report_observations(report, choice, component, medium, option, project, request, result, scope_issues, patterns)
         except ValueError as exc:
             report.update(status="UNAVAILABLE", reason=str(exc))
     return tuple(reports)
 
 
-def _report_observations(report, choice, component, medium, option, project, request, result, scope_issues):
+def _report_observations(report, choice, component, medium, option, project, request, result, scope_issues, patterns):
     band = tuple(map(Decimal, choice.band_nm))
     if option:
         external = option["quantity"] == "external_transmittance"
@@ -261,7 +263,7 @@ def _report_observations(report, choice, component, medium, option, project, req
             return
         if scope_issues or result.outcome is None or not result.outcome.execution.complete:
             raise ValueError("physical run incomplete or outside model scope")
-        reference, ref_medium = _reference(request, choice.instance_id, medium, external)
+        reference, ref_medium = _reference(request, choice.instance_id, medium, external, patterns)
         if reference.outcome is None or not reference.outcome.execution.complete:
             raise ValueError("the unit-response comparison could not complete")
     else:

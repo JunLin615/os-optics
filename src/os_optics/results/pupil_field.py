@@ -587,13 +587,18 @@ def pupil_field(request: Any, mask_files: Any = None, handoff: Any = None) -> di
     ``handoff``: the ``results handoff`` document of a ``HANDOFF_BEAMS`` illumination.
 
     ``status``: ``OK`` (the focal stage is available), ``PARTIAL`` (above the validity limit: the pupil stage and the power ledger stay,
-    the focal quantities are ``UNAVAILABLE``) or ``UNAVAILABLE`` with a ``reason`` (no field can be built from the inputs)."""
+    the focal quantities are ``UNAVAILABLE``) or ``UNAVAILABLE`` with a ``reason`` (no field can be built from the inputs).
+    ``configuration_id``: the configuration whose run the handoff beams are of, as the handoff document names it. Light the
+    request states itself is of no run, and the document then names none."""
 
     parsed = parse_request(request)
     try:
-        return _pupil_field(parsed, mask_files, handoff)
+        doc = _pupil_field(parsed, mask_files, handoff)
     except _Unavailable as exc:
-        return _refusal(exc.code, exc.message, **exc.context)
+        doc = _refusal(exc.code, exc.message, **exc.context)
+    if isinstance(parsed.illumination, HandoffBeamsIlluminationV1) and isinstance(handoff, dict) and handoff.get("configuration_id") is not None:
+        doc["configuration_id"] = str(handoff["configuration_id"])
+    return doc
 
 
 def _pupil_field(request: PupilFieldRequestV1, mask_files: Any, handoff: Any) -> dict[str, Any]:

@@ -9,8 +9,8 @@ to the ordinary analyses. See the [user guide](../en/thermal.md) for a first req
 | Caller | Call |
 | --- | --- |
 | One temperature | `os_optics.local.project_at_temperature(project, temperature_c, expansion, *, catalog)` returns a `ThermalProject`; its `project` is an ordinary Project to save, inspect or run |
-| A sweep | `os_optics.local.thermal_sweep(project, request, *, catalog)` returns a `ThermalSweep` with one `ThermalState` per temperature |
-| JSON or browser | `json_api.thermal_sweep(document, request)` |
+| A sweep | `os_optics.local.thermal_sweep(project, request, *, catalog, pattern_files, pattern_dir)` returns a `ThermalSweep` with one `ThermalState` per temperature |
+| JSON or browser | `json_api.thermal_sweep(document, request, pattern_files=None)`: `pattern_files` holds the `FILE` modulator patterns (`{file name: bytes}`) that an evaluation at each temperature reads |
 | Command line | `os-optics project thermal PROJECT --request FILE [--projects-dir DIR]` |
 
 The request is [`ThermalSweepRequestV1`](../../src/os_optics/contracts/thermal.py) (`os-optics schema thermal-sweep-request`).

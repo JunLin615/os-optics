@@ -376,6 +376,10 @@ class ModelScopeIssue:
     #: A target's value carries the checks of the light it reads, an imaging field those of its own arrivals and a
     #: sampled-light row those of its own line.
     validity_reach: tuple[tuple[tuple[str, ...], tuple[tuple[str, str, int], ...], tuple[tuple[str, str, int], ...]], ...] = ()
+    #: The beams the finding reaches on the elements it names (``affected_element_ids``), ``(instance_id, source_id,
+    #: wavelength_nm)`` in order (``None`` source and wavelength: any beam on the element): a reading on an element reads the
+    #: finding when it selects one of them.
+    affected_element_beams: tuple[tuple[str, str | None, float | None], ...] = ()
 
     def as_dict(self) -> dict:
         data = {"instance_id": self.instance_id, "code": self.code, "message": self.message,
@@ -393,6 +397,9 @@ class ModelScopeIssue:
                                          for oid, path_id, crossing in self.affected_arrivals]
         if self.affected_sampled_lines:
             data["affected_sampled_lines"] = _line_rows(self.affected_sampled_lines)
+        if self.affected_element_beams:
+            data["affected_element_beams"] = [{"instance_id": element, "source_id": source_id, "wavelength_nm": wavelength}
+                                              for element, source_id, wavelength in self.affected_element_beams]
         if self.validity:
             data["validity"] = [check.model_dump(mode="json") for check in self.validity]
         if self.validity_reach:
@@ -1745,8 +1752,8 @@ def reading_scope_checks(target: Target, rows: Iterable[dict], result: Validatio
     measured as a target without a comparison (``local/readings.py``) -- each as ``(code, its validity checks)``: a finding
     whose metric kinds the target reads (``finding_applies``) and whose light it reads, by the rule a finding names a
     declared target by (``_TargetReads``: on its plane the beams and sampled lines its selection reads, on the element it
-    names its beams). A row records the elements a finding reaches but not the source and wavelength of their beams, so a
-    reading on an element reads every finding on it. Of a finding's checks those whose light the target reads
+    names its beams: ``affected_element_beams``; a row of an earlier Engine lists the elements alone, and a reading on an
+    element then reads every finding on it). Of a finding's checks those whose light the target reads
     (``validity_reach``), all of them where it does not say per check or names none of the target's light."""
 
     reads = _TargetReads(result, numerical)
@@ -1759,7 +1766,9 @@ def reading_scope_checks(target: Target, rows: Iterable[dict], result: Validatio
     for row in rows:
         code = row["code"]
         arrivals, lines = light(row)
-        devices = {(element, None, None) for element in row.get("affected_element_ids") or ()}
+        beams = row.get("affected_element_beams")
+        devices = ({(element, None, None) for element in row.get("affected_element_ids") or ()} if beams is None else
+                   {(b["instance_id"], b["source_id"], b["wavelength_nm"]) for b in beams})
         if not finding_applies(code, target.metric) or not reads.reads(target, arrivals, lines, devices):
             continue
         stated = [ValidityCheck.model_validate(c) for c in row.get("validity") or ()]
@@ -1852,7 +1861,9 @@ def element_scope_issues(result: ValidationResult, elements: tuple[CompiledEleme
                                           affected_arrivals=tuple(sorted(found.arrivals.get(key, ()))),
                                           affected_sampled_lines=tuple(sorted(found.lines.get(key, ()))),
                                           validity=finding_validity(element, envelope, code, found.values[key]),
-                                          validity_reach=_validity_reach(code, found.value_light.get(key, {}), candidates, reads)))
+                                          validity_reach=_validity_reach(code, found.value_light.get(key, {}), candidates, reads),
+                                          affected_element_beams=tuple(sorted(found.device_beams.get(key, ()),
+                                                                              key=lambda beam: (beam[0], beam[1] or "", beam[2] or 0.0)))))
     return tuple(issues)
 
 

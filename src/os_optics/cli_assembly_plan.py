@@ -494,7 +494,7 @@ def _run_optics(args: argparse.Namespace) -> int:
                                 {**configuration_details(project), **next_payload(recovery.argvs, recovery.note)})
     context = plan.context(head, mechanical=args.mechanical or None)
     try:
-        run = run_optical_project(project, catalog=context.catalog, output_dir=args.out)
+        run = run_optical_project(project, catalog=context.catalog, output_dir=args.out, pattern_dir=args.pattern_dir)
     except LocalRunError as exc:
         _out(exc.as_dict())
         return INPUT_REFUSED
@@ -636,6 +636,8 @@ def register(assembly: Any) -> None:
                             "given and the plan's recorded derive settings)", _run_optics)
     run.add_argument("plan_dir")
     run.add_argument("--out", required=True, metavar="RUN_DIR", help="the run directory to write")
+    run.add_argument("--pattern-dir", metavar="DIR", help="the directory holding the FILE modulator patterns of the Project (.npy files "
+                     "named by modulator_pattern.file_name; a plan holds no pattern file)")
     _common(run)
 
 

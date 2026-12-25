@@ -23,7 +23,7 @@ import pytest
 from scipy import special
 
 from os_optics.cli import main as cli_main
-from os_optics.local import json_api
+from os_optics.local import EvaluationSession, json_api
 from os_optics.results import PupilFieldError, detector_response, load_run, pupil_field
 
 from local_helpers import ALONG_X, plane, project, quat_multiply, run, source, turn_about_z
@@ -551,6 +551,26 @@ def test_a_runs_handoff_lights_the_pupil_with_the_beam_it_delivered():
     # the same through the JSON API, with the handoff result of run_results
     reply = json_api.pupil_field(wanted, None, results.handoff("PUPIL"))
     assert reply["ok"] is True and reply["array"] == doc["array"]
+
+
+def test_the_pupil_field_of_a_configurations_run_names_the_configuration():
+    """The handoff names the configuration whose beams it states, and the pupil field lit by them repeats it."""
+
+    document = _pupil_plane_run()
+    document["configurations"] = [{"configuration_id": "low"}, {"configuration_id": "high"}]
+    evaluation = EvaluationSession().evaluate(document, ("complete",), configuration_id="high")
+    results = evaluation.results()
+    wanted = {"wavelength_nm": LAMBDA_NM, "focal_length_mm": F_MM, "sampling": {"pixel_count": [64, 64], "pitch_mm": [0.2, 0.2], "fft_size": [256, 256]},
+              "illumination": {"kind": "HANDOFF_BEAMS", "composition": "INCOHERENT"}}
+    handoff = results.handoff("PUPIL")
+    assert handoff["configuration_id"] == "high"
+    assert results.pupil_field("PUPIL", wanted)["configuration_id"] == "high"
+    assert results.pupil_field("PUPIL", {**wanted, "wavelength_nm": 532.0})["configuration_id"] == "high"  # (a refusal too)
+    # light the request states itself is of no run, and a run of a Project of its own names none
+    own = pupil_field({**wanted, "illumination": {"kind": "UNIFORM", "power_w": 1e-3}}, handoff=handoff)
+    assert own["status"] == "OK" and "configuration_id" not in own
+    plain = load_run(run(_pupil_plane_run()))
+    assert "configuration_id" not in plain.handoff("PUPIL") and "configuration_id" not in plain.pupil_field("PUPIL", wanted)
 
 
 def test_a_beam_that_is_not_tem00_builds_no_field():

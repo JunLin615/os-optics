@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,7 @@ from os_optics.evaluation.plan import AddedCapability, plan_evaluation
 from os_optics.local import EvaluationSession, LocalRunError, json_api
 from os_optics.results import ResultsError, load_run
 
-from local_helpers import run
+from local_helpers import ALONG_X, plane, project, quat_multiply, run, source, turn_about_z
 
 HERE = Path(__file__).resolve().parent
 ZOOM = HERE / "fixtures" / "configurations" / "zoom_35_70_105.json"
@@ -145,6 +146,79 @@ def test_the_model_scope_findings_qualify_a_reading_as_they_qualify_its_target()
     inside = answers["in"]  # (the other line on the same plane: inside the band, no finding)
     assert inside["state"] == "KNOWN" and inside["value"] == targets["in"]["value"] and "value_basis" not in inside
     assert "value_basis" not in targets["in"]
+
+
+def test_a_reading_on_an_element_is_marked_only_by_the_findings_of_the_beams_it_selects():
+    """The finding is on the lens, by the 1200 nm light alone: a reading that names the lens and the 1000 nm source is not
+    marked, as the declared target of the same selection is not."""
+    document = _two_lines()
+    lens = next(c["instance_id"] for c in document["components"] if c["instance_id"] not in ("SRC", "IN"))
+    document["targets"] = [{"target_id": name, "metric": "power_W", "device_instance_id": lens, "observation_id": "image", "source_id": source,
+                            "minimum": 0.0} for name, source in (("out", "SRC"), ("in", "IN"))]
+    asked = [reading(name, "power_W", device_instance_id=lens, observation_id="image", source_id=source)
+             for name, source in (("out", "SRC"), ("in", "IN"))]
+    asked.append(reading("in_line", "power_W", device_instance_id=lens, observation_id="image", wavelength_nm=1000.0))
+    asked.append(reading("out_line", "power_W", device_instance_id=lens, observation_id="image", wavelength_nm=1200.0))
+    reply = json_api.evaluate_project(document, ["readings", "requirements"], readings=asked)
+    assert reply["ok"], reply
+    (issue,) = reply["model_scope_issues"]
+    assert issue["affected_target_ids"] == ["out"] and issue["affected_element_ids"] == [lens]
+    assert issue["affected_element_beams"] == [{"instance_id": lens, "source_id": "SRC", "wavelength_nm": 1200.0}]
+    states = {r["reading_id"]: r["quantity"]["state"] for r in reply["readings"]}
+    assert states == {"out": "OUT_OF_MODEL_SCOPE", "in": "KNOWN", "in_line": "KNOWN", "out_line": "OUT_OF_MODEL_SCOPE"}
+    # a finding's row of an earlier Engine names no beams: every reading on the element is marked, never one too few
+    evaluation = EvaluationSession().evaluate(document, ("readings", "requirements"))
+    from os_optics.contracts.project import Target
+    from os_optics.local.validity import reading_scope_checks
+
+    inside = Target(target_id="in", metric="power_W", device_id=lens, observation_id="image", source_id="IN", minimum=0.0)
+    rows = [i.as_dict() for i in evaluation.model_scope_issues]
+    numerical = evaluation.request.configuration.numerical
+    assert reading_scope_checks(inside, rows, evaluation.result, numerical) == ()
+    earlier = [{k: v for k, v in row.items() if k != "affected_element_beams"} for row in rows]
+    assert [code for code, _ in reading_scope_checks(inside, earlier, evaluation.result, numerical)] == [OUTSIDE]
+
+
+def _crossed_sources(angle_deg: float, declared: bool) -> dict:
+    """Two equal, mutually incoherent 633 nm lasers that cross on a plane at ``angle_deg``."""
+    half = math.radians(angle_deg) / 2.0
+    lasers = [source(name, position=(-100.0 * math.cos(half), -side * 100.0 * math.sin(half), 0.0),
+                     quaternion=quat_multiply(turn_about_z(math.cos(half / 2.0), side * math.sin(half / 2.0)), ALONG_X), wavelength_nm=633.0, power_w=1e-3, waist_mm=1.0)
+              for name, side in (("A", 1.0), ("B", -1.0))]
+    document = project(lasers, [plane("P", (0.0, 0.0, 0.0), radius_mm=20.0)])
+    if declared:
+        document["targets"] = [{"target_id": r["reading_id"], "metric": r["metric"], "observation_id": "P", "source_id": "A",
+                                "source_id_b": "B", "minimum": 0.0} for r in PAIR]
+    return document
+
+
+PAIR = [reading(metric, metric, observation_id="P", source_id="A", source_id_b="B")
+        for metric in ("beam_crossing_angle_deg", "fringe_period_nm", "fringe_visibility", "intensity_balance")]
+
+
+def test_a_pair_reading_of_two_sources_no_target_pairs_reads_the_declared_targets_value(tmp_path):
+    angle = 1.0
+    alone = EvaluationSession().evaluate(_crossed_sources(angle, declared=False), ("complete",), readings=PAIR)
+    declared = EvaluationSession().evaluate(_crossed_sources(angle, declared=True), ("complete",), readings=PAIR)
+    assert not alone.result.interference and len(declared.result.interference) == 1  # (the run lists what its targets pair)
+    answers = by_id(alone.readings)
+    assert not [a.refusal for a in alone.readings if a.refusal is not None]
+    assert [a.model_dump() for a in alone.readings] == [a.model_dump() for a in declared.readings]
+    assert answers["beam_crossing_angle_deg"].quantity.state is QuantityState.KNOWN
+    assert answers["beam_crossing_angle_deg"].quantity.value == pytest.approx(angle, rel=1e-9)
+    assert answers["fringe_period_nm"].quantity.value == pytest.approx(633.0 / (2.0 * math.sin(math.radians(angle) / 2.0)), rel=1e-9)
+    # independent sources form no lasting fringe: the visibility is 0
+    assert answers["fringe_visibility"].quantity.value == 0.0 and answers["fringe_visibility"].quantity.state is QuantityState.KNOWN
+    # the reading leaves the evaluation's own pairs as they were, and asked with others it changes none of them
+    plain = EvaluationSession().evaluate(_crossed_sources(angle, declared=False), ("complete",))
+    assert plain.result.interference == alone.result.interference and plain.result.incoherent_pairs == alone.result.incoherent_pairs
+    one = EvaluationSession().evaluate(_crossed_sources(angle, declared=False), ("complete",), readings=PAIR[:1])
+    assert one.readings[0].model_dump() == alone.readings[0].model_dump()
+    # a run reads the same
+    out = tmp_path / "run"
+    run(_crossed_sources(angle, declared=False), output_dir=out)
+    rows = {r["reading_id"]: r["quantity"] for r in load_run(out).readings(PAIR)}
+    assert rows["beam_crossing_angle_deg"]["value"] == pytest.approx(angle, rel=1e-9) and rows["fringe_visibility"]["value"] == 0.0
 
 
 def test_python_the_json_api_and_the_cli_give_the_same_answers(tmp_path, capsys):

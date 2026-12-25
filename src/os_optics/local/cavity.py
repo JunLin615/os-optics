@@ -1615,7 +1615,7 @@ def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float)
     if project.control_spec is None:  # (the other sources' light is not needed: traced alone)
         kept = tuple(c for c in project.components if c.instance_id == source_id or (c.source is None and c.emitter is None))
         request = request.model_copy(update={"project": project.model_copy(update={"components": kept, "targets": ()})})
-    result, ray_paths = validate_with_ray_paths(request)
+    result, ray_paths = validate_with_ray_paths(request, patterns=layout.lowered.patterns)
     roots = [path for path in result.paths if path.source_id == source_id and path.parent_path_id is None]
     own = f"{first.instance_id}/"
     reached = [path for path in roots if path.termination == BLOCKED_BACK and (path.termination_surface_id or "").startswith(own)
@@ -1627,7 +1627,7 @@ def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float)
                 met.append(event)
     arriving = sum_left([path.final_power_W for path in reached])
     arrives = bool(roots) and len(reached) == len(roots)
-    ends = sorted({f"{path.termination} at {path.termination_surface_id}" for path in roots if path not in reached}) or (["no traced path"] if not roots else [])
+    ends = sorted({f"{path.termination} at {path.termination_surface_id}" for path in roots if path not in reached}) or ([ray_paths.message or "no traced path"] if not roots else [])
     record = {"emitted_W": emitted, "arriving_W": arriving, "path_ids": [path.path_id for path in reached],
               "lineage": list(reached[0].lineage) if reached else [], "met": list(met)}
     if ends:

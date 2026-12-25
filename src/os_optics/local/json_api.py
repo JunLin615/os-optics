@@ -57,7 +57,8 @@ handle this runtime does not hold is refused with ``EVALUATION_HANDLE_UNKNOWN`` 
 memory: a restarted host process holds none.
 
 Modulator patterns: a Project whose modulator shows a ``FILE`` pattern (``os_optics.local.patterns``) needs the pattern
-file's bytes. ``check_project``, ``run_project``, ``evaluate_project`` and ``prepare_evaluation`` take them as
+file's bytes. ``check_project``, ``run_project``, ``evaluate_project``, ``prepare_evaluation``, ``linear_optical_network``,
+``thermal_sweep`` and the ``workspace_*`` calls that check or run the Project take them as
 ``pattern_files``, the ``{file name: bytes}`` file map of the call (from a Python host ``check_project`` and
 ``evaluate_project`` also take ``pattern_dir``, and a Project given as a file path finds them in its directory); a missing, altered or unsuitable file is refused with its
 ``MODULATOR_PATTERN_*`` code, and ``run_project`` returns each pattern file among its run ``files``.
@@ -302,9 +303,9 @@ changes nothing: ``{"ok": False, "error": {"code": "WORKSPACE_OPERATION_REFUSED"
   ``workspace_update_project(workspace, {project})`` (-> ``result``: ``removed_group_members``,
   ``removed_instance_members``: deleted instance members, which their instances keep as edits,
   ``restored_instance_members``: deleted members added back), ``workspace_batch(workspace, {operations: [{kind,
-  request, module}]})``;
+  request, module}]})``; each of these takes the Project's modulator pattern files as a last argument, ``pattern_files``;
 * ``workspace_export_module(workspace, descriptor)`` -> ``{"ok", "module", "module_digest"}``;
-* ``workspace_run(workspace, options=None)`` (``{view_settings, include_files}``) -> ``{"ok", "workspace",
+* ``workspace_run(workspace, options=None, pattern_files=None)`` (``{view_settings, include_files}``) -> ``{"ok", "workspace",
   "workspace_digest", "status", "validation", "summary", "local_validation", "files"?}``;
   ``workspace_record_validation(workspace, {local_validation, design_projection_hash})`` records a run made elsewhere;
 * ``workspace_status(workspace)`` -> ``{"ok", "status"}`` (validations with ``CURRENT`` / ``HISTORICAL`` freshness and
@@ -340,6 +341,7 @@ from ..interop import entry_ids as interop_entry_ids
 from ..interop import interop_catalog as _interop_catalog
 from ..interop import interop_entry as _interop_entry
 from ..composition.json_wrappers import (  # noqa: F401  (the composition calls of this API)
+    PATTERN_FUNCTIONS,
     WORKSPACE_FUNCTIONS,
     workspace_batch,
     workspace_export_module,
@@ -467,7 +469,7 @@ api_method = API_METHODS.method
 for _name, _function in WORKSPACE_FUNCTIONS.items():
     if _function.__name__ != _name:  # pragma: no cover - the composition table names each function by its own name
         raise RuntimeError(f"WORKSPACE_FUNCTIONS names {_function.__name__} {_name}")
-    API_METHODS.add(_function, "workspace")
+    API_METHODS.add(_function, "workspace", file_map="pattern_files" if _name in PATTERN_FUNCTIONS else None)
 LOCAL_RUN_ERROR = "LOCAL_RUN_ERROR"
 ASSEMBLY_PACKAGE_INVALID = "ASSEMBLY_PACKAGE_INVALID"
 ASSEMBLY_SCHEMA_KIND = "assembly-validation"
@@ -3039,9 +3041,9 @@ def _engine_request_document(document: Any) -> Any:
     return None
 
 
-@api_method("analysis")
-def linear_optical_network(document: Any, options: Any = None, configuration_id: str | None = None, *,
-                           catalog: Any = None, pattern_files: Any = None, pattern_dir: Any = None) -> dict[str, Any]:
+@api_method("analysis", file_map="pattern_files")
+def linear_optical_network(document: Any, options: Any = None, configuration_id: str | None = None, pattern_files: Any = None, *,
+                           catalog: Any = None, pattern_dir: Any = None) -> dict[str, Any]:
     """The linear optical network of a Project (module docstring): ``{"ok": True, "network", "contract_hash"}``.
 
     ``document``: a Project document (as ``check_project`` takes it) or an Engine request; ``options``: ``{"wavelength_nm",
@@ -3049,9 +3051,9 @@ def linear_optical_network(document: Any, options: Any = None, configuration_id:
     of the one the Project pins (Python hosts; the browser installs its catalog with ``install_catalog``);
     ``configuration_id`` (``project network --configuration``): the configuration to export, of a Project that declares
     configurations (named in the reply as ``configuration_id``; ``CONFIGURATION_UNKNOWN`` for an id it does not declare);
-    the export equals that of the configured Project given as a Project of its own. ``pattern_files`` / ``pattern_dir``
-    (Python hosts; ``project network --pattern-dir``): where the Project's ``FILE`` modulator patterns are read from, as
-    for ``check_project`` (a Project given as a file path finds them beside it)."""
+    the export equals that of the configured Project given as a Project of its own. ``pattern_files``
+    (``{file name: bytes}``) and ``pattern_dir`` (Python hosts; ``project network --pattern-dir``): where the Project's ``FILE``
+    modulator patterns are read from, as for ``check_project`` (a Project given as a file path finds them beside it)."""
 
     from ..network import NetworkExportError
     from .network import export_linear_optical_network, export_request_network
@@ -3148,15 +3150,17 @@ def paraxial_analysis(document: Any, request: Any, *, catalog: Any = None) -> di
         return _error(exc.problems)
 
 
-@api_method("analysis")
-def thermal_sweep(document: Any, request: Any, *, catalog: Any = None) -> dict[str, Any]:
-    """One design at stated temperatures (module docstring; ``os_optics.local.thermal``)."""
+@api_method("analysis", file_map="pattern_files")
+def thermal_sweep(document: Any, request: Any, pattern_files: Any = None, *, catalog: Any = None, pattern_dir: Any = None) -> dict[str, Any]:
+    """One design at stated temperatures (module docstring; ``os_optics.local.thermal``). ``pattern_files``: ``{file name: bytes}`` of
+    the Project's ``FILE`` modulator patterns, which an evaluation at each temperature reads (``check_project``)."""
 
     from .thermal import ThermalError
     from .thermal import thermal_sweep as analyse
 
     try:
-        sweep = analyse(document, request, catalog=catalog)
+        files, pattern_dir = _pattern_sources(pattern_files, document, pattern_dir)
+        sweep = analyse(document, request, catalog=catalog, pattern_files=files, pattern_dir=pattern_dir)
     except ThermalError as exc:
         return {"ok": False, "error": exc.as_dict()}
     except EvaluationPlanError as exc:

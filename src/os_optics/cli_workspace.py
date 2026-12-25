@@ -94,6 +94,20 @@ def _common(parser: argparse.ArgumentParser, *, writes: bool = True) -> None:
     parser.add_argument("--json", action="store_true", help="print the whole reply, including the workspace")
 
 
+def _patterns_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--pattern-dir", metavar="DIR", help="the directory holding the FILE modulator patterns of the Project (.npy files named "
+                        "by modulator_pattern.file_name; default: the workspace file's directory)")
+
+
+def _pattern_dir(args: argparse.Namespace) -> Path | None:
+    """Where a command reads the Project's ``FILE`` modulator patterns: ``--pattern-dir``, else the workspace file's directory
+    (``None`` for a workspace read from standard input)."""
+
+    if args.pattern_dir:
+        return Path(args.pattern_dir)
+    return None if args.workspace == "-" else Path(args.workspace).parent
+
+
 def _selector_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--ids", help="comma-separated component / observation ids")
     parser.add_argument("--group", action="append", default=[], help="an editing group (repeat for several)")
@@ -142,6 +156,7 @@ def register(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
 
     p_import = sub.add_parser("import", help="import a module as a new instance", epilog=WORKSPACE_EPILOG)
     _common(p_import)
+    _patterns_arg(p_import)
     p_import.add_argument("module", help="the module file (a workspace written by 'workspace export', or a Project)")
     p_import.add_argument("--key", help="the new instance's key (lowercase letters, digits, '_'; at most 24)")
     p_import.add_argument("--position", metavar="X,Y,Z", help="where the module's design-frame origin goes (mm)")
@@ -160,6 +175,7 @@ def register(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
 
     p_transform = sub.add_parser("transform", help="move / rotate a selection as one rigid body", epilog=WORKSPACE_EPILOG)
     _common(p_transform)
+    _patterns_arg(p_transform)
     _selector_args(p_transform)
     p_transform.add_argument("--translate", metavar="X,Y,Z", help="translation (mm) in the frame's axes")
     p_transform.add_argument("--axis", metavar="X,Y,Z", help="rotation axis in the frame's axes")
@@ -178,6 +194,7 @@ def register(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
 
     p_replace = sub.add_parser("replace", help="replace an instance with another revision of its module", epilog=WORKSPACE_EPILOG)
     _common(p_replace)
+    _patterns_arg(p_replace)
     p_replace.add_argument("key", help="the instance to replace")
     p_replace.add_argument("module", help="the new module file")
     p_replace.add_argument("--discard-edits", action="store_true", help="replace even if the instance or an instance nested in it was edited since its import (members changed, deleted or added)")
@@ -187,6 +204,7 @@ def register(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
     p_update = sub.add_parser("update-project", help="replace the workspace's Project by an edited revision of it",
                               epilog=WORKSPACE_EPILOG)
     _common(p_update)
+    _patterns_arg(p_update)
     p_update.add_argument("project", nargs="?", help="the edited Project file (or a workspace file: its Project); groups drop the objects it no "
                                           "longer has, and an instance member it no longer has stays recorded as deleted (an edit "
                                           "of its instance)")
@@ -194,6 +212,7 @@ def register(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
 
     p_batch = sub.add_parser("batch", help="apply several operations atomically", epilog=WORKSPACE_EPILOG)
     _common(p_batch)
+    _patterns_arg(p_batch)
     p_batch.add_argument("operations", help="JSON file: [{kind, request, module?}, ...] (module: a JSON document or a file path)")
 
     p_export = sub.add_parser("export", help="write the workspace as a reusable module", epilog=WORKSPACE_EPILOG)
@@ -209,6 +228,7 @@ def register(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
 
     p_run = sub.add_parser("run", help="run the whole system and record its validation", epilog=WORKSPACE_EPILOG)
     _common(p_run, writes=False)
+    _patterns_arg(p_run)
     p_run.add_argument("--out-dir", help="write the run directory here")
     p_run.add_argument("-o", "--out", help="write the workspace with the new validation here instead of rewriting WORKSPACE")
     add_status_contract_argument(p_run)
@@ -294,7 +314,7 @@ def _apply(args: argparse.Namespace, ws: Any) -> tuple[Any, dict[str, Any], str]
         for name in ("label", "group_id", "catalog_binding"):
             if getattr(args, name):
                 request[name] = getattr(args, name)
-        return J.workspace_import(ws, _json_file(args.module, "module"), request), request, "import"
+        return J.workspace_import(ws, _json_file(args.module, "module"), request, pattern_dir=_pattern_dir(args)), request, "import"
     if command_name == "transform":
         selector = _selector(args)
         if selector is not None:
@@ -312,7 +332,7 @@ def _apply(args: argparse.Namespace, ws: Any) -> tuple[Any, dict[str, Any], str]
             request["frame"] = _ref(args.frame, "--frame", ("design",))
         if args.pivot:
             request["pivot"] = _ref(args.pivot, "--pivot", ("frame_origin", "selection_centroid"))
-        return J.workspace_transform(ws, request), request, "transform"
+        return J.workspace_transform(ws, request, pattern_dir=_pattern_dir(args)), request, "transform"
     if command_name == "group":
         request["group_id"] = args.group_id
         selector = _selector(args)
@@ -330,7 +350,7 @@ def _apply(args: argparse.Namespace, ws: Any) -> tuple[Any, dict[str, Any], str]
         if args.discard_edits:
             request["discard_edits"] = True
         _fixture_options(args, request)
-        return J.workspace_replace_instance(ws, _json_file(args.module, "module"), request), request, "replace"
+        return J.workspace_replace_instance(ws, _json_file(args.module, "module"), request, pattern_dir=_pattern_dir(args)), request, "replace"
     if command_name == "update-project":
         if bool(args.project) == bool(args.ops):
             raise _Usage("update-project takes either a Project file or --ops FILE")
@@ -341,7 +361,7 @@ def _apply(args: argparse.Namespace, ws: Any) -> tuple[Any, dict[str, Any], str]
             if isinstance(operations, dict) and set(operations) == {"ops"}:
                 operations = operations["ops"]
             edited = J.update_project(load_workspace(ws).project.payload(), operations,
-                                      {"require_check": True} if request.get("require_check") is True else None)
+                                      {"require_check": True} if request.get("require_check") is True else None, pattern_dir=_pattern_dir(args))
             if not edited["ok"]:
                 return edited, request, "update-project"
             project = edited["project"]
@@ -350,7 +370,7 @@ def _apply(args: argparse.Namespace, ws: Any) -> tuple[Any, dict[str, Any], str]
         if isinstance(project, dict) and project.get("schema") == "opensci.optical_workspace":
             project = project.get("project")
         request["project"] = project
-        return J.workspace_update_project(ws, request), request, "update-project"
+        return J.workspace_update_project(ws, request, pattern_dir=_pattern_dir(args)), request, "update-project"
     operations = _json_file(args.operations, "operations")
     if not isinstance(operations, list):
         raise _Usage("the operations file holds a JSON list of {kind, request, module?}")
@@ -358,7 +378,7 @@ def _apply(args: argparse.Namespace, ws: Any) -> tuple[Any, dict[str, Any], str]
         if isinstance(op, dict) and isinstance(op.get("module"), str):
             op["module"] = _module_document(op["module"])
     request["operations"] = operations
-    return J.workspace_batch(ws, request), request, "batch"
+    return J.workspace_batch(ws, request, pattern_dir=_pattern_dir(args)), request, "batch"
 
 
 def _fixture_options(args: argparse.Namespace, request: dict[str, Any]) -> None:
@@ -440,7 +460,7 @@ def _run(args: argparse.Namespace, ws: Any) -> int:
 
     contract = getattr(args, "status_contract", None) or DEFAULT_STATUS_CONTRACT  # (resolved by cli.py, with the environment)
     try:
-        new_ws, run, entry = run_workspace(ws, output_dir=args.out_dir)
+        new_ws, run, entry = run_workspace(ws, output_dir=args.out_dir, pattern_dir=_pattern_dir(args))
     except CompositionError as exc:
         _out({"ok": False, "error": exc.as_dict(), "workspace_digest": exc.workspace_digest})
         return REFUSED

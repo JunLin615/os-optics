@@ -160,6 +160,11 @@ Every changing operation either applies completely or is refused with structured
   part of the operation, so a retry under the same op id is answered from the journal with or without it. `workspace
   batch` applies several operations as one: its final state is checked, so its steps may pass through overlapping
   arrangements also when the check is required.
+* The check, and `workspace run`, read the `FILE` modulator patterns of the Project (`modulator_pattern.file_name`) from
+  the workspace file's directory or from `--pattern-dir DIR`; a JSON host passes them as `pattern_files` (`{file name:
+  bytes}`), a Python caller as `pattern_files` or `pattern_dir`. A workspace holds no pattern file, and the check names a
+  missing one (`MODULATOR_PATTERN_MISSING`). They are not part of the operation: a retry is answered from the journal
+  whatever files it is given.
 * `workspace replace KEY MODULE` swaps an instance for another revision of its module at the same placement and keeps
   group memberships by source id; the instances it brought in from a composed module are replaced with it. Any instance
   can be replaced, also one of several instances of the same module. It is refused (`INSTANCE_EDITED`, listing the
