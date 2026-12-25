@@ -21,6 +21,7 @@ import random
 import pytest
 
 from os_optics import builders as B
+from os_optics.config import NumericalConfig
 from os_optics.contracts import ProjectSnapshot, Target
 from os_optics.contracts.materials import ConstantIndexMaterial
 from os_optics.validation import closed_returns, pipeline, resonance
@@ -292,6 +293,59 @@ def test_light_a_lens_holds_exceeds_the_count_and_leaves_its_faces_without_a_bou
     assert status["u-L"] == "INDETERMINATE"
 
 
+def _thick_lens_met_at(point, along_deg: float):
+    """A biconvex lens of 8 mm radii whose front face a ray at ``along_deg`` to the x axis meets at ``point``, 6.21 mm off its axis
+    and 40.25 deg to it: the ray goes in and runs around under the faces, each time beyond the critical angle."""
+    radius, thickness, height, feed = 8.0, 12.4, 6.21, 40.25
+    turn = math.radians(along_deg - feed)
+    axis, across = (math.cos(turn), math.sin(turn), 0.0), (-math.sin(turn), math.cos(turn), 0.0)
+    met = radius - math.sqrt(radius * radius - height * height) - thickness / 2.0  # (along the axis from the lens's middle)
+    middle = tuple(point[i] - met * axis[i] - height * across[i] for i in range(3))
+    return _lens("L", 0.0, radius, -radius, thickness, 6.4, position=middle, axis=axis)
+
+
+@pytest.mark.parametrize("fold", ("none", "mirror", "coated mirror", "splitter"))
+def test_a_fold_before_a_lens_hides_no_light_the_lens_holds(fold):
+    """The reflection a window of 1e-9 leaves out reaches a lens that holds it, straight or through a fold: its faces take several
+    times the count, and the run gives them no bound."""
+    half = math.sqrt(0.5)
+    window = B.window("W", position=(0.0, 0.0, 0.0), axis=(half, -half, 0.0), thickness_mm=3.0, clear_radius_mm=12.7, material="GLASS")
+    window = _coat(window, _constant(1e-9))
+    mirror = B.mirror_for_reflection("M", position=(0.0, 30.0, 0.0), d_in=(0.0, 1.0, 0.0), d_out=(1.0, 0.0, 0.0))
+    folds = {"none": (), "mirror": (mirror,), "coated mirror": (_coat(mirror, _constant(0.99)),),
+             "splitter": (B.npbs("M", position=(0.0, 30.0, 0.0), normal=(half, -half, 0.0)),)}[fold]
+    lens = _thick_lens_met_at((30.0, 30.0, 0.0), 0.0) if folds else _thick_lens_met_at((0.0, 30.0, 0.0), 90.0)
+    project = _project(_laser((-50.0, 0.0, 0.0), (1.0, 0.0, 0.0)), window, *folds, lens)
+    tree = _RayTree(project)
+    reference: dict[str, float] = {}
+    for k in range(-20, 21):
+        for sid, value in tree.arrivals([0.05 * k, 5.0, 0.0], [0.0, 1.0, 0.0], 1.0, 1e-3).items():
+            reference[sid] = max(reference.get(sid, 0.0), value)
+    assert max(reference[sid] / tree.count(sid) for sid in ("L/front", "L/back")) > 1.2
+    result = run(_rated(project))
+    bounds = _bounds(result)
+    assert bounds["L/front"] is None and bounds["L/back"] is None
+    assert {i.location for i in _withheld(result) if i.numerical_context["cause"] == "LIGHT_HELD_IN_LENS"} == {"surface:L/front", "surface:L/back"}
+
+
+def test_light_a_prism_turns_into_a_lens_is_followed():
+    """The entrance face's transmission, left out of the trace, is turned by total internal reflection in a right-angle prism and
+    reaches a lens that holds it."""
+    from test_solid_folds import LAMBDA, _solid
+
+    prism = _solid("right_angle")
+    tree = _RayTree(prism, LAMBDA)
+    p, d = tree.beam(0)[0]
+    while (found := tree.hit(p, d)) is not None:
+        _, k, x = found
+        p, d = x, tree.onward(k, x, d)[-1][0]  # (the transmission, or the total reflection)
+    lens = _thick_lens_met_at([p[i] + 30.0 * d[i] for i in range(3)], math.degrees(math.atan2(d[1], d[0])))
+    project = prism.model_copy(update={"components": (*prism.components, lens), "materials": (*prism.materials, GLASS)})
+    result = run(_rated(project, LAMBDA), numerical=NumericalConfig(negligible_power_fraction=0.97))
+    held = [i for i in _withheld(result) if i.numerical_context["cause"] == "LIGHT_HELD_IN_LENS"]
+    assert {i.location for i in held} == {"surface:L/front", "surface:L/back"}
+
+
 def test_a_surface_beside_a_lens_that_holds_light_keeps_its_bound(monkeypatch):
     """A strong biconcave lens, whose ghosts pass the critical angle, before a window: the window's bound is what it is without the
     screen, and holds the ray tree's sum at it."""
@@ -384,6 +438,12 @@ def _chain_count(amplitudes) -> float:
     return max(2.0, math.sqrt(2.0) * paths) * pairs
 
 
+def _row_gain(row) -> float:
+    """The field the strongest closed trail of three faces of a row keeps per round: from one end face to the middle one, back, on
+    to the other end and back, so it takes one of the two ends twice."""
+    return max((a * b * c * max(a, c) for a, b, c in itertools.combinations(row, 3)), default=0.0)
+
+
 def test_a_row_of_coated_lens_faces_is_held_by_the_pairs_and_the_open_paths():
     """Every row whose strongest closed trail keeps at most ``HELD_ROUND_GAIN`` of the field: the count exceeds the field of the row at
     resonance for up to 40 faces, of equal and of mixed reflectances. A stronger row can exceed it, and is a closed return."""
@@ -397,10 +457,13 @@ def test_a_row_of_coated_lens_faces_is_held_by_the_pairs_and_the_open_paths():
                 row[k] = rng.choice((0.5, 0.9, 0.995))
             rows.append(row)
         for row in rows:
-            strongest = sorted(row, reverse=True)[:3]
-            if n > 2 and strongest[0] ** 2 * strongest[1] * strongest[2] > closed_returns.HELD_ROUND_GAIN:
+            if _row_gain(row) > closed_returns.HELD_ROUND_GAIN:
                 continue
             assert _worst_chain_field(row) <= _chain_count(row), row
+    # (the nearest found by a random search over rows at the limit: weak faces between two strong ones, 0.78 of the count)
+    near = [0.9847, 0.2974, 0.2974, 0.2974, 0.2974, 0.9999]
+    assert 0.99 * closed_returns.HELD_ROUND_GAIN < _row_gain(near) < closed_returns.HELD_ROUND_GAIN
+    assert 0.7 * _chain_count(near) < _worst_chain_field(near) < _chain_count(near)
     strong = [0.995, 0.9, 0.99995]
     assert _worst_chain_field(strong) > _chain_count(strong)
 
