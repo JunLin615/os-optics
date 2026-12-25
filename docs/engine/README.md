@@ -2176,7 +2176,10 @@ board replacements, revision history, JSON API refusals and the drawing package.
 `set_hardware` (another `OS-MECH-*` or your own `USER-MECH-*` identity), `set_fixation`, `set_board`, `set_supply`,
 `set_purchase`, `set_mounting`, `rederive_chain`, `pin`, `declare_envelope` / `remove_envelope` (space reserved for a
 part of yours known only by its size), `rebind_catalogs` and `revert_to`. A derivation finding stays with its item
-through `set_purchase` and `pin`, and `revert_to` restores the target revision's. `--op-id ID` makes an edit replay safely,
+through `set_purchase` and `pin`, and `revert_to` restores the target revision's. `rebind_catalogs` evaluates a
+`MOUNT_NOT_FOUND` or `UNSUPPORTED_OPTIC_ORIENTATION` finding of an anchor optic again against the catalogs it binds
+(`rebound_findings` in `assembly_plan/ops.py`, `derive.chain_demotion`): it is kept as computed now, or dropped when a
+mount of the bound catalog holds the optic, which `set_mounting CHAIN` then mounts. `--op-id ID` makes an edit replay safely,
 `--expect-base DIGEST` refuses it when the head moved, `--require-check` refuses one that adds an error. Moving an optic
 edits the plan's Project, so a bound optics run reads `STALE` until `assembly plan run-optics plan --out RUN_DIR` runs it
 again on this computer (`--pattern-dir DIR`: the directory of the Project's `FILE` modulator patterns, which a plan does not hold). `derive --from plan` derives again, keeping item ids, supply, purchase choices and pinned
@@ -2245,7 +2248,8 @@ mountable optics already come from OpenSci. With no mountable optics, a `COMPONE
 suggests a possible Project change (`REPLACE_WITH_CATALOG_OPTIC`). Otherwise `remedy` is JSON `null`.
 The [imported plan tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_imported_project_plans.py)
 cover all four values. The printed commands can mount the optics by editing the drawn plan directly
-(`--expect-base`, `--require-check`, `set_supply` if needed and `set_mounting CHAIN`). The edit preserves the board,
+(`--expect-base`, `--require-check`, `rebind_catalogs` when the plan is bound to other catalogs than the draw's,
+`set_supply` if needed and `set_mounting CHAIN`), so the plan ends bound to the catalog its new hardware comes from. The edit preserves the board,
 table, recorded settings and bound run. Historical revisions get read-only commands and a draw of the head.
 Preview, view and the design BOM still work for these plans.
 

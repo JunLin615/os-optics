@@ -18,7 +18,10 @@ The derivation's findings (source DERIVE) about an item stay valid until an op c
 supplied: the items such an op touches are ``invalidated``. ``set_purchase`` and ``pin`` (``KEEPS_DERIVE_FINDINGS``)
 change only what is bought and what a later derive keeps, so the items they touch keep their findings. ``revert_to``
 makes the target revision's decisions the head and its DERIVE findings the known ones (``known_findings``); ops after it
-in the same call invalidate as usual.
+in the same call invalidate as usual. ``rebind_catalogs`` evaluates the known findings that say why the derivation placed a
+catalog optic as an anchor (``DEMOTION_CODES``) again against the catalogs it binds (``derive.chain_demotion``): such a
+finding is computed again, or dropped when a mount of the bound catalog now holds the optic (``set_mounting CHAIN`` or
+``derive --from`` then mounts it).
 
 Item ids are never renumbered: a re-placed chain keeps its ids, created items take the next number of their prefix,
 retired items are listed in ``retired_item_ids``.
@@ -32,12 +35,13 @@ from typing import Any
 
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from .contract import (CUSTOMER_TABLE_SKU, AssemblyPlanContentV1, AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1,
-                       CustomerTableV1, FindingSourceV1, FrameBasisV1, ItemIdentityKindV1, ItemPrefixV1, ItemRoleV1, MountingV1, OpResultV1,
-                       PlanOpErrorCode, PlanOriginV1, RangeKindV1, ROTATION_RANGE_KINDS, SupplyReasonV1, SupplyV1, content_payload,
+                       CustomerTableV1, FindingCheckV1, FindingSourceV1, FrameBasisV1, ItemIdentityKindV1, ItemPrefixV1, ItemRoleV1, MountingV1, OpResultV1,
+                       PlanFindingCodeV1, PlanOpErrorCode, PlanOriginV1, RangeKindV1, ROTATION_RANGE_KINDS, SupplyReasonV1, SupplyV1, content_payload,
                        item_id_parts, normalize_numbers)
 from .chain import SLOT_TOLERANCE_MM, ChainPlacement, board_holes, hole_xy, place_single_chain, replace_chain
-from .derive import ChainBuilder, pose_payload
-from .findings import carry_derive_findings
+from .derive import ChainBuilder, chain_demotion, pose_payload
+from .detail import DEMOTION_CODES
+from .findings import carry_derive_findings, make_finding
 from .interfaces import (board_view, chain_items, frame_pose, lab_pose_of_component, pose_of, recentre_footprint,
                          resolved_chains)
 from .kernel import ChainPins, KBoard, KHolder, KMount, KPost, table_board
@@ -78,8 +82,9 @@ def _purchase(supply: SupplyV1) -> dict[str, Any]:
 class EditOutcome:
     """What ``apply_ops`` produced: the next decisions (a payload), the Project, the op results, the items the ops
     touched or retired, the touched items whose DERIVE findings no longer hold (``invalidated``), the DERIVE findings the
-    edit starts from when they are not the base revision's (``known_findings``: a ``revert_to`` target's), the findings
-    the ops' own searches made (source DERIVE) and the USER documents to copy."""
+    edit starts from when they are not the base revision's (``known_findings``: a ``revert_to`` target's, or those a
+    ``rebind_catalogs`` evaluated again), the findings the ops' own searches made (source DERIVE) and the USER documents
+    to copy."""
 
     content: dict[str, Any]
     project: ProjectDocumentV2
@@ -649,6 +654,35 @@ def op_rebind_catalogs(edit: _Edit, op: Any) -> None:
     version = getattr(edit.context.catalog, "catalog_version", None)
     if version is not None:
         bindings["optical_catalog"]["catalog_version"] = version
+    edit.known_findings = rebound_findings(edit)
+
+
+def rebound_findings(edit: _Edit) -> tuple[Any, ...]:
+    """The known DERIVE findings once the edit's catalogs are bound (module docstring): a demotion finding
+    (``DEMOTION_CODES``) on an anchor optic is evaluated again with ``derive.chain_demotion`` against the context's catalogs
+    and kept as computed now, or dropped when a mount of the bound catalog holds the optic. Every other known finding,
+    and a demotion finding whose optic the context gives no Project component or mechanics for, is kept as it is."""
+
+    known = edit.known_findings if edit.known_findings is not None else tuple(
+        f for f in getattr(edit.base, "findings", ()) if f.source is FindingSourceV1.DERIVE)
+    model = edit.model
+    out: list[Any] = []
+    for finding in known:
+        item = model.item(finding.item_ids[0]) if finding.code.value in DEMOTION_CODES and len(finding.item_ids) == 1 else None
+        component = None if item is None else edit.context.component(item.design_instance_id)
+        mechanics = None if item is None else edit.context.optic_mechanics(item)
+        if (item is None or item.role is not ItemRoleV1.OPTIC or item.mounting is not MountingV1.ANCHOR
+                or item.identity.opensci_sku is None or component is None or mechanics is None):
+            out.append(finding)
+            continue
+        demotion = chain_demotion(component, item.identity.opensci_sku, mechanics, edit.context.kcatalog)
+        if demotion is not None:
+            out.append(make_finding(PlanFindingCodeV1(demotion[0]), (item.item_id,), check=FindingCheckV1.DERIVE,
+                                    source=FindingSourceV1.DERIVE, details=demotion[1]))
+    kept: dict[str, Any] = {}
+    for finding in out:
+        kept.setdefault(finding.finding_id, finding)
+    return tuple(kept.values())
 
 
 def op_declare_envelope(edit: _Edit, op: Any) -> None:
@@ -766,7 +800,8 @@ def apply_ops(base: AssemblyPlanContentV1 | AssemblyPlanRevisionV1, project: Pro
 
 def carried_findings(base: AssemblyPlanRevisionV1, outcome: EditOutcome) -> list[Any]:
     """The DERIVE findings the next revision of ``base`` carries after ``outcome``: the known ones (the base revision's,
-    or a ``revert_to`` target's) that name no invalidated or retired item, then those the ops' own searches made."""
+    a ``revert_to`` target's, or those a ``rebind_catalogs`` evaluated again) that name no invalidated or retired item,
+    then those the ops' own searches made."""
 
     known = base.findings if outcome.known_findings is None else outcome.known_findings
     return [*carry_derive_findings(known, outcome.invalidated, outcome.retired), *outcome.derive_findings]

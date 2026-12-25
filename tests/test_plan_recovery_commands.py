@@ -44,6 +44,7 @@ BREADBOARDS = {i["opensci_sku"] for i in fixture_document()["identities"] if i["
 TABLE_FLAGS = ["--customer-table", "600", "600", "--table-pitch-mm", "25", "--table-edge-offset-mm", "12.5", "--table-thread", "M6"]
 SUPPLY = {"op": "set_supply", "item_id": "opt-1", "supply": "OPENSCI"}
 CHAIN = {"op": "set_mounting", "item_id": "opt-1", "mounting": "CHAIN"}
+REBIND = {"op": "rebind_catalogs"}
 MOVE = {"op": "move_optic", "item_id": "opt-1", "delta_design_mm": [10.0, 0.0, 0.0]}
 
 
@@ -293,7 +294,7 @@ def test_a_head_recovery_followed_after_the_head_moved_keeps_the_newer_head(tmp_
     assert item(r3, "opt-1")["placement"]["pose_in_lab"] == item(r2, "opt-1")["placement"]["pose_in_lab"]
     assert board(r3)["identity"]["opensci_sku"] == TABLE
     # an OpenSci-supplied anchor (the mechanical document it was derived with holds no mount for the lens): its entry
-    # has no ops, the guarded edit only mounts it
+    # has no ops; the guarded edit binds the drawing's mechanical document, whose mount it uses (#161), and mounts it
     anchor = derive_focus(tmp_path, "anchor", mechanical=(mirror_mount_only,))
     fresh = (tmp_path / "anchor-copy").as_posix()
     shutil.copytree(anchor, fresh)
@@ -302,7 +303,7 @@ def test_a_head_recovery_followed_after_the_head_moved_keeps_the_newer_head(tmp_
         assert code == 65 and drawn["error"]["details"]["mountable"] == [{"item_id": "opt-1", "ops": []}]
         edit = drawn["next_argv"][0]
         assert edit == [*PLAN, "edit", command_path(target), *inputs(), "--expect-base", shown(target)["content_digest"],
-                        "--require-check", "--op", json.dumps(CHAIN)]
+                        "--require-check", "--op", json.dumps(REBIND), "--op", json.dumps(CHAIN)]
         if target == anchor:  # replayed after a move: refused, the move survives
             code, _ = run(*PLAN[1:], "edit", target, "--op", json.dumps(MOVE), *mech())
             moved = shown(target)
@@ -316,7 +317,9 @@ def test_a_head_recovery_followed_after_the_head_moved_keeps_the_newer_head(tmp_
             code, doc = follow(argv, tmp_path, DRAWING_DIR=str(tmp_path / "anchor-drawing"))
             assert code in (0, 2), (argv, doc)
         after = shown(target)
-        assert item(after, "opt-1")["mounting"] == "CHAIN" and "MOUNT_NOT_FOUND" not in {f["code"] for f in after["findings"]}
+        codes = {f["code"] for f in after["findings"]}
+        assert item(after, "opt-1")["mounting"] == "CHAIN" and "MOUNT_NOT_FOUND" not in codes
+        assert "CATALOG_BINDING_CHANGED" not in codes and before["bindings"]["mechanical"] != after["bindings"]["mechanical"]
         assert board(after)["identity"] == board(before)["identity"]
 
 

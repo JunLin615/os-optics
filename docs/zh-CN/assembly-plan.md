@@ -145,7 +145,7 @@ os-optics assembly plan edit plan --op '{"op": "move_optic", "item_id": "opt-2",
 
 `--require-check` 拒绝会新增错误或未知发现项的编辑。`--op-id ID` 为编辑命名：用同一 ID 再次发送相同操作时直接从日志返回，不写入任何内容；同一 ID 配不同操作则被拒绝。`--expect-base DIGEST` 在头版本已不是你读到的修订版时拒绝编辑。被拒绝的编辑不写入任何内容，以 65 退出。
 
-推导得到的发现项（例如 `MOUNT_NOT_FOUND`）会一直保留在其部件上，直到某个操作改变该部件的放置、夹持或供应方式：`set_purchase` 和 `pin` 会保留它们。`revert_to` 会连同目标修订版的决定一起恢复该修订版记录的发现项。要清除这类发现项，请安装能夹持该部件的硬件，或用 `--from` 重新推导方案。
+推导得到的发现项（例如 `MOUNT_NOT_FOUND`）会一直保留在其部件上，直到某个操作改变该部件的放置、夹持或供应方式：`set_purchase` 和 `pin` 会保留它们。`revert_to` 会连同目标修订版的决定一起恢复该修订版记录的发现项。`rebind_catalogs` 会按新绑定的目录重新检查 `MOUNT_NOT_FOUND` 和不受支持的朝向：仍然成立的发现项保留；新目录中有能夹持该元件的安装座时则移除该发现项，之后可用 `CHAIN` 执行 `set_mounting` 安装该元件。要清除这类发现项，请安装能夹持该部件的硬件，或用 `--from` 重新推导方案。
 
 移动光学元件会改变 Project，因此绑定到方案的光学结果失效。编辑报告 `project_changed` 和 `run_freshness`，状态显示 `optics_results: STALE`。`os-optics assembly plan run-optics PLAN --out RUN_DIR` 在你的电脑上运行 Project 并绑定新的运行，结果重新变为 `CURRENT`。方案不保存调制器的图案文件（`.npy`）：用 `--pattern-dir DIR` 指定其所在目录。
 
@@ -179,7 +179,7 @@ os-optics assembly plan draw plan --out drawing             # 你的设计的装
 | `REPLACE_WITH_CATALOG_OPTIC` | 当前机械目录无法安装已有的光学元件。如果设计允许，可以把 Project 中的非目录组件换成可安装的目录光学元件，重新推导方案，并在使用前检查新的光学设计。 |
 | `null` | 根据当前项目和机械目录，暂时没有可推荐的操作。 |
 
-如果 `mountable` 列出了光学元件，命令行工具会先在内存中检查编辑方案是否可行。可行时，输出会依次给出 `edit` 和 `draw` 命令。编辑时，`set_supply` 按需修改供货方，`set_mounting` 用 `CHAIN` 将元件安装在原位。面包板、客户光学平台、记录的推导设置和绑定的光学运行都保持不变。`--require-check` 检查编辑结果，`--expect-base` 把编辑绑定到所绘的修订版。如果方案此后有变化，编辑会以 `BASE_CHANGED` 停止，不写入任何内容。重新运行 `draw` 即可得到当前的命令。
+如果 `mountable` 列出了光学元件，命令行工具会先在内存中检查编辑方案是否可行。可行时，输出会依次给出 `edit` 和 `draw` 命令。编辑时，`set_supply` 按需修改供货方，`set_mounting` 用 `CHAIN` 将元件安装在原位。如果方案绑定的目录与 `draw` 使用的目录不同，编辑会先执行 `rebind_catalogs`，使方案绑定到新硬件所来自的目录。面包板、客户光学平台、记录的推导设置和绑定的光学运行都保持不变。`--require-check` 检查编辑结果，`--expect-base` 把编辑绑定到所绘的修订版。如果方案此后有变化，编辑会以 `BASE_CHANGED` 停止，不写入任何内容。重新运行 `draw` 即可得到当前的命令。
 
 如果无法应用编辑，输出的命令会用原有设置把所绘的 Project 推导到单独的方案 `NEW_PLAN_DIR`，保留原方案。绘制较早的修订版（`--revision N`）时，只打印针对修订版 N 的只读命令和绘制最新修订版的命令。找不到匹配的安装座（`MOUNT_NOT_FOUND`）或朝向不受支持的光学元件不会得到安装命令。`preview`、`view` 和 `bom --design` 仍然可以展示该方案。图纸从不上传。`--locale zh-CN` 以简体中文绘图。
 

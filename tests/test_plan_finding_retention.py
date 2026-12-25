@@ -133,6 +133,38 @@ def test_each_op_reports_its_own_changes_after_a_revert_in_the_same_edit(tmp_pat
     assert (LENS, 2, "SPARE") in purchase_lines(plan, mirror)
 
 
+
+def test_rebinding_a_catalog_that_holds_the_lens_drops_the_mount_finding(tmp_path, inputs):
+    """#161: ``MOUNT_NOT_FOUND`` was computed against the mirror-only document; rebinding the full fixture (it has a lens
+    mount) evaluates it again and drops it, and nothing reports the old binding any more. The lens stays an anchor that
+    ``set_mounting CHAIN`` then mounts from the bound catalog."""
+
+    plan, first = derived(tmp_path, inputs)
+    (found, _, _), = mount_finding(first)
+    code, out = edit(plan, FULL, {"op": "rebind_catalogs"})
+    assert code == 0 and out["revision"] == 2 and mount_finding(out) == [], out
+    assert found in out["findings_resolved"] and out["ops"][0]["changed_items"] == []
+    assert "CATALOG_BINDING_CHANGED" not in {f["code"] for f in out["findings"]}
+    reopened(plan, FULL, out)
+    code, mounted = edit(plan, FULL, {"op": "set_mounting", "item_id": "opt-1", "mounting": "CHAIN"})
+    assert code == 0 and mount_finding(mounted) == [] and not any(f["code"] == "CATALOG_BINDING_CHANGED" for f in mounted["findings"])
+
+
+def test_rebinding_a_catalog_without_a_lens_mount_keeps_the_mount_finding(tmp_path, inputs):
+    """The finding is evaluated again, not dropped: a catalog that still has no mount for the lens keeps it (same id),
+    in the same edit after a revert_to too."""
+
+    plan, first = derived(tmp_path, inputs)
+    mirror = inputs[1]
+    code, out = edit(plan, mirror, {"op": "rebind_catalogs"})
+    assert code == 0 and mount_finding(out) == mount_finding(first) and out["findings_resolved"] == [], out
+    code, rebound = edit(plan, FULL, {"op": "rebind_catalogs"})
+    assert code == 0 and mount_finding(rebound) == []
+    code, again = edit(plan, mirror, {"op": "revert_to", "revision": 1}, {"op": "rebind_catalogs"})
+    assert code == 0 and mount_finding(again) == mount_finding(first), again
+    reopened(plan, mirror, again)
+
+
 @pytest.mark.parametrize("ops", [
     [{"op": "set_mounting", "item_id": "opt-1", "mounting": "CHAIN"}],
     [{"op": "set_purchase", "item_id": "opt-1", "selected": True, "spare_units": 1},

@@ -398,9 +398,11 @@ def _preview(args: argparse.Namespace) -> int:
 
 def _drawing_next(plan: Any, args: argparse.Namespace, details: dict[str, Any]) -> dict[str, Any]:
     """The printed commands after a ``DRAWING_NOTHING_TO_DIMENSION`` refusal (``cli_plan_recovery``): at the head, the
-    guarded edit that mounts the ``mountable`` optics, applied in memory first (``pre_apply``) with the draw's own
-    inputs; for a historical revision, read-only commands for it."""
+    guarded edit that mounts the ``mountable`` optics (rebinding the catalogs first when the head is bound to other ones
+    than the draw's), applied in memory first (``pre_apply``) with the draw's own inputs; for a historical revision,
+    read-only commands for it."""
 
+    from .assembly_plan.interfaces import catalog_binding_changes
     from .cli_plan_recovery import (bound_run_record, inputs_of, next_payload, policy_budget_of, pre_apply, recovery_argvs,
                                     recovery_ops)
 
@@ -409,13 +411,15 @@ def _drawing_next(plan: Any, args: argparse.Namespace, details: dict[str, Any]) 
     mountable = list(details.get("mountable") or ())
     mechanical = args.mechanical or None
     pre_applied = record = budget = None
+    rebind = False
     if drawn.revision == head.revision and mountable:
-        pre_applied = pre_apply(plan, head, recovery_ops(mountable), mechanical)
+        rebind = bool(catalog_binding_changes(head, plan.context(head, mechanical=mechanical)))
+        pre_applied = pre_apply(plan, head, recovery_ops(mountable, rebind=rebind), mechanical)
         if not pre_applied.applies:
             record = bound_run_record(plan, head)
             budget = policy_budget_of(plan.sources(head, mechanical))
     recovery = recovery_argvs(plan.path, head=head, project=None, inputs=inputs_of(args), drawn=drawn, mountable=mountable,
-                              pre_applied=pre_applied, run_record=record, policy_budget=budget)
+                              pre_applied=pre_applied, run_record=record, policy_budget=budget, rebind=rebind)
     return next_payload(recovery.argvs, recovery.note)
 
 
