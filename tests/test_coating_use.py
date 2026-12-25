@@ -338,13 +338,14 @@ def test_air_side_incidence_of_an_air_equivalent_record_is_not_judged():
 def test_the_ar_lens_train_keeps_its_recorded_bounds():
     """The AR lens train of the ring-return census: a constant 0.25 % coating with no record, three singlets, 1064 nm, its rating at a
     50 mm test beam (the recorded bounds of ``probe_363``, re-recorded after the share beside a support was resolved upward
-    to the ledger resolution, 887d482a6 and 2cb461bb1: both rose by about 1e-8 relative)."""
+    to the ledger resolution, 887d482a6 and 2cb461bb1: both rose by about 1e-8 relative; and again once #319 computed that share as a tail
+    integral, without the rounding: down by 1e-8)."""
     project = lens_train(coating(0.0025))
     parts = tuple(c.model_copy(update={"power_ratings": (_catalog_rating(LAM, 1e6),)}) if c.instance_id == "L2" else c for c in project.components)
     result = run(project.model_copy(update={"components": parts}))
     bounds = {s.surface_id: s.ratings[0].exposure_upper_bound for s in result.exposures.surfaces if s.ratings}
-    assert bounds["L2/front"] == pytest.approx(11475.816081, rel=1e-9)
-    assert bounds["L2/back"] == pytest.approx(7395.672375, rel=1e-9)
+    assert bounds["L2/front"] == pytest.approx(11475.815977, rel=1e-9)
+    assert bounds["L2/back"] == pytest.approx(7395.672291, rel=1e-9)
     assert not [i for i in result.issues if i.code.value == "EXPOSURE_BOUND_WITHHELD"]
 
 
@@ -697,8 +698,9 @@ def test_a_lens_filled_by_a_returning_ghost_is_refused_with_its_record(real_cata
 def test_a_refused_lens_leaves_the_reference_designs_plane_bounded(real_catalog_store, kind, plane):
     """The public glass leaves transmission unknown; with test-only assumed alpha=0, the plane's upper bound
     retains the record's stated value (1 mW source), and a 1 W maximum is MET."""
-    # Physical air sets the interface indices. Each omitted share is rounded upward to the ledger resolution.
-    recorded = {"output": 0.0009610146023572602, "image_plane": 0.0009612450472993279}[plane]
+    # Physical air sets the interface indices. Beside the traced beam the bound holds what surfaces turn out of it (#311, 1.9e-12 W
+    # at the expander's output) and out of its ghosts (#343, 2.0e-9 W there and 1.7e-11 W at the relay's image).
+    recorded = {"output": 0.0009610165767296623, "image_plane": 0.0009612450641697434}[plane]
     real = run(_example(kind))
     actual = next(o for o in real.observations if o.observation_id == plane)
     assert actual.total_power_W is None and actual.power_upper_bound_W is None and actual.quantity_state.value == "UNKNOWN"

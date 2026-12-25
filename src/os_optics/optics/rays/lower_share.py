@@ -82,9 +82,10 @@ def certain_meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_
 def possible_meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg: NumericalConfig) -> float | None:
     """An upper bound of the fraction of the beam of ``leg`` whose energy-flow lines may meet ``surf`` before the plane the
     leg ends at: the mass of the cells of the profile within ``K`` radii one of whose boxes, on a stretch of the chief ray
-    from where the lines may leave their start surface to where they may still lie before the plane, may lie before the
-    plane, on the surface's support (and the profile's domain) with ``F`` able to vanish (cut in four up to
-    ``LOWER_CELL_DEPTH`` times; the cells left count whole), plus the profile beyond the ``K`` square, ``2 exp(-2 K^2)``.
+    from where the lines may leave their start surface to where they may still lie before the plane, may lie past the plane
+    the leg starts at and before the one it ends at, on the surface's support (and the profile's domain) with ``F`` able to vanish (cut in four up to
+    ``LOWER_CELL_DEPTH`` times; the cells left count whole), plus ``2 exp(-2 K^2)`` for the profile beyond ``K`` radii: beyond
+    the ``K`` square, and in its corners, which a curved start surface's plane need not hold.
     A surface beside the chief ray that a pupil ray meets first takes at most that. ``None``: not bounded this way (no
     stated ``K``, a leg without a finite end plane, a support other than a circle or a rectangle, no stretch)."""
     return _meeting_share(surf, leg, k_sigma, EITHER_SIDE, cfg, True)
@@ -121,6 +122,9 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
         return (offset, float(dot(axis, d)), float(dot(axis, g.bx)), float(dot(axis, g.by)))
 
     plane_c = coefficients(leg.end_normal, float(dot(leg.end_normal, base - (leg.start + leg.end_offset * d))))
+    # (the light of the leg is past its start plane: a face or side wall behind that plane is out of its reach)
+    leave_c = coefficients(leg.start_normal, float(dot(leg.start_normal, base - (leg.start + leg.start_offset * d))))
+    forward = 1.0 if float(dot(d, leg.start_normal)) > 0.0 else -1.0
     if surf.geometry == "sphere":
         rel = base - surf.center
         comps = [coefficients(np.eye(3)[k], float(rel[k])) for k in range(3)]
@@ -166,6 +170,9 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
         p_lo, p_hi = _linear_ranges_of(plane_c, terms)
         before = (p_hi if sigma > 0.0 else -p_lo) < -tol
         ahead = (p_lo if sigma > 0.0 else -p_hi) <= tol  # (part of the box may lie before the plane)
+        if possible:
+            q_lo, q_hi = _linear_ranges_of(leave_c, terms)
+            ahead &= (q_hi if forward > 0.0 else -q_lo) >= -tol  # (and part of it past the start plane)
         if surf.geometry == "sphere":
             r2_lo, r2_hi = np.zeros_like(s0), np.zeros_like(s0)
             for c in comps:
