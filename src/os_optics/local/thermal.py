@@ -10,7 +10,8 @@ What changes with ``dT = temperature_c - T0``. Every length of a body of coeffic
 * Index. The Project's environment takes the new temperature at the same pressure: materials with thermo-optic data or a
   temperature law, and the air around the elements, are evaluated there by the ordinary compilation.
 * Element. A body of one material scales uniformly about its frame origin: vertex positions, radii, clear apertures, edges, Zernike, XY,
-  biconic and toroidal lengths, facets, a grating's period. Conic constants and angles stay. The coefficient of ``r^p`` in
+  biconic and toroidal lengths, facets, a grating's period, the
+  depth and normalization radius of a diffractive relief. Conic constants and angles stay. The coefficient of ``r^p`` in
   an even asphere scales by ``s^(1 - p)``. A gradient-index profile stretches with its rod.
 * Cemented element of several materials. Each glass keeps its own thickness coefficient. The surface two glasses share takes the
   mean of their coefficients (``cemented_surfaces`` lists them); bending from the mismatch and stress are not modelled. Mechanical
@@ -71,6 +72,8 @@ DETECTOR_UNREACHED = "THERMAL_DETECTOR_UNREACHED"
 RESERVED = ("AIR", "VACUUM")
 #: Model keys in mm that are not lengths of the body: declared optical data, rating conditions and validity limits.
 NOT_BODY_LENGTHS = frozenset({"focal_length_mm", "beam_diameter_mm", "max_beam_radius_mm"})
+#: Lengths of the body stated in other units: a grating's period, the depth of a diffractive relief.
+OTHER_BODY_LENGTHS = frozenset({"period_nm", "depth_um"})
 #: Model kinds that keep their stated dimensions.
 RIGID_KINDS = {"MODULATOR": "its pixels and drive are stated data", "NONLINEAR_CRYSTAL": "it states its own temperature and poling expansion"}
 #: No solid expands linearly by a tenth: a larger strain is a coefficient in other units (7.1 for 7.1e-6).
@@ -197,8 +200,8 @@ def _powers(values: Sequence[str], scale: Decimal, exponents: Callable[[int], in
 
 
 def _scaled(node: Any, scale: Decimal) -> Any:
-    """A model document whose body is ``scale`` times as large: every ``*_mm`` length and a grating's ``period_nm`` times ``scale``, every
-    ``*_per_mm`` divided by it, polynomial coefficients by their power. An unchanged body keeps its document to the letter."""
+    """A model document whose body is ``scale`` times as large: every ``*_mm`` length, a grating's ``period_nm`` and
+    a relief's ``depth_um`` times ``scale``, every ``*_per_mm`` divided by it, polynomial coefficients by their power. An unchanged body keeps its document to the letter."""
 
     if scale == 1:
         return node
@@ -217,7 +220,7 @@ def _scaled(node: Any, scale: Decimal) -> Any:
         elif key.endswith("_per_mm"):
             with localcontext(ROUNDED):
                 out[key] = _times(value, 1 / scale)
-        elif key.endswith("_mm") or key == "period_nm":
+        elif key.endswith("_mm") or key in OTHER_BODY_LENGTHS:
             out[key] = _times(value, scale)
         else:
             out[key] = _scaled(value, scale)
@@ -295,6 +298,10 @@ class _Expander:
             return physics
         if kind in ("IDEAL_THIN_LENS", "TABULATED_THIN_LENS"):
             self.hold("DECLARED_FOCAL_LENGTH", owner, owner, "a thin lens states its focal length as data, with no temperature law")
+        for surface in physics.get("surfaces", ()):
+            if "design_wavelength_nm" in ((surface.get("diffractive") or {}).get("relief") or {}):
+                self.hold("DIFFRACTIVE_RELIEF", f"{owner}/{surface['surface_id']}", owner, "its relief is stated by its design wavelength, for which it "
+                          "stays blazed at every temperature: state its depth_um to let the depth expand")
         media = _media(physics)
         if override is not None:
             scale = self.scale(override, f"expansion.component_cte_per_K.{owner}")

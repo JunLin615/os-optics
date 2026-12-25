@@ -33,6 +33,7 @@ from os_optics.local import (
     thermal_sweep,
 )
 from os_optics._vendor.shared_contracts.optical_design import ProjectDocumentV2
+from test_diffractive_surfaces import arrival, plate, run as run_diffractive
 from test_native_lens_temperature import _published, air_index, glass, project_relative_index
 from test_paraxial_mirrors_compounds import _cassegrain
 
@@ -248,6 +249,25 @@ def test_a_cemented_element_posed_at_a_point_inside_its_glass_grows_from_that_po
     made = project_at_temperature(doc, 120, {"material_cte_per_K": CTE, "mount_cte_per_K": BARREL}).project.payload()
     crown, second = 1 + Decimal("0.00145"), 1 + Decimal("0.00072")
     assert [Decimal(s["vertex_z_mm"]) for s in made["optical_models"][0]["model"]["surfaces"]] == [-2 * crown, 4 * crown, 4 * crown + Decimal("2.5") * second]
+
+
+def test_a_relief_deepens_with_its_plate():
+    """The depth is a length of the body. The delay ``(n - n_air) depth / lambda`` then follows ``s`` and the glass's index."""
+    def heated(relief: dict, cte: float):
+        doc = plate({"normalization_radius_mm": "10", "coefficients_rad": ["-300"], "relief": relief}, absorbing=True)
+        made = project_at_temperature({**doc, "environment": AIR}, 120, {"material_cte_per_K": {"N-BK7": cte}})
+        return made, made.project.payload()["optical_models"][0]["model"]["surfaces"][1]["diffractive"]
+
+    made, face = heated({"depth_um": "0.8"}, 1e-4)
+    assert (Decimal(face["relief"]["depth_um"]), Decimal(face["normalization_radius_mm"])) == (Decimal("0.808"), Decimal("10.1"))
+    assert "DIFFRACTIVE_RELIEF" not in {r["kind"] for r in made.held_constant}
+    share = [arrival(run_diffractive(m.project).result).beam.power_W for m in (made, heated({"depth_um": "0.8"}, 0.0)[0])]
+    waves = [(1.51509 - 1.0002) * depth / 0.633 for depth in (0.808, 0.8)]  # (N-BK7 at 633 nm in warm air)
+    law = [math.sin(math.pi * (1 - a)) / (1 - a) for a in waves]
+    assert share[0] / share[1] == pytest.approx((law[0] / law[1]) ** 2, rel=1e-4)
+    made, face = heated({"design_wavelength_nm": "633"}, 1e-4)
+    assert Decimal(face["relief"]["design_wavelength_nm"]) == 633
+    assert {r["id"] for r in made.held_constant if r["kind"] == "DIFFRACTIVE_RELIEF"} == {"L/S2"}
 
 
 def test_the_expanded_project_runs_and_its_traced_waist_moves_as_the_matrix_says():

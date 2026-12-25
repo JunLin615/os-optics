@@ -219,6 +219,25 @@ def test_a_plate_crossing_an_element_has_no_sequential_place(projects):
     assert entries[0]["where"] == "STOP" and "crosses element L4" in entries[0]["detail"]
 
 
+@pytest.mark.parametrize("format", WRITE_FORMATS)
+def test_a_rectangular_lens_face_is_refused_by_name_with_a_report(projects, format):
+    """Each face that states a rectangle is named, and the circular faces around them stay readable."""
+    p0, catalog = projects["5000548a"]
+
+    def edit(d):
+        for face in faces(d)[:2]:
+            radius = Decimal(face.pop("clear_radius_mm"))
+            face["clear_half_widths_mm"] = [str(radius / 2), str(radius / 4)]
+
+    def faces(d):
+        return _model(d, _component(d, "L2")["optical_model_id"])["surfaces"]
+
+    data = _edited(p0, edit)
+    assert json_api.check_project(data, catalog=catalog)["ok"]
+    entries = _refused(export_prescription(data, format=format, catalog=catalog), "SURFACE_TYPE_UNREPRESENTABLE")
+    assert [(e["where"], e["field"]) for e in entries] == [(f"L2/{face['surface_id']}", "clear_half_widths_mm") for face in faces(data)[:2]]
+
+
 def test_a_zernike_surface_is_refused(projects):
     p0, catalog = projects["5000548a"]
 

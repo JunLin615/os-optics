@@ -467,6 +467,8 @@ class _Extraction:
                 self.refuse(C.VACUUM_GAP_UNSUPPORTED, "an evacuated gap inside an element has no medium in the sequential file",
                             where, "media")
                 refused = True
+            if refused:
+                continue  # (its shape may have no circular form to read: the other faces still state their own refusals)
             edge = model.surface_edge_mm(index)[0]
             outline = model.glass_outline_mm(index)[0]
             # As in local.compile._profile_edge, unequal edges always have a wall. Record only the
