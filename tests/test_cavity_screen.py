@@ -357,13 +357,16 @@ def _turned(quaternion, degrees: float):
     return (c * w - s * z, c * x - s * y, c * y + s * x, c * z + s * w)
 
 
-def _beside_a_lens(opening: str, *, with_lens: bool = True, quaternion=ALONG_X, targets=None, level: float | None = None):
+def _beside_a_lens(opening: str, *, with_lens: bool = True, quaternion=ALONG_X, targets=None, level: float | None = None,
+                   further: tuple[tuple[str, float], ...] = ()):
     """The source 901 mm before the input mirror, a plano-convex lens 11 mm after it, and a stop of round ``opening`` (radius, mm) 870 mm
-    before the mirror."""
+    before the mirror; ``further``: more stops, each ``(opening, position on the axis in mm)``."""
 
     lens = (declared_component("L", "lens", "pcx", (-890.0, 0.0, 0.0), ALONG_X),) if with_lens else ()
     hole = (declared_component("P", "aperture", "hole", (-870.0, 0.0, 0.0), quaternion),) if opening else ()
     models = ((plano_convex_model("pcx"),) if with_lens else ()) + ((stop_model("hole", opening_radius_mm=opening, edge_radius_mm="12"),) if opening else ())
+    hole += tuple(declared_component(f"P{k}", "aperture", f"hole{k}", (x, 0.0, 0.0), ALONG_X) for k, (_r, x) in enumerate(further))
+    models += tuple(stop_model(f"hole{k}", opening_radius_mm=r, edge_radius_mm="12") for k, (r, _x) in enumerate(further))
     doc = cavity("500", "500", 300.0, extra=(source("S", (-901.0, 0.0, 0.0), wavelength_nm=LAMBDA_NM, waist_mm=0.3, power_w=POWER), *lens, *hole),
                  models=models, materials=[nbk7()] if with_lens else None)
     if level is not None:
@@ -404,6 +407,27 @@ def test_a_stop_behind_a_lens_does_not_state_the_traced_power_as_arriving():
     assert coarse.convergence.resolution == behind - rim.interval.lower and coarse.value_basis.omitted[0].part.value == "BELOW_NEGLIGIBLE_LEVEL"
     # a stop the beam is clear of keeps the lens's traced power
     assert _beside_a_lens("5").quantity("injected_power_W") == full
+
+
+def test_a_second_stop_after_one_that_cuts_the_beam_lowers_the_least_that_arrives():
+    """Review of #363: a 0.22 mm stop 870 mm before the mirror takes about 21 % of the beam the lens formed, more than the trace's
+    Gaussian clip scope (10 %): behind it the trace carries only the sample rays that pass, and a second 0.22 mm stop 1 mm further on
+    clears them, though alone it takes about 20 % of the unscreened beam. ``T_2 T_1 - 1 = -T_2 B_1 - B_2``: each stop subtracts the
+    field it takes of the unscreened beam, so the least that arrives is ``(sqrt(A0) - sqrt(s_1 P0) - sqrt(s_2 P0))^2``, not the one
+    stop's bound."""
+
+    full = _beside_a_lens("").quantity("injected_power_W").value
+    one = _beside_a_lens("0.22").quantity("injected_power_W")
+    second = _beside_a_lens("", further=(("0.22", -869.0),)).quantity("injected_power_W")
+    both = _beside_a_lens("0.22", further=(("0.22", -869.0),))
+    injected = both.quantity("injected_power_W")
+    s1, s2 = 1.0 - one.interval.upper / full, 1.0 - second.interval.upper / full
+    assert 0.15 < s1 < 0.3 and 0.15 < s2 < 0.3
+    least = max(0.0, math.sqrt(full) - math.sqrt(s1 * POWER) - math.sqrt(s2 * POWER)) ** 2
+    assert injected.state.value == "BOUNDED" and injected.interval.kind.value == "PROVEN"
+    assert injected.interval.upper == one.interval.upper
+    assert injected.interval.lower == pytest.approx(least, rel=1e-9) and 0.0 < injected.interval.lower < 0.1 * one.interval.lower
+    assert "P/" in injected.message and "P0/" in injected.message
 
 
 def test_a_tilted_stop_does_not_state_the_traced_power_as_arriving():

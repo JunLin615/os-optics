@@ -153,8 +153,9 @@ not the source's (``CAVITY_SOURCE_UNSUPPORTED``): the mode matching and the mode
 power is the traced arriving power (a stop or a lens the chief ray passes changes the beam; the trace carries its power) and the
 seven powers are ``BOUNDED`` from zero by it as light not resolved. A screen the trace keeps (behind a lens or a window, tilted, or
 with another shape of opening) takes its share of the traced beam but not the light its edge diffracts past the mirror: where it
-takes more than ``CLEAR_SHARE`` the injected power is ``BOUNDED`` between ``(sqrt(A0) - sqrt(s P0))^2`` and the traced power with
-it alone in place (``_traced_cut``: ``A0`` the traced power without the screens, ``s`` the share, ``P0`` the source's power). Where part of the beam meets an element its chief ray misses or
+takes more than ``CLEAR_SHARE`` the injected power is ``BOUNDED`` between ``(sqrt(A0) - sum_j sqrt(s_j P0))^2`` and the traced
+power with the first such screen alone in place (``_traced_cut``: ``A0`` the traced power without the screens, ``s_j`` the share of it
+screen ``j`` takes alone, ``P0`` the source's power). Where part of the beam meets an element its chief ray misses or
 another of the elements' model conditions fails on its path (``local.validity``, from the trace's pupil rays: the chief ray's power
 counts the whole beam there), the arriving power is not known: it is ``BOUNDED`` between zero and the source's power (or what the
 first screen in the beam lets through), and the seven powers with it. Where the light does not reach the mirror for another reason
@@ -1770,35 +1771,37 @@ def _opaque_on_the_way(layout: Any, first: _Placed, origin: Sequence[float]) -> 
 
 
 def _traced_cut(layout: Any, source_id: str, first: _Placed, emitted: float, traced: float,
-                obstacles: Sequence[str]) -> tuple[float | None, float, float, str | None]:
+                obstacles: Sequence[str]) -> tuple[float | None, float, tuple[tuple[str, float], ...]]:
     """What the trace's power ``traced`` (with every screen in ``obstacles`` in place, something else on the way as well) says of the
-    light that arrives: ``(the most that arrives or None where it is not known, the least that does, the share of the traced beam the
-    first screen that cuts it takes, that screen or None where none cuts it)``.
+    light that arrives: ``(the most that arrives or None where it is not known, the least that does, each screen that cuts the beam
+    with the share of the unscreened traced beam it takes alone, in the order the light meets them; empty where none cuts it)``.
 
     The trace takes a screen's share ``s`` of the beam it carries there (behind a lens: the beam the lens formed), but not the light
-    the screen's edge diffracts past the mirror. With the screens taken out the trace delivers ``A0`` (``None``: not known). The first
-    screen that takes more than ``CLEAR_SHARE`` of it leaves the field ``E - E_b`` with ``|E_b|^2 = s P <= s emitted`` (``P`` the power
-    meeting it); every element after it is passive, so the light arriving on the mirror is at least ``(sqrt(A0) - sqrt(s emitted))^2``
-    (triangle inequality) and at most the trace's power with that screen alone. A further screen that cuts the diffracted field leaves
-    no lower bound but zero."""
+    the screen's edge diffracts past the mirror. With the screens taken out the trace delivers ``A0`` (``None``: not known). Screen
+    ``j`` alone in place takes the share ``s_j`` of it (more than ``CLEAR_SHARE``: it cuts the beam). With ``T_j = 1 - B_j`` the screens'
+    transmissions, ``T_2 T_1 - 1 = -T_2 B_1 - B_2`` (and so on for more): each screen subtracts from the unscreened field the part it takes
+    of it, of norm at most ``sqrt(s_j emitted)``, and every element after it is passive, so the light arriving on the mirror is at least
+    ``(sqrt(A0) - sum_j sqrt(s_j emitted))^2`` (triangle inequality) and at most the trace's power with the first screen that cuts the
+    beam alone in place. Each share is the screen's own of the unscreened beam: behind a screen that takes more than
+    ``gaussian_clip_scope_fraction`` the trace carries only the sample rays that pass it, which a later screen may clear although it
+    cuts the unscreened beam."""
 
     full = _traced_arrival(layout, source_id, first, emitted, obstacles, without=True)[0]
     if full is None:
-        return None, 0.0, 0.0, None
-    if traced >= full * (1.0 - CLEAR_SHARE):
-        return traced, traced, 0.0, None
-    upper, cutter = traced, obstacles[-1]
-    for k in range(1, len(obstacles)):  # (the screens up to k in place, the rest taken out)
-        kept = _traced_arrival(layout, source_id, first, emitted, obstacles[k:], without=True)[0]
-        if kept is None:
-            return None, 0.0, 0.0, None
-        if kept < full * (1.0 - CLEAR_SHARE):
-            upper, cutter = kept, obstacles[k - 1]
-            break
-    share = 1.0 - upper / full
-    taken = math.sqrt(share * emitted)
-    least = (math.sqrt(full) - taken) ** 2 if math.sqrt(full) > taken and traced >= upper * (1.0 - CLEAR_SHARE) else 0.0
-    return upper, min(least, traced), share, cutter
+        return None, 0.0, ()
+    cuts: list[tuple[str, float, float]] = []  # (the screen, its share, the trace's power with it alone in place)
+    for screen in obstacles:
+        alone = _traced_arrival(layout, source_id, first, emitted, [other for other in obstacles if other != screen], without=True)[0]
+        if alone is None:
+            return None, 0.0, ()
+        if alone < full * (1.0 - CLEAR_SHARE):
+            cuts.append((screen, 1.0 - alone / full, alone))
+    if not cuts:
+        return traced, traced, ()
+    upper = cuts[0][2]
+    taken = sum(math.sqrt(share * emitted) for _screen, share, _alone in cuts)
+    least = (math.sqrt(full) - taken) ** 2 if math.sqrt(full) > taken else 0.0
+    return upper, min(least, traced, upper), tuple((screen, share) for screen, share, _alone in cuts)
 
 
 def _screen_content(source: Mapping[str, Any], modes: Mapping[str, Mapping[str, Any]], order: int,
@@ -2025,8 +2028,8 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
         elif arriving is not None and (obstacles := _opaque_on_the_way(layout, first, origin)):
             # (a screen behind a lens or a window, a tilted one, one of another shape: the trace takes its share of the beam it carries,
             # not the light its edge diffracts past the mirror)
-            upper, least, share, cutter = _traced_cut(layout, source_id, first, emitted, arriving, obstacles)
-            if cutter is not None or upper is None:
+            upper, least, cuts = _traced_cut(layout, source_id, first, emitted, arriving, obstacles)
+            if cuts or upper is None:
                 spread = upper is None or upper - least > cfg.negligible_power_fraction * upper
                 cut_most = emitted if upper is None else upper
                 cut_least = 0.0 if upper is None else least
@@ -2034,8 +2037,9 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
                     arriving, partly = None, True
                 what = (f"with the screens on the way ({', '.join(obstacles)}) taken out, the trace does not deliver the light of source "
                         f"{source_id!r} to {first.instance_id!r}: what they take of it is not known" if upper is None else
-                        f"{cutter} takes {share:.6g} of the traced beam of source {source_id!r}, and the light its edge diffracts may pass "
-                        f"beside the input mirror {first.instance_id!r}: at least {cut_least:.9g} W and at most {cut_most:.9g} W arrive")
+                        f"{', '.join(f'{cutter} takes {share:.6g}' for cutter, share in cuts)} of the traced beam of source {source_id!r} "
+                        f"(each alone), and the light {'its edge diffracts' if len(cuts) == 1 else 'their edges diffract'} may pass beside the "
+                        f"input mirror {first.instance_id!r}: at least {cut_least:.9g} W and at most {cut_most:.9g} W arrive")
                 on_the_way = what if on_the_way is None else f"{what}; {on_the_way}"
     most = None
     if arriving is None and partly:

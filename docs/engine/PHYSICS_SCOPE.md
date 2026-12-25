@@ -3010,11 +3010,15 @@ resonance (`local/cavity_build_up.py`):
   which takes its share `s` of the beam it carries there (behind a lens: the beam the lens formed) but not the light its edge
   diffracts past `M1`. So where such a screen takes more than `0.5 erfc(5 √2)` of the traced beam (the share beyond a straight edge
   5 radii out: a convex opening that takes less has no edge that near) the injected power is `BOUNDED` (`PROVEN`,
-  `CAVITY_SOURCE_UNSUPPORTED`): at most the traced power with that screen alone in place, at least `(√A0 - √(s P0))²`, `A0` the
-  trace's power with the screens taken out and `P0` the source's. The field the screen takes has at most the power `s P0`, and every
-  element after it is passive, so taking it lowers the field on `M1` by at most that norm (`KNOWN` where the two are a negligible
-  share apart). A further screen that cuts the diffracted field leaves the lower bound at zero; where the trace without the screens
-  does not deliver the light, the bound is the source's power. With a Project's `control_spec` the screens are kept in the trace.
+  `CAVITY_SOURCE_UNSUPPORTED`): at most the traced power with the first such screen alone in place, at least
+  `(√A0 - Σj √(sj P0))²`, `A0` the trace's power with the screens taken out, `sj` the share of that unscreened beam that screen `j`
+  takes alone in place and `P0` the source's power. With `Tj = 1 - Bj` the screens' transmissions, `T2 T1 - 1 = -T2 B1 - B2` (and so
+  on): each screen subtracts from the unscreened field the part it takes of it, of power at most `sj P0`, and every element after it
+  is passive, so the field on `M1` is lowered by at most the sum of those norms (`KNOWN` where the two ends are a negligible share
+  apart). Each share is taken against the unscreened trace, not the beam the trace carries behind an earlier screen: past a screen
+  that takes more than `gaussian_clip_scope_fraction` the trace carries only the sample rays that pass it, which a later screen may
+  clear although it cuts the unscreened beam. Where the trace without the screens does not deliver the light, the bound is the
+  source's power. With a Project's `control_spec` the screens are kept in the trace.
   `arrays.injection.traced_arrival.screen` names the screen, its place and its open share;
   `arriving_at_most_W` is the bound where the arriving power is not known.
   The injected beam is the source's own TEM00 beam (waist and position from its model; an astigmatic one with its axes along the
