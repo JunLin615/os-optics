@@ -136,14 +136,26 @@ the first mirror (``os_optics.validation.pipeline``): the power arriving there i
 carried through the first mirror's substrate (the paraxial matrix of its spherical surfaces) to the reference plane, is the injected
 beam: its mode matching is reported and used. How the light reaches the mirror is a condition of the injection quantities alone: the
 cavity's own quantities (stability, eigenmode, resonances, finesse, reflectances, the resonant quantities and the coupling) are those of
-the same request without the source. Where a source is not a single-line Gaussian beam, does not lie on the axis behind the first
-mirror, meets anything else on its way (a stop, a lens, a window), or its beam is not carried through the mirror's substrate, the beam
-at the mirror is not the source's (``CAVITY_SOURCE_UNSUPPORTED``): the mode matching and the mode fractions are ``OUT_OF_MODEL_SCOPE``,
-the injected power is the traced arriving power (a stop or a lens the chief ray passes changes the beam; the trace carries its power)
-and the seven powers are ``BOUNDED`` from zero by it as light not resolved. Where the light does not reach the mirror, or part of the
-beam meets an element its chief ray misses or another of the elements' model conditions fails on its path (``local.validity``, from
-the trace's pupil rays: the chief ray's power counts the whole beam there), the arriving power is not known either: the injected
-power and the seven powers are ``OUT_OF_MODEL_SCOPE``. ``arrays.injection.traced_arrival`` records the emitted and arriving power, the
+the same request without the source. One opaque screen that cuts the source's beam on its way -- a stop with a round or
+rectangular opening and plate, the active area of an absorbing observation plane, normal to the beam, whether its edge lies beside
+the chief ray or across it -- is computed (``os_optics.local.cavity_screen``): the light its open part lets through is split into the cavity's modes by the
+overlap integral over the open part, in the screen's plane with the modes carried back to it. Such a beam feeds odd orders too, and its
+modes converge slowly (a sharp edge), so the powers are lower bounds with a proven interval; the light not resolved counts from zero, for
+the edge may diffract it beside the mirror. The injected power is therefore ``BOUNDED`` between the least that must arrive (``_arriving_least``: the
+resolved modes' power, or the light behind the screen less as much again as the screen took) and all the light behind the screen, its
+value (``KNOWN`` where the two are a negligible share apart); the ratios to it are bounded over that range.
+Only a screen the beam is clear of by ``cavity_screen.CLEAR_RADII`` radii leaves it as it is, whatever ``negligible_power_fraction``
+says: a cut of power ``s`` changes the mode content by the order of ``sqrt(s)``.
+
+Where a source is not a single-line Gaussian beam, does not lie on the axis behind the first mirror, meets anything else on its way (a
+lens, a window, more than one screen in its beam), or its beam is not carried through the mirror's substrate, the beam at the mirror is
+not the source's (``CAVITY_SOURCE_UNSUPPORTED``): the mode matching and the mode fractions are ``OUT_OF_MODEL_SCOPE``, the injected
+power is the traced arriving power (a stop or a lens the chief ray passes changes the beam; the trace carries its power) and the
+seven powers are ``BOUNDED`` from zero by it as light not resolved. Where part of the beam meets an element its chief ray misses or
+another of the elements' model conditions fails on its path (``local.validity``, from the trace's pupil rays: the chief ray's power
+counts the whole beam there), the arriving power is not known: it is ``BOUNDED`` between zero and the source's power (or what the
+first screen in the beam lets through), and the seven powers with it. Where the light does not reach the mirror for another reason
+they are ``OUT_OF_MODEL_SCOPE``. ``arrays.injection.traced_arrival`` records the emitted and arriving power, the
 path, the elements met and the model conditions found; ``arrays.injection.source_problem`` the code and the message. Refused: a source
 the Project does not hold, a ``wavelength_nm`` that is not its line.
 An ``input_beam`` stated with a source must be that beam. With a crystal in the cavity the source's polarization is split onto the
@@ -165,7 +177,8 @@ injection model's ``validity``:
   stated linewidth beside a cavity linewidth that is not known (``SOURCE_NOT_SINGLE_FREQUENCY``): the cavity is linear and every
   spectral component sits at some detuning, so the time-averaged powers lie in the bounds over every detuning (the coefficients and
   the Gouy phase at the stated wavelength);
-* a transverse content the model does not decompose -- a source with ``M^2 > 1`` (``SOURCE_NOT_FUNDAMENTAL_MODE``), an injected beam
+* a transverse content the model does not decompose -- a source with ``M^2 > 1`` (``SOURCE_NOT_FUNDAMENTAL_MODE``; a source has no field
+  for a transverse mode order: ``HG_mn`` has ``M^2 = 2 m + 1`` and ``2 n + 1`` along its axes, and the bound holds for it), an injected beam
   whose radius at the input mirror is above ``1 / APERTURE_OVER_MODE_MIN`` of its clear radius (``INPUT_BEAM_CLIPPED``): all the light is
   light not resolved, bounded from zero (how much of it enters is not known) to the bound for any phase and loss.
 
@@ -214,8 +227,11 @@ from ..contracts.analysis import (
     ValidityCheck,
 )
 from ..contracts.basis import Assumed, Omitted, ValueBasis, merge_bases
+from ..contracts.optics import CircularAperture, RectangularAperture
 from ..errors.status import AssumedInput, OmittedPart, QuantityState, RequirementAssessment, ValueKind
 from ..math.exact_trig import acos_deg, asin, atan2
+from ..math.exact_trig import exp as exact_exp
+from ..math.pose import Pose
 from ..optics.materials.coatings import CoatingEvaluator
 from ..contracts.materials import GRADIENT_MEDIA, UniaxialMaterial
 from ..optics.materials.group import group_index
@@ -225,6 +241,7 @@ from ..validation.scope import CAVITY_METRIC_UNITS, CAVITY_METRICS
 from .catalog import load_project
 from .cavity_build_up import (CHANNELS, MAX_MODE_ORDER, MAX_SCAN_POINTS, TARGET_KEYS, Coupler, judge, lg_fractions, mode_fractions, steady_state,
                               sum_left, swept_extremes, unresolved_bounds, unresolved_fraction)
+from .cavity_screen import CLEAR_RADII, Disc, HalfPlanes, Section, Shape, is_clear, mode_content, open_share
 from .compile import AIR, VACUUM, CompiledElement, Matrix, _media, _multiply, in_air, reflecting_surface, surrounding_index
 from .lowering import source_polarization
 from .paraxial import (DEFAULT_TILT_RAD, LATERAL_TOLERANCE_MM, NM_TO_MM, REQUEST_INVALID, SECTIONS, ParaxialError, _angle, _axis_path, _dot, _in_frame,
@@ -304,6 +321,8 @@ INPUT_BEAM_NOT_STATED = "INPUT_BEAM_NOT_STATED"
 DETUNING_NOT_STATED = "DETUNING_NOT_STATED"
 #: The injected beam's radius at the reference plane is above ``1 / APERTURE_OVER_MODE_MIN`` of the input mirror's clear radius.
 INPUT_BEAM_CLIPPED = "INPUT_BEAM_CLIPPED"
+#: Every radius and half width of a screen's openings and plates is at least this many wavelengths (Kirchhoff's thin screen).
+SCREEN_MIN_WAVELENGTHS = 10.0
 #: A target whose ``unit`` is not its metric's (``validation.scope.CAVITY_METRIC_UNITS``).
 TARGET_UNIT_MISMATCH = "TARGET_UNIT_MISMATCH"
 #: An ``input_beam`` stated with a source equals the source's beam at the reference plane within this, relative to the waist radius
@@ -1006,6 +1025,8 @@ def cavity_analysis(project: Any, request: Any, *, catalog: Any = None, run_resu
         q_input = source["q"]
     #: What stands between the source's beam and the cavity (``_injected_source``): the beam-dependent quantities say so.
     unsupported = None if source is None else source["problem"]
+    #: The mode fractions of a source's light behind the screen that cuts it, and the order they go up to.
+    screened: tuple[list[tuple[int, int, float]], int] | None = None
     section = axis or "X"
     cfg = layout.lowered.request.configuration.numerical
     crystal_polarization = polarization if polarization in POLARIZATIONS else None
@@ -1084,6 +1105,18 @@ def cavity_analysis(project: Any, request: Any, *, catalog: Any = None, run_resu
                f"(g1 g2 = {(1.0 + m) / 2.0:.12g}), so it has no Gaussian eigenmode of finite size")
     #: The eigenmode exists: its quantities have the round-trip matrix's values, whatever the validity conditions below say.
     mode_exists = q0 is not None
+    if source is not None and source["screen"] is not None and mode_exists and all(modes[s]["q"] is not None for s in SECTIONS):
+        assert more.injection is not None
+        order = more.injection["mode_order_max"]
+        screened = _screen_content(source, modes, order, wavelength_mm)
+        while screened is None and order > 0:  # (fewer orders need fewer nodes and clear an edge they would reach)
+            order //= 2
+            screened = _screen_content(source, modes, order, wavelength_mm)
+        if screened is None:
+            unsupported = (CAVITY_SOURCE_UNSUPPORTED, f"{source['screen'].surface_id} cuts the beam of source {source['source_id']!r}, and its content in the "
+                           "cavity's modes behind it is not formed (a beam and a mode of very different size or curvature there, or a "
+                           "further edge the modes reach)")
+            source = {**source, "problem": unsupported}
     divergence = max((wavelength_mm / (math.pi * w["radius"]) for w in waists), default=None)
     checks.append(_condition("far_field_half_angle_rad", divergence, maximum=cfg.gaussian_scope_divergence_rad,
                              within=None if divergence is None else divergence <= cfg.gaussian_scope_divergence_rad,
@@ -1356,6 +1389,8 @@ def cavity_analysis(project: Any, request: Any, *, catalog: Any = None, run_resu
                     message=f"section {missing[0]} of the cavity has no Gaussian eigenmode")
         else:
             efficiency = _overlap_1d(q_in["X"], modes["X"]["q"]) * _overlap_1d(q_in["Y"], modes["Y"]["q"])
+            if screened is not None:  # (of the light behind the screen)
+                efficiency = next((f for mode_m, mode_n, f in screened[0] if mode_m == mode_n == 0), 0.0)
             out.add("mode_matching_efficiency", "power fraction of the input beam coupled into the fundamental mode", None, efficiency, **mode_kwargs)
 
     injected = None
@@ -1364,7 +1399,7 @@ def cavity_analysis(project: Any, request: Any, *, catalog: Any = None, run_resu
                        phase_index=phase_index,
                        mode_exists=mode_exists, reason=reason, why=why, clipped_at=clipped_at, cfg=cfg, aperture_min=aperture_min, fsr=fsr, path_reason=path_reason, path_message=path_message,
                        polarization=crystal_polarization, family_axis=_family_axis(layout, crystals, mirror_polarization, plane_normal),
-                       fsr_entry=path_entry, q_input=q_input, stated=stated, extra=more, source=source, clear=clear, crystals=crystals, walk=layout.walk,
+                       fsr_entry=path_entry, q_input=q_input, screened=screened, stated=stated, extra=more, source=source, clear=clear, crystals=crystals, walk=layout.walk,
                        reflectance_of=reflectance_of, linewidth=_known(out, "linewidth_fwhm_Hz"),
                        linewidth_lower=_proven_lower(out, "linewidth_fwhm_Hz"),
                        negligible=cfg.negligible_power_fraction)
@@ -1445,6 +1480,8 @@ _INJECTION_MODEL = ModelBasis(
         "a source's light reaches the first mirror with nothing else on its way (its trace from the source to the mirror); its Gaussian beam "
         "is carried through the first mirror's substrate by the paraxial matrix of its spherical surfaces; a beam that meets anything else is "
         "light not resolved, its power the traced arriving power",
+        "one thin opaque screen that cuts a source's beam before the first mirror leaves the field in its open part unchanged and none behind "
+        "its plate (Kirchhoff); the content of that field in the cavity's modes is the overlap integral over the open part",
         "with crystals in the cavity, a source's polarization divides its power between the crystals' two eigen-polarizations: along the optic "
         "axis (extraordinary) and across it (ordinary)",
         "a mode of order N = m + n is resolved while the clear apertures are at least aperture_over_mode_min sqrt(N + 1) mode radii (3 "
@@ -1482,6 +1519,8 @@ class _Context:
     #: along it) or the normal of the tilted mirrors' plane of incidence (S along it) --, ``None`` where the analysis is for any.
     family_axis: tuple[str, tuple[float, float], bool] | None
     q_input: dict[str, complex] | None
+    #: The mode fractions of a source's beam cut by a screen on its way and their highest order (``_screen_content``), else ``None``.
+    screened: tuple[list[tuple[int, int, float]], int] | None
     stated: Mapping[str, float]
     extra: _Extra
     source: dict[str, Any] | None
@@ -1595,15 +1634,136 @@ def _substrate_matrix(element: CompiledElement, wavelength_nm: float, source_id:
     return matrix
 
 
-def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float) -> tuple[float | None, dict[str, Any], str | None]:
+@dataclass(frozen=True)
+class _Screen:
+    """A thin opaque screen across the source's beam before the first mirror (``cavity_screen``)."""
+
+    surface_id: str  # of the run: ``<instance>/stop`` or ``observation/<id>``
+    along_mm: float  # its plane, from the reference plane along the light (negative: before it)
+    shapes: tuple[tuple[float, Shape], ...]
+    share: float  # of the undisturbed beam's power in its open part (1.0 where that is not computed: the most it can be)
+    computed: bool  # every opening and plate is at least ``SCREEN_MIN_WAVELENGTHS`` wide, the limit of Kirchhoff's thin screen
+    clear: bool  # of the undisturbed beam: it changes nothing (``cavity_screen.CLEAR_RADII``)
+
+
+def _shape(aperture: Any, centre: tuple[float, float], u: tuple[float, float], v: tuple[float, float]) -> Shape:
+    """A round or rectangular ``aperture`` whose plane's origin lies at ``centre`` and whose axes are ``u``, ``v`` in the section frame."""
+
+    du, dv = aperture.center_offset_mm
+    cx, cy = centre[0] + du * u[0] + dv * v[0], centre[1] + du * u[1] + dv * v[1]
+    if aperture.shape == "circle":
+        return Disc(cx, cy, aperture.radius_mm)
+    planes = []
+    for (ax, ay), half in ((u, aperture.half_width_mm), (v, aperture.half_height_mm)):
+        at = ax * cx + ay * cy
+        planes += [(ax, ay, half + at), (-ax, -ay, half - at)]
+    return HalfPlanes(tuple(planes))
+
+
+def _screens(layout: Any, first: _Placed, origin: Sequence[float], direction: Sequence[float], waist_mm: float, radii: tuple[float, float],
+             wavelength_mm: float) -> tuple[_Screen, ...]:
+    """The thin opaque screens normal to the beam between the source and the first mirror, in the order the light meets them: aperture
+    stops (round or rectangular opening and plate, no sample) and the active areas of absorbing observation planes in the
+    surrounding medium. Any other element on the way is left to the trace. ``radii``: the source's waist radii along the sections,
+    ``waist_mm`` its place from the reference plane."""
+
+    project = layout.lowered.request.project
+    if project.control_spec is not None:
+        return ()
+    into = first.direction_out
+    stretch = layout.walk.stretches[first.stretch + 1]
+    surfaces = first.element.model.surfaces
+    back = float(Decimal(surfaces[0].vertex_z_mm) - Decimal(surfaces[-1].vertex_z_mm))
+    start, _off = _lateral(origin, first.exit_point, into)
+    poses = {c.instance_id: Pose.from_quat(c.pose.position_mm, c.pose.quaternion_wxyz) for c in project.components}
+    found: list[tuple[str, Pose, list[tuple[float, Any]]]] = []
+    for element in layout.lowered.elements:
+        if element.model.model_kind != "APERTURE_STOP" or element.model.sample is not None:
+            continue
+        surface = element.surfaces[0]
+        opening = surface.aperture
+        if opening.shape not in ("circle", "rectangle"):
+            continue
+        if element.model.edge_radius_mm is not None:
+            plate: Any = CircularAperture(radius_mm=float(Decimal(element.model.edge_radius_mm)))
+        else:
+            half_u, half_v = (float(Decimal(value)) for value in element.model.edge_half_widths_mm)
+            plate = RectangularAperture(half_width_mm=half_u, half_height_mm=half_v)
+        found.append((element.engine_surface_id(surface.surface_id), poses[element.instance_id], [(-1.0, plate), (1.0, opening)]))
+    for plane in project.observations:
+        if plane.absorbing and plane.aperture is not None and plane.aperture.shape in ("circle", "rectangle") and in_air(plane.medium):
+            pose = Pose.from_quat(plane.pose.position_mm, plane.pose.quaternion_wxyz)
+            found.append((f"{OBSERVATION_PREFIX}{plane.observation_id}", pose if plane.device_id is None else poses[plane.device_id].compose(pose),
+                          [(-1.0, plane.aperture)]))
+    screens = []
+    for surface_id, pose, parts in found:
+        point = tuple(float(value) for value in pose.translation)
+        u, v, normal = (tuple(float(value) for value in pose.rotation[:, k]) for k in range(3))
+        along, _off = _lateral(point, first.exit_point, into)
+        facing = normal if _dot(normal, into) > 0.0 else (-normal[0], -normal[1], -normal[2])
+        if not start < along < back or layout.tolerance.tilted(facing, into):
+            continue
+        # (the beam's own point in the plane: a source may lie off the axis by the stated tolerance)
+        beam = [origin[k] + direction[k] * (along - start) for k in range(3)]
+        offset = tuple(point[k] - beam[k] for k in range(3))
+        sections = (stretch.section_x, stretch.section_y)
+        centre = (_dot(offset, sections[0]), _dot(offset, sections[1]))
+        axes = tuple((_dot(axis, sections[0]), _dot(axis, sections[1])) for axis in (u, v))
+        shapes = []
+        smallest = math.inf
+        for sign, aperture in parts:
+            shapes.append((sign, _shape(aperture, centre, *axes)))
+            smallest = min(smallest, *((aperture.radius_mm,) if aperture.shape == "circle" else (aperture.half_width_mm, aperture.half_height_mm)))
+            obstruction = aperture.obstruction_radius_mm if aperture.shape == "circle" else 0.0
+            if obstruction > 0.0:
+                disc = shapes[-1][1]
+                shapes.append((-sign, Disc(disc.cx, disc.cy, obstruction)))
+                smallest = min(smallest, obstruction)
+        at_plane = tuple(_radius(complex(along - waist_mm, math.pi * w * w / wavelength_mm), wavelength_mm) for w in radii)
+        share = open_share(shapes, at_plane) if smallest >= SCREEN_MIN_WAVELENGTHS * wavelength_mm else None
+        screens.append(_Screen(surface_id, along, tuple(shapes), 1.0 if share is None else share, share is not None, is_clear(shapes, at_plane)))
+    return tuple(sorted(screens, key=lambda screen: (screen.along_mm, screen.surface_id)))
+
+
+def _screen_content(source: Mapping[str, Any], modes: Mapping[str, Mapping[str, Any]], order: int,
+                    wavelength_mm: float) -> tuple[list[tuple[int, int, float]], int] | None:
+    """The mode fractions up to ``order`` of the source's light behind the screen that cuts it (``cavity_screen.mode_content``), with
+    the order; ``None`` where it is not decomposed. A further screen between that one and the first mirror, clear of the source's beam, must
+    also be clear of the modes (``cavity_screen.is_clear`` at the order's classical radius)."""
+
+    screen = source["screen"]
+    sections, etas = [], []
+    behind: list[list[float]] = [[] for _ in source["screens_behind"]]
+    for s in SECTIONS:
+        (a, b), (c, d) = source["substrate"]
+        q_mode = _through(((d, -b), (-c, a)), modes[s]["q"]) - source["back_mm"]  # (the mode before the mirror: at the reference plane's place)
+        q_beam = source["q_before"][s] + screen.along_mm
+        q_there = q_mode + screen.along_mm
+        sections.append(Section(beam=_radius(q_beam, wavelength_mm), mode=_radius(q_there, wavelength_mm),
+                                curvature=math.pi / wavelength_mm * ((1.0 / q_beam).real - (1.0 / q_there).real)))
+        etas.append(_overlap_1d(source["q"][s], modes[s]["q"]))
+        for radii, other in zip(behind, source["screens_behind"]):
+            radii.append(math.sqrt(order + 1.0) * _radius(q_mode + other.along_mm, wavelength_mm))
+    for radii, other in zip(behind, source["screens_behind"]):
+        if not is_clear(other.shapes, (radii[0], radii[1])):
+            return None
+    content = mode_content(screen.shapes, (sections[0], sections[1]), (etas[0], etas[1]), order, screen.share)
+    return None if content is None else (content, order)
+
+
+def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float,
+                    screens: Sequence[str] = (), without: bool = False) -> tuple[float | None, dict[str, Any], str | None, bool]:
     """``(power arriving at the back of the first mirror or None, the record of that arrival, what stands between the source's beam and
-    the mirror or None)`` from the trace of the source alone (``os_optics.validation.ray_paths``: the run's trace with its pupil rays).
+    the mirror or None, whether part of the light may arrive although the power is None)`` from the trace of the source alone
+    (``os_optics.validation.ray_paths``: the run's trace with its pupil rays).
 
     The power is the traced one where every root path of the source ends on the back of the mirror and no model condition of the
     elements fails on the way: a stop or a lens the chief ray passes changes the beam, and the trace carries its power. It is not
     known where the light does not reach the mirror, or where part of the beam meets an element its chief ray misses or another
     model condition fails (``local.validity``: e.g. ``BEAM_PARTIALLY_INTERCEPTED`` -- the chief ray's power counts that light). The
-    beam at the mirror is the source's only when nothing but the mirror's own surfaces and observation planes lies on the way."""
+    beam at the mirror is the source's only when nothing but the mirror's own surfaces and observation planes lies on the way.
+    ``screens``: the surface ids of the opaque screens on the way (``_screens``); ``without``: they are taken out of the trace (the
+    caller computes their cut). A chief ray that ends on one does not say that no light passes it."""
 
     from dataclasses import replace
 
@@ -1614,7 +1774,11 @@ def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float)
     project = request.project
     if project.control_spec is None:  # (the other sources' light is not needed: traced alone)
         kept = tuple(c for c in project.components if c.instance_id == source_id or (c.source is None and c.emitter is None))
-        request = request.model_copy(update={"project": project.model_copy(update={"components": kept, "targets": ()})})
+        out = {name.split("/", 1)[0] for name in screens if without and not name.startswith(OBSERVATION_PREFIX)}
+        observations = tuple(o for o in project.observations if not (without and f"{OBSERVATION_PREFIX}{o.observation_id}" in screens)
+                             and o.device_id not in out)
+        request = request.model_copy(update={"project": project.model_copy(update={
+            "components": tuple(c for c in kept if c.instance_id not in out), "observations": observations, "targets": ()})})
     result, ray_paths = validate_with_ray_paths(request)
     roots = [path for path in result.paths if path.source_id == source_id and path.parent_path_id is None]
     own = f"{first.instance_id}/"
@@ -1672,9 +1836,10 @@ def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float)
                      f"{'; '.join(found)}. The trace's chief ray delivers {arriving:.6g} W of its {emitted:.6g} W, which counts the whole "
                      "beam; the beam that arrives is not the source's Gaussian beam, so neither its power nor its mode matching is known")
     if not parts:
-        return arriving, record, None
+        return arriving, record, None, True
     problem = "; ".join(parts) + ". State the power and the beam that arrive (injection power_w with beam INPUT_BEAM and input_beam)"
-    return (arriving if arrives and not found else None), record, problem
+    partly = arrives or bool(roots) and all(path in reached or path.termination_surface_id in screens for path in roots)
+    return (arriving if arrives and not found else None), record, problem, partly
 
 
 def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: float, wavelength_mm: float) -> dict[str, Any]:
@@ -1686,7 +1851,10 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
     injection quantities that need the beam then say so; the cavity's own quantities stand): a source that is not a single-line
     Gaussian beam, one that is not on the axis behind the first mirror, something met on the way, light that does not arrive, a model
     condition failing on the way, a substrate or astigmatic axes the beam is not carried through. ``power_w`` is ``None`` where the
-    trace does not give the arriving power."""
+    trace does not give the arriving power; ``power_most_w`` is then the most that can arrive, where some of the light may.
+
+    One opaque screen that cuts the beam (``_screens``) is computed: the trace runs without it, ``power_w`` is the power its open part
+    lets through (the most that arrives: its edge may diffract light past the mirror) and ``screen`` holds it for the mode content (``_screen_content``)."""
 
     first = layout.placed[0]
     component = next((c for c in load_project(project).components if c.instance_id == source_id), None)
@@ -1694,7 +1862,7 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
         raise _cavity_refuse(CAVITY_SOURCE_UNSUPPORTED, f"no source {source_id!r} in the Project", "injection.source_id")
     model = component.source_model
     blank = {"source_id": source_id, "power_w": None, "emitted_w": None if model.power_w is None else float(model.power_w), "linewidth_Hz": None,
-             "pulsed": False, "m2": 1.0, "q": None, "field": None, "degree_of_polarization": 1.0,
+             "power_most_w": None, "screen": None, "pulsed": False, "m2": 1.0, "q": None, "field": None, "degree_of_polarization": 1.0,
              "arrival": {"emitted_W": None if model.power_w is None else float(model.power_w), "arriving_W": None, "path_ids": [], "lineage": [], "met": []}}
     if not in_air(component.medium):
         return {**blank, "problem": (CAVITY_SOURCE_UNSUPPORTED, f"source {source_id!r} starts inside an element, in {component.medium!r}: the injection "
@@ -1723,9 +1891,6 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
     elif model.coherence_length_mm is not None:
         width_hz = C_MM_PER_S * (2.0 * SQRT_LN2 / math.pi) / float(model.coherence_length_mm)
     m2 = max(float(model.m2), float(model.m2_y if model.m2_y is not None else model.m2))
-    arriving, arrival, on_the_way = _traced_arrival(layout, source_id, first, float(model.power_w))
-    if on_the_way is not None:
-        problems.append(on_the_way)
     stretch = layout.walk.stretches[first.stretch + 1]  # (the light entering the cavity)
     section_x, section_y = stretch.section_x, stretch.section_y
     # The source's waist in the surrounding medium is carried through the first mirror to its reflector's vertex.
@@ -1740,10 +1905,52 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
         elif 1.0 - abs(along_x) > CRYSTAL_AXIS_TOLERANCE:
             problems.append(f"source {source_id!r} is an astigmatic beam whose axes lie at an angle to the cavity's section axes: its beam "
                             "in the cavity's Hermite-Gauss basis is not formed; turn the source or state power_w with input_beam")
-    q = None
+    emitted = float(model.power_w)
+    cfg = layout.lowered.request.configuration.numerical
+    screens = _screens(layout, first, origin, direction, waist_z, radii, wavelength_mm) if m2 <= 1.0 and not problems else ()
+    names = [screen.surface_id for screen in screens]
+    before = {s: complex(-waist_z, math.pi * w * w / wavelength_mm) for s, w in zip(SECTIONS, radii)}  # (q along the axis, 0 at the reference plane)
+    # (a mirror whose edge the undisturbed beam reaches would take light from the trace that the screen has already taken)
+    clear = _clear_radius(first.element)
+    reaches_edge = clear is not None and clear < APERTURE_OVER_MODE_MIN * max(_radius(q + back_z, wavelength_mm) for q in before.values())
+    # (every screen the beam is not clear of: the power it takes is no measure of what it does to the mode content, which follows the amplitude)
+    cutting = [screen for screen in screens if not screen.clear]
+    screen = None
+    arriving, arrival, on_the_way, partly = None, blank["arrival"], None, False
+    #: Nothing but the screens stands in the beam: up to the first one that cuts it the beam is the source's.
+    bare = False
+    if screens:
+        arriving, arrival, on_the_way, partly = _traced_arrival(layout, source_id, first, emitted, names, without=True)
+        bare = on_the_way is None
+        if bare and len(cutting) == 1 and not reaches_edge and cutting[0].computed and cutting[0].share > cfg.negligible_power_fraction:
+            screen = cutting[0]
+            assert arriving is not None
+            arriving = arriving * screen.share
+            arrival = {**arrival, "arriving_W": arriving, "screen": {"surface_id": screen.surface_id, "along_axis_mm": screen.along_mm,
+                                                                    "open_power_fraction": screen.share}}
+    if not bare or cutting and screen is None:
+        arriving, arrival, on_the_way, partly = _traced_arrival(layout, source_id, first, emitted, names)
+        if bare and cutting:
+            # (the trace gives each chief ray's power behind the screens, not what the light their edges diffract brings to the mirror)
+            arriving, partly = None, True
+            if on_the_way is None:
+                on_the_way = (f"the beam of source {source_id!r} is cut on its way to the input mirror {first.instance_id!r} by "
+                              f"{', '.join(screen.surface_id for screen in cutting)}, and its content behind "
+                              + ("more than one screen" if len(cutting) > 1 else f"an opening or plate below {SCREEN_MIN_WAVELENGTHS:g} wavelengths"
+                                 if not cutting[0].computed else "a screen that takes nearly all of it" if not reaches_edge
+                                 else "a screen in a beam that reaches the mirror's edge")
+                              + " is not computed. State the power and the beam that arrive (injection power_w with beam INPUT_BEAM and input_beam)")
+    most = None
+    if arriving is None and partly:
+        # (every element on the way is passive: no more arrives than the first screen lets through)
+        most = emitted * (max(cutting[0].share, cfg.negligible_power_fraction) if bare and cutting else 1.0)
+        arrival = {**arrival, "arriving_at_most_W": most}
+    if on_the_way is not None:
+        problems.append(on_the_way)
+    q, matrix = None, None
     if m2 <= 1.0 and not problems:
         try:
-            matrix = _substrate_matrix(first.element, wavelength_nm, source_id, layout.lowered.request.configuration.numerical, layout.lowered.air)
+            matrix = _substrate_matrix(first.element, wavelength_nm, source_id, cfg, layout.lowered.air)
         except CavityError as exc:  # (a substrate the beam is not carried through: the beam inside the cavity is not formed)
             problems.append(exc.problems[0]["message"])
         else:
@@ -1752,7 +1959,10 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
     (ex_re, ex_im), (ey_re, ey_im) = jones.ex, jones.ey
     ex, ey = complex(ex_re, ex_im), complex(ey_re, ey_im)
     field = (ex * _dot(axes[0], section_x) + ey * _dot(axes[1], section_x), ex * _dot(axes[0], section_y) + ey * _dot(axes[1], section_y))
-    return {"source_id": source_id, "power_w": arriving, "emitted_w": float(model.power_w), "linewidth_Hz": width_hz,
+    return {"source_id": source_id, "power_w": arriving, "power_most_w": most, "emitted_w": emitted, "linewidth_Hz": width_hz,
+            "screen": None if q is None else screen, "screens_behind": () if screen is None else tuple(x for x in screens if x.along_mm > screen.along_mm),
+            "substrate": matrix, "back_mm": back_z,
+            "q_before": before,
             "pulsed": model.pulse is not None, "m2": m2, "q": q, "field": field, "degree_of_polarization": 1.0 if dop is None else dop,
             "arrival": arrival, "problem": (CAVITY_SOURCE_UNSUPPORTED, "; ".join(problems)) if problems else None}
 
@@ -1863,6 +2073,39 @@ def _order_limit(ctx: _Context) -> tuple[int, str]:
     return (-1 if value < 0.0 else int(min(value, float(MAX_MODE_ORDER)))), what
 
 
+def _arriving_least(ctx: _Context, power: float) -> float:
+    """The proven least of the ``power`` (W) behind the source's screen that arrives at the first mirror, whose edge or a further screen
+    may take what the first edge diffracts. The better of two: the light in the resolved modes arrives (they are clear of
+    both, and orthogonal to the rest); and the light behind the screen is the uncut beam less the part the screen took, of which the
+    first misses with the amplitude ``t`` of a beam that is clear of both, the second with at most all of its own, ``sqrt(s)``: the
+    power missing is at most ``(sqrt(s) + t)^2`` of the uncut beam's."""
+
+    source, inj = ctx.source, ctx.extra.injection
+    assert source is not None and inj is not None
+    screen, first = source["screen"], ctx.placed[0]
+    clear = ctx.clear.get(first.instance_id)
+    beside = len(source["screens_behind"]) * exact_exp(-CLEAR_RADII * CLEAR_RADII)
+    if clear is not None:
+        ratio = clear / max(_radius(q + source["back_mm"], ctx.wavelength_mm) for q in source["q_before"].values())
+        beside += exact_exp(-ratio * ratio)
+    amplitude = math.sqrt(1.0 - screen.share) + beside
+    least = power - power / screen.share * amplitude * amplitude
+    if ctx.screened is not None and ctx.reason is None:
+        order = min(inj["mode_order_max"], _resolved_order_limit(ctx)[0])
+        least = max(least, power * math.fsum(f for m, n, f in ctx.screened[0] if m + n <= order))
+    return min(power, max(0.0, least))
+
+
+def _resolved_order_limit(ctx: _Context) -> tuple[int, str]:
+    """``_order_limit``, and behind a screen the highest order whose overlap integrals were formed."""
+
+    limit, what = _order_limit(ctx)
+    assert ctx.extra.injection is not None
+    if ctx.screened is not None and ctx.screened[1] < min(limit, ctx.extra.injection["mode_order_max"]):
+        return ctx.screened[1], "the overlap integrals behind the screen"
+    return limit, what
+
+
 INJECTION_QUANTITIES = (
     ("circulating_power_W", "power of the field circulating in the cavity: the forward field leaving the input mirror", "W"),
     ("transmitted_power_W", "power transmitted through the last mirror", "W"),
@@ -1916,11 +2159,38 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
     source = ctx.source
     power = source["power_w"] if source is not None else inj["power_w"]
     unsupported = None if source is None else source["problem"]
-    if source is not None and power is None:
+    #: Only the most that can arrive is known: every power is bounded from zero by it.
+    at_most = None if source is None or power is not None else source["power_most_w"]
+    if at_most is not None:
+        assert source is not None and unsupported is not None
+        out.add("injected_power_W", "power injected into the cavity through its first mirror (arriving at it from outside)", "W", None,
+                basis=MODEL_INJECTION, state=QuantityState.BOUNDED, interval=Interval(lower=0.0, upper=at_most, kind=IntervalKind.PROVEN),
+                reason=unsupported[0], message=f"proven bounds: {unsupported[1]}", source=f"source {source['source_id']}")
+    elif source is not None and power is None:
         assert unsupported is not None
         out.add("injected_power_W", "power injected into the cavity through its first mirror (arriving at it from outside)", "W", None,
                 basis=MODEL_INJECTION, state=QuantityState.OUT_OF_MODEL_SCOPE, reason=unsupported[0], message=unsupported[1],
                 source=f"source {source['source_id']}")
+    elif source is not None and source["screen"] is not None:
+        # Behind the screen: ``power``. The edge may diffract some of it past the mirror or onto a further screen.
+        screen = source["screen"]
+        least = _arriving_least(ctx, power)
+        behind: dict[str, Any] = {}
+        if least < power:
+            behind["interval"] = Interval(lower=least, upper=power, kind=IntervalKind.PROVEN)
+            if power - least <= ctx.negligible * power:
+                behind["resolution"] = power - least
+                if ctx.negligible != DEFAULT_NUMERICAL_CONFIG.negligible_power_fraction:
+                    behind["value_basis"] = ValueBasis(kind=ValueKind.MODEL, omitted=(
+                        Omitted(part=OmittedPart.BELOW_NEGLIGIBLE_LEVEL, upper=power - least, setting="negligible_power_fraction"),))
+            else:
+                behind.update(state=QuantityState.BOUNDED, value_basis=ValueBasis(kind=ValueKind.UPPER_BOUND, omitted=(
+                    Omitted(part=OmittedPart.UNRESOLVED_MODES, upper=power - least),)))
+        out.add("injected_power_W", "power injected into the cavity through its first mirror (arriving at it from outside)", "W", power,
+                basis=MODEL_INJECTION, source=f"source {source['source_id']}",
+                message=f"{screen.surface_id} takes {1.0 - screen.share:.6g} of the beam of source {source['source_id']}: {power:.9g} W are behind it, "
+                        f"the most that arrives at {first.instance_id}; at least {least:.9g} W of them arrive (its edge may diffract the rest beside the "
+                        "mirror)", **behind)
     elif source is not None:
         arrival = source["arrival"]
         out.add("injected_power_W", "power injected into the cavity through its first mirror (arriving at it from outside)", "W", power,
@@ -2014,6 +2284,9 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
         if ctx.clipped_at else "") if x)
     loss_missing = ("round_trip_loss",) if lossy else ()
 
+    if at_most is not None:
+        power = at_most
+        record["power_at_most_W"] = at_most
     fractions = (("higher_order_mode_power_fraction", "power fraction of the injected beam in the resolved higher-order modes HG_mn, m + n > 0"),
                  ("unresolved_mode_power_fraction", "power fraction of the injected beam in modes that are not resolved"))
     if power is None:
@@ -2185,7 +2458,7 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
         return record, tuple(checks)
 
     # ---- the transverse content
-    order_limit, limited_by = _order_limit(ctx)
+    order_limit, limited_by = _resolved_order_limit(ctx)
     resolved_order = -1 if whole else min(inj["mode_order_max"], order_limit)
     record.update(resolved_order=resolved_order, order_limit=order_limit, order_limited_by=limited_by)
     etas = None
@@ -2193,6 +2466,9 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
         etas = (1.0, 1.0)
         content = [(0, 0, 1.0)] if resolved_order >= 0 else []
         unresolved = 0.0 if resolved_order >= 0 else 1.0
+    elif ctx.screened is not None:
+        content = [(m, n, f) for m, n, f in ctx.screened[0] if m + n <= resolved_order]
+        unresolved = max(0.0, 1.0 - math.fsum(f for _m, _n, f in content))
     elif ctx.q_input is not None:
         q_in = ctx.q_input
         etas = (_overlap_1d(q_in["X"], ctx.modes["X"]["q"]), _overlap_1d(q_in["Y"], ctx.modes["Y"]["q"]))
@@ -2287,7 +2563,14 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
                                             "not_resolved_W": followed * unresolved,
                                             "modes": [{"m": m, "n": n, **state} for (m, n, _f), state in zip(content, at_resonance)]}
     bounded_power = followed * (unresolved if losses_known else 1.0)
-    bounds = unresolved_bounds(coupler, bounded_power)
+    #: The light behind a screen that is not resolved may miss the input mirror (the edge diffracts it wide): nothing says how much enters.
+    may_miss = ctx.screened is not None
+
+    def not_resolved(light: float) -> dict[str, tuple[float, float]]:
+        found = unresolved_bounds(coupler, light)
+        return {key: (0.0, most) for key, (_least, most) in found.items()} if may_miss else found
+
+    bounds = not_resolved(bounded_power)
     negligible_tail = losses_known and bounded_power <= ctx.negligible * power
 
     def with_tail(quantity_id: str, name: str, unit: str | None, value: float, lo: float, hi: float, depends: tuple[str, ...],
@@ -2313,11 +2596,11 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
         # the channels with TEM00 on resonance as quantities: the resolved modes' sums, and with them the light not resolved at any
         # round-trip phase (every loss channel rises with that light's circulating power)
         tail = followed * unresolved
-        beside = unresolved_bounds(coupler, tail)
+        beside = not_resolved(tail)
         c_lo, c_hi = beside["circulating_W"]
         beside.update({
             "at_output_mirror_W": (passing * c_lo, passing * c_hi),
-            "input_mirror_loss_W": (coupler.a1 * (tail + b * b * c_lo), coupler.a1 * (tail + b * b * c_hi)),
+            "input_mirror_loss_W": (coupler.a1 * ((0.0 if may_miss else tail) + b * b * c_lo), coupler.a1 * (tail + b * b * c_hi)),
             "output_mirror_loss_W": (coupler.a2 * passing * c_lo, coupler.a2 * passing * c_hi),
             "inside_loss_W": ((1.0 - passing) * (c_lo + coupler.r2 * passing * c_lo), (1.0 - passing) * (c_hi + coupler.r2 * passing * c_hi))})
         for key, what in _RESONANCE_CHANNELS:
@@ -2367,7 +2650,7 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
                     value_basis=ValueBasis(kind=ValueKind.ESTIMATE, omitted=omitted, assumed=(*phase_assumed, *no_loss)),
                     message=f"proven bounds: {why_bounded}", missing=not_stated, depends_on=depends)
 
-    extra_lost = (max(0.0, bounded_power - bounds["transmitted_W"][1] - bounds["reflected_W"][1]),
+    extra_lost = (0.0 if may_miss else max(0.0, bounded_power - bounds["transmitted_W"][1] - bounds["reflected_W"][1]),
                   bounded_power - bounds["transmitted_W"][0] - bounds["reflected_W"][0])
     for quantity_id, name, unit in INJECTION_QUANTITIES:
         key = {"circulating_power_W": "circulating_W", "transmitted_power_W": "transmitted_W", "reflected_power_W": "reflected_W",
@@ -2381,9 +2664,19 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
         if whole:
             lo = 0.0  # (how much of a beam that is not decomposed enters the cavity is not known)
         scale = 1.0 if unit == "W" else 1.0 / power
+        most = hi * scale
+        if may_miss and unit is None and high[key] > 0.0:
+            # (the light not resolved adds to both sides of the ratio, so the ratio is largest with all of that light or with none; nor is
+            # it above the most of the one over the least of the other)
+            most = max(most, high[key] / (power * math.fsum(f for _m, _n, f in content)))
+            least = _arriving_least(ctx, power)
+            if least > 0.0:
+                most = max(hi * scale, min(most, hi / least))
+            if quantity_id in _CAPPED:
+                most = min(most, followed * scale)
         # (with unstated losses: the most the light not resolved can add to the value, for any loss)
         tail_most = (followed * unresolved if key == "lost_W" else unresolved_bounds(coupler, followed * unresolved)[key][1]) * scale
-        report(quantity_id, name, unit, lo * scale, hi * scale, None if resolved is None else resolved[key] * scale, tail_most, sides)
+        report(quantity_id, name, unit, lo * scale, most, None if resolved is None else resolved[key] * scale, tail_most, sides)
     budget = {"injected_W": power, "reflected_W": low["reflected_W"] if evaluated else 0.0, "transmitted_W": low["transmitted_W"] if evaluated else 0.0}
     for key in _LOSS_CHANNELS:
         budget[key] = sum_left([state[key] for state in states]) if evaluated else 0.0
@@ -2391,7 +2684,8 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
     budget["other_polarization_W"] = power - followed
     budget["closure_residual_W"] = power - sum_left([budget[key] for key in ("reflected_W", "transmitted_W", *_LOSS_CHANNELS, "not_resolved_W",
                                                                               "other_polarization_W")])
-    record["power_budget"] = budget
+    if at_most is None:  # (a budget is of a known power)
+        record["power_budget"] = budget
     record["not_resolved_bounds"] = {key: list(value) for key, value in bounds.items()}
 
     if scan is not None:
@@ -2410,7 +2704,7 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
             if ctx.fsr_entry is not None:  # (the scan's phases come from a free spectral range that is an estimate)
                 record["scan_free_spectral_range"] = {"Hz": fsr, "value_basis": ctx.fsr_entry.model_dump(mode="json")}
             record["scan"] = {"detuning_Hz": grid, **sums, "not_resolved_W": followed * unresolved,
-                              "not_resolved_bounds": {key: list(value) for key, value in unresolved_bounds(coupler, followed * unresolved).items()}}
+                              "not_resolved_bounds": {key: list(value) for key, value in not_resolved(followed * unresolved).items()}}
     return record, tuple(checks)
 
 
