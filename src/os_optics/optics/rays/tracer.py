@@ -70,6 +70,7 @@ from ...math.exact_linalg import Array, CArray
 from ...math.exact_trig import incidence_deg
 from ...math.vectors import correctly_rounded_sum, dot, normalize, parallel_transport_basis
 from ...run_control import checkpoint
+from ...scene.enclosed import element_around, encloses
 from ...scene.model import InteractionG, Scene, SourceG, SurfaceG, line_coherence_length_mm
 from ...units import NM_TO_MM
 from .. import apertures
@@ -122,6 +123,7 @@ from .records import (
 )
 from .records import (
     CLIPPED,
+    LEFT_THROUGH_SIDE,
     MAX_INTERACTIONS,
     SINK_BULK_ABSORPTION,
     SQRT_TWO,
@@ -344,13 +346,21 @@ class Tracer:
         balls: dict[int, list[tuple[Array, float]]] = {}  # (``FootprintBounds.tail_surfaces``: each surface's bounding balls)
         self._owners = np.array([s.owner_id for s in scene.surfaces], dtype=object)
         # the media inside each element's own body: those of its surfaces that are not the surround (a source's medium or an
-        # observation plane's); light in one of them is inside the element (``ApertureClipping.spill_beside``)
+        # observation plane's, unless the element encloses it); light in one of them is inside the element (``ApertureClipping.spill_beside``)
         surround = {src.medium for src in scene.sources} | {emitter.medium for emitter in scene.emitters} | {
             s.interaction.observation_medium or "air" for s in scene.surfaces if s.interaction.kind == "observe"}
         interior: dict[str, set[str]] = {}
+        faces: dict[str, list[SurfaceG]] = {}
         for s in scene.surfaces:
             if s.interaction.kind != "observe":
-                interior.setdefault(s.owner_id, set()).update({s.medium_pos, s.medium_neg} - surround)
+                faces.setdefault(s.owner_id, []).append(s)
+        for owner, own in faces.items():
+            media = {m for s in own for m in (s.medium_pos, s.medium_neg)}
+            interior[owner] = (media - surround) | {m for m in (media & surround) - {"air"} if encloses(own, m)}
+        # source id -> the element its light starts in (``_leaves_through_side``)
+        self._starts_in = {src.source_id: owner for src in (*scene.sources, *scene.emitters) if src.medium != "air"
+                           for owner in (element_around(faces, src.medium, src.position),) if owner is not None}
+        self._optics = np.array([s.interaction.kind != "observe" for s in scene.surfaces], dtype=bool)
         # Walls are cylinders in either case: solve one table across planes and spheres on the same leg.
         self._planes = PlaneBatch([scene.surfaces[i] for i in self._plane_ids], separate_rims=True) if self._plane_ids else None
         self._spheres = SphereBatch([scene.surfaces[i] for i in self._sphere_ids], separate_rims=True) if self._sphere_ids else None
@@ -868,6 +878,10 @@ class Tracer:
                 return
             if self._watch and pk.power_bound_W is None:  # (also for a beam that leaves the scene: its tail may still meet a rated element on the way)
                 self.footprint_bounds.beside(pk, times, float(np.min(times[:, 0])))
+            if self._starts_in and self._leaves_through_side(pk, times):
+                straight.to_cursor(self.paths, self.power, pk)
+                self._finish(pk, LEFT_THROUGH_SIDE, None)
+                return
             if not surfaces or not np.isfinite(times[:, 0]).any():
                 self._leg_end(pk, times, pk.leg_crossed, None, None)
                 # the beam leaves the scene: a pupil ray a surface stops or turns on the way leaves the beam there
@@ -1000,6 +1014,29 @@ class Tracer:
                 if physical:  # observation planes are virtual: they never use the per-path interaction budget
                     pk.passes_owner = None
                     pk.interactions += 1
+
+    def _leaves_through_side(self, pk: _Packet, times: Array) -> bool:
+        """Whether light still in the element its source stands in has left it through its side: the next optical surface ahead
+        is not one of the element's (or there is none), and the next observation plane, if any, does not lie in the element's
+        medium. Its fate is not known (``LEFT_THROUGH_SIDE``). ``times``: the step's, whose chief-ray column decides."""
+        home = self._starts_in.get(pk.src.source_id)
+        if home is None or pk.medium != pk.src.medium or any(step.rpartition(":")[2] == "refract" for step in pk.lineage):
+            return False
+        ahead = times[:, 0]
+        optics = np.where(self._optics, ahead, np.inf)
+        k = int(np.argmin(optics)) if optics.size else -1
+        if k >= 0 and np.isfinite(optics[k]) and self._owners[k] == home:
+            return False
+        nearest = int(np.argmin(ahead)) if ahead.size else -1
+        if nearest >= 0 and np.isfinite(ahead[nearest]) and not self._optics[nearest] \
+                and self.scene.surfaces[nearest].interaction.observation_medium == pk.medium:
+            return False
+        self._issue(make_issue(
+            ErrorCode.OUT_OF_MODEL_SCOPE, Status.WARNING,
+            f"light of source {pk.src.source_id} leaves {home} through its side, which the scene does not describe: it is not followed, and "
+            "whether it reaches a plane is not known", location=f"component:{home}", path_id=pk.path_id, cause=LEFT_THROUGH_SIDE,
+            suggested_action="describe the side as surfaces of the element (a SURFACE_SET) if the light it returns or passes matters"))
+        return True
 
     def _other_times(self, pk: _Packet, times: Array, sag_times: dict[int, Array], sag_hits: dict[int, tuple[Array, Array, Hits]],
                      sag_entries: dict[int, Array]) -> list[int]:

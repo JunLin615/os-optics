@@ -539,12 +539,18 @@ def import_module(parent: OpticalWorkspaceV1, module: OpticalWorkspaceV1, *, ins
         rebind = rebound_to.get((fkey_kind or kind, value))
         return rebind if rebind is not None else maps[kind].get(value, value)
 
+    def medium_ref(value: Any) -> Any:  # (the medium a source or a plane lies in: a material the module declares, renamed with it)
+        prefix, name = ("project:", value[8:]) if isinstance(value, str) and value.startswith("project:") else ("", value)
+        return f"{prefix}{maps['MATERIAL'][name]}" if isinstance(name, str) and name in maps["MATERIAL"] else value
+
     components = list(project.get("components") or [])
     for component in kept_components:
         new = copy.deepcopy(component)
         new["instance_id"] = maps["COMPONENT"][component["instance_id"]]
         if component.get("optical_model_id") is not None:
             new["optical_model_id"] = maps["MODEL"][component["optical_model_id"]]
+        if component.get("medium") is not None:
+            new["medium"] = medium_ref(component["medium"])
         new["nominal_pose"] = placed(placement_t, component.get("nominal_pose"))
         components.append(new)
     observations = list(project.get("observations") or [])
@@ -557,6 +563,8 @@ def import_module(parent: OpticalWorkspaceV1, module: OpticalWorkspaceV1, *, ins
             new["device_instance_id"] = maps["COMPONENT"][observation["device_instance_id"]]
         else:
             new["pose"] = placed(placement_t, observation.get("pose"))
+        if observation.get("medium") is not None:
+            new["medium"] = medium_ref(observation["medium"])
         observations.append(new)
     targets = list(project.get("targets") or [])
     path_renamed: list[str] = []

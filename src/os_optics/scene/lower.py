@@ -58,6 +58,7 @@ from ..optics.fields.source_fields import (
     realization_phase,
 )
 from ..optics.surfaces.facets import FITTED_FACE_NOTICE_FRACTION, coplanar_tolerance, face_problem, mesh_extent, planar_patches
+from .enclosed import vertex_of
 from .model import (ApertureG, EmitterG, FacetG, FreeformG, GradientFaceG, GradientG, InteractionG, ModulatorG, ModulatorPatternG, NonlinearG,
                     ScatterG, Scene, SourceG, SurfaceG)
 
@@ -1080,7 +1081,7 @@ def _gradients(scene: Scene, project: ProjectSnapshot, poses: dict[str, Pose], c
             refuse(f"the gradient-index medium {material_id} is bounded by {len(indices)} surfaces: a rod is traced between exactly "
                    "two end faces", f"material:{material_id}", material=material_id,
                    faces=[scene.surfaces[i].surface_id for i in indices])
-        z = [float(dot(_vertex(scene.surfaces[i]) - origin, axis)) for i in indices]
+        z = [float(dot(vertex_of(scene.surfaces[i]) - origin, axis)) for i in indices]
         lo, hi = (0, 1) if z[0] < z[1] else (1, 0)
         for k, toward in ((lo, 1.0), (hi, -1.0)):
             surf = scene.surfaces[indices[k]]
@@ -1100,12 +1101,6 @@ def _gradients(scene: Scene, project: ProjectSnapshot, poses: dict[str, Pose], c
     return out
 
 
-def _vertex(surf: SurfaceG) -> Array:
-    """A face's point on its own axis: a plane's point, a sag surface's vertex, a sphere's cap vertex."""
-
-    return surf.center + surf.radius * surf.cap_axis if surf.geometry == "sphere" else surf.origin
-
-
 def _gradient_face(surf: SurfaceG, origin: Array, axis: Array, ex: Array, ey: Array, radius: float, material_id: str,
                    refuse: Any) -> GradientFaceG:
     """An end face of a gradient-index rod in the rod's frame (``GradientFaceG``): a plane at any slant, or a sphere / conic
@@ -1117,7 +1112,7 @@ def _gradient_face(surf: SurfaceG, origin: Array, axis: Array, ex: Array, ey: Ar
     def local(v: Array) -> tuple[float, float, float]:
         return float(dot(v, ex)), float(dot(v, ey)), float(dot(v, axis))
 
-    vertex = local(_vertex(surf) - origin)
+    vertex = local(vertex_of(surf) - origin)
     if surf.geometry == "plane":
         m = local(surf.normal)
         m = (-m[0], -m[1], -m[2]) if m[2] < 0.0 else m

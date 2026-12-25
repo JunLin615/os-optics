@@ -179,12 +179,15 @@ from .compile import (
     POLARIZATION_ELEMENT,
     SURFACE_SEQUENCE,
     SURFACE_SET,
+    ENGINE_AIR,
     CompiledElement,
     ProjectResolver,
     attenuator_position_parameter,
     compile_declared,
     compile_element,
     declared_model_notices,
+    engine_medium,
+    in_air,
     modulator_body,
     with_attenuator_position,
     with_modulator_pattern,
@@ -408,14 +411,14 @@ def source_polarization(polarization: Any) -> tuple[JonesVector, float | None]:
     return source_jones(polarization), None
 
 
-def _emitter_component(component: OpticalComponentInstanceV1, model: ExtendedEmitterSourceV1) -> EngineeringComponentSnapshot:
+def _emitter_component(component: OpticalComponentInstanceV1, model: ExtendedEmitterSourceV1, medium: str = ENGINE_AIR) -> EngineeringComponentSnapshot:
     surface = model.emitting_surface
     size = (surface.width_mm, surface.height_mm) if surface.shape == "RECTANGLE" else (surface.diameter_mm, surface.diameter_mm)
     spec = ExtendedEmitter(
         source_id=component.instance_id,
         spectrum=tuple(SpectralLine(wavelength_nm=line.wavelength_nm, weight=line.power_w) for line in model.emission_lines),
         power_W=model.total_power_w, shape=surface.shape, size_x_mm=size[0], size_y_mm=size[1], angular_law=model.angular_law,
-        sample_count=model.sampling.sample_count, seed=model.sampling.seed,
+        sample_count=model.sampling.sample_count, seed=model.sampling.seed, medium=medium,
     )
     return EngineeringComponentSnapshot(instance_id=component.instance_id, role=OpticalRoleV1.SOURCE.value, pose=_pose(component.nominal_pose), emitter=spec)
 
@@ -438,12 +441,13 @@ def _illumination_size(illumination: Any) -> tuple[float, float]:
 
 
 def _sampled_component(component: OpticalComponentInstanceV1,
-                       model: SampledIntensitySourceV1 | SampledFieldSourceV1 | SpeckleSourceV1) -> EngineeringComponentSnapshot:
+                       model: SampledIntensitySourceV1 | SampledFieldSourceV1 | SpeckleSourceV1, medium: str = ENGINE_AIR) -> EngineeringComponentSnapshot:
     """A sampled source as an Engine emitter (``ExtendedEmitter``): an intensity map's emitting rectangle and law, or a coherent
     field's grid (``COLLIMATED``: its rays follow the field's wavevector)."""
 
     lines = tuple(SpectralLine(wavelength_nm=line.wavelength_nm, weight=line.power_w) for line in model.emission_lines)
-    common: dict[str, Any] = {"source_id": component.instance_id, "spectrum": lines, "power_W": model.total_power_w, "shape": "RECTANGLE"}
+    common: dict[str, Any] = {"source_id": component.instance_id, "spectrum": lines, "power_W": model.total_power_w, "shape": "RECTANGLE",
+                              "medium": medium}
     if isinstance(model, SampledIntensitySourceV1):
         m = model.intensity_map
         width, height = m.emitting_size_mm()
@@ -484,13 +488,15 @@ def continuous_emission(density: Any) -> dict[str, Any]:
             "spectral_density": engine, "linewidth_nm": bin_width_nm(engine)}
 
 
-def _source_component(component: OpticalComponentInstanceV1, model: GaussianBeamSourceV1) -> EngineeringComponentSnapshot:
+def _source_component(component: OpticalComponentInstanceV1, model: GaussianBeamSourceV1, medium: str = ENGINE_AIR) -> EngineeringComponentSnapshot:
+    """The Engine component of a source whose light starts in the Engine material ``medium``."""
+
     if is_sample(model):  # (its emitter follows from the excitation trace: local/sample_emission.py)
         return bare_component(component, _pose(component.nominal_pose))
     if isinstance(model, ExtendedEmitterSourceV1):
-        return _emitter_component(component, model)
+        return _emitter_component(component, model, medium)
     if isinstance(model, (SampledIntensitySourceV1, SampledFieldSourceV1, SpeckleSourceV1)):
-        return _sampled_component(component, model)
+        return _sampled_component(component, model, medium)
     if model.spectral_density is not None:
         emission = continuous_emission(model.spectral_density)
     elif model.spectral_lines is None:
@@ -501,6 +507,7 @@ def _source_component(component: OpticalComponentInstanceV1, model: GaussianBeam
     jones, degree_of_polarization = source_polarization(model.polarization)
     spec = SourceSpec(
         source_id=component.instance_id,
+        medium=medium,
         **emission,
         power_W=model.total_power_w,
         waist_radius_x_mm=model.waist_radius_mm,
@@ -808,6 +815,41 @@ def project_materials(elements: tuple[CompiledElement, ...] | list[CompiledEleme
         for material in element.materials:
             by_id.setdefault(material.material_id, material)
     return tuple(by_id[key] for key in sorted(by_id))
+
+
+def _medium_missing(name: str, materials: Iterable[str], where: str) -> LocalRunProblem:
+    """The refusal of a source or plane that states a medium no element of the Project has."""
+
+    listed = ", ".join(sorted(m.partition(":")[2] for m in materials if ":" in m)) or "none"
+    return LocalRunProblem(
+        LocalRunErrorCode.PROJECT_INVALID,
+        f"{where} states the medium {name!r}, which no element of the Project has (media of its elements: {listed}): name the "
+        "material_id of the element it lies in, or 'air' outside the elements", where, details={"material_id": name})
+
+
+def _sources_outside_their_medium(project: ProjectDocumentV2, elements: list[CompiledElement]) -> list[LocalRunProblem]:
+    """A source that states an element's medium and stands outside every body of it: its light would travel in that medium
+    where there is none."""
+
+    problems = []
+    for component in project.components:
+        if component.medium is None:
+            continue
+        medium = engine_medium(component.medium, project, [m.material_id for m in project_materials(elements)])
+        if medium is None or medium == ENGINE_AIR:
+            continue
+        from ..optical_solids import TOLERANCE_MM, distance_from_medium
+
+        found = distance_from_medium(elements, {c.instance_id: c.nominal_pose for c in project.components}, medium,
+                                     tuple(float(v) for v in component.nominal_pose.position_mm))  # type: ignore[arg-type]
+        if found is not None and found[0] > TOLERANCE_MM:
+            problems.append(LocalRunProblem(
+                LocalRunErrorCode.PROJECT_INVALID,
+                f"component {component.instance_id} states the medium {component.medium!r} but stands outside every element of it"
+                + (f" ({found[0]:.4g} mm from {found[1]})" if math.isfinite(found[0]) else f" (nearest: {found[1]})")
+                + ": move it into the element, or leave medium out for a source in air",
+                f"component {component.instance_id}", details={"material_id": component.medium}))
+    return problems
 
 
 def _unplaced_models(project: ProjectDocumentV2) -> list[ProjectOpticalModelV1]:
@@ -1234,11 +1276,37 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
                                                        for p in problems):
         problems.append(LocalRunProblem(LocalRunErrorCode.SOURCE_MISSING, "the project has no light source; add an optical_role 'source' component with a source_model"))
 
+    # (a declared crystal is an Engine material per element that cuts it, and the Engine traces light in a crystal only between
+    # that crystal's faces: a source or an observation plane inside one is refused here, as the Engine refuses one in an
+    # Engine-request crystal)
+    crystals = {m.material_id for m in project.model_materials or () if m.is_crystal}
+    gradients = {m.material_id for m in project.model_materials or () if m.is_gradient}
+    media_ids = tuple(m.material_id for m in project_materials(elements, air))
     components: dict[str, EngineeringComponentSnapshot] = {}
     for instance_id, model in sources.items():
         component = next(c for c in project.components if c.instance_id == instance_id)
+        medium = component.medium
+        if medium in crystals:
+            problems.append(LocalRunProblem(
+                LocalRunErrorCode.BIREFRINGENT_MEDIUM_UNSUPPORTED,
+                f"component {instance_id} starts inside the uniaxial crystal {medium}: light is launched outside crystals; place the source "
+                "outside the crystal and give it the medium there (for example air)",
+                f"component {instance_id}", details={"material_id": medium}))
+            continue
+        if medium in gradients:
+            problems.append(LocalRunProblem(
+                LocalRunErrorCode.GRADIENT_INDEX_UNSUPPORTED,
+                f"component {instance_id} starts inside the gradient-index medium {medium}: light is traced between the medium's end faces "
+                "in one step and launched outside it; place the source outside the rod and give it the medium there (for example air)",
+                f"component {instance_id}", details={"material_id": medium}))
+            continue
+        starts_in = engine_medium(medium, project, media_ids)
+        if starts_in is None:
+            if not problems:  # (with other problems the elements' media are not all known)
+                problems.append(_medium_missing(medium, media_ids, f"component {instance_id}"))  # type: ignore[arg-type]
+            continue
         try:
-            components[instance_id] = _source_component(component, model)
+            components[instance_id] = _source_component(component, model, starts_in)
         except ValidationError as exc:
             problems.append(LocalRunProblem(LocalRunErrorCode.ENGINE_INPUT_INVALID, _validation_message(exc), f"component {instance_id}"))
     for instance_id, component in instruments.items():
@@ -1257,10 +1325,6 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
             components[component.instance_id] = components[component.instance_id].model_copy(update={"actuators": actuators})
 
     observations: list[Observation] = []
-    # (a declared crystal is an Engine material per element that cuts it, and the Engine traces light in a crystal only between
-    # that crystal's faces: an observation plane inside one is refused here, as the Engine refuses one in an Engine-request crystal)
-    crystals = {m.material_id for m in project.model_materials or () if m.is_crystal}
-    gradients = {m.material_id for m in project.model_materials or () if m.is_gradient}
     for observation in project.observations:
         if observation.medium in crystals:
             problems.append(LocalRunProblem(
@@ -1277,6 +1341,11 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
                 "give it the medium there (for example air)",
                 f"observation {observation.observation_id}", details={"material_id": observation.medium}))
             continue
+        lies_in = engine_medium(observation.medium, project, media_ids)
+        if lies_in is None:
+            if not problems:
+                problems.append(_medium_missing(observation.medium, media_ids, f"observation {observation.observation_id}"))
+            continue
         try:
             observations.append(Observation(
                 observation_id=observation.observation_id,
@@ -1285,7 +1354,7 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
                 aperture=_aperture(observation.aperture),
                 acceptance_half_angle_deg=observation.acceptance_half_angle_deg,
                 absorbing=observation.absorbing,
-                medium=observation.medium,
+                medium=lies_in,
             ))
         except ValidationError as exc:
             problems.append(LocalRunProblem(LocalRunErrorCode.ENGINE_INPUT_INVALID, _validation_message(exc), f"observation {observation.observation_id}"))
@@ -1331,6 +1400,8 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
         if flat_rims is not None:
             _mark_flat_rims(components, elements, flat_rims)
 
+    if not problems:
+        problems.extend(_sources_outside_their_medium(project, elements))
     if problems:
         raise LocalRunError(problems)
 
@@ -1391,13 +1462,14 @@ REPOSE_SAMPLES = ("a FLUORESCENCE / RAMAN sample's emission is derived from an e
 REPOSE_DETECTION = "an observation plane states detection, which the lowering completes with the request"
 REPOSE_MATERIAL_BUDGETS = "the Project selects material budgets, which are checked against the lowered request"
 REPOSE_PATTERN_FILES = "a modulator pattern is a FILE, whose bytes every lowering reads again"
+REPOSE_MEDIUM = "a source states the medium it starts in, which every lowering checks against the place of the elements"
 REPOSE_CONFIGURATIONS = "the Project declares configurations, each lowered as a Project of its own"
 
 
 def repose_refusal(document: ProjectDocumentV2, lowered: LoweredProject) -> str | None:
     """Why a Project that differs from ``document`` only in component nominal positions and observation positions cannot
     be lowered from ``lowered`` (a lowering of ``document``) by ``reposed_lowering``; ``None`` when it can. The reasons are
-    the ``REPOSE_*`` texts: samples, plane detection, material budget selections, ``FILE`` modulator patterns and
+    the ``REPOSE_*`` texts: samples, sources inside elements, plane detection, material budget selections, ``FILE`` modulator patterns and
     configurations."""
 
     if lowered.flat_rims is not None:
@@ -1406,6 +1478,8 @@ def repose_refusal(document: ProjectDocumentV2, lowered: LoweredProject) -> str 
         return REPOSE_CONFIGURATIONS
     if any(is_sample(component.source_model) for component in document.components):
         return REPOSE_SAMPLES
+    if any(not in_air(component.medium) for component in document.components):
+        return REPOSE_MEDIUM
     if any(observation.detection is not None for observation in document.observations):
         return REPOSE_DETECTION
     if document.material_budget_selections:

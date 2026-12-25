@@ -84,7 +84,7 @@ from pydantic import BaseModel
 from ..contracts.request import ValidationRequest
 from ..optical_view.solids import Solid
 from ..run_control import checkpoint
-from .bodies import OpticalBody, body_of, design_solid
+from .bodies import OpticalBody, body_of, design_solid, material_name
 from .rim import RadialRim, RimSelections, RimSpec, rim_section, with_rims
 from .checks import (
     DEFAULT_EDGE_BAND,
@@ -277,6 +277,27 @@ def inspect_elements(elements: Sequence[Any], poses: dict[str, Any], *, edge_ban
     return inspect_optical_solids(placed, units=units, edge_band=edge_band, memo=memo)
 
 
+def distance_from_medium(elements: Sequence[Any], poses: dict[str, Any], medium: str, point_mm: Vec3) -> tuple[float, str] | None:
+    """How far the design-frame point lies outside the nearest body of ``medium`` (an Engine or model material id) among the
+    elements, with that element's label: 0 or less inside one or on its boundary. ``None``: an element of the medium states no
+    body, so the distance is not known."""
+
+    name = material_name(medium)
+    found: tuple[float, str] | None = None
+    for item in placed_elements(elements, poses)[0]:
+        if name not in {material_name(m) for s in item.element.surfaces for m in (s.medium_positive, s.medium_negative)}:
+            continue
+        body = body_of(item.element, member_id=item.member_id, design_geometry=item.design_geometry, instance_id=item.instance_id)
+        pieces = [piece for piece in body.pieces if getattr(piece, "medium", None) is not None and material_name(piece.medium) == name]
+        if not pieces:
+            return None
+        local = PlacedBody(body, tuple(float(v) for v in item.position_mm), tuple(float(v) for v in item.quaternion_wxyz)).to_local(point_mm)  # type: ignore[arg-type]
+        distance = -max(piece.depth(local) for piece in pieces) - body.allowance_mm
+        if found is None or distance < found[0]:
+            found = (distance, body.label)
+    return found
+
+
 def inspect_lowered(lowered: Any, project: Any, *, edge_band: EdgeThicknessBand | None = None,
                     rims: RimSelections | None = None) -> OpticalSolidsReport:
     """``inspect_optical_solids`` of a ``LoweredProject``'s compiled elements at their Project components' nominal poses
@@ -331,6 +352,7 @@ __all__ = [
     "body_of",
     "contact",
     "design_solid",
+    "distance_from_medium",
     "element_issues",
     "envelope_issues",
     "flat_rim_request",

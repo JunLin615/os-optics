@@ -155,7 +155,10 @@ behind it. Section letters are kept so that references to them stay valid.
   The bound covers observation planes only: a power rating does not count such light on the surfaces it lands on.
   Light inside an element's own medium (a medium of its surfaces other than the surround) that falls beyond
   a surface's support is booked as the element's edge loss, not followed except to the element's other faces (`TURNED_LIGHT`): an element whose surfaces bound a medium that also fills the space outside it (a
-  window that is the wall of a liquid cell) is therefore not covered by the check for that light.
+  window that is the wall of a liquid cell) is therefore not covered by the check for that light. An element that encloses the medium of a
+  source or plane inside it is covered.
+  The side of an element is not traced: light of a source inside an element that reaches the side ends there with an unknown fate
+  (`LEFT_THROUGH_SIDE`), so the light a flat face of an encapsulated emitter reflects totally leaves the planes' totals incomplete.
 * **Vector focal field.** `results focal-field` models an ideal aplanatic objective (no aberration at any field point, sine condition) with an optional stated
   Zernike phase and one plane-parallel window (single pass, its internal reflections not included). A real objective's prescription, a measured pupil or point spread
   function, several refractive-index interfaces and field-dependent aberrations are not modelled. The Debye integral is used within a Fresnel number of at least 100

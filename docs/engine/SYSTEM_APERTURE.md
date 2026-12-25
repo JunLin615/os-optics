@@ -50,7 +50,7 @@ The `system_aperture` Project field stores one of four definitions. A configurat
 | `kind` | Entrance radius used in the trace |
 | --- | --- |
 | `ENTRANCE_PUPIL_DIAMETER` | Half the declared diameter in mm. |
-| `OBJECT_NA` | For a finite object, the axial distance to the entrance pupil times `tan(asin(NA/n))`, where `n` is the object-space index at the primary wavelength in the Project environment. |
+| `OBJECT_NA` | For a finite object, the axial distance to the entrance pupil times `tan(asin(NA/n))`, where `n` is the object-space index at the primary wavelength: that of the medium the field source states, else of the Project environment. |
 | `IMAGE_F_NUMBER` | The absolute effective focal length at the primary wavelength, divided by twice the declared paraxial f-number. The analysis computes focal length from the selected configuration’s optical train in component order, setting aside the source, apertures and terminal instruments. |
 | `FLOAT_BY_STOP` | The radius of the selected configuration’s physical stop as seen through the preceding optics at the primary wavelength. |
 

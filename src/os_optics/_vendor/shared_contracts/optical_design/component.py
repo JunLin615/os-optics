@@ -29,7 +29,7 @@ from pydantic import Field, StringConstraints, field_validator, model_validator
 
 from ..base import OmitAbsentFields, StrictContractModel
 from ..common.geometry import PoseV1
-from ..common.identifiers import InstanceKey
+from ..common.identifiers import InstanceKey, OpenSciId
 from ..common.ordering import duplicate_keys
 from ..design_catalog.modulator import ModulatorPatternV1
 from ..design_catalog.optical_catalog import CatalogVersion, OpticalSku
@@ -110,11 +110,12 @@ class OpticalComponentInstanceV1(OmitAbsentFields, StrictContractModel):
     source, detector or dump carries one. ``modulator_pattern`` (``design_catalog.modulator.ModulatorPatternV1``) is the
     pattern a placed modulator shows: only a component whose optical model -- its declared model or its catalog
     product's -- is a ``MODULATOR`` carries one (the Project checks a declared model; a product's model is checked when
-    the Project is lowered against the catalog).
+    the Project is lowered against the catalog). ``medium`` is the medium a source inside an element starts in (an
+    ``ObservationV1`` states its own the same way).
     """
 
     # Serialized only when given: a component without it keeps its earlier payload and hash.
-    _omit_when_none: ClassVar[tuple[str, ...]] = ("modulator_pattern",)
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("modulator_pattern", "medium")
 
     instance_id: InstanceKey
     optical_role: OpticalRoleV1
@@ -135,6 +136,13 @@ class OpticalComponentInstanceV1(OmitAbsentFields, StrictContractModel):
                           "SHA-256); only a component whose optical model is a MODULATOR carries one.",
     )
 
+    medium: OpenSciId | None = Field(
+        None, description="The medium a source's light starts in: absent (or 'air') for the Project's environment; for a source inside an "
+                          "element -- an emitter in an immersion liquid, a cover glass or an encapsulation -- the material_id of that element's "
+                          "medium. The source's waist, divergence and angular law are those in this medium. Only an optical_role 'source' "
+                          "component states one.",
+    )
+
     @field_validator("selected_parameters", mode="before")
     @classmethod
     def _canonicalize_selected_parameters(cls, value: Any) -> Any:
@@ -152,6 +160,8 @@ class OpticalComponentInstanceV1(OmitAbsentFields, StrictContractModel):
         require_unit_quaternion(self.nominal_pose, f"component {self.instance_id!r} nominal_pose")
         if self.source_model is not None and self.optical_role is not OpticalRoleV1.SOURCE:
             raise ValueError(f"component {self.instance_id!r}: only an optical_role 'source' component may carry a source_model")
+        if self.medium is not None and self.optical_role is not OpticalRoleV1.SOURCE:
+            raise ValueError(f"component {self.instance_id!r}: only an optical_role 'source' component states the medium its light starts in")
         if self.optical_model_id is not None:
             if self.custom_part is None:
                 raise ValueError(f"component {self.instance_id!r}: optical_model_id belongs to a custom_part component, not a catalog product")

@@ -359,7 +359,7 @@ These are refused with the code shown, and no file is written. Each text format 
 | `VACUUM_GAP_UNSUPPORTED`, `GRIN_UNSUPPORTED`, `MATERIAL_UNREPRESENTABLE`, `MODEL_GLASS_CONSTANT` | An evacuated gap inside an element; a gradient index; birefringence; a material without n_d / V_d or with a constant index (as a `.zmx` glass) |
 | `ORDER_UNPROVEN` | Elements that overlap on the axis; a plate that crosses an element; a field source after the front of the first element; an image plane before the back of the last element |
 | `STOP_UNDETERMINED`, `APERTURE_UNDEFINED`, `FIELDS_UNDETERMINED`, `WAVELENGTHS_UNDETERMINED` | No surface images to the Project's entrance pupil, a floating stop projected through components listed out of axial order, or no system aperture, fields or wavelengths, all of which a `.zmx` file states. With no field source, the system aperture's primary wavelength is written alone (`WAVELENGTHS_UNDETERMINED`, DEGRADED). |
-| `SOURCE_UNSUPPORTED`, `OBSERVATION_AMBIGUOUS` | A source that is not a Gaussian beam; more than one observation plane |
+| `SOURCE_UNSUPPORTED`, `OBSERVATION_AMBIGUOUS` | A source that is not a Gaussian beam, or that starts inside an element (`medium`); more than one observation plane |
 | `READBACK_FAILED` | The engine's reader refuses the written text |
 
 Input that cannot be exported at all is refused the same way: `OPTIONS_INVALID` (an unknown option or value),

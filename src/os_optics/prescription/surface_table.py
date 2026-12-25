@@ -382,11 +382,16 @@ class _Extraction:
     # --- components
 
     def components(self) -> tuple[list[_Element], list[Any]]:
+        from ..local.compile import in_air
+
         elements: list[_Element] = []
         sources = []
         for component in self.project.components:
             cid = component.instance_id
             if component.source_model is not None:
+                if not in_air(component.medium):
+                    self.refuse(C.SOURCE_UNSUPPORTED, f"the source starts inside an element, in {component.medium!r}: the file's object space is "
+                                "written as air", cid, "medium")
                 sources.append(component)
                 continue
             if component.modulator_pattern is not None:

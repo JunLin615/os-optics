@@ -16,7 +16,7 @@ from ..optics.rays.emitter_samples import EmitterSamples
 from ..optics.rays.sampled import SampleTracer
 from ..scene.lower import lower_scene
 from ..scene.model import EmitterG
-from .compile import environment_air, surrounding_index
+from .compile import environment_air, in_air, surrounding_index
 from .configurations import configured_project
 from .evaluate import EvaluationSession
 from .lowering import lower_project
@@ -54,6 +54,14 @@ def _geometry(project, source_id, catalog, lowered=None, session=None):
     if field is None or getattr(field.source_model, 'model_kind', None) != 'GAUSSIAN_BEAM':
         raise ValueError(f'{source_id!r} must identify a field source with an origin and a beam axis')
     n = surrounding_index(environment_air(project.effective_environment), aperture.primary_wavelength_nm)
+    if not in_air(field.medium):  # (an immersed object: the pupil and its angles are those in the medium the field starts in)
+        if aperture.kind in ('FLOAT_BY_STOP', 'IMAGE_F_NUMBER'):
+            raise ValueError(f'{aperture.kind} is computed for an object in air, and {source_id!r} starts in {field.medium!r}: '
+                             'declare OBJECT_NA or ENTRANCE_PUPIL_DIAMETER in that medium')
+        if lowered is None:
+            lowered = lower_project(project, catalog, check_solids=False, require_pattern_files=False)
+        medium = next(c.source.medium for c in lowered.request.project.components if c.instance_id == source_id)
+        n = surrounding_index(next(m for m in lowered.request.project.materials if m.material_id == medium), aperture.primary_wavelength_nm)
     pupil_z = aperture.entrance_pupil_z_mm
     if aperture.kind == 'FLOAT_BY_STOP':
         if lowered is None:

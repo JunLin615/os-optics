@@ -55,6 +55,7 @@ from ..errors import ExecutionOutcome, QuantityState
 from ..manifest import hash_exact
 from ..math.exact_trig import _LN10 as LN10, expm1
 from ..validation.superposition import received_power_W
+from .compile import engine_medium
 from .errors import LocalRunError, LocalRunErrorCode, LocalRunProblem
 
 #: Two wavelengths this close (nm) are the same excitation wavelength.
@@ -211,8 +212,9 @@ def emission_record(model: Any, excitation: Excitation, input_hash: str, resolut
         **({} if most_W is None else {"excitation_power_max_W": most_W}), **extra)
 
 
-def emitter_of(component: EngineeringComponentSnapshot, model: Any, record: SampleEmission) -> EngineeringComponentSnapshot:
-    """The sample's component with its emission record and, when it emits, the emitter of exactly those lines."""
+def emitter_of(component: EngineeringComponentSnapshot, model: Any, record: SampleEmission, medium: str = "air") -> EngineeringComponentSnapshot:
+    """The sample's component with its emission record and, when it emits, the emitter of exactly those lines in the Engine
+    material ``medium``."""
 
     emitted = [line for line in record.lines if line.power_W > 0.0]
     if not emitted:
@@ -222,7 +224,7 @@ def emitter_of(component: EngineeringComponentSnapshot, model: Any, record: Samp
     emitter = ExtendedEmitter(
         source_id=component.instance_id, spectrum=tuple(SpectralLine(wavelength_nm=line.wavelength_nm, weight=line.power_W) for line in emitted),
         power_W=record.emitted_power_W, shape=surface.shape, size_x_mm=size[0], size_y_mm=size[1], angular_law=model.angular_law,
-        sample_count=model.sampling.sample_count, seed=model.sampling.seed)
+        sample_count=model.sampling.sample_count, seed=model.sampling.seed, medium=medium)
     return EngineeringComponentSnapshot.model_validate({**component.model_dump(), "emitter": emitter.model_dump(), "sample_emission": record.model_dump()})
 
 
@@ -308,7 +310,9 @@ def complete_request(project: Any, request: ValidationRequest, *, engine_state: 
             records[instance_id] = emission_record(model, excitation, input_hash, obs.power_sampling_resolution_W, instance_id)
         if problems:
             raise LocalRunError(problems)
-        components = [emitter_of(c, samples[c.instance_id], records[c.instance_id]) if c.instance_id in records else c
+        # (the lowering has refused a medium no element has)
+        media = {c.instance_id: engine_medium(c.medium, project, [m.material_id for m in request.project.materials]) for c in project.components}
+        components = [emitter_of(c, samples[c.instance_id], records[c.instance_id], media[c.instance_id] or "air") if c.instance_id in records else c
                       for c in components]
     observations = tuple(o.model_copy(update={"detection": engine_detection(detections[o.observation_id], records)})
                          if o.observation_id in detections else o for o in request.project.observations)

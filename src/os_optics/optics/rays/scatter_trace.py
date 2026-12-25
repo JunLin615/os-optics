@@ -88,6 +88,7 @@ class ScatterTracer(SampleTracer):
 
     def __init__(self, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, origins: list[ScatterOrigin], *, quad_rule=None) -> None:
         super().__init__(scene, library, cfg, recorder=None, quad_rule=quad_rule)
+        self._starts_in = {}  # (a scattered ray starts at its surface: a source's own medium says nothing about where it is)
         # (strongest first on the run's ordering grid, ``scheduler.order_power``; equal there: in origin order)
         strongest = sorted(origins, key=lambda o: (-order_power(o.power_W, self.order_quantum_W), o.ordinal))
         followed = {o.ordinal for o in strongest[:cfg.max_scatter_origins]}
