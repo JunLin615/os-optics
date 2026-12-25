@@ -110,5 +110,8 @@ Leave out `levels` for a continuous relief, or give `depth_um` instead of `desig
 all transmitted light in the order. The light in other orders is not traced. The power budget lists it as `UNTRACED_DIFFRACTION_ORDERS`,
 and image quality results leave out the veil it adds.
 
+An export to `.zmx` writes the phase as `BINARY_2` again and reports a relief it leaves out as `DIFFRACTIVE_RELIEF_NOT_EXPORTED`.
+Export with `--format csv` to keep the relief.
+
 Missing active terms, unsupported solves and non-representable orders produce located errors.
 See [reading](../engine/PRESCRIPTION_IMPORT.md#reading-zmx) and [export reports](../engine/PRESCRIPTION_EXPORT.md).

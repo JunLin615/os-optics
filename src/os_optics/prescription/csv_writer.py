@@ -9,7 +9,8 @@ returns opens again with ``read_csv_surface_table`` and the import:
 * ``[surfaces]``: ``OBJ`` (the object distance, ``inf``, or blank when the table states none), one row per table
   surface in encounter order (``radius`` blank for a plane, the signed ``thickness`` to the next surface, ``material``,
   ``semi_diameter`` the clear semi-diameter, ``mech_semi_diameter`` the surface's edge, ``conic``, ``a4`` .. ``a18``, an
-  ``r^2`` term as the rotationally symmetric ``XY_POLY`` it was imported as, ``stop``, ``coating``, and
+  ``r^2`` term as the rotationally symmetric ``XY_POLY`` it was imported as, a diffractive phase as ``DIFFRACTIVE`` with its
+  order and relief, ``stop``, ``coating``, and
   ``element/surface`` in ``comment``), then ``IMA``; the last thickness places the image (``inf`` with no image plane);
 * ``[materials]``: each material the file defines itself, exactly: a three-term Sellmeier law or a constant index, on
   vacuum wavelengths or (``index_reference AIR``) on the glass catalogues' standard air, with its band and bulk
@@ -41,6 +42,7 @@ from .csv_table import (
     FORMAT_ID,
     MIRROR_NAMES,
     NAME_MAX,
+    PHASE_COLUMNS,
     PUBLIC_TEXT_PATTERN,
     TEXT_MAX,
     VACUUM_NAME,
@@ -50,7 +52,7 @@ from .csv_table import (
 )
 from .export_report import DEGRADED, EXACT, REFUSED, ExportCode as C, ExportEntry
 from .glass import _inline_material, inline_coating
-from .surface_table import SurfaceTable, TableMaterial
+from .surface_table import SurfaceTable, TableMaterial, TablePhase
 from .zmx_writer import GLASS_MODES, _w
 
 #: The even-asphere columns: ``a4`` .. ``a18``.
@@ -84,6 +86,27 @@ def _text(value: str | None, limit: int) -> str:
     """A display name or basis the format holds (printable ASCII within its limit), else blank."""
 
     return value if value and PUBLIC_TEXT_PATTERN.match(value) and len(value) <= limit else ""
+
+
+def _holds_relief(phase: TablePhase) -> bool:
+    """Whether the format's relief columns state the light in the phase's order (they mean a relief blazed for that order)."""
+
+    return phase.states_relief and phase.relief_blaze_order is None
+
+
+def _phase_cells(phase: TablePhase) -> dict[str, str]:
+    """The cells of a ``DIFFRACTIVE`` row."""
+
+    cells = {"type": "DIFFRACTIVE", "norm_radius": _w(phase.normalization_radius_mm), "diffraction_order": str(phase.order),
+             "phase_terms": "; ".join(f"A{i}={_w(a)}" for i, a in enumerate(phase.coefficients_rad, 1))}
+    if _holds_relief(phase):
+        if phase.relief_design_nm is not None:
+            cells["relief_design_nm"] = _w(phase.relief_design_nm)
+        if phase.relief_depth_um is not None:
+            cells["relief_depth_um"] = _w(phase.relief_depth_um)
+        if phase.relief_levels is not None:
+            cells["relief_levels"] = str(phase.relief_levels)
+    return cells
 
 
 def _read_section(header: tuple[str, ...], rows: list[list[str]], section: str):
@@ -136,6 +159,14 @@ class _CsvWriter:
             if len(s.aspheric_mm) > MAX_ASPHERE_TERMS:
                 self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, f"the surface has {len(s.aspheric_mm)} aspheric terms (A4 .. "
                          f"A{2 + 2 * len(s.aspheric_mm)}); the format holds A4 .. A18", s.where, "aspheric_coefficients")
+            phase = s.diffractive
+            if phase is not None and s.r2 is not None:
+                self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, "the surface has a diffractive phase and an r^2 term in its profile; "
+                         "a row holds one of the two", s.where, "aspheric_coefficients")
+            if phase is not None and phase.efficiency_text is not None and not _holds_relief(phase):
+                self.add(C.DIFFRACTIVE_RELIEF_NOT_EXPORTED, DEGRADED, f"the Project states {phase.efficiency_text}, for which the format "
+                         "has no column: the phase and its order are written alone, and a Project opened from the file only bounds the "
+                         "transmitted power until this is stated again", s.where, "diffractive")
         if t.field_type is not None or t.fields:
             self.add(C.FIELDS_NOT_EXPORTED, DEGRADED, f"the {len(t.fields)} field point(s) are not written: a CSV surface table "
                      "states no fields, so a Project opened from it has one on-axis field probe", "fields", "fields")
@@ -366,9 +397,11 @@ class _CsvWriter:
                      "system aperture.")
         terms = max((len(s.aspheric_mm) for s in t.surfaces), default=0)
         shaped = any(s.r2 is not None for s in t.surfaces)
+        phases = [_phase_cells(s.diffractive) for s in t.surfaces if s.diffractive is not None]
+        phase_columns = [c for c in PHASE_COLUMNS if any(c in cells for cells in phases)]
         header = ["surface", "radius", "thickness", "material", "semi_diameter", "mech_semi_diameter", "conic",
-                  *(f"a{2 * k + 4}" for k in range(terms)), *(("type", "norm_radius", "sag_terms") if shaped else ()), "stop",
-                  "coating", "comment"]
+                  *(f"a{2 * k + 4}" for k in range(terms)), *(("type", "norm_radius") if shaped or phases else ()),
+                  *(("sag_terms",) if shaped else ()), *phase_columns, "stop", "coating", "comment"]
         lines += ["[surfaces]", _row(header)]
         width = len(header)
 
@@ -387,6 +420,8 @@ class _CsvWriter:
             cells.update({f"a{2 * k + 4}": _w(a) for k, a in enumerate(s.aspheric_mm)})
             if s.r2 is not None:
                 cells.update(type="XY_POLY", norm_radius="1", sag_terms=f"X2Y0={_w(s.r2)}; X0Y2={_w(s.r2)}")
+            if s.diffractive is not None:
+                cells.update(_phase_cells(s.diffractive))
             lines.append(row(**cells))
         lines.append(row(surface="IMA", comment="image"))
         if self.material_rows:

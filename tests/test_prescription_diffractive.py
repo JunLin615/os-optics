@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 from decimal import Decimal as D
 from pathlib import Path
@@ -188,10 +189,93 @@ def test_csv_rows_that_do_not_state_one_phase_are_refused(row, column):
     assert column in {p.location.column for p in caught.value.problems}
 
 
-@pytest.mark.parametrize("kind", ("zmx", "seq", "csv"))
-def test_an_export_refuses_the_phase_rather_than_dropping_it(kind, catalog):
-    exported = export_prescription(opened(read_zmx(lens()), catalog), catalog=catalog, format=kind)
-    assert not exported.ok
-    assert any(entry["status"] == "REFUSED" and "diffractive" in str(entry) for entry in exported.report["entries"])
+# --- export
 
 
+def with_light(project, **light):
+    """``project`` with its phase's ``relief`` or ``ideal_efficiency`` stated."""
+    changed = copy.deepcopy(project)
+    phase_of(changed).update(light)
+    return changed
+
+
+def exported_as(project, kind, catalog):
+    exported = export_prescription(project, catalog=catalog, format=kind)
+    assert exported.ok, exported.report["entries"]
+    return exported
+
+
+def reopened_from(exported, kind, catalog):
+    return opened((read_zmx if kind == "zmx" else read_csv_surface_table)(exported.text), catalog)
+
+
+def entries_of(exported, code):
+    return [e for e in exported.report["entries"] if e["code"] == code]
+
+
+RELIEF = {"design_wavelength_nm": "546.2", "levels": 8}
+
+
+@pytest.mark.parametrize("stop_after", (False, True))
+def test_a_zmx_export_opens_as_the_same_phase_and_power(stop_after, catalog):
+    project = opened(read_zmx(lens(PHASE.replace("PARM 0 1", "PARM 0 -2"), stop_after=stop_after)), catalog)
+    exported = exported_as(project, "zmx", catalog)
+    assert exported.report["read_back"]["surface_table_equal"] and not entries_of(exported, "DIFFRACTIVE_RELIEF_NOT_EXPORTED")
+    again = reopened_from(exported, "zmx", catalog)
+    assert phase_of(again) == phase_of(project)
+    # With the stop behind the lens the pupil is imaged through the phase on both ways.
+    pupils = [p["system_aperture"]["entrance_pupil_z_mm"] for p in (project, again)]
+    assert pupils[1] == pytest.approx(pupils[0], rel=1e-12)
+    assert export_prescription(again, catalog=catalog, format="zmx").text == exported.text
+
+
+def test_a_zmx_export_says_that_the_relief_is_left_out(catalog):
+    exported = exported_as(with_light(opened(read_zmx(lens()), catalog), relief=RELIEF), "zmx", catalog)
+    (entry,) = entries_of(exported, "DIFFRACTIVE_RELIEF_NOT_EXPORTED")
+    assert entry["status"] == "DEGRADED" and "546.2 nm" in entry["detail"] and "8 levels" in entry["detail"]
+    assert "relief" in str(entries_of(exported, "READBACK_DIFFERS"))
+    assert "relief" not in phase_of(reopened_from(exported, "zmx", catalog))
+
+
+@pytest.mark.parametrize("light", [{}, {"relief": RELIEF}, {"relief": {"depth_um": "1.1"}}])
+def test_a_csv_export_keeps_the_phase_and_its_relief(light, catalog):
+    project = with_light(opened(read_zmx(lens(PHASE.replace("PARM 0 1", "PARM 0 3"))), catalog), **light)
+    exported = exported_as(project, "csv", catalog)
+    assert exported.report["read_back"]["surface_table_equal"], entries_of(exported, "READBACK_DIFFERS")
+    assert phase_of(reopened_from(exported, "csv", catalog)) == phase_of(project)
+
+
+@pytest.mark.parametrize("light, kept", [
+    ({"relief": {**RELIEF, "blaze_order": 1}}, True),  # the traced order, which a relief is blazed for anyway
+    ({"relief": {"depth_um": "1.1", "blaze_order": 4}}, True),  # of a stated depth only the sign counts
+    ({"relief": {**RELIEF, "blaze_order": 2}}, False),
+    ({"relief": {"depth_um": "1.1", "blaze_order": -1}}, False),
+    ({"ideal_efficiency": True}, False),
+])
+def test_a_csv_export_leaves_out_what_its_columns_cannot_say(light, kept, catalog):
+    exported = exported_as(with_light(opened(read_zmx(lens()), catalog), **light), "csv", catalog)
+    assert bool(entries_of(exported, "DIFFRACTIVE_RELIEF_NOT_EXPORTED")) is not kept
+    assert exported.report["read_back"]["surface_table_equal"] is kept
+    assert ("relief" in phase_of(reopened_from(exported, "csv", catalog))) is kept
+
+
+def test_a_relief_blazed_for_the_traced_order_gives_the_same_light_after_a_csv_export(catalog):
+    project = with_light(opened(read_zmx(lens()), catalog), relief={**RELIEF, "blaze_order": 1})
+    again = reopened_from(exported_as(project, "csv", catalog), "csv", catalog)
+    # The table states no fields or spectrum: light the reopened lens with the first Project's source.
+    again["components"] = [c for c in again["components"] if c["optical_role"] != "source"] \
+        + [c for c in project["components"] if c["optical_role"] == "source"]
+    others = [run_optical_project(p, catalog=catalog).result.power_budget.lines[0].sinks["UNTRACED_DIFFRACTION_ORDERS"] for p in (project, again)]
+    assert 0.0 < others[0] < 0.2e-3 and others[1] == pytest.approx(others[0], rel=1e-12)
+
+
+def test_an_export_refuses_a_phase_its_format_cannot_hold(catalog):
+    project = opened(read_zmx(lens()), catalog)
+    refused = export_prescription(project, catalog=catalog, format="seq")
+    assert not refused.ok
+    assert any(e["status"] == "REFUSED" and "diffractive" in e["detail"] for e in refused.report["entries"])
+    (surface,) = [s for m in project["optical_models"] for s in m["model"].get("surfaces", ()) if s.get("diffractive")]
+    surface["aspheric_coefficients"] = ["1E-5", *["0"] * 6, "1E-20"]  # A18, which BINARY_2 has no parameter for
+    refused = export_prescription(project, catalog=catalog, format="zmx")
+    assert not refused.ok and any(e["code"] == "SURFACE_TYPE_UNREPRESENTABLE" for e in refused.report["entries"])
+    exported_as(project, "csv", catalog)

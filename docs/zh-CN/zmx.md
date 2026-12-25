@@ -97,5 +97,8 @@ os-optics surface sag project.json --surface S1 --at 0,3,6,9,12,13.8,14.2
 则认为透射光全部进入该级次。其他级次的光不做追迹，在功率预算中列为 `UNTRACED_DIFFRACTION_ORDERS`。
 像质结果不包含这部分光形成的杂光背景。
 
+导出 `.zmx` 时，相位仍写为 `BINARY_2`；文件无法保存浮雕参数，导出报告会用 `DIFFRACTIVE_RELIEF_NOT_EXPORTED` 指明。
+需要保留浮雕时，请用 `--format csv` 导出。
+
 有效项缺失、求解方式不受支持或阶次超出表达范围时，错误信息会给出原始位置。
 详见[读取规则](../engine/PRESCRIPTION_IMPORT.md#reading-zmx)与[导出报告](../engine/PRESCRIPTION_EXPORT.md)。
