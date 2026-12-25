@@ -1543,7 +1543,7 @@ the share of the beam its cold stop cuts, for every configuration of a design.
 ## Imaging analysis
 
 `RunResults.imaging(monitor, request=None, catalog=None)`, `os-optics results imaging RUN --monitor ID [--request R.json] [--catalog FILE] [--format json|text]` and `json_api.run_results(files, {"kind": "imaging", "monitor", "request"})`
-trace the run's fields again with a dense pupil grid (`os-optics schema imaging-request`; `PHYSICS_SCOPE.md`, P10h). The request states `fields` (source ids), `wavelengths_nm`,
+trace the run's fields again with a dense pupil grid (`os-optics schema imaging-request`; `PHYSICS_SCOPE.md`, P10h). The request states `fields` (source ids of the run's beam sources, the components with a `source`: an extended emitter, a sample's emission among them, is not traced again, and named it is a `<source>.field` quantity `NOT_APPLICABLE` with reason `FIELD_NOT_A_BEAM_SOURCE`, as an unknown id is), `wavelengths_nm`,
 `crossing_index`, `launch_grid`, `launch_radius_beam_radii` (the pupil, when stated), `max_launch_radius_beam_radii` (how far the search for the system's aperture grows the launch disc, default 16 beam radii; where
 nothing cuts it the field is analysed on a disc of 2 beam radii and each number carries `value_basis` `ESTIMATE` / `UNIFORM_PUPIL` beside the state `UNKNOWN`, `PUPIL_NOT_BOUNDED`), `psf_samples`, `psf_half_width_um`, `frequencies_cyc_per_mm`, `reference` (`CENTROID`, `CHIEF`), `include_psf_map` and `image_plane` (below),
 and what the analysis computes: `convergence` (default `true`: the analysis is done again with twice the rays per axis and every value is that finer grid's, with

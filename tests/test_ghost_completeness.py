@@ -77,9 +77,9 @@ def test_every_sink_of_unknown_fate_enters_the_bound_with_its_own_reason():
     assert SINK_REASONS["BULK_SCATTER"] == SINK_REASONS["SURFACE_SCATTER"] == "SCATTERED"
 
 
-@pytest.fixture(scope="module")
-def sample_behind_a_plate() -> RunResults:
-    """A 633 nm Gaussian source SRC, a 5 mm homogeneous plate and, behind it, a fluorescence sample S excited at ``sample_plane``."""
+def sample_behind_a_plate_run() -> RunResults:
+    """A 633 nm Gaussian source SRC, a 5 mm homogeneous plate and, behind it, a fluorescence sample S excited at ``sample_plane``
+    (its sampled 680 nm rays are among the run's paths)."""
 
     from local_helpers import ALONG_X, plane
     from test_gradient_index import material
@@ -98,6 +98,11 @@ def sample_behind_a_plate() -> RunResults:
     run = run_optical_project(document, catalog=None)
     assert sum(line.sinks.get("SOURCE_NOT_DERIVED", 0.0) for line in run.result.power_budget.lines if line.source_id == "S") > 0.0
     return load_run(run)
+
+
+@pytest.fixture(scope="module")
+def sample_behind_a_plate() -> RunResults:
+    return sample_behind_a_plate_run()
 
 
 def test_a_ghost_trace_does_not_meet_a_sample_s_underived_emission(sample_behind_a_plate):

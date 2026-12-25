@@ -59,7 +59,7 @@ from ..optics.rays.path_ids import root_path_id
 from ..optics.surfaces.geometry import support_of
 from ..scene.lower import lower_scene
 from ..scene.model import Scene, SurfaceG
-from .imaging import IMAGING_INVALID, ImagingAnalysis, ImagingError, _matches
+from .imaging import IMAGING_INVALID, ImagingAnalysis, ImagingError, _matches, beam_source_ids
 from .imaging_trace import Array, ChiefRoute, FieldRays, LaunchGrid, TraceEvidence, launch_grid, trace_scene_fields
 from .model import RUN_INPUT_MISMATCH, RUN_NOT_READABLE, ResultsError
 from .own_rays import lowered_again
@@ -536,8 +536,9 @@ def through_focus_imaging(results: Any, monitor: str, request: Any, *, catalog: 
     if parsed.imaging.fields is None and any(p.path == SHARED for p in positions):
         # Which sources arrive decides the fields, the lines and the notes on both. The analysis checks only the sources it traces.
         reached = {arrival.beam.source_id for arrival in results._observation(monitor).arrivals}
+        beams = beam_source_ids(results)  # (an extended emitter's sampled rays are run paths too, but it is not traced)
         analysed = {p.source_id for p in results.result.paths if p.source_id in reached and _matches(p.wavelength_nm, parsed.imaging.wavelengths_nm)}
-        for source in sorted({path.source_id for path in results.result.paths} - analysed):
+        for source in sorted({path.source_id for path in results.result.paths if path.source_id in beams} - analysed):
             bundle = traces.bundle(source, {}, MIN_LAUNCH_GRID, PROBE_RADIUS, None)
             for position in positions:
                 if position.path == SHARED:

@@ -156,3 +156,37 @@ def test_a_displaced_plane_states_its_own_omissions(selection, paths):
         # 30 mm nearer the lens, the second field falls inside the area and is analysed.
         assert ("omitted_fields" in shown) == ("fields" not in selection and position["focus_offset_mm"] != -30.0)
         assert [q["quantity_id"] for q in position["analysis"]["quantities"]] == [q["quantity_id"] for q in fresh["quantities"]]
+
+
+def test_a_sample_s_emission_is_not_an_imaging_field(monkeypatch):
+    """A fluorescence sample's sampled rays are among the run's paths (``S#0.0``, ... at 680 nm), but the imaging analysis traces
+    the beam sources alone (``imaging_trace.trace_fields`` keeps no emitter). Asked for, the sample is a field that is not a beam
+    source, as an unknown id is, in the imaging analysis and at every position of a through-focus one; a default through-focus
+    analysis probes only beam sources for the rays that may reach a displaced plane."""
+
+    from os_optics.results import through_focus
+
+    from test_ghost_completeness import sample_behind_a_plate_run
+
+    results = sample_behind_a_plate_run()
+    assert any(path.source_id == "S" for path in results.result.paths)
+    refused = [("S.field", "NOT_APPLICABLE", "FIELD_NOT_A_BEAM_SOURCE")]
+    for request in ({**GRID, "fields": ["S"]}, {**GRID, "fields": ["S"], "polychromatic": True, "diffraction": True}):
+        # before: S#0.field UNKNOWN / NO_ARRIVAL (its 680 nm line selected); polychromatic, an IMAGING_INVALID error
+        doc = results.imaging("sample_plane", request)
+        assert [(q.quantity_id, q.state.value, q.reason) for q in doc.quantities] == refused
+    report = results.through_focus_imaging("sample_plane", {"focus_offsets_mm": [0.0, 0.05], "imaging": {**GRID, "fields": ["S"]}})
+    for position in report["positions"]:
+        assert [(q["quantity_id"], q["state"], q["reason"]) for q in position["analysis"]["quantities"]] == refused
+    probed: list[str] = []
+    bundle = through_focus._Traces.bundle
+
+    def spy(self, source, *args):
+        probed.append(source)
+        return bundle(self, source, *args)
+
+    monkeypatch.setattr(through_focus._Traces, "bundle", spy)
+    default = results.through_focus_imaging("sample_plane", {"focus_offsets_mm": [0.0, 0.05], "imaging": GRID})
+    assert set(probed) == {"SRC"}
+    for position in default["positions"]:
+        assert {q["scope"]["source_id"] for q in position["analysis"]["quantities"]} == {"SRC"}
