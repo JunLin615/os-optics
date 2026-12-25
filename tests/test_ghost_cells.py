@@ -12,6 +12,7 @@ References computed here, independently of the Engine:
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -37,7 +38,7 @@ from os_optics.results import ghost_cells as cells_of
 from os_optics.results import load_run
 from os_optics.results.ghost_trace import GhostTracer
 from os_optics.scene.lower import lower_scene
-from test_ghosts import LINE, _ghost_project, _nbk7, _prescription
+from test_ghosts import LINE, NBK7, _ghost_project, _nbk7, _prescription
 
 WL = 587.5618
 RADIUS, THICKNESS, SEMI, MOUNT = 31.0, 7.0, 10.0, 10.5  # a biconvex N-BK7 singlet of f / 1.5
@@ -372,3 +373,158 @@ def test_scattered_light_is_bounded_over_each_cells_own_way_through_the_glass():
     rho = rho[rho < 8.0]
     way = thickness + 2.0 * (radius - np.sqrt(radius * radius - rho * rho))
     assert 1.1 * (1.0 - math.exp(-mu * thickness)) < 0.91 * float(np.sum(1.0 - np.exp(-mu * way))) / 400000 <= scattered
+
+
+# ------------------------------------------------------------------------------------------------- faces close behind each other
+
+
+def _pair(gap: float = 0.25, semi: float = 10.0) -> str:
+    """A plano-convex N-BK7 lens (rear R -20 mm, 5 mm thick) ``gap`` before a convex-plano one (front R 60 mm, 4 mm thick)."""
+    rows = [("first front", "inf", "5", "N-BK7"), ("first rear", "-20", f"{gap}", ""), ("second front", "60", "4", "N-BK7"),
+            ("second rear", "inf", "30", "")]
+    return "\n".join([
+        "#! format = csv-surface-table/1", "#! name = air-spaced pair", "#! units = mm", "[surfaces]",
+        "surface,type,comment,radius,thickness,material,semi_diameter,mech_semi_diameter,conic,a4,a6,a8,cylinder_axis,stop",
+        "OBJ,STANDARD,object at infinity,inf,inf,,,,,,,,,",
+        *(f"{i},STANDARD,{name},{radius},{thick},{glass},{semi},{semi + 0.5},,,,,,{'yes' if i == 1 else ''}"
+          for i, (name, radius, thick, glass) in enumerate(rows, start=1)),
+        "IMA,STANDARD,image plane,,,,,,,,,,,", "", "[materials]", "name,kind,b1,b2,b3,c1,c2,c3,min_nm,max_nm,display_name",
+        "N-BK7,SELLMEIER," + ",".join(str(v) for v in NBK7) + ",300,2500,N-BK7 (fixture Sellmeier)", ""])
+
+
+def _third_reflections(first_vertex: float, waist: float, semi: float = 10.0, rays: int = 40000) -> float:
+    """The power the faces of ``_pair()`` reflect at each ray's third reflection, relative to a collimated beam's of the radius
+    ``waist``: rays of the beam's Gaussian distribution, every reflection history followed face by face, each ray with its own
+    polarization and Fresnel coefficients; light beyond a clear aperture is dropped."""
+    vertices = first_vertex + np.array([0.0, 5.0, 5.25, 9.25])
+    radii = (None, -20.0, 60.0, None)
+    n_glass = _nbk7(WL)
+    index = (1.0, n_glass, 1.0, n_glass, 1.0)  # (before the first face, between the faces, behind the last)
+    rng = np.random.default_rng(34)
+    y, z = rng.normal(0.0, waist / 2.0, (2, rays))
+    o = np.stack([np.full(rays, first_vertex - 10.0), y, z], axis=1)
+    d = np.tile([1.0, 0.0, 0.0], (rays, 1))
+    field = np.tile([0.0, 1.0, 0.0], (rays, 1)).astype(complex)
+    # (rays, their power, the medium they are in, the way they go, the reflections they made)
+    histories, total = [(o, d, field, np.full(rays, 1.0 / rays), 0, 1, 0)], 0.0
+    while histories:
+        o, d, field, power, medium, way, bounces = histories.pop()
+        face = medium if way > 0 else medium - 1
+        if not 0 <= face < 4 or not o.shape[0]:
+            continue
+        if radii[face] is None:
+            t = (vertices[face] - o[:, 0]) / d[:, 0]
+            p, normal = o + t[:, None] * d, np.tile([1.0, 0.0, 0.0], (o.shape[0], 1))
+        else:
+            centre = np.array([vertices[face] + radii[face], 0.0, 0.0])
+            rel = o - centre
+            b = np.sum(rel * d, axis=1)
+            root = np.sqrt(np.maximum(b * b - (np.sum(rel * rel, axis=1) - radii[face] ** 2), 0.0))
+            t = np.where(np.sign(o[:, 0] + (-b - root) * d[:, 0] - centre[0]) == -np.sign(radii[face]), -b - root, -b + root)
+            p = o + t[:, None] * d
+            normal = (p - centre) / abs(radii[face])
+        inside = p[:, 1] ** 2 + p[:, 2] ** 2 < semi * semi
+        p, normal, d, field, power = p[inside], normal[inside], d[inside], field[inside], power[inside]
+        r, back, e_back, on, e_on = _fresnel(d, normal, field, index[medium], index[medium + way])
+        if bounces == 2:  # (the third reflection is counted; the light it does not reflect goes on)
+            total += float(np.sum(power * r))
+        else:
+            histories.append((p, back, e_back, power * r, medium, -way, bounces + 1))
+        histories.append((p, on, e_on, power * (1.0 - r), medium + way, way, bounces))
+    return total
+
+
+def test_light_starting_on_a_face_is_not_said_to_meet_the_face_close_behind_it():
+    """The light inside the second lens starts on its front face and ends on its rear face, so it cannot meet the first lens's rear
+    face, 0.25 mm behind at the vertices and farther away beyond, though its cells are wider than that gap: the bound lies above
+    the light a ray count finds born at the third reflection, and within 1.3 times of it (2.1 times while every such cell was
+    counted whole)."""
+    waist = 2.5
+    results = _run(_pair(), waist)
+    surfaces, _cfg = _scene(_pair())
+    first = float(surfaces["LENS/L1-S1"].origin[0])
+    doc = results.ghosts("image", {"max_bounce_order": 2, "max_listed": 100, "convergence": False})
+    assert {row["bounce_order"] for row in doc.arrays[LINE + "ghosts"]} == {1, 2}
+    born = _third_reflections(first, waist)
+    assert 5e-4 < born <= _upper(doc) <= 1.3 * born
+
+
+def test_the_span_of_a_face_along_an_axis_holds_every_point_of_its_support():
+    """Points on spheres, aspheres and planes, out to their mount rings, projected on their own axes and on axes turned up to 90 deg
+    from them, about points off the face."""
+    rng = np.random.default_rng(13)
+    for text in (_prescription(RADIUS, -RADIUS, THICKNESS, 27.0, SEMI), _aspheric(), _prescription(None, 12.0, 2.0, 27.0, SEMI), _pair()):
+        surfaces, cfg = _scene(text)
+        for surf in surfaces.values():
+            if surf.interaction.kind == "observe":
+                continue
+            reach = cells_of._reach(surf)
+            count = 4000
+            rho, phi = reach * np.sqrt(rng.random(count)) * (1.0 - 1e-9), rng.uniform(0.0, 2.0 * math.pi, count)
+            rho[:200] = reach * (1.0 - 1e-9)  # (the rim)
+            o = np.stack([np.full(count, -300.0), rho * np.cos(phi), rho * np.sin(phi)], axis=1)
+            h = intersect(surf, o, np.tile([1.0, 0.0, 0.0], (count, 1)), cfg)
+            points = h.point[np.isfinite(h.t)]
+            assert points.shape[0] > count // 2
+            own = surf.cap_axis if surf.geometry == "sphere" else surf.normal
+            for k in range(12):
+                turn = 0.0 if k == 0 else (0.5 * math.pi if k == 1 else rng.uniform(0.0, 0.5 * math.pi))
+                axis = _turned(rng, own[None, :], np.array([turn]))[0] * rng.choice([-1.0, 1.0])
+                anchor = rng.uniform(-20.0, 20.0, 3)
+                low, high = cells_of._span(surf, anchor, axis, cfg)
+                along = dot(points - anchor, np.broadcast_to(axis, points.shape))
+                assert low <= along.min() and along.max() <= high
+                if k == 0 and surf.geometry != "sag":  # (on its own axis it is no wider than the face's own extent there)
+                    assert high - low <= along.max() - along.min() + 1e-3
+
+def test_no_ray_of_a_cell_starting_on_a_face_meets_a_face_it_is_said_to_miss():
+    """Cells and rays drawn inside them along a ghost of the pair: into the first lens, reflected at its rear face and at its front
+    face, then out through both lenses. On every leg no ray meets a face before the one ahead where its cell is said not to, and
+    behind the first face the light's start and end clear cells the rest of the bound would not. Taken to the face beyond the one
+    ahead instead, every cell some ray of which meets that one first is said to."""
+    surfaces, cfg = _scene(_pair())
+    faces = [surfaces[f"LENS/L{k}"] for k in ("1-S1", "1-S2", "2-S1", "2-S2")]
+    n = _nbk7(WL)
+    axis, state = _beam(2.5, 0.0)
+    start = np.array([float(faces[0].origin[0]) - 5.0, 0.0, 0.0])
+    cells = cells_of.seed(cells_of.whole(1.0), start, axis, state, 5.0, None)
+    repeat = np.repeat(np.arange(cells.a.size), 4)
+    cells = cells_of.LightCells(*(np.take(getattr(cells, name), repeat, axis=0) for name in ("o", "d", "a", "b", "power_W", "share")))
+    o, d = _drawn(np.random.default_rng(21), cells)
+    cleared, crossing = 0, 0
+    for k, (face, n1, n2, turn, beyond) in enumerate(((0, 1.0, n, False, 1), (1, n, 1.0, True, 2), (0, n, 1.0, True, None),
+                                                      (1, n, 1.0, False, 2), (2, 1.0, n, False, 3), (3, n, 1.0, False, None))):
+        surf = faces[face]
+        if beyond is not None:
+            far = cells_of.meet(cells, faces[beyond], cfg)
+            flagged = cells_of.may_meet(cells, surf, np.where(far.placed, far.t + far.advance, np.inf), cfg, faces[beyond],
+                                        far.placed & (far.support_room >= np.where(far.placed, far.e, 0.0)))
+            h, past = intersect(surf, o, d, cfg), intersect(faces[beyond], o, d, cfg)
+            first = np.isfinite(h.t) & h.inside & (h.t < past.t)
+            crossing += int(first.sum())
+            assert flagged[first].all()
+        met = cells_of.meet(cells, surf, cfg)
+        ending = met.placed & (met.support_room >= np.where(met.placed, met.e, 0.0))
+        length = np.where(met.placed, met.t + met.advance, np.inf)
+        ahead = intersect(surf, o, d, cfg)
+        assert np.isfinite(ahead.t[ending]).all()
+        for other in faces:
+            if other is surf or other is cells.start:
+                continue
+            flagged = cells_of.may_meet(cells, other, length, cfg, surf, ending)
+            if k:  # (without what its start and its end say)
+                cleared += int((~flagged & cells_of.may_meet(replace(cells, on_start=False), other, length, cfg)).sum())
+            h = intersect(other, o, d, cfg)
+            meets = np.isfinite(h.t) & h.inside & np.isfinite(ahead.t) & (h.t < ahead.t) & met.placed
+            assert flagged[meets].all()
+        both = met.placed & np.isfinite(ahead.t)
+        if turn:
+            out = cells_of.reflected(cells, met, surf, cfg)
+            d = reflect_dir(d, ahead.normal, cfg.zero_vector_tol)[0]
+        else:
+            out, holds = cells_of.refracted(cells, met, surf, n1, n2, cfg)
+            both &= holds
+            d = refract(d, ahead.normal, n1, n2, cfg.zero_vector_tol).d_out
+        out.keep(both)
+        cells, o, d = out, ahead.point[both], d[both]
+    assert cleared > 1000 and crossing > 1000

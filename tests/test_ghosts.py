@@ -287,7 +287,9 @@ def test_a1_like_double_gauss_lists_its_strongest_ghosts_with_focus_order_and_re
         assert bound.state is QuantityState.BOUNDED and bound.interval.kind.value == "PROVEN" and bound.interval.upper >= bound.value > 0.0
         completeness = doc.arrays[line + "completeness"]
         assert completeness["ghost_surface_meetings_with_sampled_angles"] == 0
-        assert doc.quantity(line + "unlisted_power_upper_relative_to_line").interval.upper < 0.5
+        # (light inside a lens starts on one face and ends on the next, so it is not said to meet the faces close behind and
+        # ahead of them: 0.20 and 0.21, against 0.25 and 0.39 while such cells were counted whole)
+        assert doc.quantity(line + "unlisted_power_upper_relative_to_line").interval.upper < 0.22
     assert any(_q(doc, row, "waist_offset_x_mm", LINE).state is QuantityState.OUT_OF_MODEL_SCOPE for row in _rows(doc, LINE)
                if row["reaches_image_plane"])
     assert "PASS" not in json.dumps(doc.model_dump(mode="json", by_alias=True))

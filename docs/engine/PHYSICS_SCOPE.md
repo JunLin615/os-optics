@@ -3371,7 +3371,13 @@ face's s reflectance at the widest angle and 1 from the critical angle on; for t
 largest reflectance and transmittance over its table), and an aperture takes nothing from a cell that may pass it in part. A medium takes extinction from a cell over the shortest
 way of its rays, and the light it scatters is bounded over the longest. A piece's bound is the sum over the cells. Light that may
 leave the path the trace follows is entered whole (`OFF_PATH`): a cell that may pass beside the surface, meet another surface's clear aperture first, meet the surface it left again, be
-totally reflected where the chief ray is refracted (or the other way round), or whose rays the bounds above no longer hold together. A branch adds at most the power it was born with, so a
+totally reflected where the chief ray is refracted (or the other way round), or whose rays the bounds above no longer hold together. Whether a cell may meet another surface first is
+also decided by where its light starts and ends: behind a surface it met, every ray starts on that surface's support, and where every hit on the surface ahead lies inside its support
+every ray goes straight on to it. The support of a surface lies in the cylinder of its reach about its own axis, over its extent along that axis, so along any axis it spans at most
+`h |cos γ| + r sin γ` about that cylinder's centre (`h` half the extent, `r` the reach, `γ` the angle between the axes); and a straight way never leaves the range its two ends span
+along an axis. So a cell does not meet a surface whose clear aperture lies, along that surface's own axis, wholly beyond the spans of both the surface its light starts on and the
+surface it ends on, or wholly beyond the first where every ray goes on away from it. Light inside a lens thus is not said to meet the faces of the lenses close before and behind it,
+however wide its cells are. A branch adds at most the power it was born with, so a
 wider enumeration never raises the bound. Behind an element that has no such bound (a grating or other diffractive face, a modulator, a gradient-index medium, a crystal, a tabulated
 thin lens) the cells are cut anew from the beam's Gaussian state there; without a valid state its light is entered whole. A two-variable (freeform) shape and an axicon have no `K`:
 their light is entered whole too.
@@ -3399,7 +3405,12 @@ two-surface ghost focus against the paraxial trace of the folded path (refract, 
 ghost budget (`PARTIAL`, `PATH_BUDGET`, its bound covering every ghost it did not list). The double-Gauss fixture (about F/3) on axis and at 5°: every two-bounce ghost listed with its
 focus, order and relative power (the strongest about 0.3 % of the primary), the ghosts whose Gaussian state the steep inner faces invalidate keeping their ray focus. The bound of fast light (`tests/test_ghost_cells.py`): an uncoated f/1.5 biconvex singlet whose Gaussian beam no face keeps valid,
 against an independent ray count (40000 rays of the Gaussian beam through two spheres, each with its own polarization and Fresnel coefficients, the light beside the lens included) at
-bounce orders 1 to 4, and against its own wider enumerations; rays drawn at random inside each cell stay inside it through spheres and aspheres. Not validated:
+bounce orders 1 to 4, and against its own wider enumerations; rays drawn at random inside each cell stay inside it through spheres and aspheres; points of spheres, aspheres and
+planes out to their mount rings lie within each one's span along axes turned up to 90 deg from its own; two lenses 0.25 mm apart (a plano-convex lens, rear radius -20 mm, before a
+convex-plano one, front radius 60 mm, a 2.5 mm collimated beam): the bound lies above the light an independent ray count (40000 rays, every reflection history face by face, each ray
+with its own polarization and Fresnel coefficients) finds born at the third reflection and within 1.3 times of it, where it was 2.1 times while the light starting on a face was said
+to be able to meet the face behind it. The double-Gauss fixture's bound is 0.20 of the line's input on axis and 0.21 at 5 deg (0.25 and 0.39 before), against about 0.015 from the
+trace's own powers: the rest is the ghosts that spread out between its faces. Not validated:
 any design against an external ghost-focus program or a measurement.
 
 **Not modelled.** The ghosts of scattered light (bounded, not enumerated), diffraction of a ghost at an aperture edge, coherence between a ghost and the primary light, polychromatic ghost images (one line at a time), the

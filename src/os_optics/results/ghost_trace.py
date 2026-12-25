@@ -340,16 +340,18 @@ class GhostTracer(Tracer):
         self._add_tail(pk, TAIL_SHARE * float(np.max(cells.power_W / cells.share, initial=0.0)))
         self._cells[pk.path_id] = fresh
 
-    def _elsewhere(self, pk: _Packet, cells: LightCells, length: np.ndarray, lead: SurfaceG | None, inside: bool = False) -> np.ndarray:
+    def _elsewhere(self, pk: _Packet, cells: LightCells, length: np.ndarray, lead: SurfaceG | None, inside: bool = False,
+                   ending: np.ndarray | None = None) -> np.ndarray:
         """The cells some ray of which may meet another surface than ``lead`` first, within ``length`` (inf: none ahead;
-        ``inside``: only a face of the medium the light is in). A surface that lets no light go on -- an absorber, the back of a
-        mirror -- only takes light away."""
+        ``inside``: only a face of the medium the light is in; ``ending``: the rows each ray of which goes straight on to the
+        support of ``lead``). A surface that lets no light go on -- an absorber, the back of a mirror -- only takes light away."""
         out = may_return(cells)
         if not cells.a.size:
             return out
         # (the whole beam as one wide cell leaves out the surfaces none of the cells comes near)
         beam = cells.hull()
         longest = np.max(length, keepdims=True)
+        whole_end = None if ending is None else np.array([bool(ending.all())])
         for surf in self.scene.surfaces:
             if surf is lead or surf is cells.start or surf.interaction.kind == "observe" or surf.surface_id in self._opaque:
                 continue
@@ -361,8 +363,8 @@ class GhostTracer(Tracer):
                 if abs(float(side[0])) == 1.0 and bool((side == side[0]).all()) and _coefficients(
                         surf, POSITIVE if side[0] < 0.0 else NEGATIVE, 0.0, _HALF_PI, self.library, pk.wavelength_nm)[0] == 0.0:
                     continue
-            if bool(may_meet(beam, surf, longest, self.cfg)[0]):
-                out |= may_meet(cells, surf, length, self.cfg)
+            if bool(may_meet(beam, surf, longest, self.cfg, lead, whole_end)[0]):
+                out |= may_meet(cells, surf, length, self.cfg, lead, ending)
         return out
 
     def _arrive(self, pk: _Packet, surf: SurfaceG) -> None:
@@ -385,12 +387,14 @@ class GhostTracer(Tracer):
         missed = ~met.placed
         if bool(missed.any()):  # (the centre ray misses it, or the cell is lost there)
             missed &= beside | may_meet(cells, surf, np.full(cells.a.shape, np.inf), self.cfg)
-        leaving |= missed | (passing & (self._elsewhere(pk, cells, length, surf) | may_cross_before(cells, met, surf)))
+        # (where every hit lies inside the support, every ray goes straight on to it)
+        ending = met.placed & (met.support_room >= e)
+        leaving |= missed | (passing & (self._elsewhere(pk, cells, length, surf, ending=ending) | may_cross_before(cells, met, surf)))
         # a cell that does not pass here is stopped at the surface's mount or at the edge of the element it is in, unless it meets
         # another surface first (inside an element: another of its faces)
         stopped = ~(passing | leaving)
         if bool(stopped.any()):
-            leaving[stopped] = self._elsewhere(pk, cells.rows(stopped), length[stopped], surf, inside=not beside)
+            leaving[stopped] = self._elsewhere(pk, cells.rows(stopped), length[stopped], surf, inside=not beside, ending=ending[stopped])
         self._leave(cells.power_W[leaving])
         cells.met = met
         cells.keep(passing)
