@@ -88,6 +88,7 @@ LEVEL_READERS = {
 CLOSURE_READERS = {
     "optics/rays/tracer.py", "validation/power.py", "scene/lower.py", "optics/interference/two_beam.py",
     "validation/pair_selection.py", "validation/superposition.py", "validation/polarization_mixture.py", "contracts/materials.py",
+    "optics/rays/interactions/diffractive.py",  # (the light a relief of unknown efficiency absorbs, above rounding)
 }
 
 

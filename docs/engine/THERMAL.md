@@ -24,7 +24,7 @@ caller states every coefficient; the Engine has no table of them.
 | Part | At temperature `T` |
 | --- | --- |
 | Index | The Project's environment takes `T` at its own pressure. Materials with Schott dn/dT data or a temperature law, and the air, are evaluated there |
-| Element of one material | A similar body about its frame origin: thicknesses, radii, clear apertures, edges, solids, grating period. Conic constants and angles stay. The coefficient of `r^p` scales by `s^(1 - p)`; Zernike, XY, biconic and toroidal terms scale so that `z'(s x, s y) = s z(x, y)`. A gradient-index profile stretches with its rod |
+| Element of one material | A similar body about its frame origin: thicknesses, radii, clear apertures, edges, solids, grating period, the depth and normalization radius of a diffractive face. Conic constants and angles stay. The coefficient of `r^p` scales by `s^(1 - p)`; Zernike, XY, biconic and toroidal terms scale so that `z'(s x, s y) = s z(x, y)`. A gradient-index profile stretches with its rod |
 | Cemented element | Each glass keeps its own thickness coefficient. It grows from the frame origin, also where that lies inside a glass. The shared surface takes the mean of the two coefficients, listed in `cemented_surfaces`. Mechanical edges take the largest factor of the element. Bending and stress are not modelled |
 | Mount points | The mount holds each component at its frame origin, the point its pose places: the first vertex of a lens, the reflecting vertex of a mirror. Vectors between these points and to the observation planes scale with `mount_cte_per_K`. Positions scale about the design origin; orientations stay |
 | Air gap | The mount's growth less the glass's, because glass grows from its own mount point. The same rule holds for each glass group of an element with air gaps and for the members of a `COMPOUND` unit, whose cell belongs to the mount |
@@ -49,6 +49,7 @@ reference temperature. At `T0` the Project is returned unchanged, with its hash.
 | `MATERIAL_INDEX` | The material has no thermo-optic data: its absolute index stays |
 | `MOUNT` | No `mount_cte_per_K`: distances that no span covers stay |
 | `COMPONENT_DIMENSIONS` | No body material is stated, or the model keeps its stated dimensions (modulators, nonlinear crystals, products of joined bodies) |
+| `DIFFRACTIVE_RELIEF` | The relief is stated by its design wavelength and stays blazed for it. State `depth_um` to let the depth expand |
 | `DECLARED_FOCAL_LENGTH` | A thin lens states its focal length as data |
 | `SYSTEM_APERTURE` | The stated aperture value is kept; its pupil plane moves with the mount |
 
