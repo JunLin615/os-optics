@@ -30,6 +30,14 @@ aperture takes nothing from a cell that may pass it in part. The light a beam's 
 entered whole: a lost cell, a cell that may pass beside the surface the path meets, and a cell that may meet another surface
 first (``may_meet``), or that surface at another point (``may_cross_before``). The light takes the ray model of the trace: diffraction at an aperture's edge is not part of it.
 
+Where a cell's light starts and ends also bounds what it may meet. Behind a surface it met, every ray of a cell starts on that
+surface's support; where every hit on the surface ahead lies inside its support, every ray goes straight on to it. A support lies
+in the cylinder of its reach ``r`` about the surface's own axis, over its extent ``2 h`` along it, so along a unit axis at the
+angle ``gamma`` to that one it spans at most ``h |cos gamma| + r sin gamma`` about the cylinder's centre (``_span``). A straight
+way never leaves the range its two ends span along an axis, so a ray that starts within one span and ends within another does
+not meet a surface whose clear aperture lies wholly beyond both along its axis; a ray that starts within a span and goes on away
+from it along the axis does not meet one wholly beyond that span.
+
 Arithmetic: ``+ - x /`` and ``sqrt`` elementwise, and ``math.exact_trig``: identical bits in every runtime.
 """
 
@@ -65,6 +73,8 @@ REACH = RING_EDGES[-1]
 TAIL_SHARE = 2.0 * float(exp(np.array([-2.0 * REACH * REACH]))[0])
 #: A coating's largest coefficients are read over ranges of angles widened to this many equal steps of the beam's whole range.
 COATING_STEPS = 32
+#: The rounding a span along an axis (``_span``) allows for, relative to the lengths it is computed from.
+SPAN_ROUNDING = 1e-12
 _HALF_PI = 0.5 * math.pi
 
 
@@ -94,7 +104,8 @@ class LightCells:
     """The cells of one beam (module docstring): centre rays ``o``, ``d``, radii ``a`` (mm), angles ``b`` (rad), the most power
     each carries (W) and its share of the Gaussian distribution it was cut from. ``start``: the surface they left (``None``: a
     source); ``back``: how far behind the centre ray's start, along it, the cell's rays may start (mm; ``None``: ``a``).
-    ``located`` False: only the power is known (light in a crystal or a gradient-index medium)."""
+    ``located`` False: only the power is known (light in a crystal or a gradient-index medium). ``on_start``: the light the cells
+    carry starts on ``start``, within its support (cells behind a surface they met; not cells cut from a Gaussian state)."""
 
     o: Array
     d: Array
@@ -106,6 +117,7 @@ class LightCells:
     located: bool = True
     met: Meeting | None = None
     back: Array | None = None
+    on_start: bool = False
 
     @property
     def total_W(self) -> float:
@@ -113,7 +125,7 @@ class LightCells:
 
     def rows(self, keep: Mask) -> LightCells:
         return LightCells(self.o[keep], self.d[keep], self.a[keep], self.b[keep], self.power_W[keep], self.share[keep], self.start,
-                          back=None if self.back is None else self.back[keep])
+                          back=None if self.back is None else self.back[keep], on_start=self.on_start)
 
     def hull(self) -> LightCells:
         """One wide cell about the first row that holds the rays of all of them."""
@@ -121,7 +133,7 @@ class LightCells:
         along = dot(self.d, axis)
         turned = atan2(norm(self.d - along[:, None] * axis), along)
         return LightCells(self.o[:1], axis, np.max(norm(self.o - self.o[0]) + self.a, keepdims=True),
-                          np.max(turned + self.b, keepdims=True), self.power_W[:1], self.share[:1])
+                          np.max(turned + self.b, keepdims=True), self.power_W[:1], self.share[:1], self.start, on_start=self.on_start)
 
     def keep(self, rows: Mask) -> None:
         self.o, self.d, self.a, self.b = self.o[rows], self.d[rows], self.a[rows], self.b[rows]
@@ -284,12 +296,38 @@ def _axis_extent(surf: SurfaceG, reach: float) -> tuple[Array, Array, float, flo
     return surf.origin, surf.normal, low, high
 
 
-def may_meet(cells: LightCells, surf: SurfaceG, length: Array, cfg: NumericalConfig) -> Mask:
+def _span(surf: SurfaceG, anchor: Array, axis: Array, cfg: NumericalConfig) -> tuple[float, float]:
+    """Bounds on ``(p - anchor) . axis`` (``axis`` a unit vector) over the points ``p`` of the surface's support: they lie in the
+    cylinder of the support's reach about the surface's own axis, over its extent along it (``_axis_extent``), and a cylinder of
+    radius ``r`` and half length ``h`` about the unit axis ``w`` spans ``h |w . axis| + r sqrt(1 - (w . axis)^2)`` about its
+    centre. Widened by ``aperture_edge_tol_mm`` and a few units of rounding; unbounded for a face trimmed by a flat ring (its ring
+    is not on the face's shape)."""
+    reach = _reach(surf)
+    if surf.profile_edge is not None or (surf.geometry != "plane" and not math.isfinite(reach)):
+        return -math.inf, math.inf
+    own, own_axis, low, high = _axis_extent(surf, reach)
+    cos = float(np.dot(own_axis, axis))
+    sin = math.sqrt(max(0.0, (1.0 - cos) * (1.0 + cos)))
+    if sin > 0.0 and not math.isfinite(reach):
+        return -math.inf, math.inf
+    middle = float(np.dot(own - anchor, axis)) + cos * 0.5 * (low + high)
+    half = abs(cos) * 0.5 * (high - low) + (reach * sin if sin > 0.0 else 0.0)
+    slack = cfg.aperture_edge_tol_mm + SPAN_ROUNDING * (abs(middle) + half + float(norm(own[None, :] - anchor[None, :])[0]))
+    return middle - half - slack, middle + half + slack
+
+
+def may_meet(cells: LightCells, surf: SurfaceG, length: Array, cfg: NumericalConfig, end: SurfaceG | None = None,
+             ending: Mask | None = None) -> Mask:
     """The cells some ray of which may meet ``surf`` in its clear aperture (its mount lets no light on) before its leg ends, at
     most ``length`` ahead measured along the centre ray (mm, per cell; inf: the light leaves the scene). A row is clear only where
     that is shown: the bounding ball of the aperture lies beside the cell, its extent along its axis lies behind or beyond the
     cell's leg, or every point where the centre ray's line meets the plane or the whole sphere lies outside the aperture, before the
-    leg or behind it by more than the cell reaches there."""
+    leg or behind it by more than the cell reaches there.
+
+    Where the cells' light starts on the surface they left (``on_start``), its extent along the axis of ``surf`` bounds where each
+    ray starts: a row is clear where that extent lies beyond the aperture's and every ray goes on away from it. ``ending``: the rows
+    each ray of which goes straight on to the support of ``end``; the straight way between two points never leaves the range they
+    span along an axis, so a row is clear where the extents of its start and its end lie on the same side of the aperture's."""
     reach = _reach(surf, clear=True)
     anchor, axis, low, high = _axis_extent(surf, reach)
     o, d, a, b = cells.o, cells.d, cells.a, cells.b
@@ -315,6 +353,13 @@ def may_meet(cells: LightCells, surf: SurfaceG, length: Array, cfg: NumericalCon
     past = ((z0 - a > high) & (dz >= b)) | ((z0 + a < low) & (dz <= -b))
     z1, wide = z0 + ended * dz, a + ended * b
     past |= finite & ((np.minimum(z0, z1) - wide > high) | (np.maximum(z0, z1) + wide < low))
+    if cells.on_start and cells.start is not None and cells.start is not surf:
+        first, last = _span(cells.start, anchor, axis, cfg)
+        # (a ray within ``b`` of a direction whose part along the axis is at least ``b`` goes on along the axis, ``acos b <= pi / 2 - b``)
+        past |= ((dz >= b) & (first > high)) | ((dz <= -b) & (last < low))
+        if end is not None and ending is not None and end is not surf:
+            near, far = _span(end, anchor, axis, cfg)
+            past |= ending & ((min(first, near) > high) | (max(last, far) < low))
     met &= ~past
     if not bool(met.any()):
         return met
@@ -460,7 +505,7 @@ def coefficients(met: Meeting, b: Array, surf: SurfaceG, side: int, n1: float, n
 
 def _behind(cells: LightCells, met: Meeting, surf: SurfaceG, d: Array, b: Array) -> LightCells:
     back = _advance(_angle(d, met.normal), np.where(met.placed, met.e, 0.0), bending(surf))
-    return LightCells(met.point, d, met.e, b, cells.power_W, cells.share, surf, back=back)
+    return LightCells(met.point, d, met.e, b, cells.power_W, cells.share, surf, back=back, on_start=True)
 
 
 def reflected(cells: LightCells, met: Meeting, surf: SurfaceG, cfg: NumericalConfig) -> LightCells:
