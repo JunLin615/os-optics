@@ -30,6 +30,7 @@ from ..contracts.results import ElementPowerLine, ObservationResult, PowerBudget
 from ..errors import ErrorCode, Status, ValidationIssue, make_issue
 from ..errors.status import OmittedPart
 from ..math.vectors import correctly_rounded_sum
+from ..optics.rays.records import SINK_SOURCE_NOT_DERIVED
 from ..optics.rays.tracer import (
     SINK_APERTURE_TRUNCATION,
     SINK_BELOW_POWER_FLOOR,
@@ -76,6 +77,7 @@ UNKNOWN_FATE_CAUSES: dict[str, ErrorCode] = {
     SINK_UNTRACED_DIFFRACTION_ORDERS: ErrorCode.OUT_OF_MODEL_SCOPE,
     SINK_BULK_LOSS_UNKNOWN: ErrorCode.BULK_LOSS_NOT_ESTABLISHED,
     SINK_SURFACE_SCATTER: ErrorCode.SCATTERED_LIGHT_NOT_FOLLOWED,
+    SINK_SOURCE_NOT_DERIVED: ErrorCode.UNTRACED_LIGHT_BOUNDED,
     SINK_BULK_SCATTER: ErrorCode.SCATTERED_LIGHT_NOT_FOLLOWED,
     SINK_UNTRACED_REFLECTION: ErrorCode.UNTRACED_LIGHT_BOUNDED,
     SINK_UNTRACED_TRANSMISSION: ErrorCode.UNTRACED_LIGHT_BOUNDED,
@@ -107,6 +109,7 @@ OMITTED_PARTS: dict[str, OmittedPart] = {
     SINK_BULK_LOSS_UNKNOWN: OmittedPart.OUT_OF_MODEL,
     SINK_UNTRACED_DIFFRACTION_ORDERS: OmittedPart.NOT_FOLLOWED,
     SINK_SURFACE_SCATTER: OmittedPart.NOT_FOLLOWED,
+    SINK_SOURCE_NOT_DERIVED: OmittedPart.SOURCE_NOT_DERIVED,
     SINK_BULK_SCATTER: OmittedPart.NOT_FOLLOWED,
     SINK_UNTRACED_REFLECTION: OmittedPart.NOT_FOLLOWED,
     SINK_UNTRACED_TRANSMISSION: OmittedPart.NOT_FOLLOWED,
@@ -140,6 +143,8 @@ _CAUSE_TEXT = {
                                "orders it follows)"),
     SINK_UNTRACED_DIFFRACTION_ORDERS: ("{w} W at diffractive faces is outside the order the trace follows, or reflected there, and may "
                                        "reach it (UNTRACED_DIFFRACTION_ORDERS)"),
+    SINK_SOURCE_NOT_DERIVED: ("a sample may emit {w} W more than its traced emission, excited by light that may reach it and is not "
+                              "traced, and that may reach the plane (SOURCE_NOT_DERIVED)"),
     SINK_BULK_LOSS_UNKNOWN: "{w} W traversed a material whose bulk absorption is not established; zero to this upper bound may reach it",
     SINK_SURFACE_SCATTER: "{w} W scattered by surfaces is not followed as rays and may reach it (SURFACE_SCATTER)",
     SINK_BULK_SCATTER: "{w} W scattered in the bulk of media is not followed and may reach it (BULK_SCATTER)",

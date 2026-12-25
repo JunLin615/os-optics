@@ -80,7 +80,7 @@ class Detection(OmitAbsentFields, StrictModel):
 class SampleEmissionLine(OmitAbsentFields, StrictModel):
     """One emitted line of a sample: its wavelength, the photons it carries per arriving excitation photon and its power."""
 
-    absent_omitted: ClassVar[tuple[str, ...]] = ("photon_fraction", "raman_shift_cm1")
+    absent_omitted: ClassVar[tuple[str, ...]] = ("photon_fraction", "raman_shift_cm1", "power_max_W")
 
     wavelength_nm: float = Field(gt=0)
     photon_fraction: float | None = Field(None, description="Fluorescence: the line's share of the emitted photons.")
@@ -91,6 +91,7 @@ class SampleEmissionLine(OmitAbsentFields, StrictModel):
     energy_ratio: float = Field(gt=0, description="lambda_ex / lambda: the energy of an emitted photon over an excitation photon's.")
     photon_rate_per_s: float = Field(ge=0, description="Emitted photons per second in this line.")
     power_W: float = Field(ge=0, description="Emitted power of this line: excitation power x photons per excitation photon x energy ratio.")
+    power_max_W: float | None = Field(None, ge=0, description="The most this line can carry, from excitation_power_max_W. Omitted where the excitation is known.")
 
 
 class SampleExcitationShare(StrictModel):
@@ -107,13 +108,17 @@ class SampleEmission(OmitAbsentFields, StrictModel):
     ``within`` false; every number of the record is then the stated model's value outside its validity limit."""
 
     absent_omitted: ClassVar[tuple[str, ...]] = ("absorbed_fraction", "quantum_yield", "absorbed_power_W", "excitation_power_resolution_W",
-                                                 "validity")
+                                                 "validity", "excitation_power_max_W")
 
     process: Literal["FLUORESCENCE", "RAMAN"]
     model: str = Field(description="The emission model in words, with its conditions.")
     excitation_observation_id: Id
     excitation_wavelength_nm: float = Field(gt=0)
-    excitation_power_W: float = Field(ge=0, description="Power of the excitation wavelength arriving at the plane (KNOWN).")
+    excitation_power_W: float = Field(ge=0, description="Power of the excitation wavelength arriving at the plane; with excitation_power_max_W the least it can be.")
+    excitation_power_max_W: float | None = Field(
+        None, ge=0, description="Where that power is known only between two ends (light the trace does not follow may arrive too, a share of a beam may "
+        "not): the most it can be. The emission is traced from the least; what the rest may add is the ledger's SOURCE_NOT_DERIVED of each line, which "
+        "keeps every reading of the emission a lower bound. Omitted where the excitation is known.")
     excitation_power_resolution_W: float | None = Field(
         None, ge=0, description="Where that power is a sampled value: its sampling resolution (convergence evidence, not a bound).")
     excitation_photon_rate_per_s: float = Field(ge=0)

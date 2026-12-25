@@ -1040,7 +1040,8 @@ class RunResults:
         """Per FLUORESCENCE / RAMAN sample: how its emission follows from its excitation -- the excitation plane and wavelength, the
         power delivered there (and by which sources), the absorbed share and quantum yield or the Raman conversion, and per line
         its photons per excitation photon, energy ratio, photon rate and power -- as the Engine input records it
-        (``contracts/detection.py`` ``SampleEmission``), with the emitter's collection at each plane (``sampled_light``). Empty
+        (``contracts/detection.py`` ``SampleEmission``; ``excitation_power_max_W`` and each line's ``power_max_W`` where the excitation lies
+        between two ends), with the emitter's collection at each plane (``sampled_light``). Empty
         for a run without samples, or a bare Engine result without its request."""
 
         self._need("sample_emission")

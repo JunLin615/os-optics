@@ -19,11 +19,21 @@ from dataclasses import replace
 import numpy as np
 
 from ..config import NumericalConfig
+from ..contracts.detection import SampleEmission, SampleEmissionLine
+from ..contracts.request import ProjectSnapshot
 from ..contracts.results import PI_SR, SampledCrossings, SampledLightAtPlane, SampledSourceLine
 from ..optics.materials.library import MaterialLibrary
 from ..optics.rays.emitter_samples import SEQUENCE_ID
 from ..optics.rays.sampled import SampledRows, SampledTrace, SampleTracer
-from ..optics.rays.tracer import SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION, TraceObserver, TraceOutput
+from ..optics.rays.records import SINK_SOURCE_NOT_DERIVED
+from ..optics.rays.tracer import (
+    SINK_UNTRACED_REFLECTION,
+    SINK_UNTRACED_TRANSMISSION,
+    PowerFlow,
+    SourceInput,
+    TraceObserver,
+    TraceOutput,
+)
 from ..scene.model import EmitterG, Scene
 from .untraced import SAMPLED_BRANCH, PlaneReach
 
@@ -53,6 +63,35 @@ def trace_sampled_light(scene: Scene, library: MaterialLibrary, cfg: NumericalCo
     if recorder is not None:
         recorder.sampled_finished(sampled)
     return sampled
+
+
+def underived_lines(record: SampleEmission) -> list[SampleEmissionLine]:
+    """The lines a sample emits or may emit, by source line: its emitter's first, in their order, then those only light that is
+    not traced may excite."""
+    emitted = [line for line in record.lines if line.power_W > 0.0]
+    return emitted + [line for line in record.lines if line.power_W == 0.0 and (line.power_max_W or 0.0) > 0.0]
+
+
+def book_underived_emission(project: ProjectSnapshot, trace: TraceOutput) -> None:
+    """Add to ``trace`` what each sample may emit beyond its traced emission (``SampleEmission.excitation_power_max_W``), as power its
+    lines launch whose fate is not known (``SOURCE_NOT_DERIVED``). A sample whose excitation may be 0 traces no ray and has these lines alone."""
+    rows = {(line.source_id, line.spectral_index): k for k, line in enumerate(trace.inputs)}
+    for component in project.components:
+        record = component.sample_emission
+        if record is None or record.excitation_power_max_W is None:
+            continue
+        for j, line in enumerate(underived_lines(record)):
+            added = (line.power_max_W or 0.0) - line.power_W
+            if added <= 0.0:
+                continue
+            source_id = component.instance_id
+            k = rows.get((source_id, j))
+            if k is None:
+                trace.inputs.append(SourceInput(source_id, source_id, j, line.wavelength_nm, added))
+            else:
+                trace.inputs[k] = replace(trace.inputs[k], power_W=trace.inputs[k].power_W + added)
+            trace.power_flows.append(PowerFlow(SINK_SOURCE_NOT_DERIVED, added, source_id, j, line.wavelength_nm, None, None, source_id,
+                                               "emission excited by light that may reach the sample"))
 
 
 def _plane_line(line, rows: SampledRows | None) -> SampledLightAtPlane:
