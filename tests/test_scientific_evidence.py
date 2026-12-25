@@ -235,6 +235,25 @@ def test_exposure_applicability_does_not_require_optional_targets():
     assert local.result.model_dump(mode="json") == before
 
 
+def test_the_exposure_and_rating_tables_carry_the_applicability_the_query_states():
+    """One state per element on the Python query, the table rows and the CSV: a lens used outside its band qualifies the light it is
+    met by and the window behind it; within its band neither row names a finding."""
+
+    from test_power_exposure_ratings import _document, _rating
+    for band, state in (("800", "OUT_OF_MODEL_SCOPE"), ("1200", "NO_RECORDED_LIMITATION")):
+        document = _document([_rating("CW", 1e9, "W/cm2")], targets=[])
+        document["optical_models"][0]["model"]["valid_band_nm"] = {"min_nm": "400", "max_nm": band, "status": "DECLARED"}
+        reader = load_run(run_optical_project(document))
+        for kind in ("exposures", "power-ratings"):
+            rows, _ = reader.table(kind)
+            assert rows
+            for row in rows:
+                stated = reader.exposures(row["element_id"])["local_model_applicability"]
+                assert (row["local_model_applicability"], row["model_scope_issue_codes"]) == (stated["state"], stated["issue_codes"])
+                assert stated == {"state": state, "issue_codes": ["MODEL_WAVELENGTH_OUTSIDE_BAND"] if state == "OUT_OF_MODEL_SCOPE" else []}
+            assert reader.export(kind, "csv").decode().count(state) == len(rows)
+
+
 def test_edge_scope_retains_samples_along_the_affected_medium_run():
     from test_local_beam_scope import _tilted_window, _untraced_window_catalog
     from local_helpers import run
@@ -262,6 +281,7 @@ def test_exposure_reader_does_not_invent_absent_local_applicability(scope):
     local = run_optical_project(_document([_rating("CW", 1e9, "W/cm2")], targets=[]))
     reader = load_run(local)
     reader.manifest["status"]["model_scope_issues"] = scope
+    assert {row["local_model_applicability"] for row in reader.table("power-ratings")[0]} == {"UNRECORDED"}
     assert reader.exposures("W")["local_model_applicability"]["state"] == "UNRECORDED"
     reader.manifest["status"].pop("model_scope_issues")
     assert reader.exposures("W")["local_model_applicability"]["state"] == "UNRECORDED"

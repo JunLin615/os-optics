@@ -111,7 +111,7 @@ path length and, under `gaussian.value_basis["*"]`, the Gaussian state, each whe
 handoff beam (`focal_field()`: its quantities `OUT_OF_MODEL_SCOPE` with the checks; `pupil_field()`), an irradiance map of its light
 (`irradiance_map()`) and a camera reading of that map (`detector_response()`, every number read from the light) list the finding under
 `model_scope` and carry its checks in `value_basis`; an in-band beam on the same plane keeps its own. A polarization mixture of a route whose components a finding reaches (`monitor()`'s `polarization_mixtures`) keeps its
-Stokes values, degree of polarization and `quantity_state` and carries the checks on each of them. A sampled line the finding lists (`affected_sampled_lines`) carries its checks on its row's power and collection
+Stokes values, degree of polarization and `quantity_state` and carries the checks on each of them. A sampled line the finding lists (`affected_sampled_lines`: on the planes whose active area its rays cross after the element, not on those they cross on the way to it) carries its checks on its row's power and collection
 fractions, not on `emitted_W` (`monitor()`, `monitors()`, `sampled_light()`, the `sampled-light` table and its exports, the run summary,
 `evaluate_project`), and on its crossings' powers (the `sampled-crossings` rows); the plane's line of that wavelength carries them too. The
 other arrivals, lines, sampled lines, sums and detectors on the plane keep their own entries: a second emitter of the same wavelength whose
@@ -219,7 +219,8 @@ is not known exactly, the rating's `applicability`, its `conditions` as `conditi
 (`beam_diameter=DIFFERS(AT_MOST)`, `pulse_count=NOT_VERIFIABLE(DESIGN_INPUT_MISSING)`), the `unverified_conditions`, the
 rating's `basis`, the test conditions it states (`rated_conditions`: `pulse_count=100 pulses;repetition_rate=10 Hz`), the
 light's value for each (`design_values`) and the thresholds its value establishes (`rated_threshold_low` /
-`rated_threshold_high`); both take `--element`). `results columns KIND` (`os_optics.results.columns(kind)`) lists every column with its unit and meaning;
+`rated_threshold_high`); both carry the element's `local_model_applicability` and `model_scope_issue_codes`, as
+`RunResults.exposures()` states them, and take `--element`). `results columns KIND` (`os_optics.results.columns(kind)`) lists every column with its unit and meaning;
 the column order is fixed.
 
 * **csv**: UTF-8, a header row, `\n` line ends. Units are part of the column names (`beam_radius_x_mm`, `power_W`,
