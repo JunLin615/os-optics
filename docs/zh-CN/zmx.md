@@ -57,6 +57,8 @@ Project 中的光线会与路径上的任何实体相交，因此导入时会追
 - `SEQUENCE_NOT_FOLLOWED` 指出主光线未按处方顺序经过各面的视场。先核对反射镜尺寸：处方只用到镜面的一部分时，完整的圆形镜体可能挡住从旁经过的光束。请在文件中写明所用部分：`SQAP` 给出反射镜通光孔的半宽，`OBDC` 给出其中心，这样旁边的光线就能通过。
 - `ENTRANCE_PUPIL_NOT_LOCATED` 表示光阑之前有倾斜的透镜或曲面反射镜，此时 Project 不含系统孔径。各视场的探测光束仍会通过光阑中心。
 - `FIELD_NOT_AIMED` 指出找不到穿过光阑中心的光线的视场。它的探测光束可能射不到光学元件。
+- `END_MEDIUM_NOT_MODELLED` 指出按空气处理的介质：找不到对应材料且文件未给出折射率的物方介质，或像面之后的玻璃。
+  其他[物方和像方介质](../engine/PRESCRIPTION_IMPORT.md#object-and-image-spaces-that-are-not-air)（水、浸油、紧贴盖玻片的探测器）会照常导入。
 - `IMAGE_APERTURE_BOUNDED` 给出像面观察面的半径。另一段光路从像面旁经过时，观察面会限制在该半径内。
 
 ## 核对偶次非球面

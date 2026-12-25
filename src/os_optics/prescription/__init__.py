@@ -156,6 +156,10 @@ def _assumptions(rx: Prescription, unit_assumptions: tuple[str, ...], band_basis
                      "not geometry; place a source there).")
     else:
         items.append("The object distance is not stated (the object surface is not geometry).")
+    for space, ref in (("object", rx.object_medium), ("image", rx.surfaces[-1].material)):
+        if ref is not None:
+            items.append(f"The {space} space is {ref.written}, not air: the element next to it goes on in that medium past the {space} plane to "
+                         f"a closing plane face. A source or plane placed there states the medium ({space}_space_medium).")
     if image_z is not None:
         items.append(f"The image surface is not an element; the image plane is at z = {decimal_to_string(image_z)} mm in the unit frame.")
     elif rx.has_breaks and rx.image is not None and not rx.image_at_infinity:
@@ -262,6 +266,17 @@ def _import_models(rx: Prescription, *, model_id: str = DEFAULT_MODEL_ID,
         band, stated_by = wavelength_band_nm, "as requested"
     resolved = resolve_materials(rx, catalog=catalog, glass_source=glass_source, band_nm=band, band_stated_by=stated_by, problems=problems,
                                  unknown_glass=unknown_glass)
+    if problems and rx.source_format == ".zmx" and rx.object_medium is not None:
+        # The file states a medium nothing answers to (a liquid of a private catalogue): the design still opens, read in air.
+        others = ProblemList()
+        in_air = resolve_materials(replace(rx, object_medium=None), catalog=catalog, glass_source=glass_source, band_nm=band,
+                                   band_stated_by=stated_by, problems=others, unknown_glass=unknown_glass)
+        if in_air is not None and not others:
+            ref = rx.object_medium
+            warnings.append(ImportWarning("END_MEDIUM_NOT_MODELLED", f"the object space names the medium {ref.written!r}, which no material answers "
+                                          "to and whose index the file does not state: the space is read as air. Supply a catalog with this "
+                                          "material to model it", ref.location))
+            rx, resolved, problems = replace(rx, object_medium=None), in_air, others
     problems.raise_if_any()
     assert resolved is not None
     if resolved.wavelengths_nm != rx.wavelengths_nm:
@@ -311,6 +326,8 @@ def _import_models(rx: Prescription, *, model_id: str = DEFAULT_MODEL_ID,
         "image_plane_z_mm": decimal_to_string(lowered.image_plane_z_mm) if lowered.image_plane_z_mm is not None else None,
         **({} if lowered.image is None or not rx.has_breaks else {"image_plane_pose": {
             "position_mm": list(lowered.image.vertex_mm), "quaternion_wxyz": list(lowered.image.frame.turned((1.0, 0.0, 0.0, 0.0)))}}),
+        **{f"{space}_space_medium": resolved.material_ids[ref.key]  # (stated only when it is not air)
+           for space, ref in (("object", rx.object_medium), ("image", rx.surfaces[-1].material)) if ref is not None},
         "members": list(lowered.members),
         "assumptions": _assumptions(rx, lowered.assumptions, resolved.band_basis, counts["cemented_elements"], lowered.image_plane_z_mm),
         "warnings": [w.as_dict() for w in warnings],

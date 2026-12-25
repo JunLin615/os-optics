@@ -407,9 +407,31 @@ MY_AR,,900,30,0.022,0.006,0.968,0.993,0.2,0.5
   gives its position (`image_plane_z_mm`), for example to place an observation plane there. That thickness is never
   geometry: `0` puts the image on the last vertex, a negative value before it (a virtual image; warning
   `IMAGE_BEFORE_LAST_SURFACE`), and `inf` at infinity (an afocal lens: no image plane is reported).
-- **Media.** The medium before the first surface and after the last surface is air.
+- **Media.** The medium before the first surface is the one the object row names (`material`; `GLAS` in `.zmx`, `GLA` in `.len`, the third
+  value of `SO` in `.seq`), the medium after the last surface the one that surface names. Blank is air. For a liquid or a glass there, see
+  [object and image spaces](#object-and-image-spaces-that-are-not-air).
 - **Values are kept exactly as written**: no number passes through a binary floating-point value, except the member
   positions in the unit, which are the nearest double of the exact sum of the thicknesses.
+
+### Object and image spaces that are not air
+
+An object under water or oil, or a sensor on its cover glass, is imported as part of the design (`prescription/spaces.py`). The native model
+has elements in one environment, so the first or last element goes on in that medium past the object or image plane and ends in a plane face
+there. Its row in `members` lists that face as `(object space)` or `(image space)`, and the report names the media as `object_space_medium` and
+`image_space_medium`.
+
+- The field sources start in the object medium and the image observation lies in the image medium (`medium`). Field angles, object heights
+  and an object-space NA are those in the medium, so the NA can exceed 1.
+- The image plane absorbs, so the closing face behind it returns no light. In a unit (`import_prescription`) you place the planes: give them the
+  medium and `absorbing: true`.
+- A floating stop is written as the entrance pupil it has in the object medium. An image-space f-number with an object in a medium leaves
+  the Project without a system aperture (`ENTRANCE_PUPIL_NOT_LOCATED`).
+- Refused: glass after the last surface without an image row or without a finite distance to the image, an image decentred or tilted in the medium,
+  an evacuated space on one side of a design in air.
+- `.zmx`: an object medium that no material answers to and whose index the file does not state is read as air (`END_MEDIUM_NOT_MODELLED`).
+  A glass on the image row lies behind the image and is not modelled (same code).
+
+`tests/test_immersed_prescription.py` compares pupil rays with a separate Snell trace (1e-11 mm).
 
 ## What the import produces
 
@@ -580,7 +602,7 @@ These are refused with an `UNSUPPORTED_FEATURE` error naming the row:
   mirror or with air on both sides;
 - profiles other than plane, sphere, conic, even asphere, axicon, cylinder, Zernike, XY polynomial, biconic and toroid
   (extended polynomial, Chebyshev, Q-type, odd asphere beyond its r^1 term, ...).
-- an object or image space that is not air;
+- a tilted image inside a medium other than air, and an evacuated object or image space;
 - a coated surface with air on both sides, an aperture stop included (its coating would have no substrate);
 - more than 16 surfaces in one element or more than 64 elements and stops in one lens.
 

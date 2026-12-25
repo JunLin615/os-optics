@@ -701,9 +701,8 @@ def resolve_materials(prescription: Prescription, *, catalog: Catalog | CatalogS
     refused: set[str] = set()
     glasses: list[dict[str, object]] = []
     used_catalog = False
-    for surface in prescription.surfaces:
-        ref = surface.material
-        if ref is None or ref.key in material_ids:
+    for ref in prescription.media:
+        if ref.key in material_ids:
             continue
         exact = ref.name.upper()
         if exact == VACUUM:
@@ -777,9 +776,8 @@ def resolve_materials(prescription: Prescription, *, catalog: Catalog | CatalogS
     # A repeated designation can carry inconsistent saved indices. Check each occurrence, even after resolution.
     active = source.get() if from_catalog else None
     if isinstance(active, AgfCatalog):
-        for surface in prescription.surfaces:
-            ref = surface.material
-            if ref is None or ref.source_index is None or ref.key.upper() in active.substitutions:
+        for ref in prescription.media:
+            if ref.source_index is None or ref.key.upper() in active.substitutions:
                 continue
             mid = material_ids.get(ref.key)
             if mid in from_catalog:

@@ -812,7 +812,7 @@ ERROR_CASES = [
     ("half-a-rectangle", HEADER.replace("\n", ",half_width_x,half_width_y\n") + "1,-100,-10,MIRROR,,4,\n", {}, E.FIELD_MISSING,
      {"row": 2, "column": "half_width_y"}),
     ("image-in-glass", HEADER + "1,50,5,N-BK7,10\n", {}, E.UNSUPPORTED_FEATURE, {"row": 2, "column": "material"}),
-    ("object-in-glass", HEADER + "OBJ,inf,inf,N-BK7,\n1,50,5,N-BK7,10\n2,-50,5,,10\n", {}, E.UNSUPPORTED_FEATURE, {"row": 2}),
+    ("object-is-a-mirror", HEADER + "OBJ,inf,inf,MIRROR,\n1,50,5,N-BK7,10\n2,-50,5,,10\n", {}, E.UNSUPPORTED_FEATURE, {"row": 2}),
     ("coated-air-plane", HEADER.replace("\n", ",coating\n") + "1,50,5,N-BK7,10,\n2,-50,5,,10,\n3,,5,,10,AR_400-1100R0.01T0.99_AOI0-10\n",
      {}, E.UNSUPPORTED_FEATURE, {"row": 4, "column": "coating"}),
     ("too-many-surfaces", HEADER + "".join(f"{i},{'' if i % 2 else ''},1,{'N-BK7' if i < 17 else ''},5\n" for i in range(1, 19)), {},

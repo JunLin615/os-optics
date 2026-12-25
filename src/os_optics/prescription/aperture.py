@@ -3,6 +3,7 @@
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from ..local.system_aperture import trace_chief_rays, trace_system_pupil
 from . import PrescriptionImport
+from .spaces import SPACE_ENDS
 from .errors import ImportWarning, PrescriptionErrorCode as E, refuse
 
 
@@ -32,6 +33,8 @@ def validate_aperture(project: ProjectDocumentV2, imported: PrescriptionImport) 
     if definition is None or definition.kind == 'FLOAT_BY_STOP':
         return None
     rx = imported.prescription
+    if rx.entrance_pupil_diameter_mm is None and rx.object_na is None and rx.image_f_number is None:
+        return None  # (the pupil is the stop's own image: ``illumination``)
     stop = next((s for s in rx.surfaces if s.is_stop), rx.surfaces[0])
     where = rx.aperture_location or stop.location
     if stop.is_section:
@@ -151,6 +154,8 @@ def _expected(project, imported):
         role = roles[component]
         event = {'aperture': 'aperture_stop', 'mirror': 'reflect', 'lens': 'refract'}[role]
         for i, label in enumerate(member['surfaces'], 1):
+            if label in SPACE_ENDS:
+                continue
             surface = 'stop' if role == 'aperture' else f'S{i}'
             expected.append((f'{component}/{surface}:{event}', label, role == 'aperture'))
     return expected, {event.split(':')[0]: label for event, label, _ in expected}

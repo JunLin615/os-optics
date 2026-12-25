@@ -44,7 +44,7 @@ class PrescriptionErrorCode(StrEnum):
     element's outline, glass of zero or negative thickness at the outline), ``BODIES_INTERSECT`` (two consecutive
     elements, or an element and an aperture-stop plate, overlap), ``UNSUPPORTED_FEATURE`` (a decentre or tilt inside one
     element, non-sequential surfaces, gradient index, gratings, holograms, a diffractive phase on a mirror or in air, mirrors in glass,
-    object or image space that is not air, a coated surface with air on both sides -- a coated aperture stop included --, more surfaces or
+    glass after the last surface without an image in it, an evacuated object or image space, a coated surface with air on both sides -- a coated aperture stop included --, more surfaces or
     elements than a model holds).
 
     Result: ``MODEL_INVALID`` (the imported model is refused by the Project contract -- the message is the contract's),
