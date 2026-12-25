@@ -115,6 +115,20 @@ MTF 只描述镜头。若要与相机的斜边测量结果比较，请加入传�
 将 `reuse_rays` 设为 `false`，可让所有位置都单独追迹。
 若要查看弥散斑、波前或点扩散函数随离焦的变化，可使用[离焦成像分析](through-focus.md)。
 
+## 普通评估中的视场角
+
+`sensor-imaging` 和 `results geometric-psf --field-deg` 可以直接给出视场角。普通的
+`project evaluate` 没有视场输入，此时视场角就是光源本身：将光源绕垂直于光束的轴转过视场角。
+四元数 `[cos(t/2), 0, sin(t/2), 0]` 使光源向 `+x` 方向转过 `t`。同时横向移动光源，使其光轴经过入瞳中心。
+这样光束的中心光线就是主光线，像面上的 `position_u_mm` 目标读出的就是视场点。
+
+只横向移动光源而不转动，并不改变视场角。横移的平行光束仍会聚焦在轴上像点。
+请把像面的孔径放大到能容纳离轴光束。光束未到达像面时没有读数，像面会报告 `OBSERVATION_NOT_REACHED`。
+`readings` 预设不计算像面边界，因此即使已有读数，像面的 `quantity_state` 仍为 `NOT_COMPUTED`。
+
+[视场角示例](../../examples/field_angle/evaluate.py)将本页镜头的光源转到 5° 和 10°，并把每个像高与 `f·tan(t)` 并列打印。
+在 5° 时，它读出的像点与 `sensor-imaging` 相同。
+
 ## 供其他程序使用
 
 加入 `"colour_evidence": true`，报告会在 `levels` 下列出每档光瞳采样中各颜色的透过光量、复数传递函数和投影照度。

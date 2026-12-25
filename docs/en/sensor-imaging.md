@@ -117,6 +117,22 @@ Relative illumination traces each position's own light, but the search for it st
 Where something lies between two positions, each is traced on its own. Set `reuse_rays` to `false` to trace them all separately.
 For the spot, wavefront or point spread function through focus, use [through-focus imaging](through-focus.md).
 
+## A field angle in an ordinary evaluation
+
+`sensor-imaging` and `results geometric-psf --field-deg` take a field angle directly. An ordinary
+`project evaluate` has no field input. There a field angle is the source itself, turned about the axis across the beam:
+a quaternion `[cos(t/2), 0, sin(t/2), 0]` turns it by `t` towards `+x`. Move the source across as well, so that its
+axis passes the centre of the entrance pupil. Its central ray is then the chief ray, and a `position_u_mm` target on the
+image plane reads the field point.
+
+Moving a source across without turning it is not a field angle. A parallel beam moved sideways still focuses at the axial
+image point. Widen the image plane's aperture to hold the off-axis beam. A beam that misses the plane gives no reading, and
+the plane reports `OBSERVATION_NOT_REACHED`. The `readings` preset leaves out the plane bounds, so the plane's
+`quantity_state` stays `NOT_COMPUTED` even when the reading is there.
+
+The [field-angle example](../../examples/field_angle/evaluate.py) turns the source of this page's lens to 5° and 10°
+and prints each image height beside `f·tan(t)`. At 5° it reads the same image point as `sensor-imaging`.
+
 ## Use the numbers in another program
 
 Add `"colour_evidence": true` to list each colour's transmitted light, complex transfer and projected irradiance at every pupil

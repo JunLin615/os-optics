@@ -38,6 +38,9 @@ keeps its Project, request and report beside it.
 - The transfer kernel is `exp(-2πi f·r)`, with `r` from the field's reference chief-ray point. Lateral colour
   therefore stays in the phase of each colour before the colours are added.
 - `sensor_shifts_mm` moves the sensor along the axis, positive away from the lens. The lens stays fixed.
+- The same field in an ordinary Project evaluation is the source turned by `t` about the axis across the beam and aimed
+  through the entrance-pupil centre. [`examples/field_angle`](../../examples/field_angle/evaluate.py) checks that its chief ray
+  meets the sensor at this analysis's image point.
 
 ## Model
 
