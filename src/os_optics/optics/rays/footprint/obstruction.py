@@ -276,6 +276,40 @@ def annulus_on_area(cfg: NumericalConfig, quad_rule: tuple[Array, Array], pk: _P
                             f"{annulus.size} pupil rays of the annulus fall on it{level}"), over
 
 
+def met_beside_obstruction(scene: Scene, accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, met: NDArray[np.bool_],
+                           nearest: NDArray[np.intp], n_live: int) -> None:
+    """Pupil rays of a beam whose chief ray meets an obstructing element (``Obstruction.obstruct``) that meet another physical surface
+    first, beside the element's support (``met``): they leave the beam there, but the annulus's power is the Gaussian share
+    beside the support, which still counts their light. So, as in ``ApertureClipping.met_beside_chief``, each such surface joins
+    ``power_scope`` (the annulus's power behind it is out of model scope, never a known value) and an ``OUT_OF_MODEL_SCOPE``
+    issue states the share of the pupil samples it takes. Observation planes keep their own rule (``_leg_end``)."""
+    if not bool(met.any()):
+        return
+    surfaces = scene.surfaces
+    counts: dict[int, int] = {}
+    for ray in np.flatnonzero(met):
+        si = int(nearest[ray])
+        if si < 0 or surfaces[si].interaction.kind == "observe":
+            continue
+        counts[si] = counts.get(si, 0) + 1
+    for si in sorted(counts):
+        surface_id = surfaces[si].surface_id
+        if surface_id in pk.power_scope:
+            continue
+        count = counts[si]
+        pk.power_scope = (*pk.power_scope, surface_id)
+        accounting.issue(make_issue(
+            ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
+            f"{count} of the {n_live} pupil rays of beam {pk.path_id} (about {count / n_live:.3g} of its power by its "
+            f"equal-power samples) meet {surface_id} beside the support of {surf.surface_id}, which its chief ray meets: the "
+            f"annulus passing beside {surf.surface_id} carries the Gaussian share beside that support, which still counts that "
+            f"light, so the power it carries behind {surf.surface_id} is not computed",
+            location=f"surface:{surface_id}", path_id=pk.path_id, surface_ids=[surface_id], next_surface_id=surf.surface_id,
+            pupil_rays_met=count, pupil_rays_live=n_live, met_fraction=count / n_live,
+            suggested_action="move the element or the beam so the beam passes the element whole or clears it, or read "
+                             "the power at a plane before that surface"))
+
+
 @dataclass(eq=False)
 class Obstruction:
     """Transport an annulus past central obstructions, including its reference axis and shadow."""
@@ -331,12 +365,12 @@ class Obstruction:
         opening = transmission_fraction(pk.gstate, replace(ap, obstruction=0.0), centre, ap_u, ap_v, ap_cos, cfg, self.quad_rule)
         quantum = cfg.power_ledger_fraction_resolution
         blocked = round(max(opening - passed, 0.0) / quantum) * quantum
-        beyond = round(max(1.0 - opening, 0.0) / quantum) * quantum
+        beside = self.clipping.spill_beside(pk, surf, h, chief_cos, pk.gstate, p_in, opening)
+        beyond = round(max(1.0 - opening - beside, 0.0) / quantum) * quantum
         if blocked > 0.0:
             self.accounting.flow(pk, SINK_CLIPPED, p_in * blocked, surf, "central obstruction")
         if beyond > 0.0:
             self.accounting.flow(pk, SINK_APERTURE_TRUNCATION, p_in * beyond, surf, "aperture")
-        self.clipping.spill_beside(pk, surf, h, chief_cos, pk.gstate, p_in, opening)
         pk.jones = pk.jones.copy()
         pk.jones[0] = pk.jones[0] * math.sqrt(max(passed, 0.0))
         annulus = pk.pupil_mask()
@@ -419,39 +453,6 @@ class Obstruction:
             return "stop" if self.accounting.negligible(pk, opening * pk.chief_power()) else None
         return None
 
-    def met_beside_obstruction(self, pk: _Packet, surf: SurfaceG, met: NDArray[np.bool_], nearest: NDArray[np.intp]) -> None:
-        """Pupil rays of a beam whose chief ray meets an obstructing element (``Obstruction.obstruct``) that meet another physical surface
-        first, beside the element's support (``met``): they leave the beam there, but the annulus's power is the Gaussian share
-        beside the support, which still counts their light. So, as in ``ApertureClipping.met_beside_chief``, each such surface joins
-        ``power_scope`` (the annulus's power behind it is out of model scope, never a known value) and an ``OUT_OF_MODEL_SCOPE``
-        issue states the share of the pupil samples it takes. Observation planes keep their own rule (``_leg_end``)."""
-        if self.bounding or pk.power_bound_W is not None or not bool(met.any()):
-            return
-        surfaces = self.scene.surfaces
-        counts: dict[int, int] = {}
-        for ray in np.flatnonzero(met):
-            si = int(nearest[ray])
-            if si < 0 or surfaces[si].interaction.kind == "observe":
-                continue
-            counts[si] = counts.get(si, 0) + 1
-        n_live = int((pk.alive & pk.pupil_mask()).sum())
-        for si in sorted(counts):
-            surface_id = surfaces[si].surface_id
-            if surface_id in pk.power_scope:
-                continue
-            count = counts[si]
-            pk.power_scope = (*pk.power_scope, surface_id)
-            self.accounting.issue(make_issue(
-                ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
-                f"{count} of the {n_live} pupil rays of beam {pk.path_id} (about {count / n_live:.3g} of its power by its "
-                f"equal-power samples) meet {surface_id} beside the support of {surf.surface_id}, which its chief ray meets: the "
-                f"annulus passing beside {surf.surface_id} carries the Gaussian share beside that support, which still counts that "
-                f"light, so the power it carries behind {surf.surface_id} is not computed",
-                location=f"surface:{surface_id}", path_id=pk.path_id, surface_ids=[surface_id], next_surface_id=surf.surface_id,
-                pupil_rays_met=count, pupil_rays_live=n_live, met_fraction=count / n_live,
-                suggested_action="move the element or the beam so the beam passes the element whole or clears it, or read "
-                                 "the power at a plane before that surface"))
-
     def obstruct(self, pk: _Packet, surf: SurfaceG, h: Hits, times: Array, si: int) -> bool:
         """The chief ray meets an opaque element inside the beam (``Obstruction.obstructs``): the element is a central obstruction. The
         share of the Gaussian beam on its support is stopped there (a mirror's back: ``BLOCKED_BACK_SIDE``; an absorber:
@@ -473,7 +474,8 @@ class Obstruction:
         meets = np.isfinite(h.t)  # (a pupil ray on the element's support meets it, before or beyond the plane across the chief ray)
         _t, nearest = self.straight.first_blocking(times, (si,))
         first = np.array([nearest[r] >= 0 and times[nearest[r], r] < t_plane[r] for r in range(times.shape[1])], dtype=bool)
-        self.met_beside_obstruction(pk, surf, pk.alive & first & ~meets & pk.pupil_mask(), nearest)
+        met_beside_obstruction(self.scene, self.accounting, pk, surf, pk.alive & first & ~meets & pk.pupil_mask(), nearest,
+                               int((pk.alive & pk.pupil_mask()).sum()))
         self.bounds.tail_beside_chief(pk, si, h)  # (and those the beam's tail may meet between and beyond the pupil samples)
         annulus = pk.alive & ~meets & ~first & np.isfinite(t_plane)
         annulus[0] = True

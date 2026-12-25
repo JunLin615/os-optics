@@ -761,7 +761,7 @@ class FootprintBounds:
         aperture books it), and the faces of the body the beam travels in. ``own``: those last two alone, for what they turn
         out of the beam (``own_faces_beside``), without a face of the element that light in ``pk.medium`` cannot meet (a cube's
         coating, for light outside it), one wholly on or behind the plane the leg starts at, or another patch of the same
-        facet surface (``clipping.facet_edge``). None of the element the light passes beside (``_Packet.passes_owner``), and none
+        facet surface (``clipping.facet_edge``). None of the elements the light passes beside (``_Packet.passes_owner``, ``shaded``), and none
         without a leg (no valid Gaussian state) or for a beam of unknown power. Behind a central obstruction the fractions are of the
         unobstructed beam, which holds the annulus (``decisions.beam_part_W``). ``limits``: per surface, a fraction above the
         negligible level past which the caller needs no closer value: a larger one is given as that."""
@@ -789,7 +789,8 @@ class FootprintBounds:
         for si in self.index.physical_ids:
             surf = surfaces[si]
             inside = self.interior.get(surf.owner_id, ())
-            if si in ends or surf.surface_id in skip or surf.owner_id == pk.passes_owner or (surf.owner_id in owners or pk.medium in inside) != own:
+            if (si in ends or surf.surface_id in skip or surf.owner_id == pk.passes_owner or surf.owner_id in pk.shaded
+                    or (surf.owner_id in owners or pk.medium in inside) != own):
                 continue
             if own and ((pk.medium not in (media := {surf.medium_pos, surf.medium_neg}) and media <= set(inside))
                         or (surf.facet is not None and any((f := surfaces[i].facet) is not None and f.mesh_id == surf.facet.mesh_id for i in ends))
@@ -850,7 +851,7 @@ class FootprintBounds:
         upper end there -- it joins ``power_scope`` (the beam's power behind it is out of model scope) with an
         ``OUT_OF_MODEL_SCOPE`` issue. What such a surface turns, on this leg and on every later one that meets it, is recorded
         (``turn_aside``). For a probe and behind a central obstruction that record is all: a probe's power is an upper bound
-        already, and an annulus's own rule is ``Obstruction.met_beside_obstruction``."""
+        already, and an annulus's own rule is ``obstruction.met_beside_obstruction``."""
         aside = self.bounding or pk.chief_obstructed
         if pk.power_bound_W is not None or not pk.gstate.valid or (aside and not self.record_turned):
             return
@@ -1074,7 +1075,7 @@ class FootprintBounds:
         o, d = pk.o[0], pk.d[0]
         for si in self.watch:
             surf = surfaces[si]
-            if np.isfinite(times[si, 0]) or (pk.passes_owner is not None and surf.owner_id == pk.passes_owner):
+            if np.isfinite(times[si, 0]) or (pk.passes_owner is not None and surf.owner_id == pk.passes_owner) or surf.owner_id in pk.shaded:
                 continue  # the chief ray meets it (or the beam passes beside this element by construction)
             if surf.geometry == "sphere":
                 support_r = surf.aperture_radius + surf.mount_margin

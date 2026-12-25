@@ -109,6 +109,10 @@ Read `untraced_power_parts` in watts.
   `surface_id`, where the beam ends, and goes on. To read the plane as dark, enlarge that active area
   or center it on the beam.
 
+The light that passes beside a lens smaller than the beam is traced, not counted here: it arrives
+as a beam of its own whose `lineage` has a step ending in `:beside`, with its power and rays but no
+Gaussian beam values. Diffraction at the edge of the lens is not modelled.
+
 The same beam can contribute bounds on several legs of its path. Their sum can exceed
 the launched power even at an absorbing detector. Never add this diagnostic to
 `total_power_W` or treat it as a loss. Check conservation in `results power-budget`.

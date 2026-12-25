@@ -352,12 +352,12 @@ def test_a_vignetted_beam_goes_on_as_the_rays_that_pass_the_lens():
     lens, its reference ray a pupil ray that passed; the clip is a WARNING, not a failed run."""
     run = run_optical_project(_on_rim(1.0))
     assert run.status is not LocalValidationStatusV1.FAIL
-    (path,) = run.optical_view.beam_paths
-    assert path.termination != "CLIPPED"
+    path, beside = run.optical_view.beam_paths  # (the light beside the lens goes on as a branch of its own)
+    assert path.termination != "CLIPPED" and beside.parent_path_id == path.path_id
     clip = next(i for i in run.result.issues if i.code.value == "CLIPPED")
     assert 0 < clip.numerical_context["pupil_rays_passing"] < clip.numerical_context["pupil_rays_live"]
     assert 0.0 < clip.numerical_context["transmitted_fraction"] < 0.5  # (the chief ray outside the opening: under half)
-    (arrival,) = [a for o in run.result.observations for a in o.arrivals]
+    (arrival,) = [a for o in run.result.observations for a in o.arrivals if "L1/S1:beside" not in a.lineage]
     assert arrival.reference_ray_promoted_at == ("L1/S1",) and arrival.first_order is None
     assert run.result.power_budget.conserved
 

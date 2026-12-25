@@ -195,6 +195,8 @@ class GhostTracer(Tracer):
     ``birth_sampling`` / ``end_sampling`` (path id -> the sampling resolution of its power where it was born / ended, on the
     geometric basis) and ``power_scope`` (path id -> the surfaces behind which its power is out of model scope)."""
 
+    _follows_beside = False
+
     def __init__(self, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, *, max_order: int, floor_W: dict[tuple[str, int], float],
                  bounded: bool = True) -> None:
         super().__init__(scene, library, cfg, include_pupil=True, keep_faint=True)

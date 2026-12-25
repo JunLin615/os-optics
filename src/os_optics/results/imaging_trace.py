@@ -274,6 +274,8 @@ class _ImagingRecorder(_RayPathRecorder):
 class _ImagingTracer(Tracer):
     """Keep the regular trace intact and record marginal coating failures for spectral analysis, and the rays' use of the elements."""
 
+    _follows_beside = False
+
     def _interact(self, pk: _Packet, surf: SurfaceG, h: Hits) -> str | None:
         if isinstance(self.recorder, _ImagingRecorder):
             self.recorder.meeting(pk, surf, h)
@@ -289,6 +291,8 @@ class _ImagingTracer(Tracer):
 
 class _DirectImagingTracer(Tracer):
     """Retain evidence of marginal samples for which the coating response is undefined."""
+
+    _follows_beside = False
 
     def __init__(self, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, *,
                  recorder: _RayPathRecorder, geometry_only: bool) -> None:

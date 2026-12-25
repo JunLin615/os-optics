@@ -294,6 +294,18 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
   (paraboloid primary with a central hole, hyperboloid secondary `k = −((m + 1)/(m − 1))²`) delivers `exp(−2a²/w²)` of the
   beam (rel 1e-6) to its image plane, the annulus rays meeting within 1e-6 mm of the axis; decentred 1.5-5 mm (and 5 mm
   diagonally) it delivers `1 − ∫_disc I dA` of the offset disc (Gauss-Legendre with `I0`, rel 1e-6).
+* A lens, window or ideal thin lens inside the beam (`LightBeside`): the chief ray crosses every face of the lens and some pupil
+  rays pass beside it. The light through it goes on with the packet; the light beside it starts a branch, an annulus by the
+  rules above whose power is `1 − ∫_outline I dA` of the arriving beam. A Gaussian beam's energy flows along lines that keep their
+  place in units of the beam radii, so the faces' rims compare in those units at any depth: the outline is the rim that stops
+  the most, and the light the other rims and the straight edge between them may stop beyond it is at most the share between that rim and the
+  same shape grown to hold them all, carried as an interval (`[P − S, P]`, `POWER_TAKEN_BEFORE_PLANE`). A rim at one height is flat, so its outline along a tilted
+  beam is exact; where a rim is not flat and the beam is tilted, the annulus's power is out of model scope. The budget books the branch's power with the branch and only the rest at the lens.
+  An element, or an absorbing plane's active area, that lies in the shadow passes the annulus untouched while the
+  diffraction spread `λz/(πa)` from the lens's edge stays within a quarter of its half width `a` in units of the beam. References
+  (`tests/test_light_beside_lens.py`): `1 − ∫_disc I dA` of centred and offset discs (SciPy quadrature), the closed form
+  `exp(−2a²/w²)` in diverging and converging beams, and for a tilted lens the integral over the convex hull of its projected
+  rims (Shapely); the two arrivals and the light the lens stops add up to the source's power.
 * A beam whose chief ray passes beside an element while some of its pupil rays meet that element first on the way to the
   surface the chief ray meets, where they would reach that surface inside its clear aperture (a Cassegrain secondary beside
   a decentred beam's chief ray): the Gaussian integrals at that surface count the light as the beam's, and the beam's
