@@ -179,6 +179,31 @@ def test_a_reading_on_an_element_is_marked_only_by_the_findings_of_the_beams_it_
     assert [code for code, _ in reading_scope_checks(inside, earlier, evaluation.result, numerical)] == [OUTSIDE]
 
 
+def test_a_conversion_reading_of_the_fundamental_line_carries_the_findings_on_the_harmonic_it_generates():
+    """The crystal's model is stated from 900 nm: the 532 nm light it generates is outside, the 1064 nm light is not. The
+    conversion metrics select the line by the fundamental and are about the harmonic, so a reading and a target that name
+    1064 nm, the source, or neither read the finding; power of the 1064 nm light behind the crystal does not."""
+    from test_nonlinear_crystal_project import _design
+
+    metrics = ("shg_power_W", "shg_conversion_efficiency", "nonlinear_conversion_efficiency")
+    selections = {"line": {"wavelength_nm": 1064.0}, "source_line": {"source_id": "SRC", "wavelength_nm": 1064.0}, "source": {"source_id": "SRC"}, "any": {}}
+    chosen = {f"{metric}.{name}": (metric, {"device_instance_id": "X", **selection}) for metric in metrics for name, selection in selections.items()}
+    chosen["pump"] = ("power_W", {"device_instance_id": "X", "observation_id": "out", "wavelength_nm": 1064.0})
+    targets = [{"target_id": name, "metric": metric, **selection, "minimum": 0.0} for name, (metric, selection) in chosen.items()]
+    asked = [reading(name, metric, **selection) for name, (metric, selection) in chosen.items()]
+    for band, state in (("900", "OUT_OF_MODEL_SCOPE"), ("500", "KNOWN")):
+        document = _design(targets, valid_band_nm={"min_nm": band, "max_nm": "1100", "status": "SPECIFIED"})
+        evaluation = EvaluationSession().evaluate(document, ("complete",), readings=asked)
+        answers = by_id(evaluation.readings)
+        assert {name: a.quantity.state.value for name, a in answers.items() if name != "pump"} == {name: state for name in chosen if name != "pump"}
+        assert answers["pump"].quantity.state.value == "BOUNDED"  # (the light the crystal's faces turn back, in either band)
+        named = {t for issue in evaluation.model_scope_issues for t in issue.affected_target_ids}
+        assert named == (set(chosen) - {"pump"} if band == "900" else set())
+        if band == "900":
+            (issue,) = evaluation.model_scope_issues
+            assert issue.code == "MODEL_WAVELENGTH_OUTSIDE_BAND" and issue.affected_element_beams == (("X", "SRC", 532.0),)
+
+
 def _crossed_sources(angle_deg: float, declared: bool) -> dict:
     """Two equal, mutually incoherent 633 nm lasers that cross on a plane at ``angle_deg``."""
     half = math.radians(angle_deg) / 2.0

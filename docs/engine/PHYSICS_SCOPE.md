@@ -2921,6 +2921,8 @@ resonance (`local/cavity_build_up.py`):
   or what the first screen in the beam lets through, and the seven powers follow. Light that does not arrive for another reason
   leaves them `OUT_OF_MODEL_SCOPE`.
   `arrays.injection.traced_arrival` records the emitted and arriving power, the path, the elements met and the conditions found.
+  The trace reads the Project's `FILE` modulator patterns (beside a Project given as a path, or `pattern_files` of `cavity_analysis`);
+  where nothing could be traced, for one because a pattern file is missing, `arriving_W` is `null` and the problem says so.
   Open: carrying the beam through coaxial elements before the mirror. That test reads
   the pupil samples, with their detection limit (P1, partial interception: an edge beyond the outermost ring, about 1.14 beam
   radii from the chief ray at the default 8 x 12, takes up to about 1 % of the beam unseen); the screens below are not found by the

@@ -244,6 +244,7 @@ from .cavity_build_up import (CHANNELS, MAX_MODE_ORDER, MAX_SCAN_POINTS, TARGET_
 from .cavity_screen import CLEAR_RADII, Disc, HalfPlanes, Section, Shape, is_clear, mode_content, open_share
 from .compile import AIR, VACUUM, CompiledElement, Matrix, _media, _multiply, in_air, reflecting_surface, surrounding_index
 from .lowering import source_polarization
+from .patterns import project_directory
 from .paraxial import (DEFAULT_TILT_RAD, LATERAL_TOLERANCE_MM, NM_TO_MM, REQUEST_INVALID, SECTIONS, ParaxialError, _angle, _axis_path, _dot, _in_frame,
                        _lateral, _lay_out, _local_axes, _number, _Placed, _refuse, coaxial_tolerance)
 
@@ -956,11 +957,16 @@ class _Quantities:
 
 
 def cavity_analysis(project: Any, request: Any, *, catalog: Any = None, run_result_hash: str | None = None,  # noqa: C901
-                    engine_build_id: str | None = None) -> AnalysisResultV1:
+                    engine_build_id: str | None = None, pattern_files: Mapping[str, bytes] | None = None,
+                    pattern_dir: Any = None) -> AnalysisResultV1:
     """The cavity analysis (module docstring). Raises ``CavityError`` for a request it cannot answer and ``LocalRunError`` for a
     Project the runtime cannot lower. ``run_result_hash``: the run this analysis is read from (``os_optics.results``), recorded in
-    its identity; ``engine_build_id``: the Engine build id the caller holds (``os_optics.analysis.document``)."""
+    its identity; ``engine_build_id``: the Engine build id the caller holds (``os_optics.analysis.document``).
+    ``pattern_files`` / ``pattern_dir``: where the Project's ``FILE`` modulator patterns are read from (``lower_project``), which the
+    trace of a source (``injection.source_id``) needs."""
 
+    if pattern_dir is None:
+        pattern_dir = project_directory(project)
     try:
         ids, wavelength_nm, axis, stated, input_beam, polarization = _request(request)
         more = _extra_request(request, wavelength_nm)
@@ -971,7 +977,8 @@ def cavity_analysis(project: Any, request: Any, *, catalog: Any = None, run_resu
 
             project = configured_project(project, configuration_id)
         tolerance = coaxial_tolerance(request.get("coaxial_tolerance"))
-        layout = _lay_out(project, ids, wavelength_nm, axis, source_id=None, catalog=catalog, cavity=True, tolerance=tolerance)
+        layout = _lay_out(project, ids, wavelength_nm, axis, source_id=None, catalog=catalog, cavity=True, tolerance=tolerance,
+                          pattern_files=pattern_files, pattern_dir=pattern_dir)
     except CavityError:
         raise
     except ParaxialError as exc:
@@ -1792,7 +1799,8 @@ def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float,
     arriving = sum_left([path.final_power_W for path in reached])
     arrives = bool(roots) and len(reached) == len(roots)
     ends = sorted({f"{path.termination} at {path.termination_surface_id}" for path in roots if path not in reached}) or ([ray_paths.message or "no traced path"] if not roots else [])
-    record = {"emitted_W": emitted, "arriving_W": arriving, "path_ids": [path.path_id for path in reached],
+    # (no traced path: nothing is known of the light, not that none arrives)
+    record = {"emitted_W": emitted, "arriving_W": arriving if roots else None, "path_ids": [path.path_id for path in reached],
               "lineage": list(reached[0].lineage) if reached else [], "met": list(met)}
     if ends:
         record["not_arriving"] = ends
@@ -1828,7 +1836,9 @@ def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float,
     if met and arrives:
         parts.append(f"the light of source {source_id!r} meets {named} before the input mirror {first.instance_id!r} (the trace delivers "
                      f"{arriving:.6g} W of its {emitted:.6g} W to {first.instance_id!r}): the beam arriving there is no longer the source's")
-    if not arrives:
+    if not roots:
+        parts.append(f"the light of source {source_id!r} was not traced to the back of {first.instance_id!r} ({'; '.join(ends)})")
+    elif not arrives:
         parts.append(f"the traced light of source {source_id!r} does not reach the back of {first.instance_id!r} ({'; '.join(ends)}"
                      + (f"; it meets {named}" if met else "") + ")")
     if found:

@@ -27,6 +27,7 @@ from test_cavity_injection import LAMBDA_NM, POWER, cavity
 from test_modulator_pattern_plumbing import _cli
 from test_modulator_run import DMD, DMD_PARAMETERS, MODULATOR_CATALOG, SLM_PARAMETERS, catalog_device, file_pattern, native_project, npy, scene
 from test_project_material_budgets import choose, window
+from test_weak_signal_chain import RAMAN, chain_project, fluorescence
 
 ON = npy(np.ones((1080, 1920), dtype=np.uint8))
 UNIFORM_ON = {"kind": "UNIFORM", "content": "BINARY", "value": "1"}
@@ -166,7 +167,35 @@ def test_a_cavity_fed_by_a_source_of_a_project_with_a_file_pattern_reads_the_arr
     (tmp_path / "project.json").write_text(json.dumps(document), encoding="utf-8")
     body = {"components": ["M1", "M2"], "wavelength_nm": LAMBDA_NM, "injection": {"source_id": "S", "beam": "SOURCE", "detuning_Hz": 0.0}}
     without, beside = (cavity_analysis(d, body).arrays["injection"]["traced_arrival"] for d in (plain, tmp_path / "project.json"))
-    assert without["arriving_W"] is not None and beside == without
+    assert without["arriving_W"] == pytest.approx(POWER, rel=1e-12) and beside == without
+    # a JSON host gives the file; without it nothing was traced, which is no statement that no light arrives
+    given, _ = json_api.call_method("cavity_analysis", {"document": document, "request": body}, file_map={"on.npy": ON})
+    assert given["ok"] and given["arrays"]["injection"]["traced_arrival"] == json.loads(json.dumps(without))
+    untraced = json_api.cavity_analysis(document, body)["arrays"]["injection"]
+    assert untraced["traced_arrival"]["arriving_W"] is None and untraced["power_W"] is None
+    assert "was not traced" in untraced["source_problem"]["message"] and "does not reach" not in untraced["source_problem"]["message"]
+
+
+@pytest.mark.parametrize("sample", [fluorescence(), RAMAN], ids=["fluorescence", "raman"])
+def test_the_excitation_of_a_sample_is_traced_with_the_pattern_files(sample):
+    """The excitation trace of a FLUORESCENCE / RAMAN sample is made while the Project is lowered: it reads the patterns too."""
+
+    def lit(pattern: dict) -> dict:
+        document, shown = chain_project(sample), dmd(pattern)
+        document["optical_models"] = [*document["optical_models"], *shown["optical_models"]]
+        (panel,) = [c for c in shown["components"] if c["instance_id"] == "M"]
+        panel["nominal_pose"]["position_mm"] = [0.0, 0.0, 900.0]
+        document["components"].append(panel)
+        return document
+
+    pattern = file_pattern("BINARY", "on.npy", ON)
+    checked = json_api.check_project(lit(pattern), {"on.npy": ON})
+    assert checked["ok"], checked
+    shown = run_optical_project(lit(pattern), pattern_files={"on.npy": ON})
+    twin = run_optical_project(lit(UNIFORM_ON))
+    emission, expected = (next(c for c in r.request.project.components if c.instance_id == "S").sample_emission for r in (shown, twin))
+    assert emission.excitation_power_W == pytest.approx(1e-3, rel=1e-12)  # (the laser's 1 mW, all of it on the sample)
+    assert emission.lines == expected.lines and emission.lines
 
 
 # ----------------------------------------------------------------------------------------------- the assembly plan

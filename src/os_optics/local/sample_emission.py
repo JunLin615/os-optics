@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -266,13 +267,15 @@ def engine_detection(detection: Any, records: dict[str, SampleEmission]) -> Dete
     return Detection(detector=detection.detector, lock_in=engine_lock_in)
 
 
-def complete_request(project: Any, request: ValidationRequest, *, engine_state: Any = None) -> ValidationRequest:
+def complete_request(project: Any, request: ValidationRequest, *, engine_state: Any = None,
+                     patterns: Mapping[str, Any] | None = None) -> ValidationRequest:
     """``request`` (the Project's Engine request, its samples without emitters and its planes without detection) with the
     samples' emission derived from the excitation trace and every plane's detection (module docstring). Unchanged for a
     Project without samples or detection. ``engine_state``: the ``EvaluationState`` of the evaluations that follow (an
     ``EvaluationSession``'s): the excitation trace identifies the Engine build through it, so a run identifies it once.
     The excitation trace's own products are not kept: its request is another than the run's (no emitter on the samples,
-    no detection on the planes, no targets)."""
+    no detection on the planes, no targets). ``patterns``: the arrays of the Project's modulator pattern files by SHA-256
+    (``evaluate``): the excitation may pass a modulator."""
 
     samples = {c.instance_id: c.source_model for c in project.components if is_sample(c.source_model)}
     detections = {o.observation_id: o.detection for o in project.observations if o.detection is not None}
@@ -289,7 +292,7 @@ def complete_request(project: Any, request: ValidationRequest, *, engine_state: 
         input_hash = hash_exact(excitation_request.model_dump(mode="json"))
         # (the complete evaluation, as validate(); the Engine build of the caller's state, identified here when it is not yet)
         excitation_state = EvaluationState(build_id=None if engine_state is None else engine_state.build_id)
-        result = evaluate(excitation_request, state=excitation_state)
+        result = evaluate(excitation_request, state=excitation_state, patterns=patterns)
         if engine_state is not None and engine_state.build_id is None:
             engine_state.build_id = excitation_state.build_id
         nodes = quadrature_refusal(result)
@@ -297,11 +300,12 @@ def complete_request(project: Any, request: ValidationRequest, *, engine_state: 
             raise LocalRunError([LocalRunProblem(LocalRunErrorCode.PROJECT_INVALID, str(QuadratureRuleTooLarge(nodes)))])
         problems = []
         failed = result.outcome is not None and result.outcome.execution.outcome is ExecutionOutcome.FAILED
+        why = f" ({result.issues[0].message})" if failed and result.issues else ""
         observations = {o.observation_id: o for o in result.observations}
         for instance_id, model in samples.items():
             obs = observations.get(model.excitation.observation_id)
             if failed or obs is None:
-                problems.append(_refusal(instance_id, model, "the trace of the Project's other sources did not complete"))
+                problems.append(_refusal(instance_id, model, f"the trace of the Project's other sources did not complete{why}"))
                 continue
             excitation = excitation_at(obs, model.excitation.wavelength_nm)
             if isinstance(excitation, str):

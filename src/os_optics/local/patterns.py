@@ -13,9 +13,10 @@ Where a ``FILE`` pattern's bytes come from (``pattern_bytes``), in this order:
 2. the file of that name in the pattern directory: the directory a caller names (``--pattern-dir`` of the command line),
    else the directory of the Project file when the Project was given as a path (``project_directory``).
 
-Every check, run and evaluation of a Project reads them so, also those of a workspace and of a temperature sweep. The
-paraxial, layout and solid analyses read no pattern array. The cavity analysis reads one only to trace a source to the
-cavity (``injection.source_id``), beside a Project given as a path: for a document it says the source's light was not traced.
+Every check, run and evaluation of a Project reads them so, also those of a workspace and of a temperature sweep, and the
+trace that excites a ``FLUORESCENCE`` / ``RAMAN`` sample while the Project is lowered. The paraxial, layout and solid analyses
+read no pattern array themselves. The cavity analysis reads one only to trace a source to the cavity
+(``injection.source_id``); without the file it says the source's light was not traced.
 
 A run copies every ``FILE`` pattern into its run directory under its file name, beside ``project.json``
 (``artifacts.py``): ``RUN/project.json`` reopens and reruns with its patterns.

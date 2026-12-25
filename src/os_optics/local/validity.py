@@ -214,6 +214,7 @@ from ..optics.rays.sampled import SampledLine, SampledScope, SampledTrace
 from ..optics.rays.scatter_trace import ScatterTrace
 from ..optics.surfaces.tabulated_lens import DOMAIN_LIMIT_ABS_TOLERANCE_DEG, beyond_limit
 from ..validation.exposures import ELEMENT_METRICS
+from ..validation.nonlinear import NONLINEAR_METRICS, selected_conversions
 from ..validation.metrics import selected_light
 from ..validation.quantity_kinds import ALL_QUANTITY_KINDS, QuantityKind, metric_quantity_kinds
 from ..validation.ray_paths import NOT_FOLLOWED, RayPathTrace
@@ -1707,10 +1708,13 @@ class _TargetReads:
     """Whether a target reads the light a finding reaches: the beams and sampled lines its selection reads on its plane
     (``validation.metrics.selected_light``), and on the element it names (``device_id``) the beams of its source and
     wavelength -- every beam on it for an element metric (``ELEMENT_METRICS``: a rating's utilization reads the element's
-    exposure by all of them, whatever source or wavelength the target states)."""
+    exposure by all of them, whatever source or wavelength the target states). A nonlinear metric (``NONLINEAR_METRICS``)
+    selects the fundamental line and its value is the harmonic power the crystal generates from it: it reads the harmonic
+    beam on that crystal too."""
 
     def __init__(self, result: ValidationResult, numerical: NumericalConfig) -> None:
         self.observations = {o.observation_id: o for o in result.observations}
+        self.conversions = result.nonlinear_conversions
         self.numerical = numerical
         self._light: dict[str, tuple[frozenset, frozenset]] = {}
 
@@ -1729,6 +1733,9 @@ class _TargetReads:
 
     def _beam(self, t: Target, source_id: str | None, wavelength_nm: float | None) -> bool:
         if source_id is None:  # (a check that does not know its beam: any beam)
+            return True
+        if t.metric in NONLINEAR_METRICS and any(c.source_id == source_id and c.harmonic_wavelength_nm == wavelength_nm
+                                                 for c in selected_conversions(t, self.conversions, self.numerical)):
             return True
         return ((t.source_id is None or source_id == t.source_id)
                 and (t.wavelength_nm is None or abs(wavelength_nm - t.wavelength_nm) <= self.numerical.interference_wavelength_tol_nm))  # type: ignore[operator]

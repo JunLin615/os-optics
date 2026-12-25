@@ -43,7 +43,9 @@ class ConversionValue(NamedTuple):
     message: str = ""
 
 
-def _selected(t: Target, conversions: tuple[NonlinearConversionResult, ...], cfg: NumericalConfig) -> list[NonlinearConversionResult]:
+def selected_conversions(t: Target, conversions: tuple[NonlinearConversionResult, ...], cfg: NumericalConfig) -> list[NonlinearConversionResult]:
+    """The passes into the crystal ``t`` names of the fundamental lines it selects."""
+
     tol = cfg.interference_wavelength_tol_nm
     return [c for c in conversions if c.element_id == t.device_id and (t.source_id is None or c.source_id == t.source_id)
             and (t.wavelength_nm is None or abs(c.wavelength_nm - t.wavelength_nm) <= tol)]
@@ -57,7 +59,7 @@ def nonlinear_value(t: Target, conversions: tuple[NonlinearConversionResult, ...
     if t.device_id is None:
         return ConversionValue(None, unit, Status.UNKNOWN, (ErrorCode.INVALID_INPUT.value,),
                                f"{t.metric} names the crystal by device_instance_id (device_id in an Engine request)")
-    passes = _selected(t, conversions, cfg)
+    passes = selected_conversions(t, conversions, cfg)
     if not passes:
         crystals = sorted({c.element_id for c in conversions})
         have = f"; the run's converting crystals: {', '.join(crystals)}" if crystals else "; no beam of this run enters such a crystal"
@@ -88,4 +90,4 @@ def nonlinear_value(t: Target, conversions: tuple[NonlinearConversionResult, ...
                            f"({harmonic:.6g} W of {fundamental:.6g} W over {len(passes)} pass(es))")
 
 
-__all__ = ["NONLINEAR_METRICS", "ConversionValue", "nonlinear_value"]
+__all__ = ["NONLINEAR_METRICS", "ConversionValue", "nonlinear_value", "selected_conversions"]

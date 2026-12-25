@@ -58,7 +58,7 @@ memory: a restarted host process holds none.
 
 Modulator patterns: a Project whose modulator shows a ``FILE`` pattern (``os_optics.local.patterns``) needs the pattern
 file's bytes. ``check_project``, ``run_project``, ``evaluate_project``, ``prepare_evaluation``, ``linear_optical_network``,
-``thermal_sweep`` and the ``workspace_*`` calls that check or run the Project take them as
+``thermal_sweep``, ``cavity_analysis`` and the ``workspace_*`` calls that check or run the Project take them as
 ``pattern_files``, the ``{file name: bytes}`` file map of the call (from a Python host ``check_project`` and
 ``evaluate_project`` also take ``pattern_dir``, and a Project given as a file path finds them in its directory); a missing, altered or unsuitable file is refused with its
 ``MODULATOR_PATTERN_*`` code, and ``run_project`` returns each pattern file among its run ``files``.
@@ -246,7 +246,7 @@ Project's own temperature), ``evaluation`` (the ``evaluate_project`` reply), ``p
 There is no verdict over the temperatures. ``held_constant`` names every material and part without the data to change. A request
 that does not fit gives ``THERMAL_SWEEP_INVALID`` with ``problems``.
 
-``cavity_analysis(document, request)``: a linear cavity of placed mirrors (``os_optics.local.cavity``): ``request``
+``cavity_analysis(document, request, pattern_files=None)``: a linear cavity of placed mirrors (``os_optics.local.cavity``): ``request``
 ``{"components": [end mirror, ..., end mirror], "wavelength_nm", "axis"?, "reflectances"?: {instance_id: R}, "transmittances"?: {end mirror: T},
 "round_trip_loss"?, "input_beam"?: {"waist_radius_mm", "waist_radius_y_mm"?, "waist_after_reference_mm"}, "polarization"?: "ORDINARY" |
 "EXTRAORDINARY" (the eigen-polarization of the cavity's crystals) | "S" | "P" (relative to the tilted mirrors' common plane of incidence), "injection"?: {"power_w" | "source_id", "beam": "EIGENMODE" | "INPUT_BEAM" | "SOURCE",
@@ -3213,16 +3213,18 @@ def cold_stop(document: Any, request: Any, *, configuration_ids: list[str] | Non
     return {"ok": True, "analysis": doc.model_dump(mode="json", by_alias=True)}
 
 
-@api_method("analysis")
-def cavity_analysis(document: Any, request: Any, *, catalog: Any = None) -> dict[str, Any]:
+@api_method("analysis", file_map="pattern_files")
+def cavity_analysis(document: Any, request: Any, pattern_files: Any = None, *, catalog: Any = None, pattern_dir: Any = None) -> dict[str, Any]:
     """Stability, eigenmode, Gouy phase, free spectral range, finesse and mode matching of a linear cavity (module docstring;
-    ``os_optics.local.cavity``)."""
+    ``os_optics.local.cavity``). ``pattern_files``: ``{file name: bytes}`` of the Project's ``FILE`` modulator patterns, which the
+    trace of the source ``injection.source_id`` reads."""
 
     from .cavity import CavityError
     from .cavity import cavity_analysis as analyse
 
     try:
-        return {"ok": True, **analyse(document, request, catalog=catalog).model_dump(mode="json", by_alias=True)}
+        files, pattern_dir = _pattern_sources(pattern_files, document, pattern_dir)
+        return {"ok": True, **analyse(document, request, catalog=catalog, pattern_files=files, pattern_dir=pattern_dir).model_dump(mode="json", by_alias=True)}
     except CavityError as exc:
         return {"ok": False, "error": exc.as_dict()}
     except LocalRunError as exc:

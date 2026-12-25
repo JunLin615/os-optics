@@ -165,7 +165,8 @@ results readings RUN --readings FILE` read them. Each reading is measured by the
 the beams the target of the same metric and selectors would select and reads the same number, and the model-scope
 findings qualify it as they qualify that target (a beam outside a lens's band: `OUT_OF_MODEL_SCOPE`, the number kept,
 an `ESTIMATE` `value_basis` with the finding's checks; a beam of another wavelength on the same plane, or on the same
-element where the reading names one (`device_instance_id`), keeps its own). A reading on an element of a run written
+element where the reading names one (`device_instance_id`), keeps its own). A second-harmonic metric selects the fundamental
+line and is about the harmonic the crystal generates from it, so its reading, and its target, read the findings on both. A reading on an element of a run written
 before findings named their beams there (`affected_element_beams`) carries every finding on that element.
 A pair reading selects from the pairs a run lists when its declared targets include the reading: a pair of mutually
 incoherent sources that no target names is analysed for that reading alone (its `fringe_visibility` is 0), and the

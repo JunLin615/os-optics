@@ -1072,7 +1072,7 @@ class RunResults:
             raise ResultsError(RUN_NOT_READABLE, f"this run carries no {PROJECT_FILE}: a cavity analysis reads the Project that was run")
         try:
             analysis = cavity_analysis(self.project, request, catalog=catalog, run_result_hash=self.identity()["result_hash"],
-                                       engine_build_id=self.engine_build_id)
+                                       engine_build_id=self.engine_build_id, pattern_files=self.pattern_files)
         except CavityError as exc:
             raise ResultsError(exc.as_dict()["code"], "; ".join(f"{p['code']}: {p['message']}" for p in exc.problems)) from None
         except LocalRunError as exc:

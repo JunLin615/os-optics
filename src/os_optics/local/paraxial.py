@@ -833,16 +833,19 @@ def _light_record(rule: str, direction: Vector, sources: Sequence[Any], notes: S
 
 def _lay_out(project: Any, ids: Sequence[str], wavelength_nm: float, axis: str | None, *, source_id: str | None, catalog: Any,  # noqa: C901 - one flat check list
              cavity: bool = False, tolerance: CoaxialTolerance = CoaxialTolerance(), set_aside: Sequence[Mapping[str, Any]] | None = None,
-             cache: Any = None, model_kind: str | None = None) -> _Layout:
+             cache: Any = None, model_kind: str | None = None, pattern_files: Mapping[str, bytes] | None = None,
+             pattern_dir: Any = None) -> _Layout:
     """Place the components on the optical axis (module docstring). ``cavity``: the components are a linear cavity listed from one
     end mirror to the other (``os_optics.local.cavity``): the light starts at the first mirror, met on its reflecting side, and
     the last stretch of the axis (back from the last mirror) is the return pass, so it is not checked for crossings. ``set_aside``:
     notes of Project sources the request did not name that do not decide the light's direction; given, the direction is assumed.
-    ``cache`` and ``model_kind``: ``lower_project``'s ``compiled`` and ``model_kind`` (``paraxial_analysis``)."""
+    ``cache`` and ``model_kind``: ``lower_project``'s ``compiled`` and ``model_kind`` (``paraxial_analysis``). ``pattern_files`` and
+    ``pattern_dir``: ``lower_project``'s, for a trace of the laid out Project (the cavity's source)."""
 
     # (a paraxial layout reads no pattern array, and no optical-solid report: the elements' prescriptions alone)
     lowered = lower_project(project, catalog, model_kind=model_kind, check_solids=False, inspect_solids=False,
-                            require_source=source_id is not None, compiled=cache, require_pattern_files=False)
+                            require_source=source_id is not None, compiled=cache, pattern_files=pattern_files,
+                            pattern_dir=pattern_dir, require_pattern_files=False)
     document = load_project(project)
     components = {c.instance_id: c for c in document.components}
     compiled = {e.instance_id: e for e in lowered.elements}
