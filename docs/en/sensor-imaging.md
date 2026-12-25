@@ -126,12 +126,12 @@ axis passes the centre of the entrance pupil. Its central ray is then the chief 
 image plane reads the field point.
 
 Moving a source across without turning it is not a field angle. A parallel beam moved sideways still focuses at the axial
-image point. Widen the image plane's aperture to hold the off-axis beam. A beam that misses the plane gives no reading, and
+image point, apart from the lens's aberrations. Widen the image plane's aperture to hold the off-axis beam. A beam that misses the plane gives no reading, and
 the plane reports `OBSERVATION_NOT_REACHED`. The `readings` preset leaves out the plane bounds, so the plane's
 `quantity_state` stays `NOT_COMPUTED` even when the reading is there.
 
 The [field-angle example](../../examples/field_angle/evaluate.py) turns the source of this page's lens to 5° and 10°
-and prints each image height beside `f·tan(t)`. At 5° it reads the same image point as `sensor-imaging`.
+and prints each image height beside `f·tan(t)`. At 5° it gives the same image height as `sensor-imaging`.
 
 ## Use the numbers in another program
 

@@ -3,7 +3,7 @@
 Run ``python examples/field_angle/evaluate.py`` from a checkout. It reuses the lens of the sensor-imaging example. A field
 angle is the source turned about the axis across the beam. The source is moved across as well, so that its axis passes
 the centre of the aperture stop and the beam's central ray is the chief ray. A ``position_u_mm`` target reads where that
-ray meets the image plane. The plane's aperture is widened so that no off-axis beam misses it.
+ray meets the image plane. The plane's aperture is set wide enough that no off-axis beam misses it.
 """
 
 import json
