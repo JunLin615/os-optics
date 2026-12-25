@@ -16,6 +16,15 @@ import math
 import numpy as np
 import pytest
 
+from os_optics import builders as B
+from os_optics.contracts import (
+    EngineeringComponentSnapshot,
+    PlaneSurface,
+    ProjectSnapshot,
+    RectangularAperture,
+    RefractInteraction,
+)
+from os_optics.contracts.materials import ConstantIndexMaterial
 from os_optics.contracts.request import ValidationRequest
 from os_optics.errors.status import Status
 from os_optics.local import run_optical_project
@@ -26,6 +35,7 @@ from os_optics.optics.surfaces import reflect_dir, refract
 from os_optics.optics.surfaces.geometry import intersect
 from os_optics.results import ghost_cells as cells_of
 from os_optics.results import load_run
+from os_optics.results.ghost_trace import GhostTracer
 from os_optics.scene.lower import lower_scene
 from test_ghosts import LINE, _ghost_project, _nbk7, _prescription
 
@@ -266,3 +276,99 @@ def test_no_ray_returns_to_the_surface_its_cell_is_said_to_leave():
         h = intersect(surf, cells.o + 1e-6 * cells.d, cells.d, cfg)
         returns = np.isfinite(h.t) & h.inside & (h.t > 1e-3)
         assert flagged[returns].all() and not flagged.all()
+
+
+def test_a_cell_beside_a_sphere_is_said_to_miss_it_only_where_its_widest_ray_does():
+    """Rays turned toward the sphere: beyond the point nearest its centre they come closer still than there."""
+    surfaces, cfg = _scene(_prescription(None, 12.0, 2.0, 27.0, SEMI))
+    surf = next(s for s in surfaces.values() if s.geometry == "sphere")
+    rng = np.random.default_rng(4)
+    count = 200000
+    b, a = rng.uniform(0.02, 0.35, count), rng.uniform(0.0, 0.3, count)
+    d = normalize(rng.normal(size=(count, 3)), 0.0)[0]
+    side = normalize(np.cross(d, rng.normal(size=(count, 3))), 0.0)[0]
+    before = rng.uniform(0.0, 3.0 * surf.radius, count)
+    offset = surf.radius + a + before * b + rng.uniform(0.0, 1.0, count)
+    o = surf.center + offset[:, None] * side - before[:, None] * d
+    flagged = cells_of.may_meet(cells_of.LightCells(o, d, a, b, np.ones(count), np.ones(count)), surf, np.full(count, np.inf), cfg)
+    h = intersect(surf, o - a[:, None] * side, np.cos(b)[:, None] * d - np.sin(b)[:, None] * side, cfg)
+    meets = np.isfinite(h.t) & h.inside
+    assert meets.sum() > 100 and flagged[meets].all()
+
+
+# ------------------------------------------------------------------------------------------- light that leaves the chief ray's path
+
+
+def _light_not_followed(components, observation, materials=(), order: int = 1):
+    """A ghost trace's (bound on the light not on its paths over the source's power, tracer)."""
+    request = ValidationRequest(project=ProjectSnapshot(name="t", components=tuple(components), observations=(observation,), materials=tuple(materials)))
+    cfg = request.configuration.numerical
+    library = MaterialLibrary(request.project.materials, cfg)
+    scene, _ = lower_scene(request.project, cfg, library)
+    (src,) = scene.sources
+    tracer = GhostTracer(scene, library, cfg, max_order=order, floor_W={(src.source_id, 0): 0.0})
+    tracer.run()
+    return tracer.rest(src.source_id, 0, set())[1] / src.power_W, tracer
+
+
+def _laser(**kwargs):
+    return B.laser("L", **{"wavelength_nm": 633.0, "waist_radius_mm": 4.0, "position": (-20.0, 0.0, 0.0), **kwargs})
+
+
+def _glass(**kwargs):
+    return ConstantIndexMaterial(material_id="g", valid_wavelength_nm=(400.0, 900.0), refractive_index=1.5,
+                                 **{"absorption_coefficient_per_mm": 0.0, **kwargs})
+
+
+@pytest.mark.parametrize("end", ("stop", "detector"))
+def test_light_a_mirror_takes_before_the_surface_the_path_ends_at_is_counted(end):
+    """A mirror beside the chief ray sends part of the beam elsewhere: without it that light would meet the plate of a stop, or
+    a detector, and end there."""
+    centre, tilt, radius = 7.0, 0.8, 4.0
+    mirror = B.mirror("M", position=(-5.0, centre, 0.0), normal=(-tilt, -0.6, 0.0), clear_radius_mm=radius)
+    stop = [B.aperture_stop("S", position=(5.0, 0.0, 0.0), axis=(1.0, 0.0, 0.0), radius_mm=2.0)] if end == "stop" else []
+    bound, _ = _light_not_followed([_laser(), mirror, *stop],
+                                   B.observation_plane("image", position=(60.0, 0.0, 0.0), normal=(1.0, 0.0, 0.0), absorbing=end == "detector"))
+    y, z = np.random.default_rng(6).normal(0.0, 2.0, (2, 400000))
+    turned = float(np.mean(((y - centre) / tilt) ** 2 + z * z < radius * radius))
+    assert 0.015 < turned <= bound < 0.1
+
+
+def test_light_that_meets_another_face_of_its_prism_first_is_counted():
+    """A right-angle prism and a diverging beam: the chief ray is reflected at the hypotenuse, rays below it leave through the
+    exit face straight from the entrance face."""
+    s = math.sqrt(0.5)
+
+    def face(name, origin, normal, half_mm):
+        return PlaneSurface(surface_id=name, origin_mm=origin, normal=normal, aperture=RectangularAperture(half_width_mm=half_mm, half_height_mm=half_mm),
+                            mount_margin_mm=0.0, medium_positive="air", medium_negative="g", interaction=RefractInteraction())
+
+    prism = EngineeringComponentSnapshot(instance_id="P", role="prism", pose=B._pose((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, 1.0, 0.0)), surfaces=(
+        face("in", (0.0, 0.0, 0.0), (-1.0, 0.0, 0.0), 10.0), face("hyp", (10.0, 0.0, 0.0), (s, 0.0, s), 10.0 / s),
+        face("out", (10.0, 0.0, -10.0), (0.0, 0.0, -1.0), 10.0)))
+    waist, start, height, n = 0.0012, 3.0, -8.0, 1.5
+    bound, _ = _light_not_followed([_laser(waist_radius_mm=waist, position=(-start, 0.0, height)), prism],
+                                   B.observation_plane("image", position=(60.0, 0.0, 0.0), normal=(1.0, 0.0, 0.0)), [_glass()])
+    ty, tz = np.random.default_rng(8).normal(0.0, 0.5 * 633e-6 / (math.pi * waist), (2, 400000))
+    y, z = start * ty, height + start * tz
+    slope = np.sqrt(1.0 + ty * ty + tz * tz)
+    inside = tz / slope / n / np.sqrt(1.0 - (ty * ty + tz * tz) / (slope * n) ** 2)  # (the slope dz/dx in the glass)
+    x = np.where(inside < 0.0, (-10.0 - z) / np.minimum(inside, -1e-300), np.inf)  # (where it meets the exit face; the hypotenuse is at x = 10 - z)
+    direct = (np.abs(y) < 10.0) & (np.abs(z) < 10.0) & (x < 20.0)
+    # (no face reflects more than 0.2 at the angles of these rays)
+    assert 0.8 * float(np.mean(direct)) > 0.02 and 0.8 * float(np.mean(direct)) <= bound
+
+
+def test_scattered_light_is_bounded_over_each_cells_own_way_through_the_glass():
+    """A biconcave lens: light away from its axis crosses more glass than the chief ray and loses more to scattering."""
+    mu, radius, thickness, waist = 0.1, 12.0, 2.0, 4.0
+    lens = B.singlet_lens("A", r1_mm=-radius, r2_mm=radius, thickness_mm=thickness, clear_radius_mm=9.5, material="g", position=(0.0, 0.0, 0.0))
+    _, tracer = _light_not_followed([_laser(waist_radius_mm=waist), lens], B.observation_plane("image", position=(60.0, 0.0, 0.0), normal=(1.0, 0.0, 0.0)),
+                                    [_glass(scattering_coefficient_per_mm=mu)])
+    scattered = sum(u.power_upper_W for u in tracer.unfollowed if u.reason == "SCATTERED" and u.path_id == "L#0") / B.DEFAULT_LASER_POWER_W
+    # the light of a ray at the height h that crosses at least the glass over h: 2 (R - sqrt(R^2 - h^2)) more than the centre
+    # (it goes away from the axis), less the 9 % the front face reflects at most there
+    rho = np.sqrt(np.sum(np.random.default_rng(12).normal(0.0, 0.5 * waist, (2, 400000)) ** 2, axis=0))
+    rho = rho[rho < 8.0]
+    way = thickness + 2.0 * (radius - np.sqrt(radius * radius - rho * rho))
+    assert 1.1 * (1.0 - math.exp(-mu * thickness)) < 0.91 * float(np.sum(1.0 - np.exp(-mu * way))) / 400000 <= scattered

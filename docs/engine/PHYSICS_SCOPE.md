@@ -3217,7 +3217,8 @@ angle `b + 2 ψ`, a refraction the angle `max(m, m c) b + |1 - m c| ψ` (`m = n1
 
 Each cell carries the most power its light can have: at every ghost surface it is multiplied by the largest coefficient of either polarization over the cell's own angles (a bare
 face's s reflectance at the widest angle and 1 from the critical angle on; for the transmittance 1 less the smallest p reflectance, 0 where Brewster's angle is inside; a coating's
-largest reflectance and transmittance over its table), and an aperture takes nothing from a cell that may pass it in part. A piece's bound is the sum over the cells. Light that may
+largest reflectance and transmittance over its table), and an aperture takes nothing from a cell that may pass it in part. A medium takes extinction from a cell over the shortest
+way of its rays, and the light it scatters is bounded over the longest. A piece's bound is the sum over the cells. Light that may
 leave the path the trace follows is entered whole (`OFF_PATH`): a cell that may pass beside the surface, meet another surface's clear aperture first, meet the surface it left again, be
 totally reflected where the chief ray is refracted (or the other way round), or whose rays the bounds above no longer hold together. A branch adds at most the power it was born with, so a
 wider enumeration never raises the bound. Behind an element that has no such bound (a grating or other diffractive face, a modulator, a gradient-index medium, a crystal, a tabulated

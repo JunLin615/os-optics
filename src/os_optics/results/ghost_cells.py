@@ -28,7 +28,7 @@ centre ray's point and goes within ``b`` of its direction. The centre ray is tra
 The power a cell carries is an upper bound: a surface multiplies it by the largest coefficient over the cell's angles, and an
 aperture takes nothing from a cell that may pass it in part. The light a beam's path may lose without the trace noticing is
 entered whole: a lost cell, a cell that may pass beside the surface the path meets, and a cell that may meet another surface
-first (``may_meet``). The light takes the ray model of the trace: diffraction at an aperture's edge is not part of it.
+first (``may_meet``), or that surface at another point (``may_cross_before``). The light takes the ray model of the trace: diffraction at an aperture's edge is not part of it.
 
 Arithmetic: ``+ - x /`` and ``sqrt`` elementwise, and ``math.exact_trig``: identical bits in every runtime.
 """
@@ -110,6 +110,18 @@ class LightCells:
     @property
     def total_W(self) -> float:
         return correctly_rounded_sum(self.power_W.tolist())
+
+    def rows(self, keep: Mask) -> LightCells:
+        return LightCells(self.o[keep], self.d[keep], self.a[keep], self.b[keep], self.power_W[keep], self.share[keep], self.start,
+                          back=None if self.back is None else self.back[keep])
+
+    def hull(self) -> LightCells:
+        """One wide cell about the first row that holds the rays of all of them."""
+        axis = self.d[:1]
+        along = dot(self.d, axis)
+        turned = atan2(norm(self.d - along[:, None] * axis), along)
+        return LightCells(self.o[:1], axis, np.max(norm(self.o - self.o[0]) + self.a, keepdims=True),
+                          np.max(turned + self.b, keepdims=True), self.power_W[:1], self.share[:1])
 
     def keep(self, rows: Mask) -> None:
         self.o, self.d, self.a, self.b = self.o[rows], self.d[rows], self.a[rows], self.b[rows]
@@ -273,10 +285,11 @@ def _axis_extent(surf: SurfaceG, reach: float) -> tuple[Array, Array, float, flo
 
 
 def may_meet(cells: LightCells, surf: SurfaceG, length: Array, cfg: NumericalConfig) -> Mask:
-    """The cells some ray of which may meet ``surf`` in its clear aperture (its mount lets no light on) before its leg ends, at most ``length`` ahead measured along the centre ray
-    (mm, per cell; inf: the light leaves the scene). A row is clear only where that is shown: the bounding ball of the aperture lies
-    beside the cell, its extent along its axis lies behind or beyond the cell's leg, or every point where the centre ray's line
-    meets the plane or the whole sphere lies outside the aperture, before the leg or behind it by more than the cell reaches there."""
+    """The cells some ray of which may meet ``surf`` in its clear aperture (its mount lets no light on) before its leg ends, at
+    most ``length`` ahead measured along the centre ray (mm, per cell; inf: the light leaves the scene). A row is clear only where
+    that is shown: the bounding ball of the aperture lies beside the cell, its extent along its axis lies behind or beyond the
+    cell's leg, or every point where the centre ray's line meets the plane or the whole sphere lies outside the aperture, before the
+    leg or behind it by more than the cell reaches there."""
     reach = _reach(surf, clear=True)
     anchor, axis, low, high = _axis_extent(surf, reach)
     o, d, a, b = cells.o, cells.d, cells.a, cells.b
@@ -328,12 +341,15 @@ def may_meet(cells: LightCells, surf: SurfaceG, length: Array, cfg: NumericalCon
     rel = o - anchor
     middle = -dot(rel, d)
     offset = norm(rel + middle[:, None] * d)
+    # (``s`` along the line from the point nearest the centre a ray of the cell is within ``a + (|middle| + s) b`` of it, at the
+    # distance ``sqrt(offset^2 + s^2)``: their difference is least at ``offset sqrt(1 - b^2) - a - |middle| b``)
     slack = a + np.abs(middle) * b
+    nearest = offset * np.sqrt((1.0 - np.minimum(b, 1.0)) * (1.0 + np.minimum(b, 1.0)))
     ok = offset < surf.radius
     half = np.sqrt(np.maximum(surf.radius * surf.radius - offset * offset, 0.0))
     angle = atan2(offset, half)
     clear = ok & _passes(cells, surf, middle - half, angle, behind, length) & _passes(cells, surf, middle + half, angle, behind, length)
-    return met & ~(clear | (offset > surf.radius + slack))  # (or the whole cell passes beside the sphere)
+    return met & ~(clear | (nearest > surf.radius + slack))  # (or the whole cell passes beside the sphere)
 
 
 def _passes(cells: LightCells, surf: SurfaceG, root: Array, angle: Array, behind: Array, length: Array) -> Mask:
@@ -351,6 +367,22 @@ def _passes(cells: LightCells, surf: SurfaceG, root: Array, angle: Array, behind
         beside = _room(surf.aperture, dot(rel, surf.u_axis), dot(rel, surf.v_axis)) < -e
     along = _advance(angle, np.where(holds, e, 0.0), bend)
     return holds & (beside | (root + along < -behind) | (root - along > length))
+
+
+def may_cross_before(cells: LightCells, met: Meeting, surf: SurfaceG) -> Mask:
+    """The placed cells some ray of which may meet ``surf`` at another point before the hit the centre ray's belongs to: a
+    sphere where the line enters it before it leaves it, a sag surface where a ray goes less steeply than its slopes."""
+    if surf.geometry == "plane":
+        return np.zeros(cells.a.shape, dtype=bool)
+    if surf.geometry == "sag":
+        return _angle(cells.d, np.broadcast_to(surf.normal, cells.d.shape)) + cells.b >= _steepest(surf)
+    rel = cells.o - surf.center
+    middle = -dot(rel, cells.d)
+    offset = norm(rel + middle[:, None] * cells.d)
+    half = np.sqrt(np.maximum(surf.radius * surf.radius - offset * offset, 0.0))
+    far = np.where(met.placed, met.t, 0.0) > middle  # (the centre ray's hit is where its line leaves the sphere)
+    behind = cells.a if cells.back is None else cells.back
+    return met.placed & far & ~_passes(cells, surf, middle - half, atan2(offset, half), behind, np.full(cells.a.shape, np.inf))
 
 
 def _steepest(surf: SurfaceG) -> float:
@@ -463,5 +495,5 @@ def focused(cells: LightCells, met: Meeting, surf: SurfaceG, focal_length: float
     return _behind(cells, met, surf, d, cells.b / (c * c) + met.e / abs(focal_length)), holds
 
 
-__all__ = ["LightCells", "Meeting", "REACH", "RING_EDGES", "SECTORS", "TAIL_SHARE", "bending", "coefficients", "focused", "may_meet",
+__all__ = ["LightCells", "Meeting", "REACH", "RING_EDGES", "SECTORS", "TAIL_SHARE", "bending", "coefficients", "focused", "may_cross_before", "may_meet",
            "may_return", "meet", "reflected", "refracted", "seed", "straight", "whole"]

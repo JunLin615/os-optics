@@ -55,7 +55,7 @@ import numpy as np
 
 from ..config import NumericalConfig
 from ..math.exact_trig import exp
-from ..math.vectors import correctly_rounded_sum, dot, norm
+from ..math.vectors import correctly_rounded_sum, dot
 from ..optics.materials.library import MaterialLibrary
 from ..optics.rays.interactions.crystal import crystal_face
 from ..optics.rays.path_ids import root_path_id
@@ -64,6 +64,7 @@ from ..optics.rays.tracer import (
     CLIPPED,
     ESCAPED,
     SINK_APERTURE_TRUNCATION,
+    SINK_BULK_ABSORPTION,
     SINK_BULK_SCATTER,
     SINK_CLIPPED,
     SINK_INTERACTION_LIMIT,
@@ -87,6 +88,7 @@ from .ghost_cells import (
     LightCells,
     coefficients,
     focused,
+    may_cross_before,
     may_meet,
     may_return,
     meet,
@@ -288,6 +290,19 @@ class GhostTracer(Tracer):
             return self._upper(pk, power_W)
         return max(power_W, correctly_rounded_sum((self._cells[pk.path_id].power_W * face.reflectance).tolist()))
 
+    def _extinguished_upper(self, pk: _Packet, surf: SurfaceG | None) -> float:
+        """A bound on the power the medium takes from ``pk``'s light on its way to ``surf``: every cell's over the longest way of
+        its rays, and all of a cell whose way is not known."""
+        cells = self._cells.get(pk.path_id)
+        if cells is None:
+            return 0.0
+        if surf is None or not cells.located:
+            return cells.total_W
+        met = meet(cells, surf, self.cfg)
+        extinction = self.library.evaluator(pk.medium).extinction_at(pk.wavelength_nm) or 0.0
+        longest = np.where(met.placed, met.t + met.e + met.delta, 0.0)
+        return correctly_rounded_sum((cells.power_W * np.where(met.placed, 1.0 - exp(-extinction * longest), 1.0)).tolist())
+
     def _off_path(self, pk: _Packet, surface_id: str | None, detail: str) -> None:
         """Enter the light that may have left ``pk``'s path on the present leg, or at its end."""
         leaving, self._leaving_W = self._leaving_W, 0.0
@@ -316,27 +331,31 @@ class GhostTracer(Tracer):
             self._off_path(pk, None if start is None else start.surface_id, "its angles are not bounded")
             return
         o, d = pk.o[:1], pk.d[:1]
-        ahead = min((float(intersect(s, o, d, self.cfg).t[0]) for s in self.scene.surfaces if s.interaction.kind != "observe"), default=math.inf)
+        # (the cells are cut for the optic the chief ray meets next, or the first plane where it meets none)
+        times = [(s.interaction.kind == "observe", float(intersect(s, o, d, self.cfg).t[0])) for s in self.scene.surfaces]
+        _, ahead = min(((plane, t) for plane, t in times if math.isfinite(t)), default=(True, 0.0))
         fresh = seed(cells, pk.o[0], pk.d[0], pk.gstate, ahead, start)
         self._add_tail(pk, TAIL_SHARE * float(np.max(cells.power_W / cells.share, initial=0.0)))
         self._cells[pk.path_id] = fresh
 
-    def _elsewhere(self, pk: _Packet, cells: LightCells, length: np.ndarray, lead: SurfaceG | None) -> np.ndarray:
-        """The cells some ray of which may meet another surface than ``lead`` first, within ``length`` (inf: none ahead). A
-        surface that lets no light go on -- an absorber, the back of a mirror -- only takes light away."""
+    def _elsewhere(self, pk: _Packet, cells: LightCells, length: np.ndarray, lead: SurfaceG | None, inside: bool = False) -> np.ndarray:
+        """The cells some ray of which may meet another surface than ``lead`` first, within ``length`` (inf: none ahead;
+        ``inside``: only a face of the medium the light is in). A surface that lets no light go on -- an absorber, the back of a
+        mirror -- only takes light away."""
         out = may_return(cells)
         if not cells.a.size:
             return out
         # (the whole beam as one wide cell leaves out the surfaces none of the cells comes near)
-        axis = cells.d[:1]
-        beam = LightCells(cells.o[:1], axis, np.max(norm(cells.o - cells.o[0]) + cells.a, keepdims=True),
-                          np.max(norm(cells.d - axis) + cells.b, keepdims=True), cells.power_W[:1], cells.share[:1])
+        beam = cells.hull()
         longest = np.max(length, keepdims=True)
         for surf in self.scene.surfaces:
             if surf is lead or surf is cells.start or surf.interaction.kind == "observe" or surf.surface_id in self._opaque:
                 continue
+            if inside and pk.medium not in (surf.medium_pos, surf.medium_neg):
+                continue
             if surf.interaction.kind == "mirror" and surf.geometry == "plane":
-                side = np.sign(dot(cells.d, surf.normal))
+                along = dot(cells.d, surf.normal)
+                side = np.where(np.abs(along) > cells.b, np.sign(along), 0.0)  # (0: its rays may meet it from either side)
                 if abs(float(side[0])) == 1.0 and bool((side == side[0]).all()) and _coefficients(
                         surf, POSITIVE if side[0] < 0.0 else NEGATIVE, 0.0, _HALF_PI, self.library, pk.wavelength_nm)[0] == 0.0:
                     continue
@@ -352,7 +371,8 @@ class GhostTracer(Tracer):
         length = np.where(met.placed, met.t + met.advance, np.inf)
         extinction = self.library.evaluator(pk.medium).extinction_at(pk.wavelength_nm) or 0.0
         if extinction > 0.0:
-            shortest = np.where(met.placed, np.maximum(met.t - met.e - met.delta, 0.0), 0.0)
+            t, e, delta = (np.where(met.placed, v, 0.0) for v in (met.t, met.e, met.delta))
+            shortest = np.maximum(t - e - delta, 0.0)
             cells.power_W = cells.power_W * exp(-extinction * shortest)
         # light beyond the support passes beside the element (inside the element's own body it meets its edge: a known loss,
         # as in the trace)
@@ -363,7 +383,12 @@ class GhostTracer(Tracer):
         missed = ~met.placed
         if bool(missed.any()):  # (the centre ray misses it, or the cell is lost there)
             missed &= beside | may_meet(cells, surf, np.full(cells.a.shape, np.inf), self.cfg)
-        leaving |= missed | (passing & self._elsewhere(pk, cells, length, surf))
+        leaving |= missed | (passing & (self._elsewhere(pk, cells, length, surf) | may_cross_before(cells, met, surf)))
+        # a cell that does not pass here is stopped at the surface's mount or at the edge of the element it is in, unless it meets
+        # another surface first (inside an element: another of its faces)
+        stopped = ~(passing | leaving)
+        if bool(stopped.any()):
+            leaving[stopped] = self._elsewhere(pk, cells.rows(stopped), length[stopped], surf, inside=not beside)
         self._leave(cells.power_W[leaving])
         cells.met = met
         cells.keep(passing)
@@ -429,8 +454,8 @@ class GhostTracer(Tracer):
             return super()._interact(pk, surf, h)
         if surf.interaction.kind == "observe":
             term = super()._interact(pk, surf, h)
-            if term is not None and cells.located and surf.interaction.active_aperture is not None:  # (the light beside its active area goes on)
-                self._arrive(pk, replace(surf, aperture=surf.interaction.active_aperture))
+            if term is not None and cells.located:  # (the light beside its active area, or that meets a surface before it, goes on)
+                self._arrive(pk, replace(surf, aperture=surf.interaction.active_aperture or surf.aperture))
                 self._off_path(pk, surf.surface_id, "beside the active area")
             return term
         if cells.located:
@@ -550,6 +575,8 @@ class GhostTracer(Tracer):
                 continue
             reflected_light = detail in GHOST_EVENTS and surface is not None
             upper = self._reflected_upper(pk, surface, part_W) if reflected_light else self._upper(pk, part_W)
+            if kind == SINK_BULK_ABSORPTION and part_W > 0.0:
+                upper = max(part_W, self._extinguished_upper(pk, surface) * (part_W / power_W))
             self._note(pk, SINK_REASONS.get(part, OUT_OF_MODEL), None if surface is None else surface.surface_id, part_W, upper,
                        str(detail), reflected=reflected_light)
         super()._flow(pk, kind, power_W, surface, detail)
