@@ -51,7 +51,7 @@ from ..math.vectors import dot, normalize
 from ..optics.materials.library import MaterialLibrary
 from ..optics.rays.decisions import envelope_sigmas
 from ..optics.rays.hits import SurfaceHit
-from ..optics.surfaces.geometry import intersect
+from ..optics.surfaces.geometry import PlaneBatch, SphereBatch, intersect
 from ..optics.surfaces.grating import diffracted, propagating_orders
 from ..optics.surfaces.interaction import reflect_dir, refract, thin_lens_dir
 from ..optics.surfaces.tabulated_lens import response_at
@@ -75,6 +75,8 @@ WEAK_REFLECTION = 0.1
 TURNED_SHARE = 0.01
 #: Rays followed at once.
 BATCH_RAYS = 16384
+#: Rays whose distances to every surface are worked out at once (``_Walk.nearest``).
+BLOCK_RAYS = 1024
 
 
 #: The surfaces of no lens body, beside refracting ones, that turn a part of the light and may pass the rest.
@@ -151,6 +153,12 @@ class _Walk:
         self.held: dict[int, float] = {}
         self.again: set[int] = set()
         self.ellipsoid = _unit_ellipsoid()
+        #: The surfaces rays meet: the planes and the spheres crossed together, the others (``alone``) one by one (``nearest``).
+        self.met = [i for i, s in enumerate(scene.surfaces) if s.interaction.kind != "observe"]
+        kinds = {kind: [row for row, i in enumerate(self.met) if scene.surfaces[i].geometry == kind] for kind in ("plane", "sphere")}
+        self.batches = [(np.array(rows), batch([scene.surfaces[self.met[row]] for row in rows]))
+                        for rows, batch in ((kinds["plane"], PlaneBatch), (kinds["sphere"], SphereBatch)) if rows]
+        self.alone = [row for row, i in enumerate(self.met) if scene.surfaces[i].geometry not in kinds]
 
     def total(self, i: int, sine: np.ndarray, n1: float, n2: float) -> np.ndarray:
         """Which rays meeting surface ``i`` from index ``n1`` are totally reflected there (noted at a lens body's face)."""
@@ -315,21 +323,37 @@ class _Walk:
         mirrored = reflect_dir(rays.d[back], normal[back], self.cfg.parallel_dot_tol)[0]
         return [_Rays(rays.o[back], mirrored, rays.n[back], np.zeros_like(rays.passed[back]), rays.left[back], rays.share[back] * reflectance)]
 
+    def nearest(self, o: np.ndarray, d: np.ndarray) -> np.ndarray:
+        """The row of ``met`` each ray meets first (-1: it leaves the scene), from the distances alone: the points and normals of the
+        crossings are worked out where a ray ends up. Block by block: the tables of all rays at once do not fit the processor's caches."""
+        first = np.empty(len(d), dtype=np.int64)
+        for start in range(0, len(d), BLOCK_RAYS):
+            block = slice(start, start + BLOCK_RAYS)
+            times = np.empty((len(self.met), len(d[block])))
+            for rows, batch in self.batches:
+                times[rows] = batch.times(o[block], d[block], self.cfg)
+            for row in self.alone:
+                times[row] = intersect(self.surfaces[self.met[row]], o[block], d[block], self.cfg).t
+            first[block] = np.where(np.isfinite(np.min(times, axis=0)), np.argmin(times, axis=0), -1)
+        return first
+
     def run(self, rays: _Rays) -> None:
         """The rays on until each has ended or left the scene."""
-        rows = [i for i, s in enumerate(self.surfaces) if s.interaction.kind != "observe"]
-        for _ in range(2 * (REFLECTIONS + 1) * (len(rows) + 1)):
+        for _ in range(2 * (REFLECTIONS + 1) * (len(self.met) + 1)):
             if not len(rays.d) or self.settled():
                 return
-            found = [intersect(self.surfaces[i], rays.o, rays.d, self.cfg) for i in rows]
-            times = np.array([h.t for h in found])
-            nearest = np.argmin(times, axis=0)
+            nearest = self.nearest(rays.o, rays.d)
             parts = []
-            for row, (i, h) in enumerate(zip(rows, found)):
-                here = np.flatnonzero((nearest == row) & np.isfinite(times[row]) & h.inside)
+            for row, i in enumerate(self.met):
+                here = np.flatnonzero(nearest == row)
                 if not len(here):
                     continue
-                parts += self.through(i, _Rays(h.point[here], rays.d[here], rays.n[here], rays.passed[here], rays.left[here], rays.share[here]), h.normal[here])
+                h = intersect(self.surfaces[i], rays.o[here], rays.d[here], self.cfg)
+                on = np.isfinite(h.t) & h.inside
+                here = here[on]
+                if not len(here):
+                    continue
+                parts += self.through(i, _Rays(h.point[on], rays.d[here], rays.n[here], rays.passed[here], rays.left[here], rays.share[here]), h.normal[on])
             joined = _joined(parts)
             if joined is None:
                 return
