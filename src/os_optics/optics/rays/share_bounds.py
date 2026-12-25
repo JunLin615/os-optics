@@ -34,9 +34,16 @@ def _linear_ranges_of(c: tuple[float, float, float, float], terms: tuple[Array, 
     """The exact ranges of ``c0 + cs s + cx x + cy y`` over the boxes ``s x x x y`` given by their ``_box_terms`` (element
     by element): the value at the box's centre minus and plus ``|cs| hs + |cx| hx + |cy| hy``."""
     mid_s, mid_x, mid_y, half_s, half_x, half_y = terms
-    mid = c[0] + c[1] * mid_s + c[2] * mid_x + c[3] * mid_y
-    half = abs(c[1]) * half_s + abs(c[2]) * half_x + abs(c[3]) * half_y
-    return mid - half, mid + half
+    # (each sum taken in place, in the order c0, s, x, y: these are the largest arrays of a trace)
+    mid = c[2] * mid_x
+    mid += c[0] + c[1] * mid_s
+    mid += c[3] * mid_y
+    half = abs(c[2]) * half_x
+    half += abs(c[1]) * half_s
+    half += abs(c[3]) * half_y
+    low = mid - half
+    mid += half
+    return low, mid
 
 
 def _wall_contact(surf: SurfaceG, r2_lo: Array, r2_hi: Array, z_lo: Array, z_hi: Array, tol: float) -> NDArray[np.bool_]:

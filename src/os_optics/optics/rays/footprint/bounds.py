@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -749,7 +749,7 @@ class FootprintBounds:
     record_turned: bool  # (whether what surfaces beside the chief rays turn out of the beams is recorded, ``TurnedShare``)
 
     def tail_surfaces(self, pk: _Packet, leg: Leg | None, skip: set[str], lead: int | None, *,
-                      own: bool = False) -> list[tuple[int, float | None]]:
+                      own: bool = False, limits: Mapping[int, float] | None = None) -> list[tuple[int, float | None]]:
         """The physical surfaces beside the chief ray that the beam's energy-flow lines within ``K`` radii may meet on the leg
         ``leg`` before its end plane while no pupil ray need meet them -- launched on a converging beam the pupil rays close
         toward its waist and pass well inside the Gaussian envelope there --, with the fraction of the beam that may meet each
@@ -763,7 +763,8 @@ class FootprintBounds:
         coating, for light outside it), one wholly on or behind the plane the leg starts at, or another patch of the same
         facet surface (``clipping.facet_edge``). None of the element the light passes beside (``_Packet.passes_owner``), and none
         without a leg (no valid Gaussian state) or for a beam of unknown power. Behind a central obstruction the fractions are of the
-        unobstructed beam, which holds the annulus (``decisions.beam_part_W``)."""
+        unobstructed beam, which holds the annulus (``decisions.beam_part_W``). ``limits``: per surface, a fraction above the
+        negligible level past which the caller needs no closer value: a larger one is given as that."""
         if (leg is None or pk.power_bound_W is not None or not pk.gstate.valid
                 or leg.end_offset is None or not math.isfinite(leg.length)):
             return []
@@ -832,7 +833,7 @@ class FootprintBounds:
                         break
             if not near:
                 continue
-            share = possible_meeting_share(surf, leg, k_sigma, cfg)
+            share = possible_meeting_share(surf, leg, k_sigma, cfg, None if limits is None else limits.get(si))
             if share is not None and self.accounting.negligible(pk, share * power):
                 continue
             out.append((si, share))
@@ -905,7 +906,8 @@ class FootprintBounds:
         if self.accounting.negligible(pk, spill * pk.chief_power()) or not (0.0 < far < math.inf):
             return list(found.items())
         past = self.straight.leg(pk, (point_along_ray(pk.o[0], d, far), d, far))
-        for si, share in self.tail_surfaces(pk, past, skip, lead, own=True):
+        limits = {si: before + spill for si in others if (before := found.get(si, 0.0)) is not None}
+        for si, share in self.tail_surfaces(pk, past, skip, lead, own=True, limits=limits):
             if surfaces[si].owner_id == surfaces[lead].owner_id:
                 before = found.get(si, 0.0)
                 found[si] = None if before is None else min(1.0 if share is None else share, before + spill)
