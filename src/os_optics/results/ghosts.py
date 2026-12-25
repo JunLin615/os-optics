@@ -218,8 +218,9 @@ class _Trace:
     inputs: dict[tuple[str, int], tuple[float, float]]  # line -> (wavelength nm, input power W)
 
 
-def _trace(request: dict[str, Any], wanted: set[str], parsed: GhostRequestV1, scale: int, patterns: Any, *, bounded: bool = True) -> _Trace:
-    """``patterns``: the run's modulator pattern store (``RunResults.patterns``); ``bounded``: with the bound on the light not listed."""
+def _trace(request: dict[str, Any], wanted: set[str], parsed: GhostRequestV1, scale: int, patterns: Any) -> _Trace:
+    """``patterns``: the run's modulator pattern store (``RunResults.patterns``). Of two traces the finer one
+    states the bound on the light not listed."""
     validated = ValidationRequest.model_validate(request)
     cfg = validated.configuration.numerical.model_copy(update={"max_paths": parsed.max_paths, "max_trace_steps": parsed.max_trace_steps})
     library = MaterialLibrary(validated.project.materials, cfg)
@@ -228,7 +229,8 @@ def _trace(request: dict[str, Any], wanted: set[str], parsed: GhostRequestV1, sc
                if src.source_id in wanted]
     scene = replace(scene, sources=sources, emitters=[])
     floor = {(src.source_id, j): parsed.relative_power_floor * src.power_W * weight for src in sources for j, (_wl, weight) in enumerate(src.spectrum)}
-    tracer = GhostTracer(scene, library, cfg, max_order=parsed.max_bounce_order, floor_W=floor, bounded=bounded)
+    tracer = GhostTracer(scene, library, cfg, max_order=parsed.max_bounce_order, floor_W=floor,
+                         bounded=scale == REFINEMENT_FACTOR or not parsed.convergence)
     out = tracer.run()
     inputs: dict[tuple[str, int], tuple[float, float]] = {}
     for item in out.inputs:
@@ -406,7 +408,7 @@ def ghosts(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
     applied: list[list[dict[str, Any]]] = []
     if traced:
         patterns = results.patterns
-        coarse = _trace(results.request, traced, parsed, 1, patterns, bounded=not parsed.convergence)  # (the finer trace states the bound)
+        coarse = _trace(results.request, traced, parsed, 1, patterns)
         fine = _trace(results.request, traced, parsed, REFINEMENT_FACTOR, patterns) if parsed.convergence else coarse
         exhausted = tuple(sorted(set(coarse.tracer.schedule.exhausted) | set(fine.tracer.schedule.exhausted)))
         budgets = BudgetUsage(limits=budget_limits(max_paths=parsed.max_paths, max_trace_steps=parsed.max_trace_steps,

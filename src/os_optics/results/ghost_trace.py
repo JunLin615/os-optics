@@ -215,7 +215,6 @@ class GhostTracer(Tracer):
         self._leaving_W = 0.0
         self._ending = False
         self._before_W = 0.0
-        self._densest_W = 0.0
         self._face: _Interface | None = None
         self.faces: list[FaceBound] = []
         # path id -> the sampling resolution (a fraction) of its power where it was born / where it ended, when that power
@@ -356,8 +355,8 @@ class GhostTracer(Tracer):
             shortest = np.where(met.placed, np.maximum(met.t - met.e - met.delta, 0.0), 0.0)
             cells.power_W = cells.power_W * exp(-extinction * shortest)
         # light beyond the support passes beside the element (inside the element's own body it meets its edge: a known loss,
-        # as in the trace), unless the Gaussian integral of the trace has entered it (``ApertureClipping.spill_beside``)
-        beside = not (pk.gstate.valid and not pk.chief_obstructed) and pk.medium not in self.clipping.interior.get(surf.owner_id, ())
+        # as in the trace)
+        beside = pk.medium not in self.clipping.interior.get(surf.owner_id, ())
         e = np.where(met.placed, met.e, 0.0)
         leaving = met.placed & (beside & (met.support_room < e))
         passing = met.placed & (met.aperture_room > -e)
@@ -434,7 +433,6 @@ class GhostTracer(Tracer):
                 self._arrive(pk, replace(surf, aperture=surf.interaction.active_aperture))
                 self._off_path(pk, surf.surface_id, "beside the active area")
             return term
-        self._densest_W = float(np.max(cells.power_W / cells.share, initial=0.0))
         if cells.located:
             self._arrive(pk, surf)
         self._base_W[pk.path_id] = self._before_W = pk.chief_power()
@@ -561,13 +559,9 @@ class GhostTracer(Tracer):
             self.unknown_power.append((pk.src.source_id, pk.spectral_index, pk.path_id))
         else:
             ghost = kind == SINK_UNTRACED_REFLECTION and surf.surface_id in self.surfaces
-            if kind == SINK_APERTURE_TRUNCATION and not pk.gstate.valid:
-                # (light the pupil samples show leaving the beam: the cells that may leave it are its bound)
+            if kind == SINK_APERTURE_TRUNCATION:
+                # (light beside an element: the cells that may leave the path there are its bound)
                 upper, self._leaving_W = self._leaving_W, 0.0
-            elif kind == SINK_APERTURE_TRUNCATION and pk.path_id in self._cells:
-                # (a share of the Gaussian beam: no part of the beam carries more per share than its densest cell)
-                base = self._base_W[pk.path_id]
-                upper = self._densest_W * (power_W / base if 0.0 < power_W < base else float(power_W > 0.0))
             elif kind == SINK_CLIPPED and pk.path_id in self._cells:
                 # (its chief ray is stopped: every cell that may pass the opening goes on)
                 upper = self._cells[pk.path_id].total_W
