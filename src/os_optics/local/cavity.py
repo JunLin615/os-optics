@@ -1934,6 +1934,8 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
     Gaussian beam, one that is not on the axis behind the first mirror, something met on the way, light that does not arrive, a model
     condition failing on the way, a substrate or astigmatic axes the beam is not carried through. ``power_w`` is ``None`` where the
     trace does not give the arriving power; ``power_most_w`` is then the most that can arrive, where some of the light may.
+    ``power_least_w`` and ``power_upper_w``: the least and the most that arrive where screens the trace takes a share of cut the beam
+    (``_traced_cut``; the most is the trace with the first of them alone in place, not ``power_w``, the trace with all of them).
 
     One opaque screen that cuts the beam (``_screens``) is computed: the trace runs without it, ``power_w`` is the power its open part
     lets through (the most that arrives: its edge may diffract light past the mirror) and ``screen`` holds it for the mode content (``_screen_content``)."""
@@ -1944,7 +1946,7 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
         raise _cavity_refuse(CAVITY_SOURCE_UNSUPPORTED, f"no source {source_id!r} in the Project", "injection.source_id")
     model = component.source_model
     blank = {"source_id": source_id, "power_w": None, "emitted_w": None if model.power_w is None else float(model.power_w), "linewidth_Hz": None,
-             "power_most_w": None, "power_least_w": None, "screen": None, "pulsed": False, "m2": 1.0, "q": None, "field": None, "degree_of_polarization": 1.0,
+             "power_most_w": None, "power_least_w": None, "power_upper_w": None, "screen": None, "pulsed": False, "m2": 1.0, "q": None, "field": None, "degree_of_polarization": 1.0,
              "arrival": {"emitted_W": None if model.power_w is None else float(model.power_w), "arriving_W": None, "path_ids": [], "lineage": [], "met": []}}
     if not in_air(component.medium):
         return {**blank, "problem": (CAVITY_SOURCE_UNSUPPORTED, f"source {source_id!r} starts inside an element, in {component.medium!r}: the injection "
@@ -2060,7 +2062,8 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
     (ex_re, ex_im), (ey_re, ey_im) = jones.ex, jones.ey
     ex, ey = complex(ex_re, ex_im), complex(ey_re, ey_im)
     field = (ex * _dot(axes[0], section_x) + ey * _dot(axes[1], section_x), ex * _dot(axes[0], section_y) + ey * _dot(axes[1], section_y))
-    return {"source_id": source_id, "power_w": arriving, "power_most_w": most, "power_least_w": cut_least, "emitted_w": emitted, "linewidth_Hz": width_hz,
+    return {"source_id": source_id, "power_w": arriving, "power_most_w": most, "power_least_w": cut_least, "power_upper_w": cut_most,
+            "emitted_w": emitted, "linewidth_Hz": width_hz,
             "screen": None if q is None else screen, "screens_behind": () if screen is None else tuple(x for x in screens if x.along_mm > screen.along_mm),
             "substrate": matrix, "back_mm": back_z,
             "q_before": before,
@@ -2295,14 +2298,16 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
                         "mirror)", **behind)
     elif source is not None:
         arrival = source["arrival"]
-        # (a screen the trace takes a share of the beam at, whose diffracted light may miss the mirror: a negligible share apart)
+        # (a screen the trace takes a share of the beam at, whose diffracted light may miss the mirror: a negligible share apart; the
+        # most that arrives is the trace with the first screen that cuts the beam alone in place, the value the trace with all of them)
         least = source["power_least_w"]
+        most = max(power, source["power_upper_w"] if source["power_upper_w"] is not None else power)
         within: dict[str, Any] = {}
-        if least is not None and least < power:
-            within.update(interval=Interval(lower=least, upper=power, kind=IntervalKind.PROVEN), resolution=power - least)
+        if least is not None and least < most:
+            within.update(interval=Interval(lower=least, upper=most, kind=IntervalKind.PROVEN), resolution=most - least)
             if ctx.negligible != DEFAULT_NUMERICAL_CONFIG.negligible_power_fraction:
                 within["value_basis"] = ValueBasis(kind=ValueKind.MODEL, omitted=(
-                    Omitted(part=OmittedPart.BELOW_NEGLIGIBLE_LEVEL, upper=power - least, setting="negligible_power_fraction"),))
+                    Omitted(part=OmittedPart.BELOW_NEGLIGIBLE_LEVEL, upper=most - least, setting="negligible_power_fraction"),))
         out.add("injected_power_W", "power injected into the cavity through its first mirror (arriving at it from outside)", "W", power,
                 basis=MODEL_INJECTION, source=f"source {source['source_id']}",
                 message=f"traced from source {source['source_id']} to {first.instance_id}: {arrival['arriving_W']:.9g} W of its {arrival['emitted_W']:.9g} W arrive",
