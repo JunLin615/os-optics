@@ -4298,6 +4298,12 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   radius whose centre lies 1.6 / 1.3 / 1.0 mm beside its axis. The Gaussian share on the mirror's disc, by direct integration, is
   0.14 / 7.2 / 105 uW, and the bound at the plane it is turned to 0.88 / 29.6 / 258 uW.
   The part of a traced beam beside the active area of the absorbing plane it ends on goes on in the same way (`PAST_ACTIVE_AREA`).
+  On a power-rated surface the turned light counts with a bound of its irradiance (`SurfaceExposure.turned_light`). Light of
+  power `P` that leaves a patch of any phase brings at most `n² P Ω / λ²` to a point from which the patch fills the solid angle `Ω`
+  (Cauchy's inequality in the diffraction integral). The engine takes `Ω / 2π <= 1 - sqrt(1 - (r / D)²)`, with `r` the radius of the patch
+  on the last surface before and `D` its least distance, and at most the diffraction limit `2 π n² P / λ²`. The pieces' field amplitudes
+  add. Reference (`tests/test_turned_light_ratings.py`): the diffraction integral over the mirror of the example above, on a rated
+  surface 30 mm above it.
   Its power `S` is the one the ledger books `OUTSIDE_ACTIVE_AREA` (behind a central obstruction, the bound of the annulus's power beside the
   area). It leaves the plane on the far side in the beam's own directions, from anywhere within the beam's envelope there. Where a pupil ray
   that passes beside the area already gives a plane the whole beam (`PARTIAL_CROSSING`), the direct crossing is not added again. Reference

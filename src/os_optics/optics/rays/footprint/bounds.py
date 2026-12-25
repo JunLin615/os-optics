@@ -16,7 +16,7 @@ from ....math.exact_erf import erfc_float
 from ....math.exact_linalg import Array
 from ....math.exact_trig import asin, exp_float, incidence_deg
 from ....math.vectors import correctly_rounded_sum, dot
-from ....scene.model import ApertureG, Scene, SurfaceG
+from ....scene.model import ApertureG, Scene, SurfaceG, line_coherence_length_mm
 from ....units import NM_TO_MM
 from ... import apertures
 from ...gaussian import GState, propagate, transmission_fraction
@@ -995,7 +995,8 @@ class FootprintBounds:
     def _turned(self, pk: _Packet, si: int, power_W: float, radius_mm: float, reach_rad: float) -> None:
         self.out.turned_shares.append(TurnedShare(
             pk.src.source_id, pk.spectral_index, pk.wavelength_nm, pk.path_id, self.scene.surfaces[si].surface_id, power_W, pk.chief_power(),
-            pk.medium, pk.o[0].copy(), pk.d[0].copy(), radius_mm, reach_rad))
+            pk.medium, pk.o[0].copy(), pk.d[0].copy(), radius_mm, reach_rad, pk.src.coherence_group,
+            line_coherence_length_mm(pk.src, pk.spectral_index), tuple(pk.lineage), pk.scope_behind()))
 
     def surface_balls(self, si: int) -> list[tuple[Array, float]]:
         """``decisions._surface_balls`` of a surface, kept (the scene does not move during the trace)."""

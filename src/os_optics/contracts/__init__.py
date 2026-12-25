@@ -166,6 +166,7 @@ from .results import (
     RecoverabilityCase,
     SensitivityResult,
     SurfaceProfileEvidence,
+    TurnedLightAtSurface,
     TargetResult,
     UtilizationOpening,
     ValidationResult,
