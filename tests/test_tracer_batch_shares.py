@@ -189,3 +189,18 @@ def test_the_pinned_shares_reach_the_rewritten_branches() -> None:
         assert any(name.startswith(label) and "certain" in name for name in interior), label
     assert any("sag region" in name for name in interior)
     assert any(name.startswith("bowl") for name in interior)
+
+
+def test_a_share_needed_only_below_a_limit_is_the_smaller_of_the_two() -> None:
+    """A limit ends the count early and changes no share: ``possible_meeting_share`` gives the share itself below it, else it."""
+
+    _, meeting_args = _recorded_bowl("sphere")
+    surf, leg, k_sigma, _side, cfg, *_ = meeting_args[0]
+    ended = 0
+    for label, s in _surfaces(surf, leg).items():
+        whole = lower_share.possible_meeting_share(s, leg, k_sigma, cfg)
+        assert whole is not None
+        for limit in (1e-7, 0.1 * whole, 0.5 * whole, math.nextafter(whole, 0.0), math.nextafter(whole, 2.0), 1.5 * whole):
+            assert lower_share.possible_meeting_share(s, leg, k_sigma, cfg, limit) == min(whole, limit), (label, limit)
+            ended += lower_share._meeting_share(s, leg, k_sigma, lower_share.EITHER_SIDE, cfg, True, limit) == limit < whole
+    assert ended >= 8  # (the early end is reached, not only the full count)

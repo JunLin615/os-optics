@@ -151,13 +151,16 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
     cuts = s_lo + np.arange(LOWER_ZONE_STRETCHES + 1) * ((s_hi - s_lo) / LOWER_ZONE_STRETCHES)
 
     def spans(lo: Array, hi: Array, narrow_r: Array, wide_r: Array) -> tuple[Array, Array]:
-        corners = (lo * narrow_r, lo * wide_r, hi * narrow_r, hi * wide_r)
-        return (np.minimum(np.minimum(corners[0], corners[1]), np.minimum(corners[2], corners[3])),
-                np.maximum(np.maximum(corners[0], corners[1]), np.maximum(corners[2], corners[3])))
+        """The range of ``xi r`` over ``lo <= xi <= hi`` and ``0 <= narrow_r <= r <= wide_r``."""
+        return lo * np.where(lo < 0.0, wide_r, narrow_r), hi * np.where(hi < 0.0, narrow_r, wide_r)
 
     def squares(lo: Array, hi: Array) -> tuple[Array, Array]:
-        least = np.where((lo <= 0.0) & (hi >= 0.0), 0.0, np.minimum(lo * lo, hi * hi))
-        return least, np.maximum(lo * lo, hi * hi)
+        """The range of ``x^2`` over ``lo <= x <= hi``."""
+        least, most = np.maximum(lo, -hi), np.maximum(-lo, hi)
+        np.maximum(least, 0.0, out=least)
+        least *= least
+        most *= most
+        return least, most
 
     def boxes(cells: NDArray[np.intp]):
         """Per cell and stretch of ``cuts``: whether a line may meet the surface there, ``F`` strictly positive, strictly
