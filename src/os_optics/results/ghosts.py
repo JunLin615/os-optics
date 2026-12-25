@@ -31,12 +31,14 @@ is a sampled value: its quantity states the sampling resolution (``convergence.r
 
 Completeness. Every part of a line's light the ghost trace does not follow -- reflections beyond the bounce order, below the
 floor, light the budget leaves untraced, paths that end outside the model, scattered light, light a response model does not
-deliver, other untraced light, and the enumerated ghost paths beyond ``max_listed`` -- enters, with an upper bound on its
+deliver, light that may leave a followed path, other untraced light, and the enumerated ghost paths beyond ``max_listed`` -- enters, with an upper bound on its
 power, the bound on every ghost not listed: a passive system never raises a beam's power, so that sum (at most the line's input:
 the pieces are disjoint parts of its light) bounds the power any unlisted ghost brings to any plane. The bound takes, at every
 ghost surface, an upper bound on the beam's mean reflectance and transmittance over its angles of incidence instead of its
-chief ray's (``results.ghost_trace``): proven over a valid Gaussian beam on a plane or a sphere, else sampled over the beam's
-pupil rays, which leaves the line's interval ``NOMINAL`` and ``completeness.proven`` false. It does not bound irradiance (a
+chief ray's. It follows the beam's light in cells through the actual surfaces (``results.ghost_cells``), with or without a
+valid Gaussian state there, and enters the light that may leave the path the trace follows (``OFF_PATH``). It is proven for the
+rays of a Gaussian beam; the face of a crystal or of a gradient-index medium keeps the chief ray's coefficients, which leaves the
+line's interval ``NOMINAL`` and ``completeness.proven`` false. It does not bound irradiance (a
 weak ghost may focus). Light that ended outside the model, scattered light and light a response model does not deliver are bounded but
 their own ghosts are not enumerated: ``completeness.not_followed`` lists each with its reason and bound.
 
@@ -95,11 +97,14 @@ from ..units import NM_TO_MM
 from .ghost_trace import (
     BELOW_FLOOR,
     BOUNCE_LIMIT,
+    OFF_PATH,
     OUT_OF_MODEL,
     PATH_BUDGET,
     SCATTERED,
     UNMODELLED_RESPONSE,
     UNTRACED_PREFIX,
+    UNPROVEN_CRYSTAL,
+    UNPROVEN_GRADIENT,
     GhostTracer,
     Unfollowed,
     ghost_bounces,
@@ -112,7 +117,7 @@ from .quantity import BEAM_POWER_UNKNOWN, POWER_OUT_OF_MODEL_SCOPE, power_scope_
 from .rays import _ray_focus
 
 GHOST_ANALYSIS = "GHOST_PATHS"
-GHOST_ANALYSIS_VERSION = "1.3"
+GHOST_ANALYSIS_VERSION = "1.4"
 GHOSTS_INVALID = "GHOSTS_INVALID"
 FORWARD = "FORWARD"
 BACKWARD = "BACKWARD"
@@ -151,6 +156,8 @@ RELATIVE_TO_PRIMARY = frozenset({"relative_power", "irradiance_ratio"})
 #: The quantities that read where the light lands only: a finding that touches no geometry (a coefficient used outside its
 #: range) leaves them as they are (``imaging.outside_model``).
 GEOMETRY_ONLY = frozenset({"focus_offset_mm", "waist_offset_x_mm", "waist_offset_y_mm", "spot_rms_radius_um", "primary_spot_rms_radius_um"})
+#: The faces at which the bound on the ghosts not listed is not proven.
+UNPROVEN_FACES = {UNPROVEN_CRYSTAL: "a crystal's face", UNPROVEN_GRADIENT: "the face of a gradient-index medium"}
 #: The bound on every ghost not listed, over the line's input and over the primary's.
 UNLISTED_QUANTITIES = frozenset({"unlisted_power_upper_relative_to_line", "unlisted_power_upper_relative_to_primary"})
 SAMPLING_NOT_RESOLVED = "SAMPLING_NOT_RESOLVED"
@@ -158,7 +165,7 @@ MODELS = (
     ModelBasis(model_id=FRESNEL_MODEL_ID, name="sequential interface-reflection ghosts", version=GHOST_ANALYSIS_VERSION, assumptions=(
         "each transmitting interface reflects its bare Fresnel reflectance, or its coating's stated reflectance, at the chief ray's "
         "angle of incidence and polarization; the whole beam takes its chief ray's coefficients (the listed powers; the bound on "
-        "the light not listed takes an upper bound on the beam's mean coefficients instead)",
+        "the light not listed takes the largest coefficients over the angles of its light instead)",
         "powers, not fields: a ghost does not interfere with the primary light or with another ghost",
         "a reflection the design itself follows (a splitter, a mirror, total internal reflection) is the design's light",
         "the power of a ghost past a clear aperture that cuts its pupil rays without a valid Gaussian state is the share of its "
@@ -176,16 +183,15 @@ MODELS = (
     ModelBasis(model_id=BOUND_MODEL_ID, name="power bound on the ghosts not listed", version=GHOST_ANALYSIS_VERSION, assumptions=(
         "a passive system never raises a beam's power: the power of every piece of light not followed, where it leaves the traced "
         "beams, bounds what it and its own ghosts bring to any plane",
-        "past a clear aperture that cuts the pupil rays of a beam without a valid Gaussian state, the bound takes the light that met it",
-        "at each transmitting interface whose reflection is a ghost bounce, the bound takes an upper bound on the beam's mean power "
-        "reflectance and transmittance: over its paraxial Gaussian beam's light, shell by shell in its whitened position and "
-        "direction (radius rho = 0.25 to 6), each shell's share times the largest coefficient of either polarization over the angles "
-        "of incidence it reaches (within rho far-field half angles of the chief ray's direction, and on a sphere of radius R at "
-        "normals whose sine to the chief ray's line differs by at most (rho w + 2 rho theta_0 R) / R), the light beyond counted "
-        "whole: proven on a plane or a sphere",
-        "a beam without a valid Gaussian state, an annular beam or a sag surface: the mean over its live pupil rays of each ray's "
-        "larger coefficient at its own angle of incidence, a sampled value that leaves the bound not proven (NOMINAL); a crystal "
-        "face: the chief ray's coefficients, not proven",
+        "each beam's light is its paraxial Gaussian beam's distribution of rays at the source, cut into cells by position and "
+        "direction to 4 whitened radii (the 2 exp(-32) beyond counted whole); each cell's centre ray is traced through the actual "
+        "surfaces with a radius and an angle that hold every ray of the cell, and light diffracted at an aperture's edge is not part of it",
+        "at each transmitting interface whose reflection is a ghost bounce, a cell takes the largest power reflectance and "
+        "transmittance of either polarization over its own angles of incidence; an aperture takes nothing from a cell that may pass it in part",
+        "light that may leave the path the trace follows (beside the surface, onto another one, back onto the surface it left, "
+        "reflected totally where the chief ray is not), and light whose cells are not bounded (a freeform shape, an axicon, a beam "
+        "without a valid Gaussian state behind an element that diffracts or bends it by a table), is counted whole",
+        "the face of a crystal or of a gradient-index medium: the chief ray's coefficients, not proven (NOMINAL)",
         "the pieces are disjoint parts of the line's light: together they carry at most its input",
         "every other interaction acts on the whole beam with its chief ray's coefficients, as in the run",
         "a bound on power, not on irradiance: a weak ghost may focus")),
@@ -217,7 +223,8 @@ class _Trace:
 
 
 def _trace(request: dict[str, Any], wanted: set[str], parsed: GhostRequestV1, scale: int, patterns: Any) -> _Trace:
-    """``patterns``: the run's modulator pattern store (``RunResults.patterns``)."""
+    """``patterns``: the run's modulator pattern store (``RunResults.patterns``). Of two traces the finer one
+    states the bound on the light not listed."""
     validated = ValidationRequest.model_validate(request)
     cfg = validated.configuration.numerical.model_copy(update={"max_paths": parsed.max_paths, "max_trace_steps": parsed.max_trace_steps})
     library = MaterialLibrary(validated.project.materials, cfg)
@@ -226,7 +233,8 @@ def _trace(request: dict[str, Any], wanted: set[str], parsed: GhostRequestV1, sc
                if src.source_id in wanted]
     scene = replace(scene, sources=sources, emitters=[])
     floor = {(src.source_id, j): parsed.relative_power_floor * src.power_W * weight for src in sources for j, (_wl, weight) in enumerate(src.spectrum)}
-    tracer = GhostTracer(scene, library, cfg, max_order=parsed.max_bounce_order, floor_W=floor)
+    tracer = GhostTracer(scene, library, cfg, max_order=parsed.max_bounce_order, floor_W=floor,
+                         bounded=scale == REFINEMENT_FACTOR or not parsed.convergence)
     out = tracer.run()
     inputs: dict[tuple[str, int], tuple[float, float]] = {}
     for item in out.inputs:
@@ -431,8 +439,8 @@ def ghosts(results: Any, monitor: str, request: Any, *, catalog: Any = None) -> 
                  "Every ghost not listed, and every other piece of light not followed, carries in total at most unenumerated_power_upper_W "
                  "to any plane (a bound on power, not on irradiance)" + ("." if proven else
                  "; it is not proven: it does not cover the light whose power the trace does not know (POWER_NOT_KNOWN) or whose power is "
-                 "out of model scope (POWER_OUT_OF_MODEL_SCOPE), or it rests at some ghost surfaces on the angles of the beam's pupil rays "
-                 "(see each line's bound)."))
+                 "out of model scope (POWER_OUT_OF_MODEL_SCOPE), or it rests on the chief ray's coefficients at the face of a crystal or of "
+                 "a gradient-index medium (see each line's bound)."))
     completeness = Completeness(statement=statement, enumerated=enumerated, not_followed=tuple(not_followed),
                                 unenumerated_power_upper_W=_sig(correctly_rounded_sum(upper_total)) if upper_total else 0.0, proven=proven)
     # (the execution says whether the enumeration ran to its end: only its budget stops it early. Light that is not followed
@@ -844,8 +852,9 @@ class _Line:
             not_followed.append(NotFollowed(item_id=f"{pid}:{reason}", reason=reason, power_upper_W=_sig(upper)))
         rest_W = [self.fine.tracer.birth_W.get(pid, 0.0) for pid in rest]
         rest_upper = [self.fine.tracer.birth_upper_W.get(pid, 0.0) for pid in rest]
-        sampled = any(not piece.proven for piece in pieces) or any(pid in self.fine.tracer.unproven for pid in rest)
-        if sampled:
+        unproven = sorted({*(piece.unproven for piece in pieces if piece.unproven is not None),
+                           *(self.fine.tracer.unproven[pid] for pid in rest if pid in self.fine.tracer.unproven)})
+        if unproven:
             self.proven = False
         for pid, upper in zip(rest, rest_upper):
             not_followed.append(NotFollowed(item_id=f"{pid}:{NOT_LISTED}", reason=NOT_LISTED, power_upper_W=_sig(upper)))
@@ -853,25 +862,25 @@ class _Line:
             not_followed.append(NotFollowed(item_id=f"{pid}:{POWER_NOT_KNOWN}", reason=POWER_NOT_KNOWN))
             self.proven = False
         breakdown: dict[str, dict[str, float]] = {}
-        for name in (BOUNCE_LIMIT, BELOW_FLOOR, PATH_BUDGET, OUT_OF_MODEL, SCATTERED, UNMODELLED_RESPONSE, UNTRACED_PREFIX + "LIGHT"):
+        for name in (BOUNCE_LIMIT, BELOW_FLOOR, PATH_BUDGET, OUT_OF_MODEL, SCATTERED, UNMODELLED_RESPONSE, OFF_PATH, UNTRACED_PREFIX + "LIGHT"):
             items = terms.get(name, [])
             breakdown[name.lower()] = {"power_W": _sig(correctly_rounded_sum(i.power_W for i in items)),
                                        "power_upper_W": _sig(correctly_rounded_sum(i.power_upper_W for i in items)), "pieces": len(items)}
         breakdown[NOT_LISTED.lower()] = {"power_W": _sig(correctly_rounded_sum(rest_W)), "power_upper_W": _sig(correctly_rounded_sum(rest_upper)),
                                         "pieces": len(rest)}
-        nominal = correctly_rounded_sum([*(i.power_W for i in pieces), *rest_W])
         # (the pieces are disjoint parts of the line's light: together they carry at most its input)
-        self.upper_W = min(correctly_rounded_sum([*(i.power_upper_W for i in pieces), *rest_upper]), self.line_W)
+        nominal, upper_W = self.fine.tracer.rest(*self.key, set(rest))
+        self.upper_W = min(upper_W, self.line_W)
         faces = [f for f in self.fine.tracer.faces if f.path_id in paths or f.path_id == self.key[0]]
         arrays[p + "completeness"] = {"line_input_W": _sig(self.line_W), "enumerated_ghost_paths": len(ghost_ids), "listed": len(listed),
                                       "terms": breakdown, "power_not_known_paths": unknown,
                                       "ghost_surface_meetings": len(faces),
-                                      "ghost_surface_meetings_with_sampled_angles": sum(1 for f in faces if not f.proven)}
-        kind = IntervalKind.NOMINAL if sampled else IntervalKind.PROVEN
-        message = ("value: the trace's own powers of the pieces; interval: their bound, not proven: at some ghost surfaces the beam had "
-                   "no valid Gaussian state (or met a sag surface or a crystal face), and the reflectance and transmittance there are "
-                   "bounded over the angles of its pupil rays only" if sampled else
-                   "value: the trace's own powers of the pieces; interval: their proven bound")
+                                      "ghost_surface_meetings_with_sampled_angles": sum(1 for f in faces if f.unproven is not None)}
+        kind = IntervalKind.NOMINAL if unproven else IntervalKind.PROVEN
+        message = "value: the trace's own powers of the pieces; interval: their proven bound"
+        if unproven:
+            message = ("value: the trace's own powers of the pieces; interval: their bound, not proven: the light met "
+                       + " and ".join(UNPROVEN_FACES[why] for why in unproven) + ", whose reflectance and transmittance are its chief ray's")
         bound = Interval(lower=0.0, upper=_sig(self.upper_W / self.line_W), kind=kind)
         unlisted_scope = sorted({*(s for piece in pieces for s in scope_of.get(piece.path_id, ())),
                                  *(s for pid in rest for s in path_scope(pid))})
