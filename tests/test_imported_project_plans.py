@@ -215,11 +215,12 @@ def test_an_optic_no_mount_holds_is_not_offered_for_mounting(projects, mirror_mo
     expected = [{"item_id": "opt-1", "ops": [{"op": "set_supply", "item_id": "opt-1", "supply": "OPENSCI"}] if options else []}]
     assert drawn["error"]["details"]["mountable"] == expected
     assert drawn["error"]["details"]["remedy"] == ("SET_SUPPLY_OPENSCI" if options else "REDERIVE")
-    # the guarded edit of the drawn head (no derive), then the draw
+    # the guarded edit of the drawn head (no derive), then the draw; the plan is bound to the mirror-only document, so the
+    # edit first binds the catalog whose mount it uses (#161)
     (edit,) = [c for c in drawn["next_argv"] if c[:4] == ["os-optics", "assembly", "plan", "edit"]]
     assert "--expect-base" in edit and "--require-check" in edit
     ops = [json.loads(edit[i + 1]) for i, word in enumerate(edit) if word == "--op"]
-    assert ops == [*expected[0]["ops"], {"op": "set_mounting", "item_id": "opt-1", "mounting": "CHAIN"}]
+    assert ops == [{"op": "rebind_catalogs"}, *expected[0]["ops"], {"op": "set_mounting", "item_id": "opt-1", "mounting": "CHAIN"}]
     assert any(c[:4] == ["os-optics", "assembly", "plan", "draw"] for c in drawn["next_argv"])
     assert not any(c[:4] == ["os-optics", "assembly", "plan", "derive"] for c in drawn["next_argv"])
 

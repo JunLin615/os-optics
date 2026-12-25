@@ -15,8 +15,9 @@ printing command are given again to every command that accepts them (``CommandIn
 * **Configurations** (``configurations=True``): one ``project run`` of the Project the plan stores into ``RUN_DIR``, then
   per configuration a derive of its Project with its run, from the plan (``--from``), into ``NEW_PLAN_DIR_<id>``.
 * **Drawing at the head** with optics a mount would hold (``mountable``): one guarded edit of the drawn plan
-  (``--expect-base`` the drawn digest, ``--require-check``, the supply ops and ``set_mounting CHAIN``), which the draw
-  first applies in memory (``pre_apply``); then the draw. The board, the recorded settings, the optic's place and the
+  (``--expect-base`` the drawn digest, ``--require-check``, ``rebind_catalogs`` when the plan is bound to other catalogs
+  than the draw's, so the plan is bound to the catalog its new hardware comes from, the supply ops and
+  ``set_mounting CHAIN``), which the draw first applies in memory (``pre_apply``); then the draw. The board, the recorded settings, the optic's place and the
   bound run stay as they are. When that edit does not apply, a derive of the drawn Project into the separate plan
   ``NEW_PLAN_DIR`` with the recorded settings (the drawn plan is not changed).
 * **Drawing a historical revision**: read-only commands for that revision, and the draw of the head.
@@ -190,10 +191,11 @@ class PreApplied:
     op_code: str | None = None
 
 
-def recovery_ops(mountable: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The ops of the drawing recovery's edit: per ``mountable`` entry its own ops, then ``set_mounting CHAIN``."""
+def recovery_ops(mountable: Sequence[Mapping[str, Any]], *, rebind: bool = False) -> list[dict[str, Any]]:
+    """The ops of the drawing recovery's edit: ``rebind_catalogs`` first when ``rebind`` (the plan is bound to other
+    catalogs than the draw's), then per ``mountable`` entry its own ops and ``set_mounting CHAIN``."""
 
-    ops: list[dict[str, Any]] = []
+    ops: list[dict[str, Any]] = [{"op": "rebind_catalogs"}] if rebind else []
     for entry in mountable:
         ops += [dict(op) for op in entry.get("ops") or ()]
         ops.append({"op": "set_mounting", "item_id": entry["item_id"], "mounting": "CHAIN"})
@@ -322,12 +324,13 @@ def _configurations(plan_dir: Any, head: Any, project: Any, inputs: CommandInput
 def recovery_argvs(plan_dir: Any, *, head: Any, project: Any, inputs: CommandInputs, drawn: Any = None,
                    mountable: Sequence[Mapping[str, Any]] | None = None, pre_applied: PreApplied | None = None,
                    run_record: Any = None, configurations: bool = False,
-                   policy_budget: Mapping[str, Any] | None = None) -> Recovery:
+                   policy_budget: Mapping[str, Any] | None = None, rebind: bool = False) -> Recovery:
     """The recovery operation (module docstring). ``configurations``: the commands that plan one configuration of the
     plan's Project (empty when it declares none). Otherwise the commands after a ``DRAWING_NOTHING_TO_DIMENSION``
     refusal of revision ``drawn`` (default the head): ``mountable`` (the refusal's), ``pre_applied`` (``pre_apply`` of
-    ``recovery_ops(mountable)`` to the head), ``run_record`` (the bound run's record file in the plan, when its Project is
-    the head's: the separate-plan derive binds it)."""
+    ``recovery_ops(mountable, rebind=rebind)`` to the head), ``run_record`` (the bound run's record file in the plan, when
+    its Project is the head's: the separate-plan derive binds it), ``rebind`` (the head is bound to other catalogs than
+    the draw's: the edit rebinds them first)."""
 
     if configurations:
         return _configurations(plan_dir, head, project, inputs, policy_budget)
@@ -341,7 +344,7 @@ def recovery_argvs(plan_dir: Any, *, head: Any, project: Any, inputs: CommandInp
         return out
     if not mountable:
         return read_only_tail(p, inputs)
-    ops = recovery_ops(mountable)
+    ops = recovery_ops(mountable, rebind=rebind)
     if pre_applied is not None and pre_applied.applies:
         edit = _plan("edit", p, *inputs.argv(), "--expect-base", head.content_digest, "--require-check",
                      *[word for op in ops for word in ("--op", json.dumps(op))])

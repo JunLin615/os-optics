@@ -16,7 +16,8 @@ message is the ``ISSUE_RULES`` message, and part refs map to item ids (they are 
 
 Lifetime: CHECK findings are recomputed by every check; DERIVE findings are copied into later revisions until an op
 changes how one of their items is placed, held or supplied (``carry_derive_findings``; an op that changes only what is
-bought or pinned keeps them, and ``revert_to`` restores the target revision's: ``ops``). When a CHECK and a DERIVE
+bought or pinned keeps them, ``revert_to`` restores the target revision's, and ``rebind_catalogs`` evaluates a finding on
+why an optic is an anchor again against the catalogs it binds: ``ops``). When a CHECK and a DERIVE
 finding share an id, the CHECK one is kept (``merge_findings``).
 """
 
