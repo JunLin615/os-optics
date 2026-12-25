@@ -1049,10 +1049,11 @@ class PowerBudget(StrictModel):
     (light a reflector's coating transmits), ``COATING_ABSORPTION`` (1 - R - T), ``BULK_ABSORPTION``, ``POLARIZER_REJECTION``,
     ``ELEMENT_TRANSMISSION_LOSS``, ``NONLINEAR_CONVERSION`` (power a crystal converts into a generated second harmonic, the input
     of that harmonic's own line), ``BLOCKED_BACK_SIDE``, ``TERMINATED_OUT_OF_MODEL`` (grazing incidence, medium mismatch,
-    material / coating data out of range), ``PATH_LIMIT`` (power the run's trace budget left untraced) / ``INTERACTION_LIMIT`` (trace limits), ``BELOW_POWER_FLOOR`` and
-    ``SOURCE_NOT_TRACED``. Every sink is power that left the modelled beams; ``UNTRACED_*`` and ``TERMINATED_OUT_OF_MODEL``
-    say how much power the model does not follow. ``PATH_LIMIT``, ``INTERACTION_LIMIT``, ``SOURCE_NOT_TRACED`` and
-    ``TERMINATED_OUT_OF_MODEL`` are power of unknown fate: it may still reach any plane, so a plane no traced beam reaches is
+    material / coating data out of range), ``PATH_LIMIT`` (power the run's trace budget left untraced) / ``INTERACTION_LIMIT`` (trace limits), ``BELOW_POWER_FLOOR``,
+    ``SOURCE_NOT_TRACED`` and ``SOURCE_NOT_DERIVED`` (what a sample may emit beyond its traced emission, part of its line's input:
+    ``SampleEmission.excitation_power_max_W``). Every sink is power that left the modelled beams; ``UNTRACED_*`` and ``TERMINATED_OUT_OF_MODEL``
+    say how much power the model does not follow. ``PATH_LIMIT``, ``INTERACTION_LIMIT``, ``SOURCE_NOT_TRACED``,
+    ``SOURCE_NOT_DERIVED`` and ``TERMINATED_OUT_OF_MODEL`` are power of unknown fate: it may still reach any plane, so a plane no traced beam reaches is
     known to be dark only when the lines in question have none (``ObservationResult.power_complete``). ``residual_W`` = input - sum of sinks (numerical; ``conserved`` within
     ``tolerance_W``). Scattering, diffraction losses and multiple ghost interference are not modelled.
     """

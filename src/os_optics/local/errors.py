@@ -64,8 +64,8 @@ class LocalRunErrorCode(StrEnum):
     solids, not lab mechanics: mounts, posts and boards are never required.
 
     Sample emission (``FLUORESCENCE`` / ``RAMAN`` sources): ``SAMPLE_EXCITATION_NOT_KNOWN`` (location ``component
-    <instance_id>``): the power of the excitation wavelength arriving at the sample's plane is not a known quantity in the trace
-    of the Project's other sources (light of unknown fate may reach it, part of it is bounded only, the trace of the
+    <instance_id>``): the power of the excitation wavelength arriving at the sample's plane is neither known nor bounded in the trace
+    of the Project's other sources (nothing bounds how much reaches it, a beam of it is out of model scope, the trace of the
     excitation failed, or the trace with the samples' emission delivers a different excitation), so the emission it derives is
     not known either; ``details``: ``observation_id``, ``wavelength_nm``, ``quantity_state``.
 

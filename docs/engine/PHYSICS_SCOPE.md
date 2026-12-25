@@ -1945,8 +1945,14 @@ usually just before it) and the excitation's vacuum wavelength `lambda_ex`.
 
 1. The Project without the samples' emission and without targets is traced (the excitation trace, identified by
    `excitation_input_hash`). The power `P_ex` of `lambda_ex` arriving at the plane is read from `power_by_wavelength` (every
-   source that emits `lambda_ex` adds; the other wavelengths do not excite the sample). It must be a known quantity: complete,
-   with no beam of it out of model scope, bounded only or partly beside the active area. Otherwise the Project is refused
+   source that emits `lambda_ex` adds; the other wavelengths do not excite the sample). It is known, or lies between two ends:
+   the light the trace does not follow, such as the reflections between the faces of a lens before the sample, may arrive too, up to
+   the plane's `power_upper_bound_W`, and a share taken before the plane or beside its active area may not. The emission is linear in
+   `P_ex`, so it is traced from the least excitation (`excitation_power_W`); what the rest may add (`excitation_power_max_W`,
+   `power_max_W` of each line) is part of the emission line's input and booked as the ledger's `SOURCE_NOT_DERIVED`, power of unknown fate.
+   Every reading of the emission is then a lower bound with that part named in its `value_basis`; an excitation that may be 0 traces no
+   emission and leaves the emission's planes undecided up to that power. Where nothing bounds the excitation from above (light that may
+   cross a transparent plane again and again; an absorbing excitation plane receives it once), or a beam of it is out of model scope, the Project is refused
    with `SAMPLE_EXCITATION_NOT_KNOWN` (`details`: `observation_id`, `wavelength_nm`, `quantity_state`): the emission is never
    guessed. A source that emits no `lambda_ex` is refused the same way; light that does not reach the plane is a known zero,
    and the sample then emits nothing.

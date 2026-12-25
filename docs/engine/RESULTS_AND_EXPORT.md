@@ -323,7 +323,7 @@ No exported value is NaN or infinite: a quantity the model does not define is em
 * **Known zero, empty selection, incomplete trace.** `power_by_wavelength` lists every launched wavelength. `complete`
   (per wavelength) and `power_complete` (the plane) say whether all launched power was traced to a known end; if not,
   `untraced_power_W` is the power whose fate is not followed (the budget's `PATH_LIMIT`, `INTERACTION_LIMIT`,
-  `SOURCE_NOT_TRACED`, `TERMINATED_OUT_OF_MODEL`, `UNMODELLED_RESPONSE`, `UNTRACED_DIFFRACTION_ORDERS`, `SURFACE_SCATTER`, `BULK_SCATTER`, or a non-negligible part of the lines stopped at
+  `SOURCE_NOT_TRACED`, `SOURCE_NOT_DERIVED` (what a sample may emit beyond its traced emission), `TERMINATED_OUT_OF_MODEL`, `UNMODELLED_RESPONSE`, `UNTRACED_DIFFRACTION_ORDERS`, `SURFACE_SCATTER`, `BULK_SCATTER`, or a non-negligible part of the lines stopped at
   the power floor) and
   the power counts the traced light only. The light the trace does not follow that may reach the plane counts too
   (PHYSICS_SCOPE P10: an untraced Fresnel reflection or coating transmission, the

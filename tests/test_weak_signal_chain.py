@@ -28,7 +28,7 @@ import numpy as np
 import pytest
 from scipy import integrate, signal
 
-from declared_helpers import declared_component, thin_lens_model
+from declared_helpers import declared_component, sequence, surface, thin_lens_model
 from local_helpers import ALONG_X, ALONG_Y, plane, project, source
 
 from os_optics.cli import main
@@ -209,6 +209,105 @@ def test_an_excitation_that_is_not_known_refuses_the_project():
         run_optical_project(dark)
     (problem,) = error.value.problems
     assert problem.code.value == "SAMPLE_EXCITATION_NOT_KNOWN" and "not complete" in problem.message
+
+
+RAMAN = {"model_kind": "RAMAN", "excitation": {"observation_id": "sample_plane", "wavelength_nm": 488.0},
+         "number_density_per_cm3": 5.0e21, "path_length_mm": 1.0,
+         "raman_lines": [{"shift_cm1": 1000.0, "differential_cross_section_cm2_per_sr": 5e-30}],
+         "emitting_surface": {"shape": "DISC", "diameter_mm": 0.02}, "angular_law": "ISOTROPIC", "sampling": {"sample_count": 4096, "seed": 1}}
+
+
+def _with_glass(document: dict, element: dict, model: dict, *, coated: bool = True) -> dict:
+    """``document`` with one declared N-BK7 element (no bulk loss) whose faces have a 0.5 % reflection, or are bare."""
+
+    from catalog3_products import AR, coatings
+    from test_paraxial_mirrors_compounds import _material
+
+    if coated:
+        for face in model["surfaces"]:
+            face["coating_id"] = AR
+        document["model_coatings"] = [{**coatings()[AR], "valid_aoi_deg": {"min_deg": "0", "max_deg": "60", "status": "SPECIFIED"}}]
+    document["components"].append(element)
+    document["optical_models"].append({"model_id": "glass", "model": model})
+    document["model_materials"] = [{**_material(), "absorption_coefficient_per_mm": "0"}]
+    return document
+
+
+def _excitation_lens(document: dict, *, coated: bool = True) -> dict:
+    """A biconvex lens in the excitation beam, 50 mm before the sample: the reflections between its faces also go to the sample."""
+
+    model = sequence([surface(1, "0", radius="60", clear="5"), surface(2, "3", radius="-60", clear="5")], ["N-BK7"], edge="6")
+    return _with_glass(document, declared_component("EXL", "other_optical", "glass", (-50.0, 0.0, 0.0), ALONG_X), model, coated=coated)
+
+
+@pytest.mark.parametrize("sample", [fluorescence(), RAMAN])
+def test_an_excitation_behind_a_lens_gives_the_emission_between_two_ends(sample):
+    """The beam brings ``P T^2`` to the sample and the lens's ghosts at most ``P T^2 R^2 / (1 - R^2)`` more (their sum, every
+    ghost counted whole). The emission is linear in the excitation: traced from the least, its lines may carry that share more, which
+    the detector's power and photocurrent leave open and the ledger holds."""
+
+    r, power = 0.005, 1e-3
+    run = run_optical_project(_excitation_lens(chain_project(sample, detection={"detector": {"quantum_efficiency": QE}})))
+    record = sample_record(run)
+    traced, ghosts = power * (1.0 - r) ** 2, power * (1.0 - r) ** 2 * r ** 2 / (1.0 - r ** 2)
+    assert record.excitation_power_W == pytest.approx(traced, rel=1e-12)
+    # (at least the ghosts, and no more than twice them: a ray's ghosts and the light left out as negligible)
+    assert traced + ghosts <= record.excitation_power_max_W * (1.0 + 1e-12) and record.excitation_power_max_W <= traced + 2.0 * ghosts
+    share = record.excitation_power_max_W / record.excitation_power_W
+    for line in record.lines:
+        assert line.power_max_W == pytest.approx(line.power_W * share, rel=1e-12)
+    known = sample_record(run_optical_project(chain_project(sample)))
+    assert record.emitted_power_W == pytest.approx(known.emitted_power_W * (1.0 - r) ** 2, rel=1e-12)
+    assert known.excitation_power_max_W is None and "excitation_power_max_W" not in known.model_dump(mode="json")
+    added = [line.power_max_W - line.power_W for line in record.lines]
+    budget = run.result.power_budget
+    assert budget.conserved
+    assert [line.sinks["SOURCE_NOT_DERIVED"] for line in budget.lines if line.source_id == "S"] == pytest.approx(added, rel=1e-9)
+    detector = next(o for o in run.result.observations if o.observation_id == "D")
+    assert detector.quantity_state.value == "BOUNDED"
+    assert detector.power_upper_bound_W >= detector.total_power_W + math.fsum(added)
+    omitted = {o.part.value: o for o in detector.value_basis["total_power_W"].omitted}
+    assert omitted["SOURCE_NOT_DERIVED"].at == ("source:S",)
+    current = detection_of(run)["photocurrent_A"]
+    assert current.value > 0.0 and current.value_basis["value"].kind.value == "LOWER_BOUND" and current.interval.upper > current.value
+
+
+def test_a_sample_only_untraced_light_may_excite_leaves_its_light_undecided():
+    """The sample stands in the reflection of an anti-reflection coated plate, which the trace does not follow: up to 2 R of the laser may
+    excite it. It traces no emission, and the detector reads neither dark nor lit."""
+
+    document = chain_project()
+    document["components"][0]["nominal_pose"]["position_mm"] = [-100.0, -40.0, 0.0]
+    half = math.radians(-22.5)
+    w, x, y, z = ALONG_X
+    c, s = math.cos(half), math.sin(half)
+    turned = [c * w - s * z, c * x - s * y, c * y + s * x, c * z + s * w]  # (turned -45 deg about z: +x is reflected into +y)
+    model = sequence([surface(1, "0", clear="5"), surface(2, "2", clear="5")], ["N-BK7"], edge="6")
+    _with_glass(document, declared_component("PLATE", "window", "glass", (0.0, -40.0, 0.0), turned), model)
+    document["observations"][0] = plane("sample_plane", (0.0, -1.0, 0.0), ALONG_Y, radius_mm=5.0)
+    run = run_optical_project(document)
+    record = sample_record(run)
+    assert record.excitation_power_W == 0.0 and record.emitted_power_W == 0.0
+    assert 0.995e-5 <= record.excitation_power_max_W * (1.0 + 1e-9) and record.excitation_power_max_W < 1.05e-5
+    assert next(c for c in run.request.project.components if c.instance_id == "S").emitter is None
+    detector = next(o for o in run.result.observations if o.observation_id == "D")
+    assert detector.quantity_state.value not in ("KNOWN", "KNOWN_ZERO") and detector.total_power_W is None
+    assert detector.power_upper_bound_W >= math.fsum(line.power_max_W for line in record.lines)
+    assert run.result.power_budget.conserved
+
+
+def test_an_excitation_nothing_bounds_needs_an_absorbing_plane():
+    """Between the bare faces of a lens light may be held and cross a transparent plane again and again. An absorbing excitation plane, behind the
+    sample, receives it once."""
+
+    with pytest.raises(LocalRunError) as error:
+        run_optical_project(_excitation_lens(chain_project(), coated=False))
+    (problem,) = error.value.problems
+    assert problem.code.value == "SAMPLE_EXCITATION_NOT_KNOWN" and "an absorbing excitation plane receives it once" in problem.message
+    document = _excitation_lens(chain_project(), coated=False)
+    document["observations"][0] = {**plane("sample_plane", (1.0, 0.0, 0.0), radius_mm=5.0), "absorbing": True}
+    record = sample_record(run_optical_project(document))
+    assert record.excitation_power_W < record.excitation_power_max_W <= 1e-3
 
 
 # ------------------------------------------------------------------------------------------------- detector noise
