@@ -119,6 +119,13 @@ interval still leaves a range, even when all geometric targets are met.
 A run that skipped plane bounds has `untraced_power_W` set to null. The breakdown is
 omitted in that case and for older records without enough evidence to separate the parts.
 
+With power ratings, a surface whose exposure has no upper bound carries an
+`EXPOSURE_BOUND_WITHHELD` notice whose `cause` names the reason, and its rating target
+stays `INDETERMINATE`. `LIGHT_HELD_IN_LENS` means that light left out of the trace meets a
+lens face beyond the critical angle or passes a face twice before its next reflection; the
+notice gives the lens faces and the angles. Reduce the beam or its angle at that lens to
+obtain a bound. `CLOSED_RETURN_NOT_BOUNDED` names the surfaces the light can circulate through.
+
 ## Exit codes
 
 `project run`, `workspace run` and `validate` choose their exit code with

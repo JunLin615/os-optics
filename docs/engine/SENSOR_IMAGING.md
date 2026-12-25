@@ -66,11 +66,22 @@ nothing about the others. The search therefore boxes the light that the openings
 part, and samples the real lens inside that box. An obstructed pupil fills less of its box, so it needs more samples.
 
 The light at a sensor point is found by a reverse search. It starts from the directions in which the field's own light arrives through
-the openings, so a slow cone at steep incidence cannot fall between two samples. The box grows until its border is dark. At every
-sensor position a coarse grid over the hemisphere then looks for light from elsewhere, such as the outer zone of a strongly aberrated lens.
-It leaves out directions that miss the clear aperture of the last face. If there is such light, the hemisphere is searched too, and the integral
-traces its whole box. The hemisphere is also searched when the field has no light to start from. Light in one part takes fewer rays: the integral
-traces the grid cells beside light found by the search or by the previous density, and goes on until that light has a dark border.
+the openings, so a slow cone at steep incidence cannot fall between two samples. The box grows until its border is dark. The integral traces
+the grid cells beside light found by the search or by the previous density, and goes on until that light has a dark border.
+
+Light can also arrive from elsewhere, such as the outer zone of a strongly aberrated lens, and can be thinner than any grid of rays. At every
+sensor position a survey therefore divides all other directions into squares and asks [which are dark](../../src/os_optics/results/dark_cells.py).
+It follows the centre and the corners of a square back through the lens without clipping. Each opening, critical angle and tangent contact
+gives a quantity that is positive where it stops the ray. A square is dark when one of them stays positive on all five rays, by more than twice the
+bend that these rays show plus a quarter of their range. Rays that land on both sides of a stop leave the square open, although each of them misses it. The bend is an
+estimate and not a strict bound.
+An open square gets one ray through the clipped lens, openings only. Squares beside light are kept. The others are quartered until none is
+left, or until light that all these rays missed would be negligible. Light the size of four squares rarely lies between their rays, so the survey stops
+when four squares measure less than 1e-3 of the light found. The kept squares are integrated on a grid of their own, finer than the
+requested one where they fill a small part of their box. The survey finds all of the light when the field has none to start from, or light in several parts.
+
+The survey starts no further division once it has taken 200 000 rays. If squares are still open then, and light of four of them would exceed 5e-3 of the light found,
+the irradiance is `UNAVAILABLE` with `PUPIL_SEARCH_OPEN`. More `pupil_samples` do not help. This can happen where rays run along a face or beside a critical angle.
 
 **Transfer.** Let `q` label a ray on a plane across the incoming light, `p = n(d·u, d·v)` be its direction cosines on the
 sensor, and `W = OPL − p·(r − r_ref)`. The intensity spectrum of one colour is the autocorrelation of the pupil,
@@ -162,7 +173,7 @@ A quantity is either `MODELED` with a `value`, or `UNAVAILABLE` with a `reason`,
 | --- | --- | --- |
 | `PHYSICAL` | `FIELD_BLOCKED` | a named aperture or absorber is proven to stop all of the field's light |
 | `MODEL` | `BULK_LOSS_NOT_ESTABLISHED`, `INTERFACE_RESPONSE_NOT_ESTABLISHED`, `MODEL_WAVELENGTH_OUTSIDE_BAND`, `MODEL_BAND_NOT_RECORDED`, `ZERO_FLUX`, `FOCAL_LENGTH_UNDEFINED`, `ENTRANCE_PUPIL_UNDEFINED`, `STOP_NOT_LIMITING`, `ON_AXIS` | data or physics are missing, or the quantity is undefined |
-| `NUMERICAL` | `NOT_CONVERGED`, `CONVERGENCE_NOT_CHECKED`, `PHASE_UNDERSAMPLED`, `PUPIL_NOT_FOUND`, `PUPIL_NOT_SAMPLED`, `PUPIL_FRAME_OPEN`, `PUPIL_MAP_NOT_RESOLVED`, `PUPIL_FOLDED`, `CHIEF_RAY_UNDEFINED`, `INTERSECTION_NOT_CONVERGED` | the answer is not resolved and stays unknown |
+| `NUMERICAL` | `NOT_CONVERGED`, `CONVERGENCE_NOT_CHECKED`, `PHASE_UNDERSAMPLED`, `PUPIL_NOT_FOUND`, `PUPIL_NOT_SAMPLED`, `PUPIL_FRAME_OPEN`, `PUPIL_SEARCH_OPEN`, `PUPIL_MAP_NOT_RESOLVED`, `PUPIL_FOLDED`, `CHIEF_RAY_UNDEFINED`, `INTERSECTION_NOT_CONVERGED` | the answer is not resolved and stays unknown |
 
 `NO_AXIS_REFERENCE` takes the cause of the axial point. Only `PHYSICAL` states a failure of the lens. The proof covers
 circular clear apertures and flat circular absorbers. Each cell of the launch plane must miss one opening, or meet one absorber,
@@ -231,8 +242,6 @@ Contacts within the aperture tolerance are `TOUCHING`. Rounding allowances are f
 - Diffraction inside the lens. The field on the last pupil is geometric.
 - A proof of blockage by non-circular apertures.
 - Holes through a stop or a face.
-- Thin separate parts of the light at a sensor point. The survey samples direction cosines 0.03 apart, so a narrower ring from the outer zone of a
-  strongly aberrated lens can fall between its samples. The stated irradiance then lacks it.
 
 For the MTF on the sensor of a system with mirrors, or of a run's own beams, use [`results imaging`](RESULTS_AND_EXPORT.md#imaging-analysis)
 with `"image_plane": "OBSERVATION"`.
@@ -249,7 +258,9 @@ with `"image_plane": "OBSERVATION"`.
 - [The tests of the caller's choices](../../tests/test_sensor_imaging_choices.py) cover one and several densities with and without tolerances, 17 and
   37 directions split between requests, uneven sensor positions with shared and separate rays, and a centred reference focal length.
 - [The search tests](../../tests/test_sensor_imaging_search.py) compare f/100 at 45° and f/25 at 65° with the independent tracer's integral, divided
-  pupils with their area, a disc and a ring of light behind an aberrated singlet with a count along one radius, and the rays and results of nine sensor positions with one position and with separate traces.
+  pupils with their area, and the rays and results of nine sensor positions with one position and with separate traces. A disc and a ring of light behind an
+  aberrated singlet are compared with a count along one radius of directions, also where the ring is only 0.0014 wide in direction cosines. Behind tilted, aspheric
+  and several-element lenses a dense count over the hemisphere checks that no square with light is called dark.
 - [The geometry tests](../../tests/test_train_geometry.py) compare extrema with closed forms and dense scans.
 - [The interface tests](../../tests/test_sensor_imaging_interfaces.py) compare every entry point and the stored example.
 

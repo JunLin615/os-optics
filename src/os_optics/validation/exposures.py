@@ -387,6 +387,7 @@ from .resonance import (
     ReturnGains,
     ReturnPair,
 )
+from .lens_bodies import LensHold, LensHolds
 from .untraced import STORED_KINDS, SurfaceReach
 from .window_bound import Anchor, WindowBeam, linear_lower, window_lower
 
@@ -3240,7 +3241,7 @@ def build_exposure_report(hits: list[SurfaceHit], project: ProjectSnapshot, cfg:
                           media_index: Callable[[str, float], float] | None = None,
                           gains: Mapping[float, ReturnGains] | None = None,
                           room: Callable[[str, object], tuple[float | None, float] | None] | None = None,
-                          converters: frozenset[str] = frozenset()) -> ExposureOutcome:
+                          converters: frozenset[str] = frozenset(), lens_holds: LensHolds | None = None) -> ExposureOutcome:
     """The run's ``ExposureReport`` (module docstring). ``untraced``: the probe traces' hits of the light the trace does not
     follow and the light left out as negligible (a run with power ratings; ``None``: not followed); ``metric_scope``:
     surface id -> the target metrics a response model there was validated for; ``media_index``: (surface id, vacuum
@@ -3249,7 +3250,8 @@ def build_exposure_report(hits: list[SurfaceHit], project: ProjectSnapshot, cfg:
     surface (``validation/resonance.py``; ``None``: none); ``room``: (surface id, point) -> the surface's radius (``None``
     on a plane) and the distance from the point to its clear aperture's edge, where the window bound applies
     (``validation/window_bound.py``: ``surface_room``; ``None``: it applies nowhere); ``converters``: the crystal surfaces
-    whose second-harmonic generation is out of model scope (the reason code of the light behind them)."""
+    whose second-harmonic generation is out of model scope (the reason code of the light behind them); ``lens_holds``: per vacuum
+    wavelength the surfaces of the lens bodies that may hold left-out light (``validation/lens_bodies.py``)."""
 
     scope = metric_scope or {}
     # (the run's windows for matching a rating's test conditions, and the share unlocated light may carry: its settings)
@@ -3363,6 +3365,8 @@ def build_exposure_report(hits: list[SurfaceHit], project: ProjectSnapshot, cfg:
         contribs = values + light + beside
 
         def factor_of(wavelength_nm: float, surface_id: str = surface_id) -> float:
+            if lens_holds and surface_id in lens_holds.get(wavelength_nm, {}):
+                return math.inf
             found = gains.get(wavelength_nm) if gains else None
             return 1.0 if found is None else found.exposure_factor(surface_id)
 
@@ -3392,7 +3396,7 @@ def build_exposure_report(hits: list[SurfaceHit], project: ProjectSnapshot, cfg:
         for cls in classes:
             amp = cls.amplitude(_peak)
             faint_peak += amp * amp
-        withheld = _withheld(surface_id, faint_lines, gains)
+        withheld = _withheld(surface_id, faint_lines, gains, lens_holds)
         # (pairs at a gain bound of 1 alone leave the left-out light unbounded here: the same light with those pairs at
         # their centre-line incidence, an estimate reported with its entry -- in no bound, comparison or status)
         nominal = _nominal_faint(surface_id, with_returns, gains) if stored and faint_peak == 0.0 and not open_run else None
@@ -3406,6 +3410,8 @@ def build_exposure_report(hits: list[SurfaceHit], project: ProjectSnapshot, cfg:
             if open_above else None
         if open_above and not open_run and (withheld.uses or withheld.partners) and not withheld.pairs:
             unknown_light = "light left out as negligible, met on this surface or the surface facing it at angles the coating record does not state"
+        if open_above and not open_run and withheld.holds and not (withheld.pairs or withheld.uses or withheld.partners):
+            unknown_light = "light left out as negligible, which the lens may hold by total internal reflection at its faces"
         if closed:
             unknown_light = ("light left out of the trace can circulate through a multi-surface return path; "
                              "its exposure at this surface has no supported upper bound")
@@ -3620,15 +3626,21 @@ class _Withheld:
     uses: tuple[CoatingUse, ...] = ()
     partners: tuple[tuple[float, tuple[tuple[str, str], ...]], ...] = ()
     records: tuple[ReturnPair, ...] = ()
+    #: The lens body the surface belongs to, per wavelength at which it may hold the light (``validation/lens_bodies.py``).
+    holds: tuple[LensHold, ...] = ()
 
 
-def _withheld(surface_id: str, faint_lines: list[_FaintLine], gains: Mapping[float, ReturnGains] | None) -> _Withheld:
+def _withheld(surface_id: str, faint_lines: list[_FaintLine], gains: Mapping[float, ReturnGains] | None,
+              lens_holds: LensHolds | None = None) -> _Withheld:
     """Why ``surface_id`` has no upper bound by a pair or a refused coating use (the closed returns name themselves)."""
     pairs: list[tuple[float, tuple[tuple[str, str], ...]]] = []
     uses: list[CoatingUse] = []
     partners: list[tuple[float, tuple[tuple[str, str], ...]]] = []
     records: list[ReturnPair] = []
+    holds: list[LensHold] = []
     for wavelength in sorted({x.wavelength_nm for x in faint_lines}):
+        if lens_holds and surface_id in lens_holds.get(wavelength, {}):
+            holds.append(lens_holds[wavelength][surface_id])
         found = gains.get(wavelength) if gains else None
         if found is None or math.isfinite(found.exposure_factor(surface_id)):
             continue
@@ -3640,7 +3652,7 @@ def _withheld(surface_id: str, faint_lines: list[_FaintLine], gains: Mapping[flo
         held = tuple(p.surfaces for p in found.refused_pairs if surface_id in p.surfaces)
         if held:
             partners.append((wavelength, held))
-    return _Withheld(tuple(pairs), tuple(uses), tuple(partners), tuple(records))
+    return _Withheld(tuple(pairs), tuple(uses), tuple(partners), tuple(records), tuple(holds))
 
 
 def _return_omissions(withheld: _Withheld, closed: Mapping[float, tuple[tuple[str, ...], ...]], by_work: bool) -> list[Omitted]:
@@ -3656,11 +3668,12 @@ def _return_omissions(withheld: _Withheld, closed: Mapping[float, tuple[tuple[st
         returns.update(dict.fromkeys(found))
     for use in withheld.uses:
         returns[(use.surface_id,)] = None
+    returns.update(dict.fromkeys(hold.surfaces for hold in withheld.holds))
     for cycles in closed.values():
         returns.update(dict.fromkeys(cycles))
     if returns or not out:
         at = tuple(dict.fromkeys(sid for cycle in list(returns)[:NAMED_RETURNS] for sid in cycle))
-        code = ErrorCode.EXPOSURE_BOUND_WITHHELD.value if withheld.pairs or withheld.partners or withheld.uses or closed else (
+        code = ErrorCode.EXPOSURE_BOUND_WITHHELD.value if withheld.pairs or withheld.partners or withheld.uses or withheld.holds or closed else (
             ErrorCode.FAINT_LIGHT_RECIRCULATES.value)
         out.append(Omitted(part=OmittedPart.POSSIBLE_RETURN, at=at, code=code))
     return out
@@ -3777,6 +3790,23 @@ def _withheld_notices(surface_id: str, element_id: str, withheld: _Withheld) -> 
             location=f"surface:{surface_id}", element_id=element_id, surface_id=surface_id, quantity="exposure_upper_bound",
             wavelength_nm=[wavelength], cause="COATING_USE_REFUSED_ON_FACING_SURFACE",
             return_pair_surfaces=[", ".join(pair) for pair in shown], suggested_action=action, **counted))
+    if withheld.holds:
+        wavelengths = [hold.wavelength_nm for hold in withheld.holds]
+        first = withheld.holds[0]
+        others = [sid for sid in first.surfaces if sid != first.at]
+        if first.angle_deg is None:
+            path = f"refraction turns left-out light back onto {first.at} before its next reflection"
+        else:
+            path = (f"left-out light meets {first.at} from the glass at up to {first.angle_deg:.3g} deg, beyond its critical angle of "
+                    f"{first.critical_deg:.3g} deg, and total internal reflection may hold it between {first.at} and {', '.join(others) or 'itself'}")
+        out.append(make_issue(
+            ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
+            f"The exposure upper bound on {surface_id} is withheld at {', '.join(f'{w:g}' for w in wavelengths)} nm because {path}: "
+            "no number of passes bounds it.",
+            location=f"surface:{surface_id}", element_id=element_id, surface_id=surface_id, quantity="exposure_upper_bound",
+            wavelength_nm=wavelengths, cause="LIGHT_HELD_IN_LENS", lens_surfaces=list(first.surfaces), held_at_surface=first.at,
+            held_angle_deg=first.angle_deg, critical_angle_deg=first.critical_deg,
+            suggested_action="reduce the beam or its angle at this lens so the light in the glass stays below the critical angle"))
     return out
 
 

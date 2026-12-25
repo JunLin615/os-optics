@@ -1,7 +1,7 @@
 {
  "schema": "os-optics.sensor-imaging",
  "schema_version": "1.0",
- "request_hash": "f24308dcd8094e045daeb9c9241bc5d739e2cf2fe4d4e66e9283aa2c9fa7737a",
+ "request_hash": "70352089cc7c03318e2a79fa15bd72ef21e97f992b93fceb65f3f4efb3072a3a",
  "sensor_request": {
   "schema_version": "1.0",
   "observation_id": "sensor",
@@ -1422,7 +1422,7 @@
    "levels": [
     {
      "pupil_samples": 65,
-     "rays_traced": 75062,
+     "rays_traced": 77986,
      "seconds": null
     },
     {
@@ -1538,7 +1538,7 @@
    "levels": [
     {
      "pupil_samples": 65,
-     "rays_traced": 74626,
+     "rays_traced": 76510,
      "seconds": null
     },
     {
@@ -1654,7 +1654,7 @@
    "levels": [
     {
      "pupil_samples": 65,
-     "rays_traced": 74592,
+     "rays_traced": 77458,
      "seconds": null
     },
     {
@@ -1770,7 +1770,7 @@
    "levels": [
     {
      "pupil_samples": 65,
-     "rays_traced": 74597,
+     "rays_traced": 77479,
      "seconds": null
     },
     {
@@ -5001,7 +5001,7 @@
  ],
  "project": {
   "project_hash": "2113a7347d9bed560ff89c891e7834970fb714bd044c64a07dd9e00d9e62af99",
-  "engine_input_hash": "f24308dcd8094e045daeb9c9241bc5d739e2cf2fe4d4e66e9283aa2c9fa7737a",
+  "engine_input_hash": "70352089cc7c03318e2a79fa15bd72ef21e97f992b93fceb65f3f4efb3072a3a",
   "catalog_version": null,
   "configuration_id": null
  }

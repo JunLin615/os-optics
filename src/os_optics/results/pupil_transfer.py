@@ -30,7 +30,7 @@ from ..math.vectors import dot
 from ..optics.apertures import CIRCLE
 from ..optics.surfaces import sag as sg
 from ..scene.model import ApertureG
-from .direct_pupil import _vertex
+from . import dark_cells
 from .sequential import (
     LOSS_NAMES,
     REVERSED,
@@ -41,8 +41,6 @@ from .sequential import (
     SequentialError,
     SequentialTrain,
     _joined,
-    _reach,
-    axial_extent,
     field_frame,
 )
 
@@ -82,6 +80,28 @@ _GROW = 0.04
 #: Least half width (direction cosines) of the box a reverse search starts from, and how much a box that light fills to its corners grows.
 _LEAST_START = 1e-4
 _FILLED_GROWTH = 8.0
+#: The survey for light from elsewhere: squares across the hemisphere at first. It quarters those that are not dark until light the size of
+#: ``_UNSEEN_SQUARES`` of them, which its rays could still miss, is below the share ``_UNSEEN_SHARE`` of the light. It also stops once it has
+#: taken ``_SURVEY_RAYS`` rays, at squares of ``_LEAST_SIDE``, and at the depth ``_BLIND_SPLITS`` where no light is known.
+_SURVEY = 33
+_UNSEEN_SHARE = 1e-3
+_UNSEEN_SQUARES = 4.0
+_SURVEY_RAYS = 200_000
+_LEAST_SIDE = 1e-8
+_BLIND_SPLITS = 5
+#: The irradiance is withheld when light above this share of it can have escaped. The survey only estimates the light, so it aims lower.
+_UNSEEN_LIMIT = 5e-3
+#: Where in its square a survey ray runs (fractions of the side). Off the centre, so that a round lens does not repeat it at eight places.
+_SURVEY_PLACE = np.array([0.4142, 0.2679])
+#: Directions beyond the unit circle are followed from just inside it.
+_GRAZING = 1e-12
+#: Rows of square indices are this far apart in the key of a square.
+_ROW = 1 << 32
+#: Least depth of the grid on which the squares with separate light are kept, and how many of them the light must span at least. Then the
+#: most samples across the finer grid that integrates them.
+_PARTS_SPLITS = 4
+_PARTS_CELLS = 32
+_PARTS_SAMPLES = 2049
 
 
 @dataclass
@@ -108,7 +128,7 @@ class Box:
         a, b = np.meshgrid(step, step, indexing="ij")
         return self.lo + np.column_stack((a.ravel(), b.ravel())) * (self.hi - self.lo)
 
-    def pitch(self, count: int) -> Array:
+    def pitch(self, count: int | NDArray[np.int64]) -> Array:
         return (self.hi - self.lo) / count
 
     def around(self, q: Array, margin: Array) -> Box:
@@ -167,6 +187,38 @@ class Lit:
         at = np.clip(np.floor((x - self.box.lo) / self.box.pitch(count)).astype(np.intp), 0, count - 1)
         return self.cells[at[:, 0], at[:, 1]]
 
+    @property
+    def one_part(self) -> bool:
+        """Do all cells hang together?"""
+
+        reached = np.zeros_like(self.cells)
+        reached.flat[np.argmax(self.cells)] = True
+        while True:
+            more = _spread(reached) & self.cells
+            if (more == reached).all():
+                return bool((reached == self.cells).all())
+            reached = more
+
+
+@dataclass(frozen=True)
+class Parts:
+    """Light in separate parts. ``cells`` marks the squares of a grid over ``box`` that can hold it. ``known`` holds other light, which is
+    integrated on its own."""
+
+    box: Box
+    cells: NDArray[np.bool_]
+    known: Box | None
+
+    def shape(self, count: int) -> tuple[int, int]:
+        """Samples along each side of ``box``, for ``count`` along the longer one.
+
+        The marked cells are often a small part of the box. The grid is then finer by a whole factor, as long as the marked cells take no
+        more than ``count ** 2`` samples."""
+
+        finer = max(1, min(math.floor(1.0 / math.sqrt(float(self.cells.mean()))), _PARTS_SAMPLES // count))
+        rows, columns = (math.ceil(count * n / max(self.cells.shape)) * finer for n in self.cells.shape)
+        return rows, columns
+
 
 class Found(NamedTuple):
     """The outcome of a search. ``box`` is ``None`` when no sample passes."""
@@ -177,6 +229,12 @@ class Found(NamedTuple):
     rays: Rays | None = None  # through the openings, on the last grid
     lit: Lit | None = None
     closed: bool = True  # no light reaches the border of ``box``
+    parts: Parts | None = None  # light elsewhere
+    unseen_sr: float = 0.0  # light of this size can have escaped the search
+
+    @property
+    def dark(self) -> bool:
+        return self.box is None and self.parts is None
 
 
 def _search(trace: Callable[[Array], Rays], whole: Box, start: Box | None = None) -> Found:
@@ -217,13 +275,20 @@ def _confirm(train: SequentialTrain, trace: Callable[[SequentialTrain, Array], R
 
     if found.box is None or train.openings is train:
         return found
-    traced = found.traced
+    tally, traced = _first_light(lambda count: Tally.of(trace(train, found.box.grid(count))))  # type: ignore[union-attr]
+    return found._replace(box=found.box if tally.passed else None, tally=tally, traced=found.traced + traced)
+
+
+def _first_light(look: Callable[[int], Tally]) -> tuple[Tally, int]:
+    """Look with more and more samples until some pass. Returns the last tally and the rays of all."""
+
+    traced = 0
     for count in (_NEAR_SEARCH, _SEARCH, _FINE_SEARCH):
-        tally = Tally.of(trace(train, found.box.grid(count)))
-        traced += count * count
+        tally = look(count)
+        traced += tally.launched
         if tally.passed:
-            return found._replace(tally=tally, traced=traced)
-    return found._replace(box=None, tally=tally, traced=traced)
+            break
+    return tally, traced
 
 
 def launch_frame(train: SequentialTrain) -> Box:
@@ -699,26 +764,6 @@ def _reverse(train: SequentialTrain, medium: Medium, uv: Array, c: Array, power:
     return replace(rays, loss=np.where(real, rays.loss, REVERSED).astype(rays.loss.dtype))
 
 
-def _toward_lens(train: SequentialTrain, uv: Array, c: Array) -> NDArray[np.bool_]:
-    """Which reverse rays from a sensor point can meet the clear aperture of the last face. The others are certainly dark.
-
-    A ray leaves in a straight line, so it must pass the cylinder about the face's normal that holds the aperture and the face's height."""
-
-    face, tol = train.faces[-1], train.cfg.aperture_edge_tol_mm
-    point, d, real = _against(train, uv, c)
-    extent, radius = axial_extent(face, point, face.normal, tol), _reach(face.aperture) + tol
-    if not math.isfinite(extent.high - extent.low + radius):
-        return real
-    start = point - _vertex(face)
-    start = np.array([start @ face.u_axis, start @ face.v_axis])
-    across, along = np.column_stack((dot(d, face.u_axis), dot(d, face.v_axis))), dot(d, face.normal)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        ends = np.sort(np.column_stack((extent.low / along, extent.high / along)), axis=1)
-        nearest = np.clip(-(across @ start) / np.sum(across * across, axis=1), ends[:, 0], ends[:, 1])
-        misses = np.hypot(*(start + nearest[:, None] * across).T) > radius
-    return real & ~misses
-
-
 def arriving(train: SequentialTrain, found: Found) -> Box | None:
     """A box around the direction cosines on the sensor of a field's light, all parts of a divided pupil included. ``None`` without light.
 
@@ -731,45 +776,157 @@ def arriving(train: SequentialTrain, found: Found) -> Box | None:
     return Box(c[0], c[0]).around(c, _GROW * np.ptp(c, axis=0) + _LEAST_START)
 
 
+def _open_squares(train: SequentialTrain, medium: Medium, uv: Array, heights: tuple[tuple[float, float], ...], squares: NDArray[np.int64],
+                  side: float) -> tuple[NDArray[np.bool_], int]:
+    """Which squares of directions are not certainly dark, and the rays that took. Square ``(i, j)`` starts at ``(i, j) * side - 1``.
+
+    Squares whose rays leave beside the last face are set aside first and need none."""
+
+    def rays(rows: NDArray[np.intp]) -> tuple[Array, Array, Array, NDArray[np.intp]]:
+        nodes = (2 * squares[rows, None, :] + 1 + dark_cells.NODES).reshape(-1, 2)
+        _, first, at = np.unique(nodes[:, 0] * _ROW + nodes[:, 1], return_index=True, return_inverse=True)
+        c = nodes[first] * (0.5 * side) - 1.0
+        squared = np.sum(c * c, axis=1)
+        point, d, _ = _against(train, uv, np.where(squared < 1.0, 1.0, (1.0 - _GRAZING) / np.sqrt(np.maximum(squared, 1.0)))[:, None] * c)
+        return squared, np.broadcast_to(point, d.shape), d, at.reshape(-1, len(dark_cells.NODES))
+
+    last = len(train.faces) - 1
+    squared, p, d, at = rays(np.arange(len(squares)))
+    unclear = ~dark_cells.dark([dark_cells.Limit(squared - 1.0), dark_cells.beside(train, last, heights[last], p, d)], at)
+    rows = np.flatnonzero(unclear)
+    _, p, d, at = rays(rows)
+    unclear[rows] = ~dark_cells.dark(dark_cells.limits(train, medium, heights, p, d), at)
+    return unclear, len(d)
+
+
+def _quartered(squares: NDArray[np.int64]) -> NDArray[np.int64]:
+    return (2 * squares[:, None, :] + np.array([[0, 0], [0, 1], [1, 0], [1, 1]])).reshape(-1, 2)
+
+
+def _touching(squares: NDArray[np.int64], lit: NDArray[np.int64]) -> NDArray[np.bool_]:
+    """Which squares are among ``lit`` or next to one of them."""
+
+    steps = np.array([[i, j] for i in (-1, 0, 1) for j in (-1, 0, 1)])
+    around = (lit[:, None, :] + steps).reshape(-1, 2)
+    return np.isin(squares[:, 0] * _ROW + squares[:, 1], around[:, 0] * _ROW + around[:, 1])
+
+
+def _survey(train: SequentialTrain, medium: Medium, uv: Array, known: Box | None, light: float) -> tuple[Parts | None, float, int]:
+    """Look for light at a sensor point outside ``known``. Returns it, the size of light that can have escaped, and the rays traced.
+
+    ``light`` is the size (sr) of the light that the caller has seen. It lies in ``known``, or is found again here where that is ``None``.
+
+    Squares of directions that are not certainly dark get a ray through the lens. Those beside light are kept, and the others are quartered
+    until light that all rays missed would be too small to matter: light the size of a few squares rarely lies between their rays."""
+
+    heights, side, level, traced, found = dark_cells.spans(train), 2.0 / _SURVEY, 0, 0, 0.0
+    squares = np.stack(np.meshgrid(*[np.arange(_SURVEY, dtype=np.int64)] * 2, indexing="ij"), axis=-1).reshape(-1, 2)
+    kept: list[tuple[int, NDArray[np.int64]]] = []  # with their level
+    while True:
+        if known is not None:
+            corner = squares * side - 1.0
+            squares = squares[~(known.holds(corner) & known.holds(corner + side))]
+        if len(squares):
+            unclear, rays = _open_squares(train, medium, uv, heights, squares, side)
+            squares = squares[unclear]
+            traced += rays + len(squares)
+        c = (squares + _SURVEY_PLACE) * side - 1.0
+        passed = _reverse(train, medium, uv, c, False).passed
+        if known is not None:
+            passed &= ~known.holds(c)
+        found += float(passed.sum()) * side**2
+        beside = _touching(squares, squares[passed])
+        kept.append((level, squares[beside]))
+        squares = squares[~beside]
+        unseen = _UNSEEN_SQUARES * side**2
+        seen = max(light, found) if known is None else light + found
+        if seen > 0.0:
+            enough = unseen <= _UNSEEN_SHARE * seen
+        else:
+            enough = level >= _BLIND_SPLITS
+        if enough or not len(squares) or traced > _SURVEY_RAYS or side < _LEAST_SIDE:
+            break
+        squares, side, level = _quartered(squares), 0.5 * side, level + 1
+    unseen = unseen if len(squares) else 0.0
+    if not found:
+        return None, unseen, traced
+    kept.append((level, squares))
+    marked, side, level = np.concatenate([some for at, some in kept if at == 0]), 2.0 / _SURVEY, 0
+    while True:  # the dark squares beside light would only take samples of the integral
+        everything = np.concatenate((marked, *[some >> (at - level) for at, some in kept if at > level]))
+        first, last = everything.min(axis=0) - 1, everything.max(axis=0) + 2
+        if level >= _PARTS_SPLITS and ((last - first).max() >= _PARTS_CELLS or side < _LEAST_SIDE):
+            break
+        marked, side, level = _quartered(marked), 0.5 * side, level + 1
+        if len(marked):
+            unclear, rays = _open_squares(train, medium, uv, heights, marked, side)
+            # Some of them hold light. If the estimate calls all of them dark, it is wrong.
+            marked, traced = marked[unclear] if unclear.any() else marked, traced + rays
+        marked = np.concatenate((marked, *[some for at, some in kept if at == level]))
+    cells = np.zeros(last - first, dtype=bool)
+    cells[tuple((everything - first).T)] = True
+    return Parts(Box(first * side - 1.0, last * side - 1.0), _spread(cells), known), unseen, traced
+
+
 def direction_box(train: SequentialTrain, medium: Medium, uv: Array, start: Box | None = None) -> Found:
     """The direction cosines from which light reaches a sensor point.
 
-    The search begins in ``start``, where a slow cone cannot fall between two samples. A survey of all other directions that can meet the
-    lens then looks for light from elsewhere. If it finds some, or without light in ``start``, the hemisphere is searched. Light in
-    separate parts comes without ``lit``: a part can be thinner than the cells of the search, so every cell of the box needs a ray."""
+    The search begins in ``start``, where a slow cone cannot fall between two samples. A survey of all other directions then looks for light
+    from elsewhere. Without light in one part in ``start``, the survey finds all of it and ``box`` is ``None``."""
 
     def trace(t: SequentialTrain, c: Array) -> Rays:
         return _reverse(t, medium, uv, c, False)
 
-    def search(begin: Box | None) -> Found:
-        return _search(lambda c: trace(openings, c), whole, begin)
-
-    openings = train.openings
-    whole = Box(np.array([-1.0, -1.0]), np.array([1.0, 1.0]))
-    if start is None:
-        return _confirm(train, trace, search(None)._replace(lit=None))
-    found, elsewhere = search(start), True
-    traced = found.traced
-    if found.box is not None and found.closed:
-        c = whole.grid(_SEARCH)
-        c = c[~found.box.holds(c) & _toward_lens(train, uv, c)]
-        elsewhere = bool(len(c)) and bool(trace(openings, c).passed.any())
-        traced += len(c)
-    if elsewhere:
-        near, found = found.box, search(None)._replace(lit=None)
-        traced += found.traced
-        if found.box is None:
-            found = found._replace(box=near)
-        elif near is not None:
-            found = found._replace(box=found.box.around(np.array([found.box.lo, found.box.hi, near.lo, near.hi]), np.zeros(2)))
-    return _confirm(train, trace, found._replace(traced=traced))
+    openings, whole = train.openings, Box(np.array([-1.0, -1.0]), np.array([1.0, 1.0]))
+    found = _search(lambda c: trace(openings, c), whole, start) if start is not None else Found(None, Tally(0, 0, ()), 0)
+    known, light = None, 0.0
+    if found.lit is not None:
+        light = found.tally.passed * float(np.prod(found.lit.box.pitch(len(found.lit.cells))))
+        known = found.lit.box if found.closed and found.lit.one_part else None
+    parts, unseen, traced = _survey(openings, medium, uv, known, light)
+    found = found._replace(box=None if known is None else found.box, traced=found.traced + traced, unseen_sr=unseen)
+    found = _confirm(train, trace, found)
+    if parts is not None and openings is not train:
+        tally, traced = _first_light(lambda count: _elsewhere(train, medium, uv, parts, count, Losses(False, False)).tally)
+        found = found._replace(traced=found.traced + traced)
+        parts = parts if tally.passed else None
+    return found._replace(parts=parts)
 
 
-def irradiance(train: SequentialTrain, medium: Medium, uv: Array, box: Box, count: int, losses: Losses, lit: Lit | None = None) -> LineIrradiance:
+def _follow(trace: Callable[[NDArray[np.intp]], Rays], rows: NDArray[np.intp], shape: tuple[int, int], losses: Losses,
+            skip: NDArray[np.bool_] | None = None) -> tuple[NDArray[np.bool_], Array, Rays]:
+    """Trace the samples ``rows`` of a grid, then the neighbours of those that pass, until the light has a dark border. Samples in ``skip``
+    are left out. Returns which samples pass, their power and all traced rays."""
+
+    size = shape[0] * shape[1]
+    passed, power, seen, parts = np.zeros(size, dtype=bool), np.zeros(size), np.zeros(size, dtype=bool) if skip is None else skip.copy(), []
+    while rows.size:
+        parts.append(trace(rows))
+        seen[rows] = True
+        passed[rows], power[rows] = parts[-1].passed, _power(parts[-1], losses)
+        rows = np.flatnonzero(_spread(passed.reshape(shape)).ravel() & ~seen)
+    return passed, power, _joined(parts)
+
+
+def _summed(train: SequentialTrain, medium: Medium, power: Array, rays: Rays, pitch: Array, traced: int, losses: Losses, issues: Issues) -> LineIrradiance:
+    tally, cell = Tally.of(rays), float(pitch[0] * pitch[1])
+    _undetermined(tally, issues)
+    _model_issues(train, medium, rays, losses, issues)
+    if not tally.passed:
+        issues.numerical["PUPIL_NOT_SAMPLED"] = "no sampled direction reaches this sensor point"
+    return LineIrradiance(float(power.sum()) * cell, tally.passed * cell, tally, traced, issues)
+
+
+def irradiance(train: SequentialTrain, medium: Medium, uv: Array, box: Box, count: int, losses: Losses, lit: Lit | None = None,
+               within: Box | None = None) -> LineIrradiance:
     """Reverse trace from one sensor point. ``du dv`` already carries the obliquity on the sensor.
 
     With ``lit`` of another grid over ``box``, for light in one part, only the cells it marks are traced, and then their neighbours until
-    the light has a dark border. All other cells are dark."""
+    the light has a dark border. All other cells are dark. Light outside ``within`` does not count, for a caller that integrates it elsewhere."""
+
+    def trace(c: Array) -> Rays:
+        rays = _reverse(train, medium, uv, c, losses.interfaces)
+        return rays if within is None else replace(rays, loss=np.where(within.holds(c), rays.loss, REVERSED).astype(rays.loss.dtype))
 
     issues = Issues()
     traced, searched, one_part = 0, box, lit is not None
@@ -777,31 +934,62 @@ def irradiance(train: SequentialTrain, medium: Medium, uv: Array, box: Box, coun
         c = box.grid(count)
         rows = np.flatnonzero(lit.near(c)) if lit is not None else np.arange(len(c))
         rows = rows if rows.size else np.arange(len(c))
-        passed, power, seen, parts = np.zeros(len(c), dtype=bool), np.zeros(len(c)), np.zeros(len(c), dtype=bool), []
-        while rows.size:
-            parts.append(_reverse(train, medium, uv, c[rows], losses.interfaces))
-            traced += len(rows)
-            seen[rows] = True
-            passed[rows], power[rows] = parts[-1].passed, _power(parts[-1], losses)
-            rows = np.flatnonzero(_spread(passed.reshape(count, count)).ravel() & ~seen)
-        rays = _joined(parts)
+        passed, power, rays = _follow(lambda at, c=c: trace(c[at]), rows, (count, count), losses)  # type: ignore[misc]
+        traced += len(rays.loss)
         sides = _ring(passed, count)
         if not sides.any():
             break
         box, lit = _widen(box, sides), None
     else:
         issues.numerical["PUPIL_FRAME_OPEN"] = "light reaches the border of the sampled direction frame"
-    tally = Tally.of(rays)
-    _undetermined(tally, issues)
-    _model_issues(train, medium, rays, losses, issues)
-    pitch = box.pitch(count)
-    cell = float(pitch[0] * pitch[1])
-    if not tally.passed:
-        issues.numerical["PUPIL_NOT_SAMPLED"] = "no sampled direction reaches this sensor point"
-    shown = None
+    out = _summed(train, medium, power, rays, box.pitch(count), traced, losses, issues)
     if one_part and box is searched and train.openings is train and not issues.numerical:  # an absorber would hide light that the openings pass
-        shown = Lit(box, _spread(passed.reshape(count, count)))
-    return LineIrradiance(float(power.sum()) * cell, tally.passed * cell, tally, traced, issues, shown)
+        return replace(out, lit=Lit(box, _spread(passed.reshape(count, count))))
+    return out
+
+
+def _elsewhere(train: SequentialTrain, medium: Medium, uv: Array, parts: Parts, count: int, losses: Losses) -> LineIrradiance:
+    """The integral over light in separate parts, outside ``parts.known``."""
+
+    shape = parts.shape(count)
+    pitch, issues = parts.box.pitch(np.array(shape)), Issues()
+    sides = [lo + (np.arange(n) + 0.5) * step for lo, n, step in zip(parts.box.lo, shape, pitch, strict=True)]
+    marked = parts.cells[np.ix_(*[(np.arange(n) * m // n) for n, m in zip(shape, parts.cells.shape, strict=True)])]
+    skip = np.zeros(shape, dtype=bool)
+    if parts.known is not None:
+        inside = [(x >= lo) & (x <= hi) for x, lo, hi in zip(sides, parts.known.lo, parts.known.hi, strict=True)]
+        skip = inside[0][:, None] & inside[1]
+
+    def trace(rows: NDArray[np.intp]) -> Rays:
+        i, j = np.unravel_index(rows, shape)
+        return _reverse(train, medium, uv, np.column_stack((sides[0][i], sides[1][j])), losses.interfaces)
+
+    rows = np.flatnonzero(marked & ~skip)
+    if not rows.size:
+        nothing = Issues(numerical={"PUPIL_NOT_SAMPLED": "no sample falls into a separate part of the light"})
+        return LineIrradiance(0.0, 0.0, Tally(0, 0, ()), 0, nothing)
+    _, power, rays = _follow(trace, rows, shape, losses, skip.ravel())
+    return _summed(train, medium, power, rays, pitch, len(rays.loss), losses, issues)
+
+
+def total_irradiance(train: SequentialTrain, medium: Medium, uv: Array, found: Found, count: int, losses: Losses) -> LineIrradiance:
+    """The integral over all light that ``direction_box`` found (not ``found.dark``). The light of ``found.box`` and the light elsewhere have a
+    grid each."""
+
+    known = found.parts.known if found.parts is not None else None
+    rows = [irradiance(train, medium, uv, found.box, count, losses, found.lit, known)] if found.box is not None else []
+    if found.parts is not None:
+        rows.append(_elsewhere(train, medium, uv, found.parts, count, losses))
+    out = rows[0]
+    if len(rows) > 1:
+        a, b = rows
+        tally = Tally(a.tally.launched + b.tally.launched, a.tally.passed + b.tally.passed, a.tally.lost + b.tally.lost)
+        issues = Issues(a.issues.model | b.issues.model, a.issues.numerical | b.issues.numerical)
+        out = LineIrradiance(a.projected_sr + b.projected_sr, a.clear_sr + b.clear_sr, tally, a.traced + b.traced, issues, a.lit)
+    if found.unseen_sr > _UNSEEN_LIMIT * out.clear_sr:
+        out.issues.numerical["PUPIL_SEARCH_OPEN"] = (
+            f"light of up to {found.unseen_sr:.2g} sr from other directions cannot be excluded, beside {out.clear_sr:.3g} sr that were found")
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ total blockage
@@ -890,5 +1078,6 @@ def _dark_cells(train: SequentialTrain, medium: Medium, frame: FieldFrame, centr
     return dark
 
 
-__all__ = ["Box", "Chief", "EntrancePupil", "Found", "Issues", "LineIrradiance", "LineTransfer", "Lit", "Losses", "Tally", "arriving",
-           "blocked_by", "chief_ray", "direction_box", "entrance_pupil", "focal_length", "irradiance", "launch_box", "line_transfer"]
+__all__ = ["Box", "Chief", "EntrancePupil", "Found", "Issues", "LineIrradiance", "LineTransfer", "Lit", "Losses", "Parts", "Tally",
+           "arriving", "blocked_by", "chief_ray", "direction_box", "entrance_pupil", "focal_length", "irradiance", "launch_box", "line_transfer",
+           "total_irradiance"]

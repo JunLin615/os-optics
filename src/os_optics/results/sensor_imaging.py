@@ -49,10 +49,10 @@ from .pupil_transfer import (
     direction_box,
     entrance_pupil,
     focal_length,
-    irradiance,
     launch_box,
     launch_frame,
     line_transfer,
+    total_irradiance,
 )
 from .quantity import modeled, unavailable
 from .radiometry import _model_limits, _RunRequest
@@ -314,13 +314,13 @@ def _irradiance(ready: _Ready, item: _Field, level: _Level) -> None:
             continue
         for k, medium in enumerate(ready.media):
             found = _light(ready, item, level, k, i)
-            if found is None or found.box is None:
+            if found is None or found.dark:
                 nothing = Issues(numerical={PUPIL_NOT_FOUND: "no sampled direction reaches this sensor point" if found is not None else
                                             "clear apertures or absorbers stop all of the field's light"})
                 _merge(issues, nothing, f"{medium.wavelength_nm:g} nm")
                 colours.append((None, nothing))
                 continue
-            row = irradiance(train, medium, chief.uv, found.box, level.samples, ready.losses, found.lit)
+            row = total_irradiance(train, medium, chief.uv, found, level.samples, ready.losses)
             if row.lit is not None:  # the next density needs rays only beside this one's light
                 item.reverse[k, i] = found._replace(lit=row.lit)
             light.append(row)
