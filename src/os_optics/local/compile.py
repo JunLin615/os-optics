@@ -216,6 +216,7 @@ the same medium on both sides (a ``BeamSplitterInteraction``) is refused with it
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, localcontext
 from typing import Any
@@ -900,6 +901,29 @@ def surrounding_id(material_id: str) -> str | None:
     if material_id == VACUUM:
         return ENGINE_VACUUM
     return None
+
+
+def in_air(name: str | None) -> bool:
+    """Whether the ``medium`` a source or an observation plane states is the Project's environment (absent, ``air`` or ``AIR``)."""
+
+    return name is None or name in (ENGINE_AIR, AIR)
+
+
+def engine_medium(name: str | None, project: Any, materials: Iterable[str]) -> str | None:
+    """The Engine id of the medium a source or an observation plane states: ``air`` for none, ``air`` or ``AIR``; an Engine id
+    of ``materials`` (those of the compiled elements) as it is; else the material of that ``material_id`` the Project declares or,
+    when it declares none, the catalog's. ``None``: no element of the Project has the medium."""
+
+    if in_air(name):
+        return ENGINE_AIR
+    known = set(materials)
+    if name in known:
+        return name
+    if name == VACUUM:
+        return ENGINE_VACUUM if ENGINE_VACUUM in known else None
+    declared = name in {m.material_id for m in project.model_materials or ()}
+    found = f"{PROJECT_MATERIAL_PREFIX if declared else CATALOG_MATERIAL_PREFIX}{name}"
+    return found if found in known else None
 
 
 def environment_air(environment: PropagationEnvironmentV1 | None = None) -> MaterialOpticalModel:

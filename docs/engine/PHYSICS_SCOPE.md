@@ -587,6 +587,28 @@ local runtime's coating / element angle ranges) judge the chief ray; a pupil
 ray beyond the grazing limit or an Engine coating table is retired, not
 reported.
 
+### Sources and observation planes inside a medium
+
+A source component and an observation plane may state `medium`, the `material_id` of an element they lie in: an emitter in a cover
+glass or an encapsulation, an object or a detector in immersion oil, the flat of a solid immersion lens. Without it (or with `air`) they lie in the
+Project's environment. The source's waist, divergence and angular law are those in its medium, and its light leaves the element by the
+laws of its faces. A liquid is an element like any other: a `SURFACE_SEQUENCE` with the liquid's material.
+
+* Refused before the run (`PROJECT_INVALID`): a medium no element has, and a source outside every body of its medium. A source or plane
+  inside a crystal (`BIREFRINGENT_MEDIUM_UNSUPPORTED`) or a gradient-index medium (`GRADIENT_INDEX_UNSUPPORTED`) is refused too. A source inside
+  an element that states no medium ends at the first face (`MEDIUM_MISMATCH`).
+* The faces of an element that have the medium on one side, each facing the others, enclose it (`scene/enclosed.py`). Light in it past a
+  face's clear aperture is the element's edge loss, as for light that entered through a face.
+* The side of an element is not a surface. Light still in the element its source stands in, whose next optical surface is not one of that
+  element's, ends (`LEFT_THROUGH_SIDE`, sink `TERMINATED_OUT_OF_MODEL`, one `OUT_OF_MODEL_SCOPE` warning): its fate is unknown, so a plane it might
+  reach has no known total. This includes light a face reflected totally. State the side as surfaces of the element where it matters.
+* The object-side pupil of a system aperture uses the index of the source's medium for `OBJECT_NA` and `ENTRANCE_PUPIL_DIAMETER`.
+  `FLOAT_BY_STOP`, `IMAGE_F_NUMBER`, the paraxial analysis, a cavity's `source_id` injection and prescription export take an object in air and
+  refuse such a source.
+
+References: `tests/test_light_inside_media.py`: Snell's law and the Fresnel loss at a plane face (1e-12), the centre of a sphere (rays undeviated, waist
+`n` times as wide), its aplanatic point (`sin` ratio `n`, 1e-12), and the escape cone of an isotropic emitter through a flat face and a dome (0.5 %).
+
 ### Numerical failure modes
 
 Parallel/near-parallel ray-plane (`GRAZING_INCIDENCE`), tangent sphere hits
@@ -4081,7 +4103,7 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   merging paths.
 * Termination reasons: `ESCAPED, CLIPPED, ABSORBED, DETECTED, OUTSIDE_ACCEPTANCE, BLOCKED_BY_BACK_SIDE, MAX_INTERACTIONS,
   ZERO_POWER, GRAZING_INCIDENCE, MEDIUM_MISMATCH, MATERIAL_OUT_OF_RANGE, COATING_OUT_OF_RANGE, DEGENERATE_SURFACE,
-  TRACE_BUDGET, ANNULAR_BEAM_NOT_FOLLOWED, TRUNCATED_BEAM_NOT_FOLLOWED, ND_UNCOATED_REGION, FARADAY_RESPONSE_UNAVAILABLE`
+  TRACE_BUDGET, LEFT_THROUGH_SIDE, ANNULAR_BEAM_NOT_FOLLOWED, TRUNCATED_BEAM_NOT_FOLLOWED, ND_UNCOATED_REGION, FARADAY_RESPONSE_UNAVAILABLE`
   (`TRUNCATED_BEAM_NOT_FOLLOWED` is no longer produced, and `ANNULAR_BEAM_NOT_FOLLOWED` only where no pupil ray passes beside
   an obstruction: a beam whose power is not computed goes on as geometry and ends where the geometry does, with
   `final_power_W` null; `COATING_OUT_OF_RANGE`, `ND_UNCOATED_REGION`, `FARADAY_RESPONSE_UNAVAILABLE` and

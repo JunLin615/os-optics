@@ -121,6 +121,12 @@ def aoi_guard(cfg: NumericalConfig, paths: PacketOperations, accounting: TraceAc
     return None
 
 
+#: What to do about a medium mismatch: at the first surface light meets from its source, and behind another.
+START_MEDIUM_ACTION = ("state the medium the source lies in (medium of the source: the material_id of the element around it, or air), "
+                       "or move it out of the element")
+MEDIA_ACTION = "fix the media on the two sides of the surfaces (overlapping or missing solids)"
+
+
 def side(pk: _Packet, surf: SurfaceG, h: Hits) -> tuple[bool, NDArray[np.bool_]]:
     """(chief arrives from positive side, per-ray mask of rays on the same side as the chief)."""
     dn = dot(pk.d, h.normal)
@@ -315,7 +321,7 @@ class Interfaces:
             self.accounting.issue(make_issue(ErrorCode.MEDIUM_MISMATCH, Status.FAIL,
                                    f"ray is in medium {pk.medium!r} but the surface expects {med_from!r} on this side",
                                    location=f"surface:{surf.surface_id}", tracked_medium=pk.medium, expected_medium=med_from,
-                                   suggested_action="fix the media on the two sides of the surfaces (overlapping or missing solids)"))
+                                   suggested_action=MEDIA_ACTION if any(not step.startswith("observation/") for step in pk.lineage) else START_MEDIUM_ACTION))
             self.paths.end_event(pk, "medium_mismatch")
             pk.alive[:] = False
             return MEDIUM_MISMATCH

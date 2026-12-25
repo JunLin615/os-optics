@@ -59,6 +59,10 @@ RETARDANCE_UNAVAILABLE = "RETARDANCE_UNAVAILABLE"
 # the chief ray's followed order at a diffractive face does not propagate
 DIFFRACTIVE_ORDER_NOT_FOLLOWED = "DIFFRACTIVE_ORDER_NONPROPAGATING"
 
+# light of a source inside an element that meets none of the element's faces: it leaves the element through its side, which the scene
+# does not describe (ground, painted, polished or in its mount), so where it goes is not known
+LEFT_THROUGH_SIDE = "LEFT_THROUGH_SIDE"
+
 # the beam met a diffraction grating: its light goes on in the orders' branches
 GRATING_ORDERS = "GRATING_ORDERS"
 
@@ -156,7 +160,7 @@ TERMINATION_SINKS = {
     NOT_ACCEPTED: SINK_OUTSIDE_ACCEPTANCE, ANNULUS_NOT_FOLLOWED: SINK_TERMINATED_OUT_OF_MODEL,
     TRUNCATED_NOT_FOLLOWED: SINK_TERMINATED_OUT_OF_MODEL, ND_UNCOATED: SINK_TERMINATED_OUT_OF_MODEL,
     FARADAY_UNAVAILABLE: SINK_TERMINATED_OUT_OF_MODEL, RETARDANCE_UNAVAILABLE: SINK_TERMINATED_OUT_OF_MODEL,
-    DIFFRACTIVE_ORDER_NOT_FOLLOWED: SINK_UNTRACED_DIFFRACTION_ORDERS,
+    DIFFRACTIVE_ORDER_NOT_FOLLOWED: SINK_UNTRACED_DIFFRACTION_ORDERS, LEFT_THROUGH_SIDE: SINK_TERMINATED_OUT_OF_MODEL,
 }
 
 #: Sinks of power whose further fate the trace does not know: it may still reach any observation plane (the trace budget,

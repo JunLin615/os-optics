@@ -90,6 +90,10 @@ Give either `rotation` with a nonzero axis and an angle in degrees, or `quaterni
 Use the design frame for components and free planes, and the device's local frame for attached planes.
 Add `position_mm` to move the origin as well. To turn an object relative to its current pose, use `transform`.
 
+A source or an observation plane inside an element, such as an emitter in a cover glass or a detector in immersion oil,
+states that element's material as `"medium": "N-BK7"`. Without it, the light starts and ends in air. Model a liquid as an
+element with the liquid's material.
+
 Run the revised design while keeping the original Project. `os-optics project update --help` lists all operations.
 
 ```bash

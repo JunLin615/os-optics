@@ -225,7 +225,7 @@ from ..validation.scope import CAVITY_METRIC_UNITS, CAVITY_METRICS
 from .catalog import load_project
 from .cavity_build_up import (CHANNELS, MAX_MODE_ORDER, MAX_SCAN_POINTS, TARGET_KEYS, Coupler, judge, lg_fractions, mode_fractions, steady_state,
                               sum_left, swept_extremes, unresolved_bounds, unresolved_fraction)
-from .compile import AIR, VACUUM, CompiledElement, Matrix, _media, _multiply, reflecting_surface, surrounding_index
+from .compile import AIR, VACUUM, CompiledElement, Matrix, _media, _multiply, in_air, reflecting_surface, surrounding_index
 from .lowering import source_polarization
 from .paraxial import (DEFAULT_TILT_RAD, LATERAL_TOLERANCE_MM, NM_TO_MM, REQUEST_INVALID, SECTIONS, ParaxialError, _angle, _axis_path, _dot, _in_frame,
                        _lateral, _lay_out, _local_axes, _number, _Placed, _refuse, coaxial_tolerance)
@@ -1696,6 +1696,9 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
     blank = {"source_id": source_id, "power_w": None, "emitted_w": None if model.power_w is None else float(model.power_w), "linewidth_Hz": None,
              "pulsed": False, "m2": 1.0, "q": None, "field": None, "degree_of_polarization": 1.0,
              "arrival": {"emitted_W": None if model.power_w is None else float(model.power_w), "arriving_W": None, "path_ids": [], "lineage": [], "met": []}}
+    if not in_air(component.medium):
+        return {**blank, "problem": (CAVITY_SOURCE_UNSUPPORTED, f"source {source_id!r} starts inside an element, in {component.medium!r}: the injection "
+                                     "takes a beam that arrives through air; state power_w and input_beam instead")}
     if model.model_kind != "GAUSSIAN_BEAM" or model.wavelength_nm is None or model.power_w is None:
         return {**blank, "problem": (CAVITY_SOURCE_UNSUPPORTED, f"source {source_id!r} is not a single-line Gaussian beam (wavelength_nm and power_w): "
                                      "the injection takes one line; state power_w instead for one line of it")}

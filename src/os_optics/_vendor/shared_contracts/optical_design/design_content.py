@@ -150,7 +150,9 @@ class ObservationV1(OmitAbsentFields, StrictContractModel):
                                                "inside it. Beams crossing the plane outside the active area pass on unchanged (they "
                                                "are reported as crossings outside the active area). Without an `aperture` the whole "
                                                "infinite plane absorbs.")
-    medium: OpenSciId = "air"
+    medium: OpenSciId = Field("air", description="The medium the plane lies in: 'air' for the Project's environment; for a plane inside an "
+                                                 "element (a detector in immersion oil, a plane in a glass block) the material_id of that "
+                                                 "element's medium.")
     detection: DetectionV1 | None = Field(
         None, description="A detector on this plane (its sensitive face) and, optionally, a lock-in measurement of modulated "
                           "light: photocurrent, noise and SNR of the light the plane counts (detection.DetectionV1).")

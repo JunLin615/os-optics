@@ -23,6 +23,7 @@ import pytest
 
 from declared_helpers import declared_component, nbk7, sequence, surface, with_models
 from local_helpers import AGAINST_X, ALONG_X, plane, project, source
+
 from os_optics.cli import main as cli_main
 from os_optics.local import json_api
 from os_optics.local.cavity import CavityError, cavity_analysis
@@ -504,6 +505,11 @@ def test_a_source_behind_the_first_mirror_feeds_the_cavity_with_its_power_and_li
     beside = _analyse(_fed((-80.0, 1.0, 0.0)), {"source_id": "S", "beam": "SOURCE"})  # (1 mm off the axis, behind the mirror)
     assert "1 mm off the cavity's axis" in beside.arrays["injection"]["source_problem"]["message"]
     assert _value(beside, "injected_power_W") == POWER  # (its light still arrives at the mirror: the trace carries its power)
+    slab = {"model_id": "slab", "model": sequence([surface(1, "0", clear="10"), surface(2, "10", clear="10")], ["N-BK7"], edge="12")}
+    inside = {**source("S", (-80.0, 0.0, 0.0), wavelength_nm=LAMBDA_NM, waist_mm=0.3, power_w=POWER), "medium": "N-BK7"}
+    immersed = cavity("500", "500", 300.0, extra=(inside, declared_component("G", "window", "slab", (-85.0, 0.0, 0.0), ALONG_X)), models=(slab,),
+                      materials=[nbk7()])
+    assert "starts inside an element" in _analyse(immersed, {"source_id": "S", "beam": "SOURCE"}).arrays["injection"]["source_problem"]["message"]
     within = _analyse(_fed((80.0, 0.0, 0.0)), {"source_id": "S", "beam": "SOURCE"})  # (between the mirrors)
     assert within.quantity("injected_power_W").state.value == "OUT_OF_MODEL_SCOPE" and "inside the cavity" in within.quantity("injected_power_W").message
     assert within.arrays["injection"]["traced_arrival"]["not_arriving"] and within.arrays["injection"]["traced_arrival"]["arriving_W"] == 0.0

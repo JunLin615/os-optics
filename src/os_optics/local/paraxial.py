@@ -108,7 +108,7 @@ from .._vendor.shared_contracts.optical_design import OpticalRoleV1
 from ..contracts.materials import UniaxialMaterial
 from ..math.exact_trig import asin
 from .catalog import load_project
-from .compile import IDENTITY, PARAXIAL_SURFACE_NOT_SUPPORTED, CompiledElement, Matrix, ParaxialSurfaceNotSupported, _multiply, paraxial_matrix, reflecting_surface, reflector_vertex_z_mm, surrounding_index
+from .compile import IDENTITY, PARAXIAL_SURFACE_NOT_SUPPORTED, CompiledElement, Matrix, ParaxialSurfaceNotSupported, _multiply, in_air, paraxial_matrix, reflecting_surface, reflector_vertex_z_mm, surrounding_index
 from .lowering import lower_project
 
 class ParaxialErrorCode(StrEnum):
@@ -871,6 +871,9 @@ def _lay_out(project: Any, ids: Sequence[str], wavelength_nm: float, axis: str |
         source = components.get(source_id)
         if source is None or source.optical_role is not OpticalRoleV1.SOURCE or source.source_model is None:
             raise _refuse(COMPONENT_UNKNOWN, f"no source {source_id!r} in the Project", "source_id")
+        if not in_air(source.medium):
+            raise _refuse(REQUEST_INVALID, f"source {source_id!r} starts inside an element, in {source.medium!r}: the paraxial analysis takes "
+                          "an object in air (a run traces the light from inside the element)", "source_id")
         if source.source_model.model_kind != "GAUSSIAN_BEAM":
             raise _refuse(REQUEST_INVALID, f"source {source_id!r} is an extended emitter, which has no output beam waist: "
                           "leave source_id out for the elements' own paraxial solution", "source_id")
