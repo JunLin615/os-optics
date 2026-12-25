@@ -149,6 +149,14 @@ def test_parts_that_are_smaller_than_the_first_squares_are_found(monkeypatch):
     assert light.issues.clean and light.clear_sr == pytest.approx(math.pi * (0.05**2 + 2.5e-3**2 + 4e-3**2), rel=1e-3)
 
 
+@pytest.mark.parametrize("size", [1e-2, 5e-4, 1e-5])
+def test_light_in_several_small_parts_where_the_search_starts_is_not_lost(monkeypatch, size):
+    train, medium = _pretend(monkeypatch, (0.3, 0.1, size), (0.3 + 4 * size, 0.1, size))
+    found = pt.direction_box(train, medium, np.zeros(2), _around(0.3 + 2 * size, 0.1, 3.5 * size))
+    light = pt.total_irradiance(train, medium, np.zeros(2), found, 257, LOSSLESS)
+    assert light.issues.clean and light.clear_sr == pytest.approx(2 * math.pi * size**2, rel=5e-3)
+
+
 def test_light_that_cannot_be_excluded_is_a_numerical_reason(monkeypatch):
     train, medium = _pretend(monkeypatch, (0.3, 0.1, 0.05))
     monkeypatch.setattr(pt, "_open_squares", lambda train, medium, uv, heights, squares, side: (np.ones(len(squares), dtype=bool), 0))

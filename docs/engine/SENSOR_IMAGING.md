@@ -77,7 +77,7 @@ left, or until light that all these rays missed would be negligible. Light the s
 when four squares measure less than 1e-3 of the light found. The kept squares are integrated on a grid of their own, finer than the
 requested one where they fill a small part of their box. The survey finds all of the light when the field has none to start from, or light in several parts.
 
-The survey takes about 200 000 rays at most. If squares are still open then, and light of four of them would exceed 5e-3 of the light found,
+The survey starts no further division once it has taken 200 000 rays. If squares are still open then, and light of four of them would exceed 5e-3 of the light found,
 the irradiance is `UNAVAILABLE` with `PUPIL_SEARCH_OPEN`. More `pupil_samples` do not help. This can happen where rays run along a face or beside a critical angle.
 
 **Transfer.** Let `q` label a ray on a plane across the incoming light, `p = n(d·u, d·v)` be its direction cosines on the

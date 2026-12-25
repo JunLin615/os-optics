@@ -97,8 +97,10 @@ _SURVEY_PLACE = np.array([0.4142, 0.2679])
 _GRAZING = 1e-12
 #: Rows of square indices are this far apart in the key of a square.
 _ROW = 1 << 32
-#: Depth of the grid on which the squares with separate light are kept, and the most samples across the finer grid that integrates them.
+#: Least depth of the grid on which the squares with separate light are kept, and how many of them the light must span at least. Then the
+#: most samples across the finer grid that integrates them.
 _PARTS_SPLITS = 4
+_PARTS_CELLS = 32
 _PARTS_SAMPLES = 2049
 
 
@@ -810,8 +812,9 @@ def _touching(squares: NDArray[np.int64], lit: NDArray[np.int64]) -> NDArray[np.
 
 
 def _survey(train: SequentialTrain, medium: Medium, uv: Array, known: Box | None, light: float) -> tuple[Parts | None, float, int]:
-    """Look for light at a sensor point outside ``known``, which holds ``light`` (sr). Returns it, the size of light that can have escaped,
-    and the rays traced.
+    """Look for light at a sensor point outside ``known``. Returns it, the size of light that can have escaped, and the rays traced.
+
+    ``light`` is the size (sr) of the light that the caller has seen. It lies in ``known``, or is found again here where that is ``None``.
 
     Squares of directions that are not certainly dark get a ray through the lens. Those beside light are kept, and the others are quartered
     until light that all rays missed would be too small to matter: light the size of a few squares rarely lies between their rays."""
@@ -836,8 +839,9 @@ def _survey(train: SequentialTrain, medium: Medium, uv: Array, known: Box | None
         kept.append((level, squares[beside]))
         squares = squares[~beside]
         unseen = _UNSEEN_SQUARES * side**2
-        if light + found > 0.0:
-            enough = unseen <= _UNSEEN_SHARE * (light + found)
+        seen = max(light, found) if known is None else light + found
+        if seen > 0.0:
+            enough = unseen <= _UNSEEN_SHARE * seen
         else:
             enough = level >= _BLIND_SPLITS
         if enough or not len(squares) or traced > _SURVEY_RAYS or side < _LEAST_SIDE:
@@ -847,18 +851,21 @@ def _survey(train: SequentialTrain, medium: Medium, uv: Array, known: Box | None
     if not found:
         return None, unseen, traced
     kept.append((level, squares))
-    marked, side = np.concatenate([some for at, some in kept if at == 0]), 2.0 / _SURVEY
-    for level in range(1, _PARTS_SPLITS + 1):  # the dark squares beside light would only take samples of the integral
-        marked, side = _quartered(marked), 0.5 * side
-        unclear, rays = _open_squares(train, medium, uv, heights, marked, side)
-        marked, traced = np.concatenate((marked[unclear], *[some for at, some in kept if at == level])), traced + rays
-    marked = np.concatenate((marked, *[some >> (at - _PARTS_SPLITS) for at, some in kept if at > _PARTS_SPLITS]))
-    cells = np.zeros((_SURVEY << _PARTS_SPLITS,) * 2, dtype=bool)
-    cells[marked[:, 0], marked[:, 1]] = True
-    cells = _spread(cells)
-    rows, columns = (np.flatnonzero(cells.any(axis=k)) for k in (1, 0))
-    pitch, ends = 2.0 / len(cells), np.array([[rows[0], columns[0]], [rows[-1] + 1, columns[-1] + 1]])
-    return Parts(Box(*(ends * pitch - 1.0)), cells[rows[0]:rows[-1] + 1, columns[0]:columns[-1] + 1], known), unseen, traced
+    marked, side, level = np.concatenate([some for at, some in kept if at == 0]), 2.0 / _SURVEY, 0
+    while True:  # the dark squares beside light would only take samples of the integral
+        everything = np.concatenate((marked, *[some >> (at - level) for at, some in kept if at > level]))
+        first, last = everything.min(axis=0) - 1, everything.max(axis=0) + 2
+        if level >= _PARTS_SPLITS and ((last - first).max() >= _PARTS_CELLS or side < _LEAST_SIDE):
+            break
+        marked, side, level = _quartered(marked), 0.5 * side, level + 1
+        if len(marked):
+            unclear, rays = _open_squares(train, medium, uv, heights, marked, side)
+            # Some of them hold light. If the estimate calls all of them dark, it is wrong.
+            marked, traced = marked[unclear] if unclear.any() else marked, traced + rays
+        marked = np.concatenate((marked, *[some for at, some in kept if at == level]))
+    cells = np.zeros(last - first, dtype=bool)
+    cells[tuple((everything - first).T)] = True
+    return Parts(Box(first * side - 1.0, last * side - 1.0), _spread(cells), known), unseen, traced
 
 
 def direction_box(train: SequentialTrain, medium: Medium, uv: Array, start: Box | None = None) -> Found:
@@ -873,9 +880,9 @@ def direction_box(train: SequentialTrain, medium: Medium, uv: Array, start: Box 
     openings, whole = train.openings, Box(np.array([-1.0, -1.0]), np.array([1.0, 1.0]))
     found = _search(lambda c: trace(openings, c), whole, start) if start is not None else Found(None, Tally(0, 0, ()), 0)
     known, light = None, 0.0
-    if found.box is not None and found.closed and found.lit is not None and found.lit.one_part:
-        known = found.lit.box
-        light = found.tally.passed * float(np.prod(known.pitch(len(found.lit.cells))))
+    if found.lit is not None:
+        light = found.tally.passed * float(np.prod(found.lit.box.pitch(len(found.lit.cells))))
+        known = found.lit.box if found.closed and found.lit.one_part else None
     parts, unseen, traced = _survey(openings, medium, uv, known, light)
     found = found._replace(box=None if known is None else found.box, traced=found.traced + traced, unseen_sr=unseen)
     found = _confirm(train, trace, found)
