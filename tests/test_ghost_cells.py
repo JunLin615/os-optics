@@ -1,0 +1,268 @@
+"""The proof behind the ghost analysis's power bound (``os_optics.results.ghost_cells``): the bound covers all the light of a fast
+lens, counted here ray by ray.
+
+References computed here, independently of the Engine:
+
+* a Monte Carlo of a biconvex singlet: rays drawn from the beam's Gaussian distribution, traced through two spheres written out
+  below with each ray's own polarization and Fresnel coefficients, their power counted by the number of reflections;
+* rays drawn at random inside each cell and traced through the surfaces one by one: every one has to stay within the radius and
+  the angle the cell claims, and no surface a ray meets may be one its cell is said to miss.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from os_optics.contracts.request import ValidationRequest
+from os_optics.errors.status import Status
+from os_optics.local import run_optical_project
+from os_optics.math.vectors import dot, norm, normalize
+from os_optics.optics.gaussian import GState
+from os_optics.optics.materials.library import MaterialLibrary
+from os_optics.optics.surfaces import reflect_dir, refract
+from os_optics.optics.surfaces.geometry import intersect
+from os_optics.results import ghost_cells as cells_of
+from os_optics.results import load_run
+from os_optics.scene.lower import lower_scene
+from test_ghosts import LINE, _ghost_project, _nbk7, _prescription
+
+WL = 587.5618
+RADIUS, THICKNESS, SEMI, MOUNT = 31.0, 7.0, 10.0, 10.5  # a biconvex N-BK7 singlet of f / 1.5
+EPS = 1e-9
+
+
+def _run(text: str, waist_mm: float, **kwargs):
+    return load_run(run_optical_project(_ghost_project(text, waist_mm=waist_mm, **kwargs)))
+
+
+# ------------------------------------------------------------------------------------------------- a ray count of the singlet
+
+
+def _sphere(o, d, center_x, sign):
+    """The hit of rays with the sphere about ``(center_x, 0, 0)``: ``sign`` -1 the face toward -x, +1 the one toward +x."""
+    rel = o - np.array([center_x, 0.0, 0.0])
+    b = np.sum(rel * d, axis=1)
+    disc = b * b - (np.sum(rel * rel, axis=1) - RADIUS * RADIUS)
+    root = np.sqrt(np.maximum(disc, 0.0))
+    for t in (-b - root, -b + root):
+        p = o + t[:, None] * d
+        good = (disc > 0.0) & (t > 1e-9) & (np.sign(p[:, 0] - center_x) == sign)
+        if good.mean() > 0.5:
+            return p, (p - np.array([center_x, 0.0, 0.0])) / RADIUS, good
+    raise AssertionError("no face ahead")
+
+
+def _fresnel(d, normal, field, n1, n2):
+    """Reflectance, and the directions and fields behind, of rays with the unit complex fields ``field``."""
+    n = np.where((np.sum(d * normal, axis=1) > 0.0)[:, None], -normal, normal)
+    ci = -np.sum(d * n, axis=1)
+    st = n1 / n2 * np.sqrt(np.maximum(1.0 - ci * ci, 0.0))
+    ct = np.sqrt((1.0 - st * st).astype(complex))
+    s = np.cross(d, n)
+    length = np.linalg.norm(s, axis=1)
+    s = np.where((length > 1e-12)[:, None], s / np.maximum(length, 1e-300)[:, None], np.array([0.0, 1.0, 0.0]))
+    rs, rp = (n1 * ci - n2 * ct) / (n1 * ci + n2 * ct), (n2 * ci - n1 * ct) / (n2 * ci + n1 * ct)
+    ts, tp = 1.0 + rs, n1 / n2 * (1.0 + rp)
+    back = d + 2.0 * ci[:, None] * n
+    on = n1 / n2 * d + (n1 / n2 * ci - ct.real)[:, None] * n
+    es, ep = np.sum(field * s, axis=1), np.sum(field * np.cross(d, s), axis=1)
+
+    def out(direction, a, b):
+        e = (a * es)[:, None] * s + (b * ep)[:, None] * np.cross(direction, s)
+        size = np.sqrt(np.sum(np.abs(e) ** 2, axis=1))
+        return e / np.maximum(size, 1e-300)[:, None], size * size
+
+    e_back, reflectance = out(back, rs, rp)
+    e_on, _ = out(on / np.linalg.norm(on, axis=1)[:, None], ts, tp)
+    return np.where(st >= 1.0, 1.0, reflectance), back, e_back, on / np.linalg.norm(on, axis=1)[:, None], e_on
+
+
+def _counted(waist: float, bounces: int, rays: int = 40000) -> tuple[float, list[float]]:
+    """(the power that passes beside the lens, the power reflected at each ray's ``k``-th reflection inside it, k = 1, 2, ...),
+    relative to a collimated beam's of the radius ``waist``."""
+    rng = np.random.default_rng(33)
+    y, z = rng.normal(0.0, waist / 2.0, (2, rays))
+    beside = float(np.mean(y * y + z * z > MOUNT * MOUNT))
+    inside = y * y + z * z < SEMI * SEMI
+    o = np.stack([np.full(rays, -50.0), y, z], axis=1)[inside]
+    d = np.tile([1.0, 0.0, 0.0], (o.shape[0], 1))
+    field = np.tile([0.0, 1.0, 0.0], (o.shape[0], 1)).astype(complex)
+    power = np.full(o.shape[0], 1.0 / rays)
+    n_glass = _nbk7(WL)
+    p, normal, _ = _sphere(o, d, RADIUS, -1.0)
+    r, _, _, d, field = _fresnel(d, normal, field, 1.0, n_glass)
+    born = []  # (the front face's own reflection leaves for good)
+    power, o, face = power * (1.0 - r), p, 1.0
+    for _ in range(bounces):
+        p, normal, good = _sphere(o, d, RADIUS if face < 0.0 else THICKNESS - RADIUS, face)
+        good &= p[:, 1] ** 2 + p[:, 2] ** 2 < SEMI * SEMI  # (beyond, the light meets the lens's edge)
+        p, normal, d, field, power = p[good], normal[good], d[good], field[good], power[good]
+        r, d, field, _, _ = _fresnel(d, normal, field, n_glass, 1.0)
+        born.append(float(np.sum(power * r)))
+        power, o, face = power * r, p, -face
+    return beside, born
+
+
+@pytest.fixture(scope="module", params=(5.0, 7.0))
+def fast(request):
+    """A singlet of f / 1.5 whose Gaussian beam is not valid at its faces (the beam's waist radius in mm)."""
+    return request.param, _run(_prescription(RADIUS, -RADIUS, THICKNESS, 27.0, SEMI), request.param)
+
+
+def _upper(doc, line: str = LINE) -> float:
+    q = doc.quantity(line + "unlisted_power_upper_relative_to_line")
+    assert q.interval.kind.value == "PROVEN" and doc.completeness.proven
+    assert q.value <= q.interval.upper
+    return float(q.interval.upper)
+
+
+def test_the_bound_of_a_fast_singlet_is_proven_and_covers_every_ray(fast):
+    waist, results = fast
+    primary = next(p for p in results.result.paths if p.path_id == LINE[:-1])
+    assert primary.segments[-1].beam_radius_start_mm is None  # (its Gaussian model is not valid behind the lens)
+    beside, born = _counted(waist, 5)
+    for order in (1, 2, 3, 4):
+        doc = results.ghosts("image", {"max_bounce_order": order, "max_listed": 100, "convergence": False})
+        assert doc.arrays[LINE + "completeness"]["ghost_surface_meetings_with_sampled_angles"] == 0
+        # the light beside the lens and every reflection beyond the bounce order: the bound lies above them, far below the input
+        assert beside + born[order] <= _upper(doc) < 0.1
+
+
+def test_what_a_wider_enumeration_finds_stays_below_the_narrower_ones_bound(fast):
+    _waist, results = fast
+    requests = [{"max_bounce_order": order, "max_listed": listed, "convergence": False}
+                for order, listed in ((1, 1), (1, 100), (2, 2), (2, 100), (3, 100), (4, 100))]
+    docs = [results.ghosts("image", request) for request in requests]
+    bounds = [_upper(doc) for doc in docs]
+    assert bounds[1] <= bounds[0] and bounds[3] <= bounds[2] and bounds[1] >= bounds[3] >= bounds[4] >= bounds[5]
+    for i, narrow in enumerate(docs):
+        known = {tuple(row["bounce_surfaces"]) for row in narrow.arrays[LINE + "ghosts"]}
+        for wide in docs[i + 1:]:
+            if not known <= {tuple(row["bounce_surfaces"]) for row in wide.arrays[LINE + "ghosts"]}:
+                continue  # (its own list is cut short: it leaves out a ghost the narrower one lists)
+            rows = [row for row in wide.arrays[LINE + "ghosts"] if tuple(row["bounce_surfaces"]) not in known]
+            ends = [float(wide.quantity(f"{LINE}{row['path_id']}.{'end_' if row['direction'] == 'BACKWARD' else ''}power_relative_to_line").value)
+                    for row in rows]
+            rest = float(wide.quantity(LINE + "unlisted_power_upper_relative_to_line").value)
+            assert math.fsum([*ends, rest]) <= bounds[i] * (1.0 + EPS)
+
+
+# ------------------------------------------------------------------------------------------------- the cells hold their rays
+
+
+def _scene(text: str):
+    results = _run(text, 3.0)
+    validated = ValidationRequest.model_validate(results.request)
+    cfg = validated.configuration.numerical
+    scene, _ = lower_scene(validated.project, cfg, MaterialLibrary(validated.project.materials, cfg))
+    return {s.surface_id: s for s in scene.surfaces}, cfg
+
+
+def _aspheric() -> str:
+    return "\n".join(line.replace("STANDARD", "EVENASPH").replace(",,,,,,yes", ",-0.8,2e-5,-1e-8,,,yes") if line.startswith("1,") else
+                     line.replace("STANDARD", "EVENASPH").replace(",,,,,,", ",-1.5,-1e-5,,,,") if line.startswith("2,") else line
+                     for line in _prescription(RADIUS, -RADIUS, THICKNESS, 27.0, SEMI).split("\n"))
+
+
+def _turned(rng, d, angle):
+    """Directions at the angles ``angle`` from ``d``, on random sides."""
+    side = np.cross(d, normalize(rng.normal(size=d.shape), 0.0)[0])
+    side, _ = normalize(side, 0.0)
+    return np.cos(angle)[:, None] * d + np.sin(angle)[:, None] * side
+
+
+def _drawn(rng, cells):
+    """A ray inside each cell: a point within ``a`` of the centre's, a direction within ``b``."""
+    count = cells.a.size
+    offset = normalize(rng.normal(size=(count, 3)), 0.0)[0] * (cells.a * rng.random(count) ** 0.3)[:, None]
+    d = _turned(rng, cells.d, np.minimum(cells.b, 1.0) * rng.random(count) ** 0.3)
+    return cells.o + offset, d
+
+
+def _beam(waist_mm: float, z_mm: float):
+    axis = np.array([1.0, 0.0, 0.0])
+    q = complex(z_mm, math.pi * waist_mm * waist_mm / (WL * 1e-6))
+    return axis, GState(True, Status.PASS, None, "", WL, 1.0, q, q, 1.0, 1.0, np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0]))
+
+
+@pytest.mark.parametrize("text", (_prescription(RADIUS, -RADIUS, THICKNESS, 27.0, SEMI), _aspheric()), ids=("spheres", "aspheres"))
+@pytest.mark.parametrize("waist_mm, z_mm", ((4.0, 0.0), (0.0008, 10.0)), ids=("collimated", "diverging"))
+def test_a_ray_of_a_cell_stays_in_it_through_the_lens(text, waist_mm, z_mm):
+    surfaces, cfg = _scene(text)
+    front, rear = surfaces["LENS/L1-S1"], surfaces["LENS/L1-S2"]
+    n = _nbk7(WL)
+    axis, state = _beam(waist_mm, z_mm)
+    vertex = float(intersect(front, np.array([[-300.0, 0.0, 0.0]]), axis[None, :], cfg).t[0]) - 300.0
+    start = np.array([vertex - 5.0, 0.0, 0.0])
+    cells = cells_of.seed(cells_of.whole(1.0), start, axis, state, 5.0, None)
+    assert cells.total_W == pytest.approx(1.0 - math.exp(-2.0 * cells_of.REACH ** 2), rel=1e-12)
+    rng = np.random.default_rng(5)
+    repeat = np.repeat(np.arange(cells.a.size), 4)
+    rays = [np.take(getattr(cells, name), repeat, axis=0) for name in ("o", "d", "a", "b", "power_W", "share")]
+    cells = cells_of.LightCells(*rays, None)
+    o, d = _drawn(rng, cells)
+    held = 0
+    # in through the front face, reflected at the rear and the front face, out at the rear face
+    for surf, n1, n2, turn in ((front, 1.0, n, False), (rear, n, 1.0, True), (front, n, 1.0, True), (rear, n, 1.0, False)):
+        met = cells_of.meet(cells, surf, cfg)
+        h = intersect(surf, o, d, cfg)
+        both = met.placed & np.isfinite(h.t)
+        assert (norm(h.point - met.point)[both] <= met.e[both] + EPS).all()
+        assert (np.arccos(np.minimum(dot(h.normal, met.normal), 1.0))[both] <= met.psi[both] + 1e-7).all()
+        aoi, centre = (np.arccos(np.minimum(np.abs(dot(v, w)), 1.0)) for v, w in ((d, h.normal), (cells.d, met.normal)))
+        assert (np.abs(aoi - centre)[both] <= (cells.b + met.psi)[both] + 1e-7).all()
+        if turn:
+            out, holds = cells_of.reflected(cells, met, surf, cfg), np.ones(both.shape, dtype=bool)
+            d = reflect_dir(d, h.normal, cfg.zero_vector_tol)[0]
+        else:
+            out, holds = cells_of.refracted(cells, met, surf, n1, n2, cfg)
+            d = refract(d, h.normal, n1, n2, cfg.zero_vector_tol).d_out
+        both &= holds
+        assert (np.arccos(np.minimum(dot(d, out.d), 1.0))[both] <= out.b[both] + 1e-7).all()
+        # the ray starts no farther behind the centre's start, along it, than the cell says
+        assert (dot(h.point - met.point, out.d)[both] >= -out.back[both] - EPS).all()
+        out.keep(both)
+        cells, o, d, held = out, h.point[both], d[both], int(both.sum())
+    assert held > repeat.size // 4
+
+
+@pytest.mark.parametrize("text", (_prescription(RADIUS, -RADIUS, THICKNESS, 27.0, SEMI), _aspheric(), _prescription(None, 12.0, 2.0, 27.0, SEMI)),
+                         ids=("spheres", "aspheres", "plane and deep sphere"))
+def test_no_ray_meets_a_surface_its_cell_is_said_to_miss(text):
+    surfaces, cfg = _scene(text)
+    rng = np.random.default_rng(7)
+    count = 20000
+    for surf in (surfaces["LENS/L1-S1"], surfaces["LENS/L1-S2"]):
+        vertex = float(intersect(surf, np.array([[-300.0, 0.0, 0.0]]), np.array([[1.0, 0.0, 0.0]]), cfg).t[0]) - 300.0
+        o = np.array([vertex, 0.0, 0.0]) + rng.uniform(-1.0, 1.0, (count, 3)) * np.array([12.0, 14.0, 14.0])
+        d = _turned(rng, np.tile([1.0, 0.0, 0.0], (count, 1)) * rng.choice([-1.0, 1.0], count)[:, None], rng.uniform(0.0, 1.5, count))
+        length = rng.uniform(0.0, 30.0, count)
+        cells = cells_of.LightCells(o, d, rng.uniform(0.0, 0.5, count), rng.uniform(0.0, 0.1, count), np.ones(count), np.ones(count))
+        flagged = cells_of.may_meet(cells, surf, length, cfg)
+        for _ in range(8):
+            ray_o, ray_d = _drawn(rng, cells)
+            h = intersect(surf, ray_o, ray_d, cfg)
+            meets = np.isfinite(h.t) & h.inside & (dot(h.point - o, d) <= length)
+            assert flagged[meets].all()
+        assert 0.02 < flagged.mean() < 0.6  # (neither all of them nor none)
+
+
+def test_no_ray_returns_to_the_surface_its_cell_is_said_to_leave():
+    rng = np.random.default_rng(9)
+    for text in (_prescription(None, 12.0, 2.0, 27.0, SEMI), _aspheric()):
+        surfaces, cfg = _scene(text)
+        surf = surfaces["LENS/L1-S2"]
+        count = 20000
+        o = np.stack([np.full(count, -300.0), *rng.uniform(-7.0, 7.0, (2, count))], axis=1)
+        start = intersect(surf, o, np.tile([1.0, 0.0, 0.0], (count, 1)), cfg)
+        d = _turned(rng, np.tile([1.0, 0.0, 0.0], (count, 1)) * rng.choice([-1.0, 1.0], count)[:, None], rng.uniform(0.0, 1.5, count))
+        leaves = np.abs(dot(d, start.normal)) > 0.05
+        cells = cells_of.LightCells(start.point[leaves], d[leaves], np.full(int(leaves.sum()), 1e-6), np.full(int(leaves.sum()), 1e-3),
+                                    np.ones(int(leaves.sum())), np.ones(int(leaves.sum())), surf)
+        flagged = cells_of.may_return(cells)
+        h = intersect(surf, cells.o + 1e-6 * cells.d, cells.d, cfg)
+        returns = np.isfinite(h.t) & h.inside & (h.t > 1e-3)
+        assert flagged[returns].all() and not flagged.all()

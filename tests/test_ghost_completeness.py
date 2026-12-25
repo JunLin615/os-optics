@@ -21,13 +21,17 @@ import pytest
 from os_optics import ValidationRequest
 from os_optics import builders as B
 from os_optics.contracts import JonesVector, ProjectSnapshot
-from os_optics.contracts.materials import ConstantIndexMaterial
+from os_optics.contracts.materials import ConstantIndexLaw, ConstantIndexMaterial, UniaxialMaterial
 from os_optics.contracts.optics import SurfaceScatter
 from os_optics.errors.status import QuantityState
+from os_optics.local import run_optical_project
+from os_optics.results import load_run
 from os_optics.results.ghost_trace import SINK_REASONS
 from os_optics.results.model import RunResults
 from os_optics.optics.rays.tracer import UNKNOWN_FATE_SINKS
 from os_optics.validation import validate
+
+from test_gradient_index import grin_project
 
 WL = 633.0
 N_GLASS = 1.5
@@ -210,4 +214,65 @@ def test_powers_on_the_geometric_basis_state_their_sampling_resolution():
     assert relative.value == pytest.approx(r * r, rel=1e-9) and relative.convergence.resolution > 0.0
     # (the ghost and the primary share the same sampled share: their ratio is the Fresnel one; its resolution says how far apart
     # the two sampled powers may be)
-    assert not doc.completeness.proven and _bound(doc)[1] == "NOMINAL"
+    # behind the stops no Gaussian beam is valid: the bound follows the light in its cells, those that may pass the second stop
+    # counted whole
+    bound, kind = _bound(doc)
+    assert kind == "PROVEN" and doc.completeness.proven and passed * t * r ** 3 <= bound <= 1.5 * passed * t * r ** 3
+
+
+# ------------------------------------------------------------------------------------------------- converging light, annular beams, media
+
+
+@pytest.mark.parametrize("waist, ahead", ((1.0, 0.0), (0.004, 60.0)), ids=("collimated", "converging"))
+def test_the_two_surface_ghost_of_a_plate_is_the_product_of_its_fresnel_reflectances(waist, ahead):
+    """Collimated light, and light that converges with a far-field half angle of 0.05 rad towards a focus behind the plate:
+    the ghost over the primary is ``R1 R2`` at normal incidence, which the average over the beam's plane waves, each at its own
+    angle, meets within 1e-4."""
+    plate = B.window("W", thickness_mm=5.0, clear_radius_mm=9.0, material="g", position=(10.0, 0.0, 0.0))
+    doc = _results([_laser(waist_radius_mm=waist, waist_position_z_mm=ahead), plate], [_glass()]).ghosts("image")
+    line = _line(doc)
+    (row,) = [r for r in doc.arrays[line + "ghosts"] if r["bounce_surfaces"] == ["W/back", "W/front"]]
+    relative = doc.quantity(f"{line}{row['path_id']}.relative_power").value
+    r = ((N_GLASS - 1.0) / (N_GLASS + 1.0)) ** 2
+    assert relative == pytest.approx(r * r, rel=1e-8)
+    theta0 = WL * 1e-6 / (math.pi * waist)
+    theta = np.linspace(0.0, 4.0 * theta0, 2001)
+    ci = np.cos(theta)
+    ct = np.sqrt(1.0 - (np.sin(theta) / N_GLASS) ** 2)
+    rs, rp = ((ci - N_GLASS * ct) / (ci + N_GLASS * ct)) ** 2, ((N_GLASS * ci - ct) / (N_GLASS * ci + ct)) ** 2
+    weight = theta * np.exp(-2.0 * (theta / theta0) ** 2)
+    mean = [float(np.sum(weight * 0.5 * ((1.0 - rs) ** 2 * rs ** k + (1.0 - rp) ** 2 * rp ** k)) / np.sum(weight)) for k in (0, 2)]
+    assert relative == pytest.approx(mean[1] / mean[0], rel=1e-4)
+    # the light born beyond two bounces, T R^3 averaged over the beam, stays below the proven bound
+    beyond = float(np.sum(weight * 0.5 * ((1.0 - rs) * rs ** 3 + (1.0 - rp) * rp ** 3)) / np.sum(weight))
+    bound, kind = _bound(doc)
+    assert kind == "PROVEN" and beyond <= bound <= 1.2 * beyond
+
+
+def test_the_bound_of_an_annular_beam_is_proven():
+    """A stop with a central obstruction leaves an annulus, which no Gaussian state describes."""
+    stop = B.aperture_stop("S", position=(-5.0, 0.0, 0.0), axis=(1.0, 0.0, 0.0), radius_mm=2.0)
+    face = stop.surfaces[0]
+    stop = stop.model_copy(update={"surfaces": (face.model_copy(update={"aperture": face.aperture.model_copy(update={"obstruction_radius_mm": 0.5})}),)})
+    plate = B.window("W", thickness_mm=5.0, clear_radius_mm=9.0, material="g", position=(10.0, 0.0, 0.0))
+    doc = _results([_laser(waist_radius_mm=1.0), stop, plate], [_glass()]).ghosts("image")
+    r = ((N_GLASS - 1.0) / (N_GLASS + 1.0)) ** 2
+    ring = math.exp(-0.5) - math.exp(-8.0)
+    bound, kind = _bound(doc)
+    # (the plate's two back reflections meet the stop again, whose obstruction ends their chief ray's path: they count whole)
+    back = ring * (r + (1.0 - r) ** 2 * r)
+    assert kind == "PROVEN" and doc.completeness.proven and back <= bound <= 1.3 * back
+
+
+def test_a_crystal_and_a_gradient_index_face_leave_the_bound_not_proven_and_say_why():
+    c = math.sqrt(0.5)
+    calcite = UniaxialMaterial(material_id="g", valid_wavelength_nm=(400.0, 1000.0), ordinary=ConstantIndexLaw(refractive_index=1.6557),
+                               extraordinary=ConstantIndexLaw(refractive_index=1.4849), optic_axis=(c, c, 0.0), absorption_coefficient_per_mm=0.0)
+    slab = B.window("W", thickness_mm=5.0, clear_radius_mm=9.0, material="g", position=(10.0, 0.0, 0.0))
+    crystal = _results([_laser(), slab], [calcite]).ghosts("image")
+    rod = load_run(run_optical_project(grin_project(), catalog=None)).ghosts("OUT")
+    for doc, reason in ((crystal, "a crystal's face"), (rod, "the face of a gradient-index medium")):
+        line = _line(doc)
+        assert not doc.completeness.proven and _bound(doc)[1] == "NOMINAL" and "chief ray's coefficients" in doc.completeness.statement
+        assert reason in doc.quantity(line + "unlisted_power_upper_relative_to_line").message
+        assert doc.arrays[line + "completeness"]["ghost_surface_meetings_with_sampled_angles"] > 0

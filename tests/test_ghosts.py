@@ -254,9 +254,9 @@ def double_gauss():
 
 def test_a1_like_double_gauss_lists_its_strongest_ghosts_with_focus_order_and_relative_power(double_gauss):
     results, doc = double_gauss
-    # the steep inner faces leave most ghost beams without a valid Gaussian state: there the reflectance is bounded over the
-    # beam's pupil rays only, so the bound is not proven (NOMINAL) and each line counts those ghost-surface meetings
-    assert doc.execution.complete and not doc.completeness.proven
+    # the steep inner faces leave most ghost beams without a valid Gaussian state: the bound follows their light in cells and is
+    # proven all the same
+    assert doc.execution.complete and doc.completeness.proven
     surfaces = 10  # the double Gauss's refracting faces (two of them cemented)
     for field in ("SRC", "FIELD1"):
         line = f"{field}#0."
@@ -283,8 +283,11 @@ def test_a1_like_double_gauss_lists_its_strongest_ghosts_with_focus_order_and_re
                 # a ghost whose paraxial Gaussian beam is not valid keeps its ray focus and states why its waist is not given
                 assert waist.state is QuantityState.KNOWN or (waist.state is QuantityState.OUT_OF_MODEL_SCOPE and waist.reason.startswith("GAUSSIAN_"))
         bound = doc.quantity(line + "unlisted_power_upper_relative_to_primary")
-        assert bound.state is QuantityState.BOUNDED and bound.interval.kind.value == "NOMINAL" and bound.interval.upper >= bound.value > 0.0
-        assert doc.arrays[line + "completeness"]["ghost_surface_meetings_with_sampled_angles"] > 0
+        # (a worst case, and a loose one: most ghosts spread so far between the ten faces that they may meet any of them)
+        assert bound.state is QuantityState.BOUNDED and bound.interval.kind.value == "PROVEN" and bound.interval.upper >= bound.value > 0.0
+        completeness = doc.arrays[line + "completeness"]
+        assert completeness["ghost_surface_meetings_with_sampled_angles"] == 0
+        assert doc.quantity(line + "unlisted_power_upper_relative_to_line").interval.upper < 0.5
     assert any(_q(doc, row, "waist_offset_x_mm", LINE).state is QuantityState.OUT_OF_MODEL_SCOPE for row in _rows(doc, LINE)
                if row["reaches_image_plane"])
     assert "PASS" not in json.dumps(doc.model_dump(mode="json", by_alias=True))

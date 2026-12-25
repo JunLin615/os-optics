@@ -224,7 +224,9 @@ os-optics results ghosts run-focus --monitor focal_plane
 
 `results imaging` gives the point spread function, MTF and encircled energy of every field
 at an image plane. `results ghosts` lists the ghost images formed by reflections at lens and
-window faces, with a bound on the light of the ghosts not listed. Both commands default to an
+window faces, with a bound on the light of the ghosts not listed. That bound is a worst case: in
+a system of many fast faces it can lie far above the light really there. `completeness.proven`
+says whether it is proven. Both commands default to an
 `opensci.analysis_result` JSON document with each quantity's state, interval and convergence
 evidence, model validity checks and a completeness statement.
 
