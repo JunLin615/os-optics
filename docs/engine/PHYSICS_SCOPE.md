@@ -4246,7 +4246,9 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   `exp(-2 r^2 / w^2)` of its power, 11 uW / 0.34 uW / 0.15 nW, and the plane behind reads a bound within 2 % above it.
   Behind a central obstruction the annulus is bounded by the unobstructed beam's light on the surface. A probe's light (a ghost's) is followed
   the same way and counts under the probe's own kind, e.g. `UNTRACED_REFLECTION` with the surface that made the ghost, as its partial
-  crossings do. Reference (`tests/test_probe_turned_light.py`): a 40 uW ghost of a window, 0.5 mm wide, passes a 1 mm mirror whose centre lies 1.0 mm beside it.
+  crossings do. Reference (`tests/test_probe_turned_light.py`, the Gaussian integrated over the mirror): a mirror of 1 mm radius
+  whose centre lies 1.0 / 1.4 mm beside a window's 41 uW ghost turns 4.4 / 0.099 uW of it, and the plane it turns them to reads a
+  bound of 10.2 / 0.39 uW. An annulus behind a 0.25 mm obstruction, 1.4 / 1.6 mm from the mirror's centre: 2.2 / 0.14 uW, bound 6.2 / 0.47 uW.
   The light left out as negligible still bounds a plane's
   power targets, the one case of a plane with no traced arrival graded on a bound (`quantity_state` `BOUNDED`): `power_W` from 0 to its
   power on an absorbing plane, on a transparent one to its power times its open paths' crossings of the plane (at least

@@ -79,8 +79,10 @@ def test_the_part_of_a_ghost_a_mirror_beside_it_turns_is_in_the_planes_bound(off
 
 
 def test_a_mirror_the_ghosts_clear_turns_nothing_and_another_direction_stays_dark():
-    assert _observation(_mirror_beside_the_ghosts(4.0), "E").quantity_state.value == "KNOWN_ZERO"
-    assert _observation(_mirror_beside_the_ghosts(1.0), "other").quantity_state.value == "KNOWN_ZERO"
+    for offset, plane in ((4.0, "E"), (1.0, "other")):
+        dark = _observation(_mirror_beside_the_ghosts(offset), plane)
+        # What is left is light below the tracing floor, which has no place and bounds every plane it may cross.
+        assert dark.followed_light == () and dark.power_upper_bound_W < 1e-8 * POWER_W
 
 
 def _obstructed(mirror_y, *targets):
