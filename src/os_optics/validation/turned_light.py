@@ -148,6 +148,8 @@ class TurnedLight:
         self.catching = [i for i, s in enumerate(scene.surfaces) if s.interaction.kind != "observe" or s.interaction.absorbing]
         self._scenes: dict[float, _Scene] = {}
         self._inside: dict[tuple[int, int], bool] = {}
+        self._spans: dict[tuple[int, int], tuple[float, float]] = {}
+        self._hidden_behind: dict[tuple[int, int, int], bool] = {}
 
     def crossings(self, share: TurnedShare, floor: float, counted: frozenset[str] = frozenset()) -> dict[str, Crossing]:
         """Per observation plane (id) the share may reach: what it may bring there, as a multiple of the share. ``floor``: the
@@ -230,6 +232,13 @@ class TurnedLight:
             graph.follows[parent].append((node, weight, crossed))
         return graph
 
+    def _span(self, i: int, k: int) -> tuple[float, float]:
+        """``_extent`` of the whole surface ``i`` along the axis of surface ``k``, kept (every leg asks for it)."""
+        found = self._spans.get((i, k))
+        if found is None:
+            found = self._spans[(i, k)] = _extent(self.faces[i], self.faces[k].axis)
+        return found
+
     def _between(self, start: _Face, plane: int, end: _Face) -> bool:
         """Whether a straight leg from ``start`` to ``end`` may cross the observation plane ``plane``: the two do not lie wholly on
         one side of it."""
@@ -245,7 +254,7 @@ class TurnedLight:
             return None
         for k, sense, end in hidden:
             if k != i:
-                low, high = _extent(self.faces[i], self.faces[k].axis)
+                low, high = self._span(i, k)
                 near = low if sense > 0.0 else -high
                 if near > sense * end + _side_resolution(low, high, end):
                     return None
@@ -271,7 +280,8 @@ class TurnedLight:
             w = tuple(face.centre[k] - patch.centre[k] for k in range(3))
             farthest = math.sqrt(_dot(w, w)) + patch.radius + face.radius
         for axis in (face.axis, patch.axis):
-            (bottom, top), (low, high), (least, most) = _extent(face, axis), _extent(patch, axis), _along(cone, axis)
+            bottom, top = self._span(i, i) if axis is face.axis else _extent(face, axis)
+            (low, high), (least, most) = _extent(patch, axis), _along(cone, axis)
             gap, toward = (low - top, -least) if low > top else (bottom - high, most)
             if gap > _side_resolution(bottom, top, low, high) and (toward <= 0.0 or gap > toward * farthest):
                 return None
@@ -318,10 +328,18 @@ class TurnedLight:
         again); inside the sphere, for a leg leaving its outside."""
         if patch.index < 0 or cone.side == EITHER:
             return False
-        s, whole = self.scene.surfaces[patch.index], self.faces[patch.index]
-        if whole.plane or (s.geometry == "sphere" and cone.side == NEGATIVE and whole.cone < _HALF_PI):
-            return patch.index != i and _side_from(whole, *_extent(self.faces[i], whole.axis)) == _other(cone.side)
-        return s.geometry == "sphere" and cone.side == POSITIVE and self._in_ball(patch.index, i)
+        key = (patch.index, cone.side, i)
+        found = self._hidden_behind.get(key)
+        if found is None:
+            found = self._hidden_behind[key] = self._behind_whole(*key)
+        return found
+
+    def _behind_whole(self, start: int, side: int, i: int) -> bool:
+        """``_behind`` for light leaving the surface ``start``, wherever on it, to ``side``."""
+        s, whole = self.scene.surfaces[start], self.faces[start]
+        if whole.plane or (s.geometry == "sphere" and side == NEGATIVE and whole.cone < _HALF_PI):
+            return start != i and _side_from(whole, *self._span(i, start)) == _other(side)
+        return s.geometry == "sphere" and side == POSITIVE and self._in_ball(start, i)
 
     def _in_ball(self, sphere: int, i: int) -> bool:
         """Whether surface ``i`` lies wholly in the ball of the spherical surface ``sphere``."""
@@ -495,6 +513,7 @@ class _Graph:
         self.reached: list[frozenset[int]] = [frozenset()]
         self.follows: list[list[tuple[int, float, frozenset[int]]]] = [[]]
         self._legs: dict[bool, float] = {}
+        self._amplitudes: list[list[tuple[int, float]]] | None = None
 
     def add(self, light: _Light, reached: frozenset[int]) -> int:
         self.lights.append(light)
@@ -515,9 +534,9 @@ class _Graph:
 
     def _step(self, node: int, value: list[float], plane: int | None, field: bool) -> float:
         there = 1.0 if plane is None or plane in self.reached[node] else 0.0
-        follows = self.follows[node]
         if field:
-            return correctly_rounded_sum((there, *(math.sqrt(weight) * value[k] for k, weight, _ in follows)))
+            return correctly_rounded_sum([there, *[root * value[k] for k, root in self._roots()[node]]])
+        follows = self.follows[node]
         total, left = 0.0, 1.0
         ways = [(value[k] + (1.0 if plane is None or plane in crossed else 0.0), weight) for k, weight, crossed in follows]
         for best, weight in sorted((*ways, (there, 1.0)), reverse=True):
@@ -527,12 +546,25 @@ class _Graph:
                 break
         return total
 
+    def _roots(self) -> list[list[tuple[int, float]]]:
+        """Per node the nodes that may follow, each with the most of the node's amplitude that goes on so (once the graph is whole)."""
+        if self._amplitudes is None:
+            self._amplitudes = [[(k, math.sqrt(weight)) for k, weight, _ in follows] for follows in self.follows]
+        return self._amplitudes
+
+    def _round(self, value: list[float], moved: list[bool] | None, plane: int | None, field: bool) -> tuple[list[float], list[bool]]:
+        """The next round's values and which of them changed (``moved``: the last round's; ``None``: the first round). A node whose
+        followers kept their values keeps its own."""
+        after = [self._step(k, value, plane, field) if moved is None or any(moved[n] for n, _, _ in self.follows[k]) else value[k]
+                 for k in range(len(value))]
+        return after, [a != b for a, b in zip(after, value)]
+
     def _total(self, plane: int | None, field: bool) -> float:
         """The value of the share's node, summed round by round from below. Without a closed path the rounds end exact; with
         one, a last step of ``change`` leaves at most ``change`` times the legs of the longest way (``_most_legs``) to come."""
-        value, changes = [0.0] * len(self.lights), []
+        value, changes, moved = [0.0] * len(self.lights), [], None
         for _ in range(MOST_ROUNDS):
-            after = [self._step(k, value, plane, field) for k in range(len(value))]
+            after, moved = self._round(value, moved, plane, field)
             change = max(a - b for a, b in zip(after, value))
             value = after
             changes.append(change)
@@ -548,9 +580,9 @@ class _Graph:
         """``_total`` with a crossing on every leg (``inf``: not settled). With ``W`` a round's values and ``change`` its step,
         ``(1 + e) W`` bounds the sum once ``change <= e / (1 + e)``."""
         if field not in self._legs:
-            value, found, changes = [0.0] * len(self.lights), math.inf, []
+            value, found, changes, moved = [0.0] * len(self.lights), math.inf, [], None
             for _ in range(MOST_ROUNDS):
-                after = [self._step(k, value, None, field) for k in range(len(value))]
+                after, moved = self._round(value, moved, None, field)
                 change = max(a - b for a, b in zip(after, value))
                 value = after
                 changes.append(change)

@@ -35,7 +35,7 @@ from numpy.typing import NDArray
 from ...config import NumericalConfig
 from ...math.exact_erf import erfc_float
 from ...math.exact_trig import exp_float
-from ...math.vectors import dot
+from ...math.vectors import correctly_rounded_sum, dot
 from ...scene.model import SurfaceG
 from ...units import NM_TO_MM
 from ..surfaces.geometry import support_of
@@ -79,7 +79,7 @@ def certain_meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_
     return 0.0 if share is None else share
 
 
-def possible_meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg: NumericalConfig) -> float | None:
+def possible_meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg: NumericalConfig, limit: float | None = None) -> float | None:
     """An upper bound of the fraction of the beam of ``leg`` whose energy-flow lines may meet ``surf`` before the plane the
     leg ends at: the mass of the cells of the profile within ``K`` radii one of whose boxes, on a stretch of the chief ray
     from where the lines may leave their start surface to where they may still lie before the plane, may lie past the plane
@@ -87,12 +87,17 @@ def possible_meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg:
     ``LOWER_CELL_DEPTH`` times; the cells left count whole), plus ``2 exp(-2 K^2)`` for the profile beyond ``K`` radii: beyond
     the ``K`` square, and in its corners, which a curved start surface's plane need not hold.
     A surface beside the chief ray that a pupil ray meets first takes at most that. ``None``: not bounded this way (no
-    stated ``K``, a leg without a finite end plane, a support other than a circle or a rectangle, no stretch)."""
-    return _meeting_share(surf, leg, k_sigma, EITHER_SIDE, cfg, True)
+    stated ``K``, a leg without a finite end plane, a support other than a circle or a rectangle, no stretch).
+    ``limit``: a caller that needs the share only below ``limit`` gets ``limit`` itself for a larger one, mostly after
+    few cuts: the cells whose lines all meet the surface count in the share however finely they are cut."""
+    share = _meeting_share(surf, leg, k_sigma, EITHER_SIDE, cfg, True, limit)
+    return share if limit is None or share is None else min(share, limit)
 
 
-def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: int, cfg: NumericalConfig, possible: bool) -> float | None:
-    """``certain_meeting_share`` (``possible`` false) or ``possible_meeting_share``; ``None``: not computed."""
+def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: int, cfg: NumericalConfig, possible: bool,
+                   limit: float | None = None) -> float | None:
+    """``certain_meeting_share`` (``possible`` false) or ``possible_meeting_share`` (at least ``limit``: ``limit``); ``None``: not
+    computed."""
     if k_sigma is None or not math.isfinite(leg.length) or leg.end_offset is None or surf.geometry not in ("plane", "sag", "sphere"):
         return None
     support = support_of(surf) if surf.geometry != "sphere" else None
@@ -173,6 +178,7 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
         if possible:
             q_lo, q_hi = _linear_ranges_of(leave_c, terms)
             ahead &= (q_hi if forward > 0.0 else -q_lo) >= -tol  # (and part of it past the start plane)
+            before &= (q_lo if forward > 0.0 else -q_hi) > tol  # (``possible``: wholly between the two planes)
         if surf.geometry == "sphere":
             r2_lo, r2_hi = np.zeros_like(s0), np.zeros_like(s0)
             for c in comps:
@@ -256,6 +262,16 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
         before_first = np.where(first >= 1, bad[rows, entry], 0)
         return ok & (bad[rows, last] - before_first == 0), has
 
+    def met_whole(plus: NDArray[np.bool_], minus: NDArray[np.bool_], on: NDArray[np.bool_]) -> NDArray[np.bool_]:
+        """The cells whose every line meets the surface between the leg's planes: ``F`` changes sign between two stretches with
+        the cell's boxes on the support and between the planes from one to the other."""
+        n_c, n_s = on.shape
+        rows = np.arange(n_c)
+        signed = on & (plus | minus)
+        first, last = np.argmax(signed, axis=1), n_s - 1 - np.argmax(signed[:, ::-1], axis=1)
+        off = np.cumsum(~on, axis=1)
+        return signed.any(axis=1) & (plus[rows, first] != plus[rows, last]) & (off[rows, first] == off[rows, last])
+
     step = (1 << LOWER_CELL_DEPTH)
     ii, jj = np.meshgrid(np.arange(LOWER_GRID) * step, np.arange(LOWER_GRID) * step, indexing="ij")
     cells = np.stack([ii.ravel(), ii.ravel() + step, jj.ravel(), jj.ravel() + step], axis=1).astype(np.intp)
@@ -266,18 +282,20 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
     if not bool(zone.any()):
         return outside
     if possible:
-        cuts = cuts[int(np.argmax(zone)):len(zone) + 1 - int(np.argmax(zone[::-1]))]
+        beside = 0 if limit is None else 1  # (``met_whole`` reads the sign of ``F`` on either side)
+        cuts = cuts[max(int(np.argmax(zone)) - beside, 0):len(zone) + 1 - int(np.argmax(zone[::-1])) + beside]
     else:
         first_z = int(np.argmax(zone))
         last_z = len(zone) - 1 - int(np.argmax(zone[::-1]))
         z0, z1 = cuts[max(first_z - 1, 0)], cuts[min(last_z + 2, len(cuts) - 1)]
         fine_cuts = z0 + np.arange(LOWER_STRETCHES + 1) * ((z1 - z0) / LOWER_STRETCHES)
         cuts = np.concatenate([cuts[cuts < z0], fine_cuts, cuts[cuts > z1]])
-    total = 0.0
     below: list[float] | None = None  # (``_below`` of every grid edge, once the first cell is weighed)
+    total = 0.0
     for level in range(LOWER_CELL_DEPTH + 1):
         if possible:
-            may = boxes(cells)[4].any(axis=1)
+            _, plus, minus, on, meets = boxes(cells)
+            may = meets.any(axis=1)
             # (the cells that may meet it count whole at the last level, or once cutting them again would weigh more than
             # LOWER_BOX_BUDGET boxes on the whole stretch)
             last = level == LOWER_CELL_DEPTH or 4 * int(may.sum()) * LOWER_ZONE_STRETCHES > LOWER_BOX_BUDGET
@@ -285,10 +303,14 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
         else:
             last = False
             sure, may = certain(cells)
+        if below is None and (limit is not None or bool(sure.any())):
+            below = [_below(e) for e in edges.tolist()]
+        if limit is not None and not last:
+            held = cells[met_whole(plus, minus, on)]
+            if correctly_rounded_sum((_mass(below, held[:, 0], held[:, 1]) * _mass(below, held[:, 2], held[:, 3])).tolist()) >= limit:
+                return limit
         if bool(sure.any()):
             held = cells[sure]
-            if below is None:
-                below = [_below(e) for e in edges.tolist()]
             weights = _mass(below, held[:, 0], held[:, 1]) * _mass(below, held[:, 2], held[:, 3])
             for w in weights:  # (in order: the same sum in every runtime)
                 total += float(w)
