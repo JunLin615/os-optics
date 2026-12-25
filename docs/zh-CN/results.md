@@ -91,6 +91,8 @@ os-optics results freshness run --project project.json
 - `unknown_fate_W` 表示去向尚未确定的光功率，包括追迹预算耗尽时未能继续跟随的探测分支。
 - `followed_crossings_W` 汇总各次交会的功率上界。`followed_by_reach_W` 将同一组记录按到达、
   落在有效区域内的光束尾部、部分穿越分列。单面查询的 `followed_light` 可用于逐项核对光源和路径。
+  其中 `kind` 为 `TURNED_LIGHT` 的条目，表示光束旁边的元件（见 `surface_id`）把一部分光转向了该观测面，
+  所列功率是上界。若要让该面读为暗面，请移开该元件或光束，使光束完全避开它。
 
 同一束光可能在多段光路上分别贡献上界。即使观测面吸收光，这些上界的合计也可能超过输入功率。
 请勿将诊断值与 `total_power_W` 相加或当作损耗。核对能量守恒请看 `results power-budget`。
@@ -243,6 +245,14 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 `SRC#poly.sampling` 保存各档网格和曲线，两档均有效时可在 `SRC#poly.absolute_difference`
 查看逐频绝对差。超出共同奈奎斯特频率的样本为 `null`。单色曲线仍沿用各自的像面和归一方式。
 
+若要得到各谱线合成的点扩散函数，可加入 `"polychromatic_psf": true`。`SRC#poly.psf` 给出分布图 `map_per_um2` 和坐标 `axis_um`，
+坐标原点与多色曲线的参考点相同，因此图中可以看到横向色差。`SRC#poly.encircled_radius_50` 和
+`SRC#poly.encircled_radius_80` 给出合成像的环围能量半径。
+
+默认情况下，MTF 和点扩散函数位于与光线平均方向垂直的平面上。若光线斜射到探测器，可加入 `"image_plane": "OBSERVATION"`，
+直接在探测器平面上计算。此时单色和多色结果的频率与长度都在探测器平面上度量，`rays.plane` 给出入射角，以及两个方向在探测器自身坐标轴中的分量。
+该选项也适用于含反射镜的系统和运行中的各光束，这些情形不在[传感器成像分析](sensor-imaging.md)的范围内。
+
 若要按实际透过系统的光量为各谱线加权，可加入 `"spectral_normalization": "TRANSMITTED_FLUX"`。
 此时权重表示单位面积上的入射功率，再乘以该谱线的透射直流量，其中计入每条光线经过的镀膜、界面和材料体吸收。
 `SRC#poly.sampling` 逐条列出 `transmitted_dc_mm2` 和 `effective_weight`。被完全阻挡的谱线按零计，不影响其余谱线。
@@ -307,6 +317,7 @@ NPZ 内的 `uv_mm`、`weights` 和 `pixels` 均为 float64 数组。`metadata_js
 | `results modulator RUN --device ID [--request FILE]` | 运行中空间光调制器经其像素返回的光：理想透镜的焦平面、方向分布、衍射级次、通过观测平面有效区域的功率，或器件面上的反射场（[参考](../engine/RESULTS_AND_EXPORT.md#modulator-field)） |
 | `results field RUN --monitor ID` | 采样场或散斑光源的相干场：辐照度、功率和散斑对比度 |
 | `project cavity PROJECT --components M1 M2 --wavelength-nm NM` | Project 中线性谐振腔的稳定性、本征模和谐振，以及经腔镜注入光的共振增强 |
+| `project thermal PROJECT --request FILE` | 指定温度下的焦距、离焦量和设计要求，计入元件与支撑结构的热膨胀（[说明](thermal.md)） |
 | `results configurations RUN` | 含 `configurations` 的 Project 各配置并列比较；每个配置运行到 `RUN/configurations/ID` |
 | `results readings RUN --readings FILE` | 不设要求地读取运行中指定的量（一个指标加目标的选择器，不做比较）：每个量的值、单位、状态和值依据；`project evaluate --readings FILE` 在一次评估中读取 |
 

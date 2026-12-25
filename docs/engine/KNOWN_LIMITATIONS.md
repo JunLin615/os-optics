@@ -23,9 +23,8 @@ behind it. Section letters are kept so that references to them stay valid.
   centred on it, or planes at any slant on a round body (the Gaussian beam by its first-order transfer about the chief ray, out
   of model scope for a skew chief ray with an astigmatic beam -- a beam off the plane of a slanted face's tilt); a combined
   radial and axial profile, other profiles, aspheric or decentred curved faces, light reaching the rod's side, an element or
-  observation plane inside the rod, a ray in an axial medium more than acos 0.05 (87.1°) from the axis (near turning back; close to that limit the leg's fixed
-  quadrature loses accuracy: at a cosine of 0.05-0.06 at the least index the exit point may be off by up to 0.3 mm on a 300 mm leg and
-  the optical path by 0.9 waves on a 10 mm leg; at 0.1 by up to 1.5e-3 mm and 0.3 waves on a 300 mm leg; from 0.3 on below 1e-9 mm) and a ray whose slope times the
+  observation plane inside the rod, a ray in an axial medium more than acos 0.01 (89.4°) from the axis (near turning back)
+  and a ray whose slope times the
   face's largest slope reaches 1 are outside the model (`GRADIENT_INDEX_UNSUPPORTED`; part of a beam doing so -- a pupil ray,
   or the beam's envelope at its negligible-share radius -- puts the beam's power behind the rod out of model scope); the ray-path export draws each pupil ray inside
   the rod as the chord between its end-face points (the chief ray's segments follow its curved path, and the local runtime's
@@ -119,6 +118,9 @@ behind it. Section letters are kept so that references to them stay valid.
   beam within the share the mirror meets first (about half the beam at a 45 deg fold). Angle-of-incidence verdicts judge the chief ray only: the local
   runtime's coating / element angle ranges and the Engine's grazing, TIR-margin and thin-element warnings (a pupil ray beyond an Engine coating table or the
   grazing limit is retired silently), so a converging beam's marginal rays may meet a coating outside its range unreported; marginal stray light, ghost images (beyond one optional Fresnel reflection branch per interface), multiple reflections inside elements, scattering and full stray-light Monte Carlo are not modelled in a run. `os-optics results ghosts` lists a run's interface-reflection ghosts up to four bounces (focus, relative power, relative irradiance) with a power bound on the rest; that bound covers every plane, so on an image plane it also counts light travelling back toward the source, and it bounds power, not irradiance. It is proven where every ghost surface met a valid Gaussian beam on a plane or a sphere (its reflectance and transmittance bounded over the beam's angles of incidence); where a ghost surface met a beam without a valid Gaussian state, an annular beam or a sag surface, it rests on the beam's pupil rays and is not proven (`NOMINAL`), as in a double-Gauss lens whose steep inner faces invalidate most ghost beams. Scattered light enters the bound, its own ghosts are not enumerated. A listed ghost's power takes its chief ray's reflectance, and ghosts add to the image in power (no interference with the primary light).
+* **Diffractive phases** on refracting faces are traced in one order with scalar efficiency at normal incidence. The other orders and the light reflected
+  there are a named loss (`UNTRACED_DIFFRACTION_ORDERS`) that may reach any plane. Imaging and MTF results leave out the veil they add. A phase without a
+  stated relief has no efficiency, and powers behind it are upper bounds (`PHYSICS_SCOPE.md`, P10o).
 * **Partial clipping** at an aperture reduces the chief-ray power by the analytic Gaussian fraction; the clipped remainder is lost (no branch). A beam whose chief ray is
   on the opaque rim beyond the clear aperture is terminated (`CLIPPED`, structured issue with AOI, projected aperture and centre-to-edge distance) even if its Gaussian tail
   would partly pass; that tail is not traced on. Such light (and untraced reflections / coating transmissions, light passing beside an element's support, a beam's tail
@@ -144,9 +146,16 @@ behind it. Section letters are kept so that references to them stay valid.
   cascade that a raised budget would have finished may leave it `UNKNOWN` (`MAX_PATHS`) where it would be `FAIL` (`OBSERVATION_NOT_REACHED`), and a power
   target on that plane keeps the run's budget. A plane's own bounds (`untraced_power_W`, `power_upper_bound_W`, irradiance maps, a reading of a quantity that
   is no declared target) are those of the probes the declared requirements asked for. To follow ghost light further without a power requirement, analyse it
-  with `os-optics results ghosts` (its own `max_paths` / `max_trace_steps`) or trace the reflections of the surfaces involved. The tail of a beam whose chief ray misses a surface
-  its outer rays meet (`DIVERGED`) is not part of the check. Light inside an element's own medium (a medium of its surfaces other than the surround) that falls beyond
-  a surface's support is booked as the element's edge loss, not followed: an element whose surfaces bound a medium that also fills the space outside it (a
+  with `os-optics results ghosts` (its own `max_paths` / `max_trace_steps`) or trace the reflections of the surfaces involved. Light that a surface beside a traced beam's
+  chief ray turns out of the beam (a mirror, a lens or plate face, a splitter) is bounded, not traced (`TURNED_LIGHT`): its bound is wide behind a curved
+  surface (the whole beam may count as turned, and one cone holds what the surface sends on), and a transparent plane that other optics may send it across
+  again and again without a loss is `UNKNOWN`. Not in that bound: the diffraction at the edge that cuts the light out of the beam, light an element
+  beside a probe's (a ghost's) chief ray or beside a beam behind a central obstruction turns away, the
+  tail of a beam without a valid Gaussian state on a surface none of its pupil rays meets, light that passes beside an absorbing plane's active area,
+  and pieces at or below the line's negligible level.
+  The bound covers observation planes only: a power rating does not count such light on the surfaces it lands on.
+  Light inside an element's own medium (a medium of its surfaces other than the surround) that falls beyond
+  a surface's support is booked as the element's edge loss, not followed except to the element's other faces (`TURNED_LIGHT`): an element whose surfaces bound a medium that also fills the space outside it (a
   window that is the wall of a liquid cell) is therefore not covered by the check for that light.
 * **Vector focal field.** `results focal-field` models an ideal aplanatic objective (no aberration at any field point, sine condition) with an optional stated
   Zernike phase and one plane-parallel window (single pass, its internal reflections not included). A real objective's prescription, a measured pupil or point spread
@@ -157,7 +166,7 @@ behind it. Section letters are kept so that references to them stay valid.
   The diffraction orders it reports do not propagate further through the Project (the run follows the device's specular or uniform-state
   reflection only). A `COLLECTION` output projects each direction straight to the observation plane and refuses one with an element in between.
   Absolute powers are upper bounds when the device states no reflectance.
-* **Imaging analysis.** `results imaging` is monochromatic per field, for a uniformly lit pupil (a point object), and traces the run's request again with a dense pupil grid.
+* **Imaging analysis.** `results imaging` analyses each spectral line apart, and on request the incoherent sum of a source's lines, for a uniformly lit pupil (a point object), and traces the run's request again with a dense pupil grid.
   A source beam whose chief ray an aperture cuts ends there, so such a field reports `NO_ARRIVAL`; a beam that fills the stop around its chief ray arrives (on the
   geometric pupil-sample basis when it has no valid Gaussian state) and is analysed. Extended emitters are not fields. Partial coherence and image simulation are not modelled.
   One request names at most 32 fields and a launch grid of at most 256. See [the routes for more](THROUGH_FOCUS.md#many-fields-or-a-dense-pupil).
@@ -292,8 +301,10 @@ behind it. Section letters are kept so that references to them stay valid.
   measured infrared law of air; humidity and CO₂ are not modelled. A source that states no convention is evaluated as vacuum
   wavelength / absolute index and reported as `NOT_STATED`.
   Temperature: Schott dn/dT and the CHARMS temperature Sellmeier law (Si, Ge: 20–300 K, mid-wave only) are applied at the
-  environment temperature; a material without thermo data is evaluated at its source temperature. Thermal expansion of
-  elements and mounts (athermalization) is not modelled: a material's thermo-optic response is not a lens's.
+  environment temperature; a material without thermo data is evaluated at its source temperature. Setting
+  the environment temperature alone changes no dimension. [`thermal_sweep` and `project_at_temperature`](THERMAL.md) expand
+  elements and mount distances with coefficients the caller states; they model one uniform temperature, without stress, bending of
+  cemented surfaces or temperature gradients.
   Bulk loss: measured `k` or internal transmittance on its own wavelengths; outside them the loss is not established
   (`BULK_LOSS_NOT_ESTABLISHED`, transmitted power is an upper bound). A material that states no loss at all is traced without
   bulk absorption and is not flagged in a run; `os-optics catalog material ... --thickness-mm` reports its transmission as

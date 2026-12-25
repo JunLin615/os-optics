@@ -973,7 +973,8 @@ wavefront states it as the full analysis does. Outside a model's domain a quanti
 a reason (`RAY_OPL_UNDEFINED` behind an ideal thin lens, `PUPIL_UNDERSAMPLED`, `PSF_WINDOW_TOO_SMALL`, `PSF_UNDERSAMPLED` for a map coarser than the cut-off allows at 512 samples, `GEOMETRIC_REGIME_NOT_MET`; the
 geometric MTF is `UNKNOWN`, `GEOMETRIC_REGIME_UNKNOWN`, where no wavefront is defined; in both regime states its curve is stated with a
 `value_basis` of kind `ESTIMATE` that carries the regime check) and
-the geometric quantities stay. The run's own result is not changed. `docs/engine/PHYSICS_SCOPE.md` (P10h) has the model and its checks.
+the geometric quantities stay. With `"image_plane": "OBSERVATION"` the spot, point spread function and MTF lie on the observation plane itself, such as a tilted
+detector, and with `"polychromatic": true` and `"polychromatic_psf": true` a source's lines also add to one point spread function. The run's own result is not changed. `docs/engine/PHYSICS_SCOPE.md` (P10h) has the model and its checks.
 
 ## Ghost images of an image plane
 
@@ -1054,6 +1055,10 @@ Outside a session, `paraxial_analysis(..., compiled=cache)` takes the compiled e
 as `lower_project` does: a `CompiledElementCache` (bounded, as a session's) or a dictionary, which holds those of the
 latest analysis; and `model_kind=` selects the model of a product that publishes several. The analysis lowers the
 Project without the optical-solid check, so a design whose bodies overlap is still analysed.
+
+`thermal_sweep` (`os-optics project thermal`) gives these numbers, the defocus at a detector and the requirements at each of a list
+of temperatures, with the expansion coefficients you state for the glasses and the mount. See
+[a design at stated temperatures](THERMAL.md).
 
 ## Optical cavities: stability, eigenmode and resonances
 
@@ -1495,11 +1500,20 @@ chosen wavelength.
 
 **Finding a material.** `os-optics catalog materials` lists published materials -- with their identity (maker,
 designation, aliases, catalogue tags, anneal or other variant base, the maker's ordering status, source edition), valid
-band (vacuum wavelengths), dispersion law, wavelength / index convention, measured bulk loss and thermo-optic data --
-filtered by maker, designation (exact or `--loose`), text, the wavelength range the material covers and stated bulk loss
-there. `os-optics catalog material NAME` resolves one name exactly as prescription import does and prints it (an
-ambiguous name: its candidates, exit 1). Selection on infrared (or any) wavelengths uses the Engine's own material
-evaluation, never the visible nd / Vd: `--at-nm` the index (and group index / GDD where the law supports a derivative
+band (vacuum wavelengths), `n_d` and Abbe number `v_d`, dispersion law, wavelength / index convention, measured bulk loss
+and thermo-optic data -- filtered by maker, designation (exact or `--loose`), text, the wavelength range the material
+covers, stated bulk loss there, and a range of `n_d` (`--nd MIN MAX`) or `V_d` (`--vd MIN MAX`). `os-optics catalog material NAME` resolves one name exactly as prescription import does and prints it (an
+ambiguous name: its candidates, exit 1).
+
+`n_d` is the index at the helium d line (587.56 nm) and `V_d = (n_d - 1) / (n_F - n_C)`, with the hydrogen F and C lines at
+486.13 and 656.27 nm. The Engine computes both from the material's dispersion law at the temperature the law holds at. It does not
+use a printed value. The lines are at their wavelengths in air and `n_d` is relative to air, as in a glass catalogue. If the
+source does not state its convention, `n_d` is the value its law gives, and `n_d_note` says so. A material whose valid band
+misses one of the three lines has neither number, and `n_d_note` gives the reason. For a crystal both belong to the
+ordinary index. A tabulated law also shows `max_interpolation_error`, the publisher's bound on the table (`null` for a
+measured table, which has no reference).
+
+Selection at infrared (or any other) wavelengths uses the same evaluation: `--at-nm` the index (and group index / GDD where the law supports a derivative
 claim) at a wavelength, `--band-nm LO HI` the index at both ends and the middle and the dispersion figure
 `(n_mid - 1) / (n_lo - n_hi)`, `--thickness-mm` the internal transmittance of that thickness from the measured bulk loss
 (`null` with the reason where no loss is stated: missing loss data is not 100 % transmission; surface reflection and
@@ -1507,6 +1521,7 @@ coatings are separate).
 
 ```bash
 os-optics catalog materials --manufacturer CDGM --designation D-K9-25                       # one maker's grade
+os-optics catalog materials --nd 1.60 1.65 --vd 55 65                                       # crowns of a higher index
 os-optics catalog materials --covers-nm 8000 12000 --with-bulk-loss \
     --at-nm 10000 --band-nm 8000 12000 --thickness-mm 2                                    # long-wave IR candidates
 os-optics catalog material CDGM:F5                                                          # F5 of one maker

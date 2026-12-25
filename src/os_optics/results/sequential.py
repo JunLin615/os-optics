@@ -30,6 +30,7 @@ from ..optics.materials.library import MaterialLibrary
 from ..optics.polarization.jones import field_3d
 from ..optics.surfaces import sag as sg
 from ..optics.surfaces.conic import bounded_root, sqrt_term
+from ..optics.surfaces.diffractive import diffract, stated_efficiency, transverse
 from ..optics.surfaces.freeform import radial_quadratic
 from ..optics.surfaces.geometry import Hits, intersect, sag_entry_times, support_of
 from ..optics.surfaces.interaction import refract
@@ -468,15 +469,23 @@ class SequentialTrain:
                     transmission.b[rows] *= amplitude
                 continue
             n1, n2 = medium.indices[src], medium.indices[dst]
+            arriving, blocked = d, np.zeros(len(rows), dtype=bool)
+            if face.interaction.diffractive is not None and reverse:
+                # (undone before the interface: its Fresnel angles are then those of the forward light)
+                d, blocked = self._diffract(medium, i, rows, p, d, normal, n1, opl, transmission)
             res = refract(d, normal, n1, n2, self.cfg.zero_vector_tol)
             if transmission is not None:
                 transmission.apply(rows, face, d, res, n1, n2, medium.wavelength_nm, reverse, self.cfg)
-            forward = ((dot(d, normal) * dot(face.normal, self.axis) * step > 0)
-                       & (dot(res.d_out, self.axis) * step > 0))
-            code = np.where(res.tir, TIR, np.where(forward, PASSED, REVERSED)).astype(np.int8)
+            leaving, nowhere = res.d_out, res.tir | blocked
+            if face.interaction.diffractive is not None and not reverse:
+                leaving, blocked = self._diffract(medium, i, rows, p, leaving, normal, n2, opl, transmission)
+                nowhere = nowhere | blocked
+            forward = ((dot(arriving, normal) * dot(face.normal, self.axis) * step > 0)
+                       & (dot(leaving, self.axis) * step > 0))
+            code = np.where(nowhere, TIR, np.where(forward, PASSED, REVERSED)).astype(np.int8)
             keep = code == PASSED
             drop(~keep, code, i)
-            rows, p, d = rows[keep], p[keep], res.d_out[keep]
+            rows, p, d = rows[keep], p[keep], leaving[keep]
         point, direction, uv = np.zeros((count, 3)), np.zeros((count, 3)), np.zeros((count, 2))
         if rows.size:
             hit = None if reverse else intersect(self.image, p, d, self.cfg)
@@ -501,6 +510,19 @@ class SequentialTrain:
         return Rays(loss, lost_at, point, direction, uv, opl, np.exp(-depth), vectors,  # type: ignore[arg-type]
                     np.zeros(count, dtype=bool) if unknown is None else unknown)
 
+    def _diffract(self, medium: Medium, i: int, rows: NDArray[np.intp], p: Array, d: Array, normal: Array, n: float, opl: Array,
+                  transmission: _Transmission | None) -> tuple[Array, Mask]:
+        """The order face ``i`` sends rays ``d`` in index ``n`` into, and the rays without one; adds its optical path to ``opl``."""
+
+        face = self.faces[i]
+        spec = face.interaction.diffractive
+        out, path, ok = diffract(spec, medium.wavelength_nm, transverse(face, p), d, normal, n, self.cfg.zero_vector_tol)
+        opl[rows] += path
+        if transmission is not None:
+            efficiency = stated_efficiency(spec, self.library, (self.media[i], self.media[i + 1]), medium.wavelength_nm)
+            transmission.diffract(rows, d, out, efficiency, self.cfg)
+        return out, ~ok
+
     # -------------------------------------------------------------------------------------------- unclipped geometry
 
     def continue_rays(self, medium: Medium, points: Array, directions: Array) -> Continued:
@@ -518,9 +540,15 @@ class SequentialTrain:
                 p = p + t[:, None] * d
                 if face.interaction.kind == "aperture_stop":
                     continue
-                res = refract(d, sg.local_normals(face, a, b), medium.indices[i], medium.indices[i + 1], self.cfg.zero_vector_tol)
-                ok &= ~res.tir & (dot(res.d_out, self.axis) > 0)
-                d = np.where(ok[:, None], res.d_out, d)
+                normal = sg.local_normals(face, a, b)
+                res = refract(d, normal, medium.indices[i], medium.indices[i + 1], self.cfg.zero_vector_tol)
+                out = res.d_out
+                if face.interaction.diffractive is not None:
+                    out, _, propagates = diffract(face.interaction.diffractive, medium.wavelength_nm, transverse(face, p), out, normal,
+                                                  medium.indices[i + 1], self.cfg.zero_vector_tol)
+                    ok &= propagates
+                ok &= ~res.tir & (dot(out, self.axis) > 0)
+                d = np.where(ok[:, None], out, d)
             image = self.image
             slope = dot(d, image.normal)
             t = dot(image.origin - p, image.normal) / slope
@@ -547,7 +575,12 @@ class SequentialTrain:
                 p = p + t[:, None] * d
                 if face.interaction.kind == "aperture_stop":
                     continue
-                res = refract(d, sg.local_normals(face, a, b), medium.indices[i + 1], medium.indices[i], self.cfg.zero_vector_tol)
+                normal = sg.local_normals(face, a, b)
+                if face.interaction.diffractive is not None:
+                    d, _, propagates = diffract(face.interaction.diffractive, medium.wavelength_nm, transverse(face, p), d, normal,
+                                                medium.indices[i + 1], self.cfg.zero_vector_tol)
+                    ok &= propagates
+                res = refract(d, normal, medium.indices[i + 1], medium.indices[i], self.cfg.zero_vector_tol)
                 ok &= ~res.tir & (dot(res.d_out, self.axis) < 0)
                 d = np.where(ok[:, None], res.d_out, d)
         return ok, tuple(hits[::-1])

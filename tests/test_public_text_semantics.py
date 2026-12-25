@@ -45,13 +45,13 @@ FORBIDDEN_PHRASES = (
 )
 
 JSON_SCHEMA_KINDS = ("project", "local-validation", "catalog", "optical-scene", "view-settings", "linear-optical-network", "focal-field-request",
-                     "analysis-result", "imaging-request", "through-focus-imaging-request", "ghost-request")
+                     "analysis-result", "imaging-request", "through-focus-imaging-request", "ghost-request", "thermal-sweep-request")
 CLI_HELP_ARGV = (
     ["--help"], ["catalog", "--help"], ["catalog", "list", "--help"], ["catalog", "show", "--help"], ["project", "--help"],
     ["project", "example", "--help"], ["project", "run", "--help"], ["project", "verify", "--help"], ["schema", "--help"],
     ["validate", "--help"], ["results", "--help"], ["results", "wavefront", "--help"], ["results", "irradiance", "--help"],
     ["results", "metrics", "--help"], ["results", "configurations", "--help"], ["export", "--help"], ["project", "network", "--help"], ["results", "handoff", "--help"],
-    ["project", "paraxial", "--help"], ["project", "cavity", "--help"], ["interop", "--help"], ["interop", "list", "--help"], ["interop", "show", "--help"],
+    ["project", "paraxial", "--help"], ["project", "cavity", "--help"], ["project", "thermal", "--help"], ["interop", "--help"], ["interop", "list", "--help"], ["interop", "show", "--help"],
     ["view", "--help"], ["project", "solids", "--help"], ["project", "evaluate", "--help"],
     ["results", "focal-field", "--help"], ["results", "imaging", "--help"], ["results", "ghosts", "--help"], ["results", "cavity", "--help"],
     ["assembly", "plan", "derive", "--help"], ["assembly", "plan", "run-optics", "--help"], ["assembly", "plan", "draw", "--help"],

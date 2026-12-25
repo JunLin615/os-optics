@@ -22,6 +22,8 @@ Conventions (binding for every adapter):
   (``cylinder_axis`` X or Y: the local axis it is straight along) measures ``r`` across its straight axis and may carry
   a conic, aspheric terms (an acylinder) or an axicon term (a roof). A two-variable sag shape (``sag``: ``IrSagShape``) adds
   to this profile (Zernike, XY polynomial) or replaces it (biconic, toroid).
+* **Diffractive phase.** ``diffractive`` (``IrDiffractive``) adds the phase ``sum A_i (r / R)^(2 i)`` radians to a glass surface,
+  traced in one order. It does not change the profile.
 * **Thickness.** ``thickness_mm`` is the signed displacement of the next vertex in the fixed frame. A reflected
   return leg can travel toward −Z. Dummy and stop vertices can also have a negative spacing on a forward leg.
   The final displacement locates the image. ``Prescription.image_at_infinity`` marks an infinite image conjugate.
@@ -280,6 +282,25 @@ class IrSagShape:
 
 
 @dataclass(frozen=True)
+class IrDiffractive:
+    """A diffractive phase ``sum coefficients_rad[i] (r / normalization_radius_mm)^(2 (i + 1))`` in radians, traced in ``order``
+    (``DiffractivePhaseV1``), and what the source says of its relief: the vacuum wavelength it is blazed for, or its depth,
+    and its number of steps (``None``: not stated)."""
+
+    location: SourceLocation
+    normalization_radius_mm: Decimal
+    coefficients_rad: tuple[Decimal, ...]
+    order: int = 1
+    design_wavelength_nm: Decimal | None = None
+    depth_um: Decimal | None = None
+    levels: int | None = None
+
+    @property
+    def states_relief(self) -> bool:
+        return self.design_wavelength_nm is not None or self.depth_um is not None
+
+
+@dataclass(frozen=True)
 class IrBreak:
     """A coordinate break: it moves the frame of the rows after it and has no optical effect of its own (``placement.py``).
 
@@ -333,6 +354,7 @@ class IrSurface:
     #: A rectangular clear aperture along the surface's X and Y; ``clear_semi_diameter_mm`` is then its half diagonal.
     clear_half_widths_mm: tuple[Decimal, Decimal] | None = None
     aperture_center_mm: tuple[Decimal, Decimal] | None = None  # of the clear aperture, from the vertex; ``None``: centred
+    diffractive: IrDiffractive | None = None
 
     @property
     def is_section(self) -> bool:
@@ -466,6 +488,7 @@ __all__ = [
     "ConstantIndexDefinition",
     "EdgeLimits",
     "IrBreak",
+    "IrDiffractive",
     "IrSagShape",
     "IrSurface",
     "MaterialDefinition",

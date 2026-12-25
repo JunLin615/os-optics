@@ -194,6 +194,9 @@ from .records import (
     SINK_UNMODELLED_RESPONSE as SINK_UNMODELLED_RESPONSE,
 )
 from .records import (
+    SINK_UNTRACED_DIFFRACTION_ORDERS as SINK_UNTRACED_DIFFRACTION_ORDERS,
+)
+from .records import (
     SINK_UNTRACED_REFLECTION as SINK_UNTRACED_REFLECTION,
 )
 from .records import (
@@ -861,6 +864,8 @@ class Tracer:
                 # the beam leaves the scene: a pupil ray a surface stops or turns on the way leaves the beam there
                 _t, nearest = self.straight.first_blocking(times, pk.leg_crossed)
                 diverged = pk.alive & (nearest >= 0)
+                self.footprint_bounds.turned_on_the_way(pk, None)
+                self.footprint_bounds.rays_turned(pk, diverged, nearest)
                 if self.recorder is not None and bool(diverged.any()):
                     rays = np.flatnonzero(diverged)
                     self.recorder.pupil_rays_diverged(pk, rays, tuple(surfaces[int(nearest[r])].surface_id for r in rays),
@@ -911,6 +916,7 @@ class Tracer:
                     return
                 continue
             diverged = pk.alive & ~stays
+            self.footprint_bounds.rays_turned(pk, diverged, nearest)
             if self.recorder is not None and bool(diverged.any()):
                 rays = np.flatnonzero(diverged)
                 self.recorder.pupil_rays_diverged(pk, rays, tuple(

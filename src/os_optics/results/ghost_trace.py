@@ -21,7 +21,7 @@ its power and an upper bound on it:
 * ``SCATTERED``: light a rough surface or a scattering medium scatters (``SURFACE_SCATTER``, ``BULK_SCATTER``): the ghost
   trace does not follow scattered light;
 * ``UNMODELLED_RESPONSE``: light an element's response model does not deliver into a traced beam (a tabulated lens's
-  ``1 - T``, a grating's orders not followed, a beam whose polarization the response leaves open);
+  ``1 - T``, a grating's orders not followed, a diffractive face's other orders, a beam whose polarization the response leaves open);
 * ``UNTRACED_<kind>``: other light the trace does not follow (light passing beside an element, a coating's transmission, a
   reflection of an element the design does not split).
 
@@ -73,6 +73,7 @@ from ..optics.rays.tracer import (
     SINK_SURFACE_SCATTER,
     SINK_TERMINATED_OUT_OF_MODEL,
     SINK_UNMODELLED_RESPONSE,
+    SINK_UNTRACED_DIFFRACTION_ORDERS,
     SINK_UNTRACED_REFLECTION,
     UNKNOWN_FATE_SINKS,
     Tracer,
@@ -95,7 +96,7 @@ UNTRACED_PREFIX = "UNTRACED_"
 SINK_REASONS = {
     SINK_PATH_LIMIT: PATH_BUDGET, SINK_INTERACTION_LIMIT: PATH_BUDGET, SINK_SOURCE_NOT_TRACED: OUT_OF_MODEL,
     SINK_TERMINATED_OUT_OF_MODEL: OUT_OF_MODEL, SINK_UNMODELLED_RESPONSE: UNMODELLED_RESPONSE, SINK_SURFACE_SCATTER: SCATTERED,
-    SINK_BULK_SCATTER: SCATTERED,
+    SINK_BULK_SCATTER: SCATTERED, SINK_UNTRACED_DIFFRACTION_ORDERS: UNMODELLED_RESPONSE,
 }
 #: The outer radii (whitened beam radii) of the shells a face's bound sums over (module docstring); beyond the last, all the light
 #: counts (its share: ``exp(-72) (1 + 72)`` on a sphere).
@@ -104,9 +105,11 @@ _HALF_PI = 0.5 * math.pi
 
 
 def ghost_surfaces(scene: Scene) -> frozenset[str]:
-    """The surfaces whose reflection is a ghost bounce: refracting interfaces whose reflection the design does not follow."""
+    """The surfaces whose reflection is a ghost bounce: refracting interfaces whose reflection the design does not follow (not a
+    diffractive face, whose reflected light is diffracted and stays in ``UNTRACED_DIFFRACTION_ORDERS``)."""
 
-    return frozenset(s.surface_id for s in scene.surfaces if s.interaction.kind == "refract" and not s.interaction.trace_reflection)
+    return frozenset(s.surface_id for s in scene.surfaces if s.interaction.kind == "refract" and not s.interaction.trace_reflection
+                     and s.interaction.diffractive is None)
 
 
 def ghost_bounces(lineage: tuple[str, ...] | list[str], surfaces: frozenset[str]) -> tuple[str, ...]:

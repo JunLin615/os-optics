@@ -211,7 +211,9 @@ Writing your own Project (``ProjectDocumentV2``: ``schema="opensci.project"``, `
   vertex gap of two elements and the collimating distance from a source waist, with where to move the component
   (``os-optics project paraxial``); ``cavity_analysis(project, {"components": [M1, ..., M2], "wavelength_nm": ...})`` gives a
   linear cavity's stability, Gaussian eigenmode, Gouy phase, free spectral range and finesse, and with ``injection`` the resonant
-  build-up of light fed through its first mirror (``os-optics project cavity``). The Gaussian waist of a collimated beam sits slightly before the paraxial ray focus; the targets
+  build-up of light fed through its first mirror (``os-optics project cavity``). ``thermal_sweep(project, request)`` gives the
+  focal distances, the defocus at a detector and the requirements at each of a list of temperatures, with the expansion coefficients
+  you state; ``project_at_temperature`` gives the expanded Project (``os-optics project thermal``). The Gaussian waist of a collimated beam sits slightly before the paraxial ray focus; the targets
   and ``waist_distance_*`` report the Gaussian waist.
 
 Reading the outcome:
@@ -344,6 +346,7 @@ from .example import (
 )
 from .network import export_linear_optical_network, export_request_network
 from .paraxial import ParaxialError, paraxial_analysis
+from .thermal import ThermalError, ThermalProject, ThermalState, ThermalSweep, project_at_temperature, thermal_sweep
 from .cold_stop import cold_stop
 from .sensor_imaging import sensor_imaging
 from .system_aperture import SystemApertureV1, system_aperture_analysis, trace_system_pupil
@@ -418,6 +421,10 @@ __all__ = [
     "ParametricSession",
     "ParametricVariable",
     "ParaxialError",
+    "ThermalError",
+    "ThermalProject",
+    "ThermalState",
+    "ThermalSweep",
     "ObservationV1",
     "OpticalCategory",
     "OpticalComponentInstanceV1",
@@ -499,8 +506,10 @@ __all__ = [
     "resolve_simulated_parts",
     "run_configured_project",
     "run_freshness",
+    "project_at_temperature",
     "run_optical_project",
     "target_metrics",
+    "thermal_sweep",
     "update_project",
     "update_project_catalog",
     "verify_configurations_run",

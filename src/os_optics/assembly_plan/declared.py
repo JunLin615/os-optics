@@ -92,6 +92,8 @@ _AXIS_TOLERANCE_MM = 1e-9
 _AXIS_COSINE = 1.0 - 1e-12
 #: Points around a circular face whose hull stands for it (0.12 % of its radius short at most).
 _RIM_POINTS = 64
+#: The rim points lie this fraction of the radius inside it: within the profile's own domain.
+_RIM_INSET = 1e-9
 
 
 @dataclass(frozen=True)
@@ -231,7 +233,7 @@ def _rim(surface: Any) -> list[tuple[Decimal, Decimal, Decimal]]:
     if not surface.is_circular_aperture:
         return []
     x0, x1, y0, y1 = (_f(value) for value in surface.aperture_bounds_mm())
-    radius = (x1 - x0) / 2.0 * (1.0 - 1e-9)  # (inside the profile's domain)
+    radius = (x1 - x0) / 2.0 * (1.0 - _RIM_INSET)
     out = []
     for turn in (2.0 * math.pi * i / _RIM_POINTS for i in range(_RIM_POINTS)):
         x, y = Decimal((x0 + x1) / 2.0 + radius * math.cos(turn)), Decimal((y0 + y1) / 2.0 + radius * math.sin(turn))
@@ -403,7 +405,7 @@ def _transmissive(model: ProjectOpticalModelV1) -> str | None:
     if physics.model_kind == "POLARIZATION_ELEMENT":
         return _POLARIZATION_CATEGORY[physics.element.value]
     if physics.model_kind == "SURFACE_SEQUENCE" and not any(_reflecting(s) for s in physics.surfaces):
-        return WINDOW if all(s.is_plane for s in physics.surfaces) else LENS
+        return WINDOW if all(s.is_plane and s.diffractive is None for s in physics.surfaces) else LENS
     return None
 
 

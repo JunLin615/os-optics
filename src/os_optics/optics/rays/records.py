@@ -56,6 +56,9 @@ FARADAY_UNAVAILABLE = "FARADAY_RESPONSE_UNAVAILABLE"
 # a retarder whose retardance is stated per wavelength met by light of another wavelength (out of model scope)
 RETARDANCE_UNAVAILABLE = "RETARDANCE_UNAVAILABLE"
 
+# the chief ray's followed order at a diffractive face does not propagate
+DIFFRACTIVE_ORDER_NOT_FOLLOWED = "DIFFRACTIVE_ORDER_NONPROPAGATING"
+
 # the beam met a diffraction grating: its light goes on in the orders' branches
 GRATING_ORDERS = "GRATING_ORDERS"
 
@@ -117,6 +120,10 @@ SINK_SOURCE_NOT_TRACED = "SOURCE_NOT_TRACED"  # a source line the tracer could n
 # follow; not followed as a power, so it may still reach any plane
 SINK_UNMODELLED_RESPONSE = "UNMODELLED_RESPONSE"
 
+# At a diffractive face: the light it transmits outside the order the trace follows and the light it reflects. It may still
+# reach any plane. A face that states no relief books all of it here once: the followed order then carries an upper bound.
+SINK_UNTRACED_DIFFRACTION_ORDERS = "UNTRACED_DIFFRACTION_ORDERS"
+
 # Power entering a material whose absorption is not stated at this wavelength: the
 # ray continues geometrically with zero *assumed* attenuation, but carries only an
 # upper bound on power. Book it once, before the bound is attached to the packet.
@@ -132,7 +139,7 @@ SINK_KINDS = (
     SINK_UNTRACED_TRANSMISSION, SINK_COATING_ABSORPTION, SINK_BULK_ABSORPTION, SINK_POLARIZER_REJECTION,
     SINK_ELEMENT_TRANSMISSION_LOSS, SINK_ATTENUATOR_ABSORPTION, SINK_BLOCKED_BACK_SIDE, SINK_TERMINATED_OUT_OF_MODEL, SINK_PATH_LIMIT,
     SINK_INTERACTION_LIMIT, SINK_BELOW_POWER_FLOOR, SINK_SOURCE_NOT_TRACED, SINK_UNMODELLED_RESPONSE, SINK_SURFACE_SCATTER,
-    SINK_BULK_SCATTER, SINK_NONLINEAR_CONVERSION, SINK_BULK_LOSS_UNKNOWN,
+    SINK_BULK_SCATTER, SINK_NONLINEAR_CONVERSION, SINK_BULK_LOSS_UNKNOWN, SINK_UNTRACED_DIFFRACTION_ORDERS,
 )
 
 # Path termination -> the sink its remaining power goes to.
@@ -144,13 +151,15 @@ TERMINATION_SINKS = {
     NOT_ACCEPTED: SINK_OUTSIDE_ACCEPTANCE, ANNULUS_NOT_FOLLOWED: SINK_TERMINATED_OUT_OF_MODEL,
     TRUNCATED_NOT_FOLLOWED: SINK_TERMINATED_OUT_OF_MODEL, ND_UNCOATED: SINK_TERMINATED_OUT_OF_MODEL,
     FARADAY_UNAVAILABLE: SINK_TERMINATED_OUT_OF_MODEL, RETARDANCE_UNAVAILABLE: SINK_TERMINATED_OUT_OF_MODEL,
+    DIFFRACTIVE_ORDER_NOT_FOLLOWED: SINK_UNTRACED_DIFFRACTION_ORDERS,
 }
 
 #: Sinks of power whose further fate the trace does not know: it may still reach any observation plane (the trace budget,
 #: the per-path interaction limit, a source line not launched, a path ended out of model scope). A plane no traced beam
 #: reaches is dark only when no launched line has power here (``validation/power.py``: ``line_fate``).
 UNKNOWN_FATE_SINKS = (SINK_PATH_LIMIT, SINK_INTERACTION_LIMIT, SINK_SOURCE_NOT_TRACED, SINK_TERMINATED_OUT_OF_MODEL,
-                      SINK_UNMODELLED_RESPONSE, SINK_SURFACE_SCATTER, SINK_BULK_SCATTER, SINK_BULK_LOSS_UNKNOWN)
+                      SINK_UNMODELLED_RESPONSE, SINK_SURFACE_SCATTER, SINK_BULK_SCATTER, SINK_BULK_LOSS_UNKNOWN,
+                      SINK_UNTRACED_DIFFRACTION_ORDERS)
 
 #: Light that leaves the traced beams by a model approximation but goes on physically (``UntracedBranch``): an interface
 #: reflection or a coating transmission the trace does not follow, the part of a beam that passes a clear aperture its
@@ -363,6 +372,28 @@ class UntracedBranch:
 
 
 @dataclass(frozen=True)
+class TurnedShare:
+    """The part of a traced beam that a surface beside its chief ray meets and turns (``FootprintBounds.turn_aside``): a mirror, a
+    lens or plate face, a splitter, any physical surface but one that stops all light. At most ``power_W`` of the beam's
+    ``beam_power_W`` meets ``surface_id``. It arrives there in ``medium`` from within ``radius_mm`` (``inf``: not bounded) of the line from ``start``
+    along ``direction`` (unit), in directions within ``reach_rad`` of it. ``validation/turned_light.py`` follows it to the
+    observation planes it may reach."""
+
+    source_id: str
+    spectral_index: int
+    wavelength_nm: float
+    path_id: str
+    surface_id: str
+    power_W: float
+    beam_power_W: float
+    medium: str
+    start: Array
+    direction: Array
+    radius_mm: float
+    reach_rad: float
+
+
+@dataclass(frozen=True)
 class ProbeOutcome:
     """What a probe trace of one ``UntracedBranch`` did: its crossings of observation planes (counted or not) and where its
     power left the probe's beams (``traced`` False: the probe budget was spent before it, nothing is known)."""
@@ -393,6 +424,8 @@ class TraceOutput:
     surface_hits: list[SurfaceHit] = field(default_factory=list)
     # transparent planes part of a traced beam crosses on a leg its chief ray does not cross them on (``PartialCrossing``)
     partial_crossings: list[PartialCrossing] = field(default_factory=list)
+    # the parts of the traced beams that surfaces beside their chief rays turn out of them (``TurnedShare``)
+    turned_shares: list[TurnedShare] = field(default_factory=list)
     # per source line (source_id, spectral_index): the total power of the branches of light the trace left out as negligible
     # for its line (each at most ``negligible_power_fraction`` x the line input, or the line's ``follow_W`` level; not
     # followed): wherever it goes, its field may still add to the light of its line (the exposures bound it by its

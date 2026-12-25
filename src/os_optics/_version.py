@@ -300,7 +300,9 @@ MIN_PYTHON = (3, 11)
 # reflection-matrix elements of a modulator's table response (`ModulatorTableResponse.orthogonal_amplitude`, ...) and the
 # optional sub-pixel fields of a modulator pattern (`ModulatorPattern.subpixel_fields`); a Project that states none of
 # them keeps its hash. 1.15.0: where a detection quantity lies (`DetectionQuantity.interval`), a detection condition the
-# light not counted leaves open (`DetectionValidity.within` null) and the omitted part `WAVELENGTH_OUTSIDE_QE_TABLE`.
+# light not counted leaves open (`DetectionValidity.within` null) and the omitted part `WAVELENGTH_OUTSIDE_QE_TABLE`,
+# and a diffractive phase on a refracting face (`RefractInteraction.diffractive`; a Project without one keeps its hash) with its
+# issue codes and the sink `UNTRACED_DIFFRACTION_ORDERS`.
 SCHEMA_VERSION = "1.15.0"
 
 # The last release of DISTRIBUTION_NAME published on PyPI and the SCHEMA_VERSION it carries. Publishing a release sets

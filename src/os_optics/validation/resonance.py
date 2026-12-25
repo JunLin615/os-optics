@@ -142,7 +142,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -312,8 +312,21 @@ def _aperture_radius(ap: ApertureG | None) -> float:
     return apertures.reach(ap) + offset
 
 
+def _kind(s: SurfaceG) -> str:
+    """The surface's interaction kind for these bounds: a refracting face with a diffractive phase sends light it meets into
+    orders on both sides, as a transmission grating does."""
+    return "diffraction_grating" if s.interaction.diffractive is not None else s.interaction.kind
+
+
 def _face(index: int, s: SurfaceG) -> _Face:
-    if s.interaction.kind == "diffraction_grating":
+    face = _shape(index, s)
+    if s.interaction.diffractive is None or s.geometry == "plane":
+        return face
+    return replace(face, cone=max(face.cone, _HALF_PI))  # (a curved diffractive face: its place and sag, and orders in every direction)
+
+
+def _shape(index: int, s: SurfaceG) -> _Face:
+    if _kind(s) == "diffraction_grating" and s.geometry == "plane":
         # (its orders leave in directions the law of reflection does not give: for these bounds, a flat face with normals in
         # every direction, which may send light it meets anywhere)
         return _Face(index, tuple(float(x) for x in s.origin), _aperture_radius(s.aperture), _unit(s.normal), _HALF_PI, False, 0.0, 0.0)  # type: ignore[arg-type]
@@ -662,7 +675,7 @@ def _coefficients(s: SurfaceG, side: int, low: float, high: float, library: Mate
     side); ``refusing``: a refused use counts (1, 1) (the refusal's reading; else the record's stated value). ``why``:
     receives the codes of the bounds that are not a stated or computed reflectance (``_saturation``); it changes no value."""
     inter = s.interaction
-    kind = inter.kind
+    kind = _kind(s)
     air = _air_index(library, wavelength_nm) if inter.coating is not None else 1.0
 
     def use_of(from_side: int):
@@ -697,7 +710,7 @@ def _coefficients(s: SurfaceG, side: int, low: float, high: float, library: Mate
             return 1.0, 1.0
         return thin(False)
     if kind == "diffraction_grating":
-        if inter.grating.reflection:  # (every order on the side it faces: nothing is known of its efficiencies here)
+        if inter.grating is not None and inter.grating.reflection:  # (every order on the side it faces: nothing is known of its efficiencies here)
             return (0.0, 0.0) if side == NEGATIVE else (1.0, 0.0)
         return 1.0, 1.0
     if kind == "modulator":  # (its active face, the positive side, returns light; its back stops it)
@@ -1343,7 +1356,7 @@ class _Scene:
         self.search: ClosedReturnSearch | None = None
         self.table = _Faces(faces)
         self.surfaces = scene.surfaces
-        self.kinds = [s.interaction.kind for s in scene.surfaces]
+        self.kinds = [_kind(s) for s in scene.surfaces]
         unclassified = sorted(set(self.kinds) - REFLECTING - NON_RETURNING)
         if unclassified:
             raise KeyError(f"interaction kinds {unclassified} are neither REFLECTING nor NON_RETURNING")
@@ -1556,7 +1569,7 @@ class _Scene:
         index -- unless it is a plane parallel to ``axis`` (between parallel planes its refraction keeps the light's
         momentum along them)."""
         kind = self.kinds[c]
-        if kind in BENDING:
+        if kind in BENDING or self.surfaces[c].interaction.diffractive is not None:
             return True
         if kind != "refract":
             return False
@@ -1655,7 +1668,8 @@ class _Scene:
             found = _cone(leg.u, leg.reach + self.bends[c], _other(leg.side))
         else:
             n1, n2 = self.side_index(c, leg.side), self.side_index(c, _other(leg.side))
-            if n1 is None or n2 is None or (self.crystal_face(c) and not face.plane):
+            if (n1 is None or n2 is None or (self.crystal_face(c) and not face.plane)
+                    or self.surfaces[c].interaction.diffractive is not None):  # (its orders leave in any direction)
                 found = _Leg(leg.u, _HALF_PI, 0.0, 1.0, _other(leg.side))
             elif face.plane:
                 found = self.refracted(leg, c, face.axis, leg.side, _other(leg.side))

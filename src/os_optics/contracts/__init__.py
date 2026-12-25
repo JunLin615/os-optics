@@ -101,6 +101,8 @@ from .optics import (
     ZernikeSagTerm,
     SphereSurface,
     SurfaceScatter,
+    DiffractivePhase,
+    DiffractiveRelief,
     FacetApproximation,
     MeshFacetGroup,
     MeshSurface,

@@ -821,9 +821,11 @@ not vary across the axis, so a ray keeps its transverse optical direction `k = n
 `k`; with `R(z) = √(n² − |k|²)`:
 
 * `x(z) = x0 + k_x ∫ dz / R`, `y` alike; the length `∫ n / R dz`, the optical path `∫ n² / R dz` and the group path
-  `∫ (n − λ ∂n0/∂λ) n / R dz`, by Gauss-Legendre quadrature (16 panels of 8 nodes over the leg; smooth integrands);
+  `∫ (n − λ ∂n0/∂λ) n / R dz`, by Gauss-Legendre quadrature with 8 nodes a panel. `1 / R` grows without bound where `n = |k|`, so
+  a panel is at most 0.465 of a proven distance to the nearest such point, real or complex (`clear_distance`): the relative
+  error stays near 1e-13 up to the angle limit;
 * the least index over an interval exactly (the ends and the roots of `dn/dz`): a ray whose angle to the axis exceeds
-  `acos 0.05` (87.1°) (near its turning point `n = |k|`) is not followed, and a medium whose index falls below 1 within its rod at
+  `acos 0.01` (89.4°) (near its turning point `n = |k|`) is not followed, and a medium whose index falls below 1 within its rod at
   the run's wavelength ends the path (`GRADIENT_INDEX_UNSUPPORTED`);
 * the polarization in closed form: the component across the ray's plane is kept, the one in it turns with the ray (parallel
   transport on a plane curve);
@@ -833,7 +835,8 @@ not vary across the axis, so a ray keeps its transverse optical direction `k = n
 
 References (`tests/test_gradient_index_axial_faces.py`): the ray equation integrated by DOP853 for meridional and skew rays
 through 12 mm of a cubic profile (points 1e-9, directions 1e-10, optical path and length 1e-10 relative -- the integration's
-own error -- and exact `∫ n dz` on the axis to 1e-14); the Project rod's chief ray, power (s and p Fresnel with the field
+own error -- and exact `∫ n dz` on the axis to 1e-14); the closed form of a linear profile for rays that come to cosines from 0.5
+to 0.0101 of the axis (1e-12 plus the closed form's own rounding), and a cubic profile with its least index inside the leg; the Project rod's chief ray, power (s and p Fresnel with the field
 carried along), Gaussian `q` against `i z_R + ∫ dz / n + δ` (1e-9) and the paraxial matrix of a lens with curved faces
 (1e-12).
 
@@ -991,6 +994,15 @@ each piece, so a line focus (100:1 and beyond) is integrated as accurately and
 about as fast as a round beam. Circular aperture, centred round beam closed
 form: `T = 1 − exp(−2a²/w²)`; rectangle with the beam's axes: `erf` products
 (both used as tests).
+
+The light beside a support, or beside a surface the beam coincides with, is the part of the
+beam outside the edge. Its share is integrated directly
+(`optics/gaussian/tail.py`): with the beam centre inside the edge, in the beam's whitened
+frame, `1 − T = (1/2π) ∮ e^{−2|P|²} (P × P′)/|P|² dt` along the edge, Gauss–Legendre panels
+no longer than the distance to the centre or two beam radii. Where that share is above 1e-2,
+or the edge passes within 1e-3 beam radii of the centre, it is `1 − T`. A share below 1e-15
+keeps its relative accuracy (checked against series for the circle and `erfc` for the
+rectangle to 1e-12 relative).
 
 ### Assumptions and applicability
 
@@ -1163,6 +1175,7 @@ polarizer, transmission axis a:      J = a aᵀ
 retarder, retardance δ, fast axis a: J = e^{−iδ/2} a aᵀ + e^{+iδ/2} b bᵀ   (b ⟂ a)
 Faraday rotator, rotation θ about z: J = R(sign(d̂·z) θ)                    (section P10c)
 Diffraction grating, one order: J = diag(√η_TE, √η_TM) in (groove, across)  (section P10d)
+Diffractive phase on a face: J = √η · 1 behind the interface's Fresnel J    (section P10o)
 HWP: δ=π; QWP: δ=π/2; retardance scales δ(λ)=δ₀ λ₀/λ (zero-order) or achromatic
 PBS (thin ideal): transmit p with amplitude √T_p, reflect s with amplitude i√R_s (+ leakage: reflected p −i√R_p,
   transmitted s √T_s); s = ⟂ plane of incidence about the PBS normal (P3: r_p = −r_s convention).
@@ -3068,6 +3081,17 @@ wide each way. `F` alone is low by up to `m` below `1 / (2 half width)`, and `F 
 sends its light along two axes instead, which `G` does not follow. The error on the default map is then up to 0.007 for a square and 0.02 for a 4:1 slit, and halves on a map
 twice as wide.
 
+**On the observation plane.** With `image_plane: OBSERVATION` the spot, the point spread function and the MTF lie on the observation plane itself, tilted against the light or not,
+and lengths and frequencies are measured on it. The wavefront and the numerical aperture stay those of the light about its own axis `w`. The Debye sum gives the field anywhere near
+the reference point, so on the plane it takes each ray's direction cosines along two axes of that plane: the tangential axis in the plane of incidence of `w`, and the sagittal axis
+across it. Points along the tilt are out of focus, which the sum contains. A detector collects the flux through it, so a ray's field weighs by the square root of its cosine
+`γ_j` to the plane's normal: `A_j = sqrt(p_j γ_j ΔΩ_j) n / λ`, and the map's integral is `Σ p_j`. A cone of half angle `α` at incidence `θ` projects onto the plane as an ellipse
+with semi-axes `sin α cos θ` and `sin α`. The spot therefore stretches by `1 / cos θ` along the tilt, the tangential transfer ends at `cos θ · 2 NA / λ`, and the
+sagittal one at `2 NA / λ`. The default map widens by `1 / cos θ`, and `G` below stretches with it. Light that reaches the plane from both sides forms no image
+on it (`IMAGE_PLANE_GRAZED`). [The tests](../../tests/test_imaging_observation_plane.py) compare cones at up to 60° with that closed form (1.5e-3 for a pupil filled evenly on the
+plane, 2.5e-3 for one filled evenly across the light), a mirror telescope on a detector tilted by 40° with its diffraction limit, and a lens on sensors leaning by 25° with
+[`sensor_imaging`](SENSOR_IMAGING.md) (3e-3; across the light the tangential MTF there is 0.07 higher at 50 cycles/mm).
+
 **Validity.** The diffraction quantities need the rays' optical paths (`RAY_OPL_UNDEFINED` after an ideal or tabulated thin lens, a Faraday rotator or a grating), an image (light
 converging at the plane after a surface: `EXIT_PUPIL_UNDEFINED`), neighbouring rays at most π apart in phase and a map half width at most half the period `λ / (n Δs)` the ray
 spacing `Δs` in direction sines gives the summed field (`PUPIL_UNDERSAMPLED`), and a map holding at least 95 % of the light (`PSF_WINDOW_TOO_SMALL`). A map still coarser than the cut-off's Nyquist pitch at the 512-sample limit does not resolve the point spread function: its MTF is null
@@ -3106,6 +3130,14 @@ The PSF map must resolve the optical cutoff and meet the same light-share and pu
 The grid comparison measures sensitivity to launch density at fixed map sampling. It does not bound
 window, spectral or model error.
 
+**Polychromatic point spread function.** With `polychromatic_psf` the lines' point images add on one map about the common origin,
+`P(x) = Σᵢ sᵢ Pᵢ(x − Δxᵢ)`, where each `Pᵢ` has unit integral over the plane and `sᵢ` is the line's share in the transfer sum: `wᵢ`, or `wᵢDᵢ / Σ wD` with
+transmitted-flux weighting. Its Fourier transform is therefore the combined OTF. The lines' own maps differ in centre and width, so the Debye sum
+of each is evaluated again on the common map. By default that map is as wide as the widest of them plus the largest displacement, and its pitch resolves the largest cutoff.
+The rays' period must be at least twice the map's reach from each line's own centre (`PUPIL_UNDERSAMPLED`). The encircled energy is taken about the peak of the sum, out to the
+nearest edge of the map. [The tests](../../tests/test_imaging_combined_psf.py) compare the map with displaced Airy patterns (1 % of the peak), its transform with the combined OTF
+(1.5e-3) and its radii with `1 − J0² − J1²` (1 %).
+
 **Transmitted-flux weighting.** With `spectral_normalization: TRANSMITTED_FLUX` the sum is
 `Σᵢ wᵢ Dᵢ Hᵢ(f) / Σᵢ wᵢ Dᵢ`, where `Hᵢ` is the unit-DC transfer above and the modulus is again taken last. The
 weight `wᵢ` is an incident irradiance on the launch plane, uniform over the pupil and defined on the same area
@@ -3139,7 +3171,7 @@ the double-Gauss fixture (about F/3) on axis and at 5° (scalar; the MTF below t
 axis), the Cassegrain of `tests/test_paraxial_mirrors_compounds.py` (its third, focusing crossing) and an F/1.2 plano-hyperbolic singlet (vector kernel, Strehl 1 within 0.01). A thin ideal
 lens refuses the diffraction quantities and keeps the spot. Not validated: any design against an external lens-design program's MTF, or against a measurement.
 
-**Not modelled.** Polychromatic point spread functions (one line per field), partial coherence, image simulation beyond the point spread function, a source beam whose
+**Not modelled.** Partial coherence, image simulation beyond the point spread function, a source beam whose
 chief ray an aperture cuts (the tracer ends it there: such a field is `NO_ARRIVAL`; a beam that fills the stop around its chief ray arrives, P10 truncation), extended emitters as fields.
 
 ## P10i. Ghost paths: interface reflections up to a bounce order
@@ -3555,6 +3587,19 @@ G   = exp(-sum_j p_j^2 z^2 / (2 w0_j^2 (1 + i tau_j)))   (type II: the two funda
   `NONLINEAR_CONVERSION_OUT_OF_SCOPE`: no irradiance, fluence or pulse energy) and a `power_rating_utilization` target of its
   element -- for a pulsed source the harmonic follows the peak power, not the average power, so the continuous-wave value
   would understate its fluence by orders of magnitude.
+* A crystal whose material states no bulk loss converts an amount that is not known: the pass is `UNKNOWN`
+  (`BULK_LOSS_NOT_ESTABLISHED`) and its harmonic is not traced. Other light of the harmonic's wavelength keeps its own numbers:
+  * A `power_W` target with `wavelength_nm` at the harmonic, and without a `path_id`, is decided on an interval where some light of that wavelength
+    has a known power on the plane. The lower end is that power. The harmonic adds at most the pump power that can convert
+    (`converting_power_W`), since conversion creates no power, or its source's launched power where that is not known either
+    ([`_with_open_harmonics`](../../src/os_optics/validation/metrics.py)). The bound holds for every plane, also one the harmonic does not reach:
+    where it goes is not traced. A `source_id` of another source leaves the harmonic out.
+  * The plane's `power_by_wavelength` row keeps the known power with `complete` false, no `untraced_power_W` and a `value_basis` of kind
+    `LOWER_BOUND` whose omitted part names the harmonic ([`_open_harmonic_basis`](../../src/os_optics/validation/observations.py)).
+  * A `coherent_power_W` target stays `UNKNOWN` (the harmonic's field may lower the sum as well as raise it), and so do a power target where no light of
+    that wavelength has a known power on the plane, the harmonic's exit power and the conversion efficiency.
+
+  Tests: [`test_second_harmonic_bulk_loss.py`](../../tests/test_second_harmonic_bulk_loss.py).
 * A slab only: two parallel plane faces. A crystal of another shape is traced as the linear crystal it also is; each pass into it
   reports its conversion `OUT_OF_MODEL_SCOPE` (`NONLINEAR_CONVERSION_OUT_OF_SCOPE`, the reason names the faces) and the powers
   behind its entrance face are out of model scope (`power_out_of_scope_at`): the fundamental's depletion is not computed. Light of a probe trace
@@ -3945,6 +3990,54 @@ at a wavelength's pitch lit at 65.5 deg put in their orders the light they deliv
 `tests/test_modulator_normalization.py`: the propagating integral of the pixel, sub-pixel and two-state paths against the independent
 quadrature, and the order tables of steep lossless blazes against 1 (2e-3).
 
+## P10o. Diffractive phases on refracting faces (`RefractInteraction.diffractive`, Project `diffractive`)
+
+A plane, sphere, conic or even asphere that transmits can carry a rotationally symmetric diffractive phase, traced in one order `m`:
+
+    phi(r) = sum_i A_i (r / R)^(2 i)  [rad],    n2 t2 = n1 t1 + m (lambda / 2 pi) (grad phi)_t
+
+`r` is the distance from the face's axis, `R` `normalization_radius_mm`, `A_i` `coefficients_rad`, `t` the part of a unit direction
+along the face. The tracer refracts first and then adds `psi = m lambda phi / 2 pi` as the optical path of a sheet on the same face:
+`t' = t2 + (grad psi)_t / n2` and the optical path grows by `psi`. The two steps together are the equation above. An order with
+`|t'| >= 1` has no direction (`DIFFRACTIVE_ORDER_NONPROPAGATING`).
+
+**Dispersion.** The order's phase is `m` turns per zone at every wavelength, so its optical path grows with the wavelength. Its
+paraxial power is `-m lambda A_1 / (pi R^2)` and its Abbe number `lambda_d / (lambda_F - lambda_C) = -3.45`. The optical path in
+the relief, `(n2 - n1) x depth`, falls behind by a changing number of waves instead. It decides the efficiency and never the direction.
+
+**Efficiency.** With `alpha` the waves of delay the relief gives over one zone, the order carries the share
+
+    eta = sinc^2(m - alpha)                                                       a continuous sawtooth
+    eta = sinc^2(m / N) [sin(pi (alpha - m)) / (N sin(pi (alpha - m) / N))]^2     N equal steps (levels)
+
+of the light the interface transmits (`sinc x = sin(pi x) / (pi x)`). `relief.depth_um` gives `alpha = |n2 - n1| depth / lambda`.
+`relief.design_wavelength_nm` gives `alpha = blaze_order` there and follows the two media's dispersion elsewhere. `blaze_order`
+is the traced order unless stated. The formulas are scalar and hold at normal incidence. The share is the same for every ray and
+polarization. Zones narrower than 10 wavelengths anywhere in the beam get a `DIFFRACTIVE_EFFICIENCY_APPROXIMATE` warning.
+
+**Light that is not traced.** The other orders, and all light the face reflects (the structure diffracts it too), are one sink of the
+power ledger, `UNTRACED_DIFFRACTION_ORDERS`. It may reach any plane: an absorbing plane's upper bound includes it, a transparent plane has no upper
+bound, and `total_power_W` counts the traced light only. `DIFFRACTIVE_ORDERS_NOT_TRACED` states the followed share per face and wavelength.
+Imaging, MTF and spot results describe the followed order. The light of other orders adds a veil that they do not contain.
+
+**No stated relief.** The share is then unknown. `DIFFRACTIVE_EFFICIENCY_NOT_STATED` says so: rays, focal lengths, Gaussian
+states and wavefronts keep their values, all the light behind the face is booked once in the sink above and beam powers are upper bounds.
+`ideal_efficiency: true` states instead that all transmitted light is in the order.
+
+**Gaussian beam.** On the face the beam's optical path is continuous up to `psi`. With `p_i` the beam axes projected along the ray
+onto the face and `m_i` the part of `p_i` across the new direction, `1/q'_i = (1/q_i + h(p_i, p_i) / n) / |m_i|^2`. Here `h` is the second
+derivative of `psi - n (d' - d) . x` along the face, which includes the face's own curvature. Axes with a cross term are
+`GAUSSIAN_TWISTED_ASTIGMATISM`, as at any oblique curved face.
+
+**Refused.** A phase on a mirror, beam splitter, cylinder, axicon, two-variable sag or facet surface, on a face of a crystal or gradient-index
+medium, and in a published catalog. A traced Fresnel reflection of such a face, a cavity through it, a network export
+(`PHASE_UNDEFINED_GRATING`) and the pupil and ghost radiometry analyses are refused too. Not modelled: vector effects, shadowing at the
+zone steps, fabrication errors and the wavefront of the other orders.
+
+References: `tests/test_diffractive_surfaces.py`: positions, directions and optical paths of oblique rays through conic faces against a
+one-step grating-equation trace (1e-9 mm, 1e-12), the Gaussian `q` against ray matrices from neighbouring reference rays (2e-6), both efficiencies against a
+numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number, a hybrid singlet with a chromatic focal shift under 1/40 of the plain one's, and the ledger.
+
 ## P10. Tracer semantics
 
 * A *packet* is a bundle of rays sharing one source, one wavelength, one lineage and one medium; ray 0 is the chief ray and
@@ -4050,7 +4143,7 @@ quadrature, and the order tables of steep lossless blazes against 1 (2e-3).
   it; probe light whose fate is not known (the probes' budget -- then a `MAX_PATHS` issue at `untraced_light` --, an
   interaction limit, a path ended out of model scope, light at the power floor) may reach every plane, so a design
   whose ghost cascade the budget cannot follow (several uncoated lenses) keeps its dark planes `UNKNOWN`. Light passing
-  beside an element (beyond its support), travelling in the element's surround, does not meet that element's surfaces on its way past; inside the element's own body (a lens's glass) that part meets the element's edge or mount, an ordinary known loss booked `APERTURE_TRUNCATION` like the main beam's, with no branch. Probe light whose fate is not known is reported by why: `UNTRACED_LIGHT_OUT_OF_MODEL` (a probe path ended out of model scope), `UNTRACED_LIGHT_BUDGET`, `UNTRACED_LIGHT_INTERACTION_LIMIT`, `UNTRACED_LIGHT_POWER_FLOOR` (codes `OUT_OF_MODEL_SCOPE`, `MAX_PATHS`, `MAX_INTERACTIONS`, `ZERO_POWER`). A beam that crosses the plane beside its active area is not an arrival when less than
+  beside an element (beyond its support), travelling in the element's surround, does not meet that element's surfaces on its way past (what another face of it may turn is bounded, `TURNED_LIGHT`); inside the element's own body (a lens's glass) that part meets the element's edge or mount, an ordinary known loss booked `APERTURE_TRUNCATION` like the main beam's, with no branch (another face of the body it may meet is bounded the same way). Probe light whose fate is not known is reported by why: `UNTRACED_LIGHT_OUT_OF_MODEL` (a probe path ended out of model scope), `UNTRACED_LIGHT_BUDGET`, `UNTRACED_LIGHT_INTERACTION_LIMIT`, `UNTRACED_LIGHT_POWER_FLOOR` (codes `OUT_OF_MODEL_SCOPE`, `MAX_PATHS`, `MAX_INTERACTIONS`, `ZERO_POWER`). A beam that crosses the plane beside its active area is not an arrival when less than
   `capture_min_power_fraction` of it falls on the area, but its Gaussian tail there must still be negligible -- or
   rejected by the plane's acceptance cone, as a counted beam outside it is. The tail lies off the chief ray: it travels
   along the beam's local wavefront normal, tilted from the chief by up to `rho_max |1/R|` (`rho_max`: the farthest point
@@ -4136,8 +4229,24 @@ quadrature, and the order tables of steep lossless blazes against 1 (2e-3).
   (radius, capture fraction) is `INDETERMINATE` there, with any selector (`path_id`, `crossing_index`) that selects no arrival. A selector that selects an arrival reads that arrival's value, with no untraced light added. So a ghost of a lens or window that leaves the scene, or that a blocking filter sends
   back toward the source, keeps the known zero of a plane it cannot reach; a pick-off detector in a window's reflection
   is `UNKNOWN` with the reflections' power, and so is a detector only a ghost of a ghost reaches (a second window's
-  reflection of the first one's ghost). It never adds power to a result. The tail of a beam whose chief ray misses a
-  surface its outer rays meet (`DIVERGED`, P1) is not part of it. The light left out as negligible still bounds a plane's
+  reflection of the first one's ghost). It never adds power to a result.
+  Light that a surface beside a traced beam's chief ray turns out of the beam (`TURNED_LIGHT`; a mirror, a lens or plate face, a
+  splitter, a grating) is bounded instead (`validation/turned_light.py`). The tracer records at most how much of the beam
+  meets that surface, `S`: the cell bound of the beam's share above, the whole beam for a curved surface or a face its pupil rays
+  meet without a valid Gaussian state. The other faces of the element the chief ray meets or comes from, and of the body it travels
+  in, count too: a face beyond the plane of the one the chief ray meets (the second face of a knife-edge mirror) takes at most
+  what falls beyond that one's support. From there the light is held by a patch and a cone of directions, at first the beam's
+  envelope (`sqrt(2) K` radii wide, `sqrt(2) K` far-field half angles about the chief ray). At each surface the cone may meet it
+  goes on reflected (the mirror image, widened by twice the cone of the normals of the part it meets), refracted (Snell's law over
+  the cone), straight on through an element without a thickness, or into every direction from a grating, a face with a
+  diffractive phase, a modulator, a transmission map or a scattering surface, each with at most that surface's reflectance or transmittance bound, down to the line's
+  negligible level. A surface that catches the whole cone hides what lies wholly behind it. The light crosses a plane at most `S V`
+  strong, `V` the largest number of crossings over every way of splitting it among those legs (at most 1 on an absorbing plane): no
+  power is made at a split. A plane no cone leads to is not affected. Where the light may return across a transparent plane
+  without a bounded loss, `V` has no bound and the plane is `UNKNOWN` (`TURNED_LIGHT_RETURNING`, `OUT_OF_MODEL_SCOPE`).
+  Reference (`tests/test_turned_light.py`): a 1 mW, 780 nm beam of 0.5 mm waist passes a 45 deg mirror of 1 mm clear
+  radius whose centre lies 1.6 / 1.3 / 1.0 mm beside its axis. The Gaussian share on the mirror's disc, by direct integration, is
+  0.14 / 7.2 / 105 uW, and the bound at the plane it is turned to 0.88 / 29.6 / 258 uW. The light left out as negligible still bounds a plane's
   power targets, the one case of a plane with no traced arrival graded on a bound (`quantity_state` `BOUNDED`): `power_W` from 0 to its
   power on an absorbing plane, on a transparent one to its power times its open paths' crossings of the plane (at least
   twice, once either way; once per straight leg after each number of reflections), more where two surfaces facing each

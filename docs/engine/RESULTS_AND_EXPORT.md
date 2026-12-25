@@ -299,7 +299,8 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   the traced beams (detected, absorbed, escaped, clipped, aperture truncation, untraced reflection / transmission,
   coating / bulk / polarizer / element losses, a tabulated thin lens's unmodelled response `UNMODELLED_RESPONSE` (its
   `1 − transmittance`: light its response model does not deliver into the focused beam), scattered light the run does not
-  trace (`SURFACE_SCATTER`, `BULK_SCATTER`), out-of-model terminations, trace limits; the rays of a surface's traced scatter
+  trace (`SURFACE_SCATTER`, `BULK_SCATTER`), light a diffractive face sends into orders the run does not follow
+  (`UNTRACED_DIFFRACTION_ORDERS`), out-of-model terminations, trace limits; the rays of a surface's traced scatter
   book their own fates in place of `SURFACE_SCATTER`); power counted at a monitor is
   `OBSERVED`, not a sink. `residual = input − Σ sinks`.
 * **Observation power diagnostics.** [Monitor queries](../../src/os_optics/results/model.py) expose
@@ -322,7 +323,7 @@ No exported value is NaN or infinite: a quantity the model does not define is em
 * **Known zero, empty selection, incomplete trace.** `power_by_wavelength` lists every launched wavelength. `complete`
   (per wavelength) and `power_complete` (the plane) say whether all launched power was traced to a known end; if not,
   `untraced_power_W` is the power whose fate is not followed (the budget's `PATH_LIMIT`, `INTERACTION_LIMIT`,
-  `SOURCE_NOT_TRACED`, `TERMINATED_OUT_OF_MODEL`, `UNMODELLED_RESPONSE`, `SURFACE_SCATTER`, `BULK_SCATTER`, or a non-negligible part of the lines stopped at
+  `SOURCE_NOT_TRACED`, `TERMINATED_OUT_OF_MODEL`, `UNMODELLED_RESPONSE`, `UNTRACED_DIFFRACTION_ORDERS`, `SURFACE_SCATTER`, `BULK_SCATTER`, or a non-negligible part of the lines stopped at
   the power floor) and
   the power counts the traced light only. The light the trace does not follow that may reach the plane counts too
   (PHYSICS_SCOPE P10: an untraced Fresnel reflection or coating transmission, the
@@ -341,7 +342,8 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   bound: below). Where nothing of a wavelength (of the plane) arrives, the power is
   `0.0` when that is a
   known zero and `null` when it is not known (`complete` / `power_complete` false), so a reader of the value alone never
-  takes an unknown for 0 W (in tables: an empty field). A target that no traced beam matches is:
+  takes an unknown for 0 W (in tables: an empty field). A wavelength that a second harmonic of unknown power may add to keeps its
+  known power as a `LOWER_BOUND` (PHYSICS_SCOPE P10l). A target that no traced beam matches is:
   * a *known zero* when its source lines were traced completely and none of their untraced light reaches the plane above
     the line's negligible level (`negligible_power_fraction` of its input):
     `power_W` and `coherent_power_W` are `0.0` (code `NO_TRACED_ARRIVAL`; a maximum passes, a minimum fails with that
@@ -424,7 +426,7 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   A plane with no traced arrival is one of three things, and `quantity_state` says which:
 
   * `KNOWN_ZERO`, `total_power_W` 0.0: every launched watt of the run's lines ended somewhere known, and no untraced
-    reflection, coating transmission, clipped beam, partial crossing or light left out as negligible reaches it above
+    reflection, coating transmission, clipped beam, partial crossing, light turned out of a beam or light left out as negligible reaches it above
     the line's negligible level (`negligible_power_fraction` of its input). A partial crossing at or below that level is left out, so a known zero means nothing above that level
     reaches the plane, with two stated limits of what is counted. On a plane with no active area it covers the reach of a leg that leaves the scene (below), and the message says so. Behind a hard edge that keeps the beam's Gaussian state (it takes at most `gaussian_clip_scope_fraction` of the power), aperture diffraction is not propagated, so a side plane reads a known zero: behind a 0.6 mm stop on a 0.5 mm beam, about 5e-8 W reaches a 20 mm disc 5 mm beside the beam 100 mm on. That diffraction is not in the result: to read a monitor there, compute the aperture's far field separately. A
     `power_W` target on it evaluates 0 W (`NO_TRACED_ARRIVAL`); a `coherent_power_W` target does where the square r^2 of
@@ -432,7 +434,7 @@ No exported value is NaN or infinite: a quantity the model does not define is em
     zero*, above).
   * `BOUNDED`, [0, `power_upper_bound_W`]: only light the probe traces followed reaches it, under a supported bound
     (an untraced reflection or coating transmission, light passing an aperture or an element its chief ray misses, a
-    beam's tail, part of a beam crossing where its chief ray does not), named in `followed_light`: `total_power_W` null,
+    beam's tail, part of a beam crossing where its chief ray does not, light an element beside a beam turns out of it), named in `followed_light`: `total_power_W` null,
     `power_lower_bound_W` 0, status `PASS`, an `OBSERVATION_NOT_REACHED` notice. Or nothing followed reaches it and only
     light left out as negligible may bring more than the negligible level, under a finite bound
     (`FAINT_LIGHT_BOUNDED`): `total_power_W` 0.0 (the traced zero), `power_lower_bound_W` null, `followed_light` empty,
@@ -466,7 +468,10 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   `UNTRACED_LIGHT_BUDGET`, `UNTRACED_LIGHT_INTERACTION_LIMIT`, `UNTRACED_LIGHT_POWER_FLOOR`; `PARTIAL_CROSSING`: part of a
   traced beam reaches the plane where its chief ray does not cross it, bounded by that part's Gaussian share of the
   beam's power; then also `partial_before_surface_id` / `partial_before_surface_ids`, the surface id(s) that part reaches
-  the plane before, `observation/<id>` for an observation plane, which the message names "observation plane <id>").
+  the plane before, `observation/<id>` for an observation plane, which the message names "observation plane <id>");
+  `TURNED_LIGHT`: a mirror, a lens or plate face or a splitter beside a traced beam's chief ray turns part of the beam toward the
+  plane, bounded by the part that meets it (`surface_id` in `followed_light`; PHYSICS_SCOPE P10); `TURNED_LIGHT_RETURNING`: that
+  light may cross the plane again and again, without a bound.
   Where only light the probes followed reaches it under a supported bound, the plane is `BOUNDED` between 0 W and
   `power_upper_bound_W` (`followed_light` lists that light) and the issue is a notice (`NOT_APPLICABLE`); where no ray of a
   sampled line is counted on it, the plane reads that line's sampled zero (`KNOWN`, `power_sampling_resolution_W`) and the
@@ -1521,7 +1526,7 @@ the share of the beam its cold stop cuts, for every configuration of a design.
 `RunResults.imaging(monitor, request=None)`, `os-optics results imaging RUN --monitor ID [--request R.json] [--format json|text]` and `json_api.run_results(files, {"kind": "imaging", "monitor", "request"})`
 trace the run's fields again with a dense pupil grid (`os-optics schema imaging-request`; `PHYSICS_SCOPE.md`, P10h). The request states `fields` (source ids), `wavelengths_nm`,
 `crossing_index`, `launch_grid`, `launch_radius_beam_radii` (the pupil, when stated), `max_launch_radius_beam_radii` (how far the search for the system's aperture grows the launch disc, default 16 beam radii; where
-nothing cuts it the field is analysed on a disc of 2 beam radii and each number carries `value_basis` `ESTIMATE` / `UNIFORM_PUPIL` beside the state `UNKNOWN`, `PUPIL_NOT_BOUNDED`), `psf_samples`, `psf_half_width_um`, `frequencies_cyc_per_mm`, `reference` (`CENTROID`, `CHIEF`) and `include_psf_map`,
+nothing cuts it the field is analysed on a disc of 2 beam radii and each number carries `value_basis` `ESTIMATE` / `UNIFORM_PUPIL` beside the state `UNKNOWN`, `PUPIL_NOT_BOUNDED`), `psf_samples`, `psf_half_width_um`, `frequencies_cyc_per_mm`, `reference` (`CENTROID`, `CHIEF`), `include_psf_map` and `image_plane` (below),
 and what the analysis computes: `convergence` (default `true`: the analysis is done again with twice the rays per axis and every value is that finer grid's, with
 its difference from the `launch_grid` value as its convergence; `false`: once, on `launch_grid` rays, the values that grid's and each value's `convergence.method`
 `NONE`; on that coarser pupil a diffraction quantity can be `OUT_OF_MODEL_SCOPE` (`PUPIL_UNDERSAMPLED`) where the default computes it: raise `launch_grid` for a finer pupil) and `diffraction` (default `true`; `false`: the point spread function is not computed and the diffraction quantities -- `strehl_ratio`,
@@ -1563,6 +1568,22 @@ Automatic sampling expands a partly vignetted disc until the rim clears. If it c
 `OUT_OF_MODEL_SCOPE` / `PUPIL_UNDERSAMPLED` and the analysis withholds the spot and other metrics of that line. Increase `max_launch_radius_beam_radii` or
 `launch_grid`. Refining a grid alone can reproduce the same truncated pupil. See the [tilted stop example](../../tests/test_imaging_launch_disc.py).
 
+**On the observation plane.** `image_plane: OBSERVATION` places the spot, the point spread function, the MTF and the encircled energy
+on the observation plane itself, such as a tilted detector. The default `BEAM_NORMAL` uses the plane across the light's mean
+direction. The option works for whatever the run traces, including mirrors and beams from a finite distance. The quantity ids stay the
+same, and the analysis version is 1.5. Frequencies and lengths are then those on the plane, the map is the flux through it per unit of its area, and
+`arrays.conventions` says so. `tangential_axis` lies on the plane, in the plane of incidence, and `image_axis` remains the light's mean
+direction. Every `rays` record adds `plane`:
+
+| Key | Meaning |
+| --- | --- |
+| `image_plane` | `OBSERVATION` |
+| `normal` | the plane's normal |
+| `incidence_deg` | angle between the light's mean direction and that normal |
+| `tangential_axis_uv`, `sagittal_axis_uv` | the two axes of the image in the plane's own `(u, v)` |
+
+At normal incidence the tangential axis is the plane's u axis. `IMAGE_PLANE_GRAZED` withholds the diffraction quantities where light reaches the plane from both sides.
+
 **Pupil coverage.** Each sampled grid checks the contributing rays for `COATING_OUT_OF_RANGE` and
 `PUPIL_UNRESOLVED`. Affected lines record `rays.transfer_issues` with the grid size, reason and coating
 surface ids. For a withheld transfer result, `rays.transfer_validity` lists the affected quantity
@@ -1593,6 +1614,20 @@ for OTF. The maximum is the quantity's `convergence.difference`, with an absolut
 An unusable coarse grid leaves the fine result available with `converged: false` and no difference.
 With `convergence: false` there is one sample grid and no refinement check. See
 [the physical model](PHYSICS_SCOPE.md#p10h-imaging-analysis-point-spread-function-and-mtf-from-the-trace).
+
+`polychromatic_psf: true` (analysis version 1.5) also returns the point spread function of the combined lines, with the same
+weights, origin, axes and plane as the curves (`<source>#poly.spectrum` and `.rays`):
+
+| Under `<source>#poly.` | Content |
+| --- | --- |
+| `psf` | quantity and array: `map_per_um2` in 1/µm² with a row per sagittal position, `axis_um` for both axes, `peak_um`, `half_width_um`, `samples` and `window_light_share` per launch grid |
+| `encircled_radius_50`, `encircled_radius_80` | radii about the peak of the combined image, µm |
+| `encircled_energy` | the curve behind them: `radius_um`, `fraction` |
+
+Positions are measured from `rays.reference_point_mm`, so lateral colour appears in the map. `psf_half_width_um` sets its half width. Otherwise the map holds every
+line's own map with its displacement. The convergence of `psf` is the largest change between the two launch grids over the peak, with a tolerance of 0.03.
+Whatever withholds the curves also withholds the image, except `BEYOND_NYQUIST`. The image can be withheld alone: `PUPIL_UNDERSAMPLED` where the rays are too sparse for the common map,
+`PSF_UNDERSAMPLED` where 512 samples do not resolve it. A map that misses more than 5 % of the light is still stated, without its radii (`PSF_WINDOW_TOO_SMALL`).
 
 `spectral_normalization` selects how the lines are weighed. `PER_LINE_DC`, the default, uses the spectral
 weights alone. `TRANSMITTED_FLUX` (analysis version 1.4) needs `polychromatic: true`. It reads each weight as
@@ -1668,7 +1703,7 @@ line; one that reaches the line anywhere and names an element a ghost bounces at
 that reaches the line marks the bound on the ghosts not listed. A marked number reads `OUT_OF_MODEL_SCOPE`, keeps its value
 and carries the findings' `ESTIMATE` in `value_basis`; focus, waists and spot are marked only by a finding that touches the
 geometry. `arrays["model_scope"]` lists the findings applied. Light the run follows with its power known only as an upper bound
-(behind a modulator, P10m) is never counted as 0: a primary carrying such light states `primary_power_relative_to_line` `BOUNDED` between its
+(behind a modulator, P10m, or a diffractive face without a stated relief, P10o) is never counted as 0: a primary carrying such light states `primary_power_relative_to_line` `BOUNDED` between its
 known part and that plus the bounds (`BEAM_POWER_UNKNOWN`), a ghost path carrying it states its powers `UNKNOWN` (`BEAM_POWER_UNKNOWN`), and
 ratios to such a primary are `UNKNOWN` and `unlisted_power_upper_relative_to_primary` is left out.
 

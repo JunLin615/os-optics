@@ -55,7 +55,7 @@ def _validate(scene: Scene, spec: GhostRadiometryV1) -> None:
     if scene.gradients or scene.optic_axes:
         raise GhostError(GHOSTS_INVALID, "sensor radiometry requires homogeneous isotropic media")
     for face in scene.surfaces:
-        if face.interaction.kind not in {"refract", "aperture_stop", "observe", "absorber"} or face.interaction.scatter:
+        if face.interaction.kind not in {"refract", "aperture_stop", "observe", "absorber"} or face.interaction.scatter or face.interaction.diffractive:
             raise GhostError(GHOSTS_INVALID, f"unsupported sensor radiometry interaction at {face.surface_id}")
     for sid in [spec.first_surface_id, *(item.surface_id for item in spec.coatings)]:
         if sid not in faces or faces[sid].interaction.kind != "refract":

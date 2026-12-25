@@ -41,6 +41,7 @@ from ..optics.polarization.phases import PhaseEvaluator
 from ..optics.materials.library import MaterialLibrary
 from ..optics.polarization.faraday import FaradayResponse, RetardanceTable
 from ..optics.surfaces import conic, rim
+from ..optics.surfaces.diffractive import lower_diffractive
 from ..optics.surfaces.grating import GratingG, GratingResponse
 from ..optics.surfaces.tabulated_lens import ThinLensTable
 from ..optics.complex_transmission import TransmissionMapG, grid_extent, lower_map
@@ -178,10 +179,24 @@ def _scatter(inter: co.RefractInteraction | co.MirrorInteraction | co.AbsorberIn
                     sample_count=spec.sample_count, seed=spec.seed)
 
 
+def _check_diffractive(surf: SurfaceG, library: MaterialLibrary) -> None:
+    """A diffractive structure lies on a plane, a sphere or a rotationally symmetric asphere between homogeneous isotropic media."""
+    where = f"surface:{surf.surface_id}"
+    if surf.facet is not None or surf.cylindrical or surf.linear != 0.0 or surf.freeform is not None:
+        raise EngineInputError(ErrorCode.INVALID_INPUT, f"surface {surf.surface_id} states a diffractive phase, which is modelled on a plane, "
+                               "a sphere or a rotationally symmetric asphere (no facets, cylinder, axicon or freeform profile)", location=where)
+    for medium in (surf.medium_pos, surf.medium_neg):
+        if library.uniaxial(medium) is not None or library.gradient(medium) is not None:
+            raise EngineInputError(ErrorCode.INVALID_INPUT, f"surface {surf.surface_id} states a diffractive phase and bounds {medium}, a "
+                                   "crystal or gradient-index medium: the structure is modelled between homogeneous isotropic media",
+                                   location=where, material=medium)
+
+
 def _lower_interaction(inter: co.Interaction, pose: Pose, cfg: NumericalConfig, location: str) -> InteractionG:
     if isinstance(inter, co.RefractInteraction):
         return InteractionG("refract", coating=CoatingEvaluator(inter.coating, cfg) if inter.coating else None,
-                            trace_reflection=inter.trace_fresnel_reflection, phases=_phases(inter, cfg), scatter=_scatter(inter))
+                            trace_reflection=inter.trace_fresnel_reflection, phases=_phases(inter, cfg), scatter=_scatter(inter),
+                            diffractive=lower_diffractive(inter.diffractive))
     if isinstance(inter, co.MirrorInteraction):
         return InteractionG("mirror", coating=CoatingEvaluator(inter.coating, cfg) if inter.coating else None,
                             reflective_side=inter.reflective_side, phase_s=inter.phase_s_rad, phase_p=inter.phase_p_rad,
@@ -935,6 +950,9 @@ def lower_scene(
         _connect_walls(scene.surfaces, wall_links, cfg)
     if patterns is not None:
         scene.surfaces[:] = [_with_pattern_values(s, patterns) for s in scene.surfaces]
+    for s in scene.surfaces:
+        if s.interaction.diffractive is not None:
+            _check_diffractive(s, library)
     scene.surface_index = {s.surface_id: i for i, s in enumerate(scene.surfaces)}
     if len(scene.surface_index) != len(scene.surfaces):
         raise EngineInputError(ErrorCode.DUPLICATE_ID, "duplicate surface ids in the scene")

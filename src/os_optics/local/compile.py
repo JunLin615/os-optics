@@ -208,7 +208,8 @@ holds the thin sample, the plate around it blocks.
 A surface's ``scatter`` (``SurfaceScatterV1``) becomes the ``scatter`` (``SurfaceScatter``) of its refracting or reflecting
 interaction: ``bsdf``, ``fraction``, ``side`` (``REFLECT`` -> ``reflect``, ``TRANSMIT`` -> ``transmit``), ``exponent``,
 ``sample_count`` and ``seed`` (their Engine defaults when absent); a surface that splits a beam into two traced branches with
-the same medium on both sides (a ``BeamSplitterInteraction``) is refused with it. A declared material's
+the same medium on both sides (a ``BeamSplitterInteraction``) is refused with it. Its ``diffractive`` phase
+(``DiffractivePhaseV1``) becomes the ``diffractive`` (``DiffractivePhase``) of its refracting interaction, field by field. A declared material's
 ``scattering_coefficient_per_mm`` and ``anisotropy_g`` become the Engine material's.
 """
 
@@ -357,6 +358,8 @@ from ..contracts.optics import (
     ProfileEdge,
     RectangularAperture,
     RefractInteraction,
+    DiffractivePhase,
+    DiffractiveRelief,
     SurfaceScatter,
     ComplexTransmissionInteraction,
     LinearPhaseRamp,
@@ -382,6 +385,7 @@ from ..scene.lower import lower_aperture
 from ..scene.model import ApertureG
 from ..optics.gaussian.truncation import gauss_legendre_rule
 from ..optics.materials.index import build_evaluator
+from ..optics.surfaces.diffractive import lower_diffractive
 from ..optics.surfaces.tabulated_lens import ThinLensTable, response_at
 from .bodies import Solid, face_polygon, section_polygon, solid_of
 from .design_point import DEFAULT_DESIGN_POINT, DesignPointTolerances
@@ -1166,7 +1170,8 @@ def _interaction(surface: PrescriptionSurfaceV1 | PosedSurfaceV1, coating: Publi
     phases = engine_phases(coating)
     scatter = _scatter(surface.scatter)
     if surface.traced is TracedBranches.TRANSMITTED:
-        return RefractInteraction(coating=compiled, trace_fresnel_reflection=False, phases=phases, scatter=scatter)
+        return RefractInteraction(coating=compiled, trace_fresnel_reflection=False, phases=phases, scatter=scatter,
+                                  diffractive=_diffractive(surface.diffractive))
     if surface.traced is TracedBranches.TRANSMITTED_AND_REFLECTED and before != after:
         return RefractInteraction(coating=compiled, trace_fresnel_reflection=True, phases=phases, scatter=scatter)
     if surface.traced is TracedBranches.REFLECTED:
@@ -1186,6 +1191,21 @@ def _interaction(surface: PrescriptionSurfaceV1 | PosedSurfaceV1, coating: Publi
             f"{sku} surface {surface.surface_id} splits the beam into two traced branches with the same medium on both sides: a "
             "splitting surface does not scatter (state the scatter on a refracting or reflecting surface)", where)
     return BeamSplitterInteraction(coating=compiled, phases=phases)
+
+
+def _diffractive(spec) -> DiffractivePhase | None:
+    """The Engine structure of a surface's ``DiffractivePhaseV1`` (``None``: no structure)."""
+
+    if spec is None:
+        return None
+    relief = None
+    if spec.relief is not None:
+        stated = {name: getattr(spec.relief, name) for name in ("depth_um", "design_wavelength_nm")}
+        relief = DiffractiveRelief(**{name: _number(value) for name, value in stated.items() if value is not None},
+                                   blaze_order=spec.relief.blaze_order, levels=spec.relief.levels)
+    return DiffractivePhase(normalization_radius_mm=_number(spec.normalization_radius_mm),
+                            coefficients_rad=tuple(_number(a) for a in spec.coefficients_rad), order=spec.order, relief=relief,
+                            ideal_efficiency=bool(spec.ideal_efficiency))
 
 
 def _scatter(spec) -> SurfaceScatter | None:
@@ -2927,7 +2947,7 @@ def paraxial_matrix(element: CompiledElement, wavelength_nm: float, *, axis: str
 
     Rays ``(y, n u)``: refraction at a surface of vertex radius ``R`` is ``((1, 0), (-(n2 - n1) / R, 1))`` (a conic constant
     and polynomial terms do not change the paraxial power; a cylinder has this power in the section along its curved axis
-    and none along its straight axis; a biconic has ``1 / radius_x_mm`` along X and ``1 / radius_y_mm`` along Y; a toroid
+    and none along its straight axis; a diffractive phase adds the power ``-m lambda A_1 / (pi R^2)``; a biconic has ``1 / radius_x_mm`` along X and ``1 / radius_y_mm`` along Y; a toroid
     ``1 / radius_of_rotation_mm`` along X and ``1 / radius_y_mm + 2 y_terms[0]`` along Y), a gap ``t`` in index ``n`` is ``((1, t / n), (0, 1))``. The effective focal length
     is ``-1 / C``, the back focal distance (from the last vertex) ``-A / C``, the front focal distance (to the first
     vertex) ``-D / C``; the matrix of the element turned around (light along local -Z) is ``((D, B), (C, A))``. A
@@ -3050,7 +3070,7 @@ def _sequence_matrix(element: CompiledElement, wavelength_nm: float, axis: str |
                 n_back = index(before) + _axial_offset(terms, gap)
                 if i != stop_index and surface.radius_mm is not None and (surface.curved_axis is None or surface.curved_axis == axis):
                     matrix = _multiply(((1.0, 0.0), (-(index(after) - n_back) / _number(surface.radius_mm), 1.0)), matrix)
-                continue
+                continue  # (no diffractive phase lies on a gradient-index medium's face: ``scene/lower.py`` refuses it)
             else:
                 matrix = _multiply(((1.0, gap / index(before)), (0.0, 1.0)), matrix)
         if i == stop_index:
@@ -3065,6 +3085,9 @@ def _sequence_matrix(element: CompiledElement, wavelength_nm: float, axis: str |
         elif surface.radius_mm is not None and (surface.curved_axis is None or surface.curved_axis == axis):
             power = (index(after) - index(before)) / _number(surface.radius_mm)
             matrix = _multiply(((1.0, 0.0), (-power, 1.0)), matrix)
+        if surface.diffractive is not None:
+            order = lower_diffractive(_diffractive(surface.diffractive))
+            matrix = _multiply(((1.0, 0.0), (-order.paraxial_power(wavelength_nm) / n_air, 1.0)), matrix)
     return matrix
 
 

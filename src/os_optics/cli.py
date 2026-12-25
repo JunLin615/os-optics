@@ -46,6 +46,8 @@ use and then at most hourly; offline, the stored release is used):
 * ``os-optics project cavity project.json --components M1 M2 --wavelength-nm 1064``: stability, Gaussian eigenmode, Gouy
   phase, free spectral range, transverse-mode spacing, finesse and mode matching of a linear cavity (``cli_paraxial``,
   ``os_optics.local.cavity``);
+* ``os-optics project thermal project.json --request thermal.json``: the focal distances, defocus and requirements of a
+  design at stated temperatures, with the expansion coefficients the request states (``cli_paraxial``, ``os_optics.local.thermal``);
 * ``os-optics view run [--no-browser] [--write-html view.html] [--snapshot shots]``: the local 3D viewer
   (``os_optics.viewer``): a browser page served from 127.0.0.1, one self-contained HTML file, or PNG snapshots
   with ``scene_summary.json`` for an Agent without a browser; ``--section ALL`` adds the system's 2D layout (a true-scale
@@ -723,6 +725,7 @@ def _design_schema(which: str) -> dict:
     from .contracts.cold_stop import ColdStopRequestV1
     from .contracts.sensor_imaging import SensorImagingRequestV1
     from .contracts.source_field import FieldRequestV1
+    from .contracts.thermal import ThermalSweepRequestV1
     from .contracts.through_focus import ThroughFocusImagingRequestV1
 
     model = {"project": ProjectDocumentV2, "local-validation": LocalValidationRecordV1, "catalog": PublicOpticalCatalogV2,
@@ -730,7 +733,8 @@ def _design_schema(which: str) -> dict:
              "linear-optical-network": LinearOpticalNetworkV1, "pupil-field-request": PupilFieldRequestV1, "detector-model": DetectorModelV1,
              "focal-field-request": FocalFieldRequestV1, "imaging-request": ImagingRequestV1, "through-focus-imaging-request": ThroughFocusImagingRequestV1,
              "sensor-imaging-request": SensorImagingRequestV1, "cold-stop-request": ColdStopRequestV1, "ghost-request": GhostRequestV1,
-             "field-request": FieldRequestV1, "modulator-field-request": ModulatorFieldRequestV1, "analysis-result": AnalysisResultV1}[which]
+             "field-request": FieldRequestV1, "modulator-field-request": ModulatorFieldRequestV1,
+             "thermal-sweep-request": ThermalSweepRequestV1, "analysis-result": AnalysisResultV1}[which]
     return model.model_json_schema(by_alias=True)
 
 
@@ -756,7 +760,7 @@ def _register_command_modules(sub: argparse._SubParsersAction, *, assembly: argp
     cli_solids.register_surface(sub)  # surface sag
     cli_prescription.register_project(project)  # project import-prescription|export-prescription
     cli_network.register_project(project)  # project network
-    cli_paraxial.register_project(project)  # project paraxial|cavity
+    cli_paraxial.register_project(project)  # project paraxial|cavity|thermal
     cli_evaluate.register_project(project)  # project evaluate
     cli_commerce.register_view(cli_view.register(sub))  # view RUN_DIR | view --resolution ID
     cli_commerce.register(sub, assembly=assembly)  # account, resolve, resolution, order, artifacts, feedback, assembly preview|drawing
@@ -854,10 +858,10 @@ def _main(argv: list[str] | None, prog: str, started: dict | None = None) -> int
     add_status_contract_argument(p_val)
     p_schema = sub.add_parser("schema", help="print a JSON Schema: design project / local-validation / catalog / optical-scene / "
                                              "assembly-validation / linear-optical-network / pupil-field-request / detector-model, an analysis request "
-                                             "(focal-field-request / imaging-request / through-focus-imaging-request / sensor-imaging-request / cold-stop-request / ghost-request / field-request / modulator-field-request) or an analysis-result, or Engine request / result")
+                                             "(focal-field-request / imaging-request / through-focus-imaging-request / sensor-imaging-request / cold-stop-request / ghost-request / field-request / modulator-field-request / thermal-sweep-request) or an analysis-result, or Engine request / result")
     p_schema.add_argument("which", choices=["project", "local-validation", "catalog", "optical-scene", "assembly-validation",
                                             "linear-optical-network", "pupil-field-request", "detector-model", "focal-field-request",
-                                            "imaging-request", "through-focus-imaging-request", "sensor-imaging-request", "cold-stop-request", "ghost-request", "field-request", "modulator-field-request", "analysis-result", "assembly-plan",
+                                            "imaging-request", "through-focus-imaging-request", "sensor-imaging-request", "cold-stop-request", "ghost-request", "field-request", "modulator-field-request", "thermal-sweep-request", "analysis-result", "assembly-plan",
                                             "assembly-plan-ops", "design-bom", "purchase-bom", "bom-review", "public-mechanical-catalog",
                                             "request", "result"])
     p_cmp = sub.add_parser("compare", help="compare two Engine result JSON files within the cross-runtime tolerances")

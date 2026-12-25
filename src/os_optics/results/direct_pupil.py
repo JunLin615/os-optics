@@ -16,7 +16,7 @@ from numpy.typing import NDArray
 from ..config import NumericalConfig
 from ..contracts.request import ValidationRequest
 from ..math.exact_trig import incidence_deg
-from ..math.vectors import dot, transverse_basis
+from ..math.vectors import dot, parallel_transport_basis, transverse_basis
 from ..optics import apertures
 from ..optics.materials.library import MaterialLibrary
 from ..optics.polarization.interface import interface_amplitudes, interface_fresnel
@@ -185,13 +185,13 @@ def direct_pupil(request: ValidationRequest, observation_id: str, half_angle_deg
         ap = s.aperture
         delta = _vertex(s) - image.origin
         after = _vertex(faces[i + 1]) if i + 1 < len(faces) else image.origin
-        if (s.interaction.kind not in ("refract", "aperture_stop") or s.interaction.scatter is not None
+        if (s.interaction.kind not in ("refract", "aperture_stop") or s.interaction.scatter is not None or s.interaction.diffractive is not None
                 or s.cylindrical or s.facet is not None or radial_quadratic(s) is None or s.linear
                 or not _centred_circle(ap) or (s.outline is not None and not _centred_circle(s.outline))
                 or np.linalg.norm(delta - dot(delta, axis) * axis) > cfg.aperture_edge_tol_mm
                 or np.linalg.norm(np.cross(s.normal, axis)) > cfg.unit_vector_tol
                 or dot(after - _vertex(s), axis) <= cfg.ray_min_advance_mm):
-            raise _scope(f"{s.surface_id}: expected ordered coaxial circular refractors and stops before the image")
+            raise _scope(f"{s.surface_id}: expected ordered coaxial circular refractors (without a diffractive phase) and stops before the image")
         faces[i] = with_solver_stats(s)
         before_id, after_id = (s.medium_neg, s.medium_pos) if dot(s.normal, axis) > 0 else (s.medium_pos, s.medium_neg)
         if not media:
@@ -257,6 +257,15 @@ class _Transmission:
         s = s_axis(direction, res.n_oriented, e1, cfg.zero_vector_tol)
         self.a[rows], self.e1[rows], self.e2[rows] = apply_interface(self.a[rows], e1, e2, direction, s, ts, tp, res.d_out)
         self.b[rows], _, _ = apply_interface(self.b[rows], e1, e2, direction, s, ts, tp, res.d_out)
+
+    def diffract(self, rows: NDArray[np.intp], before: Array, after: Array, efficiency: float | None, cfg: NumericalConfig) -> None:
+        """A diffractive face turns the light of ``rows`` from ``before`` to ``after`` into an order of this efficiency."""
+        self.e1[rows], self.e2[rows] = parallel_transport_basis(self.e1[rows], self.e2[rows], before, after, cfg.antiparallel_tol)
+        if efficiency is None:
+            self.unknown[rows] = True
+        else:
+            self.a[rows] *= math.sqrt(efficiency)
+            self.b[rows] *= math.sqrt(efficiency)
 
     def power(self) -> Array:
         return self.factor * 0.5 * (_relative_irradiance(self.a, (1, 0)) + _relative_irradiance(self.b, (0, 1)))

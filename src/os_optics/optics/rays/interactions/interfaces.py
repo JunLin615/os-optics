@@ -41,6 +41,7 @@ from ..records import (
     ZERO_POWER,
 )
 from . import crystal as crystal_optics
+from . import diffractive as diffractive_optics
 
 if TYPE_CHECKING:
     from .crystal import CrystalInteractions
@@ -338,6 +339,8 @@ class Interfaces:
             return term
         pk.alive = pk.alive & (res.tir == bool(res.tir[0]))
         chief_tir = bool(res.tir[0])
+        if chief_tir and inter.diffractive is not None:  # (the light a diffractive face reflects is diffracted too)
+            return diffractive_optics.not_propagating(self, pk, surf, inter.diffractive, float(aoi_deg[0]), "is met beyond the critical angle")
         if abs(float(res.critical_margin[0])) < cfg.tir_warn_margin * 1.0 and n1c > n2c:
             self.accounting.issue(make_issue(ErrorCode.TIR_BOUNDARY, Status.WARNING, "incidence is within the TIR warning margin of the critical angle",
                                    location=f"surface:{surf.surface_id}", critical_margin=float(res.critical_margin[0])))
@@ -367,7 +370,7 @@ class Interfaces:
         curv_reflect = local_curvature(surf, h, d_in[0], "mirror")
         # Fresnel reflection branch (optional)
         child_state: tuple[Array, CArray, Array, Array] | None = None
-        if inter.trace_reflection and not chief_tir:
+        if inter.trace_reflection and not chief_tir and inter.diffractive is None:
             child_state = reflected_candidate(d_in, h.normal, pk.jones, pk.e1, pk.e2, s, r_s, r_p, cfg.zero_vector_tol)
         if chief_tir:
             coef_s, coef_p = r_s, r_p
@@ -380,7 +383,7 @@ class Interfaces:
                 d_in[:1], h.normal[:1], pk.jones[:1], pk.e1[:1], pk.e2[:1], s[:1], r_s[:1], r_p[:1], cfg.zero_vector_tol,
             )
             reflected_power = pk.power0_W * power2(j_ref0[0])
-            if child_state is None:
+            if child_state is None and inter.diffractive is None:  # (a diffractive face: ``follow_order`` books it)
                 self.accounting.losses[SINK_UNTRACED_REFLECTION] = reflected_power
                 self.accounting.detail = "interface reflection (not followed)"
                 if self.keep_faint or not self.accounting.negligible(pk, reflected_power):  # (where it goes decides whether a dark plane is dark)
@@ -452,7 +455,14 @@ class Interfaces:
             if not delay_stated(inter, "transmission"):
                 pk.delays = (*pk.delays, delay(pk, surf, event, float(aoi_deg[0]), from_pos, state=state, inter=inter))
         self.accounting.report_gaussian_state(pk, surf)
+        incident_power = pk.chief_power()
         pk.jones, pk.e1, pk.e2, pk.d = j_new, e1_new, e2_new, np.where(pk.alive[:, None], res.d_out, pk.d)
+        if inter.diffractive is not None:
+            term = diffractive_optics.follow_order(self, pk, surf, h, inter.diffractive, incident_W=incident_power, reflected_W=reflected_power,
+                                                   media=(med_from, med_to), aoi_deg=float(aoi_deg[0]))
+            if term is not None:
+                return term
+            pk.delays = (*pk.delays, delay(pk, surf, "diffract", float(aoi_deg[0]), from_pos, at=(float(h.u[0]), float(h.v[0]))))
         self.paths.end_event(pk, event, float(aoi_deg[0]))
         pk.lineage.append(f"{surf.surface_id}:{event}")
         if self.accounting.spent(pk):
