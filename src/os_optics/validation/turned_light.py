@@ -3,7 +3,8 @@
 The trace follows a beam's chief ray. A mirror, a lens or plate face, a splitter or another element beside the chief ray may
 meet part of the beam and turn it; the tracer records the most power that part carries (``records.TurnedShare``, ``S``)
 and does not follow it. This module bounds how much of it may cross each observation plane, so such a plane is no known
-zero (``untraced.plane_reach``), and leaves alone the planes that light cannot reach.
+zero (``untraced.plane_reach``), and leaves alone the planes that light cannot reach. In a run with power ratings it bounds the
+field the light may bring to each rated surface the same way (``untraced.turned_arrivals``).
 
 The light is held by a patch it leaves a surface from and a cone of directions, starting from the beam's envelope at the
 surface that turns it. From each patch and cone it may meet every surface whose aperture some direction of the cone leads
@@ -78,6 +79,16 @@ class Crossing:
 
 
 @dataclass(frozen=True)
+class Arrival:
+    """What one turned share may bring to one rated surface, as multiples of the share's amplitude (``inf``: not bounded): its pieces'
+    summed amplitude (``field``), and the same with each piece's amplitude times the square root of its ``_focus`` (``spot``: the
+    most its field at one point may be, as a multiple of the diffraction limit's)."""
+
+    field: float
+    spot: float
+
+
+@dataclass(frozen=True)
 class _Light:
     """Light leaving ``patch`` within ``cone`` (``cone.side``: the side of a plane patch it leaves to) in a medium of index
     ``index`` (``None``: not known)."""
@@ -112,6 +123,19 @@ def _common(a, r_a: float, b, r_b: float) -> tuple[tuple[float, float, float], f
     return (a[0] + t * w[0], a[1] + t * w[1], a[2] + t * w[2]), math.sqrt(max((r_a - x) * (r_a + x), 0.0))
 
 
+def _focus(start: _Face, end: _Face) -> float:
+    """The most irradiance light of any phase leaving ``start`` in a uniform medium brings to a point of ``end``, as a fraction of its
+    diffraction limit ``2 pi n^2 P / lambda^2``: with ``Omega`` the solid angle ``start`` fills seen from there, at most ``n^2 P Omega /
+    lambda^2`` (Cauchy's inequality in the diffraction integral over ``start``), and ``Omega / 2 pi <= 1 - sqrt(1 - (r / D)^2)`` for a patch
+    within a ball of radius ``r`` whose centre is ``D`` away."""
+    w = tuple(end.centre[k] - start.centre[k] for k in range(3))
+    away = math.sqrt(_dot(w, w)) - end.radius
+    if not math.isfinite(start.radius) or not away > start.radius:
+        return 1.0
+    ratio = start.radius / away
+    return ratio * ratio / (1.0 + math.sqrt((1.0 - ratio) * (1.0 + ratio)))
+
+
 def _along(cone: _Leg, axis) -> tuple[float, float]:
     """The range of ``u . axis`` over the cone's directions ``u``."""
     if cone.wide:
@@ -139,8 +163,12 @@ def _footprint(light: _Light, axis, depth: float) -> tuple[tuple[float, float, f
 class TurnedLight:
     """The reach of a scene's turned shares (module docstring), one scene for every line."""
 
-    def __init__(self, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig) -> None:
+    def __init__(self, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, rated: frozenset[str] = frozenset()) -> None:
+        """``rated``: the physical surfaces (ids) whose light ``arrivals`` bounds."""
         self.scene, self.library, self.cfg = scene, library, cfg
+        self.rated = frozenset(i for i, s in enumerate(scene.surfaces) if s.surface_id in rated and s.interaction.kind != "observe")
+        # (per share, by identity: the share, held so that its identity stays its own, the floor and what it brings to each rated surface)
+        self._arrivals: dict[int, tuple[TurnedShare, float, dict[str, Arrival]]] = {}
         self.faces = [_face(i, s) for i, s in enumerate(scene.surfaces)]
         self.index = {s.surface_id: i for i, s in enumerate(scene.surfaces)}
         self.planes = [i for i, s in enumerate(scene.surfaces) if s.interaction.kind == "observe"]
@@ -155,10 +183,7 @@ class TurnedLight:
         """Per observation plane (id) the share may reach: what it may bring there, as a multiple of the share. ``floor``: the
         fraction of the share at or below which a piece is left out. ``counted``: the planes (ids) whose crossing by light that
         passes beside an absorbing plane, on its first leg, is counted elsewhere."""
-        if share.wavelength_nm not in self._scenes:
-            self._scenes[share.wavelength_nm] = _Scene(self.scene, self.library, share.wavelength_nm, self.faces)
-        graph = self._follow(self._scenes[share.wavelength_nm], share, floor,
-                             frozenset(i for i in self.planes if self.scene.surfaces[i].interaction.observation_id in counted))
+        graph = self._followed(share, floor, frozenset(i for i in self.planes if self.scene.surfaces[i].interaction.observation_id in counted))
         found: dict[str, Crossing] = {}
         for i in self.planes:
             inter = self.scene.surfaces[i].interaction
@@ -170,6 +195,27 @@ class TurnedLight:
                 power, field = graph.power(i), graph.field(i)
             found[inter.observation_id or ""] = Crossing(min(power, 1.0) if inter.absorbing else power, field)
         return found
+
+    def arrivals(self, share: TurnedShare, floor: float) -> dict[str, Arrival]:
+        """Per rated surface (id) the share may reach: what it may bring there. ``floor`` as in ``crossings``. The surface that turns the share out of the beam is counted
+        only where the light comes back to it: what of the beam itself meets it is a hit beside the chief ray."""
+        found = self._arrivals.get(id(share))
+        if found is None or found[0] is not share or found[1] != floor:
+            self._followed(share, floor, frozenset())
+            found = self._arrivals[id(share)]
+        return found[2]
+
+    def _followed(self, share: TurnedShare, floor: float, counted: frozenset[int]) -> _Graph | None:
+        """``_follow`` in the scene of the share's wavelength; what it brings to the rated surfaces is kept for ``arrivals``."""
+        if share.wavelength_nm not in self._scenes:
+            self._scenes[share.wavelength_nm] = _Scene(self.scene, self.library, share.wavelength_nm, self.faces)
+        graph = self._follow(self._scenes[share.wavelength_nm], share, floor, counted)
+        if self.rated:
+            rated = {i: self.scene.surfaces[i].surface_id for i in sorted(self.rated)}
+            self._arrivals[id(share)] = (share, floor, dict.fromkeys(rated.values(), Arrival(math.inf, math.inf)) if graph is None else {
+                name: Arrival(graph.field(i), graph.field(i, spot=True)) for i, name in rated.items()
+                if any(i in met for met in graph.met)})
+        return graph
 
     def _follow(self, sc: _Scene, share: TurnedShare, floor: float, counted: frozenset[int]) -> _Graph | None:
         """Every patch and cone the share may leave a surface from, strongest first, with what follows from each."""
@@ -228,6 +274,8 @@ class TurnedLight:
                 for i in self.physical:
                     patch = self._meets(light, i, hidden)
                     if patch is not None:
+                        if i in self.rated and self._arrives(sc, light, i, patch):
+                            graph.met[node][i] = math.sqrt(_focus(light.patch, patch))
                         leave(node, -negative, i, light, patch, frozenset(k for k in reached if self._between(light.patch, k, patch)))
             graph.follows[parent].append((node, weight, crossed))
         return graph
@@ -414,11 +462,9 @@ class TurnedLight:
                 found.append((i, sense, levels[1]))
         return found
 
-    def _exits(self, sc: _Scene, light: _Light, i: int, patch: _Face) -> list[tuple[str, _Light, float]]:
-        """What becomes of light meeting surface ``i`` on ``patch``: (event, the light that goes on, the most of the power that
-        goes on so)."""
-        s, cone = self.scene.surfaces[i], light.cone
-        inter, kind = s.interaction, s.interaction.kind
+    def _sides(self, light: _Light, patch: _Face) -> tuple[int, ...]:
+        """The sides of ``patch`` the light may arrive from."""
+        cone = light.cone
         sides: tuple[int, ...] = (POSITIVE, NEGATIVE)
         if not cone.wide and patch.cone < _HALF_PI:
             turn, width = _angle(cone.u, patch.axis), cone.reach + patch.cone
@@ -426,6 +472,19 @@ class TurnedLight:
         if patch.plane:
             beside = _side_from(patch, *_extent(light.patch, patch.axis))
             sides = sides if beside == EITHER else (beside,)
+        return sides
+
+    def _arrives(self, sc: _Scene, light: _Light, i: int, patch: _Face) -> bool:
+        """Whether light meeting surface ``i`` on ``patch`` may do so in the medium there (``_exits``)."""
+        return self.scene.surfaces[i].interaction.kind != "refract" or any(
+            sc.arrival_index(light.index, i, side) is not False for side in self._sides(light, patch))
+
+    def _exits(self, sc: _Scene, light: _Light, i: int, patch: _Face) -> list[tuple[str, _Light, float]]:
+        """What becomes of light meeting surface ``i`` on ``patch``: (event, the light that goes on, the most of the power that
+        goes on so)."""
+        s, cone = self.scene.surfaces[i], light.cone
+        inter, kind = s.interaction, s.interaction.kind
+        sides = self._sides(light, patch)
         low, high = _incidence(cone, patch)
         out: list[tuple[str, _Light, float]] = []
         for side in sides:
@@ -505,12 +564,13 @@ def _stalled(changes: list[float]) -> bool:
 
 class _Graph:
     """Where one share goes: per node (0: the share as it arrives at the surface that turns it; else light leaving a patch
-    within a cone) the planes its leg may cross, and the nodes that may follow, each with the most of the node's power that
+    within a cone) the planes its leg may cross and the rated surfaces it may meet (each with the square root of its ``_focus`` there), and the nodes that may follow, each with the most of the node's power that
     goes on so and the planes the leg may cross on the way there."""
 
     def __init__(self) -> None:
         self.lights: list[_Light | None] = [None]
         self.reached: list[frozenset[int]] = [frozenset()]
+        self.met: list[dict[int, float]] = [{}]
         self.follows: list[list[tuple[int, float, frozenset[int]]]] = [[]]
         self._legs: dict[bool, float] = {}
         self._amplitudes: list[list[tuple[int, float]]] | None = None
@@ -518,6 +578,7 @@ class _Graph:
     def add(self, light: _Light, reached: frozenset[int]) -> int:
         self.lights.append(light)
         self.reached.append(reached)
+        self.met.append({})
         self.follows.append([])
         return len(self.lights) - 1
 
@@ -527,13 +588,15 @@ class _Graph:
         bounds and together at most 1. ``None``: every leg counts as a crossing."""
         return self._total(plane, False)
 
-    def field(self, plane: int | None) -> float:
-        """The most summed amplitude of the pieces crossing ``plane``, as a multiple of the share's: ``A = [reached] + sum sqrt(f) A'``
-        (a leg's light crosses it at once)."""
-        return self._total(plane, True)
+    def field(self, plane: int | None, *, spot: bool = False) -> float:
+        """The most summed amplitude of the pieces crossing ``plane`` (a plane or a rated surface), as a multiple of the share's:
+        ``A = [reached] + sum sqrt(f) A'`` (a leg's light crosses it at once). ``spot``: each leg's amplitude at one point of the
+        rated surface (``Arrival.spot``)."""
+        return self._total(plane, True, spot)
 
-    def _step(self, node: int, value: list[float], plane: int | None, field: bool) -> float:
-        there = 1.0 if plane is None or plane in self.reached[node] else 0.0
+    def _step(self, node: int, value: list[float], plane: int | None, field: bool, spot: bool) -> float:
+        there = 1.0 if plane is None or plane in self.reached[node] else self.met[node].get(plane, 0.0)
+        there = 1.0 if there > 0.0 and not spot else there
         if field:
             return correctly_rounded_sum([there, *[root * value[k] for k, root in self._roots()[node]]])
         follows = self.follows[node]
@@ -552,19 +615,20 @@ class _Graph:
             self._amplitudes = [[(k, math.sqrt(weight)) for k, weight, _ in follows] for follows in self.follows]
         return self._amplitudes
 
-    def _round(self, value: list[float], moved: list[bool] | None, plane: int | None, field: bool) -> tuple[list[float], list[bool]]:
+    def _round(self, value: list[float], moved: list[bool] | None, plane: int | None, field: bool,
+               spot: bool = False) -> tuple[list[float], list[bool]]:
         """The next round's values and which of them changed (``moved``: the last round's; ``None``: the first round). A node whose
         followers kept their values keeps its own."""
-        after = [self._step(k, value, plane, field) if moved is None or any(moved[n] for n, _, _ in self.follows[k]) else value[k]
+        after = [self._step(k, value, plane, field, spot) if moved is None or any(moved[n] for n, _, _ in self.follows[k]) else value[k]
                  for k in range(len(value))]
         return after, [a != b for a, b in zip(after, value)]
 
-    def _total(self, plane: int | None, field: bool) -> float:
+    def _total(self, plane: int | None, field: bool, spot: bool = False) -> float:
         """The value of the share's node, summed round by round from below. Without a closed path the rounds end exact; with
         one, a last step of ``change`` leaves at most ``change`` times the legs of the longest way (``_most_legs``) to come."""
         value, changes, moved = [0.0] * len(self.lights), [], None
         for _ in range(MOST_ROUNDS):
-            after, moved = self._round(value, moved, plane, field)
+            after, moved = self._round(value, moved, plane, field, spot)
             change = max(a - b for a, b in zip(after, value))
             value = after
             changes.append(change)

@@ -117,7 +117,7 @@ from .imaging_otf import (
     map_transfer,
     selected_weights,
 )
-from .imaging_trace import FieldRays, launch_grid, trace_fields
+from .imaging_trace import RIM_SAMPLES, FieldRays, launch_grid, trace_fields
 from .model import ResultsError
 from .own_rays import NOT_CHECKED_KEY, OwnRays, beyond
 from .pupil_field import SCALAR_SINE_LIMIT
@@ -395,6 +395,7 @@ class _Level:
         elif self.radius is not None and "diffraction" not in self.problems:
             opl = rays.opl[arrived]
             path = opl - self.n * dot(directions, points - self.reference)
+            self.mean_path = float(path.mean())
             self.opd = path - path.mean()
             last = self._opd(points, directions, opl, self.radius)
             self.opd_rms_last = None if last is None else math.sqrt(float((last * last).mean())) / wavelength_mm
@@ -539,9 +540,53 @@ class _Level:
         turn = maps[0].determinant(cells)
         if not float(turn.min() * turn.max()) > 0.0 or not _holds_between_rays(maps[1], cells, directions):
             return None
-        return PupilField(self.wavelength_mm / self.n, self.rays.grid.count, cells, directions, self.tube[keep],
-                          np.concatenate(modes) / self.tube[keep], self.opd[keep] / self.n,
-                          np.stack((self.spot_a, self.spot_b), axis=1)[keep], self.direction_spacing, maps[1])
+        pupil = PupilField(self.wavelength_mm / self.n, self.rays.grid.count, cells, directions, self.tube[keep],
+                           np.concatenate(modes) / self.tube[keep], self.opd[keep] / self.n,
+                           np.stack((self.spot_a, self.spot_b), axis=1)[keep], self.direction_spacing,
+                           np.full(len(cells), (1 << RIM_SAMPLES) - 1, dtype=np.uint16), np.zeros(cells.shape), maps[1])
+        return self._with_rim(pupil)
+
+    def _with_rim(self, pupil: PupilField) -> PupilField:
+        """``pupil`` with the lit part of every cell on its rim. A cell whose own ray is dark but which is lit in part is added with the
+        mean direction, place and optical path of its lit points. Its field and size are those of the lit cells beside it."""
+
+        rim = self.rays.rim
+        if rim is None:
+            return pupil
+        node = np.full((pupil.count + 2, pupil.count + 2), -1)
+        node[pupil.cells[:, 1] + 1, pupil.cells[:, 0] + 1] = np.arange(len(pupil.cells))
+        columns, rows = rim.cells.T + 1
+        own = node[rows, columns]
+        lit = pupil.lit.copy()
+        lit[own[own >= 0]] = rim.lit[own >= 0]
+        beside = np.stack((node[rows, columns - 1], node[rows, columns + 1], node[rows - 1, columns], node[rows + 1, columns]))
+        dark = np.ones((pupil.count, pupil.count), dtype=bool)
+        dark[tuple(self.cells.T[::-1])] = False
+        added = np.flatnonzero((own < 0) & (beside >= 0).any(axis=0) & (rim.lit > 0) & dark[rows - 1, columns - 1])
+        if not len(added):
+            return replace(pupil, lit=lit)
+        beside = beside[:, added]
+        share = (beside >= 0) / (beside >= 0).sum(axis=0)
+        lit_rays = rim.rays.arrived
+        directions = rim.rays.directions[lit_rays]
+        directions = directions / np.sqrt(dot(directions, directions))[:, None]
+        spot = rim.rays.points[lit_rays] - self.reference
+        assert rim.rays.opl is not None
+        path = rim.rays.opl[lit_rays] - self.n * dot(directions, spot) - self.mean_path
+        if not self.on_plane:
+            spot = spot - (dot(spot, self.axis) / dot(directions, self.axis))[:, None] * directions
+
+        def across(vectors: np.ndarray) -> np.ndarray:
+            return rim.mean(np.stack((dot(vectors, self.tangential), dot(vectors, self.sagittal)), axis=1))[added]
+
+        def joined(own: np.ndarray, more: np.ndarray, axis: int = 0) -> np.ndarray:
+            return np.concatenate((own, more), axis=axis)
+
+        return replace(
+            pupil, cells=joined(pupil.cells, rim.cells[added]), lit=joined(lit, rim.lit[added]), offset=joined(pupil.offset, rim.offset[added]),
+            directions=joined(pupil.directions, across(directions)), solid=joined(pupil.solid, (pupil.solid[beside] * share).sum(axis=0)),
+            fields=joined(pupil.fields, (pupil.fields[:, beside] * share).sum(axis=1), 1),
+            path=joined(pupil.path, rim.mean(path[:, None])[added, 0] / self.n), spot=joined(pupil.spot, across(spot)))
 
     def psf_at(self, a: np.ndarray, b: np.ndarray, with_phase: bool = True) -> np.ndarray:
         return self.image(with_phase).at(a, b)
@@ -898,11 +943,14 @@ def _field_light(results: Any, monitor: str, source: str, index: int, preferred:
 
 
 def _scopes(traces: list[FieldRays]) -> list[SampledScope]:
-    """How the rays of one field's traces used the elements: the surfaces each trace met, and the legs of the finest grid's rays."""
+    """How the rays of one field's traces used the elements: the surfaces each trace met, and the legs of the finest grid's rays.
+    The rays on a pupil's rim count where the analysis read them."""
 
     scopes = [(rays.grid.count, rays.scope) for rays in traces if rays.scope is not None]
     finest = max((count for count, _ in scopes), default=0)
-    return [scope if count == finest else SampledScope(meets=scope.meets) for count, scope in scopes]
+    rims = [rim.rays.scope for rays in traces for rim in rays.found_rim if rim is not None]
+    return [scope if count == finest else SampledScope(meets=scope.meets) for count, scope in scopes] + [
+        SampledScope(meets=scope.meets) for scope in rims if scope is not None]
 
 
 def _field_marks(findings: list[tuple[dict[str, Any], set[Arrival]]], light: set[Arrival]

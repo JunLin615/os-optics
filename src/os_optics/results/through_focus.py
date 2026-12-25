@@ -37,7 +37,7 @@ Nothing is kept between calls. Within one call the rays of a source are kept whi
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -60,7 +60,7 @@ from ..optics.surfaces.geometry import support_of
 from ..scene.lower import lower_scene
 from ..scene.model import Scene, SurfaceG
 from .imaging import IMAGING_INVALID, ImagingAnalysis, ImagingError, _matches
-from .imaging_trace import Array, ChiefRoute, FieldRays, TraceEvidence, launch_grid, trace_scene_fields
+from .imaging_trace import Array, ChiefRoute, FieldRays, LaunchGrid, TraceEvidence, launch_grid, trace_scene_fields
 from .model import RUN_INPUT_MISMATCH, RUN_NOT_READABLE, ResultsError
 from .own_rays import lowered_again
 from .rays import OBSERVATION_PREFIX
@@ -292,8 +292,9 @@ class _Clearance:
         return True
 
 
-def _displaced(fields: FieldRays, offset: float, normal: Array) -> FieldRays:
-    """``fields`` where the same rays cross the plane ``offset`` further along ``normal``. The arrays of ``fields`` are not written to."""
+def _displaced(fields: FieldRays, offset: float, normal: Array, check: Callable[[FieldRays], None] | None = None) -> FieldRays:
+    """``fields`` where the same rays cross the plane ``offset`` further along ``normal``. The arrays of ``fields`` are not written to.
+    ``check`` is given the rays on the pupil's rim, traced only when they are read, before they are displaced."""
 
     if not fields.crossings:
         return fields
@@ -301,8 +302,16 @@ def _displaced(fields: FieldRays, offset: float, normal: Array) -> FieldRays:
     t = np.zeros(len(lit))
     t[lit] = offset / dot(fields.directions[lit], normal)
     chief = offset / float(dot(fields.chief_direction, normal))
+
+    def rim(_: LaunchGrid) -> FieldRays | None:
+        if fields.rim is None:
+            return None
+        if check is not None:
+            check(fields.rim.rays)
+        return _displaced(fields.rim.rays, offset, normal, check)
+
     return replace(fields, points=fields.points + t[:, None] * fields.directions, opl=None if fields.opl is None else fields.opl + fields.medium_index * t,
-                   chief_point=fields.chief_point + chief * fields.chief_direction)
+                   chief_point=fields.chief_point + chief * fields.chief_direction, retrace=None if fields.retrace is None else rim)
 
 
 # ------------------------------------------------------------------------------------------------- the traces
@@ -321,7 +330,8 @@ class _Traces:
         self.arriving = {arrival.beam.path_id for arrival in results._observation(monitor).arrivals}
         self.source: str | None = None
         self.held: dict[tuple[Any, ...], tuple[dict[tuple[str, float], FieldRays], TraceEvidence]] = {}
-        self.calls = self.rays = self.reads = 0
+        self.reads = 0
+        self.evidence: list[TraceEvidence] = []
 
     def bundle(self, source: str, preferred: dict[tuple[str, float], str], count: int, radius: float, crossing: int | None
                ) -> tuple[dict[tuple[str, float], FieldRays], TraceEvidence]:
@@ -338,8 +348,7 @@ class _Traces:
                               fields.chief_point, fields.chief_direction):
                     if array is not None:
                         array.setflags(write=False)
-            self.calls += 1
-            self.rays += evidence.rays
+            self.evidence.append(evidence)  # (the trace of a pupil's rim adds to it when it is read)
             self.held[key] = (traced, evidence)
         return self.held[key]
 
@@ -347,7 +356,10 @@ class _Traces:
         return {wavelength: fields for (_, wavelength), fields in self.bundle(source, preferred, count, radius, crossing)[0].items()}
 
     def counts(self) -> dict[str, int]:
-        return {"trace_calls": self.calls, "rays_launched": self.rays, "bundles_read": self.reads}
+        calls = rays = 0
+        for evidence in self.evidence:
+            calls, rays = calls + evidence.traces, rays + evidence.rays
+        return {"trace_calls": calls, "rays_launched": rays, "bundles_read": self.reads}
 
 
 class _Shared:
@@ -358,10 +370,14 @@ class _Shared:
 
     def __call__(self, source: str, preferred: dict[tuple[str, float], str], count: int, radius: float, crossing: int | None) -> dict[float, FieldRays]:
         traced, evidence = self.traces.bundle(source, preferred, count, radius, crossing)
-        reasons = self.clearance.rays(self.offset, traced, evidence)
-        if reasons:
-            raise _NotShared(reasons)
-        return {wavelength: _displaced(fields, self.offset, self.clearance.normal) for (_, wavelength), fields in traced.items()}
+
+        def check(rays: dict[tuple[str, float], FieldRays]) -> None:
+            reasons = self.clearance.rays(self.offset, rays, evidence)
+            if reasons:
+                raise _NotShared(reasons)
+
+        check(traced)
+        return {key[1]: _displaced(fields, self.offset, self.clearance.normal, lambda rim, key=key: check({key: rim})) for key, fields in traced.items()}
 
 
 # ------------------------------------------------------------------------------------------------- a run at the displaced plane

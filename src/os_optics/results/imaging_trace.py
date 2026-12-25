@@ -12,7 +12,7 @@ The grid is regular, so each ray keeps its grid index for the solid angle its tu
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -64,6 +64,49 @@ def launch_grid(count: int, radius: float) -> LaunchGrid:
     columns, rows = np.meshgrid(np.arange(count), np.arange(count))
     return LaunchGrid(np.stack((xx[inside], yy[inside]), axis=1), np.stack((columns[inside], rows[inside]), axis=1).astype(np.intp),
                       step, count, radius)
+
+
+#: Points of a cell of the launch grid (from its middle, in cells) at which the pupil's rim is looked for. Each lies in its own column and
+#: row of a 16 x 16 division of the cell, so an edge along the grid is placed to a sixteenth of a cell. A quarter turn maps the pattern on
+#: itself. Of the patterns that do both, it is one whose share of points on a side of a straight line is closest to the area there.
+RIM_PATTERN = np.array([p for a, b in ((1, 11), (3, -5), (7, -15), (9, 13)) for p in ((a, b), (-b, a), (-a, -b), (b, -a))]) / 32.0
+RIM_SAMPLES = len(RIM_PATTERN)
+
+
+def rim_grid(grid: LaunchGrid, arrived: NDArray[np.bool_]) -> LaunchGrid | None:
+    """``RIM_SAMPLES`` launch points in every cell on the rim of the light that arrives: a cell with an arrival beside one without
+    or the other way round (across a side). Points beyond the launch disc are left out."""
+
+    lit = np.zeros((grid.count + 2, grid.count + 2), dtype=bool)
+    columns, rows = grid.index.T + 1
+    lit[rows, columns] = arrived
+    beside = np.stack((lit[:-2, 1:-1], lit[2:, 1:-1], lit[1:-1, :-2], lit[1:-1, 2:]))
+    own = lit[1:-1, 1:-1]
+    rows, columns = np.nonzero(np.where(own, ~beside.all(axis=0), beside.any(axis=0)))
+    index = np.repeat(np.stack((columns, rows), axis=1), RIM_SAMPLES, axis=0)
+    offsets = (index - 0.5 * (grid.count - 1) + np.tile(RIM_PATTERN, (len(rows), 1))) * grid.step
+    inside = (offsets * offsets).sum(axis=1) <= grid.radius * grid.radius
+    return LaunchGrid(offsets[inside], index[inside], grid.step, grid.count, grid.radius) if inside.any() else None
+
+
+@dataclass(frozen=True)
+class PupilRim:
+    """Which part of each cell on the rim of a pupil is lit: ``cells`` (K, 2) their columns and rows, ``lit`` a bit per point of
+    ``RIM_PATTERN``, and ``offset`` (in cells) the mean of those points from the middle of the cell. ``rays`` are the rays of all points,
+    each in the cell ``cell``."""
+
+    rays: FieldRays
+    cells: NDArray[np.intp]
+    lit: NDArray[np.uint16]
+    offset: Array
+    cell: NDArray[np.intp]
+
+    def mean(self, values: Array) -> Array:
+        """The mean of ``values`` (one row per arriving ray) over the lit points of each cell; zero for a dark one."""
+
+        total = np.zeros((len(self.cells), values.shape[1]))
+        np.add.at(total, self.cell[self.rays.arrived], values)
+        return total / np.maximum(np.bitwise_count(self.lit), 1)[:, None]
 
 
 @dataclass(frozen=True)
@@ -122,6 +165,32 @@ class FieldRays:
     # How the arriving rays used the elements on the way (``_arrived_scope``), for the model-scope check of this trace's own
     # rays (``results.own_rays``); None where the trace does not record it.
     scope: SampledScope | None = None
+    # Traces other launch points of this field on the same route (``rim``); None where the trace does not offer it.
+    retrace: Callable[[LaunchGrid], FieldRays | None] | None = field(default=None, repr=False, compare=False)
+    found_rim: list[PupilRim | None] = field(init=False, default_factory=list, repr=False, compare=False)  # ``rim`` once it has been read
+
+    @property
+    def rim(self) -> PupilRim | None:
+        """The rim of the pupil within the cells of the launch grid, from a second trace of their points (``rim_grid``) when it is first
+        read. ``None`` where it cannot be had: a cell then counts whole or not at all, by its own ray."""
+
+        if not self.found_rim:
+            self.found_rim.append(self._find_rim())
+        return self.found_rim[0]
+
+    def _find_rim(self) -> PupilRim | None:
+        grid = None if self.retrace is None else rim_grid(self.grid, self.arrived)
+        rays = None if grid is None or self.retrace is None else self.retrace(grid)
+        if (rays is None or grid is None or rays.problem is not None or rays.unresolved_pupil or rays.out_of_range_coatings or rays.opl is None
+                or (rays.path_id, rays.crossing_index, rays.route_surfaces) != (self.path_id, self.crossing_index, self.route_surfaces)):
+            return None
+        within = grid.offsets / grid.step + 0.5 * (grid.count - 1) - grid.index
+        point = np.argmin(np.abs(within[:, :1] - RIM_PATTERN[:, 0]), axis=1)  # (no two points of the pattern share a column)
+        cells, cell = np.unique(grid.index, axis=0, return_inverse=True)
+        lit = np.zeros(len(cells), dtype=np.uint16)
+        np.bitwise_or.at(lit, cell[rays.arrived], (1 << point[rays.arrived]).astype(np.uint16))
+        rim = PupilRim(rays, cells, lit, np.zeros(cells.shape), cell)
+        return replace(rim, offset=rim.mean(within[rays.arrived]))
 
     @property
     def transmitted_area_mm2(self) -> float | None:
@@ -158,6 +227,7 @@ class TraceEvidence:
     events: list[tuple[str | None, float, float]] = field(default_factory=list)
     routes: list[ChiefRoute] = field(default_factory=list)
     rays: int = 0  # pupil rays launched, over every line and polarization component
+    traces: int = 0
 
 
 def _launch_terms(points: Array, directions: Array, origin: Array, axis: Array, n_source: float) -> Array:
@@ -385,12 +455,13 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
     the events and chief ray of every path."""
     sources = [replace(src, pupil_layout=grid.offsets, ring_count=1, points_per_ring=int(grid.offsets.shape[0]))
                for src in scene.sources if src.source_id in wanted]
-    scene = replace(scene, sources=sources, emitters=[])
+    whole, scene = scene, replace(scene, sources=sources, emitters=[])
     recorder = _RayPathRecorder(keep_fields=True) if direct_only else _ImagingRecorder(OBSERVATION_PREFIX + observation_id)
     tracer = (_DirectImagingTracer(scene, library, cfg, recorder=recorder, geometry_only=geometry_only) if direct_only else
               _ImagingTracer(scene, library, cfg, include_pupil=True, recorder=recorder))
     tracer.run()
     if evidence is not None:
+        evidence.traces += 1
         for path, rec in recorder.finished:
             if path.parent_path_id is None:
                 evidence.rays += rec.pupil_count
@@ -527,6 +598,12 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
     if isinstance(recorder, _ImagingRecorder):
         for src in sources:
             _add_extinguished(out, src, recorder, grid)
+        for key, rays in out.items():
+            def retrace(points: LaunchGrid, key: tuple[str, float] = key, rays: FieldRays = rays) -> FieldRays | None:
+                return trace_scene_fields(whole, library, cfg, observation_id, {key[0]}, {key: rays.path_id}, points, rays.crossing_index,
+                                          arriving, evidence=evidence).get(key)
+
+            out[key] = replace(rays, retrace=retrace)
     return out
 
 
@@ -566,4 +643,4 @@ def _relative_irradiance(fields: NDArray[np.complex128], launched: tuple[complex
     return np.real(np.sum(fields * np.conj(fields), axis=1)) / float(np.real(np.vdot(jones, jones)))
 
 
-__all__ = ["ChiefRoute", "FieldRays", "LaunchGrid", "TraceEvidence", "launch_grid", "trace_fields"]
+__all__ = ["ChiefRoute", "FieldRays", "LaunchGrid", "PupilRim", "TraceEvidence", "launch_grid", "rim_grid", "trace_fields"]
