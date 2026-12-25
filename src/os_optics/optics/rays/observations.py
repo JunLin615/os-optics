@@ -270,7 +270,8 @@ class Observations:
                                pk.leg_crossed, lead_surface, self.bounds.start_surface(pk, leg), self.cfg, self.quad_rule, beside)
         # (surfaces beside the chief ray the beam's tail may meet before the plane while no pupil ray does)
         lead = None if lead_surface is None else self.surface_index.get(lead_surface.surface_id)
-        tail = self.bounds.tail_surfaces(pk, leg, {entry.surface_id for entry in weighed}, lead)
+        tail = ([] if self.bounding or pk.chief_obstructed else
+                self.bounds.tail_surfaces(pk, leg, {entry.surface_id for entry in weighed}, lead))
         weighed = (*weighed, *(TakenBefore(self.scene.surfaces[i].surface_id, TAIL_BESIDE, None, True,
                                            None if share is None else beam_part_W(straight.view(self.accounting, pk), share)) for i, share in tail))
         counted = [entry for entry in weighed if entry.taken]
@@ -391,7 +392,11 @@ class Observations:
         self.paths.end_event(pk, "observed", aoi)
         if inter.absorbing and counted:
             # (light beside the active area goes on; an annulus is counted whole, with a bound of what lies beside)
-            self.bounds.passed_beside(pk, self.surface_index[surf.surface_id], surf.normal, outside if annulus is None else annulus.beside)
+            beside = outside if annulus is None else annulus.beside
+            if self.bounding and annulus is None and not pk.gstate.valid and area is not None and rays.size:
+                # (a probe without a valid Gaussian state counts whole on the area: up to all of it passes where a pupil ray does)
+                beside = 0.0 if bool(np.all(aperture_inside(area, h.u[rays], h.v[rays], self.cfg.aperture_edge_tol_mm))) else 1.0
+            self.bounds.passed_beside(pk, self.surface_index[surf.surface_id], surf.normal, beside)
             if outside > 0.0:
                 self.accounting.flow(pk, SINK_OUTSIDE_ACTIVE_AREA, pk.chief_power() * outside, surf, "observe")
                 pk.jones = pk.jones * math.sqrt(1.0 - outside)

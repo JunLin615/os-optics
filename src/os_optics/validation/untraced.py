@@ -33,6 +33,9 @@ beams by a model approximation while going on physically:
   falls beside the plane's active area. It goes straight on and is followed like turned light. A plane behind that some pupil
   ray of the beam reaches past the area already counts the whole beam (a partial crossing): that direct crossing is not added again.
 
+  A probe's light (below) that a surface beside it turns, or that passes beside an active area, is followed the same way and counts as the
+  probe's own light, as its partial crossings do.
+
 Each untraced branch of a line that is dark somewhere is followed by a **probe trace**: the same tracer, from the branch's
 own state (chief ray, Jones vector, Gaussian beam, medium), through every optic it meets -- refracted, reflected, split,
 absorbed, clipped exactly as a traced beam -- with the pupil rays of two whole rings of the beam it leaves (the outermost
@@ -94,6 +97,7 @@ from ..optics.rays.tracer import (
 )
 from ..optics.rays.scheduler import MAX_PATHS, MAX_TRACE_STEPS, TraceScheduler
 from ..optics.rays.hits import SurfaceHit
+from ..optics.rays.records import TurnedShare
 from ..scene.model import Scene
 from .resonance import ReturnGains
 from .turned_light import TurnedLight
@@ -335,7 +339,7 @@ def follow_untraced(trace: TraceOutput, scene: Scene, library: MaterialLibrary, 
                 root[key] = root.get(key, 0.0) + math.sqrt(b.power_W)
     if not branches:
         return Probes(left_out_W=left, levels=dict(levels or {}), left_out_root=root)
-    probe = Tracer(scene, library, cfg, include_pupil=False, watch=watch, follow_W=levels, bounding=True)
+    probe = Tracer(scene, library, cfg, include_pupil=False, watch=watch, follow_W=levels, bounding=True, record_turned=levels is None)
     paths, steps = probe_budget(cfg, run_budget)
     lowered = (paths, steps) != (cfg.max_paths, cfg.max_trace_steps)
     if lowered:  # (the probes' own budget: the same scheduler, ordering grid and interaction limit, smaller counts)
@@ -520,7 +524,9 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
         _add(roots.setdefault((rec.observation_id, (rec.source_id, rec.spectral_index)), {}), ACTIVE_AREA_TAIL,
              math.sqrt(_arrival_power(rec)))
         crossings.setdefault((rec.observation_id, (rec.source_id, rec.spectral_index)), []).append(rec)
-    turned = [share for share in trace.turned_shares if (share.source_id, share.spectral_index) in relevant]
+    turned: list[tuple[TurnedShare, UntracedBranch | None]] = [
+        (share, None) for share in trace.turned_shares if (share.source_id, share.spectral_index) in relevant]
+    turned.extend((share, branch) for branch, outcome in probes.results for share in outcome.turned_shares)  # (a probe's: its own light)
     turned_light = TurnedLight(scene, library, cfg) if turned and observation_ids else None
     stopping = {s.interaction.observation_id for s in scene.surfaces if s.interaction.kind == "observe" and s.interaction.absorbing}
     ends = {(rec.observation_id, rec.path_id, (rec.source_id, rec.spectral_index)): _arrival_power(rec)
@@ -532,12 +538,12 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
         powers = direct.setdefault((part.path_id, (part.source_id, part.spectral_index), part.ends_at), {})
         powers[part.observation_id] = max(part.power_W, powers.get(part.observation_id, 0.0))
     brought: dict[tuple[str, str, LineKey], float] = {}  # (what a path's turned light already counts for on such a plane)
-    for share in turned if turned_light is not None else ():  # what surfaces beside the chief rays turn out of the traced beams
+    for share, branch in turned if turned_light is not None else ():  # what surfaces beside the chief rays turn out of the traced beams
         line = (share.source_id, share.spectral_index)
         negligible = cfg.negligible_power_fraction * inputs[line]
         if share.power_W <= negligible:
             continue
-        kind = PAST_ACTIVE_AREA if share.surface_id in past else TURNED_LIGHT
+        kind = branch.kind if branch is not None else PAST_ACTIVE_AREA if share.surface_id in past else TURNED_LIGHT
         whole = frozenset(oid for oid, power in direct.get((share.path_id, line, share.surface_id), {}).items()
                           if kind == PAST_ACTIVE_AREA and power >= share.beam_power_W)
         for oid, crossing in turned_light.crossings(share, negligible / share.power_W, whole).items():  # type: ignore[union-attr]
@@ -549,7 +555,7 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
             power, root = share.power_W * crossing.power, math.sqrt(share.power_W) * crossing.field
             partial.setdefault(key, []).append(root * root)
             end = (oid, share.path_id, line)
-            received = ends.get(end)
+            received = ends.get(end) if branch is None else None
             if received is not None:
                 # (an absorbing plane the beam itself ends on: with that light, at most the beam's power where the surface met it)
                 spare = max(share.beam_power_W - received - brought.get(end, 0.0), 0.0)
@@ -558,7 +564,7 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
                 brought[end] = brought.get(end, 0.0) + power
             _add(arriving.setdefault(key, {}), kind, power)
             _add(roots.setdefault(key, {}), kind, root)
-            note(oid, line, kind, share.surface_id, share.path_id, power, PARTIAL_CROSSING)
+            note(oid, line, kind, (branch or share).surface_id, (branch or share).path_id, power, PARTIAL_CROSSING)
     planes = {s.interaction.observation_id: s for s in scene.surfaces if s.interaction.kind == "observe"}
     wavelengths = {(i.source_id, i.spectral_index): i.wavelength_nm for i in trace.inputs}
     reach: PlaneReach = {}
