@@ -349,6 +349,101 @@ def test_a_further_edge_the_modes_reach_limits_the_orders_resolved():
     assert record["resolved_order"] == record["order_limit"] == 1 and max(row["order"] for row in record["modes"]) == 1
 
 
+def _turned(quaternion, degrees: float):
+    """``quaternion`` turned by ``degrees`` about the Project's Z axis (the Hamilton product with the turn on the left)."""
+
+    c, s = math.cos(math.radians(degrees) / 2.0), math.sin(math.radians(degrees) / 2.0)
+    w, x, y, z = quaternion
+    return (c * w - s * z, c * x - s * y, c * y + s * x, c * z + s * w)
+
+
+def _beside_a_lens(opening: str, *, with_lens: bool = True, quaternion=ALONG_X, targets=None, level: float | None = None,
+                   further: tuple[tuple[str, float], ...] = ()):
+    """The source 901 mm before the input mirror, a plano-convex lens 11 mm after it, and a stop of round ``opening`` (radius, mm) 870 mm
+    before the mirror; ``further``: more stops, each ``(opening, position on the axis in mm)``."""
+
+    lens = (declared_component("L", "lens", "pcx", (-890.0, 0.0, 0.0), ALONG_X),) if with_lens else ()
+    hole = (declared_component("P", "aperture", "hole", (-870.0, 0.0, 0.0), quaternion),) if opening else ()
+    models = ((plano_convex_model("pcx"),) if with_lens else ()) + ((stop_model("hole", opening_radius_mm=opening, edge_radius_mm="12"),) if opening else ())
+    hole += tuple(declared_component(f"P{k}", "aperture", f"hole{k}", (x, 0.0, 0.0), ALONG_X) for k, (_r, x) in enumerate(further))
+    models += tuple(stop_model(f"hole{k}", opening_radius_mm=r, edge_radius_mm="12") for k, (r, _x) in enumerate(further))
+    doc = cavity("500", "500", 300.0, extra=(source("S", (-901.0, 0.0, 0.0), wavelength_nm=LAMBDA_NM, waist_mm=0.3, power_w=POWER), *lens, *hole),
+                 models=models, materials=[nbk7()] if with_lens else None)
+    if level is not None:
+        doc["numerical_settings"] = {"negligible_power_fraction": level}
+    return _analyse(doc, ON_RESONANCE, **({} if targets is None else {"targets": targets}))
+
+
+def _diffracted_least(full: float, behind: float) -> float:
+    """The least that arrives of a beam that a screen cuts from ``full`` to ``behind`` in the trace: the field it takes has at most the
+    share ``1 - behind / full`` of the source's power, and taking it lowers the field on the mirror by at most its norm."""
+
+    return max(0.0, math.sqrt(full) - math.sqrt((1.0 - behind / full) * POWER)) ** 2
+
+
+def test_a_stop_behind_a_lens_does_not_state_the_traced_power_as_arriving():
+    """#363: the 0.011 mm opening behind a lens lets the trace's 7.2 mW through, of which the edge diffracts most past the 12.7 mm
+    mirror (without the lens 19 % land on it). The injected power is bounded between zero and that, and a 2 mW minimum is not MET. A
+    rim 0.6 mm from the axis takes 8e-6 of the beam the lens formed: the interval is as narrow as the field it takes allows."""
+
+    full = _beside_a_lens("").quantity("injected_power_W")
+    assert full.state.value == "KNOWN" and full.value < POWER  # (the lens's faces reflect some of the light)
+    targets = [{"target_id": "t", "quantity_id": "injected_power_W", "minimum": 0.002}]
+    hole = _beside_a_lens("0.011", targets=targets)
+    injected = hole.quantity("injected_power_W")
+    traced = hole.arrays["injection"]["traced_arrival"]["arriving_W"]
+    assert 0.002 < traced < 0.01 * POWER
+    assert injected.state.value == "BOUNDED" and injected.value is None and injected.reason == "CAVITY_SOURCE_UNSUPPORTED"
+    assert injected.interval.kind.value == "PROVEN" and (injected.interval.lower, injected.interval.upper) == (0.0, traced)
+    assert hole.arrays["targets"][0]["assessment"] == "INDETERMINATE"
+    assert hole.quantity("mode_matching_efficiency").state.value == "OUT_OF_MODEL_SCOPE"
+    rim = _beside_a_lens("0.6").quantity("injected_power_W")
+    behind = rim.interval.upper
+    assert rim.state.value == "BOUNDED" and 0.0 < 1.0 - behind / full.value < 1e-4
+    assert rim.interval.lower == pytest.approx(_diffracted_least(full.value, behind), rel=1e-12) and 0.0 < rim.interval.lower < behind
+    # with a negligible level of 1e-2 the 0.6 % between the two is below it: KNOWN, the interval beside the value
+    coarse = _beside_a_lens("0.6", level=1e-2).quantity("injected_power_W")
+    assert coarse.state.value == "KNOWN" and coarse.value == behind and (coarse.interval.lower, coarse.interval.upper) == (rim.interval.lower, behind)
+    assert coarse.convergence.resolution == behind - rim.interval.lower and coarse.value_basis.omitted[0].part.value == "BELOW_NEGLIGIBLE_LEVEL"
+    # a stop the beam is clear of keeps the lens's traced power
+    assert _beside_a_lens("5").quantity("injected_power_W") == full
+
+
+def test_a_second_stop_after_one_that_cuts_the_beam_lowers_the_least_that_arrives():
+    """Review of #363: a 0.22 mm stop 870 mm before the mirror takes about 21 % of the beam the lens formed, more than the trace's
+    Gaussian clip scope (10 %): behind it the trace carries only the sample rays that pass, and a second 0.22 mm stop 1 mm further on
+    clears them, though alone it takes about 20 % of the unscreened beam. ``T_2 T_1 - 1 = -T_2 B_1 - B_2``: each stop subtracts the
+    field it takes of the unscreened beam, so the least that arrives is ``(sqrt(A0) - sqrt(s_1 P0) - sqrt(s_2 P0))^2``, not the one
+    stop's bound."""
+
+    full = _beside_a_lens("").quantity("injected_power_W").value
+    one = _beside_a_lens("0.22").quantity("injected_power_W")
+    second = _beside_a_lens("", further=(("0.22", -869.0),)).quantity("injected_power_W")
+    both = _beside_a_lens("0.22", further=(("0.22", -869.0),))
+    injected = both.quantity("injected_power_W")
+    s1, s2 = 1.0 - one.interval.upper / full, 1.0 - second.interval.upper / full
+    assert 0.15 < s1 < 0.3 and 0.15 < s2 < 0.3
+    least = max(0.0, math.sqrt(full) - math.sqrt(s1 * POWER) - math.sqrt(s2 * POWER)) ** 2
+    assert injected.state.value == "BOUNDED" and injected.interval.kind.value == "PROVEN"
+    assert injected.interval.upper == one.interval.upper
+    assert injected.interval.lower == pytest.approx(least, rel=1e-9) and 0.0 < injected.interval.lower < 0.1 * one.interval.lower
+    assert "P/" in injected.message and "P0/" in injected.message
+
+
+def test_a_tilted_stop_does_not_state_the_traced_power_as_arriving():
+    """A stop tilted by 10 degrees is left to the trace, which takes its share of the beam: the light its edge diffracts may miss the
+    mirror, so the injected power is bounded; tilted, but clear of the beam, it leaves the source's power KNOWN."""
+
+    tilted = _turned(ALONG_X, 10.0)
+    for opening in ("0.011", "0.6"):
+        injected = _beside_a_lens(opening, with_lens=False, quaternion=tilted).quantity("injected_power_W")
+        assert injected.state.value == "BOUNDED" and injected.value is None, opening
+        behind = injected.interval.upper
+        assert behind < POWER and injected.interval.lower == pytest.approx(_diffracted_least(POWER, behind), rel=1e-12, abs=1e-15), opening
+    clear = _beside_a_lens("5", with_lens=False, quaternion=tilted).quantity("injected_power_W")
+    assert clear.state.value == "KNOWN" and clear.value == POWER
+
+
 def test_a_beam_behind_a_screen_without_a_stated_detuning_is_bounded_over_every_detuning():
     """No detuning: TEM00 on resonance is a lower bound per channel, and the interval over every detuning holds it."""
 

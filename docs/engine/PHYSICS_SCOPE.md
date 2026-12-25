@@ -2972,7 +2972,7 @@ resonance (`local/cavity_build_up.py`):
   quantities are those of the request without the source. With anything else on the way (a stop, a lens, a window; an observation
   plane only records; one opaque screen is computed, below), a source off the axis or one that is not a single-line Gaussian beam, the beam at the mirror is not the
   source's (`CAVITY_SOURCE_UNSUPPORTED`): mode matching and the mode fractions are `OUT_OF_MODEL_SCOPE`, the injected power is the
-  traced arriving power, and the seven powers are `BOUNDED` from zero by it as light not resolved. Where the light does not reach
+  traced arriving power (an interval where a screen the trace keeps cuts the beam, below), and the seven powers are `BOUNDED` from zero by it as light not resolved. Where the light does not reach
   the mirror, or one of the elements' model conditions fails on the source's path (`local/validity.py` on its pupil rays): part of
   the beam meeting an element its chief ray misses (`BEAM_PARTIALLY_INTERCEPTED`, the message stating the share of the equal-power
   pupil samples it takes), light leaving an element through its edge -- the chief ray's power counts the whole beam there --, the
@@ -3006,7 +3006,19 @@ resonance (`local/cavity_build_up.py`):
   nothing; one of them behind the cut must also be 5 radii `w √(N + 1)` clear of the resolved modes. A plane at the source's own
   position is not met: the light starts behind it, as in the trace. Two screens in the beam, or one in a beam whose radius at `M1` is
   above a third of its clear radius, are not computed: the injected power is bounded from zero by what the first screen lets through.
-  A tilted screen, one with another shape of opening and one behind a lens are left to the trace as any other element (above).
+  A tilted screen, one with another shape of opening and one behind a lens are left to the trace as any other element (above),
+  which takes its share `s` of the beam it carries there (behind a lens: the beam the lens formed) but not the light its edge
+  diffracts past `M1`. So where such a screen takes more than `0.5 erfc(5 √2)` of the traced beam (the share beyond a straight edge
+  5 radii out: a convex opening that takes less has no edge that near) the injected power is `BOUNDED` (`PROVEN`,
+  `CAVITY_SOURCE_UNSUPPORTED`): at most the traced power with the first such screen alone in place, at least
+  `(√A0 - Σj √(sj P0))²`, `A0` the trace's power with the screens taken out, `sj` the share of that unscreened beam that screen `j`
+  takes alone in place and `P0` the source's power. With `Tj = 1 - Bj` the screens' transmissions, `T2 T1 - 1 = -T2 B1 - B2` (and so
+  on): each screen subtracts from the unscreened field the part it takes of it, of power at most `sj P0`, and every element after it
+  is passive, so the field on `M1` is lowered by at most the sum of those norms (`KNOWN` where the two ends are a negligible share
+  apart). Each share is taken against the unscreened trace, not the beam the trace carries behind an earlier screen: past a screen
+  that takes more than `gaussian_clip_scope_fraction` the trace carries only the sample rays that pass it, which a later screen may
+  clear although it cuts the unscreened beam. Where the trace without the screens does not deliver the light, the bound is the
+  source's power. With a Project's `control_spec` the screens are kept in the trace.
   `arrays.injection.traced_arrival.screen` names the screen, its place and its open share;
   `arriving_at_most_W` is the bound where the arriving power is not known.
   The injected beam is the source's own TEM00 beam (waist and position from its model; an astigmatic one with its axes along the
