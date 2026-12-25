@@ -294,7 +294,8 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
   (paraboloid primary with a central hole, hyperboloid secondary `k = −((m + 1)/(m − 1))²`) delivers `exp(−2a²/w²)` of the
   beam (rel 1e-6) to its image plane, the annulus rays meeting within 1e-6 mm of the axis; decentred 1.5-5 mm (and 5 mm
   diagonally) it delivers `1 − ∫_disc I dA` of the offset disc (Gauss-Legendre with `I0`, rel 1e-6).
-* A lens, window or ideal thin lens inside the beam (`LightBeside`): the chief ray crosses every face of the lens and some pupil
+* A lens, window or ideal thin lens inside the beam (`LightBeside`): the lens is one body (single or cemented, without an air gap),
+  the chief ray crosses every face of it and some pupil
   rays pass beside it. The light through it goes on with the packet; the light beside it starts a branch, an annulus by the
   rules above whose power is `1 − ∫_outline I dA` of the arriving beam. A Gaussian beam's energy flows along lines that keep their
   place in units of the beam radii, so the faces' rims compare in those units at any depth: the outline is the rim that stops

@@ -284,3 +284,45 @@ def test_a_target_without_a_path_reads_the_light_through_the_lens() -> None:
     assert named.value == pytest.approx(math.degrees(angle), abs=1e-9)
     power = read("power_W", source_id="SRC")[1]
     assert power.value == pytest.approx(sum(a.beam.power_W for a in arrivals(result, "F", "SRC")), rel=1e-12)
+
+
+def _reaches(front: float, rear: float) -> float:
+    """The share of the beam that passes two ideal lenses of these clear radii (nearly without power) in a row, through each or
+    beside its edge: all but the light on the two mount rings."""
+    inside = [(a, a + B.DEFAULT_MOUNT_MARGIN_MM) for a in sorted((front, rear))]
+    return 1.0 - sum(disc(edge, 0.0, W) - disc(clear, 0.0, W) for clear, edge in inside)
+
+
+@pytest.mark.parametrize("front, rear", [(24.0, 5.0), (5.0, 24.0)])
+def test_two_lenses_with_an_air_gap_in_one_component_keep_the_bound(front: float, rear: float) -> None:
+    """Light beside the narrow lens passes the wide one, whichever comes first: the plane's bound holds it, and a target its value
+    would break is not met. (The widest face of the component is not its outline.)"""
+
+    parts = [B.thin_lens("L", focal_length_mm=1e6, clear_radius_mm=radius, position=(0.0, 0.0, 0.0)) for radius in (front, rear)]
+    second = parts[1].surfaces[0].model_copy(update={"surface_id": "second", "origin_mm": (0.0, 0.0, 20.0)})
+    pair = parts[0].model_copy(update={"surfaces": (parts[0].surfaces[0], second)})
+    truth, through = P_W * _reaches(front, rear), P_W * disc(CLEAR, 0.0, W)
+    limit = Target(target_id="t", metric="power_W", observation_id="END", maximum=0.5 * (truth + through))
+    result = run(_project(pair).model_copy(update={"targets": (limit,)}))
+    plane = _plane(result)
+    assert plane.total_power_W <= truth * (1.0 + 1e-6) and truth <= plane.power_upper_bound_W * (1.0 + 1e-6)
+    assert not plane.power_complete
+    assert result.targets[0].status.value == "UNKNOWN"
+    assert result.power_budget.conserved
+
+
+def test_a_cemented_lens_is_one_body() -> None:
+    """Three faces without an air gap: the light beside the lens goes on as beside a singlet."""
+
+    from declared_helpers import declared_component, flint, nbk7, sequence, surface, with_models
+    from local_helpers import plane as plane_, project, source
+
+    from os_optics.local import run_optical_project
+
+    faces = [surface(k + 1, z, clear="5", edge_radius_mm="7") for k, z in enumerate(("0", "3", "6"))]
+    model = {"model_id": "m", "model": sequence(faces, ["N-BK7", "FLINT"], edge="7")}
+    document = project([source(waist_mm=W, wavelength_nm=LAM, power_w=P_W), declared_component("L", "lens", "m")],
+                       [plane_("END", (300.0, 0.0, 0.0), radius_mm=100.0)], [])
+    result = run_optical_project(with_models(document, [model], [nbk7(), flint()]), catalog=None).result
+    (past,) = [a for a in arrivals(result, "END") if any(step.endswith(":beside") for step in a.lineage)]
+    assert past.beam.power_W == pytest.approx(P_W * (1.0 - disc(RIM, 0.0, W)), rel=1e-6)

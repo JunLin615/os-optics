@@ -222,7 +222,7 @@ behind it. Section letters are kept so that references to them stay valid.
   off its axis leaves the power beside it out of model scope. An element or absorbing area that lies wholly in the lens's shadow is passed as dark
   while the shadow is geometric (a Fresnel number of about 1.3 or more), and only up to the next surface that the light beside the lens meets. A transparent
   plane whose active area takes part of the annulus reads an upper bound and lets the annulus go on. The light beside
-  the lens stays an untraced branch, whose planes read bounds, where the chief ray does not cross all of the lens's faces, a face has holes or is a
+  the lens stays an untraced branch, whose planes read bounds, where the element has a gap in its surround (an air-spaced objective, or two ideal lenses in one component), the chief ray does not cross all of the lens's faces, a face has holes or is a
   facet solid's, faces with a circular and a cornered outline (or ellipses or D shapes) make up one lens, the beam has no pupil rays there or no valid Gaussian state, or
   the beam is an annulus already. Ghost, imaging and sampled-field analyses keep the untraced branch too.
   A one-beam or pair target that names no path reads the light through the lens; the light beside it is read by its path id, or where no other light

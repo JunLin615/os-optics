@@ -190,9 +190,12 @@ class LightBeside:
 
     def find(self, pk: _Packet, surf: SurfaceG, h: Hits, times: Array, si: int) -> BesideLens | None:
         """The light passing beside the lens of ``surf`` (scene index ``si``), which the chief ray meets at ``h``; ``None`` when no
-        pupil ray passes beside the lens, its share is negligible or the lens's shadow is not known (``shadow``): that light then
-        stays an untraced branch (``ApertureClipping.spill_beside``). ``times``: the step's complete table."""
+        pupil ray passes beside the lens, its share is negligible, the element is several bodies (``_one_body``) or the lens's shadow
+        is not known (``shadow``): that light then stays an untraced branch (``ApertureClipping.spill_beside``). ``times``: the
+        step's complete table."""
         faces = [i for i, s in enumerate(self.scene.surfaces) if s.owner_id == surf.owner_id and s.interaction.kind != "observe"]
+        if not self._one_body([self.scene.surfaces[i] for i in faces]):
+            return None
         meets = np.isfinite(h.t) | np.isfinite(times[faces]).any(axis=0)
         d0, p_hit = pk.d[0], h.point[0]
         along = dot(pk.d, d0)
@@ -214,6 +217,13 @@ class LightBeside:
         o = np.where(alive[:, None], point_along_ray(pk.o, pk.d, t[:, None]), pk.o)
         opl, length = path_lengths_after(pk.opl, pk.length, straight.ray_index(pk), t)
         return BesideLens(surf.surface_id, shadow, o, opl, length, jones, alive, pk.alive.copy(), beside & first, nearest)
+
+    def _one_body(self, faces: list[SurfaceG]) -> bool:
+        """Are the faces of an element one body along the beam, entered and left once: at most two of their sides stand in its
+        surround? With a gap in the surround (an air-spaced objective, two ideal lenses) light may pass beside one part and meet
+        another, and a beam in the gap has passed some of the faces already: the widest face is then not the element's outline."""
+        inside = self.interior.get(faces[0].owner_id, ())
+        return len([m for face in faces for m in (face.medium_pos, face.medium_neg) if m not in inside]) <= 2
 
     def shadow(self, pk: _Packet, faces: list[SurfaceG]) -> LensShadow | None:
         """The share of the beam a lens takes, from the outlines of its faces (``_outline``).
