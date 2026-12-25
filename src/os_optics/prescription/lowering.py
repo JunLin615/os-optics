@@ -1,6 +1,6 @@
 """Prescription IR -> the Project's native optical models: one ``COMPOUND`` unit of physical elements.
 
-Grouping (in surface order; the medium before the first and after the last surface is air):
+Grouping (in surface order; ``spaces.enclosed`` has closed an object or image space that is not air into a body):
 
 * an **element** is a run of surfaces from one with air before it to the next one with air after it: a singlet (two
   surfaces), a cemented doublet or triplet (glass meets glass at the inner surfaces), or windows enclosing a vacuum
@@ -89,6 +89,7 @@ from .glass import ResolvedMaterials
 from .ir import IrDiffractive, IrSagShape, IrSurface, Prescription
 from .placement import EXACT, Frame, Place, places
 from .profile_bounds import ENVELOPE_QUANTUM, radial_quadratic, radial_sag_range
+from .spaces import SPACE_ENDS, enclosed
 
 LENS_MEMBER_PREFIX = "L"
 #: The rim an import sizes around a stop opening whose row states no plate.
@@ -345,7 +346,7 @@ class _Lowering:
     def __init__(self, prescription: Prescription, resolved: ResolvedMaterials, model_id: str, problems: ProblemList,
                  edge_review_ratio: float = EDGE_THICKNESS_REVIEW_RATIO) -> None:
         self.edge_review_ratio = edge_review_ratio
-        self.rx = prescription
+        self.rx = enclosed(prescription, problems)
         self.resolved = resolved
         self.model_id = model_id
         self.problems = problems
@@ -519,10 +520,6 @@ class _Lowering:
             self.problems.add(E.UNSUPPORTED_FEATURE, "the image space after the last surface is VACUUM, but the native "
                               "sequence ends in Project air; close the evacuated space with a physical window",
                               surfaces[-1].location.at("material"))
-        elif before != AIR:
-            last = surfaces[-1]
-            self.problems.add(E.UNSUPPORTED_FEATURE, "the image space must be air: the native sequence ends in Project air "
-                              "(close an evacuated space with a physical window)", last.location.at("material"))
         lenses = [g for g in groups if g.kind == "LENS"]
         stops = [g for g in groups if g.kind == "STOP"]
         for number, group in enumerate(lenses, start=1):
@@ -732,6 +729,8 @@ class _Lowering:
                 if medium in (AIR, VACUUM):
                     continue  # edge thickness and its declared limits describe glass, not free space
                 a, b = group.surfaces[index], group.surfaces[index + 1]
+                if a.label in SPACE_ENDS or b.label in SPACE_ENDS:
+                    continue  # (an object or image space: no glass that is edged)
                 reach = model.gap_outline_mm(index)[0]  # type: ignore[union-attr]
                 thickness = min(group.z[index + 1] + _held(group, index + 1, reach, along_y) - group.z[index] - _held(group, index, reach, along_y)  # type: ignore[operator]
                                 for along_y in _directions(group))
@@ -756,7 +755,10 @@ class _Lowering:
                 if limits is not None and limits.thickness_max_mm is not None and thickness > limits.thickness_max_mm:
                     self.problems.add(E.EDGE_INVALID, f"{what} is {_fact(thickness)} mm thick at its edge, above the declared "
                                       f"edge_thickness_max_mm {_s(limits.thickness_max_mm)}", a.location)
+            immersed = any(s.label in SPACE_ENDS for s in group.surfaces)  # (its outline is as wide as the space needs)
             for index, surface in enumerate(group.surfaces):
+                if surface.label in SPACE_ENDS:
+                    continue
                 clear = surface.clear_semi_diameter_mm
                 edge = model.surface_edge_mm(index)[0]  # type: ignore[union-attr]
                 mechanical = surface.mechanical_semi_diameter_mm
@@ -785,7 +787,7 @@ class _Lowering:
                             f"surface {surface.label} states a mechanical radius of {_s(mechanical)} mm. The native glass "
                             f"outline is {_s(reach)} mm, the largest bounding profile edge. The clear aperture and profile "
                             "are preserved but the outer flat land differs. Check mechanical clearance separately.", where))
-                if float(reach / clear) > EDGE_TO_CLEAR_RATIO_LIMIT and float(reach - clear) > EDGE_MARGIN_MIN_MM:
+                if not immersed and float(reach / clear) > EDGE_TO_CLEAR_RATIO_LIMIT and float(reach - clear) > EDGE_MARGIN_MIN_MM:
                     self.warnings.append(ImportWarning(
                         "EDGE_FAR_BEYOND_CLEAR_APERTURE", f"element {group.member_id}, surface {surface.label}: its glass reaches {_s(reach)} mm "
                         f"from the axis, {reach / clear:.2f} times its clear semi-diameter {_s(clear)} mm (above {EDGE_TO_CLEAR_RATIO_LIMIT:g} "
@@ -1075,6 +1077,8 @@ class _Lowering:
         return (text if len(text) <= room else text[: room - 3] + "...") + suffix
 
     def lower(self) -> LoweredUnit | None:
+        if self.problems:
+            return None
         self.cemented()
         at, image = places(self.rx)
         groups = self.groups(at)
@@ -1182,15 +1186,16 @@ class _Lowering:
             self.problems.add(E.MODEL_INVALID, f"the imported unit: {_contract_message(exc)}")
             return None
         image_z = None
-        last = self.rx.surfaces[-1]
+        last = next(s for s in reversed(self.rx.surfaces) if s.label not in SPACE_ENDS)
+        stated = EXACT.subtract(image.z_mm, at[self.rx.surfaces.index(last)].z_mm) if image is not None else Decimal(0)
         if self.rx.image is not None and image is not None and not self.rx.has_breaks:
             image_z = image.z_mm
-            if last.thickness_mm != 0 and (last.thickness_mm < 0) != reflected_output:
+            if stated != 0 and (stated < 0) != reflected_output:
                 self.warnings.append(ImportWarning(
-                    "IMAGE_BEFORE_LAST_SURFACE", f"the final spacing {_s(last.thickness_mm)} mm places a virtual image at z = "
+                    "IMAGE_BEFORE_LAST_SURFACE", f"the final spacing {_s(stated)} mm places a virtual image at z = "
                     f"{_s(image_z)} mm along the backward extension of the outgoing ray",
                     last.location.at("thickness")))
-        counts = {"surfaces": len(self.rx.surfaces), "elements": len(lenses),
+        counts = {"surfaces": sum(s.label not in SPACE_ENDS for s in self.rx.surfaces), "elements": len(lenses),
                   "cemented_elements": sum(1 for g in lenses if any(a not in (AIR, VACUUM) and b not in (AIR, VACUUM)
                                                                 for a, b in zip(g.media, g.media[1:]))),
                   "aperture_stops": sum(1 for g in groups if g.kind == "STOP"), "dummy_surfaces": self.dummies, "members": len(groups)}

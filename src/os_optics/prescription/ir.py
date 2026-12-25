@@ -28,7 +28,8 @@ Conventions (binding for every adapter):
   return leg can travel toward −Z. Dummy and stop vertices can also have a negative spacing on a forward leg.
   The final displacement locates the image. ``Prescription.image_at_infinity`` marks an infinite image conjugate.
 * **Material.** ``material`` of a surface is the medium after it (between it and the next surface); ``None`` is air.
-  The medium before the first surface and after the last one is air.
+  ``Prescription.object_medium`` is the medium before the first surface. An object or image space that is not air becomes a body
+  of the first or last element (``spaces.py``).
 * **Apertures.** ``clear_semi_diameter_mm`` is the radius of the surface's clear aperture (required: it is never
   guessed); ``mechanical_semi_diameter_mm`` optionally gives the surface's own mechanical edge (the radius it is edged
   to; the element's outline is the largest of them). An explicit ``profile_semi_diameter_mm`` ends the curved
@@ -245,6 +246,10 @@ class MaterialRef:
     def written(self) -> str:
         return self.key
 
+    @property
+    def is_vacuum(self) -> bool:
+        return self.name.upper() == "VACUUM" and self.manufacturer is None and not self.explicit_id
+
 
 @dataclass(frozen=True)
 class CoatingRef:
@@ -455,6 +460,14 @@ class Prescription:
     aperture_location: SourceLocation | None = None  # location of the declared system aperture, including float by stop
     wavelengths_air_nm: tuple[Decimal, ...] = ()  # original air wavelengths before conversion and vacuum rounding
     breaks_before_image: tuple[IrBreak, ...] = ()  # between the last surface's spacing and the image vertex
+    object_medium: MaterialRef | None = None  # the medium of the object space; ``None``: air
+    lead_mm: Decimal = Decimal(0)  # how far the first row stands before the origin (``spaces.enclosed``)
+
+    @property
+    def media(self) -> tuple[MaterialRef, ...]:
+        """Every medium the prescription names, in the order the light meets them."""
+
+        return tuple(ref for ref in (self.object_medium, *(s.material for s in self.surfaces)) if ref is not None)
 
     @property
     def has_breaks(self) -> bool:

@@ -22,6 +22,7 @@ from .ir import ImportWarning, Prescription
 from .len_reader import read_len
 from .placement import Place, places
 from .seq import read_seq
+from .spaces import IMAGE_SPACE_END, OBJECT_SPACE_END, SPACE_ENDS
 from .zmx import read_zmx
 from .zmx_config import configuration_states
 
@@ -145,10 +146,10 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
         # the file says and the material is the one that answers to the name. Only a glass that resolved to nothing is
         # a refusal, and the resolver has already reported it.
         if not glass.get("material_id"):
-            surface = next((s for s in rx.surfaces if s.material and s.material.key == glass.get("written")), None)
+            ref = next((m for m in rx.media if m.key == glass.get("written")), None)
             raise refuse(E.GLASS_UNKNOWN, f"Cannot identify glass {glass.get('written')!r}: no material answers to it in "
                          f"{' '.join(rx.glass_catalogs) or 'the catalog'}. Supply the matching catalog record.",
-                         surface.material.location if surface and surface.material else None)
+                         ref.location if ref else None)
     unit, *models = imported.optical_models
     components = []
     details = {member["member_id"]: member for member in imported.report["members"]}
@@ -184,8 +185,12 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
         role = "aperture" if kind == "APERTURE_STOP" else "lens"
         if any(s.is_mirror for s in surfaces):
             role = "mirror"
-        labels = ", ".join(detail["surfaces"])
+        labels = ", ".join(label for label in detail["surfaces"] if label not in SPACE_ENDS)
         description = f"{rx.source_format} surfaces {labels}."
+        for end, space in ((OBJECT_SPACE_END, "object"), (IMAGE_SPACE_END, "image")):
+            if end in detail["surfaces"]:
+                description += (f" It includes the {space} space of {imported.report[f'{space}_space_medium']}, closed by a plane face "
+                                f"beyond the {space}.")
         for surface in surfaces:
             if surface.is_stop:
                 description += f" Aperture stop at surface {surface.label}."
@@ -260,6 +265,9 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
             if rx.image_semi_diameter_mm:
                 image["aperture"] = {"shape": "circle", "radius_mm": float(rx.image_semi_diameter_mm)}
             observations.append(image)
+    if medium := imported.report.get("image_space_medium"):
+        # (the light ends on the image: the face that closes the image space is not part of the design)
+        observations = [{**item, "medium": medium, "absorbing": True} for item in observations]
     probes, aperture = illumination(imported)
     if carried:
         lens = next((c for c in reversed(components) if c["optical_role"] != "aperture"), None) or components[-1]
@@ -298,7 +306,7 @@ def _configuration(base: ProjectDocumentV2, state: ProjectDocumentV2, imported: 
     for current in state.optical_models:
         if originals[current.model_id] != current.model:
             member = details[current.model_id]
-            surface = member["surfaces"][0]
+            surface = next(label for label in member["surfaces"] if label not in SPACE_ENDS)
             where = next(s.location for s in rx.surfaces if s.label == surface)
             raise refuse(E.UNSUPPORTED_FEATURE, f"The element at surfaces {', '.join(member['surfaces'])} changes shape or aperture. "
                          "Export this state as a separate prescription, or use a spacing between optical elements.",

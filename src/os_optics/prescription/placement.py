@@ -82,7 +82,7 @@ class Place:
 def places(rx: Prescription) -> tuple[list[Place], Place | None]:
     """The vertex of each real surface, and of the image surface (``None``: the last surface states no finite spacing)."""
 
-    frame, z = Frame(), Decimal(0)
+    frame, z = Frame(), -rx.lead_mm
 
     def through(breaks: tuple[IrBreak, ...]) -> None:
         nonlocal frame, z

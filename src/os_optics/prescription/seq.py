@@ -104,6 +104,17 @@ def _add(table: dict[str, _Command], cmd: _Command, key: str | None = None) -> N
     table[key] = cmd
 
 
+def _medium(row: _Command, token: str, location: SourceLocation, private_names: set[str]) -> ir.MaterialRef:
+    """The glass a row names as the medium after it."""
+
+    if token == 'MIRROR' or NUMBER_PATTERN.fullmatch(token) or not MATERIAL_ID_PATTERN.fullmatch(token):
+        raise row.unsupported(f'expected a named transmissive glass, got {token!r}')
+    designation, separator, maker = token.rpartition('_') if token not in private_names else ('', '', token)
+    if separator and (not designation or not maker):
+        raise row.unsupported('a qualified glass needs both a designation and a catalog tag')
+    return ir.MaterialRef(designation if separator else token, location.at('glass'), manufacturer=maker if separator else None)
+
+
 @dataclass
 class _Surface:
     start: _Command
@@ -226,14 +237,7 @@ class _Surface:
             raise refuse(E.VALUE_INVALID, 'CIR HOL is a positive radius inside the clear radius', mods['HOLE'].location)
         if inert and bounded and 'STO' not in mods and (radius or coefficients):
             raise (mods.get('CIR') or mods['REX']).unsupported('a clear aperture on a curved surface in air. Give a plane aperture')
-        material = None
-        if not mirror and token != 'AIR':
-            if token == 'MIRROR' or NUMBER_PATTERN.fullmatch(token) or not MATERIAL_ID_PATTERN.fullmatch(token):
-                raise row.unsupported(f'expected a named transmissive glass, got {token!r}')
-            designation, separator, maker = token.rpartition('_') if token not in private_names else ('', '', token)
-            if separator and (not designation or not maker):
-                raise row.unsupported('a qualified glass needs both a designation and a catalog tag')
-            material = ir.MaterialRef(designation if separator else token, location.at('glass'), manufacturer=maker if separator else None)
+        material = None if mirror or token == 'AIR' else _medium(row, token, location, private_names)
         return ir.IrSurface(label, location, clear, radius_mm=radius, thickness_mm=thickness, material=material,
                             conic=k, aspheric_mm=tuple(coefficients), mechanical_semi_diameter_mm=edge,
                             is_stop='STO' in mods, is_mirror=mirror, hole_radius_mm=hole,
@@ -298,7 +302,7 @@ def read_seq(text: str, *, default_unit: str = 'mm', requested_unit: str | None 
                 raise cmd.unsupported('geometry mode must precede SO')
             _add(settings, cmd, 'TITLE' if key == 'TIT' else key)
         elif key == 'SO' and not obj:
-            cmd.expect(2)
+            cmd.expect(2, 3)
             obj = cmd
         elif key == 'S' and obj and not image:
             rows.append(_Surface(replace(cmd, location=replace(cmd.location, surface=str(len(rows) + 1), section='surfaces'))))
@@ -357,7 +361,11 @@ def read_seq(text: str, *, default_unit: str = 'mm', requested_unit: str | None 
     warnings: list[ImportWarning] = []
     private_names = {m.name for m in materials}
     frames = RowFrames()
-    in_glass = False
+    medium = obj.args[2].upper() if len(obj.args) == 3 else 'AIR'
+    if medium == 'REFL':
+        raise obj.unsupported('the object names the medium of its space, not a mirror')
+    object_medium = None if medium == 'AIR' else _medium(obj, medium, obj.location, private_names)
+    in_glass = object_medium is not None
     built = []
     for i, row in enumerate(rows, 1):
         surface = row.build(str(i), unit, radius_mode, private_names, in_glass, warnings)
@@ -377,8 +385,6 @@ def read_seq(text: str, *, default_unit: str = 'mm', requested_unit: str | None 
     image_radius = image.modifiers['CIR'].scalar() if 'CIR' in image.modifiers else None
     if image_radius is not None and image_radius <= 0:
         raise refuse(E.VALUE_INVALID, 'CIR clear radius must be positive', image.modifiers['CIR'].location)
-    if in_glass:
-        raise refuse(E.UNSUPPORTED_FEATURE, 'The image medium must be air', surfaces[-1].location)
     if sum(s.is_stop for s in surfaces) > 1:
         raise refuse(E.SURFACE_ORDER_INVALID, 'The prescription declares multiple stops', next(s.location for s in reversed(surfaces) if s.is_stop))
 
@@ -400,8 +406,8 @@ def read_seq(text: str, *, default_unit: str = 'mm', requested_unit: str | None 
     pupils = [settings[k] for k in ('EPD', 'NAO', 'FNO') if k in settings]
     if len(pupils) > 1:
         raise refuse(E.ROW_INVALID, 'Give one pupil specification', pupils[-1].location)
-    if pupils and (pupils[0].scalar() <= 0 or (pupils[0].key == 'NAO' and pupils[0].scalar() >= 1)):
-        raise refuse(E.VALUE_INVALID, 'Expected positive pupil size or an object NA between zero and one', pupils[0].location)
+    if pupils and (pupils[0].scalar() <= 0 or (pupils[0].key == 'NAO' and pupils[0].scalar() >= 1 and object_medium is None)):
+        raise refuse(E.VALUE_INVALID, 'Expected positive pupil size or an object NA between zero and one (in air)', pupils[0].location)
     temperature = settings['TEM'].scalar() if 'TEM' in settings else STANDARD_TEMPERATURE_C
     if temperature != STANDARD_TEMPERATURE_C:
         raise settings['TEM'].unsupported('only the standard 20 C material reference is supported')
@@ -422,7 +428,7 @@ def read_seq(text: str, *, default_unit: str = 'mm', requested_unit: str | None 
     return ir.Prescription(
         FORMAT_ID, hashlib.sha256(text.encode('utf-8')).hexdigest(), unit, surfaces,
         name=settings['TITLE'].args[0] if 'TITLE' in settings else None, object=ir.ObjectSpace(obj.location, distance, infinite),
-        image=image.start.location, breaks_before_image=tuple(frames.breaks),
+        image=image.start.location, breaks_before_image=tuple(frames.breaks), object_medium=object_medium,
         image_semi_diameter_mm=ir.to_mm(image_radius, unit) if image_radius is not None else None, materials=materials, wavelengths_nm=vacuum, wavelength_weights=weights, primary_wavelength_index=primary,
         # a design of mirrors has no glass whose data would bound its band
         band_nm=None if not vacuum or any(s.material for s in surfaces) else (min(vacuum), max(vacuum)),

@@ -13,6 +13,7 @@ from .chief import aim, can_follow
 from .errors import ImportWarning, PrescriptionErrorCode as E, SourceLocation, refuse
 from .ir import IrSurface, Prescription
 from .placement import places
+from .spaces import launch_distance_mm
 
 if TYPE_CHECKING:
     from . import PrescriptionImport
@@ -135,10 +136,9 @@ def _indices(imported: PrescriptionImport, stop_index: int, primary: float) -> l
         n_air = surrounding_index(environment_air(imported.environment), primary)
     except ValueError as exc:
         raise refuse(E.MATERIAL_OUTSIDE_BAND, str(exc), rx.wavelength_location or SourceLocation(section="wavelengths")) from None
-    indices = [n_air]
+    indices = []
     cache = {"VACUUM": 1.0}
-    for surface in rx.surfaces[:stop_index]:
-        ref = surface.material
+    for ref in (rx.object_medium, *(s.material for s in rx.surfaces[:stop_index])):
         if ref is None:
             indices.append(n_air)
             continue
@@ -217,7 +217,7 @@ def _native_stop(imported: PrescriptionImport, stop: IrSurface) -> tuple[str | N
 
 
 def _system_aperture(imported: PrescriptionImport, stop: IrSurface, stop_id: str | None,
-                     transfer: list[tuple[float, float]], primary: float, finite: bool) -> dict | None:
+                     transfer: list[tuple[float, float]], primary: float, finite: bool, clear: float) -> dict | None:
     rx = imported.prescription
     location = rx.aperture_location or stop.location
     if rx.entrance_pupil_diameter_mm is not None:
@@ -249,6 +249,9 @@ def _system_aperture(imported: PrescriptionImport, stop: IrSurface, stop_id: str
         if not math.isclose(abs(ax), abs(ay)):
             raise refuse(E.UNSUPPORTED_FEATURE, "The entrance optics image the stop as an ellipse. "
                          "The Project sampler requires a circular pupil.", location)
+        if rx.object_medium is not None:
+            # (the Project projects a floating stop into air: in another medium the pupil is stated as it is now)
+            definition = {"kind": "ENTRANCE_PUPIL_DIAMETER", "value": 2.0 * clear / abs(ax), "entrance_pupil_z_mm": pupil_z}
     else:
         definition["entrance_pupil_z_mm"] = pupil_z
     return {**definition, "object_conjugate": "FINITE" if finite else "INFINITE", "primary_wavelength_nm": primary}
@@ -285,8 +288,13 @@ def illumination(imported: PrescriptionImport) -> tuple[list[dict], dict | None]
         imported.report.setdefault("warnings", []).append(ImportWarning(
             "ENTRANCE_PUPIL_NOT_LOCATED", f"stop {stop.label} is not a circle about its vertex and the file states no pupil size, so the "
             "Project states no system aperture. Give an entrance pupil diameter to sample the pupil", stop.location).as_dict())
+    elif rx.object_medium is not None and rx.image_f_number is not None:
+        system_aperture = None
+        imported.report.setdefault("warnings", []).append(ImportWarning(
+            "ENTRANCE_PUPIL_NOT_LOCATED", f"the image-space f-number is read for an object in air, and the object space is {rx.object_medium.written}: "
+            "the Project states no system aperture. Give an entrance pupil diameter or an object-space NA", rx.aperture_location or stop.location).as_dict())
     elif exact:
-        system_aperture = _system_aperture(imported, stop, stop_id, transfer, primary, finite)
+        system_aperture = _system_aperture(imported, stop, stop_id, transfer, primary, finite, clear)
     else:
         system_aperture = None
         imported.report.setdefault("warnings", []).append(ImportWarning(
@@ -296,10 +304,10 @@ def illumination(imported: PrescriptionImport) -> tuple[list[dict], dict | None]
     if finite:
         z = -float(rx.object.distance_mm)
         # Waist giving the smallest paraxial spot at one object distance, at the primary vacuum wavelength.
-        waist = math.sqrt(-z * (primary * NM_TO_MM / math.pi))
+        waist = math.sqrt(-z * (primary * NM_TO_MM / math.pi) / (indices[0] if rx.object_medium is not None else 1.0))
         conjugate = f"Finite object at z={z:g} mm."
     else:
-        z = min(0.0, front) - max(1.0, clear)
+        z = min(0.0, front) - max(1.0, clear) if rx.object_medium is None else -float(launch_distance_mm(rx))
         # Sample 4% of the specified entrance-pupil radius. For a holed stop, keep the probe inside the clear annulus.
         radius = float(rx.entrance_pupil_diameter_mm) / 2 if rx.entrance_pupil_diameter_mm else clear
         waist = (min(radius, clear - hole) if hole else radius) / _PUPIL_TO_PROBE_WAIST_RATIO
@@ -331,6 +339,7 @@ def illumination(imported: PrescriptionImport) -> tuple[list[dict], dict | None]
     last: list[tuple[float, float]] = []  # the launch of the field before: a second place to start the search
     unaimed: list[str] = []
     components = []
+    object_medium = imported.report.get("object_space_medium")
     for i, field in enumerate(fields, 1):
         slopes, positions = [], []
         for value, hit, (a, b) in zip(field, target, transfer, strict=True):
@@ -394,7 +403,7 @@ def illumination(imported: PrescriptionImport) -> tuple[list[dict], dict | None]
         description = (f"Gaussian alignment probe for field {i}. Base {coordinates}.{merit_note} {conjugate} {spectrum_note} "
                        f"Primary-wavelength {how}{aimed_at}.{aperture_note} Narrow Gaussian sampling with 1 mW per field and "
                        "local-X linear polarization.")
-        components.append({"instance_id": f"SRC{i}", "optical_role": "source",
+        components.append({"instance_id": f"SRC{i}", "optical_role": "source", **({"medium": object_medium} if object_medium else {}),
                            "custom_part": {"custom_part_key": "field-probe", "description": description},
                            "nominal_pose": {"position_mm": [*positions, z], "quaternion_wxyz": list(q)},
                            "source_model": {"model_kind": "GAUSSIAN_BEAM", **emission, "waist_radius_mm": waist,

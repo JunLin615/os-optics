@@ -1070,8 +1070,8 @@ class _SurfaceReader:
         else:
             distance = row.positive("thickness", what="the object distance (or inf)")
             space = ObjectSpace(location=row.location, distance_mm=self.length(row, "thickness", distance))
-        if row.raw("material").upper() not in AIR_NAMES:
-            row.problems.add(E.UNSUPPORTED_FEATURE, "the object space must be air (an immersed object is not imported)", row.at("material"))
+        if row.raw("material").upper() in MIRROR_NAMES:
+            row.problems.add(E.UNSUPPORTED_FEATURE, "the object row names the medium of the object space, not a mirror", row.at("material"))
         return space
 
 
@@ -1274,6 +1274,7 @@ def read_csv_surface_table(text: str, *, default_unit: str = "mm", requested_uni
     surfaces: list[IrSurface] = []
     surface_rows: list[_Row] = []
     object_space: ObjectSpace | None = None
+    object_medium: MaterialRef | None = None
     image: SourceLocation | None = None
     labels: dict[str, int] = {}
     real_rows = [r for r in rows if r.raw("surface") != "" and r.raw("surface").upper() not in OBJECT_LABELS | IMAGE_LABELS]
@@ -1306,6 +1307,7 @@ def read_csv_surface_table(text: str, *, default_unit: str = "mm", requested_uni
                 row.problems.add(E.SURFACE_ORDER_INVALID, "the object surface must be the first row", row.at("surface"))
                 continue
             object_space = surfaces_reader.object_space(row)
+            object_medium = surfaces_reader.material(row)
             continue
         if key in IMAGE_LABELS:
             image = row.location
@@ -1346,7 +1348,7 @@ def read_csv_surface_table(text: str, *, default_unit: str = "mm", requested_uni
         surfaces=tuple(surfaces), name=name, object=object_space, image=image, materials=materials, coatings=coatings, band_nm=band,
         warnings=tuple(reader.warnings), image_at_infinity=reader.image_at_infinity, edge_limits=edge_limits,
         wavelengths_in=wavelengths_in, environment=environment, glass_catalogs=glass_catalogs,
-        ignored_columns=tuple(reader.ignored), breaks_before_image=before_image,
+        ignored_columns=tuple(reader.ignored), breaks_before_image=before_image, object_medium=object_medium,
     )
 
 

@@ -313,13 +313,13 @@ def _check_end(block: _Block, *, image: bool = False, warnings: list[ImportWarni
                                       "which is not read: the image observation records light beside it too", square.where))
     for key in forbidden:
         if key in block and not (key == "GLAS" and block[key].word().upper() == "AIR"):
+            if key == "GLAS" and not image and block[key].word().upper() != "MIRROR":
+                continue  # (the medium of the object space: ``read_zmx``)
             if key == "GLAS" and warnings is not None:
-                # The medium beyond the last surface is the space the image forms in. A glass stated there cannot be a
-                # body of the prescription, and the image space has to be air for the native sequence: the surfaces stay
-                # as written and the medium is reported.
-                warnings.append(ImportWarning("END_MEDIUM_NOT_MODELLED", f"{'image' if image else 'object'} space names the medium "
-                                              f"{block[key].word()!r}, which is not a body of the prescription; the optics are imported "
-                                              "as written and the space is read as air", block[key].where))
+                # The image space is the medium after the last surface. A glass on the image row lies behind the image.
+                warnings.append(ImportWarning("END_MEDIUM_NOT_MODELLED", f"the {'image' if image else 'object'} row names the medium "
+                                              f"{block[key].word()!r}" + (", which lies behind the image plane: it is not modelled" if image else
+                                                                          ": it is read as air"), block[key].where))
                 continue
             raise block[key].unsupported("on the object or image requires a model for the external medium or aperture")
     diameter = block.get("DIAM")
@@ -531,23 +531,9 @@ def _asphere(block: _Block, unit: str, kind: str, warnings: list[ImportWarning])
     return tuple(asphere), sag
 
 
-def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, incident_glass: bool) -> IrSurface:
-    where = block["SURF"].where
-    kind = _kind(block)
-    if kind not in {"STANDARD", "EVENASPH", "XASPHERE", BINARY_2}:
-        raise block["TYPE"].unsupported(f"{kind} requires a different surface geometry")
-    curvature = block["CURV"].number() if "CURV" in block else Decimal(0)
-    radius = None
-    if curvature:
-        # Reciprocal in source units, followed by exact unit scaling.
-        inverse, exact = reciprocal(curvature)
-        radius = to_mm(inverse, unit)
-        if not exact:
-            warnings.append(ImportWarning("CONVERSION_ROUNDED", "the reciprocal curvature was rounded to 28 significant digits", block["CURV"].where))
-    asphere, sag = _asphere(block, unit, kind, warnings)
-    diffractive = _diffractive(block, unit, warnings) if kind == BINARY_2 else None
-    if diffractive is not None and sag is not None:
-        raise block.indexed["PARM"][1].unsupported(f"gives a {BINARY_2} surface a sag in r^2, which is not read together with its phase")
+def _glass(block: _Block, warnings: list[ImportWarning]) -> tuple[str, MaterialRef | None]:
+    """The medium after a surface as written, and as a material (``None``: air, or a mirror)."""
+
     glass = block.get("GLAS")
     name = glass.word().upper() if glass else "AIR"
     source_index = None
@@ -574,8 +560,28 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, inciden
             name = f"{stem}-{glass.word(3)}-{glass.word(4)}"
     if name.startswith("___") and source_index is None:
         raise glass.unsupported("states no material: neither a catalog designation nor an index")
+    return name, None if name in {"MIRROR", "AIR"} else MaterialRef(name, glass.where, source_index=source_index)
+
+
+def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, incident_glass: bool) -> IrSurface:
+    where = block["SURF"].where
+    kind = _kind(block)
+    if kind not in {"STANDARD", "EVENASPH", "XASPHERE", BINARY_2}:
+        raise block["TYPE"].unsupported(f"{kind} requires a different surface geometry")
+    curvature = block["CURV"].number() if "CURV" in block else Decimal(0)
+    radius = None
+    if curvature:
+        # Reciprocal in source units, followed by exact unit scaling.
+        inverse, exact = reciprocal(curvature)
+        radius = to_mm(inverse, unit)
+        if not exact:
+            warnings.append(ImportWarning("CONVERSION_ROUNDED", "the reciprocal curvature was rounded to 28 significant digits", block["CURV"].where))
+    asphere, sag = _asphere(block, unit, kind, warnings)
+    diffractive = _diffractive(block, unit, warnings) if kind == BINARY_2 else None
+    if diffractive is not None and sag is not None:
+        raise block.indexed["PARM"][1].unsupported(f"gives a {BINARY_2} surface a sag in r^2, which is not read together with its phase")
+    name, material = _glass(block, warnings)
     mirror = name == "MIRROR"
-    material = None if name in {"MIRROR", "AIR"} else MaterialRef(name, glass.where, source_index=source_index)
     coating = block.get("COAT")
     diam = block.require("DIAM")
     clear = to_mm(diam.number(), unit)
@@ -719,6 +725,7 @@ def read_zmx(text: str, *, default_unit: str = "mm", requested_unit: str | None 
     with _collect(problems):
         _check_end(obj, warnings=warnings)
         object_distance = _distance(obj.require("DISZ"), unit)
+        object_medium = _glass(obj, warnings)[1]
     with _collect(problems):
         _check_end(image, image=True, warnings=warnings)
         image_radius = _image_radius(image, unit)
@@ -739,7 +746,7 @@ def read_zmx(text: str, *, default_unit: str = "mm", requested_unit: str | None 
         problems.add(E.SURFACE_ORDER_INVALID, "the prescription declares multiple stops", extra.where)
     parsed: list[IrSurface] = []
     breaks: list[IrBreak] = []  # since the last surface
-    previous = None  # the medium record of the last surface (a coordinate break keeps the medium)
+    previous = obj.get("GLAS")  # the medium record of the last surface (a coordinate break keeps the medium)
     for index, block in enumerate(blocks[1:-1], 1):
         with _collect(problems):
             if _is_break(block):
@@ -821,5 +828,5 @@ def read_zmx(text: str, *, default_unit: str = "mm", requested_unit: str | None 
         image_semi_diameter_mm=image_radius, aperture_location=apertures[0].where if apertures else None,
         fields=fields, field_type=field_type, field_location=ftyp.where if ftyp else None, wavelength_location=wave_location,
         field_weights=tuple(header["FWGN"].number(i) for i in range(len(fields))) if "FWGN" in header else (),
-        breaks_before_image=tuple(breaks),
+        breaks_before_image=tuple(breaks), object_medium=object_medium,
     )

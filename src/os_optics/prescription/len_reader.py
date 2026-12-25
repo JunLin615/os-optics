@@ -187,6 +187,12 @@ def _special_aperture(data: dict[str, _Record], unit: str, lens_face: bool) -> d
     return {**fields, "clear_semi_diameter_mm": half[0]}
 
 
+def _glass(gla) -> MaterialRef:
+    if len(gla.args) != 1 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]*", gla.args[0]):
+        raise refuse(E.UNSUPPORTED_FEATURE, "GLA must name a single catalog glass", gla.loc)
+    return MaterialRef(gla.args[0], gla.loc)
+
+
 def _surface(block, unit: str, is_stop: bool, in_glass: bool, warnings: list[ImportWarning]) -> IrSurface:
     """``in_glass``: the light arrives through glass, so this row is one of its faces."""
 
@@ -205,10 +211,7 @@ def _surface(block, unit: str, is_stop: bool, in_glass: bool, warnings: list[Imp
             data[key].expect(0)
     material = None
     if "GLA" in data:
-        gla = data["GLA"]
-        if len(gla.args) != 1 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]*", gla.args[0]):
-            raise refuse(E.UNSUPPORTED_FEATURE, "GLA must name a single catalog glass", gla.loc)
-        material = MaterialRef(gla.args[0], gla.loc)
+        material = _glass(data["GLA"])
     thickness = data["TH"].scalar() if "TH" in data else Decimal(0)
     if abs(thickness) >= _INFINITE_SURFACE_SPACING:
         raise refuse(E.THICKNESS_INVALID, "expected finite axial spacing", data["TH"].loc)
@@ -312,10 +315,12 @@ def _end_plane(block, *, image: bool):
     for key, record in data.items():
         if key == "AIR":
             record.expect(0)
+        elif key == "GLA" and not image and "AIR" not in data:
+            continue  # (the medium of the object space)
         elif key in {"TH", "AP"} or key == "RD" and record.scalar() == 0 or image and key in _COORDINATES:
             continue
         else:
-            raise refuse(E.UNSUPPORTED_FEATURE, f"the {'image' if image else 'object'} must be a plane in air", record.loc)
+            raise refuse(E.UNSUPPORTED_FEATURE, "the image must be a plane that names no medium" if image else "the object must be a plane", record.loc)
     if image and "TH" in data and data["TH"].scalar() != 0:
         raise refuse(E.UNSUPPORTED_FEATURE, "nonzero thickness after the image", data["TH"].loc)
     return loc, data
@@ -392,7 +397,8 @@ def read_len(text: str, *, default_unit: str = "mm", requested_unit: str | None 
     stop = stops[0] if stops else 0
     warnings: list[ImportWarning] = []
     rows = _Rows(unit)
-    in_glass = False
+    object_medium = _glass(obj["GLA"]) if "GLA" in obj else None
+    in_glass = object_medium is not None
     gaps = []
     for i, block in enumerate(physical):
         surface = _surface(block, unit, i == stop, in_glass, warnings)
@@ -417,13 +423,13 @@ def read_len(text: str, *, default_unit: str = "mm", requested_unit: str | None 
         raise refuse(E.ROW_INVALID, "Give one system aperture, EBR or NAO.", system["NAO"].loc)
     if pupil is not None and (not infinite or pupil <= 0):
         raise refuse(E.UNSUPPORTED_FEATURE, "EBR requires a positive radius and an object at infinity", system["EBR"].loc)
-    if na is not None and (infinite or not 0 < na < 1):
-        raise refuse(E.UNSUPPORTED_FEATURE, "NAO requires a finite object and 0 < NA < 1", system["NAO"].loc)
+    if na is not None and (infinite or not 0 < na or na >= 1 and object_medium is None):
+        raise refuse(E.UNSUPPORTED_FEATURE, "NAO requires a finite object and 0 < NA < 1 (in air)", system["NAO"].loc)
     return Prescription(
         source_format=FORMAT_ID, source_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
         input_unit=unit, name=header.args[1], surfaces=surfaces,
         object=ObjectSpace(obj_loc, None if infinite else to_mm(distance, unit) + frames.lead_mm, infinite), image=image_loc,
-        breaks_before_image=tuple(frames.breaks), warnings=tuple(warnings),
+        breaks_before_image=tuple(frames.breaks), warnings=tuple(warnings), object_medium=object_medium,
         image_semi_diameter_mm=_aperture(image["AP"], unit) if "AP" in image and len(image["AP"].args) == 2 else None,
         field_location=field_loc, wavelength_location=wave_loc, environment=environment,
         # a design of mirrors has no glass whose data would bound its band

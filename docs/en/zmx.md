@@ -68,6 +68,9 @@ it with the rows. Read these entries of the report before using the design:
 - `ENTRANCE_PUPIL_NOT_LOCATED` means that a tilted lens or curved mirror stands before the stop. The Project
   then has no system aperture. The field probes still go through the centre of the stop.
 - `FIELD_NOT_AIMED` names a field with no ray through the stop's centre. Its probe may miss the optics.
+- `END_MEDIUM_NOT_MODELLED` names a medium read as air: an object medium that no material answers to and whose index the file does
+  not state, or a glass behind the image. Other [object and image media](../engine/PRESCRIPTION_IMPORT.md#object-and-image-spaces-that-are-not-air)
+  (water, immersion oil, a sensor on its cover glass) are imported.
 - `IMAGE_APERTURE_BOUNDED` gives the radius of the image observation where another leg passes beside it.
 
 ## Check even aspheres
