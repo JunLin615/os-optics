@@ -51,11 +51,13 @@ behind it. Section letters are kept so that references to them stay valid.
   beam (odd transverse orders) and the coatings' own reflection phases are not modelled; a plane-plane Fabry-Perot etalon has no
   Gaussian eigenmode (its build-up is `OUT_OF_MODEL_SCOPE`). The content of a source with `M² > 1` in the cavity's modes is not
   decomposed and a pulsed or broad-linewidth source is not averaged over its spectrum: their powers are bounds
-  (`SOURCE_NOT_FUNDAMENTAL_MODE`, `SOURCE_NOT_SINGLE_FREQUENCY`), not values. A source's beam is injected only when nothing but
-  observation planes lies between it and the input mirror, whose substrate faces are spherical or plane: with a stop or a lens on
-  the way the powers are bounded by the traced arriving power and the mode matching is not formed (carrying the beam through
-  coaxial elements before the mirror is open), and where part of its beam meets an element beside its chief ray the arriving
-  power is not known. The detuning must be stated (`detuning_Hz`, or `length_offset_nm` from the resonance): a Project's positions do not fix it,
+  (`SOURCE_NOT_FUNDAMENTAL_MODE`, `SOURCE_NOT_SINGLE_FREQUENCY`), not values. A source cannot declare a transverse mode order
+  (Hermite-Gauss or Laguerre-Gauss): state its `M²`, and the bound holds for any mode content. A source's beam is injected through an
+  input mirror whose substrate faces are spherical or plane, past at most one opaque screen that cuts it (a stop with a round or
+  rectangular opening and plate, or an absorbing plane's active area, normal to the beam): the power and mode content behind that screen are
+  computed (thin screen, no light scattered by its edge). With a lens, a window or a second screen on the way the powers are bounded
+  by the traced arriving power and the mode matching is not formed (carrying the beam through coaxial elements before the mirror is
+  open); where part of its beam meets such an element beside its chief ray the arriving power is bounded by the source's. The detuning must be stated (`detuning_Hz`, or `length_offset_nm` from the resonance): a Project's positions do not fix it,
   and without it the powers are bounded over every detuning. Losses of intracavity elements enter only as a stated `round_trip_loss`
   (without it the finesse is an upper bound and the injected powers are bounded for any loss).
 * **Gaussian model domain**: paraxial/moderate-NA, untwisted astigmatism only. Twisted astigmatism, anisotropic `M²` with rotated axes, severe truncation, high NA,

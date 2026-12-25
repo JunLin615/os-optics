@@ -737,9 +737,15 @@ def capabilities() -> dict[str, Any]:
                                                       "BOUNDED over every detuning, SOURCE_NOT_SINGLE_FREQUENCY",
                                                       "a beam wider than a third of the input mirror's clear radius: BOUNDED as light not "
                                                       "resolved, INPUT_BEAM_CLIPPED",
-                                                      "a source whose light meets anything on its way to the input mirror: BOUNDED by the "
-                                                      "traced arriving power, CAVITY_SOURCE_UNSUPPORTED"],
-                                          "out_of_model": ["a tilted or offset input beam; a plane-plane (marginal) cavity's eigenmode and "
+                                                      "a source whose light meets a lens, a window or more than one screen on its way to the input "
+                                                      "mirror: BOUNDED by the most power that can arrive, CAVITY_SOURCE_UNSUPPORTED"],
+                                          "screens": "one opaque screen that cuts a source's beam before the input mirror (a stop with a round or "
+                                                     "rectangular opening and plate, an absorbing plane's active area), normal to the beam: the "
+                                                     "powers of the cut beam's content in the cavity's modes, odd orders included",
+                                          "out_of_model": ["a declared transverse mode order of a source: no field states it. HG_mn has M^2 = 2 m + 1 "
+                                                           "and 2 n + 1 along its axes; a source with that M^2 has the powers bounded for any mode "
+                                                           "content (SOURCE_NOT_FUNDAMENTAL_MODE)",
+                                                           "a tilted or offset input beam; a plane-plane (marginal) cavity's eigenmode and "
                                                            "build-up"]},
                             "target_metrics": dict(CAVITY_METRICS), "target_metric_units": dict(CAVITY_METRIC_UNITS)},
         "interop_catalog": {"schema": INTEROP_SCHEMA, "schema_version": INTEROP_SCHEMA_VERSION, "entries": interop_entry_ids(),

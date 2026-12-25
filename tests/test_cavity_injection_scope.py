@@ -11,7 +11,6 @@ Hermite-Gauss fractions summed exactly in rationals, and the impedance-matching 
 from __future__ import annotations
 
 import math
-import re
 from fractions import Fraction
 
 import numpy as np
@@ -103,60 +102,38 @@ def _bounded_by(analysis, arriving: float) -> None:
     assert analysis.quantity("reflected_power_W").interval.upper <= arriving and analysis.quantity("lost_power_W").interval.upper <= arriving
 
 
-def test_a_stop_between_the_source_and_the_input_mirror_bounds_the_injection_by_the_traced_power():
+def test_a_stop_between_the_source_and_the_input_mirror_injects_only_what_its_opening_passes():
     """A 0.05 mm opening 40 mm in front of a 0.3 mm source passes about 5 % of its 2 W; the injection once took all 2 W (180 W
-    circulating). The source's light is traced to M1: the power arriving there, P (1 - exp(-2 a^2 / w^2)) = 0.106 W, is the injected
-    power; the beam behind the stop is no longer the source's, so its mode matching and its mode fractions are outside the model and
-    no power is KNOWN -- each is bounded from zero by the arriving 0.106 W as light not resolved (9.5 W circulating at most, not
-    180 W). The cavity's own quantities are those of the request without the injection, quantity for quantity."""
+    circulating). The injected power is the power behind the stop, P (1 - exp(-2 a^2 / w^2)) = 0.106 W, and the power coupled to
+    TEM00 is the closed-form overlap of the two Gaussians over the opening, |(2 pi A) (1 - exp(-p a^2)) / (2 p)|^2, p their joint
+    complex exponent in the stop's plane. The cavity's own quantities are those of the request without the injection, quantity for
+    quantity."""
 
     stop = declared_component("A", "aperture", "stop", (-40.0, 0.0, 0.0), ALONG_X)
     doc = _fed(extra=(stop,), models=(stop_model("stop", opening_radius_mm="0.05", edge_radius_mm="12"),))
     analysis = _analyse(doc, {"source_id": "S", "beam": "SOURCE", "detuning_Hz": 0.0})
-    record = _beam_is_not_the_source_s(analysis)
-    assert "A/stop" in record["source_problem"]["message"] and record["traced_arrival"]["met"] == ["A/stop:aperture_stop"]
+    record = analysis.arrays["injection"]
     arriving = _value(analysis, "injected_power_W")
-    z_r = math.pi * 0.3 ** 2 / LAMBDA_MM
-    w = 0.3 * math.sqrt(1.0 + (40.0 / z_r) ** 2)
-    assert arriving == pytest.approx(POWER * (1.0 - math.exp(-2.0 * 0.05 ** 2 / w ** 2)), rel=1e-3)
+    q_beam = complex(40.0, math.pi * 0.3 ** 2 / LAMBDA_MM)
+    w = 0.3 * math.sqrt(1.0 + (40.0 / q_beam.imag) ** 2)
+    assert arriving == pytest.approx(POWER * (1.0 - math.exp(-2.0 * 0.05 ** 2 / w ** 2)), rel=1e-12)
     assert record["traced_arrival"]["emitted_W"] == POWER and record["traced_arrival"]["arriving_W"] == arriving
-    _bounded_by(analysis, arriving)
-    assert analysis.quantity("circulating_power_W").interval.upper < 10.0  # (not the 180 W of the whole 2 W)
+    mode = _g_mode(500.0, 500.0, 300.0)
+    q_mode = mode["q"] - 40.0
+    w_mode = math.sqrt(-LAMBDA_MM / (math.pi * (1.0 / q_mode).imag))
+    p = 1j * math.pi / LAMBDA_MM * (1.0 / q_beam - (1.0 / q_mode).conjugate())
+    amplitude = 2.0 / (w * w_mode) * (1.0 - np.exp(-p * 0.05 ** 2)) / p
+    tem00 = next(row for row in record["modes"] if row["m"] == row["n"] == 0)
+    assert POWER * abs(amplitude) ** 2 == pytest.approx(arriving * tem00["power_fraction"], rel=1e-10)
+    assert _value(analysis, "mode_matching_efficiency") == tem00["power_fraction"]
+    circulating = analysis.quantity("circulating_power_W")
+    assert 0.0 < circulating.interval.lower < circulating.interval.upper < arriving * 0.009 / (1.0 - 0.99) ** 2 * (1.0 + 1e-12)
     _own_quantities_stand(analysis, _analyse(doc, None))
     assert _value(analysis, "detuning_Hz") == 0.0 and analysis.execution.complete
 
 
-@pytest.mark.parametrize("offset", [12.3, 12.1, 12.02])
-def test_a_beam_partly_cut_by_a_stop_its_chief_ray_misses_has_no_injected_power_and_states_the_share_cut(offset):
-    """A stop (opaque from 0.5 to 12 mm) 40 mm in front of the 0.3 mm source, centred 12.3 / 12.1 / 12.02 mm off the axis: its rim
-    lies 0.30 / 0.10 / 0.02 mm from the beam's axis, which it misses, and cuts (1/2) erfc(sqrt 2 g / w) = 0.024 / 0.255 / 0.448 of
-    the beam. The chief-ray trace delivers all 2 W to M1 and the injection once took them (eta 0.818, 1.325 W transmitted). The
-    run flags BEAM_PARTIALLY_INTERCEPTED: the chief ray's 2 W count the light the stop takes, so the injected power has no value and
-    nothing bounds the powers; the message names the stop and the share its equal-power pupil samples give (96 samples: within
-    0.03 of the Gaussian integral). The cavity's own quantities stand."""
-
-    stop = declared_component("A", "aperture", "stop", (-40.0, offset, 0.0), ALONG_X)
-    doc = _fed(extra=(stop,), models=(stop_model("stop", opening_radius_mm="0.5", edge_radius_mm="12"),))
-    analysis = _analyse(doc, {"source_id": "S", "beam": "SOURCE", "detuning_Hz": 0.0})
-    record = _beam_is_not_the_source_s(analysis)
-    injected = analysis.quantity("injected_power_W")
-    assert injected.state.value == "OUT_OF_MODEL_SCOPE" and injected.reason == "CAVITY_SOURCE_UNSUPPORTED" and injected.value is None
-    assert "BEAM_PARTIALLY_INTERCEPTED at A (stop)" in injected.message and "delivers 2 W of its 2 W" in injected.message
-    assert record["traced_arrival"]["model_conditions"] == [{"code": "BEAM_PARTIALLY_INTERCEPTED", "instance_id": "A", "surface_id": "stop"}]
-    z_r = math.pi * 0.3 ** 2 / LAMBDA_MM
-    w = 0.3 * math.sqrt(1.0 + (40.0 / z_r) ** 2)
-    cut = 0.5 * math.erfc(math.sqrt(2.0) * (offset - 12.0) / w)
-    stated = float(re.search(r"about ([0-9.e+-]+) of the power", injected.message).group(1))
-    assert stated == pytest.approx(cut, abs=0.03)
-    for quantity_id in POWERS:
-        quantity = analysis.quantity(quantity_id)
-        assert quantity.state.value == "OUT_OF_MODEL_SCOPE" and quantity.reason == "CAVITY_SOURCE_UNSUPPORTED"
-        assert quantity.value is None and quantity.interval is None
-    _own_quantities_stand(analysis, _analyse(doc, None))
-
-
 def test_a_stop_well_clear_of_the_beam_leaves_the_injection_as_without_it():
-    """The same stop 13.5 mm off the axis (its rim 1.5 mm = 5 beam radii away: e^-50 of the power) touches no pupil sample: the
+    """A stop (opaque from 0.5 to 12 mm) 13.5 mm off the axis (its rim 1.5 mm = 5 beam radii away: e^-50 of the power) touches no pupil sample: the
     injection is the one without the stop, value for value."""
 
     stop = declared_component("A", "aperture", "stop", (-40.0, 13.5, 0.0), ALONG_X)

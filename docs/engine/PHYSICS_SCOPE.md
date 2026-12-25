@@ -2911,18 +2911,36 @@ resonance (`local/cavity_build_up.py`):
   alone); `P` is the power the trace delivers to `M1`'s coating (after `M1`'s own substrate surfaces, e.g. the Fresnel loss of an
   uncoated back face). How the light reaches the mirror is a condition of the injection quantities alone: the cavity's own
   quantities are those of the request without the source. With anything else on the way (a stop, a lens, a window; an observation
-  plane only records), a source off the axis or one that is not a single-line Gaussian beam, the beam at the mirror is not the
+  plane only records; one opaque screen is computed, below), a source off the axis or one that is not a single-line Gaussian beam, the beam at the mirror is not the
   source's (`CAVITY_SOURCE_UNSUPPORTED`): mode matching and the mode fractions are `OUT_OF_MODEL_SCOPE`, the injected power is the
   traced arriving power, and the seven powers are `BOUNDED` from zero by it as light not resolved. Where the light does not reach
   the mirror, or one of the elements' model conditions fails on the source's path (`local/validity.py` on its pupil rays): part of
   the beam meeting an element its chief ray misses (`BEAM_PARTIALLY_INTERCEPTED`, the message stating the share of the equal-power
   pupil samples it takes), light leaving an element through its edge -- the chief ray's power counts the whole beam there --, the
-  arriving power is not known either and the injected power and the seven powers are `OUT_OF_MODEL_SCOPE`.
+  arriving power is not known: it is `BOUNDED` (`PROVEN`) between zero and the source's power (every element on the way is passive),
+  or what the first screen in the beam lets through, and the seven powers follow. Light that does not arrive for another reason
+  leaves them `OUT_OF_MODEL_SCOPE`.
   `arrays.injection.traced_arrival` records the emitted and arriving power, the path, the elements met and the conditions found.
   Open: carrying the beam through coaxial elements before the mirror. That test reads
   the pupil samples, with their detection limit (P1, partial interception: an edge beyond the outermost ring, about 1.14 beam
-  radii from the chief ray at the default 8 x 12, takes up to about 1 % of the beam unseen; a stop 1.2 / 1.5 beam radii from the
-  axis, 0.8 / 0.13 % of the beam, leaves the injection as without it).
+  radii from the chief ray at the default 8 x 12, takes up to about 1 % of the beam unseen); the screens below are not found by the
+  samples but by their geometry.
+* One opaque screen in the source's beam (`local/cavity_screen.py`): an aperture stop with a round or rectangular opening and plate
+  (no sample), or the active area of an absorbing observation plane, in the surrounding medium between the source and `M1`, normal to
+  the beam, every radius and half width at least 10 wavelengths. Its edge may lie beside the chief ray or across it. Kirchhoff's thin
+  screen: behind it the field is the source's in the open part `A` and zero elsewhere. Free space and `M1`'s substrate keep overlap
+  integrals, so the content is taken in the screen's plane with the eigenmode carried back there:
+  `c_mn = ∫∫_A e(x, y) conj(u_m(x) u_n(y)) dx dy`; `p = ∫∫_A |e|²` is the open share, the injected power `P p` (times what `M1`'s
+  substrate passes) and `|c_mn|² / p` the fractions, odd orders included. The integrals run over chords by Gauss-Legendre
+  panels; the whole-plane integral must equal the closed form of the uncut beam within 1e-10, and the order is halved where a side
+  needs more than 4096 nodes. A sharp edge's series converges slowly (a stop that takes a quarter of the beam leaves 5 % above order
+  10, 2 % above order 60), so the powers are lower bounds with a `PROVEN` interval; the light not resolved counts from zero at the
+  lower end, because the edge diffracts some of it beside `M1` (it is part of the injected power). Screens that take at most
+  `negligible_power_fraction` of the undisturbed beam change nothing; one of them behind the cut must also leave the resolved modes
+  clear. Two screens in the beam, a tilted one, another shape of opening, and a beam whose radius at `M1` is above a third of its clear
+  radius are not computed: bounded as above.
+  `arrays.injection.traced_arrival.screen` names the screen, its place and its open share;
+  `arriving_at_most_W` is the bound where the arriving power is not known.
   The injected beam is the source's own TEM00 beam (waist and position from its model; an astigmatic one with its axes along the
   sections) carried through `M1`'s substrate by the paraxial matrix of its spherical faces (gaps `t / n`, faces `(n2 - n1) / R`) to the
   reference plane; its mode matching is reported (`mode_matching_efficiency`) and its HG content used. A stated `input_beam` must equal
@@ -2955,7 +2973,8 @@ resonance (`local/cavity_build_up.py`):
 * A failed source or beam condition selects the bound that still holds (the condition is the powers' `reason`, its numbers a row
   of the injection model's `validity`): a pulsed source, or one whose linewidth is above `injection.source_linewidth_fraction_max`
   (default 0.01) of the cavity's (`SOURCE_NOT_SINGLE_FREQUENCY`): bounded over every detuning, each spectral component sitting at
-  some detuning; a source with `M² > 1` (`SOURCE_NOT_FUNDAMENTAL_MODE`) or an injected beam whose radius at the reference plane is
+  some detuning; a source with `M² > 1` (`SOURCE_NOT_FUNDAMENTAL_MODE`; a source declares no transverse mode order -- `HG_mn` has
+  `M² = 2m + 1` and `2n + 1` along its axes, and the bound holds for it, reached on that mode's resonance) or an injected beam whose radius at the reference plane is
   above `1 / aperture_over_mode_min` of `M1`'s clear radius (`INPUT_BEAM_CLIPPED`): all the light is light not resolved, bounded
   from zero.
 * Out of the model: an unstable or marginal cavity (no eigenmode: `OUT_OF_MODEL_SCOPE` with its reason); a tilted or offset input
@@ -2985,10 +3004,13 @@ half the linewidth; complex field sums for the reflection; the round-trip phase 
 content of waist, position and combined mismatches against overlap integrals by quadrature (Hermite polynomials) and the closed form
 `(2 w0 w / (w0² + w²))²`; the LG content against radial overlap integrals (Laguerre polynomials); Gouy-shifted resonances; the
 confocal cavity's even orders resonating together; bounds that contain the higher-order result. `tests/test_cavity_injection_scope.py`:
-the power a stop passes `P (1 - exp(-2 a²/w²))` (the refusal's traced power), the Fresnel loss `((n - 1)/(n + 1))²` of the input
+the power a stop passes `P (1 - exp(-2 a²/w²))` and the overlap of two Gaussians over its opening in closed form, the Fresnel loss `((n - 1)/(n + 1))²` of the input
 mirror's back face and the beam through its substrate by hand-written ABCD matrices, the source's mode matching by the closed-form
 overlap of two Gaussian beams, Malus's law for the crystal families, the Airy range over every detuning, the unresolved fraction against
 the listed fractions summed in rationals, the lossy input mirror's matching reflectance against complex field sums.
+`tests/test_cavity_screen.py`: a straight edge's mode content by the error function of a complex argument (also behind a hand-written
+ABCD substrate) and by quadrature; a round rim's by carrying the cut field to the input mirror with the Fresnel transfer function and
+projecting it there; the interval from order 10 against projections up to order 40; a pure `HG_n0` inside the `M² > 1` bound.
 
 ### Independent references
 
