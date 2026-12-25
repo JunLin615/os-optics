@@ -49,7 +49,10 @@ and names an element a ghost bounces at also reaches that ghost's numbers (the g
 and every finding that reaches the line reaches the bound on the ghosts not listed. Such a number reads
 ``OUT_OF_MODEL_SCOPE``, keeps its value and carries the findings' ``ESTIMATE`` in ``value_basis`` (``imaging.outside_model``);
 where the light lands (focus, waists, spot) is marked only by a finding that touches the geometry. ``arrays["model_scope"]``
-lists the findings applied (``handoff.model_scope``). A power that is itself out of model scope (``POWER_OUT_OF_MODEL_SCOPE``)
+lists the findings applied (``handoff.model_scope``). The run's findings judge the run's beams, not the ghost branches: the ghost
+trace's own paths are judged by the same rules at their chief rays (``results.own_rays``), and each ghost's numbers carry what is
+found on that ghost's way to where the number is read -- its last bounce, the plane crossing, its end. What is found on a ghost
+that is not listed reaches the bound on those. Where the elements cannot be had, ``arrays["own_ray_scope"]`` says so. A power that is itself out of model scope (``POWER_OUT_OF_MODEL_SCOPE``)
 states no number and keeps its own reason.
 
 Execution. ``COMPLETED`` when the enumeration ran to its end, ``PARTIAL`` (``BUDGET_EXHAUSTED``) when its budget ran out. Light
@@ -106,9 +109,10 @@ from .ghost_trace import (
     Unfollowed,
     ghost_bounces,
 )
-from .imaging import MM_TO_UM, NOT_CHECKED, RAY_TOLERANCE, _sig, settings_request
 from .handoff import merged_scope
+from .imaging import MM_TO_UM, NOT_CHECKED, RAY_TOLERANCE, _sig, settings_request
 from .model import ResultsError
+from .own_rays import NOT_CHECKED_KEY, OwnRays, beyond
 from .quantity import BEAM_POWER_UNKNOWN, POWER_OUT_OF_MODEL_SCOPE, power_scope_message
 from .rays import _ray_focus
 
@@ -370,8 +374,8 @@ def _basis_note(resolution: float | None, unit: str = "") -> str:
 # ---------------------------------------------------------------------------------------------- the analysis
 
 
-def ghosts(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
-    """The ghost-path analysis of the run ``results`` at the observation plane ``monitor`` (module docstring)."""
+def ghosts(results: Any, monitor: str, request: Any, *, catalog: Any = None) -> AnalysisResultV1:
+    """The ghost-path analysis of the run ``results`` at the observation plane ``monitor`` (module docstring). ``catalog``: ``results.own_rays``."""
 
     parsed = parse_request(request)
     if results.request is None:
@@ -406,6 +410,7 @@ def ghosts(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
     # (the run's model-scope findings: each line's quantities carry those that reach its light, ``_mark_line``)
     findings = results._scope_findings() or ()
     applied: list[list[dict[str, Any]]] = []
+    own_rays = OwnRays(results, catalog)
     if traced:
         patterns = results.patterns
         coarse = _trace(results.request, traced, parsed, 1, patterns)
@@ -422,8 +427,10 @@ def ghosts(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
             line = _Line(key, wavelength, line_W, monitor, parsed, coarse, fine)
             start = len(quantities)
             line.analyse(quantities, arrays, not_followed)
-            if findings:
-                applied.append(_mark_line(results, findings, monitor, key, wavelength, quantities, start, arrays.get(line.prefix + "ghosts") or ()))
+            own = _own_findings(own_rays, line)
+            if findings or own:
+                applied.append(_mark_line(results, findings, monitor, key, wavelength, quantities, start, arrays.get(line.prefix + "ghosts") or (),
+                                          own, line.prefix))
             enumerated += line.enumerated
             upper_total.append(line.upper_W)
             proven = proven and line.proven
@@ -446,6 +453,8 @@ def ghosts(results: Any, monitor: str, request: Any) -> AnalysisResultV1:
     scope = merged_scope(applied)
     if scope:
         arrays["model_scope"] = scope
+    if own_rays.problem is not None:
+        arrays[NOT_CHECKED_KEY] = own_rays.problem
     identity = results.identity()
     return document(GHOST_ANALYSIS, GHOST_ANALYSIS_VERSION, settings, execution, engine_input_hash=identity.get("engine_input_hash"),
                     run_result_hash=identity.get("result_hash"), models=MODELS, quantities=quantities, arrays=arrays, completeness=completeness,
@@ -493,11 +502,58 @@ def _line_findings(findings: Any, key: tuple[str, int], wavelength: float) -> li
     return out
 
 
-def _mark_line(results: Any, findings: Any, monitor: str, key: tuple[str, int], wavelength: float, quantities: list[Quantity],
-               start: int, table: Any) -> list[dict[str, Any]]:
-    """Mark the quantities ``quantities[start:]`` of the line ``key`` with the model-scope findings that reach the light they
-    read (module docstring, *Model scope*); returns the findings applied (``handoff.model_scope`` entries)."""
+#: Where on a ghost path a number reads its light, besides the plane's crossings: the last bounce that made it, and its end.
+_AT_BIRTH, _AT_END = "ghost/birth", "ghost/end"
+#: How far past its birth a path is read there (mm): beyond the coincidence allowance of ``local.validity``, short of any next surface.
+_PAST_BIRTH_MM = 1e-4
 
+
+def _own_findings(own_rays: OwnRays, line: _Line) -> list[dict[str, Any]]:
+    """What the ghost paths of ``line`` meet outside the elements' models (rows of ``model_scope_issues``), with the plane's
+    crossings, ``_AT_BIRTH`` and ``_AT_END`` as the planes their light reaches."""
+
+    known, arrivals = line._of(line.fine)
+    paths, orders = known["paths"], known["orders"]
+    ghosts_ = [pid for pid in sorted(paths) if orders[pid] >= 1]
+    chain: set[str] = set()
+    for pid in ghosts_:
+        at: str | None = pid
+        while at is not None and at in paths and at not in chain:
+            chain.add(at)
+            at = paths[at].parent_path_id
+    reads = []
+    for pid in ghosts_:
+        length = paths[pid].geometric_path_length_mm
+        born = length - correctly_rounded_sum(s.length_mm or 0.0 for s in paths[pid].segments)
+        reads += [(_AT_BIRTH, pid, 0, born + _PAST_BIRTH_MM), (_AT_END, pid, 0, length + _PAST_BIRTH_MM)]
+        reads += [(line.monitor, pid, a.crossing_index, a.length_mm) for a in arrivals.get(pid, ())]
+    issues = [i for i in line.fine.out.issues if i.numerical_context.get("path_id") in chain]
+    return own_rays.of_paths([paths[pid] for pid in sorted(chain)], reads, issues)
+
+
+def _own_scope(own: list[dict[str, Any]], monitor: str, prefix: str, quantity_id: str, row: dict[str, Any]) -> list[dict[str, Any]]:
+    """The findings ``own`` on the way of the ghost ``row`` to where its quantity reads it (``handoff.model_scope`` entries)."""
+
+    from .handoff import model_scope
+
+    pid, name = row["path_id"], quantity_id.removeprefix(f"{prefix}{row['path_id']}.")
+    if name == "reflected_power_relative_to_line":
+        return model_scope(own, _AT_BIRTH, {(_AT_BIRTH, pid, 0)})
+    if name == "end_power_relative_to_line":
+        return model_scope(own, _AT_END, {(_AT_END, pid, 0)})
+    crossings = row.get("crossing_indices") or ()
+    if len(crossings) > 1:
+        crossings = [int(name.split(".", 1)[0].removeprefix("c"))]
+    return model_scope(own, monitor, {(monitor, pid, c) for c in crossings})
+
+
+def _mark_line(results: Any, findings: Any, monitor: str, key: tuple[str, int], wavelength: float, quantities: list[Quantity],
+               start: int, table: Any, own: list[dict[str, Any]], prefix: str) -> list[dict[str, Any]]:
+    """Mark the quantities ``quantities[start:]`` of the line ``key`` with the model-scope findings that reach the light they
+    read (module docstring, *Model scope*): the run's (``findings``) and the ghost trace's own (``own``, ``_own_findings``);
+    returns the findings applied (``handoff.model_scope`` entries)."""
+
+    from .basis import _arrival_keys
     from .handoff import model_scope, scope_marks
     from .imaging import outside_model
 
@@ -506,6 +562,8 @@ def _mark_line(results: Any, findings: Any, monitor: str, key: tuple[str, int], 
     line_scope = model_scope(findings, monitor, light, wavelength_nm=wavelength) if light else []
     on_line = _line_findings(findings, key, wavelength)
     ghost_of = {qid: row for row in table for qid in row.get("quantities", ())}
+    listed = {row["path_id"] for row in table}
+    unlisted = {a for f in own for a in _arrival_keys(f.get("affected_arrivals")) if a[0] == _AT_END and a[1] not in listed}
     applied: list[list[dict[str, Any]]] = []
     for index in range(start, len(quantities)):
         quantity = quantities[index]
@@ -514,8 +572,10 @@ def _mark_line(results: Any, findings: Any, monitor: str, key: tuple[str, int], 
             bounces = row.get("bounce_surfaces") or ()
             extra = [f for f in on_line if any(s == f["instance_id"] or s.startswith(f["instance_id"] + "/") for s in bounces)]
             scope = merged_scope([line_scope, extra])
+            scope = merged_scope([scope, beyond(scope, _own_scope(own, monitor, prefix, quantity.quantity_id, row))])
         elif quantity.quantity_id.rsplit(".", 1)[-1] in UNLISTED_QUANTITIES:  # (every ghost not listed: every finding on the line)
             scope = merged_scope([line_scope, on_line])
+            scope = merged_scope([scope, beyond(scope, model_scope(own, _AT_END, unlisted))])
         else:
             scope = line_scope
         if scope and (quantity.value is not None or quantity.values_ref is not None):

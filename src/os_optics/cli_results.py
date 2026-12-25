@@ -246,6 +246,9 @@ def _failed(exc: BaseException, results: Any = None, run_dir: str | None = None)
     return INTERNAL_ERROR_EXIT
 
 
+RUN_CATALOG_HELP = "the public optical catalog JSON the run was made with ('project run --catalog'), where its release is not on this device"
+
+
 def _error(code: str, message: str) -> int:
     _json_out({"status": "ERROR", "error": {"code": code, "message": message}})
     return USAGE_ERROR
@@ -418,6 +421,15 @@ def _modulator(args: argparse.Namespace) -> int:
     return _analysis_exit(doc)
 
 
+def _catalog(args: argparse.Namespace) -> tuple[bytes | None, str | None]:
+    """The bytes of ``--catalog`` (``None``: not stated) and why they cannot be read."""
+
+    try:
+        return Path(args.catalog).read_bytes() if args.catalog else None, None
+    except OSError as exc:
+        return None, f"cannot read the catalog file: {exc}"
+
+
 def _ghosts(args: argparse.Namespace) -> int:
     from .results import GhostError, ResultsError
 
@@ -425,10 +437,13 @@ def _ghosts(args: argparse.Namespace) -> int:
         request = None if args.request is None else _read_json(args.request)
     except (OSError, ValueError) as exc:
         return _error("USAGE", f"cannot read the request: {exc}")
+    catalog, unreadable = _catalog(args)
+    if unreadable is not None:
+        return _error("USAGE", unreadable)
     results = None
     try:
         results = _load(args.run_dir, args.verify)
-        doc = results.ghosts(args.monitor, request)
+        doc = results.ghosts(args.monitor, request, catalog=catalog)
     except GhostError as exc:
         _json_out({"status": "ERROR", "error": {"code": exc.code, "message": exc.message}})
         return ANALYSIS_REFUSED
@@ -493,10 +508,13 @@ def _field(args: argparse.Namespace) -> int:
         return _error("USAGE", f"cannot read the request: {exc}")
     if args.field_out is not None:
         request = {**(request or {}), "include_field": True}
+    catalog, unreadable = _catalog(args)
+    if unreadable is not None:
+        return _error("USAGE", unreadable)
     results = None
     try:
         results = _load(args.run_dir, args.verify)
-        doc = results.field(args.monitor, request)
+        doc = results.field(args.monitor, request, catalog=catalog)
         if args.field_out is not None and "field_re" in doc.arrays:
             Path(args.field_out).write_bytes(field_npz(doc))
     except FieldError as exc:
@@ -518,10 +536,13 @@ def _imaging(args: argparse.Namespace) -> int:
         request = None if args.request is None else _read_json(args.request)
     except (OSError, ValueError) as exc:
         return _error("USAGE", f"cannot read the request: {exc}")
+    catalog, unreadable = _catalog(args)
+    if unreadable is not None:
+        return _error("USAGE", unreadable)
     results = None
     try:
         results = _load(args.run_dir, args.verify)
-        doc = results.imaging(args.monitor, request)
+        doc = results.imaging(args.monitor, request, catalog=catalog)
     except ImagingError as exc:
         _json_out({"status": "ERROR", "error": {"code": exc.code, "message": exc.message}})
         return ANALYSIS_REFUSED
@@ -543,10 +564,9 @@ def _through_focus_imaging(args: argparse.Namespace) -> int:
         request = _read_json(args.request)
     except (OSError, ValueError) as exc:
         return _error("USAGE", f"cannot read the through-focus request: {exc}")
-    try:
-        catalog = Path(args.catalog).read_bytes() if args.catalog else None
-    except OSError as exc:
-        return _error("USAGE", f"cannot read the catalog file: {exc}")
+    catalog, unreadable = _catalog(args)
+    if unreadable is not None:
+        return _error("USAGE", unreadable)
     results = None
     try:
         results = _load(args.run_dir, args.verify)
@@ -1057,6 +1077,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     image.add_argument("--request", help="the request JSON file ('os-optics schema imaging-request' prints its schema); omitted: every field with the defaults")
     image.add_argument("--format", choices=("json", "text"), default="json",
                        help="full JSON document (default) or one text line per array quantity, with MTF and OTF at 50 and 100 cycles/mm where available")
+    image.add_argument("--catalog", help=RUN_CATALOG_HELP)
     image.set_defaults(handler=_imaging)
     focus = sub.add_parser("through-focus-imaging", help="the imaging analysis at several displacements of the image plane along its normal, with one "
                                                          "trace for every position that has nothing between it and the plane",
@@ -1065,7 +1086,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     focus.add_argument("run_dir", help=RUN_HELP)
     focus.add_argument("--monitor", required=True, help="the image plane (an observation plane id)")
     focus.add_argument("--request", required=True, help="the request JSON file ('os-optics schema through-focus-imaging-request' prints its schema)")
-    focus.add_argument("--catalog", help="the public optical catalog JSON the run was made with ('project run --catalog'), where its release is not on this device")
+    focus.add_argument("--catalog", help=RUN_CATALOG_HELP)
     focus.set_defaults(handler=_through_focus_imaging)
     radiometry = sub.add_parser(
         "radiometry", help="integrate direct relative illumination at image radii or over annuli",
@@ -1126,6 +1147,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     fld.add_argument("--field-out", metavar="FILE", help="also write the field of realization 0 over the region as an .npz (field_re, field_im, "
                                                          "u_mm, v_mm, pitch_mm; model_scope_json where a model-scope finding reaches "
                                                          "the field): a pupil-field FIELD illumination file")
+    fld.add_argument("--catalog", help=RUN_CATALOG_HELP)
     fld.set_defaults(handler=_field)
     ghost = sub.add_parser("ghosts", help="ghost images at an image plane: every lens or window face's reflection followed up to a bounce order, each ghost's "
                                           "bounce surfaces, direction, focus position, relative power and irradiance, with a bound on the ghosts not listed (proven where every ghost surface met a valid "
@@ -1134,6 +1156,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     ghost.add_argument("run_dir", help=RUN_HELP)
     ghost.add_argument("--monitor", required=True, help="the image plane (an observation plane id)")
     ghost.add_argument("--request", help="the request JSON file ('os-optics schema ghost-request' prints its schema); omitted: every field, two bounces")
+    ghost.add_argument("--catalog", help=RUN_CATALOG_HELP)
     ghost.set_defaults(handler=_ghosts)
     cavity = sub.add_parser("cavity", help="the cavity analysis of the run's Project (stability, eigenmode, resonances, the resonant build-up of "
                                            "injected light, targets on its quantities with the Project's cavity targets), bound to the run",

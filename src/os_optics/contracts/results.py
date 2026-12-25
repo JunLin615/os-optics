@@ -618,7 +618,7 @@ class FollowedLight(OmitAbsentFields, StrictModel):
     """One contribution of light the trace does not follow as beams that a probe trace followed to an observation plane
     (``ObservationResult.followed_light``): a ghost reflection, a coating's transmission, the part of a clipped beam inside
     an opening, light beside an element, a traced beam's tail on the active area, part of a traced beam crossing the plane
-    where its chief ray does not, light an element beside a traced beam's chief ray turns out of the beam. Its power is part of the plane's ``untraced_power_W``, never of ``total_power_W``."""
+    where its chief ray does not, light an element beside a traced beam's chief ray turns out of the beam, light past the active area a traced beam ends on. Its power is part of the plane's ``untraced_power_W``, never of ``total_power_W``."""
 
     absent_omitted: ClassVar[tuple[str, ...]] = ("surface_id", "path_id")
 
@@ -626,7 +626,8 @@ class FollowedLight(OmitAbsentFields, StrictModel):
                       "APERTURE_TRUNCATION (light a probe trace followed from where it left a traced beam), ACTIVE_AREA_TAIL (a "
                       "traced beam's tail on the active area it crosses beside), PARTIAL_CROSSING or DIFFRACTED_BEAM (part of a "
                       "traced beam on a leg whose chief ray does not cross the plane), TURNED_LIGHT (light a mirror, lens, plate or "
-                      "splitter beside a traced beam's chief ray turns out of the beam).")
+                      "splitter beside a traced beam's chief ray turns out of the beam), PAST_ACTIVE_AREA (light that passes beside the "
+                      "active area of the absorbing plane a traced beam ends on, ``surface_id``).")
     source_id: str
     spectral_index: int = Field(ge=0)
     surface_id: str | None = Field(None, description="The surface where the light left the traced beam (a probe's start). "

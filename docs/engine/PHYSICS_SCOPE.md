@@ -4252,7 +4252,14 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   without a bounded loss, `V` has no bound and the plane is `UNKNOWN` (`TURNED_LIGHT_RETURNING`, `OUT_OF_MODEL_SCOPE`).
   Reference (`tests/test_turned_light.py`): a 1 mW, 780 nm beam of 0.5 mm waist passes a 45 deg mirror of 1 mm clear
   radius whose centre lies 1.6 / 1.3 / 1.0 mm beside its axis. The Gaussian share on the mirror's disc, by direct integration, is
-  0.14 / 7.2 / 105 uW, and the bound at the plane it is turned to 0.88 / 29.6 / 258 uW. The light left out as negligible still bounds a plane's
+  0.14 / 7.2 / 105 uW, and the bound at the plane it is turned to 0.88 / 29.6 / 258 uW.
+  The part of a traced beam beside the active area of the absorbing plane it ends on goes on in the same way (`PAST_ACTIVE_AREA`).
+  Its power `S` is the one the ledger books `OUTSIDE_ACTIVE_AREA` (behind a central obstruction, the bound of the annulus's power beside the
+  area). It leaves the plane on the far side in the beam's own directions, from anywhere within the beam's envelope there. Where a pupil ray
+  that passes beside the area already gives a plane the whole beam (`PARTIAL_CROSSING`), the direct crossing is not added again. Reference
+  (`tests/test_past_active_area.py`): the same beam on a centred detector of 0.75 / 1.0 / 1.4 mm radius leaves
+  `exp(-2 r^2 / w^2)` of its power, 11 uW / 0.34 uW / 0.15 nW, and the plane behind reads a bound within 2 % above it.
+  The light left out as negligible still bounds a plane's
   power targets, the one case of a plane with no traced arrival graded on a bound (`quantity_state` `BOUNDED`): `power_W` from 0 to its
   power on an absorbing plane, on a transparent one to its power times its open paths' crossings of the plane (at least
   twice, once either way; once per straight leg after each number of reflections), more where two surfaces facing each
