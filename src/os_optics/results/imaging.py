@@ -64,7 +64,11 @@ analysis, and its settings do not name them. The arrays name default lines left 
 With ``polychromatic`` true, the first selected source line sets a shared frame. The per-line curves above keep their own
 frames. A second set of transfer curves combines the unit-DC complex OTFs in the shared frame and reports both pupil
 grids and their absolute differences (``results.imaging_otf``). ``spectral_normalization`` ``TRANSMITTED_FLUX`` also weighs
-each line by its transmitted DC, the launch-plane integral of its rays' transmission.
+each line by its transmitted DC, the launch-plane integral of its rays' transmission. ``polychromatic_psf`` adds the point spread function
+of that sum on one map about the shared origin, and its encircled energy (``_combined_image``).
+
+``image_plane`` ``OBSERVATION`` reads the image on the observation plane itself in place of the plane normal to the image-space axis: the
+kernel takes the rays' direction cosines along the plane's own axes, and a ray's field counts by the flux it carries through the plane.
 
 Execution. The analysis has no resource budget of its own: its execution is ``COMPLETED``, and what is known of each quantity
 is its own state and reason (a field that is not a beam source: ``NOT_APPLICABLE``).
@@ -87,7 +91,6 @@ from ..contracts.basis import Assumed, ValueBasis, merge_bases
 from ..contracts.imaging import LAUNCH_SEARCH_DEFAULT_RADII, MAX_LAUNCH_GRID, MAX_PSF_SAMPLES, ImagingRequestV1
 from ..contracts.request import ValidationRequest
 from ..contracts.results import ObservationResult, OutsideCrossing
-from ..diffraction.debye import scattered_at_points, scattered_on_grid
 from ..diffraction.metrics import maximize, radius_for_fraction
 from ..diffraction.objective import sphere_field
 from ..diffraction.quadrature import gauss_legendre
@@ -101,8 +104,10 @@ from .imaging_otf import (
     POLYCHROMATIC_VERSION,
     TRANSMITTED_FLUX,
     TRANSMITTED_FLUX_VERSION,
+    CombinedImage,
     ImageFrame,
     LineSpread,
+    PointImage,
     Spectrum,
     map_transfer,
     selected_weights,
@@ -114,6 +119,9 @@ from .pupil_field import SCALAR_SINE_LIMIT
 
 IMAGING_ANALYSIS = "IMAGING"
 IMAGING_ANALYSIS_VERSION = "1.2"
+#: The document of a request for the combined point spread function or for the observation plane itself.
+IMAGING_OPTIONS_VERSION = "1.5"
+OBSERVATION = "OBSERVATION"
 IMAGING_INVALID = "IMAGING_INVALID"
 GEOMETRIC_MODEL_ID = "geometric_ray_bundle"
 MM_TO_UM = 1000.0
@@ -165,6 +173,8 @@ PERCENT = 100.0
 PEAK_PASSES = 2
 #: A ray tube's direction differences below this count as a collimated bundle (no image).
 MIN_IMAGE_SINE = 1e-6
+#: The light reaches the observation plane from both of its sides, or along it.
+IMAGE_PLANE_GRAZED = "IMAGE_PLANE_GRAZED"
 #: Directions closer than this to the plane's normal leave the tangential direction to the plane's u axis.
 AXIS_TOLERANCE = 1e-9
 #: Roundoff for reusing a Debye map across wavelengths, in direction components and axial offset in waves.
@@ -203,6 +213,10 @@ ASSUMPTIONS_DIFFRACTION = (
     "Debye integral over the rays' directions about the reference point (Fresnel number of the converging cone much above 1)",
     "in the MTF, the light beyond the map is spread evenly in angle and falls as 1 / r^3 on average, as behind an aperture's edge",
     "monochromatic: one spectral line per field",
+)
+ASSUMPTION_ON_PLANE = (
+    "the maps lie on the observation plane itself: the kernel uses each ray's direction cosines along the plane's two axes, and a "
+    "ray's field weighs by the square root of its cosine to the plane's normal, so the image is the flux through the plane per unit area"
 )
 
 
@@ -251,6 +265,42 @@ def _convergence(coarse: float | None, fine: float | None, parameter: str, toler
 # ---------------------------------------------------------------------------------------------- one field at one ray grid
 
 
+def _transverse(beam: np.ndarray, plane: Any) -> tuple[np.ndarray, np.ndarray]:
+    """The tangential and sagittal axes across the light: the projection of the plane's normal, and the axis across it."""
+
+    normal = np.array(plane.normal, dtype=np.float64)
+    tangential = normal - float(dot(normal, beam)) * beam
+    if math.sqrt(float(dot(tangential, tangential))) < AXIS_TOLERANCE:
+        tangential = np.array(plane.u_axis, dtype=np.float64) - float(dot(np.array(plane.u_axis, dtype=np.float64), beam)) * beam
+    tangential = tangential / math.sqrt(float(dot(tangential, tangential)))
+    return tangential, np.cross(beam, tangential)
+
+
+def _on_plane(beam: np.ndarray, across: np.ndarray, plane: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The plane's normal along the light, with the tangential and sagittal axes on the plane itself. ``across`` is the tangential
+    axis across the light. Both tangential axes lie in the plane of incidence."""
+
+    normal = np.array(plane.normal, dtype=np.float64)
+    cosine = float(dot(normal, beam))
+    axis = -normal if cosine < 0.0 else normal
+    tangential = (cosine * normal - beam) * (-1.0 if cosine < 0.0 else 1.0)
+    if math.sqrt(float(dot(tangential, tangential))) < AXIS_TOLERANCE:
+        tangential = across - float(dot(across, axis)) * axis
+    tangential = tangential / math.sqrt(float(dot(tangential, tangential)))
+    return axis, tangential, np.cross(axis, tangential)
+
+
+def _plane_record(plane: Any, beam: np.ndarray, axis: np.ndarray, tangential: np.ndarray, sagittal: np.ndarray) -> dict[str, Any]:
+    """The observation plane as the plane of the image, and the image's axes in the plane's own ``(u, v)``."""
+
+    u = np.array(plane.u_axis, dtype=np.float64)
+    v = np.cross(np.array(plane.normal, dtype=np.float64), u)
+    return {"image_plane": OBSERVATION, "normal": [_sig(float(c)) for c in plane.normal],
+            "incidence_deg": _sig(math.degrees(math.acos(min(1.0, float(dot(beam, axis)))))),
+            "tangential_axis_uv": [_sig(float(dot(tangential, e))) for e in (u, v)],
+            "sagittal_axis_uv": [_sig(float(dot(sagittal, e))) for e in (u, v)]}
+
+
 class _Level:
     """Everything one ray grid gives for one field (module docstring)."""
 
@@ -272,22 +322,24 @@ class _Level:
         directions = rays.directions[arrived]
         directions = directions / np.sqrt(dot(directions, directions))[:, None]
         self.reference = points.mean(axis=0) if request.reference == "CENTROID" else rays.chief_point
+        # The image lies across the light, or on the observation plane. The cone and the vector field always refer to the light's own axis.
+        self.on_plane = request.image_plane == OBSERVATION
+        beam = directions.mean(axis=0)
+        beam = beam / math.sqrt(float(dot(beam, beam)))
+        across = _transverse(beam, plane)
         if frame is None:
-            axis = directions.mean(axis=0)
-            axis = axis / math.sqrt(float(dot(axis, axis)))
-            normal = np.array(plane.normal, dtype=np.float64)
-            tangential = normal - float(dot(normal, axis)) * axis
-            if math.sqrt(float(dot(tangential, tangential))) < AXIS_TOLERANCE:
-                tangential = np.array(plane.u_axis, dtype=np.float64) - float(dot(np.array(plane.u_axis, dtype=np.float64), axis)) * axis
-            tangential = tangential / math.sqrt(float(dot(tangential, tangential)))
-            sagittal = np.cross(axis, tangential)
+            axis, tangential, sagittal = _on_plane(beam, across[0], plane) if self.on_plane else (beam, *across)
         else:
             # Keep the local map small, but move its origin onto the common plane before forming the wavefront.
             axis, tangential, sagittal = frame.axis, frame.tangential, frame.sagittal
             self.reference = self.reference - dot(self.reference - frame.reference, axis) * axis
-        self.axis, self.tangential, self.sagittal = axis, tangential, sagittal
+        if not self.on_plane:
+            beam, across = axis, (tangential, sagittal)
+        self.axis, self.tangential, self.sagittal, self.beam = axis, tangential, sagittal, beam
         u, v, c = dot(directions, tangential), dot(directions, sagittal), dot(directions, axis)
         self.u, self.v, self.c = u, v, c
+        self.beam_u, self.beam_v = (dot(directions, e) for e in across) if self.on_plane else (u, v)
+        self.incidence_cosine = float(dot(beam, axis)) if self.on_plane else 1.0
         # each ray's irradiance on the pupil relative to its launch (|J|^2 of its field over that of the source's Jones vector): a
         # sample's amplitude map and the coatings along the way weight the pupil; 1 for every ray of a path that changes no ray's
         # field differently
@@ -300,12 +352,13 @@ class _Level:
             self.problems["diffraction"] = "NO_LIGHT_ON_PUPIL"
             self.intensity = np.ones(self.count)
             self.parts = [self.intensity]
-        self.image_sine = float(np.sqrt(u * u + v * v).max())
+        self.image_sine = float(np.sqrt(self.beam_u * self.beam_u + self.beam_v * self.beam_v).max())
         self.na = self.n * self.image_sine
-        # the geometric spot on the plane normal to the axis through the reference point
-        rel = points - self.reference
-        tau = -dot(rel, axis) / c
-        spot = rel + tau[:, None] * directions
+        # the geometric spot on the image's plane through the reference point (the points themselves lie on the observation plane)
+        spot = points - self.reference
+        if not self.on_plane:
+            tau = -dot(spot, axis) / c
+            spot = spot + tau[:, None] * directions
         self.spot_a, self.spot_b = dot(spot, tangential), dot(spot, sagittal)
         ca, cb = float(self.spot_a.mean()), float(self.spot_b.mean())
         self.spot_rms = math.sqrt(float(((self.spot_a - ca) ** 2 + (self.spot_b - cb) ** 2).mean()))
@@ -315,7 +368,7 @@ class _Level:
             self.problems["diffraction"] = "EXIT_PUPIL_UNDEFINED"
             self.radius = None
         else:
-            self.radius = float(dot(self.reference - rays.previous_point, axis))
+            self.radius = float(dot(self.reference - rays.previous_point, beam))
             if self.radius <= 0.0:
                 self.problems["diffraction"] = "EXIT_PUPIL_UNDEFINED"
         self.opd = None
@@ -336,6 +389,8 @@ class _Level:
             self.opd_rms_last = None if last is None else math.sqrt(float((last * last).mean())) / wavelength_mm
         else:
             self.problems.setdefault("wavefront", "EXIT_PUPIL_UNDEFINED")
+        if self.on_plane and not float(c.min()) > 0.0:
+            self.problems.setdefault("diffraction", IMAGE_PLANE_GRAZED)
         self.opd_waves = None if self.opd is None else self.opd / wavelength_mm
         # each ray's solid angle from its grid neighbours
         self._tubes(rays, arrived)
@@ -387,7 +442,8 @@ class _Level:
         usable = np.isfinite(tube) & (tube > 0.0)
         self.isolated = int((~usable).sum())
         self.usable = usable
-        self.solid_angle = np.where(usable, tube, 0.0) / self.c
+        # (on the observation plane times the cosine to its normal: the flux through it)
+        self.solid_angle = np.where(usable, tube, 0.0) / (1.0 if self.on_plane else self.c)
         # the largest spacing of neighbouring rays in direction sines, and the largest phase step between them
         spacing = 0.0
         step = 0.0
@@ -420,9 +476,9 @@ class _Level:
         bases = [(np.sqrt(part[keep] / total * self.solid_angle[keep]) / self.wavelength_mm * self.n) * phase + 0j for part in self.parts]
         if not self.vector:
             return directions, [base[None, :] for base in bases]
-        sine = np.sqrt(self.u[keep] ** 2 + self.v[keep] ** 2)
+        sine = np.sqrt(self.beam_u[keep] ** 2 + self.beam_v[keep] ** 2)
         theta = np.arcsin(np.minimum(sine, 1.0))
-        phi = np.arctan2(-self.v[keep], -self.u[keep])
+        phi = np.arctan2(-self.beam_v[keep], -self.beam_u[keep])
         ones = np.ones(theta.shape, dtype=np.complex128)
         modes = []
         for jx, jy in ((1.0, 0.0), (0.0, 1.0)):
@@ -436,27 +492,35 @@ class _Level:
 
     @property
     def total(self) -> float:
-        """The integral of the summed ``|E|^2`` over the plane (Parseval over the rays): the map's normalization."""
+        """The integral of the summed ``|E|^2`` over the plane (Parseval over the rays): the map's normalization. On the observation
+        plane the map holds the flux, whose integral is the light itself."""
 
+        if self.on_plane:
+            return 1.0
         keep = self.usable
         return float((self.intensity[keep] / self.c[keep]).sum()) / float(self.intensity[keep].sum())
 
-    def psf_map(self, a: np.ndarray, with_phase: bool = True) -> np.ndarray:
+    @property
+    def period(self) -> float:
+        """The distance (mm) at which the spacing of the rays repeats the summed field."""
+
+        return self.wavelength_mm / (self.n * self.direction_spacing) if self.direction_spacing > 0.0 else math.inf
+
+    def image(self, with_phase: bool = True) -> PointImage:
         directions, modes = self.amplitudes(with_phase)
-        k = self.k0 * self.n
-        out = np.zeros((a.size, a.size))
-        for amplitudes in modes:
-            field = scattered_on_grid(k, directions, amplitudes, a, a)
-            out = out + (np.abs(field) ** 2).sum(axis=0)
-        return out / self.total
+        return PointImage(self.k0 * self.n, directions, modes, self.total, self.period)
+
+    def psf_map(self, a: np.ndarray, with_phase: bool = True) -> np.ndarray:
+        return self.image(with_phase).on_grid(a, a)
 
     def psf_at(self, a: np.ndarray, b: np.ndarray, with_phase: bool = True) -> np.ndarray:
-        directions, modes = self.amplitudes(with_phase)
-        k = self.k0 * self.n
-        out = np.zeros(a.size)
-        for amplitudes in modes:
-            out = out + (np.abs(scattered_at_points(k, directions, amplitudes, a, b)) ** 2).sum(axis=0)
-        return out / self.total
+        return self.image(with_phase).at(a, b)
+
+    @property
+    def aspects(self) -> tuple[float, float]:
+        """The scale of the light along each axis of the image over that across it (``map_transfer``)."""
+
+        return self.incidence_cosine, 1.0 / self.incidence_cosine
 
 
 def _line_spread(level: _Level, result: dict[str, Any], request: ImagingRequestV1, plane: Any, frame: ImageFrame,
@@ -512,7 +576,8 @@ def _line_spread(level: _Level, result: dict[str, Any], request: ImagingRequestV
         return failed("PSF_WINDOW_TOO_SMALL")
     if window > 1.0 + WINDOW_SHARE_ROUNDOFF:
         return failed("PSF_UNDERSAMPLED")
-    return LineSpread(evidence, coordinates, np.stack((image.sum(axis=0), image.sum(axis=1))) * pitch * pitch, half, displacement)
+    return LineSpread(evidence, coordinates, np.stack((image.sum(axis=0), image.sum(axis=1))) * pitch * pitch, half, displacement,
+                      aspects=level.aspects, image=level.image() if request.polychromatic_psf else None)
 
 
 def _with_throughput(spread: LineSpread, level: _Level) -> LineSpread:
@@ -562,11 +627,7 @@ def _field_result(level: _Level, request: ImagingRequestV1, half: float, samples
     window = float(psf.sum()) * pitch * pitch
     out["window_share"] = window
     peak_index = np.unravel_index(int(np.argmax(psf)), psf.shape)
-    pa, pb = float(a[peak_index[1]]), float(a[peak_index[0]])
-    peak = float(psf.max())
-    for _ in range(PEAK_PASSES):
-        pa, peak = maximize(lambda x, pb=pb: level.psf_at(x, np.full(x.shape, pb)), pa, pitch)
-        pb, peak = maximize(lambda y, pa=pa: level.psf_at(np.full(y.shape, pa), y), pb, pitch)
+    pa, pb, peak = _peak(level.psf_at, float(a[peak_index[1]]), float(a[peak_index[0]]), pitch)
     reference_peak = float(level.psf_at(np.zeros(1), np.zeros(1), with_phase=False)[0])
     out["strehl"] = peak / reference_peak
     out["peak_position"] = (pa, pb)
@@ -576,7 +637,8 @@ def _field_result(level: _Level, request: ImagingRequestV1, half: float, samples
     # the MTF: the Fourier transform of the map's line-spread functions with the light beyond the map (the map is normalized to
     # unit integral over the whole plane, so what its samples leave of 1 is that light)
     for name, image in (("mtf", psf), ("reference_mtf", free)):
-        out[name] = [np.abs(map_transfer(line * pitch * pitch, a, half, frequencies)) for line in (image.sum(axis=0), image.sum(axis=1))]
+        out[name] = [np.abs(map_transfer(line * pitch * pitch, a, half, frequencies, aspect))
+                     for line, aspect in zip((image.sum(axis=0), image.sum(axis=1)), level.aspects, strict=True)]
     # encircled energy around the peak (as a share of all the light), from the maps by cubic-spline interpolation; not on a map
     # that does not resolve the point spread function, whose spline is not the function's
     if not resolves_psf(samples / (4.0 * half), cutoff, window):
@@ -585,6 +647,16 @@ def _field_result(level: _Level, request: ImagingRequestV1, half: float, samples
     for name, image, centre in (("encircled", psf, (pa, pb)), ("reference_encircled", free, (0.0, 0.0))):
         out[name] = _encircled(image, a, centre, half, annuli)
     return out
+
+
+def _peak(at: Callable[[np.ndarray, np.ndarray], np.ndarray], pa: float, pb: float, pitch: float) -> tuple[float, float, float]:
+    """Position and height of the peak of ``at`` near the map's largest sample ``(pa, pb)``."""
+
+    peak = 0.0
+    for _ in range(PEAK_PASSES):
+        pa, peak = maximize(lambda x, pb=pb: at(x, np.full(x.shape, pb)), pa, pitch)
+        pb, peak = maximize(lambda y, pa=pa: at(np.full(y.shape, pa), y), pb, pitch)
+    return pa, pb, peak
 
 
 def resolves_psf(nyquist: float, cutoff: float, window_share: float | None) -> bool:
@@ -884,6 +956,13 @@ class ImagingAnalysis:
             "axes": "tangential: the projection of the image plane's normal on that plane (the image plane's u axis on axis); sagittal: axis x tangential",
             "units": "um for positions, cycles/mm for frequencies, waves at the field's wavelength for the wavefront, 1/um^2 for the normalized point spread function",
         }}
+        if parsed.image_plane == OBSERVATION:
+            self.arrays["conventions"] |= {
+                "plane": "the point spread function, the spot and the MTF lie on the observation plane itself, about the reference point on it; "
+                         "the point spread function is the flux through that plane per unit of its area",
+                "axes": "tangential: the plane of incidence of the rays' mean direction on the observation plane (the plane's u axis at normal "
+                        "incidence); sagittal: across it on the plane. rays.plane gives both in the plane's own (u, v)",
+            }
         self.arrays.update(selection_notes)
         for source in refused:
             self.quantities.append(Quantity(quantity_id=f"{source}.field", name="imaging field", scope=QuantityScope(source_id=source, observation_id=monitor),
@@ -927,12 +1006,16 @@ class ImagingAnalysis:
         parsed = self.request
         for spectrum in self.spectra.values():
             spectrum.report(parsed, self.monitor, self.models, self.quantities, self.arrays, MTF_STEPS, MTF_TOLERANCE)
+            if parsed.polychromatic_psf:
+                _combined_image(spectrum, parsed, self.monitor, self.quantities, self.arrays)
         if self.own_rays.problem is not None:
             self.arrays[NOT_CHECKED_KEY] = self.own_rays.problem
         identity = self.results.identity()
         version = IMAGING_ANALYSIS_VERSION
         if parsed.polychromatic:
             version = TRANSMITTED_FLUX_VERSION if parsed.spectral_normalization == TRANSMITTED_FLUX else POLYCHROMATIC_VERSION
+        if parsed.polychromatic_psf or parsed.image_plane == OBSERVATION:
+            version = IMAGING_OPTIONS_VERSION
         return document(IMAGING_ANALYSIS, version, self.settings, completed(), engine_input_hash=identity.get("engine_input_hash"),
                         run_result_hash=identity.get("result_hash"), models=self.models, quantities=self.quantities, arrays=self.arrays,
                         engine_build_id=self.results.engine_build_id, configuration_id=identity.get("configuration_id"))
@@ -1096,8 +1179,12 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
                                "rays_arrived": [lv.count for lv in levels], "launch_rim_arrivals": rim_counts,
                                "rays_without_neighbours": [lv.isolated for lv in levels], "path_id": fine_level.rays.path_id,
                                "crossing_index": fine_level.rays.crossing_index, "reference_point_mm": [_sig(float(c)) for c in fine_level.reference],
-                               "image_axis": [_sig(float(c)) for c in fine_level.axis], "tangential_axis": [_sig(float(c)) for c in fine_level.tangential],
+                               "image_axis": [_sig(float(c)) for c in fine_level.beam], "tangential_axis": [_sig(float(c)) for c in fine_level.tangential],
                                "reference_sphere_radius_mm": None if fine_level.radius is None else _sig(fine_level.radius)}
+    plane_record = None
+    if fine_level.on_plane:
+        plane_record = _plane_record(plane, fine_level.beam, fine_level.axis, fine_level.tangential, fine_level.sagittal)
+        arrays[f"{prefix}rays"]["plane"] = plane_record
     if any("transfer" in lv.problems for lv in levels):
         arrays[f"{prefix}rays"]["transfer_issues"] = [
             {"launch_grid": size, "reason": lv.problems["transfer"], "coating_surfaces": list(lv.rays.out_of_range_coatings)}
@@ -1119,7 +1206,8 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     lam = fine_level.wavelength_mm
     cutoff = 2.0 * fine_level.na / lam
     airy = AIRY_FACTOR * lam / max(fine_level.na, MIN_IMAGE_SINE)
-    half = request.psf_half_width_um / MM_TO_UM if request.psf_half_width_um is not None else max(WINDOW_AIRY_RADII * airy, WINDOW_SPOT_FACTOR * fine_level.spot_reach)
+    half = request.psf_half_width_um / MM_TO_UM if request.psf_half_width_um is not None else \
+        max(WINDOW_AIRY_RADII * airy / max(fine_level.incidence_cosine, MIN_IMAGE_SINE), WINDOW_SPOT_FACTOR * fine_level.spot_reach)
     samples = request.psf_samples
     # (doubled until the map resolves the cut-off, the last step to the limit rather than stopping short of it)
     while samples / (4.0 * half) < cutoff and samples < MAX_PSF_SAMPLES:
@@ -1136,7 +1224,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     if spectrum is not None:
         if spectrum.frame is None:
             spectrum.frame = ImageFrame(index, fine_level.reference, fine_level.axis, fine_level.tangential, fine_level.sagittal,
-                                        fine_level.rays.crossing_index, fine_level.rays.route_surfaces)
+                                        fine_level.rays.crossing_index, fine_level.rays.route_surfaces, fine_level.beam, plane_record)
         spectrum.samples[index] = [
             _line_spread(lv, result, request, plane, spectrum.frame, half, samples, prefix[:-1])
             for lv, result in zip(levels, results_by_level, strict=True)
@@ -1206,7 +1294,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
         return
     checks = [ValidityCheck(parameter="neighbour_phase_step_rad", maximum=MAX_NEIGHBOUR_PHASE_RAD, observed=_sig(fine_level.neighbour_phase),
                             within=fine_level.neighbour_phase <= MAX_NEIGHBOUR_PHASE_RAD)]
-    period = lam / (fine_level.n * fine_level.direction_spacing) if fine_level.direction_spacing > 0.0 else math.inf
+    period = fine_level.period
     checks.append(ValidityCheck(parameter="window_half_width_over_ray_period", maximum=ALIAS_SHARE, observed=_sig(half / period) if math.isfinite(period) else 0.0,
                                 within=half <= ALIAS_SHARE * period))
     window = fine.get("window_share")
@@ -1217,7 +1305,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     vector = fine_level.vector
     models.append(ModelBasis(model_id=diffraction_id, name=("vector" if vector else "scalar") + " Debye integral over the traced rays",
                              version=IMAGING_ANALYSIS_VERSION,
-                             assumptions=ASSUMPTIONS_DIFFRACTION + (("unpolarized light: two orthogonal pupil polarizations, each carried as by an aplanatic lens, added in irradiance",)
+                             assumptions=ASSUMPTIONS_DIFFRACTION + ((ASSUMPTION_ON_PLANE,) if fine_level.on_plane else ()) + (("unpolarized light: two orthogonal pupil polarizations, each carried as by an aplanatic lens, added in irradiance",)
                                                                     if vector else ("scalar field: image-space sine at most the scalar limit",)),
                              validity=tuple(checks)))
     if problem is None and not checks[0].within:
@@ -1240,6 +1328,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     if problem is not None:
         message = {"RAY_OPL_UNDEFINED": "the rays' optical paths are not defined on this path: no wavefront, no diffraction",
                    "EXIT_PUPIL_UNDEFINED": "the light is collimated at this plane or no surface precedes it: there is no image to diffract into",
+                   IMAGE_PLANE_GRAZED: "some of the light crosses the observation plane from its other side or runs along it: it forms no image on it",
                    "RAY_MISSES_REFERENCE": "a ray does not meet the reference sphere",
                    **TRANSFER_MESSAGES,
                    "NO_LIGHT_ON_PUPIL": "no ray keeps any light to the plane (a sample or the coatings stop it): there is no pupil field",
@@ -1305,6 +1394,106 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     arrays[f"{prefix}encircled_energy"] = {"radius_um": [_sig(float(r) * MM_TO_UM) for r in edges],
                                           "fraction": [_sig(v) for v in fine["encircled"]["cumulative"]],
                                           "diffraction_limited_fraction": [_sig(v) for v in fine["reference_encircled"]["cumulative"]]}
+
+
+def _combined_image(spectrum: Spectrum, request: ImagingRequestV1, monitor: str, quantities: list[Quantity], arrays: dict[str, Any]) -> None:
+    """The point spread function of the lines together, on one map about the common reference point, and its encircled energy.
+
+    Its Fourier transform is the combined transfer. Each line is summed again on this map, because the lines' own maps differ in centre
+    and width."""
+
+    prefix = f"{spectrum.source}#poly."
+    scope = QuantityScope(source_id=spectrum.source, observation_id=monitor)
+    radii = {fraction: f"encircled_radius_{int(round(fraction * PERCENT))}" for fraction in ENCIRCLED_FRACTIONS}
+    labels = {"psf": "polychromatic point spread function",
+              **{name: f"radius around the peak holding {fraction * PERCENT:.0f} % of the combined light" for fraction, name in radii.items()}}
+
+    def withheld(names: Any, reason: str, message: str, state: QuantityState = QuantityState.OUT_OF_MODEL_SCOPE) -> None:
+        for name in names:
+            quantities.append(Quantity(quantity_id=prefix + name, name=labels[name], unit=None if name == "psf" else "um", scope=scope,
+                                       basis=prefix + "diffraction", state=state, reason=reason, message=message))
+
+    def stated(name: str, convergence: Convergence, **value: Any) -> None:
+        quantities.append(Quantity(quantity_id=prefix + name, name=labels[name], unit=None if name == "psf" else "um", scope=scope,
+                                   basis=prefix + "diffraction", state=spectrum.qualified[0], reason=spectrum.qualified[1],
+                                   value_basis=spectrum.value_basis, convergence=convergence, **value))
+
+    if spectrum.missing is not None:
+        withheld(labels, *spectrum.missing)
+        return
+    lines = spectrum.lit
+    spreads = [spectrum.samples[index][-1] for index in lines]
+    shift = max(float(np.abs(spread.displacement_mm).max()) for spread in spreads)
+    half = (request.psf_half_width_um / MM_TO_UM if request.psf_half_width_um is not None else max(spread.half_mm for spread in spreads) + shift)
+    cutoff = max(spread.evidence["cutoff_cyc_per_mm"] for spread in spreads)
+    samples = request.psf_samples
+    while samples / (4.0 * half) < cutoff and samples < MAX_PSF_SAMPLES:
+        samples = min(2 * samples, MAX_PSF_SAMPLES)
+    pitch = 2.0 * half / samples
+    a = (np.arange(samples) - samples // 2) * pitch
+    refine = f"launch_grid {request.launch_grid} doubled"
+
+    def at_grid(level: int) -> dict[str, Any] | tuple[str, str]:
+        """The map and its encircled energy at one launch grid, or why that grid gives none."""
+
+        shares = spectrum.shares(level)
+        parts = []
+        for index in lines:
+            spread = spectrum.samples[index][level]
+            if spread.dc_mm2 == 0.0:
+                continue
+            assert spread.image is not None and spread.displacement_mm is not None
+            parts.append((shares[index], spread.image, spread.displacement_mm))
+        reach = max((half + float(np.abs(moved).max())) / image.period_mm for _, image, moved in parts)
+        if reach > ALIAS_SHARE:
+            return "PUPIL_UNDERSAMPLED", (f"the rays repeat the point image within the common map (its reach is {reach:.3g} of their period, at most "
+                                          f"{ALIAS_SHARE:g}): raise launch_grid or narrow psf_half_width_um")
+        combined = CombinedImage(parts)
+        image = combined.on_grid(a)
+        window = float(image.sum()) * pitch * pitch
+        if not resolves_psf(samples / (4.0 * half), cutoff, window):
+            return "PSF_UNDERSAMPLED", (f"the common map of {samples} samples per axis does not resolve the point spread function: narrow "
+                                        "psf_half_width_um")
+        row, column = np.unravel_index(int(np.argmax(image)), image.shape)
+        pa, pb, _ = _peak(combined.at, float(a[column]), float(a[row]), pitch)
+        # (rings that stay on the map: with lateral colour the peak can lie well off the reference point)
+        rim = max(half - max(abs(pa), abs(pb)), pitch)
+        return {"map": image, "window": window, "peak": (pa, pb),
+                "encircled": _encircled(image, a, (pa, pb), rim, max(ENCIRCLED_ANNULI, math.ceil(rim * cutoff)))}
+
+    levels = [at_grid(level) if usable else None for level, usable in enumerate(spectrum.usable)]
+    fine = levels[-1]
+    if not isinstance(fine, dict):
+        assert fine is not None  # (a spectrum without a usable finest grid is missing)
+        withheld(labels, *fine)
+        return
+    coarse = levels[0] if len(levels) > 1 and isinstance(levels[0], dict) else None
+    peak = float(fine["map"].max())
+    if not request.convergence:
+        convergence = NOT_CHECKED
+    else:
+        difference = None if coarse is None else float(np.abs(fine["map"] - coarse["map"]).max()) / peak
+        convergence = Convergence(method=ConvergenceMethod.REFINEMENT, parameter=refine + ", largest change over the peak",
+                                  difference=None if difference is None else _sig(difference),
+                                  converged=difference is not None and difference <= MTF_TOLERANCE)
+    arrays[prefix + "psf"] = {
+        "window_light_share": [_sig(level["window"]) if isinstance(level, dict) else None for level in levels], "half_width_um": _sig(half * MM_TO_UM),
+        "samples": samples, "peak_um": [_sig(p * MM_TO_UM) for p in fine["peak"]], "axis_um": [_sig(float(v) * MM_TO_UM) for v in a],
+        "map_per_um2": _list(fine["map"] / (MM_TO_UM * MM_TO_UM)),
+    }
+    stated("psf", convergence, values_ref=prefix + "psf")
+    encircled = fine["encircled"]
+    for fraction, name in radii.items():
+        radius = encircled["radii"][fraction]
+        if fine["window"] < MIN_WINDOW_SHARE or radius is None:
+            withheld((name,), "PSF_WINDOW_TOO_SMALL", f"the common map holds {fine['window']:.3g} of the light, and the circles about its peak that "
+                     f"stay on it {encircled['cumulative'][-1]:.3g}: widen psf_half_width_um")
+            continue
+        before = None if coarse is None else coarse["encircled"]["radii"][fraction]
+        stated(name, _convergence(None if before is None else before * MM_TO_UM, radius * MM_TO_UM, refine, RAY_TOLERANCE)
+               if request.convergence else NOT_CHECKED, value=_sig(radius * MM_TO_UM))
+    arrays[prefix + "encircled_energy"] = {"radius_um": [_sig(float(r) * MM_TO_UM) for r in encircled["edges"]],
+                                           "fraction": [_sig(v) for v in encircled["cumulative"]]}
 
 
 __all__ = ["IMAGING_ANALYSIS", "IMAGING_INVALID", "ImagingError", "imaging", "parse_request"]

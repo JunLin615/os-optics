@@ -15,9 +15,10 @@ from typing import Any
 import numpy as np
 
 from ..contracts.analysis import Convergence, ConvergenceMethod, ModelBasis, Quantity, QuantityScope
-from ..contracts.basis import merge_bases
+from ..contracts.basis import ValueBasis, merge_bases
 from ..contracts.components import SourceSpec
 from ..contracts.imaging import ImagingRequestV1
+from ..diffraction.debye import scattered_at_points, scattered_on_grid
 from ..errors.status import QuantityState
 
 POLYCHROMATIC_VERSION = "1.3"
@@ -41,6 +42,8 @@ FLUX_ASSUMPTIONS = (
     "integral of the rays' transmitted share, in mm^2.",
     "The curves are sum(w D H) / sum(w D), with the modulus taken last. The source power enters once, through w. No pixel response.",
 )
+#: Added to either set when the request asks for the observation plane itself.
+OBSERVATION_PLANE_ASSUMPTION = "The common plane is the observation plane. The first line gives the origin and the axes on it."
 DIRECTIONS = ("tangential", "sagittal")
 
 
@@ -67,22 +70,64 @@ def selected_weights(source: SourceSpec, request: ImagingRequestV1, lines: dict[
     return {i: (weights[i] / largest) / total for i in lines}
 
 
-def map_transfer(line: np.ndarray, coordinates_mm: np.ndarray, half_mm: float, frequencies: np.ndarray) -> np.ndarray:
+@dataclass(frozen=True)
+class PointImage:
+    """The point spread function of one pupil as its Debye sum, of unit integral over the plane, about the pupil's own reference point."""
+
+    k: float
+    directions: np.ndarray  # (2, rays): direction cosines along the plane's two axes
+    modes: list[np.ndarray]  # incoherent fields, each (components, rays)
+    total: float
+    period_mm: float  # of the replicas that the spacing of the rays gives the sum
+
+    def on_grid(self, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        """Per mm^2 at ``(a[j], b[i])``: a row per ``b``."""
+
+        out = np.zeros((b.size, a.size))
+        for amplitudes in self.modes:
+            field = scattered_on_grid(self.k, self.directions, amplitudes, a, b)
+            out = out + (np.abs(field) ** 2).sum(axis=0)
+        return out / self.total
+
+    def at(self, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        out = np.zeros(a.size)
+        for amplitudes in self.modes:
+            out = out + (np.abs(scattered_at_points(self.k, self.directions, amplitudes, a, b)) ** 2).sum(axis=0)
+        return out / self.total
+
+
+@dataclass(frozen=True)
+class CombinedImage:
+    """The incoherent sum of the lines' point images about the common origin: ``(share of the light, image, displacement in mm)``."""
+
+    parts: list[tuple[float, PointImage, np.ndarray]]
+
+    def on_grid(self, a: np.ndarray) -> np.ndarray:
+        return np.sum([share * image.on_grid(a - shift[0], a - shift[1]) for share, image, shift in self.parts], axis=0)
+
+    def at(self, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        return np.sum([share * image.at(a - shift[0], b - shift[1]) for share, image, shift in self.parts], axis=0)
+
+
+def map_transfer(line: np.ndarray, coordinates_mm: np.ndarray, half_mm: float, frequencies: np.ndarray, aspect: float = 1.0) -> np.ndarray:
     """Complex transfer of a point image from one line spread of its map, with all of its light: one at zero frequency.
 
     ``line`` holds the share of the light in each sample at ``coordinates_mm``, from the centre of a square map of half width ``half_mm``.
     The rest of the light lies beyond the map. An aperture's edge spreads it evenly in angle, as 1 / r^3 on average over the rings, so
     its line spread is ``2 / x^2`` past the map and that less ``2 / (x^2 sqrt(1 + x^2))`` within (``x`` in half widths, to one factor).
-    Left out, that light is missing from the low frequencies. Dividing by the light on the map instead raises all the others."""
+    Left out, that light is missing from the low frequencies. Dividing by the light on the map instead raises all the others.
+
+    ``aspect`` is the scale of the light along ``line`` over that across it, as the cosine of the tilt of a plane against the light:
+    along the tilt the image is longer by its inverse. ``x`` above is then ``aspect`` times the coordinate in half widths."""
 
     from scipy.special import sici
 
     x = coordinates_mm / half_mm
-    root = np.sqrt(1.0 + x * x)
+    root = np.sqrt(1.0 + (aspect * x) ** 2)
     within = 2.0 / (root * (1.0 + root)) * (x[1] - x[0])
     z = 2.0 * math.pi * half_mm * np.abs(frequencies)
-    past = 4.0 * (np.cos(z) - z * (0.5 * math.pi - sici(z)[0]))
-    beyond = (past + np.cos(np.outer(z, x)) @ within) / (4.0 + within.sum())
+    past = 4.0 / aspect**2 * (np.cos(z) - z * (0.5 * math.pi - sici(z)[0]))
+    beyond = (past + np.cos(np.outer(z, x)) @ within) / (4.0 / aspect**2 + within.sum())
     return np.exp(-2j * math.pi * np.outer(frequencies, coordinates_mm)) @ line + (1.0 - line.sum()) * beyond
 
 
@@ -131,6 +176,8 @@ class ImageFrame:
     sagittal: np.ndarray
     crossing: int
     route: tuple[str, ...]
+    beam: np.ndarray  # mean direction of the line's light: ``axis``, unless the common plane is the observation plane
+    plane: dict[str, Any] | None = None  # the observation plane, when it is the common plane
 
 
 @dataclass(frozen=True)
@@ -147,13 +194,16 @@ class LineSpread:
     displacement_mm: np.ndarray | None = None
     # With transmitted-flux weighting: the line's DC in mm^2 (0: a dark line, without distributions), None when not established.
     dc_mm2: float | None = None
+    aspects: tuple[float, float] = (1.0, 1.0)
+    # The image behind the line spreads, about the centre of the map, when the request asks for the combined point spread function.
+    image: PointImage | None = None
 
     def otf(self, frequencies: np.ndarray) -> np.ndarray:
         """Both directions at the requested frequencies, about the common origin."""
 
         assert self.coordinates_mm is not None and self.distributions is not None and self.displacement_mm is not None
-        return np.stack([np.exp(-2j * math.pi * frequencies * shift) * map_transfer(line, self.coordinates_mm, self.half_mm, frequencies)
-                         for shift, line in zip(self.displacement_mm, self.distributions, strict=True)])
+        return np.stack([np.exp(-2j * math.pi * frequencies * shift) * map_transfer(line, self.coordinates_mm, self.half_mm, frequencies, aspect)
+                         for shift, line, aspect in zip(self.displacement_mm, self.distributions, self.aspects, strict=True)])
 
 
 def _curve(values: np.ndarray, resolved: np.ndarray) -> list[Any]:
@@ -175,6 +225,23 @@ class Spectrum:
     by_flux: bool = False
     # Lines that end at a surface which extinguishes every ray: the surfaces of those routes, last the extinguishing one.
     extinguished: dict[int, tuple[tuple[str, ...], ...]] = field(default_factory=dict)
+    # What ``report`` found: why nothing can be combined, or else the grids that can and what qualifies their numbers.
+    missing: tuple[str, str, QuantityState] | None = None
+    usable: list[bool] = field(default_factory=list)
+    value_basis: ValueBasis | None = None
+    qualified: tuple[QuantityState, str | None] = (QuantityState.KNOWN, None)
+
+    @property
+    def lit(self) -> list[int]:
+        """The lines that bring light to the plane on the finest grid."""
+
+        return [index for index in self.weights if self.samples[index][-1].dc_mm2 != 0.0]
+
+    def shares(self, level: int) -> dict[int, float]:
+        """Each line's share of the combined light at one usable grid."""
+
+        shares = flux_shares(*self._flux(level)).tolist() if self.by_flux else self.weights.values()
+        return dict(zip(self.weights, shares, strict=True))
 
     def _add_dark_lines(self, grids: int) -> None:
         """A line extinguished on the route the image forms along brings no light to it. On another route its fate is open."""
@@ -251,6 +318,7 @@ class Spectrum:
             assumptions=(
                 "The line models supply their pupil irradiances, direction-space optical paths, incoherent polarization components and the light beyond their maps.",
                 *(FLUX_ASSUMPTIONS if self.by_flux else LINE_DC_ASSUMPTIONS),
+                *((OBSERVATION_PLANE_ASSUMPTION,) if request.image_plane == "OBSERVATION" else ()),
             ),
         ))
         by_id = {q.quantity_id: q for q in quantities}
@@ -269,6 +337,7 @@ class Spectrum:
             arrays[prefix + "spectrum"]["transmitted_dc_reference"] = DC_REFERENCE
 
         def unavailable(reason: str, message: str, state: QuantityState = QuantityState.OUT_OF_MODEL_SCOPE) -> None:
+            self.missing = (reason, message, state)
             for direction in DIRECTIONS:
                 for kind in ("otf", "mtf"):
                     quantities.append(Quantity(
@@ -306,8 +375,9 @@ class Spectrum:
         assert frame is not None
         arrays[prefix + "rays"] = {
             "reference_line_id": f"{self.source}#{frame.index}", "reference_point_mm": frame.reference.tolist(),
-            "image_axis": frame.axis.tolist(), "tangential_axis": frame.tangential.tolist(),
+            "image_axis": frame.beam.tolist(), "tangential_axis": frame.tangential.tolist(),
             "sagittal_axis": frame.sagittal.tolist(), "crossing_index": frame.crossing, "launch_grid": grids,
+            **({} if frame.plane is None else {"plane": frame.plane}),
         }
         failed = next((line for line in sampling[-1]["lines"] if line.get("reason")), None)
         if failed is not None:
@@ -320,6 +390,12 @@ class Spectrum:
             if not usable[-1]:  # (the weight of every lit line vanishes beside those of the dark ones)
                 unavailable(*no_flux)
                 return
+        basis = merge_bases(*(q.value_basis for q in inputs), monotone=None)
+        outside = next((q for q in inputs if q.state is QuantityState.OUT_OF_MODEL_SCOPE), None)
+        qualified = outside or next((q for q in inputs if q.state is not QuantityState.KNOWN), None)
+        self.usable, self.value_basis = usable, basis
+        if qualified is not None:
+            self.qualified = (qualified.state, qualified.reason)
         cutoff = max(line["cutoff_cyc_per_mm"] for line in lit)
         frequencies = (np.linspace(0.0, cutoff, steps + 1) if request.frequencies_cyc_per_mm is None else
                        np.asarray(request.frequencies_cyc_per_mm, dtype=float))
@@ -327,12 +403,10 @@ class Spectrum:
         resolved = frequencies <= min(line["mtf_nyquist_cyc_per_mm"] for line in lit)
         if not resolved.any():
             unavailable("BEYOND_NYQUIST", "all requested frequencies exceed the shared PSF sampling limit")
+            self.missing = None  # (the image itself needs no frequency)
             return
         curves = [self._combine(level, row, frequencies, resolved) for level, row in enumerate(sampling) if usable[level]]
 
-        basis = merge_bases(*(q.value_basis for q in inputs), monotone=None)
-        outside = next((q for q in inputs if q.state is QuantityState.OUT_OF_MODEL_SCOPE), None)
-        qualified = outside or next((q for q in inputs if q.state is not QuantityState.KNOWN), None)
         differences = {}
         for axis, direction in enumerate(DIRECTIONS):
             for kind in ("otf", "mtf"):
@@ -352,7 +426,7 @@ class Spectrum:
                     )
                 quantities.append(Quantity(
                     quantity_id=prefix + key, name=f"polychromatic {kind.upper()}, {direction}", scope=scope, basis=model_id,
-                    state=qualified.state if qualified else QuantityState.KNOWN, reason=qualified.reason if qualified else None,
+                    state=self.qualified[0], reason=self.qualified[1],
                     values_ref=prefix + key, value_basis=basis, convergence=convergence,
                 ))
         if differences:

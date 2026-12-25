@@ -132,6 +132,18 @@ def _beside_an_edge(offset_mm: float) -> dict:
     return document
 
 
+
+def test_the_combined_image_of_a_spectrum_carries_the_marks_of_its_lines():
+    combined = {**SETTINGS, "polychromatic": True, "polychromatic_psf": True, "launch_grid": 128, "convergence": False}
+    clear, crossing = (load_run(run(_beside_an_edge(offset))).imaging("image", combined) for offset in (30.0, 2.0))
+    poly = {q.quantity_id.rsplit(".", 1)[-1]: q for q in crossing.quantities if q.quantity_id.startswith("SRC#poly.") and _valued(q)}
+    before = {q.quantity_id.rsplit(".", 1)[-1]: q for q in clear.quantities if q.quantity_id.startswith("SRC#poly.")}
+    assert "psf" in poly and any(name.startswith("mtf") for name in poly)
+    for name, q in poly.items():
+        assert q.state is QuantityState.OUT_OF_MODEL_SCOPE and q.reason == BODY and _checks(q, BODY)
+        assert not _checks(before[name], BODY) and before[name].value == q.value
+
+
 def _source_and_side(filter_band: tuple[str, str]) -> dict:
     """SRC (633 nm) through a window at 45 deg. Its transmitted light goes on to ``image``; what its faces reflect, which the
     run does not trace, goes to +-y through the window FILTER, published for ``filter_band``, to ``side``."""
