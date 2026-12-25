@@ -306,8 +306,8 @@ def _thick_lens_met_at(point, along_deg: float):
 
 @pytest.mark.parametrize("fold", ("none", "mirror", "coated mirror", "splitter"))
 def test_a_fold_before_a_lens_hides_no_light_the_lens_holds(fold):
-    """The reflection a window of 1e-9 leaves out reaches a lens that holds it, straight or through a fold: its faces take several
-    times the count, and the run gives them no bound."""
+    """The reflection a window of 1e-9 leaves out reaches a lens that holds it, straight or through a fold: its faces take more
+    than the count, and the run gives them no bound."""
     half = math.sqrt(0.5)
     window = B.window("W", position=(0.0, 0.0, 0.0), axis=(half, -half, 0.0), thickness_mm=3.0, clear_radius_mm=12.7, material="GLASS")
     window = _coat(window, _constant(1e-9))
