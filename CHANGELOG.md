@@ -151,6 +151,9 @@ decision; neither has been done.
   reports its own changed items (#295). Plan refusals repeat `--plan-id` and `--tolerance`, and notes quote the commands
   they name (#293).
 - Exporting a lens with a rectangular clear aperture returns a refusal report instead of raising `TypeError` (#355).
+- The `cavity` and `thermal` rows of `os-optics capabilities` name the `pattern_files` and `pattern_dir` arguments their
+  entry points take (#416). A grating order's groove path adds its three components in index order, the same bits on
+  every Python, as its description says; the built-in `sum` compensated them from Python 3.12 (#413).
 
 ### Changed
 
