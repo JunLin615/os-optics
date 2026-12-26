@@ -146,6 +146,11 @@ stays `INDETERMINATE`. `LIGHT_HELD_IN_LENS` means that light left out of the tra
 lens face beyond the critical angle or passes a face twice before its next reflection; the
 notice gives the lens faces and the angles. Reduce the beam or its angle at that lens to
 obtain a bound. `CLOSED_RETURN_NOT_BOUNDED` names the surfaces the light can circulate through.
+A solid whose internal folds the engine cannot bound is named there too, with the reason in
+`solid_fold_reasons`: for example `SEVERAL_BODY_MEDIA` (a cemented compound prism or a Glan prism),
+`CRYSTAL_BODY` or `NOT_ONE_CONVEX_BODY` (an L, U or chevron-shaped body, or two plates in one element).
+Solids whose faces stand in a row (a cemented stack, a Wollaston or Rochon prism) keep their bounds; for
+tilted planes in such a row, the engine has not yet shown that those bounds hold every internal fold (issue #420).
 
 An element beside a beam can turn part of it onto a rated surface. That surface's exposure lists the light
 in `turned_light`, with the surfaces that turn it (`turned_at`) and the most irradiance it can bring there. The

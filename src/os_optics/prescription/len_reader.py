@@ -159,16 +159,16 @@ def _aperture(record: _Record, unit: str) -> Decimal:
     return to_mm(value, unit)
 
 
-def _special_aperture(data: dict[str, _Record], unit: str, lens_face: bool) -> dict:
+def _special_aperture(data: dict[str, _Record], unit: str) -> dict:
     """The one special aperture of a surface as ``IrSurface`` fields: a mirror's central round hole, or the circle or rectangle
-    that bounds the light on a mirror or in air."""
+    that bounds the light on a mirror, a lens face or a plane in air."""
 
     found = [data[key] for key in _SPECIAL_APERTURE if key in data]
     if not found:
         return {}
-    problem = refuse(E.UNSUPPORTED_FEATURE, "of the special apertures one is read, on a mirror or in air: a circle or rectangle that passes the "
-                     "light inside it (AAC A 4), or a mirror's centred round hole (ATP A 1, AAC A 1)", found[0].loc)
-    if len(found) != len(_SPECIAL_APERTURE) or lens_face or data["APN"].scalar() != 1:
+    problem = refuse(E.UNSUPPORTED_FEATURE, "of the special apertures one is read: a circle or rectangle that passes the light inside it "
+                     "(AAC A 4), or a mirror's centred round hole (ATP A 1, AAC A 1)", found[0].loc)
+    if len(found) != len(_SPECIAL_APERTURE) or data["APN"].scalar() != 1:
         raise problem
     if any(len(record.args) != 2 or record.args[0].upper() != "A" for record in found[1:]):
         raise problem
@@ -222,7 +222,7 @@ def _surface(block, unit: str, is_stop: bool, in_glass: bool, warnings: list[Imp
                 coeffs.append(Decimal(0))
             coeffs.append(power_to_mm(data[key].scalar(), unit, 1 - power)[0])
     checked = "AP" in data and len(data["AP"].args) == 2
-    special = _special_aperture(data, unit, not mirror and not inert)
+    special = _special_aperture(data, unit)
     bounded = "clear_semi_diameter_mm" in special
     if bounded:  # (a checked AP would cut the special aperture once more)
         clear = special.pop("clear_semi_diameter_mm")
@@ -231,6 +231,13 @@ def _surface(block, unit: str, is_stop: bool, in_glass: bool, warnings: list[Imp
         farthest = (reach[0] ** 2 + reach[1] ** 2).sqrt() if reach else (x * x + y * y).sqrt() + clear
         if checked and _aperture(data["AP"], unit) < farthest:
             raise refuse(E.UNSUPPORTED_FEATURE, "a checked aperture that cuts the special aperture is not read; remove one of them", data["AP"].loc)
+        if not mirror and not inert and "AP" in data:
+            # On a lens face the radius is the round face, and the special aperture the part of it that passes light.
+            edge = _aperture(data["AP"], unit)
+            if edge < farthest:
+                raise refuse(E.EDGE_INVALID, "the aperture radius ends the lens face inside its special aperture; give AP the radius of "
+                             "the whole face", data["AP"].loc)
+            special["mechanical_semi_diameter_mm"] = edge
         if inert and not is_stop and (radius or coeffs):
             raise refuse(E.UNSUPPORTED_FEATURE, "an aperture on a curved surface in air. Give a plane aperture", data["APN"].loc)
     elif inert and not is_stop and not checked:

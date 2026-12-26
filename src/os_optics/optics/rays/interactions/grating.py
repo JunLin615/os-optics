@@ -198,7 +198,8 @@ def groove_path(point: Array, origin: Array, k_axis: Array, m: int, ratio: float
     grating vector (``2 pi / L`` along the unit ``k_axis``), as a path (mm): ``m (lambda / L) k_axis . (r - r0)``, ``ratio``
     being ``lambda / L`` (the phase over ``k0``). The phase of the order's field across the plane that the grating equation's
     tangential shift ``m (lambda / L) K`` stands for. Plain ``+ - x`` on the components: identical bits in every runtime."""
-    along = sum((float(point[i]) - float(origin[i])) * float(k_axis[i]) for i in range(3))
+    along = ((float(point[0]) - float(origin[0])) * float(k_axis[0]) + (float(point[1]) - float(origin[1])) * float(k_axis[1])
+             + (float(point[2]) - float(origin[2])) * float(k_axis[2]))
     return (m * ratio) * along
 
 

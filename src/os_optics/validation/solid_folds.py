@@ -10,8 +10,25 @@ The solid. The surfaces of one element (one facet mesh of it: an arrayed mesh me
 (a mirror face with the body's medium on its reflecting side counts as a face), and its internal planes (a coated diagonal),
 the body's medium on both sides. The body is convex (every aperture lies on the body's side of every face's plane: a polygon
 aperture -- a mesh solid's planar patch -- by its corners, exactly; any other by its extent) and its medium has one known index
-(no crystal). Any other element keeps the pair and open-path treatment unchanged. A polygon's cells are those of its bounding
-box that meet it (``_meets_outline``).
+(no crystal), and no source lies inside it. A polygon's cells are those of its bounding box that meet it (``_meets_outline``).
+
+Solids it does not take. A plane-faced element of two or more media outside that (two or more body media -- a cemented
+compound prism, a Glan prism's two bodies --, a crystal body, faces that bound no one convex body -- an L, U or chevron, two plates in one element --, a
+body side no face middle decides, a body index not known, a source inside, a grating face) whose planes may close a walk through three or more of them (``_may_fold``: three or more planes that
+do not stand in a row) has no certified sum: a ``SolidFold`` of no bound whose ``uncertified`` says why
+(``SEVERAL_BODY_MEDIA``, ``CRYSTAL_BODY``, ``NOT_ONE_CONVEX_BODY``, ``BODY_SIDE_UNDETERMINED``, ``BODY_INDEX_UNKNOWN``, ``SOURCE_INSIDE_BODY``,
+``GRATING_FACE``), a closed return like a fold solid without a certificate. The open paths and the pairs count no such walk,
+the closed-return screen searches none inside one element (``validation/closed_returns.py``), and nothing here bounds it: no
+path is shown to exceed the counts there, but no bound may rest on a walk nothing counts. Every other plane-faced element keeps
+the pair and open-path treatment unchanged: one of two faces (a waveplate, a crystal plate: its walks alternate, the pairs'
+returns) and a row of planes (``_row``: in an order in which each plane has every plane before it on one side and every plane
+after it on the other -- a cemented stack, a Wollaston or a Rochon prism; light a plane reflects stays on the side it came
+from, so between two reflections it crosses the planes between them and its reflections run along the row as in a stack of
+plates, which the open paths and the pairs count: for parallel planes the closed-return screen's all-orders series; for
+tilted planes in a row, that those counts hold every closed walk through three or more of its planes -- back, cement, back,
+front, back -- is not shown, issue #420). An element with a curved face is not a solid here: the closed-return screen
+searches the trails through its curved faces (``closed_returns.curved_returns``) and ``validation/lens_bodies.py`` the light its
+lens bodies hold; walks among its plane faces alone are searched by neither (a prism with one curved face).
 
 Directions. Inside a homogeneous body light goes straight between two reflections, and a reflection at a plane maps its
 direction by the face's mirror image. Light gets into the body only through a face, refracted: its direction lies within the
@@ -210,20 +227,105 @@ def _spender(counter: WorkCounter | None) -> Spend:
 
 def solid_folds(sc: _Scene, paired: frozenset[frozenset[str]] = frozenset()) -> tuple[SolidFold, ...]:
     """The internal returns of every plane-faced solid of the scene that has a fold (module docstring), in the order of its
-    first surface. ``paired``: the pairs of surface ids whose returns the pair bounds count (finite). Its work counts against
+    first surface, and of every plane-faced solid this analysis does not take whose faces may close a fold (no certified sum:
+    module docstring, "Solids it does not take"). ``paired``: the pairs of surface ids whose returns the pair bounds count (finite). Its work counts against
     ``sc.work`` (``OutOfReturnWork`` at the limit)."""
     found = []
-    for solid in _solids(sc):
+    solids, refused = _classified(sc)
+    for solid in solids:
         fold = _analyse(sc, solid, paired)
         if fold is not None:
             found.append(fold)
-    return tuple(found)
+    for solid, why in refused:
+        found.append(_unbounded(sc, solid, 0, why))
+    order = {s.surface_id: i for i, s in enumerate(sc.surfaces)}
+    return tuple(sorted(found, key=lambda fold: min(order[sid] for sid in fold.surfaces)))
 
 
 # ------------------------------------------------------------------------------------------------ the solids
 
 
+#: Why a solid this analysis does not take has no certified sum of its folds (``SolidFold.uncertified``, ``_not_analysed``).
+CRYSTAL_BODY = "CRYSTAL_BODY"
+SEVERAL_BODY_MEDIA = "SEVERAL_BODY_MEDIA"
+NOT_ONE_CONVEX_BODY = "NOT_ONE_CONVEX_BODY"
+BODY_SIDE_UNDETERMINED = "BODY_SIDE_UNDETERMINED"
+BODY_INDEX_UNKNOWN = "BODY_INDEX_UNKNOWN"
+SOURCE_INSIDE_BODY = "SOURCE_INSIDE_BODY"
+GRATING_FACE = "GRATING_FACE"
+
+
+def _may_fold(sc: _Scene, members: list[int]) -> bool:
+    """Whether the planes ``members`` of one element may close a walk through three or more of them: three or more planes that
+    do not stand in a row (``_row``)."""
+    return len(members) >= 3 and not _row(sc, members)
+
+
+def _row(sc: _Scene, members: list[int]) -> bool:
+    """Whether the planes ``members`` stand in a row: in an order in which each one's plane has every plane before it on one
+    side and every one after it on the other (each aperture whole, by its corners or its extent, within ``CONVEX_TOL``; a
+    window, a cemented stack, a Wollaston prism). Light a plane reflects stays on the side it came from, so between two
+    reflections it crosses the planes between them, and its reflections run along the row as in a stack of plates: the open
+    paths' and the pairs' count of a row (``validation/resonance.py``); for tilted planes that this holds every closed walk
+through three or more of them is not shown (issue #420)."""
+    from .resonance import _dot, _extent
+
+    side: dict[tuple[int, int], int] = {}
+    for a in members:
+        fa = sc.faces[a]
+        base = _dot(fa.centre, fa.axis)
+        size = CONVEX_TOL * (1.0 + abs(base) + fa.radius)
+        for b in members:
+            if b == a:
+                continue
+            corners = _corners(sc, b)
+            if corners is None:
+                low, high = _extent(sc.faces[b], fa.axis)
+            else:
+                along = [_dot(c, fa.axis) for c in corners]
+                low, high = min(along), max(along)
+            if low >= base - size:
+                side[a, b] = 1
+            elif high <= base + size:
+                side[a, b] = -1
+            else:
+                return False  # (b's aperture reaches across a's plane)
+    # (an end has every other plane on one side; each plane's place is the number of planes on that end's side of it)
+    ends = [a for a in members if len({side[a, b] for b in members if b != a}) == 1]
+    if not ends:
+        return False
+    end = ends[0]
+    place = {a: (0 if a == end else sum(1 for b in members if b != a and side[a, b] == side[a, end])) for a in members}
+    order = sorted(members, key=lambda a: place[a])
+    for k, a in enumerate(order):
+        before, after = order[:k], order[k + 1:]
+        if len({side[a, b] for b in before}) > 1 or len({side[a, b] for b in after}) > 1:
+            return False
+        if before and after and side[a, before[0]] == side[a, after[0]]:
+            return False
+    return True
+
+
+def _refusal(sc: _Scene, owner: str, members: list[int], media: set[str],
+             refused: list[tuple[_Solid, str]]) -> Callable[[str], None]:
+    """What notes the element ``owner`` as not taken, with why: where it holds two or more media and its surfaces may
+    close a fold (``_may_fold``) -- a solid whose folds this analysis does not bound --, else nothing."""
+
+    def refuse(why: str) -> None:
+        if len(media) >= 2 and _may_fold(sc, members):
+            refused.append((_Solid(owner, members, {}, math.nan), why))
+
+    return refuse
+
+
 def _solids(sc: _Scene) -> list[_Solid]:
+    """The plane-faced solids this analysis takes (module docstring, "The solid")."""
+    return _classified(sc)[0]
+
+
+def _classified(sc: _Scene) -> tuple[list[_Solid], list[tuple[_Solid, str]]]:
+    """The plane-faced solids this analysis takes (module docstring, "The solid"), and the plane-faced elements it does not take
+    whose faces may close a fold (``_may_fold``), each with why (module docstring, "Solids it does not take")."""
     from .resonance import NEGATIVE, POSITIVE, REFLECTING, _dot, _extent, _side_resolution
 
     def _inside(at: float, base: float, side: int) -> bool:
@@ -233,14 +335,18 @@ def _solids(sc: _Scene) -> list[_Solid]:
     by_owner: dict[tuple[str, str | None], list[int]] = {}
     for i, s in enumerate(sc.surfaces):
         by_owner.setdefault((s.owner_id, None if s.facet is None else s.facet.mesh_id), []).append(i)
-    solids = []
+    solids: list[_Solid] = []
+    refused: list[tuple[_Solid, str]] = []
     for (owner, _mesh), indices in by_owner.items():
         members = [i for i in indices if sc.kinds[i] in REFLECTING]
-        if len(members) < 2 or any(sc.surfaces[i].geometry != "plane" for i in members):
+        if len(members) < 2 or any(not math.isfinite(sc.faces[i].radius) for i in members):
+            continue
+        media = {m for i in members for m in (sc.surfaces[i].medium_pos, sc.surfaces[i].medium_neg)}
+        refuse = _refusal(sc, owner, members, media, refused)
+        if any(sc.surfaces[i].geometry != "plane" for i in members):
             continue
         if any(sc.kinds[i] == "diffraction_grating" for i in members):
-            continue
-        if any(not math.isfinite(sc.faces[i].radius) for i in members):
+            refuse(GRATING_FACE)
             continue
         # the body's side of each surface: where the other surfaces' aperture middles lie (a polygon's corners' mean: its
         # origin is one of its corners)
@@ -267,35 +373,31 @@ def _solids(sc: _Scene) -> list[_Solid]:
             side = POSITIVE if depth > 0.0 else NEGATIVE
             inner[i] = side
             body.add(s.medium_pos if side == POSITIVE else s.medium_neg)
-        if not ok or len(body) != 1 or len(inner) < 2:
+        if len(media) > 2 and (not ok or len(body) != 1):
+            refuse(SEVERAL_BODY_MEDIA)
+            continue
+        if not ok:
+            refuse(BODY_SIDE_UNDETERMINED)
+            continue
+        if len(body) != 1:
+            # (the face middles' mean lies outside the body of some face: in a convex body it lies inside every face's body
+            # side, so the faces bound no one convex body -- an L, U or chevron, two plates in one element --, or, where they
+            # do, their media disagree with the sides it gives)
+            refuse(BODY_SIDE_UNDETERMINED if _convex(sc, members, inner) else NOT_ONE_CONVEX_BODY)
+            continue
+        if len(inner) < 2:
+            refuse(BODY_SIDE_UNDETERMINED)  # (one face between two media, the others inside one medium: no body to analyse)
             continue
         medium = next(iter(body))
         if sc.crystal(medium):
+            refuse(CRYSTAL_BODY)
             continue
         n = sc.index(medium)
         if n is None:
+            refuse(BODY_INDEX_UNKNOWN)
             continue
-        # convex: every member's aperture lies on the body's side of every face's plane (within a rounding allowance); a
-        # polygon's extent is its corners' (exact: the half-space is convex), any other aperture's its bounding extent
-        for a, side in inner.items():
-            fa = sc.faces[a]
-            base = _dot(fa.centre, fa.axis)
-            size = CONVEX_TOL * (1.0 + abs(base) + fa.radius)
-            for b in members:
-                if b == a:
-                    continue
-                corners = _corners(sc, b)
-                if corners is None:
-                    low, high = _extent(sc.faces[b], fa.axis)
-                else:
-                    along = [_dot(c, fa.axis) for c in corners]
-                    low, high = min(along), max(along)
-                if (side == POSITIVE and low < base - size) or (side == NEGATIVE and high > base + size):
-                    ok = False
-                    break
-            if not ok:
-                break
-        if not ok:
+        if not _convex(sc, members, inner):
+            refuse(NOT_ONE_CONVEX_BODY)
             continue
         # a source inside the body sends light the entering cones do not hold: such a solid is not analysed here (a source
         # within the side resolution of a face counts as inside it: resonance._side_resolution)
@@ -307,7 +409,34 @@ def _solids(sc: _Scene) -> list[_Solid]:
                 break
         if ok:
             solids.append(_Solid(owner, members, inner, n))
-    return solids
+        else:
+            refuse(SOURCE_INSIDE_BODY)
+    return solids, refused
+
+
+def _convex(sc: _Scene, members: list[int], inner: dict[int, int]) -> bool:
+    """Whether every member's aperture lies on the body's side (``inner``) of every face's plane, within ``CONVEX_TOL``: a
+    polygon's extent is its corners' (exact: the half-space is convex), any other aperture's its bounding extent. A face whose
+    plane has apertures on both of its sides fails whatever its side: a non-convex body (an L, U or chevron) and several bodies
+    in one element (two plates) fail on any sides."""
+    from .resonance import NEGATIVE, POSITIVE, _dot, _extent
+
+    for a, side in inner.items():
+        fa = sc.faces[a]
+        base = _dot(fa.centre, fa.axis)
+        size = CONVEX_TOL * (1.0 + abs(base) + fa.radius)
+        for b in members:
+            if b == a:
+                continue
+            corners = _corners(sc, b)
+            if corners is None:
+                low, high = _extent(sc.faces[b], fa.axis)
+            else:
+                along = [_dot(c, fa.axis) for c in corners]
+                low, high = min(along), max(along)
+            if (side == POSITIVE and low < base - size) or (side == NEGATIVE and high > base + size):
+                return False
+    return True
 
 
 def _outline(sc: _Scene, i: int) -> list[tuple[float, float]] | None:
