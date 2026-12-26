@@ -78,23 +78,31 @@ def _clamp(planner, state, spec, choice):
     return dict(scope="NOMINAL", source=source, placement=p, unverified=solution["unverified"])
 
 
+def stage_fields(choice):
+    fields(
+        choice,
+        "holes",
+        "yaw_deg",
+        "occupied_output_uv_mm",
+        "positions_mm",
+        "order",
+        "start_positions_mm",
+        "auto_holes",
+        "target_anchor_mm",
+    )
+
+
 def place(planner, state, spec, choice):
+    if spec["kind"].startswith("reference_"):
+        from .composition_reference import place as reference
+
+        return reference(planner, state, spec, choice)
     if spec["kind"] == "laser_clamp":
         return _clamp(planner, state, spec, choice)
     if spec["kind"] == "stage":
         from .composition_stage import stage
 
-        fields(
-            choice,
-            "holes",
-            "yaw_deg",
-            "occupied_output_uv_mm",
-            "positions_mm",
-            "order",
-            "start_positions_mm",
-            "auto_holes",
-            "target_anchor_mm",
-        )
+        stage_fields(choice)
         return stage(planner, state, spec, choice)
     if spec["kind"] in ("fixed_lens", "iris", "lens_tube", "tube_clamp"):
         from .composition_support import micro, accessory
@@ -111,17 +119,7 @@ def place(planner, state, spec, choice):
         from .composition_mounts import on_receiver
 
         if spec.get("stage"):
-            fields(
-                choice,
-                "holes",
-                "yaw_deg",
-                "occupied_output_uv_mm",
-                "positions_mm",
-                "order",
-                "start_positions_mm",
-                "auto_holes",
-                "target_anchor_mm",
-            )
+            stage_fields(choice)
         else:
             fields(choice)
         return on_receiver(planner, state, spec, choice)

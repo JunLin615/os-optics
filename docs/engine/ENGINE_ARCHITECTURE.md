@@ -203,6 +203,14 @@ or an empty face. A stage reference already includes its output offset. Apply on
 accumulated translation when carrying a reviewed receiver pose into the board frame. A post replacement
 removes the stock projection before screening. Trial snapshots always prohibit purchase export.
 
+The [reference placement boundary](../../src/os_optics/assembly_plan/composition_reference.py) accepts
+separate reviewed recipes with source-labelled facts. Every such recipe requires `REFERENCE_ASSEMBLY`
+and lists the missing real-world evidence. The solver validates the selected post, face, carrier or panel
+against its local case, checks the path to the board and tags the affected rows and connections with
+`placement_basis=ASSUMED_REFERENCE`. The original identity, collision eligibility, local case and ordinary
+plan stay unchanged. The available board path depends on the declared assumptions. The input library
+must retain the prior recipe if both scopes are to be offered. Each snapshot still requires the exact
+library that produced it. Recomputing a snapshot digest cannot turn assumptions into measurements.
 
 ### Native display adapters
 

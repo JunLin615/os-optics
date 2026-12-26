@@ -118,6 +118,11 @@ class CompositionPlanner:
             )
         ):
             raise TrialError("INVALID_COMPOSITION_LIBRARY")
+        for spec in self.recipes.values():
+            if spec["kind"].startswith("reference_"):
+                from .composition_reference import validate
+
+                validate(spec)
         self.native = None
         self.path = plan
         if plan is not None:
@@ -153,10 +158,15 @@ class CompositionPlanner:
                     "parameters",
                     "collision",
                     "mounting",
+                    "host_recipe",
                     "grid",
                 )
                 if k in spec
             }
+            if spec["kind"].startswith("reference_"):
+                from .composition_reference import SCOPE
+
+                rows[name].update(scope=SCOPE, reference=deepcopy(spec["reference"]))
         return dict(bindings=dict(self.pins), recipes=rows)
 
     def _place(self, state, choice):

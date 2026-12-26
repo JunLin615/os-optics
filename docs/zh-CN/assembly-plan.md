@@ -441,6 +441,19 @@ os-optics assembly plan compose reopen second.json "${inputs[@]}"
 - 按组读取 `scope`。设 `require_board` 为真时，仅对中、虚拟诊断或仅局部配合会返回缺少的连接输入。空架与参考底座仍有各自限制。
   `design_bom.local_only` 单列未上板件。Viewer 使用名义模型、包络和基准标记。判断前先读 `screening.risks` 和 `screening.unverified`。
 
+同一料号可以另有 `ASSUMED_REFERENCE` 参考构型。先读 `missing`、`reference.warnings` 和
+`reference.parameters`。每个参数列出数值、依据类型与来源。类型分别为规格、测量、选定、
+推断、假设及推算。`uses_assumptions=true` 表示计算结果依赖假设。
+
+用户允许假设连接时，在 `choices` 中明确选择该参考构型，把 `REFERENCE_ASSEMBLY` 和其余获准操作
+写入 `approve`。请求不能改写尺寸或证据。此时 `require_board` 可接受经过假设接口的板侧路径。
+结果保留原始缺项，设计清单用 `placement_basis` 标记，Viewer 标出假设连接。要求确认实物配合时
+应排除这类构型。原构型仍按原条件求解。
+
+独立屏板试装根据所选板孔和支撑高度计算屏位。指定 `target_endpoint_mm` 可强制要求前表面光斑位置，
+若与计算结果冲突则拒绝。此构型只接受独立板，不能移动既有 Project。台上转接环随台面移动，
+放置前撤掉原镜架的试片和压圈。
+
 退出码 0 只说明完成试算，状态仍为 `INCOMPLETE`，禁止导出采购清单。静态碰撞、光学性能、螺纹啮合、承载与实物安装分别核实。
 
 ## 手动位移台试摆

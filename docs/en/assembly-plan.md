@@ -475,6 +475,23 @@ board SKU, recipe name and required actions from your reviewed inputs. Include o
   `design_bom.local_only` holds unconnected parts separately. The Viewer uses nominal geometry, envelopes and
   markers. Read `screening.risks` and `screening.unverified` before interpreting any result.
 
+An operator library may offer an additional `ASSUMED_REFERENCE` choice for a SKU. This is an
+opt-in layout study. Read `missing`, `reference.warnings` and each entry in `reference.parameters`
+before selecting it. Each entry carries a value, its basis and its source. Bases distinguish
+documented and measured dimensions, selected parts, inferences, assumptions and calculations.
+`uses_assumptions=true` identifies calculations that depend on a hypothesis.
+
+Use the exact alternative recipe ID with `REFERENCE_ASSEMBLY` and every other permitted action
+in `approve`. You cannot provide substitute evidence in a request. With these approvals,
+`require_board` accepts a path through an assumed joint. It never certifies physical fit.
+These placements retain the original missing inputs, carry `placement_basis` in the design BOM
+and appear as assumed in the Viewer. The ordinary recipe stays independent.
+
+For an independent screen study the selected board hole determines the post and panel position.
+Use `target_endpoint_mm` to require a specific front-face spot. An incompatible endpoint fails.
+This case accepts a board only and cannot move an existing Project. An adapter on a stage replaces
+the carrier's sample optic and retainer. It follows the selected stage position.
+
 Exit 0 means the preview ran. The status remains `INCOMPLETE`, with no purchase export. Static clearance, optical
 performance, thread engagement, load capacity and actual installation require their own evidence.
 

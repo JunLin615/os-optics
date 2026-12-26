@@ -140,7 +140,7 @@ def empty_mount(planner, state, spec, choice):
     )
 
 
-def on_receiver(planner, state, spec, choice):
+def on_receiver(planner, state, spec, choice, *, empty=False):
     args = spec["receiver"]
     receiver = args["receiver"]["opensci_sku"]
     if planner.identities[spec["sku"]] != args["identity"] or planner.identities[receiver] != args["receiver"]:
@@ -176,8 +176,8 @@ def on_receiver(planner, state, spec, choice):
     screw = transform.compose(read_pose(link["screw_pose"]))
     state.hardware([dict(a, pose=coordinates(screw)) for a in link["accessories"]])
     data.update(screw_pose=coordinates(screw), mount_datum=coordinates(mount))
-    if snapshot["kind"] == "slot_head":
-        state.add(state.group + ".mount", spec["sku"], "EMPTY_MOUNT", mount, parent)
+    if empty or snapshot["kind"] == "slot_head":
+        state.add(state.group + ".mount", spec["sku"], "MOUNT" if empty else "EMPTY_MOUNT", mount, parent)
         data.update(scope="EMPTY_ONLY", local_digest=snapshot["digest"])
     else:
         data.update(_mount(state, spec, snapshot, parent, mount))

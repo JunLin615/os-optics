@@ -69,8 +69,12 @@ See [static collision checks](docs/en/assembly-plan.md#static-collision-checks) 
 
 To [share board holes and space](docs/en/assembly-plan.md#compose-a-shared-board), start with
 `os-optics assembly plan compose list` and the operator's pinned inputs. Keep user constraints locked,
-authorize only explicit substitutions and use `require_board` for actual support requests. Read the scope
+authorize only explicit substitutions and use `require_board` to require a board path. Read the scope
 of each group and the shared screening report. Preserve the original plan and every accepted revision.
+For `ASSUMED_REFERENCE`, show the missing evidence and assumptions before selection. Approve
+`REFERENCE_ASSEMBLY` only if the user permits a hypothetical attachment, along with each permitted action.
+Exclude these choices from confirmed-fit requests. Report measurements, assumptions and derived values
+separately, including the effect on the proposed position.
 
 For a [reviewed component trial](docs/en/assembly-plan.md#reviewed-component-trials), use
 `os-optics assembly plan component list` with a local library and its independently reviewed digest.

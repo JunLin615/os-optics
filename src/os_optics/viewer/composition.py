@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 
 from ..assembly_plan import glb
+from ..assembly_plan.composition_reference import SCOPE
 from ..assembly_plan.kernel.catalog import KernelCatalog
 from ..assembly_plan.mechanical import MechanicalSources
 from .laser_clamp import laser_clamp_scene
@@ -50,10 +51,13 @@ def composition_scene(planner, snapshot):
         if name in parts:
             parts[name] = replace(parts[name], facts=dict(parts[name].facts, **row["pose"]))
             continue
+        reference = row.get("placement_basis") == SCOPE
+        label = f"{row['role']} (assumed)" if reference else row["role"]
+        facts = {"placement_basis": SCOPE} if reference else {}
         if not row["bounds_mm"]:
             markers.append(
                 ViewMarker(
-                    name, "OTHER_SUPPORT", row["role"], np.array(row["pose"]["position_mm"]), {"geometry": "UNVERIFIED"}
+                    name, "OTHER_SUPPORT", label, np.array(row["pose"]["position_mm"]), dict(geometry="UNVERIFIED", **facts)
                 )
             )
             continue
@@ -64,13 +68,18 @@ def composition_scene(planner, snapshot):
         parts[name] = ViewPart(
             name,
             "BREADBOARD" if board else "OTHER_SUPPORT",
-            row["role"],
+            label,
             row["sku"],
             _primitives(primitives, _BOARD if board else _BODY),
-            dict(display_source="ENVELOPE", **row["pose"]),
+            dict(display_source="ENVELOPE", **facts, **row["pose"]),
         )
     ordered = tuple(parts.values())
     bounds = _bounds(ordered)
+    notes = [{"code": "INCOMPLETE", "text": "Local preview only. Envelopes and datum markers are schematic."}]
+    for key, group in snapshot["groups"].items():
+        if group["scope"] == SCOPE:
+            notes.append({"code": SCOPE, "text": f"{key} · Assumed attachment. Physical fit unverified."})
+            notes.extend({"code": SCOPE, "text": warning} for warning in group["reference"]["warnings"])
     return ViewerScene(
         ASSEMBLY_VIEW,
         "ASSEMBLY_WORLD",
@@ -81,5 +90,5 @@ def composition_scene(planner, snapshot):
         *bounds,
         *bounds,
         identity={"composition_digest": snapshot["digest"], **snapshot["bindings"]},
-        notes=({"code": "INCOMPLETE", "text": "Local preview only. Envelopes and datum markers are schematic."},),
+        notes=tuple(notes),
     )
