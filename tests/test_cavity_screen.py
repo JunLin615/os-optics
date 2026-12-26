@@ -618,3 +618,46 @@ def test_the_bound_of_a_source_with_m2_above_one_holds_for_a_pure_higher_order_m
     assert quantity.interval.lower <= min(powers) and max(powers) == pytest.approx(quantity.interval.upper, rel=1e-10)
     injection = json_api.capabilities()["cavity_analysis"]["injection"]
     assert any("mode order" in item and "M^2 = 2 m + 1" in item for item in injection["out_of_model"])
+
+
+def test_a_path_crossing_the_surface_where_its_power_stops_twice_does_not_take_a_first_pass_bound_as_its_own(monkeypatch):
+    """#406: where a path crosses the surface at which the trace stops computing its power twice (a modulator crossed on the way out
+    and back), a bound raised there under the path's id may be one a beam branched off on the first pass, and the modulator raises a
+    bound once per surface, wavelength, cause and reason, so the path's own may not be raised again. The bound the path carries is then
+    the power arriving there on its last pass, never the smaller first-pass one: the injected power's upper end is not understated."""
+
+    from os_optics.validation import ray_paths
+
+    real = ray_paths.validate_with_ray_paths
+    seen: list[tuple[float, float]] = []
+
+    def crossing_twice(own_raised: bool):
+        def trace(request, **kwargs):
+            result, paths = real(request, **kwargs)
+            own = next((issue for issue in result.issues if (issue.numerical_context or {}).get("power_upper_bound_W") is not None
+                        and (issue.numerical_context or {}).get("path_id") == "S#0"), None)
+            if own is None:  # (a trace in which the path's power is computed)
+                return result, paths
+            path = next(path for path in result.paths if path.path_id == "S#0")
+            last = max(k for k, segment in enumerate(path.segments) if segment.power_end_W is not None)
+            assert "surface:" + path.segments[last].end_surface_id == own.location
+            bound = float(own.numerical_context["power_upper_bound_W"])
+            seen.append((bound, path.segments[last].power_end_W))
+            # (a first pass through the same surface, its power computed, before the pass on which it stops being computed)
+            twice = path.model_copy(update={"segments": (*path.segments[:last], path.segments[last], *path.segments[last:])})
+            first_pass = own.model_copy(update={"numerical_context": {**own.numerical_context, "power_upper_bound_W": 0.25 * bound}})
+            issues = list(result.issues)
+            at = issues.index(own)
+            issues[at:at + 1] = [first_pass, own] if own_raised else [first_pass]
+            return result.model_copy(update={"issues": issues, "paths": tuple(twice if p is path else p for p in result.paths)}), paths
+        return trace
+
+    plain = _beside_a_lens("0.23").quantity("injected_power_W").interval
+    for own_raised in (True, False):
+        monkeypatch.setattr(ray_paths, "validate_with_ray_paths", crossing_twice(own_raised))
+        run = _beside_a_lens("0.23")
+        twice = run.quantity("injected_power_W").interval
+        # (here the power arriving at the mirror's back is the path's own bound: the interval is the plain one)
+        assert seen and all(arriving == bound for bound, arriving in seen)
+        assert (twice.lower, twice.upper) == (plain.lower, plain.upper)
+        assert run.arrays["injection"]["traced_arrival"]["arriving_at_most_W"] == twice.upper

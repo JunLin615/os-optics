@@ -1347,8 +1347,27 @@ field over the crystal): the trace does not carry their relative phase, and the 
 non-crystal surface that passes the two waves' polarizations by powers differing by `D` (a polarizer's two axes, a coating's or a bare
 interface's s and p, any diffraction grating taken as `D` = 1) passes their sum with a cross term up to `D` times the line's power that
 depends on their relative phase: above the line's negligible level the power behind it is out of model scope ([twins_polarized](../../src/os_optics/optics/rays/interactions/crystal.py)).
-Overlap is not tested (a displacer's separated beams count too). Isotropic surfaces at normal incidence, retarders and planes add the two
-orthogonal waves' powers exactly.
+Isotropic surfaces at normal incidence, retarders and planes add the two orthogonal waves' powers exactly.
+Two such waves can be apart where they meet the first face after their split, from which both ran straight in one crystal: a
+displacer's beams walk off each other (a second displacer then splits each of them apart), and a face inclined to the split face
+meets the two waves' wave vectors with different tangential parts, so each wave it sends on from both is two beams going different
+ways (a Wollaston's two beams, which a polarizer behind it then passes each by its own power; a Wollaston, Rochon or Glan prism met off
+its plane). That face bounds the overlap `|⟨u_a, u_b⟩|` of their two fields by the overlap of Gaussian magnitudes,
+`exp(−d²/(R_a² + R_b²))` for centres `d` apart and radii at most `R` ([overlap_bound](../../src/os_optics/optics/rays/interactions/crystal.py),
+which bounds the field overlap for any curvature and tilt and equals it for two alike collimated beams), the smaller of two such
+bounds: their footprints on the face (the chief rays' points, each beam's larger radius over its obliquity to the face, both from
+valid Gaussian states of M² 1 within their stated crystal error) and their plane-wave spectra over the face's tangential wave vector
+(the offset of the two waves' tangential wave vectors, the incident beam's spectral half width `λ/(π w₀)` on the split face over each
+wave's obliquity to it, `1/|S·N|`); every width is widened by `birefringent_gaussian_rel_tol`. A wave the face sends on carries the
+two fields' cross term, at most that overlap times the line's power: where this is at most the line's negligible level the two are
+apart there and go on as two beams of their own, for every later face and surface (where later optics bring them together again,
+they are two beams of one source, as an interferometer's arms are, with their interference stated at the observation planes). A
+wave that runs away from the face is apart from it. Reference (`tests/test_crystal_interface.py`): the bound against 40 random
+elliptical, curved and tilted Gaussian pairs integrated on a grid, a 10 mm calcite displacer before a polarizer (a 0.1 mm beam's
+beams 1.08 mm apart pass by Malus' law each, a 0.3 mm beam's overlap by 1.6e-3 and stay out of model scope), two displacers
+splitting each beam again into four beams of the exact plane-wave powers (1e-9), and the six prisms met 3° and 8° off their plane,
+whose every beam is in scope but for a Rochon's met by mixed polarization, whose first prism carries its two waves 3-8° from its
+axis nearly as one field.
 
 Gaussian beam: an ordinary beam diffracts as in an isotropic medium of index `n_o`. An extraordinary beam's transverse
 wave-vector spread `κ ⊥ S` adds `−κᵀ M κ / (2 |M K|)` to its longitudinal wave vector: its two field axes diffract like
@@ -3187,7 +3206,10 @@ lit uniformly (a point object; at infinity for a collimated source). The same is
 `convergence`. A request with `convergence` false traces each field once, on `launch_grid` rays: the values are that grid's (each value's convergence `NONE`: not checked),
 and on that coarser pupil a diffraction quantity can leave its domain (`PUPIL_UNDERSAMPLED`) where the default computes it. One with `diffraction` false computes no point
 spread function (the Strehl ratio, the MTF curves and the encircled-energy radii are `NOT_COMPUTED`, reason `NOT_REQUESTED`); a field without a wavefront makes it partial,
-as it makes the full analysis. The grid is
+as it makes the full analysis. One with `mtf_only` true makes no map either: the MTF and the diffraction-limited MTF are the autocorrelation of the pupil's field, the
+same numbers as in the full analysis, and the Strehl ratio and the encircled-energy radii are `NOT_COMPUTED` (`NOT_REQUESTED`). Without a map neither the window's share of the light
+nor its width against the period of the rays' spacing is checked, and no map pitch limits the frequencies; the pupil's own check, the phase step between neighbouring rays, stays.
+A pupil with no smooth map to its rays still takes its MTF from the map, with every check of the full analysis. The grid is
 deterministic: no random sampling, no seed. The rays read are those of the run's strongest path of that line at the plane, at its last crossing unless `crossing_index` says otherwise.
 
 **Geometry and wavefront.** The image-space axis `w` is the rays' mean direction; the reference point is their centroid on the image plane (or the source axis's ray, `CHIEF`); the

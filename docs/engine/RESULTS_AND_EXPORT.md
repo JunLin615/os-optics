@@ -1571,9 +1571,25 @@ nothing cuts it the field is analysed on a disc of 2 beam radii and each number 
 and what the analysis computes: `convergence` (default `true`: the analysis is done again with twice the rays per axis and every value is that finer grid's, with
 its difference from the `launch_grid` value as its convergence; `false`: once, on `launch_grid` rays, the values that grid's and each value's `convergence.method`
 `NONE`; on that coarser pupil a diffraction quantity can be `OUT_OF_MODEL_SCOPE` (`PUPIL_UNDERSAMPLED`) where the default computes it: raise `launch_grid` for a finer pupil) and `diffraction` (default `true`; `false`: the point spread function is not computed and the diffraction quantities -- `strehl_ratio`,
-the MTF curves and the encircled-energy radii -- are `NOT_COMPUTED` with reason `NOT_REQUESTED`; `include_psf_map` needs it; a field without a wavefront or without its geometric quantities states them as the full analysis does). The doubled grid traces four times the
+the MTF curves and the encircled-energy radii -- are `NOT_COMPUTED` with reason `NOT_REQUESTED`; `include_psf_map` needs it; a field without a wavefront or without its geometric quantities states them as the full analysis does) and `mtf_only` (default `false`; `true`: of the
+diffraction quantities only the MTF and the diffraction-limited MTF, from pairs of pupil points with no point spread function map; `strehl_ratio` and the
+encircled-energy radii are `NOT_COMPUTED` with reason `NOT_REQUESTED`; not with `include_psf_map` or `polychromatic_psf`). The doubled grid traces four times the
 rays of `launch_grid`, and the point spread function with its peak search and encircled energy is most of the rest of the time (`benchmarks/bench_evaluation.py`, section
 `analyses`). The settings name them only when they narrow the analysis.
+
+With `mtf_only` the MTF curves are the numbers the full analysis gives for the same request wherever it gives them: both read the
+same pupil pairs. What changes is what reads the map. No window holds the light, so `window_light_share` is not a check of the
+diffraction model and `PSF_WINDOW_TOO_SMALL` does not occur. No window repeats with the rays' spacing either, so
+`window_half_width_over_ray_period` is not checked; the pupil's own check, `neighbour_phase_step_rad`, stays. And no map pitch limits
+the frequencies: a frequency past the map's Nyquist rate, null in the full analysis, is stated (past the cut-off it is 0). A field
+that the full analysis refuses as `PUPIL_UNDERSAMPLED` only because its window is wide against the rays' period then has its MTF:
+the double Gauss of the tests at 10 degrees and `launch_grid` 64 gives it within 0.0006 of the full analysis at `launch_grid` 128,
+which it needs to pass that check. The `psf` record then holds only the cut-off, the kernel and `transfer` (`PUPIL_PAIRS`), and a
+polychromatic line's `sampling` entry has no `samples` or `mtf_nyquist_cyc_per_mm`. Where a pupil has no smooth map to its rays
+(`transfer` `POINT_IMAGE_MAP`) the MTF still comes from the map, with every check of the full analysis, without the peak search
+and encircled energy. On that double Gauss at 0 and 5 degrees, three frequencies and the default grids the analysis took 3.7 to
+3.9 s with `mtf_only` against 6.6 to 7.9 s without; the traces are most of what is left. At 10 degrees, 2.3 s at `launch_grid` 64
+against 9.3 s for the full analysis at the 96 it needs.
 
 The reply is an analysis document (`os-optics schema analysis-result`) bound to the run (`identity.physical`: the run's input and result hashes). Per field (quantity ids
 `<source>#<spectral index>.<quantity>`, the line as in the run's path ids; its wavelength is in the quantity's `scope`): `image_space_na`, `geometric_spot_rms_radius`, `opd_rms_waves`, `opd_pv_waves`, `strehl_ratio`, `mtf_tangential` / `mtf_sagittal` and

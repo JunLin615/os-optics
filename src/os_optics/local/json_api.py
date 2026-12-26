@@ -2218,6 +2218,11 @@ def verify_assembly_drawing(files: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------------------------- local assembly plans
 
 
+#: ``details.reason`` of the ``MECHANICAL_CATALOG_INVALID`` refusal of a USER document passed as a JSON object whose
+#: canonical bytes differ from the bytes the plan binds for its version (``_plan_sources``).
+USER_DOCUMENT_BYTES_REQUIRED = "USER_DOCUMENT_BYTES_REQUIRED"
+
+
 def _assembly_plan_error(exc: Exception) -> dict[str, Any]:
     """The reply of a refused plan call (``AssemblyPlanError`` / ``MechanicalCatalogError`` / a malformed document)."""
 
@@ -2228,18 +2233,40 @@ def _assembly_plan_error(exc: Exception) -> dict[str, Any]:
     return {"ok": False, "error": exc.as_dict()}  # type: ignore[attr-defined]
 
 
-def _plan_sources(mechanical: Any) -> Any:
-    """The ``MechanicalSources`` of a host's documents (each a JSON object, JSON text or bytes)."""
+def _plan_sources(mechanical: Any, revision: Any = None) -> Any:
+    """The ``MechanicalSources`` of a host's documents (each a JSON object, JSON text or bytes). A document's identity is
+    the SHA-256 of its bytes: text and bytes are hashed as given, an object as its osc1 canonical bytes (the form an
+    OPENSCI release is distributed in and ``os-optics catalog mechanical seal`` writes). A USER document passed as an
+    object to a call on ``revision`` is refused when the revision binds a USER document of its version with other bytes:
+    the object cannot show the bytes the plan binds, so it is passed as its original text or bytes instead."""
+
+    import hashlib
 
     from .._vendor.shared_contracts.common.hashes import canonicalize_osc1_bytes
-    from ..assembly_plan.mechanical import MechanicalSources
+    from ..assembly_plan.mechanical import MechanicalCatalogError, MechanicalSources
+    from ..assembly_plan.mechanical.model import PUBLISHER_USER, MechanicalErrorCode
 
     documents = mechanical if isinstance(mechanical, (list, tuple)) else [mechanical]
+    bound: dict[str, set[str]] = {}
+    for ref in () if revision is None else revision.bindings.mechanical:
+        if ref.publisher == PUBLISHER_USER:
+            bound.setdefault(ref.mechanical_version, set()).add(ref.sha256)
     data = []
     for doc in documents:
         doc = _binary(doc)
         if isinstance(doc, dict):
             data.append(canonicalize_osc1_bytes(doc))
+            version = doc.get("mechanical_version")
+            user = doc.get("publisher") == PUBLISHER_USER and isinstance(version, str)
+            bound_sha256 = sorted(bound.get(version, ())) if user else []
+            given_sha256 = hashlib.sha256(data[-1]).hexdigest()
+            if bound_sha256 and given_sha256 not in bound_sha256:
+                raise MechanicalCatalogError(
+                    MechanicalErrorCode.MECHANICAL_CATALOG_INVALID,
+                    f"the plan binds USER mechanical document {version} by the SHA-256 of its exact bytes, which a JSON "
+                    "object does not carry: pass that document as its original text (or bytes)",
+                    {"reason": USER_DOCUMENT_BYTES_REQUIRED, "mechanical_version": version, "bound_sha256": bound_sha256,
+                     "object_sha256": given_sha256})
         elif isinstance(doc, str):
             data.append(doc.encode("utf-8"))
         else:
@@ -2257,7 +2284,7 @@ def _plan_inputs(plan: Any, project: Any, mechanical: Any, catalog: Any = None) 
     revision = AssemblyPlanRevisionV1.model_validate(json.loads(raw) if isinstance(raw, (bytes, bytearray, str)) else raw)
     document = load_project(project)
     optical = load_public_catalog(catalog, catalog_version=revision.bindings.optical_catalog.catalog_version)
-    return revision, document, plan_context(document, optical, _plan_sources(mechanical), revision=revision)
+    return revision, document, plan_context(document, optical, _plan_sources(mechanical, revision), revision=revision)
 
 
 def _plan_record(run: Any) -> Any:

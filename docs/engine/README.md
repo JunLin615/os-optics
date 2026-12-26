@@ -173,6 +173,7 @@ os-optics catalog use 2026-09-30.3         # make a stored release the active on
 os-optics catalog mechanical list          # the mechanical catalog in effect (--kind, --holds-size MM, --mechanical FILE)
 os-optics catalog mechanical show OS-MECH-...   # one identity's facts
 os-optics catalog mechanical status        # which mechanical documents are in effect, and from where
+os-optics catalog mechanical seal mine.json --out mine.json   # fill in a USER document's content_digest
 ```
 
 `catalog sync` also fetches the public mechanical catalog when the service offers it (verified by SHA-256; a service
@@ -971,7 +972,9 @@ request with `"convergence": false` analyses each field once, on `launch_grid` r
 convergence, and on the coarser pupil a diffraction quantity can leave its model's domain (`PUPIL_UNDERSAMPLED`) where the default
 reports it; raise `launch_grid` for a finer pupil. A request with `"diffraction": false` computes no point spread
 function (its quantities are `NOT_COMPUTED`), for a candidate loop that reads the spot and the wavefront only; a field without a
-wavefront states it as the full analysis does. Outside a model's domain a quantity is `OUT_OF_MODEL_SCOPE` with
+wavefront states it as the full analysis does. A request with `"mtf_only": true` computes the MTF alone, from pairs of pupil points
+with no point spread function map, for a field scan at a short list of `frequencies_cyc_per_mm`: the curves equal the full
+analysis' and the Strehl ratio and the encircled-energy radii are `NOT_COMPUTED`. Outside a model's domain a quantity is `OUT_OF_MODEL_SCOPE` with
 a reason (`RAY_OPL_UNDEFINED` behind an ideal thin lens, `PUPIL_UNDERSAMPLED`, `PSF_WINDOW_TOO_SMALL`, `PSF_UNDERSAMPLED` for a map coarser than the cut-off allows at 512 samples, `GEOMETRIC_REGIME_NOT_MET`; the
 geometric MTF is `UNKNOWN`, `GEOMETRIC_REGIME_UNKNOWN`, where no wavefront is defined; in both regime states its curve is stated with a
 `value_basis` of kind `ESTIMATE` that carries the regime check) and
@@ -2273,7 +2276,12 @@ Preview, view and the design BOM still work for these plans.
 
 The mechanical catalog in effect is the active release `catalog sync` or `catalog import` stored, or the documents you
 name with `--mechanical FILE` (repeatable) or `OS_OPTICS_MECHANICAL_CATALOG`, including your own hardware (`USER-MECH-*`,
-publisher `USER`); `os-optics catalog mechanical list | show | status` reads it. The user guide pages
+publisher `USER`); `os-optics catalog mechanical list | show | status` reads it and `catalog mechanical seal FILE
+--out FILE` fills in a USER document's `content_digest`, writing its osc1 canonical bytes. Documents you name replace
+the plan's documents of their publisher only, also on `derive --from`. A plan binds a USER document by the SHA-256 of
+its exact bytes: a JSON API host passes it as text or bytes, since an object is identified by its canonical bytes and is
+refused (`MECHANICAL_CATALOG_INVALID`, `details.reason` `USER_DOCUMENT_BYTES_REQUIRED`) where a plan binds other bytes
+of that `mechanical_version`. The user guide pages
 `docs/en/assembly-plan.md` and `docs/en/mechanical-catalog.md` describe the plan and the catalog in full. From Python:
 
 ```python

@@ -259,8 +259,10 @@ def derive_plan(project: Any, *, out_dir: str | Path | None = None, run: Any = N
     if target is not None and not rederive and not PlanDirectory.at(target).is_empty():
         raise AssemblyPlanError(AssemblyPlanErrorCode.PLAN_DIR_NOT_EMPTY, f"{target} is not empty: give a new directory "
                                 "(or --from PLAN_DIR with --out the same directory to derive it again)", {"plan_dir": str(target)})
+    # the plan's binding stands for every publisher the caller does not name (as ``OpenPlan.sources``): a USER
+    # --mechanical keeps the bound OPENSCI release, an OPENSCI one keeps the plan's USER documents
     binding = None if base_dir is None else base_dir.directory.mechanical_binding(base)  # type: ignore[arg-type]
-    sources = _require(resolve_mechanical(mechanical, binding if mechanical is None else None))
+    sources = _require(resolve_mechanical(mechanical, binding))
     optical = _load_catalog(catalog, document)
     if options is None:
         derive_options = default_options(sources)
