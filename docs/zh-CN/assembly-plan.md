@@ -318,6 +318,38 @@ os-optics assembly plan laser-clamp --mechanical mechanical.json --project proje
 
 两个命令都可加 `--html FILE` 生成独立 Viewer 预览。用 `--html FILE --section` 沿光轴和两根隔柱轴剖开。快照和 HTML 分别写入不同的新文件。预览使用复算后的摆位，显示接触简模和隔柱外廓。
 
+## 已复核的组件试装
+
+可以单独摆放专用镜架、换螺柱核算镜座，或试装光阑、激光夹和套筒。由本机操作者通过
+`OS_OPTICS_COMPONENT_LIBRARY` 和 `OS_OPTICS_COMPONENT_SHA256` 指定已复核的 JSON 文件和独立确认的
+SHA-256。也可在各条命令上加 `--library FILE` 和 `--library-sha256 DIGEST`。使用相匹配的本地光学、
+机械目录，或显式传入 `--catalog FILE` 和 `--mechanical FILE`。组件文件单独提供，目录同步不会下载它，
+普通支撑选型范围保持原样。
+
+```sh
+os-optics assembly plan component list
+os-optics assembly plan component list --kind fixed_lens --match '{"identity":{"holds":{"size_mm":12.7}}}'
+os-optics assembly plan component show SKU
+os-optics assembly plan component show SKU --case ID --request-out request.json
+os-optics assembly plan component solve SKU --case ID --request request.json --out trial.json
+os-optics assembly plan component reopen trial.json
+```
+
+将 `SKU` 和 `ID` 换成查询返回的料号和该款 `case_ids` 中的一个构型。输出请用新文件。
+`--match` 按原件 `identity` 和构型请求 `request` 中指定的字段筛选，数组需要完全一致。
+换压圈后还要核对 `result.seat.clear_aperture_mm` 的有效净孔。`show` 列出条件、限制和拒绝原因。
+已知光路遮挡、光束越界或超出标称夹径的构型不能选。拒绝时退出码为 65，可查看
+`error.details.alternatives` 中的其他构型。换件须符合用户的锁定条件。可选的 `--request` 必须与整份构型请求一致。
+
+有 `project_target` 时可用 `show ... --case ID --project-out reference.json` 查看参考定位。
+求解时用 `--project design.json --instance TARGET` 绑定自己的 Project，重开时再传同一份
+`--project design.json`。镜架可跟随同方向的自由观察面平移，开口镜架还须保持光束与试片的相对位置和参数。
+光阑和激光夹绑定的孔径光阑或光源要能复现已核算的位置。其他构型仅按自身局部几何试装。
+
+`solve` 和 `reopen` 退出码 0 表示计算完成。快照范围为 `COMPONENT_PREVIEW_ONLY`，状态保留 `INCOMPLETE`。
+查看 `case.conditions`、`case.exclusions` 和 `result.design_bom` 了解假设、虚拟件和所需配件。
+采购清单为空。整束通光、实物配合与范围外的碰撞仍待验证。重开时重新计算并比对整份快照，输入或结果变化会被拒绝。
+
 ## 手动位移台试摆
 
 执行 `os-optics catalog sync` 后，`translation-stage`、`iris`、`laser-clamp` 和 `tube` 可直接使用当前唯一的机械目录。配置了多个来源时，用 `--mechanical FILE` 指定其中一份。`tube` 还可按 Project 或当前版本查找光学目录。重开快照时需要同一份目录。

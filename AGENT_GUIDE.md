@@ -67,6 +67,14 @@ Check the overall status after every edit. A passing preview alone can miss a cl
 in a detailed support. Use `--require-check` on edits to refuse new errors or unknown results.
 See [static collision checks](docs/en/assembly-plan.md#static-collision-checks) for scope and recovery.
 
+For a [reviewed component trial](docs/en/assembly-plan.md#reviewed-component-trials), use
+`os-optics assembly plan component list` with a local library and its independently reviewed digest.
+Choose a SKU and read `component show SKU` before selecting a case. Keep user-locked parts, verify any
+replacement hardware is allowed and check the effective dimensions in the result. If the case conflicts,
+report the reason or select a permitted alternative. `component solve SKU --case ID --out trial.json`
+and `component reopen trial.json` return a preview with a design BOM only. Exit 0 means the trial ran.
+The snapshot remains `INCOMPLETE`. Never submit it for a quote or claim full-system clearance.
+
 A plan with findings is still written. Read `status.state` (`READY`,
 `READY_WITH_WARNINGS`, `INCOMPLETE`, `HAS_ERRORS`; exit 0, 0, 2, 1) and each finding's
 items, interface and basis before editing. Edits are atomic. `--op-id` replays safely.

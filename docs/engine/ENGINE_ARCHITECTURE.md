@@ -127,6 +127,18 @@ the placement, classified optic and hardware ids by role, or `add_anchor` with t
 [The derivation tests](../../tests/test_derive.py) compare rebuilt chains with the original plan for both resolved
 and unresolved hardware.
 
+### Reviewed component trials
+
+[ComponentTrials](../../src/os_optics/assembly_plan/component_trials.py) accepts a separately pinned
+`opensci.component_trials` input. Its entries name disjoint mechanical identities and reviewed cases.
+The optical and mechanical file digests must match. The command builds a temporary mechanical document
+with its own content digest. It never activates that document or writes a release to the catalog store.
+Only the selected case can provide the request and fit evidence to a mount, accessory or seated lens
+planner. Replacement hardware is local to that solve. External Project bindings preserve the reviewed
+datum, including the relative source and coupon geometry for clear-edge cases. Known blocked paths
+remain visible for diagnosis. A saved preview binds the inputs and any external Project. Reopening
+recomputes every result field, including the empty purchase BOM, before accepting the snapshot.
+
 ### Estimated rotation stops
 
 [Rotation seating](../../src/os_optics/assembly_plan/kernel/rotation_seat.py) applies when a `ROTATION` mount

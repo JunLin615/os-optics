@@ -1,0 +1,380 @@
+"""Select and recompute reviewed component configurations without activating a mechanical release."""
+
+from __future__ import annotations
+
+import json
+from copy import deepcopy
+from hashlib import sha256
+from math import dist
+
+from .mechanical import canonical_mechanical_bytes, load_mechanical_catalog, seal_mechanical_document
+
+LIBRARY = "opensci.component_trials"
+SNAPSHOT = "opensci.assembly_plan.component_trial"
+MOUNTS = ("gimbal", "clear_edge", "three_point", "self_centering", "rectangular_filter")
+ACCESSORIES = {
+    "iris": "IRIS_DIAPHRAGM",
+    "laser_clamp": "LASER_CLAMP",
+    "lens_tube": "LENS_TUBE",
+    "tube_clamp": "TUBE_CLAMP",
+}
+KINDS = (*MOUNTS, *ACCESSORIES, "fixed_lens")
+
+
+class TrialError(ValueError):
+    def __init__(self, code: str, **details):
+        super().__init__(code)
+        self.code = code
+        self.details = details
+
+
+def encode(value) -> bytes:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
+
+
+def parse_object(raw: bytes | str) -> dict:
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise TrialError("DUPLICATE_FIELD")
+        return obj
+
+    doc = json.loads(raw, object_pairs_hook=unique)
+    if not isinstance(doc, dict):
+        raise TrialError("EXPECTED_OBJECT")
+    encode(doc)  # Reject non-finite numbers, including a float overflow.
+    return doc
+
+
+def trial_document(base: bytes, additions: list[dict]) -> bytes:
+    """Bind disjoint, typed trial identities to a validated base. Never write this view to a catalog store."""
+    source = load_mechanical_catalog(base, publisher="OPENSCI")
+    if source.schema_version != "1.3" or not additions:
+        raise TrialError("EMBEDDED_COMPONENT_INPUT_REQUIRED")
+    doc = json.loads(base)
+    seen = {row["opensci_sku"] for row in doc["identities"]}
+    for row in additions:
+        key = row["opensci_sku"]
+        if key in seen:
+            raise TrialError("COMPONENT_IDENTITY_CONFLICT", sku=key)
+        seen.add(key)
+    doc["identities"] = sorted(doc["identities"] + additions, key=lambda i: i["opensci_sku"])
+    # Derive a distinct local binding before rebinding any observations to it.
+    revision = source.mechanical_version.split(".")[0]
+    doc["mechanical_version"] = revision + "." + sha256(canonical_mechanical_bytes(doc)).hexdigest()[:12]
+    trial = canonical_mechanical_bytes(seal_mechanical_document(doc))
+    load_mechanical_catalog(trial, publisher="OPENSCI")
+    return trial
+
+
+def _check_entry(entry):
+    key, kind, part, cases = (entry[k] for k in ("sku", "kind", "identity", "cases"))
+    valid = (
+        kind in MOUNTS
+        and part["kind"] == "MOUNT"
+        and part.get(kind) is not None
+        or kind == "fixed_lens"
+        and part["kind"] == "MOUNT"
+        and part.get("lens_seat") is not None
+        or kind in ACCESSORIES
+        and part["kind"] == ACCESSORIES[kind]
+    )
+    mode = "solid" if kind == "fixed_lens" else "screen"
+    if not valid or key != part["opensci_sku"] or part["collision"]["mode"] != mode:
+        raise TrialError("COMPONENT_PROFILE_MISMATCH", sku=key)
+    if not isinstance(cases, list) or not cases:
+        raise TrialError("COMPONENT_CASE_REQUIRED", sku=key)
+    seen = set()
+    for case in cases:
+        tag = case["id"]
+        if (
+            not isinstance(tag, str)
+            or not tag.strip()
+            or tag in seen
+            or not isinstance(case["request"], dict)
+            or not case["request"]
+            or case["request"].get("sku", key) != key
+            or case.get("optical_path_status") not in ("UNVERIFIED", "BLOCKED")
+        ):
+            raise TrialError("INVALID_COMPONENT_CASE", sku=key)
+        seen.add(tag)
+
+
+def _matches(value, wanted):
+    """Subset comparison for named facts. Numbers compare by value. A boolean is never a length."""
+    if isinstance(wanted, dict):
+        return isinstance(value, dict) and all(k in value and _matches(value[k], v) for k, v in wanted.items())
+    if isinstance(wanted, list):
+        return (
+            isinstance(value, list) and len(value) == len(wanted) and all(_matches(v, w) for v, w in zip(value, wanted))
+        )
+    return isinstance(value, bool) == isinstance(wanted, bool) and value == wanted
+
+
+def _same(left, right):
+    return _matches(left, right) and _matches(right, left)
+
+
+def _same_beam(reference, design, delta):
+    """Clear-edge exclusions depend on the source, incidence and coupon relative to the free plane."""
+    from ..local.catalog import load_project
+
+    a, b = load_project(reference).payload(), design.payload()
+    for doc in (a, b):
+        doc.pop("observations", None)
+        doc.pop("targets", None)
+    if len(a["components"]) != len(b["components"]):
+        return False
+    for left, right in zip(a["components"], b["components"], strict=True):
+        origin = left["nominal_pose"].pop("position_mm")
+        shifted = right["nominal_pose"].pop("position_mm")
+        if dist([x + dx for x, dx in zip(origin, delta, strict=True)], shifted) > 1e-6:
+            return False
+    return _same(a, b)
+
+
+def _summary(case):
+    return {
+        k: case[k]
+        for k in (
+            "id",
+            "geometry_status",
+            "optical_path_status",
+            "conditions",
+            "exclusions",
+            "required_accessories",
+            "request",
+        )
+        if k in case
+    }
+
+
+def _refusal(entry, case):
+    if case.get("optical_path_status") == "BLOCKED":
+        return "BLOCKED_OPTICAL_PATH"
+    if entry["kind"] == "self_centering":
+        jaw = entry["identity"]["self_centering"]
+        if not jaw["diameter_min_mm"] <= case["request"]["diameter_mm"] <= jaw["diameter_max_mm"]:
+            return "OUTSIDE_CLAMP_DIAMETER_RANGE"
+    return None
+
+
+def _target(kind, case):
+    """Show the datum an external Project must supply without including the rest of the model."""
+    if kind in MOUNTS:
+        key = case["request"]["instance_id"]
+        obs = next(o for o in case["project"]["observations"] if o["observation_id"] == key)
+        return dict(role="observation", instance=key, pose=obs["pose"])
+    if kind in ("iris", "laser_clamp"):
+        key = case["project_component_id"]
+        part = next(p for p in case["project"]["components"] if p["instance_id"] == key)
+        return dict(role=part["optical_role"], instance=key, pose=part["nominal_pose"])
+    return None
+
+
+def _bind_project(entry, case, project, instance):
+    """Re-anchor a mount at a free observation. Preserve the measured local configuration and orientation."""
+    from ..local.catalog import load_project
+    from .translation_stage_plan import _digest
+
+    target = _target(entry["kind"], case)
+    if target is None:
+        raise TrialError("COMPONENT_HAS_NO_PROJECT_TARGET")
+    design = load_project(project)
+    bound = deepcopy(case)
+    bound["project"] = project
+    key = target["instance"] if instance is None else instance
+    pin = {"project_sha256": _digest(project), "instance": key}
+    if entry["kind"] in MOUNTS:
+        if _digest(case["project"]) != case["project_sha256"]:
+            raise TrialError("MOUNT_PROJECT_DIGEST_MISMATCH")
+        obs = next((o for o in design.observations if o.observation_id == key), None)
+        if obs is None or obs.device_instance_id is not None:
+            raise TrialError("FREE_OBSERVATION_REQUIRED", instance=key)
+        delta = [a - b for a, b in zip(obs.pose.position_mm, target["pose"]["position_mm"], strict=True)]
+        if entry["kind"] == "clear_edge" and not _same_beam(case["project"], design, delta):
+            raise TrialError("CLEAR_EDGE_REFERENCE_BEAM_MISMATCH", case_id=case["id"])
+        request = bound["request"]
+        request["instance_id"] = key
+        request["position_mm"] = [a + b for a, b in zip(request.get("position_mm", [0, 0, 0]), delta, strict=True)]
+        bound["project_sha256"] = pin["project_sha256"]
+        pin["translation_mm"] = delta
+    else:
+        bound["project_component_id"] = key
+    return bound, pin
+
+
+def _dispatch(mechanical, optical, entry, case):
+    if entry["kind"] in MOUNTS:
+        from .component_mount import solve
+    elif entry["kind"] in ACCESSORIES:
+        from .component_accessory import solve
+    else:
+        from .component_micro import solve
+    return solve(mechanical, optical, entry, case, deepcopy(case["request"]))
+
+
+class ComponentTrials:
+    """A local operator pins a reviewed file. Agent choices cannot replace evidence, roles or inputs."""
+
+    def __init__(self, base: bytes, optical: bytes, library: bytes, *, trusted_sha256: str):
+        if sha256(library).hexdigest() != trusted_sha256:
+            raise TrialError("COMPONENT_LIBRARY_DIGEST_MISMATCH")
+        doc = parse_object(library)
+        if doc.get("schema") != LIBRARY or doc.get("schema_version") != "1.0":
+            raise TrialError("UNSUPPORTED_COMPONENT_LIBRARY")
+        self._pins = {"mechanical_sha256": sha256(base).hexdigest(), "optical_sha256": sha256(optical).hexdigest()}
+        for k, digest in self._pins.items():
+            if doc.get(k) != digest:
+                raise TrialError("STALE_COMPONENT_LIBRARY", changed=k)
+        self._pins["library_sha256"] = trusted_sha256
+        self._optical = optical
+        try:
+            entries = doc["entries"]
+            for entry in entries:
+                _check_entry(entry)
+                for case in entry["cases"]:
+                    _refusal(entry, case)
+                    _target(entry["kind"], case)
+            self._mechanical = trial_document(base, [e["identity"] for e in entries])
+            self._entries = {e["sku"]: e for e in entries}
+        except (TypeError, KeyError, AttributeError, StopIteration) as exc:
+            raise TrialError("INVALID_COMPONENT_LIBRARY") from exc
+        self._pins["trial_digest"] = json.loads(self._mechanical)["content_digest"]
+
+    def _get(self, sku):
+        if sku not in self._entries:
+            raise TrialError("COMPONENT_NOT_LISTED", sku=sku)
+        return self._entries[sku]
+
+    def candidates(self, *, kind=None, match=None):
+        """Keep evidence-only counterexamples visible in inspection, out of recommendations."""
+        if match is None:
+            match = {}
+        if (
+            not isinstance(match, dict)
+            or match.keys() - {"identity", "request"}
+            or any(not isinstance(part, dict) for part in match.values())
+        ):
+            raise TrialError("EXPECTED_IDENTITY_OR_REQUEST_FILTER")
+        rows = []
+        for sku, entry in sorted(self._entries.items()):
+            part = entry["identity"]
+            if kind is not None and entry["kind"] != kind or not _matches(part, match.get("identity", {})):
+                continue
+            cases = [
+                c for c in entry["cases"] if not _refusal(entry, c) and _matches(c["request"], match.get("request", {}))
+            ]
+            if cases:
+                rows.append(
+                    dict(
+                        sku=sku,
+                        kind=entry["kind"],
+                        name=part["display_name"],
+                        name_zh_cn=part.get("display_name_zh_cn"),
+                        collision=part["collision"]["mode"],
+                        case_ids=[c["id"] for c in cases],
+                    )
+                )
+        return {"scope": "COMPONENT_PREVIEW_ONLY", "bindings": dict(self._pins), "count": len(rows), "candidates": rows}
+
+    def inspect(self, sku, case_id=None):
+        entry = self._get(sku)
+        if case_id is not None and not any(c["id"] == case_id for c in entry["cases"]):
+            raise TrialError("UNKNOWN_COMPONENT_CASE", sku=sku, case_id=case_id)
+        return deepcopy(
+            {
+                "scope": "COMPONENT_PREVIEW_ONLY",
+                "bindings": self._pins,
+                "sku": sku,
+                "kind": entry["kind"],
+                "identity": entry["identity"],
+                "cases": [
+                    dict(_summary(c), refusal=_refusal(entry, c), project_target=_target(entry["kind"], c))
+                    for c in entry["cases"]
+                    if case_id is None or case_id == c["id"]
+                ],
+            }
+        )
+
+    def _select(self, sku, case_id):
+        entry = self._get(sku)
+        case = next((c for c in entry["cases"] if c["id"] == case_id), None)
+        refusal = "UNKNOWN_COMPONENT_CASE" if case is None else _refusal(entry, case)
+        if refusal:
+            options = [c["id"] for c in entry["cases"] if not _refusal(entry, c)]
+            raise TrialError(
+                refusal,
+                sku=sku,
+                case_id=case_id,
+                alternatives=options,
+                exclusions=case.get("exclusions", []) if case else [],
+            )
+        return entry, case
+
+    def inputs(self, sku, case_id):
+        _, case = self._select(sku, case_id)
+        return deepcopy((case["request"], case.get("project")))
+
+    def solve(self, sku: str, case_id: str, *, request: dict | None = None, project=None, instance=None):
+        entry, case = self._select(sku, case_id)
+        if request is not None and not isinstance(request, dict):
+            raise TrialError("EXPECTED_OBJECT")
+        if request is not None and not _same(request, case["request"]):
+            changed = sorted(
+                k
+                for k in request.keys() | case["request"].keys()
+                if k not in request or k not in case["request"] or not _same(request[k], case["request"][k])
+            )
+            raise TrialError("COMPONENT_REQUEST_CONFLICT", sku=sku, case_id=case_id, fields=changed)
+        bound, target = case, None
+        if project is not None:
+            bound, target = _bind_project(entry, case, project, instance)
+        elif instance is not None:
+            raise TrialError("PROJECT_REQUIRED")
+        result = _dispatch(self._mechanical, self._optical, entry, bound)
+        if target and entry["kind"] in ("iris", "laser_clamp"):
+            prior = _dispatch(self._mechanical, self._optical, entry, case)
+            if not _same(result["placement"], prior["placement"]):
+                raise TrialError("PROJECT_CHANGES_REVIEWED_PLACEMENT")
+        if (
+            result.get("purchase_bom") != []
+            or not result.get("design_bom")
+            or result.get("status", "INCOMPLETE") != "INCOMPLETE"
+            or result.get("optical_path_status") == "BLOCKED"
+        ):
+            raise TrialError("INVALID_COMPONENT_RESULT")
+        snapshot = {
+            "schema": SNAPSHOT,
+            "schema_version": "1.0",
+            "scope": "COMPONENT_PREVIEW_ONLY",
+            "status": "INCOMPLETE",
+            "bindings": self._pins,
+            "sku": sku,
+            "kind": entry["kind"],
+            "case": _summary(case),
+            "external_project": target,
+            "result": result,
+            "purchase_bom": [],
+        }
+        return deepcopy({**snapshot, "digest": sha256(encode(snapshot)).hexdigest()})
+
+    def reopen(self, saved: dict, *, project=None):
+        if saved.get("schema") != SNAPSHOT or saved.get("bindings") != self._pins:
+            raise TrialError("STALE_COMPONENT_TRIAL")
+        if not isinstance(saved.get("sku"), str) or not isinstance(saved.get("case"), dict):
+            raise TrialError("INVALID_COMPONENT_SNAPSHOT")
+        binding = saved.get("external_project")
+        if binding is not None and project is None:
+            raise TrialError("ORIGINAL_PROJECT_REQUIRED")
+        if binding is not None and not isinstance(binding, dict):
+            raise TrialError("INVALID_COMPONENT_SNAPSHOT")
+        fresh = self.solve(
+            saved["sku"],
+            saved["case"].get("id"),
+            project=project,
+            instance=binding.get("instance") if binding else None,
+        )
+        if encode(fresh) != encode(saved):
+            raise TrialError("STALE_COMPONENT_TRIAL")
+        return fresh

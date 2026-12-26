@@ -325,6 +325,44 @@ The command prints the snapshot and optionally creates a new file. Reopening rec
 
 Add `--html FILE` to either command to create a standalone Viewer preview. Use `--html FILE --section` for a longitudinal section through the optical axis and spacer axes. Choose distinct new paths for the snapshot and HTML. The preview uses the recomputed placement and shows schematic contacts and spacer envelopes.
 
+## Reviewed component trials
+
+Use a local trial to position a special mount, evaluate a lens seat with a replacement stud, or check
+a diaphragm, laser clamp or tube assembly. The operator supplies a reviewed JSON file and an independent
+SHA-256 through `OS_OPTICS_COMPONENT_LIBRARY` and `OS_OPTICS_COMPONENT_SHA256` or the corresponding
+`--library FILE` and `--library-sha256 DIGEST` options on each command. Use the matching synchronized
+optical and mechanical catalogs or specify `--catalog FILE` and `--mechanical FILE`. The library is
+separate from catalog sync. It never expands ordinary support selection.
+
+```sh
+os-optics assembly plan component list
+os-optics assembly plan component list --kind fixed_lens --match '{"identity":{"holds":{"size_mm":12.7}}}'
+os-optics assembly plan component show SKU
+os-optics assembly plan component show SKU --case ID --request-out request.json
+os-optics assembly plan component solve SKU --case ID --request request.json --out trial.json
+os-optics assembly plan component reopen trial.json
+```
+
+Replace `SKU` and `ID` with a returned SKU and one of its `case_ids`. Use new paths for outputs.
+`--match` compares specified fields in the original `identity` and the reviewed `request`. Arrays must
+match in full. Recheck the effective opening in `result.seat.clear_aperture_mm` when replacing a ring.
+`show` includes conditions, exclusions and rejected cases. A known beam obstruction or an out-of-range
+clamp diameter excludes that case from selection. Exit 65 reports a refusal. Inspect
+`error.details.alternatives` when present. Only authorize a case consistent with the user's fixed parts.
+The optional `--request` must match the complete reviewed request.
+
+Where `project_target` is present, use `show ... --case ID --project-out reference.json` to see the datum.
+Supply `--project design.json --instance TARGET` to solve against a compatible Project and the same
+`--project design.json` to reopen. A mount can follow a translated free observation with the same
+orientation. Clear-edge cases also preserve the relative beam and test plate configuration.
+A stop or source must reproduce the reviewed placement. Other cases use their own local geometry.
+
+Exit 0 from `solve` or `reopen` means the calculation succeeded. The `COMPONENT_PREVIEW_ONLY` snapshot
+is `INCOMPLETE`. Read `case.conditions`, `case.exclusions` and `result.design_bom` for the assumptions,
+virtual parts and required accessories. The purchase BOM stays empty. Optical clearance, physical fit,
+and collisions outside the stated scope remain unverified. Reopening recomputes the entire snapshot
+and refuses changed inputs or results.
+
 ## Manual translation stage trial
 
 After `os-optics catalog sync`, the `translation-stage`, `iris`, `laser-clamp` and `tube` commands can use a single active mechanical catalog. An explicit `--mechanical FILE` selects that file. When multiple sources are configured, choose one file. The tube command can also resolve its optical catalog from the Project or active release. Keep the same catalog for replay.

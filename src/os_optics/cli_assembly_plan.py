@@ -759,7 +759,8 @@ def register(assembly: Any) -> None:
         parser.set_defaults(handler=_guard(work))
         return parser
 
-    from . import cli_sequence
+    from . import cli_component, cli_sequence
+    cli_component.register(add)
     cli_sequence.register(add, _common)
 
     stage = add("translation-stage", "try a manual stage and a virtual payload on four board holes", _translation_stage)
