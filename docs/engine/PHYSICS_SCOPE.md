@@ -3206,7 +3206,10 @@ lit uniformly (a point object; at infinity for a collimated source). The same is
 `convergence`. A request with `convergence` false traces each field once, on `launch_grid` rays: the values are that grid's (each value's convergence `NONE`: not checked),
 and on that coarser pupil a diffraction quantity can leave its domain (`PUPIL_UNDERSAMPLED`) where the default computes it. One with `diffraction` false computes no point
 spread function (the Strehl ratio, the MTF curves and the encircled-energy radii are `NOT_COMPUTED`, reason `NOT_REQUESTED`); a field without a wavefront makes it partial,
-as it makes the full analysis. The grid is
+as it makes the full analysis. One with `mtf_only` true makes no map either: the MTF and the diffraction-limited MTF are the autocorrelation of the pupil's field, the
+same numbers as in the full analysis, and the Strehl ratio and the encircled-energy radii are `NOT_COMPUTED` (`NOT_REQUESTED`). Without a map neither the window's share of the light
+nor its width against the period of the rays' spacing is checked, and no map pitch limits the frequencies; the pupil's own check, the phase step between neighbouring rays, stays.
+A pupil with no smooth map to its rays still takes its MTF from the map, with every check of the full analysis. The grid is
 deterministic: no random sampling, no seed. The rays read are those of the run's strongest path of that line at the plane, at its last crossing unless `crossing_index` says otherwise.
 
 **Geometry and wavefront.** The image-space axis `w` is the rays' mean direction; the reference point is their centroid on the image plane (or the source axis's ray, `CHIEF`); the

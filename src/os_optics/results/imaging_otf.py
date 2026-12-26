@@ -271,7 +271,8 @@ class LineSpread:
     """One spectral line at one grid. A failed sample carries its evidence and no distributions.
 
     ``distributions`` are the two line spreads of its map, each sample's share of the line's light, at ``coordinates_mm`` from the
-    centre of the map, which lies ``displacement_mm`` from the common origin."""
+    centre of the map, which lies ``displacement_mm`` from the common origin. A line read from its ``pupil`` alone (``mtf_only``)
+    has no map: neither."""
 
     evidence: dict[str, Any]
     coordinates_mm: np.ndarray | None = None
@@ -288,7 +289,7 @@ class LineSpread:
     def otf(self, frequencies: np.ndarray) -> np.ndarray:
         """Both directions at the requested frequencies, about the common origin."""
 
-        assert self.coordinates_mm is not None and self.distributions is not None and self.displacement_mm is not None
+        assert self.displacement_mm is not None and (self.pupil is not None or self.distributions is not None)
         own = self.pupil.transfer(frequencies)[0] if self.pupil is not None else [
             map_transfer(line, self.coordinates_mm, self.half_mm, frequencies, aspect) for line, aspect in zip(self.distributions, self.aspects, strict=True)]
         return np.stack([np.exp(-2j * math.pi * frequencies * shift) * transfer for shift, transfer in zip(self.displacement_mm, own, strict=True)])
@@ -488,7 +489,8 @@ class Spectrum:
         frequencies = (np.linspace(0.0, cutoff, steps + 1) if request.frequencies_cyc_per_mm is None else
                        np.asarray(request.frequencies_cyc_per_mm, dtype=float))
         arrays[prefix + "frequencies_cyc_per_mm"] = frequencies.tolist()
-        resolved = frequencies <= min(line["mtf_nyquist_cyc_per_mm"] for line in lit)
+        # (a line read from its pupil alone, without a map, limits no frequency)
+        resolved = frequencies <= min((line["mtf_nyquist_cyc_per_mm"] for line in lit if "mtf_nyquist_cyc_per_mm" in line), default=math.inf)
         if not resolved.any():
             unavailable("BEYOND_NYQUIST", "all requested frequencies exceed the shared PSF sampling limit")
             self.missing = None  # (the image itself needs no frequency)
