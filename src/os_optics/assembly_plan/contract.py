@@ -82,6 +82,7 @@ from .._vendor.shared_contracts.common.hashes import (HashProfile, HashRef, Sha2
 from .._vendor.shared_contracts.common.identifiers import BuildVersion, ComponentKey, InstanceKey
 from .._vendor.shared_contracts.common.text import check_author_text
 from .._vendor.shared_contracts.design_catalog.optical_catalog import CatalogVersion
+from .._vendor.shared_contracts.optical_design.configuration import ConfigurationId
 from .._vendor.shared_contracts.optical_design.dof import DOF_AXIS_ORDER, DofAxisV1, DofControlIntentV1
 from .._vendor.shared_contracts.optical_design.optical_model import DesignIntentV1
 from .._vendor.shared_contracts.optical_design.workspace import OperationId
@@ -581,6 +582,10 @@ def _sorted_unique(values: tuple[Any, ...]) -> bool:
 class ProjectBindingV1(StrictContractModel):
     project_hash: HashRef = Field(description="osc1 hash of the bound Project (subject 'project').")
     design_intent: DesignIntentV1
+    configuration_id: ConfigurationId | None = Field(
+        default=None, description="The configuration of a Project with configurations this plan mounts: the bound Project is "
+                                  "that configuration's Project (configured(id)). Absent for a Project of its own and for "
+                                  "a plan of a Project's base geometry (CONFIGURATION_NOT_SELECTED).")
 
     @model_validator(mode="after")
     def _ref(self) -> ProjectBindingV1:
@@ -1613,6 +1618,8 @@ class PlanCallSummaryV1(StrictContractModel):
     op_id: OperationId
     ops: tuple[OpResultV1, ...] = ()
     project_hash: Sha256Digest
+    configuration_id: ConfigurationId | None = Field(default=None, description="The configuration the revision mounts "
+                                                     "(bindings.project.configuration_id), when it records one.")
     project_changed: StrictBool = False
     project_written: str | None = None
     run_freshness: dict[str, Any] | None = Field(default=None, description="local run_freshness result when the Project moved.")
@@ -1673,6 +1680,7 @@ class AssemblyPlanErrorCode(StrEnum):
     PROJECT_REJECTED = "PROJECT_REJECTED"
     CONFIGURATION_NOT_SELECTED = "CONFIGURATION_NOT_SELECTED"
     RUN_HAS_CONFIGURATIONS = "RUN_HAS_CONFIGURATIONS"
+    CONFIGURATION_UNKNOWN = "CONFIGURATION_UNKNOWN"
 
 
 class PlanOpErrorCode(StrEnum):

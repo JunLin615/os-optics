@@ -2231,7 +2231,16 @@ every part is a light source. On the anchor-only path, an explicit `--beam-heigh
 inclusive range is refused before writing a revision (`PROJECT_REJECTED`, with the requested and supported heights).
 The plan of a Project with configurations mounts its base geometry and says so
 (`CONFIGURATION_NOT_SELECTED`); `run-optics` refuses it, and the derive prints the commands that plan one configuration
-from its own run; every printed command comes as `next`, `next_argv` and `next_commands` (per shell), names the
+from its own run. `derive --configuration ID` (`derive_plan(configuration_id=...)`, the `configuration_id` parameter of
+`derive_assembly_plan`) plans configuration `ID` directly: its `configured(ID)` Project, with the whole run of the
+configurations (its `configurations/ID` run is bound) or that configuration's own run; an id the Project does not
+declare, or one for a Project without configurations, is refused with `CONFIGURATION_UNKNOWN`. A plan of one
+configuration records it in its revisions, `bindings.project.configuration_id` (plan schema 1.0, an optional field in
+the plan digest; absent for every other plan, so earlier plans keep their bytes and digests). A derive with
+`--run RUN_DIR/configurations/ID` of that run's own Project records `ID` too; a derive `--from` a plan binding the same
+Project, edits and `run-optics` keep it. The call results and `history.jsonl` lines (`configuration_id`), the CLI
+summaries, `check --json`'s `plan`, the design BOM's `plan` and the purchase BOM report's `source` state it; the purchase
+BOM body does not. Every printed command comes as `next`, `next_argv` and `next_commands` (per shell), names the
 `--catalog` and `--mechanical` files given and repeats the plan's recorded settings. Plan outputs give `next_commands`
 as `{shell: [text, ...]}`, one text per command; `order quote` gives `{shell: text}` for its one command.
 

@@ -296,14 +296,16 @@ def chain_demotion(component: Any, opensci_sku: str, mechanics: Any, kcatalog: K
 
 def derive_plan_content(project: Any, catalog: Any, sources: Any, options: DeriveOptionsV1, from_revision: Any = None,
                         run: Any = None, *, plan_id: str | None = None, revision: int = 1, parent_digest: str | None = None,
-                        kcatalog: KernelCatalog | None = None) -> DeriveOutcome:
+                        kcatalog: KernelCatalog | None = None, configuration_id: str | None = None) -> DeriveOutcome:
     """The decision fields of a derived revision of ``project`` (module docstring).
 
     ``catalog``: the public optical catalog (``PublicOpticalCatalogV2``) the Project's products are in; ``sources``: the
     ``MechanicalSources`` the hardware comes from (``kcatalog``: their kernel catalog, when the caller built it);
     ``options``: the derive options (recorded in the revision); ``from_revision``: an earlier revision whose ids, supply,
     purchase and pins are kept; ``run``: the bound optics run (an ``OpticsRunBindingV1`` payload) or None.
-    ``revision`` / ``parent_digest``: where the revision goes in its plan directory (``directory.py``)."""
+    ``revision`` / ``parent_digest``: where the revision goes in its plan directory (``directory.py``);
+    ``configuration_id``: the configuration of a Project with configurations that ``project`` is the Project of
+    (recorded as ``bindings.project.configuration_id``), or None."""
 
     if not isinstance(project, ProjectDocumentV2):
         project = ProjectDocumentV2.model_validate(project)
@@ -344,7 +346,7 @@ def derive_plan_content(project: Any, catalog: Any, sources: Any, options: Deriv
     else:
         builder.anchors_only(request)
     content = builder.content(plan_id=plan_id, revision=revision, parent_digest=parent_digest, sources=sources, run=run,
-                              from_revision=from_revision)
+                              from_revision=from_revision, configuration_id=configuration_id)
     return DeriveOutcome(content=content, derive_findings=tuple(builder.findings), project=project, realization=realization,
                          refusal=refusal, placements=tuple(builder.placements))
 
@@ -984,7 +986,7 @@ class _PlanBuilder(ChainBuilder):
 
     # ---------------------------------------------------------------------------- content
     def content(self, *, plan_id: str | None, revision: int, parent_digest: str | None, sources: Any, run: Any,
-                from_revision: Any) -> dict[str, Any]:
+                from_revision: Any, configuration_id: str | None = None) -> dict[str, Any]:
         mechanical = [] if sources is None else [r.model_dump(mode="json") for r in sources.binding()]
         options = self.options.model_dump(mode="json", by_alias=True, exclude_none=True)
         # (the plan contract's subject of a bound Project is "project")
@@ -996,6 +998,8 @@ class _PlanBuilder(ChainBuilder):
         intent = self.project.design_intent or DesignIntentV1.LAB_ASSEMBLY
         bindings: dict[str, Any] = {"project": {"project_hash": project_ref, "design_intent": intent.value},
                                     "optical_catalog": {"catalog_version": catalog_version}, "mechanical": mechanical}
+        if configuration_id is not None:
+            bindings["project"]["configuration_id"] = configuration_id
         if run is not None:
             bindings["optics_run"] = run.model_dump(mode="json", by_alias=True, exclude_none=True) if hasattr(run, "model_dump") else dict(run)
         new_ids = {i["item_id"] for i in self.items}

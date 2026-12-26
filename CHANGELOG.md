@@ -156,6 +156,14 @@ decision; neither has been done.
   and the JSON surface takes `pattern_files`.
 - **Assembly plans.** `derive --from PLAN` keeps the recorded derive settings (`--no-inherit` to drop them) (#288);
   `os-optics view PLAN --catalog FILE` (#294); the purchase BOM report states `plan_status` and `findings` (#297).
+- **Assembly plans of one configuration** (#148). `assembly plan derive --configuration ID` (`derive_plan(configuration_id=...)`,
+  `json_api.derive_assembly_plan(..., configuration_id=...)`) plans one configuration of a Project with configurations,
+  with the whole `project run` directory or that configuration's run as `--run`; an undeclared id is refused with the new
+  plan error code `CONFIGURATION_UNKNOWN`. The plan contract gains the optional field `bindings.project.configuration_id`
+  (plan schema still 1.0; plans without it keep their bytes and digests), also recorded by a derive with
+  `--run RUN_DIR/configurations/ID`, the printed recovery, and kept by `--from`, edits and `run-optics`. The call result
+  and each `history.jsonl` line, the CLI summaries, `check --json`, the design BOM's `plan` and the purchase BOM report's
+  `source` state `configuration_id` when a plan records one.
 
 ### Fixed
 
