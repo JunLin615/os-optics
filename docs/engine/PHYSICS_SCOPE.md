@@ -4036,7 +4036,7 @@ enters. Each pair of states (a DMD's mirror states, the aperture moments) takes 
 `T_ji = conj(T_ij)`: up to 120 pairs for moments to degree 4, most of them small. Each pair's correlation is taken at the lags its
 weights resolve alone (a transform of the region's pixels plus the largest lag per axis, not twice the pixels), and pairs of one real
 envelope product share one transform. A pair whose `sqrt(P_i P_j)` is a small share of the field's power takes its weights at fewer
-samples, halved while four times that share stays within `1e-3` (at least 64), and the change between its own sample counts enters the
+samples, halved while four times that share stays within `1e-2` (at least 64), and the change between its own sample counts enters the
 error estimate. Over all directions the states are orthogonal (distinct moments of one aperture, or a DMD state's disjoint mirrors), so
 `T_ij = -D_ij` with `D` the positive integral of `(1 - gamma) |F|^2` over every direction (`gamma` zero where evanescent): `|T_ij| <=
 sqrt(D_ii D_jj)`. The pairs of the smallest such bounds are left out while the bounds sum to at most `1e-6` of the integral, and the error

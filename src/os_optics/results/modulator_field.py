@@ -122,7 +122,7 @@ and the samples have enters. Each correlation is taken at those lags alone (``_p
 transform of the region's pixels plus the largest lag per axis, not twice the pixels), and the pairs of one real envelope
 product share one transform. The aperture moments make many pairs (up to 120 at degree 4), most of them small: a pair whose
 ``sqrt(P_i P_j)`` is a small share of the field's power takes its weights at fewer samples (``_pair_zone``: halved while four
-times that share stays within ``NORMALIZATION_PAIR_ZONE_RTOL``, 1e-3), and the change between its own sample counts enters the
+times that share stays within ``NORMALIZATION_PAIR_ZONE_RTOL``, 1e-2), and the change between its own sample counts enters the
 estimate. Over all directions the states are orthogonal, so ``T_ij = -D_ij`` with ``D`` the positive integral of ``(1 - gamma)
 |...|^2`` (``gamma`` zero outside the propagating directions) and ``|T_ij| <= sqrt(D_ii D_jj)``: the pairs of the smallest such
 bounds are left out while their bounds sum to at most ``NORMALIZATION_PAIR_RTOL`` (``1e-6``) of the integral, and the estimate
@@ -1106,9 +1106,10 @@ def _relative(levels: Array) -> float:
 NORMALIZATION_PAIR_RTOL = 1e-6
 #: A pair of states whose integrands are small beside the field's takes its weights at fewer samples per lattice period
 #: (``_pair_zone``): halved while four times the pair's ``sqrt(P_i P_j)`` stays within this share of the states' summed power,
-#: down to ``NORMALIZATION_ZONE_SAMPLES_MIN``. Each halving moves a pair's integral by about four times less than the integral
-#: (and the error estimate takes each pair's own change between its sample counts).
-NORMALIZATION_PAIR_ZONE_RTOL = 1e-3
+#: down to ``NORMALIZATION_ZONE_SAMPLES_MIN``. A pair's error relative to its ``sqrt(P_i P_j)`` grows about fourfold per halving
+#: (at most about 2e-5 at the light's samples for moments to degree 4 at pitches of 2 and 16 wavelengths), so each pair errs by
+#: at most about 2e-7 of the power; the error estimate takes each pair's own change between its sample counts.
+NORMALIZATION_PAIR_ZONE_RTOL = 1e-2
 #: The most samples of normalization weights computed at once (``_pair_sums``: its pairs of envelopes in groups of this many
 #: samples, for memory; each pair's Fourier coefficients are taken from them one pair at a time).
 WEIGHT_GROUP_SAMPLES = 1 << 22
