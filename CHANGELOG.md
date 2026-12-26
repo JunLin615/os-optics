@@ -152,6 +152,13 @@ decision; neither has been done.
   they name (#293).
 - Exporting a lens with a rectangular clear aperture returns a refusal report instead of raising `TypeError` (#355).
 
+### Changed
+
+- **Workspace validations of configurations name their configuration.** `workspace_status` rows and the
+  `workspace_record_validation` reply carry `configuration_id`, the configuration a validation was compared with (`null`
+  for the Project itself). For a Project with configurations, `current_validation` is `null` until every configuration
+  has a `CURRENT` validation, and the new `current_validations` gives the latest one per configuration (#407).
+
 ### Development
 
 - `scripts/dev_wheel.py` builds a wheel from any commit or working tree, with a build record for downstream repositories

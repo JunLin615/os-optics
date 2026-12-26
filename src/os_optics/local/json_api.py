@@ -307,9 +307,11 @@ changes nothing: ``{"ok": False, "error": {"code": "WORKSPACE_OPERATION_REFUSED"
 * ``workspace_export_module(workspace, descriptor)`` -> ``{"ok", "module", "module_digest"}``;
 * ``workspace_run(workspace, options=None, pattern_files=None)`` (``{view_settings, include_files}``) -> ``{"ok", "workspace",
   "workspace_digest", "status", "validation", "summary", "local_validation", "files"?}``;
-  ``workspace_record_validation(workspace, {local_validation, design_projection_hash})`` records a run made elsewhere;
-* ``workspace_status(workspace)`` -> ``{"ok", "status"}`` (validations with ``CURRENT`` / ``HISTORICAL`` freshness and
-  reasons, instances with edited and deleted members and the definitions a replacement keeps, groups, the module);
+  ``workspace_record_validation(workspace, {local_validation, design_projection_hash})`` records a run made elsewhere
+  (-> ``{"ok", "workspace", "workspace_digest", "validation", "freshness", "configuration_id"}``);
+* ``workspace_status(workspace)`` -> ``{"ok", "status"}`` (validations with ``CURRENT`` / ``HISTORICAL`` freshness,
+  reasons and the ``configuration_id`` each was compared with, ``current_validation`` -- with configurations, ``null``
+  until each configuration has a current one -- and ``current_validations`` per configuration, instances with edited and deleted members and the definitions a replacement keeps, groups, the module);
   ``workspace_history(workspace, {op_id, limit})``.
 """
 
