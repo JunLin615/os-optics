@@ -119,6 +119,12 @@ decision; neither has been done.
   unrecorded clear aperture is `OBLIQUE_CLEARANCE_UNVERIFIED` (UNKNOWN). A `move_optic` with `refix: KEEP_HOLE` past the
   holder's slot travel gives `RANGE_EXCEEDED` (was `FIXATION_HOLE_INVALID` / `NOT_ON_SLOT`). So a plan that passed may now
   report errors.
+- **Assembly plan DOF reason and declared optics** (#110). A retained DOF that a compatible mount delivers, but not
+  together with the optic's other retained DOFs, now reads `not_delivered_reason: NOT_COMBINABLE_WITH_OTHER_DOFS` (was
+  `NO_COMPATIBLE_HARDWARE`). A component whose declared optical model does not say where the beam leaves it (no frame,
+  or a unit without ports) gives `DECLARED_OPTIC_BEAM_PATH_UNDEFINED` (UNKNOWN, PLAN_OPTICS; was no finding), so such
+  a plan is `INCOMPLETE` (exit 2). Both values are added to plan schema `os-optics.assembly_plan` 1.0: earlier plans open
+  unchanged, but a revision that states one is refused by 0.15.0 to 0.19.0 (`PLAN_DIR_INCONSISTENT`, exit 66).
 - **Prescription import.** `.zmx` `OBDC`, `SQAP` and `SQOB` are read on surfaces instead of being skipped as
   `SYSTEM_SETTING_NOT_MODELLED` (`SQOB` is refused) (#307, #310). `.len` `AP r` without `CHK` off the stop is accepted with
   `APERTURE_NOT_CHECKED` (#308). `SQAP` on a lens face is now its rectangular clear aperture, so light in the circle of the

@@ -399,6 +399,8 @@ class DofNotDeliveredReasonV1(StrEnum):
     NO_COMPATIBLE_HARDWARE = "NO_COMPATIBLE_HARDWARE"
     HARDWARE_DID_NOT_FIT = "HARDWARE_DID_NOT_FIT"
     SLOT_NOT_ALONG_AXIS = "SLOT_NOT_ALONG_AXIS"
+    #: a compatible mount delivers this DOF, but none delivers it together with the other DOFs the optic retains
+    NOT_COMBINABLE_WITH_OTHER_DOFS = "NOT_COMBINABLE_WITH_OTHER_DOFS"
 
 
 class EnvelopeBasisV1(StrEnum):
@@ -477,6 +479,7 @@ class PlanFindingCodeV1(StrEnum):
     PLACEMENT_BELOW_BOARD = "PLACEMENT_BELOW_BOARD"
     PLACEMENT_OUTSIDE_BOARD = "PLACEMENT_OUTSIDE_BOARD"
     PLACEMENT_ABOVE_HEIGHT_RANGE = "PLACEMENT_ABOVE_HEIGHT_RANGE"
+    DECLARED_OPTIC_BEAM_PATH_UNDEFINED = "DECLARED_OPTIC_BEAM_PATH_UNDEFINED"
 
 
 FindingCode = PlanFindingCodeV1 | AssemblyIssueCodeV1

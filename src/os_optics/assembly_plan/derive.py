@@ -46,8 +46,9 @@ from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from .._vendor.shared_contracts.optical_design.optical_model import DesignIntentV1
 from .contract import (CUSTOMER_TABLE_SKU, CUSTOMER_TABLE_THICKNESS_MM, DISPLAY_TEXT_MAX, PLAN_SCHEMA_ID, PLAN_SCHEMA_VERSION,
                        UNIT_AXIS_TOLERANCE, AssemblyPlanContentV1, AssemblyPlanError, AssemblyPlanErrorCode, ChainLinkKindV1,
-                       DeriveOptionsV1, FindingCheckV1, FindingSourceV1, FindingV1, ItemPrefixV1, ItemRoleV1, MountingV1,
-                       PlanFindingCodeV1, RangeKindV1, SupplyReasonV1, SupplyV1, derived_plan_id, normalize_numbers)
+                       DeriveOptionsV1, DofNotDeliveredReasonV1, FindingCheckV1, FindingSourceV1, FindingV1, ItemPrefixV1,
+                       ItemRoleV1, MountingV1, PlanFindingCodeV1, RangeKindV1, SupplyReasonV1, SupplyV1, derived_plan_id,
+                       normalize_numbers)
 from .findings import FINDING_RULES, kernel_refusal_code, make_finding
 from .chain import ChainPlacement, place_single_chain, replace_chain, slot_offset
 from .interfaces import frame_pose
@@ -68,9 +69,8 @@ COMPONENT_NAMES = {SupplyReasonV1.CUSTOMER_LIGHT_SOURCE: "Customer light source"
 UNRESOLVED_NAMES = {ItemRoleV1.MOUNT: "Mount (no compatible hardware)", ItemRoleV1.POST: "Post (no compatible hardware)",
                     ItemRoleV1.POST_HOLDER: "Post holder (no compatible hardware)"}
 CUSTOMER_TABLE_NAME = "Customer optical table"
-#: The kernel's DOF reasons the plan states as one of its own (``DofNotDeliveredReasonV1``).
-DOF_REASONS = {"NO_COMPATIBLE_HARDWARE": "NO_COMPATIBLE_HARDWARE", "HARDWARE_DID_NOT_FIT": "HARDWARE_DID_NOT_FIT",
-               "SLOT_NOT_ALONG_AXIS": "SLOT_NOT_ALONG_AXIS", "NOT_COMBINABLE_WITH_OTHER_DOFS": "NO_COMPATIBLE_HARDWARE"}
+#: The kernel's DOF reasons the plan states as one of its own (``DofNotDeliveredReasonV1``): each one as it is.
+DOF_REASONS = {reason.value: reason.value for reason in DofNotDeliveredReasonV1}
 #: The range kinds of each kernel DOF mechanism (a two-axis mechanism names the axis of each).
 _MECHANISM_RANGES = {"POST_HEIGHT_CLAMP": RangeKindV1.POST_HEIGHT, "POST_ROTATION_CLAMP": RangeKindV1.POST_ROTATION,
                      "BASE_SLOT_TRAVEL": RangeKindV1.SLOT_TRAVEL, "ROTATION_MOUNT": RangeKindV1.MOUNT_AXIAL_ROTATION}

@@ -113,7 +113,8 @@ os-optics assembly plan derive project.json --configuration config-1 --run RUN_D
 - 放置：你自己放置的每个零件：本体（几何未知时为原点）低于面包板顶面（错误）；原点超出面包板（警告；光源可以放在其旁边）或高于硬件能达到的最高光束高度（警告）；
 - 方案预览包的布局与碰撞检查：零件之间的干涉、零件超出面包板、光束轴被硬件遮挡；
 - 供应与目录：无人提供的零件、OpenSci 不带镜架提供的光学元件、当前目录中缺失的标识；
-- 光学：绑定到方案的光学运行对其 Project 是否仍然有效，以及方案是否安装的是包含配置的 Project 的基础几何。
+- 调整：Project 保留而硬件未提供的每个自由度（`DOF_NOT_DELIVERED`，警告），`details.reason` 为 `NO_COMPATIBLE_HARDWARE`、`HARDWARE_DID_NOT_FIT`、`SLOT_NOT_ALONG_AXIS`，或 `NOT_COMBINABLE_WITH_OTHER_DOFS`（有兼容的镜架提供该自由度，但没有镜架能同时提供它和该光学元件保留的其他自由度）；
+- 光学：绑定到方案的光学运行对其 Project 是否仍然有效，方案是否安装的是包含配置的 Project 的基础几何，以及你自己的零件中声明的光学模型（`optical_models`）没有说明光束从何处离开的每一个（`DECLARED_OPTIC_BEAM_PATH_UNDEFINED`，未知；`details.reason` 为 `FRAME_REQUIRED` 或 `PORTS_REQUIRED`，`details.fields` 给出需要声明的模型字段）。方案只保留该零件的位置，不知道光束经过它之后的路径。请声明模型的 `frame`（组合单元则声明 `ports`），再用 `--from` 重新推导。
 
 发现项指明它涉及的零件或零件对、涉及的接口、发现它的检查及其依据。严重程度决定状态：
 

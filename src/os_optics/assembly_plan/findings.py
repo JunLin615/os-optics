@@ -175,6 +175,11 @@ _PLAN_RULES: dict[PlanFindingCodeV1, FindingRule] = {
         "puts the Project's design +Z axis along lab height. Turn the design in the Project (os-optics project update, op "
         "transform) so its optical axis is horizontal. When details.changes lists BEAM_HEIGHT, a lower --beam-height-mm also "
         "brings it down."),
+    _F.DECLARED_OPTIC_BEAM_PATH_UNDEFINED: _rule(
+        _S.UNKNOWN, (1,), None, (_C.PLAN_OPTICS,),
+        "The optical model this Project declares for the component does not say where the beam leaves it (details.reason, "
+        "details.fields): the beam path past it is not known, so the checks of the parts it reaches are not verified. "
+        "Declare the model's frame, or a unit's ports, in the Project and derive again with --from."),
 }
 
 _ISSUE_SEVERITY: dict[LocalValidationStatusV1, FindingSeverityV1] = {
