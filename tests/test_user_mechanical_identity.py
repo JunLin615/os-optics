@@ -75,6 +75,10 @@ def test_a_user_object_is_refused_where_the_plan_binds_its_file_bytes_and_its_te
     op = [{"op": "pin", "item_id": "mnt-1", "pinned": True}]
     edited = json_api.apply_assembly_plan_ops(head, project_doc, op, as_object, catalog=cat)
     assert not edited["ok"] and edited["error"]["details"]["reason"] == json_api.USER_DOCUMENT_BYTES_REQUIRED
+    for refused in (json_api.assembly_plan_preview(head, project_doc, as_object, catalog=cat),
+                    json_api.assembly_plan_drawing(head, project_doc, as_object, catalog=cat)):
+        assert not refused["ok"] and refused["error"]["code"] == "MECHANICAL_CATALOG_INVALID", refused
+        assert refused["error"]["details"]["reason"] == json_api.USER_DOCUMENT_BYTES_REQUIRED
 
     # the same document as its text (or bytes) keeps the bound identity: no binding change, no rebinding
     as_text = [opensci.read_text(encoding="utf-8"), user.read_text(encoding="utf-8")]

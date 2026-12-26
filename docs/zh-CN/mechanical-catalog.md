@@ -61,7 +61,7 @@ os-optics catalog import public_mechanical_catalog.json
 
 `os-optics catalog mechanical seal FILE --out FILE` 填写 `content_digest`，并像 `--mechanical FILE` 那样检查文档。它把文档写成 osc1 规范字节（紧凑的 JSON，键按顺序排列）。不加 `--out` 时只输出报告。对 OPENSCI 文档或封装后仍无效的文档，退出码为 65；文件无法读取或写入时，退出码为 64。每次修改文档后都要重新封装。
 
-方案按每份 USER 文档确切字节的 SHA-256 绑定它。因此 JSON API 的宿主应以文本或字节传入 USER 文档。以 JSON 对象传入的文档按其规范字节识别，也就是 `seal` 写出的字节。如果方案绑定的是同一 `mechanical_version` 的 USER 文档的其他字节，`check_assembly_plan`、`apply_assembly_plan_ops`、`assembly_plan_preview`、`assembly_plan_drawing` 和 `assembly_plan_bom` 会以 `MECHANICAL_CATALOG_INVALID`（`details.reason` 为 `USER_DOCUMENT_BYTES_REQUIRED`）拒绝该对象，不会重新绑定方案。
+方案按每份 USER 文档确切字节的 SHA-256 绑定它。因此 JSON API 的宿主应以文本或字节传入 USER 文档。以 JSON 对象传入的文档按其规范字节识别，也就是 `seal` 写出的字节。如果方案绑定的是同一 `mechanical_version` 的 USER 文档的其他字节，`check_assembly_plan`、`apply_assembly_plan_ops`、`assembly_plan_preview` 和 `assembly_plan_drawing` 会以 `MECHANICAL_CATALOG_INVALID`（`details.reason` 为 `USER_DOCUMENT_BYTES_REQUIRED`）拒绝该对象，不会重新绑定方案。
 
 用 `--mechanical FILE` 传入。该选项可以重复使用：最多一份 OPENSCI 文档和八份 USER 文档，同一料号不能出现两次。也可以把文件列在 `OS_OPTICS_MECHANICAL_CATALOG` 中，用系统路径分隔符分隔（Windows 为 `;`，其他系统为 `:`）。
 
