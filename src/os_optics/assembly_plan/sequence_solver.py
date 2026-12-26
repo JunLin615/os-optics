@@ -31,7 +31,7 @@ def validate(scene):
                 and all(b[i]<b[i+3] for i in range(3)), 'Bad enclosure')
     owners = {}
     names = [s['name'] for s in steps]
-    require(len(names)==len(set(names)) and all(type(x)==str and x for x in names), 'Duplicate step')
+    require(len(names)==len(set(names)) and all(type(x) is str and x for x in names), 'Duplicate step')
     for s in steps:
         require(name_list(s['members']) and s['members'] and name_list(s['requires']), 'Invalid step arrays')
         require(set(s['requires'])<=set(names)
@@ -44,7 +44,7 @@ def validate(scene):
             owners[item] = s['name']
     require(set(owners)==set(boxes), 'Incomplete assembly')
     for key,i in scene.get('cylinder_axes',{}).items():
-        require(key in boxes and type(i)==int and 0<=i<3,'Bad cylinder')
+        require(key in boxes and type(i) is int and 0<=i<3,'Bad cylinder')
         b=boxes[key]
         widths=[b[j+3]-b[j] for j in range(3) if j!=i]
         require(abs(widths[0]-widths[1])<EPS,'Non-circular housing')
@@ -154,13 +154,13 @@ def measurements(specs,values):
         value=values.get(name)
         op=spec['op']
         expected=spec['target']
-        require(op in ('>','>=','<','==') and (type(expected)==str if op=='==' else number(expected)),
+        require(op in ('>','>=','<','==') and (type(expected) is str if op=='==' else number(expected)),
                 'Invalid measurement rule')
         if value is None:
             results[name]='MISSING'
             continue
         if op=='==':
-            require(type(value)==str and value.strip(),'Invalid designation')
+            require(type(value) is str and value.strip(),'Invalid designation')
             ok=value==expected
         else:
             require(number(value) and value>=0,'Invalid dimension')

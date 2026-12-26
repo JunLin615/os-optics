@@ -15,7 +15,7 @@ from os_optics.assembly_plan.translation_stage_plan import TranslationStagePlann
 from os_optics.local import run_optical_project
 from os_optics.viewer.translation_stage import plan_translation_stage_scene
 from test_mechanical_translation_stage import VARIANTS, catalog_bytes, stage_row
-from test_plan_translation_stage import inputs  # noqa: F401
+from test_plan_translation_stage import inputs as inputs
 
 
 @pytest.fixture

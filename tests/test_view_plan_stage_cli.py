@@ -8,7 +8,7 @@ import numpy as np
 import plan_projection_fixture as fx
 import pytest
 from test_mechanical_translation_stage import VARIANTS, catalog_bytes, stage_row
-from test_plan_stage_binding import adjust, derive, trial  # noqa: F401
+from test_plan_stage_binding import adjust, derive, trial as trial
 from test_plan_translation_stage import inputs  # noqa: F401
 from test_translation_stage_kernel import BOARD, PAYLOAD, stage_sku
 from test_viewer_display_geometry import Assets, _binding, _entry, _part

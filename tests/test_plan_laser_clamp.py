@@ -9,7 +9,7 @@ import pytest
 from os_optics.assembly_plan.laser_clamp_plan import LaserClampPlanner
 from os_optics.cli import main
 from os_optics.local import LocalRunError
-from test_mechanical_laser_clamp import SKU, _bytes, row, trial  # noqa: F401
+from test_mechanical_laser_clamp import SKU, _bytes, row as row, trial as trial
 
 BOARD = "OS-MECH-TEST-BREADBOARD-300X300-M6G25"
 
@@ -19,7 +19,7 @@ def encode(value):
 
 
 @pytest.fixture
-def inputs(trial):  # noqa: F811
+def inputs(trial):
     source = dict(
         instance_id="SRC",
         optical_role="source",
@@ -66,7 +66,7 @@ def test_project_bound_placement_and_bom(inputs):
     assert other["placement"]["holes"] == placement["holes"]
 
 
-def test_reopen_rechecks_content_and_bindings(inputs, trial):  # noqa: F811
+def test_reopen_rechecks_content_and_bindings(inputs, trial):
     mechanical, project, request = inputs
     planner = LaserClampPlanner(mechanical, encode(project), "SRC")
     snapshot = planner.plan(request)

@@ -505,7 +505,7 @@ def check(*, environ: Any = None, timeout: float = EXPLICIT_TIMEOUT_SECONDS) -> 
         check_ = _fetch_manifest(state, remote.manifest_url(_environ(environ)), timeout, conditional=True)
     except CatalogError as exc:
         at = time.time()
-        state = store.update_state(lambda current: _record_failure(current, exc, at))
+        state = store.update_state(lambda current, error=exc: _record_failure(current, error, at))
         return _status(store, state, environ, reachable=False, problems=(exc.as_dict(),))
     state = store.update_state(lambda current: _record_check(current, check_))
     return _status(store, state, environ, reachable=True)
@@ -673,7 +673,7 @@ def _heartbeat(store: CatalogStore, state: StoreState, environ: Any) -> StoreSta
     except CatalogError as exc:
         at = time.time()
         try:
-            return store.update_state(lambda current: _record_failure(current, exc, at))
+            return store.update_state(lambda current, error=exc: _record_failure(current, error, at))
         except CatalogError:  # an unwritable store: the next use checks again
             return replace(state, last_check_error=exc.as_dict())
 

@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from test_mechanical_laser_clamp import SKU, row  # noqa: F401 (pytest fixture)
+from test_mechanical_laser_clamp import SKU, row as row
 
 from os_optics.assembly_plan.kernel.catalog import KBoard, KLaserClamp, KernelCatalog
 from os_optics.assembly_plan.mechanical import LaserClampIdentityV1

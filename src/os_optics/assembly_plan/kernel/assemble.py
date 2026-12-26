@@ -138,7 +138,7 @@ def interface_designations(optic: OpticMechanicsV1, mount: KMount, post: KPost, 
                            board: KBoard) -> dict[str, str]:
     """The interface designation of each link (``OD25.4-SEAT``, ``M4x0.7``, ``OD12.7-POST``, ``M6x1.0-GRID25``)."""
 
-    from .resolve import _fmt, _metric, mount_post_designation, optic_seat_designation
+    from .resolve import _fmt, mount_post_designation, optic_seat_designation
 
     return {"OPTIC_IN_MOUNT": optic_seat_designation(optic, mount),
             "MOUNT_ON_POST": mount_post_designation(mount),

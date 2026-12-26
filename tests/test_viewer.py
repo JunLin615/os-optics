@@ -38,7 +38,7 @@ from os_optics.viewer import (
     view_document,
     view_run,
 )
-from os_optics.viewer.page import ASSETS, asset_bytes, page_files, standalone_html
+from os_optics.viewer.page import ASSETS, asset_bytes, page_files
 from os_optics.viewer.png import read_png_rgb
 from os_optics.viewer.server import LOOPBACK, TOKEN_BYTES
 

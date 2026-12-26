@@ -5,7 +5,7 @@ from math import cos, pi, sin
 import pytest
 
 from os_optics.assembly_plan.kernel import select_translation_stage
-from test_translation_stage_kernel import BOARD, HOLES, PAYLOAD, catalog, solve, stage_sku  # noqa: F401
+from test_translation_stage_kernel import BOARD, HOLES, PAYLOAD, catalog as catalog, solve as solve, stage_sku
 
 
 def _request(**changes):
