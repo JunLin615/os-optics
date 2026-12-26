@@ -78,7 +78,26 @@ A plan made with `--from` keeps the base plan's `plan_id` and item ids; its cont
 
 The printed commands come in three forms: `next` (texts for your default shell), `next_argv` (argument lists, for an Agent that runs them without a shell) and `next_commands` (one list of texts per shell, `posix` and, on Windows, `powershell`; `next_shells` says which shells the `next` texts are for). Replace only `RUN_DIR`, `NEW_PLAN_DIR_<id>`, `NEW_PLAN_DIR` and `DRAWING_DIR` by a directory of your own. In a text from `next` or `next_commands`, use a name or relative path without spaces or quotes, such as `run1` or `runs/zoom`: a placeholder can be the start of a longer argument (`RUN_DIR/configurations/config-1`), and a quoted path there does not stay one argument in Windows PowerShell. For a directory whose path has spaces, replace the placeholder inside the arguments of `next_argv` and run that list without a shell; `preview.zip` and `BOM.json` are written in the current directory. The commands name the `--catalog` and `--mechanical` files you gave and repeat the settings the plan records: the customer table (size, pitch, edge offset, thread and any specified thickness), the beam height, the board-size limit, the time limit and the optics that are still yours (`--customer-owned`; one you later set to OpenSci supply is not repeated). If a recorded setting is invalid, `next_note` identifies it and the commands that need it are omitted. `os-optics view PLAN --catalog FILE` reads the same optical catalog file for that view only, without importing it or changing the active release on this device, so the printed `view` carries the `--catalog` you gave. The PowerShell text of an argument that holds `"` (a JSON `--op`) picks its quoting by the PowerShell edition and `$PSNativeCommandArgumentPassing`, so it runs in Windows PowerShell 5.1 and in PowerShell 7; it also covers an argument that ends with `\` and has a space. When no PowerShell text exists (such an argument holds a line break), every text is for `posix` only and `next_note` says so.
 
-### Optional collision geometry
+### Static collision checks
+
+When sync activates an OpenSci mechanical catalog with schema `1.3`, the solver uses the collision geometry in that catalog automatically.
+
+```bash
+os-optics catalog sync
+os-optics assembly plan derive project.json --out plan
+os-optics assembly plan check plan --json
+```
+
+The plan records the exact mechanical file's SHA-256 as `collision_sha256`. Keep that catalog in the local store to reopen the plan offline. If it is missing, [restore the bound version](mechanical-catalog.md). The Engine rejects separate collision flags for a `1.3` catalog and refuses to downgrade an existing collision-bound `1.3` plan to nominal shapes.
+
+The solver checks candidate supports against other chains, the board edge and nominal beam segments.
+It can try other fixing holes before committing. Only profiles marked `solid` are eligible. The board
+supplies its working area and hole grid. Static screening profiles, unverified profiles and moving stages
+are outside this mode. A derived frame remains a preview assumption. Direct mates still use the support
+interface checks. Results describe the supplied simplified shapes at the chosen poses. Verify physical
+tolerances, motion, fastening and access separately.
+
+#### Earlier mechanical catalogs
 
 For ordinary static supports, give the file and its trusted SHA-256 together. Obtain the hash from
 the independent catalog review. Computing a new hash from an unreviewed file defeats this check.
@@ -88,16 +107,9 @@ os-optics assembly plan derive project.json --out plan --mechanical mechanical.j
 os-optics assembly plan check plan --mechanical mechanical.json --json
 ```
 
-The solver checks candidate supports against other chains, the board edge and nominal beam segments.
-It can try other fixing holes before committing. Only profiles marked `solid` are eligible. The board
-supplies its working area and hole grid. Static screening profiles, unverified profiles and moving stages
-are outside this mode. A derived frame remains a preview assumption. Direct mates still use the support
-interface checks. Results describe the supplied simplified shapes at the chosen poses. Verify physical
-tolerances, motion, fastening and access separately.
-
 The file must match one mechanical document. The summary and revision record `collision_sha256`.
 Reopen, edit, check and derive with `--from` reuse the saved geometry. To replace it during derivation,
-supply a new verified pair. Missing or changed evidence blocks replay. A fresh derivation without either
+supply a new verified pair. Missing or changed evidence blocks replay. A fresh derivation with a `1.0`–`1.2` catalog and neither
 argument keeps the built-in nominal shapes. Read the overall plan state and findings, including
 `SUPPORTS_COLLIDE`, even when the separate preview layout check passes.
 
@@ -109,7 +121,7 @@ argument keeps the built-in nominal shapes. Read the overall plan state and find
 | `plan.json` | a copy of the newest revision (the head) |
 | `projects/<hash>.json` | every Project a revision is bound to |
 | `mechanical/<sha256>.json` | copies of your own mechanical documents, so the plan reopens offline |
-| `collision/<sha256>.json` | copies of the pinned collision files for offline checks |
+| `collision/<sha256>.json` | copies of separately supplied collision files for older catalogs only |
 | `runs/<hash>.json` | the Local Validation record of each bound optics run |
 | `history.jsonl` | the journal: one line per derive, edit or rebind, with its op id |
 

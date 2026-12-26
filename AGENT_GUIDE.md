@@ -55,12 +55,17 @@ os-optics assembly plan bom plan --purchase --out bom.json
 os-optics order quote bom.json
 ```
 
-For a static support plan with reviewed collision geometry, add
-`--collision FILE --collision-sha256 VERIFIED_SHA256` and its matching `--mechanical FILE`.
-Use the pin from independent review. Keep the bound directory intact. Check the overall status
-after every edit. A passing preview alone can miss a clearance conflict in a detailed support.
-Use `--require-check` on edits to refuse new errors or unknown results. Use the [assembly plan
-guide](docs/en/assembly-plan.md#optional-collision-geometry) for scope and recovery.
+Run `os-optics catalog sync` and inspect `mechanical.outcome` and `mechanical.schema_version`.
+For schema `1.3`, derive uses the catalog's embedded geometry automatically. Only `solid`
+parts qualify for ordinary static support selection. Record the returned `collision_sha256`
+and keep that mechanical version for rechecks. If the task requires collision checking, verify
+that the plan has a pin before reporting the result. With earlier schemas, use a matching
+`--mechanical FILE` and `--collision FILE --collision-sha256 VERIFIED_SHA256` from independent
+review when available.
+
+Check the overall status after every edit. A passing preview alone can miss a clearance conflict
+in a detailed support. Use `--require-check` on edits to refuse new errors or unknown results.
+See [static collision checks](docs/en/assembly-plan.md#static-collision-checks) for scope and recovery.
 
 A plan with findings is still written. Read `status.state` (`READY`,
 `READY_WITH_WARNINGS`, `INCOMPLETE`, `HAS_ERRORS`; exit 0, 0, 2, 1) and each finding's

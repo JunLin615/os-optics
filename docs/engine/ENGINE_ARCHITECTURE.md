@@ -127,7 +127,16 @@ the placement, classified optic and hardware ids by role, or `add_anchor` with t
 [The derivation tests](../../tests/test_derive.py) compare rebuilt chains with the original plan for both resolved
 and unresolved hardware.
 
-### Optional static collision profiles
+### Static collision profiles
+
+Schema `1.3` embeds `mode`, `quality`, `bounds_mm` and `bodies` under each OPENSCI identity's
+`collision` field. The role comes from the identity kind. `MechanicalSources` loads the profiles
+during catalog resolution. The plan pins the entire document's SHA-256 in `collision_sha256`.
+A plan using this schema reopens against that same document, with no separate collision file.
+The kernel restricts static support choices to `solid` profiles. Checks and previews reject
+a mismatched binding. See [embedded geometry tests](../../tests/test_plan_embedded_collision.py).
+
+#### Separate files for schemas 1.0 through 1.2
 
 [The loader](../../src/os_optics/assembly_plan/collision.py) accepts bounded UTF-8 JSON with
 `schema` set to `assembly.collision/1`, the byte hash `mechanical_sha256`, a reviewed source

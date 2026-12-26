@@ -78,7 +78,24 @@ os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --ru
 
 打印的命令有三种形式：`next`（你的默认 shell 的文本）、`next_argv`（参数列表，供不经 shell 运行的 Agent 使用）和 `next_commands`（每个 shell 一组文本：`posix`，在 Windows 上还有 `powershell`；`next_shells` 说明 `next` 的文本适用于哪些 shell）。只需把 `RUN_DIR`、`NEW_PLAN_DIR_<id>`、`NEW_PLAN_DIR` 和 `DRAWING_DIR` 换成你自己的目录。在 `next` 或 `next_commands` 的文本中，使用不含空格和引号的名称或相对路径，例如 `run1` 或 `runs/zoom`：占位符可能是更长参数的开头（`RUN_DIR/configurations/config-1`），在那里加引号的路径在 Windows PowerShell 中不会保持为一个参数。目录路径含空格时，在 `next_argv` 的参数中替换占位符，并不经 shell 运行该列表；`preview.zip` 和 `BOM.json` 写在当前目录。这些命令带上你给出的 `--catalog` 和 `--mechanical` 文件，并重复方案记录的设置：客户光学平台（尺寸、孔距、边距、螺纹和指定的厚度）、光束高度、面包板尺寸上限、时间限制，以及仍归你所有的光学元件（`--customer-owned`；之后改为 OpenSci 供货的不会重复）。如果记录的设置无效，`next_note` 会指出该设置，并省略依赖它的命令。`os-optics view PLAN --catalog FILE` 只为这次查看读取同一个光学目录文件，不会导入它，也不会改变本设备的当前版本，因此打印的 `view` 带上你给出的 `--catalog`。含 `"` 的参数（JSON `--op`）的 PowerShell 文本按 PowerShell 版本和 `$PSNativeCommandArgumentPassing` 选择引号写法，因此在 Windows PowerShell 5.1 和 PowerShell 7 中都能运行；以 `\` 结尾且含空格的参数也是如此。没有 PowerShell 文本时（这样的参数含换行），所有文本只适用于 `posix`，`next_note` 会说明。
 
-### 可选的简化碰撞模型
+### 静态装配的简化碰撞检查
+
+同步并启用 `1.3` 版 OpenSci 机械目录后，求解器自动使用目录内的碰撞几何。
+
+```bash
+os-optics catalog sync
+os-optics assembly plan derive project.json --out plan
+os-optics assembly plan check plan --json
+```
+
+方案将整份机械目录的 SHA-256 记为 `collision_sha256`。保留本地目录即可离线重开方案。缺少目录时，可[恢复方案绑定的版本](mechanical-catalog.md)。引擎拒绝用外部碰撞文件覆盖 `1.3` 目录，也不允许已绑定该版本的方案退回名义几何。
+
+求解器在选孔时检查支撑链之间的间距、板边界和名义光路，发生冲突时可尝试其他孔位。
+只有标为 `solid` 的型号参与普通求解。面包板提供可用范围和孔位。仅供初筛的型号、未验证型号及运动台不参与此模式。
+推导基准保留为预览假设。正常配合沿用支撑接口检查。结论只描述简化几何在给定姿态下的情况，
+公差、运动、锁紧和工具空间需要单独验证。
+
+#### 旧版机械目录
 
 普通静态支撑链可以同时指定碰撞文件和独立校验提供的 SHA-256。请使用已审核的校验值。
 如果直接从待检查文件重新计算校验值，就无法识别文件被替换的情况。
@@ -88,15 +105,10 @@ os-optics assembly plan derive project.json --out plan --mechanical mechanical.j
 os-optics assembly plan check plan --mechanical mechanical.json --json
 ```
 
-求解器在选孔时检查支撑链之间的间距、板边界和名义光路，发生冲突时可尝试其他孔位。
-只有标为 `solid` 的型号参与普通求解。面包板提供可用范围和孔位。仅供初筛的型号、未验证型号及运动台不参与此模式。
-推导基准保留为预览假设。正常配合沿用支撑接口检查。结论只描述简化几何在给定姿态下的情况，
-公差、运动、锁紧和工具空间需要单独验证。
-
 碰撞文件必须匹配一份机械目录。摘要和修订记录保存 `collision_sha256`。
 重新打开、编辑、检查及使用 `--from` 重新推导时会复用随方案保存的几何。
 更新几何时，在推导命令中同时传入新文件和审核值。证据缺失或改变会阻止重放。
-新建方案时两项均不传，沿用内置名义几何。即使预览布局通过，仍需查看方案总状态和 `SUPPORTS_COLLIDE` 等发现项。
+用 `1.0` 至 `1.2` 目录新建方案时，两项均不传则沿用内置名义几何。即使预览布局通过，仍需查看方案总状态和 `SUPPORTS_COLLIDE` 等发现项。
 
 ## 方案目录
 
@@ -106,7 +118,7 @@ os-optics assembly plan check plan --mechanical mechanical.json --json
 | `plan.json` | 最新修订版（头版本）的副本 |
 | `projects/<hash>.json` | 修订版所绑定的每个 Project |
 | `mechanical/<sha256>.json` | 你自己的机械文档的副本，使方案可离线重新打开 |
-| `collision/<sha256>.json` | 随方案保存的碰撞模型副本，供离线检查 |
+| `collision/<sha256>.json` | 只在旧版目录单独传入碰撞文件时保存的副本 |
 | `runs/<hash>.json` | 每次绑定的光学运行的本地验证记录 |
 | `history.jsonl` | 日志：每次推导、编辑或重新绑定一行，带操作 ID |
 
