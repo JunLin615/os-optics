@@ -24,7 +24,7 @@ def test_the_plan_methods_are_registered_assembly_methods():
     described = json_api.capabilities()["json_api_methods"]
     for name in METHODS:
         assert described[name]["category"] == "assembly", name
-    assert described["derive_assembly_plan"]["parameters"] == ["project", "mechanical", "options", "run"]
+    assert described["derive_assembly_plan"]["parameters"] == ["project", "mechanical", "options", "run", "configuration_id"]
     assert described["apply_assembly_plan_ops"]["required"] == ["plan", "project", "ops", "mechanical"]
 
 

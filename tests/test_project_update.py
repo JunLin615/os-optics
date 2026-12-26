@@ -250,7 +250,8 @@ def test_capabilities_name_the_operations_warnings_and_freshness():
     assert caps["project_ops"]["error_codes"] == ["PROJECT_OP_INVALID", "PROJECT_REJECTED", "PROJECT_CHANGED"]
     assert caps["check_warnings"] == ["TARGET_INVALID", "TARGET_PARAMETER_INVALID", "UNKNOWN_SOURCE_REFERENCE", "TARGET_UNIT_MISMATCH",
                                       "SOURCE_WAVELENGTH_OUTSIDE_COMPONENT_BAND", "FRAME_SYMMETRY_DERIVED", "DESIGN_GEOMETRY_EXTENDED",
-                                      "INPUT_NOT_SIMULATED", "CONFIGURATION_MOVES_FIXED_DOF"]
+                                      "INPUT_NOT_SIMULATED", "CONFIGURATION_MOVES_FIXED_DOF",
+                                      "SYSTEM_APERTURE_AXIS_MISMATCH"]
     assert caps["run_freshness"]["states"] == ["CURRENT", "HISTORICAL", "UNDETERMINED"]
     assert "targets" in caps["results"]["queries"]
 

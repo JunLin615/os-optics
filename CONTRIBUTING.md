@@ -101,7 +101,9 @@ External contributions retain maintainer review. Publication needs separate auth
 
 Link a relevant issue if available and describe the behavior that changed.
 
-Owner-authorized Developers can [manage issues within their assignment](AGENTS.md#github-issues) without further approval.
+Owner-authorized Developers can [decide architecture and technical versions](AGENTS.md#developer-authority)
+and [manage issues within their assignment](AGENTS.md#github-issues) without further approval.
+Release numbering and publication require separate authorization.
 
 ## Choose the checks
 

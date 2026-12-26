@@ -206,12 +206,15 @@ def test_budget_exhaustion_names_its_cause_and_scope_with_no_blanket_known_zero(
     targets = (_target("lit", maximum=1.0), _target("dark", observation_id="D", maximum=1.0))
     project_ = ProjectSnapshot(components=(_laser_beam(),), observations=(_plane_t(), _off_axis_plane()), targets=targets)
     result = run(project_, numerical=CFG.model_copy(update={"max_trace_steps": 1}))
-    _answers(result, execution="PARTIAL", aggregate="UNKNOWN", indeterminate=("lit", "dark"))
+    # the stop names no blanket known zero: the lit plane stays open above; the off-axis plane is a known zero only
+    # because no light the budget stopped can reach it, not because the budget ran out
+    _answers(result, execution="PARTIAL", aggregate="UNKNOWN", met=("dark",), indeterminate=("lit",))
     execution = result.outcome.execution
     assert execution.termination.value == "BUDGET_EXHAUSTED" and execution.budgets.exhausted == ("max_trace_steps",)
     assert execution.budgets.limits["max_trace_steps"] == 1 and execution.budgets.untraced_power_W == pytest.approx(P)
     dark = _plane(result, "D")
-    assert dark.quantity_state.value == "UNKNOWN" and dark.total_power_W != 0.0 and not dark.power_complete
+    assert dark.quantity_state.value == "KNOWN_ZERO" and dark.total_power_W == 0.0 and dark.power_complete
+    assert dark.power_upper_bound_W == 0.0 and not dark.value_basis
     # (the lit plane: its traced value is the lower end of its power; what the budget left out may cross it again, so the
     # upper end is open and the entry names the budget and the path it stopped)
     lit = _plane(result)
@@ -221,7 +224,7 @@ def test_budget_exhaustion_names_its_cause_and_scope_with_no_blanket_known_zero(
     assert entry.kind.value == "LOWER_BOUND" and (omitted.part.value, omitted.code, omitted.upper) == ("BUDGET", "MAX_PATHS", None)
     assert omitted.at and all(place.startswith("path:") for place in omitted.at)
     by_id = {t.target_id: t for t in result.targets}
-    assert by_id["dark"].value is None
+    assert by_id["dark"].value == 0.0 and by_id["dark"].assessment.value == "MET" and "MAX_PATHS" not in by_id["dark"].issue_codes
     assert by_id["lit"].value == lit.total_power_W and by_id["lit"].value_basis["value"].kind.value == "LOWER_BOUND"
     assert "MAX_PATHS" in {i.code.value for i in result.issues}
 

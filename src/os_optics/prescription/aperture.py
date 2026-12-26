@@ -44,7 +44,7 @@ def validate_aperture(project: ProjectDocumentV2, imported: PrescriptionImport) 
         return None
     # The marginal ray is that of the axial field. A design that uses sections of its mirrors serves the fields beside the axis,
     # so there it is the ray of the first field the file states.
-    sectioned = any(s.is_section for s in rx.surfaces)
+    sectioned = rx.sections_leave_axis
     axial, source = (project, project.components[0]) if sectioned else _axial(project)
     ray = f"marginal ray of field {source.instance_id}" if sectioned else 'axial marginal ray'
     first = _trace(axial, source, definition, _RIM_FRACTION)
@@ -62,6 +62,14 @@ def validate_aperture(project: ProjectDocumentV2, imported: PrescriptionImport) 
     if conflict is None:
         return None  # the declared pupil traverses every interface: nothing to state
     label, model, reason = conflict
+    clipping = next((s for s in rx.surfaces if s.label == label), None)
+    if reason not in _STRUCTURAL and clipping is not None and clipping.is_section and not clipping.is_mirror:
+        # A lens face that passes light through a rectangle or a part beside its vertex clips a circular pupil by design.
+        imported.report.setdefault('warnings', []).append(ImportWarning(
+            'APERTURE_NOT_SAMPLED', f'the {ray} at the declared entrance pupil radius {radius:g} mm {reason} source surface {label} '
+            f'({model}), whose clear aperture is a rectangle or lies beside its vertex, and the declared pupil is a circle on the '
+            "object's axis: the face passes the part of that pupil it covers", where).as_dict())
+        return None
     if reason in _STRUCTURAL:
         raise refuse(E.UNSUPPORTED_FEATURE,
                      f'The primary-wavelength {ray} at entrance pupil radius {radius:g} mm {reason} '

@@ -835,9 +835,10 @@ class _SurfaceReader:
         return Move(label, where, (to_mm(values["decenter_x"], self.unit), to_mm(values["decenter_y"], self.unit), Decimal(0)),
                     (values["tilt_x"], values["tilt_y"], values["tilt_z"]), _flag(row, "tilts_first")), to_mm(values["thickness"], self.unit)
 
-    def aperture(self, row: _Row, mirror: bool, stop: bool) -> dict:
+    def aperture(self, row: _Row, mirror: bool) -> dict:
         """The clear aperture as ``IrSurface`` fields: ``semi_diameter``, or a rectangle by its half widths, about the vertex or
-        beside it, and a mirror's central hole."""
+        beside it (on a mirror, a lens face or an aperture stop in air; ``lowering`` refuses it on a plane in air that is no stop),
+        and a mirror's central hole."""
 
         half = tuple(self.length(row, c, row.positive(c)) for c in APERTURE_COLUMNS[:2])
         centre = tuple(self.length(row, c, row.number(c)) or Decimal(0) for c in APERTURE_COLUMNS[2:4])
@@ -857,9 +858,6 @@ class _SurfaceReader:
             found = {"clear_semi_diameter_mm": self.length(row, "semi_diameter", clear) or Decimal(0)}
         if any(centre):
             found["aperture_center_mm"] = centre
-        if ("aperture_center_mm" in found or "clear_half_widths_mm" in found) and not mirror and not stop:
-            column = next(c for c in APERTURE_COLUMNS[:4] if row.raw(c) != "")
-            row.problems.add(E.UNSUPPORTED_FEATURE, "a rectangular or decentred clear aperture is read on a mirror or an aperture stop in air", row.at(column))
         if hole is not None:
             if not mirror:
                 row.problems.add(E.UNSUPPORTED_FEATURE, "only a mirror can have a central hole", row.at("hole_semi_diameter"))
@@ -1050,7 +1048,7 @@ class _SurfaceReader:
                 thickness = None
         mirror = row.raw("material").upper() in MIRROR_NAMES
         stop = label.upper() in STOP_LABELS or _flag(row, "stop")
-        aperture = self.aperture(row, mirror, stop)
+        aperture = self.aperture(row, mirror)
         mechanical = row.positive("mech_semi_diameter")
         coating_raw = row.raw("coating").upper()
         coating = None if coating_raw in UNCOATED_WORDS else CoatingRef(coating_raw, row.at("coating"))

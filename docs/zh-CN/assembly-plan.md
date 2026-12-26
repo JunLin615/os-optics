@@ -57,10 +57,11 @@ os-optics assembly plan derive project.json --out plan --customer-table 600 450 
 - `PLACEMENT_BELOW_BOARD`（错误）：零件本体低于面包板顶面。本体取目录产品的设计几何，或 Project 为该零件声明的几何（`optical_models`）。放在面包板旁边的零件最低可以到面包板底面。`details.below_by_mm` 从本体最低点算起，`details.body_z_mm` 给出本体的高度范围。几何未知的零件按原点判断（`details.judged_by` 为 `BODY` 或 `ORIGIN`）。
 - `PLACEMENT_OUTSIDE_BOARD`（警告）：零件原点在面包板之外。光源可以放在面包板旁边。
 - `PLACEMENT_ABOVE_HEIGHT_RANGE`（警告）：零件原点高于面包板硬件能达到的最高光束高度。
+- `OPTICAL_AXIS_VERTICAL`（信息；不改变状态）：`details.items` 中零件的光轴（局部 +Z）在机械策略的水平容差内竖直，例如沿 +Z 导入的处方。`details.items` 列出其中前 16 个及其 `optical_axis_lab`，`details.items_total` 给出总数。这类零件仍按其所在位置检查，因此在高度范围内直立的透镜组为 `READY`。`details.turn_axis`、`details.turn_angle_deg`、`details.turn_pivot_mm` 和 `details.translation_mm` 是下文 `PROJECT_POSE` 做法针对你的 Project 的数值。整个设计沿该轴排列时再使用它们。`details.left_behind` 列出这次转动不会移动的内容：`system_aperture_addresses` 为 Project 声明的每个系统孔径（`system_aperture`、`configurations/<id>/system_aperture`），`configuration_ids` 为自行给出位姿的配置；每个列表最多列出前 8 项，`system_apertures_total` 和 `configurations_total` 给出总数。摘要不列出信息类发现项：用 `os-optics assembly plan show plan --json` 查看。
 
 `details.changes` 列出能消除各发现项的改动：
 
-- `PROJECT_POSE`：在 Project 中转动或移动设计，然后重新推导。对于沿 +Z 排列的导入设计，先转动四分之一圈使光轴水平，再向下移动，使光轴位于设计 z = 0（方案把它放在面包板以上 `--beam-height-mm` 处）：`os-optics project update project.json --ops turn.json -o project.json`，其中 `turn.json` 为 `[{"op": "transform", "selector": {"ids": ["SRC1", "SRC2", "M1", "M2"]}, "rotation": {"axis": [1, 0, 0], "angle_deg": 90}, "pivot": "selection_centroid"}, {"op": "transform", "selector": {"ids": ["SRC1", "SRC2", "M1", "M2"]}, "translation_mm": [0, 0, -H]}]`（列出所有部件），然后运行 `os-optics assembly plan derive project.json --from plan`。绕零件分布所沿的水平轴转动（光源沿 X 偏开的望远镜取 `[1, 0, 0]`），这样分布仍保持水平。`H` 是转动前各零件原点设计 z 的平均值：绕其质心转动后，光轴仍在这一高度。如果零件本体在光轴以下的部分超过光束高度，它仍会低于面包板顶面；
+- `PROJECT_POSE`：在 Project 中转动或移动设计，然后重新推导。对于沿 +Z 排列的设计（例如导入的处方），先转动四分之一圈使光轴水平，再向下移动，使光轴位于设计 z = 0（方案把它放在面包板以上 `--beam-height-mm` 处）。`OPTICAL_AXIS_VERTICAL` 给出你的 Project 所需的数值。运行 `os-optics project update project.json --ops turn.json -o project.json`，其中 `turn.json` 为 `[{"op": "transform", "selector": {"ids": ["SRC1", "SRC2", "M1", "M2", "image"]}, "rotation": {"axis": [1, 0, 0], "angle_deg": 90}, "pivot": {"point_mm": [XC, YC, H]}}, {"op": "transform", "selector": {"ids": ["SRC1", "SRC2", "M1", "M2", "image"]}, "translation_mm": [0, 0, -H]}]`，然后运行 `os-optics assembly plan derive project.json --from plan`。列出所有部件以及所有未附着在部件上的观察面（这里是像面 `image`），这样它们之间的相对位置不变。转动不会移动其他内容。系统孔径总是把入瞳放在垂直于设计 Z 的平面上，因此任何转动都无法带上它：当 `details.left_behind.system_aperture_addresses` 不为空时，在同一个 `turn.json` 中为每个地址加入 `{"op": "set_value", "address": ADDRESS, "value": null}`，并保留直立的 Project 用于 `os-optics project pupil`、冷光阑、处方导出和热扫描。如果转动后的 Project 仍保留系统孔径，`os-optics project check` 会给出警告 `SYSTEM_APERTURE_AXIS_MISMATCH`，这些分析会拒绝它或不能描述它。`details.left_behind.configuration_ids` 中各配置自行给出的位姿也保持不动：按同样的运动转动它们（在 `configurations/<id>/component_poses/<instance_id>/nominal_pose` 处 `set_value`），或者对直立的 Project 制定方案。绕零件分布所沿的水平轴转动（`details.turn_axis`：光源沿 X 偏开的望远镜取 `[1, 0, 0]`），这样分布仍保持水平。转动中心 `[XC, YC, H]` 是各零件原点的平均值（`details.turn_pivot_mm`）。随后移动 `[0, 0, -H]`（`details.translation_mm`），使它们的平均高度位于设计 z = 0。如果零件本体在光轴以下的部分超过光束高度，它仍会低于面包板顶面；
 - `BEAM_HEIGHT`（仅当单独改变光束高度就能消除该发现项、且不会引起相反的发现项时列出）：`os-optics assembly plan derive project.json --from plan --beam-height-mm H`；
 - `BOARD`（仅当某块目录面包板重新居中后能容纳方案的硬件和你所放置零件的原点（光源除外）并留足边距时列出；该面包板可以大于 `--max-board-size-mm`）：`os-optics assembly plan edit plan --op '{"op": "set_board", "opensci_sku": "SKU", "recentre": true}'`；
 - `CUSTOMER_TABLE`（仅当每边不超过 32000 mm 的平台能容纳它们时列出；`details.customer_table_min_size_mm` 给出能容纳它们的尺寸，其中留有让安装硬件对准平台孔位的余量）：`os-optics assembly plan derive project.json --from plan --customer-table X Y`。
@@ -79,6 +80,14 @@ os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --ru
 ```
 
 用 `--from` 推导的方案保留基础方案的 `plan_id` 和条目 ID，其 `content_digest` 不同。配置运行把每个配置的运行放在 `RUN_DIR/configurations/<id>`，旁边是它运行的 `project.json`：把该目录作为 `--run`。整个运行目录作为方案的运行会被拒绝（`RUN_HAS_CONFIGURATIONS`，退出码 65），其 `details.next` 给出每个配置的目录，并重复被拒绝命令的设置、`--plan-id`、`--tolerance`、`--catalog` 和 `--mechanical`。
+
+也可以直接为某一配置推导方案：`derive project.json --configuration config-1` 按该配置的几何（其元件位姿，与 `project run --configuration config-1` 运行的相同）推导方案；此时 `--run` 可以是整个 `RUN_DIR`（绑定其中 `configurations/config-1` 的运行），也可以是该配置自己的运行。Project 未声明的配置 ID，或对不含配置的 Project 使用 `--configuration`，会被拒绝（`CONFIGURATION_UNKNOWN`，退出码 65）；`RUN_DIR` 中没有该配置已完成的运行时，以 `RUN_HAS_CONFIGURATIONS` 拒绝。
+
+```bash
+os-optics assembly plan derive project.json --configuration config-1 --run RUN_DIR --from plan --out plan-config-1
+```
+
+某一配置的方案在每个修订版中记录该配置（`bindings.project.configuration_id`）；用上面打印的命令，从 `RUN_DIR/configurations/<id>/project.json` 加 `--run RUN_DIR/configurations/<id>` 推导的方案也会记录。用 `--from` 从绑定同一 Project 的方案推导时保留其配置，编辑和 `run-optics` 也保留。`derive`、`show`、`check` 和 `edit` 的摘要、`check --json` 的 `plan`、每条 `history` 记录、设计 BOM 的 `plan` 以及采购 BOM 报告的 `source` 都以 `configuration_id` 给出该配置；采购 BOM 本身（`order quote` 发送的请求体）不含它。独立 Project 的方案、基础几何的方案以及在此字段之前写入的方案没有 `configuration_id`，重新打开时不变，digest 也相同。
 
 打印的命令有三种形式：`next`（你的默认 shell 的文本）、`next_argv`（参数列表，供不经 shell 运行的 Agent 使用）和 `next_commands`（每个 shell 一组文本：`posix`，在 Windows 上还有 `powershell`；`next_shells` 说明 `next` 的文本适用于哪些 shell）。只需把 `RUN_DIR`、`NEW_PLAN_DIR_<id>`、`NEW_PLAN_DIR` 和 `DRAWING_DIR` 换成你自己的目录。在 `next` 或 `next_commands` 的文本中，使用不含空格和引号的名称或相对路径，例如 `run1` 或 `runs/zoom`：占位符可能是更长参数的开头（`RUN_DIR/configurations/config-1`），在那里加引号的路径在 Windows PowerShell 中不会保持为一个参数。目录路径含空格时，在 `next_argv` 的参数中替换占位符，并不经 shell 运行该列表；`preview.zip` 和 `BOM.json` 写在当前目录。这些命令带上你给出的 `--catalog` 和 `--mechanical` 文件，并重复方案记录的设置：客户光学平台（尺寸、孔距、边距、螺纹和指定的厚度）、光束高度、面包板尺寸上限、时间限制，以及仍归你所有的光学元件（`--customer-owned`；之后改为 OpenSci 供货的不会重复）。如果记录的设置无效，`next_note` 会指出该设置，并省略依赖它的命令。`os-optics view PLAN --catalog FILE` 只为这次查看读取同一个光学目录文件，不会导入它，也不会改变本设备的当前版本，因此打印的 `view` 带上你给出的 `--catalog`。含 `"` 的参数（JSON `--op`）的 PowerShell 文本按 PowerShell 版本和 `$PSNativeCommandArgumentPassing` 选择引号写法，因此在 Windows PowerShell 5.1 和 PowerShell 7 中都能运行；以 `\` 结尾且含空格的参数也是如此。没有 PowerShell 文本时（这样的参数含换行），所有文本只适用于 `posix`，`next_note` 会说明。
 
@@ -145,7 +154,8 @@ os-optics assembly plan check plan --mechanical mechanical.json --json
 - 放置：你自己放置的每个零件：本体（几何未知时为原点）低于面包板顶面（错误）；原点超出面包板（警告；光源可以放在其旁边）或高于硬件能达到的最高光束高度（警告）；
 - 方案预览包的布局与碰撞检查：零件之间的干涉、零件超出面包板、光束轴被硬件遮挡；
 - 供应与目录：无人提供的零件、OpenSci 不带镜架提供的光学元件、当前目录中缺失的标识；
-- 光学：绑定到方案的光学运行对其 Project 是否仍然有效，以及方案是否安装的是包含配置的 Project 的基础几何。
+- 调整：Project 保留而硬件未提供的每个自由度（`DOF_NOT_DELIVERED`，警告），`details.reason` 为 `NO_COMPATIBLE_HARDWARE`、`HARDWARE_DID_NOT_FIT`、`SLOT_NOT_ALONG_AXIS`，或 `NOT_COMBINABLE_WITH_OTHER_DOFS`（有兼容的镜架提供该自由度，但没有镜架能同时提供它和该光学元件保留的其他自由度）；
+- 光学：绑定到方案的光学运行对其 Project 是否仍然有效，方案是否安装的是包含配置的 Project 的基础几何，以及你自己的零件中声明的光学模型（`optical_models`）没有说明光束从何处离开的每一个（`DECLARED_OPTIC_BEAM_PATH_UNDEFINED`，未知；`details.reason` 为 `FRAME_REQUIRED` 或 `PORTS_REQUIRED`，`details.fields` 给出需要声明的模型字段）。方案只保留该零件的位置，不知道光束经过它之后的路径。请声明模型的 `frame`（组合单元则声明 `ports`），再用 `--from` 重新推导。
 
 发现项指明它涉及的零件或零件对、涉及的接口、发现它的检查及其依据。严重程度决定状态：
 
@@ -271,7 +281,7 @@ os-optics order quote bom.json
 | 1 | 完成；方案 `HAS_ERRORS`（修订版或输出已写入；`derive` 仍会写出方案） |
 | 2 | 完成；方案 `INCOMPLETE`（`draw`：诊断图） |
 | 64 | 用法错误，或文件无法读取或写入 |
-| 65 | 命令因无效的 Project 或操作、缺少机械目录、`run-optics` 遇到 `CONFIGURATION_NOT_SELECTED`、`--run` 遇到 `RUN_HAS_CONFIGURATIONS` 或绘图被拒绝而停止。绘图拒绝包括 `PLAN_HAS_FINDINGS`、`DRAWING_NOTHING_TO_DIMENSION`、`PLAN_USER_HARDWARE_NOT_PROJECTABLE` 和未加 `--diagnostic` 时布局检查未通过。不会写入新修订版或图纸。打开方案时可能恢复 `plan.json`。 |
+| 65 | 命令因无效的 Project 或操作、缺少机械目录、`run-optics` 遇到 `CONFIGURATION_NOT_SELECTED`、`--run` 遇到 `RUN_HAS_CONFIGURATIONS`、`derive --configuration` 遇到 `CONFIGURATION_UNKNOWN` 或绘图被拒绝而停止。绘图拒绝包括 `PLAN_HAS_FINDINGS`、`DRAWING_NOTHING_TO_DIMENSION`、`PLAN_USER_HARDWARE_NOT_PROJECTABLE` 和未加 `--diagnostic` 时布局检查未通过。不会写入新修订版或图纸。打开方案时可能恢复 `plan.json`。 |
 | 66 | 方案目录不一致 |
 | 70 | os-optics 内部错误 |
 

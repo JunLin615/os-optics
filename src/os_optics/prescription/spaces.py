@@ -26,7 +26,7 @@ _MIN_MARGIN_MM = Decimal(1)
 def _margin(surface: IrSurface) -> Decimal:
     """How far the body goes on past the object or image plane (mm): beyond the rim of a hemispherical face."""
 
-    return max(_MIN_MARGIN_MM, surface.clear_semi_diameter_mm)
+    return max(_MIN_MARGIN_MM, surface.clear_reach_mm)
 
 
 def launch_distance_mm(rx: Prescription) -> Decimal:
@@ -39,7 +39,7 @@ def _object_reach(rx: Prescription, distance: Decimal) -> Decimal:
     """The half width the object space needs at the plane the light starts on: the object heights, or the width of the light
     that meets the first face inside its clear aperture at the largest field angle."""
 
-    clear = rx.surfaces[0].clear_semi_diameter_mm
+    clear = rx.surfaces[0].clear_reach_mm  # (an aperture beside the vertex: out to its farthest point)
     size = max(((x * x + y * y).sqrt() for x, y in rx.fields), default=Decimal(0))
     if rx.field_type == "height":
         return max(clear, size)
@@ -88,7 +88,7 @@ def enclosed(rx: Prescription, problems: ProblemList) -> Prescription:
         way = -1 if sum(s.is_mirror for s in rx.surfaces) % 2 else 1  # (against +Z after an odd number of mirrors)
         margin = way * _margin(last)
         inside = last.thickness_mm if last.thickness_mm * way > 0 else Decimal(0)  # (a virtual image is not in the body)
-        end = _plane(IMAGE_SPACE_END, last, max(last.clear_semi_diameter_mm, rx.image_semi_diameter_mm or Decimal(0)),
+        end = _plane(IMAGE_SPACE_END, last, max(last.clear_reach_mm, rx.image_semi_diameter_mm or Decimal(0)),
                      last.thickness_mm - inside - margin, None)
         rx = replace(rx, surfaces=(*rx.surfaces[:-1], replace(last, thickness_mm=inside + margin), end))
     return rx

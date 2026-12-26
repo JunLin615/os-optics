@@ -11,6 +11,7 @@ from plan_helpers import MECHANICAL, USER_MECHANICAL, catalog
 from test_mechanical_translation_stage import VARIANTS, stage_row
 from test_plan_cli import run
 from test_plan_collision import SOURCE, box, encode, example, sha
+from test_plan_configuration_selection import run as zoom_cli, zoom  # noqa: F401
 from test_plan_cube_seat import add_mount
 
 from os_optics import assembly_plan as ap
@@ -41,6 +42,28 @@ def document():
 
 def packed(doc):
     return canonical_mechanical_bytes(seal_mechanical_document(doc))
+
+
+def test_configuration_selection_and_rederive_keep_embedded_collision_binding(zoom, tmp_path):  # noqa: F811
+    mechanical = tmp_path / "embedded.json"
+    mechanical.write_bytes(packed(document()))
+    directory = tmp_path / "selected"
+    pin = sha(mechanical.read_bytes())
+
+    def invoke(*args):
+        code, result = zoom_cli("assembly", "plan", *args, "--mechanical", str(mechanical), mechanical=False)
+        assert code == 0, result
+        summary = result["plan"] if args[0] == "check" else result
+        assert summary["configuration_id"] == "config-1"
+        assert summary["collision_sha256"] == pin
+        return result
+
+    invoke("derive", zoom.project_file, "--configuration", "config-1", "--run", str(zoom.run), "--out", str(directory))
+    invoke("check", str(directory), "--json")
+    configured = zoom.run / "configurations" / "config-1" / "project.json"
+    invoke("derive", str(configured), "--from", str(directory))
+    invoke("check", str(directory), "--json")
+    assert not (directory / "collision").exists()
 
 
 def test_import_then_plan_reopen_edit_and_rederive_without_files(empty_catalog_store, tmp_path, monkeypatch):

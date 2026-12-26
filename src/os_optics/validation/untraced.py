@@ -100,6 +100,7 @@ from ..optics.rays.hits import SurfaceHit
 from ..optics.rays.records import TurnedShare
 from ..scene.model import Scene
 from .resonance import ReturnGains
+from .stopped_light import stop_charges as stop_charges_of
 from .turned_light import Arrival, TurnedLight
 
 #: Hazard kind of a crossing beside the active area whose Gaussian tail on it is not negligible.
@@ -167,7 +168,12 @@ WITHHELD_BY_WORK = "_withheld_by_work"
 #: across the plane in a finished analysis, one per cause (``ReturnGains.return_causes``: a pair, a closed path, a stack, the
 #: folds of a solid): the key is the prefix and the clause.
 RETURN_CAUSE = "_return_cause:"
-#: The ``PlaneReach`` entries that are no hazard kind (and every key that starts with ``RETURN_CAUSE``).
+#: The prefix of the ``PlaneReach`` entries (not hazard kinds) that charge a line's light a budget stopped only where it may
+#: reach the plane (``validation/stopped_light.py``): the key is the prefix and the ledger kind (``PATH_LIMIT``,
+#: ``INTERACTION_LIMIT``), the value the power of that kind still charged to the plane, in place of the ledger's whole
+#: (``stop_charges``).
+STOP_CHARGED = "_stop_charged:"
+#: The ``PlaneReach`` entries that are no hazard kind (and every key that starts with ``RETURN_CAUSE`` or ``STOP_CHARGED``).
 _NOT_KINDS = frozenset({ROOT_SUM, FAINT_ROOT, FAINT_POWER, FAINT_ONCE, IRRADIANCE_ROOT, WITHHELD_BY_WORK})
 
 #: Probe power that leaves the model's knowledge: it may reach any plane.
@@ -461,6 +467,7 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
     (``ObservationResult.followed_light``), in the order the reach adds them. ``turned_light``: the scene's, shared with the
     rated surfaces (``turned_arrivals``)."""
     observation_ids, counted = list(observation_ids), list(counted)
+    shared = turned_light
     # (plane, line) -> its contributions as (kind, where it left the traced beam, traced path, power, how it meets the plane)
     listed: dict[tuple[str, LineKey], list[tuple[str, str | None, str | None, float, str]]] = {}
 
@@ -641,6 +648,10 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
                                   **{RETURN_CAUSE + cause: 1.0 for cause in causes}}
         if per_line:
             reach[oid] = per_line
+    # (the light a budget stopped, charged only to the planes it may reach: validation/stopped_light.py)
+    for oid, lines in stop_charges_of(trace, scene, library, cfg, observation_ids, turned_light or shared).items():
+        for line, kinds in lines.items():
+            reach.setdefault(oid, {}).setdefault(line, {}).update({STOP_CHARGED + kind: power for kind, power in kinds.items()})
     return reach, issues
 
 
@@ -663,8 +674,22 @@ def hazards(reach: PlaneReach | None, observation_id: str | None, lines: Iterabl
     per_line = reach[observation_id]
     for line in lines:
         for kind, power in per_line.get(line, {}).items():
-            if kind not in _NOT_KINDS and not kind.startswith(RETURN_CAUSE):
+            if kind not in _NOT_KINDS and not kind.startswith((RETURN_CAUSE, STOP_CHARGED)):
                 out[kind] = out.get(kind, 0.0) + power
+    return out
+
+
+def stop_charges(reach: PlaneReach | None, observation_id: str | None, lines: Iterable[LineKey]) -> dict[LineKey, dict[str, float]]:
+    """Per line of ``lines``: the power of each kind of its light a budget stopped that is still charged to ``observation_id``
+    (``STOP_CHARGED``), where some of it cannot reach the plane; a line or kind not listed keeps its ledger's whole power."""
+    out: dict[LineKey, dict[str, float]] = {}
+    if not reach or observation_id is None or observation_id not in reach:
+        return out
+    for line in lines:
+        found = {kind[len(STOP_CHARGED):]: power for kind, power in reach[observation_id].get(line, {}).items()
+                 if kind.startswith(STOP_CHARGED)}
+        if found:
+            out[line] = found
     return out
 
 

@@ -62,7 +62,8 @@ from .sampled_light import sampled_at_plane
 from .scattered_light import scattered_at_plane
 from .superposition import superpositions
 from .untraced import (DIFFRACTED_BEAM, PAST_ACTIVE_AREA, PROBE_BUDGET, TURNED_LIGHT, TURNED_LIGHT_RETURNING, PlaneReach, faint_once_sum,
-                       faint_power_sum, hazards, probe_budget_capped_action, probe_budget_raisable, return_causes, withheld_by_work)
+                       faint_power_sum, hazards, probe_budget_capped_action, probe_budget_raisable, return_causes, stop_charges,
+                       withheld_by_work)
 
 Array = NDArray[np.float64]
 
@@ -647,7 +648,7 @@ def plane_fate(obs: ObservationResult, lines, cfg: NumericalConfig, reach: Plane
     keys = [(line.source_id, line.spectral_index) for line in lines]
     return line_fate(lines, cfg, hazards(reach, obs.observation_id, keys), faint_W=faint_power_sum(reach, obs.observation_id, keys),
                      withheld_by_work=withheld_by_work(reach, obs.observation_id, keys),
-                     returns=return_causes(reach, obs.observation_id, keys))
+                     returns=return_causes(reach, obs.observation_id, keys), charged=stop_charges(reach, obs.observation_id, keys))
 
 
 def complete_power_by_wavelength(observations: list[ObservationResult], budget: PowerBudget,

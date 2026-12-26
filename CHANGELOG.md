@@ -72,6 +72,15 @@ decision; neither has been done.
   whose left-out light may be held by total internal reflection gets no upper bound (`EXPOSURE_BOUND_WITHHELD`, cause
   `LIGHT_HELD_IN_LENS`), so some ratings that were decided become `INDETERMINATE` or `CONDITIONS_NOT_VERIFIED`. The
   `exposures` and `power-ratings` exports gain `local_model_applicability` and `model_scope_issue_codes` (#344).
+- **Plane-faced solids the fold analysis does not take** (#31). A plane-faced element whose planes may close a walk
+  through three or more of them and that the fold analysis does not take -- two or more body media (a cemented compound
+  prism, a Glan prism), a crystal body, faces that bound no one convex body (an L, U or chevron, two plates in one
+  element), a body side or index it cannot tell, a source inside or a grating face -- is now a closed return: no surface
+  its left-out light reaches has an exposure upper bound, and the `CLOSED_RETURN_NOT_BOUNDED` notice gives why in
+  `solid_fold_reasons` (`SEVERAL_BODY_MEDIA`, `CRYSTAL_BODY`, `NOT_ONE_CONVEX_BODY`, `BODY_SIDE_UNDETERMINED`,
+  `BODY_INDEX_UNKNOWN`, `SOURCE_INSIDE_BODY`, `GRATING_FACE`). Before, its faces kept bounds that left its internal folds
+  out. Rows of planes (a cemented stack, a Wollaston or Rochon prism) keep their bounds; for tilted planes in a row, that
+  those bounds hold every internal fold is not shown (#420). The exposure model text says so.
 - **Model scope marks** (#336, #344, #345, #402, #404). Rays an analysis traces itself (imaging, ghosts, through-focus,
   fields) are judged against the elements' published ranges: a number they carry outside a range is `OUT_OF_MODEL_SCOPE`.
   Findings on sampled light mark only the planes behind the element. Numbers computed with a coating held at its single
@@ -86,6 +95,10 @@ decision; neither has been done.
   an interval (was `UNKNOWN`), and the plane's `power_by_wavelength` row gives the established power with `complete: false`.
 - **Fluorescence and Raman samples** (#346). A lens before a sample no longer fails the Project with
   `SAMPLE_EXCITATION_NOT_KNOWN`: the excitation lies between two ends and every emission reading is a lower bound.
+- **Light a budget stopped** (#56). A beam the interaction limit or the trace budget stops is counted only on the planes
+  its light may reach, so a plane it cannot reach keeps its known value or known zero (was undecided on every plane). A
+  branch the path budget refuses, a line not launched, and every scene with a scattering medium are unchanged, and so is a
+  stop whose light may enter a crystal that generates a second harmonic (the harmonic's own coatings are not bounded).
 - **Two-beam pairs** (#401, #405). Behind ideal or tabulated thin lenses, Faraday rotators and gratings,
   `phase_difference_rad` and `combined_power_collinear_W` are stated on the thin-element path (was `PHASE_UNDEFINED`). Where
   both beams take the same orders of a grating, the estimate adds the groove phase between their hit points (#405), which
@@ -106,9 +119,16 @@ decision; neither has been done.
   unrecorded clear aperture is `OBLIQUE_CLEARANCE_UNVERIFIED` (UNKNOWN). A `move_optic` with `refix: KEEP_HOLE` past the
   holder's slot travel gives `RANGE_EXCEEDED` (was `FIXATION_HOLE_INVALID` / `NOT_ON_SLOT`). So a plan that passed may now
   report errors.
+- **Assembly plan DOF reason and declared optics** (#110). A retained DOF that a compatible mount delivers, but not
+  together with the optic's other retained DOFs, now reads `not_delivered_reason: NOT_COMBINABLE_WITH_OTHER_DOFS` (was
+  `NO_COMPATIBLE_HARDWARE`). A component whose declared optical model does not say where the beam leaves it (no frame,
+  or a unit without ports) gives `DECLARED_OPTIC_BEAM_PATH_UNDEFINED` (UNKNOWN, PLAN_OPTICS; was no finding), so such
+  a plan is `INCOMPLETE` (exit 2). Both values are added to plan schema `os-optics.assembly_plan` 1.0: earlier plans open
+  unchanged, but a revision that states one is refused by 0.15.0 to 0.19.0 (`PLAN_DIR_INCONSISTENT`, exit 66).
 - **Prescription import.** `.zmx` `OBDC`, `SQAP` and `SQOB` are read on surfaces instead of being skipped as
-  `SYSTEM_SETTING_NOT_MODELLED` (`SQAP` on a lens face gives `APERTURE_SHAPE_NOT_MODELLED`; a non-zero `OBDC` there and
-  `SQOB` are refused) (#307, #310). `.len` `AP r` without `CHK` off the stop is accepted with `APERTURE_NOT_CHECKED` (#308).
+  `SYSTEM_SETTING_NOT_MODELLED` (`SQOB` is refused) (#307, #310). `.len` `AP r` without `CHK` off the stop is accepted with
+  `APERTURE_NOT_CHECKED` (#308). `SQAP` on a lens face is now its rectangular clear aperture, so light in the circle of the
+  face's semi-diameter beside the rectangle is stopped (it passed with `APERTURE_SHAPE_NOT_MODELLED` before) (#57).
 - **Customer tables** (#289). A table with a side above 32 000 mm is refused (`MAX_TABLE_SIZE_MM`); larger tables that
   failed now derive.
 - **Samples named as fields** (#385, #393). A sample's emission named in `fields` of `results ghosts`, `results imaging` or
@@ -128,6 +148,9 @@ decision; neither has been done.
 - **SFR on pixels** (#299). A sensor-imaging request with `detector` reports `sfr` per field.
 - **Tilted and off-axis prescriptions** (#307, #308, #310, #312). Coordinate breaks, mirrors, decentres, tilts and off-axis
   sections import from `.zmx`, `.seq`, `.len` and the CSV table.
+- **Apertures on lens faces** (#57). A rectangular clear aperture or one beside the vertex on a lens face imports from
+  `.zmx` (`SQAP`, `OBDC`), `.seq` (`REX`, `REY`, `ADX`, `ADY`), `.len` (a special aperture) and the CSV table; the lens
+  keeps its round body and passes light only through that part of the face.
 - **Media** (#350, #353). A source may lie inside an element (`medium`), and lens files with an object or image space other
   than air import.
 - **Glass search** (#322). `catalog materials --nd MIN MAX --vd MIN MAX`; every material shows `n_d` and `v_d`.
@@ -139,6 +162,27 @@ decision; neither has been done.
   and the JSON surface takes `pattern_files`.
 - **Assembly plans.** `derive --from PLAN` keeps the recorded derive settings (`--no-inherit` to drop them) (#288);
   `os-optics view PLAN --catalog FILE` (#294); the purchase BOM report states `plan_status` and `findings` (#297).
+- **Assembly plans of one configuration** (#148). `assembly plan derive --configuration ID` (`derive_plan(configuration_id=...)`,
+  `json_api.derive_assembly_plan(..., configuration_id=...)`) plans one configuration of a Project with configurations,
+  with the whole `project run` directory or that configuration's run as `--run`; an undeclared id is refused with the new
+  plan error code `CONFIGURATION_UNKNOWN`. The plan contract gains the optional field `bindings.project.configuration_id`
+  (plan schema still 1.0; plans without it keep their bytes and digests), also recorded by a derive with
+  `--run RUN_DIR/configurations/ID`, the printed recovery, and kept by `--from`, edits and `run-optics`. The call result
+  and each `history.jsonl` line, the CLI summaries, `check --json`, the design BOM's `plan` and the purchase BOM report's
+  `source` state `configuration_id` when a plan records one.
+- **Vertical optical axes in assembly plans** (#145; plan checks 1.2.0). The plan finding code `OPTICAL_AXIS_VERTICAL`
+  (INFO, the whole plan, check `PLAN_LAYOUT`) lists the design items the plan does not mount whose optical axis stands
+  vertical in the lab, as in a prescription imported along +Z, with the numbers of the `PROJECT_POSE` recipe for the
+  Project (`turn_axis`, `turn_angle_deg`, `turn_pivot_mm`, `translation_mm`) and what that turn leaves behind
+  (`left_behind`: the declared system apertures, which stay perpendicular to design Z and are to be removed from the
+  turned Project, and the configurations that state poses of their own). It changes no status, so an upright lens
+  stack stays `READY`, but `status.counts.info` and the finding list of such a plan grow by one when it is checked again.
+  The messages of the placement findings are unchanged, so stored revisions still open. The documented recipe now turns
+  the free observation planes too, uses the mean of the component origins as an explicit pivot and removes the system
+  aperture. `project check` (and `project update`'s check) gains the advisory warning `SYSTEM_APERTURE_AXIS_MISMATCH`
+  (also in `capabilities` `check_warnings`): a declared system aperture that a Gaussian-beam field source does not
+  propagate along, as after such a turn, which the pupil analyses, the cold stop, prescription export and the thermal sweep
+  do not describe. A Project whose field sources propagate towards +Z, as every imported one, gets no new warning.
 
 ### Fixed
 
@@ -151,6 +195,9 @@ decision; neither has been done.
   reports its own changed items (#295). Plan refusals repeat `--plan-id` and `--tolerance`, and notes quote the commands
   they name (#293).
 - Exporting a lens with a rectangular clear aperture returns a refusal report instead of raising `TypeError` (#355).
+- Every JSON API method answers an exception it does not document as `INTERNAL_ERROR` with the exception's `type`
+  (through `json_api.call_method`; `run_results` and `configurations_comparison` also when called directly), as the
+  command line's exit 70 does, instead of raising it to the host (#45).
 - The `cavity` and `thermal` rows of `os-optics capabilities` name the `pattern_files` and `pattern_dir` arguments their
   entry points take (#416). A grating order's groove path adds its three components in index order, the same bits on
   every Python, as its description says; the built-in `sum` compensated them from Python 3.12 (#413).
@@ -171,6 +218,9 @@ decision; neither has been done.
 
 - `scripts/dev_wheel.py` builds a wheel from any commit or working tree, with a build record for downstream repositories
   (#276, #281).
+- The checks of `tests/test_hygiene.py` pass again on main: the quarter turn of the `PROJECT_POSE` recipe, the decimals of a
+  `SYSTEM_APERTURE_AXIS_MISMATCH` warning's beam axes and the floor share of followed stopped light are named, documented
+  module constants, and the degree of an aperture moment is added without the built-in `sum`. No result changes.
 
 ## 0.19.0
 

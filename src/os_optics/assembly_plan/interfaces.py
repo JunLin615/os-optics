@@ -20,11 +20,14 @@ supply and agreement with its Project, recomputed on every write and every ``pla
   item the layout check does not hold (an anchor, a component, an optic without a complete chain) against the board: its
   declared body, else its origin, below the board top (``PLACEMENT_BELOW_BOARD``), its origin outside the board
   rectangle, a light source excepted (``PLACEMENT_OUTSIDE_BOARD``), or above the mechanical policy's highest beam height
-  (``PLACEMENT_ABOVE_HEIGHT_RANGE``), each with the changes that can clear it (``details.changes``).
+  (``PLACEMENT_ABOVE_HEIGHT_RANGE``), each with the changes that can clear it (``details.changes``); the same items whose
+  optical axis is vertical in the lab (``OPTICAL_AXIS_VERTICAL``, INFO, the whole plan, with the numbers of the
+  ``PROJECT_POSE`` recipe that lays the design horizontal at the beam height, and what that turn leaves behind).
 * PLAN_SUPPLY: an optic OpenSci supplies unmounted (``OPENSCI_SUPPLIED_UNMOUNTED``), an item nobody supplies
   (``UNRESOLVED_SUPPLY``).
 * PLAN_OPTICS: each optic and component placed where its Project puts it through the plan frame, and the same design
-  instances in both (``PLAN_PROJECT_MISMATCH``); a Project that declares configurations is planned on its base geometry
+  instances in both (``PLAN_PROJECT_MISMATCH``); a component whose declared optical model does not say where the beam
+  leaves it, which the plan places as a position-only anchor (``DECLARED_OPTIC_BEAM_PATH_UNDEFINED``); a Project that declares configurations is planned on its base geometry
   (``CONFIGURATION_NOT_SELECTED``, whole plan, with the configurations whose component poses the base equals).
 
 Pure: reads the revision and its ``PlanContext`` only.
@@ -41,7 +44,7 @@ from .._vendor.shared_contracts.assembly_preview.validation import AssemblyIssue
 from .contract import (CUSTOMER_TABLE_SKU, MAX_TABLE_SIZE_MM, AssemblyPlanContentV1, ChainLinkKindV1, FindingBasisV1, FindingCheckV1,
                        FindingSourceV1, FindingV1, ItemIdentityKindV1, ItemRoleV1, MountingV1, PlanFindingCodeV1, PlanItemV1, RangeKindV1,
                        SettingKindV1, SupplyReasonV1, SupplyV1)
-from .declared import component_geometry
+from .declared import component_geometry, declared_optic
 from .designations import same_board_thread
 from .findings import make_finding
 from .kernel import Incidence, KBoard, KHolder, KMount, KPost, oblique_clearance, oblique_status, rotation_seat, table_board
@@ -68,6 +71,9 @@ CLOSURE_TOLERANCE_MM = 2e-6
 INTRUSION_TOLERANCE_MM = 1e-6
 #: Decimals of the incidence, offset and clearance an oblique-clearance finding states (deg / mm).
 OBLIQUE_DECIMALS = 3
+#: The turn (deg) the ``PROJECT_POSE`` recipe of ``OPTICAL_AXIS_VERTICAL`` states (``project_pose_turn``): a quarter turn,
+#: which lays a design whose optical axis is vertical in the lab horizontal.
+PROJECT_POSE_TURN_DEG = 90.0
 
 _I = PlanFindingCodeV1
 
@@ -692,6 +698,69 @@ def _placement_findings(content: AssemblyPlanContentV1, board: KBoard | None, ch
     return out
 
 
+#: The vertical items an OPTICAL_AXIS_VERTICAL finding lists (``items_total`` counts them all); the list stays within the
+#: finding details' size limit.
+VERTICAL_ITEM_LIST_MAX = 16
+#: The system aperture addresses and the configurations each list of an OPTICAL_AXIS_VERTICAL finding's ``left_behind``
+#: names (its totals count them all).
+LEFT_BEHIND_LIST_MAX = 8
+
+
+def project_pose_turn(project: Any) -> dict[str, Any]:
+    """The ``PROJECT_POSE`` recipe that lays a design built along design Z horizontal at the beam height, as the
+    ``OPTICAL_AXIS_VERTICAL`` finding states it: a quarter turn (``turn_angle_deg`` 90) about the horizontal design axis
+    ``turn_axis`` (X or Y) the component origins are spread along most, X on a tie, so that spread stays horizontal, with
+    the mean of the component origins as ``turn_pivot_mm``; then a move by ``translation_mm`` ``(0, 0, -H)``, ``H`` the
+    pivot's height, which puts the mean height of the origins at design z = 0, where the plan puts the beam height. Both
+    apply to every component and every observation plane not attached to a component (an attached one follows it).
+
+    A ``transform`` moves those poses and nothing else, so the recipe also names what it leaves behind (``left_behind``,
+    each list the first ``LEFT_BEHIND_LIST_MAX``, with its total): ``system_aperture_addresses``, the Project addresses of
+    every declared system aperture (``system_aperture``, ``configurations/<id>/system_aperture``), whose entrance pupil
+    the contract keeps perpendicular to design Z, so no turn can carry it: the turned Project removes each (``set_value``
+    ``null``), and the pupil analyses, the cold stop, prescription export and the thermal sweep stay with the upright
+    Project (``project check`` warns ``SYSTEM_APERTURE_AXIS_MISMATCH`` while one is left); and ``configuration_ids``, the
+    configurations that state component or observation poses of their own, which keep them (turn those by the same rigid
+    motion too, or plan the upright Project)."""
+
+    origins = [tuple(float(v) for v in c.nominal_pose.position_mm) for c in project.components]
+    spread = [max(p[k] for p in origins) - min(p[k] for p in origins) for k in (0, 1)]
+    turn_axis = [0.0, 1.0, 0.0] if spread[1] > spread[0] + PLACEMENT_TOLERANCE_MM else [1.0, 0.0, 0.0]
+    pivot = [sum(p[k] for p in origins) / len(origins) for k in range(3)]
+    configurations = tuple(getattr(project, "configurations", None) or ())
+    apertures = (["system_aperture"] if getattr(project, "system_aperture", None) is not None else []) + [
+        f"configurations/{c.configuration_id}/system_aperture" for c in configurations if c.system_aperture is not None]
+    posed = [c.configuration_id for c in configurations if c.component_poses or c.observation_poses]
+    left = {"system_aperture_addresses": apertures[:LEFT_BEHIND_LIST_MAX], "system_apertures_total": len(apertures),
+            "configuration_ids": posed[:LEFT_BEHIND_LIST_MAX], "configurations_total": len(posed)}
+    return {"turn_axis": turn_axis, "turn_angle_deg": PROJECT_POSE_TURN_DEG, "turn_pivot_mm": pivot, "translation_mm": [0.0, 0.0, -pivot[2]],
+            "left_behind": left}
+
+
+def _vertical_axis_findings(content: AssemblyPlanContentV1, chains: list[ResolvedChain], context: Any) -> list[FindingV1]:
+    """OPTICAL_AXIS_VERTICAL (INFO, the whole plan): the design items the layout check does not hold (as for the placement
+    findings) whose optical axis (local +Z) is vertical in the lab within the policy's horizontal tolerance, as for a
+    prescription imported along +Z, with the ``PROJECT_POSE`` recipe that lays the design horizontal (``project_pose_turn``)."""
+
+    tolerance = context.kcatalog.policy.horizontal_tolerance
+    complete = {chain.optic.item_id for chain in chains if chain.complete}
+    vertical = []
+    for item in content.items:
+        if item.design_instance_id is None or item.placement is None or item.item_id in complete:
+            continue
+        pose = pose_of(item)
+        assert pose is not None
+        axis = rotate(pose.rotation, (0.0, 0.0, 1.0))
+        if abs(axis[2]) >= 1.0 - tolerance:
+            vertical.append({"item_id": item.item_id, "optical_axis_lab": list(snap_vec(axis))})
+    if not vertical or not context.project.components:
+        return []
+    vertical.sort(key=lambda entry: entry["item_id"])
+    details = {"items": vertical[:VERTICAL_ITEM_LIST_MAX], "items_total": len(vertical), **project_pose_turn(context.project),
+               "beam_height_mm": float(content.frame.translation_mm[2]), "changes": ["PROJECT_POSE"]}
+    return [_finding(_I.OPTICAL_AXIS_VERTICAL, (), FindingCheckV1.PLAN_LAYOUT, details=details)]
+
+
 # ------------------------------------------------------------------------------------------------ supply / catalogs / optics
 
 
@@ -785,8 +854,21 @@ def _nominal(pose: Any) -> Pose:
     return Pose(tuple(float(v) for v in pose.position_mm), tuple(float(v) for v in pose.quaternion_wxyz))  # type: ignore[arg-type]
 
 
+def _declared_exit_finding(item: PlanItemV1, project: Any, component: Any) -> FindingV1 | None:
+    """DECLARED_OPTIC_BEAM_PATH_UNDEFINED of a design item whose Project component uses a declared optical model that
+    does not say where the beam leaves it (``declared.declared_optic``: ``FRAME_REQUIRED`` / ``PORTS_REQUIRED``)."""
+
+    optic = declared_optic(project, component)
+    if optic is None or optic.beam_path_undefined is None:
+        return None
+    return _finding(_I.DECLARED_OPTIC_BEAM_PATH_UNDEFINED, (item.item_id,), FindingCheckV1.PLAN_OPTICS,
+                    details={"instance_id": component.instance_id, "reason": optic.beam_path_undefined,
+                             "fields": [optic.missing_field]})
+
+
 def project_findings(content: AssemblyPlanContentV1, project: Any) -> list[FindingV1]:
     """PLAN_PROJECT_MISMATCH: pose or instance disagreement between the plan's design items and their Project.
+    DECLARED_OPTIC_BEAM_PATH_UNDEFINED: a design item's declared optical model does not say where the beam leaves it.
     CONFIGURATION_NOT_SELECTED (the whole plan): the Project declares configurations, and the plan mounts its base
     geometry (``configuration_details``)."""
 
@@ -808,6 +890,10 @@ def project_findings(content: AssemblyPlanContentV1, project: Any) -> list[Findi
             out.append(_finding(_I.PLAN_PROJECT_MISMATCH, (item.item_id,), FindingCheckV1.PLAN_OPTICS,
                                 details={"instance_id": instance, "reason": "POSE_DIFFERS",
                                          "plan_position_mm": list(pose.position), "project_position_mm": list(expected.position)}))
+        if component is not None:
+            undefined = _declared_exit_finding(item, project, component)
+            if undefined is not None:
+                out.append(undefined)
     for instance in sorted(set(components) - seen):
         out.append(_finding(_I.PLAN_PROJECT_MISMATCH, (), FindingCheckV1.PLAN_OPTICS,
                             details={"instance_id": instance, "reason": "NOT_IN_PLAN"}))
@@ -901,6 +987,7 @@ def plan_findings(content: AssemblyPlanContentV1, context: Any) -> list[FindingV
     out += _fixation_findings(chains, board, content.board_item_id)
     out += _intrusion_findings(content, chains)
     out += _placement_findings(content, board, chains, context)
+    out += _vertical_axis_findings(content, chains, context)
     unique: dict[str, FindingV1] = {}
     for finding in out:
         unique.setdefault(finding.finding_id, finding)
@@ -908,4 +995,4 @@ def plan_findings(content: AssemblyPlanContentV1, context: Any) -> list[FindingV
 
 
 __all__ = ["ResolvedChain", "board_view", "chain_items", "envelope_box", "frame_pose", "lab_pose_of_component", "plan_findings",
-           "pose_of", "project_findings", "recentre_footprint", "resolved_chains"]
+           "pose_of", "project_findings", "project_pose_turn", "recentre_footprint", "resolved_chains"]

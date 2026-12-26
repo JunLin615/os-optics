@@ -64,7 +64,8 @@ it with the rows. Read these entries of the report before using the design:
 
 - `SEQUENCE_NOT_FOLLOWED` names a field whose light meets other surfaces. Check the mirror sizes first: a full
   round mirror can block a beam that the file sends past its used section. State the section in the file: `SQAP`
-  gives half widths and `OBDC` the centre of a mirror's clear aperture, and light beside it then passes.
+  gives half widths and `OBDC` the centre of a mirror's clear aperture, and light beside it then passes. On a lens
+  face the same records give the part of the face that passes light; the lens keeps its round body.
 - `ENTRANCE_PUPIL_NOT_LOCATED` means that a tilted lens or curved mirror stands before the stop. The Project
   then has no system aperture. The field probes still go through the centre of the stop.
 - `FIELD_NOT_AIMED` names a field with no ray through the stop's centre. Its probe may miss the optics.

@@ -23,6 +23,8 @@ class DesignBomPlanRefV1(StrictContractModel):
     plan_id: str
     revision: StrictInt = Field(ge=1)
     content_digest: Sha256Digest
+    configuration_id: str | None = Field(default=None, description="The configuration of a Project the plan mounts, when "
+                                                                   "the plan records one (bindings.project.configuration_id).")
 
 
 class DesignBomPurchaseV1(StrictContractModel):

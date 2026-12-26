@@ -504,7 +504,13 @@ for a tabulated thin lens or a Faraday rotator also as an Engine issue in `issue
 trace, and the run reports them per element and surface. An input the simulation does not read -- a `selected_parameters` entry that is not an attenuator
 position, an entry of the Project's `materials` list -- is listed as `INPUT_NOT_SIMULATED` (`details.field`,
 `details.key`): the run's results are those of the Project without it, and its summary and manifest carry the same list
-(`inputs_not_simulated`). From Python:
+(`inputs_not_simulated`). A declared `system_aperture` (of the Project or of the configuration checked) that a Gaussian-beam
+field source does not propagate along -- its beam axis has a design Z component of at most `FIELD_AXIS_TOLERANCE`
+(`local/advisories.py`), as after a rigid turn of the design, which moves no system aperture -- is
+`SYSTEM_APERTURE_AXIS_MISMATCH` (location `system_aperture`; `details.source_ids`, `details.beam_axes`,
+`details.entrance_pupil_z_mm`, `details.object_conjugate`): the entrance pupil stays perpendicular to design Z, so the pupil
+analyses refuse such an infinite field and aim a finite one's rays along +Z regardless, and the cold stop, prescription
+export and thermal sweep read the same aperture; the run does not read it. From Python:
 `json_api.update_project(project, ops, {"expected_project_hash": h})`, `json_api.check_project(project)["warnings"]`,
 `json_api.run_freshness(project, "run")` and `load_run("run").targets()`. Tools built on these calls -- parameter
 sweeps, run comparisons, plots and reports --, engine-reproducible cases and the `optical-design` agent skill are in the separate
@@ -2013,7 +2019,11 @@ before the Project has a complete run.
 `json_api.capabilities()["json_api_methods"]` lists its methods, and `json_api.call_method(method, params, file_map=...,
 data=...)` calls one by name with its parameters as a JSON object (the files or bytes a method takes go in `file_map` /
 `data`; the reply's files come back beside it): the entry point for a local host that is not a Python program.
-An unknown method answers `METHOD_NOT_IN_RUNTIME`, parameters that do not fit it `INPUT_INVALID`.
+An unknown method answers `METHOD_NOT_IN_RUNTIME`, parameters that do not fit it `INPUT_INVALID`. An exception a method
+raises that no refusal of it documents answers `INTERNAL_ERROR` (`{"ok": false, "error": {"code": "INTERNAL_ERROR", "type",
+"problems": [{"code", "message"}]}}`, `type` the exception's class), the JSON counterpart of the command line's exit 70;
+`run_results` and `configurations_comparison` answer it so when called directly too. An interrupt (`KeyboardInterrupt`,
+`SystemExit`) is not caught.
 
 ## Compose systems from reusable layouts
 
@@ -2207,6 +2217,18 @@ So a `set_hardware` swap to a mount that clips a fold mirror's beam is found at 
 its fixing hole but whose slot does not reach it (`move_optic` with `refix` `KEEP_HOLE`, or `set_fixation` on a hole too
 near or too far) gives `RANGE_EXCEEDED` of the optic with the slot-travel `range_id`, `slot_mm` and `along_mm`, in place
 of `FIXATION_HOLE_INVALID` (which keeps the holes off the grid, off the fork's centreline or shared).
+A retained DOF the hardware does not deliver states the kernel's reason as it is (`DofNotDeliveredReasonV1`, derive's
+`DOF_REASONS`): `NOT_COMBINABLE_WITH_OTHER_DOFS` when a mount ranked after the chosen one delivers it but no compatible
+mount delivers it with the optic's other retained DOFs (was stated as `NO_COMPATIBLE_HARDWARE`, with the kernel's reason
+only in the derive finding's `details.kernel_reason`). A component whose declared optical model does not say where the
+beam leaves it (`declared.declared_optic`: `beam_path_undefined` `FRAME_REQUIRED` or `PORTS_REQUIRED`) is placed as a
+position-only anchor, as before, and the PLAN_OPTICS check now reports it (`_declared_exit_finding` in
+`assembly_plan/interfaces.py`): `DECLARED_OPTIC_BEAM_PATH_UNDEFINED` (UNKNOWN, the component's item, with `instance_id`,
+`reason` and `fields`, the model field to declare), so derive, reopen and check give the same finding and the plan reads
+`INCOMPLETE`. Both values are additive in plan schema `os-optics.assembly_plan` 1.0
+(`tests/test_plan_dof_reason_and_declared_exit.py`): every earlier revision loads unchanged. A revision that holds
+either value does not load in 0.15.0 to 0.19.0: they refuse the plan with `PLAN_DIR_INCONSISTENT` (exit 66), the problem
+naming the revision file and the field.
 
 A plan puts the Project's design +Z axis along lab height. Design items the plan does not mount are checked against the
 board (`_placement_findings` in `assembly_plan/interfaces.py`, `tests/test_plan_placement.py`).
@@ -2220,14 +2242,37 @@ judge the origin: where the item stands and where the beam passes. Light sources
 other non-source origin with the edge margin after a recentring `set_board`; `CUSTOMER_TABLE` when a table of
 `MAX_TABLE_SIZE_MM` a side does (`customer_table_min_size_mm` is a size that derive lays the design out on: with
 hardware it counts the reserved envelopes and one hole pitch, because the holders stand on the holes);
-`BEAM_HEIGHT` when a height within the policy range clears it without causing the opposite finding. The messages of the
-finding rules are fixed: a stored revision with another message does not load. With no optic
+`BEAM_HEIGHT` when a height within the policy range clears it without causing the opposite finding. The same design
+items whose optical axis (local +Z) is vertical in the lab within the policy's `horizontal_tolerance` give one plan-wide
+INFO `OPTICAL_AXIS_VERTICAL` (`_vertical_axis_findings`; `details.items`, the first `VERTICAL_ITEM_LIST_MAX` with their
+`optical_axis_lab`, and `items_total`), which changes no status. Its details carry the `PROJECT_POSE` recipe for the
+Project (`project_pose_turn`): a quarter turn about design X or Y, whichever the component origins spread along more (X on
+a tie), around the mean of the component origins (`turn_pivot_mm`), then the move `(0, 0, -H)` that puts their mean height
+at design z = 0. The recipe turns every component and every free observation plane, so they keep their relative poses.
+A `transform` moves nothing else, so `details.left_behind` names what the turn leaves (the first `LEFT_BEHIND_LIST_MAX`
+of each list, with totals): `system_aperture_addresses`, every declared system aperture, whose entrance pupil the
+contract keeps perpendicular to design Z and centered on it, so no rigid turn can carry it (the recipe removes each with
+`set_value` `null`; the pupil analyses, the cold stop, prescription export and the thermal sweep stay with the upright
+Project), and `configuration_ids`, the configurations that state component or observation poses of their own. A turned
+Project that keeps its system aperture gets the check warning `SYSTEM_APERTURE_AXIS_MISMATCH`. The
+finding carries no op list because finding details are limited to `FINDING_DETAILS_MAX_BYTES` and
+`FINDING_DETAILS_MAX_DEPTH`. The messages of the finding rules are fixed: a stored revision with another message does not
+load, so new guidance comes as a new code with its own message. With no optic
 to mount, `derive` sizes and centres the board on the XY span of the non-source origins, using all origins only when
 every part is a light source. On the anchor-only path, an explicit `--beam-height-mm` outside the mechanical policy's
 inclusive range is refused before writing a revision (`PROJECT_REJECTED`, with the requested and supported heights).
 The plan of a Project with configurations mounts its base geometry and says so
 (`CONFIGURATION_NOT_SELECTED`); `run-optics` refuses it, and the derive prints the commands that plan one configuration
-from its own run; every printed command comes as `next`, `next_argv` and `next_commands` (per shell), names the
+from its own run. `derive --configuration ID` (`derive_plan(configuration_id=...)`, the `configuration_id` parameter of
+`derive_assembly_plan`) plans configuration `ID` directly: its `configured(ID)` Project, with the whole run of the
+configurations (its `configurations/ID` run is bound) or that configuration's own run; an id the Project does not
+declare, or one for a Project without configurations, is refused with `CONFIGURATION_UNKNOWN`. A plan of one
+configuration records it in its revisions, `bindings.project.configuration_id` (plan schema 1.0, an optional field in
+the plan digest; absent for every other plan, so earlier plans keep their bytes and digests). A derive with
+`--run RUN_DIR/configurations/ID` of that run's own Project records `ID` too; a derive `--from` a plan binding the same
+Project, edits and `run-optics` keep it. The call results and `history.jsonl` lines (`configuration_id`), the CLI
+summaries, `check --json`'s `plan`, the design BOM's `plan` and the purchase BOM report's `source` state it; the purchase
+BOM body does not. Every printed command comes as `next`, `next_argv` and `next_commands` (per shell), names the
 `--catalog` and `--mechanical` files given and repeats the plan's recorded settings. Plan outputs give `next_commands`
 as `{shell: [text, ...]}`, one text per command; `order quote` gives `{shell: text}` for its one command.
 
@@ -2680,7 +2725,8 @@ os-optics (an exception no command documents, on input that is good: JSON `{"sta
 "INTERNAL_ERROR", "type", "message"}}` on stdout with the exception's class as `type`, the traceback on stderr), 130
 Ctrl-C. A `results` / `export` command that fails on a run directory that does not verify answers `RUN_NOT_READABLE`
 (64) with the `project verify` command to run; `json_api.run_results` with `verify` true answers `INTERNAL_ERROR` for a
-failure on files that verify, and refuses a query value of the wrong JSON type by name (`RESULTS_QUERY_INVALID`).
+failure on files that verify, and refuses a query value of the wrong JSON type by name (`RESULTS_QUERY_INVALID`); an
+exception no query documents answers `INTERNAL_ERROR` on files verified or not.
 
 The "never raises" guarantee above applies to the `validate()` / `validate_json()` entry points: physical and
 contract-validation outcomes are always represented by the `ValidationResult` model, never raised as exceptions.

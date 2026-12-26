@@ -82,6 +82,7 @@ LEVEL_READERS = {
     "optics/rays/footprint/obstruction.py",
     "optics/rays/tracer.py", "validation/untraced.py", "validation/coating_use.py", "validation/lens_bodies.py", "validation/power.py",
     "validation/scattered_light.py", "validation/sampled_light.py",
+    "validation/stopped_light.py",  # (what the reach of light a budget stopped leaves out: a share of that level)
     # (the floor finding's example level and the cavity analysis's negligible injection read the same level)
     "validation/observations.py", "local/cavity.py",
 }

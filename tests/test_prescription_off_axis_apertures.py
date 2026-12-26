@@ -247,8 +247,7 @@ _ONE = "RDM Y; DIM M; EPD 5; WL 550; SO 0 INF; S {0}; {1}; SI 0 0"
 
 
 @pytest.mark.parametrize(("text", "code"), [
-    (_LENS.format("REX 4; REY 5"), E.UNSUPPORTED_FEATURE),
-    (_LENS.format("CIR 9; ADY 1"), E.UNSUPPORTED_FEATURE),
+    (_LENS.format("CIR 3; ADY 1; CIR EDG 3.5"), E.EDGE_INVALID),  # (the lens face ends inside its decentred aperture)
     (_ONE.format("-200 -50 REFL", "REX 4"), E.ROW_INVALID),
     (_ONE.format("-200 -50 REFL", "REX 4; REY 5; CIR 6"), E.ROW_INVALID),
     (_ONE.format("-200 -50 REFL", "REX 4; REY -5"), E.VALUE_INVALID),
@@ -290,7 +289,5 @@ def test_zmx_apertures_that_are_not_read(tmp_path):
     with pytest.raises(PrescriptionImportError, match="object or image"):
         read_zmx(base.format("CLAP 0 9 0") + "CLAP 0 3 0\nOBDC 0 1\n")
     lens = base.replace("GLAS MIRROR", "GLAS ___BLANK 1 0 1.5 60").replace("DISZ -100", "DISZ 3")
-    rx = read_zmx(lens.format("SQAP 4 5 0"))
-    assert not rx.surfaces[-1].is_section and "APERTURE_SHAPE_NOT_MODELLED" in {w.code for w in rx.warnings}
-    with pytest.raises(PrescriptionImportError, match="lens face"):
-        read_zmx(lens.format("CLAP 0 9 0\nOBDC 0 1"))
+    with pytest.raises(PrescriptionImportError, match="second aperture"):
+        read_zmx(lens.format("SQAP 4 5 0\nCLAP 0 9 0"))

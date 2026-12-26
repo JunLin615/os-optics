@@ -34,7 +34,9 @@ Conventions (binding for every adapter):
   guessed); ``mechanical_semi_diameter_mm`` optionally gives the surface's own mechanical edge (the radius it is edged
   to; the element's outline is the largest of them). An explicit ``profile_semi_diameter_mm`` ends the curved
   profile earlier, with a constant-sag land out to the stated mechanical edge. A mirror can use a section of its surface
-  only, and an aperture in air can open beside the axis: ``clear_half_widths_mm`` makes the clear aperture a rectangle and ``aperture_center_mm`` moves it off the vertex.
+  only, an aperture in air can open beside the axis, and a lens face can pass light through a part of its round body only:
+  ``clear_half_widths_mm`` makes the clear aperture a rectangle and ``aperture_center_mm`` moves it off the vertex
+  (``clear_reach_mm``: how far it then reaches from the vertex).
 * **Declared ranges.** ``edge_limits`` optionally states what the author expects of the elements: the glass thickness at
   the edge and each surface's mechanical over clear semi-diameter. An element outside them is refused (``lowering.py``).
 * **Stop.** ``is_stop`` marks the aperture stop. A stop on a plane with air on both sides is an opaque plate with a
@@ -50,10 +52,13 @@ Conventions (binding for every adapter):
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Context, Decimal, Inexact, ROUND_HALF_EVEN, localcontext
+from decimal import ROUND_CEILING, Context, Decimal, Inexact, ROUND_HALF_EVEN, localcontext
 
+from .._vendor.shared_contracts.design_catalog.optical_catalog import DECIMAL_CONTEXT
 from .errors import ImportWarning, SourceLocation
 
+#: The step a section's reach from its vertex is rounded up to (mm).
+REACH_QUANTUM_MM = Decimal("0.000001")
 #: Nanometres per micrometre for source wavelengths (exact).
 NM_PER_UM = Decimal(1000)
 #: Millimetres per unit of every length unit a prescription may use (exact).
@@ -368,6 +373,22 @@ class IrSurface:
         return self.clear_half_widths_mm is not None or self.aperture_center_mm is not None
 
     @property
+    def clear_reach_mm(self) -> Decimal:
+        """How far the clear aperture reaches from the vertex: ``clear_semi_diameter_mm`` for a circle about it, else its
+        farthest point rounded up to ``REACH_QUANTUM_MM`` (a radius that holds it)."""
+
+        if not self.is_section:
+            return self.clear_semi_diameter_mm
+        x, y = (abs(c) for c in self.aperture_center_mm or (Decimal(0), Decimal(0)))
+        with localcontext(DECIMAL_CONTEXT):
+            if self.clear_half_widths_mm is None:
+                reach = (x * x + y * y).sqrt() + self.clear_semi_diameter_mm
+            else:
+                wide_x, wide_y = self.clear_half_widths_mm
+                reach = ((x + wide_x) ** 2 + (y + wide_y) ** 2).sqrt()
+            return reach.quantize(REACH_QUANTUM_MM, rounding=ROUND_CEILING).normalize()
+
+    @property
     def is_plane(self) -> bool:
         return self.radius_mm is None and not self.aspheric_mm and self.linear_sag is None and self.sag is None
 
@@ -476,11 +497,25 @@ class Prescription:
         return bool(self.breaks_before_image) or any(s.breaks_before for s in self.surfaces)
 
     @property
-    def leaves_axis(self) -> bool:
-        """Whether the light can leave the common axis: a coordinate break, or a mirror of which an off-axis section is used.
-        The order of the rows is then checked on the traced light instead of on positions along the axis."""
+    def sections_leave_axis(self) -> bool:
+        """Whether a clear aperture leads the light off the common axis: a section of a mirror or of a plane in air, or a lens
+        face's aperture beside its vertex (a rectangle about the vertex of a lens face keeps the light about the axis)."""
 
-        return self.has_breaks or any(s.is_section for s in self.surfaces)
+        in_glass = self.object_medium is not None
+        for surface in self.surfaces:
+            face = not surface.is_mirror and (in_glass or surface.material is not None)
+            if surface.is_section and (not face or surface.aperture_center_mm is not None):
+                return True
+            in_glass = surface.material is not None
+        return False
+
+    @property
+    def leaves_axis(self) -> bool:
+        """Whether the light can leave the common axis: a coordinate break, or a clear aperture that leads it off the axis
+        (``sections_leave_axis``). The order of the rows is then checked on the traced light instead of on positions along the
+        axis."""
+
+        return self.has_breaks or self.sections_leave_axis
 
 
 __all__ = [

@@ -40,6 +40,7 @@ Choose any useful checks, including none. An authorized Developer can merge thei
 when Git can combine the branches. Resolve actual conflicts. A moving base alone requires no update,
 review or rerun. Report known failures honestly. Fix new defects that prevent the requested result
 and file useful follow-ups separately. Finish at the confirmed merge without waiting on CI.
+Independent review and green CI are optional unless explicitly required.
 External contributions retain maintainer review. Publication needs separate authorization.
 
 Use [local checks](CONTRIBUTING.md#run-the-checks-locally) for a targeted question. See [Choose the checks](CONTRIBUTING.md#choose-the-checks) for optional hosted runs and [releases](CONTRIBUTING.md#releases) for publication.
@@ -67,6 +68,30 @@ In the [pull request](CONTRIBUTING.md#pull-requests), link the issue and record 
 results. See [where to record a change](CONTRIBUTING.md#where-to-record-a-change) for proposals, lessons
 from regressions and release notes. Update this guide when a repository responsibility, entry point or
 setup command changes.
+
+## Developer authority
+
+Within the assigned scope, owner-authorized Developers decide architecture, refactoring,
+algorithms, interfaces and implementation. Make these decisions in the focused PR.
+Uncertainty, implementation difficulty and possible compatibility costs do not require
+owner approval. Escalate decisions outside the assignment or expressly reserved to the owner.
+
+**Technical versions belong to Developers.** Introduce, change or retire versions for
+schemas, file formats, serialization, protocols, APIs, numerical models, caches and
+migrations as needed. A new field, diagnostic code or enum value can be merged in the
+same PR as its format change. Do not wait for a release or an existing version bump.
+Evolve unpublished formats freely. For published data, prefer to keep older projects
+readable or provide a practical migration. Older software need not read new files.
+Preserve user data, frozen evaluations and recorded evidence. No routine compatibility
+matrix or historical version survey is required.
+
+**Release versions belong to authorized Publishers.** Leave product and package
+release numbers, release tags, release pins and publication to them. Changes to
+licensing, governance or production require separate authority.
+
+The Project schema and the assembly plan format have separate version identifiers.
+Decide which contract changes and update its reader, writer and applicable baseline
+in the same PR. Keep published artifacts intact.
 
 ## GitHub issues
 

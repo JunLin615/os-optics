@@ -140,7 +140,9 @@ class _Group:
 
     @property
     def is_section(self) -> bool:
-        return self.surfaces[0].is_section
+        """A mirror or an aperture in air that uses a section of its surface (a lens face's section stays in its round body)."""
+
+        return self.kind != "LENS" and self.surfaces[0].is_section
 
     @property
     def pose(self) -> PoseV1:
@@ -332,10 +334,20 @@ def _profile(surface: IrSurface, surface_id: str, vertex_z: Decimal, coating_id:
         conic=_s(surface.conic) if surface.conic is not None else None,
         aspheric_coefficients=tuple(_s(a) for a in surface.aspheric_mm) or None, cylinder_axis=surface.cylinder_axis,
         linear_sag_coefficient=_s(surface.linear_sag) if surface.linear_sag is not None else None, sag=_sag_document(surface.sag),
-        diffractive=_diffractive_document(surface.diffractive), clear_radius_mm=_s(surface.clear_semi_diameter_mm), edge_radius_mm=_s(edge) if edge is not None else None,
+        diffractive=_diffractive_document(surface.diffractive), **_clear_aperture(surface), edge_radius_mm=_s(edge) if edge is not None else None,
         holes=({"center_mm": ("0", "0"), "radius_mm": _s(surface.hole_radius_mm)},) if surface.hole_radius_mm else None,
         coating_id=coating_id, traced="REFLECTED" if surface.is_mirror else "TRANSMITTED", status=FactStatus.SPECIFIED,
     )
+
+
+def _clear_aperture(surface: IrSurface) -> dict:
+    """A surface's clear aperture as the contract states it: a circle or a rectangle, about the vertex or beside it."""
+
+    found: dict = ({"clear_half_widths_mm": tuple(_s(w) for w in surface.clear_half_widths_mm)} if surface.clear_half_widths_mm
+                   else {"clear_radius_mm": _s(surface.clear_semi_diameter_mm)})
+    if surface.aperture_center_mm is not None and any(surface.aperture_center_mm):
+        found["aperture_center_mm"] = tuple(_s(c) for c in surface.aperture_center_mm)
+    return found
 
 
 def _contract_message(exc: ValidationError) -> str:
@@ -385,6 +397,12 @@ class _Lowering:
                     self.problems.add(E.UNSUPPORTED_FEATURE, "the two halves of a cemented interface specify different "
                                       "profile ends or mechanical outlines", following.profile_location or following.location)
                     return
+                if (surface.is_section or following.is_section) and (
+                        (surface.clear_semi_diameter_mm, surface.clear_half_widths_mm, surface.aperture_center_mm)
+                        != (following.clear_semi_diameter_mm, following.clear_half_widths_mm, following.aperture_center_mm)):
+                    self.problems.add(E.UNSUPPORTED_FEATURE, "the two halves of a cemented interface state different rectangular or "
+                                      "decentred clear apertures; give both the same one", following.location)
+                    return
                 notes.append(f"surface {following.label} repeats {surface.label}'s profile at the same vertex with the spacing that "
                              "follows it: the file splits one cemented interface in two, and it is read as one")
                 # Keep the marked row's label and location. The original prescription uses that label
@@ -430,9 +448,9 @@ class _Lowering:
                                       "interfaces. Check the signed spacings and reflection records.", surface.location)
                     return []
                 previous_optical_z = position
-            if surface.is_section and not surface.is_mirror and (before != AIR or surface.material is not None):
-                self.problems.add(E.UNSUPPORTED_FEATURE, "a rectangular or decentred clear aperture is read on a mirror or an aperture in "
-                                  "air; give this lens face a circular aperture about its vertex", surface.location)
+            if surface.is_section and not surface.is_mirror and before == VACUUM and self.medium(surface) == VACUUM:
+                self.problems.add(E.UNSUPPORTED_FEATURE, "a rectangular or decentred clear aperture is not read on a plane inside an "
+                                  "evacuated space; give it on a window face or on an aperture in air", surface.location)
                 continue
             if surface.diffractive is not None:
                 if surface.is_mirror or before in (AIR, VACUUM) and self.medium(surface) in (AIR, VACUUM):
@@ -486,6 +504,9 @@ class _Lowering:
                                           "vacuum cell", surface.location.at("stop"))
                     else:
                         groups.append(_Group("STOP", [surface], [position], axis_sign=direction, frame=frame))
+                elif surface.is_section:
+                    self.problems.add(E.UNSUPPORTED_FEATURE, "a rectangular or decentred clear aperture is read on a mirror, a lens face "
+                                      "or an aperture stop in air; this plane in air is neither", surface.location)
                 else:
                     self.dummies += 1
                     self.warnings.append(ImportWarning(
@@ -512,7 +533,11 @@ class _Lowering:
                     current.z.reverse()
                     current.media.reverse()
                 current = None  # another lens now starts in Project air, never across an inter-member vacuum gap
-            if surface.is_stop and not (before == after and before in (AIR, VACUUM)):
+            if surface.is_stop and not (before == after and before in (AIR, VACUUM)) and surface.is_section:
+                self.assumptions.append(f"The aperture stop is surface {surface.label}'s clear aperture (a "
+                                        f"{'rectangle' if surface.clear_half_widths_mm else 'circle'} reaching {_s(surface.clear_reach_mm)} mm "
+                                        "from its vertex): a stop on a refracting surface is that surface's edge.")
+            elif surface.is_stop and not (before == after and before in (AIR, VACUUM)):
                 self.assumptions.append(f"The aperture stop is surface {surface.label}'s clear aperture (radius "
                                         f"{_s(surface.clear_semi_diameter_mm)} mm): a stop on a refracting surface is that surface's edge.")
             before = after
@@ -584,16 +609,22 @@ class _Lowering:
         edges_valid = True
         for surface in group.surfaces:
             mechanical = surface.mechanical_semi_diameter_mm
-            if mechanical is not None and mechanical < surface.clear_semi_diameter_mm:
-                self.problems.add(E.EDGE_INVALID, f"mech_semi_diameter {_s(mechanical)} mm is smaller than the clear semi-diameter "
-                                  f"{_s(surface.clear_semi_diameter_mm)} mm", surface.location.at("mech_semi_diameter"))
+            # (a clear aperture beside the vertex or a rectangle lies in the round body: the body reaches its farthest point)
+            reach = surface.clear_reach_mm
+            if mechanical is not None and mechanical < reach:
+                if surface.is_section:
+                    self.problems.add(E.EDGE_INVALID, f"mech_semi_diameter {_s(mechanical)} mm does not reach the edge of the clear "
+                                      f"aperture, {_s(reach)} mm from the vertex", surface.location.at("mech_semi_diameter"))
+                else:
+                    self.problems.add(E.EDGE_INVALID, f"mech_semi_diameter {_s(mechanical)} mm is smaller than the clear semi-diameter "
+                                      f"{_s(surface.clear_semi_diameter_mm)} mm", surface.location.at("mech_semi_diameter"))
                 edges_valid = False
             profile = surface.profile_semi_diameter_mm
-            if profile is not None and (profile < surface.clear_semi_diameter_mm or mechanical is not None and profile > mechanical):
+            if profile is not None and (profile < reach or mechanical is not None and profile > mechanical):
                 self.problems.add(E.EDGE_INVALID, "the profile end must cover the clear aperture and lie inside the mechanical "
                                   "outline", surface.profile_location or surface.location)
                 edges_valid = False
-            edges.append(profile if profile is not None else mechanical or surface.clear_semi_diameter_mm)
+            edges.append(profile if profile is not None else mechanical or reach)
         if not edges_valid:
             return
         group.edge = max(edges)
@@ -620,7 +651,7 @@ class _Lowering:
                 coating = surface.coating.coating_id if surface.coating is not None else None
                 edge = surface.profile_semi_diameter_mm or surface.mechanical_semi_diameter_mm or default_edges[index]
                 if index in group.derived_edges:
-                    edge = surface.clear_semi_diameter_mm
+                    edge = surface.clear_reach_mm
                 own_edge = edge if edge < group.edge else None
                 try:
                     profiles.append(_profile(surface, f"S{index + 1}", EXACT.subtract(group.z[index], first), coating, own_edge))
@@ -662,7 +693,7 @@ class _Lowering:
             derivable = {i for i in involved if i not in group.derived_edges
                          and group.surfaces[i].profile_semi_diameter_mm is None
                          and (group.surfaces[i].mechanical_semi_diameter_mm is None or group.surfaces[i].automatic_mechanical_edge)
-                         and group.surfaces[i].clear_semi_diameter_mm < default_edges[i]}
+                         and group.surfaces[i].clear_reach_mm < default_edges[i]}
             if not derivable:
                 self.problems.add(E.EDGE_INVALID, *refusal)
                 return
@@ -787,10 +818,13 @@ class _Lowering:
                             f"surface {surface.label} states a mechanical radius of {_s(mechanical)} mm. The native glass "
                             f"outline is {_s(reach)} mm, the largest bounding profile edge. The clear aperture and profile "
                             "are preserved but the outer flat land differs. Check mechanical clearance separately.", where))
-                if not immersed and float(reach / clear) > EDGE_TO_CLEAR_RATIO_LIMIT and float(reach - clear) > EDGE_MARGIN_MIN_MM:
+                far = surface.clear_reach_mm  # (a section: its farthest point from the vertex)
+                if not immersed and float(reach / far) > EDGE_TO_CLEAR_RATIO_LIMIT and float(reach - far) > EDGE_MARGIN_MIN_MM:
+                    span = (f"the farthest point of its clear aperture, {_s(far)} mm from the vertex" if surface.is_section
+                            else f"its clear semi-diameter {_s(clear)} mm")
                     self.warnings.append(ImportWarning(
                         "EDGE_FAR_BEYOND_CLEAR_APERTURE", f"element {group.member_id}, surface {surface.label}: its glass reaches {_s(reach)} mm "
-                        f"from the axis, {reach / clear:.2f} times its clear semi-diameter {_s(clear)} mm (above {EDGE_TO_CLEAR_RATIO_LIMIT:g} "
+                        f"from the axis, {reach / far:.2f} times {span} (above {EDGE_TO_CLEAR_RATIO_LIMIT:g} "
                         "times); give the surface its own mech_semi_diameter", surface.location))
 
     def outline(self, group: _Group) -> tuple[str, SourceLocation, tuple[int, ...]] | None:
@@ -848,7 +882,7 @@ class _Lowering:
                 surfaces=(pa.model_copy(update={"surface_id": "S1", "vertex_z_mm": "0", "coating_id": None, "edge_radius_mm": None}),
                           pb.model_copy(update={"surface_id": "S2", "vertex_z_mm": _s(EXACT.subtract(zb, za)), "coating_id": None,
                                                 "edge_radius_mm": None})),
-                media=(AIR,), edge_radius_mm=_s(max(a.clear_semi_diameter_mm, b.clear_semi_diameter_mm)),
+                media=(AIR,), edge_radius_mm=_s(max(a.clear_reach_mm, b.clear_reach_mm)),
                 valid_band_nm=self.resolved.band, approximations=BASE_APPROXIMATIONS,
                 status=FactStatus.SPECIFIED,
             )
@@ -915,7 +949,7 @@ class _Lowering:
             self.problems.add(E.UNSUPPORTED_FEATURE, "an aperture stop with air on both sides is a plane; leave its radius blank",
                               surface.location.at("radius"))
             return
-        if surface.is_section or mechanical is None and any(s.is_section for s in self.rx.surfaces):
+        if surface.is_section or mechanical is None and any(g.is_section for g in groups):
             self.section_stop(group)  # (beside sections of mirrors an invented wide plate would stand in another leg)
             return
         reach = mechanical if mechanical is not None else max(unit_edge, opening)
@@ -1156,7 +1190,7 @@ class _Lowering:
                 if any(p.has_own_edge for p in group.profiles):  # surface edges differ from the sequence outline
                     entry["surface_edge_radii_mm"] = [_s(group.model.surface_edge_mm(i)[0]) for i in range(len(group.profiles))]  # type: ignore[union-attr]
                 if group.derived_edges:  # surfaces without mechanical data edged at their clear semi-diameter
-                    entry["derived_edges"] = [{"surface": group.surfaces[i].label, "edge_radius_mm": _s(group.surfaces[i].clear_semi_diameter_mm),
+                    entry["derived_edges"] = [{"surface": group.surfaces[i].label, "edge_radius_mm": _s(group.surfaces[i].clear_reach_mm),
                                                "basis": EDGE_BASIS_CLEAR_SEMI_DIAMETER} for i in sorted(group.derived_edges)]
                 entry["edge_thickness"] = group.edge_thickness
                 entry["mechanical_to_clear"] = group.mechanical_to_clear

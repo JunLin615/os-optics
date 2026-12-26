@@ -15,13 +15,14 @@ the lines' power). For one plane, the light that left the traced beams by a mode
 (``validation/untraced.py``: an untraced reflection or coating transmission, light passing an aperture or an element
 its chief ray misses, a beam's tail on an active area it is not counted on, part of a beam crossing the plane where its
 chief ray does not) is passed in as ``reach`` and counts as unknown too: a dark plane is never a 0 W result while such
-light may arrive.
+light may arrive. A traced beam a budget stopped counts only on the planes its light may reach (``charged``,
+``validation/stopped_light.py``).
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from ..config import NumericalConfig
@@ -310,7 +311,7 @@ class LineFate:
 
 def line_fate(lines: Iterable[PowerBudgetLine], cfg: NumericalConfig, reach: dict[str, float] | None = None,
               root_sum: float = 0.0, faint_root: float = 0.0, faint_W: float = 0.0, withheld_by_work: bool = False,
-              returns: tuple[str, ...] = ()) -> LineFate:
+              returns: tuple[str, ...] = (), charged: Mapping[tuple[str, int], Mapping[str, float]] | None = None) -> LineFate:
     """Classify the ledger of ``lines`` (and, for one plane, the light ``reach`` that may still reach it although no traced
     beam of these lines does: kind -> power, ``validation/untraced.py``). A line's unknown-fate power other than what a
     budget stopped (a path ended out of model scope, a response model's unstated share, scattered light not followed) counts
@@ -319,7 +320,8 @@ def line_fate(lines: Iterable[PowerBudgetLine], cfg: NumericalConfig, reach: dic
     exceeds the negligible level of the lines together (``negligible_power_fraction`` x their input): then the
     floor, not the optics, decided that the light stops (a source at or below ``power_epsilon_W``); below it, the
     remainder is below the level a result leaves out for these lines (the 1e-36 W a crossed polarizer leaves; the 3e-18 W left of a 1e-12 W
-    line next to a 1 W line)."""
+    line next to a 1 W line). ``charged`` (for one plane, ``untraced.stop_charges``): per line, the power of a kind of its
+    light a budget stopped that may reach the plane, in place of the ledger's whole (``validation/stopped_light.py``)."""
     unknown: dict[str, float] = {}
     total_in = below = 0.0
     for line in lines:
@@ -327,8 +329,9 @@ def line_fate(lines: Iterable[PowerBudgetLine], cfg: NumericalConfig, reach: dic
         # (a line whose unknown-fate power -- other than what a budget stopped -- is at or below its negligible level is
         # complete: that power is left out as negligible, in the left-out light of ``untraced.surface_reach``)
         left_out = left_out_ledger_W(line.sinks, line.input_power_W, cfg) > 0.0
+        stopped = (charged or {}).get((line.source_id, line.spectral_index), {})
         for kind in UNKNOWN_FATE_SINKS:
-            power = line.sinks.get(kind, 0.0)
+            power = stopped.get(kind, line.sinks.get(kind, 0.0))
             if power > 0.0 and not (left_out and kind not in NEVER_LEFT_OUT_SINKS):
                 unknown[kind] = unknown.get(kind, 0.0) + power
         below += line.sinks.get(SINK_BELOW_POWER_FLOOR, 0.0)

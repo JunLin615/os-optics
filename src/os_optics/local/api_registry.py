@@ -24,6 +24,9 @@ CATEGORIES = ("runtime", "catalog", "project", "run", "results", "modelling", "a
 METHOD_NOT_IN_RUNTIME = "METHOD_NOT_IN_RUNTIME"
 #: The error code of a call whose parameters do not fit the method (names, a missing required parameter, binary inputs).
 INPUT_INVALID = "INPUT_INVALID"
+#: The error code of a call a method failed on with an exception it does not document: the failure is os-optics's own, not
+#: the caller's (as the command line's ``INTERNAL_ERROR``, exit 70). The reply names the exception's class as ``type``.
+INTERNAL_ERROR = "INTERNAL_ERROR"
 
 
 @dataclass(frozen=True)
@@ -146,6 +149,18 @@ def _refused(code: str, message: str) -> dict[str, Any]:
     return {"ok": False, "error": {"code": code, "problems": [{"code": code, "message": message}]}}
 
 
+def internal_error_reply(exc: BaseException, method: str | None = None) -> dict[str, Any]:
+    """The reply to a call that failed with an exception no method documents: ``{"ok": False, "error": {"code":
+    "INTERNAL_ERROR", "type": <the exception's class>, "problems": [{"code": "INTERNAL_ERROR", "message"}]}}``."""
+
+    detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+    call = f"{method}: " if method else ""
+    reply = _refused(INTERNAL_ERROR, f"{call}os-optics failed with an internal error ({detail}); report it with the call you sent "
+                                     "('os-optics feedback submit --category PROBLEM')")
+    reply["error"]["type"] = type(exc).__name__
+    return reply
+
+
 def _binary(value: Any) -> Any:
     return value.tobytes() if isinstance(value, memoryview) else value
 
@@ -174,7 +189,10 @@ def call_registered(registry: ApiRegistry, name: Any, params: Any = None, *, fil
     (bytes, bound to its ``data`` parameter). Returns the reply's JSON part and its bytes (``split_binary``).
 
     A name that is not registered gives ``METHOD_NOT_IN_RUNTIME``; parameters the method does not take, a missing required
-    parameter, or binary inputs it has no parameter for give ``INPUT_INVALID``. Nothing is called then."""
+    parameter, or binary inputs it has no parameter for give ``INPUT_INVALID``. Nothing is called then. An exception the
+    method raises (any ``Exception``: a method answers every failure it documents with its own code) gives
+    ``INTERNAL_ERROR`` with the exception's class as ``type`` (``internal_error_reply``); an interrupt
+    (``KeyboardInterrupt``, ``SystemExit``) is not caught."""
 
     method = registry.get(name) if isinstance(name, str) else None
     if method is None:
@@ -197,4 +215,7 @@ def call_registered(registry: ApiRegistry, name: Any, params: Any = None, *, fil
     missing = [p for p in method.required if p not in arguments]
     if missing:
         return _refused(INPUT_INVALID, f"{method.name} needs {missing}"), None
-    return split_binary(method.function(**arguments))
+    try:
+        return split_binary(method.function(**arguments))
+    except Exception as exc:  # (a host never sees a Python exception: the module docstring of json_api)
+        return internal_error_reply(exc, method.name), None
