@@ -298,6 +298,40 @@ def test_a_cell_beside_a_sphere_is_said_to_miss_it_only_where_its_widest_ray_doe
     assert meets.sum() > 100 and flagged[meets].all()
 
 
+def test_a_cell_met_near_the_equator_of_a_sphere_that_reaches_past_its_radius_is_not_said_to_end_on_it():
+    """The singlet's front face (R 31 mm) given a reach of 31.3 mm (clear aperture 30.8 mm, mount ring 0.5 mm), which the contract
+    allows: its cap ends at the equator. Cells coming sideways whose centre rays meet it a little above the equator have rays that
+    meet the whole sphere below it, miss the cap and go on; where a cell is said to end on the face, or its leg to end within a
+    length, every ray drawn inside it meets the face within that length."""
+    surfaces, cfg = _scene(_prescription(RADIUS, -RADIUS, THICKNESS, 27.0, SEMI))
+    surf = replace(surfaces["LENS/L1-S1"], aperture_radius=30.8, mount_margin=0.5)
+    assert surf.aperture_radius + surf.mount_margin > surf.radius
+    axis = surf.cap_axis
+    side = normalize(np.cross(axis, [0.0, 0.0, 1.0])[None, :], 0.0)[0][0]
+    heights = np.array([0.05, 0.1, 0.15, 1.0, 3.0])
+    point = surf.center + heights[:, None] * axis - np.sqrt(surf.radius ** 2 - heights ** 2)[:, None] * side
+    count = heights.size
+    cells = cells_of.LightCells(point - 5.0 * side, np.tile(side, (count, 1)), np.full(count, 0.2), np.zeros(count), np.ones(count),
+                                np.ones(count), None)
+    met = cells_of.meet(cells, surf, cfg)
+    assert met.placed.all()
+    e = np.where(met.placed, met.e, 0.0)
+    ending = met.placed & (met.support_room >= e)
+    length = np.where(met.placed, met.t + met.advance, np.inf)
+    rng = np.random.default_rng(31)
+    rays = 20000
+    for row in range(count):
+        o, d = _drawn(rng, cells.rows(np.full(rays, row)))
+        h = intersect(surf, o, d, cfg)
+        within = np.isfinite(h.t) & (dot(h.point - cells.o[row], np.broadcast_to(cells.d[row], d.shape)) <= length[row] + EPS)
+        if ending[row] or np.isfinite(length[row]):
+            assert within.all(), (heights[row], int((~within).sum()))
+        else:
+            assert not within.all()  # (some rays do miss the cap: the case is not vacuous)
+    # (higher up, the cells end on the face as before)
+    assert not ending[:3].any() and ending[3:].all() and np.isfinite(length[3:]).all()
+
+
 # ------------------------------------------------------------------------------------------- light that leaves the chief ray's path
 
 
