@@ -125,7 +125,8 @@ product share one transform. The aperture moments make many pairs (up to 120 at 
 times that share stays within ``NORMALIZATION_PAIR_ZONE_RTOL``, 1e-2), and the change between its own sample counts enters the
 estimate. Over all directions the states are orthogonal, so ``T_ij = -D_ij`` with ``D`` the positive integral of ``(1 - gamma)
 |...|^2`` (``gamma`` zero outside the propagating directions) and ``|T_ij| <= sqrt(D_ii D_jj)``: the pairs of the smallest such
-bounds are left out while their bounds sum to at most ``NORMALIZATION_PAIR_RTOL`` (``1e-6``) of the integral, and the estimate
+bounds are left out while their bounds sum to at most ``NORMALIZATION_PAIR_RTOL`` (``1e-6``) of the integral, those within one
+mirror state to at most that share of the state's own integral (which alone sets its scale), and the estimate
 takes their sum in (not through stated reflection matrices, whose bounds over the polarizations take every pair, ``_ratio``). The transforms held at once stay within ``SPECTRA_BYTES`` (128 MB; past it some are taken again) and the
 weights computed at once within ``WEIGHT_GROUP_SAMPLES``. With as many
 samples as twice the field's pixels that is the mean of ``|AF|^2`` times the envelope, never negative. What is left is the horizon's share: the obliquity ends there as a square root, whose lags fall slowly. Against
@@ -1240,7 +1241,8 @@ def _propagating_terms(states: list[_State], light_dir: tuple[float, float], dev
     mirror states), so ``T_ij = -D_ij`` for ``i != j``, ``D`` the integral of ``(1 - gamma) |...|^2`` over every direction
     (``gamma`` zero outside the propagating ones), a positive form: ``|T_ij| <= sqrt(D_ii D_jj)``, ``D_ii`` state ``i``'s power
     on its apertures less ``T_ii`` (its change between sample counts added). The pairs of the smallest such bounds are left
-    out while their bounds sum to at most ``NORMALIZATION_PAIR_RTOL`` of ``sum_i T_ii``; ``_Terms.omitted`` keeps the bounds."""
+    out while their bounds sum to at most ``NORMALIZATION_PAIR_RTOL`` of ``sum_i T_ii``, and those within one group to at most
+    that share of the group's own ``sum_i T_ii`` (its scale, ``_conserve_per_state``); ``_Terms.omitted`` keeps the bounds."""
 
     rows, columns = states[0].values.shape
     light = (light_dir, device.pitch_mm, aperture, wavelength)
@@ -1273,12 +1275,20 @@ def _propagating_terms(states: list[_State], light_dir: tuple[float, float], dev
                 add(members, levels)
         pairs = [pair for pair in pairs if pair[0] != pair[1] or zones[pair] != coarsest]
         deficits = [max(powers[i] - float(integrals[i][0]), 0.0) + _estimate(integrals[i]) for i in range(len(states))]
+        # (a group's own pairs against its own integral too, which alone sets its scale: a mirror state of a small share
+        # keeps its pairs)
+        own_integrals: dict[int, list[float]] = {}
+        for i, levels in integrals.items():
+            own_integrals.setdefault(states[i].group, []).append(float(levels[0]))
+        budgets = {group: NORMALIZATION_PAIR_RTOL * math.fsum(values) for group, values in own_integrals.items()}
         budget = NORMALIZATION_PAIR_RTOL * math.fsum(float(levels[0]) for levels in integrals.values())
-        spent, kept = 0.0, []
+        spent, own_spent, kept = 0.0, dict.fromkeys(budgets, 0.0), []
         for bound, (i, j) in sorted((2.0 * math.sqrt(deficits[i] * deficits[j]) if i != j else math.inf, (i, j)) for i, j in pairs):
-            if spent + bound <= budget:
+            key = (states[i].group, states[j].group)
+            if spent + bound <= budget and (key[0] != key[1] or own_spent[key[0]] + bound <= budgets[key[0]]):
                 spent += bound
-                key = (states[i].group, states[j].group)
+                if key[0] == key[1]:
+                    own_spent[key[0]] += bound
                 terms.omitted[key] = terms.omitted.get(key, 0.0) + (bound if key[0] == key[1] else 0.5 * bound)
             else:
                 kept.append((i, j))

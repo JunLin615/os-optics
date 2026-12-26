@@ -4052,7 +4052,9 @@ envelope product share one transform. A pair whose `sqrt(P_i P_j)` is a small sh
 samples, halved while four times that share stays within `1e-2` (at least 64), and the change between its own sample counts enters the
 error estimate. Over all directions the states are orthogonal (distinct moments of one aperture, or a DMD state's disjoint mirrors), so
 `T_ij = -D_ij` with `D` the positive integral of `(1 - gamma) |F|^2` over every direction (`gamma` zero where evanescent): `|T_ij| <=
-sqrt(D_ii D_jj)`. The pairs of the smallest such bounds are left out while the bounds sum to at most `1e-6` of the integral, and the error
+sqrt(D_ii D_jj)`. The pairs of the smallest such bounds are left out while the bounds sum to at most `1e-6` of the integral, those
+within one DMD mirror state to at most `1e-6` of that state's own integral (which alone sets its scale, so a state holding a small
+share keeps its pairs), and the error
 estimate takes that sum in (not through stated reflection matrices: the bounds over the polarizations take every pair, and a stated
 polarization's values stay inside them to rounding). At most 128 MB of the states' transforms are held at once (past it some are taken again). The weights keep
 only the lags a field of the region's shape has, and the latest of them (64 MB at most) are kept across analyses, so a pattern or

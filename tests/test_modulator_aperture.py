@@ -26,6 +26,7 @@ import pytest
 
 from os_optics._vendor.shared_contracts.design_catalog.modulator import ModulatorModelV1
 from os_optics.optics.modulator import SubpixelFieldG
+from os_optics.results import modulator_field as kernel
 from os_optics.results.modulator_field import IncidentBeam, modulator_field
 
 WAVELENGTH_NM = 532.0
@@ -194,3 +195,29 @@ def test_the_device_plane_field_is_the_reflected_field_at_the_pixel_centres():
     found = arrays["field_a"][0]
     scale = complex(np.vdot(expected, found) / np.vdot(expected, expected))  # (the normalization and the reference phase)
     assert np.max(np.abs(found - scale * expected)) < 1e-5 * np.max(np.abs(found))
+
+
+@pytest.mark.parametrize("curved", [False, True], ids=["flat", "curved"])
+def test_a_mirror_state_of_a_small_share_keeps_its_own_normalization(curved, monkeypatch):
+    """Micromirrors lit at 24 deg by a beam 5 pitches across (flat, or curved ``k a w / R`` of 0.6), on inside 3 beam radii and
+    off outside: the off state holds about 1.5e-8 of the power. Its own moment pairs are left out against its own
+    integral, which alone sets its scale, not against the field's: budgeted against the field's, every pair of the off state
+    was left out, its error estimate rose to 0.6-1.4 (QUADRATURE_NOT_CONVERGED) and its scale moved by about 1e-3. Its scale is that
+    of every pair at the light's samples."""
+
+    pitch, fill, count = 0.00756, 0.92, 61
+    incidence = math.radians(24.0)
+    d = (-math.sin(incidence) / math.sqrt(2.0), math.sin(incidence) / math.sqrt(2.0), -math.cos(incidence))
+    w = 5 * pitch
+    b = beam(d, (w, w), jones=(1.0 + 0.0j, 0.0j), curvature=(K * w * pitch / 0.6, -K * w * pitch / 0.6) if curved else (None, None))
+    x = (np.arange(count) - (count - 1) / 2) * pitch
+    pattern = (np.hypot(x[None, :], x[:, None]) <= 3.0 * w).astype(int)
+    request = {**ORDERS, "output": {**ORDERS["output"], "max_order": 6}}
+    result = modulator_field(dmd(pitch, fill, count), pattern, "BINARY", [b], request)
+    assert "normalization_unresolved" not in result.scalars["validity"]
+    monkeypatch.setattr(kernel, "NORMALIZATION_PAIR_RTOL", 0.0)
+    monkeypatch.setattr(kernel, "NORMALIZATION_PAIR_ZONE_RTOL", 0.0)
+    every = modulator_field(dmd(pitch, fill, count), pattern, "BINARY", [b], request)
+    scale, expected = result.scalars["beams"][0]["state_scale"], every.scalars["beams"][0]["state_scale"]
+    assert scale["on"] == expected["on"] == 1.0
+    assert scale["off"] == pytest.approx(expected["off"], rel=1e-6)
