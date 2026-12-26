@@ -109,7 +109,8 @@ Each revision records the check made when it was written. `os-optics assembly pl
 - placement: each part you place yourself: its body, or its origin when no geometry is known, below the board top (error); its origin outside the board (warning; a light source may stand beside it) or above the highest beam height the hardware reaches (warning);
 - the layout and collision check of the plan's preview package: interference between parts, parts outside the board, the beam axis blocked by hardware;
 - supply and catalogs: parts nobody supplies, optics OpenSci supplies without a mount, identities missing from the catalogs in use;
-- optics: whether the optics run bound to the plan is still current for its Project, and whether the plan mounts the base geometry of a Project with configurations.
+- adjustments: each degree of freedom your Project retains that the hardware does not deliver (`DOF_NOT_DELIVERED`, warning), with `details.reason`: `NO_COMPATIBLE_HARDWARE`, `HARDWARE_DID_NOT_FIT`, `SLOT_NOT_ALONG_AXIS`, or `NOT_COMBINABLE_WITH_OTHER_DOFS` when a compatible mount delivers it but none delivers it together with the optic's other retained degrees of freedom;
+- optics: whether the optics run bound to the plan is still current for its Project, whether the plan mounts the base geometry of a Project with configurations, and each of your own parts whose declared optical model (`optical_models`) does not say where the beam leaves it (`DECLARED_OPTIC_BEAM_PATH_UNDEFINED`, unknown, with `details.reason` `FRAME_REQUIRED` or `PORTS_REQUIRED` and the model field to declare in `details.fields`). The plan keeps only that part's position and does not know the beam past it. Declare the model's `frame`, or a unit's `ports`, and derive again with `--from`.
 
 A finding names its part or the pair of parts it is about, the interface when it is about one, the check that found it, and its basis. Its severity sets the status:
 

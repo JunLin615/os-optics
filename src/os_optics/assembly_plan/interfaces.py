@@ -24,7 +24,8 @@ supply and agreement with its Project, recomputed on every write and every ``pla
 * PLAN_SUPPLY: an optic OpenSci supplies unmounted (``OPENSCI_SUPPLIED_UNMOUNTED``), an item nobody supplies
   (``UNRESOLVED_SUPPLY``).
 * PLAN_OPTICS: each optic and component placed where its Project puts it through the plan frame, and the same design
-  instances in both (``PLAN_PROJECT_MISMATCH``); a Project that declares configurations is planned on its base geometry
+  instances in both (``PLAN_PROJECT_MISMATCH``); a component whose declared optical model does not say where the beam
+  leaves it, which the plan places as a position-only anchor (``DECLARED_OPTIC_BEAM_PATH_UNDEFINED``); a Project that declares configurations is planned on its base geometry
   (``CONFIGURATION_NOT_SELECTED``, whole plan, with the configurations whose component poses the base equals).
 
 Pure: reads the revision and its ``PlanContext`` only.
@@ -41,7 +42,7 @@ from .._vendor.shared_contracts.assembly_preview.validation import AssemblyIssue
 from .contract import (CUSTOMER_TABLE_SKU, MAX_TABLE_SIZE_MM, AssemblyPlanContentV1, ChainLinkKindV1, FindingCheckV1,
                        FindingSourceV1, FindingV1, ItemIdentityKindV1, ItemRoleV1, MountingV1, PlanFindingCodeV1, PlanItemV1, RangeKindV1,
                        SettingKindV1, SupplyReasonV1, SupplyV1)
-from .declared import component_geometry
+from .declared import component_geometry, declared_optic
 from .designations import same_board_thread
 from .findings import make_finding
 from .kernel import Incidence, KBoard, KHolder, KMount, KPost, oblique_clearance, oblique_status, table_board
@@ -666,8 +667,21 @@ def _nominal(pose: Any) -> Pose:
     return Pose(tuple(float(v) for v in pose.position_mm), tuple(float(v) for v in pose.quaternion_wxyz))  # type: ignore[arg-type]
 
 
+def _declared_exit_finding(item: PlanItemV1, project: Any, component: Any) -> FindingV1 | None:
+    """DECLARED_OPTIC_BEAM_PATH_UNDEFINED of a design item whose Project component uses a declared optical model that
+    does not say where the beam leaves it (``declared.declared_optic``: ``FRAME_REQUIRED`` / ``PORTS_REQUIRED``)."""
+
+    optic = declared_optic(project, component)
+    if optic is None or optic.beam_path_undefined is None:
+        return None
+    return _finding(_I.DECLARED_OPTIC_BEAM_PATH_UNDEFINED, (item.item_id,), FindingCheckV1.PLAN_OPTICS,
+                    details={"instance_id": component.instance_id, "reason": optic.beam_path_undefined,
+                             "fields": [optic.missing_field]})
+
+
 def project_findings(content: AssemblyPlanContentV1, project: Any) -> list[FindingV1]:
     """PLAN_PROJECT_MISMATCH: pose or instance disagreement between the plan's design items and their Project.
+    DECLARED_OPTIC_BEAM_PATH_UNDEFINED: a design item's declared optical model does not say where the beam leaves it.
     CONFIGURATION_NOT_SELECTED (the whole plan): the Project declares configurations, and the plan mounts its base
     geometry (``configuration_details``)."""
 
@@ -689,6 +703,10 @@ def project_findings(content: AssemblyPlanContentV1, project: Any) -> list[Findi
             out.append(_finding(_I.PLAN_PROJECT_MISMATCH, (item.item_id,), FindingCheckV1.PLAN_OPTICS,
                                 details={"instance_id": instance, "reason": "POSE_DIFFERS",
                                          "plan_position_mm": list(pose.position), "project_position_mm": list(expected.position)}))
+        if component is not None:
+            undefined = _declared_exit_finding(item, project, component)
+            if undefined is not None:
+                out.append(undefined)
     for instance in sorted(set(components) - seen):
         out.append(_finding(_I.PLAN_PROJECT_MISMATCH, (), FindingCheckV1.PLAN_OPTICS,
                             details={"instance_id": instance, "reason": "NOT_IN_PLAN"}))
