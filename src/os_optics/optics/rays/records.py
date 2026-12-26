@@ -418,6 +418,32 @@ class TurnedShare:
 
 
 @dataclass(frozen=True)
+class StoppedLight:
+    """A traced beam whose path a budget stopped (``PATH_LIMIT`` / ``INTERACTION_LIMIT``), with what ``validation/stopped_light.py``
+    needs to follow it to the observation planes it may reach: its ledger entry (``flow``: its index in ``TraceOutput.power_flows``,
+    of ``kind`` and ``power_W``), the chief ray's point ``start`` and direction there, the beam's largest 1/e^2 radius at that point
+    (``radius_mm``) and its larger far-field half angle (``far_field_rad``), in ``medium``. ``leaves``: the physical surface the
+    light is leaving (the chief ray's point is on it: the beam's light leaves it over the beam's footprint there); ``None``
+    where it is arriving at the next surface (the interaction limit stops it there before it interacts), further on its way
+    or at the source. Recorded only for a beam with
+    a valid Gaussian state, no central obstruction and a known power, outside crystals and gradient-index media."""
+
+    flow: int
+    kind: str
+    source_id: str
+    spectral_index: int
+    wavelength_nm: float
+    path_id: str
+    power_W: float
+    medium: str
+    start: tuple[float, float, float]
+    direction: tuple[float, float, float]
+    radius_mm: float
+    far_field_rad: float
+    leaves: str | None
+
+
+@dataclass(frozen=True)
 class ProbeOutcome:
     """What a probe trace of one ``UntracedBranch`` did: its crossings of observation planes (counted or not) and where its
     power left the probe's beams (``traced`` False: the probe budget was spent before it, nothing is known)."""
@@ -452,6 +478,8 @@ class TraceOutput:
     partial_crossings: list[PartialCrossing] = field(default_factory=list)
     # the parts of the traced beams that surfaces beside their chief rays turn out of them (``TurnedShare``)
     turned_shares: list[TurnedShare] = field(default_factory=list)
+    # the traced beams a budget stopped, for the planes their light may reach (``StoppedLight``)
+    stopped_light: list[StoppedLight] = field(default_factory=list)
     # per source line (source_id, spectral_index): the total power of the branches of light the trace left out as negligible
     # for its line (each at most ``negligible_power_fraction`` x the line input, or the line's ``follow_W`` level; not
     # followed): wherever it goes, its field may still add to the light of its line (the exposures bound it by its
