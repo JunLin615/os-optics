@@ -3015,7 +3015,7 @@ resonance (`local/cavity_build_up.py`):
   takes alone in place and `P0` the source's power. With `Tj = 1 - Bj` the screens' transmissions, `T2 T1 - 1 = -T2 B1 - B2` (and so
   on): each screen subtracts from the unscreened field the part it takes of it, of power at most `sj P0`, and every element after it
   is passive, so the field on `M1` is lowered by at most the sum of those norms (`KNOWN` where the two ends are a negligible share
-  apart). Each share is taken against the unscreened trace, not the beam the trace carries behind an earlier screen: past a screen
+  apart: the value is the trace's power with every screen in place, the interval beside it keeps both ends). Each share is taken against the unscreened trace, not the beam the trace carries behind an earlier screen: past a screen
   that takes more than `gaussian_clip_scope_fraction` the trace carries only the sample rays that pass it, which a later screen may
   clear although it cuts the unscreened beam. Where the trace without the screens does not deliver the light, the bound is the
   source's power. With a Project's `control_spec` the screens are kept in the trace.
